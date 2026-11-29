@@ -259,8 +259,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(pts.Count, builder.Meshes[0].VertexCount);
         }
 
-        // (WriteOBJ writes no vt lines: it drops the per-vertex UVs when the mesh has its UV buffer, which is the only place they
-        // are kept; not changed here)
+        // (the vt lines since #1868)
         [Fact]
         public void SimpleQuadMesh_Obj_Attributes_AreTheExactFixedFormat()
         {
@@ -270,15 +269,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Exact(() => WriteQuads(q, true)), text);
             string[] lines = Lines(text);
             string[] vn = lines.Where(l => l.StartsWith("vn ")).ToArray(), v = lines.Where(l => l.StartsWith("v ")).ToArray();
+            string[] vt = lines.Where(l => l.StartsWith("vt ")).ToArray();
             Assert.Equal(q.VertexCount, vn.Length);
+            Assert.Equal(q.VertexCount, vt.Length);
             for (int i = 0; i < q.VertexCount; ++i) {
                 Vector3d n = q.GetVertexNormal(i), c = q.GetVertexColor(i);
                 Assert.Equal("vn " + Fixed3(n, 10), vn[i]);
+                Assert.Equal("vt " + Fixed2(q.GetVertexUV(i), 10), vt[i]);
                 Assert.Equal("v " + MeshIOUtil.FormatDouble(Points()[i].x) + " " + MeshIOUtil.FormatDouble(Points()[i].y) + " "
                     + MeshIOUtil.FormatDouble(Points()[i].z) + " " + Fixed3(c, 8), v[i]);
             }
             Assert.Equal("vn 0.1000000015 -0.0333333351 1.2999999523", vn[0]);
             Assert.Equal("vn 0.0004882812 -0.0004882812 1.0000000000", vn[1]);
+            Assert.Equal("vt 0.1000000015 12345.7773437500", vt[0]);
+            Assert.Equal("vt 0.0004882812 0.0014648438", vt[1]);
             Assert.EndsWith(" 0.00195312 -0.00195312 0.00000000", v[1]);
         }
     }

@@ -337,10 +337,9 @@ namespace g3
             bool bVtxColors = options.bPerVertexColors && mesh.HasVertexColors;
             bool bNormals = options.bPerVertexNormals && mesh.HasVertexNormals;
 
-            // use separate UV set if we have it, otherwise write per-vertex UVs if we have those
+            // per-vertex UVs: one vt line per vertex, so the vt index of a face corner is its vertex index. (A SimpleQuadMesh has no
+            // separate UV set; the check for one tested the per-vertex UV buffer and so never wrote any vt line, #1868.)
             bool bVtxUVs = options.bPerVertexUVs && mesh.HasVertexUVs;
-            if (mesh.UVs != null)
-                bVtxUVs = false;
 
             int[] mapV = new int[mesh.MaxVertexID];
 
