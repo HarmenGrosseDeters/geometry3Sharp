@@ -1359,6 +1359,7 @@ namespace g3
         // of boundary_edge_angle_x; the limits at a vertex and on the open edge are defined exactly and evaluated within that bound).
         static double tri_on_boundary_value(Vector3d p, Vector3d a, Vector3d b, Vector3d c)
         {
+            ++resolveSteps;
             int s = line_crossing_x(p.y, p.z, a, b, c);
             int chiT = (s != 0 && is_ahead_x(p.x, p.y, p.z, a, b, c, s)) ? s : 0;
             double bsum = boundary_edge_angle_x(p, a, b)
@@ -1422,6 +1423,12 @@ namespace g3
             return rounded + exactPart;
         }
 
+        // The work of resolve_pending_on_boundary on this thread (a test hook, #1864): one step for every evaluation of a pairwise
+        // or per-triangle test it makes (compare_rotated, plane_key, tri_on_boundary_value, sector_at, compare_rays, same_ray).
+        // The tests read the growth of the work in the number of triangles through p from it instead of a time.
+        [ThreadStatic] static long resolveSteps;
+        internal static long ResolveSteps { get { return resolveSteps; } }
+
         // the triangle with its corners rotated (orientation kept) to start at its smallest corner by x, then y, then z
         static FlatTri rotated_to_smallest(FlatTri t)
         {
@@ -1443,6 +1450,7 @@ namespace g3
 
         static int compare_rotated(FlatTri u, FlatTri v)
         {
+            ++resolveSteps;
             int c = compare_point(u.A, v.A); if (c != 0) return c;
             c = compare_point(u.B, v.B); if (c != 0) return c;
             return compare_point(u.C, v.C);
@@ -1453,6 +1461,7 @@ namespace g3
         // contain p lie in one plane iff their keys are equal.
         static string plane_key(FlatTri t)
         {
+            ++resolveSteps;
             ExactDyadic[] d = {
                 ExactDyadic.Of(t.B.x) - ExactDyadic.Of(t.A.x), ExactDyadic.Of(t.B.y) - ExactDyadic.Of(t.A.y), ExactDyadic.Of(t.B.z) - ExactDyadic.Of(t.A.z),
                 ExactDyadic.Of(t.C.x) - ExactDyadic.Of(t.A.x), ExactDyadic.Of(t.C.y) - ExactDyadic.Of(t.A.y), ExactDyadic.Of(t.C.z) - ExactDyadic.Of(t.A.z) };
@@ -1488,6 +1497,7 @@ namespace g3
         // counter-clockwise order: from the ray through `from` to the ray through `to`. A half plane for p on an edge.
         static bool sector_at(Vector3d p, Vector3d a, Vector3d b, Vector3d c, int axis, out Vector2d from, out Vector2d to, out bool halfPlane)
         {
+            ++resolveSteps;
             Vector2d P = project(p, axis), A = project(a, axis), B = project(b, axis), C = project(c, axis);
             halfPlane = false;
             if (p.x == a.x && p.y == a.y && p.z == a.z) { from = B; to = C; return true; }
@@ -1511,6 +1521,7 @@ namespace g3
         // The rays from P through U and through V are the same ray (U, V different from P).
         static bool same_ray(Vector2d P, Vector2d U, Vector2d V)
         {
+            ++resolveSteps;
             if (ExactPredicates.Orient2d(P, U, V) != 0)
                 return false;
             // collinear: the same side of P iff the differences have the same sign in a coordinate where one is not 0
@@ -1526,6 +1537,7 @@ namespace g3
         // of Orient2d, and collinear rays of one half plane are the same ray.
         static int compare_rays(Vector2d P, Vector2d U, Vector2d V)
         {
+            ++resolveSteps;
             int hu = (U.y > P.y || (U.y == P.y && U.x > P.x)) ? 0 : 1;
             int hv = (V.y > P.y || (V.y == P.y && V.x > P.x)) ? 0 : 1;
             if (hu != hv)

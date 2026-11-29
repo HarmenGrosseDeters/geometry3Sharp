@@ -821,44 +821,46 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // the best of three of the two queries (the fan centre and the apex) on a tree whose cache is built
-        static double BestSeconds(DMeshAABBTree3 tree, out double wCentre, out double wApex)
+        // the steps of the resolution (ExactWindingCache.ResolveSteps, this thread) of one query on a tree whose cache is built
+        static long Steps(DMeshAABBTree3 tree, Vector3d p, out double w)
         {
-            double best = double.MaxValue;
-            wCentre = wApex = 0;
-            for (int rep = 0; rep < 3; ++rep) {
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                wCentre = tree.WindingNumber(new Vector3d(0, 0, 1));
-                wApex = tree.WindingNumber(new Vector3d(0, 0, -1));
-                sw.Stop();
-                best = Math.Min(best, sw.Elapsed.TotalSeconds);
-            }
-            return best;
+            long before = ExactWindingCache.ResolveSteps;
+            w = tree.WindingNumber(p);
+            return ExactWindingCache.ResolveSteps - before;
         }
 
         [Fact]
         public void DrumWithAVertexOfValence20000_AtTheApexAndTheFanCentre_GrowsLinearly()
         {
             // The resolution of the triangles through the query point was quadratic in k (apex: 3.4 s for k = 20000, fan centre
-            // 158 ms); it is O(k log k) now (67 ms for both queries at k = 20000). No work counter exists in the cache, so the test
-            // asserts the growth, not a time: the best of three of the two queries at k = 20,000 against k = 5,000. A linear or
-            // k log k code gives a ratio of 4 to 5, the quadratic one 16; the limit is 10 (the 5,000 time is taken as at least 1 ms
-            // against timer noise). Both values are checked as well.
-            double[] seconds = new double[2];
+            // 158 ms: one coplanarity pass per plane, the start and end rays matched pairwise); it is O(k log k) now. The test
+            // counts the pairwise and per-triangle tests of the resolution (#1864: a ratio of wall times was flaky under load),
+            // for each query on its own, at k = 20,000 against k = 5,000: k log k gives a ratio of 4.6, the quadratic code 16;
+            // the limit is 6, and the work at k = 20,000 is at most 6 k log2 k. Both values are checked as well.
+            var steps = new long[2, 2];
             int idx = 0;
             foreach (int half in new[] { 2500, 10000 }) {
                 DMesh3 m = Drum(half);
                 var tree = new DMeshAABBTree3(m, true);
                 Assert.True(tree.WindingNumber(new Vector3d(5, 5, 5)) == 0.0);       // (builds the cache)
-                seconds[idx++] = BestSeconds(tree, out double wCentre, out double wApex);
+                Assert.Equal(0L, Steps(tree, new Vector3d(5, 5, 5), out _));          // (off the surface: no resolution)
+                steps[idx, 0] = Steps(tree, new Vector3d(0, 0, 1), out double wCentre);
+                steps[idx, 1] = Steps(tree, new Vector3d(0, 0, -1), out double wApex);
+                idx++;
                 Assert.True(wCentre == 0.5, $"fan centre: {wCentre:R}");
                 double reference = Principal(m, new Vector3d(0, 0, -1));
                 // (the bound: 3 edge angles of 2e-13 / 2 pi for each of the 20000 triangles through the apex, 2e-9; the rounded sum is far closer)
                 Assert.True(Math.Abs(wApex - reference) <= 2e-9, $"apex: {wApex:R} vs {reference:R}");
                 Assert.True(wApex > 0.0 && wApex < 0.25);
             }
-            Output.WriteLine($"k = 5,000: {seconds[0] * 1000:F1} ms, k = 20,000: {seconds[1] * 1000:F1} ms");
-            Assert.True(seconds[1] < 10.0 * Math.Max(seconds[0], 0.001), $"k = 5,000: {seconds[0] * 1000:F1} ms, k = 20,000: {seconds[1] * 1000:F1} ms");
+            string report = $"steps at k = 5,000 / 20,000: fan centre {steps[0, 0]} / {steps[1, 0]}, apex {steps[0, 1]} / {steps[1, 1]}";
+            Output.WriteLine(report);
+            double klogk = 20000 * Math.Log(20000, 2);
+            for (int q = 0; q < 2; ++q) {
+                Assert.True(steps[0, q] >= 5000, report);                             // (every triangle through p is tested)
+                Assert.True(steps[1, q] < 6.0 * steps[0, q], report);
+                Assert.True(steps[1, q] <= 6 * klogk, report);
+            }
         }
 
         // the box [-3, 3]^3 (3 x 3 quads per face) with count doubled or single flat fans through (1, 1, 3), each in another plane
