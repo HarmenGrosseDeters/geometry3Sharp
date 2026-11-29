@@ -195,6 +195,19 @@
      1.215
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 1.758,
+    "ok": true,
+    "runs_s": [
+     1.758,
+     1.757,
+     1.84
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-knot-dense-wrap": [
@@ -392,6 +405,19 @@
      1.522
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 2.039,
+    "ok": true,
+    "runs_s": [
+     2.006,
+     2.039,
+     2.546
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-111959-wrappipe": [
@@ -593,6 +619,19 @@
      17.476
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 24.19,
+    "ok": true,
+    "runs_s": [
+     24.994,
+     24.153,
+     24.19
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-1514905-wrappipe": [
@@ -790,6 +829,19 @@
      11.123
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 16.505,
+    "ok": true,
+    "runs_s": [
+     16.314,
+     16.919,
+     16.505
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-222687-wrappipe": [
@@ -991,6 +1043,19 @@
      24.923
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 32.278,
+    "ok": true,
+    "runs_s": [
+     32.278,
+     31.788,
+     32.902
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-222695-wrappipe": [
@@ -1192,6 +1257,19 @@
      24.857
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 34.139,
+    "ok": true,
+    "runs_s": [
+     34.139,
+     33.85,
+     34.464
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-224108-wrappipe": [
@@ -1393,6 +1471,19 @@
      17.1
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 22.568,
+    "ok": true,
+    "runs_s": [
+     22.568,
+     22.187,
+     22.602
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-39368-wrappipe": [
@@ -1592,6 +1683,19 @@
      13.744
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 19.371,
+    "ok": true,
+    "runs_s": [
+     19.371,
+     19.209,
+     19.436
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-40118-wrappipe": [
@@ -1773,6 +1877,17 @@
      62.124
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 84.041,
+    "ok": true,
+    "runs_s": [
+     84.041
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-49901-wrappipe": [
@@ -1974,6 +2089,19 @@
      17.512
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 24.194,
+    "ok": true,
+    "runs_s": [
+     24.194,
+     24.124,
+     24.362
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-49998-wrappipe": [
@@ -2175,6 +2303,19 @@
      15.936
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 22.086,
+    "ok": true,
+    "runs_s": [
+     22.086,
+     22.43,
+     21.595
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-500097-wrappipe": [
@@ -2376,6 +2517,19 @@
      23.647
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 32.884,
+    "ok": true,
+    "runs_s": [
+     33.318,
+     32.839,
+     32.884
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-500099-wrappipe": [
@@ -2577,6 +2731,19 @@
      19.513
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 25.758,
+    "ok": true,
+    "runs_s": [
+     25.708,
+     25.758,
+     26.179
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-500115-wrappipe": [
@@ -2778,6 +2945,19 @@
      22.475
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 29.658,
+    "ok": true,
+    "runs_s": [
+     29.658,
+     29.952,
+     29.33
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-520646-wrappipe": [
@@ -2979,6 +3159,19 @@
      26.097
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 35.638,
+    "ok": true,
+    "runs_s": [
+     35.835,
+     35.638,
+     34.894
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-535629-wrappipe": [
@@ -3180,6 +3373,19 @@
      26.351
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 35.855,
+    "ok": true,
+    "runs_s": [
+     35.164,
+     36.024,
+     35.855
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-679615-wrappipe": [
@@ -3381,6 +3587,19 @@
      21.033
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 27.288,
+    "ok": true,
+    "runs_s": [
+     28.012,
+     27.038,
+     27.288
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-69261-wrappipe": [
@@ -3582,6 +3801,19 @@
      26.083
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 37.924,
+    "ok": true,
+    "runs_s": [
+     36.313,
+     37.924,
+     38.872
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-78968-wrappipe": [
@@ -3783,6 +4015,19 @@
      35.069
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 42.883,
+    "ok": true,
+    "runs_s": [
+     41.695,
+     43.189,
+     42.883
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-84042-wrappipe": [
@@ -3982,6 +4227,19 @@
      14.476
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 19.787,
+    "ok": true,
+    "runs_s": [
+     19.787,
+     20.608,
+     19.707
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "alphawrap-thingi-860049-wrappipe": [
@@ -4183,6 +4441,19 @@
      38.649
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 52.604,
+    "ok": true,
+    "runs_s": [
+     53.513,
+     52.604,
+     52.524
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-knot-default-union": [
@@ -4380,6 +4651,19 @@
      1.408
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 2.278,
+    "ok": true,
+    "runs_s": [
+     2.638,
+     2.278,
+     2.191
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-knot-dense-union": [
@@ -4577,6 +4861,19 @@
      4.125
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 5.175,
+    "ok": true,
+    "runs_s": [
+     5.282,
+     5.119,
+     5.175
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-1005586-union": [
@@ -4778,6 +5075,19 @@
      37.443
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 43.306,
+    "ok": true,
+    "runs_s": [
+     43.634,
+     43.306,
+     42.226
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-107554-union": [
@@ -4979,6 +5289,19 @@
      16.787
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 20.916,
+    "ok": true,
+    "runs_s": [
+     20.602,
+     20.916,
+     21.196
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-1087141-union": [
@@ -5184,6 +5507,19 @@
      33.615
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 42.489,
+    "ok": true,
+    "runs_s": [
+     42.386,
+     42.96,
+     42.489
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-112798-union": [
@@ -5385,6 +5721,19 @@
      36.93
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 46.132,
+    "ok": true,
+    "runs_s": [
+     46.161,
+     46.132,
+     45.632
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-113906-union": [
@@ -5586,6 +5935,19 @@
      0.105
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 0.127,
+    "ok": true,
+    "runs_s": [
+     0.127,
+     0.124,
+     0.127
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-117959-union": [
@@ -5787,6 +6149,19 @@
      33.448
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 38.951,
+    "ok": true,
+    "runs_s": [
+     38.739,
+     39.481,
+     38.951
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-1368057-union": [
@@ -5988,6 +6363,19 @@
      22.443
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 28.262,
+    "ok": true,
+    "runs_s": [
+     28.262,
+     28.268,
+     27.264
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-42327-union": [
@@ -6189,6 +6577,19 @@
      21.47
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 27.433,
+    "ok": true,
+    "runs_s": [
+     27.419,
+     27.807,
+     27.433
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-498458-union": [
@@ -6386,6 +6787,19 @@
      11.06
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 13.804,
+    "ok": true,
+    "runs_s": [
+     13.947,
+     13.804,
+     13.783
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-519511-union": [
@@ -6583,6 +6997,19 @@
      11.439
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 14.246,
+    "ok": true,
+    "runs_s": [
+     14.099,
+     14.71,
+     14.246
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-55928-difference": [
@@ -6754,6 +7181,17 @@
      378.335
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 473.883,
+    "ok": true,
+    "runs_s": [
+     473.883
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ],
   "boolean-thingi-55928-union": [
@@ -6927,6 +7365,17 @@
      405.184
     ],
     "sha": "c855e5e749179f8e743ea6e4850ae4b365b77ff3"
+   },
+   {
+    "date": "2026-11-29T08:54:48Z",
+    "flags": [],
+    "machine": "AMD EPYC 7763 64-Core Processor",
+    "median_s": 498.566,
+    "ok": true,
+    "runs_s": [
+     498.566
+    ],
+    "sha": "de76f17ccc83cd95a1d362cae8c43cbb2b6f2b9e"
    }
   ]
  },
