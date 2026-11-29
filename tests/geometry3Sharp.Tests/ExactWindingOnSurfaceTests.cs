@@ -832,18 +832,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void DrumWithAVertexOfValence40000_AtTheApexAndTheFanCentre_GrowsLinearly()
+        public void DrumWithAVertexOfValence20000Against2500_AtTheApexAndTheFanCentre_GrowsLinearly()
         {
             // The resolution of the triangles through the query point was quadratic in k (apex: 3.4 s for k = 20000); it is
-            // O(k log k) now. No work counter exists in the cache, so the test asserts the growth of the query time from k = 5,000
-            // to k = 40,000 (#1864: a ratio of best-of-three times flaked under load). Robust to load: the two sizes are measured
+            // O(k log k) now. No work counter exists in the cache, so the test asserts the growth of the query time from k = 2,500
+            // to k = 20,000 (#1864: a ratio of best-of-three times flaked under load). Robust to load: the two sizes are measured
             // alternately, 5 times each, and each takes its minimum (load only adds time, so the minimum is the least disturbed
-            // sample); the step is 8x, where k log k code gives a ratio of about 10 (up to 18 measured with all 4 cores busy) and a
-            // quadratic one 64 or more (114 measured); the limit is 35 (the 5,000 time floored at 2 ms against timer noise). The large size stops early once it is past the limit, so a
-            // quadratic mutant fails in about one query. Both values are checked as well.
+            // sample); the step is 8x, where k log k code gives a ratio of 8 to 14 (also with all 4 cores busy) and quadratic
+            // mutants 61 (grouping by plane by a linear scan) and 53 (an insertion sort of the start rays); the limit is 35 (the
+            // 2,500 time floored at 0.5 ms against timer noise). About 2 s. The rounds stop early only above 100x, far beyond the
+            // limit (it saves the time of a grossly quadratic code; a ratio between 35 and 100 runs all 5 rounds and fails). The
+            // values are checked on the small drum (the reference sum over the triangles through the apex is the slow part).
             var trees = new List<DMeshAABBTree3>();
             var meshes = new List<DMesh3>();
-            foreach (int half in new[] { 2500, 20000 }) {
+            foreach (int half in new[] { 1250, 10000 }) {
                 DMesh3 m = Drum(half);
                 var tree = new DMeshAABBTree3(m, true);
                 Assert.True(tree.WindingNumber(new Vector3d(5, 5, 5)) == 0.0);       // (builds the cache)
@@ -857,17 +859,19 @@ namespace geometry3Sharp.Tests
                     if (s == 0) small = Math.Min(small, t); else large = Math.Min(large, t);
                     if (rep == 0) {
                         Assert.True(wCentre == 0.5, $"fan centre: {wCentre:R}");
-                        double reference = Principal(meshes[s], new Vector3d(0, 0, -1));
-                        // (the bound: 3 edge angles of 2e-13 / 2 pi for each of the 40000 triangles through the apex, 4e-9; the
-                        // rounded sum is far closer)
-                        Assert.True(Math.Abs(wApex - reference) <= 4e-9, $"apex: {wApex:R} vs {reference:R}");
                         Assert.True(wApex > 0.0 && wApex < 0.25);
+                        if (s == 0) {
+                            double reference = Principal(meshes[s], new Vector3d(0, 0, -1));
+                            // (the bound: 3 edge angles of 2e-13 / 2 pi for each of the 2500 triangles through the apex; the
+                            // rounded sum is far closer)
+                            Assert.True(Math.Abs(wApex - reference) <= 1e-9, $"apex: {wApex:R} vs {reference:R}");
+                        }
                     }
                 }
-                if (large > 100.0 * Math.Max(small, 0.002)) break;   // (a quadratic code: no need to wait for more samples)
+                if (large > 100.0 * Math.Max(small, 0.0005)) break;   // (far beyond the limit: no need to wait for more samples)
             }
-            Output.WriteLine($"k = 5,000: {small * 1000:F1} ms, k = 40,000: {large * 1000:F1} ms (minimum of 5, alternating)");
-            Assert.True(large < 35.0 * Math.Max(small, 0.002), $"k = 5,000: {small * 1000:F1} ms, k = 40,000: {large * 1000:F1} ms");
+            Output.WriteLine($"k = 2,500: {small * 1000:F2} ms, k = 20,000: {large * 1000:F2} ms (minimum of 5, alternating)");
+            Assert.True(large < 35.0 * Math.Max(small, 0.0005), $"k = 2,500: {small * 1000:F2} ms, k = 20,000: {large * 1000:F2} ms");
         }
 
         // the box [-3, 3]^3 (3 x 3 quads per face) with count doubled or single flat fans through (1, 1, 3), each in another plane
