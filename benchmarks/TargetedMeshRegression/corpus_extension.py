@@ -1,6 +1,5 @@
-"""Run compact ABC and Objaverse cohorts through the production geometry3Sharp CLI."""
+"""Run the compact ABC cohort through the production geometry3Sharp CLI."""
 import argparse
-import gzip
 import hashlib
 import json
 import math
@@ -19,14 +18,6 @@ ABC = {
     '00000325': 'planar and sharp-edged control',
     '00000684': 'small faces mixed with several curved surface types',
 }
-OBJAVERSE = {
-    '263c5c3fd3ba4770bf580bc1a89c4cc3': 'thin paper geometry with 75 primitives',
-    '02543290444e41a3babfbb894e7d0909': 'room with many surfaces and contact regions',
-    'b3f6c576821c48f18aa292b16d7df01b': 'multipart object with two materials',
-    '37176fdd7c924e56b04c319e1f251cbd': 'scan with open boundaries and degenerate faces',
-    '04d9983ba04242fe99182d4506ea0714': 'open seashell with overlapping regions',
-}
-OBJAVERSE_REV = '556637099bf4fa79ea7b239d0d9c328b8a2e9ac8'
 ABC_MIRROR = 'https://concept-collection.github.io/abc-step-1000/'
 
 
@@ -90,7 +81,6 @@ class Run:
         import cadquery as cq
         self.report['cadquery_version']=cq.__version__
         index={x['id']:x for x in json.loads((self.root/'abc/index.json').read_text())['files']}
-        screen={x['id']:x for x in json.loads((self.root/'abc/screen.json').read_text())}
         for model,feature in ABC.items():
             path=self.root/'abc'/f'{model}.step'
             name=f'ABC-{model}'
@@ -100,7 +90,8 @@ class Run:
             diagonal=source.BoundingBox().DiagonalLength
             shell=cq.Compound.makeCompound(source.Faces())
             entry=dict(id=name,feature=feature,source_url=ABC_MIRROR+index[model]['path'],
-                       step_sha256=file_hash(path),brep=screen[model],resolutions=[])
+                       step_sha256=file_hash(path),brep=dict(faces=len(source.Faces()),volume=source.Volume(),area=source.Area(),
+                                 diag=diagonal),resolutions=[])
             self.report['cases'].append(entry)
             for variant,relative,angle in [('coarse',0.02,0.45),('fine',0.001,0.12)]:
                 fresh=cq.importers.importStep(str(path)).solids().val()
@@ -140,38 +131,10 @@ class Run:
                         entry['repair_volume_relative_error_to_intact_coarse']=abs(after-before)/abs(before)
                 self.snapshot()
 
-    def objaverse(self):
-        metadata=json.load(gzip.open(self.root/'objaverse/metadata.json.gz'))
-        screen={x['uid']:x for x in json.loads((self.root/'objaverse/screen.json').read_text())}
-        for uid,feature in OBJAVERSE.items():
-            record=metadata[uid]
-            path=self.root/'objaverse'/f'{uid}.glb'
-            name=f'OBJ-{uid[:8]}'
-            entry=dict(id=name,asset_uid=uid,name=record['name'],feature=feature,license=record['license'],
-                       author=(record.get('user') or {}).get('displayName'),source_url=record['viewerUrl'],
-                       download_url=f'https://huggingface.co/datasets/allenai/objaverse/resolve/{OBJAVERSE_REV}/glbs/000-000/{uid}.glb',
-                       sha256=file_hash(path),scene={key:val for key,val in screen[uid].items() if key!='info'})
-            self.report['cases'].append(entry)
-            self.run(name,'raw-measure','measure',path)
-            obj=self.work/f'{name}-imported.obj'
-            if self.run(name,'convert','convert',path,obj)['status']!='ok':
-                continue
-            raw=load(obj)
-            fixed=weld(raw)
-            entry['raw_export_stats']=mesh_stats(raw)
-            entry['exact_position_weld_stats']=mesh_stats(fixed)
-            welded=self.work/f'{name}-welded.obj'
-            save(welded,fixed)
-            self.run(name,'welded-measure','measure',welded)
-            for tag,source in [('raw',path),('welded',welded)]:
-                self.run(name,f'{tag}-repair','repair',source,self.work/f'{name}-{tag}-repair.obj')
-            self.run(name,'raw-wrap','wrap',path,self.work/f'{name}-wrap.obj','--relative-alpha',50,'--relative-offset',1500)
-            self.snapshot()
-
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('corpus',choices=['abc','objaverse'])
+    parser.add_argument('corpus',choices=['abc'])
     parser.add_argument('--data',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--dotnet',type=Path,required=True)

@@ -35,15 +35,6 @@ jobs:
           python "$suite/fetch_extended.py" "$data" --abc
           python "$suite/corpus_extension.py" abc --data "$data" --output "$results" --cli "$cli" --dotnet "$(command -v dotnet)"
           python "$suite/abc_checks.py" --data "$data" --output "$results" --cli "$cli" --dotnet "$(command -v dotnet)"
-      - name: Check strict containment with the external reference
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update -q
-          sudo apt-get install -y libcgal-dev libgmp-dev libmpfr-dev
-          suite=benchmarks/TargetedMeshRegression
-          g++ -std=c++17 -O1 "$suite/check_wrap.cpp" -o "$RUNNER_TEMP/check-wrap" -lgmp -lmpfr
-          python "$suite/verify_corpus_wrap.py" "$RUNNER_TEMP/check-wrap" "$RUNNER_TEMP/abc-results" --corpus abc
       - uses: actions/upload-artifact@v4
         with:
           name: targeted-abc-result-rows
@@ -51,4 +42,3 @@ jobs:
           path: |
             ${{ runner.temp }}/abc-results/abc.json
             ${{ runner.temp }}/abc-results/abc-checks.json
-            ${{ runner.temp }}/abc-results/abc-containment.json

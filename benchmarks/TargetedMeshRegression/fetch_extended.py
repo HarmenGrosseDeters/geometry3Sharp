@@ -1,4 +1,4 @@
-"""Fetch the frozen real-mesh inputs at runtime and verify their recorded hashes."""
+"""Fetch the pinned ABC inputs at runtime on a GitHub-hosted runner and verify their recorded hashes."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import gzip
@@ -40,35 +40,18 @@ def fetch(data,asset):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('data',type=Path)
-    parser.add_argument('--abc', action='store_true', help='fetch only ABC on a GitHub-hosted runner')
+    parser.add_argument('--abc', action='store_true', help='kept for compatibility; ABC is the only corpus')
     args=parser.parse_args()
-    if args.abc and os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
-        parser.error('--abc requires a GitHub-hosted runner')
+    if os.getenv('RUNNER_ENVIRONMENT') != 'github-hosted':
+        parser.error('the ABC inputs are fetched only on a GitHub-hosted runner')
     data=args.data.resolve()
     data.mkdir(parents=True,exist_ok=True)
     manifest=json.loads(MANIFEST.read_text())
-    assets = [a for a in manifest['assets'] if a['path'].startswith('abc/') == args.abc]
+    assets = [a for a in manifest['assets'] if a['path'].startswith('abc/')]
     with ThreadPoolExecutor(max_workers=6) as executor:
         list(executor.map(lambda asset:fetch(data,asset),assets))
-    if args.abc:
-        json_write(data/'abc/index.json',{'files':manifest['abc_index']})
-        json_write(data/'abc/screen.json',manifest['screens']['abc'])
-        print(f'Verified {len(assets)} ABC inputs')
-        return
-    json_write(data/'objaverse/screen.json',manifest['screens']['objaverse'])
-    repo=data/'thingiCSG'
-    pin=manifest['thingicsg']
-    if not (repo/'.git').exists():
-        subprocess.run(['git','init',str(repo)],check=True)
-        subprocess.run(['git','-C',str(repo),'fetch','--depth','1',pin['url'],pin['commit']],check=True)
-        subprocess.run(['git','-C',str(repo),'checkout','--detach','FETCH_HEAD'],check=True)
-    actual=subprocess.check_output(['git','-C',str(repo),'rev-parse','HEAD'],text=True).strip()
-    modified=subprocess.check_output(['git','-C',str(repo),'status','--porcelain','--untracked-files=no'],text=True)
-    if modified.strip():
-        raise ValueError('ThingiCSG checkout has modified tracked files')
-    if actual!=pin['commit']:
-        raise ValueError(f'thingiCSG revision {actual} differs from requested {pin["commit"]}')
-    print(f'Verified {len(assets)} inputs and ThingiCSG {actual}')
+    json_write(data/'abc/index.json',{'files':manifest['abc_index']})
+    print(f'Verified {len(assets)} ABC inputs')
 
 
 if __name__=='__main__':

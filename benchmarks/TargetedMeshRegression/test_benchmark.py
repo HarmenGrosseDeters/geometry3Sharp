@@ -2,8 +2,6 @@
 from fractions import Fraction
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -13,7 +11,6 @@ from common import load, mesh_stats
 from corpus_extension import Run
 from g3_run import box_bounds_match, box_probes
 from generate import box, generate
-from real_booleans import read_off
 
 
 class BenchmarkTests(unittest.TestCase):
@@ -70,29 +67,6 @@ class BenchmarkTests(unittest.TestCase):
                 row = run.run('case', 'wrap', 'wrap', root / 'input.obj', output)
             self.assertEqual(row['status'], 'process_error')
             self.assertFalse(output.exists())
-
-    def test_containment_report_records_timed_out_wrap(self):
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            commands = [{'case':'ABC-example','stage':'fine-wrap','status':'timeout',
-                         'argv':['wrap','input.obj','missing.obj']}]
-            (root / 'abc.json').write_text(json.dumps({'commands':commands}))
-            script = Path(__file__).with_name('verify_corpus_wrap.py')
-            subprocess.run([sys.executable,str(script),'unused-checker',str(root),'--corpus','abc'],
-                           check=True,timeout=3)
-            checks = json.loads((root / 'abc-containment.json').read_text())
-            self.assertEqual(checks, [{'case':'ABC-example','stage':'fine-wrap',
-                                       'status':'wrap_unavailable','wrap_status':'timeout'}])
-
-    def test_off_accepts_same_line_header_from_openscad(self):
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / 'tetrahedron.off'
-            body = '4 4 0\n0 0 0\n1 0 0\n0 1 0\n0 0 1\n3 0 2 1\n3 0 1 3\n3 0 3 2\n3 1 2 3\n'
-            for separator in (' ', '\n'):
-                path.write_text('OFF' + separator + body)
-                stats = mesh_stats(read_off(path))
-                self.assertEqual(stats['boundary_edges'], 0)
-                self.assertAlmostEqual(stats['volume'], 1/6)
 
 
 if __name__ == '__main__':

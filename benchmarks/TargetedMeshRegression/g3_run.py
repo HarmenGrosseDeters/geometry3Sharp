@@ -308,17 +308,6 @@ class Benchmark:
                                       and reimport['volume_error'] <= abs(expected)*1e-6
                                       else 'roundtrip_geometry_loss')
 
-    def thingi(self):
-        for id in ('356074','996816','101633'):
-            path = self.args.thingi/f'{id}.stl'
-            if not path.exists():
-                continue
-            for command,options in [('wrap',('--relative-alpha',50,'--relative-offset',1500)),('repair',())]:
-                out = self.path(f'T{id}-{command}')
-                self.run(f'T{id}',command,command,path,out,*options,output=out,
-                         timeout=self.args.thingi_timeout)
-                self.checkpoint()
-
 
 if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
@@ -331,12 +320,8 @@ if __name__=='__main__':
     parser.add_argument('--transition',action='store_true')
     parser.add_argument('--case',action='append',default=[])
     parser.add_argument('--job',action='append',nargs=2,metavar=('CASE','CONFIG'),default=[])
-    parser.add_argument('--thingi',type=Path)
-    parser.add_argument('--thingi-timeout',type=int,default=25)
-    parser.add_argument('--only',choices=['wrap','repair','boolean','pipeline','import','thingi'])
+    parser.add_argument('--only',choices=['wrap','repair','boolean','pipeline','import'])
     args = parser.parse_args()
-    if args.only=='thingi' and not args.thingi:
-        parser.error('--only thingi requires --thingi with the input directory')
     args.job = {tuple(job) for job in args.job}
     bench = Benchmark(args)
     cases = json.loads((bench.fixtures/'manifest.json').read_text())['cases']
@@ -358,7 +343,5 @@ if __name__=='__main__':
             bench.checkpoint()
     if args.only in (None,'boolean'):
         bench.export()
-    if args.thingi and args.only in (None,'thingi'):
-        bench.thingi()
     bench.checkpoint()
     print(Counter(row['status'] for row in bench.rows))
