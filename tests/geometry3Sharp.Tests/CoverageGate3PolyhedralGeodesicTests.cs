@@ -31,11 +31,10 @@ namespace geometry3Sharp.Tests
             var m = Strip();
             var g = new PolyhedralGeodesicDistance(m);
             var st = g.Compute(new[] { 31 });
-            Assert.True(st == PolyhedralGeodesicStatus.WindowLimit || st == PolyhedralGeodesicStatus.PartiallyReached || st == PolyhedralGeodesicStatus.Ok, st.ToString());
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, st);
             var r = g.TracePath(28);
-            if (st == PolyhedralGeodesicStatus.WindowLimit) { Assert.Equal(PolyhedralGeodesicPathStatus.NotComputed, r.Status); Assert.Empty(r.Points); }
-            else if (r.Status == PolyhedralGeodesicPathStatus.TraceFailed) { Assert.Equal(0, r.Length); Assert.NotEmpty(r.Points); Assert.Equal(28, r.Points[0].Vertex); }
-            else Assert.Equal(PolyhedralGeodesicPathStatus.Ok, r.Status);
+            Assert.Equal(PolyhedralGeodesicPathStatus.NotComputed, r.Status);
+            Assert.Empty(r.Points);
         }
 
         // The walk of a trace that meets a vertex without a record (the branch a partially reached run took: Walk's default case, then
