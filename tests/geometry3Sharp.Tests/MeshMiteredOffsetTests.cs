@@ -1571,12 +1571,17 @@ namespace geometry3Sharp.Tests
             if (miterLimit == 1.0) Assert.True(vr < vo * (1 - 1e-6), $"{vr} vs {vo}");
         }
 
-        [Fact]
-        public void WedgesAroundOneEdge_NonManifoldEdge_MatchTheUnionOfThePerWedgeOracles()
+        [Theory]
+        [InlineData("0 50 110 175 230 300")]     // three solids, all gaps below 180 degrees
+        [InlineData("0 50 110 175")]             // two solids, an exterior gap of 185 degrees
+        [InlineData("20 60 75 120")]             // two solids with a narrow gap and one of 260 degrees
+        [InlineData("0 30 40 70 200 240")]       // three solids, one gap of 130 degrees and one of 120
+        public void WedgesAroundOneEdge_NonManifoldEdge_MatchTheUnionOfThePerWedgeOracles(string angles)
         {
-            // three convex wedge solids meet only along the z axis edge (0,0,0)-(0,0,1), at uneven angles: the edge has six
-            // faces, so the umbrellas and the radial order of its sectors decide the result
-            double[][] sectors = { new[] { 0.0, 50.0 }, new[] { 110.0, 175.0 }, new[] { 230.0, 300.0 } };
+            // convex wedge solids meet only along the z axis edge (0,0,0)-(0,0,1), at uneven angles: the edge has two faces
+            // per solid, so the umbrellas, the radial order of its faces and the sectors over 180 degrees decide the result
+            double[] a = angles.Split(' ').Select(s => double.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            var sectors = Enumerable.Range(0, a.Length / 2).Select(i => new[] { a[2 * i], a[2 * i + 1] }).ToArray();
             var wedgePlanes = new List<List<(Vector3d n, double b)>>();
             var all = new DMesh3();
             var editor = new MeshEditor(all);
@@ -1610,7 +1615,12 @@ namespace geometry3Sharp.Tests
             AssertClean(outward.Result, "wedges outward");
             var o = wedgePlanes.Select(hs => ConvexPolytopeOracle.Shifted(hs, d)).ToList();
             double vol(params List<(Vector3d n, double b)>[] sets) => ConvexPolytopeOracle.Volume(ConvexPolytopeOracle.Faces(sets.SelectMany(x => x)));
-            double vout = vol(o[0]) + vol(o[1]) + vol(o[2]) - vol(o[0], o[1]) - vol(o[0], o[2]) - vol(o[1], o[2]) + vol(o[0], o[1], o[2]);
+            // inclusion-exclusion over the subsets of the wedges
+            double vout = 0;
+            for (int mask = 1; mask < (1 << o.Count); ++mask) {
+                var sets = Enumerable.Range(0, o.Count).Where(i => (mask & (1 << i)) != 0).Select(i => o[i]).ToArray();
+                vout += (sets.Length % 2 == 1 ? 1 : -1) * vol(sets);
+            }
             Assert.True(Math.Abs(Volume(outward.Result) - vout) <= 1e-4 * Invariance.Area(outward.Result), $"outward {Volume(outward.Result):R} vs {vout:R}");
         }
 
