@@ -64,6 +64,13 @@ namespace Meshing2Acceptance
                         result = mesher.Refine(initial.Mesh, perTri);
                     }
                 }
+            } else if (System.Environment.GetEnvironmentVariable("G3_PROBE_TWOSTAGE") != null && mesher.MaxAngle != null) {
+                // PROBE: refine at the minimum angle first (and relocate), then refine that mesh again with the maximum angle
+                double? max = mesher.MaxAngle;
+                mesher.MaxAngle = null;
+                var first = mesher.Compute(ConstrainedDelaunayMesh2Candidate.Convert(input));
+                mesher.MaxAngle = max;
+                result = first.Mesh == null ? first : mesher.Refine(first.Mesh);
             } else {
                 result = mesher.Compute(ConstrainedDelaunayMesh2Candidate.Convert(input));
             }
