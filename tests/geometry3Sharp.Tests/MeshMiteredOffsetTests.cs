@@ -1683,6 +1683,50 @@ namespace geometry3Sharp.Tests
             refused(needle, MeshMiteredOffset.OffsetModes.DoubleSided, MeshMiteredOffset.OffsetStatus.InvalidInput, "all triangles are degenerate or too thin");
         }
 
+        [Theory]
+        [InlineData(1.0)] [InlineData(1.2)] [InlineData(1.4142135623730951)] [InlineData(1.5)] [InlineData(1.7320421473148394)] [InlineData(1.7320508075688772)] [InlineData(4.0)]
+        public void ClampedBoxes_MatchTheShiftedFacesCutByEdgeAndCornerBevels(double miterLimit)
+        {
+            // The bevel of a box: an edge whose miter (sqrt 2 d) exceeds MiterLimit * d is cut by the plane along the bisector of
+            // its two face normals at MiterLimit * d from the edge; a corner (miter sqrt 3 d) by the plane along its mean normal at
+            // MiterLimit * d from the vertex. So the clamped offset is one convex polytope: the shifted faces cut by those 12 + 8
+            // planes. At the boundary (MiterLimit = sqrt 2 for the edges, sqrt 3 for the corners) nothing is cut: the corners
+            // stay exact (the volume alone would not show a cap of a few 1e-5 d). (mutation shards mitered-offset-4 and -5)
+            // The oracle's clipper needs generic planes: boxes of unequal sides (a cube puts bevel planes through vertices), and a
+            // bevel plane only where it cuts (edges below sqrt 2, corners below sqrt 3; at the limit it would only touch). A corner
+            // within 1e-5 of the limit is not capped (sqrt 3 (1 - 5e-6) keeps its exact corners).
+            double d = 0.1;
+            foreach (var (lo, hi) in new[] { (Vector3d.Zero, new Vector3d(1, 0.7, 1.3)), (new Vector3d(-0.3, 0.2, 0.5), new Vector3d(0.9, 0.75, 1.4)) }) {
+                var op = new MeshMiteredOffset { Mesh = Box(lo, hi), Distance = d, MiterLimit = miterLimit };
+                Assert.True(op.Compute(), op.Error);
+                AssertClean(op.Result, "box " + miterLimit);
+                Vector3d corner(Vector3d n) => new Vector3d(n.x > 0 ? hi.x : lo.x, n.y > 0 ? hi.y : lo.y, n.z > 0 ? hi.z : lo.z);
+                Vector3d[] ns = { Vector3d.AxisX, -Vector3d.AxisX, Vector3d.AxisY, -Vector3d.AxisY, Vector3d.AxisZ, -Vector3d.AxisZ };
+                var hs = ns.Select(n => (n, n.Dot(corner(n)) + d)).ToList();
+                for (int i = 0; i < 6; ++i)
+                    for (int j = i + 1; j < 6; ++j)
+                        if (ns[i].Dot(ns[j]) == 0 && miterLimit < Math.Sqrt(2) - 1e-12) {
+                            Vector3d m = (ns[i] + ns[j]).Normalized;
+                            hs.Add((m, m.Dot(corner(ns[i] + ns[j])) + miterLimit * d));
+                        }
+                foreach (int sx in new[] { 1, -1 })
+                    foreach (int sy in new[] { 1, -1 })
+                        foreach (int sz in new[] { 1, -1 })
+                            if (miterLimit * (1 + 1e-5) < Math.Sqrt(3)) {
+                                Vector3d m = new Vector3d(sx, sy, sz).Normalized;
+                                hs.Add((m, m.Dot(corner(m)) + miterLimit * d));
+                            }
+                var oracle = ConvexPolytopeOracle.Faces(hs);
+                double vo = ConvexPolytopeOracle.Volume(oracle);
+                Assert.True(Math.Abs(Volume(op.Result) - vo) <= 1e-9 * vo, $"MiterLimit {miterLimit}: volume {Volume(op.Result):R}, oracle {vo:R}");
+                var rv = op.Result.Vertices().ToList();
+                foreach (var q in rv)
+                    Assert.True(Math.Abs(hs.Max(h => h.Item1.Dot(q) - h.Item2)) <= 1e-9, $"MiterLimit {miterLimit}: {q} off the oracle's boundary");
+                foreach (var p in ConvexPolytopeOracle.Vertices(oracle))
+                    Assert.True(rv.Any(q => (q - p).Length <= 1e-9), $"MiterLimit {miterLimit}: oracle corner {p} missing");
+            }
+        }
+
         [Fact]
         public void SimultaneousSpikeClamp_AsymmetricTwoSpikePyramid_BoundsAllObliqueApices()
         {
