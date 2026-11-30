@@ -1545,7 +1545,8 @@ namespace geometry3Sharp.Tests
         public void ConvexPolytopes_ClampedOutward_LiesBetweenTheEuclideanAndTheUnclampedOffset(int seed, int k, double miterLimit)
         {
             // a clamped corner or crease is cut by a bevel: the result lies inside the unclamped oracle, contains every point
-            // within (slightly less than) d of the polytope, and differs from the oracle where the miter is longer than the limit
+            // within (slightly less than) d of the polytope, and lacks every oracle corner whose miter (its distance from the
+            // input vertex it comes from) is longer than the limit; each case has such corners
             var (mesh, planes) = RandomPolytope(seed, k, 0.5);
             double d = 0.09;
             var op = new MeshMiteredOffset { Mesh = mesh, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = miterLimit };
@@ -1567,8 +1568,16 @@ namespace geometry3Sharp.Tests
             }
             double vr = Volume(op.Result), vo = ConvexPolytopeOracle.Volume(oracle);
             Assert.True(vr <= vo + 1e-4 * Invariance.Area(op.Result));
-            // every miter longer than the limit is bevelled, so with the limit 1 (all corners) the volume is smaller
-            if (miterLimit == 1.0) Assert.True(vr < vo * (1 - 1e-6), $"{vr} vs {vo}");
+            var rv = op.Result.Vertices().ToList();
+            int clamped = 0;
+            foreach (var p in ConvexPolytopeOracle.Vertices(oracle)) {
+                double miter = input.Min(v => (p - v).Length) / d;
+                if (miter > miterLimit * 1.01) {
+                    clamped++;
+                    Assert.False(rv.Any(q => (q - p).Length <= 1e-4), $"corner {p} with miter {miter:F3} d is not bevelled at the limit {miterLimit}");
+                }
+            }
+            Assert.True(clamped > 0, "no corner exceeds the limit " + miterLimit);
         }
 
         [Theory]
@@ -1628,6 +1637,8 @@ namespace geometry3Sharp.Tests
             if (allGapsBelowPi)
                 Assert.True(Math.Abs(vr - vout) <= tolV, $"outward {vr:R} vs {vout:R}");
             else
+                // (pins the current per-sector miter of a gap over 180 degrees, 0.15 to 1.7 % below the union here; which of the
+                // two is intended is open with the owner, #1951)
                 Assert.True(vr <= vout + tolV && vr < vout - 1e-3, $"outward {vr:R} vs {vout:R}");
             // sampled: every point within 0.98 d of the input is in the result, and the result lies in the union
             var inputTree = new DMeshAABBTree3(all, true);
@@ -1650,6 +1661,7 @@ namespace geometry3Sharp.Tests
             {
                 var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = 0.1 };
                 Assert.True(op.Compute(), mode + ": " + op.Error);
+                AssertClean(op.Result, mode + " count");
                 return op.PolyhedraCount;
             }
             DMesh3 cube = Box(Vector3d.Zero, Vector3d.One);
@@ -1692,6 +1704,9 @@ namespace geometry3Sharp.Tests
             // MiterLimit * d from the vertex. So the clamped offset is one convex polytope: the shifted faces cut by those 12 + 8
             // planes. At the boundary (MiterLimit = sqrt 2 for the edges, sqrt 3 for the corners) nothing is cut: the corners
             // stay exact (the volume alone would not show a cap of a few 1e-5 d). (mutation shards mitered-offset-4 and -5)
+            // The tolerance is 1e-9 although SafeRounding is on: the rounding only edits a result that is not clean as rounded
+            // (near-degenerate features), and these boxes have none, so the vertices are the exact intersections rounded to
+            // doubles (they agree with the oracle to about 1e-14); an edit would make the check fail, not pass wrongly.
             // The oracle's clipper needs generic planes: boxes of unequal sides (a cube puts bevel planes through vertices), and a
             // bevel plane only where it cuts (edges below sqrt 2, corners below sqrt 3; at the limit it would only touch). A corner
             // within 1e-5 of the limit is not capped (sqrt 3 (1 - 5e-6) keeps its exact corners).

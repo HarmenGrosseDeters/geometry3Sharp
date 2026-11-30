@@ -8,10 +8,16 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// Test oracle: a bounded convex polytope given as an intersection of half-spaces n . x &lt;= b, built by clipping a box
     /// face by face (Sutherland-Hodgman per face, plus the cap polygon of each cut). Independent of the library's offset and
-    /// boolean code; double precision, for generic planes (no vertex on a cutting plane).
+    /// boolean code; double precision. Exactly repeated planes are dropped, and a vertex within OnPlane of a cutting plane
+    /// counts as on it (kept, and a corner of the cap), so planes through vertices (touching bevels, symmetric boxes) are
+    /// handled; a cut that leaves no consistent cap (fewer than three distinct points on a plane that does cut) throws.
+    /// Unit scale only: the tolerances (1e-12 to 1e-9) are absolute, for coordinates of order 1.
     /// </summary>
     public static class ConvexPolytopeOracle
     {
+        /// <summary> the distance within which a vertex counts as on a cutting plane </summary>
+        public const double OnPlane = 1e-12;
+
         /// <summary> the faces (outward counter-clockwise loops) of the intersection of the half-spaces with the box [-r, r]^3 </summary>
         public static List<List<Vector3d>> Faces(IEnumerable<(Vector3d n, double b)> halfSpaces, double r = 100)
         {
@@ -22,24 +28,39 @@ namespace geometry3Sharp.Tests
             int[][] quads = { new[] { 0, 3, 2, 1 }, new[] { 4, 5, 6, 7 }, new[] { 0, 1, 5, 4 }, new[] { 2, 3, 7, 6 }, new[] { 1, 2, 6, 5 }, new[] { 0, 4, 7, 3 } };
             foreach (var q in quads)
                 faces.Add(q.Select(i => c[i]).ToList());
+            var seen = new List<(Vector3d n, double b)>();
             foreach (var (n, b) in halfSpaces) {
+                if (seen.Any(h => (h.n - n).Length <= 1e-12 && Math.Abs(h.b - b) <= 1e-12))
+                    continue;                                   // (the same half-space again)
+                seen.Add((n, b));
+                double side(Vector3d x) { double s = n.Dot(x) - b; return Math.Abs(s) <= OnPlane ? 0 : s; }
+                bool cuts = faces.Any(f => f.Any(x => side(x) > 0));
                 var next = new List<List<Vector3d>>();
                 var cut = new List<Vector3d>();
                 foreach (var f in faces) {
                     var g = new List<Vector3d>();
                     for (int i = 0; i < f.Count; ++i) {
                         Vector3d p = f[i], q = f[(i + 1) % f.Count];
-                        double sp = n.Dot(p) - b, sq = n.Dot(q) - b;
+                        double sp = side(p), sq = side(q);
                         if (sp <= 0) g.Add(p);
+                        if (sp == 0) cut.Add(p);
                         if ((sp < 0 && sq > 0) || (sp > 0 && sq < 0)) {
                             Vector3d x = p + (sp / (sp - sq)) * (q - p);
                             g.Add(x);
                             cut.Add(x);
                         }
                     }
-                    if (g.Count >= 3) next.Add(g);
+                    // (a face that only touches the plane keeps its points; drop repeats of the same point)
+                    var gd = new List<Vector3d>();
+                    foreach (var x in g)
+                        if (gd.Count == 0 || (x - gd[gd.Count - 1]).Length > 1e-12) gd.Add(x);
+                    if (gd.Count > 1 && (gd[0] - gd[gd.Count - 1]).Length <= 1e-12) gd.RemoveAt(gd.Count - 1);
+                    if (gd.Count >= 3) next.Add(gd);
                 }
-                if (cut.Count >= 3) {
+                cut = cut.Aggregate(new List<Vector3d>(), (acc, x) => { if (!acc.Any(y => (y - x).Length <= 1e-12)) acc.Add(x); return acc; });
+                if (cuts && cut.Count < 3)
+                    throw new ArgumentException($"plane {n} . x <= {b} cuts, but leaves no cap: not a consistent convex cut");
+                if (cuts && cut.Count >= 3) {
                     // the cap: the cut points ordered counter-clockwise around n (outward)
                     Vector3d ctr = Vector3d.Zero;
                     foreach (var x in cut) ctr += x;
