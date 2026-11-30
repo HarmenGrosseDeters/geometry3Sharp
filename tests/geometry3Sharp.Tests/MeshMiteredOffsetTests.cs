@@ -1572,14 +1572,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData("0 50 110 175 230 300")]     // three solids, all gaps below 180 degrees
-        [InlineData("0 50 110 175")]             // two solids, an exterior gap of 185 degrees
-        [InlineData("20 60 75 120")]             // two solids with a narrow gap and one of 260 degrees
-        [InlineData("0 30 40 70 200 240")]       // three solids, one gap of 130 degrees and one of 120
-        public void WedgesAroundOneEdge_NonManifoldEdge_MatchTheUnionOfThePerWedgeOracles(string angles)
+        [InlineData("0 50 110 175 230 300", true)]     // three solids, all gaps below 180 degrees
+        [InlineData("0 30 40 70 200 240", true)]       // three solids, gaps of 10, 130 and 120 degrees
+        [InlineData("0 50 110 175", false)]            // two solids, an exterior gap of 185 degrees
+        [InlineData("20 60 75 120", false)]            // two solids with a narrow gap and one of 260 degrees
+        public void WedgesAroundOneEdge_NonManifoldEdge_MatchTheUnionOfThePerWedgeOracles(string angles, bool allGapsBelowPi)
         {
             // convex wedge solids meet only along the z axis edge (0,0,0)-(0,0,1), at uneven angles: the edge has two faces
-            // per solid, so the umbrellas, the radial order of its faces and the sectors over 180 degrees decide the result
+            // per solid, so the umbrellas, the radial order of its faces and the sectors over 180 degrees decide the result.
+            // With every exterior gap below 180 degrees the offset is the union of the per-wedge offsets. A gap over 180 degrees
+            // is mitered between the two faces that bound it, which cuts off the miter spikes of the wedges' own sharp edges
+            // that point into it (beyond d from the input): there the result lies between the Euclidean offset and the union.
             double[] a = angles.Split(' ').Select(s => double.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
             var sectors = Enumerable.Range(0, a.Length / 2).Select(i => new[] { a[2 * i], a[2 * i + 1] }).ToArray();
             var wedgePlanes = new List<List<(Vector3d n, double b)>>();
@@ -1621,7 +1624,63 @@ namespace geometry3Sharp.Tests
                 var sets = Enumerable.Range(0, o.Count).Where(i => (mask & (1 << i)) != 0).Select(i => o[i]).ToArray();
                 vout += (sets.Length % 2 == 1 ? 1 : -1) * vol(sets);
             }
-            Assert.True(Math.Abs(Volume(outward.Result) - vout) <= 1e-4 * Invariance.Area(outward.Result), $"outward {Volume(outward.Result):R} vs {vout:R}");
+            double vr = Volume(outward.Result), tolV = 1e-4 * Invariance.Area(outward.Result);
+            if (allGapsBelowPi)
+                Assert.True(Math.Abs(vr - vout) <= tolV, $"outward {vr:R} vs {vout:R}");
+            else
+                Assert.True(vr <= vout + tolV && vr < vout - 1e-3, $"outward {vr:R} vs {vout:R}");
+            // sampled: every point within 0.98 d of the input is in the result, and the result lies in the union
+            var inputTree = new DMeshAABBTree3(all, true);
+            var resultTree = new DMeshAABBTree3(outward.Result, true);
+            var rnd = new Random(7);
+            for (int i = 0; i < 4000; ++i) {
+                var p = new Vector3d(rnd.NextDouble() * 0.8 - 0.4, rnd.NextDouble() * 0.8 - 0.4, rnd.NextDouble() * 1.4 - 0.2);
+                bool inside = resultTree.WindingNumber(p) > 0.5;
+                inputTree.FindNearestTriangleByClosestPoint(p, out double dist);
+                if (dist < 0.98 * d || inputTree.WindingNumber(p) > 0.5) Assert.True(inside, $"{p}: within d of the input, not in the result");
+                if (!o.Any(hs => hs.All(h => h.n.Dot(p) <= h.b + 1e-4))) Assert.False(inside, $"{p}: in the result, outside every wedge offset");
+            }
+        }
+
+        [Fact]
+        public void PolyhedraCount_CountsEveryEmittedPolyhedron_AndRefusalsNameTheirReason()
+        {
+            // (mutation shard mitered-offset-2: the count and these messages were unchecked)
+            int count(DMesh3 m, MeshMiteredOffset.OffsetModes mode)
+            {
+                var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = 0.1 };
+                Assert.True(op.Compute(), mode + ": " + op.Error);
+                return op.PolyhedraCount;
+            }
+            DMesh3 cube = Box(Vector3d.Zero, Vector3d.One);
+            Assert.Equal(12 + 12 + 8, count(cube, MeshMiteredOffset.OffsetModes.Outward));      // a prism per triangle, a wedge per convex edge, a corner per vertex
+            Assert.Equal(12, count(cube, MeshMiteredOffset.OffsetModes.Inward));               // the inward prisms only (no reflex edge)
+            Assert.Equal(24 + 12 + 8, count(cube, MeshMiteredOffset.OffsetModes.DoubleSided));  // prisms on both sides, outer wedges and corners
+            Assert.Equal(20 + 17 + 12, count(LShapeSolid(), MeshMiteredOffset.OffsetModes.Outward)); // 17 convex edges, 12 vertices
+            Assert.Equal(20 + 1, count(LShapeSolid(), MeshMiteredOffset.OffsetModes.Inward));        // the one concave edge gets an inward wedge
+            Assert.Equal(4, count(OpenFlatPlate(0, 1, 0, 1, 0), MeshMiteredOffset.OffsetModes.DoubleSided));
+            Assert.Equal(8 + 1, count(OpenLBracket(), MeshMiteredOffset.OffsetModes.DoubleSided));   // the wedge on the outer side of the fold
+            Assert.Equal(20 + 8 + 4, count(OpenTopBox(), MeshMiteredOffset.OffsetModes.DoubleSided)); // 8 creases, 4 closed corners
+            DMesh3 touching = Box(Vector3d.Zero, Vector3d.One);
+            new MeshEditor(touching).AppendMesh(Box(new Vector3d(1, 1, 0), new Vector3d(2, 2, 1)));
+            Assert.Equal(2 * 32 - 2, count(touching, MeshMiteredOffset.OffsetModes.Outward));   // the shared edge's sectors are under 180 degrees: no wedge there
+            Assert.Equal(24, count(touching, MeshMiteredOffset.OffsetModes.Inward));
+
+            void refused(DMesh3 m, MeshMiteredOffset.OffsetModes mode, MeshMiteredOffset.OffsetStatus status, string phrase)
+            {
+                var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = 0.1 };
+                Assert.False(op.Compute());
+                Assert.Equal(status, op.Status);
+                Assert.Contains(phrase, op.Error);
+                Assert.Equal(0, op.PolyhedraCount);
+            }
+            refused(OpenLBracket(), MeshMiteredOffset.OffsetModes.Outward, MeshMiteredOffset.OffsetStatus.NotClosed, "closed in the winding sense");
+            DMesh3 flipped = Box(Vector3d.Zero, Vector3d.One);
+            flipped.ReverseOrientation();
+            refused(flipped, MeshMiteredOffset.OffsetModes.Inward, MeshMiteredOffset.OffsetStatus.InsideOut, "negative signed volume");
+            var needle = new DMesh3();
+            needle.AppendTriangle(needle.AppendVertex(Vector3d.Zero), needle.AppendVertex(new Vector3d(1, 0, 0)), needle.AppendVertex(new Vector3d(0.5, 1e-14, 0)));
+            refused(needle, MeshMiteredOffset.OffsetModes.DoubleSided, MeshMiteredOffset.OffsetStatus.InvalidInput, "all triangles are degenerate or too thin");
         }
 
         [Fact]
@@ -2097,7 +2156,7 @@ namespace geometry3Sharp.Tests
             Assert.False(opTinySafe.RoundingClean);
             Assert.Null(opTinySafe.Result);
 
-            var opTinyExact = new MeshMiteredOffset { Mesh = rotCube, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = dTiny };
+            var opTinyExact = new MeshMiteredOffset { Mesh = rotCube, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = dTiny, SafeRounding = false };
             Assert.True(opTinyExact.Compute(), opTinyExact.Error);
             VertexDistanceRange(opTinyExact.Result, rotCube, out double minExact, out double maxExact);
             Assert.True(minExact >= 0.89 * dTiny, $"exact minD={minExact:E3}");
