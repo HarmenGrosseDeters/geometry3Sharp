@@ -2213,16 +2213,19 @@ namespace gs
                 }
                 if (open || !(area > 0))
                     continue;
-                // the signed volume about the component's own centre (accurate far from the origin)
-                Vector3d c = cb.Center, a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
-                double v = 0;
-                foreach (int t in comp.Indices) {
+                // numerically zero volume (MeshRoundingRepair.numerically_zero_volume, the rule of #1067): 2 |V| / area below one unit in the last
+                // place of the component's largest coordinate, decided exactly; the sums relative to the component's first vertex, as there
+                var list = new List<int>(comp.Indices);
+                Vector3d o = m.GetVertex(m.GetTriangle(list[0]).a), a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
+                double sum = 0, volume = 0, tripleNorms = 0, largest = 0;
+                foreach (int t in list) {
                     m.GetTriVertices(t, ref a, ref b, ref d);
-                    v += (a - c).Dot((b - c).Cross(d - c));
+                    sum += 0.5 * (b - a).Cross(d - a).Length;
+                    volume += (a - o).Dot((b - o).Cross(d - o)) / 6;
+                    tripleNorms += (a - o).Length * (b - o).Length * (d - o).Length;
+                    largest = Math.Max(largest, Math.Max(a.MaxAbs, Math.Max(b.MaxAbs, d.MaxAbs)));
                 }
-                v = Math.Abs(v) / 6;
-                double bound = ThinComponentBound(cb);
-                if (bound >= 0 && bound < double.PositiveInfinity && 2 * v / area <= bound) {
+                if (MeshRoundingRepair.numerically_zero_volume(m, list, volume, sum, largest, tripleNorms)) {
                     drop.AddRange(comp.Indices);
                     removed++;
                     removedArea += area;
