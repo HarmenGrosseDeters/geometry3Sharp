@@ -851,7 +851,7 @@ namespace g3
                 while (true) {
                     if (segments.Count == 0 && triangles.Count == 0) {
                         // the second phase: every triangle again, now also judged by the maximum angle
-                        if (hasMax && !maxPhase) { maxPhase = true; sweepStart = k.VertexCount; QueueAll(); continue; }
+                        if (hasMax && !maxPhase) { maxPhase = true; if (ProbeRelax > 0) for (int pass = 0; pass < ProbeRelax; ++pass) if (RelaxMaxAngle() == 0) break; sweepStart = k.VertexCount; QueueAll(); continue; }
                         // On the grid a refusal is not final: a split point or circumcentre refused because a constraint crossed its pixel
                         // becomes valid when that constraint is split and its pieces bend away (found by the grid fuzz test). When the
                         // queues drain after a sweep that inserted vertices, the refusals are dropped and everything is looked at again;
@@ -1443,6 +1443,69 @@ namespace g3
 
             readonly List<int> odtStar = new List<int>(16);
             readonly List<(double ux, double uy, double wx, double wy)> odtOffsets = new List<(double, double, double, double)>(16);
+
+            // ---- PROBE: relocation that lowers the star's largest angle (Erten-Ungor Algorithm 2 / MeshImp Relocation, as a probe)
+            internal static readonly int ProbeRelax = int.Parse(Environment.GetEnvironmentVariable("G3_PROBE_RELAX") ?? "0");
+            static double StarMaxAngleCos(Vector2d p, List<int> star, DelaunayKernel2 k)
+            {
+                // the smallest cosine over all corners of the star's triangles with v at p: the largest angle has the smallest cosine
+                double minCos = 1;
+                foreach (int e in star) {
+                    var u = k.Point(k.V[Next(e)]); var w = k.Point(k.V[Prev(e)]);
+                    foreach (var (a, b, c) in new[] { (p, u, w), (u, w, p), (w, p, u) }) {
+                        var d1 = b - a; var d2 = c - a;
+                        double cs = d1.Dot(d2) / Math.Sqrt(d1.LengthSquared * d2.LengthSquared);
+                        if (cs < minCos) minCos = cs;
+                    }
+                }
+                return minCos;
+            }
+            int RelaxMaxAngle()
+            {
+                var star = new List<int>(16);
+                int moved = 0;
+                for (int v = firstSteiner; v < k.VertexCount; ++v) {
+                    if (v == k.Infinite) continue;
+                    star.Clear(); bool free = true;
+                    foreach (int e in k.Star(v)) { int t = e / 3; if (k.IsGhost(t) || !InDomain(t) || k.Seg[e] >= 0 || k.Seg[Prev(e)] >= 0) { free = false; break; } star.Add(e); }
+                    if (!free || star.Count < 3) continue;
+                    var p0 = k.Point(v);
+                    double old = StarMaxAngleCos(p0, star, k);
+                    if (old >= 0) continue;   // (no obtuse corner in the star)
+                    double oldMin = double.MaxValue; int oldBelow = 0;
+                    foreach (int e in star) { double s2 = TriMinSin2ForTriangle(e / 3, v, p0); oldMin = Math.Min(oldMin, s2); if (options.MinAngle > 0 && s2 < sin2Min) ++oldBelow; }
+                    // candidates: the link centroid, the area-weighted circumcentre mean, and towards the far side of each obtuse corner
+                    var cands = new List<Vector2d>();
+                    Vector2d cen = Vector2d.Zero; foreach (int e in star) cen += k.Point(k.V[Next(e)]); cen /= star.Count;
+                    double sa = 0; Vector2d sc = Vector2d.Zero;
+                    foreach (int e in star) {
+                        var u = k.Point(k.V[Next(e)]) - p0; var w = k.Point(k.V[Prev(e)]) - p0;
+                        if (TryLocalCircumcentreOffset(u.x, u.y, w.x, w.y, out double cx, out double cy)) { double a = Math.Abs(u.x * w.y - u.y * w.x); sa += a; sc += new Vector2d(cx, cy) * a; }
+                    }
+                    cands.Add(cen);
+                    if (sa > 0) cands.Add(p0 + sc / sa);
+                    foreach (int e in star) {
+                        var u = k.Point(k.V[Next(e)]); var w = k.Point(k.V[Prev(e)]);
+                        // the obtuse corner at v: move v away from uw along the normal through the midpoint, to the apex of the equilateral
+                        var m = (u + w) * 0.5; var d = w - u; var n = new Vector2d(-d.y, d.x);
+                        if ((p0 - m).Dot(n) < 0) n = -n;
+                        cands.Add(m + n.Normalized * (d.Length * 0.8660254037844386));
+                    }
+                    double best = old; Vector2d bp = p0;
+                    foreach (var c0 in cands)
+                        foreach (double step in new[] { 1.0, 0.5, 0.25 }) {
+                            var c = p0 + (c0 - p0) * step;
+                            if (!Usable(c) || c == p0) continue;
+                            double nc = StarMaxAngleCos(c, star, k);
+                            if (!(nc > best)) continue;
+                            if (!CanMoveSteiner(v, p0, c, star, oldBelow, options.MinAngle > 0 ? Math.Min(oldMin, sin2Min) : oldMin, out _)) continue;
+                            best = nc; bp = c;
+                        }
+                    if (bp != p0) { k.X[v] = bp.x; k.Y[v] = bp.y; if (b.heights != null) b.SetHeightOnReference(v); ++moved; }
+                }
+                return moved;
+            }
+            // ---- end PROBE
 
             double TriMinSin2ForTriangle(int t, int v, Vector2d pos)
             {
