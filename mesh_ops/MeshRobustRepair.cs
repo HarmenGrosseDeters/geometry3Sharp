@@ -386,6 +386,18 @@ namespace gs
         /// <summary> MeasureLostArea: LostArea divided by the area of the input (NaN if not measured or the input has no area); 0 for a result that covers the whole input </summary>
         public double LostAreaShare = double.NaN;
         /// <summary>
+        /// The number of closed components the exact resolve removed as sheets (#1983). Closed components whose mean thickness (2 |V| / A) is at
+        /// or below the exact resolve's coordinate rounding bound (RoundingUlpFactor units in the last place of the component's largest
+        /// coordinate, about 5.7e-14 for coordinates near 1) are treated as sheets, removed, and counted here. The rounding could not resolve
+        /// them stably. Real solids, however small, are kept unless they are flat to rounding. The typical case is an open sheet that the repair
+        /// stage capped with a flat fill, whose fate otherwise depended on the frame (rotated, far from the origin).
+        /// 0 where the result does not come from the exact resolve. Apply() is unchanged by it (such a component is no part of a solid); the
+        /// area they covered, in the caller's units squared, is ThinComponentsArea (both sides counted)
+        /// </summary>
+        public int ThinComponentsRemoved;
+        /// <summary> the area of the components ThinComponentsRemoved counts, in the caller's units squared (0 if none) </summary>
+        public double ThinComponentsArea;
+        /// <summary>
         /// MeasureLostArea: the part of LostArea that lies outside the result's solid (#1479): at the lost samples where the generalized winding number
         /// of the result is at most 1/2. Lost surface inside the solid (an interior wall, the contact face of touching parts, a part inside a part) is
         /// dropped by the definition of the solid's boundary; lost surface outside it is gone (the part of an open sheet through a solid that sticks out,
@@ -764,10 +776,7 @@ namespace gs
                 else if (ResultPath == ResultPaths.AlphaWrap && AlphaWrap != null)
                     stage = LostAreaTerm(Math.Max(2, 1 + (AlphaWrapTarget > 0 ? (WrapTargetMaxDistance >= 0.5 ? WrapTargetMaxDistance : 0.5) : 0.5)) * AlphaWrap.UsedOffset);
                 // the rounding bound (MeshRoundingRepair: the largest of the three terms), and the query's own error
-                AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(input);
-                double ulp = MeshRobustRepairLostArea.Ulp(Math.Max(box.Min.MaxAbs, box.Max.MaxAbs));
-                double rounding = Math.Max(LostAreaTerm(RoundingMaxDisplacement * MeshRepairMetrics.LargestComponentDiagonal(input)),
-                    Math.Max(LostAreaTerm(RoundingUlpFactor * ulp), LostAreaTerm(RoundingAbsoluteTolerance)));
+                double rounding = ResolveRoundingBound(input, out double ulp);
                 tol = Math.Max(stage, rounding) + LostAreaQueryUlps * LostAreaTerm(ulp);
                 // (nothing valid to derive it from, eg coordinates that are not finite: not measured, never "0 lost")
                 if (!(tol > 0 && tol < double.PositiveInfinity))
@@ -944,6 +953,8 @@ namespace gs
             TopologyChanged = false;
             GenusBefore = GenusAfter = double.NaN;
             ExactResolveRoundsUsed = 0;
+            ThinComponentsRemoved = 0;
+            ThinComponentsArea = 0;
             ExactResolveSelfIntersections.Clear();
             ExactRoundingEdits.Clear();
             ExactResolveRounding = SeparatedRounding = null;
@@ -1976,6 +1987,9 @@ namespace gs
             add_phase("exact.orient", timer.ElapsedMilliseconds); timer.Restart();
             if (orientByInput && flipped == 0)
                 return null;        // the same orientation as before: the same result (ExactResolveReason kept)
+            // closed components without a solid of their own (#1983), eg an open sheet that the repair stage capped with a flat fill: a
+            // pseudo-solid, which the rounding can make or unmake, so its fate depended on the frame
+            m = DropThinComponents(m, out int thin, out double thinArea);
             bool closed = ExactMeshBoolean.IsWindingClosed(m);
             add_phase("exact.closed", timer.ElapsedMilliseconds); timer.Restart();
             if (closed == false) {
@@ -2125,9 +2139,101 @@ namespace gs
                     return null;
                 }
                 ExactResolveReason = "";
+                ThinComponentsRemoved = thin;
+                ThinComponentsArea = thinArea * frameAreaBack();
                 return res;
             }
             return null;
+        }
+
+        // the area of the working frame in the caller's units (the frame scales lengths by frameScale)
+        double frameAreaBack() { return 1 / (frameScale * frameScale); }
+
+        /// <summary>
+        /// The representation terms of the exact resolve's rounding bound (MeshRoundingRepair's bound of an edit, the terms that do not scale with
+        /// the size): RoundingUlpFactor units in the last place of the largest absolute coordinate of box (returned in ulp) and
+        /// RoundingAbsoluteTolerance. A term that is not a finite number of at least 0 counts as 0. Called in the working frame (Apply scales the
+        /// mesh by a power of two and the resolve rounds those coordinates, with no translation), so it is the bound the rounding uses there.
+        /// Part of ResolveRoundingBound (MeasureLostArea's derived tolerance) and the whole of ThinComponentBound (#1983): one code path, so they
+        /// cannot drift apart.
+        /// </summary>
+        internal double RepresentationBound(AxisAlignedBox3d box, out double ulp)
+        {
+            ulp = MeshRobustRepairLostArea.Ulp(Math.Max(box.Min.MaxAbs, box.Max.MaxAbs));
+            return Math.Max(LostAreaTerm(RoundingUlpFactor * ulp), LostAreaTerm(RoundingAbsoluteTolerance));
+        }
+
+        // The exact resolve's rounding bound for m (MeshRoundingRepair's bound of an edit): the largest of RoundingMaxDisplacement times the
+        // diagonal of m's largest connected component (MeshRepairMetrics.LargestComponentDiagonal, not the scene's diagonal: the rounding's
+        // relative bound is per component) and RepresentationBound of m's triangle bounds (ulp: of m's largest coordinate). A term that is not a
+        // finite number of at least 0 counts as 0
+        internal double ResolveRoundingBound(DMesh3 m, out double ulp)
+        {
+            double representation = RepresentationBound(MeshRepairMetrics.TriangleBounds(m), out ulp);
+            return Math.Max(LostAreaTerm(RoundingMaxDisplacement * MeshRepairMetrics.LargestComponentDiagonal(m)), representation);
+        }
+
+        /// <summary>
+        /// The mean thickness at or below which a closed component of the repair result is no solid (#1983): RepresentationBound of the
+        /// component's own box, the coordinate rounding of the exact resolve (256 units in the last place of the component's largest absolute
+        /// coordinate at the defaults, as MeshRoundingRepair bounds each component by its own largest coordinate; about 5.7e-14 for coordinates
+        /// near 1). A component whose two sides lie closer than the rounding error of its own coordinates is flat to rounding: the rounding can
+        /// make it flat (no solid, dropped by the exact union) or leave slivers of it (a thin solid), depending on how the coordinates round,
+        /// which depends on the frame (rotated, far from the origin). Eg an open sheet that the repair stage capped with a flat fill: its mean
+        /// thickness, 2 |V| / A for volume V and area A (exact for a slab: V = t A / 2), is 0 in the identity frame and up to about 1e-14 in the
+        /// frames of Similarity.All(). Not the relative term of the bound (RoundingMaxDisplacement times the diagonal): a compact solid has a
+        /// mean thickness of about a third of its size, so that would remove every small part (#1216). Real solids, however small, are kept
+        /// unless they are flat to rounding. The terms are exact powers of two times the input's lengths, so a 2^k scaled input gives the same
+        /// decision.
+        /// </summary>
+        internal double ThinComponentBound(AxisAlignedBox3d componentBox) { return RepresentationBound(componentBox, out _); }
+
+        // m without its closed connected components of mean thickness 2 |V| / A at most ThinComponentBound of their own box (see there); m
+        // itself if none
+        internal DMesh3 DropThinComponents(DMesh3 m, out int removed, out double removedArea)
+        {
+            removed = 0;
+            removedArea = 0;
+            if (m.TriangleCount == 0)
+                return m;
+            var comps = new MeshConnectedComponents(m);
+            comps.FindConnectedT();
+            if (comps.Count < 2)
+                return m;       // (the only component: nothing else would be left, and a single flat closed shell is not resolved anyway)
+            var drop = new List<int>();
+            foreach (var comp in comps.Components) {
+                bool open = false;
+                double area = 0;
+                var cb = AxisAlignedBox3d.Empty;
+                foreach (int t in comp.Indices) {
+                    Index3i te = m.GetTriEdges(t);
+                    open |= m.IsBoundaryEdge(te.a) || m.IsBoundaryEdge(te.b) || m.IsBoundaryEdge(te.c);
+                    area += m.GetTriArea(t);
+                    cb.Contain(m.GetTriBounds(t));
+                }
+                if (open || !(area > 0))
+                    continue;
+                // the signed volume about the component's own centre (accurate far from the origin)
+                Vector3d c = cb.Center, a = Vector3d.Zero, b = Vector3d.Zero, d = Vector3d.Zero;
+                double v = 0;
+                foreach (int t in comp.Indices) {
+                    m.GetTriVertices(t, ref a, ref b, ref d);
+                    v += (a - c).Dot((b - c).Cross(d - c));
+                }
+                v = Math.Abs(v) / 6;
+                double bound = ThinComponentBound(cb);
+                if (bound >= 0 && bound < double.PositiveInfinity && 2 * v / area <= bound) {
+                    drop.AddRange(comp.Indices);
+                    removed++;
+                    removedArea += area;
+                }
+            }
+            if (removed == 0)
+                return m;
+            var copy = new DMesh3(m);
+            foreach (int t in drop)
+                copy.RemoveTriangle(t, true, false);
+            return new DMesh3(copy, true);
         }
 
         // sets TopologyChanged, GenusBefore and GenusAfter for the exact resolve of from into res (judged only if from
