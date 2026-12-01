@@ -64,9 +64,10 @@ PARAGRAPH_LENGTH_BASELINE = {
 CONFLICT_RE = re.compile(r"^(?:<{7}|>{7})(?:\s|$)|^\|{7} ")
 LINK_RE = re.compile(r"\]\(([^)]+)\)")
 INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)*?\1")
-FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+FENCE_OPEN_RE = re.compile(r"^\s*(?:(`{3,})[^`]*$|(~{3,}))")
+HEADING_RE = re.compile(r"^#{1,6}(?:\s|$)")
 LIST_ITEM_RE = re.compile(r"^(?:[-*+]\s+|\d+\.\s+)")
-HR_RE = re.compile(r"^(?:---+|\*\*\*+|___+)$")
+HR_RE = re.compile(r"^(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$")
 
 
 def iter_non_fenced_lines(lines):
@@ -77,7 +78,7 @@ def iter_non_fenced_lines(lines):
         m = FENCE_OPEN_RE.match(line)
         if fence_char is None:
             if m:
-                marker = m.group(1)
+                marker = m.group(1) or m.group(2)
                 fence_char = marker[0]
                 fence_len = len(marker)
                 continue
@@ -263,59 +264,67 @@ def iter_paragraphs(lines):
     buf = []
     start_ln = 0
     prev_ln = 0
-    in_quote = False
+    cur_depth = 0
+    q_fence_char = None
+    q_fence_len = 0
+    q_fence_depth = 0
 
     def flush():
-        nonlocal buf, start_ln, in_quote
+        nonlocal buf, start_ln, cur_depth
         if not buf:
             return None
         res = (start_ln, " ".join(buf))
         buf = []
         start_ln = 0
-        in_quote = False
+        cur_depth = 0
         return res
 
     for idx, raw in iter_non_fenced_lines(lines):
-        if buf and idx != prev_ln + 1:
-            item = flush()
-            if item is not None:
-                yield item
+        if prev_ln and idx != prev_ln + 1:
+            if buf:
+                item = flush()
+                if item is not None:
+                    yield item
+            q_fence_char = None
         prev_ln = idx
         s = raw.strip()
-        if not s or s.startswith(("#", "|")) or HR_RE.match(s):
-            item = flush()
-            if item is not None:
-                yield item
-            continue
-        if s.startswith(">"):
-            inner = s[1:].lstrip()
-            if not inner:
-                item = flush()
-                if item is not None:
-                    yield item
-                continue
-            if not in_quote or LIST_ITEM_RE.match(inner):
-                item = flush()
-                if item is not None:
-                    yield item
-                in_quote = True
-                start_ln = idx
-                buf.append(inner)
+        depth = 0
+        while s.startswith(">"):
+            depth += 1
+            s = s[1:].lstrip()
+        if q_fence_char is not None:
+            if depth < q_fence_depth:
+                q_fence_char = None
             else:
-                buf.append(inner)
+                if s and all(ch == q_fence_char for ch in s) and len(s) >= q_fence_len:
+                    q_fence_char = None
+                continue
+        if depth > 0:
+            fm = FENCE_OPEN_RE.match(s)
+            if fm:
+                item = flush()
+                if item is not None:
+                    yield item
+                marker = fm.group(1) or fm.group(2)
+                q_fence_char = marker[0]
+                q_fence_len = len(marker)
+                q_fence_depth = depth
+                continue
+        if not s or HEADING_RE.match(s) or s.startswith("|") or HR_RE.match(s):
+            item = flush()
+            if item is not None:
+                yield item
             continue
-        if in_quote:
+        if (buf and depth != cur_depth) or LIST_ITEM_RE.match(s):
             item = flush()
             if item is not None:
                 yield item
-        if LIST_ITEM_RE.match(s):
-            item = flush()
-            if item is not None:
-                yield item
+            cur_depth = depth
             start_ln = idx
             buf.append(s)
         else:
             if not buf:
+                cur_depth = depth
                 start_ln = idx
             buf.append(s)
     item = flush()
