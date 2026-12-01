@@ -568,7 +568,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Place_ErrsByAtMostItsBound_AgainstExactArithmetic()
         {
-            int n = 0; double worst = 0;
+            int n = 0;
             foreach (var (a, b, c) in Faces(1965, 3000)) {
                 double L = Len(a, b);
                 Place(a, b, c, L, out double x, out double y);
@@ -579,8 +579,6 @@ namespace geometry3Sharp.Tests
                 Assert.True(err <= 16 * Eps * (Math.Abs(x) + Math.Abs(y)), $"face {n}: Place errs by {err:R}");
                 Assert.True(err <= PolyhedralGeodesicDistance.EmissionError(x, y, 0), $"face {n}: the emission's P");
                 Assert.True((X.Of(L) - Lx).Abs().ToDouble() <= 3.5 * Eps * L * (1 + 1e-12), $"face {n}: L");
-                double w = Math.Sqrt((c[0] - a[0]) * (c[0] - a[0]) + (c[1] - a[1]) * (c[1] - a[1]) + (c[2] - a[2]) * (c[2] - a[2]));
-                worst = Math.Max(worst, err / (Eps * w));
             }
             Assert.True(n > 2500, "faces " + n);
             // the adversarial face (an ulp walk of the #1965 probe)
@@ -613,7 +611,7 @@ namespace geometry3Sharp.Tests
         // A.10 (4) against the worst case the model allows: the child's ends A, B each displaced by 0.999 of their placement bound 16 Eps |.|_1,
         // against each other (perpendicular to the edge, the largest turn, or partly along it), and the true origin 0.999 Pin from the stored
         // one, both ways along the edge's normal; and the collapse's position (A.10 (6)) for the same ends. The bound of A.7 (P) (8 Eps |r| (|A| + |B|) / len, no Pin term) fails here for every short child edge
-        // far from the frame origin: the turn of the placed ends alone is 32 Eps |r| (|A| + |B|) / len
+        // far from the frame origin: the turn of the placed ends alone is about 16 Eps |r| (|A| + |B|) / len
         [Fact]
         public void HopError_CoversTheWorstPlacementTheModelAllows()
         {
@@ -670,7 +668,7 @@ namespace geometry3Sharp.Tests
         public void HopError_BoundsTheTrueHop_OfRealFaces()
         {
             var rnd = new Random(19650);
-            int n = 0; double worst = 0;
+            int n = 0;
             foreach (var (a0, b0, c0) in Faces(4242, 1500))
                 foreach (double k in new[] { Math.Pow(2, -20), 1, Math.Pow(2, 20) }) {
                     double[] a = { k * a0[0], k * a0[1], k * a0[2] }, b = { k * b0[0], k * b0[1], k * b0[2] }, c = { k * c0[0], k * c0[1], k * c0[2] };
@@ -693,7 +691,6 @@ namespace geometry3Sharp.Tests
                     var (ex, ey) = ExactChild(tAx, tAy, tBx, tBy, X.Of(sx) + X.Of(0.999 * pin * nx), X.Of(sy) + X.Of(0.999 * pin * ny));
                     double err = Dist(X.Of(csx), X.Of(csy), ex, ey).ToDouble();
                     Assert.True(err <= pin + dHop, $"face {n}: the hop errs by {err:R}, the bound {pin + dHop:R}");
-                    worst = Math.Max(worst, (err - 0.999 * pin) / dHop);
                     ++n;
                 }
             Assert.True(n > 3000, "hops " + n);
