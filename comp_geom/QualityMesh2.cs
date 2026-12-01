@@ -850,6 +850,8 @@ namespace g3
                 int sweepStart = k.VertexCount;
                 while (true) {
                     if (segments.Count == 0 && triangles.Count == 0) {
+                        // the second phase: every triangle again, now also judged by the maximum angle
+                        if (hasMax && !maxPhase) { maxPhase = true; sweepStart = k.VertexCount; QueueAll(); continue; }
                         // On the grid a refusal is not final: a split point or circumcentre refused because a constraint crossed its pixel
                         // becomes valid when that constraint is split and its pieces bend away (found by the grid fuzz test). When the
                         // queues drain after a sweep that inserted vertices, the refusals are dropped and everything is looked at again;
@@ -2213,7 +2215,15 @@ namespace g3
             bool AboveMaxReport(int t) => maxReport.AnyCornerAbove(k.Point(k.V[3 * t]), k.Point(k.V[3 * t + 1]), k.Point(k.V[3 * t + 2]));
 
             /// <summary> t has an angle above MaxAngle (the refinement bound, a hair stricter than the reported one; MaxAngleBound.ForRefine) </summary>
-            bool BadByMaxAngle(int t) => hasMax && maxRefine.AnyCornerAbove(k.Point(k.V[3 * t]), k.Point(k.V[3 * t + 1]), k.Point(k.V[3 * t + 2]));
+            /// <summary>
+            /// MaxAngle refinement runs in a second phase (two-stage, Q3_MAX_ANGLE.md 4.1): first the mesh is refined for every other bound,
+            /// with the triangles above the maximum angle left alone; when the queues drain, every triangle is queued again and those
+            /// above it are split. Splitting for the maximum angle on the coarser graded mesh of the first phase needs fewer points than
+            /// interleaving both (measured 2026-11-30/12-01)
+            /// </summary>
+            bool maxPhase;
+
+            bool BadByMaxAngle(int t) => hasMax && maxPhase && maxRefine.AnyCornerAbove(k.Point(k.V[3 * t]), k.Point(k.V[3 * t + 1]), k.Point(k.V[3 * t + 2]));
 
             /// <summary> t is bad by either angle bound (the angle part of Bad, and what a candidate point's score counts) </summary>
             bool BadByAnyAngle(int t) => BadByAngle(t) || BadByMaxAngle(t);
