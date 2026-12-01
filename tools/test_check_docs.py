@@ -151,6 +151,86 @@ class CheckDocsUnitTests(unittest.TestCase):
                 self.assertEqual(cd.main(["--root", td]), 1)
             self.assertIn("broken link", buf_err.getvalue())
 
+    def test_paragraph_length_boundary_and_wrapping(self):
+        with tempfile.TemporaryDirectory() as td:
+            p700 = "a" * 700
+            p701 = "a" * 701
+            write_file(td, "docs/guides/sample.md", f"# Sample\n\n{p700}\n")
+            write_file(td, "docs/OPERATIONS.md", "# Ops\n[sample](guides/sample.md)\n")
+            _, errors = cd.run_checks(td, paragraph_baseline={})
+            self.assertEqual(errors, [])
+
+            write_file(td, "docs/guides/sample.md", f"# Sample\n\n{p701}\n")
+            _, errors = cd.run_checks(td, paragraph_baseline={})
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("1 paragraph(s) over 700 chars (baseline 0)", errors[0])
+            self.assertIn("L3 (701c)", errors[0])
+
+            # Hard-wrapping a >700-char paragraph across multiple lines still triggers the cap.
+            wrapped = "\n".join(["b" * 70 for _ in range(10)]) + "\nc"  # 10*70 + 9 spaces + 1 + 1 = 711 chars
+            write_file(td, "docs/guides/sample.md", f"# Sample\n\n{wrapped}\n")
+            _, errors = cd.run_checks(td, paragraph_baseline={})
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("L3 (711c)", errors[0])
+
+    def test_paragraph_boundaries_for_lists_blockquotes_and_fences(self):
+        with tempfile.TemporaryDirectory() as td:
+            # Separate list items and blank-separated blockquotes do not merge into one paragraph.
+            bullet = "- " + ("x" * 400)
+            quote = "> " + ("q" * 400)
+            fence = "```csharp\n" + ("// " + "z" * 800) + "\n```"
+            md = (
+                "# Sample\n\n"
+                f"{bullet}\n"
+                f"{bullet}\n"
+                f"  {bullet}\n\n"
+                f"{quote}\n"
+                ">\n"
+                f"{quote}\n\n"
+                f"{fence}\n"
+            )
+            write_file(td, "docs/guides/sample.md", md)
+            write_file(td, "docs/OPERATIONS.md", "# Ops\n[sample](guides/sample.md)\n")
+            _, errors = cd.run_checks(td, paragraph_baseline={})
+            self.assertEqual(errors, [])
+
+            # A single wrapped blockquote exceeding 700 chars fails.
+            long_quote = "> " + ("q" * 360) + "\n> " + ("q" * 360)
+            write_file(td, "docs/guides/sample.md", f"# Sample\n\n{long_quote}\n")
+            _, errors = cd.run_checks(td, paragraph_baseline={})
+            self.assertEqual(len(errors), 1, errors)
+            self.assertIn("L3 (721c)", errors[0])
+
+    def test_paragraph_ratchet_baseline_allows_at_or_below_and_fails_above(self):
+        with tempfile.TemporaryDirectory() as td:
+            long_p = "w" * 720
+            write_file(td, "docs/OPERATIONS.md", "# Ops\n[sample](guides/sample.md)\n")
+            write_file(td, "docs/guides/sample.md", f"# Sample\n\n{long_p}\n\n{long_p}\n")
+
+            # Equal to baseline passes; strictly below baseline also passes (shrinking).
+            _, errors_eq = cd.run_checks(td, paragraph_baseline={"docs/guides/sample.md": 2})
+            self.assertEqual(errors_eq, [])
+            _, errors_below = cd.run_checks(td, paragraph_baseline={"docs/guides/sample.md": 3})
+            self.assertEqual(errors_below, [])
+
+            # Adding a paragraph above baseline fails.
+            _, errors_over = cd.run_checks(td, paragraph_baseline={"docs/guides/sample.md": 1})
+            self.assertEqual(len(errors_over), 1, errors_over)
+            self.assertIn("2 paragraph(s) over 700 chars (baseline 1)", errors_over[0])
+
+    def test_print_paragraph_baseline_cli_and_repo_baseline_validity(self):
+        buf_out, buf_err = io.StringIO(), io.StringIO()
+        with redirect_stdout(buf_out), redirect_stderr(buf_err):
+            rc = cd.main(["--root", ROOT, "--print-paragraph-baseline"])
+        self.assertEqual(rc, 0)
+        self.assertIn("PARAGRAPH_LENGTH_BASELINE = {", buf_out.getvalue())
+
+        actual = cd.measure_long_paragraphs(ROOT)
+        for rel, cap in cd.PARAGRAPH_LENGTH_BASELINE.items():
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, rel)), f"baseline file missing: {rel}")
+            self.assertGreater(cap, 0, f"zero baseline entry should be removed: {rel}")
+            self.assertLessEqual(len(actual.get(rel, [])), cap, f"{rel} exceeds baseline")
+
     def test_repo_passes_all_checks(self):
         md_files, errors = cd.run_checks(ROOT)
         self.assertGreater(len(md_files), 100)

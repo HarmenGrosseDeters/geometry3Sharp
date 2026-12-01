@@ -6,11 +6,12 @@ Checks:
 2. Broken relative file links (and out-of-repo paths) in all *.md files.
 3. Broken #anchor links in user-facing and navigation Markdown files.
 4. Index completeness across docs/, benchmarks/, and tools/ README indexes (fails closed if an index is missing).
-5. Table row length limit (<= 500 chars) in user-facing docs (README, docs/README, OPERATIONS, UPSTREAM_CHANGES, docs/guides/, tools/g3cli/).
-6. Root docs/*.md allowlist to keep new docs in their domain subdirectories.
+5. Table row length limit (<= 500 chars) in user-facing docs (README, docs/README, OPERATIONS, UPSTREAM_CHANGES, docs/guides/, tools/g3cli/, addons/geometry3Sharp.Clipper2/README.md).
+6. Paragraph / bullet length limit (<= 700 chars) in user-facing docs, ratcheted against PARAGRAPH_LENGTH_BASELINE (existing violators only shrink; new long paragraphs fail).
+7. Root docs/*.md allowlist to keep new docs in their domain subdirectories.
 
 Usage:
-    python3 tools/check_docs.py [--root <path>]
+    python3 tools/check_docs.py [--root <path>] [--print-paragraph-baseline]
 """
 
 import argparse
@@ -38,11 +39,34 @@ DOCS_ROOT_ALLOWLIST = frozenset({
 SKIP_DIRS = frozenset({".git", "bin", "obj", "artifacts", "node_modules", "TestResults", "test-results"})
 
 TABLE_LINE_LIMIT = 500
+PARAGRAPH_CHAR_LIMIT = 700
+
+# Ratchet baseline of existing user-facing paragraphs/bullets over PARAGRAPH_CHAR_LIMIT.
+# Counts may only shrink (or entries be deleted once a file reaches 0).
+# Regenerate tightened numbers with: python3 tools/check_docs.py --print-paragraph-baseline
+PARAGRAPH_LENGTH_BASELINE = {
+    "addons/geometry3Sharp.Clipper2/README.md": 5,
+    "docs/UPSTREAM_CHANGES.md": 5,
+    "docs/guides/analysis-and-queries.md": 2,
+    "docs/guides/booleans-and-imprint.md": 56,
+    "docs/guides/contouring-and-offsets.md": 10,
+    "docs/guides/file-formats.md": 2,
+    "docs/guides/geodesics-and-uv.md": 3,
+    "docs/guides/meshing-2d-and-tet.md": 8,
+    "docs/guides/remeshing-and-deformation.md": 12,
+    "docs/guides/repair-and-wrapping.md": 24,
+    "docs/guides/terrain-and-pointclouds.md": 1,
+    "tools/g3cli/README.md": 1,
+    "tools/g3cli/docs/mcp-reference.md": 2,
+    "tools/g3cli/docs/mesh-commands.md": 2,
+}
 
 CONFLICT_RE = re.compile(r"^(?:<{7}|>{7})(?:\s|$)|^\|{7} ")
 LINK_RE = re.compile(r"\]\(([^)]+)\)")
 INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)*?\1")
 FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+LIST_ITEM_RE = re.compile(r"^(?:[-*+]\s+|\d+\.\s+)")
+HR_RE = re.compile(r"^(?:---+|\*\*\*+|___+)$")
 
 
 def iter_non_fenced_lines(lines):
@@ -203,19 +227,24 @@ def check_links(root, md_files):
     return errors
 
 
-def check_table_row_lengths(root):
-    errors = []
+def _user_facing_files(root):
     targets = [
         "README.md",
         "docs/README.md",
         "docs/OPERATIONS.md",
         "docs/UPSTREAM_CHANGES.md",
         "tools/g3cli/README.md",
+        "addons/geometry3Sharp.Clipper2/README.md",
     ]
     for pattern in ("docs/guides/*.md", "tools/g3cli/docs/*.md"):
         for p in sorted(glob.glob(os.path.join(root, pattern))):
             targets.append(os.path.relpath(p, root).replace("\\", "/"))
-    for rel in targets:
+    return targets
+
+
+def check_table_row_lengths(root):
+    errors = []
+    for rel in _user_facing_files(root):
         path = os.path.join(root, rel)
         if not os.path.isfile(path):
             continue
@@ -226,6 +255,103 @@ def check_table_row_lengths(root):
                     errors.append(
                         f"{rel}:{idx}: table row is {len(stripped)} chars (limit {TABLE_LINE_LIMIT}); move detail to a subsection"
                     )
+    return errors
+
+
+def iter_paragraphs(lines):
+    """Yield (start_line_no, joined_text) for logical prose paragraphs, list items, and blockquote blocks."""
+    buf = []
+    start_ln = 0
+    prev_ln = 0
+    in_quote = False
+
+    def flush():
+        nonlocal buf, start_ln, in_quote
+        if not buf:
+            return None
+        res = (start_ln, " ".join(buf))
+        buf = []
+        start_ln = 0
+        in_quote = False
+        return res
+
+    for idx, raw in iter_non_fenced_lines(lines):
+        if buf and idx != prev_ln + 1:
+            item = flush()
+            if item is not None:
+                yield item
+        prev_ln = idx
+        s = raw.strip()
+        if not s or s.startswith(("#", "|")) or HR_RE.match(s):
+            item = flush()
+            if item is not None:
+                yield item
+            continue
+        if s.startswith(">"):
+            inner = s[1:].lstrip()
+            if not inner:
+                item = flush()
+                if item is not None:
+                    yield item
+                continue
+            if not in_quote or LIST_ITEM_RE.match(inner):
+                item = flush()
+                if item is not None:
+                    yield item
+                in_quote = True
+                start_ln = idx
+                buf.append(inner)
+            else:
+                buf.append(inner)
+            continue
+        if in_quote:
+            item = flush()
+            if item is not None:
+                yield item
+        if LIST_ITEM_RE.match(s):
+            item = flush()
+            if item is not None:
+                yield item
+            start_ln = idx
+            buf.append(s)
+        else:
+            if not buf:
+                start_ln = idx
+            buf.append(s)
+    item = flush()
+    if item is not None:
+        yield item
+
+
+def measure_long_paragraphs(root, limit=PARAGRAPH_CHAR_LIMIT):
+    """Return {rel_path: [(line_no, char_len), ...]} for user-facing files with paragraphs above limit."""
+    counts = {}
+    for rel in _user_facing_files(root):
+        path = os.path.join(root, rel)
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8") as fh:
+            viols = [(ln, len(text)) for ln, text in iter_paragraphs(fh) if len(text) > limit]
+        if viols:
+            counts[rel] = viols
+    return counts
+
+
+def check_paragraph_lengths(root, baseline=None, limit=PARAGRAPH_CHAR_LIMIT):
+    errors = []
+    allowed = PARAGRAPH_LENGTH_BASELINE if baseline is None else baseline
+    long_by_file = measure_long_paragraphs(root, limit=limit)
+    for rel in sorted(long_by_file):
+        viols = long_by_file[rel]
+        cap = allowed.get(rel, 0)
+        if len(viols) > cap:
+            sample = ", ".join(f"L{ln} ({length}c)" for ln, length in viols[:5])
+            if len(viols) > 5:
+                sample += f", ... (+{len(viols) - 5} more)"
+            errors.append(
+                f"{rel}: {len(viols)} paragraph(s) over {limit} chars (baseline {cap}): {sample}; "
+                f"split into shorter bullets/subsections or move derivations to docs/design/"
+            )
     return errors
 
 
@@ -321,12 +447,13 @@ def check_docs_root_allowlist(root):
     return errors
 
 
-def run_checks(root):
+def run_checks(root, paragraph_baseline=None):
     md_files = collect_markdown_files(root)
     errors = []
     errors.extend(check_conflict_markers(root, md_files))
     errors.extend(check_links(root, md_files))
     errors.extend(check_table_row_lengths(root))
+    errors.extend(check_paragraph_lengths(root, baseline=paragraph_baseline))
     errors.extend(check_index_completeness(root))
     errors.extend(check_docs_root_allowlist(root))
     return md_files, errors
@@ -335,8 +462,20 @@ def run_checks(root):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Check Markdown documentation hygiene.")
     parser.add_argument("--root", default=".", help="Repository root directory (default: .)")
+    parser.add_argument(
+        "--print-paragraph-baseline",
+        action="store_true",
+        help="Print current user-facing paragraph-length counts as a PARAGRAPH_LENGTH_BASELINE dict and exit.",
+    )
     args = parser.parse_args(argv)
     root = os.path.abspath(args.root)
+    if args.print_paragraph_baseline:
+        long_by_file = measure_long_paragraphs(root)
+        print("PARAGRAPH_LENGTH_BASELINE = {")
+        for rel in sorted(long_by_file):
+            print(f'    "{rel}": {len(long_by_file[rel])},')
+        print("}")
+        return 0
     md_files, errors = run_checks(root)
     if errors:
         for err in errors:
