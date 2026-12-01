@@ -340,5 +340,201 @@ namespace geometry3Sharp.Tests
                 Assert.True(b.Counts["boundary_size_fine_samples"] > 0);
             }
         }
+
+        // ---- lazy uniform wrap & TryResolveParameters
+
+        [Fact]
+        public void BoundaryFollowsSize_SkipsUniformWrap_AndReuseResetsCounter()
+        {
+            DMesh3 input = TetMeshingStage2Tests.Input("box");
+            double h = Diagonal(input) / 12;
+            Func<bool, MeshTetrahedralization> makeFast = follow => new MeshTetrahedralization(input) {
+                RelativeAlpha = 8, RescuePasses = 0, Improve = false, BoundaryFollowsSize = follow, TargetEdgeLength = h };
+            MeshTetrahedralization tm = makeFast(true);
+            Assert.True(Go(tm)); AssertGood(tm);
+            Assert.Equal(0, tm.UniformWrapsComputed);
+            Assert.True(tm.Counts["boundary_size_fine_samples"] > 0);
+            Assert.NotNull(tm.Wrap);
+            Assert.NotNull(tm.Wrap.AlphaField);
+
+            List<Vector3d> verts = tm.Result.Vertices.ToList();
+            List<Index4i> tets = tm.Result.Tets.ToList();
+            var counts = new Dictionary<string, long>(tm.Counts);
+            // second Compute() on same instance keeps UniformWrapsComputed == 0 and gives the exact same result
+            Assert.True(Go(tm)); AssertGood(tm);
+            Assert.Equal(0, tm.UniformWrapsComputed);
+            Assert.Equal(verts, tm.Result.Vertices);
+            Assert.Equal(tets, tm.Result.Tets);
+            Assert.Equal(counts, tm.Counts);
+
+            // switching BoundaryFollowsSize off computes the uniform wrap once and matches a fresh instance bit for bit
+            tm.BoundaryFollowsSize = false;
+            Assert.True(Go(tm)); AssertGood(tm);
+            Assert.Equal(1, tm.UniformWrapsComputed);
+            MeshTetrahedralization fresh = makeFast(false);
+            Assert.True(Go(fresh));
+            Assert.Equal(fresh.UsedAlpha, tm.UsedAlpha);
+            Assert.Equal(fresh.UsedOffset, tm.UsedOffset);
+            Assert.Equal(fresh.Result.Vertices, tm.Result.Vertices);
+            Assert.Equal(fresh.Result.Tets, tm.Result.Tets);
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_FallbackCoarseAndInvalidInputs_RunUniformWrapLazily()
+        {
+            // coarse size: no fine samples -> uniform wrap runs lazily once, identical to off
+            MeshTetrahedralization coarse = Make("box", 0, true);
+            coarse.TargetEdgeLength = 10 * Diagonal(coarse.Mesh);
+            Assert.True(Go(coarse)); AssertGood(coarse);
+            Assert.Equal(1, coarse.UniformWrapsComputed);
+            Assert.Equal(0, coarse.Counts["boundary_size_fine_samples"]);
+            Assert.False(coarse.Counts.ContainsKey("boundary_size_wrap_failed"));
+
+            // failed size wrap -> uniform wrap runs lazily once, identical to off
+            MeshTetrahedralization failed = Make("box", 16, true);
+            failed.SizeWrapMaxSteinerPoints = 5;
+            Assert.True(Go(failed)); AssertGood(failed);
+            Assert.Equal(1, failed.UniformWrapsComputed);
+            Assert.Equal(1, failed.Counts["boundary_size_wrap_failed"]);
+
+            // invalid input (non-finite vertex): uniform wrap reports InvalidInput without ever calling SizeFunction
+            DMesh3 badMesh = new DMesh3(TetMeshingStage2Tests.Input("box"), true);
+            badMesh.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            int calls = 0;
+            var bad = new MeshTetrahedralization(badMesh) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, BoundaryFollowsSize = true,
+                SizeFunction = p => { calls++; return 0.1; } };
+            Assert.False(bad.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.WrapFailed, bad.Status);
+            Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidInput, bad.WrapStatus);
+            Assert.Equal(1, bad.UniformWrapsComputed);
+            Assert.Equal(0, calls);
+
+            // invalid parameter (RelativeAlpha = 0): uniform wrap reports InvalidParameters without calling SizeFunction
+            var badParam = new MeshTetrahedralization(TetMeshingStage2Tests.Input("box")) { RelativeAlpha = 0, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, SizeFunction = p => { calls++; return 0.1; } };
+            Assert.False(badParam.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.WrapFailed, badParam.Status);
+            Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidParameters, badParam.WrapStatus);
+            Assert.Equal(1, badParam.UniformWrapsComputed);
+            Assert.Equal(0, calls);
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_HalfGradationRetryAndEarlyCancel_NeverRunUniformWrap()
+        {
+            DMesh3 input = TetMeshingStage2Tests.Input("box");
+            double h = Diagonal(input) / 24;
+            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, ImprovePasses = 1,
+                SliverDihedralDegrees = 20, BoundaryFollowsSize = true, SizeFunction = p => p.x > 0.5 ? h : 3 * h };
+            Go(tm);
+            Assert.NotNull(tm.Result);
+            Assert.Equal(1, tm.Counts["local_alpha_retry"]);
+            Assert.Equal(0, tm.UniformWrapsComputed);
+            Assert.Null(TetMeshQuality.NotValidReason(tm.Result));
+
+            // immediate cancel before FollowSize evaluates sample 0 (FillEnclosedCavities = true skips cavity scan): no NRE, no stale Wrap
+            tm.FillEnclosedCavities = true;
+            tm.CancelF = () => true;
+            Assert.False(tm.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status);
+            Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, tm.WrapStatus);
+            Assert.Null(tm.Wrap);
+            Assert.Null(tm.Result);
+            Assert.Equal(0, tm.UniformWrapsComputed);
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_WithMaxSurfaceDeviation_SkipsUniformWrap()
+        {
+            DMesh3 input = LShape();
+            double h = Diagonal(input) / 14;
+            // FollowSize succeeds + MaxSurfaceDeviation runs -> uniform wrap never runs
+            var ok = new MeshTetrahedralization(input) { RelativeAlpha = 8, RelativeOffset = 200, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, TargetEdgeLength = h, MaxSurfaceDeviation = 1e-9 };
+            Assert.True(Go(ok)); AssertGood(ok);
+            Assert.Equal(0, ok.UniformWrapsComputed);
+            Assert.True(ok.Counts["boundary_size_fine_samples"] > 0);
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_WithMaxSurfaceDeviation_FailedSizeCachesUniformWrapAcrossRetryAndCancel()
+        {
+            DMesh3 input = LShape();
+            double h = Diagonal(input) / 14;
+            // FollowSize fails (cap 5) + MaxSurfaceDeviation triggers half-gradation retry -> uniform wrap cached and computed only once
+            Func<MeshTetrahedralization> makeRetry = () => new MeshTetrahedralization(input) { RelativeAlpha = 8, RelativeOffset = 200, RescuePasses = 0,
+                ImprovePasses = 1, SliverDihedralDegrees = 20, BoundaryFollowsSize = true, TargetEdgeLength = h,
+                SizeWrapMaxSteinerPoints = 5, MaxSurfaceDeviation = 1e-9 };
+            MeshTetrahedralization retry = makeRetry();
+            Go(retry);
+            Assert.NotNull(retry.Result);
+            Assert.Null(TetMeshQuality.NotValidReason(retry.Result));
+            Assert.Equal(1, retry.Counts["boundary_size_wrap_failed"]);
+            Assert.Equal(1, retry.Counts["local_alpha_retry"]);
+            Assert.Equal(1, retry.UniformWrapsComputed);
+
+            // cancel inside FollowSize at i == 0 during the retry while cachedUniform is populated: must report Wrap == null, WrapStatus == Cancelled
+            MeshTetrahedralization cancel = makeRetry();
+            bool sawResult = false;
+            cancel.CancelF = () => { if (cancel.Result != null) sawResult = true; return sawResult && cancel.Result == null; };
+            Assert.False(cancel.Compute());
+            Assert.True(sawResult);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, cancel.Status);
+            Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, cancel.WrapStatus);
+            Assert.Null(cancel.Wrap);
+            Assert.Null(cancel.Result);
+            Assert.Equal(1, cancel.UniformWrapsComputed);
+        }
+
+        [Fact]
+        public void TryResolveParameters_MatchesFullWrapSetup_OnDegenerateIsolatedAndScaledInputs()
+        {
+            // box [0,1]^3 + isolated vertex + collinear sliver whose middle vertex lies OUTSIDE [0,1]^3 at y = -5e-15:
+            // height 5e-15 < 1e-14 collapses to segment (0,0,0)-(1,0,0) in AlphaWrapOracle, whereas retaining s2 changes DiagonalLength and UsedAlpha
+            DMesh3 m = new DMesh3(TetMeshingStage2Tests.Input("box"), true);
+            m.AppendVertex(new Vector3d(1.5, 0.25, 0.25));
+            int s0 = m.AppendVertex(new Vector3d(0, 0, 0)), s1 = m.AppendVertex(new Vector3d(1, 0, 0)), s2 = m.AppendVertex(new Vector3d(0.5, -5e-15, 0));
+            m.AppendTriangle(s0, s1, s2);
+            double uncollapsedDiag = m.GetBounds().DiagonalLength;
+            Assert.NotEqual(new AxisAlignedBox3d(new Vector3d(0, 0, 0), new Vector3d(1.5, 1, 1)).DiagonalLength, uncollapsedDiag);
+            foreach (double scale in new[] { 1.0, Math.Pow(2, -20), Math.Pow(2, 20) }) {
+                DMesh3 scaled = new DMesh3(m, true);
+                foreach (int v in scaled.VertexIndices()) scaled.SetVertex(v, scale * scaled.GetVertex(v));
+                var w = new MeshAlphaWrap(scaled) { RelativeAlpha = 12, RelativeOffset = 600 };
+                Assert.Equal(MeshAlphaWrap.WrapStatus.Success, w.TryResolveParameters(out double a, out double o));
+                Assert.True(w.Compute());
+                Assert.Equal(w.UsedAlpha, a);
+                Assert.Equal(w.UsedOffset, o);
+                Assert.NotEqual(scale * uncollapsedDiag / 12, a);
+            }
+
+            // direct AlphaWrapOracle.ComputeBounds parity across all longest-edge permutations (lab, lbc, lca), zero triangle, -0.0, and points
+            var tris = new List<Vector3d> {
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0.5, -5e-15, 0),     // lab == lmax
+                new Vector3d(0.5, 1 + 5e-15, 0), new Vector3d(0, 1, 0), new Vector3d(1, 1, 0), // lbc == lmax
+                new Vector3d(1, 0, 1), new Vector3d(0.5, 0, 1 + 5e-15), new Vector3d(0, 0, 1), // lca == lmax
+                new Vector3d(-0.0, 0.5, 0.5), new Vector3d(-0.0, 0.5, 0.5), new Vector3d(-0.0, 0.5, 0.5), // lmax == 0
+            };
+            var pts = new List<Vector3d> { new Vector3d(0.25, 0.25, 0.25) };
+            AxisAlignedBox3d fast = AlphaWrapOracle.ComputeBounds(tris, pts);
+            AxisAlignedBox3d full = new AlphaWrapOracle(tris, pts).Bounds;
+            Assert.Equal(full.Min, fast.Min);
+            Assert.Equal(full.Max, fast.Max);
+            Assert.Equal(full.DiagonalLength, fast.DiagonalLength);
+
+            // Points, absolute Alpha/Offset, StartWithOtherBox
+            var ptWrap = new MeshAlphaWrap(new[] { new Vector3d(0, 0, 0), new Vector3d(1, 1, 1) }) { Alpha = 0.2, Offset = 0.02, StartWithOtherBox = true };
+            Assert.Equal(MeshAlphaWrap.WrapStatus.Success, ptWrap.TryResolveParameters(out double pa, out double po));
+            Assert.Equal(0.2, pa); Assert.Equal(0.02, po);
+
+            // error & budget-fallback statuses (including box-margin overflow to Infinity)
+            Assert.Equal(MeshAlphaWrap.WrapStatus.EmptyInput, new MeshAlphaWrap(new DMesh3()).TryResolveParameters(out _, out _));
+            DMesh3 huge = new DMesh3(TetMeshingStage2Tests.Input("box"), true);
+            foreach (int v in huge.VertexIndices()) huge.SetVertex(v, 1e100 * huge.GetVertex(v));
+            Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidInput, new MeshAlphaWrap(huge).TryResolveParameters(out _, out _));
+            Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidInput, new MeshAlphaWrap(TetMeshingStage2Tests.Input("box")) { Alpha = 1e308, Offset = 1e-2 }.TryResolveParameters(out _, out _));
+            Assert.Equal(MeshAlphaWrap.WrapStatus.InvalidParameters, new MeshAlphaWrap(TetMeshingStage2Tests.Input("box")) { RelativeAlpha = 0 }.TryResolveParameters(out _, out _));
+            Assert.Equal(MeshAlphaWrap.WrapStatus.Failed, new MeshAlphaWrap(TetMeshingStage2Tests.Input("box")) { MaxEstimatedTriangles = 100 }.TryResolveParameters(out _, out _));
+        }
     }
 }

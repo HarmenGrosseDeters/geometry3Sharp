@@ -839,6 +839,60 @@ namespace gs
             return WrapStatus.Success;
         }
 
+        /// <summary>
+        /// Validates the input and resolves the absolute (UsedAlpha, UsedOffset) that Compute() would use without building the
+        /// oracle BVH or running carving (for callers such as MeshTetrahedralization.BoundaryFollowsSize that only need the uniform
+        /// wrap if the size-following wrap does not run or fails). Only supports MaxEstimatedTriangles &lt;= 0; returns Failed otherwise
+        /// so the caller falls back to full Compute().
+        /// </summary>
+        internal WrapStatus TryResolveParameters(out double usedAlpha, out double usedOffset)
+        {
+            usedAlpha = 0; usedOffset = 0;
+            if (MaxEstimatedTriangles > 0)
+                return WrapStatus.Failed;
+            var tris = new List<Vector3d>();
+            var pts = new List<Vector3d>();
+            if (Mesh != null) {
+                foreach (int tid in Mesh.TriangleIndices()) {
+                    Index3i t = Mesh.GetTriangle(tid);
+                    tris.Add(Mesh.GetVertex(t.a)); tris.Add(Mesh.GetVertex(t.b)); tris.Add(Mesh.GetVertex(t.c));
+                }
+                foreach (int vid in Mesh.VertexIndices())
+                    if (Mesh.GetVtxEdgeCount(vid) == 0) pts.Add(Mesh.GetVertex(vid));
+            }
+            if (Points != null)
+                pts.AddRange(Points);
+            if (tris.Count == 0 && pts.Count == 0)
+                return WrapStatus.EmptyInput;
+            foreach (var list in new[] { tris, pts })
+                foreach (Vector3d v in list)
+                    if (!MathUtil.IsFinite(v.x) || !MathUtil.IsFinite(v.y) || !MathUtil.IsFinite(v.z))
+                        return WrapStatus.InvalidInput;
+            if (outside_range(tris, pts) != null)
+                return WrapStatus.InvalidInput;
+
+            AxisAlignedBox3d bounds = AlphaWrapOracle.ComputeBounds(tris, pts);
+            double d = bounds.DiagonalLength;
+            double a = Alpha > 0 ? Alpha : (RelativeAlpha > 0 ? d / RelativeAlpha : 0);
+            double o = Offset > 0 ? Offset : (RelativeOffset > 0 ? d / RelativeOffset : 0);
+            if (!(a > 0) || !(o > 0) || double.IsInfinity(a) || double.IsInfinity(o))
+                return WrapStatus.InvalidParameters;
+
+            AxisAlignedBox3d box = bounds;
+            double m = 2 * (o + a) + 1e-3 * Math.Max(d, o);
+            if (StartWithOtherBox) {
+                box.Min -= m * new Vector3d(1.0137, 1.0291, 1.0413);
+                box.Max += m * new Vector3d(1.0371, 1.0173, 1.0239);
+            } else {
+                box.Expand(m);
+            }
+            if (!(box.Min.IsFinite && box.Max.IsFinite && box.Max.x > box.Min.x && box.Max.y > box.Min.y && box.Max.z > box.Min.z))
+                return WrapStatus.InvalidInput;
+
+            usedAlpha = a; usedOffset = o;
+            return WrapStatus.Success;
+        }
+
         // per cell (valid while the cell's stamp matches): circumcenter, and whether it touches the input
         Vector3d[] centerCache = new Vector3d[0];
         int[] centerStamp = new int[0];

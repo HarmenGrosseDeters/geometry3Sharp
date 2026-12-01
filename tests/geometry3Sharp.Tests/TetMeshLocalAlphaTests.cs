@@ -588,5 +588,69 @@ namespace geometry3Sharp.Tests
             var tree = new DMeshAABBTree3(input, true);
             foreach (Vector3d p in a) { tree.FindNearestTriangle(p, out double d2); Assert.True(Math.Sqrt(d2) < 1e-6 * input.CachedBounds.DiagonalLength); }   // (the exact union has sliver triangles: their points are only as exact as the barycentric sum)
         }
+
+        static MeshTetrahedralization MakeFastRetryL(int threads)
+        {
+            DMesh3 input = Box(0, 0, 0, 1.0, 0.25, 0.25);
+            new MeshEditor(input).AppendMesh(Box(0, 0, 0, 0.25, 1.0, 0.25));
+            return new MeshTetrahedralization(input) {
+                RelativeAlpha = 8, RelativeOffset = 200, MaxSurfaceDeviation = 1e-9,
+                SliverDihedralDegrees = 20, ImprovePasses = 1, RescuePasses = 0, MaxThreads = threads };
+        }
+
+        [Fact]
+        public void HalfGradationRetry_ReusesUniformWrap_OnlyComputesItOnce()
+        {
+            MeshTetrahedralization tm = MakeFastRetryL(1);
+            tm.Compute();
+            Assert.NotNull(tm.Result);
+            Assert.Null(TetMeshQuality.NotValidReason(tm.Result));
+            Assert.Equal(1, tm.Counts["local_alpha_retry"]);
+            Assert.Equal(0.25, tm.GradationFirst);
+            Assert.Equal(0.125, tm.GradationRetry);
+            Assert.Equal(1, tm.UniformWrapsComputed);
+
+            // reuse on the same instance resets the counter and produces the exact same mesh
+            List<Vector3d> verts = tm.Result.Vertices.ToList();
+            List<Index4i> tets = tm.Result.Tets.ToList();
+            var counts = new Dictionary<string, long>(tm.Counts);
+            tm.Compute();
+            Assert.Equal(1, tm.UniformWrapsComputed);
+            Assert.Equal(verts, tm.Result.Vertices);
+            Assert.Equal(tets, tm.Result.Tets);
+            Assert.Equal(counts, tm.Counts);
+        }
+
+        [Fact]
+        public void HalfGradationRetry_CachedUniformWrap_MatchesParallel()
+        {
+            MeshTetrahedralization ser = MakeFastRetryL(1);
+            ser.Compute();
+            Assert.Equal(1, ser.Counts["local_alpha_retry"]);
+            Assert.Equal(1, ser.UniformWrapsComputed);
+
+            MeshTetrahedralization par = MakeFastRetryL(4);
+            par.Compute();
+            Assert.Equal(1, par.UniformWrapsComputed);
+            Assert.Equal(ser.Result.Vertices, par.Result.Vertices);
+            Assert.Equal(ser.Result.Tets, par.Result.Tets);
+            Assert.Equal(ser.Counts, par.Counts);
+        }
+
+        [Fact]
+        public void HalfGradationRetry_CancelBeforeReuse_ReportsCancelledWithoutRecomputingUniformWrap()
+        {
+            // cancellation during the retry is honoured before reusing the cached uniform wrap
+            MeshTetrahedralization cancel = MakeFastRetryL(1);
+            bool sawResult = false;
+            cancel.CancelF = () => { if (cancel.Result != null) sawResult = true; return sawResult && cancel.Result == null; };
+            Assert.False(cancel.Compute());
+            Assert.True(sawResult);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, cancel.Status);
+            Assert.Equal(MeshAlphaWrap.WrapStatus.Cancelled, cancel.WrapStatus);
+            Assert.Null(cancel.Wrap);
+            Assert.Null(cancel.Result);
+            Assert.Equal(1, cancel.UniformWrapsComputed);
+        }
     }
 }

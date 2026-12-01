@@ -104,6 +104,36 @@ namespace gs
             }
         }
 
+        /// <summary>
+        /// Bounding box of the oracle's primitives (same triangle-degeneracy rule as the constructor), without building the BVH.
+        /// Used by MeshAlphaWrap.TryResolveParameters to resolve UsedAlpha and UsedOffset before deciding whether a uniform wrap is needed.
+        /// </summary>
+        internal static AxisAlignedBox3d ComputeBounds(IList<Vector3d> triangleVertices, IList<Vector3d> points)
+        {
+            AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+            int nt = triangleVertices.Count / 3;
+            for (int t = 0; t < nt; ++t) {
+                Vector3d a = triangleVertices[3 * t], b = triangleVertices[3 * t + 1], c = triangleVertices[3 * t + 2];
+                double lab = a.DistanceSquared(b), lbc = b.DistanceSquared(c), lca = c.DistanceSquared(a);
+                double lmax = Math.Max(lab, Math.Max(lbc, lca));
+                double n2 = (b - a).Cross(c - a).LengthSquared;
+                AxisAlignedBox3d pb;
+                if (lmax == 0) {
+                    pb = new AxisAlignedBox3d(a);
+                } else if (n2 <= 1e-28 * lmax * lmax) {
+                    Vector3d p = a, q = b;
+                    if (lbc == lmax) { p = b; q = c; } else if (lca == lmax) { p = c; q = a; }
+                    pb = new AxisAlignedBox3d(p); pb.Contain(q);
+                } else {
+                    pb = new AxisAlignedBox3d(a); pb.Contain(b); pb.Contain(c);
+                }
+                bounds.Contain(pb);
+            }
+            for (int i = 0; i < points.Count; ++i)
+                bounds.Contain(new AxisAlignedBox3d(points[i]));
+            return bounds;
+        }
+
 
         void build()
         {

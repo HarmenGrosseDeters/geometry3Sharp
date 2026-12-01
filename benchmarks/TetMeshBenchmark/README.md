@@ -378,6 +378,31 @@ Totals: diag / 40 1358 -> 122 (91 % removed), diag / 60 13193 -> 113 (99 %); tim
 >= 10 degrees on all. The rest (about 30-60 per shape) is the level without size control (24-65 at the defaults): tets at curved and sharp
 parts of the fixed surface, which only boundary splits would remove (option C of the note).
 
+### Lazy uniform wrap for `BoundaryFollowsSize` and cached uniform wrap across half-gradation retry (2026-12-01)
+
+`MeshTetrahedralization` resolves `(UsedAlpha, UsedOffset)` via `MeshAlphaWrap.TryResolveParameters` before running the uniform wrap when
+`BoundaryFollowsSize` is on, so the uniform wrap is skipped whenever the size-following wrap succeeds (and run lazily on fallback or when no
+sample is finer). When a uniform wrap is computed, it is cached across the half-gradation retry inside `Compute()`. Output meshes and metrics
+are bit-for-bit identical; before (`7aed2774`) vs after on the 4-core cloud container (Release, net10.0, single run):
+
+```
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- surfprobe 30 15 1 0 all 50 1
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- surfprobe 20 15 0 0 all 40 1
+```
+
+| config | shape | tets | bad | worst_re | min_dih | surf_tris | before s | after s | delta |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `30 15 1 0 all 50 1` | sphere | 152702 | 12 | 3.48 | 10.00 | 8506 | 6.52 | 6.36 | -2.5 % |
+| | torus | 65541 | 21 | 3.16 | 10.02 | 7388 | 3.74 | 3.63 | -2.9 % |
+| | boxhole | 185504 | 33 | 3.66 | 10.00 | 15918 | 7.17 | 6.64 | -7.4 % |
+| | twist | 39945 | 40 | 3.40 | 10.00 | 6036 | 2.77 | 2.73 | -1.4 % |
+| `20 15 0 0 all 40 1` | sphere | 79046 | 5 | 3.65 | 8.07 | 5492 | 5.69 | 5.37 | -5.6 % |
+| | torus | 34014 | 32 | 4.59 | 9.45 | 5058 | 2.86 | 2.73 | -4.5 % |
+| | boxhole | 96597 | 24 | 3.11 | 8.73 | 10790 | 4.69 | 4.27 | -9.0 % |
+| | twist | 21429 | 58 | 4.03 | 8.89 | 4140 | 1.98 | 1.85 | -6.6 % |
+
+Totals: `30 15 1 0 all 50 1` 20.20 s -> 19.36 s (-4.2 %); `20 15 0 0 all 40 1` 15.22 s -> 14.22 s (-6.6 %), all 8 rows identical across every output metric.
+
 ## Stall stop and the scan cache (#1154, 2026-11-26)
 
 `tieorder <mesh> 40 600 <floor> 0` (order 0 = the library's result) with `G3_TIE_STALL=<N>` (the opt-in `StallStopPasses`, 0 = off) and `G3_TIE_REFERENCE=1` (the loop without the scan cache,

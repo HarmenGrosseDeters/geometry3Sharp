@@ -368,14 +368,17 @@ namespace gs
         bool sizeWrapFailed, sizeRan;
 
         /// <summary>
-        /// BoundaryFollowsSize: the wrap once more with a local alpha of BoundaryAlphaPerSize times the wanted size at the input samples (the
-        /// samples of MaxSurfaceDeviation, the field AlphaSizeField). The size is TargetEdgeLength and SizeFunction (the smaller; an invalid
-        /// function value gives none), as the refinement uses them. false: cancelled (wrap is then that wrap); a failed wrap keeps the uniform one.
+        /// BoundaryFollowsSize: wrap with a local alpha of BoundaryAlphaPerSize times the wanted size at the input samples (the
+        /// samples of MaxSurfaceDeviation, the field AlphaSizeField), using the uniform wrap's resolved (a0, offset0) so the uniform
+        /// wrap need not run unless the size wrap is unnecessary or fails. The size is TargetEdgeLength and SizeFunction (the smaller;
+        /// an invalid function value gives none), as the refinement uses them. Returns false on cancellation (wrap is the cancelled
+        /// wrap, or null if cancelled before starting it); returns true with wrap != null on success, or wrap == null to fall back to
+        /// the uniform wrap.
         /// </summary>
-        bool FollowSize(ref MeshAlphaWrap wrap, double surfaceAngle)
+        bool FollowSize(double a0, double offset0, double surfaceAngle, out MeshAlphaWrap wrap)
         {
-            double a0 = wrap.UsedAlpha;
-            double aMin = Math.Max(a0 / LocalAlphaMaxRefinement, MeshAlphaWrap.AlphaFieldFloorOffsets * wrap.UsedOffset);
+            wrap = null;
+            double aMin = Math.Max(a0 / LocalAlphaMaxRefinement, MeshAlphaWrap.AlphaFieldFloorOffsets * offset0);
             if (!(aMin > 0) || !(aMin < a0)) return true;
             Vector3d[] pos = AlphaSizeField.Samples(Mesh, DeviationSamples);
             if (pos.Length == 0) return true;
@@ -403,7 +406,7 @@ namespace gs
             if (cap > 0) next.MaxSteinerPoints = cap;
             bool ok = next.Compute();
             if (next.Status == MeshAlphaWrap.WrapStatus.Cancelled) { wrap = next; return false; }
-            if (!ok || next.Status != MeshAlphaWrap.WrapStatus.Success) { sizeWrapFailed = true; sizeAlphas = null; return true; }   // the uniform wrap, also for MaxSurfaceDeviation
+            if (!ok || next.Status != MeshAlphaWrap.WrapStatus.Success) { sizeWrapFailed = true; sizeAlphas = null; return true; }   // fall back to the uniform wrap, also for MaxSurfaceDeviation
             wrap = next;
             return true;
         }
@@ -427,6 +430,8 @@ namespace gs
         internal int SizeWrapMaxSteinerPoints;
         /// <summary> (tests) the gradation slope of the first run and of the retry (0 if there was none) </summary>
         internal double GradationFirst, GradationRetry;
+        /// <summary> (tests) number of uniform alpha wraps actually computed in the last Compute() call </summary>
+        internal int UniformWrapsComputed { get; private set; }
         bool localCancelled;
 
         /// <summary>
@@ -438,6 +443,7 @@ namespace gs
         public bool Compute()
         {
             Error = null;
+            UniformWrapsComputed = 0;
             // (non-finite coordinates are the wrap's InvalidInput, as before: the detection runs on a finite input only)
             if (!FillEnclosedCavities && Mesh != null && Mesh.TriangleCount > 0 && Mesh.VertexIndices().All(v => Mesh.GetVertex(v).IsFinite)) {
                 List<(int[] Cavity, int[] Encloser)> cavities = MeshPostRepairCleanup.FindEnclosedCavities(Mesh);
@@ -461,16 +467,17 @@ namespace gs
             }
             gradation = LocalAlphaGradation;
             RetryFirstWorstMinDihedral = double.NaN; GradationFirst = gradation; GradationRetry = 0;
-            bool ok = ComputeOnce();
+            MeshAlphaWrap cachedUniform = null;
+            bool ok = ComputeOnce(ref cachedUniform);
             bool graded = (localRan && localFineSamples > 0) || (sizeRan && sizeFineSamples > 0 && !sizeWrapFailed);
             if (!graded || !Improve || Result == null || Targets == null || Targets.MinDihedralMet)
                 return ok;
-            // keep the first run, try the smoother field
+            // keep the first run, try the smoother field (reusing the uniform wrap if the first run computed one: it does not depend on gradation)
             var first = (Result, Targets, Counts, Status, WrapStatus, Wrap, UsedAlpha, UsedOffset, UsedFloor, InvalidSizeSamples, DiagnosticLines, localAlphaPasses, localFineSamples, localRan, ok);
             RetryFirstWorstMinDihedral = Targets.WorstMinDihedral;
             gradation = LocalAlphaGradation / 2;
             GradationRetry = gradation;
-            bool ok2 = ComputeOnce();
+            bool ok2 = ComputeOnce(ref cachedUniform);
             if (Status == TetStatus.Cancelled) return ok2;        // cancelled during the retry: cancelled, not the first result
             bool keepSecond = Result != null && Targets != null && (Status == TetStatus.Success || Status == first.Item4)
                 && (Targets.MinDihedralMet || Targets.WorstMinDihedral > first.Item2.WorstMinDihedral);
@@ -488,6 +495,7 @@ namespace gs
             Result = null; Targets = null; Wrap = null; WrapStatus = MeshAlphaWrap.WrapStatus.Success;
             UsedAlpha = UsedOffset = UsedFloor = 0; InvalidSizeSamples = 0; DiagnosticLines = null;
             RetryFirstWorstMinDihedral = double.NaN; GradationFirst = GradationRetry = 0;
+            UniformWrapsComputed = 0;
             Counts = new Dictionary<string, long>();
         }
 
@@ -503,11 +511,41 @@ namespace gs
         /// <summary> (tests) the smallest dihedral angle of the first run, when Compute() ran a second time with a smoother field </summary>
         internal double RetryFirstWorstMinDihedral;
 
-        bool ComputeOnce()
+        bool EnsureUniformWrap(double surfaceAngle, ref MeshAlphaWrap cachedUniform, out MeshAlphaWrap wrap)
+        {
+            if (cachedUniform != null) {
+                if (CancelF()) {
+                    wrap = null;
+                    Wrap = null;
+                    WrapStatus = MeshAlphaWrap.WrapStatus.Cancelled;
+                    Status = TetStatus.Cancelled;
+                    return false;
+                }
+                wrap = cachedUniform;
+                Wrap = wrap;
+                WrapStatus = wrap.Status;
+                return true;
+            }
+            wrap = MakeWrap(null, surfaceAngle);
+            UniformWrapsComputed++;
+            bool ok = wrap.Compute();
+            Wrap = wrap;
+            WrapStatus = wrap.Status;
+            if (!ok || wrap.Status != MeshAlphaWrap.WrapStatus.Success) {
+                Status = wrap.Status == MeshAlphaWrap.WrapStatus.Cancelled ? TetStatus.Cancelled : TetStatus.WrapFailed;
+                return false;
+            }
+            cachedUniform = wrap;
+            return true;
+        }
+
+        bool ComputeOnce(ref MeshAlphaWrap cachedUniform)
         {
             creaseCounts = new Dictionary<string, long>();
             localAlphaPasses = 0; localFineSamples = 0; localCancelled = false; localRan = false; localWrapFailedStatus = 0;
             Result = null;
+            Wrap = null;
+            WrapStatus = MeshAlphaWrap.WrapStatus.Success;
             UsedAlpha = UsedOffset = UsedFloor = 0;     // set once the wrap succeeded: a failed run keeps none of an earlier one (#1786)
             Targets = null;
             InvalidSizeSamples = 0;
@@ -516,24 +554,37 @@ namespace gs
             bool local = MaxSurfaceDeviation > 0 && !double.IsInfinity(MaxSurfaceDeviation) && Mesh != null && Mesh.TriangleCount > 0;
             // (the surface angle refinement adds short edges where alpha changes: not with a local alpha, section 17.13)
             double surfaceAngle = local ? 0 : SurfaceMinAngleDegrees;
-            MeshAlphaWrap wrap = MakeWrap(null, surfaceAngle);
-            bool ok = wrap.Compute();
-            Wrap = wrap;
-            WrapStatus = wrap.Status;
-            if (!ok || wrap.Status != MeshAlphaWrap.WrapStatus.Success) {
-                Status = wrap.Status == MeshAlphaWrap.WrapStatus.Cancelled ? TetStatus.Cancelled : TetStatus.WrapFailed;
-                return false;
-            }
             sizeAlphas = null; sizeFineSamples = 0; sizeWrapFailed = false; sizeRan = false;
-            if (BoundaryFollowsSize && Mesh != null && Mesh.TriangleCount > 0 && ((TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength)) || SizeFunction != null)) {
+            bool followSize = BoundaryFollowsSize && Mesh != null && Mesh.TriangleCount > 0
+                && ((TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength)) || SizeFunction != null);
+            MeshAlphaWrap wrap = null;
+            if (followSize) {
+                // resolve the uniform wrap's parameters without running it: when the size-following wrap succeeds, the uniform wrap is never needed
+                double a0, offset0;
+                if (cachedUniform != null) {
+                    a0 = cachedUniform.UsedAlpha; offset0 = cachedUniform.UsedOffset;
+                } else if (MakeWrap(null, surfaceAngle).TryResolveParameters(out a0, out offset0) != MeshAlphaWrap.WrapStatus.Success) {
+                    // invalid input/params or unsupported budget: run the uniform wrap now (fails fast on invalid input without calling SizeFunction;
+                    // if it succeeds, e.g. with a triangle budget, proceed into FollowSize with its resolved UsedAlpha/UsedOffset)
+                    if (!EnsureUniformWrap(surfaceAngle, ref cachedUniform, out wrap))
+                        return false;
+                    a0 = wrap.UsedAlpha; offset0 = wrap.UsedOffset;
+                }
                 sizeRan = true;
-                if (!FollowSize(ref wrap, surfaceAngle)) {
-                    Wrap = wrap;
-                    WrapStatus = wrap.Status;
+                if (!FollowSize(a0, offset0, surfaceAngle, out MeshAlphaWrap sizeWrap)) {
+                    Wrap = sizeWrap;
+                    WrapStatus = sizeWrap != null ? sizeWrap.Status : MeshAlphaWrap.WrapStatus.Cancelled;
                     Status = TetStatus.Cancelled;
                     return false;
                 }
+                if (sizeWrap != null) {
+                    wrap = sizeWrap;
+                    Wrap = wrap;
+                    WrapStatus = wrap.Status;
+                }
             }
+            if (wrap == null && !EnsureUniformWrap(surfaceAngle, ref cachedUniform, out wrap))
+                return false;
             localRan = local;
             if (local && !RefineAlpha(ref wrap, surfaceAngle)) {
                 Wrap = wrap;
