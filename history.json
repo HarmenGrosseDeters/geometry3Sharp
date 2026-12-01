@@ -221,6 +221,19 @@
      1.342
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 1.058,
+    "ok": true,
+    "runs_s": [
+     1.058,
+     1.069,
+     1.052
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-knot-dense-wrap": [
@@ -444,6 +457,19 @@
      1.739
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 1.246,
+    "ok": true,
+    "runs_s": [
+     1.182,
+     1.246,
+     1.311
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-111959-wrappipe": [
@@ -671,6 +697,19 @@
      19.322
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 15.637,
+    "ok": true,
+    "runs_s": [
+     15.462,
+     15.637,
+     15.803
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-1514905-wrappipe": [
@@ -894,6 +933,19 @@
      13.384
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 10.103,
+    "ok": true,
+    "runs_s": [
+     10.37,
+     10.103,
+     9.919
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-222687-wrappipe": [
@@ -1121,6 +1173,19 @@
      27.364
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 20.264,
+    "ok": true,
+    "runs_s": [
+     20.264,
+     20.535,
+     19.98
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-222695-wrappipe": [
@@ -1348,6 +1413,19 @@
      28.929
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 21.277,
+    "ok": true,
+    "runs_s": [
+     21.703,
+     21.277,
+     20.76
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-224108-wrappipe": [
@@ -1575,6 +1653,19 @@
      17.812
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 14.776,
+    "ok": true,
+    "runs_s": [
+     14.421,
+     14.776,
+     15.147
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-39368-wrappipe": [
@@ -1800,6 +1891,19 @@
      17.079
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 13.331,
+    "ok": true,
+    "runs_s": [
+     13.17,
+     13.331,
+     13.35
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-40118-wrappipe": [
@@ -2003,6 +2107,19 @@
      66.005
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 51.444,
+    "ok": true,
+    "runs_s": [
+     51.444,
+     51.923,
+     50.922
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-49901-wrappipe": [
@@ -2230,6 +2347,19 @@
      18.675
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 15.178,
+    "ok": true,
+    "runs_s": [
+     15.075,
+     15.178,
+     15.682
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-49998-wrappipe": [
@@ -2457,6 +2587,19 @@
      17.404
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 13.607,
+    "ok": true,
+    "runs_s": [
+     13.607,
+     13.628,
+     12.834
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-500097-wrappipe": [
@@ -2684,6 +2827,19 @@
      27.876
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 21.206,
+    "ok": true,
+    "runs_s": [
+     21.596,
+     21.206,
+     20.497
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-500099-wrappipe": [
@@ -2911,6 +3067,19 @@
      20.973
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 16.047,
+    "ok": true,
+    "runs_s": [
+     15.738,
+     16.047,
+     16.129
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-500115-wrappipe": [
@@ -3138,6 +3307,19 @@
      25.191
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 18.396,
+    "ok": true,
+    "runs_s": [
+     19.862,
+     18.396,
+     17.5
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-520646-wrappipe": [
@@ -3365,6 +3547,19 @@
      29.967
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 23.47,
+    "ok": true,
+    "runs_s": [
+     22.96,
+     23.581,
+     23.47
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-535629-wrappipe": [
@@ -3592,6 +3787,19 @@
      30.237
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 21.99,
+    "ok": true,
+    "runs_s": [
+     21.99,
+     21.891,
+     22.033
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-679615-wrappipe": [
@@ -3819,6 +4027,19 @@
      23.629
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 17.315,
+    "ok": true,
+    "runs_s": [
+     17.315,
+     16.738,
+     17.325
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-69261-wrappipe": [
@@ -4046,6 +4267,19 @@
      30.38
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 22.428,
+    "ok": true,
+    "runs_s": [
+     22.342,
+     22.531,
+     22.428
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-78968-wrappipe": [
@@ -4273,6 +4507,19 @@
      23.059
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 16.766,
+    "ok": true,
+    "runs_s": [
+     17.111,
+     16.422,
+     16.766
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-84042-wrappipe": [
@@ -4498,6 +4745,19 @@
      15.153
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 12.094,
+    "ok": true,
+    "runs_s": [
+     11.746,
+     12.369,
+     12.094
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "alphawrap-thingi-860049-wrappipe": [
@@ -4726,6 +4986,19 @@
      60.941
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 48.617,
+    "ok": true,
+    "runs_s": [
+     50.827,
+     48.617,
+     47.147
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-knot-default-union": [
@@ -4949,6 +5222,19 @@
      1.631
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 1.294,
+    "ok": true,
+    "runs_s": [
+     1.634,
+     1.294,
+     1.272
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-knot-dense-union": [
@@ -5172,6 +5458,19 @@
      4.164
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 3.222,
+    "ok": true,
+    "runs_s": [
+     3.528,
+     3.18,
+     3.222
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-1005586-union": [
@@ -5399,6 +5698,19 @@
      37.995
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 30.669,
+    "ok": true,
+    "runs_s": [
+     30.61,
+     30.78,
+     30.669
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-107554-union": [
@@ -5626,6 +5938,19 @@
      17.841
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 13.832,
+    "ok": true,
+    "runs_s": [
+     13.832,
+     13.714,
+     13.893
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-1087141-union": [
@@ -5857,6 +6182,19 @@
      35.309
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 25.196,
+    "ok": true,
+    "runs_s": [
+     25.138,
+     25.196,
+     25.52
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-112798-union": [
@@ -6084,6 +6422,19 @@
      39.413
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 31.47,
+    "ok": true,
+    "runs_s": [
+     32.063,
+     31.47,
+     31.144
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-113906-union": [
@@ -6311,6 +6662,19 @@
      0.107
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 0.081,
+    "ok": true,
+    "runs_s": [
+     0.078,
+     0.081,
+     0.085
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-117959-union": [
@@ -6538,6 +6902,19 @@
      31.072
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 23.462,
+    "ok": true,
+    "runs_s": [
+     23.669,
+     22.793,
+     23.462
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-1368057-union": [
@@ -6765,6 +7142,19 @@
      23.251
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 17.045,
+    "ok": true,
+    "runs_s": [
+     17.045,
+     17.318,
+     16.361
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-42327-union": [
@@ -6992,6 +7382,19 @@
      21.908
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 16.512,
+    "ok": true,
+    "runs_s": [
+     16.31,
+     16.551,
+     16.512
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-498458-union": [
@@ -7215,6 +7618,19 @@
      11.781
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 9.475,
+    "ok": true,
+    "runs_s": [
+     9.605,
+     9.475,
+     9.456
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-519511-union": [
@@ -7438,6 +7854,19 @@
      12.741
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 10.062,
+    "ok": true,
+    "runs_s": [
+     10.173,
+     9.988,
+     10.062
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-55928-difference": [
@@ -7631,6 +8060,17 @@
      378.755
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 269.49,
+    "ok": true,
+    "runs_s": [
+     269.49
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ],
   "boolean-thingi-55928-union": [
@@ -7826,6 +8266,17 @@
      406.828
     ],
     "sha": "691c125262d55343c5b5de741ad97cb494b9e12f"
+   },
+   {
+    "date": "2026-12-01T17:30:38Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V45 96-Core Processor",
+    "median_s": 288.79,
+    "ok": true,
+    "runs_s": [
+     288.79
+    ],
+    "sha": "c01939ceb4788217c4891fe2cae6633be08ffda8"
    }
   ]
  },
