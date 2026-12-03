@@ -40,6 +40,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_BOOLEAN_TAIL_55928.md](EXACT_BOOLEAN_TAIL_55928.md) | Optimization design for extreme tail boolean case 55928 |
 | [EXACT_IMPRINT.md](EXACT_IMPRINT.md) | Exact surface imprinting (`ExactMeshImprint`) without classification |
 | [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) | Patch cell-graph DFS (`4A-1`) & multi-material cellular complexes (`2B` `ExactMeshPartition`, Policy R2 coupled rounding) |
+| [EXACT_PARTITION_COUPLED_ROUNDING.md](EXACT_PARTITION_COUPLED_ROUNDING.md) | Internal complex-aware coupled rounding escalation in `ExactMeshPartition` (zero new public API): ablation (`B0`–`B3`, no LP, no cap flips), blind verification, and Tier-L non-inversion, drift, anti-tunneling & termination proofs |
 | [IMPRINT_SLIVER_CLEANUP.md](IMPRINT_SLIVER_CLEANUP.md) | Imprint sliver cleanup at near contact |
 | [INSIDE_OUTSIDE_OPEN_INPUTS.md](INSIDE_OUTSIDE_OPEN_INPUTS.md) | Inside/outside classification for open and broken inputs |
 | [LEVY_CLASSIFICATION.md](LEVY_CLASSIFICATION.md) | Lévy-style propagation classification (phase 1) |

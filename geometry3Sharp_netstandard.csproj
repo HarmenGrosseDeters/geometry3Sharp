@@ -115,6 +115,8 @@
     <!-- CertifiedPointMeshDistance in the pin checks of the reference parts (benchmarks/ReferenceParts, tests/g3cli.Tests ReferencePartsCliTests) -->
     <InternalsVisibleTo Include="ReferenceParts" />
     <InternalsVisibleTo Include="g3cli.Tests" />
+    <!-- internal EnableCoupledEscalation toggle for before/after measurements (benchmarks/PartitionCoupledEscalationBenchmark) -->
+    <InternalsVisibleTo Include="PartitionCoupledEscalationBenchmark" />
   </ItemGroup>
 
   <!-- banned APIs and analyzers in the exact-arithmetic code (BannedSymbols.txt, G3E0001-3; scoped by .editorconfig;

@@ -102,7 +102,7 @@ namespace g3
     /// (<see cref="Complex"/>), and closed 2-manifold per-material <see cref="DMesh3"/> extractions
     /// (<see cref="ExtractMaterial"/>) with bit-identical shared interfaces.
     /// </summary>
-    public sealed class ExactMeshPartition
+    public sealed partial class ExactMeshPartition
     {
         /// <summary>Input closed solid meshes.</summary>
         public IReadOnlyList<DMesh3> Inputs { get; }
@@ -462,6 +462,7 @@ namespace g3
             lastInvertedShellBoxes = null;
             lastExactPtBound = null;
             lastDefectSheetBoxes = null;
+            lastEscSnap = null;
         }
 
         /// <summary>
@@ -787,6 +788,49 @@ namespace g3
                     }
                     absorbClock.Lap("absorption");
                     add_phase_ms("absorption", lapMs["absorption"]);
+                }
+
+                // Internal escalation: when baseline Policy R2 + thin-cell absorption did not produce a clean complex,
+                // escalate once on the already-prepared simplified sheets using complex-aware coupled rounding.
+                // On success adopt the certified clean complex; on failure preserve baseline outputs/witnesses intact.
+                if (EnableCoupledEscalation && SafeRounding && (lastStage1FailureReason is null) && lastEscSnap != null) {
+                    RoundingSheetSnapshot escSnap = lastEscSnap;
+                    lastEscSnap = null;
+                    List<int> savedInvMats = lastInvertedMaterials;
+                    List<AxisAlignedBox3d> savedInvBoxes = lastInvertedShellBoxes;
+                    var savedDefectBoxes = new List<DefectSheetBox>(lastDefectSheetBoxes.Count);
+                    for (int i = 0; i < lastDefectSheetBoxes.Count; ++i) savedDefectBoxes.Add(lastDefectSheetBoxes[i]);
+
+                    var escClock = new PhaseClock(lapMs, lapBytes);
+                    bool okEsc = run_coupled_rounding_pipeline(
+                        arr, escSnap.SheetKeys, escSnap.SheetExactTris, escSnap.SheetGlobalTris,
+                        escSnap.SheetSources, escSnap.SheetFlipped, escSnap.OrigPos,
+                        escSnap.VertComp, escSnap.CompMaxAbs, escSnap.CompDiag,
+                        out Vector3d[] escPos, out Index3i[] escTris, out int[] escSheets, out TriangleProvenance[] escProv,
+                        out bool escClean, out List<SharedThreeHit> escS3);
+                    escClock.Lap("coupled_escalation");
+                    add_phase_ms("coupled_escalation", lapMs["coupled_escalation"]);
+                    if (!okEsc)
+                        return false; // Cancelled
+
+                    if (escClean) {
+                        if (!build_complex_output(escSnap.SheetKeys, escPos, escTris, escSheets, escProv))
+                            return false;
+                        AbsorbedCells = absorbedList.ToArray();
+                        SharedThreeWitnesses = new SharedThreeWitness[0];
+                        RoundingClean = true;
+                        Counts["partition_sheets"] = escSnap.SheetKeys.Count;
+                        Counts["partition_triangles"] = Complex.TriangleCount;
+                        Counts["partition_vertices"] = Complex.VertexCount;
+                        Counts["partition_absorbed_cells"] = absorbedList.Count;
+                        Counts["partition_coupled_escalations"] = 1;
+                        Status = PartitionStatus.Success;
+                        return true;
+                    }
+
+                    lastInvertedMaterials = savedInvMats;
+                    lastInvertedShellBoxes = savedInvBoxes;
+                    lastDefectSheetBoxes = savedDefectBoxes;
                 }
 
                 // Unresolvable defects remain: build self-contained 3D SharedThreeWitnesses deterministically.
@@ -1215,6 +1259,7 @@ namespace g3
             lastInvertedShellBoxes = new List<AxisAlignedBox3d>();
             lastExactPtBound = null;
             lastDefectSheetBoxes = new List<DefectSheetBox>();
+            lastEscSnap = null;
 
             // Group kept pieces by sorted (BackMat, FrontMat) sheet keys.
             var sheetKeyMap = new Dictionary<long, int>(EdgeKeyComparer.Instance);
@@ -1639,6 +1684,19 @@ namespace g3
             outSheets = sheetsArr;
             outProv = provArr;
             isClean = degenTris.Count == 0 && crossingPairs.Count == 0 && sharedThreeHits.Count == 0 && lastInvertedMaterials.Count == 0;
+            if (!isClean && SafeRounding && (lastStage1FailureReason is null)) {
+                lastEscSnap = new RoundingSheetSnapshot {
+                    SheetKeys = sheetKeys,
+                    SheetExactTris = sheetExactTris,
+                    SheetGlobalTris = sheetGlobalTris,
+                    SheetSources = sheetSources,
+                    SheetFlipped = sheetFlipped,
+                    OrigPos = origPos,
+                    VertComp = vertComp,
+                    CompMaxAbs = compMaxAbs,
+                    CompDiag = compDiag
+                };
+            }
             return true;
         }
 
