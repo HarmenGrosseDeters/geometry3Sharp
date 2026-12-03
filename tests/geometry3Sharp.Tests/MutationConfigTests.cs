@@ -99,7 +99,7 @@ namespace geometry3Sharp.Tests
             return null;
         }
 
-        [MutationOffsetsFact]
+        [Fact]
         public void ShardSplits_AreAtTheStartOfTheirMethod()
         {
             string root = RepoRoot();
@@ -122,6 +122,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(s[s.Count - 1].b >= text.Length, kv.Key + ": the last shard does not reach the end");
                 for (int i = 1; i < s.Count; ++i) {
                     Assert.True(s[i - 1].b == s[i].a, kv.Key + ": shards do not meet");
+                    if (Environment.GetEnvironmentVariable("G3_CHECK_MUTATION_OFFSETS") != "1") continue;
                     int off = (int)s[i].a;
                     Assert.True(off < text.Length && text[off - 1] == '\n', kv.Key + ": split " + off + " is not at a line start");
                     // the method's first line, after its attributes (and comments between them)
