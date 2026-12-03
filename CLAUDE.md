@@ -90,7 +90,7 @@ python3 tools/check_docs.py
 ```
 
 Where documentation changes go (enforced by `tools/check_docs.py` — avoid growing monolith files or dumping ad-hoc files into `docs/` root):
-- User-facing operation docs & contracts: `docs/guides/<topic>.md` (+ link in `docs/OPERATIONS.md`, compiled example in `docs/examples/`). Keep table rows `<= 500` chars; put details in subsections.
+- User-facing operation docs & contracts: `docs/guides/<topic>.md` (+ link in `docs/OPERATIONS.md`, compiled example in `docs/examples/`). Keep table rows `<= 500` chars and paragraphs/bullets `<= 700` chars (ratcheted by `tools/check_docs.py`); write in present tense for library users (record behaviour changes in `docs/UPSTREAM_CHANGES.md` and put proofs/derivations in `docs/design/` with a link).
 - CLI / MCP commands: `tools/g3cli/docs/<domain>.md` (+ one-line index row in `tools/g3cli/README.md`).
 - Design specs & studies: `docs/design/<NAME>.md` (+ entry in `docs/design/README.md`).
 - Academic papers & third-party licenses: matching domain file in `docs/sources/<domain>.md` (+ entry in `docs/sources/README.md`).
