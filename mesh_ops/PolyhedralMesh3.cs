@@ -134,7 +134,7 @@ namespace g3
         public static ExactRational Create(BigInteger num, BigInteger den)
         {
             if (den.IsZero)
-                throw new DivideByZeroException("ExactRational: denominator is zero");
+                throw new DivideByZeroException();
             if (num.IsZero)
                 return Zero;
             if (den.Sign < 0) {
@@ -267,7 +267,11 @@ namespace g3
             double dx = shift > 0 ? (double)(NX >> shift) : (double)NX;
             double dy = shift > 0 ? (double)(NY >> shift) : (double)NY;
             double dz = shift > 0 ? (double)(NZ >> shift) : (double)NZ;
-            double m = Math.Max(Math.Abs(dx), Math.Max(Math.Abs(dy), Math.Abs(dz)));
+            double ax = Math.Abs(dx);
+            double ay = Math.Abs(dy);
+            double az = Math.Abs(dz);
+            double m = ax > ay ? ax : ay;
+            if (az > m) m = az;
             if (m == 0) return Vector3d.Zero;
             dx /= m; dy /= m; dz /= m;
             double len = Math.Sqrt(dx * dx + dy * dy + dz * dz);
@@ -506,14 +510,34 @@ namespace g3
         /// <summary>Cell count per material ID.</summary>
         public Dictionary<int, int> CellsPerMaterial { get; internal set; } = new Dictionary<int, int>();
 
+        /// <summary>Number of faces with a non-simple loop (repeated vertex / figure-8), wrong loop orientation, or hole outside its outer loop (must be <c>0</c>).</summary>
+        public int InvalidFaceLoopCount { get; internal set; }
+
+        /// <summary>Number of cell-local undirected edges whose incidence count on a single cell is not 2 (non-manifold cell edge; must be <c>0</c>).</summary>
+        public int NonManifoldCellEdgeCount { get; internal set; }
+
+        /// <summary>Number of distinct exact vertices in <see cref="PolyhedralMesh3.ExactVertices"/> that round to an already-present IEEE-754 double coordinate in <see cref="PolyhedralMesh3.Vertices"/>.</summary>
+        public int CollidingDoubleVertexCount { get; internal set; }
+
+        /// <summary>Number of unclosed 2D boundary loops dropped during polygon extraction (diagnostic; expected <c>0</c>).</summary>
+        public int DroppedUnclosedLoopCount { get; internal set; }
+
+        /// <summary>Number of zero-area 2D boundary loops dropped during polygon extraction (diagnostic; expected <c>0</c>).</summary>
+        public int DroppedZeroAreaLoopCount { get; internal set; }
+
+        /// <summary>Number of hole loops that could not be assigned to any enclosing outer loop during polygon extraction (diagnostic; expected <c>0</c>).</summary>
+        public int DroppedUnassignedHoleCount { get; internal set; }
+
         /// <summary>End-to-end wall time in milliseconds (populated by <see cref="PolyhedralCutCellMesher"/>).</summary>
         public double WallMs { get; internal set; }
 
-        /// <summary>True iff conformity is 100%, every cell is closed with exact positive volume, zero dangling edges, zero hanging nodes, and zero exact non-planar faces.</summary>
+        /// <summary>True iff conformity is 100%, every cell is closed and edge-manifold with exact positive volume, every face loop is simple with properly contained holes, zero dangling edges, zero hanging nodes, and zero exact non-planar faces.</summary>
         public bool IsFullyConformal =>
             InterfaceConformityFraction == 1.0 &&
             UnmatchedInternalFaceCount == 0 &&
             DanglingEdgeCount == 0 &&
+            NonManifoldCellEdgeCount == 0 &&
+            InvalidFaceLoopCount == 0 &&
             ClosedCellCount == CellCount &&
             PositiveVolumeCellCount == CellCount &&
             ZeroOrNegativeVolumeCellCount == 0 &&
@@ -573,7 +597,7 @@ namespace g3
                 return new PolyhedralHalfFace(faceId, cellId, f.NeighborCell, false);
             if (f.NeighborCell == cellId)
                 return new PolyhedralHalfFace(faceId, cellId, f.OwnerCell, true);
-            throw new ArgumentException($"Cell {cellId} is not incident to face {faceId}");
+            throw new ArgumentException("Cell is not incident to face.");
         }
 
         /// <summary>Returns the outer loop of <paramref name="faceId"/> oriented CCW outward from <paramref name="cellId"/>.</summary>
@@ -592,7 +616,7 @@ namespace g3
                     rev[i] = f.OuterLoop[n - 1 - i];
                 return rev;
             }
-            throw new ArgumentException($"Cell {cellId} is not incident to face {faceId}");
+            throw new ArgumentException("Cell is not incident to face.");
         }
 
         /// <summary>Returns the hole loops of <paramref name="faceId"/> oriented CW outward from <paramref name="cellId"/>.</summary>
@@ -602,7 +626,7 @@ namespace g3
             bool rev;
             if (f.OwnerCell == cellId) rev = false;
             else if (f.NeighborCell == cellId) rev = true;
-            else throw new ArgumentException($"Cell {cellId} is not incident to face {faceId}");
+            else throw new ArgumentException("Cell is not incident to face.");
 
             int hCount = f.HoleLoops.Length;
             if (hCount == 0) return new int[0][];
@@ -648,19 +672,20 @@ namespace g3
             };
 
             // 1. Face counts, exact planarity, double planarity, collinear vertices, and twin half-face audit.
-            var cellHasFace = new HashSet<long>();
+            var cellHasFace = new HashSet<IntPairKey>();
             for (int ci = 0; ci < cells.Length; ++ci) {
                 PolyhedralCell c = cells[ci];
                 for (int k = 0; k < c.FaceIds.Length; ++k) {
-                    long key = (((long)ci) << 32) | (uint)c.FaceIds[k];
-                    cellHasFace.Add(key);
+                    cellHasFace.Add(new IntPairKey(ci, c.FaceIds[k]));
                 }
             }
 
             double maxPlanarErr = 0.0;
             int exactNonPlanar = 0;
+            int invalidFaceLoops = 0;
             int collinearCount = 0;
-            var uniqueEdges = new HashSet<long>();
+            var uniqueEdges = new HashSet<IntPairKey>();
+            var uniqueEdgeList = new List<long>();
 
             for (int fi = 0; fi < faces.Length; ++fi) {
                 PolyhedralFace f = faces[fi];
@@ -675,10 +700,10 @@ namespace g3
                     // Owner references f with FaceReversed=false, Neighbor references f with FaceReversed=true,
                     // and oriented loops are exact reversals of each other.
                     bool ownerOk = f.OwnerCell >= 0 && f.OwnerCell < cells.Length &&
-                                   cellHasFace.Contains((((long)f.OwnerCell) << 32) | (uint)fi);
+                                   cellHasFace.Contains(new IntPairKey(f.OwnerCell, fi));
                     bool neighOk = f.NeighborCell >= 0 && f.NeighborCell < cells.Length &&
                                    f.NeighborCell > f.OwnerCell &&
-                                   cellHasFace.Contains((((long)f.NeighborCell) << 32) | (uint)fi);
+                                   cellHasFace.Contains(new IntPairKey(f.NeighborCell, fi));
                     bool twinOk = ownerOk && neighOk && f.OuterLoop.Length >= 3;
                     for (int h = 0; h < f.HoleLoops.Length && twinOk; ++h) {
                         if (f.HoleLoops[h].Length < 3) twinOk = false;
@@ -686,27 +711,35 @@ namespace g3
                     if (twinOk) {
                         PolyhedralCell ownerCell = cells[f.OwnerCell];
                         PolyhedralCell neighCell = cells[f.NeighborCell];
-                        int oi = Array.BinarySearch(ownerCell.FaceIds, fi);
-                        int ni = Array.BinarySearch(neighCell.FaceIds, fi);
+                        int oi = BinarySearchInt(ownerCell.FaceIds, fi);
+                        int ni = BinarySearchInt(neighCell.FaceIds, fi);
                         twinOk = oi >= 0 && ni >= 0 && !ownerCell.FaceReversed[oi] && neighCell.FaceReversed[ni];
                     }
                     if (twinOk) m.MatchedInternalFaceCount++;
                     else m.UnmatchedInternalFaceCount++;
                 }
 
-                // Exact planarity + double planarity + collinear vertex count + unique edges.
+                // Exact planarity + double planarity + simple-loop/hole audit + collinear vertex count + unique edges.
                 bool facePlanarExact = f.OuterLoop.Length >= 3;
-                Vector3d p0 = vertices[f.OuterLoop[0]];
+                bool faceLoopsValid = f.OuterLoop.Length >= 3;
+                Vector3d p0 = f.OuterLoop.Length > 0 ? vertices[f.OuterLoop[0]] : Vector3d.Zero;
                 Vector3d nrm = f.PlaneNormal;
                 int loopTotal = 1 + f.HoleLoops.Length;
                 for (int li = 0; li < loopTotal; ++li) {
                     int[] loop = li == 0 ? f.OuterLoop : f.HoleLoops[li - 1];
                     int n = loop.Length;
-                    if (n < 3) facePlanarExact = false;
+                    if (n < 3) {
+                        facePlanarExact = false;
+                        faceLoopsValid = false;
+                    }
+                    var loopSeenVerts = new HashSet<int>();
                     for (int k = 0; k < n; ++k) {
                         int vPrev = loop[(k - 1 + n) % n];
                         int vCurr = loop[k];
                         int vNext = loop[(k + 1) % n];
+
+                        if (!loopSeenVerts.Add(vCurr))
+                            faceLoopsValid = false;
 
                         if (!f.ExactPlane.SignedEval(exactVertices[vCurr]).IsZero)
                             facePlanarExact = false;
@@ -719,24 +752,61 @@ namespace g3
 
                         int lo = vCurr < vNext ? vCurr : vNext;
                         int hi = vCurr < vNext ? vNext : vCurr;
-                        uniqueEdges.Add((((long)lo) << 32) | (uint)hi);
+                        if (uniqueEdges.Add(new IntPairKey(lo, hi)))
+                            uniqueEdgeList.Add((((long)lo) << 32) | (uint)hi);
+                    }
+                }
+                if (faceLoopsValid) {
+                    GetProjectionAxes(f.ExactPlane, out int uAxis, out int vAxis, out int domSign);
+                    if (SignedArea2DExact(exactVertices, f.OuterLoop, uAxis, vAxis, domSign).Sign <= 0) {
+                        faceLoopsValid = false;
+                    } else {
+                        for (int h = 0; h < f.HoleLoops.Length; ++h) {
+                            int[] hole = f.HoleLoops[h];
+                            if (SignedArea2DExact(exactVertices, hole, uAxis, vAxis, domSign).Sign >= 0) {
+                                faceLoopsValid = false;
+                                break;
+                            }
+                            ExactPoint3 testPt = PickHoleTestPointOffLoop(hole, f.OuterLoop, exactVertices, uAxis, vAxis);
+                            if (!PointInLoop2DExact(testPt, exactVertices, f.OuterLoop, uAxis, vAxis)) {
+                                faceLoopsValid = false;
+                                break;
+                            }
+                        }
                     }
                 }
                 if (!facePlanarExact) exactNonPlanar++;
+                if (!faceLoopsValid) invalidFaceLoops++;
             }
 
             m.MaxFacePlanarityError = maxPlanarErr;
             m.ExactNonPlanarFaceCount = exactNonPlanar;
+            m.InvalidFaceLoopCount = invalidFaceLoops;
             m.CollinearFaceVertexCount = collinearCount;
             m.InterfaceConformityFraction = m.InternalFaceCount == 0
                 ? 1.0
                 : (double)m.MatchedInternalFaceCount / m.InternalFaceCount;
 
-            // 2. Per-cell independent closure audit, exact volume sums, convexity, star-shapedness.
+            // Count distinct exact vertices colliding onto identical rounded IEEE-754 double coordinates.
+            var seenDoubleVerts = new HashSet<DoubleTripleKey>();
+            int collidingDoubles = 0;
+            for (int i = 0; i < vertices.Length; ++i) {
+                Vector3d v = vertices[i];
+                long bx = BitConverter.DoubleToInt64Bits(v.x == 0.0 ? 0.0 : v.x);
+                long by = BitConverter.DoubleToInt64Bits(v.y == 0.0 ? 0.0 : v.y);
+                long bz = BitConverter.DoubleToInt64Bits(v.z == 0.0 ? 0.0 : v.z);
+                if (!seenDoubleVerts.Add(new DoubleTripleKey(bx, by, bz)))
+                    collidingDoubles++;
+            }
+            m.CollidingDoubleVertexCount = collidingDoubles;
+
+            // 2. Per-cell independent closure & edge-manifold audit, exact volume sums, convexity, star-shapedness.
             var cellVolumes = new List<double>(cells.Length);
             var matVol6 = new Dictionary<int, ExactRational>();
+            var matIds = new List<int>();
             ExactRational totalVol6 = ExactRational.Zero;
             int totalDangling = 0;
+            int totalNonManifoldCellEdges = 0;
 
             for (int ci = 0; ci < cells.Length; ++ci) {
                 PolyhedralCell c = cells[ci];
@@ -748,8 +818,11 @@ namespace g3
                 if (c.ExactVolumeSign > 0) m.PositiveVolumeCellCount++;
                 else m.ZeroOrNegativeVolumeCellCount++;
 
-                // Independent edge-matching closure audit for this cell.
+                // Independent edge-matching closure and edge-manifoldness audit for this cell.
                 var dirEdges = new Dictionary<long, int>();
+                var dirEdgeKeys = new List<long>();
+                var undirEdges = new Dictionary<long, int>();
+                var undirEdgeKeys = new List<long>();
                 for (int fk = 0; fk < c.FaceIds.Length; ++fk) {
                     int fi = c.FaceIds[fk];
                     bool rev = c.FaceReversed[fk];
@@ -761,23 +834,41 @@ namespace g3
                         for (int k = 0; k < n; ++k) {
                             int u = rev ? loop[(k + 1) % n] : loop[k];
                             int v = rev ? loop[k] : loop[(k + 1) % n];
+                            int lo = u < v ? u : v;
+                            int hi = u < v ? v : u;
+                            long uek = (((long)lo) << 32) | (uint)hi;
+                            if (!undirEdges.TryGetValue(uek, out int uc))
+                                undirEdgeKeys.Add(uek);
+                            undirEdges[uek] = uc + 1;
+
                             long fwd = (((long)u) << 32) | (uint)v;
                             long bwd = (((long)v) << 32) | (uint)u;
                             if (dirEdges.TryGetValue(bwd, out int cnt) && cnt > 0) {
                                 if (cnt == 1) dirEdges.Remove(bwd);
                                 else dirEdges[bwd] = cnt - 1;
                             } else {
-                                dirEdges.TryGetValue(fwd, out int fc);
+                                if (!dirEdges.TryGetValue(fwd, out int fc))
+                                    dirEdgeKeys.Add(fwd);
                                 dirEdges[fwd] = fc + 1;
                             }
                         }
                     }
                 }
                 int cellDangling = 0;
-                foreach (var kv in dirEdges)
-                    cellDangling += kv.Value;
+                for (int i = 0; i < dirEdgeKeys.Count; ++i) {
+                    if (dirEdges.TryGetValue(dirEdgeKeys[i], out int cnt)) {
+                        cellDangling += cnt;
+                        dirEdges.Remove(dirEdgeKeys[i]);
+                    }
+                }
+                int cellNonManifold = 0;
+                for (int i = 0; i < undirEdgeKeys.Count; ++i) {
+                    if (undirEdges[undirEdgeKeys[i]] != 2)
+                        cellNonManifold++;
+                }
                 totalDangling += cellDangling;
-                if (cellDangling == 0 && c.FaceIds.Length >= 4)
+                totalNonManifoldCellEdges += cellNonManifold;
+                if (cellDangling == 0 && cellNonManifold == 0 && c.FaceIds.Length >= 4)
                     m.ClosedCellCount++;
 
                 double vol = c.Volume;
@@ -786,16 +877,19 @@ namespace g3
                 if (vol > m.MaxCellVolume) m.MaxCellVolume = vol;
 
                 totalVol6 = totalVol6 + c.ExactVol6;
-                if (matVol6.TryGetValue(c.MaterialId, out ExactRational prev))
+                if (matVol6.TryGetValue(c.MaterialId, out ExactRational prev)) {
                     matVol6[c.MaterialId] = prev + c.ExactVol6;
-                else
+                } else {
                     matVol6[c.MaterialId] = c.ExactVol6;
+                    matIds.Add(c.MaterialId);
+                }
 
                 m.CellsPerMaterial.TryGetValue(c.MaterialId, out int matCnt);
                 m.CellsPerMaterial[c.MaterialId] = matCnt + 1;
             }
 
             m.DanglingEdgeCount = totalDangling;
+            m.NonManifoldCellEdgeCount = totalNonManifoldCellEdges;
             m.TotalVolume = totalVol6.Sign == 0 ? 0.0 : ExactPoint3.ToDouble(totalVol6.Num, totalVol6.Den * 6, 3 * ScaleExponent);
 
             if (cellVolumes.Count > 0) {
@@ -813,12 +907,12 @@ namespace g3
 
             // 3. Independent geometric T-junction (hanging node) audit:
             // check if any vertex lies strictly in the open interior of any edge in exact arithmetic.
-            m.HangingNodeCount = CountExactHangingNodes(uniqueEdges);
+            m.HangingNodeCount = CountExactHangingNodes(uniqueEdgeList);
 
             // 4. Per-material exact volume comparison against ExactMeshPartition.ExactMaterialVolumes.
-            var matIds = new List<int>(matVol6.Keys);
             matIds.Sort();
-            foreach (int matId in matIds) {
+            for (int i = 0; i < matIds.Count; ++i) {
+                int matId = matIds[i];
                 ExactRational rv = matVol6[matId];
                 m.MaterialVolumes[matId] = rv.Sign == 0
                     ? 0.0
@@ -826,15 +920,23 @@ namespace g3
             }
 
             if (referenceMaterialVolumes != null) {
-                var allMats = new HashSet<int>(matIds);
-                foreach (int rm in referenceMaterialVolumes.Keys) allMats.Add(rm);
-                var sortedMats = new List<int>(allMats);
+                var allMats = new HashSet<int>();
+                var sortedMats = new List<int>(matIds.Count);
+                for (int i = 0; i < matIds.Count; ++i) {
+                    if (allMats.Add(matIds[i]))
+                        sortedMats.Add(matIds[i]);
+                }
+                foreach (int rm in referenceMaterialVolumes.Keys) {
+                    if (allMats.Add(rm))
+                        sortedMats.Add(rm);
+                }
                 sortedMats.Sort();
 
                 double totalErr = 0.0;
                 double maxRelErr = 0.0;
                 bool allInIv = true;
-                foreach (int matId in sortedMats) {
+                for (int i = 0; i < sortedMats.Count; ++i) {
+                    int matId = sortedMats[i];
                     m.MaterialVolumes.TryGetValue(matId, out double actual);
                     if (!referenceMaterialVolumes.TryGetValue(matId, out MaterialVolumeInterval refIv)) {
                         totalErr += Math.Abs(actual);
@@ -860,9 +962,22 @@ namespace g3
             return m;
         }
 
-        int CountExactHangingNodes(HashSet<long> uniqueEdges)
+        static int BinarySearchInt(int[] arr, int target)
         {
-            if (vertices.Length == 0 || uniqueEdges.Count == 0)
+            int lo = 0, hi = arr.Length - 1;
+            while (lo <= hi) {
+                int mid = lo + ((hi - lo) >> 1);
+                int v = arr[mid];
+                if (v == target) return mid;
+                if (v < target) lo = mid + 1;
+                else hi = mid - 1;
+            }
+            return -1;
+        }
+
+        int CountExactHangingNodes(List<long> edgeList)
+        {
+            if (vertices.Length == 0 || edgeList.Count == 0)
                 return 0;
 
             int nv = vertices.Length;
@@ -875,7 +990,9 @@ namespace g3
                 if (p.x < minAllX) minAllX = p.x; if (p.x > maxAllX) maxAllX = p.x;
                 if (p.y < minAllY) minAllY = p.y; if (p.y > maxAllY) maxAllY = p.y;
                 if (p.z < minAllZ) minAllZ = p.z; if (p.z > maxAllZ) maxAllZ = p.z;
-                double a = Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z)));
+                double ax = Math.Abs(p.x), ay = Math.Abs(p.y), az = Math.Abs(p.z);
+                double a = ax > ay ? ax : ay;
+                if (az > a) a = az;
                 if (a > maxAbs) maxAbs = a;
             }
 
@@ -900,9 +1017,10 @@ namespace g3
                 sortedS[i] = vSweep[order[i]];
 
             // Conservative underflow-safe pad covering >= 4 ULPs at any finite double scale (including subnormals).
-            double pad = maxAbs > 0.0 ? Math.Max(maxAbs * 1e-11, double.Epsilon * 16.0) : double.Epsilon * 16.0;
+            double minPad = double.Epsilon * 16.0;
+            double scaledPad = maxAbs * 1e-11;
+            double pad = (maxAbs > 0.0 && scaledPad > minPad) ? scaledPad : minPad;
 
-            var edgeList = new List<long>(uniqueEdges);
             edgeList.Sort();
 
             int hanging = 0;
@@ -911,12 +1029,15 @@ namespace g3
                 int u = (int)(ek >> 32);
                 int v = (int)(ek & 0xFFFFFFFFL);
                 Vector3d pu = vertices[u], pv = vertices[v];
-                double minS = Math.Min(pu[sweepAxis], pv[sweepAxis]) - pad;
-                double maxS = Math.Max(pu[sweepAxis], pv[sweepAxis]) + pad;
-                double min1 = Math.Min(pu[o1], pv[o1]) - pad;
-                double max1 = Math.Max(pu[o1], pv[o1]) + pad;
-                double min2 = Math.Min(pu[o2], pv[o2]) - pad;
-                double max2 = Math.Max(pu[o2], pv[o2]) + pad;
+                double puS = pu[sweepAxis], pvS = pv[sweepAxis];
+                double minS = (puS < pvS ? puS : pvS) - pad;
+                double maxS = (puS > pvS ? puS : pvS) + pad;
+                double pu1 = pu[o1], pv1 = pv[o1];
+                double min1 = (pu1 < pv1 ? pu1 : pv1) - pad;
+                double max1 = (pu1 > pv1 ? pu1 : pv1) + pad;
+                double pu2 = pu[o2], pv2 = pv[o2];
+                double min2 = (pu2 < pv2 ? pu2 : pv2) - pad;
+                double max2 = (pu2 > pv2 ? pu2 : pv2) + pad;
 
                 int lo = LowerBound(sortedS, minS);
                 for (int idx = lo; idx < nv && sortedS[idx] <= maxS; ++idx) {
@@ -931,6 +1052,38 @@ namespace g3
             return hanging;
         }
 
+        readonly struct IntPairKey : IEquatable<IntPairKey>
+        {
+            public readonly int A, B;
+            public IntPairKey(int a, int b) { A = a; B = b; }
+            public bool Equals(IntPairKey o) => A == o.A && B == o.B;
+            public override bool Equals(object obj) => obj is IntPairKey o && Equals(o);
+            public override int GetHashCode()
+            {
+                unchecked {
+                    uint h = (uint)A * 2654435761u + (uint)B * 2246822519u;
+                    h ^= h >> 16;
+                    return (int)h;
+                }
+            }
+        }
+
+        readonly struct DoubleTripleKey : IEquatable<DoubleTripleKey>
+        {
+            public readonly long X, Y, Z;
+            public DoubleTripleKey(long x, long y, long z) { X = x; Y = y; Z = z; }
+            public bool Equals(DoubleTripleKey o) => X == o.X && Y == o.Y && Z == o.Z;
+            public override bool Equals(object obj) => obj is DoubleTripleKey o && Equals(o);
+            public override int GetHashCode()
+            {
+                unchecked {
+                    int h = (int)(X ^ (X >> 32));
+                    h = h * 31 + (int)(Y ^ (Y >> 32));
+                    return h * 31 + (int)(Z ^ (Z >> 32));
+                }
+            }
+        }
+
         static int LowerBound(double[] arr, double target)
         {
             int lo = 0, hi = arr.Length;
@@ -940,6 +1093,119 @@ namespace g3
                 else hi = mid;
             }
             return lo;
+        }
+
+        internal static void GetProjectionAxes(ExactPlaneKey plane, out int uAxis, out int vAxis, out int sign)
+        {
+            if (plane.DomAxis == 0) { uAxis = 1; vAxis = 2; }
+            else if (plane.DomAxis == 1) { uAxis = 2; vAxis = 0; }
+            else { uAxis = 0; vAxis = 1; }
+            sign = plane.DomSign;
+        }
+
+        internal static int CompareCoordsExact(ExactPoint3 a, ExactPoint3 b, int axis)
+        {
+            return (a[axis] * b.W).CompareTo(b[axis] * a.W);
+        }
+
+        internal static ExactRational SignedArea2DExact(
+            IReadOnlyList<ExactPoint3> verts, int[] loop, int uAxis, int vAxis, int domSign)
+        {
+            int n = loop.Length;
+            ExactPoint3 p0 = verts[loop[0]];
+            BigInteger x0 = p0[uAxis], y0 = p0[vAxis], w0 = p0.W;
+
+            ExactRational sum = ExactRational.Zero;
+            for (int i = 1; i + 1 < n; ++i) {
+                ExactPoint3 p1 = verts[loop[i]];
+                ExactPoint3 p2 = verts[loop[i + 1]];
+                BigInteger det = w0 * (p1[uAxis] * p2[vAxis] - p1[vAxis] * p2[uAxis])
+                               - p1.W * (x0 * p2[vAxis] - y0 * p2[uAxis])
+                               + p2.W * (x0 * p1[vAxis] - y0 * p1[uAxis]);
+                if (!det.IsZero) {
+                    if (domSign < 0) det = -det;
+                    sum = sum + ExactRational.Create(det, w0 * p1.W * p2.W);
+                }
+            }
+            return sum;
+        }
+
+        internal static bool IsPointOnLoop2DExact(
+            ExactPoint3 pt, IReadOnlyList<ExactPoint3> verts, int[] loop, int uAxis, int vAxis)
+        {
+            int n = loop.Length;
+            for (int k = 0; k < n; ++k) {
+                ExactPoint3 a = verts[loop[k]];
+                ExactPoint3 b = verts[loop[(k + 1) % n]];
+                int cmpAu = CompareCoordsExact(pt, a, uAxis);
+                int cmpBu = CompareCoordsExact(pt, b, uAxis);
+                if ((cmpAu < 0 && cmpBu < 0) || (cmpAu > 0 && cmpBu > 0)) continue;
+                int cmpAv = CompareCoordsExact(pt, a, vAxis);
+                int cmpBv = CompareCoordsExact(pt, b, vAxis);
+                if ((cmpAv < 0 && cmpBv < 0) || (cmpAv > 0 && cmpBv > 0)) continue;
+                BigInteger au = a[uAxis], av = a[vAxis];
+                BigInteger bu = b[uAxis], bv = b[vAxis];
+                BigInteger pu = pt[uAxis], pv = pt[vAxis];
+                BigInteger du1 = bu * a.W - au * b.W;
+                BigInteger dv1 = bv * a.W - av * b.W;
+                BigInteger du2 = pu * a.W - au * pt.W;
+                BigInteger dv2 = pv * a.W - av * pt.W;
+                if ((du1 * dv2 - dv1 * du2).IsZero)
+                    return true;
+            }
+            return false;
+        }
+
+        internal static ExactPoint3 PickHoleTestPointOffLoop(
+            int[] hole, int[] outerLoop, IReadOnlyList<ExactPoint3> verts, int uAxis, int vAxis)
+        {
+            int hn = hole.Length;
+            for (int k = 0; k < hn; ++k) {
+                ExactPoint3 a = verts[hole[k]];
+                ExactPoint3 b = verts[hole[(k + 1) % hn]];
+                ExactPoint3 mid = ExactPoint3.Create(
+                    a.X * b.W + b.X * a.W,
+                    a.Y * b.W + b.Y * a.W,
+                    a.Z * b.W + b.Z * a.W,
+                    a.W * b.W * 2);
+                if (!IsPointOnLoop2DExact(mid, verts, outerLoop, uAxis, vAxis))
+                    return mid;
+            }
+            for (int k = 0; k < hn; ++k) {
+                ExactPoint3 p = verts[hole[k]];
+                if (!IsPointOnLoop2DExact(p, verts, outerLoop, uAxis, vAxis))
+                    return p;
+            }
+            return verts[hole[0]];
+        }
+
+        internal static int Orient2dRawExact(ExactPoint3 a, ExactPoint3 b, ExactPoint3 c, int uAxis, int vAxis)
+        {
+            BigInteger au = a[uAxis], av = a[vAxis], aw = a.W;
+            BigInteger bu = b[uAxis], bv = b[vAxis], bw = b.W;
+            BigInteger cu = c[uAxis], cv = c[vAxis], cw = c.W;
+            BigInteger det = aw * (bu * cv - bv * cu) - bw * (au * cv - av * cu) + cw * (au * bv - av * bu);
+            return det.Sign;
+        }
+
+        internal static bool PointInLoop2DExact(
+            ExactPoint3 pt, IReadOnlyList<ExactPoint3> verts, int[] loop, int uAxis, int vAxis)
+        {
+            bool inside = false;
+            int n = loop.Length;
+            for (int i = 0; i < n; ++i) {
+                ExactPoint3 a = verts[loop[i]];
+                ExactPoint3 b = verts[loop[(i + 1) % n]];
+                bool aboveA = CompareCoordsExact(a, pt, vAxis) > 0;
+                bool aboveB = CompareCoordsExact(b, pt, vAxis) > 0;
+                if (aboveA != aboveB) {
+                    ExactPoint3 lo = aboveB ? a : b;
+                    ExactPoint3 hi = aboveB ? b : a;
+                    if (Orient2dRawExact(lo, hi, pt, uAxis, vAxis) > 0)
+                        inside = !inside;
+                }
+            }
+            return inside;
         }
 
         internal static bool AreCollinearExact(ExactPoint3 a, ExactPoint3 b, ExactPoint3 c)

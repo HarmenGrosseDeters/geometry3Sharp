@@ -37,8 +37,10 @@ namespace g3
         PartitionFailed = 3,
         /// <summary>Operation cancelled via <see cref="PolyhedralCutCellMesher.Cancellation"/>.</summary>
         Cancelled = 4,
-        /// <summary>Output polyhedral complex failed exact topological or geometric verification.</summary>
-        TopologyError = 5
+        /// <summary>Output polyhedral complex failed exact topological, loop, manifold, or volume-conservation verification.</summary>
+        TopologyError = 5,
+        /// <summary>Cell count exceeded <see cref="PolyhedralCutCellMesher.MaxCells"/> during slicing.</summary>
+        BudgetExceeded = 6
     }
 
     /// <summary>
@@ -51,8 +53,12 @@ namespace g3
     /// <remarks>
     /// Limits: requires closed, clean input solids (or a precomputed <see cref="ExactMeshPartition"/> with
     /// <see cref="ExactMeshPartition.RoundingClean"/> = <c>true</c>); arbitrary cut planes can produce non-convex
-    /// polyhedral cells and small cut-cell volume ratios near sharp interfaces; <see cref="OctreeMaxDepth"/> is capped
-    /// at 10 and <see cref="GridResolution"/> per axis at 1024 (at most 1,000,000 grid cells).
+    /// polyhedral cells and arbitrarily thin sliver cut cells whose distinct exact rational vertices
+    /// (<see cref="PolyhedralMesh3.ExactVertices"/>) round to identical IEEE-754 double coordinates in
+    /// <see cref="PolyhedralMesh3.Vertices"/> (reported via <see cref="PolyhedralMeshMetrics.CollidingDoubleVertexCount"/>
+    /// and <see cref="PolyhedralMeshMetrics.MinCutCellVolumeRatio"/>); <see cref="OctreeMaxDepth"/> is capped at 10,
+    /// <see cref="GridResolution"/> per axis at 1024 (at most 1,000,000 grid cells), and live cell creation is bounded
+    /// by <see cref="MaxCells"/> (default 100,000; returns <see cref="PolyhedralMesherStatus.BudgetExceeded"/> when exceeded).
     /// </remarks>
     public sealed class PolyhedralCutCellMesher
     {
@@ -73,6 +79,12 @@ namespace g3
 
         /// <summary>Exact rational cutting planes used when <see cref="CutMode"/> is <see cref="PolyhedralCutMode.CustomPlanes"/>.</summary>
         public IReadOnlyList<RationalPlane> CustomPlanes { get; set; }
+
+        /// <summary>
+        /// Maximum number of live polyhedral cells permitted during slicing and finalization (default <c>50,000</c>; must be at least <c>1</c>).
+        /// Exceeding this budget aborts cleanly with <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
+        /// </summary>
+        public int MaxCells { get; set; } = 50000;
 
         /// <summary>When true (default), merges coplanar polygons sharing the same cell pair and exact supporting plane.</summary>
         public bool MergeCoplanarFaces { get; set; } = true;
@@ -97,6 +109,9 @@ namespace g3
 
         /// <summary>Optional cancellation token.</summary>
         public CancellationToken Cancellation { get; set; }
+
+        /// <summary>(Tests) Optional post-finalize hook to inject a corrupted mesh before the final verification gate.</summary>
+        internal Func<PolyhedralMesh3, PolyhedralMesh3> PostFinalizeHookForTest;
 
         /// <summary>Execution status of the last <see cref="Compute"/> call.</summary>
         public PolyhedralMesherStatus Status { get; private set; } = PolyhedralMesherStatus.NotComputed;
@@ -159,22 +174,28 @@ namespace g3
                     Partition = part;
                     if (part.Status == PartitionStatus.Cancelled)
                         return Fail(PolyhedralMesherStatus.Cancelled, part.Error ?? "partition cancelled");
-                    return Fail(PolyhedralMesherStatus.PartitionFailed,
-                        $"ExactMeshPartition failed ({part.Status}): {part.Error}");
+                    return Fail(PolyhedralMesherStatus.PartitionFailed, part.Error ?? "ExactMeshPartition failed.");
                 }
             } else if (part.Status == PartitionStatus.NotComputed) {
-                part.Cancellation = Cancellation;
-                if (!part.Compute()) {
+                // Do not leave a side effect on caller-supplied partition.Cancellation.
+                CancellationToken prevCancel = part.Cancellation;
+                bool partOk;
+                try {
+                    part.Cancellation = Cancellation;
+                    partOk = part.Compute();
+                } finally {
+                    part.Cancellation = prevCancel;
+                }
+                if (!partOk) {
                     Partition = part;
                     if (part.Status == PartitionStatus.Cancelled)
                         return Fail(PolyhedralMesherStatus.Cancelled, part.Error ?? "partition cancelled");
-                    return Fail(PolyhedralMesherStatus.PartitionFailed,
-                        $"ExactMeshPartition failed ({part.Status}): {part.Error}");
+                    return Fail(PolyhedralMesherStatus.PartitionFailed, part.Error ?? "ExactMeshPartition failed.");
                 }
             } else if (part.Status != PartitionStatus.Success) {
                 Partition = part;
                 return Fail(PolyhedralMesherStatus.PartitionFailed,
-                    $"Precomputed ExactMeshPartition is not in Success state ({part.Status}): {part.Error}");
+                    part.Error ?? "Precomputed ExactMeshPartition is not in Success state.");
             }
 
             Partition = part;
@@ -198,7 +219,7 @@ namespace g3
             SliceState state = InitFromPartition(part, out string initError);
             if (state == null)
                 return Fail(PolyhedralMesherStatus.PartitionFailed, initError ?? "Failed to initialize exact state from partition complex");
-            if (state.Faces.Count == 0) {
+            if (state.LiveFaceCount == 0) {
                 Result = new PolyhedralMesh3(state.ScaleExponent, new ExactPoint3[0], new Vector3d[0], new PolyhedralFace[0], new PolyhedralCell[0]);
                 Metrics = Result.ComputeMetrics(part.ExactMaterialVolumes, null);
                 sw.Stop();
@@ -206,91 +227,103 @@ namespace g3
                 Status = PolyhedralMesherStatus.Success;
                 return true;
             }
+            if (state.CellMaterials.Count > MaxCells) {
+                return Fail(PolyhedralMesherStatus.BudgetExceeded,
+                    "Initial partition cell count exceeds MaxCells.");
+            }
+
+            // Record exact per-material 6*V on the shifted 2^e grid before any slicing for exact conservation audit.
+            Dictionary<int, ExactRational> initialMatVol6 = ComputeInitialMaterialVol6(state, out List<int> initialMatIds);
+
             if (MergeCoplanarFaces)
                 MergeCoplanarWorkFaces(state);
 
             ExactBox3 rootBox = ComputeExactBounds(state.ExactVertices);
             double? gridCellVol = null;
 
-            // 2. Apply exact symbolic plane slicing according to CutMode.
+            // 2. Apply exact symbolic plane slicing according to CutMode using local CellToFaces / EdgeToFaces indexing.
             if (CutMode == PolyhedralCutMode.UniformGrid) {
                 int nx = GridResolution.a, ny = GridResolution.b, nz = GridResolution.c;
                 gridCellVol = ComputeUniformGridCellVolume(rootBox, nx, ny, nz, state.ScaleExponent);
 
-                for (int i = 1; i < nx; ++i) {
-                    if (Cancellation.IsCancellationRequested)
-                        return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
-                    ExactRational planePos = InterpolateExact(rootBox.MinX, rootBox.MaxX, i, nx);
-                    SliceCellsExact(state, null, 0, planePos.Num, planePos.Den, out _, out _);
-                }
-                for (int j = 1; j < ny; ++j) {
-                    if (Cancellation.IsCancellationRequested)
-                        return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
-                    ExactRational planePos = InterpolateExact(rootBox.MinY, rootBox.MaxY, j, ny);
-                    SliceCellsExact(state, null, 1, planePos.Num, planePos.Den, out _, out _);
-                }
-                for (int k = 1; k < nz; ++k) {
-                    if (Cancellation.IsCancellationRequested)
-                        return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
-                    ExactRational planePos = InterpolateExact(rootBox.MinZ, rootBox.MaxZ, k, nz);
-                    SliceCellsExact(state, null, 2, planePos.Num, planePos.Den, out _, out _);
-                }
+                if (!SliceUniformAxisSweep(state, 0, rootBox.MinX, rootBox.MaxX, nx, MaxCells, out PolyhedralMesherStatus sweepStatus, out string sweepErr))
+                    return Fail(sweepStatus, sweepErr);
+                if (!SliceUniformAxisSweep(state, 1, rootBox.MinY, rootBox.MaxY, ny, MaxCells, out sweepStatus, out sweepErr))
+                    return Fail(sweepStatus, sweepErr);
+                if (!SliceUniformAxisSweep(state, 2, rootBox.MinZ, rootBox.MaxZ, nz, MaxCells, out sweepStatus, out sweepErr))
+                    return Fail(sweepStatus, sweepErr);
             } else if (CutMode == PolyhedralCutMode.AdaptiveOctree) {
                 int div = 1 << OctreeMaxDepth;
                 gridCellVol = ComputeUniformGridCellVolume(rootBox, div, div, div, state.ScaleExponent);
 
                 var cellBoxes = new Dictionary<int, ExactBox3>();
-                foreach (int cid in state.CellMaterials.Keys)
-                    cellBoxes[cid] = rootBox;
+                for (int cid = 1; cid < state.NextCellId; ++cid) {
+                    if (state.CellMaterials.ContainsKey(cid))
+                        cellBoxes[cid] = rootBox;
+                }
 
                 for (int depth = 0; depth < OctreeMaxDepth; ++depth) {
                     if (Cancellation.IsCancellationRequested)
                         return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
 
-                    HashSet<int> ifaceCells = FindBoundaryOrInterfaceCells(state);
+                    HashSet<int> ifaceCells = depth < OctreeMinDepth ? null : FindBoundaryOrInterfaceCells(state);
                     var toRefine = new List<int>();
-                    foreach (int cid in state.CellMaterials.Keys) {
-                        if (depth < OctreeMinDepth || ifaceCells.Contains(cid))
+                    for (int cid = 1; cid < state.NextCellId; ++cid) {
+                        if (state.CellMaterials.ContainsKey(cid) && (depth < OctreeMinDepth || ifaceCells.Contains(cid)))
                             toRefine.Add(cid);
                     }
                     if (toRefine.Count == 0) break;
-                    toRefine.Sort();
 
-                    // Group cells deterministically by their exact rational octant box.
-                    var boxGroups = new Dictionary<ExactBox3, List<int>>();
-                    var orderedBoxes = new List<ExactBox3>();
-                    for (int i = 0; i < toRefine.Count; ++i) {
-                        int cid = toRefine[i];
-                        ExactBox3 b = cellBoxes[cid];
-                        if (!boxGroups.TryGetValue(b, out List<int> list)) {
-                            list = new List<int>();
-                            boxGroups[b] = list;
-                            orderedBoxes.Add(b);
-                        }
-                        list.Add(cid);
-                    }
-                    orderedBoxes.Sort();
-
-                    for (int bi = 0; bi < orderedBoxes.Count; ++bi) {
+                    // Slice level cells axis-by-axis, grouping cells that share the same 1D octant midpoint plane
+                    // (at most 2^depth planes per axis instead of up to 8^depth 3D boxes).
+                    List<int> levelCells = toRefine;
+                    for (int axis = 0; axis < 3; ++axis) {
                         if (Cancellation.IsCancellationRequested)
                             return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
 
-                        ExactBox3 b = orderedBoxes[bi];
-                        ExactRational mx = ExactRational.Midpoint(b.MinX, b.MaxX);
-                        ExactRational my = ExactRational.Midpoint(b.MinY, b.MaxY);
-                        ExactRational mz = ExactRational.Midpoint(b.MinZ, b.MaxZ);
+                        var planeGroups = new Dictionary<ExactRational, List<int>>();
+                        var orderedPlanes = new List<ExactRational>();
+                        for (int i = 0; i < levelCells.Count; ++i) {
+                            int cid = levelCells[i];
+                            ExactBox3 b = cellBoxes[cid];
+                            ExactRational mid = axis == 0 ? ExactRational.Midpoint(b.MinX, b.MaxX)
+                                              : (axis == 1 ? ExactRational.Midpoint(b.MinY, b.MaxY)
+                                                           : ExactRational.Midpoint(b.MinZ, b.MaxZ));
+                            if (!planeGroups.TryGetValue(mid, out List<int> list)) {
+                                list = new List<int>();
+                                planeGroups[mid] = list;
+                                orderedPlanes.Add(mid);
+                            }
+                            list.Add(cid);
+                        }
+                        orderedPlanes.Sort();
 
-                        var active = new HashSet<int>(boxGroups[b]);
-                        Dictionary<int, CellSplit> xSplits = SliceCellsExact(state, active, 0, mx.Num, mx.Den, out HashSet<int> xNeg, out HashSet<int> xPos);
-                        UpdateChildBoxes(cellBoxes, active, xSplits, xNeg, xPos, 0, mx);
+                        var nextLevelCells = new List<int>(levelCells.Count * 2);
+                        for (int pi = 0; pi < orderedPlanes.Count; ++pi) {
+                            if (Cancellation.IsCancellationRequested)
+                                return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
 
-                        HashSet<int> afterX = CollectLiveChildren(active, xSplits);
-                        Dictionary<int, CellSplit> ySplits = SliceCellsExact(state, afterX, 1, my.Num, my.Den, out HashSet<int> yNeg, out HashSet<int> yPos);
-                        UpdateChildBoxes(cellBoxes, afterX, ySplits, yNeg, yPos, 1, my);
+                            ExactRational mid = orderedPlanes[pi];
+                            List<int> activeList = planeGroups[mid];
+                            var active = new HashSet<int>();
+                            for (int k = 0; k < activeList.Count; ++k) active.Add(activeList[k]);
 
-                        HashSet<int> afterY = CollectLiveChildren(afterX, ySplits);
-                        Dictionary<int, CellSplit> zSplits = SliceCellsExact(state, afterY, 2, mz.Num, mz.Den, out HashSet<int> zNeg, out HashSet<int> zPos);
-                        UpdateChildBoxes(cellBoxes, afterY, zSplits, zNeg, zPos, 2, mz);
+                            Dictionary<int, CellSplit> splits = SliceCellsExact(state, active, activeList, axis, mid.Num, mid.Den, MaxCells, out HashSet<int> hasNeg, out HashSet<int> hasPos, out bool budgetExceeded);
+                            if (budgetExceeded)
+                                return Fail(PolyhedralMesherStatus.BudgetExceeded, "AdaptiveOctree exceeded MaxCells.");
+                            UpdateChildBoxes(cellBoxes, activeList, splits, hasNeg, hasPos, axis, mid);
+
+                            for (int k = 0; k < activeList.Count; ++k) {
+                                int cid = activeList[k];
+                                if (splits.TryGetValue(cid, out CellSplit sp)) {
+                                    nextLevelCells.Add(sp.NegId);
+                                    nextLevelCells.Add(sp.PosId);
+                                } else {
+                                    nextLevelCells.Add(cid);
+                                }
+                            }
+                        }
+                        levelCells = nextLevelCells;
                     }
                 }
             } else if (CutMode == PolyhedralCutMode.CustomPlanes) {
@@ -301,20 +334,31 @@ namespace g3
                             return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
                         RationalPlane rp = CustomPlanes[pi];
                         ExactRational shifted = WorldRationalToGrid(rp.Numerator, rp.Denominator, state.ScaleExponent);
-                        SliceCellsExact(state, null, rp.Axis, shifted.Num, shifted.Den, out _, out _);
+                        SliceCellsExact(state, null, null, rp.Axis, shifted.Num, shifted.Den, MaxCells, out _, out _, out bool budgetExceeded);
+                        if (budgetExceeded)
+                            return Fail(PolyhedralMesherStatus.BudgetExceeded, "CustomPlanes slicing exceeded MaxCells.");
                     }
                 }
             }
 
             if (MergeCoplanarFaces)
-                MergeCoplanarWorkFaces(state);
+                MergeCoplanarWorkFaces(state, rebuildIndices: false);
+            else
+                state.CompactFaces(rebuildIndices: false);
 
-            // 3. Split disconnected shells, attach inner cavities via exact ray parity, compact and build PolyhedralMesh3.
-            PolyhedralMesh3 mesh = FinalizeMesh(state, out string finalizeError);
+            // 3. Split disconnected/non-manifold shells, attach inner cavities via exact ray parity, compact and build PolyhedralMesh3.
+            PolyhedralMesh3 mesh = FinalizeMesh(state, MaxCells, out PolyhedralMesherStatus finalizeStatus, out string finalizeError);
             if (mesh == null)
-                return Fail(PolyhedralMesherStatus.TopologyError, finalizeError ?? "Failed to assemble closed polyhedral cells");
+                return Fail(finalizeStatus, finalizeError ?? "Failed to assemble closed polyhedral cells");
+
+            if (PostFinalizeHookForTest is object)
+                mesh = PostFinalizeHookForTest(mesh);
 
             PolyhedralMeshMetrics metrics = mesh.ComputeMetrics(part.ExactMaterialVolumes, gridCellVol);
+            metrics.DroppedUnclosedLoopCount = state.DroppedUnclosedLoopCount;
+            metrics.DroppedZeroAreaLoopCount = state.DroppedZeroAreaLoopCount;
+            metrics.DroppedUnassignedHoleCount = state.DroppedUnassignedHoleCount;
+
             bool allFinite = true;
             for (int i = 0; i < mesh.VertexCount; ++i) {
                 Vector3d v = mesh.Vertices[i];
@@ -325,16 +369,96 @@ namespace g3
                     break;
                 }
             }
+
+            // Exact per-material 6*V volume conservation check on the common 2^e grid.
+            bool exactVolConserved = VerifyExactMaterialVolumesConserved(initialMatIds, initialMatVol6, mesh, out string volErr);
+
             sw.Stop();
             metrics.WallMs = sw.Elapsed.TotalMilliseconds;
-            if (!allFinite || !metrics.IsFullyConformal) {
+            if (!allFinite || !metrics.IsFullyConformal || !exactVolConserved) {
                 return Fail(PolyhedralMesherStatus.TopologyError,
-                    $"Output polyhedral mesh failed verification (allFinite={allFinite}, unmatched={metrics.UnmatchedInternalFaceCount}, dangling={metrics.DanglingEdgeCount}, hanging={metrics.HangingNodeCount}, nonPlanar={metrics.ExactNonPlanarFaceCount}, nonPosVol={metrics.ZeroOrNegativeVolumeCellCount})");
+                    volErr ?? "Output polyhedral mesh failed conformity, finiteness, or exact volume verification.");
             }
 
             Result = mesh;
             Metrics = metrics;
             Status = PolyhedralMesherStatus.Success;
+            return true;
+        }
+
+        readonly struct GridSpan
+        {
+            public readonly int Lo;
+            public readonly int Hi;
+            public readonly List<int> Cells;
+            public GridSpan(int lo, int hi, List<int> cells) { Lo = lo; Hi = hi; Cells = cells; }
+        }
+
+        bool SliceUniformAxisSweep(
+            SliceState state, int axis, ExactRational minCoord, ExactRational maxCoord, int divs, int maxCells,
+            out PolyhedralMesherStatus failStatus, out string failErr)
+        {
+            failStatus = PolyhedralMesherStatus.Success;
+            failErr = null;
+            if (divs <= 1) return true;
+
+            var initialCells = new List<int>(state.CellMaterials.Count);
+            for (int cid = 1; cid < state.NextCellId; ++cid) {
+                if (state.CellMaterials.ContainsKey(cid))
+                    initialCells.Add(cid);
+            }
+            if (initialCells.Count == 0) return true;
+
+            var current = new List<GridSpan>(1);
+            current.Add(new GridSpan(0, divs, initialCells));
+
+            while (current.Count > 0) {
+                var next = new List<GridSpan>(current.Count * 2);
+                for (int si = 0; si < current.Count; ++si) {
+                    if (Cancellation.IsCancellationRequested) {
+                        failStatus = PolyhedralMesherStatus.Cancelled;
+                        failErr = "operation was cancelled";
+                        return false;
+                    }
+                    GridSpan span = current[si];
+                    if (span.Hi - span.Lo <= 1 || span.Cells.Count == 0)
+                        continue;
+
+                    int mid = span.Lo + ((span.Hi - span.Lo) >> 1);
+                    ExactRational planePos = InterpolateExact(minCoord, maxCoord, mid, divs);
+                    var activeSet = new HashSet<int>();
+                    for (int k = 0; k < span.Cells.Count; ++k) activeSet.Add(span.Cells[k]);
+
+                    Dictionary<int, CellSplit> splits = SliceCellsExact(
+                        state, activeSet, span.Cells, axis, planePos.Num, planePos.Den, maxCells,
+                        out HashSet<int> hasNeg, out HashSet<int> hasPos, out bool budgetExceeded);
+                    if (budgetExceeded) {
+                        failStatus = PolyhedralMesherStatus.BudgetExceeded;
+                        failErr = "UniformGrid exceeded MaxCells.";
+                        return false;
+                    }
+
+                    bool needNeg = mid - span.Lo > 1;
+                    bool needPos = span.Hi - mid > 1;
+                    if (needNeg || needPos) {
+                        List<int> negCells = needNeg ? new List<int>(span.Cells.Count) : null;
+                        List<int> posCells = needPos ? new List<int>(span.Cells.Count) : null;
+                        for (int k = 0; k < span.Cells.Count; ++k) {
+                            int cid = span.Cells[k];
+                            if (splits.TryGetValue(cid, out CellSplit sp)) {
+                                if (negCells != null) negCells.Add(sp.NegId);
+                                if (posCells != null) posCells.Add(sp.PosId);
+                            } else {
+                                if (negCells != null && hasNeg.Contains(cid)) negCells.Add(cid);
+                                if (posCells != null && hasPos.Contains(cid)) posCells.Add(cid);
+                            }
+                        }
+                        if (negCells != null && negCells.Count > 0) next.Add(new GridSpan(span.Lo, mid, negCells));
+                        if (posCells != null && posCells.Count > 0) next.Add(new GridSpan(mid, span.Hi, posCells));
+                    }
+                }
+                current = next;
+            }
             return true;
         }
 
@@ -362,6 +486,10 @@ namespace g3
                 error = "Either an ExactMeshPartition or at least one input mesh must be supplied";
                 return false;
             }
+            if (MaxCells < 1) {
+                error = "MaxCells must be at least 1";
+                return false;
+            }
             if (CutMode != PolyhedralCutMode.DirectBRep &&
                 CutMode != PolyhedralCutMode.UniformGrid &&
                 CutMode != PolyhedralCutMode.AdaptiveOctree &&
@@ -385,11 +513,11 @@ namespace g3
                 for (int i = 0; i < CustomPlanes.Count; ++i) {
                     RationalPlane rp = CustomPlanes[i];
                     if (rp.Axis < 0 || rp.Axis > 2) {
-                        error = $"CustomPlanes[{i}] has invalid Axis {rp.Axis} (must be 0, 1, or 2)";
+                        error = "CustomPlanes entry has invalid Axis (must be 0, 1, or 2)";
                         return false;
                     }
                     if (rp.Denominator.Sign <= 0) {
-                        error = $"CustomPlanes[{i}] must have Denominator > 0";
+                        error = "CustomPlanes entry must have Denominator > 0";
                         return false;
                     }
                 }
@@ -473,6 +601,24 @@ namespace g3
             public ExactPlaneKey Plane;
         }
 
+        readonly struct EdgeKey : IEquatable<EdgeKey>
+        {
+            public readonly int A;
+            public readonly int B;
+            public EdgeKey(int a, int b) { A = a; B = b; }
+            public static EdgeKey Undirected(int u, int v) => u < v ? new EdgeKey(u, v) : new EdgeKey(v, u);
+            public bool Equals(EdgeKey o) => A == o.A && B == o.B;
+            public override bool Equals(object obj) => obj is EdgeKey o && Equals(o);
+            public override int GetHashCode()
+            {
+                unchecked {
+                    uint h = (uint)A * 2654435761u + (uint)B * 2246822519u;
+                    h ^= h >> 16;
+                    return (int)h;
+                }
+            }
+        }
+
         sealed class SliceState
         {
             public int ScaleExponent;
@@ -480,7 +626,13 @@ namespace g3
             public Dictionary<ExactPoint3, int> VertexMap = new Dictionary<ExactPoint3, int>();
             public List<WorkFace> Faces = new List<WorkFace>();
             public Dictionary<int, int> CellMaterials = new Dictionary<int, int>();
+            public Dictionary<int, List<int>> CellToFaces = new Dictionary<int, List<int>>();
+            public Dictionary<EdgeKey, List<int>> EdgeToFaces = new Dictionary<EdgeKey, List<int>>();
+            public int LiveFaceCount;
             public int NextCellId = 1;
+            public int DroppedUnclosedLoopCount;
+            public int DroppedZeroAreaLoopCount;
+            public int DroppedUnassignedHoleCount;
 
             public int GetOrAddVertex(ExactPoint3 p)
             {
@@ -491,6 +643,222 @@ namespace g3
                 VertexMap[p] = id;
                 return id;
             }
+
+            static void AddUnique(List<int> list, int val)
+            {
+                for (int i = 0; i < list.Count; ++i) {
+                    if (list[i] == val) return;
+                }
+                list.Add(val);
+            }
+
+            static void SwapRemove(List<int> list, int val)
+            {
+                for (int i = 0; i < list.Count; ++i) {
+                    if (list[i] == val) {
+                        int last = list.Count - 1;
+                        if (i != last) list[i] = list[last];
+                        list.RemoveAt(last);
+                        return;
+                    }
+                }
+            }
+
+            void AddCellFace(int cid, int fi)
+            {
+                if (cid <= 0) return;
+                if (!CellToFaces.TryGetValue(cid, out List<int> list)) {
+                    list = new List<int>(8);
+                    CellToFaces[cid] = list;
+                }
+                list.Add(fi);
+            }
+
+            void RemoveCellFace(int cid, int fi)
+            {
+                if (cid <= 0) return;
+                if (CellToFaces.TryGetValue(cid, out List<int> list)) {
+                    SwapRemove(list, fi);
+                    if (list.Count == 0) CellToFaces.Remove(cid);
+                }
+            }
+
+            public void RegisterFaceEdges(int fi)
+            {
+                WorkFace f = Faces[fi];
+                if (f == null) return;
+                int loopCount = 1 + f.HoleLoops.Length;
+                for (int li = 0; li < loopCount; ++li) {
+                    int[] loop = li == 0 ? f.OuterLoop : f.HoleLoops[li - 1];
+                    int n = loop.Length;
+                    for (int k = 0; k < n; ++k) {
+                        EdgeKey ek = EdgeKey.Undirected(loop[k], loop[(k + 1) % n]);
+                        if (!EdgeToFaces.TryGetValue(ek, out List<int> list)) {
+                            list = new List<int>(4);
+                            EdgeToFaces[ek] = list;
+                        }
+                        AddUnique(list, fi);
+                    }
+                }
+            }
+
+            public void UnregisterFaceEdges(int fi)
+            {
+                WorkFace f = Faces[fi];
+                if (f == null) return;
+                int loopCount = 1 + f.HoleLoops.Length;
+                for (int li = 0; li < loopCount; ++li) {
+                    int[] loop = li == 0 ? f.OuterLoop : f.HoleLoops[li - 1];
+                    int n = loop.Length;
+                    for (int k = 0; k < n; ++k) {
+                        EdgeKey ek = EdgeKey.Undirected(loop[k], loop[(k + 1) % n]);
+                        if (EdgeToFaces.TryGetValue(ek, out List<int> list)) {
+                            SwapRemove(list, fi);
+                            if (list.Count == 0) EdgeToFaces.Remove(ek);
+                        }
+                    }
+                }
+            }
+
+            public int AddFace(WorkFace f)
+            {
+                int fi = Faces.Count;
+                Faces.Add(f);
+                LiveFaceCount++;
+                AddCellFace(f.BackCell, fi);
+                AddCellFace(f.FrontCell, fi);
+                RegisterFaceEdges(fi);
+                return fi;
+            }
+
+            public void RemoveFace(int fi)
+            {
+                WorkFace f = Faces[fi];
+                if (f == null) return;
+                RemoveCellFace(f.BackCell, fi);
+                RemoveCellFace(f.FrontCell, fi);
+                UnregisterFaceEdges(fi);
+                Faces[fi] = null;
+                LiveFaceCount--;
+            }
+
+            public void RemapFaceCells(int fi, int newBack, int newFront)
+            {
+                WorkFace f = Faces[fi];
+                if (f == null) return;
+                if (f.BackCell != newBack) {
+                    RemoveCellFace(f.BackCell, fi);
+                    f.BackCell = newBack;
+                    AddCellFace(newBack, fi);
+                }
+                if (f.FrontCell != newFront) {
+                    RemoveCellFace(f.FrontCell, fi);
+                    f.FrontCell = newFront;
+                    AddCellFace(newFront, fi);
+                }
+            }
+
+            public void ResetFacesAndRebuildIndices(List<WorkFace> compact)
+            {
+                Faces = compact;
+                LiveFaceCount = compact.Count;
+                CellToFaces = new Dictionary<int, List<int>>(CellMaterials.Count);
+                EdgeToFaces = new Dictionary<EdgeKey, List<int>>();
+                for (int fi = 0; fi < Faces.Count; ++fi) {
+                    WorkFace f = Faces[fi];
+                    AddCellFace(f.BackCell, fi);
+                    AddCellFace(f.FrontCell, fi);
+                    RegisterFaceEdges(fi);
+                }
+            }
+
+            public void CompactFaces(bool rebuildIndices = true)
+            {
+                if (LiveFaceCount == Faces.Count)
+                    return;
+                var compact = new List<WorkFace>(LiveFaceCount);
+                for (int fi = 0; fi < Faces.Count; ++fi) {
+                    if (Faces[fi] != null)
+                        compact.Add(Faces[fi]);
+                }
+                if (rebuildIndices) {
+                    ResetFacesAndRebuildIndices(compact);
+                } else {
+                    Faces = compact;
+                    LiveFaceCount = compact.Count;
+                }
+            }
+        }
+
+        static Dictionary<int, ExactRational> ComputeInitialMaterialVol6(SliceState st, out List<int> matIds)
+        {
+            // All initial vertices from InitFromPartition have W == 1, so each triangle contributes an exact BigInteger
+            // signed determinant det(a, b, c) = a . (b x c) to BackCell (+det) and FrontCell (-det).
+            var sums = new Dictionary<int, BigInteger>();
+            var seenMats = new List<int>();
+            for (int fi = 0; fi < st.Faces.Count; ++fi) {
+                WorkFace f = st.Faces[fi];
+                if (f == null) continue;
+                ExactPoint3 pa = st.ExactVertices[f.OuterLoop[0]];
+                ExactPoint3 pb = st.ExactVertices[f.OuterLoop[1]];
+                ExactPoint3 pc = st.ExactVertices[f.OuterLoop[2]];
+                BigInteger det = pa.X * (pb.Y * pc.Z - pb.Z * pc.Y)
+                               - pa.Y * (pb.X * pc.Z - pb.Z * pc.X)
+                               + pa.Z * (pb.X * pc.Y - pb.Y * pc.X);
+                if (f.BackCell > 0) {
+                    int mat = st.CellMaterials[f.BackCell];
+                    if (!sums.TryGetValue(mat, out BigInteger prev))
+                        seenMats.Add(mat);
+                    sums[mat] = prev + det;
+                }
+                if (f.FrontCell > 0) {
+                    int mat = st.CellMaterials[f.FrontCell];
+                    if (!sums.TryGetValue(mat, out BigInteger prev))
+                        seenMats.Add(mat);
+                    sums[mat] = prev - det;
+                }
+            }
+            seenMats.Sort();
+            matIds = new List<int>(seenMats.Count);
+            var result = new Dictionary<int, ExactRational>(seenMats.Count);
+            for (int i = 0; i < seenMats.Count; ++i) {
+                int mat = seenMats[i];
+                BigInteger v = sums[mat];
+                if (!v.IsZero) {
+                    matIds.Add(mat);
+                    result[mat] = ExactRational.FromInteger(v);
+                }
+            }
+            return result;
+        }
+
+        static bool VerifyExactMaterialVolumesConserved(
+            List<int> expectedMatIds,
+            Dictionary<int, ExactRational> expectedMatVol6,
+            PolyhedralMesh3 mesh,
+            out string error)
+        {
+            var actualMatVol6 = new Dictionary<int, ExactRational>(expectedMatIds.Count);
+            for (int ci = 0; ci < mesh.CellCount; ++ci) {
+                PolyhedralCell c = mesh.Cells[ci];
+                if (actualMatVol6.TryGetValue(c.MaterialId, out ExactRational prev))
+                    actualMatVol6[c.MaterialId] = prev + c.ExactVol6;
+                else
+                    actualMatVol6[c.MaterialId] = c.ExactVol6;
+            }
+            if (actualMatVol6.Count != expectedMatVol6.Count) {
+                error = "Exact material count mismatch after slicing.";
+                return false;
+            }
+            for (int i = 0; i < expectedMatIds.Count; ++i) {
+                int matId = expectedMatIds[i];
+                if (!actualMatVol6.TryGetValue(matId, out ExactRational actual) || !actual.Equals(expectedMatVol6[matId])) {
+                    error = "Exact 6*V material volume mismatch after slicing.";
+                    return false;
+                }
+            }
+            error = null;
+            return true;
         }
 
         // ---------------------------------------------------------------------------
@@ -502,25 +870,29 @@ namespace g3
             error = null;
             NTMesh3 complex = part.Complex;
 
-            // Collect only vertices referenced by triangles so unused far vertices cannot shift ScaleExponent or rootBox.
-            var usedVert = new bool[complex.MaxVertexID];
-            foreach (int tid in complex.TriangleIndices()) {
+            // Collect only vertices referenced by live triangles so unused far vertices cannot shift ScaleExponent or rootBox.
+            var usedVertSet = new HashSet<int>();
+            var usedVertIds = new List<int>();
+            int maxTid = complex.MaxTriangleID;
+            for (int tid = 0; tid < maxTid; ++tid) {
+                if (!complex.IsTriangle(tid)) continue;
                 Index3i t = complex.GetTriangle(tid);
-                if (t.a >= 0 && t.a < usedVert.Length) usedVert[t.a] = true;
-                if (t.b >= 0 && t.b < usedVert.Length) usedVert[t.b] = true;
-                if (t.c >= 0 && t.c < usedVert.Length) usedVert[t.c] = true;
+                if (t.a >= 0 && usedVertSet.Add(t.a)) usedVertIds.Add(t.a);
+                if (t.b >= 0 && usedVertSet.Add(t.b)) usedVertIds.Add(t.b);
+                if (t.c >= 0 && usedVertSet.Add(t.c)) usedVertIds.Add(t.c);
             }
+            usedVertIds.Sort();
 
             // Find minimum binary exponent across all referenced non-zero coordinates so every input vertex becomes an integer (W = 1).
             bool anyNonZero = false;
             int minExp = int.MaxValue;
-            foreach (int vid in complex.VertexIndices()) {
-                if (vid < 0 || vid >= usedVert.Length || !usedVert[vid]) continue;
+            for (int i = 0; i < usedVertIds.Count; ++i) {
+                int vid = usedVertIds[i];
                 Vector3d p = complex.GetVertex(vid);
                 if (double.IsNaN(p.x) || double.IsInfinity(p.x) ||
                     double.IsNaN(p.y) || double.IsInfinity(p.y) ||
                     double.IsNaN(p.z) || double.IsInfinity(p.z)) {
-                    error = $"Partition complex vertex {vid} has non-finite coordinate";
+                    error = "Partition complex vertex has non-finite coordinate";
                     return null;
                 }
                 UpdateMinExp(p.x, ref minExp, ref anyNonZero);
@@ -530,11 +902,10 @@ namespace g3
             int scaleExp = anyNonZero ? minExp : 0;
 
             var st = new SliceState { ScaleExponent = scaleExp };
-            var vidMap = new int[complex.MaxVertexID];
-            for (int i = 0; i < vidMap.Length; ++i) vidMap[i] = -1;
+            var vidMap = new Dictionary<int, int>(usedVertIds.Count);
 
-            foreach (int vid in complex.VertexIndices()) {
-                if (vid < 0 || vid >= usedVert.Length || !usedVert[vid]) continue;
+            for (int i = 0; i < usedVertIds.Count; ++i) {
+                int vid = usedVertIds[i];
                 Vector3d p = complex.GetVertex(vid);
                 BigInteger ix = DoubleToGridInt(p.x, scaleExp);
                 BigInteger iy = DoubleToGridInt(p.y, scaleExp);
@@ -543,7 +914,8 @@ namespace g3
             }
 
             int maxMat = 0;
-            foreach (int tid in complex.TriangleIndices()) {
+            for (int tid = 0; tid < maxTid; ++tid) {
+                if (!complex.IsTriangle(tid)) continue;
                 Index3i t = complex.GetTriangle(tid);
                 Index2i im = part.InterfaceMaterials[tid];
                 int back = im.a, front = im.b;
@@ -558,7 +930,7 @@ namespace g3
 
                 int a = vidMap[t.a], b = vidMap[t.b], d = vidMap[t.c];
                 if (a == b || b == d || d == a) {
-                    error = $"Partition complex triangle {tid} has duplicate vertex index";
+                    error = "Partition complex triangle has duplicate vertex index";
                     return null;
                 }
 
@@ -573,13 +945,13 @@ namespace g3
                 BigInteger ny = uz * vx - ux * vz;
                 BigInteger nz = ux * vy - uy * vx;
                 if (nx.IsZero && ny.IsZero && nz.IsZero) {
-                    error = $"Partition complex triangle {tid} is exactly degenerate";
+                    error = "Partition complex triangle is exactly degenerate";
                     return null;
                 }
                 BigInteger dist = nx * pa.X + ny * pa.Y + nz * pa.Z;
                 ExactPlaneKey plane = ExactPlaneKey.Create(nx, ny, nz, dist);
 
-                st.Faces.Add(new WorkFace {
+                st.AddFace(new WorkFace {
                     BackCell = back,
                     FrontCell = front,
                     OuterLoop = new[] { a, b, d },
@@ -646,7 +1018,7 @@ namespace g3
         {
             // ((n - i) * lo + i * hi) / n
             ExactRational span = hi - lo;
-            ExactRational frac = ExactRational.Create(new BigInteger(i), new BigInteger(n));
+            ExactRational frac = ExactRational.Create((BigInteger)i, (BigInteger)n);
             return lo + span * frac;
         }
 
@@ -656,7 +1028,7 @@ namespace g3
             ExactRational dy = rootBox.MaxY - rootBox.MinY;
             ExactRational dz = rootBox.MaxZ - rootBox.MinZ;
             ExactRational vol = dx * dy * dz;
-            BigInteger denom = vol.Den * new BigInteger(nx) * new BigInteger(ny) * new BigInteger(nz);
+            BigInteger denom = vol.Den * (BigInteger)nx * (BigInteger)ny * (BigInteger)nz;
             return vol.Sign == 0 ? 0.0 : ExactPoint3.ToDouble(vol.Num, denom, 3 * scaleExp);
         }
 
@@ -689,11 +1061,12 @@ namespace g3
 
         static int GetOrCreateEdgeCut(
             SliceState st,
-            Dictionary<long, int> edgeCut,
+            Dictionary<EdgeKey, int> edgeCut,
+            List<EdgeKey> edgeCutKeys,
             int u, int v, int axis,
             BigInteger planeNum, BigInteger planeDen)
         {
-            long ek = UndirectedEdgeKey(u, v);
+            EdgeKey ek = EdgeKey.Undirected(u, v);
             if (edgeCut.TryGetValue(ek, out int mid))
                 return mid;
 
@@ -718,36 +1091,63 @@ namespace g3
             ExactPoint3 cutPt = ExactPoint3.Create(nx, ny, nz, nw);
             mid = st.GetOrAddVertex(cutPt);
             edgeCut[ek] = mid;
+            edgeCutKeys.Add(ek);
             return mid;
         }
 
         static Dictionary<int, CellSplit> SliceCellsExact(
             SliceState st,
             HashSet<int> targetCells,
+            List<int> targetCellList,
             int axis,
             BigInteger planeNum,
             BigInteger planeDen,
+            int maxCells,
             out HashSet<int> hasNeg,
-            out HashSet<int> hasPos)
+            out HashSet<int> hasPos,
+            out bool budgetExceeded)
         {
+            budgetExceeded = false;
             bool globalSlice = targetCells == null;
             var splits = new Dictionary<int, CellSplit>();
-            var edgeCut = new Dictionary<long, int>();
-            var multiEdgeCuts = new Dictionary<long, int[]>();
+            var edgeCut = new Dictionary<EdgeKey, int>();
+            var edgeCutKeys = new List<EdgeKey>();
+            var multiEdgeCuts = new Dictionary<EdgeKey, int[]>();
+            var multiEdgeCutKeys = new List<EdgeKey>();
 
-            // Step 1: Classify and split straddling polygonal faces.
-            var newFaces = new List<WorkFace>(st.Faces.Count + 64);
-            var faceSide = new List<sbyte>(st.Faces.Count + 64); // -1 = Neg, +1 = Pos, 0 = Coplanar, 2 = Untouched
-
-            for (int fi = 0; fi < st.Faces.Count; ++fi) {
-                WorkFace f = st.Faces[fi];
-                bool touchBack = globalSlice || (f.BackCell > 0 && targetCells.Contains(f.BackCell));
-                bool touchFront = globalSlice || (f.FrontCell > 0 && targetCells.Contains(f.FrontCell));
-                if (!touchBack && !touchFront) {
-                    newFaces.Add(f);
-                    faceSide.Add(2);
-                    continue;
+            // Step 0: Collect only candidate face indices incident to targetCells (or all live faces on globalSlice).
+            var candidateFaces = new List<int>();
+            if (globalSlice) {
+                for (int fi = 0; fi < st.Faces.Count; ++fi) {
+                    if (st.Faces[fi] != null)
+                        candidateFaces.Add(fi);
                 }
+            } else {
+                var seen = new HashSet<int>();
+                for (int ti = 0; ti < targetCellList.Count; ++ti) {
+                    int cid = targetCellList[ti];
+                    if (!st.CellToFaces.TryGetValue(cid, out List<int> cfaces))
+                        continue;
+                    for (int k = 0; k < cfaces.Count; ++k) {
+                        int fi = cfaces[k];
+                        if (seen.Add(fi))
+                            candidateFaces.Add(fi);
+                    }
+                }
+                candidateFaces.Sort();
+            }
+
+            // Step 1: Classify and split straddling polygonal faces locally.
+            var touchedFaces = new List<int>(candidateFaces.Count + 16);
+            var touchedSides = new List<sbyte>(candidateFaces.Count + 16); // -1 = Neg, +1 = Pos, 0 = Coplanar
+            var touchedSet = new HashSet<int>();
+            var splitChildren = new List<WorkFace>();
+            var splitChildSides = new List<sbyte>();
+
+            for (int ci = 0; ci < candidateFaces.Count; ++ci) {
+                int fi = candidateFaces[ci];
+                WorkFace f = st.Faces[fi];
+                if (f == null) continue;
 
                 bool anyNeg = false, anyPos = false;
                 int loopCount = 1 + f.HoleLoops.Length;
@@ -761,48 +1161,108 @@ namespace g3
                 }
 
                 if (!anyNeg && !anyPos) {
-                    newFaces.Add(f);
-                    faceSide.Add(0);
+                    touchedFaces.Add(fi);
+                    touchedSides.Add(0);
+                    touchedSet.Add(fi);
                 } else if (!anyPos) {
-                    newFaces.Add(f);
-                    faceSide.Add(-1);
+                    touchedFaces.Add(fi);
+                    touchedSides.Add(-1);
+                    touchedSet.Add(fi);
                 } else if (!anyNeg) {
-                    newFaces.Add(f);
-                    faceSide.Add(+1);
+                    touchedFaces.Add(fi);
+                    touchedSides.Add(+1);
+                    touchedSet.Add(fi);
                 } else {
-                    SplitStraddlingFaceExact(st, f, axis, planeNum, planeDen, edgeCut, multiEdgeCuts, newFaces, faceSide);
+                    splitChildren.Clear();
+                    splitChildSides.Clear();
+                    SplitStraddlingFaceExact(st, f, axis, planeNum, planeDen, edgeCut, edgeCutKeys, multiEdgeCuts, multiEdgeCutKeys, splitChildren, splitChildSides);
+                    st.RemoveFace(fi);
+                    for (int si = 0; si < splitChildren.Count; ++si) {
+                        int newFi = st.AddFace(splitChildren[si]);
+                        touchedFaces.Add(newFi);
+                        touchedSides.Add(splitChildSides[si]);
+                        touchedSet.Add(newFi);
+                    }
                 }
             }
 
-            // Step 1b: Immediately insert single-edge cut vertices into untouched neighbor faces (adaptive octree)
+            // Step 1b: Insert single-edge cut vertices into untouched neighbor faces (via EdgeToFaces in O(deg))
             // and subdivided spanning on-plane edges into any non-split neighbor faces so ZERO T-junctions exist.
-            if ((!globalSlice && edgeCut.Count > 0) || multiEdgeCuts.Count > 0) {
-                for (int fi = 0; fi < newFaces.Count; ++fi) {
-                    if (!globalSlice && edgeCut.Count > 0 && faceSide[fi] == 2)
-                        InsertCutVerticesIntoFace(newFaces[fi], edgeCut);
-                    if (multiEdgeCuts.Count > 0)
-                        InsertMultiCutVerticesIntoFace(newFaces[fi], multiEdgeCuts);
+            if (!globalSlice && edgeCutKeys.Count > 0) {
+                var neighborSet = new HashSet<int>();
+                var neighborList = new List<int>();
+                for (int ki = 0; ki < edgeCutKeys.Count; ++ki) {
+                    EdgeKey ek = edgeCutKeys[ki];
+                    if (!st.EdgeToFaces.TryGetValue(ek, out List<int> efaces))
+                        continue;
+                    for (int k = 0; k < efaces.Count; ++k) {
+                        int fi = efaces[k];
+                        if (!touchedSet.Contains(fi) && neighborSet.Add(fi))
+                            neighborList.Add(fi);
+                    }
+                }
+                if (neighborList.Count > 0) {
+                    neighborList.Sort();
+                    for (int ni = 0; ni < neighborList.Count; ++ni) {
+                        int fi = neighborList[ni];
+                        st.UnregisterFaceEdges(fi);
+                        InsertCutVerticesIntoFace(st.Faces[fi], edgeCut);
+                        st.RegisterFaceEdges(fi);
+                    }
+                }
+            }
+            if (multiEdgeCutKeys.Count > 0) {
+                var multiSet = new HashSet<int>();
+                var multiList = new List<int>();
+                for (int ki = 0; ki < multiEdgeCutKeys.Count; ++ki) {
+                    EdgeKey ek = multiEdgeCutKeys[ki];
+                    if (!st.EdgeToFaces.TryGetValue(ek, out List<int> efaces))
+                        continue;
+                    for (int k = 0; k < efaces.Count; ++k) {
+                        int fi = efaces[k];
+                        if (multiSet.Add(fi))
+                            multiList.Add(fi);
+                    }
+                }
+                if (multiList.Count > 0) {
+                    multiList.Sort();
+                    for (int mi = 0; mi < multiList.Count; ++mi) {
+                        int fi = multiList[mi];
+                        st.UnregisterFaceEdges(fi);
+                        InsertMultiCutVerticesIntoFace(st.Faces[fi], multiEdgeCuts);
+                        st.RegisterFaceEdges(fi);
+                    }
                 }
             }
 
             // Step 2: Determine which target cells strictly straddle the plane (have faces on BOTH Neg and Pos).
             hasNeg = new HashSet<int>();
             hasPos = new HashSet<int>();
+            var hasNegList = new List<int>();
 
-            for (int fi = 0; fi < newFaces.Count; ++fi) {
-                sbyte s = faceSide[fi];
-                if (s == 2) continue;
-                WorkFace f = newFaces[fi];
-                MarkCellSide(f.BackCell, s, f.Plane, true, globalSlice, targetCells, axis, hasNeg, hasPos);
-                MarkCellSide(f.FrontCell, s, f.Plane, false, globalSlice, targetCells, axis, hasNeg, hasPos);
+            for (int ti = 0; ti < touchedFaces.Count; ++ti) {
+                int fi = touchedFaces[ti];
+                sbyte s = touchedSides[ti];
+                WorkFace f = st.Faces[fi];
+                MarkCellSide(f.BackCell, s, f.Plane, true, globalSlice, targetCells, axis, hasNeg, hasNegList, hasPos);
+                MarkCellSide(f.FrontCell, s, f.Plane, false, globalSlice, targetCells, axis, hasNeg, hasNegList, hasPos);
             }
 
             var splitCellIds = new List<int>();
-            foreach (int cid in hasNeg) {
+            for (int i = 0; i < hasNegList.Count; ++i) {
+                int cid = hasNegList[i];
                 if (hasPos.Contains(cid))
                     splitCellIds.Add(cid);
             }
             splitCellIds.Sort();
+
+            if (splitCellIds.Count == 0)
+                return splits;
+
+            if (maxCells > 0 && st.CellMaterials.Count + splitCellIds.Count > maxCells) {
+                budgetExceeded = true;
+                return splits;
+            }
 
             var cellToNeg = new Dictionary<int, int>(splitCellIds.Count);
             var cellToPos = new Dictionary<int, int>(splitCellIds.Count);
@@ -819,27 +1279,22 @@ namespace g3
                 splits[cid] = new CellSplit(negId, posId);
             }
 
-            if (splitCellIds.Count == 0) {
-                st.Faces = newFaces;
-                return splits;
-            }
-
             // Step 3: Collect exact 2D cap boundary edges on coord[axis] = planeNum/planeDen via exact algebraic cap identity.
-            var capEdgesByCell = new Dictionary<int, Dictionary<long, int>>(splitCellIds.Count);
+            var capEdgesByCell = new Dictionary<int, DirectedEdgeBag>(splitCellIds.Count);
             for (int i = 0; i < splitCellIds.Count; ++i)
-                capEdgesByCell[splitCellIds[i]] = new Dictionary<long, int>();
+                capEdgesByCell[splitCellIds[i]] = new DirectedEdgeBag();
 
-            // Step 4: Remap BackCell and FrontCell on all faces while collecting cap edges.
-            for (int fi = 0; fi < newFaces.Count; ++fi) {
-                sbyte s = faceSide[fi];
-                if (s == 2) continue;
-                WorkFace f = newFaces[fi];
+            // Step 4: Remap BackCell and FrontCell on touched faces while collecting cap edges.
+            for (int ti = 0; ti < touchedFaces.Count; ++ti) {
+                int fi = touchedFaces[ti];
+                sbyte s = touchedSides[ti];
+                WorkFace f = st.Faces[fi];
                 int origBack = f.BackCell;
                 int origFront = f.FrontCell;
 
-                if (origBack > 0 && capEdgesByCell.TryGetValue(origBack, out Dictionary<long, int> backCap))
+                if (origBack > 0 && capEdgesByCell.TryGetValue(origBack, out DirectedEdgeBag backCap))
                     ContributeCapEdges(st.ExactVertices, f, false, s, axis, planeNum, planeDen, backCap);
-                if (origFront > 0 && capEdgesByCell.TryGetValue(origFront, out Dictionary<long, int> frontCap))
+                if (origFront > 0 && capEdgesByCell.TryGetValue(origFront, out DirectedEdgeBag frontCap))
                     ContributeCapEdges(st.ExactVertices, f, true, s, axis, planeNum, planeDen, frontCap);
 
                 int newBack = origBack;
@@ -863,8 +1318,7 @@ namespace g3
                     }
                 }
 
-                f.BackCell = newBack;
-                f.FrontCell = newFront;
+                st.RemapFaceCells(fi, newBack, newFront);
             }
 
             // Step 5: Emit exact shared polygonal cap faces (directly as polygons with optional holes, ZERO cap triangulation!).
@@ -872,13 +1326,13 @@ namespace g3
             for (int i = 0; i < splitCellIds.Count; ++i) {
                 int oldId = splitCellIds[i];
                 CellSplit sp = splits[oldId];
-                Dictionary<long, int> edgeCounts = capEdgesByCell[oldId];
-                if (edgeCounts.Count == 0) continue;
+                DirectedEdgeBag edgeBag = capEdgesByCell[oldId];
+                if (edgeBag.Count == 0) continue;
 
-                List<Polygon2D> capPolys = ExtractExact2DPolygons(st.ExactVertices, edgeCounts, posAxisPlane);
+                List<Polygon2D> capPolys = ExtractExact2DPolygons(st, edgeBag, posAxisPlane);
                 for (int pi = 0; pi < capPolys.Count; ++pi) {
                     Polygon2D poly = capPolys[pi];
-                    newFaces.Add(new WorkFace {
+                    st.AddFace(new WorkFace {
                         BackCell = sp.NegId,
                         FrontCell = sp.PosId,
                         OuterLoop = poly.OuterLoop,
@@ -888,8 +1342,45 @@ namespace g3
                 }
             }
 
-            st.Faces = newFaces;
             return splits;
+        }
+
+        sealed class DirectedEdgeBag
+        {
+            public readonly Dictionary<long, int> Counts = new Dictionary<long, int>();
+            public readonly List<long> Keys = new List<long>();
+            public int Count => Counts.Count;
+
+            public void Toggle(int u, int v)
+            {
+                if (u == v) return;
+                long rev = DirectedEdgeKey(v, u);
+                if (Counts.TryGetValue(rev, out int rc) && rc > 0) {
+                    if (rc == 1) Counts.Remove(rev);
+                    else Counts[rev] = rc - 1;
+                } else {
+                    long fwd = DirectedEdgeKey(u, v);
+                    if (!Counts.TryGetValue(fwd, out int fc))
+                        Keys.Add(fwd);
+                    Counts[fwd] = fc + 1;
+                }
+            }
+
+            public List<long> ExtractSortedActiveEdges(out Dictionary<long, int> rem)
+            {
+                var sorted = new List<long>(Counts.Count);
+                rem = new Dictionary<long, int>(Counts.Count);
+                for (int i = 0; i < Keys.Count; ++i) {
+                    long k = Keys[i];
+                    if (Counts.TryGetValue(k, out int c) && c > 0 && !rem.ContainsKey(k)) {
+                        rem[k] = c;
+                        for (int t = 0; t < c; ++t)
+                            sorted.Add(k);
+                    }
+                }
+                sorted.Sort();
+                return sorted;
+            }
         }
 
         static ExactPlaneKey CreateAxisPlane(int axis, BigInteger planeNum, BigInteger planeDen)
@@ -903,33 +1394,22 @@ namespace g3
         static void MarkCellSide(
             int cellId, sbyte side, ExactPlaneKey plane, bool isBack,
             bool globalSlice, HashSet<int> targetCells, int axis,
-            HashSet<int> hasNeg, HashSet<int> hasPos)
+            HashSet<int> hasNeg, List<int> hasNegList, HashSet<int> hasPos)
         {
             if (cellId <= 0) return;
             if (!globalSlice && !targetCells.Contains(cellId)) return;
             if (side == -1) {
-                hasNeg.Add(cellId);
+                if (hasNeg.Add(cellId)) hasNegList.Add(cellId);
             } else if (side == +1) {
                 hasPos.Add(cellId);
             } else if (side == 0) {
                 int nSign = plane.NormalComponent(axis).Sign;
                 if (!isBack) nSign = -nSign;
-                if (nSign > 0) hasNeg.Add(cellId);
-                else if (nSign < 0) hasPos.Add(cellId);
-            }
-        }
-
-        static void ToggleDirectedEdge(Dictionary<long, int> map, int u, int v)
-        {
-            if (u == v) return;
-            long rev = DirectedEdgeKey(v, u);
-            if (map.TryGetValue(rev, out int rc) && rc > 0) {
-                if (rc == 1) map.Remove(rev);
-                else map[rev] = rc - 1;
-            } else {
-                long fwd = DirectedEdgeKey(u, v);
-                map.TryGetValue(fwd, out int fc);
-                map[fwd] = fc + 1;
+                if (nSign > 0) {
+                    if (hasNeg.Add(cellId)) hasNegList.Add(cellId);
+                } else if (nSign < 0) {
+                    hasPos.Add(cellId);
+                }
             }
         }
 
@@ -937,7 +1417,7 @@ namespace g3
             List<ExactPoint3> verts,
             WorkFace f, bool reversed, sbyte side,
             int axis, BigInteger planeNum, BigInteger planeDen,
-            Dictionary<long, int> capEdges)
+            DirectedEdgeBag capEdges)
         {
             if (side == +1) {
                 int loopCount = 1 + f.HoleLoops.Length;
@@ -949,7 +1429,7 @@ namespace g3
                         int v = reversed ? loop[k] : loop[(k + 1) % n];
                         if (CompareCoordToPlane(verts[u], axis, planeNum, planeDen) == 0 &&
                             CompareCoordToPlane(verts[v], axis, planeNum, planeDen) == 0) {
-                            ToggleDirectedEdge(capEdges, u, v);
+                            capEdges.Toggle(u, v);
                         }
                     }
                 }
@@ -964,7 +1444,7 @@ namespace g3
                         for (int k = 0; k < n; ++k) {
                             int u = reversed ? loop[(k + 1) % n] : loop[k];
                             int v = reversed ? loop[k] : loop[(k + 1) % n];
-                            ToggleDirectedEdge(capEdges, u, v);
+                            capEdges.Toggle(u, v);
                         }
                     }
                 }
@@ -975,8 +1455,10 @@ namespace g3
             SliceState st,
             WorkFace f,
             int axis, BigInteger planeNum, BigInteger planeDen,
-            Dictionary<long, int> edgeCut,
-            Dictionary<long, int[]> multiEdgeCuts,
+            Dictionary<EdgeKey, int> edgeCut,
+            List<EdgeKey> edgeCutKeys,
+            Dictionary<EdgeKey, int[]> multiEdgeCuts,
+            List<EdgeKey> multiEdgeCutKeys,
             List<WorkFace> outFaces, List<sbyte> outSides)
         {
             // Cut line tangent d = N x e_axis points with Neg (x_a < P/Q) to its LEFT on face plane.
@@ -992,9 +1474,10 @@ namespace g3
             int lineAxis = (adx >= ady && adx >= adz) ? 0 : (ady >= adz ? 1 : 2);
             int lineSign = (lineAxis == 0 ? dx : (lineAxis == 1 ? dy : dz)).Sign;
 
-            var negEdges = new Dictionary<long, int>();
-            var posEdges = new Dictionary<long, int>();
+            var negEdges = new DirectedEdgeBag();
+            var posEdges = new DirectedEdgeBag();
             var onPlaneSet = new HashSet<int>();
+            var onPlane = new List<int>();
 
             int loopCount = 1 + f.HoleLoops.Length;
             for (int li = 0; li < loopCount; ++li) {
@@ -1006,35 +1489,34 @@ namespace g3
                     int su = CompareCoordToPlane(st.ExactVertices[u], axis, planeNum, planeDen);
                     int sv = CompareCoordToPlane(st.ExactVertices[v], axis, planeNum, planeDen);
 
-                    if (su == 0) onPlaneSet.Add(u);
-                    if (sv == 0) onPlaneSet.Add(v);
+                    if (su == 0 && onPlaneSet.Add(u)) onPlane.Add(u);
+                    if (sv == 0 && onPlaneSet.Add(v)) onPlane.Add(v);
 
                     if (su == 0 && sv == 0) {
                         int cmp = CompareCoordsExact(st.ExactVertices[u], st.ExactVertices[v], lineAxis) * lineSign;
                         if (cmp < 0)
-                            ToggleDirectedEdge(negEdges, u, v);
+                            negEdges.Toggle(u, v);
                         else if (cmp > 0)
-                            ToggleDirectedEdge(posEdges, u, v);
+                            posEdges.Toggle(u, v);
                     } else if (su <= 0 && sv <= 0) {
-                        ToggleDirectedEdge(negEdges, u, v);
+                        negEdges.Toggle(u, v);
                     } else if (su >= 0 && sv >= 0) {
-                        ToggleDirectedEdge(posEdges, u, v);
+                        posEdges.Toggle(u, v);
                     } else {
-                        int m = GetOrCreateEdgeCut(st, edgeCut, u, v, axis, planeNum, planeDen);
-                        onPlaneSet.Add(m);
+                        int m = GetOrCreateEdgeCut(st, edgeCut, edgeCutKeys, u, v, axis, planeNum, planeDen);
+                        if (onPlaneSet.Add(m)) onPlane.Add(m);
                         if (su < 0) {
-                            ToggleDirectedEdge(negEdges, u, m);
-                            ToggleDirectedEdge(posEdges, m, v);
+                            negEdges.Toggle(u, m);
+                            posEdges.Toggle(m, v);
                         } else {
-                            ToggleDirectedEdge(posEdges, u, m);
-                            ToggleDirectedEdge(negEdges, m, v);
+                            posEdges.Toggle(u, m);
+                            negEdges.Toggle(m, v);
                         }
                     }
                 }
             }
 
             // Sort all on-plane vertices along +d and close negEdges / posEdges with exact opposite cut segments.
-            var onPlane = new List<int>(onPlaneSet);
             onPlane.Sort((a, b) => {
                 int c = CompareCoordsExact(st.ExactVertices[a], st.ExactVertices[b], lineAxis) * lineSign;
                 return c != 0 ? c : a.CompareTo(b);
@@ -1044,15 +1526,18 @@ namespace g3
             // and record the ordered subdivision so neighbor faces receive the same vertices (zero T-junctions).
             var onPlaneRank = new Dictionary<int, int>(onPlane.Count);
             for (int i = 0; i < onPlane.Count; ++i) onPlaneRank[onPlane[i]] = i;
-            SubdivideSpanningOnPlaneEdges(negEdges, onPlane, onPlaneRank, multiEdgeCuts);
-            SubdivideSpanningOnPlaneEdges(posEdges, onPlane, onPlaneRank, multiEdgeCuts);
+            SubdivideSpanningOnPlaneEdges(negEdges, onPlane, onPlaneRank, multiEdgeCuts, multiEdgeCutKeys);
+            SubdivideSpanningOnPlaneEdges(posEdges, onPlane, onPlaneRank, multiEdgeCuts, multiEdgeCutKeys);
 
             // Compute net in-degree minus out-degree at each on-plane vertex in negEdges.
             var deltaNeg = new Dictionary<int, int>(onPlane.Count);
-            foreach (var kv in negEdges) {
-                int u = (int)(kv.Key >> 32);
-                int v = (int)(kv.Key & 0xFFFFFFFFL);
-                int cnt = kv.Value;
+            var visitedNegKeys = new HashSet<long>();
+            for (int ki = 0; ki < negEdges.Keys.Count; ++ki) {
+                long ek = negEdges.Keys[ki];
+                if (!visitedNegKeys.Add(ek)) continue;
+                if (!negEdges.Counts.TryGetValue(ek, out int cnt) || cnt <= 0) continue;
+                int u = (int)(ek >> 32);
+                int v = (int)(ek & 0xFFFFFFFFL);
                 if (onPlaneSet.Contains(u)) {
                     deltaNeg.TryGetValue(u, out int cur);
                     deltaNeg[u] = cur - cnt;
@@ -1070,12 +1555,12 @@ namespace g3
                 if (deltaNeg.TryGetValue(w0, out int d0))
                     balance += d0;
                 for (int b = 0; b < balance; ++b) {
-                    ToggleDirectedEdge(negEdges, w0, w1);
-                    ToggleDirectedEdge(posEdges, w1, w0);
+                    negEdges.Toggle(w0, w1);
+                    posEdges.Toggle(w1, w0);
                 }
             }
 
-            List<Polygon2D> negPolys = ExtractExact2DPolygons(st.ExactVertices, negEdges, f.Plane);
+            List<Polygon2D> negPolys = ExtractExact2DPolygons(st, negEdges, f.Plane);
             for (int i = 0; i < negPolys.Count; ++i) {
                 outFaces.Add(new WorkFace {
                     BackCell = f.BackCell,
@@ -1087,7 +1572,7 @@ namespace g3
                 outSides.Add(-1);
             }
 
-            List<Polygon2D> posPolys = ExtractExact2DPolygons(st.ExactVertices, posEdges, f.Plane);
+            List<Polygon2D> posPolys = ExtractExact2DPolygons(st, posEdges, f.Plane);
             for (int i = 0; i < posPolys.Count; ++i) {
                 outFaces.Add(new WorkFace {
                     BackCell = f.BackCell,
@@ -1101,28 +1586,38 @@ namespace g3
         }
 
         static void SubdivideSpanningOnPlaneEdges(
-            Dictionary<long, int> edges,
+            DirectedEdgeBag edges,
             List<int> onPlane,
             Dictionary<int, int> onPlaneRank,
-            Dictionary<long, int[]> multiEdgeCuts)
+            Dictionary<EdgeKey, int[]> multiEdgeCuts,
+            List<EdgeKey> multiEdgeCutKeys)
         {
             if (onPlane.Count <= 2) return;
-            List<KeyValuePair<long, int>> toSplit = null;
-            foreach (var kv in edges) {
-                int u = (int)(kv.Key >> 32);
-                int v = (int)(kv.Key & 0xFFFFFFFFL);
+            List<long> splitKeys = null;
+            List<int> splitCounts = null;
+            var seen = new HashSet<long>();
+            for (int ki = 0; ki < edges.Keys.Count; ++ki) {
+                long key = edges.Keys[ki];
+                if (!seen.Add(key)) continue;
+                if (!edges.Counts.TryGetValue(key, out int cnt) || cnt <= 0) continue;
+                int u = (int)(key >> 32);
+                int v = (int)(key & 0xFFFFFFFFL);
                 if (onPlaneRank.TryGetValue(u, out int ru) && onPlaneRank.TryGetValue(v, out int rv)) {
                     if (Math.Abs(rv - ru) > 1) {
-                        if (toSplit == null) toSplit = new List<KeyValuePair<long, int>>();
-                        toSplit.Add(kv);
+                        if (splitKeys == null) {
+                            splitKeys = new List<long>();
+                            splitCounts = new List<int>();
+                        }
+                        splitKeys.Add(key);
+                        splitCounts.Add(cnt);
                     }
                 }
             }
-            if (toSplit == null) return;
-            for (int i = 0; i < toSplit.Count; ++i) {
-                long key = toSplit[i].Key;
-                int cnt = toSplit[i].Value;
-                edges.Remove(key);
+            if (splitKeys == null) return;
+            for (int i = 0; i < splitKeys.Count; ++i) {
+                long key = splitKeys[i];
+                int cnt = splitCounts[i];
+                edges.Counts.Remove(key);
                 int u = (int)(key >> 32);
                 int v = (int)(key & 0xFFFFFFFFL);
                 int ru = onPlaneRank[u];
@@ -1131,11 +1626,11 @@ namespace g3
                 for (int r = ru; r != rv; r += step) {
                     int a = onPlane[r], b = onPlane[r + step];
                     for (int c = 0; c < cnt; ++c)
-                        ToggleDirectedEdge(edges, a, b);
+                        edges.Toggle(a, b);
                 }
 
                 // Store intermediate vertices ordered from min(u, v) -> max(u, v) so any neighbor face can expand cleanly.
-                long ek = UndirectedEdgeKey(u, v);
+                EdgeKey ek = EdgeKey.Undirected(u, v);
                 if (!multiEdgeCuts.ContainsKey(ek)) {
                     int rStart = u < v ? ru : rv;
                     int rEnd = u < v ? rv : ru;
@@ -1146,24 +1641,25 @@ namespace g3
                     for (int r = rStart + dir; r != rEnd; r += dir)
                         mids[idx++] = onPlane[r];
                     multiEdgeCuts[ek] = mids;
+                    multiEdgeCutKeys.Add(ek);
                 }
             }
         }
 
-        static void InsertMultiCutVerticesIntoFace(WorkFace f, Dictionary<long, int[]> multiEdgeCuts)
+        static void InsertMultiCutVerticesIntoFace(WorkFace f, Dictionary<EdgeKey, int[]> multiEdgeCuts)
         {
             f.OuterLoop = InsertMultiCutVerticesIntoLoop(f.OuterLoop, multiEdgeCuts);
             for (int h = 0; h < f.HoleLoops.Length; ++h)
                 f.HoleLoops[h] = InsertMultiCutVerticesIntoLoop(f.HoleLoops[h], multiEdgeCuts);
         }
 
-        static int[] InsertMultiCutVerticesIntoLoop(int[] loop, Dictionary<long, int[]> multiEdgeCuts)
+        static int[] InsertMultiCutVerticesIntoLoop(int[] loop, Dictionary<EdgeKey, int[]> multiEdgeCuts)
         {
             int n = loop.Length;
             bool any = false;
             for (int k = 0; k < n; ++k) {
                 int u = loop[k], v = loop[(k + 1) % n];
-                if (multiEdgeCuts.ContainsKey(UndirectedEdgeKey(u, v))) {
+                if (multiEdgeCuts.ContainsKey(EdgeKey.Undirected(u, v))) {
                     any = true;
                     break;
                 }
@@ -1174,7 +1670,7 @@ namespace g3
             for (int k = 0; k < n; ++k) {
                 int u = loop[k], v = loop[(k + 1) % n];
                 expanded.Add(u);
-                if (multiEdgeCuts.TryGetValue(UndirectedEdgeKey(u, v), out int[] mids)) {
+                if (multiEdgeCuts.TryGetValue(EdgeKey.Undirected(u, v), out int[] mids)) {
                     if (u < v) {
                         for (int i = 0; i < mids.Length; ++i) expanded.Add(mids[i]);
                     } else {
@@ -1185,20 +1681,20 @@ namespace g3
             return expanded.ToArray();
         }
 
-        static void InsertCutVerticesIntoFace(WorkFace f, Dictionary<long, int> edgeCut)
+        static void InsertCutVerticesIntoFace(WorkFace f, Dictionary<EdgeKey, int> edgeCut)
         {
             f.OuterLoop = InsertCutVerticesIntoLoop(f.OuterLoop, edgeCut);
             for (int h = 0; h < f.HoleLoops.Length; ++h)
                 f.HoleLoops[h] = InsertCutVerticesIntoLoop(f.HoleLoops[h], edgeCut);
         }
 
-        static int[] InsertCutVerticesIntoLoop(int[] loop, Dictionary<long, int> edgeCut)
+        static int[] InsertCutVerticesIntoLoop(int[] loop, Dictionary<EdgeKey, int> edgeCut)
         {
             int n = loop.Length;
             bool any = false;
             for (int k = 0; k < n; ++k) {
                 int u = loop[k], v = loop[(k + 1) % n];
-                if (edgeCut.TryGetValue(UndirectedEdgeKey(u, v), out int m) && m != u && m != v) {
+                if (edgeCut.TryGetValue(EdgeKey.Undirected(u, v), out int m) && m != u && m != v) {
                     any = true;
                     break;
                 }
@@ -1209,7 +1705,7 @@ namespace g3
             for (int k = 0; k < n; ++k) {
                 int u = loop[k], v = loop[(k + 1) % n];
                 expanded.Add(u);
-                if (edgeCut.TryGetValue(UndirectedEdgeKey(u, v), out int m) && m != u && m != v)
+                if (edgeCut.TryGetValue(EdgeKey.Undirected(u, v), out int m) && m != u && m != v)
                     expanded.Add(m);
             }
             return expanded.ToArray();
@@ -1220,6 +1716,7 @@ namespace g3
             var set = new HashSet<int>();
             for (int fi = 0; fi < st.Faces.Count; ++fi) {
                 WorkFace f = st.Faces[fi];
+                if (f == null) continue;
                 if (f.FrontCell <= 0) {
                     if (f.BackCell > 0) set.Add(f.BackCell);
                 } else {
@@ -1234,14 +1731,15 @@ namespace g3
 
         static void UpdateChildBoxes(
             Dictionary<int, ExactBox3> cellBoxes,
-            HashSet<int> active,
+            List<int> active,
             Dictionary<int, CellSplit> splits,
             HashSet<int> hasNeg,
             HashSet<int> hasPos,
             int axis,
             ExactRational c)
         {
-            foreach (int oldId in active) {
+            for (int i = 0; i < active.Count; ++i) {
+                int oldId = active[i];
                 if (!cellBoxes.TryGetValue(oldId, out ExactBox3 b))
                     continue;
                 if (splits.TryGetValue(oldId, out CellSplit sp)) {
@@ -1254,20 +1752,6 @@ namespace g3
                     cellBoxes[oldId] = b.WithMin(axis, c);
                 }
             }
-        }
-
-        static HashSet<int> CollectLiveChildren(HashSet<int> prev, Dictionary<int, CellSplit> splits)
-        {
-            var next = new HashSet<int>();
-            foreach (int cid in prev) {
-                if (splits.TryGetValue(cid, out CellSplit sp)) {
-                    next.Add(sp.NegId);
-                    next.Add(sp.PosId);
-                } else {
-                    next.Add(cid);
-                }
-            }
-            return next;
         }
 
         // ---------------------------------------------------------------------------
@@ -1301,22 +1785,26 @@ namespace g3
         }
 
         static List<Polygon2D> ExtractExact2DPolygons(
-            List<ExactPoint3> verts,
-            Dictionary<long, int> edgeCounts,
+            SliceState st,
+            DirectedEdgeBag edgeBag,
             ExactPlaneKey plane)
         {
             var result = new List<Polygon2D>();
-            if (edgeCounts.Count < 3) return result;
+            if (edgeBag.Count == 0) return result;
+            if (edgeBag.Count < 3) {
+                st.DroppedUnclosedLoopCount++;
+                return result;
+            }
+            List<ExactPoint3> verts = st.ExactVertices;
 
             GetProjectionAxes(plane, out int uAxis, out int vAxis, out int domSign);
 
             // Build deterministic sorted adjacency list of directed edges.
-            var sortedEdges = new List<long>(edgeCounts.Count);
-            foreach (var kv in edgeCounts) {
-                for (int c = 0; c < kv.Value; ++c)
-                    sortedEdges.Add(kv.Key);
+            List<long> sortedEdges = edgeBag.ExtractSortedActiveEdges(out Dictionary<long, int> rem);
+            if (sortedEdges.Count < 3) {
+                if (sortedEdges.Count > 0) st.DroppedUnclosedLoopCount++;
+                return result;
             }
-            sortedEdges.Sort();
 
             var adj = new Dictionary<int, List<int>>();
             for (int i = 0; i < sortedEdges.Count; ++i) {
@@ -1330,8 +1818,6 @@ namespace g3
                 outs.Add(v);
             }
 
-            // Track remaining multiplicity per directed edge.
-            var rem = new Dictionary<long, int>(edgeCounts);
             var rawLoops = new List<int[]>();
 
             for (int ei = 0; ei < sortedEdges.Count; ++ei) {
@@ -1384,6 +1870,8 @@ namespace g3
 
                 if (curV == startU && loop.Count >= 3)
                     rawLoops.Add(CanonicalizeLoopStart(loop));
+                else
+                    st.DroppedUnclosedLoopCount++;
             }
 
             if (rawLoops.Count == 0)
@@ -1399,10 +1887,14 @@ namespace g3
                     outers.Add(new OuterLoopInfo(rawLoops[i], area2));
                 else if (area2.Sign < 0)
                     holes.Add(rawLoops[i]);
+                else
+                    st.DroppedZeroAreaLoopCount++;
             }
 
-            if (outers.Count == 0)
+            if (outers.Count == 0) {
+                st.DroppedUnassignedHoleCount += holes.Count;
                 return result;
+            }
 
             if (outers.Count == 1) {
                 result.Add(new Polygon2D(outers[0].Loop, holes.ToArray()));
@@ -1424,6 +1916,8 @@ namespace g3
                 }
                 if (bestOuter >= 0)
                     outers[bestOuter].Holes.Add(hole);
+                else
+                    st.DroppedUnassignedHoleCount++;
             }
 
             for (int oi = 0; oi < outers.Count; ++oi)
@@ -1444,7 +1938,7 @@ namespace g3
                     a.X * b.W + b.X * a.W,
                     a.Y * b.W + b.Y * a.W,
                     a.Z * b.W + b.Z * a.W,
-                    BigInteger.Multiply(BigInteger.Multiply(a.W, b.W), 2));
+                    a.W * b.W * 2);
                 if (!IsPointOnLoop2DExact(mid, verts, outerLoop, uAxis, vAxis))
                     return mid;
             }
@@ -1639,13 +2133,14 @@ namespace g3
             }
         }
 
-        static void MergeCoplanarWorkFaces(SliceState st)
+        static void MergeCoplanarWorkFaces(SliceState st, bool rebuildIndices = true)
         {
             var groups = new Dictionary<CoplanarGroupKey, List<int>>();
             var orderedKeys = new List<CoplanarGroupKey>();
 
             for (int fi = 0; fi < st.Faces.Count; ++fi) {
                 WorkFace f = st.Faces[fi];
+                if (f == null) continue;
                 var key = new CoplanarGroupKey(f.BackCell, f.FrontCell, f.Plane);
                 if (!groups.TryGetValue(key, out List<int> list)) {
                     list = new List<int>();
@@ -1664,7 +2159,7 @@ namespace g3
                     continue;
                 }
 
-                var edgeCounts = new Dictionary<long, int>();
+                var edgeBag = new DirectedEdgeBag();
                 for (int i = 0; i < list.Count; ++i) {
                     WorkFace f = st.Faces[list[i]];
                     int loopCount = 1 + f.HoleLoops.Length;
@@ -1672,11 +2167,11 @@ namespace g3
                         int[] loop = li == 0 ? f.OuterLoop : f.HoleLoops[li - 1];
                         int n = loop.Length;
                         for (int k = 0; k < n; ++k)
-                            ToggleDirectedEdge(edgeCounts, loop[k], loop[(k + 1) % n]);
+                            edgeBag.Toggle(loop[k], loop[(k + 1) % n]);
                     }
                 }
 
-                List<Polygon2D> polys = ExtractExact2DPolygons(st.ExactVertices, edgeCounts, key.Plane);
+                List<Polygon2D> polys = ExtractExact2DPolygons(st, edgeBag, key.Plane);
                 for (int pi = 0; pi < polys.Count; ++pi) {
                     merged.Add(new WorkFace {
                         BackCell = key.BackCell,
@@ -1687,16 +2182,32 @@ namespace g3
                     });
                 }
             }
-            st.Faces = merged;
+            if (rebuildIndices) {
+                st.ResetFacesAndRebuildIndices(merged);
+            } else {
+                st.Faces = merged;
+                st.LiveFaceCount = merged.Count;
+            }
         }
 
         // ---------------------------------------------------------------------------
         // Step 5: Exact shell splitting, cavity nesting, compaction, and PolyhedralMesh3 build
         // ---------------------------------------------------------------------------
 
-        static PolyhedralMesh3 FinalizeMesh(SliceState st, out string error)
+        readonly struct EdgeIncidentFace
         {
+            public readonly int LocalFaceIdx;
+            public readonly int Dir;
+            public EdgeIncidentFace(int localFaceIdx, int dir) { LocalFaceIdx = localFaceIdx; Dir = dir; }
+        }
+
+        static PolyhedralMesh3 FinalizeMesh(
+            SliceState st, int maxCells, out PolyhedralMesherStatus failStatus, out string error)
+        {
+            failStatus = PolyhedralMesherStatus.TopologyError;
             error = null;
+            st.CompactFaces(rebuildIndices: false);
+
             // 1. Compact unused vertices in deterministic order.
             var used = new bool[st.ExactVertices.Count];
             for (int fi = 0; fi < st.Faces.Count; ++fi) {
@@ -1724,8 +2235,11 @@ namespace g3
             }
 
             // 2. Group faces by initial cell ID and split disconnected shells (attaching negative cavities to enclosing outer shells).
-            var initialIds = new List<int>(st.CellMaterials.Keys);
-            initialIds.Sort();
+            var initialIds = new List<int>(st.CellMaterials.Count);
+            for (int cid = 1; cid < st.NextCellId; ++cid) {
+                if (st.CellMaterials.ContainsKey(cid))
+                    initialIds.Add(cid);
+            }
 
             var cellToFaces = new Dictionary<int, List<int>>(initialIds.Count);
             for (int i = 0; i < initialIds.Count; ++i)
@@ -1756,21 +2270,39 @@ namespace g3
                 var parent = new int[nf];
                 for (int i = 0; i < nf; ++i) parent[i] = i;
 
-                // Union faces of this cell that share an undirected edge.
-                var edgeFirst = new Dictionary<long, int>();
+                // Group incident faces per undirected cell edge; pair manifold (deg 2) directly and
+                // radially pair non-manifold edges (deg > 2) using exact BigInteger angular order around +E.
+                var edgeFaces = new Dictionary<long, List<EdgeIncidentFace>>();
+                var edgeKeys = new List<long>();
                 for (int i = 0; i < nf; ++i) {
                     WorkFace f = st.Faces[flist[i]];
+                    bool rev = f.BackCell != oldId;
                     int loopCount = 1 + f.HoleLoops.Length;
                     for (int li = 0; li < loopCount; ++li) {
                         int[] loop = li == 0 ? f.OuterLoop : f.HoleLoops[li - 1];
                         int n = loop.Length;
                         for (int k = 0; k < n; ++k) {
-                            long ek = UndirectedEdgeKey(loop[k], loop[(k + 1) % n]);
-                            if (edgeFirst.TryGetValue(ek, out int prev))
-                                UfUnion(parent, prev, i);
-                            else
-                                edgeFirst[ek] = i;
+                            int a = rev ? loop[(k + 1) % n] : loop[k];
+                            int b = rev ? loop[k] : loop[(k + 1) % n];
+                            int dir = a < b ? +1 : -1;
+                            long ek = UndirectedEdgeKey(a, b);
+                            if (!edgeFaces.TryGetValue(ek, out List<EdgeIncidentFace> inc)) {
+                                inc = new List<EdgeIncidentFace>(2);
+                                edgeFaces[ek] = inc;
+                                edgeKeys.Add(ek);
+                            }
+                            inc.Add(new EdgeIncidentFace(i, dir));
                         }
+                    }
+                }
+
+                for (int eki = 0; eki < edgeKeys.Count; ++eki) {
+                    long ek = edgeKeys[eki];
+                    List<EdgeIncidentFace> inc = edgeFaces[ek];
+                    if (inc.Count == 2) {
+                        UfUnion(parent, inc[0].LocalFaceIdx, inc[1].LocalFaceIdx);
+                    } else if (inc.Count > 2) {
+                        PairNonManifoldCellEdgeExact(compactExact, st.Faces, flist, oldId, ek, inc, parent);
                     }
                 }
 
@@ -1788,6 +2320,11 @@ namespace g3
                 compRoots.Sort();
 
                 if (compRoots.Count == 1) {
+                    if (finalCellMaterials.Count >= maxCells) {
+                        failStatus = PolyhedralMesherStatus.BudgetExceeded;
+                        error = "Finalized cell count exceeds MaxCells.";
+                        return null;
+                    }
                     int newCid = finalCellMaterials.Count;
                     finalCellMaterials.Add(matId);
                     finalCellShellCounts.Add(1);
@@ -1804,13 +2341,18 @@ namespace g3
                         if (vol6.Sign > 0) posShells.Add(comp);
                         else if (vol6.Sign < 0) negShells.Add(comp);
                         else {
-                            error = $"Zero-volume shell encountered in cell {oldId}";
+                            error = "Zero-volume shell encountered during cell assembly.";
                             return null;
                         }
                     }
 
                     var posCellIds = new int[posShells.Count];
                     for (int pi = 0; pi < posShells.Count; ++pi) {
+                        if (finalCellMaterials.Count >= maxCells) {
+                            failStatus = PolyhedralMesherStatus.BudgetExceeded;
+                            error = "Finalized cell count exceeds MaxCells.";
+                            return null;
+                        }
                         int newCid = finalCellMaterials.Count;
                         posCellIds[pi] = newCid;
                         finalCellMaterials.Add(matId);
@@ -1829,7 +2371,7 @@ namespace g3
                                 bestPi = pi;
                         }
                         if (bestPi < 0 || posCellIds.Length == 0) {
-                            error = $"Negative cavity shell in cell {oldId} is not enclosed by any positive shell";
+                            error = "Negative cavity shell is not enclosed by any positive shell.";
                             return null;
                         }
                         int targetCid = posCellIds[bestPi];
@@ -1854,7 +2396,7 @@ namespace g3
                 int back = faceNewBack[fi];
                 int front = faceNewFront[fi];
                 if (back < 0 && front < 0) {
-                    error = $"Face {fi} has no assigned owner or neighbor cell";
+                    error = "Face has no assigned owner or neighbor cell.";
                     return null;
                 }
                 int[] outer = wf.OuterLoop;
@@ -1975,6 +2517,79 @@ namespace g3
             b = UfFind(p, b);
             if (a == b) return;
             if (a < b) p[b] = a; else p[a] = b;
+        }
+
+        static void PairNonManifoldCellEdgeExact(
+            List<ExactPoint3> verts,
+            List<WorkFace> faces,
+            List<int> flist,
+            int oldId,
+            long edgeKey,
+            List<EdgeIncidentFace> inc,
+            int[] parent)
+        {
+            int u = (int)(edgeKey >> 32);
+            int v = (int)(edgeKey & 0xFFFFFFFFL);
+            ExactPoint3 pu = verts[u];
+            ExactPoint3 pv = verts[v];
+            BigInteger ex = pv.X * pu.W - pu.X * pv.W;
+            BigInteger ey = pv.Y * pu.W - pu.Y * pv.W;
+            BigInteger ez = pv.Z * pu.W - pu.Z * pv.W;
+
+            int m = inc.Count;
+            var tx = new BigInteger[m];
+            var ty = new BigInteger[m];
+            var tz = new BigInteger[m];
+            for (int i = 0; i < m; ++i) {
+                WorkFace f = faces[flist[inc[i].LocalFaceIdx]];
+                bool rev = f.BackCell != oldId;
+                BigInteger nx = rev ? -f.Plane.NX : f.Plane.NX;
+                BigInteger ny = rev ? -f.Plane.NY : f.Plane.NY;
+                BigInteger nz = rev ? -f.Plane.NZ : f.Plane.NZ;
+                BigInteger dex = inc[i].Dir > 0 ? ex : -ex;
+                BigInteger dey = inc[i].Dir > 0 ? ey : -ey;
+                BigInteger dez = inc[i].Dir > 0 ? ez : -ez;
+                // Inward face half-plane tangent T = N_out x (dir * E).
+                tx[i] = ny * dez - nz * dey;
+                ty[i] = nz * dex - nx * dez;
+                tz[i] = nx * dey - ny * dex;
+            }
+
+            // Right-handed orthogonal basis (R, Q) perpendicular to +E:
+            // R = T[0], Q = E x R (90 deg CCW from R around +E).
+            BigInteger rx = tx[0], ry = ty[0], rz = tz[0];
+            BigInteger qx = ey * rz - ez * ry;
+            BigInteger qy = ez * rx - ex * rz;
+            BigInteger qz = ex * ry - ey * rx;
+
+            var px = new BigInteger[m];
+            var py = new BigInteger[m];
+            var half = new int[m];
+            var order = new int[m];
+            for (int i = 0; i < m; ++i) {
+                order[i] = i;
+                BigInteger x = tx[i] * rx + ty[i] * ry + tz[i] * rz;
+                BigInteger y = tx[i] * qx + ty[i] * qy + tz[i] * qz;
+                px[i] = x;
+                py[i] = y;
+                half[i] = (y.Sign > 0 || (y.Sign == 0 && x.Sign > 0)) ? 0 : 1;
+            }
+
+            Array.Sort(order, (a, b) => {
+                if (half[a] != half[b]) return half[a].CompareTo(half[b]);
+                int cross = (px[a] * py[b] - py[a] * px[b]).Sign;
+                if (cross != 0) return -cross;
+                return inc[a].LocalFaceIdx.CompareTo(inc[b].LocalFaceIdx);
+            });
+
+            // Walking CCW around +E, E x T = dir * |E|^2 * N_out.
+            // Each solid wedge begins at dir == -1 and ends at the next CCW dir == +1 face.
+            for (int k = 0; k < m; ++k) {
+                EdgeIncidentFace cur = inc[order[k]];
+                EdgeIncidentFace nxt = inc[order[(k + 1) % m]];
+                if (cur.Dir < 0 && nxt.Dir > 0)
+                    UfUnion(parent, cur.LocalFaceIdx, nxt.LocalFaceIdx);
+            }
         }
 
         static void AssignShellFaces(
@@ -2107,7 +2722,11 @@ namespace g3
                     int[] loop = li == 0 ? f.OuterLoop : f.HoleLoops[li - 1];
                     for (int k = 0; k < loop.Length; ++k) {
                         Vector3d d = worldVerts[loop[k]] - p0;
-                        double m = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
+                        double ax = Math.Abs(d.x);
+                        double ay = Math.Abs(d.y);
+                        double az = Math.Abs(d.z);
+                        double m = ax > ay ? ax : ay;
+                        if (az > m) m = az;
                         if (m > maxDiff) maxDiff = m;
                     }
                 }
@@ -2229,16 +2848,19 @@ namespace g3
             List<ExactPoint3> exactVerts, PolyhedralFace[] faces, int[] fids, bool[] frev)
         {
             var vertSet = new HashSet<int>();
+            var vertList = new List<int>();
             for (int i = 0; i < fids.Length; ++i) {
                 int[] loop = faces[fids[i]].OuterLoop;
-                for (int k = 0; k < loop.Length; ++k)
-                    vertSet.Add(loop[k]);
+                for (int k = 0; k < loop.Length; ++k) {
+                    if (vertSet.Add(loop[k]))
+                        vertList.Add(loop[k]);
+                }
             }
 
             for (int i = 0; i < fids.Length; ++i) {
                 ExactPlaneKey plane = frev[i] ? faces[fids[i]].ExactPlane.Flipped() : faces[fids[i]].ExactPlane;
-                foreach (int vid in vertSet) {
-                    if (plane.SignedEval(exactVerts[vid]).Sign > 0)
+                for (int j = 0; j < vertList.Count; ++j) {
+                    if (plane.SignedEval(exactVerts[vertList[j]]).Sign > 0)
                         return false;
                 }
             }

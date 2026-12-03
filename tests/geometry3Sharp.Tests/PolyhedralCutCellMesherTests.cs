@@ -241,6 +241,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, m.ZeroOrNegativeVolumeCellCount);
             Assert.Equal(0, m.HangingNodeCount);
             Assert.Equal(0, m.ExactNonPlanarFaceCount);
+            Assert.Equal(0, m.InvalidFaceLoopCount);
+            Assert.Equal(0, m.NonManifoldCellEdgeCount);
+            Assert.Equal(0, m.DroppedUnclosedLoopCount);
+            Assert.Equal(0, m.DroppedZeroAreaLoopCount);
+            Assert.Equal(0, m.DroppedUnassignedHoleCount);
             if (requireZeroCollinear)
                 Assert.Equal(0, m.CollinearFaceVertexCount);
 
@@ -786,6 +791,299 @@ namespace geometry3Sharp.Tests
             double expectedArea = 6.0 * s * s;
             Assert.True(mesher.Result.Cells[0].SurfaceArea > 0.0);
             Assert.InRange(mesher.Result.Cells[0].SurfaceArea, expectedArea * (1.0 - 1e-12), expectedArea * (1.0 + 1e-12));
+        }
+
+        [Fact]
+        public void EdgeTouchingSameMaterialBoxes_SplitIntoEdgeManifoldCells_AndKillPinchMutant()
+        {
+            // Two same-material cubes sharing the edge x=1, y=1, z in [0, 1].
+            // DirectBRep must split them into 2 separate edge-manifold cells (not 1 non-manifold cell),
+            // and slicing at z = 1/2 creates a 4-edge pinch vertex at (1, 1, 1/2) on the cap face,
+            // exercising PickSmallestClockwiseTurnExact and rejecting any figure-8 loop.
+            var inputs = new[] {
+                MakeBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1)),
+                MakeBox(new Vector3d(1, 1, 0), new Vector3d(2, 2, 1))
+            };
+            Func<int[], int> sameMat = occ => (occ[0] > 0 || occ[1] > 0) ? 1 : 0;
+
+            var direct = new PolyhedralCutCellMesher(inputs) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = sameMat,
+                CutMode = PolyhedralCutMode.DirectBRep
+            };
+            Assert.True(direct.Compute(), direct.Error);
+            AssertConformalAndConserved("EdgeTouch/Direct", direct, 1, 1e-14);
+            Assert.Equal(2, direct.Result.CellCount);
+            Assert.Equal(0, direct.Metrics.NonManifoldCellEdgeCount);
+            Assert.Equal(0, direct.Metrics.InvalidFaceLoopCount);
+
+            var capPinch = new PolyhedralCutCellMesher(inputs) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = sameMat,
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new List<RationalPlane> { new RationalPlane(2, 1, 2) }
+            };
+            Assert.True(capPinch.Compute(), capPinch.Error);
+            AssertConformalAndConserved("EdgeTouch/CapPinchZHalf", capPinch, 1, 1e-14);
+            Assert.Equal(4, capPinch.Result.CellCount);
+            Assert.Equal(0, capPinch.Metrics.NonManifoldCellEdgeCount);
+            Assert.Equal(0, capPinch.Metrics.InvalidFaceLoopCount);
+
+            var grid = new PolyhedralCutCellMesher(inputs) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = sameMat,
+                CutMode = PolyhedralCutMode.UniformGrid,
+                GridResolution = new Index3i(2, 2, 2)
+            };
+            Assert.True(grid.Compute(), grid.Error);
+            AssertConformalAndConserved("EdgeTouch/Grid2", grid, 1, 1e-14);
+            Assert.Equal(4, grid.Result.CellCount);
+
+            var oct = new PolyhedralCutCellMesher(inputs) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = sameMat,
+                CutMode = PolyhedralCutMode.AdaptiveOctree,
+                OctreeMinDepth = 1,
+                OctreeMaxDepth = 2
+            };
+            Assert.True(oct.Compute(), oct.Error);
+            AssertConformalAndConserved("EdgeTouch/Octree", oct, 1, 1e-14);
+            Assert.True(oct.Result.CellCount >= 4);
+        }
+
+        [Fact]
+        public void TopologyGate_RejectsFigure8Face_AndExactVolumeDrift_WithTopologyError()
+        {
+            FixtureSpec fx = MakeSingleBox();
+
+            // 1. Inject a figure-8 face (repeated vertex inside OuterLoop): must fail with TopologyError.
+            var fig8Mesher = new PolyhedralCutCellMesher(fx.Inputs) {
+                CutMode = PolyhedralCutMode.DirectBRep,
+                PostFinalizeHookForTest = mesh => {
+                    var faces = mesh.Faces.ToArray();
+                    PolyhedralFace f0 = faces[0];
+                    int[] badLoop = new int[f0.OuterLoop.Length + 2];
+                    badLoop[0] = f0.OuterLoop[0];
+                    badLoop[1] = f0.OuterLoop[1];
+                    badLoop[2] = f0.OuterLoop[0]; // repeated vertex -> figure-8
+                    for (int i = 2; i < f0.OuterLoop.Length; ++i)
+                        badLoop[i + 1] = f0.OuterLoop[i];
+                    badLoop[badLoop.Length - 1] = f0.OuterLoop[1];
+                    faces[0] = new PolyhedralFace(f0.FaceId, f0.OwnerCell, f0.NeighborCell, badLoop, f0.HoleLoops, f0.ExactPlane);
+                    return new PolyhedralMesh3(mesh.ScaleExponent, mesh.ExactVertices.ToArray(), mesh.Vertices.ToArray(), faces, mesh.Cells.ToArray());
+                }
+            };
+            Assert.False(fig8Mesher.Compute());
+            Assert.Equal(PolyhedralMesherStatus.TopologyError, fig8Mesher.Status);
+            Assert.Null(fig8Mesher.Result);
+            Assert.Null(fig8Mesher.Metrics);
+
+            // 2. Inject exact material volume drift on an otherwise conformal mesh: must fail with TopologyError.
+            var volDriftMesher = new PolyhedralCutCellMesher(fx.Inputs) {
+                CutMode = PolyhedralCutMode.DirectBRep,
+                PostFinalizeHookForTest = mesh => {
+                    var cells = mesh.Cells.ToArray();
+                    PolyhedralCell c0 = cells[0];
+                    cells[0] = new PolyhedralCell(
+                        c0.CellId, c0.MaterialId, c0.FaceIds, c0.FaceReversed, c0.ShellCount,
+                        c0.ExactVol6 + ExactRational.FromInteger(BigInteger.One), c0.Volume, c0.SurfaceArea, c0.Centroid,
+                        c0.IsPureHex, c0.IsConvex, c0.IsStarShaped);
+                    return new PolyhedralMesh3(mesh.ScaleExponent, mesh.ExactVertices.ToArray(), mesh.Vertices.ToArray(), mesh.Faces.ToArray(), cells);
+                }
+            };
+            Assert.False(volDriftMesher.Compute());
+            Assert.Equal(PolyhedralMesherStatus.TopologyError, volDriftMesher.Status);
+            Assert.Null(volDriftMesher.Result);
+            Assert.Null(volDriftMesher.Metrics);
+        }
+
+        static RationalPlane MakeDyadicPlane(int axis, double value)
+        {
+            if (value == 0.0) return new RationalPlane(axis, BigInteger.Zero, BigInteger.One);
+            ExactPoint3.Decompose(value, out BigInteger m, out int e);
+            if (e >= 0)
+                return new RationalPlane(axis, m << e, BigInteger.One);
+            return new RationalPlane(axis, m, BigInteger.One << (-e));
+        }
+
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void SimilarityAll_Octree_CustomPlanes_And_Cavity_Invariance(string simName)
+        {
+            Similarity s = Similarity.ByName(simName);
+            double volScale = s.Scale * s.Scale * s.Scale;
+            double relTol = Math.Max(1e-11, 10.0 * s.Resolution(4.0));
+
+            // 1. AdaptiveOctree on TwoBoxOverlap
+            FixtureSpec twoBox = MakeTwoBoxOverlap();
+            var refOct = RunFixture(twoBox, PolyhedralCutMode.AdaptiveOctree, new Index3i(1, 1, 1), octMin: 1, octMax: 2);
+            var tTwoBox = new FixtureSpec {
+                Name = "TwoBoxOct_" + simName,
+                Inputs = twoBox.Inputs.Select(m => Invariance.Transformed(m, s)).ToArray(),
+                Rule = twoBox.Rule,
+                ExpectedMaterials = twoBox.ExpectedMaterials
+            };
+            var tOct = RunFixture(tTwoBox, PolyhedralCutMode.AdaptiveOctree, new Index3i(1, 1, 1), octMin: 1, octMax: 2);
+            AssertConformalAndConserved($"Octree/{simName}", tOct, 2, relTol);
+            if (s.IsExact)
+                AssertBitIdenticalScaled(refOct.Result, tOct.Result, s, $"Octree/{simName}");
+
+            // 2. CustomPlanes on TwoBoxOverlap (dyadically scaled planes for exact 2^k frames; bbox midpoints otherwise)
+            var refPlanes = new List<RationalPlane> {
+                MakeDyadicPlane(0, 1.5),
+                MakeDyadicPlane(1, 1.5),
+                MakeDyadicPlane(2, 1.5)
+            };
+            var refCustom = new PolyhedralCutCellMesher(twoBox.Inputs) {
+                Rule = twoBox.Rule,
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = refPlanes
+            };
+            Assert.True(refCustom.Compute(), refCustom.Error);
+
+            List<RationalPlane> tPlanes;
+            if (s.IsExact) {
+                Vector3d p = s.Apply(new Vector3d(1.5, 1.5, 1.5));
+                tPlanes = new List<RationalPlane> {
+                    MakeDyadicPlane(0, p.x),
+                    MakeDyadicPlane(1, p.y),
+                    MakeDyadicPlane(2, p.z)
+                };
+            } else {
+                AxisAlignedBox3d bb = AxisAlignedBox3d.Empty;
+                foreach (DMesh3 m in tTwoBox.Inputs) bb.Contain(m.CachedBounds);
+                Vector3d c = bb.Center;
+                tPlanes = new List<RationalPlane> {
+                    MakeDyadicPlane(0, c.x),
+                    MakeDyadicPlane(1, c.y),
+                    MakeDyadicPlane(2, c.z)
+                };
+            }
+            var tCustom = new PolyhedralCutCellMesher(tTwoBox.Inputs) {
+                Rule = tTwoBox.Rule,
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = tPlanes
+            };
+            Assert.True(tCustom.Compute(), tCustom.Error);
+            AssertConformalAndConserved($"CustomPlanes/{simName}", tCustom, 2, relTol);
+            if (s.IsExact)
+                AssertBitIdenticalScaled(refCustom.Result, tCustom.Result, s, $"CustomPlanes/{simName}");
+
+            // 3. Cavity fixture (outer box [0,4]^3 with concentric void cavity [1,3]^3)
+            var cavityInputs = new[] {
+                MakeBox(new Vector3d(1, 1, 1), new Vector3d(3, 3, 3)),
+                MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4))
+            };
+            Func<int[], int> cavityRule = w => (w[0] > 0) ? 0 : (w[1] > 0 ? 1 : 0);
+            var refCav = new PolyhedralCutCellMesher(cavityInputs) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = cavityRule,
+                CutMode = PolyhedralCutMode.DirectBRep
+            };
+            Assert.True(refCav.Compute(), refCav.Error);
+            Assert.Equal(2, refCav.Result.Cells[0].ShellCount);
+
+            var tCavInputs = cavityInputs.Select(m => Invariance.Transformed(m, s)).ToArray();
+            var tCav = new PolyhedralCutCellMesher(tCavInputs) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = cavityRule,
+                CutMode = PolyhedralCutMode.DirectBRep
+            };
+            Assert.True(tCav.Compute(), tCav.Error);
+            AssertConformalAndConserved($"Cavity/{simName}", tCav, 1, relTol);
+            Assert.Equal(2, tCav.Result.Cells[0].ShellCount);
+            double expectedCavVol = 56.0 * volScale;
+            Assert.True(Math.Abs(tCav.Metrics.MaterialVolumes[1] - expectedCavVol) / expectedCavVol < relTol);
+            if (s.IsExact)
+                AssertBitIdenticalScaled(refCav.Result, tCav.Result, s, $"Cavity/{simName}");
+        }
+
+        [Fact]
+        public void OctreeWorkBound_Depth4_And_IcosphereDepth4_StayFast()
+        {
+            // 1. Unit box with AdaptiveOctree Min = MaxDepth = 4 (4,096 cells; depth 5 with 32,768 cells is benchmarked in PolyhedralCutCellMesherBenchmark).
+            var unitBox = new[] { MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1)) };
+            var oct4 = new PolyhedralCutCellMesher(unitBox) {
+                CutMode = PolyhedralCutMode.AdaptiveOctree,
+                OctreeMinDepth = 4,
+                OctreeMaxDepth = 4
+            };
+            Assert.True(oct4.Compute(), oct4.Error);
+            Assert.Equal(4096, oct4.Result.CellCount);
+            Assert.True(oct4.Metrics.IsFullyConformal);
+            Assert.Equal(0, oct4.Metrics.CollidingDoubleVertexCount);
+            Assert.True(oct4.Metrics.WallMs < 5000.0, $"AdaptiveOctree depth 4 took {oct4.Metrics.WallMs:F1} ms (>= 5 s)");
+            output.WriteLine($"AdaptiveOctree Min=Max=4 unit box: {oct4.Result.CellCount} cells in {oct4.Metrics.WallMs:F1} ms");
+
+            // 2. Icosphere1 with AdaptiveOctree 0..4 (1,408 cells).
+            var icoOct4 = new PolyhedralCutCellMesher(new[] { MakeIcosphere(Vector3d.Zero, 1.0, 1) }) {
+                CutMode = PolyhedralCutMode.AdaptiveOctree,
+                OctreeMinDepth = 0,
+                OctreeMaxDepth = 4
+            };
+            Assert.True(icoOct4.Compute(), icoOct4.Error);
+            Assert.True(icoOct4.Metrics.IsFullyConformal);
+            Assert.True(icoOct4.Metrics.WallMs < 5000.0, $"Icosphere1 AdaptiveOctree 0..4 took {icoOct4.Metrics.WallMs:F1} ms (>= 5 s)");
+            output.WriteLine($"AdaptiveOctree 0..4 icosphere1: {icoOct4.Result.CellCount} cells in {icoOct4.Metrics.WallMs:F1} ms");
+        }
+
+        [Fact]
+        public void BudgetExceeded_CollidingDoubleCount_And_CallerPartitionUnmodified()
+        {
+            var unitBox = new[] { MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1)) };
+
+            // 1. BudgetExceeded on deep octree and dense UniformGrid (1024x976x1 under default MaxCells).
+            var octBudget = new PolyhedralCutCellMesher(new[] { MakeIcosphere(Vector3d.Zero, 1.0, 1) }) {
+                CutMode = PolyhedralCutMode.AdaptiveOctree,
+                OctreeMinDepth = 0,
+                OctreeMaxDepth = 10,
+                MaxCells = 128
+            };
+            Assert.False(octBudget.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, octBudget.Status);
+            Assert.Null(octBudget.Result);
+
+            var denseGridBudget = new PolyhedralCutCellMesher(unitBox) {
+                CutMode = PolyhedralCutMode.UniformGrid,
+                GridResolution = new Index3i(1024, 976, 1)
+            };
+            Assert.Equal(50000, denseGridBudget.MaxCells);
+            denseGridBudget.MaxCells = 4096;
+            Assert.False(denseGridBudget.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, denseGridBudget.Status);
+            Assert.Null(denseGridBudget.Result);
+
+            var badMaxCells = new PolyhedralCutCellMesher(unitBox) { MaxCells = 0 };
+            Assert.False(badMaxCells.Compute());
+            Assert.Equal(PolyhedralMesherStatus.InvalidInput, badMaxCells.Status);
+
+            // 2. Caller-supplied ExactMeshPartition.Cancellation must not be mutated.
+            using (var ctsCaller = new CancellationTokenSource())
+            using (var ctsMesher = new CancellationTokenSource()) {
+                var part = new ExactMeshPartition(unitBox) {
+                    Cancellation = ctsCaller.Token
+                };
+                var mesher = new PolyhedralCutCellMesher(part) {
+                    CutMode = PolyhedralCutMode.DirectBRep,
+                    Cancellation = ctsMesher.Token
+                };
+                Assert.True(mesher.Compute(), mesher.Error);
+                Assert.Equal(ctsCaller.Token, part.Cancellation);
+            }
+
+            // 3. Distinct exact vertices colliding after double rounding are counted in CollidingDoubleVertexCount.
+            var onePlusHalfUlp = ExactPoint3.Create(
+                (BigInteger.One << 54) + BigInteger.One, BigInteger.Zero, BigInteger.Zero, BigInteger.One << 54);
+            var exactOne = ExactPoint3.Create(BigInteger.One, BigInteger.Zero, BigInteger.Zero, BigInteger.One);
+            Assert.False(exactOne.Equals(onePlusHalfUlp));
+            Assert.Equal(exactOne.ToVector3d(0), onePlusHalfUlp.ToVector3d(0));
+            var syntheticMesh = new PolyhedralMesh3(
+                0,
+                new[] { exactOne, onePlusHalfUlp },
+                new[] { exactOne.ToVector3d(0), onePlusHalfUlp.ToVector3d(0) },
+                Array.Empty<PolyhedralFace>(),
+                Array.Empty<PolyhedralCell>());
+            Assert.Equal(1, syntheticMesh.ComputeMetrics().CollidingDoubleVertexCount);
         }
     }
 }
