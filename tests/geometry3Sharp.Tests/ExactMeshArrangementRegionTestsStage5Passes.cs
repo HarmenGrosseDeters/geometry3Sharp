@@ -843,5 +843,87 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(inputsB, Ops.Union, expectActive: true, checkStacks: true, label: "non-finite case (b) Union");
             AssertBitIdentical(inputsB, Ops.Difference, expectActive: true, checkStacks: true, label: "non-finite case (b) Difference");
         }
+
+        [Fact]
+        public void ParallelStage5_Step4Step6AndPasses2ABC_SerialEqualsParallel_BitIdentical()
+        {
+            // Case 1: 4x4 touching FineBoxes (n = 3) + covering slab -> exercises certify_plane_entries_parallel,
+            // run_plane_plane_walks_parallel, run_pass2ab_parallel, and run_pass2c_parallel (multiple chunks).
+            const int K = 4;
+            var gridInputs = new List<DMesh3>(K * K + 1);
+            for (int ix = 0; ix < K; ++ix)
+                for (int iy = 0; iy < K; ++iy)
+                    gridInputs.Add(FineBox(ix, iy, 0, ix + 1, iy + 1, 1, 3));
+            gridInputs.Add(FineBox(-0.5, -0.5, 1, K + 0.5, K + 0.5, 2, 3));
+
+            // Case 2: Large certified FineBox pierced by a fine sphere -> exercises run_tri_plane_walks_parallel (> 16 tasks).
+            DMesh3 baseBox = FineBox(0, 0, 0, 4, 4, 2, 6);
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube() { Radius = 1.2, EdgeVertices = 6 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(sphere, new Vector3d(2.0, 2.0, 2.0));
+            var triWalkInputs = new List<DMesh3> { baseBox, sphere };
+
+            // Case 3: Finely subdivided overlapping FineBoxes (n = 8, offset) -> exercises Pass 2A/2B/2C with many interior vertices.
+            DMesh3 fineA = FineBox(0, 0, 0, 4, 4, 2, 8);
+            DMesh3 fineB = FineBox(0.25, 0.25, 0, 4.25, 4.25, 2, 8);
+            var pass2cInputs = new List<DMesh3> { fineA, fineB };
+
+            var cases = new (string name, List<DMesh3> inputs, bool expectActive)[] {
+                ("4x4 grid + slab", gridInputs, true),
+                ("box + sphere tri-plane walks", triWalkInputs, false),
+                ("fine offset boxes Pass 2A-2C", pass2cInputs, true)
+            };
+
+            foreach (var c in cases) {
+                var par = new ExactMeshBoolean(c.inputs, Ops.Union) {
+                    RegionClipping = true,
+                    ArrangementLinearCoplanarPairs = true
+                };
+                Assert.True(par.Compute(), $"{c.name} parallel: {par.Error}");
+                Assert.True(par.Arrangement.UsedLinearCoplanarPairs, $"{c.name}: expected linear coplanar pairs");
+                if (c.expectActive)
+                    Assert.True(par.Arrangement.HasActiveCoplanarPlanes, $"{c.name}: expected active coplanar planes");
+                ResultChecks.AssertClosed(par.Result);
+                Assert.True(Invariance.AllFinite(par.Result));
+                string hPar = MeshHash(par.Result);
+                int candPar = par.Arrangement.CandidatePairs;
+                int interPar = par.Arrangement.IntersectingPairs;
+                int selfPar = par.Arrangement.SelfIntersectingPairs;
+
+                // Reuse check on the same ExactMeshBoolean instance.
+                Assert.True(par.Compute(), $"{c.name} reuse: {par.Error}");
+                Assert.Equal(hPar, MeshHash(par.Result));
+
+                // Legacy comparison: Stage 5 parallel must match legacy bit for bit.
+                var leg = new ExactMeshBoolean(c.inputs, Ops.Union) {
+                    RegionClipping = true,
+                    ArrangementLinearCoplanarPairs = false
+                };
+                Assert.True(leg.Compute(), $"{c.name} legacy: {leg.Error}");
+                Assert.Equal(MeshHash(leg.Result), hPar);
+
+                // Serial and reversed-order serial checks must match parallel bit for bit.
+                bool prevSerial = gParallel.SerialOnThisThread;
+                int prevOrder = gParallel.SerialOrderOnThisThread;
+                try {
+                    foreach (int order in new[] { 0, -1 }) {
+                        gParallel.SerialOnThisThread = true;
+                        gParallel.SerialOrderOnThisThread = order;
+                        var ser = new ExactMeshBoolean(c.inputs, Ops.Union) {
+                            RegionClipping = true,
+                            ArrangementLinearCoplanarPairs = true
+                        };
+                        Assert.True(ser.Compute(), $"{c.name} serial(order={order}): {ser.Error}");
+                        Assert.True(ser.Arrangement.UsedLinearCoplanarPairs);
+                        Assert.Equal(hPar, MeshHash(ser.Result));
+                        Assert.Equal(candPar, ser.Arrangement.CandidatePairs);
+                        Assert.Equal(interPar, ser.Arrangement.IntersectingPairs);
+                        Assert.Equal(selfPar, ser.Arrangement.SelfIntersectingPairs);
+                    }
+                } finally {
+                    gParallel.SerialOrderOnThisThread = prevOrder;
+                    gParallel.SerialOnThisThread = prevSerial;
+                }
+            }
+        }
     }
 }
