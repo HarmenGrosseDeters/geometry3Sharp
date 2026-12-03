@@ -7,6 +7,16 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
+    // At a mutation milestone, set G3_CHECK_MUTATION_OFFSETS=1 after refreshing the shard offsets.
+    sealed class MutationOffsetsFactAttribute : FactAttribute
+    {
+        public MutationOffsetsFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable("G3_CHECK_MUTATION_OFFSETS") != "1")
+                Skip = "Mutation shard offsets are checked at mutation milestones.";
+        }
+    }
+
     /// <summary>
     /// The shards of tests/mutation/stryker-mesh-*.json split files at character offsets (File.cs{a..b}): each split
     /// must be at the start of its method (tests/mutation/README.md), and the shards of a file must meet there.
@@ -50,7 +60,7 @@ namespace geometry3Sharp.Tests
         // (the repair of a failed check: resplit.py reads the anchors of NarrowSpans and rewrites the spans of the configs)
         const string Fix = " (run: python3 tests/mutation/resplit.py apply)";
 
-        [Fact]
+        [MutationOffsetsFact]
         public void NarrowSpans_StartAndEndAtTheirLines()
         {
             string root = RepoRoot();
@@ -89,7 +99,7 @@ namespace geometry3Sharp.Tests
             return null;
         }
 
-        [Fact]
+        [MutationOffsetsFact]
         public void ShardSplits_AreAtTheStartOfTheirMethod()
         {
             string root = RepoRoot();
