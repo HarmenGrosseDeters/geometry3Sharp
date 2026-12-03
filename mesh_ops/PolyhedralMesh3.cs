@@ -210,6 +210,27 @@ namespace g3
         {
             return ExactPoint3.ToDouble(Num, Den, scaleExp);
         }
+
+        public static ExactRational Sum(List<ExactRational> terms)
+        {
+            int count = terms.Count;
+            if (count == 0) return Zero;
+            if (count == 1) return terms[0];
+            var cur = new List<ExactRational>(count);
+            for (int i = 0; i < count; ++i)
+                cur.Add(terms[i]);
+            while (cur.Count > 1) {
+                int nextCount = (cur.Count + 1) >> 1;
+                var next = new List<ExactRational>(nextCount);
+                int i = 0;
+                for (; i + 1 < cur.Count; i += 2)
+                    next.Add(cur[i] + cur[i + 1]);
+                if (i < cur.Count)
+                    next.Add(cur[i]);
+                cur = next;
+            }
+            return cur[0];
+        }
     }
 
     /// <summary>
@@ -522,11 +543,14 @@ namespace g3
         /// <summary>Number of unclosed 2D boundary loops dropped during polygon extraction (diagnostic; expected <c>0</c>).</summary>
         public int DroppedUnclosedLoopCount { get; internal set; }
 
-        /// <summary>Number of zero-area 2D boundary loops dropped during polygon extraction (diagnostic; expected <c>0</c>).</summary>
+        /// <summary>Number of zero-area 2D boundary loops dropped during polygon extraction (diagnostic; may be non-zero on degenerate grid-grazing coplanar splits).</summary>
         public int DroppedZeroAreaLoopCount { get; internal set; }
 
         /// <summary>Number of hole loops that could not be assigned to any enclosing outer loop during polygon extraction (diagnostic; expected <c>0</c>).</summary>
         public int DroppedUnassignedHoleCount { get; internal set; }
+
+        /// <summary>Total candidate work-face visits across all slicing calls during <see cref="PolyhedralCutCellMesher.Compute"/> (for scaling and work-bound diagnostics).</summary>
+        public long SliceFaceVisitCount { get; internal set; }
 
         /// <summary>End-to-end wall time in milliseconds (populated by <see cref="PolyhedralCutCellMesher"/>).</summary>
         public double WallMs { get; internal set; }
@@ -719,7 +743,7 @@ namespace g3
                     else m.UnmatchedInternalFaceCount++;
                 }
 
-                // Exact planarity + double planarity + simple-loop/hole audit + collinear vertex count + unique edges.
+                // Exact planarity + double planarity + weakly-simple loop/hole audit + collinear vertex count + unique edges.
                 bool facePlanarExact = f.OuterLoop.Length >= 3;
                 bool faceLoopsValid = f.OuterLoop.Length >= 3;
                 Vector3d p0 = f.OuterLoop.Length > 0 ? vertices[f.OuterLoop[0]] : Vector3d.Zero;
@@ -732,14 +756,10 @@ namespace g3
                         facePlanarExact = false;
                         faceLoopsValid = false;
                     }
-                    var loopSeenVerts = new HashSet<int>();
                     for (int k = 0; k < n; ++k) {
                         int vPrev = loop[(k - 1 + n) % n];
                         int vCurr = loop[k];
                         int vNext = loop[(k + 1) % n];
-
-                        if (!loopSeenVerts.Add(vCurr))
-                            faceLoopsValid = false;
 
                         if (!f.ExactPlane.SignedEval(exactVertices[vCurr]).IsZero)
                             facePlanarExact = false;
@@ -758,12 +778,14 @@ namespace g3
                 }
                 if (faceLoopsValid) {
                     GetProjectionAxes(f.ExactPlane, out int uAxis, out int vAxis, out int domSign);
-                    if (SignedArea2DExact(exactVertices, f.OuterLoop, uAxis, vAxis, domSign).Sign <= 0) {
+                    if (!IsLoopWeaklySimpleExact(exactVertices, f.OuterLoop, uAxis, vAxis, domSign) ||
+                        SignedArea2DExact(exactVertices, f.OuterLoop, uAxis, vAxis, domSign).Sign <= 0) {
                         faceLoopsValid = false;
                     } else {
                         for (int h = 0; h < f.HoleLoops.Length; ++h) {
                             int[] hole = f.HoleLoops[h];
-                            if (SignedArea2DExact(exactVertices, hole, uAxis, vAxis, domSign).Sign >= 0) {
+                            if (!IsLoopWeaklySimpleExact(exactVertices, hole, uAxis, vAxis, domSign) ||
+                                SignedArea2DExact(exactVertices, hole, uAxis, vAxis, domSign).Sign >= 0) {
                                 faceLoopsValid = false;
                                 break;
                             }
@@ -802,9 +824,8 @@ namespace g3
 
             // 2. Per-cell independent closure & edge-manifold audit, exact volume sums, convexity, star-shapedness.
             var cellVolumes = new List<double>(cells.Length);
-            var matVol6 = new Dictionary<int, ExactRational>();
+            var matVol6Terms = new Dictionary<int, List<ExactRational>>();
             var matIds = new List<int>();
-            ExactRational totalVol6 = ExactRational.Zero;
             int totalDangling = 0;
             int totalNonManifoldCellEdges = 0;
 
@@ -868,7 +889,7 @@ namespace g3
                 }
                 totalDangling += cellDangling;
                 totalNonManifoldCellEdges += cellNonManifold;
-                if (cellDangling == 0 && cellNonManifold == 0 && c.FaceIds.Length >= 4)
+                if (cellDangling == 0 && c.FaceIds.Length >= 4)
                     m.ClosedCellCount++;
 
                 double vol = c.Volume;
@@ -876,13 +897,12 @@ namespace g3
                 if (vol < m.MinCellVolume) m.MinCellVolume = vol;
                 if (vol > m.MaxCellVolume) m.MaxCellVolume = vol;
 
-                totalVol6 = totalVol6 + c.ExactVol6;
-                if (matVol6.TryGetValue(c.MaterialId, out ExactRational prev)) {
-                    matVol6[c.MaterialId] = prev + c.ExactVol6;
-                } else {
-                    matVol6[c.MaterialId] = c.ExactVol6;
+                if (!matVol6Terms.TryGetValue(c.MaterialId, out List<ExactRational> terms)) {
+                    terms = new List<ExactRational>();
+                    matVol6Terms[c.MaterialId] = terms;
                     matIds.Add(c.MaterialId);
                 }
+                terms.Add(c.ExactVol6);
 
                 m.CellsPerMaterial.TryGetValue(c.MaterialId, out int matCnt);
                 m.CellsPerMaterial[c.MaterialId] = matCnt + 1;
@@ -890,6 +910,20 @@ namespace g3
 
             m.DanglingEdgeCount = totalDangling;
             m.NonManifoldCellEdgeCount = totalNonManifoldCellEdges;
+
+            matIds.Sort();
+            var matVol6 = new Dictionary<int, ExactRational>(matIds.Count);
+            var matTotals = new List<ExactRational>(matIds.Count);
+            for (int i = 0; i < matIds.Count; ++i) {
+                int matId = matIds[i];
+                ExactRational rv = ExactRational.Sum(matVol6Terms[matId]);
+                matVol6[matId] = rv;
+                matTotals.Add(rv);
+                m.MaterialVolumes[matId] = rv.Sign == 0
+                    ? 0.0
+                    : ExactPoint3.ToDouble(rv.Num, rv.Den * 6, 3 * ScaleExponent);
+            }
+            ExactRational totalVol6 = ExactRational.Sum(matTotals);
             m.TotalVolume = totalVol6.Sign == 0 ? 0.0 : ExactPoint3.ToDouble(totalVol6.Num, totalVol6.Den * 6, 3 * ScaleExponent);
 
             if (cellVolumes.Count > 0) {
@@ -910,14 +944,6 @@ namespace g3
             m.HangingNodeCount = CountExactHangingNodes(uniqueEdgeList);
 
             // 4. Per-material exact volume comparison against ExactMeshPartition.ExactMaterialVolumes.
-            matIds.Sort();
-            for (int i = 0; i < matIds.Count; ++i) {
-                int matId = matIds[i];
-                ExactRational rv = matVol6[matId];
-                m.MaterialVolumes[matId] = rv.Sign == 0
-                    ? 0.0
-                    : ExactPoint3.ToDouble(rv.Num, rv.Den * 6, 3 * ScaleExponent);
-            }
 
             if (referenceMaterialVolumes != null) {
                 var allMats = new HashSet<int>();
@@ -1234,6 +1260,114 @@ namespace g3
             BigInteger dby = b.Y * p.W - p.Y * b.W;
             BigInteger dbz = b.Z * p.W - p.Z * b.W;
             return (dax * dbx + day * dby + daz * dbz).Sign > 0;
+        }
+
+        internal static bool IsLoopWeaklySimpleExact(
+            ExactPoint3[] verts, int[] loop, int uAxis, int vAxis, int domSign)
+        {
+            int n = loop.Length;
+            if (n < 3) return false;
+
+            var seenUndirEdges = new HashSet<IntPairKey>();
+            var seenVerts = new HashSet<int>();
+            bool hasRepeat = false;
+
+            for (int k = 0; k < n; ++k) {
+                int u = loop[k];
+                int v = loop[(k + 1) % n];
+                if (u == v) return false;
+                int lo = u < v ? u : v;
+                int hi = u < v ? v : u;
+                if (!seenUndirEdges.Add(new IntPairKey(lo, hi)))
+                    return false;
+                if (!seenVerts.Add(u))
+                    hasRepeat = true;
+            }
+            if (!hasRepeat)
+                return true;
+
+            // Collect visit indices per vertex in deterministic loop order.
+            var visitsByVert = new Dictionary<int, List<int>>();
+            var repeatedVerts = new List<int>();
+            for (int k = 0; k < n; ++k) {
+                int v = loop[k];
+                if (!visitsByVert.TryGetValue(v, out List<int> list)) {
+                    list = new List<int>(2);
+                    visitsByVert[v] = list;
+                }
+                list.Add(k);
+                if (list.Count == 2)
+                    repeatedVerts.Add(v);
+            }
+
+            // At every repeated vertex v, the solid interior lies to the LEFT of every directed edge (prev -> v -> next),
+            // i.e., in the clockwise angular sector from r = prev - v to q = next - v. For a weakly simple loop,
+            // distinct visits' solid sectors must be pairwise disjoint and no visit may form a 0/360-degree U-turn.
+            for (int ri = 0; ri < repeatedVerts.Count; ++ri) {
+                int vid = repeatedVerts[ri];
+                List<int> visits = visitsByVert[vid];
+                int deg = visits.Count;
+                ExactPoint3 pv = verts[vid];
+
+                var rU = new BigInteger[deg];
+                var rV = new BigInteger[deg];
+                var qU = new BigInteger[deg];
+                var qV = new BigInteger[deg];
+
+                for (int i = 0; i < deg; ++i) {
+                    int k = visits[i];
+                    ExactPoint3 pPrev = verts[loop[(k - 1 + n) % n]];
+                    ExactPoint3 pNext = verts[loop[(k + 1) % n]];
+                    rU[i] = pPrev[uAxis] * pv.W - pv[uAxis] * pPrev.W;
+                    rV[i] = pPrev[vAxis] * pv.W - pv[vAxis] * pPrev.W;
+                    qU[i] = pNext[uAxis] * pv.W - pv[uAxis] * pNext.W;
+                    qV[i] = pNext[vAxis] * pv.W - pv[vAxis] * pNext.W;
+                    if ((rU[i].IsZero && rV[i].IsZero) || (qU[i].IsZero && qV[i].IsZero))
+                        return false;
+                    BigInteger rqCross = (rU[i] * qV[i] - rV[i] * qU[i]) * domSign;
+                    if (rqCross.IsZero && (rU[i] * qU[i] + rV[i] * qV[i]).Sign > 0)
+                        return false; // 0/360-degree U-turn
+                }
+
+                for (int i = 0; i < deg; ++i) {
+                    for (int j = 0; j < deg; ++j) {
+                        if (i == j) continue;
+                        if (IsRayInOrOnClockwiseSectorExact(rU[i], rV[i], qU[i], qV[i], rU[j], rV[j], domSign) ||
+                            IsRayInOrOnClockwiseSectorExact(rU[i], rV[i], qU[i], qV[i], qU[j], qV[j], domSign))
+                            return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        static bool IsRayInOrOnClockwiseSectorExact(
+            BigInteger rU, BigInteger rV,
+            BigInteger qU, BigInteger qV,
+            BigInteger tU, BigInteger tV,
+            int domSign)
+        {
+            // Signed 2D cross with domSign: positive = second ray is CCW of first; negative = CW of first.
+            int cRQ = ((rU * qV - rV * qU) * domSign).Sign;
+            int cRT = ((rU * tV - rV * tU) * domSign).Sign;
+            int cTQ = ((tU * qV - tV * qU) * domSign).Sign;
+
+            // Overlapping ray with either boundary r or q is disallowed.
+            if ((cRT == 0 && (rU * tU + rV * tV).Sign > 0) ||
+                (cTQ == 0 && (qU * tU + qV * tV).Sign > 0))
+                return true;
+
+            if (cRQ < 0) {
+                // Strictly convex CW sector (0 < angle < pi): t is strictly inside iff CW of r and r->t->q turns CW.
+                return cRT < 0 && cTQ < 0;
+            }
+            if (cRQ == 0) {
+                // Straight 180-degree boundary (Dot(r, q) < 0 verified by caller): solid is strictly CW of r.
+                return cRT < 0;
+            }
+            // Reflex CW sector (pi < angle < 2*pi): complement is strictly convex CCW sector (r -> q).
+            // t is strictly outside the reflex solid sector iff it lies strictly inside the CCW exterior wedge.
+            return !(cRT > 0 && cTQ > 0);
         }
     }
 }

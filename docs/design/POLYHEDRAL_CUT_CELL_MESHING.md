@@ -39,7 +39,7 @@ In an earlier floating-point prototype (Round 1), slicing `ExactMeshPartition.Co
    $$\partial S_C = E_{C,\text{Pos}} + \partial\big(\text{coplanar}_{C,\, N_a < 0}\big) \pmod{\text{cancel opposite edges}}.$$
    Each connected component of `S_C` (outer CCW loop plus enclosed CW hole loops, assigned via exact 2D half-open ray casting) is emitted once as a single shared polygonal face between `NegCell` and `PosCell`.
 5. **Exact Shell Splitting, Radial Non-Manifold Edge Separation & Cavity Attachment (`FinalizeMesh`):** Connected boundary shells of each cell are separated by Union-Find. Manifold edges (cell-local degree 2) union their two incident faces directly; non-manifold cell edges (degree `> 2`, such as two edge-touching same-material boxes) are paired radially using exact `BigInteger` angular ordering around `+E` (`PairNonManifoldCellEdgeExact`) so every emitted cell is edge-manifold (`NonManifoldCellEdgeCount == 0`). Each shell is signed by exact rational volume (`ExactRational` via the planar polygon divergence theorem — no triangulation required), and negative-volume inner cavity shells are attached to their smallest-volume enclosing positive outer shell using an exact infinitesimally shifted `+X` ray-parity test (`IsShellInsideShellExact`, resolving on-plane ray hits from exact `(-NY, -NZ) / NX` signs).
-6. **Incremental Face Indexing, Work Budget & Verification Gate:** `SliceState` maintains incremental `CellToFaces` and multiplicative-hashed `EdgeKey` `EdgeToFaces` tables so local cuts touch only incident faces (`O(F_local)` instead of `O(F_total)`). `UniformGrid` uses level-order binary interval splitting, and `AdaptiveOctree` groups cells by 1D axis midpoint planes (at most `2^d` planes per axis). `MaxCells` (default `50,000`, must be `>= 1`) aborts cleanly with `PolyhedralMesherStatus.BudgetExceeded`. Before returning `Success`, `Compute()` verifies all rounded vertices are finite, `Metrics.IsFullyConformal` holds (including simple non-self-repeating face loops, exact hole orientation and containment, and edge-manifold cells), and per-material exact `6*V` sums on the common `2^e` grid equal the initial partition complex's exact per-material `6*V`; any violation returns `PolyhedralMesherStatus.TopologyError`.
+6. **Incremental Face Indexing, Work Budget, Pairwise Rational Reduction & Verification Gate:** `SliceState` maintains incremental `CellToFaces` and multiplicative-hashed `EdgeKey` `EdgeToFaces` tables so local cuts touch only incident faces (`O(F_local)` instead of `O(F_total)`), and `MergeCoplanarWorkFaces` preserves non-manifold seam edges (`EdgeToFaces[ek].Count > 2`) so coplanar merging never introduces hanging nodes. `UniformGrid` uses level-order binary interval splitting, and `AdaptiveOctree` groups cells by 1D axis midpoint planes (at most `2^d` planes per axis). `MaxCells` (default `50,000`, `>= 1`) and `MaxFaces` (default `120,000`, `>= 1`) abort cleanly and incrementally with `PolyhedralMesherStatus.BudgetExceeded`. Exact `6*V` sums across curved cut cells use balanced binary-tree `ExactRational.Sum` and single-pass shared-face `faceVol6` precomputation in `FinalizeMesh` to avoid $O(N^2)$ `BigInteger` denominator growth. Before returning `Success`, `Compute()` verifies all rounded vertices are finite, `Metrics.IsFullyConformal` holds (accepting weakly-simple pinched loops with disjoint clockwise solid sectors while rejecting self-crossings, wrong orientation, uncontained holes, hanging nodes, and non-manifold cell edges), and per-material exact `6*V` sums on the common `2^e` grid equal the initial partition complex's exact per-material `6*V`; any violation returns `PolyhedralMesherStatus.TopologyError` with a specific diagnostic.
 
 ---
 
@@ -66,10 +66,10 @@ In [`docs/plans/tet-p4c-input-conforming-cdt.md`](../plans/tet-p4c-input-conform
 
 | Dimension | Parked Tet P4(c) (Exact 3D CDT) | `PolyhedralCutCellMesher` |
 |---|---|---|
-| **Engineering cost & risk** | **3–4 months, high risk** (exact 3D segment/facet recovery, Schönhardt polyhedron Steiner insertion, cavity retetrahedralization, acute-angle termination, multiple new exact predicate & Stryker shards). | **Standalone (~4,100 LOC across two files)** pure consumer of `ExactMeshPartition` + `ExactPoint3`; **zero** Schönhardt recovery, **zero** Steiner cascades, **zero** edits to `ExactMeshPartition.cs`. |
+| **Engineering cost & risk** | **3–4 months, high risk** (exact 3D segment/facet recovery, Schönhardt polyhedron Steiner insertion, cavity retetrahedralization, acute-angle termination, multiple new exact predicate & Stryker shards). | **Standalone (~4,400 LOC across two files)** pure consumer of `ExactMeshPartition` + `ExactPoint3`; **zero** Schönhardt recovery, **zero** Steiner cascades, **zero** edits to `ExactMeshPartition.cs`. |
 | **Zero-offset multi-material conformity** | Exact on clean PLC inputs (after Steiner face splitting). | **100.0% exact** shared polygonal faces across all multi-material sheets, triple curves, quadruple junctions, and `1°` acute wedges. |
 | **Element type & solver compatibility** | Pure tetrahedra (universal across all legacy FEM solvers). | **General polyhedra + pure interior Hex8** (directly suited to OpenFOAM FVM, VEM, PolyFEM, SBFEM, VTK `VTK_POLYHEDRON`; not directly consumable by tet-only P1 FEM without post-tetrahedralization). |
-| **Acute dihedrals (`1°` wedge)** | Every conforming tet incident to a `1°` ridge is forced to have dihedral `<= 1°`, and acute angles risk Steiner cascades. | No Steiner explosion; `AcuteWedge1Deg` `6×6×6` produces 306 closed cells (`241` convex, `306/306` star-shaped) in `258.8 ms`. |
+| **Acute dihedrals (`1°` wedge)** | Every conforming tet incident to a `1°` ridge is forced to have dihedral `<= 1°`, and acute angles risk Steiner cascades. | No Steiner explosion; `AcuteWedge1Deg` `6×6×6` produces 306 closed cells (`241` convex, `306/306` star-shaped) in `256.0 ms`. |
 | **Small cut-cell conditioning hazard (CRITICAL TRADEOFF)** | Tet quality is governed by dihedral angles / radius-edge ratio; no tiny clipped corner slivers unless input features force them. | **Axis-aligned cuts can produce arbitrarily small cut cells** when a grid plane grazes a boundary or sharp wedge (`MinVol/Grid = 6.98e-4` on `AcuteWedge1Deg 6×6×6`, `1.07e-2` on `NestedHollowShell 4×4×4`), and distinct exact rational vertices closer than 0.5 ULP can collide after double rounding (surfaced via `Metrics.CollidingDoubleVertexCount`). Explicit CFD (CFL step limit) and unstabilized FEM suffer conditioning degradation without small-cell merging, cell agglomeration, or VEM/FVM stabilization. |
 | **Convexity guarantee** | Every tet is trivially convex. | `DirectBRep` cells on non-convex or hollow solids are non-convex; `UniformGrid` raises convexity strongly (`177/177` on `ThreeMatJunction 6×6×6`, `241/306` on `AcuteWedge1Deg 6×6×6`), while curved/non-convex interfaces still yield some non-convex (mostly star-shaped) cut cells. If 100% convexity is required, a Diazzi–Attene (2021) Delaunay-clipping stage or convex decomposition pass is needed. |
 
@@ -89,43 +89,46 @@ dotnet run --project benchmarks/PolyhedralCutCellMesherBenchmark -c Release -m:1
 
 *(`WallMs` below was recorded on the 2-vCPU Linux VM, `net10.0` Release, measuring end-to-end `PolyhedralCutCellMesher.Compute()` including independent exact audit on a precomputed `ExactMeshPartition`.)*
 
-### Before / After Scaling (`d30cc003` -> current head)
+### Before / After Scaling (`d30cc003` -> `9c21a912` -> current head)
 
-| Case | Before (`d30cc003`) | After | Speedup |
+| Case | Before (`d30cc003` / `9c21a912`) | After | Speedup |
 |---|---:|---:|---:|
-| `UnitBox` `Octree5..5` (32,768 cells) | 78,000 ms | 3,370.1 ms | 23.1× |
-| `UnitBox` `32x32x32` (32,768 cells) | 7,900 ms | 4,293.0 ms | 1.8× |
-| `Icosphere1` `Octree0..4` (1,408 cells) | 1,800 ms | 576.8 ms | 3.1× |
-| `Icosphere1` `Octree0..5` (6,952 cells) | 13,500 ms | 2,455.1 ms | 5.5× |
-| `UnitBox` `1024x976x1` (default `MaxCells=50000`) | > 300,000 ms (unfinished) | 2,687.7 ms (`BudgetExceeded`) | > 111× |
+| `UnitBox` `Octree5..5` (32,768 cells) | 78,000 ms (`d30cc003`) | 3,600.6 ms | 21.7× |
+| `UnitBox` `32x32x32` (32,768 cells) | 7,900 ms (`d30cc003`) | 4,572.2 ms | 1.7× |
+| `Icosphere1` `Octree0..4` (1,408 cells) | 1,800 ms (`d30cc003`) | 493.3 ms | 3.6× |
+| `Icosphere1` `Octree0..5` (6,952 cells) | 13,500 ms (`d30cc003`) | 2,122.9 ms | 6.4× |
+| `Icosphere3` `24x24x24` (8,504 cells, 32,828 faces) | 39,000 ms (`9c21a912`) | 3,432.5 ms | 11.4× |
+| `UnitBox` `1024x976x1` (default `MaxCells=50000`) | > 300,000 ms (`d30cc003`) | 1,632.0 ms (`BudgetExceeded`) | > 183× |
 
 ### Exact Measured Metrics Table
 
 | Fixture | Mode | Cells (Hex/Cut) | Faces | Conf | TotalVolErr | MaxRelVolErr | MinVol/Med | MinVol/Grid | MaxPlanarErr | Convex/Star | Hang/Collin | DoubleCol | WallMs |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `SingleBox` | `DirectBRep` | 1 (1/0) | 6 | 1.0000 | 7.11E-015 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 1/1 | 0/0 | 0 | 0.6 |
-| `SingleBox` | `4x4x4` | 64 (64/0) | 240 | 1.0000 | 7.11E-015 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 64/64 | 0/0 | 0 | 18.8 |
-| `MultiMatSandwich` | `DirectBRep` | 3 (3/0) | 16 | 1.0000 | 8.88E-015 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 3/3 | 0/0 | 0 | 1.2 |
-| `MultiMatSandwich` | `4x4x4` | 96 (96/0) | 352 | 1.0000 | 8.88E-015 | 8.88E-016 | 5.00E-001 | 3.33E-001 | 0.00E+000 | 96/96 | 0/0 | 0 | 24.2 |
-| `TwoBoxOverlap` | `DirectBRep` | 2 (0/2) | 15 | 1.0000 | 7.11E-015 | 8.88E-016 | 9.33E-001 | 9.33E-001 | 0.00E+000 | 1/1 | 0/0 | 0 | 2.2 |
-| `TwoBoxOverlap` | `4x4x4` | 53 (43/10) | 219 | 1.0000 | 7.11E-015 | 8.88E-016 | 2.22E-001 | 1.48E-001 | 0.00E+000 | 49/49 | 0/6 | 0 | 14.1 |
-| `AcuteWedge1Deg` | `DirectBRep` | 3 (0/3) | 30 | 1.0000 | 2.56E-015 | 2.09E-015 | 3.18E-002 | 3.18E-002 | 1.73E-018 | 0/2 | 0/23 | 0 | 5.4 |
-| `AcuteWedge1Deg` | `3x3x3` | 48 (19/29) | 223 | 1.0000 | 2.56E-015 | 2.09E-015 | 8.81E-003 | 4.28E-003 | 2.06E-018 | 24/45 | 0/23 | 0 | 45.7 |
-| `AcuteWedge1Deg` | `4x4x4` | 104 (38/66) | 425 | 1.0000 | 2.56E-015 | 2.09E-015 | 1.61E-003 | 1.57E-003 | 1.95E-018 | 64/104 | 0/19 | 2 | 150.9 |
-| `AcuteWedge1Deg` | `6x6x6` | 306 (187/119) | 1123 | 1.0000 | 2.56E-015 | 2.09E-015 | 7.04E-004 | 6.98E-004 | 2.45E-018 | 241/306 | 0/19 | 2 | 258.8 |
-| `AcuteWedge1Deg` | `Octree1..2` | 104 (38/66) | 425 | 1.0000 | 2.56E-015 | 2.09E-015 | 1.61E-003 | 1.57E-003 | 1.95E-018 | 64/104 | 0/19 | 2 | 98.7 |
-| `NestedHollowShell` | `DirectBRep` | 2 (0/2) | 960 | 1.0000 | 1.07E-014 | 3.93E-016 | 5.96E-001 | 5.96E-001 | 8.33E-017 | 0/0 | 0/0 | 0 | 56.0 |
-| `NestedHollowShell` | `4x4x4` | 96 (0/96) | 1740 | 1.0000 | 1.07E-014 | 3.93E-016 | 4.97E-002 | 1.07E-002 | 1.11E-016 | 56/56 | 0/0 | 0 | 366.7 |
-| `ThreeMatJunction` | `DirectBRep` | 3 (0/3) | 25 | 1.0000 | 7.55E-015 | 8.88E-016 | 7.75E-001 | 7.75E-001 | 0.00E+000 | 1/1 | 0/46 | 0 | 2.6 |
-| `ThreeMatJunction` | `4x4x4` | 106 (56/50) | 422 | 1.0000 | 7.55E-015 | 8.88E-016 | 6.67E-002 | 2.22E-002 | 0.00E+000 | 94/96 | 0/58 | 0 | 98.8 |
-| `ThreeMatJunction` | `6x6x6` | 177 (147/30) | 641 | 1.0000 | 7.55E-015 | 8.88E-016 | 2.00E-001 | 2.00E-001 | 0.00E+000 | 177/177 | 0/38 | 0 | 58.6 |
-| `ThreeMatJunction` | `Octree1..2` | 106 (56/50) | 422 | 1.0000 | 7.55E-015 | 8.88E-016 | 6.67E-002 | 2.22E-002 | 0.00E+000 | 94/96 | 0/58 | 0 | 35.4 |
-| `UnitBox` | `32x32x32` | 32768 (32768/0) | 101376 | 1.0000 | 8.88E-016 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 32768/32768 | 0/0 | 0 | 4293.0 |
-| `UnitBox` | `Octree5..5` | 32768 (32768/0) | 101376 | 1.0000 | 8.88E-016 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 32768/32768 | 0/0 | 0 | 3370.1 |
-| `Icosphere1` | `Octree0..4` | 1408 (288/1120) | 5672 | 1.0000 | 4.44E-016 | 1.21E-016 | 2.60E-005 | 1.97E-005 | 9.71E-017 | 1408/1408 | 0/288 | 0 | 576.8 |
-| `Icosphere1` | `Octree0..5` | 6952 (2712/4240) | 25940 | 1.0000 | 4.44E-016 | 1.21E-016 | 4.76E-006 | 4.26E-006 | 9.37E-017 | 6952/6952 | 0/1416 | 0 | 2455.1 |
+| `SingleBox` | `DirectBRep` | 1 (1/0) | 6 | 1.0000 | 7.11E-015 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 1/1 | 0/0 | 0 | 0.8 |
+| `SingleBox` | `4x4x4` | 64 (64/0) | 240 | 1.0000 | 7.11E-015 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 64/64 | 0/0 | 0 | 18.7 |
+| `MultiMatSandwich` | `DirectBRep` | 3 (3/0) | 16 | 1.0000 | 8.88E-015 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 3/3 | 0/0 | 0 | 2.8 |
+| `MultiMatSandwich` | `4x4x4` | 96 (96/0) | 352 | 1.0000 | 8.88E-015 | 8.88E-016 | 5.00E-001 | 3.33E-001 | 0.00E+000 | 96/96 | 0/0 | 0 | 21.3 |
+| `TwoBoxOverlap` | `DirectBRep` | 2 (0/2) | 15 | 1.0000 | 7.11E-015 | 8.88E-016 | 9.33E-001 | 9.33E-001 | 0.00E+000 | 1/1 | 0/0 | 0 | 3.2 |
+| `TwoBoxOverlap` | `4x4x4` | 53 (43/10) | 219 | 1.0000 | 7.11E-015 | 8.88E-016 | 2.22E-001 | 1.48E-001 | 0.00E+000 | 49/49 | 0/6 | 0 | 24.4 |
+| `AcuteWedge1Deg` | `DirectBRep` | 3 (0/3) | 30 | 1.0000 | 2.56E-015 | 2.09E-015 | 3.18E-002 | 3.18E-002 | 1.73E-018 | 0/2 | 0/23 | 0 | 4.0 |
+| `AcuteWedge1Deg` | `3x3x3` | 48 (19/29) | 223 | 1.0000 | 2.56E-015 | 2.09E-015 | 8.81E-003 | 4.28E-003 | 2.06E-018 | 24/45 | 0/23 | 0 | 52.0 |
+| `AcuteWedge1Deg` | `4x4x4` | 104 (38/66) | 425 | 1.0000 | 2.56E-015 | 2.09E-015 | 1.61E-003 | 1.57E-003 | 1.95E-018 | 64/104 | 0/19 | 2 | 152.0 |
+| `AcuteWedge1Deg` | `6x6x6` | 306 (187/119) | 1123 | 1.0000 | 2.56E-015 | 2.09E-015 | 7.04E-004 | 6.98E-004 | 2.45E-018 | 241/306 | 0/19 | 2 | 256.0 |
+| `AcuteWedge1Deg` | `Octree1..2` | 104 (38/66) | 425 | 1.0000 | 2.56E-015 | 2.09E-015 | 1.61E-003 | 1.57E-003 | 1.95E-018 | 64/104 | 0/19 | 2 | 84.0 |
+| `NestedHollowShell` | `DirectBRep` | 2 (0/2) | 960 | 1.0000 | 1.07E-014 | 3.93E-016 | 5.96E-001 | 5.96E-001 | 8.33E-017 | 0/0 | 0/0 | 0 | 64.0 |
+| `NestedHollowShell` | `4x4x4` | 96 (0/96) | 1740 | 1.0000 | 1.07E-014 | 3.93E-016 | 4.97E-002 | 1.07E-002 | 1.11E-016 | 56/56 | 0/0 | 0 | 404.0 |
+| `ThreeMatJunction` | `DirectBRep` | 3 (0/3) | 25 | 1.0000 | 7.55E-015 | 8.88E-016 | 7.75E-001 | 7.75E-001 | 0.00E+000 | 1/1 | 0/46 | 0 | 4.0 |
+| `ThreeMatJunction` | `4x4x4` | 106 (56/50) | 422 | 1.0000 | 7.55E-015 | 8.88E-016 | 6.67E-002 | 2.22E-002 | 0.00E+000 | 94/96 | 0/58 | 0 | 204.0 |
+| `ThreeMatJunction` | `6x6x6` | 177 (147/30) | 641 | 1.0000 | 7.55E-015 | 8.88E-016 | 2.00E-001 | 2.00E-001 | 0.00E+000 | 177/177 | 0/38 | 0 | 32.0 |
+| `ThreeMatJunction` | `Octree1..2` | 106 (56/50) | 422 | 1.0000 | 7.55E-015 | 8.88E-016 | 6.67E-002 | 2.22E-002 | 0.00E+000 | 94/96 | 0/58 | 0 | 20.0 |
+| `UnitBox` | `32x32x32` | 32768 (32768/0) | 101376 | 1.0000 | 8.88E-016 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 32768/32768 | 0/0 | 0 | 4572.2 |
+| `UnitBox` | `Octree5..5` | 32768 (32768/0) | 101376 | 1.0000 | 8.88E-016 | 8.88E-016 | 1.00E+000 | 1.00E+000 | 0.00E+000 | 32768/32768 | 0/0 | 0 | 3600.6 |
+| `Icosphere1` | `Octree0..4` | 1408 (288/1120) | 5672 | 1.0000 | 4.44E-016 | 1.21E-016 | 2.60E-005 | 1.97E-005 | 9.71E-017 | 1408/1408 | 0/288 | 0 | 493.3 |
+| `Icosphere1` | `Octree0..5` | 6952 (2712/4240) | 25940 | 1.0000 | 4.44E-016 | 1.21E-016 | 4.76E-006 | 4.26E-006 | 9.37E-017 | 6952/6952 | 0/1416 | 0 | 2122.9 |
+| `Icosphere3` | `24x24x24` | 8504 (5880/2624) | 32828 | 1.0000 | 0.00E+000 | 0.00E+000 | 8.34E-005 | 8.34E-005 | 1.22E-016 | 8504/8504 | 0/0 | 0 | 3432.5 |
+| `Icosphere4` | `24x24x24` | 8504 (5880/2624) | 41588 | 1.0000 | 1.15E-014 | 2.76E-015 | 3.79E-004 | 3.79E-004 | 1.17E-016 | 8504/8504 | 0/0 | 0 | 5157.4 |
 
-`BudgetExceeded` guard: `UnitBox` `1024x976x1` (default `MaxCells=50000`) -> `BudgetExceeded` in `2687.7 ms`.
+`BudgetExceeded` guard: `UnitBox` `1024x976x1` (default `MaxCells=50000`) -> `BudgetExceeded` in `1632.0 ms`.
 
 ### Key Takeaways & Honest Limitations
 

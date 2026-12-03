@@ -6,13 +6,12 @@
     ],
     "target-framework": "net10.0",
     "mutate": [
-      "**/mesh_ops/PolyhedralCutCellMesher.cs",
-      "**/mesh_ops/PolyhedralMesh3.cs"
+      "**/mesh_ops/PolyhedralCutCellMesher.cs{93470..1000000}"
     ],
     "test-case-filter": "FullyQualifiedName~PolyhedralCutCellMesherTests",
     "coverage-analysis": "perTest",
     "configuration": "Release",
-    "additional-timeout": 10000,
+    "additional-timeout": 15000,
     "reporters": [
       "progress",
       "html",

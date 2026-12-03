@@ -56,9 +56,14 @@ namespace g3
     /// polyhedral cells and arbitrarily thin sliver cut cells whose distinct exact rational vertices
     /// (<see cref="PolyhedralMesh3.ExactVertices"/>) round to identical IEEE-754 double coordinates in
     /// <see cref="PolyhedralMesh3.Vertices"/> (reported via <see cref="PolyhedralMeshMetrics.CollidingDoubleVertexCount"/>
-    /// and <see cref="PolyhedralMeshMetrics.MinCutCellVolumeRatio"/>); <see cref="OctreeMaxDepth"/> is capped at 10,
-    /// <see cref="GridResolution"/> per axis at 1024 (at most 1,000,000 grid cells), and live cell creation is bounded
-    /// by <see cref="MaxCells"/> (default 100,000; returns <see cref="PolyhedralMesherStatus.BudgetExceeded"/> when exceeded).
+    /// and <see cref="PolyhedralMeshMetrics.MinCutCellVolumeRatio"/>). Non-manifold edges between locally separable
+    /// lobes of the same material (such as two cubes meeting along a shared edge) are split radially into edge-manifold
+    /// cells; a single material region that remains connected around a non-manifold edge (e.g., a self-touching cavity
+    /// pinch not split by any cutting plane) cannot be represented as a single edge-manifold FV/VEM cell and is refused
+    /// with <see cref="PolyhedralMesherStatus.TopologyError"/>. <see cref="OctreeMaxDepth"/> is capped at 10,
+    /// <see cref="GridResolution"/> per axis at 1024 (at most 1,000,000 grid cells), live cells are bounded by
+    /// <see cref="MaxCells"/> (default 50,000), and live polygonal faces are bounded during slicing by
+    /// <see cref="MaxFaces"/> (default 120,000; both return <see cref="PolyhedralMesherStatus.BudgetExceeded"/> when exceeded).
     /// </remarks>
     public sealed class PolyhedralCutCellMesher
     {
@@ -85,6 +90,13 @@ namespace g3
         /// Exceeding this budget aborts cleanly with <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
         /// </summary>
         public int MaxCells { get; set; } = 50000;
+
+        /// <summary>
+        /// Maximum number of live polygonal faces permitted during slicing (default <c>120,000</c>; must be at least <c>1</c>).
+        /// Checked incrementally inside face splitting and cap emission so curved high-triangle inputs cannot run unbudgeted;
+        /// exceeding this budget aborts cleanly with <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
+        /// </summary>
+        public int MaxFaces { get; set; } = 120000;
 
         /// <summary>When true (default), merges coplanar polygons sharing the same cell pair and exact supporting plane.</summary>
         public bool MergeCoplanarFaces { get; set; } = true;
@@ -231,6 +243,11 @@ namespace g3
                 return Fail(PolyhedralMesherStatus.BudgetExceeded,
                     "Initial partition cell count exceeds MaxCells.");
             }
+            state.MaxFaces = MaxFaces;
+            if (state.LiveFaceCount > MaxFaces) {
+                return Fail(PolyhedralMesherStatus.BudgetExceeded,
+                    "Initial partition face count exceeds MaxFaces.");
+            }
 
             // Record exact per-material 6*V on the shifted 2^e grid before any slicing for exact conservation audit.
             Dictionary<int, ExactRational> initialMatVol6 = ComputeInitialMaterialVol6(state, out List<int> initialMatIds);
@@ -358,6 +375,7 @@ namespace g3
             metrics.DroppedUnclosedLoopCount = state.DroppedUnclosedLoopCount;
             metrics.DroppedZeroAreaLoopCount = state.DroppedZeroAreaLoopCount;
             metrics.DroppedUnassignedHoleCount = state.DroppedUnassignedHoleCount;
+            metrics.SliceFaceVisitCount = state.SliceFaceVisitCount;
 
             bool allFinite = true;
             for (int i = 0; i < mesh.VertexCount; ++i) {
@@ -376,8 +394,20 @@ namespace g3
             sw.Stop();
             metrics.WallMs = sw.Elapsed.TotalMilliseconds;
             if (!allFinite || !metrics.IsFullyConformal || !exactVolConserved) {
-                return Fail(PolyhedralMesherStatus.TopologyError,
-                    volErr ?? "Output polyhedral mesh failed conformity, finiteness, or exact volume verification.");
+                string diagErr;
+                if (!allFinite)
+                    diagErr = "Output polyhedral mesh contains a non-finite vertex coordinate.";
+                else if (metrics.NonManifoldCellEdgeCount > 0)
+                    diagErr = "Output polyhedral mesh contains a non-manifold cell edge on a single connected material region that cannot be disconnected by radial pairing.";
+                else if (metrics.InvalidFaceLoopCount > 0)
+                    diagErr = "Output polyhedral mesh contains an invalid face loop (self-crossing, wrong orientation, or uncontained hole).";
+                else if (metrics.HangingNodeCount > 0)
+                    diagErr = "Output polyhedral mesh contains a topological hanging node (T-junction).";
+                else if (!exactVolConserved)
+                    diagErr = volErr;
+                else
+                    diagErr = "Output polyhedral mesh failed conformity, finiteness, or exact volume verification.";
+                return Fail(PolyhedralMesherStatus.TopologyError, diagErr);
             }
 
             Result = mesh;
@@ -488,6 +518,10 @@ namespace g3
             }
             if (MaxCells < 1) {
                 error = "MaxCells must be at least 1";
+                return false;
+            }
+            if (MaxFaces < 1) {
+                error = "MaxFaces must be at least 1";
                 return false;
             }
             if (CutMode != PolyhedralCutMode.DirectBRep &&
@@ -630,6 +664,8 @@ namespace g3
             public Dictionary<EdgeKey, List<int>> EdgeToFaces = new Dictionary<EdgeKey, List<int>>();
             public int LiveFaceCount;
             public int NextCellId = 1;
+            public int MaxFaces;
+            public long SliceFaceVisitCount;
             public int DroppedUnclosedLoopCount;
             public int DroppedZeroAreaLoopCount;
             public int DroppedUnassignedHoleCount;
@@ -838,21 +874,23 @@ namespace g3
             PolyhedralMesh3 mesh,
             out string error)
         {
-            var actualMatVol6 = new Dictionary<int, ExactRational>(expectedMatIds.Count);
+            var actualMatTerms = new Dictionary<int, List<ExactRational>>(expectedMatIds.Count);
             for (int ci = 0; ci < mesh.CellCount; ++ci) {
                 PolyhedralCell c = mesh.Cells[ci];
-                if (actualMatVol6.TryGetValue(c.MaterialId, out ExactRational prev))
-                    actualMatVol6[c.MaterialId] = prev + c.ExactVol6;
-                else
-                    actualMatVol6[c.MaterialId] = c.ExactVol6;
+                if (!actualMatTerms.TryGetValue(c.MaterialId, out List<ExactRational> terms)) {
+                    terms = new List<ExactRational>();
+                    actualMatTerms[c.MaterialId] = terms;
+                }
+                terms.Add(c.ExactVol6);
             }
-            if (actualMatVol6.Count != expectedMatVol6.Count) {
+            if (actualMatTerms.Count != expectedMatVol6.Count) {
                 error = "Exact material count mismatch after slicing.";
                 return false;
             }
             for (int i = 0; i < expectedMatIds.Count; ++i) {
                 int matId = expectedMatIds[i];
-                if (!actualMatVol6.TryGetValue(matId, out ExactRational actual) || !actual.Equals(expectedMatVol6[matId])) {
+                if (!actualMatTerms.TryGetValue(matId, out List<ExactRational> terms) ||
+                    !ExactRational.Sum(terms).Equals(expectedMatVol6[matId])) {
                     error = "Exact 6*V material volume mismatch after slicing.";
                     return false;
                 }
@@ -1108,6 +1146,8 @@ namespace g3
             out bool budgetExceeded)
         {
             budgetExceeded = false;
+            hasNeg = null;
+            hasPos = null;
             bool globalSlice = targetCells == null;
             var splits = new Dictionary<int, CellSplit>();
             var edgeCut = new Dictionary<EdgeKey, int>();
@@ -1136,6 +1176,7 @@ namespace g3
                 }
                 candidateFaces.Sort();
             }
+            st.SliceFaceVisitCount += candidateFaces.Count;
 
             // Step 1: Classify and split straddling polygonal faces locally.
             var touchedFaces = new List<int>(candidateFaces.Count + 16);
@@ -1182,6 +1223,10 @@ namespace g3
                         touchedFaces.Add(newFi);
                         touchedSides.Add(splitChildSides[si]);
                         touchedSet.Add(newFi);
+                    }
+                    if (st.MaxFaces > 0 && st.LiveFaceCount > st.MaxFaces) {
+                        budgetExceeded = true;
+                        return splits;
                     }
                 }
             }
@@ -1339,6 +1384,10 @@ namespace g3
                         HoleLoops = poly.HoleLoops,
                         Plane = posAxisPlane
                     });
+                }
+                if (st.MaxFaces > 0 && st.LiveFaceCount > st.MaxFaces) {
+                    budgetExceeded = true;
+                    return splits;
                 }
             }
 
@@ -2159,27 +2208,105 @@ namespace g3
                     continue;
                 }
 
-                var edgeBag = new DirectedEdgeBag();
-                for (int i = 0; i < list.Count; ++i) {
+                // Only merge coplanar faces across pure 2-face interior seams (EdgeToFaces[ek].Count == 2, both
+                // faces in this coplanar group). Never erase a non-manifold edge shared with a third sheet/wall,
+                // otherwise subsequent slicing along that wall creates topological hanging nodes.
+                int m = list.Count;
+                var faceToLocal = new Dictionary<int, int>(m);
+                var parent = new int[m];
+                for (int i = 0; i < m; ++i) {
+                    faceToLocal[list[i]] = i;
+                    parent[i] = i;
+                }
+
+                for (int i = 0; i < m; ++i) {
                     WorkFace f = st.Faces[list[i]];
                     int loopCount = 1 + f.HoleLoops.Length;
                     for (int li = 0; li < loopCount; ++li) {
                         int[] loop = li == 0 ? f.OuterLoop : f.HoleLoops[li - 1];
                         int n = loop.Length;
-                        for (int k = 0; k < n; ++k)
-                            edgeBag.Toggle(loop[k], loop[(k + 1) % n]);
+                        for (int k = 0; k < n; ++k) {
+                            EdgeKey ek = EdgeKey.Undirected(loop[k], loop[(k + 1) % n]);
+                            if (st.EdgeToFaces.TryGetValue(ek, out List<int> inc) && inc.Count == 2) {
+                                if (faceToLocal.TryGetValue(inc[0], out int a) &&
+                                    faceToLocal.TryGetValue(inc[1], out int b) &&
+                                    a != b) {
+                                    UfUnion(parent, a, b);
+                                }
+                            }
+                        }
                     }
                 }
 
-                List<Polygon2D> polys = ExtractExact2DPolygons(st, edgeBag, key.Plane);
-                for (int pi = 0; pi < polys.Count; ++pi) {
-                    merged.Add(new WorkFace {
-                        BackCell = key.BackCell,
-                        FrontCell = key.FrontCell,
-                        OuterLoop = polys[pi].OuterLoop,
-                        HoleLoops = polys[pi].HoleLoops,
-                        Plane = key.Plane
-                    });
+                var comps = new Dictionary<int, List<int>>();
+                var compRoots = new List<int>();
+                for (int i = 0; i < m; ++i) {
+                    int r = UfFind(parent, i);
+                    if (!comps.TryGetValue(r, out List<int> cList)) {
+                        cList = new List<int>();
+                        comps[r] = cList;
+                        compRoots.Add(r);
+                    }
+                    cList.Add(list[i]);
+                }
+
+                for (int ci = 0; ci < compRoots.Count; ++ci) {
+                    List<int> comp = comps[compRoots[ci]];
+                    if (comp.Count == 1) {
+                        merged.Add(st.Faces[comp[0]]);
+                        continue;
+                    }
+
+                    // Guard against a slit: if two faces connected around an endpoint still share a non-manifold
+                    // edge (EdgeToFaces[ek].Count > 2), keep them unmerged so that seam edge is preserved.
+                    bool hasInternalNonManifoldSeam = false;
+                    var seenNonManifold = new HashSet<EdgeKey>();
+                    for (int i = 0; i < comp.Count && !hasInternalNonManifoldSeam; ++i) {
+                        WorkFace f = st.Faces[comp[i]];
+                        int loopCount = 1 + f.HoleLoops.Length;
+                        for (int li = 0; li < loopCount && !hasInternalNonManifoldSeam; ++li) {
+                            int[] loop = li == 0 ? f.OuterLoop : f.HoleLoops[li - 1];
+                            int n = loop.Length;
+                            for (int k = 0; k < n; ++k) {
+                                EdgeKey ek = EdgeKey.Undirected(loop[k], loop[(k + 1) % n]);
+                                if (st.EdgeToFaces.TryGetValue(ek, out List<int> inc) && inc.Count > 2) {
+                                    if (!seenNonManifold.Add(ek)) {
+                                        hasInternalNonManifoldSeam = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasInternalNonManifoldSeam) {
+                        for (int i = 0; i < comp.Count; ++i)
+                            merged.Add(st.Faces[comp[i]]);
+                        continue;
+                    }
+
+                    var edgeBag = new DirectedEdgeBag();
+                    for (int i = 0; i < comp.Count; ++i) {
+                        WorkFace f = st.Faces[comp[i]];
+                        int loopCount = 1 + f.HoleLoops.Length;
+                        for (int li = 0; li < loopCount; ++li) {
+                            int[] loop = li == 0 ? f.OuterLoop : f.HoleLoops[li - 1];
+                            int n = loop.Length;
+                            for (int k = 0; k < n; ++k)
+                                edgeBag.Toggle(loop[k], loop[(k + 1) % n]);
+                        }
+                    }
+
+                    List<Polygon2D> polys = ExtractExact2DPolygons(st, edgeBag, key.Plane);
+                    for (int pi = 0; pi < polys.Count; ++pi) {
+                        merged.Add(new WorkFace {
+                            BackCell = key.BackCell,
+                            FrontCell = key.FrontCell,
+                            OuterLoop = polys[pi].OuterLoop,
+                            HoleLoops = polys[pi].HoleLoops,
+                            Plane = key.Plane
+                        });
+                    }
                 }
             }
             if (rebuildIndices) {
@@ -2441,13 +2568,27 @@ namespace g3
                 worldVerts[i] = compactExact[i].ToVector3d(st.ScaleExponent);
 
             // 5. Build PolyhedralCell array with exact volume, convexity, star-shapedness, and pure-hex tags.
+            // Precompute exact 6*V divergence contribution once per shared face (reused with opposite sign by NeighborCell).
+            var faceVol6 = new ExactRational[polyFaces.Length];
+            for (int fi = 0; fi < polyFaces.Length; ++fi) {
+                PolyhedralFace pf = polyFaces[fi];
+                faceVol6[fi] = ComputeFaceVol6Term(compactExact, pf.OuterLoop, pf.HoleLoops, reversed: false);
+            }
+
             var polyCells = new PolyhedralCell[totalCells];
+            var cellVolTerms = new List<ExactRational>(16);
             for (int ci = 0; ci < totalCells; ++ci) {
                 int[] fids = cellFaceIdsList[ci].ToArray();
                 bool[] frev = cellFaceRevList[ci].ToArray();
                 int shellCount = finalCellShellCounts[ci];
 
-                ExactRational vol6 = ComputeCellExactVol6(compactExact, polyFaces, fids, frev);
+                cellVolTerms.Clear();
+                for (int k = 0; k < fids.Length; ++k) {
+                    ExactRational fv = faceVol6[fids[k]];
+                    if (fv.Sign != 0)
+                        cellVolTerms.Add(frev[k] ? (ExactRational.Zero - fv) : fv);
+                }
+                ExactRational vol6 = ExactRational.Sum(cellVolTerms);
                 double vol = vol6.Sign == 0 ? 0.0 : ExactPoint3.ToDouble(vol6.Num, vol6.Den * 6, 3 * st.ScaleExponent);
                 double area = ComputeCellSurfaceArea(worldVerts, polyFaces, fids);
 
@@ -2628,24 +2769,15 @@ namespace g3
         static ExactRational ComputeShellExactVol6(
             List<ExactPoint3> verts, List<WorkFace> faces, List<int> flist, List<int> localIndices, int cellId)
         {
-            ExactRational sum = ExactRational.Zero;
+            var terms = new List<ExactRational>(localIndices.Count);
             for (int i = 0; i < localIndices.Count; ++i) {
                 WorkFace f = faces[flist[localIndices[i]]];
                 bool rev = f.BackCell != cellId;
-                sum = sum + ComputeFaceVol6Term(verts, f.OuterLoop, f.HoleLoops, rev);
+                ExactRational term = ComputeFaceVol6Term(verts, f.OuterLoop, f.HoleLoops, rev);
+                if (term.Sign != 0)
+                    terms.Add(term);
             }
-            return sum;
-        }
-
-        static ExactRational ComputeCellExactVol6(
-            List<ExactPoint3> verts, PolyhedralFace[] faces, int[] fids, bool[] frev)
-        {
-            ExactRational sum = ExactRational.Zero;
-            for (int i = 0; i < fids.Length; ++i) {
-                PolyhedralFace f = faces[fids[i]];
-                sum = sum + ComputeFaceVol6Term(verts, f.OuterLoop, f.HoleLoops, frev[i]);
-            }
-            return sum;
+            return ExactRational.Sum(terms);
         }
 
         static bool IsShellInsideShellExact(

@@ -235,6 +235,12 @@ namespace PolyhedralCutCellMesherBenchmark
             failures += RunCase("Icosphere1", "Octree0..4", pIco, PolyhedralCutMode.AdaptiveOctree, new Index3i(1, 1, 1), 0, 4);
             failures += RunCase("Icosphere1", "Octree0..5", pIco, PolyhedralCutMode.AdaptiveOctree, new Index3i(1, 1, 1), 0, 5);
 
+            var pIco3 = BuildPartition(new[] { MakeIcosphere(Vector3d.Zero, 1.0, 3) });
+            failures += RunCase("Icosphere3", "24x24x24", pIco3, PolyhedralCutMode.UniformGrid, new Index3i(24, 24, 24), 0, 0);
+
+            var pIco4 = BuildPartition(new[] { MakeIcosphere(Vector3d.Zero, 1.0, 4) });
+            failures += RunCase("Icosphere4", "24x24x24", pIco4, PolyhedralCutMode.UniformGrid, new Index3i(24, 24, 24), 0, 0);
+
             // BudgetExceeded guard under default MaxCells (50,000) on 1024x976x1 UniformGrid
             var swBudget = Stopwatch.StartNew();
             var mBudget = new PolyhedralCutCellMesher(pUnit) {
