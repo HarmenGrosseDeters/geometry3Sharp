@@ -477,3 +477,14 @@ Papers read as abstracts only, no code read.
 |---|---|
 | Spectral relaxation of synchronization (the leading eigenvector of the normalized signed adjacency) | A. Singer, *Angular synchronization by eigenvectors and semidefinite programming*, ACHA 30(1), 2011; M. Cucuringu, *Synchronization over Z2 and community detection in signed multiplex networks with constraints*, arXiv 1504.04061, 2015 |
 | Prior art compared (not used): global flips per patch from winding numbers, patches and visibility, solidity labels | K. Takayama, A. Jacobson, L. Kavan, O. Sorkine-Hornung, *Consistently orienting facets in polygon meshes by minimizing the Dirichlet energy of generalized winding numbers*, arXiv 1406.5431, 2014 (a negative result by its abstract); F. Borodin, G. Zachmann, R. Klein, *Consistent normal orientation for polygonal meshes*, CGI 2004 (from memory); T. M. Murali, T. A. Funkhouser, *Consistent solid and boundary representations from arbitrary polygonal data*, I3D 1997 (from memory) |
+
+## Exact symbolic polyhedral & cut-cell volumetric meshing (`PolyhedralMesh3`, `PolyhedralCutCellMesher`)
+
+Design and measured metrics: [design/POLYHEDRAL_CUT_CELL_MESHING.md](../design/POLYHEDRAL_CUT_CELL_MESHING.md). Implemented from first principles on top of `ExactMeshPartition` and `ExactPoint3`; **papers only — no GPL, LGPL, AGPL, or MPL code was read or ported**.
+
+| Part | Source |
+|---|---|
+| Exact cut-cell polyhedral mesh generation from triangle meshes (prior art & problem framing) | M. Tao, C. Batty, E. Fiume, D. I. W. Levin, *Mandoline: Robust Cut-Cell Generation for Arbitrary Triangle Meshes*, ACM TOG 38(6) (SIGGRAPH Asia 2019); X. Fang, M. Desbrun, H. Bao, J. Huang, *TopoCut: Fast and Robust Planar Cutting of Arbitrary Domains*, ACM TOG 41(4) (SIGGRAPH 2022) |
+| Indirect-predicate convex polyhedral space partitioning and constrained Delaunay comparison | L. Diazzi, M. Attene, *Convex Polyhedral Meshing for Robust Solid Modeling*, ACM TOG 40(6) (SIGGRAPH Asia 2021); L. Diazzi, D. Panozzo, A. Vaxman, M. Attene, *Constrained Delaunay Tetrahedrizations: A Robust and Practical Approach*, ACM TOG 42(6), 2023; H. Si, *TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator*, ACM TOMS 41(2), 2015 |
+| Multi-material volumetric meshing peers and solver-readiness motivation (VEM / PolyFEM) | Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast Tetrahedral Meshing in the Wild*, ACM TOG 39(4), 2020; J. Bronson, J. A. Levine, R. T. Whitaker, *Lattice Cleaving: A Multimaterial Tetrahedral Meshing Algorithm with Guarantees*, IEEE TVCG 20(2), 2014; C. Geuzaine, J.-F. Remacle, *Gmsh*, IJNME 79(11), 2009; T. Schneider, J. Dumas, X. Gao, M. Botsch, D. Panozzo, D. Zorin, *Poly-Spline Finite-Element Method* / *PolyFEM*, ACM TOG 38(4), 2019; L. Beirão da Veiga, F. Brezzi, A. Cangiani, G. Manzini, L. D. Marini, A. Russo, *Basic Principles of Virtual Element Methods*, M3AS 23(1), 2013 |
+

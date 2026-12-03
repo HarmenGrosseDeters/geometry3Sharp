@@ -101,6 +101,8 @@ on:
       - 'intersection/TriangleTriangleFilter.cs'
       - 'intersection/ContinuousCollision.cs'
       - 'mesh_ops/ContouringTopologyCertificate.cs'
+      - 'mesh_ops/PolyhedralCutCellMesher.cs'
+      - 'mesh_ops/PolyhedralMesh3.cs'
       - 'tests/mutation/*'
       - 'tests/mutation/local-results/**'
       - '.config/dotnet-tools.json'
