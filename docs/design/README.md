@@ -158,6 +158,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | Document | Topic |
 |---|---|
 | [TET_MESHING.md](TET_MESHING.md) | Tetrahedral meshing (`MeshTetrahedralization`, `TetMeshWriter`, stages P1–P5) |
+| [POLYHEDRAL_CUT_CELL_MESHING.md](POLYHEDRAL_CUT_CELL_MESHING.md) | Exact symbolic polyhedral & cut-cell volumetric meshing from `ExactMeshPartition` (`PolyhedralMesh3`, `PolyhedralCutCellMesher`) |
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
