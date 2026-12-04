@@ -7,16 +7,6 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // At a mutation milestone, set G3_CHECK_MUTATION_OFFSETS=1 after refreshing the shard offsets.
-    sealed class MutationOffsetsFactAttribute : FactAttribute
-    {
-        public MutationOffsetsFactAttribute()
-        {
-            if (Environment.GetEnvironmentVariable("G3_CHECK_MUTATION_OFFSETS") != "1")
-                Skip = "Mutation shard offsets are checked at mutation milestones.";
-        }
-    }
-
     /// <summary>
     /// The shards of tests/mutation/stryker-mesh-*.json split files at character offsets (File.cs{a..b}): each split
     /// must be at the start of its method (tests/mutation/README.md), and the shards of a file must meet there.
@@ -60,7 +50,7 @@ namespace geometry3Sharp.Tests
         // (the repair of a failed check: resplit.py reads the anchors of NarrowSpans and rewrites the spans of the configs)
         const string Fix = " (run: python3 tests/mutation/resplit.py apply)";
 
-        [MutationOffsetsFact]
+        [Fact]
         public void NarrowSpans_StartAndEndAtTheirLines()
         {
             string root = RepoRoot();
@@ -119,11 +109,9 @@ namespace geometry3Sharp.Tests
                 var s = kv.Value.OrderBy(x => x.a).ToList();
                 Assert.Equal(0, s[0].a);
                 Assert.Equal(SplitMethod[kv.Key].Length, s.Count - 1);
-                if (Environment.GetEnvironmentVariable("G3_CHECK_MUTATION_OFFSETS") == "1")
-                    Assert.True(s[s.Count - 1].b >= text.Length, kv.Key + ": the last shard does not reach the end");
+                Assert.True(s[s.Count - 1].b >= text.Length, kv.Key + ": the last shard does not reach the end");
                 for (int i = 1; i < s.Count; ++i) {
                     Assert.True(s[i - 1].b == s[i].a, kv.Key + ": shards do not meet");
-                    if (Environment.GetEnvironmentVariable("G3_CHECK_MUTATION_OFFSETS") != "1") continue;
                     int off = (int)s[i].a;
                     Assert.True(off < text.Length && text[off - 1] == '\n', kv.Key + ": split " + off + " is not at a line start");
                     // the method's first line, after its attributes (and comments between them)

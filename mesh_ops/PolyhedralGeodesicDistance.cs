@@ -69,6 +69,8 @@ namespace g3
         public int UnreachedVertices { get; private set; }
         /// <summary> Window and index-node visits during pruning in the last Compute (diagnostics). </summary>
         internal long WindowVisits { get; private set; }
+        // Test oracle: retain the original insertion-order full list scan.
+        internal bool UseFullWindowScan { get; set; }
         /// <summary> merges of windows in the last Compute (diagnostics) </summary>
         internal long Merges { get; private set; }
         /// <summary> vertices classified on the fast double angle-sum path in the last Compute (diagnostics/tests) </summary>
@@ -465,15 +467,22 @@ namespace g3
                 TrimByVertex(in win, segs, sideCx[side], sideCy[side], sideOpp[side], margin);
                 segs.RemoveAll(t => !(t.r > t.l)); if (segs.Count == 0) return;
             }
-            int cur = head[side];
-            for (int i = 0; i < ungrouped[side]; ++i) {
-                ScanWindow(cur, in win, ref segs, margin);
-                if (segs.Count == 0) return;
-                cur = Next(cur);
-            }
-            for (int block = blockRoots[side]; block >= 0; block = blocks[block].Next) {
-                ScanBlock(block, in win, ref segs, margin);
-                if (segs.Count == 0) return;
+            if (UseFullWindowScan) {
+                for (int cur = head[side]; cur >= 0; cur = Next(cur)) {
+                    ScanWindow(cur, in win, ref segs, margin);
+                    if (segs.Count == 0) return;
+                }
+            } else {
+                int cur = head[side];
+                for (int i = 0; i < ungrouped[side]; ++i) {
+                    ScanWindow(cur, in win, ref segs, margin);
+                    if (segs.Count == 0) return;
+                    cur = Next(cur);
+                }
+                for (int block = blockRoots[side]; block >= 0; block = blocks[block].Next) {
+                    ScanBlock(block, in win, ref segs, margin);
+                    if (segs.Count == 0) return;
+                }
             }
             for (int si = 0; si < segs.Count; ++si) {
                 var sg = segs[si];

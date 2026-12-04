@@ -169,3 +169,14 @@ allocations drops total allocations by 21-39 % (25-35 % at 201-317) on `terrain`
 working set by 65-79 MB at 317 x 317 (the transient 80 B/edge side tables add 4-10 MB to `saddle` peak working set during
 `Compute` and are released before `Compute` returns).
 
+
+**Thin-strip window scans (#2134).** This reproducible procedural family exercises 540 runs: heights
+2^-12 through 2^-29, 1,500/6,000/40,000 window budgets, two diagonal patterns and five sources on a 5×5 grid.
+
+```
+DOTNET_TieredPGO=0 dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- thin-strip
+```
+
+On an Intel Xeon Platinum 8573C, .NET SDK 10.0.404, one serial run took 15.09 s on master `d7e39f73` and
+1.68 s on the indexed implementation. Both produced 474 `Ok`, 66 `WindowLimit`, and digest `F37D1C5121BF8535`
+(over distance bits, nearest sources and window counts). These are whole-family times, not times for a single mesh.

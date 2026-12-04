@@ -6,6 +6,7 @@
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- sweep      domes and saddles over a curvature sweep
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- path 101,201   TracePath of the public class: the exact paths to about 2000 vertices (time, points, length against distance)
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- poly 101,201,317   the public PolyhedralGeodesicDistance (docs/design/GEODESICS.md 6e): time, windows, memory; no oracle
+//   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- thin-strip   540 procedural runs and a result digest
 using System;
 using System.Linq;
 using System.Diagnostics;
@@ -89,6 +90,35 @@ static class Program
                             int src = at == "centre" ? (n / 2) * n + n / 2 : at == "corner" ? 0 : n / 2;
                             Row($"{kind} k = {k:G2}, {n} x {n}, {at}", Grid(1, n, h), src);
                         }
+        } else if (mode == "thin-strip") {
+            // Fixed, procedural family: 18 widths, three budgets, two triangulations and five sources.
+            var total = Stopwatch.StartNew(); int runs = 0, ok = 0, limited = 0;
+            ulong combined = 0;
+            foreach (int k in Enumerable.Range(12, 18))
+                foreach (long budget in new long[] { 1500, 6000, 40000 })
+                    foreach (bool alternating in new[] { false, true }) {
+                        double h = Math.Pow(2, -k); const int n = 5;
+                        var mesh = new DMesh3();
+                        for (int j = 0; j < n; ++j)
+                            for (int i = 0; i < n; ++i)
+                                mesh.AppendVertex(new Vector3d(-1 + 2.0 * i / (n - 1), -h + 2 * h * j / (n - 1), 0));
+                        for (int j = 0; j < n - 1; ++j)
+                            for (int i = 0; i < n - 1; ++i) {
+                                int a = j * n + i, b = a + 1, c = a + n, d = c + 1;
+                                if (!alternating || ((i + j) & 1) == 0) { mesh.AppendTriangle(a, b, d); mesh.AppendTriangle(a, d, c); }
+                                else { mesh.AppendTriangle(a, b, c); mesh.AppendTriangle(b, d, c); }
+                            }
+                        foreach (int source in new[] { 0, 2, 4, 10, 12 }) {
+                            var g = new PolyhedralGeodesicDistance(mesh) { MaxWindows = budget };
+                            var status = g.Compute(new[] { source });
+                            if (status == PolyhedralGeodesicStatus.Ok) ++ok;
+                            else if (status == PolyhedralGeodesicStatus.WindowLimit) ++limited;
+                            else { Console.Error.WriteLine($"Unexpected status {status}"); return 1; }
+                            combined = (combined * 1099511628211UL) ^ Digest(g);
+                            ++runs;
+                        }
+                    }
+            Console.WriteLine($"thin-strip: {runs} runs, {ok} Ok, {limited} WindowLimit, {total.Elapsed.TotalSeconds:F2} s, digest {combined:X16}");
         } else if (mode == "poly") {
             Console.WriteLine("| mesh | vertices | status | seconds | windows | windows per vertex | allocated MB | peak working set MB | result digest |");
             Console.WriteLine("|---|---|---|---|---|---|---|---|---|");
@@ -126,7 +156,7 @@ static class Program
                     Console.WriteLine($"| {fam} {n} x {n} | {m.VertexCount} | {cs:F2} | {traces} | {ts:F3} | {ts / traces * 1e6:F0} | {maxPts} | {worst:E1} |");
                 }
             }
-        } else { Console.Error.WriteLine("modes: reach, sweep, poly, path"); return 1; }
+        } else { Console.Error.WriteLine("modes: reach, sweep, poly, path, thin-strip"); return 1; }
         return 0;
     }
 }
