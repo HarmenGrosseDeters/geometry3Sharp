@@ -633,7 +633,7 @@ namespace g3
                         isProxied[ti] = true;
                 }
                 CoplanarRegionIndex idx = CoplanarRegionIndex.TryBuild(this, emb, isProxied);
-                // Defensive fallback: TryBuild returns null only if all 8 randomized Seidel DAG attempts exceed the depth cap.
+                // Defensive fallback: TryBuild returns null only if all CoplanarTrapMap.DefaultMaxSeedAttempts (4) randomized Seidel DAG attempts exceed the depth cap.
                 if (idx == null) {
                     for (int i = 0; i < tris.Count; ++i)
                         isProxied[tris[i]] = false;
