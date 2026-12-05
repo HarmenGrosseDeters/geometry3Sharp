@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -151,7 +151,8 @@ namespace gs
 
         /// <summary>
         /// If the mesh is still open after the first two rounds, up to this many times all triangles touching
-        /// the boundary are deleted and the repair is repeated. This removes input geometry.
+        /// the boundary are deleted and the repair is repeated. If erosion fails to close the mesh (or empties it),
+        /// the pre-erosion mesh is restored so open surfaces are not silently eaten.
         /// </summary>
         public int ErosionIterations = 5;
 
@@ -245,9 +246,14 @@ namespace gs
         /// <summary>
         /// Run the repair pipeline (see class comment).
         /// </summary>
-        /// <returns>false if cancelled, otherwise true, also if the mesh could not be closed (check Mesh.IsClosed())</returns>
+        /// <returns>false if Mesh is null or cancelled, otherwise true, also if the mesh could not be closed (check Mesh.IsClosed())</returns>
 		public bool Apply()
 		{
+            EffectiveRepairTolerance = 0;
+            EffectiveMinEdgeLength = 0;
+            if (Mesh == null)
+                return false;
+
 			bool do_checks = false;
 
 			if ( do_checks ) Mesh.CheckValidity();
@@ -265,6 +271,7 @@ namespace gs
 
             int repeat_count = 0;
             fill_inconsistent_loops = false;
+            DMesh3 preErosion = null;
             repeat_all:
 
             /*
@@ -364,12 +371,22 @@ namespace gs
              * Repeat this N times.
              */
             if ( repeat_count <= ErosionIterations && Mesh.IsClosed() == false) {
+                if (preErosion == null)
+                    preErosion = new DMesh3(Mesh);
                 repeat_count++;
                 MeshFaceSelection bdry_faces = new MeshFaceSelection(Mesh);
                 foreach (int eid in MeshIterators.BoundaryEdges(Mesh))
                     bdry_faces.SelectEdgeTris(eid);
                 MeshEditor.RemoveTriangles(Mesh, bdry_faces, true); stage("erosion");
-                goto repeat_all;
+                if (Mesh.TriangleCount > 0)
+                    goto repeat_all;
+            }
+
+            // if erosion ran and still left the mesh open or empty, restore the pre-erosion mesh before the
+            // last-resort fill rather than keeping shrunken/empty input geometry
+            if (preErosion != null && (Mesh.IsClosed() == false || Mesh.TriangleCount == 0)) {
+                Mesh.Copy(preErosion);
+                stage("erosion_rollback");
             }
 
             /*
@@ -383,6 +400,13 @@ namespace gs
             }
 
             all_done:
+
+            // if remove_loners() during an erosion round emptied the mesh (IsClosed() is true on 0 triangles),
+            // restore the pre-erosion mesh
+            if (preErosion != null && Mesh.TriangleCount == 0) {
+                Mesh.Copy(preErosion);
+                stage("erosion_rollback");
+            }
 
             /*
              * Remove tiny edges
@@ -522,19 +546,22 @@ namespace gs
         {
             double len = 0;
             int NV = loop.VertexCount;
-            for (int i = 0; i < NV; ++i)
-                len += Mesh.GetVertex(loop.Vertices[i]).Distance(Mesh.GetVertex(loop.Vertices[(i + 1) % NV]));
-            // (a degenerate loop: nothing to remesh)
-            if (len <= sizeTolerance)
+            if (NV < 3)
                 return false;
-            try {
-                SmoothedHoleFill fill = new SmoothedHoleFill(Mesh, loop);
-                fill.TargetEdgeLength = len / NV;
-                fill.ConstrainToHoleInterior = true;
-                return fill.Apply();
-            } catch (Exception) {
-                return false;
+            for (int i = 0; i < NV; ++i) {
+                Vector3d va = Mesh.GetVertex(loop.Vertices[i]);
+                Vector3d vb = Mesh.GetVertex(loop.Vertices[(i + 1) % NV]);
+                if (va.IsFinite == false || vb.IsFinite == false)
+                    return false;
+                len += va.Distance(vb);
             }
+            // (a degenerate or overflowing loop: nothing to remesh)
+            if (MathUtil.IsFinite(len) == false || len <= sizeTolerance)
+                return false;
+            SmoothedHoleFill fill = new SmoothedHoleFill(Mesh, loop);
+            fill.TargetEdgeLength = len / NV;
+            fill.ConstrainToHoleInterior = true;
+            return fill.Apply();
         }
 
 
@@ -542,32 +569,10 @@ namespace gs
 
 		bool repair_cracks(bool bUniqueOnly, double mergeDist)
 		{
-			try {
-				MergeCoincidentEdges merge = new MergeCoincidentEdges(Mesh);
-				merge.OnlyUniquePairs = bUniqueOnly;
-				merge.MergeDistance = mergeDist;
-				return merge.Apply();
-			} catch (Exception /*e*/) {
-				// ??
-				return false;
-			}
-		}
-
-
-
-		bool remove_duplicate_faces(double vtxTolerance, out int nRemoved)
-		{
-			nRemoved = 0;
-			try {
-				RemoveDuplicateTriangles dupe = new RemoveDuplicateTriangles(Mesh);
-				dupe.VertexTolerance = vtxTolerance;
-				bool bOK = dupe.Apply();
-				nRemoved = dupe.Removed;
-				return bOK;
-
-			} catch (Exception/*e*/) {
-				return false;
-			}
+			MergeCoincidentEdges merge = new MergeCoincidentEdges(Mesh);
+			merge.OnlyUniquePairs = bUniqueOnly;
+			merge.MergeDistance = mergeDist;
+			return merge.Apply();
 		}
 
 
@@ -588,18 +593,94 @@ namespace gs
 				Index2i ev = Mesh.GetEdgeV(eid);
 				Vector3d a = Mesh.GetVertex(ev.a), b = Mesh.GetVertex(ev.b);
 				if (a.Distance(b) < minLength) {
-					int keep = Mesh.IsBoundaryVertex(ev.a) ? ev.a : ev.b;
+					bool aBdry = Mesh.IsBoundaryVertex(ev.a), bBdry = Mesh.IsBoundaryVertex(ev.b);
+					int keep = aBdry ? ev.a : ev.b;
 					int discard = (keep == ev.a) ? ev.b : ev.a;
+					Vector3d keepPos = (keep == ev.a) ? a : b;
+					Vector3d discardPos = (keep == ev.a) ? b : a;
+					bool moveToMid = (Mesh.IsBoundaryVertex(keep) == false || is_boundary_edge);
+					Vector3d target = moveToMid ? (a + b) * 0.5 : keepPos;
+					if (collapse_creates_flip(eid, target)) {
+						if (moveToMid && collapse_creates_flip(eid, keepPos) == false) {
+							target = keepPos;
+						} else if ((is_boundary_edge || (!aBdry && !bBdry)) && collapse_creates_flip(eid, discardPos) == false) {
+							int tmp = keep; keep = discard; discard = tmp;
+							target = discardPos;
+						} else {
+							continue;
+						}
+					}
 					DMesh3.EdgeCollapseInfo collapseInfo;
 					MeshResult result = Mesh.CollapseEdge(keep, discard, out collapseInfo);
 					if (result == MeshResult.Ok) {
 						++collapseCount;
-						if (Mesh.IsBoundaryVertex(keep) == false || is_boundary_edge)
-							Mesh.SetVertex(keep, (a + b) * 0.5);
+						if (moveToMid || target != keepPos)
+							Mesh.SetVertex(keep, target);
 					}
 				}
 			}
 			return true;
+		}
+
+		// scale-safe check whether collapsing edgeID to newv inverts any non-degenerate incident triangle
+		bool collapse_creates_flip(int edgeID, Vector3d newv)
+		{
+			Index4i edge_info = Mesh.GetEdge(edgeID);
+			int tc = edge_info.c, td = edge_info.d;
+			for (int j = 0; j < 2; ++j) {
+				int vid = edge_info[j];
+				int vother = edge_info[(j + 1) % 2];
+				foreach (int tid in Mesh.VtxTrianglesItr(vid)) {
+					if (tid == tc || tid == td)
+						continue;
+					Index3i curt = Mesh.GetTriangle(tid);
+					if (curt.a == vother || curt.b == vother || curt.c == vother)
+						return true;
+					Vector3d va = Mesh.GetVertex(curt.a);
+					Vector3d vb = Mesh.GetVertex(curt.b);
+					Vector3d vc = Mesh.GetVertex(curt.c);
+					Vector3d ncur = safe_unit_normal(va, vb, vc);
+					if (ncur == Vector3d.Zero)
+						continue;   // already degenerate: no orientation to flip
+					Vector3d nnew = (curt.a == vid) ? safe_unit_normal(newv, vb, vc)
+						: (curt.b == vid) ? safe_unit_normal(va, newv, vc)
+						: safe_unit_normal(va, vb, newv);
+					if (nnew == Vector3d.Zero || ncur.Dot(nnew) <= 0.0)
+						return true;
+				}
+			}
+			return false;
+		}
+
+		static Vector3d safe_unit_normal(Vector3d a, Vector3d b, Vector3d c)
+		{
+			Vector3d ab = b - a, ac = c - a;
+			if (ab.IsFinite == false || ac.IsFinite == false)
+				return Vector3d.Zero;
+			double m = Math.Max(Math.Max(Math.Abs(ab.x), Math.Abs(ab.y)), Math.Max(Math.Abs(ab.z),
+			           Math.Max(Math.Abs(ac.x), Math.Max(Math.Abs(ac.y), Math.Abs(ac.z)))));
+			if (m == 0)
+				return Vector3d.Zero;
+			double s = pow2_inv(m);
+			Vector3d nn = (ab * s).Cross(ac * s);
+			double nm = Math.Max(Math.Abs(nn.x), Math.Max(Math.Abs(nn.y), Math.Abs(nn.z)));
+			if (nm == 0 || double.IsInfinity(nm) || double.IsNaN(nm))
+				return Vector3d.Zero;
+			nn *= pow2_inv(nm);
+			double len = nn.Length;
+			return (len > 0 && MathUtil.IsFinite(len)) ? nn / len : Vector3d.Zero;
+		}
+
+		static double pow2_inv(double x)
+		{
+			int shift = 0;
+			if (x < 2.2250738585072014e-308) { x *= (1L << 54); shift = 54; }
+			long bits = BitConverter.DoubleToInt64Bits(x);
+			int exp = (int)((bits >> 52) & 0x7FF) - 1023 - shift;
+			int target = -exp;
+			if (target < -1022) target = -1022;
+			if (target > 1023) target = 1023;
+			return BitConverter.Int64BitsToDouble((long)(target + 1023) << 52);
 		}
 		bool collapse_all_degenerate_edges(double minLength, bool bBoundaryOnly)
 		{
