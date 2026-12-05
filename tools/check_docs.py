@@ -45,7 +45,6 @@ PARAGRAPH_CHAR_LIMIT = 700
 # Counts may only shrink (or entries be deleted once a file reaches 0).
 # Regenerate tightened numbers with: python3 tools/check_docs.py --print-paragraph-baseline
 PARAGRAPH_LENGTH_BASELINE = {
-    "addons/geometry3Sharp.Clipper2/README.md": 5,
     "docs/UPSTREAM_CHANGES.md": 5,
     "docs/guides/analysis-and-queries.md": 2,
     "docs/guides/booleans-and-imprint.md": 61,
@@ -54,7 +53,6 @@ PARAGRAPH_LENGTH_BASELINE = {
     "docs/guides/geodesics-and-uv.md": 3,
     "docs/guides/meshing-2d-and-tet.md": 9,
     "docs/guides/remeshing-and-deformation.md": 13,
-    "docs/guides/repair-and-wrapping.md": 26,
     "docs/guides/terrain-and-pointclouds.md": 2,
     "tools/g3cli/README.md": 1,
     "tools/g3cli/docs/mcp-reference.md": 2,
