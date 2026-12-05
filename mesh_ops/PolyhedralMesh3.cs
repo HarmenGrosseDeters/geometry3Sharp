@@ -552,6 +552,9 @@ namespace g3
         /// <summary>Total candidate work-face visits across all slicing calls during <see cref="PolyhedralCutCellMesher.Compute"/> (for scaling and work-bound diagnostics).</summary>
         public long SliceFaceVisitCount { get; internal set; }
 
+        /// <summary>Total paired cell-edge dihedral checks performed by exact cell convexity verification during <see cref="PolyhedralCutCellMesher.Compute"/> (for O(E) scaling diagnostics).</summary>
+        public long ConvexCheckEdgeVisitCount { get; internal set; }
+
         /// <summary>End-to-end wall time in milliseconds (populated by <see cref="PolyhedralCutCellMesher"/>).</summary>
         public double WallMs { get; internal set; }
 
@@ -1282,7 +1285,25 @@ namespace g3
                     return false;
                 if (!seenVerts.Add(u))
                     hasRepeat = true;
+
+                // Reject zero-length projections and 0/360-degree U-turns at every loop vertex.
+                ExactPoint3 pPrev = verts[loop[(k - 1 + n) % n]];
+                ExactPoint3 pv = verts[u];
+                ExactPoint3 pNext = verts[v];
+                BigInteger rU = pPrev[uAxis] * pv.W - pv[uAxis] * pPrev.W;
+                BigInteger rV = pPrev[vAxis] * pv.W - pv[vAxis] * pPrev.W;
+                BigInteger qU = pNext[uAxis] * pv.W - pv[uAxis] * pNext.W;
+                BigInteger qV = pNext[vAxis] * pv.W - pv[vAxis] * pNext.W;
+                if ((rU.IsZero && rV.IsZero) || (qU.IsZero && qV.IsZero))
+                    return false;
+                BigInteger rqCross = rU * qV - rV * qU;
+                if (rqCross.IsZero && (rU * qU + rV * qV).Sign > 0)
+                    return false;
             }
+
+            if (n >= 4 && HasProperEdgeCrossing2DExact(verts, loop, uAxis, vAxis))
+                return false;
+
             if (!hasRepeat)
                 return true;
 
@@ -1301,8 +1322,10 @@ namespace g3
             }
 
             // At every repeated vertex v, the solid interior lies to the LEFT of every directed edge (prev -> v -> next),
-            // i.e., in the clockwise angular sector from r = prev - v to q = next - v. For a weakly simple loop,
-            // distinct visits' solid sectors must be pairwise disjoint and no visit may form a 0/360-degree U-turn.
+            // i.e., in the closed clockwise angular sector I_i = [r_i, q_i]_CW from r_i = prev - v to q_i = next - v.
+            // Two proper closed CW arcs I_i, I_j on S^1 intersect iff r_j in I_i or r_i in I_j (walk CCW from any
+            // common point x until first hitting r_i or r_j); since both ordered pairs (i, j) are tested, checking
+            // only r[j] against I_i is both necessary and sufficient.
             for (int ri = 0; ri < repeatedVerts.Count; ++ri) {
                 int vid = repeatedVerts[ri];
                 List<int> visits = visitsByVert[vid];
@@ -1322,23 +1345,123 @@ namespace g3
                     rV[i] = pPrev[vAxis] * pv.W - pv[vAxis] * pPrev.W;
                     qU[i] = pNext[uAxis] * pv.W - pv[uAxis] * pNext.W;
                     qV[i] = pNext[vAxis] * pv.W - pv[vAxis] * pNext.W;
-                    if ((rU[i].IsZero && rV[i].IsZero) || (qU[i].IsZero && qV[i].IsZero))
-                        return false;
-                    BigInteger rqCross = (rU[i] * qV[i] - rV[i] * qU[i]) * domSign;
-                    if (rqCross.IsZero && (rU[i] * qU[i] + rV[i] * qV[i]).Sign > 0)
-                        return false; // 0/360-degree U-turn
                 }
 
                 for (int i = 0; i < deg; ++i) {
                     for (int j = 0; j < deg; ++j) {
                         if (i == j) continue;
-                        if (IsRayInOrOnClockwiseSectorExact(rU[i], rV[i], qU[i], qV[i], rU[j], rV[j], domSign) ||
-                            IsRayInOrOnClockwiseSectorExact(rU[i], rV[i], qU[i], qV[i], qU[j], qV[j], domSign))
+                        if (IsRayInOrOnClockwiseSectorExact(rU[i], rV[i], qU[i], qV[i], rU[j], rV[j], domSign))
                             return false;
                     }
                 }
             }
             return true;
+        }
+
+        static bool EdgesProperlyCross2DExact(
+            ExactPoint3 pa, ExactPoint3 pb, ExactPoint3 pc, ExactPoint3 pd, int uAxis, int vAxis)
+        {
+            int o1 = Orient2dRawExact(pa, pb, pc, uAxis, vAxis);
+            if (o1 == 0) return false;
+            int o2 = Orient2dRawExact(pa, pb, pd, uAxis, vAxis);
+            if (o1 * o2 >= 0) return false;
+            int o3 = Orient2dRawExact(pc, pd, pa, uAxis, vAxis);
+            if (o3 == 0) return false;
+            int o4 = Orient2dRawExact(pc, pd, pb, uAxis, vAxis);
+            return o3 * o4 < 0;
+        }
+
+        static bool HasProperEdgeCrossing2DExact(
+            ExactPoint3[] verts, int[] loop, int uAxis, int vAxis)
+        {
+            int n = loop.Length;
+            if (n <= 64) {
+                for (int i = 0; i < n; ++i) {
+                    int a = loop[i];
+                    int b = loop[(i + 1) % n];
+                    ExactPoint3 pa = verts[a];
+                    ExactPoint3 pb = verts[b];
+                    for (int j = i + 2; j < n; ++j) {
+                        if (i == 0 && j == n - 1) continue;
+                        int c = loop[j];
+                        int d = loop[(j + 1) % n];
+                        if (a == c || a == d || b == c || b == d) continue;
+                        if (EdgesProperlyCross2DExact(pa, pb, verts[c], verts[d], uAxis, vAxis))
+                            return true;
+                    }
+                }
+                return false;
+            }
+
+            // Sweep-line prune along exact uAxis for large loops so non-overlapping edges skip orientation tests.
+            var minU = new ExactPoint3[n];
+            var maxU = new ExactPoint3[n];
+            var order = new int[n];
+            for (int i = 0; i < n; ++i) {
+                order[i] = i;
+                ExactPoint3 pa = verts[loop[i]];
+                ExactPoint3 pb = verts[loop[(i + 1) % n]];
+                if (CompareCoordsExact(pa, pb, uAxis) <= 0) {
+                    minU[i] = pa;
+                    maxU[i] = pb;
+                } else {
+                    minU[i] = pb;
+                    maxU[i] = pa;
+                }
+            }
+            // Deterministic in-place heapsort by exact minU (tie-break by edge index).
+            for (int start = (n - 2) >> 1; start >= 0; --start)
+                SiftDownEdge(order, minU, uAxis, start, n);
+            for (int end = n - 1; end > 0; --end) {
+                int tmp = order[0];
+                order[0] = order[end];
+                order[end] = tmp;
+                SiftDownEdge(order, minU, uAxis, 0, end);
+            }
+
+            for (int oi = 0; oi < n; ++oi) {
+                int i = order[oi];
+                int a = loop[i];
+                int b = loop[(i + 1) % n];
+                ExactPoint3 pa = verts[a];
+                ExactPoint3 pb = verts[b];
+                ExactPoint3 iMaxU = maxU[i];
+                for (int oj = oi + 1; oj < n; ++oj) {
+                    int j = order[oj];
+                    if (CompareCoordsExact(minU[j], iMaxU, uAxis) >= 0)
+                        break;
+                    int c = loop[j];
+                    int d = loop[(j + 1) % n];
+                    if (a == c || a == d || b == c || b == d) continue;
+                    if (EdgesProperlyCross2DExact(pa, pb, verts[c], verts[d], uAxis, vAxis))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        static int CompareEdgeOrder(int i1, int i2, ExactPoint3[] minU, int uAxis)
+        {
+            int cmp = CompareCoordsExact(minU[i1], minU[i2], uAxis);
+            return cmp != 0 ? cmp : i1.CompareTo(i2);
+        }
+
+        static void SiftDownEdge(int[] order, ExactPoint3[] minU, int uAxis, int root, int count)
+        {
+            while (true) {
+                int left = (root << 1) + 1;
+                if (left >= count) return;
+                int largest = left;
+                int right = left + 1;
+                if (right < count && CompareEdgeOrder(order[right], order[left], minU, uAxis) > 0)
+                    largest = right;
+                if (CompareEdgeOrder(order[largest], order[root], minU, uAxis) <= 0)
+                    return;
+                int tmp = order[root];
+                order[root] = order[largest];
+                order[largest] = tmp;
+                root = largest;
+            }
         }
 
         static bool IsRayInOrOnClockwiseSectorExact(

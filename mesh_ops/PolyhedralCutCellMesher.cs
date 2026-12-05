@@ -326,8 +326,10 @@ namespace g3
                             for (int k = 0; k < activeList.Count; ++k) active.Add(activeList[k]);
 
                             Dictionary<int, CellSplit> splits = SliceCellsExact(state, active, activeList, axis, mid.Num, mid.Den, MaxCells, out HashSet<int> hasNeg, out HashSet<int> hasPos, out bool budgetExceeded);
-                            if (budgetExceeded)
-                                return Fail(PolyhedralMesherStatus.BudgetExceeded, "AdaptiveOctree exceeded MaxCells.");
+                            if (budgetExceeded) {
+                                return Fail(PolyhedralMesherStatus.BudgetExceeded,
+                                    state.ExceededMaxFaces ? "AdaptiveOctree exceeded MaxFaces." : "AdaptiveOctree exceeded MaxCells.");
+                            }
                             UpdateChildBoxes(cellBoxes, activeList, splits, hasNeg, hasPos, axis, mid);
 
                             for (int k = 0; k < activeList.Count; ++k) {
@@ -352,8 +354,10 @@ namespace g3
                         RationalPlane rp = CustomPlanes[pi];
                         ExactRational shifted = WorldRationalToGrid(rp.Numerator, rp.Denominator, state.ScaleExponent);
                         SliceCellsExact(state, null, null, rp.Axis, shifted.Num, shifted.Den, MaxCells, out _, out _, out bool budgetExceeded);
-                        if (budgetExceeded)
-                            return Fail(PolyhedralMesherStatus.BudgetExceeded, "CustomPlanes slicing exceeded MaxCells.");
+                        if (budgetExceeded) {
+                            return Fail(PolyhedralMesherStatus.BudgetExceeded,
+                                state.ExceededMaxFaces ? "CustomPlanes slicing exceeded MaxFaces." : "CustomPlanes slicing exceeded MaxCells.");
+                        }
                     }
                 }
             }
@@ -376,6 +380,7 @@ namespace g3
             metrics.DroppedZeroAreaLoopCount = state.DroppedZeroAreaLoopCount;
             metrics.DroppedUnassignedHoleCount = state.DroppedUnassignedHoleCount;
             metrics.SliceFaceVisitCount = state.SliceFaceVisitCount;
+            metrics.ConvexCheckEdgeVisitCount = state.ConvexCheckEdgeVisitCount;
 
             bool allFinite = true;
             for (int i = 0; i < mesh.VertexCount; ++i) {
@@ -464,7 +469,7 @@ namespace g3
                         out HashSet<int> hasNeg, out HashSet<int> hasPos, out bool budgetExceeded);
                     if (budgetExceeded) {
                         failStatus = PolyhedralMesherStatus.BudgetExceeded;
-                        failErr = "UniformGrid exceeded MaxCells.";
+                        failErr = state.ExceededMaxFaces ? "UniformGrid exceeded MaxFaces." : "UniformGrid exceeded MaxCells.";
                         return false;
                     }
 
@@ -665,7 +670,9 @@ namespace g3
             public int LiveFaceCount;
             public int NextCellId = 1;
             public int MaxFaces;
+            public bool ExceededMaxFaces;
             public long SliceFaceVisitCount;
+            public long ConvexCheckEdgeVisitCount;
             public int DroppedUnclosedLoopCount;
             public int DroppedZeroAreaLoopCount;
             public int DroppedUnassignedHoleCount;
@@ -1225,6 +1232,7 @@ namespace g3
                         touchedSet.Add(newFi);
                     }
                     if (st.MaxFaces > 0 && st.LiveFaceCount > st.MaxFaces) {
+                        st.ExceededMaxFaces = true;
                         budgetExceeded = true;
                         return splits;
                     }
@@ -1386,6 +1394,7 @@ namespace g3
                     });
                 }
                 if (st.MaxFaces > 0 && st.LiveFaceCount > st.MaxFaces) {
+                    st.ExceededMaxFaces = true;
                     budgetExceeded = true;
                     return splits;
                 }
@@ -2595,7 +2604,8 @@ namespace g3
                 Vector3d centroid = ComputeCellVertexStats(compactExact, worldVerts, polyFaces, fids,
                     out int distinctVertCount, out bool anyHole, out bool allQuadsNoCollinear);
 
-                bool isConvex = shellCount == 1 && !anyHole && CheckCellConvexExact(compactExact, polyFaces, fids, frev);
+                bool isConvex = shellCount == 1 && !anyHole && vol6.Sign > 0 &&
+                    CheckCellConvexExact(compactExact, polyFaces, fids, frev, ref st.ConvexCheckEdgeVisitCount);
                 bool isStarShaped = isConvex;
                 if (!isStarShaped && shellCount == 1 &&
                     !(double.IsNaN(centroid.x) || double.IsInfinity(centroid.x) ||
@@ -2976,27 +2986,131 @@ namespace g3
             }
         }
 
+        /// <summary>
+        /// Exact O(E) global convexity certificate for an embedded, positively oriented polyhedral cell shell.
+        /// By Tietze (1928) / van Heijenoort (1952) / Mehlhorn et al. (1999), an embedded closed connected
+        /// vertex-and-edge-manifold genus-0 polyhedral surface (chi = V - E + F = 2 with connected face-edge dual
+        /// graph) whose every shared edge has dihedral angle &lt;= pi (verified via exact triple product
+        /// n_A . (d_A x n_B) &lt; 0 for non-coplanar faces and planeA == planeB for coplanar faces) is globally convex,
+        /// even when coplanar faces are partitioned into non-convex 2D sub-polygons along material interfaces.
+        /// </summary>
         static bool CheckCellConvexExact(
-            List<ExactPoint3> exactVerts, PolyhedralFace[] faces, int[] fids, bool[] frev)
+            List<ExactPoint3> exactVerts, PolyhedralFace[] faces, int[] fids, bool[] frev, ref long edgeVisitCount)
         {
+            int faceCount = fids.Length;
+            if (faceCount < 4) return false;
+
+            var planes = new ExactPlaneKey[faceCount];
+            for (int i = 0; i < faceCount; ++i) {
+                ExactPlaneKey basePlane = faces[fids[i]].ExactPlane;
+                planes[i] = frev[i] ? basePlane.Flipped() : basePlane;
+            }
+
+            // Pair every undirected cell edge in O(E), check opposite outward half-edge directions, verify dihedral
+            // angle <= pi via exact BigInteger triple product n_A . (d_A x n_B), and build the flat face-edge dual graph.
             var vertSet = new HashSet<int>();
-            var vertList = new List<int>();
-            for (int i = 0; i < fids.Length; ++i) {
+            var edgeFirst = new Dictionary<EdgeKey, int>(faceCount * 2);
+            var adjHead = new int[faceCount];
+            for (int i = 0; i < faceCount; ++i)
+                adjHead[i] = -1;
+            var adjTo = new List<int>(faceCount * 3);
+            var adjNext = new List<int>(faceCount * 3);
+
+            int uniqueEdges = 0;
+            int pairedEdges = 0;
+
+            for (int i = 0; i < faceCount; ++i) {
                 int[] loop = faces[fids[i]].OuterLoop;
-                for (int k = 0; k < loop.Length; ++k) {
-                    if (vertSet.Add(loop[k]))
-                        vertList.Add(loop[k]);
+                int n = loop.Length;
+                if (n < 3) return false;
+                bool rev = frev[i];
+                for (int k = 0; k < n; ++k) {
+                    int u = rev ? loop[(k + 1) % n] : loop[k];
+                    int v = rev ? loop[k] : loop[(k + 1) % n];
+                    if (u == v) return false;
+                    vertSet.Add(u);
+
+                    bool fwd = u < v;
+                    EdgeKey ek = fwd ? new EdgeKey(u, v) : new EdgeKey(v, u);
+                    int encoded = fwd ? (i + 1) : -(i + 1);
+
+                    if (!edgeFirst.TryGetValue(ek, out int prevEnc)) {
+                        edgeFirst[ek] = encoded;
+                        uniqueEdges++;
+                    } else {
+                        if (prevEnc == 0)
+                            return false; // >2 faces on one cell edge (non-manifold)
+                        if ((prevEnc > 0) == (encoded > 0))
+                            return false; // same outward half-edge direction (inconsistent orientation)
+
+                        int firstLocal = prevEnc > 0 ? (prevEnc - 1) : (-prevEnc - 1);
+                        if (firstLocal == i)
+                            return false; // face meets itself along an edge
+
+                        edgeFirst[ek] = 0;
+                        pairedEdges++;
+                        edgeVisitCount++;
+
+                        ExactPlaneKey planeA = planes[firstLocal];
+                        ExactPlaneKey planeB = planes[i];
+                        if (!planeA.Equals(planeB)) {
+                            if (planeA.Equals(planeB.Flipped()))
+                                return false; // 0/360-degree coplanar fold
+
+                            // Face i traverses u -> v, so firstLocal traverses d = v -> u (opposite sign -> pu - pv).
+                            // Inward tangent of face i from edge is w_B = d x n_B; dihedral < pi iff n_A . w_B < 0.
+                            ExactPoint3 pu = exactVerts[u];
+                            ExactPoint3 pv = exactVerts[v];
+                            BigInteger dx = pu.X * pv.W - pv.X * pu.W;
+                            BigInteger dy = pu.Y * pv.W - pv.Y * pu.W;
+                            BigInteger dz = pu.Z * pv.W - pv.Z * pu.W;
+                            BigInteger wx = dy * planeB.NZ - dz * planeB.NY;
+                            BigInteger wy = dz * planeB.NX - dx * planeB.NZ;
+                            BigInteger wz = dx * planeB.NY - dy * planeB.NX;
+                            BigInteger dihedral = planeA.NX * wx + planeA.NY * wy + planeA.NZ * wz;
+                            if (dihedral.Sign >= 0)
+                                return false; // > 0: strictly reflex dihedral; == 0: degenerate/parallel
+                        }
+
+                        int eIdx1 = adjTo.Count;
+                        adjTo.Add(i);
+                        adjNext.Add(adjHead[firstLocal]);
+                        adjHead[firstLocal] = eIdx1;
+
+                        int eIdx2 = adjTo.Count;
+                        adjTo.Add(firstLocal);
+                        adjNext.Add(adjHead[i]);
+                        adjHead[i] = eIdx2;
+                    }
                 }
             }
 
-            for (int i = 0; i < fids.Length; ++i) {
-                ExactPlaneKey plane = frev[i] ? faces[fids[i]].ExactPlane.Flipped() : faces[fids[i]].ExactPlane;
-                for (int j = 0; j < vertList.Count; ++j) {
-                    if (plane.SignedEval(exactVerts[vertList[j]]).Sign > 0)
-                        return false;
+            if (pairedEdges != uniqueEdges)
+                return false;
+
+            // Verify face-edge dual graph is connected (k == 1). Together with edge-manifoldness and chi == 2,
+            // chi = (2 - 2g) - sum_v (c(v) - 1) = 2 forces g = 0 and c(v) = 1 for every vertex (topological 2-sphere).
+            var visited = new bool[faceCount];
+            var stack = new int[faceCount];
+            int sp = 0;
+            visited[0] = true;
+            stack[sp++] = 0;
+            int visitedCount = 1;
+            while (sp > 0) {
+                int cur = stack[--sp];
+                for (int e = adjHead[cur]; e >= 0; e = adjNext[e]) {
+                    int nb = adjTo[e];
+                    if (!visited[nb]) {
+                        visited[nb] = true;
+                        stack[sp++] = nb;
+                        visitedCount++;
+                    }
                 }
             }
-            return true;
+            if (visitedCount != faceCount)
+                return false;
+
+            return vertSet.Count - uniqueEdges + faceCount == 2;
         }
 
         static bool CheckPointStrictlyInsideCellExact(

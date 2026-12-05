@@ -1619,5 +1619,269 @@ namespace geometry3Sharp.Tests
             Assert.True(lOct.Compute(), lOct.Error);
             AssertConformalAndConserved("ThreeBoxL/Octree1..2", lOct, 1, 1e-14);
         }
+
+        [Fact]
+        public void CurvedCellConvexity_Class10LinearScaling_Icosphere2VsIcosphere3()
+        {
+            // Class 10 curved-cell work-count test at n (320 faces) and 4n (1,280 faces) on a single convex cell:
+            // O(E) local-dihedral convexity check scales exactly 4.0x (O(F*V) regression would scale ~16x).
+            var ico2 = new PolyhedralCutCellMesher(new[] { MakeIcosphere(Vector3d.Zero, 1.0, 2) }) {
+                CutMode = PolyhedralCutMode.DirectBRep
+            };
+            Assert.True(ico2.Compute(), ico2.Error);
+            AssertConformalAndConserved("Ico2/DirectBRep", ico2, 1, 1e-12);
+            Assert.Equal(1, ico2.Result.CellCount);
+            Assert.Equal(320, ico2.Result.FaceCount);
+            Assert.Equal(1, ico2.Metrics.ConvexCellCount);
+            Assert.Equal(480L, ico2.Metrics.ConvexCheckEdgeVisitCount);
+
+            var ico3 = new PolyhedralCutCellMesher(new[] { MakeIcosphere(Vector3d.Zero, 1.0, 3) }) {
+                CutMode = PolyhedralCutMode.DirectBRep
+            };
+            Assert.True(ico3.Compute(), ico3.Error);
+            AssertConformalAndConserved("Ico3/DirectBRep", ico3, 1, 1e-12);
+            Assert.Equal(1, ico3.Result.CellCount);
+            Assert.Equal(1280, ico3.Result.FaceCount);
+            Assert.Equal(1, ico3.Metrics.ConvexCellCount);
+            Assert.Equal(1920L, ico3.Metrics.ConvexCheckEdgeVisitCount);
+
+            double ratio = (double)ico3.Metrics.ConvexCheckEdgeVisitCount / ico2.Metrics.ConvexCheckEdgeVisitCount;
+            output.WriteLine($"Curved-cell convexity edge visits: Ico2={ico2.Metrics.ConvexCheckEdgeVisitCount}, Ico3={ico3.Metrics.ConvexCheckEdgeVisitCount} (ratio={ratio:F2}x, Ico3 wall={ico3.Metrics.WallMs:F1} ms)");
+            Assert.True(ratio < 5.5, $"Expected linear ~4x convexity edge-visit scaling, got {ratio:F2}x");
+            Assert.True(ico3.Metrics.WallMs < 3000.0, $"Icosphere3 DirectBRep took {ico3.Metrics.WallMs:F1} ms");
+        }
+
+        [Fact]
+        public void MaxFacesBudget_AllPaths_ReportMaxFacesAndKillMutantsN23N24N30()
+        {
+            var unitBox = new[] { MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1)) };
+            var ico2 = new[] { MakeIcosphere(Vector3d.Zero, 1.0, 2) };
+
+            // 1. N24 (initial MaxFaces guard, the only face guard in DirectBRep): 320 faces > MaxFaces=100.
+            var initCap = new PolyhedralCutCellMesher(ico2) {
+                CutMode = PolyhedralCutMode.DirectBRep,
+                MaxFaces = 100
+            };
+            Assert.False(initCap.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, initCap.Status);
+            Assert.Contains("MaxFaces", initCap.Error);
+            Assert.DoesNotContain("MaxCells", initCap.Error);
+            Assert.Null(initCap.Result);
+
+            // 2. N23 (Step 1 split-path MaxFaces guard): unmerged box has 12 triangles, 1 cell; slicing at x=0.5 splits
+            //    straddling faces past MaxFaces=14 BEFORE Step 2 checks MaxCells=1. If N23 is removed, Step 2 fires "MaxCells".
+            var splitCap = new PolyhedralCutCellMesher(unitBox) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                MergeCoplanarFaces = false,
+                CustomPlanes = new List<RationalPlane> { new RationalPlane(0, 1, 2) },
+                MaxFaces = 14,
+                MaxCells = 1
+            };
+            Assert.False(splitCap.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, splitCap.Status);
+            Assert.Equal("CustomPlanes slicing exceeded MaxFaces.", splitCap.Error);
+            Assert.Null(splitCap.Result);
+
+            // 3. N30 (Step 5 cap-emission MaxFaces guard): initial 12 tris <= 15, merged to 6 quads; plane x=1/3 -> 11 faces;
+            //    plane x=2/3 Step 1 splits 4 faces -> 15 <= 15; Step 5 emits cap face 16 > 15.
+            var capEmitCap = new PolyhedralCutCellMesher(unitBox) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new List<RationalPlane> {
+                    new RationalPlane(0, 1, 3),
+                    new RationalPlane(0, 2, 3)
+                },
+                MaxFaces = 15,
+                MaxCells = 10
+            };
+            Assert.False(capEmitCap.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, capEmitCap.Status);
+            Assert.Equal("CustomPlanes slicing exceeded MaxFaces.", capEmitCap.Error);
+            Assert.Null(capEmitCap.Result);
+
+            // 4. SF1 mode-specific budget messages for UniformGrid and AdaptiveOctree (MaxFaces vs MaxCells).
+            var gridFaceCap = new PolyhedralCutCellMesher(ico2) {
+                CutMode = PolyhedralCutMode.UniformGrid,
+                GridResolution = new Index3i(2, 2, 2),
+                MaxFaces = 350,
+                MaxCells = 1000
+            };
+            Assert.False(gridFaceCap.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, gridFaceCap.Status);
+            Assert.Equal("UniformGrid exceeded MaxFaces.", gridFaceCap.Error);
+
+            var gridCellCap = new PolyhedralCutCellMesher(unitBox) {
+                CutMode = PolyhedralCutMode.UniformGrid,
+                GridResolution = new Index3i(2, 2, 2),
+                MaxFaces = 10000,
+                MaxCells = 4
+            };
+            Assert.False(gridCellCap.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, gridCellCap.Status);
+            Assert.Equal("UniformGrid exceeded MaxCells.", gridCellCap.Error);
+
+            var octFaceCap = new PolyhedralCutCellMesher(ico2) {
+                CutMode = PolyhedralCutMode.AdaptiveOctree,
+                OctreeMinDepth = 1,
+                OctreeMaxDepth = 2,
+                MaxFaces = 350,
+                MaxCells = 1000
+            };
+            Assert.False(octFaceCap.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, octFaceCap.Status);
+            Assert.Equal("AdaptiveOctree exceeded MaxFaces.", octFaceCap.Error);
+        }
+
+        static ExactPoint3 Pt2(int x, int y, int z = 0)
+        {
+            return ExactPoint3.Create(new BigInteger(x), new BigInteger(y), new BigInteger(z), BigInteger.One);
+        }
+
+        [Fact]
+        public void WeaklySimpleGate_ProperCrossing_UTurn_RayOverlap_AndReflexPinch()
+        {
+            // 1. SF3: Non-repeated proper edge crossing (0,0)-(4,0)-(1,3)-(3,3)-(0,1) crosses at (1.8, 2.2) -> rejected.
+            var crossVerts = new[] { Pt2(0, 0), Pt2(4, 0), Pt2(1, 3), Pt2(3, 3), Pt2(0, 1) };
+            Assert.False(PolyhedralMesh3.IsLoopWeaklySimpleExact(crossVerts, new[] { 0, 1, 2, 3, 4 }, 0, 1, 1));
+
+            // Sweep-line path (> 64 vertices): 70-gon convex loop accepted, and same loop with two swapped corners rejected.
+            const int bigN = 70;
+            var bigVerts = new ExactPoint3[bigN];
+            var bigLoop = new int[bigN];
+            for (int i = 0; i < bigN; ++i) {
+                double ang = 2.0 * Math.PI * i / bigN;
+                bigVerts[i] = Pt2((int)Math.Round(10000.0 * Math.Cos(ang)), (int)Math.Round(10000.0 * Math.Sin(ang)));
+                bigLoop[i] = i;
+            }
+            Assert.True(PolyhedralMesh3.IsLoopWeaklySimpleExact(bigVerts, bigLoop, 0, 1, 1));
+            int tmpIdx = bigLoop[10];
+            bigLoop[10] = bigLoop[11];
+            bigLoop[11] = tmpIdx;
+            Assert.False(PolyhedralMesh3.IsLoopWeaklySimpleExact(bigVerts, bigLoop, 0, 1, 1));
+
+            // 2. N25: 0-degree U-turn (both 3-vertex collinear spike and positive-area non-crossing U-turn) -> rejected.
+            var uTurn3 = new[] { Pt2(0, 0), Pt2(2, 0), Pt2(1, 0) };
+            Assert.False(PolyhedralMesh3.IsLoopWeaklySimpleExact(uTurn3, new[] { 0, 1, 2 }, 0, 1, 1));
+
+            var uTurnPos = new[] { Pt2(0, 0), Pt2(4, 0), Pt2(4, 4), Pt2(0, 4), Pt2(0, 1), Pt2(0, 2) };
+            Assert.False(PolyhedralMesh3.IsLoopWeaklySimpleExact(uTurnPos, new[] { 0, 1, 2, 3, 4, 5 }, 0, 1, 1));
+
+            // 3. N26: Ray-on-boundary overlap at repeated vertex (0,0) with zero crossings and zero U-turns.
+            //    Case A kills (cTQ == 0 && q.t > 0): Visit 0 [r=(0,6), q=(4,0)], Visit 1 [r=(2,0), q=(0,-2)].
+            var rayOverlapQ = new[] {
+                Pt2(0, 0), Pt2(4, 0), Pt2(4, 4), Pt2(2, 4), Pt2(2, 0),
+                Pt2(0, -2), Pt2(6, -2), Pt2(6, 6), Pt2(0, 6)
+            };
+            Assert.False(PolyhedralMesh3.IsLoopWeaklySimpleExact(
+                rayOverlapQ, new[] { 0, 1, 2, 3, 4, 0, 5, 6, 7, 8 }, 0, 1, 1));
+
+            //    Case B kills (cRT == 0 && r.t > 0): Visit 0 [r=(0,4), q=(2,0)], Visit 1 [r=(0,2), q=(1,-2)].
+            var rayOverlapR = new[] {
+                Pt2(0, 0), Pt2(2, 0), Pt2(2, 2), Pt2(0, 2),
+                Pt2(1, -2), Pt2(4, -2), Pt2(4, 4), Pt2(0, 4)
+            };
+            Assert.False(PolyhedralMesh3.IsLoopWeaklySimpleExact(
+                rayOverlapR, new[] { 0, 1, 2, 3, 0, 4, 5, 6, 7 }, 0, 1, 1));
+
+            // 4. Hook tests (PostFinalizeHookForTest) exercising U-turn (N25), ray-overlap (N26), and proper crossing (SF3)
+            //    through Compute()'s TopologyError gate (all test loops have positive SignedArea2DExact, so ONLY
+            //    IsLoopWeaklySimpleExact produces InvalidFaceLoopCount == 1).
+            void AssertHookRejectsLoop(ExactPoint3[] pts2d, int[] loop2d)
+            {
+                var box01 = new[] { MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1)) };
+                PolyhedralMeshMetrics captured = null;
+                var mesher = new PolyhedralCutCellMesher(box01) {
+                    CutMode = PolyhedralCutMode.DirectBRep,
+                    PostFinalizeHookForTest = mesh => {
+                        int topIdx = -1;
+                        for (int fi = 0; fi < mesh.FaceCount; ++fi) {
+                            ExactPlaneKey pl = mesh.Faces[fi].ExactPlane;
+                            if (pl.NX == 0 && pl.NY == 0 && pl.NZ > 0) { topIdx = fi; break; }
+                        }
+                        Assert.True(topIdx >= 0);
+                        var ev = mesh.ExactVertices.ToList();
+                        var dv = mesh.Vertices.ToList();
+                        int baseId = ev.Count;
+                        for (int i = 0; i < pts2d.Length; ++i) {
+                            ExactPoint3 p = ExactPoint3.Create(pts2d[i].X, pts2d[i].Y, BigInteger.One, BigInteger.One);
+                            ev.Add(p);
+                            dv.Add(p.ToVector3d(mesh.ScaleExponent));
+                        }
+                        var remapped = new int[loop2d.Length];
+                        for (int i = 0; i < loop2d.Length; ++i) remapped[i] = baseId + loop2d[i];
+                        var faces = mesh.Faces.ToArray();
+                        PolyhedralFace fTop = faces[topIdx];
+                        faces[topIdx] = new PolyhedralFace(fTop.FaceId, fTop.OwnerCell, fTop.NeighborCell, remapped, Array.Empty<int[]>(), fTop.ExactPlane);
+                        var mutated = new PolyhedralMesh3(mesh.ScaleExponent, ev.ToArray(), dv.ToArray(), faces, mesh.Cells.ToArray());
+                        captured = mutated.ComputeMetrics();
+                        return mutated;
+                    }
+                };
+                Assert.False(mesher.Compute());
+                Assert.Equal(PolyhedralMesherStatus.TopologyError, mesher.Status);
+                Assert.NotNull(captured);
+                Assert.Equal(1, captured.InvalidFaceLoopCount);
+            }
+
+            AssertHookRejectsLoop(crossVerts, new[] { 0, 1, 2, 3, 4 });
+            AssertHookRejectsLoop(uTurnPos, new[] { 0, 1, 2, 3, 4, 5 });
+            AssertHookRejectsLoop(rayOverlapQ, new[] { 0, 1, 2, 3, 4, 0, 5, 6, 7, 8 });
+            AssertHookRejectsLoop(rayOverlapR, new[] { 0, 1, 2, 3, 0, 4, 5, 6, 7 });
+
+            // 5. SF4 Reflex pinch (kills N27 both in unit test and end-to-end DirectBRep solid):
+            //    270-degree reflex solid sector at (4, 4) paired with a 36.8-degree convex peninsula inside its 90-degree exterior wedge.
+            var reflexVerts = new[] {
+                Pt2(0, 0), Pt2(8, 0), Pt2(8, 4), Pt2(4, 4),
+                Pt2(4, 7), Pt2(6, 7), Pt2(8, 6), Pt2(8, 8), Pt2(0, 8)
+            };
+            Assert.True(PolyhedralMesh3.IsLoopWeaklySimpleExact(
+                reflexVerts, new[] { 0, 1, 2, 3, 4, 5, 3, 6, 7, 8 }, 0, 1, 1));
+
+            //    End-to-end 3D DirectBRep reflex-pinch solid:
+            //    Box [0,8]x[0,8]x[0,2] minus interior inverted pyramid touching z=2 at (4,4,2)-(4,7,2)-(6,7,2) (apex at (5,6,0.5))
+            //    minus right-wall wedge touching z=2 at (4,4,2)-(8,6,2)-(8,4,2) (bottom edge (8,4,0)-(8,6,0)).
+            //    The two cutouts meet ONLY at the single point (4,4,2) so every 3D edge is strictly 2-manifold, while
+            //    the merged z=2 top face forms a single weakly-simple loop with a 270-degree reflex pinch at (4,4,2).
+            var outerBox = MakeBox(new Vector3d(0, 0, 0), new Vector3d(8, 8, 2));
+
+            var pyrHole = new DMesh3();
+            int p0 = pyrHole.AppendVertex(new Vector3d(4, 4, 2));
+            int p1 = pyrHole.AppendVertex(new Vector3d(4, 7, 2));
+            int p2 = pyrHole.AppendVertex(new Vector3d(6, 7, 2));
+            int pApex = pyrHole.AppendVertex(new Vector3d(5, 6, 0.5));
+            // Outward normals on closed tetrahedron (top z=2 normal +Z: (p0, p2, p1) -> (2,3,0)x(0,3,0) = (0,0,+6))
+            pyrHole.AppendTriangle(p0, p2, p1);
+            pyrHole.AppendTriangle(p0, p1, pApex);
+            pyrHole.AppendTriangle(p1, p2, pApex);
+            pyrHole.AppendTriangle(p2, p0, pApex);
+
+            var wedgeNotch = new DMesh3();
+            int w0 = wedgeNotch.AppendVertex(new Vector3d(4, 4, 2));
+            int w1 = wedgeNotch.AppendVertex(new Vector3d(8, 4, 2));
+            int w2 = wedgeNotch.AppendVertex(new Vector3d(8, 6, 2));
+            int w3 = wedgeNotch.AppendVertex(new Vector3d(8, 4, 0));
+            int w4 = wedgeNotch.AppendVertex(new Vector3d(8, 6, 0));
+            // Outward normals on closed 5-vertex pyramid (apex w0, base rect on x=8: w1,w2,w4,w3)
+            wedgeNotch.AppendTriangle(w0, w1, w2); // top z=2 (+Z)
+            wedgeNotch.AppendTriangle(w1, w3, w4); // x=8 (+X)
+            wedgeNotch.AppendTriangle(w1, w4, w2); // x=8 (+X)
+            wedgeNotch.AppendTriangle(w0, w3, w1); // front sloped
+            wedgeNotch.AppendTriangle(w0, w2, w4); // back sloped
+            wedgeNotch.AppendTriangle(w0, w4, w3); // bottom sloped
+
+            var reflexDirect = new PolyhedralCutCellMesher(new[] { outerBox, pyrHole, wedgeNotch }) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = occ => (occ[0] > 0 && occ[1] == 0 && occ[2] == 0) ? 1 : 0,
+                CutMode = PolyhedralCutMode.DirectBRep,
+                MergeCoplanarFaces = true
+            };
+            Assert.True(reflexDirect.Compute(), reflexDirect.Error);
+            AssertConformalAndConserved("ReflexPinch/DirectBRep", reflexDirect, 1, 1e-13);
+            Assert.Equal(1, reflexDirect.Result.CellCount);
+            Assert.Equal(0, reflexDirect.Metrics.InvalidFaceLoopCount);
+            Assert.Equal(0, reflexDirect.Metrics.NonManifoldCellEdgeCount);
+            Assert.True(
+                reflexDirect.Result.Faces.Any(f => f.OuterLoop.Distinct().Count() < f.OuterLoop.Length),
+                "Expected merged z=2 face to form a weakly-simple loop with a repeated reflex-pinch vertex.");
+        }
     }
 }
