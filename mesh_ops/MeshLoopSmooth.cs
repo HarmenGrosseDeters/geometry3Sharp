@@ -47,13 +47,12 @@ namespace g3
                 return false;
 
             int NV = Loop.Vertices.Length;
-            if (NV < 3)
-                return true;
-
             for (int i = 0; i < NV; ++i) {
                 if (!Mesh.IsVertex(Loop.Vertices[i]))
                     return false;
             }
+            if (NV < 3)
+                return true;
 
             if (SmoothedPostions == null || SmoothedPostions.Length < NV)
                 SmoothedPostions = new Vector3d[NV];

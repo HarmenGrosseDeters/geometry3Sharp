@@ -135,6 +135,15 @@ namespace gs
                 || Loop0.Vertices.Length < 3 || Loop1.Vertices.Length < 3 || spans.Count == 0)
                 return false;
 
+            int N0 = Loop0.Vertices.Length;
+            int N1 = Loop1.Vertices.Length;
+            for (int si = 0; si < spans.Count; ++si) {
+                StitchSpan s = spans[si];
+                if (s.span0.a < 0 || s.span0.a >= N0 || s.span0.b < 0 || s.span0.b >= N0
+                    || s.span1.a < 0 || s.span1.a >= N1 || s.span1.b < 0 || s.span1.b >= N1)
+                    return false;
+            }
+
             int gid = Group.GetGroupID(Mesh);
             List<int> addedTris = new List<int>(Loop0.Vertices.Length + Loop1.Vertices.Length);
             bool all_ok = true;

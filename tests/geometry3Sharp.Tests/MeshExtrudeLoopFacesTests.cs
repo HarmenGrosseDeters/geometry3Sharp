@@ -85,13 +85,26 @@ namespace geometry3Sharp.Tests
 
             DMesh3 m = Invariance.Transformed(orig, s);
             EdgeLoop top = EdgeLoop.FromVertices(m, origTop.Vertices);
-            Vector3d step = s.ApplyDirection(Vector3d.AxisY) * (0.5 * s.Scale);
 
+            var refExtrude = new MeshExtrudeLoop(orig, origTop) { PositionF = (pos, n, i) => pos + 0.5 * Vector3d.AxisY };
+            Assert.True(refExtrude.Extrude());
+
+            Vector3d step = s.ApplyDirection(Vector3d.AxisY) * (0.5 * s.Scale);
             var extrude = new MeshExtrudeLoop(m, top) { PositionF = (pos, n, i) => pos + step };
             Assert.True(extrude.Extrude());
             Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
             Assert.True(extrude.NewLoop.CheckValidity(FailMode.ReturnOnly));
-            Assert.Equal(orig.TriangleCount + 2 * origTop.Vertices.Length, m.TriangleCount);
+            Assert.Equal(orig.TriangleCount, m.TriangleCount);
+
+            double tol = Math.Max(1e-12, 32 * s.Resolution(3.0));
+            for (int i = 0; i < origTop.Vertices.Length; ++i) {
+                Vector3d refPos = orig.GetVertex(refExtrude.NewLoop.Vertices[i]);
+                Vector3d gotPos = m.GetVertex(extrude.NewLoop.Vertices[i]);
+                if (s.IsExact)
+                    Assert.Equal(s.Apply(refPos), gotPos);
+                else
+                    Assert.True(s.Inverse(gotPos).Distance(refPos) <= tol, $"{name} vtx {i} err={s.Inverse(gotPos).Distance(refPos)}");
+            }
         }
 
         static DMesh3 CenterPatchBox(out int[] patch)
@@ -158,8 +171,15 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 orig = CenterPatchBox(out int[] patch);
+            orig.DiscardVertexNormals();
+
             DMesh3 m = Invariance.Transformed(orig, s);
             m.DiscardVertexNormals();
+
+            var refEx = new MeshExtrudeFaces(orig, patch) {
+                ExtrudedPositionF = (pos, n, vid) => pos + 0.4 * (Vector3d)n
+            };
+            Assert.True(refEx.Extrude());
 
             var ex = new MeshExtrudeFaces(m, patch) {
                 ExtrudedPositionF = (pos, n, vid) => pos + (0.4 * s.Scale) * (Vector3d)n
@@ -168,6 +188,19 @@ namespace geometry3Sharp.Tests
             Assert.False(ex.JoinIncomplete);
             Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
             Assert.True(m.IsClosed());
+            Assert.Equal(orig.VertexCount, m.VertexCount);
+            Assert.Equal(orig.TriangleCount, m.TriangleCount);
+
+            // Note: ExtrudedPositionF receives Vector3f normals (single precision), so tolerance accounts for float normal rounding.
+            double tol = Math.Max(1e-6, 64 * s.Resolution(3.0));
+            foreach (int vid in refEx.ExtrudeVertices) {
+                Vector3d refPos = orig.GetVertex(vid);
+                Vector3d gotPos = m.GetVertex(vid);
+                if (s.IsExact)
+                    Assert.Equal(s.Apply(refPos), gotPos);
+                else
+                    Assert.True(s.Inverse(gotPos).Distance(refPos) <= tol, $"{name} vid {vid} err={s.Inverse(gotPos).Distance(refPos)}");
+            }
         }
     }
 }

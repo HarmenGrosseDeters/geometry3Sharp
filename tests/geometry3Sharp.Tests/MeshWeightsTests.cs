@@ -217,5 +217,34 @@ namespace geometry3Sharp.Tests
             Assert.True(MathUtil.IsFinite(MeshWeights.VectorTanHalfAngle(a, -a)));
             Assert.Equal(0.0, MeshWeights.VectorTanHalfAngle(new Vector3d(double.NaN, 0, 0), a));
         }
+
+        [Fact]
+        public void MixedExponentCoordinates_DoNotFlushTinyComponentsToZero()
+        {
+            // B1 counterexample 1: right triangle with large shared x=1e151 and tiny z=1e-170.
+            var tri = new DMesh3();
+            int a = tri.AppendVertex(new Vector3d(1e151, 0, 0));
+            int b = tri.AppendVertex(new Vector3d(1e151, 1e100, 0));
+            int c = tri.AppendVertex(new Vector3d(1e151, 0, 1e-170));
+            tri.AppendTriangle(a, b, c);
+            double area = MeshWeights.VoronoiArea(tri, a);
+            Assert.True(MathUtil.IsFinite(area) && Math.Abs(area - 0.25e-70) / 0.25e-70 < 1e-12, $"expected 0.25e-70, got {area}");
+
+            // B1 counterexample 2: planar 1-ring at y=1e-200 with x around 1e151.
+            var ring = new DMesh3();
+            int v0 = ring.AppendVertex(new Vector3d(1e151, 1e-200, 0));
+            int[] rv = {
+                ring.AppendVertex(new Vector3d(1e151 + 1e140, 1e-200, 0)),
+                ring.AppendVertex(new Vector3d(1e151, 1e-200, 1e140)),
+                ring.AppendVertex(new Vector3d(1e151 - 1e140, 1e-200, 0)),
+                ring.AppendVertex(new Vector3d(1e151, 1e-200, -1e140)),
+            };
+            for (int i = 0; i < 4; ++i)
+                ring.AppendTriangle(v0, rv[i], rv[(i + 1) % 4]);
+
+            Assert.Equal(1e-200, MeshWeights.OneRingCentroid(ring, v0).y);
+            Assert.Equal(1e-200, MeshWeights.CotanCentroid(ring, v0).y);
+            Assert.Equal(1e-200, MeshWeights.MeanValueCentroid(ring, v0).y);
+        }
     }
 }

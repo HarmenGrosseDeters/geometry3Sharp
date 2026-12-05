@@ -152,27 +152,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal(refTopo.Spans.Length, topo.Spans.Length);
         }
 
-        [Fact]
-        public void MeshTopology_DegenerateAndNonFiniteTriangles_DoNotFabricateCreases_AndReuseUpdates()
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void MeshTopology_AllSimilarities_PreserveExactCreaseEdges(string name)
         {
-            // Flat 2x2 grid: zero interior creases. Adding a collinear sliver or NaN vertex must not fabricate creases.
-            DMesh3 flat = new GriddedRectGenerator() { Width = 2, Height = 2, EdgeVertices = 3 }.Generate().MakeDMesh();
-            var topo = new MeshTopology(flat) { CreaseAngle = 30 };
-            topo.Compute();
-            Assert.Empty(topo.CreaseEdges);
-            Assert.Equal(8, topo.BoundaryEdges.Count);
-            Assert.Single(topo.Loops);
+            Similarity s = Similarity.ByName(name);
+            DMesh3 unit = SubdividedBox(1.0);
+            var refTopo = new MeshTopology(unit) { CreaseAngle = 30 };
+            refTopo.Compute();
 
-            // Collapse one corner onto the midpoint of its opposite edge -> zero-area sliver on the flat sheet.
-            flat.SetVertex(0, 0.5 * (flat.GetVertex(1) + flat.GetVertex(3)));
+            DMesh3 transformed = Invariance.Transformed(unit, s);
+            var topo = new MeshTopology(transformed) { CreaseAngle = 30 };
             topo.Compute();
-            Assert.Empty(topo.CreaseEdges);
 
-            // Reuse after modifying a vertex to create a 90-degree crease along the middle.
+            Assert.Equal(refTopo.CreaseEdges.OrderBy(e => e).ToArray(), topo.CreaseEdges.OrderBy(e => e).ToArray());
+            Assert.Equal(refTopo.JunctionVertices.OrderBy(v => v).ToArray(), topo.JunctionVertices.OrderBy(v => v).ToArray());
+            Assert.Equal(refTopo.Spans.Length, topo.Spans.Length);
+        }
+
+        [Fact]
+        public void MeshTopology_NeedleCyclicPermutationsAndMixedExponent_DetectCreasesConsistently()
+        {
+            // B2 counterexample: right-angle needle (A,B,C) joined at 90 deg to a second triangle along A-B.
+            // All three cyclic permutations of (A,B,C) must yield the exact same normal and detect crease edge A-B.
+            Vector3d A = new Vector3d(0, 0, 0);
+            Vector3d B = new Vector3d(1, 0, 0);
+            Vector3d C = new Vector3d(0, 1e-13, 0);
+            Vector3d D = new Vector3d(0, 0, 1);
+
+            (int i0, int i1, int i2)[] perms = { (0, 1, 2), (1, 2, 0), (2, 0, 1) };
+            foreach (var p in perms) {
+                var m = new DMesh3();
+                int[] v = { m.AppendVertex(A), m.AppendVertex(B), m.AppendVertex(C), m.AppendVertex(D) };
+                m.AppendTriangle(v[p.i0], v[p.i1], v[p.i2]);
+                m.AppendTriangle(v[1], v[0], v[3]); // 90 deg across edge (0,1)
+                var topo = new MeshTopology(m) { CreaseAngle = 30 };
+                topo.Compute();
+                int shared = m.FindEdge(v[0], v[1]);
+                Assert.Contains(shared, topo.CreaseEdges);
+            }
+
+            // B1 mixed-exponent counterexample: shared x=1e151 with tiny z=1e-170 vs 90 deg neighbor.
+            var mix = new DMesh3();
+            int m0 = mix.AppendVertex(new Vector3d(1e151, 0, 0));
+            int m1 = mix.AppendVertex(new Vector3d(1e151, 1e100, 0));
+            int m2 = mix.AppendVertex(new Vector3d(1e151, 0, 1e-170));
+            int m3 = mix.AppendVertex(new Vector3d(1e151 + 1e100, 0, 0));
+            mix.AppendTriangle(m0, m1, m2);
+            mix.AppendTriangle(m1, m0, m3);
+            var mixTopo = new MeshTopology(mix) { CreaseAngle = 30 };
+            mixTopo.Compute();
+            Assert.Contains(mix.FindEdge(m0, m1), mixTopo.CreaseEdges);
+        }
+
+        [Fact]
+        public void MeshTopology_ReuseUpdatesAndNonFiniteTrianglesSkipWithoutFabricatingCreases()
+        {
+            // Reuse after modifying vertices to create a 90-degree crease along the middle of a 2x2 grid.
             DMesh3 bent = new GriddedRectGenerator() { Width = 2, Height = 2, EdgeVertices = 3 }.Generate().MakeDMesh();
             var reuseTopo = new MeshTopology(bent) { CreaseAngle = 30 };
             reuseTopo.Compute();
             Assert.Empty(reuseTopo.CreaseEdges);
+            Assert.Equal(8, reuseTopo.BoundaryEdges.Count);
+            Assert.Single(reuseTopo.Loops);
 
             foreach (int vid in bent.VertexIndices()) {
                 Vector3d p = bent.GetVertex(vid);
@@ -181,11 +223,22 @@ namespace geometry3Sharp.Tests
             }
             reuseTopo.Compute();
             Assert.Equal(2, reuseTopo.CreaseEdges.Count);
+            int[] originalCreases = reuseTopo.CreaseEdges.OrderBy(e => e).ToArray();
 
-            // Non-finite vertex must not crash or fabricate creases.
-            bent.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            // Inject NaN into a corner vertex away from the far crease edge: edges incident to a NaN triangle
+            // must NOT be fabricated as creases, while the unaffected crease edge remains detected.
+            int nanCorner = bent.VertexIndices().First(v => bent.GetVertex(v).x < -0.5 && bent.GetVertex(v).z < -0.5);
+            HashSet<int> nanTris = new HashSet<int>(bent.VtxTrianglesItr(nanCorner));
+            bent.SetVertex(nanCorner, new Vector3d(double.NaN, 0, 0));
             reuseTopo.Compute();
-            Assert.NotNull(reuseTopo.CreaseEdges);
+
+            foreach (int eid in reuseTopo.CreaseEdges) {
+                Index2i et = bent.GetEdgeT(eid);
+                Assert.False(nanTris.Contains(et.a) || nanTris.Contains(et.b),
+                    $"Edge {eid} adjacent to a non-finite triangle must not be classified as a crease");
+            }
+            // At least one crease edge not touching the NaN triangles must still be found.
+            Assert.Contains(originalCreases, eid => reuseTopo.CreaseEdges.Contains(eid));
         }
     }
 }

@@ -130,7 +130,10 @@ namespace gs
             double m = v.MaxAbs;
             if (m == 0 || !MathUtil.IsFinite(m))
                 return false;
-            if (m < 1e-290) {
+            if (m > 1e300) {
+                v *= 0.25;
+                m = v.MaxAbs;
+            } else if (m < 1e-290) {
                 v *= Pow2(1000);
                 m = v.MaxAbs;
             }
@@ -143,6 +146,9 @@ namespace gs
             return true;
         }
 
+        // Returns false only if any vertex of the triangle is non-finite.
+        // For finite collinear/degenerate slivers, sets normal = Vector3d.Zero (matching upstream GetTriNormal so
+        // crease chains across zero-area slivers on sharp CAD edges stay unbroken) and returns true.
         bool try_tri_normal(int tid, out Vector3d normal)
         {
             normal = Vector3d.Zero;
@@ -151,26 +157,58 @@ namespace gs
             if (!v0.IsFinite || !v1.IsFinite || !v2.IsFinite)
                 return false;
 
-            Vector3d e1, e2;
-            if (v0.MaxAbs > 1e150 || v1.MaxAbs > 1e150 || v2.MaxAbs > 1e150) {
-                double down = Pow2(-512);
-                Vector3d s0 = v0 * down, s1 = v1 * down, s2 = v2 * down;
-                e1 = s1 - s0;
-                e2 = s2 - s1;
+            Vector3d e01, e12, e20;
+            if (v0.MaxAbs > 1e300 || v1.MaxAbs > 1e300 || v2.MaxAbs > 1e300) {
+                Vector3d s0 = v0 * 0.25, s1 = v1 * 0.25, s2 = v2 * 0.25;
+                e01 = s1 - s0;
+                e12 = s2 - s1;
+                e20 = s0 - s2;
             } else {
-                e1 = v1 - v0;
-                e2 = v2 - v1;
+                e01 = v1 - v0;
+                e12 = v2 - v1;
+                e20 = v0 - v2;
             }
 
-            if (!try_unit(e1, out Vector3d u1) || !try_unit(e2, out Vector3d u2))
-                return false;
+            // Normalize all three edges by their common power-of-two scale to compare lengths without overflow/underflow.
+            double m = Math.Max(e01.MaxAbs, Math.Max(e12.MaxAbs, e20.MaxAbs));
+            if (m == 0 || !MathUtil.IsFinite(m))
+                return true;
+            if (m > 1e300) {
+                e01 *= 0.25; e12 *= 0.25; e20 *= 0.25;
+                m = Math.Max(e01.MaxAbs, Math.Max(e12.MaxAbs, e20.MaxAbs));
+            } else if (m < 1e-290) {
+                double lift = Pow2(1000);
+                e01 *= lift; e12 *= lift; e20 *= lift;
+                m = Math.Max(e01.MaxAbs, Math.Max(e12.MaxAbs, e20.MaxAbs));
+            }
+            int e = (int)((BitConverter.DoubleToInt64Bits(m) >> 52) & 0x7FFL) - 1023;
+            double inv = Pow2(-e);
+            double l01 = (e01 * inv).LengthSquared;
+            double l12 = (e12 * inv).LengthSquared;
+            double l20 = (e20 * inv).LengthSquared;
 
-            Vector3d cross = u1.Cross(u2);
-            // Reject near-collinear slivers so 1-ulp noise is not amplified into an arbitrary normal.
-            if (cross.MaxAbs <= 1e-12)
-                return false;
+            // Cross the two edges meeting at the vertex opposite the longest edge (largest included angle,
+            // cyclic-order-independent) so valid needles keep full precision regardless of vertex permutation.
+            Vector3d a, b;
+            if (l01 >= l12 && l01 >= l20) {
+                a = e12; b = e20;
+            } else if (l12 >= l01 && l12 >= l20) {
+                a = e20; b = e01;
+            } else {
+                a = e01; b = e12;
+            }
 
-            return try_unit(cross, out normal);
+            if (!try_unit(a, out Vector3d ua) || !try_unit(b, out Vector3d ub))
+                return true;
+
+            Vector3d cross = ua.Cross(ub);
+            // Rotation-invariant collinearity test so 1-ulp noise on slivers is not amplified to an arbitrary normal.
+            if (cross.LengthSquared <= 1e-24)
+                return true;
+
+            if (!try_unit(cross, out normal))
+                normal = Vector3d.Zero;
+            return true;
         }
 
         void find_crease_edges(double angle_tol)

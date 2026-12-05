@@ -38,7 +38,7 @@ namespace g3
 		}
 
 		// Scale-safe unit direction of (to - from) and exact length expressed as scaledLen * 2^exp2
-		// with scaledLen in [1, sqrt(3)]. Bit-for-bit invariant under 2^k scaling across the double range.
+		// with scaledLen in [1, 2*sqrt(3)). Bit-for-bit invariant under 2^k scaling across the double range.
 		static bool TryUnitDelta(Vector3d to, Vector3d from, out Vector3d unit, out double scaledLen, out int exp2)
 		{
 			unit = Vector3d.Zero;
@@ -49,10 +49,9 @@ namespace g3
 
 			Vector3d d;
 			int preShift = 0;
-			if (to.MaxAbs > 1e150 || from.MaxAbs > 1e150) {
-				double down = Pow2(-512);
-				d = (to * down) - (from * down);
-				preShift = 512;
+			if (to.MaxAbs > 1e300 || from.MaxAbs > 1e300) {
+				d = (to * 0.25) - (from * 0.25);
+				preShift = 2;
 			} else {
 				d = to - from;
 			}
@@ -86,7 +85,7 @@ namespace g3
 			if (!Vi.IsFinite)
 				return Vi;
 
-			bool useScale = Vi.MaxAbs > 1e150;
+			bool useScale = Vi.MaxAbs > 1e290;
 			Vector3d dSum = Vector3d.Zero;
 			int nCount = 0;
 			if (!useScale) {
@@ -94,7 +93,7 @@ namespace g3
 					Vector3d Vj = mesh.GetVertex(nbr);
 					if (!Vj.IsFinite)
 						return Vi;
-					if (Vj.MaxAbs > 1e150) {
+					if (Vj.MaxAbs > 1e290) {
 						useScale = true;
 						break;
 					}
@@ -103,8 +102,8 @@ namespace g3
 				}
 			}
 			if (useScale) {
-				double down = Pow2(-512);
-				double up = Pow2(512);
+				double down = Pow2(-32);
+				double up = Pow2(32);
 				Vector3d viScaled = Vi * down;
 				dSum = Vector3d.Zero;
 				nCount = 0;
@@ -137,20 +136,20 @@ namespace g3
 			if (!Vi.IsFinite)
 				return Vi;
 
-			bool useScale = Vi.MaxAbs > 1e140;
+			bool useScale = Vi.MaxAbs > 1e280;
 			if (!useScale) {
 				foreach ( int nbr in mesh.VtxVerticesItr(v_i) ) {
 					Vector3d Vj = mesh.GetVertex(nbr);
 					if (!Vj.IsFinite)
 						return Vi;
-					if (Vj.MaxAbs > 1e140) {
+					if (Vj.MaxAbs > 1e280) {
 						useScale = true;
 						break;
 					}
 				}
 			}
 
-			double down = useScale ? Pow2(-512) : 1.0;
+			double down = useScale ? Pow2(-48) : 1.0;
 			Vector3d viBase = useScale ? (Vi * down) : Vi;
 			Vector3d dSum = Vector3d.Zero;
 			double wSum = 0;
@@ -203,7 +202,7 @@ namespace g3
 			}
 			if ( bAborted || !MathUtil.IsFinite(wSum) || Math.Abs(wSum) < MathUtil.ZeroTolerance || !dSum.IsFinite )
 				return Vi;
-			Vector3d res = useScale ? ((viBase + dSum / wSum) * Pow2(512)) : (Vi + dSum / wSum);
+			Vector3d res = useScale ? ((viBase + dSum / wSum) * Pow2(48)) : (Vi + dSum / wSum);
 			return res.IsFinite ? res : Vi;
 		}
 
@@ -221,64 +220,46 @@ namespace g3
 				int ti = (t[0] == v_i) ? 0 : ( (t[1] == v_i) ? 1 : 2 );
 				Vector3d Vj = mesh.GetVertex( t[ (ti+1)%3 ] );
 				Vector3d Vk = mesh.GetVertex( t[ (ti+2)%3 ] );
-				if (!Vj.IsFinite || !Vk.IsFinite)
+
+				if (!TryUnitDelta(Vj, Vi, out Vector3d u1, out double len1, out int exp1) ||
+					!TryUnitDelta(Vk, Vi, out Vector3d u2, out double len2, out int exp2))
 					continue;
 
-				Vector3d e1, e2, e3;
-				int preShift = 0;
-				if (Vi.MaxAbs > 1e150 || Vj.MaxAbs > 1e150 || Vk.MaxAbs > 1e150) {
-					double down = Pow2(-512);
-					Vector3d si = Vi * down, sj = Vj * down, sk = Vk * down;
-					e1 = sj - si;
-					e2 = sk - si;
-					e3 = sk - sj;
-					preShift = 512;
-				} else {
-					e1 = Vj - Vi;
-					e2 = Vk - Vi;
-					e3 = Vk - Vj;
+				double sin_i = u1.Cross(u2).Length;
+				if (!(sin_i > 0) || !MathUtil.IsFinite(sin_i))
+					continue;
+
+				double cos_i = u1.Dot(u2);
+				double dblAreaMant = len1 * len2 * sin_i;
+				int areaExp = exp1 + exp2;
+
+				// Angle at j is obtuse iff r2*cos_i > r1; angle at k is obtuse iff r1*cos_i > r2.
+				double c1 = 0.0, c2 = 0.0;
+				bool obtuseAtI = cos_i < 0;
+				bool obtuseOther = false;
+				if (cos_i > 0) {
+					c1 = ScaleByPow2((len1 / len2) * cos_i, exp1 - exp2);
+					c2 = ScaleByPow2((len2 / len1) * cos_i, exp2 - exp1);
+					obtuseOther = !(c1 <= 1.0) || !(c2 <= 1.0);
 				}
-
-				double m = Math.Max(e1.MaxAbs, e2.MaxAbs);
-				if (m == 0 || !MathUtil.IsFinite(m))
-					continue;
-				if (m < 1e-290) {
-					double lift = Pow2(1000);
-					e1 *= lift; e2 *= lift; e3 *= lift;
-					preShift -= 1000;
-					m = Math.Max(e1.MaxAbs, e2.MaxAbs);
-				}
-
-				int e = ExactLog2(m);
-				double inv = Pow2(-e);
-				Vector3d u1 = e1 * inv;
-				Vector3d u2 = e2 * inv;
-				Vector3d u3 = e3 * inv;
-
-				double dblArea = u1.Cross(u2).Length;
-				if (!(dblArea > 0) || !MathUtil.IsFinite(dblArea))
-					continue;
-
-				double dot_i = u1.Dot(u2);
-				double dot_j = (-u1).Dot(u3);
-				double dot_k = u2.Dot(u3);
 
 				double scaledArea;
-				if (dot_i < 0 || dot_j < 0 || dot_k < 0) {
-					// Obtuse triangle: half area if obtuse at v_i, quarter area otherwise.
-					scaledArea = (dot_i < 0) ? (0.25 * dblArea) : (0.125 * dblArea);
+				if (obtuseAtI) {
+					scaledArea = 0.25 * dblAreaMant;
+				} else if (obtuseOther) {
+					scaledArea = 0.125 * dblAreaMant;
 				} else {
-					// Non-obtuse Voronoi region: (|e1|^2 * cot(k) + |e2|^2 * cot(j)) / 8.
-					scaledArea = (u1.LengthSquared * (dot_k / dblArea) + u2.LengthSquared * (dot_j / dblArea)) * 0.125;
+					// Factored non-obtuse Voronoi region: (r1*r2 / (8*sin_i)) * ((1 - c1) + (1 - c2)).
+					double bracket = (1.0 - c1) + (1.0 - c2);
+					scaledArea = (len1 * len2 / (8.0 * sin_i)) * bracket;
 					if (!MathUtil.IsFinite(scaledArea) || scaledArea < 0)
 						continue;
-					double triArea = 0.5 * dblArea;
-					if (scaledArea > triArea)
-						scaledArea = triArea;
+					double triAreaMant = 0.5 * dblAreaMant;
+					if (scaledArea > triAreaMant)
+						scaledArea = triAreaMant;
 				}
 
-				int totalExp = preShift + e;
-				double triContrib = ScaleByPow2(scaledArea, 2 * totalExp);
+				double triContrib = ScaleByPow2(scaledArea, areaExp);
 				if (MathUtil.IsFinite(triContrib))
 					areaSum += triContrib;
 			}
@@ -355,10 +336,10 @@ namespace g3
 				return Vi;
 
 			Vector3d res;
-			if (Vi.MaxAbs > 1e150 || minExp > 500) {
-				double down = Pow2(-512);
-				Vector3d scaled = (Vi * down) + ScaleByPow2(ratio, minExp - 512);
-				res = scaled * Pow2(512);
+			if (Vi.MaxAbs > 1e300 || minExp > 1000) {
+				double down = Pow2(-4);
+				Vector3d scaled = (Vi * down) + ScaleByPow2(ratio, minExp - 4);
+				res = scaled * Pow2(4);
 			} else {
 				res = Vi + ScaleByPow2(ratio, minExp);
 			}

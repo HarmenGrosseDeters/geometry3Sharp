@@ -131,5 +131,33 @@ namespace geometry3Sharp.Tests
                         $"{name} vid {vid} err={s.Inverse(actual).Distance(orig.GetVertex(vid))} tol={tol}");
             }
         }
+
+        [Fact]
+        public void RepeatedRuns_AreBitIdentical()
+        {
+            var (baseMesh, baseLoop) = ZigZagCylinder(64);
+            Vector3d[] reference = null;
+
+            for (int run = 0; run < 8; ++run) {
+                DMesh3 m = new DMesh3(baseMesh);
+                EdgeLoop loop = EdgeLoop.FromVertices(m, baseLoop.Vertices);
+                Assert.True(new MeshLoopSmooth(m, loop) { Alpha = 0.4, Rounds = 12 }.Smooth());
+                Vector3d[] cur = loop.Vertices.Select(v => m.GetVertex(v)).ToArray();
+                if (reference == null)
+                    reference = cur;
+                else
+                    Assert.Equal(reference, cur);
+            }
+        }
+
+        [Fact]
+        public void TinyLoopWithInvalidVertex_ReturnsFalse()
+        {
+            var (m, _) = ZigZagCylinder(6);
+            var badTiny = new EdgeLoop(m, new[] { 999999 }, Array.Empty<int>(), false);
+            var smoother = new MeshLoopSmooth(m, badTiny);
+            Assert.NotEqual(ValidationStatus.Ok, smoother.Validate());
+            Assert.False(smoother.Smooth());
+        }
     }
 }

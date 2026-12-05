@@ -152,5 +152,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(orig.TriangleCount + 8 + 12, m.TriangleCount);
             Assert.Equal(2, new MeshBoundaryLoops(m).Count);
         }
+
+        [Fact]
+        public void Stitch_MutatedShorterLoopAfterCorrespondences_ReturnsFalseCleanly()
+        {
+            var (mesh, l0, l1) = TwoCollars(8, 12);
+            var st = new MeshStitchLoops(mesh, l0, l1);
+            st.AddKnownCorrespondences(
+                new[] { l0.Vertices[5], l0.Vertices[7] },
+                new[] { l1.Vertices[6], l1.Vertices[10] });
+
+            // Replace Loop0 with a shorter loop so previously computed span indices [5, 7] are out of range.
+            st.Loop0 = new EdgeLoop(mesh, l0.Vertices.Take(3).ToArray(), l0.Edges.Take(3).ToArray(), false);
+            int triBefore = mesh.TriangleCount;
+            Assert.False(st.Stitch());
+            Assert.Equal(triBefore, mesh.TriangleCount);
+        }
     }
 }
