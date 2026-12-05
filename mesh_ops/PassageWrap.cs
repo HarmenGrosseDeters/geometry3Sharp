@@ -317,9 +317,12 @@ namespace gs
             if (MaxAlphaLimit > 0)
                 bound = Math.Min(bound, MaxAlphaLimit);
             BoundAlpha = bound;
-            // The wrap cannot hold more triangles than its Steiner cap allows: a closed surface with V vertices has about 2 V triangles
-            // (Euler), so MeshAlphaWrap.MaxSteinerPoints vertices give 2 * MaxSteinerPoints triangles; the estimate overestimates closed solids by about 2x, so the limit is 4 * MaxSteinerPoints. A pin whose estimate is above that
-            // would run until the cap (or forever without CancelF), so it is refused here, whatever MaxTriangles is.
+            // The wrap cannot hold more triangles than its Steiner cap allows: the result's vertices are among the Delaunay points it
+            // inserted (at most MeshAlphaWrap.MaxSteinerPoints), and a closed surface with V vertices has about 2 V triangles (Euler), so
+            // a finished wrap has at most about 2 * MaxSteinerPoints. The estimate overestimates by up to about 3.6x (measured), so the
+            // limit 4 * MaxSteinerPoints can refuse a wrap of more than about 1.1 * MaxSteinerPoints triangles that would likely have
+            // ended at the cap too (its interior Delaunay points count against it as well), after minutes. A pin whose estimate is above it would run until the cap (or forever
+            // without CancelF), so it is refused here, whatever MaxTriangles is.
             double steinerTriangles = 4.0 * new MeshAlphaWrap((DMesh3)null).MaxSteinerPoints;
             double budget = MaxTriangles > 0 ? Math.Min((double)MaxTriangles, steinerTriangles) : steinerTriangles;
             EstimatedTriangles = estimate(bound, MaxTriangles > 0);
