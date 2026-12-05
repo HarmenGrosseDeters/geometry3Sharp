@@ -25,7 +25,7 @@ if (!free.Ok)
 - **Automatic frame (`ClipperFrame`):** each call maps inputs to an integer grid centered at their bounds center with a power-of-two scale (`PrecisionBits = 40` by default, giving ~`1e-12 * extent` spacing).
 - **UTM / large-coordinate clamp:** the grid is never finer than world-coordinate `double` spacing: `max(2^(e - PrecisionBits), 2^(E - 53))` (for half-extent + margin `<= 2^e` and largest coordinate `< 2^E`). Beyond ~`8192 * extent` from the origin (e.g., a 2 m design at UTM coordinates, ~1 nm grid), result vertices map back to exact grid points without sub-ULP slivers.
 - **Scale invariance & fixed grids:** power-of-two input scaling produces bit-identical scaled results. Pass `Clipper2Options.Frame` to use a fixed grid (e.g., `Scale = 1000` for mm on meter coordinates).
-- **Rounding & precision limits:** features narrower than ~1–2 integer grid units can vanish under fixed-grid rounding, and rare ill-conditioned inputs at the 40-bit default can produce zero-signed-area rings because Clipper2 computes line-intersection products in `double` (adjustable via `Clipper2Options.PrecisionBits`, e.g., `30`). See [CLIPPER2_PRECISION_ANALYSIS_2026-11.md](../../docs/research/CLIPPER2_PRECISION_ANALYSIS_2026-11.md) for the full `#955` precision diagnosis and integer reproducers.
+- **Rounding & precision limits:** features narrower than ~1–2 integer grid units can vanish under fixed-grid rounding, and rare ill-conditioned inputs at the 40-bit default can produce zero-signed-area rings because Clipper2 computes line-intersection products in `double` (adjustable via `Clipper2Options.PrecisionBits`, e.g., `30`). See [CLIPPER2_PRECISION_ANALYSIS_2026-11.md](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/research/CLIPPER2_PRECISION_ANALYSIS_2026-11.md) for the full `#955` precision diagnosis and integer reproducers.
 
 ## Vendored Engine & Dependencies
 
@@ -39,5 +39,5 @@ if (!free.Ok)
 
 ## Further Reading
 
-- [2D Polygon Booleans & Offsets guide](../../docs/guides/meshing-2d-and-tet.md#2d-polygon-booleans--offsets-geometry3sharpclipper2) and [Operations Index](../../docs/OPERATIONS.md#2d-polygon-booleans-and-offsets-optional-package).
-- [Clipper2 Precision & Fuzz-Campaign Analysis](../../docs/research/CLIPPER2_PRECISION_ANALYSIS_2026-11.md) (`#756`, `#949`, `#955`).
+- [2D Polygon Booleans & Offsets guide](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/guides/meshing-2d-and-tet.md#2d-polygon-booleans--offsets-geometry3sharpclipper2) and [Operations Index](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/OPERATIONS.md#2d-polygon-booleans-and-offsets-optional-package).
+- [Clipper2 Precision & Fuzz-Campaign Analysis](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/research/CLIPPER2_PRECISION_ANALYSIS_2026-11.md) (`#756`, `#949`, `#955`).
