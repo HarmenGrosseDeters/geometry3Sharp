@@ -845,6 +845,344 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ParallelStage5_Step4Step6AndPasses2ABC_SerialEqualsParallel_BitIdentical()
+        {
+            // Case 1: 4x5 touching FineBoxes (n = 3, interior flat edges at y = iy + 0.5; 20 > 8 -> certInputTree != null)
+            // + shifted slab (n = 6, interior vertices at (ix + 0.75, iy + 0.5) landing strictly on those flat edges;
+            // 20 + 16 = 36 Pass 2C tasks across 2 chunks) -> exercises all 5 Stage 5 parallel passes including
+            // certInputTree != null edge hits in run_pass2c_parallel.
+            var gridInputs = new List<DMesh3>(21);
+            for (int ix = 0; ix < 4; ++ix)
+                for (int iy = 0; iy < 5; ++iy)
+                    gridInputs.Add(FineBox(ix, iy, 0, ix + 1, iy + 1, 1, 3));
+            gridInputs.Add(FineBox(-0.25, -0.5, 1, 4.75, 4.5, 2, 6));
+
+            // Case 2: Large certified FineBox pierced by a fine sphere -> exercises run_tri_plane_walks_parallel (> 16 tasks).
+            DMesh3 baseBox = FineBox(0, 0, 0, 4, 4, 2, 6);
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube() { Radius = 1.2, EdgeVertices = 6 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(sphere, new Vector3d(2.0, 2.0, 2.0));
+            var triWalkInputs = new List<DMesh3> { baseBox, sphere };
+
+            // Case 3: Finely subdivided overlapping FineBoxes (n = 7, offset) -> exercises Pass 2A/2B/2C with many interior vertices.
+            DMesh3 fineA = FineBox(0, 0, 0, 4, 4, 2, 7);
+            DMesh3 fineB = FineBox(0.25, 0.25, 0, 4.25, 4.25, 2, 7);
+            var pass2cInputs = new List<DMesh3> { fineA, fineB };
+
+            var cases = new (string name, List<DMesh3> inputs, bool expectActive)[] {
+                ("4x4 grid + slab", gridInputs, true),
+                ("box + sphere tri-plane walks", triWalkInputs, false),
+                ("fine offset boxes Pass 2A-2C", pass2cInputs, true)
+            };
+
+            foreach (var c in cases) {
+                var par = new ExactMeshBoolean(c.inputs, Ops.Union) {
+                    RegionClipping = true,
+                    ArrangementLinearCoplanarPairs = true
+                };
+                Assert.True(par.Compute(), $"{c.name} parallel: {par.Error}");
+                Assert.True(par.Arrangement.UsedLinearCoplanarPairs, $"{c.name}: expected linear coplanar pairs");
+                Assert.True(par.Arrangement.Stage5ParallelDispatches > 0, $"{c.name}: expected >= 1 parallel Stage 5 dispatch");
+                if (c.expectActive)
+                    Assert.True(par.Arrangement.HasActiveCoplanarPlanes, $"{c.name}: expected active coplanar planes");
+                ResultChecks.AssertClean(par.Result);
+                string hPar = MeshHash(par.Result);
+                int candPar = par.Arrangement.CandidatePairs;
+                int interPar = par.Arrangement.IntersectingPairs;
+                int selfPar = par.Arrangement.SelfIntersectingPairs;
+                int dispPar = par.Arrangement.Stage5ParallelDispatches;
+                bool activePar = par.Arrangement.HasActiveCoplanarPlanes;
+
+                // Reuse check on the same ExactMeshBoolean instance (mesh, flags, and counters).
+                Assert.True(par.Compute(), $"{c.name} reuse: {par.Error}");
+                Assert.Equal(hPar, MeshHash(par.Result));
+                Assert.True(par.Arrangement.UsedLinearCoplanarPairs);
+                Assert.Equal(activePar, par.Arrangement.HasActiveCoplanarPlanes);
+                Assert.Equal(candPar, par.Arrangement.CandidatePairs);
+                Assert.Equal(interPar, par.Arrangement.IntersectingPairs);
+                Assert.Equal(selfPar, par.Arrangement.SelfIntersectingPairs);
+                Assert.Equal(dispPar, par.Arrangement.Stage5ParallelDispatches);
+
+                // Legacy comparison: Stage 5 parallel must match legacy bit for bit (mesh and self-intersection count).
+                var leg = new ExactMeshBoolean(c.inputs, Ops.Union) {
+                    RegionClipping = true,
+                    ArrangementLinearCoplanarPairs = false
+                };
+                Assert.True(leg.Compute(), $"{c.name} legacy: {leg.Error}");
+                Assert.Equal(MeshHash(leg.Result), hPar);
+                Assert.Equal(leg.Arrangement.Output.Count, par.Arrangement.Output.Count);
+                Assert.Equal(leg.Arrangement.SelfIntersectingPairs, selfPar);
+                Assert.Equal(0, leg.Arrangement.Stage5ParallelDispatches);
+
+                // Serial, reversed-order, and seeded-permutation order checks must match parallel bit for bit.
+                bool prevSerial = gParallel.SerialOnThisThread;
+                int prevOrder = gParallel.SerialOrderOnThisThread;
+                try {
+                    foreach (int order in new[] { 0, -1, 1, 2 }) {
+                        gParallel.SerialOnThisThread = true;
+                        gParallel.SerialOrderOnThisThread = order;
+                        var ser = new ExactMeshBoolean(c.inputs, Ops.Union) {
+                            RegionClipping = true,
+                            ArrangementLinearCoplanarPairs = true
+                        };
+                        Assert.True(ser.Compute(), $"{c.name} serial(order={order}): {ser.Error}");
+                        Assert.True(ser.Arrangement.UsedLinearCoplanarPairs);
+                        Assert.Equal(hPar, MeshHash(ser.Result));
+                        Assert.Equal(candPar, ser.Arrangement.CandidatePairs);
+                        Assert.Equal(interPar, ser.Arrangement.IntersectingPairs);
+                        Assert.Equal(selfPar, ser.Arrangement.SelfIntersectingPairs);
+                        Assert.Equal(dispPar, ser.Arrangement.Stage5ParallelDispatches);
+                    }
+                } finally {
+                    gParallel.SerialOrderOnThisThread = prevOrder;
+                    gParallel.SerialOnThisThread = prevSerial;
+                }
+            }
+        }
+
+        static string ArrangementHash(ExactMeshArrangement arr)
+        {
+            if (arr == null)
+                return "null";
+            var exactCache = new Dictionary<int, byte[]>();
+            byte[] EncodePoint(int pid)
+            {
+                if (exactCache.TryGetValue(pid, out byte[] cached))
+                    return cached;
+                ExactPoint3 p = arr.Exact(pid);
+                byte[] bx = p.X.ToByteArray();
+                byte[] by = p.Y.ToByteArray();
+                byte[] bz = p.Z.ToByteArray();
+                byte[] bw = p.W.ToByteArray();
+                var bytes = new byte[16 + bx.Length + by.Length + bz.Length + bw.Length];
+                int off = 0;
+                void WritePart(byte[] part)
+                {
+                    int len = part.Length;
+                    bytes[off++] = (byte)len;
+                    bytes[off++] = (byte)(len >> 8);
+                    bytes[off++] = (byte)(len >> 16);
+                    bytes[off++] = (byte)(len >> 24);
+                    Buffer.BlockCopy(part, 0, bytes, off, len);
+                    off += len;
+                }
+                WritePart(bx); WritePart(by); WritePart(bz); WritePart(bw);
+                exactCache[pid] = bytes;
+                return bytes;
+            }
+
+            using (var sha = SHA256.Create()) {
+                var buf = new List<byte>(arr.Output.Count * 48 + 16);
+                void PutInt(int v)
+                {
+                    buf.Add((byte)v); buf.Add((byte)(v >> 8)); buf.Add((byte)(v >> 16)); buf.Add((byte)(v >> 24));
+                }
+                PutInt(arr.ScaleExp);
+                PutInt(arr.Output.Count);
+                for (int i = 0; i < arr.Output.Count; ++i) {
+                    var o = arr.Output[i];
+                    PutInt(o.Mesh);
+                    PutInt(o.Source);
+                    buf.AddRange(EncodePoint(o.A));
+                    buf.AddRange(EncodePoint(o.B));
+                    buf.AddRange(EncodePoint(o.C));
+                }
+                byte[] hash = sha.ComputeHash(buf.ToArray());
+                return BitConverter.ToString(hash).Replace("-", "");
+            }
+        }
+
+        [Fact]
+        public void ParallelStage5_ExtendedBranches_SelfNonEmbIsolatedAndReuse()
+        {
+            // (a) Self-intersections in multi-chunk parallel run_tri_plane_walks_parallel and run_plane_plane_walks_parallel:
+            // one mesh containing two overlapping subdivided boxes + a piercing sphere (sameMesh == true, Self > 0, wPlane >= 0).
+            DMesh3 selfMesh = FineBox(0, 0, 0, 4, 4, 2, 5);
+            MeshEditor.Append(selfMesh, FineBox(1, 1, 0.5, 3, 3, 2.5, 5));
+            DMesh3 sp = new Sphere3Generator_NormalizedCube() { Radius = 1.1, EdgeVertices = 5 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(sp, new Vector3d(2.0, 2.0, 2.0));
+            MeshEditor.Append(selfMesh, sp);
+
+            var arrSelfPar = new ExactMeshArrangement(new List<DMesh3> { selfMesh }) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true
+            };
+            arrSelfPar.Compute();
+            Assert.True(arrSelfPar.UsedLinearCoplanarPairs);
+            Assert.True(arrSelfPar.Stage5ParallelDispatches > 0);
+            Assert.True(arrSelfPar.SelfIntersectingPairs > 0);
+            string hSelfPar = ArrangementHash(arrSelfPar);
+
+            var arrSelfLeg = new ExactMeshArrangement(new List<DMesh3> { selfMesh }) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false
+            };
+            arrSelfLeg.Compute();
+            Assert.Equal(arrSelfLeg.SelfIntersectingPairs, arrSelfPar.SelfIntersectingPairs);
+            Assert.Equal(arrSelfLeg.Output.Count, arrSelfPar.Output.Count);
+            Assert.Equal(ArrangementHash(arrSelfLeg), hSelfPar);
+
+            // (b) S_nonemb(p) (nonEmbInputTree != null) in multi-chunk parallel Passes 2A-2C:
+            // two fine offset boxes sharing z = 2 (many real segments & Pass 2C vertices) plus a third mesh with two
+            // overlapping coplanar triangles at z = 2 (fails CertifyEmbedding -> lands in S_nonemb(p)).
+            DMesh3 fineA = FineBox(0, 0, 0, 4, 4, 2, 7);
+            DMesh3 fineB = FineBox(0.25, 0.25, 0, 4.25, 4.25, 2, 7);
+            DMesh3 nonEmb = FineBox(1, 1, 2, 3, 3, 3, 2);
+            // Add an overlapping coplanar triangle on z = 2 inside nonEmb so its z = 2 entry is non-embedded.
+            int nv0 = nonEmb.AppendVertex(new Vector3d(1.2, 1.2, 2.0));
+            int nv1 = nonEmb.AppendVertex(new Vector3d(2.8, 1.2, 2.0));
+            int nv2 = nonEmb.AppendVertex(new Vector3d(1.2, 2.8, 2.0));
+            nonEmb.AppendTriangle(nv0, nv1, nv2);
+            var nonEmbInputs = new List<DMesh3> { fineA, fineB, nonEmb };
+
+            var nonEmbPar = new ExactMeshBoolean(nonEmbInputs, Ops.Union) {
+                AllowOpenMeshes = true, RegionClipping = true, ArrangementLinearCoplanarPairs = true
+            };
+            Assert.True(nonEmbPar.Compute(), nonEmbPar.Error);
+            Assert.True(nonEmbPar.Arrangement.UsedLinearCoplanarPairs);
+            Assert.True(nonEmbPar.Arrangement.HasActiveCoplanarPlanes);
+            Assert.True(nonEmbPar.Arrangement.Stage5ParallelDispatches > 0);
+            string hNonEmb = MeshHash(nonEmbPar.Result);
+
+            var nonEmbLeg = new ExactMeshBoolean(nonEmbInputs, Ops.Union) {
+                AllowOpenMeshes = true, RegionClipping = true, ArrangementLinearCoplanarPairs = false
+            };
+            Assert.True(nonEmbLeg.Compute(), nonEmbLeg.Error);
+            Assert.Equal(MeshHash(nonEmbLeg.Result), hNonEmb);
+
+            // (c) Isolated == true in parallel certify_plane_entries_parallel (>= 4 disjoint single-plane sheets).
+            var isoInputs = new List<DMesh3>();
+            for (int k = 0; k < 8; ++k) {
+                DMesh3 sheet = new DMesh3();
+                int gx = 4;
+                int[,] vid = new int[gx, gx];
+                for (int i = 0; i < gx; ++i)
+                    for (int j = 0; j < gx; ++j)
+                        vid[i, j] = sheet.AppendVertex(new Vector3d(i, j, k * 2.0));
+                for (int i = 0; i < gx - 1; ++i)
+                    for (int j = 0; j < gx - 1; ++j) {
+                        sheet.AppendTriangle(vid[i, j], vid[i + 1, j], vid[i + 1, j + 1]);
+                        sheet.AppendTriangle(vid[i, j], vid[i + 1, j + 1], vid[i, j + 1]);
+                    }
+                isoInputs.Add(sheet);
+            }
+            var arrIso = new ExactMeshArrangement(isoInputs) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true
+            };
+            arrIso.Compute();
+            Assert.True(arrIso.UsedLinearCoplanarPairs);
+            Assert.True(arrIso.Stage5ParallelDispatches > 0);
+            Assert.Equal(0, arrIso.IntersectingPairs);
+            Assert.Equal(0, arrIso.SelfIntersectingPairs);
+            Assert.Equal(8 * 2 * 3 * 3, arrIso.Output.Count);
+
+            var arrIsoLeg = new ExactMeshArrangement(isoInputs) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false
+            };
+            arrIsoLeg.Compute();
+            Assert.Equal(arrIsoLeg.Output.Count, arrIso.Output.Count);
+            Assert.Equal(ArrangementHash(arrIsoLeg), ArrangementHash(arrIso));
+
+            // (d) A -> B reuse and LinearCoplanarPairs toggle reset on the same ExactMeshArrangement instance.
+            arrIso.Meshes = new List<DMesh3> { selfMesh };
+            arrIso.Compute();
+            Assert.Equal(arrSelfPar.SelfIntersectingPairs, arrIso.SelfIntersectingPairs);
+            Assert.Equal(arrSelfPar.Output.Count, arrIso.Output.Count);
+            Assert.Equal(arrSelfPar.Stage5ParallelDispatches, arrIso.Stage5ParallelDispatches);
+            Assert.Equal(hSelfPar, ArrangementHash(arrIso));
+
+            arrIso.LinearCoplanarPairs = false;
+            arrIso.Compute();
+            Assert.False(arrIso.UsedLinearCoplanarPairs);
+            Assert.Equal(0, arrIso.Stage5ParallelDispatches);
+            Assert.Equal(hSelfPar, ArrangementHash(arrIso));
+
+            // Serial order adversary { 0, -1, 1 } on self-intersecting and S_nonemb cases.
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            try {
+                foreach (int order in new[] { 0, -1, 1 }) {
+                    gParallel.SerialOnThisThread = true;
+                    gParallel.SerialOrderOnThisThread = order;
+                    var sSelf = new ExactMeshArrangement(new List<DMesh3> { selfMesh }) {
+                        SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true
+                    };
+                    sSelf.Compute();
+                    Assert.Equal(arrSelfPar.SelfIntersectingPairs, sSelf.SelfIntersectingPairs);
+                    Assert.Equal(arrSelfPar.IntersectingPairs, sSelf.IntersectingPairs);
+                    Assert.Equal(arrSelfPar.Output.Count, sSelf.Output.Count);
+                    Assert.Equal(hSelfPar, ArrangementHash(sSelf));
+
+                    var sNonEmb = new ExactMeshBoolean(nonEmbInputs, Ops.Union) {
+                        AllowOpenMeshes = true, RegionClipping = true, ArrangementLinearCoplanarPairs = true
+                    };
+                    Assert.True(sNonEmb.Compute(), sNonEmb.Error);
+                    Assert.Equal(hNonEmb, MeshHash(sNonEmb.Result));
+                }
+            } finally {
+                gParallel.SerialOrderOnThisThread = prevOrder;
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+        }
+
+        [Fact]
+        public void ParallelStage5_SimilarityAll_ReachesMultiChunkParallelDispatches()
+        {
+            // Two offset subdivided boxes sharing z = 0 and z = 2 (n = 5: 12 Step 4 cert entries + multi-chunk
+            // plane-plane walks + multi-chunk Passes 2A-2C) exercised across all Similarity.All() frames plus
+            // z-axis rotations that preserve horizontal coplanarity.
+            DMesh3 a0 = FineBox(0, 0, 0, 4, 4, 2, 5);
+            DMesh3 b0 = FineBox(0.25, 0.25, 0, 4.25, 4.25, 2, 5);
+
+            var frames = Similarity.All()
+                .Append(Similarity.RotatedZ)
+                .Append(Similarity.RotatedZUtmMillimetre)
+                .ToList();
+
+            string identityHash = null;
+            int multiChunkFrames = 0;
+            int exactScaledChecked = 0;
+            foreach (Similarity s in frames) {
+                DMesh3 a = Invariance.Transformed(a0, s);
+                DMesh3 b = Invariance.Transformed(b0, s);
+                bool mustUseLinear = !s.IsRotated || s == Similarity.RotatedZ || s == Similarity.RotatedZUtmMillimetre;
+
+                var par = new ExactMeshBoolean(new List<DMesh3> { a, b }, Ops.Union) {
+                    RegionClipping = true,
+                    ArrangementLinearCoplanarPairs = true
+                };
+                Assert.True(par.Compute(), $"{s.Name} parallel: {par.Error}");
+                ResultChecks.AssertClean(par.Result);
+                string hPar = MeshHash(par.Result);
+
+                if (mustUseLinear) {
+                    Assert.True(par.Arrangement.UsedLinearCoplanarPairs, $"{s.Name}: expected linear coplanar pairs");
+                    Assert.True(par.Arrangement.HasActiveCoplanarPlanes, $"{s.Name}: expected active coplanar planes");
+                    // Step 4 (>= 4 cert jobs) plus at least one multi-chunk Stage 5 pass (nChunks > 1).
+                    Assert.True(par.Arrangement.Stage5ParallelDispatches >= 2,
+                        $"{s.Name}: expected >= 2 Stage 5 parallel dispatches, got {par.Arrangement.Stage5ParallelDispatches}");
+                    multiChunkFrames++;
+                }
+
+                var leg = new ExactMeshBoolean(new List<DMesh3> { a, b }, Ops.Union) {
+                    RegionClipping = true,
+                    ArrangementLinearCoplanarPairs = false
+                };
+                Assert.True(leg.Compute(), $"{s.Name} legacy: {leg.Error}");
+                Assert.Equal(MeshHash(leg.Result), hPar);
+
+                if (s == Similarity.Identity) {
+                    identityHash = hPar;
+                } else if (s.IsExact) {
+                    DMesh3 mappedBack = Invariance.MappedBack(par.Result, s);
+                    Assert.Equal(identityHash, MeshHash(mappedBack));
+                    exactScaledChecked++;
+                }
+            }
+
+            Assert.NotNull(identityHash);
+            Assert.True(multiChunkFrames >= 8, $"expected >= 8 similarity frames to hit multi-chunk parallel Stage 5, got {multiChunkFrames}");
+            Assert.True(exactScaledChecked >= 2, $"expected >= 2 non-identity 2^k scale frames, got {exactScaledChecked}");
+        }
+
+        [Fact]
         public void IndirectCentroid_ZeroAddedPoints_FiltersOff_SimilarityReuseAndDeterminism()
         {
             DMesh3 a0 = FineBox(0, 0, 0, 3, 3, 2, 3);

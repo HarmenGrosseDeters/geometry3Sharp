@@ -2225,6 +2225,8 @@ namespace g3
     /// </summary>
     internal sealed class CoplanarWalkScratch
     {
+        // Internal (rather than private) so tests can exercise Stamp wraparound; production callers treat the stamp
+        // arrays as opaque, read walk results from VisitedList / Events, and own one instance per thread.
         internal int[] TriStamp = new int[0];
         internal int[] EdgeStamp = new int[0];
         internal int[] VertStamp = new int[0];
@@ -2285,8 +2287,9 @@ namespace g3
     /// Closed-set walks of a segment, a point or a line through one certified (m, Pi) (spec: COPLANAR_REGION_CLIPPING.md 10.4,
     /// "Commit 2a addendum"): trapezoidal-map location of the endpoints, boundary-tree seeds, triangle steps across 2-triangle
     /// edges (each edge classified at most once per walk) and O(log deg(v)) vertex steps through the sorted angular fans.
-    /// Read-only after construction (walks keep their state local, so concurrent walks are safe). Uses only CanonicalOrient
-    /// and LexCompare (no new predicate, no error bound).
+    /// Read-only after construction: concurrent walks are safe when each thread uses its own <see cref="CoplanarWalkScratch"/>
+    /// instance (the convenience overloads allocate one per call). Uses only CanonicalOrient and LexCompare (no new predicate,
+    /// no error bound).
     /// </summary>
     internal sealed class CoplanarRegionIndex
     {
@@ -2460,6 +2463,7 @@ namespace g3
         /// <summary>
         /// Walk of the closed segment [a, b] into caller-owned <paramref name="scratch"/> (results in
         /// <c>scratch.VisitedList</c> and, when <paramref name="needVertexEvents"/> is true, <c>scratch.Events</c>).
+        /// Safe for concurrent calls when each thread supplies its own <see cref="CoplanarWalkScratch"/> instance.
         /// </summary>
         public void WalkSegmentInto(int a, int b, in AxisAlignedBox3d queryBox, CoplanarWalkScratch scratch, bool needVertexEvents)
         {
