@@ -1,6 +1,6 @@
 # Plan: `SolidBooleanPipeline.Verification` v2 & Internal Certificate Hygiene (Phase 1 — 1A + 1B)
 
-- **Umbrella study:** [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) (Area 1)
+- **Umbrella study:** [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) (Area 1)
 - **Kind:** Phase 1 — ready to start (no pre-implementation spike needed)
 - **Tier:** S (1A test-only hygiene) + M/L (1B `SolidBooleanPipeline.Verification` v2: touches `mesh_ops/ExactMeshBoolean.cs` and adds a sound `ExactInterval` enclosure for `ExactQuantities`, so it triggers the incremental mutation gate and a bounds review per `AGENTS.md`)
 - **Plan status:** draft, 2026-11-28 (Berlin); PR #1760 (open, 2026-11-29) implements it.
@@ -9,9 +9,9 @@
 
 - `SolidBooleanPipeline.Verification` (`#1488`) currently supports `NoInventedSurface` (sampled distance from result to inputs) and `RoundingVolume` (double-precision `RoundingVolumeBefore` vs. `RoundingVolumeAfter` with per-part thin-component exclusion).
 - The internal test-only certifying checker (`tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs`, `CertificateFile.cs`) works as an internal QA/fuzz oracle, but:
-  1. `CertificateFile` has no `RegionClipping` bit (so region-clipped results after `#1744` cannot round-trip stand-alone; [COPLANAR_REGION_CLIPPING.md](../design/COPLANAR_REGION_CLIPPING.md)).
+  1. `CertificateFile` has no `RegionClipping` bit (so region-clipped results after `#1744` cannot round-trip stand-alone; [COPLANAR_REGION_CLIPPING.md](../../design/COPLANAR_REGION_CLIPPING.md)).
   2. `CheckSameChain` does not verify exact multiset triangle cancellation cleanly across arbitrary opposing stacks.
-- Public "Certified Rounded Boolean" mode is **explicitly dropped/parked** after the conceptual audit (intent blindness, sub-$\delta$ rounding isotopy gap, Chazelle C2/TCB paradox, 40–100× checker cost in [PIPELINE_CERTIFICATE_SPIKE_2026-11.md](../research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md)).
+- Public "Certified Rounded Boolean" mode is **explicitly dropped/parked** after the conceptual audit (intent blindness, sub-$\delta$ rounding isotopy gap, Chazelle C2/TCB paradox, 40–100× checker cost in [PIPELINE_CERTIFICATE_SPIKE_2026-11.md](../../research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md)).
 
 ## Goal
 
@@ -51,7 +51,7 @@ Additive report fields on `SolidBooleanReport`:
 ## Look before you build
 
 1. Library: `mesh_ops/SolidBooleanPipeline.cs` (`VerificationModes`, `RoundingVolume`, `NoInventedSurface`), `mesh_ops/BooleanVolumeGradient.cs` (exact volume from $E_s$), `tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs`, `CertificateFile.cs`.
-2. Research: [CERTIFYING_BOOLEANS_2026-11.md](../research/CERTIFYING_BOOLEANS_2026-11.md), [PIPELINE_CERTIFICATE_SPIKE_2026-11.md](../research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md), [SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md](../research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md) (F1, F2, F3).
+2. Research: [CERTIFYING_BOOLEANS_2026-11.md](../../research/CERTIFYING_BOOLEANS_2026-11.md), [PIPELINE_CERTIFICATE_SPIKE_2026-11.md](../../research/PIPELINE_CERTIFICATE_SPIKE_2026-11.md), [SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md](../../research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md) (F1, F2, F3).
 
 ## Steps (one PR for 1A, one PR for 1B — or two clean commits in one PR)
 
