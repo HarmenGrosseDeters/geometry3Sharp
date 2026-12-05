@@ -260,6 +260,19 @@
      1.752
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 1.469,
+    "ok": true,
+    "runs_s": [
+     1.492,
+     1.469,
+     1.374
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-knot-dense-wrap": [
@@ -522,6 +535,19 @@
      1.979
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 1.708,
+    "ok": true,
+    "runs_s": [
+     1.708,
+     1.682,
+     1.727
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-111959-wrappipe": [
@@ -788,6 +814,19 @@
      23.768
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 20.034,
+    "ok": true,
+    "runs_s": [
+     20.332,
+     20.034,
+     19.891
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-1514905-wrappipe": [
@@ -1050,6 +1089,19 @@
      16.431
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 13.202,
+    "ok": true,
+    "runs_s": [
+     13.075,
+     13.399,
+     13.202
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-222687-wrappipe": [
@@ -1316,6 +1368,19 @@
      32.599
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 26.983,
+    "ok": true,
+    "runs_s": [
+     26.735,
+     27.017,
+     26.983
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-222695-wrappipe": [
@@ -1582,6 +1647,19 @@
      32.453
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 28.995,
+    "ok": true,
+    "runs_s": [
+     28.757,
+     29.075,
+     28.995
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-224108-wrappipe": [
@@ -1848,6 +1926,19 @@
      21.2
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 18.822,
+    "ok": true,
+    "runs_s": [
+     18.788,
+     19.162,
+     18.822
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-39368-wrappipe": [
@@ -2112,6 +2203,19 @@
      18.972
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 16.419,
+    "ok": true,
+    "runs_s": [
+     16.16,
+     16.419,
+     16.52
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-40118-wrappipe": [
@@ -2350,6 +2454,17 @@
      83.971
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 67.097,
+    "ok": true,
+    "runs_s": [
+     67.097
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-49901-wrappipe": [
@@ -2616,6 +2731,19 @@
      23.142
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 20.572,
+    "ok": true,
+    "runs_s": [
+     20.572,
+     20.67,
+     20.493
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-49998-wrappipe": [
@@ -2882,6 +3010,19 @@
      21.463
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 18.311,
+    "ok": true,
+    "runs_s": [
+     18.311,
+     18.186,
+     18.435
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-500097-wrappipe": [
@@ -3148,6 +3289,19 @@
      32.471
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 27.951,
+    "ok": true,
+    "runs_s": [
+     27.951,
+     28.371,
+     27.859
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-500099-wrappipe": [
@@ -3414,6 +3568,19 @@
      25.949
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 22.08,
+    "ok": true,
+    "runs_s": [
+     22.08,
+     21.961,
+     22.352
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-500115-wrappipe": [
@@ -3680,6 +3847,19 @@
      28.653
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 25.295,
+    "ok": true,
+    "runs_s": [
+     25.37,
+     24.902,
+     25.295
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-520646-wrappipe": [
@@ -3946,6 +4126,19 @@
      33.733
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 29.026,
+    "ok": true,
+    "runs_s": [
+     29.026,
+     28.886,
+     29.6
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-535629-wrappipe": [
@@ -4212,6 +4405,19 @@
      35.268
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 30.151,
+    "ok": true,
+    "runs_s": [
+     30.35,
+     30.151,
+     30.063
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-679615-wrappipe": [
@@ -4478,6 +4684,19 @@
      27.18
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 23.642,
+    "ok": true,
+    "runs_s": [
+     23.344,
+     23.81,
+     23.642
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-69261-wrappipe": [
@@ -4744,6 +4963,19 @@
      35.978
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 29.536,
+    "ok": true,
+    "runs_s": [
+     29.536,
+     29.38,
+     29.913
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-78968-wrappipe": [
@@ -5010,6 +5242,19 @@
      27.174
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 22.932,
+    "ok": true,
+    "runs_s": [
+     23.726,
+     22.932,
+     22.844
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-84042-wrappipe": [
@@ -5274,6 +5519,19 @@
      18.884
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 16.243,
+    "ok": true,
+    "runs_s": [
+     16.27,
+     16.072,
+     16.243
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "alphawrap-thingi-860049-wrappipe": [
@@ -5541,6 +5799,17 @@
      72.986
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 60.847,
+    "ok": true,
+    "runs_s": [
+     60.847
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-knot-default-union": [
@@ -5803,6 +6072,19 @@
      2.391
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 1.699,
+    "ok": true,
+    "runs_s": [
+     1.945,
+     1.699,
+     1.574
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-knot-dense-union": [
@@ -6065,6 +6347,19 @@
      5.163
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 4.16,
+    "ok": true,
+    "runs_s": [
+     4.187,
+     4.132,
+     4.16
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-1005586-union": [
@@ -6331,6 +6626,19 @@
      43.042
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 37.261,
+    "ok": true,
+    "runs_s": [
+     37.788,
+     37.204,
+     37.261
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-107554-union": [
@@ -6597,6 +6905,19 @@
      20.579
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 16.909,
+    "ok": true,
+    "runs_s": [
+     16.909,
+     17.046,
+     16.897
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-1087141-union": [
@@ -6867,6 +7188,19 @@
      40.498
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 34.076,
+    "ok": true,
+    "runs_s": [
+     35.395,
+     33.689,
+     34.076
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-112798-union": [
@@ -7133,6 +7467,19 @@
      43.833
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 37.395,
+    "ok": true,
+    "runs_s": [
+     37.781,
+     37.395,
+     36.97
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-113906-union": [
@@ -7399,6 +7746,19 @@
      0.117
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 0.096,
+    "ok": true,
+    "runs_s": [
+     0.095,
+     0.099,
+     0.096
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-117959-union": [
@@ -7665,6 +8025,19 @@
      37.632
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 31.286,
+    "ok": true,
+    "runs_s": [
+     30.763,
+     31.63,
+     31.286
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-1368057-union": [
@@ -7931,6 +8304,19 @@
      28.27
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 22.283,
+    "ok": true,
+    "runs_s": [
+     22.776,
+     22.283,
+     21.731
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-42327-union": [
@@ -8197,6 +8583,19 @@
      27.52
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 21.504,
+    "ok": true,
+    "runs_s": [
+     21.429,
+     21.504,
+     21.759
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-498458-union": [
@@ -8459,6 +8858,19 @@
      13.031
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 10.733,
+    "ok": true,
+    "runs_s": [
+     10.707,
+     10.733,
+     10.868
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-519511-union": [
@@ -8721,6 +9133,19 @@
      14.042
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 11.56,
+    "ok": true,
+    "runs_s": [
+     11.56,
+     11.572,
+     11.441
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-55928-difference": [
@@ -8947,6 +9372,17 @@
      462.102
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 380.735,
+    "ok": true,
+    "runs_s": [
+     380.735
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ],
   "boolean-thingi-55928-union": [
@@ -9175,6 +9611,17 @@
      492.589
     ],
     "sha": "d7e39f73b23ac6f1a03a2d0d242ff11c422f53a6"
+   },
+   {
+    "date": "2026-12-05T09:08:55Z",
+    "flags": [],
+    "machine": "AMD EPYC 9V74 80-Core Processor",
+    "median_s": 409.22,
+    "ok": true,
+    "runs_s": [
+     409.22
+    ],
+    "sha": "ab0fc601e31dc5e2a71c13b2ae287fa2069e6e03"
    }
   ]
  },
