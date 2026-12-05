@@ -154,6 +154,27 @@ class RealChecklist(unittest.TestCase):
     def test_reader_matches_untrusted_input(self):
         self.assertIn("8", self.hits(diff("io/FooReader.cs", "x")))
 
+    def test_gate_file_matches_the_gate_class(self):
+        self.assertIn("13", self.hits(diff(".github/workflows/ci.yml", "x")))
+        self.assertIn("13", self.hits(diff("tests/mutation/stryker-mesh-fixed.json", "x")))
+        self.assertNotIn("13", self.hits(diff("mesh_ops/A.cs", "x")))
+        self.assertNotIn("13", self.hits(diff("docs/guides/meshing-2d-and-tet.md", "x")))
+
+    def test_broken_gate_list_still_names_the_class(self):
+        old = r.gate_check.GATE_FILES
+        try:
+            r.gate_check.load_gates.__defaults__ = (os.path.join(ROOT, "no-such-gate-list.txt"),)
+            hits, _ = r.review_classes(diff("mesh_ops/A.cs", "x"), "## 13. Gates\n<!-- trigger: gates -->\n")
+            self.assertEqual([c[0] for c, _ in hits], ["13"])
+            self.assertIn("unreadable", hits[0][1])
+        finally:
+            r.gate_check.load_gates.__defaults__ = (old,)
+
+    def test_gate_trigger_parses(self):
+        cs = r.parse_checklist("## 13. Gates\n<!-- trigger: gates -->\n")
+        self.assertTrue(cs[0][7])
+        self.assertEqual(names(diff("CLAUDE.md", "x"), "## 13. Gates\n<!-- trigger: gates -->\n"), ["13"])
+
 
 class Console(unittest.TestCase):
     def test_non_ascii_paths_and_invalid_bytes_do_not_stop_the_run_on_a_legacy_code_page(self):

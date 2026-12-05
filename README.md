@@ -38,7 +38,7 @@ See [docs/OPERATIONS.md](docs/OPERATIONS.md) for compiled, test-verified example
 
 ### Exact Geometry, Booleans & Mesh Repair
 - **Exact predicates & arithmetic:** `ExactPredicates` (`Orient2d`, `Orient3d`, `InCircle`, `InSphere`) and fixed-width indirect predicates; bit-identical deterministic math (`math/CoreMath`).
-- **Exact mesh booleans & imprinting:** `ExactMeshBoolean` (union, intersection, difference, n-ary winding predicates, `Resolve`, `SafeRounding`, optional exact rational coordinates), lazy exact boolean chains (`ExactMesh`), soup-to-solid pipeline (`SolidBooleanPipeline`, `MeshSheetExtension`), differentiable volumetric CSG (`BooleanVolumeGradient`), and exact surface imprinting (`ExactMeshImprint`).
+- **Exact mesh booleans, partitioning & imprinting:** `ExactMeshBoolean` (union, intersection, difference, n-ary winding predicates, `Resolve`, `SafeRounding`, optional exact rational coordinates), multi-material conformal partitioning (`ExactMeshPartition`), interval-solid booleans (`ToleranceBandBoolean`), lazy chains (`ExactMesh`), soup-to-solid pipeline (`SolidBooleanPipeline`, `MeshSheetExtension`), volumetric CSG gradients (`BooleanVolumeGradient`), and exact surface imprinting (`ExactMeshImprint`).
 - **Mesh repair & wrapping:** `MeshAutoRepair` + `MeshPostRepairCleanup`, guaranteed-clean `MeshRobustRepair`, `MeshWindingNumberSolidify`, `MeshWindingNumberBoolean`, `MeshAlphaWrap` (Portaneri et al. 2022, built on exact `Delaunay3`, optional `SnapToInput`), and clearance-certified `PassageWrap`.
 - **Hole filling & validation:** `MinimalHoleFill`, `SmoothedHoleFill`, `AutoHoleFill`, `PlanarHoleFiller`, `SimpleHoleFiller`, `MeshRepairMetrics`, `MeshRobustRepair.NotCleanReason`.
 
