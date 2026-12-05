@@ -368,7 +368,7 @@ namespace g3
                 }
             } else if (CutMode == PolyhedralCutMode.CustomPlanes) {
                 if (CustomPlanes != null) {
-                    var seenPlanes = new HashSet<CustomPlaneKey>(CustomPlanes.Count);
+                    var seenPlanes = new HashSet<CustomPlaneKey>();
                     // Convert world-space rational planes into the shifted grid 2^ScaleExponent,
                     // skipping duplicates and planes on or outside the exact mesh bounding box.
                     for (int pi = 0; pi < CustomPlanes.Count; ++pi) {

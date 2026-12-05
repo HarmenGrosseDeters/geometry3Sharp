@@ -2,7 +2,7 @@
 
 - **Board row:** OPEN_TOPICS.md §4 "Parked or on hold by owner decision", row "Platform/QA/CI: a third net48 test shard"
 - **Kind:** parked (trigger: `net48` shard `b` remains the CI critical path AND Windows runner queue wait is short)
-- **Tier:** S/M (CI workflow split — touches `.github/workflows/ci.yml` and `tools/ci_scope.py`, both gate files -> needs `gate-change` label)
+- **Tier:** S/M (CI workflow split — touches `.github/workflows/ci.yml` and `tools/ci_scope.py`, both gate files -> review class 13)
 - **Plan status:** draft, 2026-11-20 (Berlin). Plan only.
 
 ## Current state
@@ -28,7 +28,7 @@ dropped or duplicated tests.
 
 ## Scope
 
-- `.github/workflows/ci.yml` (update `net48` matrix / filters — **gate file**, needs `gate-change` label)
+- `.github/workflows/ci.yml` (update `net48` matrix / filters — **gate file**, review class 13)
 - `tools/ci_scope.py` and `tools/test_ci_scope.py` (if shard selection is tracked there)
 - New or updated shard-partition check test ensuring `shard_a ∪ shard_b ∪ shard_c == all net48 tests` and pairwise
   disjoint (no silent test drops!)
@@ -66,7 +66,7 @@ None public (CI matrix only).
   verified in PR summary from CI logs).
 - Before/after CI wall-clock table (command + run IDs in PR): `net48` critical-path wall time reduced by >= 20 %.
 - `python3 -m unittest discover -s tools -p 'test_ci_scope.py'` and `test_gate_check.py` green.
-- `gate-change` label reviewed (coordinator can label if strictly preserving/tightening coverage).
+- Gate-file review (class 13): the coordinator merges if it strictly keeps or tightens coverage.
 
 ## Sources and licences
 
