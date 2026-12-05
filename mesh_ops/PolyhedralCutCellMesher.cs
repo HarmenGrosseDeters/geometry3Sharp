@@ -39,7 +39,7 @@ namespace g3
         Cancelled = 4,
         /// <summary>Output polyhedral complex failed exact topological, loop, manifold, or volume-conservation verification.</summary>
         TopologyError = 5,
-        /// <summary>Cell count exceeded <see cref="PolyhedralCutCellMesher.MaxCells"/> during slicing.</summary>
+        /// <summary>Cell or face count exceeded <see cref="PolyhedralCutCellMesher.MaxCells"/> or <see cref="PolyhedralCutCellMesher.MaxFaces"/> during slicing.</summary>
         BudgetExceeded = 6
     }
 
@@ -219,7 +219,8 @@ namespace g3
                 Result = new PolyhedralMesh3(0, new ExactPoint3[0], new Vector3d[0], new PolyhedralFace[0], new PolyhedralCell[0]);
                 Metrics = Result.ComputeMetrics(part.ExactMaterialVolumes, null);
                 sw.Stop();
-                Metrics.WallMs = sw.Elapsed.TotalMilliseconds;
+                double emptyMs = sw.Elapsed.TotalMilliseconds;
+                Metrics.WallMs = emptyMs > 0.0 ? emptyMs : 0.0;
                 Status = PolyhedralMesherStatus.Success;
                 return true;
             }
@@ -235,7 +236,8 @@ namespace g3
                 Result = new PolyhedralMesh3(state.ScaleExponent, new ExactPoint3[0], new Vector3d[0], new PolyhedralFace[0], new PolyhedralCell[0]);
                 Metrics = Result.ComputeMetrics(part.ExactMaterialVolumes, null);
                 sw.Stop();
-                Metrics.WallMs = sw.Elapsed.TotalMilliseconds;
+                double zeroFaceMs = sw.Elapsed.TotalMilliseconds;
+                Metrics.WallMs = zeroFaceMs > 0.0 ? zeroFaceMs : 0.0;
                 Status = PolyhedralMesherStatus.Success;
                 return true;
             }
@@ -397,7 +399,8 @@ namespace g3
             bool exactVolConserved = VerifyExactMaterialVolumesConserved(initialMatIds, initialMatVol6, mesh, out string volErr);
 
             sw.Stop();
-            metrics.WallMs = sw.Elapsed.TotalMilliseconds;
+            double totalMs = sw.Elapsed.TotalMilliseconds;
+            metrics.WallMs = totalMs > 0.0 ? totalMs : 0.0;
             if (!allFinite || !metrics.IsFullyConformal || !exactVolConserved) {
                 string diagErr;
                 if (!allFinite)
@@ -2131,23 +2134,7 @@ namespace g3
         static ExactRational SignedArea2DExact(
             List<ExactPoint3> verts, int[] loop, int uAxis, int vAxis, int domSign)
         {
-            int n = loop.Length;
-            ExactPoint3 p0 = verts[loop[0]];
-            BigInteger x0 = p0[uAxis], y0 = p0[vAxis], w0 = p0.W;
-
-            ExactRational sum = ExactRational.Zero;
-            for (int i = 1; i + 1 < n; ++i) {
-                ExactPoint3 p1 = verts[loop[i]];
-                ExactPoint3 p2 = verts[loop[i + 1]];
-                BigInteger det = w0 * (p1[uAxis] * p2[vAxis] - p1[vAxis] * p2[uAxis])
-                               - p1.W * (x0 * p2[vAxis] - y0 * p2[uAxis])
-                               + p2.W * (x0 * p1[vAxis] - y0 * p1[uAxis]);
-                if (!det.IsZero) {
-                    if (domSign < 0) det = -det;
-                    sum = sum + ExactRational.Create(det, w0 * p1.W * p2.W);
-                }
-            }
-            return sum;
+            return PolyhedralMesh3.SignedArea2DExact(verts, loop, uAxis, vAxis, domSign);
         }
 
         /// <summary>
@@ -2757,8 +2744,8 @@ namespace g3
         static ExactRational ComputeFaceVol6Term(List<ExactPoint3> verts, int[] outerLoop, int[][] holeLoops, bool reversed)
         {
             ExactPoint3 p0 = verts[outerLoop[0]];
-            ExactRational sum = ExactRational.Zero;
             int loopCount = 1 + holeLoops.Length;
+            var terms = new List<ExactRational>(outerLoop.Length);
             for (int li = 0; li < loopCount; ++li) {
                 int[] loop = li == 0 ? outerLoop : holeLoops[li - 1];
                 int n = loop.Length;
@@ -2770,10 +2757,10 @@ namespace g3
                     ExactPoint3 pb = verts[ib];
                     BigInteger det = ExactPoint3.Det3(p0.X, p0.Y, p0.Z, pa.X, pa.Y, pa.Z, pb.X, pb.Y, pb.Z);
                     if (!det.IsZero)
-                        sum = sum + ExactRational.Create(det, p0.W * pa.W * pb.W);
+                        terms.Add(ExactRational.Create(det, p0.W * pa.W * pb.W));
                 }
             }
-            return sum;
+            return ExactRational.Sum(terms);
         }
 
         static ExactRational ComputeShellExactVol6(
@@ -2994,7 +2981,7 @@ namespace g3
         /// n_A . (d_A x n_B) &lt; 0 for non-coplanar faces and planeA == planeB for coplanar faces) is globally convex,
         /// even when coplanar faces are partitioned into non-convex 2D sub-polygons along material interfaces.
         /// </summary>
-        static bool CheckCellConvexExact(
+        internal static bool CheckCellConvexExact(
             List<ExactPoint3> exactVerts, PolyhedralFace[] faces, int[] fids, bool[] frev, ref long edgeVisitCount)
         {
             int faceCount = fids.Length;

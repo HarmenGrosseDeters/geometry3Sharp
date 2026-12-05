@@ -398,7 +398,7 @@ namespace g3
         /// <summary>True iff the cell is a convex 6-quad, 8-vertex pure hexahedron with no face holes or collinear vertices.</summary>
         public bool IsPureHex { get; }
 
-        /// <summary>True iff the cell has a single shell, no face holes, and every vertex lies on or behind every face plane in exact arithmetic.</summary>
+        /// <summary>True iff the cell is a single closed, connected, edge-manifold genus-0 shell with no interior face holes (<c>HoleLoops.Length == 0</c>) whose every shared edge has exact dihedral angle &lt;= pi (allowing non-convex weakly-simple coplanar sub-polygons along material interfaces).</summary>
         public bool IsConvex { get; }
 
         /// <summary>True iff the cell is convex or has a certified exact kernel point strictly behind every face plane.</summary>
@@ -793,10 +793,19 @@ namespace g3
                                 break;
                             }
                             ExactPoint3 testPt = PickHoleTestPointOffLoop(hole, f.OuterLoop, exactVertices, uAxis, vAxis);
-                            if (!PointInLoop2DExact(testPt, exactVertices, f.OuterLoop, uAxis, vAxis)) {
+                            if (!PointInLoop2DExact(testPt, exactVertices, f.OuterLoop, uAxis, vAxis) ||
+                                LoopsProperlyCross2DExact(exactVertices, f.OuterLoop, hole, uAxis, vAxis)) {
                                 faceLoopsValid = false;
                                 break;
                             }
+                            for (int h2 = 0; h2 < h; ++h2) {
+                                if (LoopsProperlyCross2DExact(exactVertices, f.HoleLoops[h2], hole, uAxis, vAxis)) {
+                                    faceLoopsValid = false;
+                                    break;
+                                }
+                            }
+                            if (!faceLoopsValid)
+                                break;
                         }
                     }
                 }
@@ -1014,8 +1023,13 @@ namespace g3
             double minAllY = vertices[0].y, maxAllY = vertices[0].y;
             double minAllZ = vertices[0].z, maxAllZ = vertices[0].z;
             double maxAbs = 0.0;
+            bool allFinite = true;
             for (int i = 0; i < nv; ++i) {
                 Vector3d p = vertices[i];
+                if (!MathUtil.IsFinite(p.x) || !MathUtil.IsFinite(p.y) || !MathUtil.IsFinite(p.z)) {
+                    allFinite = false;
+                    break;
+                }
                 if (p.x < minAllX) minAllX = p.x; if (p.x > maxAllX) maxAllX = p.x;
                 if (p.y < minAllY) minAllY = p.y; if (p.y > maxAllY) maxAllY = p.y;
                 if (p.z < minAllZ) minAllZ = p.z; if (p.z > maxAllZ) maxAllZ = p.z;
@@ -1025,8 +1039,30 @@ namespace g3
                 if (a > maxAbs) maxAbs = a;
             }
 
-            // Sweep along the widest bounding-box axis so thin slabs do not degenerate to O(E * V).
+            edgeList.Sort();
+
+            // Conservative underflow-safe pad covering >= 4 ULPs at any finite double scale (including subnormals).
             double sx = maxAllX - minAllX, sy = maxAllY - minAllY, sz = maxAllZ - minAllZ;
+            double minPad = double.Epsilon * 16.0;
+            double scaledPad = maxAbs * 1e-11;
+            double pad = (maxAbs > 0.0 && scaledPad > minPad) ? scaledPad : minPad;
+
+            if (!allFinite || !MathUtil.IsFinite(pad) || !MathUtil.IsFinite(sx) || !MathUtil.IsFinite(sy) || !MathUtil.IsFinite(sz)) {
+                int exactHanging = 0;
+                for (int ei = 0; ei < edgeList.Count; ++ei) {
+                    long ek = edgeList[ei];
+                    int u = (int)(ek >> 32);
+                    int v = (int)(ek & 0xFFFFFFFFL);
+                    for (int w = 0; w < nv; ++w) {
+                        if (w == u || w == v) continue;
+                        if (IsPointStrictlyOnOpenSegmentExact(exactVertices[u], exactVertices[v], exactVertices[w]))
+                            exactHanging++;
+                    }
+                }
+                return exactHanging;
+            }
+
+            // Sweep along the widest bounding-box axis so thin slabs do not degenerate to O(E * V).
             int sweepAxis = (sx >= sy && sx >= sz) ? 0 : (sy >= sz ? 1 : 2);
             int o1 = sweepAxis == 0 ? 1 : 0;
             int o2 = sweepAxis == 2 ? 1 : 2;
@@ -1044,13 +1080,6 @@ namespace g3
             var sortedS = new double[nv];
             for (int i = 0; i < nv; ++i)
                 sortedS[i] = vSweep[order[i]];
-
-            // Conservative underflow-safe pad covering >= 4 ULPs at any finite double scale (including subnormals).
-            double minPad = double.Epsilon * 16.0;
-            double scaledPad = maxAbs * 1e-11;
-            double pad = (maxAbs > 0.0 && scaledPad > minPad) ? scaledPad : minPad;
-
-            edgeList.Sort();
 
             int hanging = 0;
             for (int ei = 0; ei < edgeList.Count; ++ei) {
@@ -1144,7 +1173,7 @@ namespace g3
             ExactPoint3 p0 = verts[loop[0]];
             BigInteger x0 = p0[uAxis], y0 = p0[vAxis], w0 = p0.W;
 
-            ExactRational sum = ExactRational.Zero;
+            var terms = new List<ExactRational>(n > 2 ? n - 2 : 0);
             for (int i = 1; i + 1 < n; ++i) {
                 ExactPoint3 p1 = verts[loop[i]];
                 ExactPoint3 p2 = verts[loop[i + 1]];
@@ -1153,10 +1182,10 @@ namespace g3
                                + p2.W * (x0 * p1[vAxis] - y0 * p1[uAxis]);
                 if (!det.IsZero) {
                     if (domSign < 0) det = -det;
-                    sum = sum + ExactRational.Create(det, w0 * p1.W * p2.W);
+                    terms.Add(ExactRational.Create(det, w0 * p1.W * p2.W));
                 }
             }
-            return sum;
+            return ExactRational.Sum(terms);
         }
 
         internal static bool IsPointOnLoop2DExact(
@@ -1369,6 +1398,27 @@ namespace g3
             if (o3 == 0) return false;
             int o4 = Orient2dRawExact(pc, pd, pb, uAxis, vAxis);
             return o3 * o4 < 0;
+        }
+
+        static bool LoopsProperlyCross2DExact(
+            ExactPoint3[] verts, int[] loopA, int[] loopB, int uAxis, int vAxis)
+        {
+            int na = loopA.Length;
+            int nb = loopB.Length;
+            for (int i = 0; i < na; ++i) {
+                int a = loopA[i];
+                int b = loopA[(i + 1) % na];
+                ExactPoint3 pa = verts[a];
+                ExactPoint3 pb = verts[b];
+                for (int j = 0; j < nb; ++j) {
+                    int c = loopB[j];
+                    int d = loopB[(j + 1) % nb];
+                    if (a == c || a == d || b == c || b == d) continue;
+                    if (EdgesProperlyCross2DExact(pa, pb, verts[c], verts[d], uAxis, vAxis))
+                        return true;
+                }
+            }
+            return false;
         }
 
         static bool HasProperEdgeCrossing2DExact(

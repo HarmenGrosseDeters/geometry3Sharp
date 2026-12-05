@@ -1597,6 +1597,7 @@ namespace geometry3Sharp.Tests
             AssertConformalAndConserved("ThreeBoxL/Direct", lDirect, 1, 1e-14);
             Assert.Equal(1, lDirect.Result.CellCount);
             Assert.Equal(8, lDirect.Result.FaceCount);
+            Assert.Equal(0, lDirect.Metrics.ConvexCellCount);
             Assert.InRange(lDirect.Metrics.TotalVolume, 3.0 - 1e-12, 3.0 + 1e-12);
 
             var lGrid = new PolyhedralCutCellMesher(threeBoxL) {
@@ -1828,7 +1829,7 @@ namespace geometry3Sharp.Tests
             AssertHookRejectsLoop(rayOverlapR, new[] { 0, 1, 2, 3, 0, 4, 5, 6, 7 });
 
             // 5. SF4 Reflex pinch (kills N27 both in unit test and end-to-end DirectBRep solid):
-            //    270-degree reflex solid sector at (4, 4) paired with a 36.8-degree convex peninsula inside its 90-degree exterior wedge.
+            //    270-degree reflex solid sector at (4, 4) paired with a 29.74-degree convex peninsula inside its 90-degree exterior wedge.
             var reflexVerts = new[] {
                 Pt2(0, 0), Pt2(8, 0), Pt2(8, 4), Pt2(4, 4),
                 Pt2(4, 7), Pt2(6, 7), Pt2(8, 6), Pt2(8, 8), Pt2(0, 8)
@@ -1877,11 +1878,217 @@ namespace geometry3Sharp.Tests
             Assert.True(reflexDirect.Compute(), reflexDirect.Error);
             AssertConformalAndConserved("ReflexPinch/DirectBRep", reflexDirect, 1, 1e-13);
             Assert.Equal(1, reflexDirect.Result.CellCount);
+            Assert.Equal(0, reflexDirect.Metrics.ConvexCellCount);
             Assert.Equal(0, reflexDirect.Metrics.InvalidFaceLoopCount);
             Assert.Equal(0, reflexDirect.Metrics.NonManifoldCellEdgeCount);
             Assert.True(
                 reflexDirect.Result.Faces.Any(f => f.OuterLoop.Distinct().Count() < f.OuterLoop.Length),
                 "Expected merged z=2 face to form a weakly-simple loop with a repeated reflex-pinch vertex.");
+        }
+
+        [Fact]
+        public void CheckCellConvexExact_DefensiveGuards_RejectMalformedAndNonConvexShells()
+        {
+            // S1: Directly exercise every defensive guard of CheckCellConvexExact.
+            ExactPoint3 P(int x, int y, int z) => ExactPoint3.Create(x, y, z, 1);
+            ExactPlaneKey PlaneFrom(List<ExactPoint3> v, int a, int b, int c)
+            {
+                BigInteger ux = v[b].X - v[a].X, uy = v[b].Y - v[a].Y, uz = v[b].Z - v[a].Z;
+                BigInteger vx = v[c].X - v[a].X, vy = v[c].Y - v[a].Y, vz = v[c].Z - v[a].Z;
+                BigInteger nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                BigInteger d = nx * v[a].X + ny * v[a].Y + nz * v[a].Z;
+                return ExactPlaneKey.Create(nx, ny, nz, d);
+            }
+            PolyhedralFace MakeFace(int id, List<ExactPoint3> v, int[] loop) =>
+                new PolyhedralFace(id, 0, -1, loop, Array.Empty<int[]>(), PlaneFrom(v, loop[0], loop[1], loop[2]));
+
+            // Canonical convex tetrahedron: 0=(0,0,0), 1=(1,0,0), 2=(0,1,0), 3=(0,0,1)
+            var tetVerts = new List<ExactPoint3> { P(0, 0, 0), P(1, 0, 0), P(0, 1, 0), P(0, 0, 1) };
+            var tetFaces = new[] {
+                MakeFace(0, tetVerts, new[] { 0, 2, 1 }),
+                MakeFace(1, tetVerts, new[] { 0, 1, 3 }),
+                MakeFace(2, tetVerts, new[] { 1, 2, 3 }),
+                MakeFace(3, tetVerts, new[] { 2, 0, 3 })
+            };
+            long visits = 0;
+            Assert.True(PolyhedralCutCellMesher.CheckCellConvexExact(
+                tetVerts, tetFaces, new[] { 0, 1, 2, 3 }, new[] { false, false, false, false }, ref visits));
+            Assert.Equal(6, visits);
+
+            // 1. Fewer than 4 faces (< 4 guard)
+            Assert.False(PolyhedralCutCellMesher.CheckCellConvexExact(
+                tetVerts, tetFaces, new[] { 0, 1, 2 }, new[] { false, false, false }, ref visits));
+
+            // 2. Face loop with < 3 vertices
+            var shortLoopFaces = (PolyhedralFace[])tetFaces.Clone();
+            shortLoopFaces[0] = new PolyhedralFace(0, 0, -1, new[] { 0, 2 }, Array.Empty<int[]>(), tetFaces[0].ExactPlane);
+            Assert.False(PolyhedralCutCellMesher.CheckCellConvexExact(
+                tetVerts, shortLoopFaces, new[] { 0, 1, 2, 3 }, new[] { false, false, false, false }, ref visits));
+
+            // 3. Degenerate self-edge (u == v)
+            var selfEdgeFaces = (PolyhedralFace[])tetFaces.Clone();
+            selfEdgeFaces[0] = new PolyhedralFace(0, 0, -1, new[] { 0, 0, 1 }, Array.Empty<int[]>(), tetFaces[0].ExactPlane);
+            Assert.False(PolyhedralCutCellMesher.CheckCellConvexExact(
+                tetVerts, selfEdgeFaces, new[] { 0, 1, 2, 3 }, new[] { false, false, false, false }, ref visits));
+
+            // 4. Same outward half-edge direction (inconsistent orientation on face 0)
+            Assert.False(PolyhedralCutCellMesher.CheckCellConvexExact(
+                tetVerts, tetFaces, new[] { 0, 1, 2, 3 }, new[] { true, false, false, false }, ref visits));
+
+            // 5. >2 faces on one cell edge (non-manifold)
+            var nmVerts = new List<ExactPoint3>(tetVerts) { P(1, 1, 1) };
+            var nmFaces = new[] {
+                tetFaces[0], tetFaces[1], tetFaces[2], tetFaces[3],
+                MakeFace(4, nmVerts, new[] { 0, 1, 4 })
+            };
+            Assert.False(PolyhedralCutCellMesher.CheckCellConvexExact(
+                nmVerts, nmFaces, new[] { 0, 1, 2, 3, 4 }, new[] { false, false, false, false, false }, ref visits));
+
+            // 6. Open shell (>= 4 faces but unpaired boundary edges)
+            var boxMesh = new PolyhedralCutCellMesher(new[] { MakeBox(Vector3d.Zero, Vector3d.One) }) {
+                CutMode = PolyhedralCutMode.DirectBRep
+            };
+            Assert.True(boxMesh.Compute(), boxMesh.Error);
+            var boxVerts = boxMesh.Result.ExactVertices.ToList();
+            var boxFaces = boxMesh.Result.Faces.ToArray();
+            Assert.False(PolyhedralCutCellMesher.CheckCellConvexExact(
+                boxVerts, boxFaces, new[] { 0, 1, 2, 3, 4 }, new[] { false, false, false, false, false }, ref visits));
+
+            // 7. Disconnected 2-shell complex (two disjoint tetrahedra -> visitedCount < faceCount)
+            var twoTetVerts = new List<ExactPoint3>(tetVerts) {
+                P(10, 0, 0), P(11, 0, 0), P(10, 1, 0), P(10, 0, 1)
+            };
+            var twoTetFaces = new[] {
+                MakeFace(0, twoTetVerts, new[] { 0, 2, 1 }),
+                MakeFace(1, twoTetVerts, new[] { 0, 1, 3 }),
+                MakeFace(2, twoTetVerts, new[] { 1, 2, 3 }),
+                MakeFace(3, twoTetVerts, new[] { 2, 0, 3 }),
+                MakeFace(4, twoTetVerts, new[] { 4, 6, 5 }),
+                MakeFace(5, twoTetVerts, new[] { 4, 5, 7 }),
+                MakeFace(6, twoTetVerts, new[] { 5, 6, 7 }),
+                MakeFace(7, twoTetVerts, new[] { 6, 4, 7 })
+            };
+            Assert.False(PolyhedralCutCellMesher.CheckCellConvexExact(
+                twoTetVerts, twoTetFaces, new[] { 0, 1, 2, 3, 4, 5, 6, 7 }, new bool[8], ref visits));
+
+            // 8. 0/360-degree coplanar fold (two opposite-normal coplanar triangles glued along edge 0-1 + cap)
+            var foldVerts = new List<ExactPoint3> { P(0, 0, 0), P(1, 0, 0), P(0, 1, 0), P(0, 0, 1) };
+            var foldFaces = new[] {
+                new PolyhedralFace(0, 0, -1, new[] { 0, 2, 1 }, Array.Empty<int[]>(), ExactPlaneKey.Create(0, 0, -1, 0)),
+                new PolyhedralFace(1, 0, -1, new[] { 0, 1, 3 }, Array.Empty<int[]>(), ExactPlaneKey.Create(0, 0, 1, 0)),
+                tetFaces[2],
+                tetFaces[3]
+            };
+            Assert.False(PolyhedralCutCellMesher.CheckCellConvexExact(
+                foldVerts, foldFaces, new[] { 0, 1, 2, 3 }, new bool[4], ref visits));
+
+            // 9. Wrong Euler characteristic (single pinched vertex joining two convex tetrahedra -> chi = V - E + F = 7 - 12 + 8 = 3 != 2;
+            //    connected only at vertex 0, and if bridged along an edge fails either connectivity or chi != 2).
+            //    Explicitly test a genus-1 8-vertex / 16-face / 24-edge torus-like topological frame (chi = 0 != 2):
+            //    Wait: even cleaner, two faces sharing the same two vertices via opposite edge on a pinched vertex:
+            //    Use two tetrahedra sharing vertex 0 (V=7, E=12, F=8, chi=3, disconnected face dual -> caught by connectivity);
+            //    for chi != 2 with CONNECTED face dual, build a genus-1 square-tube torus (16 verts, 32 edges, 16 quads -> chi = 0)
+            //    with all dihedral normals set to a single plane so every dihedral check passes and ONLY chi == 2 rejects it!
+            var torusVerts = new List<ExactPoint3>();
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 4; ++j)
+                    torusVerts.Add(P(i, j, 0));
+            ExactPlaneKey flatPlane = ExactPlaneKey.Create(0, 0, 1, 0);
+            var torusFaces = new PolyhedralFace[16];
+            var torusIds = new int[16];
+            for (int i = 0; i < 4; ++i) {
+                for (int j = 0; j < 4; ++j) {
+                    int fi = i * 4 + j;
+                    int v00 = i * 4 + j;
+                    int v10 = ((i + 1) % 4) * 4 + j;
+                    int v11 = ((i + 1) % 4) * 4 + ((j + 1) % 4);
+                    int v01 = i * 4 + ((j + 1) % 4);
+                    torusFaces[fi] = new PolyhedralFace(fi, 0, -1, new[] { v00, v10, v11, v01 }, Array.Empty<int[]>(), flatPlane);
+                    torusIds[fi] = fi;
+                }
+            }
+            Assert.False(PolyhedralCutCellMesher.CheckCellConvexExact(
+                torusVerts, torusFaces, torusIds, new bool[16], ref visits));
+        }
+
+        [Fact]
+        public void ComputeMetrics_CrossLoopHoleCrossing_NonFiniteHangingNode_And_LargeLoopSweepLine()
+        {
+            // S4: ComputeMetrics rejects (a) HoleLoop crossing OuterLoop and (b) HoleLoop crossing another HoleLoop.
+            ExactPoint3 P3(int x, int y, int z) => ExactPoint3.Create(x, y, z, 1);
+            ExactPlaneKey topPlane = ExactPlaneKey.Create(0, 0, 1, 1);
+
+            PolyhedralMesh3 MakeSingleFaceMesh(ExactPoint3[] ev, Vector3d[] dv, int[] outer, int[][] holes)
+            {
+                var face = new PolyhedralFace(0, 0, -1, outer, holes, topPlane);
+                return new PolyhedralMesh3(0, ev, dv, new[] { face }, Array.Empty<PolyhedralCell>());
+            }
+
+            // (a) HoleLoop with test midpoint inside OuterLoop [0,10]^2, but extending out to x=12 so its edges cross OuterLoop x=10.
+            var evA = new[] {
+                P3(0, 0, 1), P3(10, 0, 1), P3(10, 10, 1), P3(0, 10, 1),
+                P3(5, 3, 1), P3(5, 7, 1), P3(12, 7, 1), P3(12, 3, 1) // CW hole: midpoint (5,5) is inside [0,10]^2, edges cross x=10!
+            };
+            var dvA = evA.Select(p => p.ToVector3d(0)).ToArray();
+            var mA = MakeSingleFaceMesh(evA, dvA, new[] { 0, 1, 2, 3 }, new[] { new[] { 4, 5, 6, 7 } });
+            Assert.Equal(1, mA.ComputeMetrics().InvalidFaceLoopCount);
+
+            // (b) Two CW holes strictly inside OuterLoop [0,10]^2 whose boundaries cross each other (overlapping rectangles).
+            var evB = new[] {
+                P3(0, 0, 1), P3(10, 0, 1), P3(10, 10, 1), P3(0, 10, 1),
+                P3(2, 2, 1), P3(2, 6, 1), P3(6, 6, 1), P3(6, 2, 1),   // CW hole 1: [2,6]x[2,6]
+                P3(4, 4, 1), P3(4, 8, 1), P3(8, 8, 1), P3(8, 4, 1)    // CW hole 2: [4,8]x[4,8] crosses hole 1
+            };
+            var dvB = evB.Select(p => p.ToVector3d(0)).ToArray();
+            var mB = MakeSingleFaceMesh(evB, dvB, new[] { 0, 1, 2, 3 }, new[] { new[] { 4, 5, 6, 7 }, new[] { 8, 9, 10, 11 } });
+            Assert.Equal(1, mB.ComputeMetrics().InvalidFaceLoopCount);
+
+            // Control: two disjoint CW holes strictly inside [0,10]^2 -> valid (0 invalid face loops).
+            var evCtrl = new[] {
+                P3(0, 0, 1), P3(10, 0, 1), P3(10, 10, 1), P3(0, 10, 1),
+                P3(1, 1, 1), P3(1, 4, 1), P3(4, 4, 1), P3(4, 1, 1),
+                P3(6, 6, 1), P3(6, 9, 1), P3(9, 9, 1), P3(9, 6, 1)
+            };
+            var dvCtrl = evCtrl.Select(p => p.ToVector3d(0)).ToArray();
+            var mCtrl = MakeSingleFaceMesh(evCtrl, dvCtrl, new[] { 0, 1, 2, 3 }, new[] { new[] { 4, 5, 6, 7 }, new[] { 8, 9, 10, 11 } });
+            Assert.Equal(0, mCtrl.ComputeMetrics().InvalidFaceLoopCount);
+
+            // S3: CountExactHangingNodes still detects exact hanging node when double Vertices contain NaN or Infinity.
+            var evHang = new[] {
+                P3(0, 0, 1), P3(10, 0, 1), P3(10, 10, 1), P3(0, 10, 1),
+                P3(5, 0, 1) // lies strictly on open segment (0,0,1)-(10,0,1)
+            };
+            var dvHangNaN = evHang.Select(p => p.ToVector3d(0)).ToArray();
+            dvHangNaN[4] = new Vector3d(double.NaN, 0.0, 1.0);
+            var mHangNaN = MakeSingleFaceMesh(evHang, dvHangNaN, new[] { 0, 1, 2, 3 }, Array.Empty<int[]>());
+            Assert.Equal(1, mHangNaN.ComputeMetrics().HangingNodeCount);
+
+            var dvHangInf = evHang.Select(p => p.ToVector3d(0)).ToArray();
+            dvHangInf[1] = new Vector3d(double.PositiveInfinity, 0.0, 1.0);
+            var mHangInf = MakeSingleFaceMesh(evHang, dvHangInf, new[] { 0, 1, 2, 3 }, Array.Empty<int[]>());
+            Assert.Equal(1, mHangInf.ComputeMetrics().HangingNodeCount);
+
+            // Sweep-line threshold test (n = 65 > 64) including a vertical edge (minU == maxU) crossed by a horizontal edge.
+            const int N = 65;
+            var polyVerts = new ExactPoint3[N];
+            var polyLoop = new int[N];
+            for (int i = 0; i < N; ++i) {
+                double ang = (2.0 * Math.PI * i) / N;
+                long x = (long)Math.Round(10000.0 * Math.Cos(ang));
+                long y = (long)Math.Round(10000.0 * Math.Sin(ang));
+                polyVerts[i] = ExactPoint3.Create(x, y, 0, 1);
+                polyLoop[i] = i;
+            }
+            Assert.True(PolyhedralMesh3.IsLoopWeaklySimpleExact(polyVerts, polyLoop, 0, 1, 1));
+
+            // Make edge (0 -> 1) strictly vertical at u = 10000 and pull vertex 2 across it to u = 12000, y = mid(0,1),
+            // then return to vertex 3 at u = 9000 so edge (2 -> 3) properly crosses the vertical edge (0 -> 1).
+            var crossVert = (ExactPoint3[])polyVerts.Clone();
+            crossVert[0] = ExactPoint3.Create(10000, -500, 0, 1);
+            crossVert[1] = ExactPoint3.Create(10000, 500, 0, 1);
+            crossVert[2] = ExactPoint3.Create(12000, 0, 0, 1);
+            crossVert[3] = ExactPoint3.Create(8000, 0, 0, 1);
+            Assert.False(PolyhedralMesh3.IsLoopWeaklySimpleExact(crossVert, polyLoop, 0, 1, 1));
         }
     }
 }
