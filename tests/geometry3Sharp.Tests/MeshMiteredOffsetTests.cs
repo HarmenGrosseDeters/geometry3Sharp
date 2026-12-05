@@ -3233,8 +3233,13 @@ namespace geometry3Sharp.Tests
             Assert.True(cylClean.SimplifyVerticesRemoved > 0);
             Assert.False(cylClean.SimplifyReverted);
             Assert.Equal(Volume(cylRaw.Result), Volume(cylClean.Result), 6);
+        }
 
-            // 3. Rotated box Outward also reaches 12 triangles.
+        [Fact]
+        public void CoplanarSimplify_RotatedBoxLShapeAndBracket_SimplifyCleanly()
+        {
+            // 1. Rotated box Outward also reaches 12 triangles.
+            DMesh3 box = Box(new Vector3d(-10, -10, 0), new Vector3d(10, 10, 12));
             DMesh3 rotBox = Invariance.Transformed(box, Similarity.Rotated);
             var rotClean = new MeshMiteredOffset {
                 Mesh = rotBox,
@@ -3246,7 +3251,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(12, rotClean.Result.TriangleCount);
             Assert.Equal(20.1 * 20.1 * 12.1, Volume(rotClean.Result), 5);
 
-            // 4. Non-convex L-shape (Outward and general-path Inward) and DoubleSided OpenLBracket simplify cleanly.
+            // 2. Non-convex L-shape (Outward and general-path Inward) and DoubleSided OpenLBracket simplify cleanly.
             DMesh3 lshape = LShapeSolid();
             var lRaw = new MeshMiteredOffset { Mesh = lshape, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.5, SimplifyFlatRegions = false };
             var lClean = new MeshMiteredOffset { Mesh = lshape, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.5 };
@@ -3386,16 +3391,43 @@ namespace geometry3Sharp.Tests
             Assert.True(badDistHook.SimplifyReverted);
             AssertClean(badDistHook.Result, "reverted shifted-distance candidate");
 
-            // 2. Tight global work budget terminates strictly at the budget and leaves a clean mesh.
-            var tightBudget = new MeshMiteredOffset {
+            //    (d) closed, volume-consistent, distance-valid candidate with a genuine crossing self-intersection
+            //        (a tiny closed tetrahedron straddling the z = 12.05 top face): only NotCleanReason catches it.
+            var crossingHook = new MeshMiteredOffset {
                 Mesh = box,
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
                 Distance = 0.05,
-                SimplifyWorkBudget = 16
+                SimplifyResultHook = m => {
+                    var bad = new DMesh3(m);
+                    int t0 = bad.AppendVertex(new Vector3d(0.0, 0.0, 12.052));
+                    int t1 = bad.AppendVertex(new Vector3d(0.002, 0.0, 12.048));
+                    int t2 = bad.AppendVertex(new Vector3d(-0.002, 0.002, 12.048));
+                    int t3 = bad.AppendVertex(new Vector3d(-0.002, -0.002, 12.048));
+                    bad.AppendTriangle(t0, t1, t2);
+                    bad.AppendTriangle(t0, t2, t3);
+                    bad.AppendTriangle(t0, t3, t1);
+                    bad.AppendTriangle(t1, t3, t2);
+                    return bad;
+                }
             };
-            Assert.True(tightBudget.Compute(), tightBudget.Error);
-            AssertClean(tightBudget.Result, "tight budget");
-            Assert.True(tightBudget.SimplifyWorkCount <= 16, $"budget overrun: {tightBudget.SimplifyWorkCount}");
+            Assert.True(crossingHook.Compute(), crossingHook.Error);
+            Assert.True(crossingHook.SimplifyReverted);
+            Assert.Equal(0, crossingHook.SimplifyVerticesRemoved);
+            AssertClean(crossingHook.Result, "reverted crossing self-intersection candidate");
+            Assert.True(crossingHook.Result.TriangleCount > 100);
+
+            // 2. Tight and mid-phase global work budgets terminate strictly at or below the budget and leave a clean mesh.
+            foreach (long cap in new long[] { 16, 200 }) {
+                var capped = new MeshMiteredOffset {
+                    Mesh = box,
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = 0.05,
+                    SimplifyWorkBudget = cap
+                };
+                Assert.True(capped.Compute(), $"cap={cap}: {capped.Error}");
+                AssertClean(capped.Result, $"budget cap={cap}");
+                Assert.True(capped.SimplifyWorkCount <= cap, $"budget overrun at cap={cap}: {capped.SimplifyWorkCount}");
+            }
 
             // 3. Reuse across SimplifyFlatRegions true -> false -> true matches fresh runs bit-for-bit,
             //    and 2^k scaling is bit-for-bit identical.
@@ -3447,6 +3479,161 @@ namespace geometry3Sharp.Tests
             };
             Assert.False(cancelOp.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Cancelled, cancelOp.Status);
+        }
+
+        [Fact]
+        public void CoplanarSimplify_DirectGuards_OpenNonManifoldSliverPolygonCancelAndLawson()
+        {
+            // (a) Open flat patch: triangles touching boundary edges stay locked while interior-only vertices simplify.
+            var open4 = new DMesh3();
+            int ov0 = open4.AppendVertex(new Vector3d(0, 0, 0));
+            int ov1 = open4.AppendVertex(new Vector3d(1, 0, 0));
+            int ov2 = open4.AppendVertex(new Vector3d(1, 1, 0));
+            int ov3 = open4.AppendVertex(new Vector3d(0, 1, 0));
+            int ovc = open4.AppendVertex(new Vector3d(0.5, 0.5, 0));
+            open4.AppendTriangle(ov0, ov1, ovc);
+            open4.AppendTriangle(ov1, ov2, ovc);
+            open4.AppendTriangle(ov2, ov3, ovc);
+            open4.AppendTriangle(ov3, ov0, ovc);
+            DMesh3 open4Res = MeshMiteredOffset.CoplanarSimplifier.Run(open4, 0.1, 2.0, 10000, CancellationToken.None, out _, out int open4Rem);
+            Assert.Null(open4Res);
+            Assert.Equal(0, open4Rem);
+
+            // 3x3 open grid (4x4 vertices, 18 tris): inner vertex (1,1) has no boundary-touching incident triangles so it simplifies,
+            // while all boundary-adjacent vertices remain locked.
+            var grid = new DMesh3();
+            var gv = new int[4, 4];
+            for (int y = 0; y < 4; ++y)
+                for (int x = 0; x < 4; ++x)
+                    gv[x, y] = grid.AppendVertex(new Vector3d(x, y, 0));
+            for (int y = 0; y < 3; ++y)
+                for (int x = 0; x < 3; ++x) {
+                    grid.AppendTriangle(gv[x, y], gv[x + 1, y], gv[x + 1, y + 1]);
+                    grid.AppendTriangle(gv[x, y], gv[x + 1, y + 1], gv[x, y + 1]);
+                }
+            // Add an extra center vertex inside the interior cell [1,2]x[1,2] (isolated from all boundary edges).
+            int gMid = grid.AppendVertex(new Vector3d(1.5, 1.5, 0));
+            foreach (int tid in grid.TriangleIndices().ToList()) {
+                Index3i f = grid.GetTriangle(tid);
+                if ((f.a == gv[1, 1] && f.b == gv[2, 1] && f.c == gv[2, 2])
+                    || (f.a == gv[1, 1] && f.b == gv[2, 2] && f.c == gv[1, 2]))
+                    grid.RemoveTriangle(tid, bRemoveIsolatedVertices: false, bPreserveManifold: false);
+            }
+            grid.AppendTriangle(gv[1, 1], gv[2, 1], gMid);
+            grid.AppendTriangle(gv[2, 1], gv[2, 2], gMid);
+            grid.AppendTriangle(gv[2, 2], gv[1, 2], gMid);
+            grid.AppendTriangle(gv[1, 2], gv[1, 1], gMid);
+            DMesh3 gridRes = MeshMiteredOffset.CoplanarSimplifier.Run(grid, 0.1, 5.0, 10000, CancellationToken.None, out _, out int gridRem);
+            Assert.NotNull(gridRes);
+            Assert.Equal(1, gridRem);
+            Assert.Equal(18, gridRes.TriangleCount);
+
+            // Non-manifold edge (3 triangles on the same edge): all vertices on triangles touching it stay locked.
+            DMesh3 nm = Box(Vector3d.Zero, Vector3d.One);
+            int nmV0 = nm.VertexIndices().First(v => nm.GetVertex(v) == new Vector3d(0, 0, 0));
+            int nmV1 = nm.VertexIndices().First(v => nm.GetVertex(v) == new Vector3d(1, 0, 0));
+            int nmFin = nm.AppendVertex(new Vector3d(0.5, -1, 0));
+            nm.AppendTriangle(nmV0, nmV1, nmFin);
+            DMesh3 nmRes = MeshMiteredOffset.CoplanarSimplifier.Run(nm, 0.1, 2.0, 10000, CancellationToken.None, out _, out int nmRem);
+            Assert.Null(nmRes);
+            Assert.Equal(0, nmRem);
+
+            // (b) deg == 3 opposite-winding duplicate-face guard: 4-triangle flat sliver tetrahedron must NOT collapse.
+            var flatTet = new DMesh3();
+            int ft0 = flatTet.AppendVertex(new Vector3d(0, 0, 0));
+            int ft1 = flatTet.AppendVertex(new Vector3d(1, 0, 0));
+            int ft2 = flatTet.AppendVertex(new Vector3d(0, 1, 0));
+            int ftApex = flatTet.AppendVertex(new Vector3d(0.25, 0.25, 1e-13));
+            flatTet.AppendTriangle(ft0, ft2, ft1); // bottom face
+            flatTet.AppendTriangle(ft0, ft1, ftApex);
+            flatTet.AppendTriangle(ft1, ft2, ftApex);
+            flatTet.AppendTriangle(ft2, ft0, ftApex);
+            DMesh3 flatTetRes = MeshMiteredOffset.CoplanarSimplifier.Run(flatTet, 0.1, 2.0, 10000, CancellationToken.None, out _, out int flatTetRem);
+            Assert.Null(flatTetRes);
+            Assert.Equal(0, flatTetRem);
+
+            // (c) Single-sliver crease removal (arc0.Count == 2): unit box with a midpoint split on edge (c0, c1)
+            //     where the top face has a single sliver triangle (c0, mid, c1) and the front face has 3 triangles.
+            var sliverCrease = new DMesh3();
+            int b0 = sliverCrease.AppendVertex(new Vector3d(0, 0, 0));
+            int b1 = sliverCrease.AppendVertex(new Vector3d(1, 0, 0));
+            int b2 = sliverCrease.AppendVertex(new Vector3d(1, 1, 0));
+            int b3 = sliverCrease.AppendVertex(new Vector3d(0, 1, 0));
+            int t0 = sliverCrease.AppendVertex(new Vector3d(0, 0, 1));
+            int t1 = sliverCrease.AppendVertex(new Vector3d(1, 0, 1));
+            int t2 = sliverCrease.AppendVertex(new Vector3d(1, 1, 1));
+            int t3 = sliverCrease.AppendVertex(new Vector3d(0, 1, 1));
+            int tm = sliverCrease.AppendVertex(new Vector3d(0.5, 0, 1));
+            // Bottom z=0
+            sliverCrease.AppendTriangle(b0, b2, b1);
+            sliverCrease.AppendTriangle(b0, b3, b2);
+            // Back y=1, Left x=0, Right x=1
+            sliverCrease.AppendTriangle(b3, t3, t2);
+            sliverCrease.AppendTriangle(b3, t2, b2);
+            sliverCrease.AppendTriangle(b0, t0, t3);
+            sliverCrease.AppendTriangle(b0, t3, b3);
+            sliverCrease.AppendTriangle(b1, b2, t2);
+            sliverCrease.AppendTriangle(b1, t2, t1);
+            // Front y=0 split at tm (3 tris -> arc1 has 4 verts)
+            sliverCrease.AppendTriangle(b0, b1, tm);
+            sliverCrease.AppendTriangle(b0, tm, t0);
+            sliverCrease.AppendTriangle(b1, t1, tm);
+            // Top z=1 with single zero-altitude sliver triangle (t0, tm, t1) (arc0 has 2 verts)
+            sliverCrease.AppendTriangle(t0, tm, t1);
+            sliverCrease.AppendTriangle(t0, t1, t2);
+            sliverCrease.AppendTriangle(t0, t2, t3);
+            DMesh3 scRes = MeshMiteredOffset.CoplanarSimplifier.Run(sliverCrease, 0.1, 2.0, 10000, CancellationToken.None, out _, out int scRem);
+            Assert.NotNull(scRes);
+            Assert.Equal(1, scRem);
+            Assert.Equal(12, scRes.TriangleCount);
+            AssertClean(scRes, "single-sliver crease simplified");
+
+            // Duplicate-face rejection in single-sliver crease (contains_closing_tri_with_third):
+            // 5-vertex closed tetrahedron + midpoint tm on edge (p0, p1), where face (p0, tm, p1) is a single sliver
+            // and the opposite face across (p1, p0) is (p0, p1, p2) while the other side of the crease also closes with p2.
+            var dupCrease = new DMesh3();
+            int dp0 = dupCrease.AppendVertex(new Vector3d(0, 0, 0));
+            int dp1 = dupCrease.AppendVertex(new Vector3d(1, 0, 0));
+            int dp2 = dupCrease.AppendVertex(new Vector3d(0.5, 1, 0));
+            int dp3 = dupCrease.AppendVertex(new Vector3d(0.5, 0.5, 1e-13));
+            int dpm = dupCrease.AppendVertex(new Vector3d(0.5, 0, 0));
+            dupCrease.AppendTriangle(dp0, dp1, dp2); // outside twin of (dp1 -> dp0) has third vertex dp2
+            dupCrease.AppendTriangle(dp0, dpm, dp1); // single sliver on crease
+            dupCrease.AppendTriangle(dp0, dp2, dp3);
+            dupCrease.AppendTriangle(dp2, dp1, dp3);
+            dupCrease.AppendTriangle(dp0, dp3, dpm);
+            dupCrease.AppendTriangle(dpm, dp3, dp1);
+            DMesh3 dupRes = MeshMiteredOffset.CoplanarSimplifier.Run(dupCrease, 0.1, 2.0, 10000, CancellationToken.None, out _, out int dupRem);
+            if (dupRes != null)
+                Assert.True(ExactMeshBoolean.IsWindingClosed(dupRes), "must never emit duplicate-face corrupted mesh");
+
+            // (d) is_simple_2d_polygon rejections (coincident verts, 180-deg hairpin including 1e-200 underflow scale,
+            //     crossing bowtie, and collinear overlap).
+            Assert.True(MeshMiteredOffset.CoplanarSimplifier.IsSimple2DPolygonForTest(new List<Vector2d> {
+                new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1, 1), new Vector2d(0, 1)
+            }));
+            Assert.False(MeshMiteredOffset.CoplanarSimplifier.IsSimple2DPolygonForTest(new List<Vector2d> {
+                new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1, 0), new Vector2d(0, 1)
+            }));
+            Assert.False(MeshMiteredOffset.CoplanarSimplifier.IsSimple2DPolygonForTest(new List<Vector2d> {
+                new Vector2d(0, 0), new Vector2d(2, 0), new Vector2d(1, 0), new Vector2d(1, 1)
+            }));
+            // Underflow-scale 180-degree hairpin (edge length 1e-200: dot product underflows to 0.0, exact sign test catches it).
+            Assert.False(MeshMiteredOffset.CoplanarSimplifier.IsSimple2DPolygonForTest(new List<Vector2d> {
+                new Vector2d(0, 0), new Vector2d(2e-200, 0), new Vector2d(1e-200, 0), new Vector2d(1e-200, 1e-200)
+            }));
+            Assert.False(MeshMiteredOffset.CoplanarSimplifier.IsSimple2DPolygonForTest(new List<Vector2d> {
+                new Vector2d(0, 0), new Vector2d(1, 1), new Vector2d(1, 0), new Vector2d(0, 1)
+            }));
+
+            // (e) In-simplifier pre-cancelled token returns null with zero work.
+            using (var preCancel = new CancellationTokenSource()) {
+                preCancel.Cancel();
+                DMesh3 cancelRes = MeshMiteredOffset.CoplanarSimplifier.Run(sliverCrease, 0.1, 2.0, 10000, preCancel.Token, out long cancelWork, out int cancelRem);
+                Assert.Null(cancelRes);
+                Assert.Equal(0, cancelWork);
+                Assert.Equal(0, cancelRem);
+            }
         }
 
         [Fact]

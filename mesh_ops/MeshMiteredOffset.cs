@@ -3250,7 +3250,7 @@ namespace gs
             return true;
         }
 
-        sealed class CoplanarSimplifier
+        internal sealed class CoplanarSimplifier
         {
             const int MaxVertexRechecks = 32;
 
@@ -3278,6 +3278,14 @@ namespace gs
 
             long workCount;
             int removed;
+
+            bool consume_work()
+            {
+                if (workCount >= workBudget)
+                    return false;
+                workCount++;
+                return true;
+            }
 
             CoplanarSimplifier(DMesh3 mesh, double dWork, double diagWork, long workBudget, CancellationToken cancellation)
             {
@@ -3468,9 +3476,10 @@ namespace gs
                     triPatch[seed] = pid;
                     bfs.Enqueue(seed);
                     double areaSum = 0.0;
-                    while (bfs.Count > 0 && workCount < workBudget) {
+                    while (bfs.Count > 0) {
+                        if (!consume_work())
+                            return;
                         int cur = bfs.Dequeue();
-                        workCount++;
                         areaSum += triArea2[cur];
                         Index3i f = tris[cur];
                         add_patch_vert(f.a, pVerts, pSet);
@@ -3497,14 +3506,15 @@ namespace gs
                         sliverQueue.Enqueue(t);
                     }
                 }
-                while (sliverQueue.Count > 0 && workCount < workBudget) {
+                while (sliverQueue.Count > 0) {
                     if ((workCount & 255) == 0 && cancellation.IsCancellationRequested)
                         return;
                     int t = sliverQueue.Dequeue();
                     inSliverQueue[t] = false;
                     if (triPatch[t] >= 0)
                         continue;
-                    workCount++;
+                    if (!consume_work())
+                        return;
 
                     Index3i f = tris[t];
                     Vector3d a = verts[f.a], b = verts[f.b], c = verts[f.c];
@@ -3524,9 +3534,9 @@ namespace gs
                         if (npid < 0) continue;
                         Vector3d pn = patchNormal[npid];
                         double pc = patchOffset[npid];
-                        if (Math.Abs(pn.Dot(a) - pc) > planTol
-                            || Math.Abs(pn.Dot(b) - pc) > planTol
-                            || Math.Abs(pn.Dot(c) - pc) > planTol)
+                        if (!(Math.Abs(pn.Dot(a) - pc) <= planTol)
+                            || !(Math.Abs(pn.Dot(b) - pc) <= planTol)
+                            || !(Math.Abs(pn.Dot(c) - pc) <= planTol))
                             continue;
 
                         if (firstCompatPid < 0)
@@ -3545,8 +3555,11 @@ namespace gs
                         }
                     }
 
-                    // If multiple non-coplanar neighbor planes are compatible (sliver sitting on a crease), require
-                    // strictly non-negative projected orientation so the sliver joins the face it actually lies on.
+                    // When multiple non-coplanar neighbor planes are compatible (sliver on a crease), require
+                    // non-negative projected orientation so the sliver joins the face it lies on. When only one
+                    // plane is compatible, also admit micro-pleat slivers (within planTol of that single plane,
+                    // e.g. 1e-15-thick creases on rotated faces) so vertex removal can flatten them cleanly while
+                    // ear-clipping and Lawson CCW guards prevent any folded output.
                     if (bestPid >= 0 && (!anyDistinctPlanes || bestProj >= 0.0)) {
                         triPatch[t] = bestPid;
                         var pv = patchVerts[bestPid];
@@ -3570,13 +3583,16 @@ namespace gs
 
                 // Phase C: small-to-large merging of adjacent coplanar patches (including patches bridged by slivers),
                 // verifying every vertex against the larger-area patch's fixed plane (zero drift) and merging vertex
-                // sets small-to-large (O(V log V)) with rejected-pair caching.
+                // sets small-to-large (O(V log V)) with generation-keyed rejected-pair caching.
                 int np = patchNormal.Count;
                 var parent = new int[np];
+                var patchPlaneGen = new int[np];
                 for (int p = 0; p < np; ++p) parent[p] = p;
-                var rejectedPairs = new HashSet<long>();
+                var rejectedPairs = new HashSet<(int rLo, int rHi, int gLo, int gHi)>();
 
                 for (int t = 0; t < nt && workCount < workBudget; ++t) {
+                    if ((t & 255) == 0 && cancellation.IsCancellationRequested)
+                        return;
                     int pA = triPatch[t];
                     if (pA < 0) continue;
                     Index3i f = tris[t];
@@ -3591,7 +3607,9 @@ namespace gs
                         int rB = dsu_find(parent, pB);
                         if (rA == rB) continue;
 
-                        long pairKey = edge_key(rA, rB);
+                        int rLo = rA < rB ? rA : rB;
+                        int rHi = rA < rB ? rB : rA;
+                        var pairKey = (rLo, rHi, patchPlaneGen[rLo], patchPlaneGen[rHi]);
                         if (rejectedPairs.Contains(pairKey))
                             continue;
 
@@ -3607,9 +3625,9 @@ namespace gs
                         var otherVerts = patchVerts[other];
                         bool allFit = true;
                         for (int k = 0; k < otherVerts.Count; ++k) {
-                            if (++workCount > workBudget)
+                            if (!consume_work())
                                 return;
-                            if (Math.Abs(keepN.Dot(verts[otherVerts[k]]) - keepC) > planTol) {
+                            if (!(Math.Abs(keepN.Dot(verts[otherVerts[k]]) - keepC) <= planTol)) {
                                 allFit = false;
                                 break;
                             }
@@ -3624,6 +3642,8 @@ namespace gs
                         int dstRoot = patchVerts[rA].Count >= patchVerts[rB].Count ? rA : rB;
                         int srcRoot = dstRoot == rA ? rB : rA;
                         parent[srcRoot] = dstRoot;
+                        if (dstRoot != planeSrc)
+                            patchPlaneGen[dstRoot]++;
                         patchNormal[dstRoot] = keepN;
                         patchOffset[dstRoot] = keepC;
                         patchArea2[dstRoot] = patchArea2[rA] + patchArea2[rB];
@@ -3631,7 +3651,7 @@ namespace gs
                         var dstSet = patchVertSets[dstRoot];
                         var srcVerts = patchVerts[srcRoot];
                         for (int k = 0; k < srcVerts.Count; ++k) {
-                            if (++workCount > workBudget)
+                            if (!consume_work())
                                 return;
                             add_patch_vert(srcVerts[k], dstVerts, dstSet);
                         }
@@ -3681,9 +3701,9 @@ namespace gs
                 if (triNormal[nb].Dot(n) <= CoplanarDotThreshold)
                     return;
                 Index3i f = tris[nb];
-                if (Math.Abs(n.Dot(verts[f.a]) - c) > planTol
-                    || Math.Abs(n.Dot(verts[f.b]) - c) > planTol
-                    || Math.Abs(n.Dot(verts[f.c]) - c) > planTol)
+                if (!(Math.Abs(n.Dot(verts[f.a]) - c) <= planTol)
+                    || !(Math.Abs(n.Dot(verts[f.b]) - c) <= planTol)
+                    || !(Math.Abs(n.Dot(verts[f.c]) - c) <= planTol))
                     return;
                 triPatch[nb] = pid;
                 bfs.Enqueue(nb);
@@ -3779,8 +3799,7 @@ namespace gs
 
                 int curTri = startTri;
                 for (int step = 0; step < deg; ++step) {
-                    workCount++;
-                    if (workCount > workBudget)
+                    if (!consume_work())
                         return false;
                     if (!aliveTri[curTri] || triPatch[curTri] < 0)
                         return false;
@@ -3855,7 +3874,7 @@ namespace gs
                     if (!(proj > 0.0 && proj < abLen))
                         return false;
                     Vector3d perp = (pV - pA) - proj * dir;
-                    if (perp.Length > lineTol)
+                    if (!(perp.Length <= lineTol))
                         return false;
 
                     var arc0 = extract_arc(rimVerts, trans0, trans1);
@@ -3965,7 +3984,18 @@ namespace gs
                 return dirEdgeTri.ContainsKey(dir_edge_key(u, v)) || dirEdgeTri.ContainsKey(dir_edge_key(v, u));
             }
 
+            internal static bool IsSimple2DPolygonForTest(List<Vector2d> p2)
+            {
+                long w = 0;
+                return is_simple_2d_polygon_core(p2, ref w, long.MaxValue);
+            }
+
             bool is_simple_2d_polygon(List<Vector2d> p2)
+            {
+                return is_simple_2d_polygon_core(p2, ref workCount, workBudget);
+            }
+
+            static bool is_simple_2d_polygon_core(List<Vector2d> p2, ref long workCount, long workBudget)
             {
                 int m = p2.Count;
                 for (int i = 0; i < m; ++i) {
@@ -3973,9 +4003,11 @@ namespace gs
                     Vector2d b = p2[(i + 1) % m];
                     if (a.x == b.x && a.y == b.y)
                         return false;
-                    // Reject 180-degree hairpins at adjacent edges.
+                    // Reject 180-degree hairpins at adjacent collinear edges via exact multiplication-free sign comparison.
                     Vector2d prev = p2[(i + m - 1) % m];
-                    if (ExactPredicates.Orient2d(prev, a, b) == 0 && (prev - a).Dot(b - a) > 0.0)
+                    if (ExactPredicates.Orient2d(prev, a, b) == 0
+                        && ((prev.x > a.x && b.x > a.x) || (prev.x < a.x && b.x < a.x)
+                            || (prev.y > a.y && b.y > a.y) || (prev.y < a.y && b.y < a.y)))
                         return false;
                 }
                 for (int i = 0; i < m; ++i) {
@@ -3986,8 +4018,9 @@ namespace gs
                     for (int j = i + 2; j < m; ++j) {
                         if (i == 0 && j == m - 1)
                             continue;
-                        if (++workCount > workBudget)
+                        if (workCount >= workBudget)
                             return false;
+                        workCount++;
                         Vector2d c = p2[j];
                         Vector2d d = p2[(j + 1) % m];
                         if (maxAx < (c.x < d.x ? c.x : d.x) || (c.x > d.x ? c.x : d.x) < minAx
@@ -4046,8 +4079,7 @@ namespace gs
                     int chosenIdx = -1;
 
                     for (int offset = 0; offset < n; ++offset) {
-                        workCount++;
-                        if (workCount > workBudget)
+                        if (!consume_work())
                             return false;
 
                         int i = (cursor + offset) % n;
@@ -4073,8 +4105,7 @@ namespace gs
                         for (int j = 0; j < n; ++j) {
                             if (j == prevIdx || j == i || j == nextIdx)
                                 continue;
-                            workCount++;
-                            if (workCount > workBudget)
+                            if (!consume_work())
                                 return false;
                             Vector2d q2 = p2[j];
                             if (ExactPredicates.Orient2d(a2, b2, q2) >= 0
@@ -4200,12 +4231,13 @@ namespace gs
                 }
 
                 int iter = 0;
-                while (flipQueue.Count > 0 && workCount < workBudget) {
+                while (flipQueue.Count > 0) {
                     if ((++iter & 255) == 0 && cancellation.IsCancellationRequested)
+                        return;
+                    if (!consume_work())
                         return;
                     var (a, b) = flipQueue.Dequeue();
                     queued.Remove(edge_key(a, b));
-                    workCount++;
 
                     if ((locked[a] && locked[b]) || lockedEdges.Contains(edge_key(a, b)))
                         continue;
