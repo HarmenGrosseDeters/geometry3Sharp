@@ -3,7 +3,7 @@
 - **Board row:** OPEN_TOPICS.md §3 "Ready to start", row "Platform/QA/CI: .NET 11 migration"
 - **Kind:** owner decision recorded 2026-12-05 (Berlin); implementation not started
 - **Tier:** L for PR 1 (exact arithmetic: `math/Exact*`, `FixedPoint3`, `DeterministicApis.txt`, error bounds); M for
-  PR 2 (CI / tooling, gate files -> `gate-change` label); M for the optional PR 3
+  PR 2 (CI / tooling, gate files: review class 13); M for the optional PR 3
 - **Plan status:** decided policy; [initial probe](../research/DOTNET11_COMPATIBILITY_2026-12.md) recorded 2026-12-04.
   Migration is not implemented.
 
@@ -50,8 +50,8 @@ error bounds, and a .NET 11 CI leg; decide via A/B benchmark whether a `net11.0`
   `FixedArith.ToDouble`), the 11 call sites in `math/Exact*`, `math/FixedPoint3.cs`, `mesh_ops/ExactMeshArrangement.cs`,
   `mesh_ops/ExactMeshBoolean.cs`; `DeterministicApis.txt` and the generated ledger line in
   `docs/design/DETERMINISM_PROOF.md` §5.4; the affected bound comments; tests.
-- PR 2 (Tier M, gate files): `.github/workflows/ci.yml`, `.github/workflows/determinism.yml` (needs `gate-change` via
-  coordinator/owner), `tools/DeterminismHarness/` (mark raw runtime probes), `docs/QA.md`, `docs/roadmap/platform.md`,
+- PR 2 (Tier M, gate files): `.github/workflows/ci.yml`, `.github/workflows/determinism.yml` (gate files: review class 13, coordinator /
+  owner), `tools/DeterminismHarness/` (mark raw runtime probes), `docs/QA.md`, `docs/roadmap/platform.md`,
   `docs/OPEN_TOPICS.md`.
 - PR 3 (optional): `geometry3Sharp_netstandard.csproj`, `addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj`
   (only if a `net11.0` TFM is approved after the benchmark).
@@ -129,8 +129,8 @@ A/B benchmark `BooleanComparison` (T6 subset) and `Quadtree` / `TetMesh` micro-b
   finite); bounds review names the hand-applied mutants and their killing inputs; benchmark before/after with command.
 - PR 2: full test suite (`geometry3Sharp.Tests`, `g3cli.Tests`, `geometry3Sharp.Clipper2.Tests`), analyzers (`G3E*`,
   `G3D*`), and `dotnet pack` + smoke tests green on .NET 11; `DeterminismHarness` library traces on .NET 11 are
-  **bit-identical** to `net10.0` and `net48` across all stage 0/1/2 cases (zero FMA drift); `gate-change` label reviewed
-  and applied before merge.
+  **bit-identical** to `net10.0` and `net48` across all stage 0/1/2 cases (zero FMA drift); gate-file review (class 13)
+  done before merge.
 - PR 3: benchmark before/after table + command.
 
 ## Sources and licences

@@ -31,7 +31,7 @@ Each script has matching unit tests (`tools/test_*.py`) run in CI.
 | Script | Purpose |
 |---|---|
 | `ci_scope.py` | Determines from changed files whether a PR must run library suites, `g3cli`, or Windows benchmark checks |
-| `gate_check.py` / `gate_files.txt` | Flags PRs modifying gate/rule files so they require an explicit `gate-change` label |
+| `gate_check.py` / `gate_files.txt` | The list of gate/rule files; `review_triggers.py` names checklist class 13 for a diff that changes one (QA.md 2.8a) |
 | `review_triggers.py` | Matches a git diff against fault-class triggers in [docs/REVIEW_CHECKLIST.md](../docs/REVIEW_CHECKLIST.md) |
 | `new_tests_on_base.py` | Runs newly added test methods against the base branch library to verify regression/bugfix coverage |
 | `trx_durations.py` | Inspects `.trx` test logs to enforce the 5 s / 10 s test-time rules and `SLOW_BACKLOG.txt` |

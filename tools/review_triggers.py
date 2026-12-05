@@ -5,7 +5,8 @@
     git diff base...head | python3 tools/review_triggers.py - # a unified diff on stdin
 
 The triggers are read from the checklist itself: each class heading ("## 5. Floating-point range ...") is followed by a
-line `<!-- trigger: path=GLOB GLOB; add=REGEX -->` (or `<!-- trigger: always -->`). `path=` globs (fnmatch, `*` also
+line `<!-- trigger: path=GLOB GLOB; add=REGEX -->` (or `<!-- trigger: always -->`; `gates` matches a changed file of
+tools/gate_files.txt, with the glob rules of tools/gate_check.py). `path=` globs (fnmatch, `*` also
 crosses `/`) match the changed file paths; `add=` / `del=` are regexes matched against each added / removed line of a code file (.cs, .py, .csproj, .yml ...), comment lines excluded; `ladd=` looks only at added lines outside tests/ and benchmarks/. A pattern must not contain "; ". A trigger is a hint read
 from the diff text, not a proof that a class is irrelevant. Exit code 0 always (it is a helper, not a gate).
 """
@@ -20,6 +21,8 @@ CHECKLIST = os.path.join(ROOT, "docs", "REVIEW_CHECKLIST.md")
 HEADING = re.compile(r"^## (\d+a?)\. (.*)$")
 CODE = (".cs", ".py", ".csproj", ".props", ".targets", ".yml", ".sh")
 TRIGGER = re.compile(r"^<!-- trigger: (.*) -->$")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gate_check  # noqa: E402  (the gate list, for `gates`)
 
 
 def compile_rx(cls, rx):
@@ -30,7 +33,7 @@ def compile_rx(cls, rx):
 
 
 def parse_checklist(text):
-    """-> [(number, title, always, [globs], add regex or None, del regex or None, library-add regex or None)] in file order, for each class that has a trigger line"""
+    """-> [(number, title, always, [globs], add regex or None, del regex or None, library-add regex or None, gates)] in file order, for each class that has a trigger line"""
     classes = []
     current = None
     for line in text.split("\n"):
@@ -40,11 +43,13 @@ def parse_checklist(text):
             continue
         t = TRIGGER.match(line)
         if t and current:
-            always, globs, rx, rxdel, rxlib = False, [], None, None, None
+            always, globs, rx, rxdel, rxlib, gates = False, [], None, None, None, False
             for part in t.group(1).split("; "):
                 part = part.strip()
                 if part == "always":
                     always = True
+                elif part == "gates":
+                    gates = True
                 elif part.startswith("path="):
                     globs = part[5:].split()
                 elif part.startswith("add="):
@@ -53,7 +58,7 @@ def parse_checklist(text):
                     rxlib = compile_rx(current, part[5:])
                 elif part.startswith("del="):
                     rxdel = compile_rx(current, part[4:])
-            classes.append((current[0], current[1], always, globs, rx, rxdel, rxlib))
+            classes.append((current[0], current[1], always, globs, rx, rxdel, rxlib, gates))
             current = None
     return classes
 
@@ -104,9 +109,13 @@ def is_comment(text):
 
 def matches(cls, paths, added, removed, lib):
     """-> why the class matches ('' if it does not)"""
-    _, _, always, globs, rx, rxdel, rxlib = cls
+    _, _, always, globs, rx, rxdel, rxlib, gates = cls
     if always:
         return "always"
+    if gates:
+        hits = gate_check.find_hits(gate_check.load_gates(), paths)
+        if hits:
+            return "gate file %s (%s)" % (hits[0][0], hits[0][2][:60])
     for g in globs:
         for p in paths:
             if fnmatch.fnmatchcase(p, g):

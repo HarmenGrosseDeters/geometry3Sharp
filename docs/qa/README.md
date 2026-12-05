@@ -8,7 +8,7 @@ This directory organizes the QA strategy, test tiers, verification gates, fuzzin
 | [testing-and-invariance.md](testing-and-invariance.md) | Invariance, reuse, determinism, result validation, certifying checkers, supported input range, verifiable agent checks |
 | [mutation-and-coverage.md](mutation-and-coverage.md) | Stryker mutation testing shards and changed-line coverage gate |
 | [fuzzing-and-corpora.md](fuzzing-and-corpora.md) | Fuzzing, regression corpora, failure minimization, reference parts, pipeline fuzzer (#1786), robustness sweep, external issue cases |
-| [ci-and-gates.md](ci-and-gates.md) | API compatibility, gate-change check, two-stage PR CI and batched master CI, scheduled runs, Windows `net48` hang diagnosis, performance & runtime watch |
+| [ci-and-gates.md](ci-and-gates.md) | API compatibility, gate files (review class 13), two-stage PR CI and batched master CI, scheduled runs, Windows `net48` hang diagnosis, performance & runtime watch |
 | [local-setup.md](local-setup.md) | Local .NET SDK installation and verification commands |
 | [test-gap-audit.md](test-gap-audit.md) | Test-gap audit of 2026-11-25: gaps, weak tests and edge cases of the exact Boolean, repair, predicates, remeshing and 2D meshing, with hand mutations and a ranked top 15 |
 | [silent-success-audit.md](silent-success-audit.md) | Audit of success / clean statuses against their checks (2026-11-25): inventory, risk classes, probes, issues #1566, #1567, #1569 |

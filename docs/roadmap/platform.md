@@ -225,7 +225,8 @@ Part of the [roadmap](../ROADMAP.md).
   (`rounding-4`, `rounding-7`, `terrain-overlay`) is merged (#1077) and `envelope-3` / `geodesic-1` got tests (#1051); the reruns passed and the gate is met (Exact Boolean 3.0 complete 2026-11-18, [ROADMAP.md](../ROADMAP.md#now)).
 - **Gate-change check (owner 2026-11-17):** #1087 (observe mode) flags a PR that changes a file of `tools/gate_files.txt`; the label `gate-change` is set by the coordinator
   for a change that keeps or tightens a check, after it reviewed the gate-file diff, and by the owner for a loosening or a change to the gate check or the rule files; workers
-  never set it; a push after the label needs a fresh review (#1094, [QA.md](../QA.md) 2.8a). #1088: diff triggers for the review checklist (`tools/review_triggers.py`).
+  never set it; a push after the label needs a fresh review (#1094, [QA.md](../QA.md) 2.8a). Retired 2026-12-05 (owner): GitHub blocks `pull_request_target` by default since 2026-12-02; the workflow and the label
+  are gone, the gate list now drives review class 13 (`tools/review_triggers.py`). #1088: diff triggers for the review checklist (`tools/review_triggers.py`).
   Also merged 2026-11-17: the changed-line coverage fix (#1089), the `DoNotAllocate` diagnostics of the flaky test #1074 (#1090).
 - **Public package:** none planned (owner 2026-11-16); `dotnet pack`, the API check against 1.0.324 and the package
   smoke tests stay in CI.
