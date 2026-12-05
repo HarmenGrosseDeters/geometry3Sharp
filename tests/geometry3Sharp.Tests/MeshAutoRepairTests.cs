@@ -129,19 +129,62 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void CollapseDegenerateEdges_DoesNotInvertIncidentTriangles()
+        public void Erosion_RemoveLonersEmptyingMesh_RollsBackBeforeFillInconsistentLoops()
         {
-            // Closed prism whose z=0 top cap has exactly one short interior edge (u, v) of length 0.02 < 0.025.
-            // Two incident triangles (u, wL1, wL2) and (v, wR1, wR2) both have +z normals, yet collapsing (u, v)
-            // to its midpoint flips both, collapsing to v flips (u, wL1, wL2), and collapsing to u flips (v, wR1, wR2).
-            // The flip guard must skip the collapse so no top-cap triangle inverts.
+            // Regression test for Blocker #2: construct a 1-row Mobius strip where quad 0 is split into 4 triangles
+            // around a quad center p. Erosion round 1 deletes all boundary-edge triangles, leaving ONLY the 2
+            // interior triangles (b,c,p) and (d,a,p) which share only vertex p (no edge). repeat_all then runs
+            // remove_loners(), which empties the mesh (TriangleCount == 0). Rollback must jump BEFORE
+            // fill_inconsistent_loops so the restored mesh is closed rather than returned open.
+            DMesh3 m = MobiusStrip(12, 1);
+            // Quad 0 is the first two triangles: (a, b, c) and (a, c, d)
+            Index3i t0 = m.GetTriangle(0);
+            Index3i t1 = m.GetTriangle(1);
+            int a = t0.a, b = t0.b, c = t0.c, d = t1.c;
+            Vector3d center = 0.25 * (m.GetVertex(a) + m.GetVertex(b) + m.GetVertex(c) + m.GetVertex(d));
+            m.RemoveTriangle(0, false, false);
+            m.RemoveTriangle(1, false, false);
+            int p = m.AppendVertex(center);
+            m.AppendTriangle(a, b, p);
+            m.AppendTriangle(b, c, p);
+            m.AppendTriangle(c, d, p);
+            m.AppendTriangle(d, a, p);
+            int origTris = m.TriangleCount;
+
+            var stages = new List<string>();
+            int trisAfterErosion = -1;
+            var repair = new MeshAutoRepair(m) {
+                CutOrientationSeams = false,
+                ErosionIterations = 5,
+                OnStage = (s, cur) => {
+                    stages.Add(s);
+                    if (s == "erosion" && trisAfterErosion < 0)
+                        trisAfterErosion = cur.TriangleCount;
+                }
+            };
+            Assert.True(repair.Apply());
+            Assert.Equal(2, trisAfterErosion);
+            Assert.Contains("erosion_rollback", stages);
+            Assert.Contains("fill_inconsistent_loops", stages);
+            Assert.True(stages.IndexOf("erosion_rollback") < stages.IndexOf("fill_inconsistent_loops"),
+                "erosion_rollback must happen before fill_inconsistent_loops: " + string.Join(", ", stages));
+            Assert.True(repair.Mesh.IsClosed(), "restored mesh must be closed by fill_inconsistent_loops");
+            Assert.True(repair.Mesh.TriangleCount >= origTris);
+            Assert.True(Invariance.AllFinite(repair.Mesh));
+        }
+
+        // Helper for flip-guarded short edge collapse tests: closed prism whose z=0 top cap has one short
+        // interior edge (u, v) of length 0.02 < 0.025. When blockLeft is true, (u, wL1, wL2) flips if u moves to
+        // mid or v; when blockRight is true, (v, wR1, wR2) flips if v moves to mid or u.
+        static DMesh3 ShortEdgeFlipPrism(bool blockLeft, bool blockRight)
+        {
             var m = new DMesh3();
             int u = m.AppendVertex(new Vector3d(0.0, 0.0, 0));
             int v = m.AppendVertex(new Vector3d(0.02, 0.0, 0));
-            int wL1 = m.AppendVertex(new Vector3d(0.004, 0.03, 0));
-            int wL2 = m.AppendVertex(new Vector3d(0.008, 0.08, 0));
-            int wR1 = m.AppendVertex(new Vector3d(0.016, -0.03, 0));
-            int wR2 = m.AppendVertex(new Vector3d(0.012, -0.08, 0));
+            int wL1 = m.AppendVertex(new Vector3d(blockLeft ? 0.004 : 0.01, 0.03, 0));
+            int wL2 = m.AppendVertex(new Vector3d(blockLeft ? 0.008 : -0.15, 0.08, 0));
+            int wR1 = m.AppendVertex(new Vector3d(blockRight ? 0.016 : 0.01, -0.03, 0));
+            int wR2 = m.AppendVertex(new Vector3d(blockRight ? 0.012 : 0.17, -0.08, 0));
             int oL = m.AppendVertex(new Vector3d(-0.5, 0.0, 0));
             int oR = m.AppendVertex(new Vector3d(0.52, 0.0, 0));
             int oTop = m.AppendVertex(new Vector3d(0.2, 0.5, 0));
@@ -149,7 +192,7 @@ namespace geometry3Sharp.Tests
 
             // All top-cap triangles oriented CCW (+z); N(u) intersect N(v) == {wL1, wR1} so link condition passes
             m.AppendTriangle(u, v, wL1);
-            m.AppendTriangle(u, wL1, wL2);     // flips if u -> mid or u -> v
+            m.AppendTriangle(u, wL1, wL2);
             m.AppendTriangle(wL1, oTop, wL2);
             m.AppendTriangle(v, oTop, wL1);
             m.AppendTriangle(v, oR, oTop);
@@ -157,7 +200,7 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(wL2, oTop, oL);
 
             m.AppendTriangle(v, u, wR1);
-            m.AppendTriangle(v, wR1, wR2);     // flips if v -> mid or v -> u
+            m.AppendTriangle(v, wR1, wR2);
             m.AppendTriangle(wR1, oBot, wR2);
             m.AppendTriangle(u, oBot, wR1);
             m.AppendTriangle(u, oL, oBot);
@@ -166,7 +209,6 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices())
                 Assert.True(m.GetTriNormal(t).z > 0.99, $"setup tri {t} normal {m.GetTriNormal(t)}");
 
-            // Extrude outer ring (oL, oBot, oR, oTop) down to z = -1 to form a closed solid
             int[] ring = { oL, oBot, oR, oTop };
             int[] botRing = ring.Select(rv => {
                 Vector3d p = m.GetVertex(rv);
@@ -182,6 +224,13 @@ namespace geometry3Sharp.Tests
             Assert.True(m.IsClosed());
             Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
             Assert.True(Invariance.Volume(m) > 0);
+            return m;
+        }
+
+        [Fact]
+        public void CollapseDegenerateEdges_DoesNotInvertIncidentTriangles()
+        {
+            DMesh3 m = ShortEdgeFlipPrism(blockLeft: true, blockRight: true);
             int trisBefore = m.TriangleCount;
 
             var repair = new MeshAutoRepair(m) {
@@ -194,6 +243,32 @@ namespace geometry3Sharp.Tests
             Assert.True(r.CheckValidity(false, FailMode.ReturnOnly));
             Assert.Equal(trisBefore, r.TriangleCount);
             Assert.True(Invariance.Volume(r) > 0);
+            foreach (int t in r.TriangleIndices()) {
+                Index3i tv = r.GetTriangle(t);
+                if (Math.Abs(r.GetVertex(tv.a).z) < 1e-9 && Math.Abs(r.GetVertex(tv.b).z) < 1e-9 && Math.Abs(r.GetVertex(tv.c).z) < 1e-9)
+                    Assert.True(r.GetTriNormal(t).z > 0.99, $"top-cap triangle {t} inverted: normal {r.GetTriNormal(t)}");
+            }
+        }
+
+        [Theory]
+        [InlineData(true, false, 0.0)]   // midpoint & v flip left -> must collapse to u (discardPos swap)
+        [InlineData(false, true, 0.02)]  // midpoint & u flip right -> must collapse to v (keepPos fallback)
+        public void CollapseDegenerateEdges_FallsBackToSafeEndpointWithoutFlipping(bool blockLeft, bool blockRight, double expectedKeptX)
+        {
+            DMesh3 m = ShortEdgeFlipPrism(blockLeft, blockRight);
+            int trisBefore = m.TriangleCount;
+
+            var repair = new MeshAutoRepair(m) {
+                MinEdgeLengthTol = 0.025,
+                RelativeRepairTolerance = 0
+            };
+            Assert.True(repair.Apply());
+            DMesh3 r = repair.Mesh;
+            Assert.True(r.IsClosed());
+            Assert.True(r.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(trisBefore - 2, r.TriangleCount);
+            Assert.True(r.VertexIndices().Any(vid => r.GetVertex(vid).Distance(new Vector3d(expectedKeptX, 0, 0)) < 1e-12),
+                $"expected collapsed vertex at x={expectedKeptX}");
             foreach (int t in r.TriangleIndices()) {
                 Index3i tv = r.GetTriangle(t);
                 if (Math.Abs(r.GetVertex(tv.a).z) < 1e-9 && Math.Abs(r.GetVertex(tv.b).z) < 1e-9 && Math.Abs(r.GetVertex(tv.c).z) < 1e-9)
@@ -235,6 +310,46 @@ namespace geometry3Sharp.Tests
                 int nonFinite = repair.Mesh.VertexIndices().Count(v => !repair.Mesh.GetVertex(v).IsFinite);
                 Assert.True(nonFinite <= 1, $"non-finite coordinates spread: {nonFinite}");
             }
+        }
+
+        [Fact]
+        public void SmoothedHoleFillMode_AdjacentNonFiniteVertex_FallsBackWithoutThrowing()
+        {
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity }) {
+                DMesh3 m = HoledSphere(12, 0.35);
+                var loops = new MeshBoundaryLoops(m);
+                Assert.True(loops.Count > 0);
+                var loopSet = new HashSet<int>(loops[0].Vertices);
+                int adj = -1;
+                foreach (int lv in loops[0].Vertices) {
+                    foreach (int nbr in m.VtxVerticesItr(lv)) {
+                        if (!loopSet.Contains(nbr)) { adj = nbr; break; }
+                    }
+                    if (adj >= 0) break;
+                }
+                Assert.True(adj >= 0);
+                m.SetVertex(adj, new Vector3d(bad, 0, 0));
+
+                var repair = new MeshAutoRepair(m) { HoleFillMode = MeshAutoRepair.HoleFillModes.Smoothed };
+                Assert.True(repair.Apply());
+                Assert.True(repair.Mesh.IsClosed());
+                int nonFinite = repair.Mesh.VertexIndices().Count(v => !repair.Mesh.GetVertex(v).IsFinite);
+                Assert.True(nonFinite <= 1, $"non-finite coordinates spread: {nonFinite}");
+            }
+        }
+
+        [Fact]
+        public void SmoothedHoleFillMode_NonOrientableMobius_DoesNotThrow()
+        {
+            DMesh3 m = MobiusStrip(12, 1);
+            var repair = new MeshAutoRepair(m) {
+                HoleFillMode = MeshAutoRepair.HoleFillModes.Smoothed,
+                CutOrientationSeams = false,
+                ErosionIterations = 0
+            };
+            Assert.True(repair.Apply());
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.True(Invariance.AllFinite(repair.Mesh));
         }
 
         [Fact]
@@ -326,6 +441,40 @@ namespace geometry3Sharp.Tests
             Assert.True(reused.Apply());
             Assert.Equal(ref2.EffectiveRepairTolerance, reused.EffectiveRepairTolerance);
             Assert.Equal("", Invariance.Difference(ref2.Mesh, reused.Mesh));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Invariance_FlipGuardedCollapseAndHoleFill_ConsistentUnderAllSimilarities(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 m0 = ShortEdgeFlipPrism(blockLeft: true, blockRight: true);
+            DMesh3 m1 = Invariance.Transformed(m0, s);
+
+            var r0 = new MeshAutoRepair(m0) { MinEdgeLengthTol = 0.025, RelativeRepairTolerance = 0 };
+            var r1 = new MeshAutoRepair(m1) { MinEdgeLengthTol = s.ApplyLength(0.025), RelativeRepairTolerance = 0 };
+            Assert.True(r0.Apply());
+            Assert.True(r1.Apply());
+            Assert.True(r1.Mesh.IsClosed());
+            Assert.Equal(r0.Mesh.TriangleCount, r1.Mesh.TriangleCount);
+            Assert.True(r1.Mesh.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(r1.Mesh));
+            if (s.IsExact)
+                Assert.Equal("", Invariance.GeometricDifference(r0.Mesh, Invariance.MappedBack(r1.Mesh, s)));
+        }
+
+        [Fact]
+        public void Deterministic_RepeatedRunsBitIdentical()
+        {
+            DMesh3 Run() {
+                DMesh3 m = HoledSphere(10, 0.3);
+                var r = new MeshAutoRepair(m) { PostRepairCleanup = true };
+                Assert.True(r.Apply());
+                return r.Mesh;
+            }
+            DMesh3 a = Run();
+            for (int k = 0; k < 3; ++k)
+                Assert.Equal("", Invariance.Difference(a, Run()));
         }
     }
 }

@@ -14,9 +14,9 @@ namespace geometry3Sharp.Tests
     public class MergeCoincidentEdgesTests
     {
         // three separate triangles meeting along the segment (0,0,0)-(1,0,0):
-        //   left:  in z=0 plane extending to y=-1, normal +z
-        //   right: in z=0 plane extending to y=+1, normal +z (coplanar continuation of left)
-        //   fin:   in y=0 plane extending to z=+1, normal -y (90 deg bend against left, compatible orientation with left)
+        //   left:  in z=0 plane extending to y=-1, normal -z
+        //   right: in z=0 plane extending to y=+1, normal -z (coplanar continuation of left)
+        //   fin:   in y=0 plane extending to z=+1, normal +y (90 deg bend against left, compatible orientation with left)
         // insertionOrder permutes which triangle gets the lowest edge IDs.
         static DMesh3 TJunction(int[] insertionOrder, out int tidLeft, out int tidRight, out int tidFin)
         {
@@ -24,13 +24,13 @@ namespace geometry3Sharp.Tests
             tidLeft = tidRight = tidFin = -1;
             foreach (int which in insertionOrder) {
                 if (which == 0) {
-                    // left: boundary edge runs (0,0,0) -> (1,0,0), normal +z
+                    // left: boundary edge runs (0,0,0) -> (1,0,0), normal -z
                     int a = m.AppendVertex(new Vector3d(0, 0, 0));
                     int b = m.AppendVertex(new Vector3d(1, 0, 0));
                     int c = m.AppendVertex(new Vector3d(0.5, -1, 0));
                     tidLeft = m.AppendTriangle(a, b, c);
                 } else if (which == 1) {
-                    // right: boundary edge runs (1,0,0) -> (0,0,0), normal +z
+                    // right: boundary edge runs (1,0,0) -> (0,0,0), normal -z
                     int a = m.AppendVertex(new Vector3d(1, 0, 0));
                     int b = m.AppendVertex(new Vector3d(0, 0, 0));
                     int c = m.AppendVertex(new Vector3d(0.5, 1, 0));
@@ -132,6 +132,29 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OnlyUniquePairs_MergesUniquePairAndSkipsThreeWayAmbiguous()
+        {
+            DMesh3 m = TJunction(new[] { 0, 1, 2 }, out int tidLeft, out int tidRight, out int tidFin);
+            // Add a separate unambiguous pair of triangles at x in [5, 6]
+            int a0 = m.AppendVertex(new Vector3d(5, 0, 0));
+            int a1 = m.AppendVertex(new Vector3d(6, 0, 0));
+            int a2 = m.AppendVertex(new Vector3d(5.5, -1, 0));
+            int tU0 = m.AppendTriangle(a0, a1, a2);
+            int b0 = m.AppendVertex(new Vector3d(6, 0, 0));
+            int b1 = m.AppendVertex(new Vector3d(5, 0, 0));
+            int b2 = m.AppendVertex(new Vector3d(5.5, 1, 0));
+            int tU1 = m.AppendTriangle(b0, b1, b2);
+
+            var merge = new MergeCoincidentEdges(m) { MergeDistance = 1e-4, OnlyUniquePairs = true };
+            Assert.True(merge.Apply());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(ShareEdge(m, tU0, tU1), "unambiguous pair must weld with OnlyUniquePairs = true");
+            Assert.False(ShareEdge(m, tidLeft, tidRight), "3-way ambiguous edge must be skipped");
+            Assert.False(ShareEdge(m, tidLeft, tidFin));
+            Assert.False(ShareEdge(m, tidRight, tidFin));
+        }
+
+        [Fact]
         public void MergeDistanceZero_WeldsExactCoincidentEdgesOnly()
         {
             // Box split into disconnected triangles (exact coincident vertices): MergeDistance = 0 must close it
@@ -150,6 +173,32 @@ namespace geometry3Sharp.Tests
             Assert.False(gapped.IsClosed());
         }
 
+        [Fact]
+        public void FarOutlier_DoesNotDestroyCrackDistancePrecision()
+        {
+            // Regression test: shifting by bounds.Min for grid bucketing must NOT affect raw endpoint distance checks.
+            // 1) 1e-12 gap with a far outlier at (-1e6, 0, 0): MergeDistance == 0 must NOT merge the gapped crack.
+            DMesh3 gapped = MeshTestUtil.CubeWithShortCrack(0.01, 1e-12);
+            int o0 = gapped.AppendVertex(new Vector3d(-1e6, 0, 0));
+            int o1 = gapped.AppendVertex(new Vector3d(-1e6 + 1, 0, 0));
+            int o2 = gapped.AppendVertex(new Vector3d(-1e6, 1, 0));
+            gapped.AppendTriangle(o0, o1, o2);
+            int bdryBefore = gapped.BoundaryEdgeIndices().Count();
+            Assert.True(new MergeCoincidentEdges(gapped) { MergeDistance = 0.0 }.Apply());
+            Assert.Equal(bdryBefore, gapped.BoundaryEdgeIndices().Count());
+
+            // 2) 1e-8 gap with a far outlier at (-1e8, 0, 0): MergeDistance = 1.2e-8 MUST still close the cube crack
+            // (leaving only the 3 boundary edges of the isolated outlier triangle).
+            DMesh3 close = MeshTestUtil.CubeWithShortCrack(0.01, 1e-8);
+            int p0 = close.AppendVertex(new Vector3d(-1e8, 0, 0));
+            int p1 = close.AppendVertex(new Vector3d(-1e8 + 1, 0, 0));
+            int p2 = close.AppendVertex(new Vector3d(-1e8, 1, 0));
+            close.AppendTriangle(p0, p1, p2);
+            Assert.True(new MergeCoincidentEdges(close) { MergeDistance = 1.2e-8 }.Apply());
+            Assert.True(close.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(3, close.BoundaryEdgeIndices().Count());
+        }
+
         [Theory]
         [InlineData(-200)]
         [InlineData(-100)]
@@ -158,6 +207,7 @@ namespace geometry3Sharp.Tests
         public void ExtremePowerOfTwoScales_MatchOriginalBitForBit(int exponent)
         {
             double scale = Math.Pow(2.0, exponent);
+            double invScale = Math.Pow(2.0, -exponent);
             DMesh3 m0 = MeshTestUtil.CubeWithShortCrack(0.01, 1e-4);
             DMesh3 m1 = new DMesh3(m0);
             foreach (int v in m1.VertexIndices())
@@ -170,21 +220,24 @@ namespace geometry3Sharp.Tests
             Assert.True(m0.IsClosed());
             Assert.True(m1.IsClosed());
             Assert.True(m1.CheckValidity(false, FailMode.ReturnOnly));
-            Assert.Equal(m0.VertexCount, m1.VertexCount);
-            Assert.Equal(m0.TriangleCount, m1.TriangleCount);
-            Assert.Equal(m0.EdgeCount, m1.EdgeCount);
+            foreach (int v in m1.VertexIndices())
+                m1.SetVertex(v, m1.GetVertex(v) * invScale);
+            Assert.Equal("", Invariance.Difference(m0, m1));
         }
 
         [Fact]
         public void NullInvalidAndNonFiniteInputs_HandledCleanlyWithoutThrowing()
         {
-            Assert.False(new MergeCoincidentEdges(null).Apply());
+            var mNull = new MergeCoincidentEdges(null);
+            Assert.False(mNull.Apply());
+            Assert.True(double.IsNaN(mNull.EffectiveMergeDistance));
 
             DMesh3 m = MeshTestUtil.CubeWithShortCrack(0.01, 1e-4);
             int edgesBefore = m.EdgeCount;
             foreach (double bad in new[] { -1e-6, double.PositiveInfinity, double.NegativeInfinity }) {
                 var merge = new MergeCoincidentEdges(m) { MergeDistance = bad };
                 Assert.False(merge.Apply());
+                Assert.True(double.IsNaN(merge.EffectiveMergeDistance));
                 Assert.Equal(edgesBefore, m.EdgeCount);
             }
 

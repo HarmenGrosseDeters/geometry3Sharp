@@ -65,9 +65,9 @@ namespace gs
 
 			double mergeDist = double.IsNaN(this.MergeDistance)
 				? MeshScaleTolerance.Relative(Mesh, MathUtil.ZeroTolerancef) : this.MergeDistance;
-			EffectiveMergeDistance = mergeDist;
 			if (mergeDist < 0 || double.IsNaN(mergeDist) || double.IsInfinity(mergeDist))
 				return false;
+			EffectiveMergeDistance = mergeDist;
 
 			// collect finite boundary edges in deterministic ascending edge-ID order
 			List<int> bdryEdges = new List<int>();
@@ -89,28 +89,29 @@ namespace gs
 			if (count < 2)
 				return true;
 
-			// shift and rescale by an exact power of two so extreme scales (2^+/-300) cannot overflow or
-			// underflow, while power-of-two scalings keep identical bits
+			// shift and rescale by an exact power of two ONLY for spatial grid bucketing (endpoint distances
+			// are measured on the raw coordinates below so a far outlier never rounds away crack gaps)
 			Vector3d origin = bounds.Min;
 			double maxDim = bounds.MaxDim;
 			double invScale;
 			if (double.IsInfinity(maxDim) || double.IsNaN(maxDim)) {
 				origin = Vector3d.Zero;
 				double maxAbs = Math.Max(bounds.Min.MaxAbs, bounds.Max.MaxAbs);
-				invScale = maxAbs > 0 ? pow2_inv(maxAbs) : 1.0;
-				maxDim = 2.0 / invScale;
+				invScale = maxAbs > 0 ? Pow2Inv(maxAbs) : 1.0;
+				maxDim = double.PositiveInfinity;
 			} else {
-				invScale = maxDim > 0 ? pow2_inv(maxDim) : 1.0;
+				invScale = maxDim > 0 ? Pow2Inv(maxDim) : 1.0;
 			}
 
 			double rScaled = mergeDist * invScale;
-			double maxDimScaled = maxDim * invScale;
+			double maxDimScaled = double.IsInfinity(maxDim) ? 4.0 : maxDim * invScale;
 			int hashN = 64;
 			if (Mesh.TriangleCount > 100000) hashN = 128;
 			if (Mesh.TriangleCount > 1000000) hashN = 256;
 			double cellSize;
 			if (rScaled >= maxDimScaled || double.IsInfinity(rScaled)) {
-				// every midpoint lies in [0, maxDimScaled]^3 (or [-2, 2]^3), so one cell holds them all
+				// every shifted/scaled midpoint lies within [0, maxDimScaled]^3 (or (-4, 4)^3 when maxDim overflows),
+				// so checking the 27 neighbor cells covers every boundary edge
 				cellSize = Math.Max(maxDimScaled * 2.0, 4.0);
 			} else {
 				cellSize = maxDimScaled / hashN;
@@ -121,18 +122,15 @@ namespace gs
 					cellSize = 1.0;
 			}
 
-			Vector3d[] pA = new Vector3d[count];
-			Vector3d[] pB = new Vector3d[count];
-			Vector3d[] mid = new Vector3d[count];
 			Vector3d[] normals = new Vector3d[count];
 			Vector3i[] cells = new Vector3i[count];
 			Dictionary<Vector3i, List<int>> grid = new Dictionary<Vector3i, List<int>>(count);
 			for (int i = 0; i < count; ++i) {
-				pA[i] = (rawA[i] - origin) * invScale;
-				pB[i] = (rawB[i] - origin) * invScale;
-				mid[i] = 0.5 * (pA[i] + pB[i]);
+				Vector3d pA = (rawA[i] - origin) * invScale;
+				Vector3d pB = (rawB[i] - origin) * invScale;
+				Vector3d mid = 0.5 * pA + 0.5 * pB;
 				normals[i] = unit_tri_normal(Mesh, Mesh.GetEdgeT(bdryEdges[i]).a);
-				Vector3i cell = to_cell(mid[i], cellSize);
+				Vector3i cell = to_cell(mid, cellSize);
 				cells[i] = cell;
 				List<int> bucket;
 				if (grid.TryGetValue(cell, out bucket) == false) {
@@ -142,10 +140,14 @@ namespace gs
 				bucket.Add(i);
 			}
 
-			// find all unique candidate pairs (i < j) within rScaled by checking all 27 neighbor cells
+			// find all unique candidate pairs (i < j) within mergeDist on raw coordinates by checking 27 neighbor cells
 			int[] candCount = new int[count];
 			List<EdgePair> pairs = new List<EdgePair>();
-			double distQuantum = rScaled > 0 ? DistanceTieFraction * Math.Min(rScaled, 16.0) : 0;
+			double refDist = mergeDist;
+			if (double.IsInfinity(maxDim) == false && maxDim > 0 && refDist > 16.0 * maxDim)
+				refDist = 16.0 * maxDim;
+			double qScale = refDist > 0 ? Pow2Inv(refDist) : 0;
+			double distQuantum = refDist > 0 ? DistanceTieFraction * (refDist * qScale) : 0;
 			for (int i = 0; i < count; ++i) {
 				Vector3i c0 = cells[i];
 				for (int dz = -1; dz <= 1; ++dz) {
@@ -158,12 +160,17 @@ namespace gs
 								int j = bucket[bi];
 								if (j <= i) continue;
 								double pairDist;
-								if (match_endpoints(pA[i], pB[i], pA[j], pB[j], rScaled, out pairDist) == false)
+								if (match_endpoints(rawA[i], rawB[i], rawA[j], rawB[j], mergeDist, out pairDist) == false)
 									continue;
 								candCount[i]++;
 								candCount[j]++;
 								double dihedral = normal_angle(normals[i], normals[j]);
-								long distKey = distQuantum > 0 ? (long)Math.Floor(pairDist / distQuantum + 0.5) : 0;
+								long distKey = 0;
+								if (distQuantum > 0 && pairDist > 0) {
+									double scaled = pairDist * qScale;
+									double q = Math.Floor(scaled / distQuantum + 0.5);
+									distKey = (q >= long.MaxValue) ? long.MaxValue : (long)q;
+								}
 								long angKey = (long)Math.Floor(dihedral / AngleTieRadians + 0.5);
 								pairs.Add(new EdgePair {
 									EidA = bdryEdges[i],
@@ -181,7 +188,6 @@ namespace gs
 				return true;
 
 			if (OnlyUniquePairs) {
-				// map eid -> local index only if needed
 				Dictionary<int, int> toLocal = new Dictionary<int, int>(count);
 				for (int i = 0; i < count; ++i)
 					toLocal[bdryEdges[i]] = i;
@@ -260,14 +266,37 @@ namespace gs
 			if (dz > r) { dist = double.PositiveInfinity; return false; }
 			double m = Math.Max(dx, Math.Max(dy, dz));
 			if (m == 0) { dist = 0; return true; }
-			double s = pow2_inv(m);
+			double s = Pow2Inv(m);
 			double sx = dx * s, sy = dy * s, sz = dz * s;
 			dist = Math.Sqrt(sx * sx + sy * sy + sz * sz) / s;
 			return dist <= r;
 		}
 
+		// scale-safe Euclidean distance between finite points (avoids dx^2 overflow/underflow)
+		internal static double SafeDistance(Vector3d u, Vector3d v)
+		{
+			double dx = Math.Abs(u.x - v.x);
+			double dy = Math.Abs(u.y - v.y);
+			double dz = Math.Abs(u.z - v.z);
+			if (double.IsInfinity(dx) || double.IsInfinity(dy) || double.IsInfinity(dz)) {
+				dx = Math.Abs(0.5 * u.x - 0.5 * v.x);
+				dy = Math.Abs(0.5 * u.y - 0.5 * v.y);
+				dz = Math.Abs(0.5 * u.z - 0.5 * v.z);
+				double m2 = Math.Max(dx, Math.Max(dy, dz));
+				if (m2 == 0) return 0;
+				double s2 = Pow2Inv(m2);
+				double sx2 = dx * s2, sy2 = dy * s2, sz2 = dz * s2;
+				return 2.0 * (Math.Sqrt(sx2 * sx2 + sy2 * sy2 + sz2 * sz2) / s2);
+			}
+			double m = Math.Max(dx, Math.Max(dy, dz));
+			if (m == 0) return 0;
+			double s = Pow2Inv(m);
+			double sx = dx * s, sy = dy * s, sz = dz * s;
+			return Math.Sqrt(sx * sx + sy * sy + sz * sz) / s;
+		}
+
 		// exact power of two 2^(-floor(log2(x))) for finite x > 0 (netstandard2.0 has no Math.ScaleB / Math.ILogB)
-		static double pow2_inv(double x)
+		internal static double Pow2Inv(double x)
 		{
 			int shift = 0;
 			if (x < 2.2250738585072014e-308) { x *= (1L << 54); shift = 54; }
@@ -279,13 +308,9 @@ namespace gs
 			return BitConverter.Int64BitsToDouble((long)(target + 1023) << 52);
 		}
 
-		// scale-safe unit normal of triangle tid; returns Zero if degenerate or non-finite
-		static Vector3d unit_tri_normal(DMesh3 mesh, int tid)
+		// scale-safe unit normal of triangle (a, b, c); returns Zero if degenerate or non-finite
+		internal static Vector3d SafeUnitNormal(Vector3d a, Vector3d b, Vector3d c)
 		{
-			if (tid == DMesh3.InvalidID || mesh.IsTriangle(tid) == false)
-				return Vector3d.Zero;
-			Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-			mesh.GetTriVertices(tid, ref a, ref b, ref c);
 			Vector3d ab = b - a, ac = c - a;
 			if (ab.IsFinite == false || ac.IsFinite == false)
 				return Vector3d.Zero;
@@ -293,16 +318,23 @@ namespace gs
 			           Math.Max(Math.Abs(ac.x), Math.Max(Math.Abs(ac.y), Math.Abs(ac.z)))));
 			if (m == 0)
 				return Vector3d.Zero;
-			double s = pow2_inv(m);
+			double s = Pow2Inv(m);
 			Vector3d nn = (ab * s).Cross(ac * s);
 			double nm = Math.Max(Math.Abs(nn.x), Math.Max(Math.Abs(nn.y), Math.Abs(nn.z)));
 			if (nm == 0 || double.IsInfinity(nm) || double.IsNaN(nm))
 				return Vector3d.Zero;
-			nn *= pow2_inv(nm);
+			nn *= Pow2Inv(nm);
 			double len = nn.Length;
-			if (len == 0 || double.IsInfinity(len) || double.IsNaN(len))
+			return (len > 0 && MathUtil.IsFinite(len)) ? nn / len : Vector3d.Zero;
+		}
+
+		static Vector3d unit_tri_normal(DMesh3 mesh, int tid)
+		{
+			if (tid == DMesh3.InvalidID || mesh.IsTriangle(tid) == false)
 				return Vector3d.Zero;
-			return nn / len;
+			Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+			mesh.GetTriVertices(tid, ref a, ref b, ref c);
+			return SafeUnitNormal(a, b, c);
 		}
 
 		// angle in [0, pi] between unit normals; degenerate triangles get pi so well-formed pairs are preferred
