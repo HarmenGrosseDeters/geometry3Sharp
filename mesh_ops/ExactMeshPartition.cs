@@ -1687,7 +1687,7 @@ namespace g3
             outSheets = sheetsArr;
             outProv = provArr;
             isClean = degenTris.Count == 0 && crossingPairs.Count == 0 && sharedThreeHits.Count == 0 && lastInvertedMaterials.Count == 0;
-            if (!isClean && SafeRounding && (lastStage1FailureReason is null)) {
+            if (!isClean && SafeRounding && EnableCoupledEscalation && (lastStage1FailureReason is null)) {
                 lastEscSnap = new RoundingSheetSnapshot {
                     SheetKeys = sheetKeys,
                     SheetExactTris = sheetExactTris,

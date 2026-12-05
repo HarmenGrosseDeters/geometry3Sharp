@@ -39,7 +39,7 @@ namespace g3
 
         // ==================== Exact Dyadic Arithmetic & Incremental Shell Volume ====================
 
-        readonly struct ExactDyadic
+        internal readonly struct ExactDyadic
         {
             public readonly BigInteger Mant;
             public readonly int Exp;
@@ -151,7 +151,7 @@ namespace g3
             }
         }
 
-        sealed class CoupledShell
+        internal sealed class CoupledShell
         {
             public int MaterialId;
             public int ExpectedSign;    // Ground truth from exact unrounded arrangement (+1 outer, -1 cavity)
@@ -165,7 +165,7 @@ namespace g3
             public bool HasExactVol6;
         }
 
-        sealed class CoupledComplexState
+        internal sealed class CoupledComplexState
         {
             public ExactMeshPartition Owner;
             public Vector3d[] Pos;
@@ -1605,8 +1605,6 @@ namespace g3
                 if (sos_yz_edge_sign(ay, az, by, bz) == nxSign &&
                     sos_yz_edge_sign(by, bz, cy, cz) == nxSign &&
                     sos_yz_edge_sign(cy, cz, ay, az) == nxSign) {
-                    if (planeVal.IsZero)
-                        return false; // AtOrigin
                     if (planeVal.Sign * nxSign > 0)
                         hits++;
                 }
