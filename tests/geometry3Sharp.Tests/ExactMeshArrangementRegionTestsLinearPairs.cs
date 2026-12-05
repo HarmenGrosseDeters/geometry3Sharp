@@ -502,9 +502,12 @@ namespace geometry3Sharp.Tests
                 bool mustUseLinear = !s.IsRotated || s == Similarity.RotatedZ || s == Similarity.RotatedZUtmMillimetre;
                 ExactMeshBoolean res = AssertBooleanBitIdentical(new List<DMesh3> { a, b }, ExactMeshBoolean.Operations.Difference,
                     expectLinear: mustUseLinear ? (bool?)true : null, label: s.Name);
-                if (mustUseLinear)
+                if (mustUseLinear) {
                     Assert.True(res.Arrangement != null && res.Arrangement.HasActiveCoplanarPlanes,
                         $"{s.Name}: expected HasActiveCoplanarPlanes == true");
+                    Assert.True(res.Arrangement.Stage5ParallelDispatches > 0,
+                        $"{s.Name}: expected Stage5ParallelDispatches > 0");
+                }
                 if (res.Arrangement != null && res.Arrangement.UsedLinearCoplanarPairs)
                     linearFrames++;
                 if (res.Arrangement != null && res.Arrangement.HasActiveCoplanarPlanes)
