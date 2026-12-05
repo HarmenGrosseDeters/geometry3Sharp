@@ -15,6 +15,7 @@ static class Program
     {
         public string Name;
         public DMesh3 Original;
+        public DMeshAABBTree3 OriginalTree;
         public Vector3d Center;
         public double Radius;
     }
@@ -69,13 +70,13 @@ static class Program
         };
         foreach (var (name, make, centers, radii) in shapes) {
             DMesh3 orig = make();
+            var tree = new DMeshAABBTree3(orig, true);
             foreach (Vector3d c0 in centers) {
                 // project the centre onto the surface
-                var tree = new DMeshAABBTree3(orig, true);
                 int tid = tree.FindNearestTriangle(c0);
                 Vector3d c = MeshQueries.TriangleDistance(orig, tid, c0).TriangleClosest;
                 foreach (double r in radii)
-                    yield return new Case { Name = $"{name} c=({c0.x:F2},{c0.y:F2},{c0.z:F2}) r={r}", Original = orig, Center = c, Radius = r };
+                    yield return new Case { Name = $"{name} c=({c0.x:F2},{c0.y:F2},{c0.z:F2}) r={r}", Original = orig, OriginalTree = tree, Center = c, Radius = r };
             }
         }
     }
@@ -98,7 +99,7 @@ static class Program
         // the hole is the loop nearest to the centre
         EdgeLoop loop = loops.Loops.OrderBy(l => l.Vertices.Min(v => m.GetVertex(v).Distance(cs.Center))).First();
         loopLen = loop.VertexCount;
-        int vBefore = m.MaxVertexID;
+        int vBefore = m.VertexCount;
         HashSet<int> before = new HashSet<int>(m.TriangleIndices());
         double meanEdge = 0;
         foreach (int e in loop.Edges) { Index2i ev = m.GetEdgeV(e); meanEdge += m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); }
@@ -127,7 +128,7 @@ static class Program
 
         List<int> fill = m.TriangleIndices().Where(t => !before.Contains(t)).ToList();
         HashSet<int> fillSet = new HashSet<int>(fill);
-        res.NewVertices = m.VertexIndices().Count(v => v > vBefore);
+        res.NewVertices = m.VertexCount - vBefore;
         res.Intersects = MeshRepairMetrics.SelfIntersectionPairs(m).Any(p => fillSet.Contains(p.a) || fillSet.Contains(p.b));
         double seam = 0, inner = 0, minAng = 180;
         foreach (int t in fill) {
@@ -142,14 +143,13 @@ static class Program
             }
         }
         // deviation of the fill from the removed surface: samples on each fill triangle against the original mesh
-        var otree = new DMeshAABBTree3(cs.Original, true);
         double dev = 0;
         foreach (int t in fill) {
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             m.GetTriVertices(t, ref a, ref b, ref c);
             foreach (var (u, v) in new[] { (1.0 / 3, 1.0 / 3), (0.5, 0.0), (0.0, 0.5), (0.5, 0.5), (0.25, 0.25), (0.6, 0.2), (0.2, 0.6) }) {
                 Vector3d p = a + u * (b - a) + v * (c - a);
-                int nt = otree.FindNearestTriangle(p);
+                int nt = cs.OriginalTree.FindNearestTriangle(p);
                 dev = Math.Max(dev, MeshQueries.TriangleDistance(cs.Original, nt, p).DistanceSquared);
             }
         }
@@ -166,6 +166,7 @@ static class Program
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         string[] fillers = { "simple", "minimal", "smoothed", "liepa", "liepa+minimal" };
         int reps = args.Length > 0 ? int.Parse(args[0]) : 5;
+        if (reps < 1) throw new ArgumentOutOfRangeException(nameof(args), "reps must be >= 1");
         var all = new Dictionary<string, List<Result>>();
         foreach (string f in fillers) all[f] = new List<Result>();
         Console.WriteLine("case\tloop\tfiller\tok\tintersects\tseam_deg\tinner_deg\tmin_angle_deg\tdeviation_rel\tnew_vertices\tms_median\tfailure");

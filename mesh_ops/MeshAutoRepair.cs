@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -196,8 +196,8 @@ namespace gs
         /// Minimal: MinimalHoleFill (falls back to SimpleHoleFiller).
         /// Smoothed: SmoothedHoleFill (fan fill, remesh to the average border edge length, laplacian
         /// smooth, boundary kept fixed) for holes with more than 4 vertices, falls back to Minimal.
-        /// Liepa: LiepaHoleFill (the triangulation of the loop with the smallest largest dihedral angle, then area;
-        /// checked exactly for intersections) for holes with 4 or more vertices, falls back to Minimal.
+        /// Liepa: LiepaHoleFill (Liepa 2003 O(n^3) dihedral-and-area dynamic programme; checked exactly for
+        /// intersections and seam folds, O(M) scan per hole) for holes with 4 or more vertices, falls back to Minimal.
         /// </summary>
         public enum HoleFillModes { Minimal = 0, Smoothed = 1, Liepa = 2 }
         /// <summary> hole filling strategy for non-trivial holes (holes with 3 vertices always get one triangle; holes with 4

@@ -151,12 +151,12 @@ Example: [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`LostAreaShar
 |---|---|
 | `gs.MinimalHoleFill` | Sharp/creased or developable holes; flips diagonals that would collide with existing outer edges |
 | `gs.SmoothedHoleFill` | Smooth organic surfaces requiring approximate boundary tangent continuity (solved relative to bounds center). With `ConstrainToHoleInterior` the fill is checked for folds over the seam and intersections and refilled with shorter edges, else `Apply()` returns false and the mesh is unchanged |
-| `gs.LiepaHoleFill` | No new vertices: the triangulation of the loop with the smallest largest dihedral angle (seam included), then the smallest area (Liepa 2003). O(n^3), loops up to `MaxLoopVertices` (500). Checked exactly (`CheckFill`): a fill that intersects the mesh or folds over the loop is removed and `Apply()` returns false |
+| `gs.LiepaHoleFill` | No new vertices: Liepa 2003 O(n^3) dihedral-and-area dynamic programme (exact for planar/area, per-chord heuristic for 3D minimax dihedral). Loops up to `MaxLoopVertices` (500). Checked exactly (`CheckFill`, O(M) mesh scan per hole): intersecting or folded fills are removed and `Apply()` returns false |
 | `gs.AutoHoleFill` | General-purpose automatic hole filling across boundary loops |
 | `g3.PlanarHoleFiller` | Planar holes (including nested holes, e.g., from a plane cut through a torus) |
 | `g3.SimpleHoleFiller` | Fast topological triangulation of a single `EdgeLoop` without shape smoothing |
 
-`MeshAutoRepair.HoleFillMode = HoleFillModes.Liepa` (opt-in; the default stays `Minimal`) fills loops of 4 or more vertices with `LiepaHoleFill` and falls back to `MinimalHoleFill` where it refuses. On the 35 procedural holes of [HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md) the worst seam dihedral of `LiepaHoleFill` is 90 degrees against 173 for `MinimalHoleFill`, at 1.1 against 3.2 ms median; it refuses 2 holes that run over a cylinder rim.
+`MeshAutoRepair.HoleFillMode = HoleFillModes.Liepa` (opt-in; the default stays `Minimal`) fills loops of 4 or more vertices with `LiepaHoleFill` and falls back to `MinimalHoleFill` where it refuses. Note: `CheckFill` scans all mesh triangles per hole (`O(H * M)` across `H` holes on an `M`-triangle mesh). On the 35 procedural holes of [HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md) the worst seam dihedral of `LiepaHoleFill` is 90 degrees against 173 for `MinimalHoleFill`, at 1.3 against 3.3 ms median; it refuses 2 holes that run over a cylinder rim.
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
 

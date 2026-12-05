@@ -21,12 +21,12 @@ large set; 173 by the repair stage alone (`benchmarks/MeshRepairBenchmark/README
 
 ## 2. Built: `LiepaHoleFill`
 
-The triangulation of a loop with the smallest largest dihedral angle (seam included), then the smallest area, by the
-O(n^3) dynamic programme (Barequet and Sharir 1995, weight of Liepa 2003). No new vertices; the fill is checked exactly
-and removed if it intersects the mesh or folds over the loop. Opt-in in `MeshAutoRepair` as `HoleFillModes.Liepa`.
-Numbers: [benchmarks/HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md) (worst seam dihedral 173 to 90
-degrees against `MinimalHoleFill` on 35 procedural holes, 1.1 against 3.2 ms median, 2 refusals that fall back). The
-default stays `Minimal` until a Thingi10K A/B.
+The O(n^3) dynamic programme of Barequet and Sharir 1995 with the dihedral-then-area weight of Liepa 2003 (section 3;
+exact for planar/minimum-area loops, per-chord heuristic for 3D minimax dihedral). No new vertices; the fill is checked
+exactly (O(M) scan per hole) and removed if it intersects the mesh or folds over the loop. Opt-in in `MeshAutoRepair` as
+`HoleFillModes.Liepa`. Numbers: [benchmarks/HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md) (worst seam
+dihedral 173 to 90 degrees against `MinimalHoleFill` on 35 procedural holes, 1.3 against 3.3 ms median, 2 refusals that
+fall back). The default stays `Minimal` until a Thingi10K A/B.
 
 ## 3. Exact path for open inputs: already stopped, needs an owner decision
 

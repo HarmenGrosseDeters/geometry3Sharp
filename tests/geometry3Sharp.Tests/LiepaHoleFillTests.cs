@@ -8,9 +8,9 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// LiepaHoleFill: the triangulation of the loop with the smallest largest dihedral angle (then area), checked against a
-    /// brute-force enumeration of all triangulations of small loops; validity, failure paths, frame invariance and the
-    /// MeshAutoRepair mode.
+    /// LiepaHoleFill: Liepa 2003 O(n^3) dihedral-and-area dynamic programme, checked against a brute-force enumeration of all
+    /// triangulations on small loops; validity, orientation, extreme scales, failure paths, reuse, invariance, determinism,
+    /// and MeshAutoRepair Liepa mode (including fallback).
     /// </summary>
     public class LiepaHoleFillTests
     {
@@ -173,6 +173,7 @@ namespace geometry3Sharp.Tests
             var local = new Dictionary<int, int>();
             for (int k = 0; k < n; ++k) local[V[k]] = k;
 
+            int loopsBefore = new MeshBoundaryLoops(m).Count;
             // from every start vertex: the closing loop edge (V[n-1], V[0]) of the programme is each loop edge once
             for (int r = 0; r < n; ++r) {
                 DMesh3 mr = new DMesh3(m);
@@ -190,7 +191,8 @@ namespace geometry3Sharp.Tests
                 Assert.True(Math.Abs(fill.MaxDihedralAngle - w.angle) <= 1e-7, $"{name} start {r}: reported {fill.MaxDihedralAngle} vs {w.angle}");
 
                 Assert.True(mr.CheckValidity(false, FailMode.ReturnOnly));
-                Assert.True(mr.IsClosed() || name.StartsWith("plane") || name == "box-edge");
+                Assert.Equal(loopsBefore - 1, new MeshBoundaryLoops(mr).Count);
+                if (loopsBefore == 1) Assert.True(mr.IsClosed());
                 Assert.Equal(0, MeshRepairMetrics.SelfIntersections(mr));
             }
         }
@@ -353,17 +355,22 @@ namespace geometry3Sharp.Tests
                 var f0 = new LiepaHoleFill(m0, l0); var f1 = new LiepaHoleFill(m1, l1);
                 Assert.True(f0.Apply(), f0.FailureReason);
                 Assert.True(f1.Apply(), name + " " + f1.FailureReason);
-                string Key(DMesh3 m, int[] tris) => string.Join(";", tris.Select(t => m.GetTriangle(t)).Select(t => {
-                    int[] v = new[] { t.a, t.b, t.c }; Array.Sort(v); return string.Join(",", v);
+                // canonicalize each triangle by cyclic rotation only (preserves winding orientation)
+                string OrientedKey(DMesh3 m, int[] tris) => string.Join(";", tris.Select(t => m.GetTriangle(t)).Select(t => {
+                    if (t.a <= t.b && t.a <= t.c) return $"{t.a},{t.b},{t.c}";
+                    if (t.b <= t.a && t.b <= t.c) return $"{t.b},{t.c},{t.a}";
+                    return $"{t.c},{t.a},{t.b}";
                 }).OrderBy(x => x, StringComparer.Ordinal));
                 if (s.IsExact || !ties)
-                    Assert.Equal(Key(m0, f0.FillTriangles), Key(m1, f1.FillTriangles));
+                    Assert.Equal(OrientedKey(m0, f0.FillTriangles), OrientedKey(m1, f1.FillTriangles));
                 if (s.IsExact)
                     Assert.Equal(f0.MaxDihedralAngle, f1.MaxDihedralAngle);
                 else
                     Assert.True(Math.Abs(f0.MaxDihedralAngle - f1.MaxDihedralAngle) <= 1e-9 + 64 * s.Resolution(2),
                         $"{name} {frame}: {f0.MaxDihedralAngle} vs {f1.MaxDihedralAngle}");
                 Assert.Equal(f0.FillTriangles.Length, f1.FillTriangles.Length);
+                Assert.True(m1.CheckValidity(false, FailMode.ReturnOnly));
+                if (m0.IsClosed()) Assert.True(m1.IsClosed());
                 Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m1));
                 Assert.True(Invariance.AllFinite(m1));
             }
@@ -372,14 +379,16 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Deterministic_RepeatedRunsGiveTheSameFill()
         {
-            string Run() {
+            (DMesh3 mesh, double ang) Run() {
                 DMesh3 m = Hole(Sphere(24), new Vector3d(0.2, -0.3, 0.93).Normalized, 0.6);
                 var f = new LiepaHoleFill(m, SmallestLoop(m));
-                Assert.True(f.Apply());
-                return string.Join(";", f.FillTriangles.Select(t => m.GetTriangle(t).ToString()));
+                Assert.True(f.Apply(), f.FailureReason);
+                return (m, f.MaxDihedralAngle);
             }
-            string a = Run();
-            Assert.Equal(a, Run());
+            var a = Run();
+            var b = Run();
+            Assert.Equal("", Invariance.Difference(a.mesh, b.mesh));
+            Assert.Equal(a.ang, b.ang);
         }
 
         [Fact]
@@ -450,6 +459,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, found);
         }
 
+        [Theory]
+        [InlineData(4)]
+        [InlineData(8)]
+        public void MeshAutoRepair_LiepaMode_FallsBackToMinimalWhenLiepaRefuses(int k)
+        {
+            // annulus with a stray triangle poking through the hole: Liepa refuses (intersection), MeshAutoRepair falls back
+            DMesh3 m = Annulus(k);
+            m.AppendTriangle(
+                m.AppendVertex(new Vector3d(-0.3, -0.3, -0.5)),
+                m.AppendVertex(new Vector3d(0.3, 0.3, -0.5)),
+                m.AppendVertex(new Vector3d(0, 0, 1)));
+            EdgeLoop inner = InnerLoop(m);
+            Assert.Equal(k, inner.VertexCount);
+            Assert.False(new LiepaHoleFill(new DMesh3(m), InnerLoop(new DMesh3(m))).Apply());
+
+            var repair = new MeshAutoRepair(new DMesh3(m)) { HoleFillMode = MeshAutoRepair.HoleFillModes.Liepa, RemoveMode = MeshAutoRepair.RemoveModes.None };
+            Assert.True(repair.Apply());
+            DMesh3 r = repair.Mesh;
+            Assert.True(r.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(r));
+            // the inner hole was filled by the fallback (only the outer annulus rim + stray triangle border remain)
+            Assert.DoesNotContain(new MeshBoundaryLoops(r).Loops, l => l.VertexCount == k && l.Vertices.All(v => r.GetVertex(v).Length < 1.5));
+        }
+
         [Fact]
         public void Reuse_NothingLeaksBetweenRuns()
         {
@@ -512,14 +545,79 @@ namespace geometry3Sharp.Tests
             foreach (int v in m1.VertexIndices())
                 m1.SetVertex(v, m1.GetVertex(v) * scale);
 
-            var f0 = new LiepaHoleFill(m0, SmallestLoop(m0)) { CheckFill = false };
-            var f1 = new LiepaHoleFill(m1, SmallestLoop(m1)) { CheckFill = false };
+            // default CheckFill = true must work at extreme scales too
+            var f0 = new LiepaHoleFill(m0, SmallestLoop(m0));
+            var f1 = new LiepaHoleFill(m1, SmallestLoop(m1));
             Assert.True(f0.Apply(), f0.FailureReason);
             Assert.True(f1.Apply(), f1.FailureReason);
             Assert.Equal(f0.MaxDihedralAngle, f1.MaxDihedralAngle);
             Assert.Equal(
                 f0.FillTriangles.Select(t => m0.GetTriangle(t)).ToArray(),
                 f1.FillTriangles.Select(t => m1.GetTriangle(t)).ToArray());
+            Assert.True(m1.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(m1.IsClosed());
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-200)]
+        [InlineData(-100)]
+        [InlineData(100)]
+        [InlineData(200)]
+        public void PureSeamFold_IsRefusedAtAllScales(int exponent)
+        {
+            // a single triangle: filling its 3-edge boundary adds the opposite face folded 180 degrees over every seam
+            // (no self-intersection outside shared edges, pure seam-fold rejection by CheckFill)
+            double scale = Math.Pow(2.0, exponent);
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 0) * scale);
+            int b = m.AppendVertex(new Vector3d(1, 0, 0) * scale);
+            int c = m.AppendVertex(new Vector3d(0, 1, 0) * scale);
+            m.AppendTriangle(a, b, c);
+            EdgeLoop loop = new MeshBoundaryLoops(m).Loops[0];
+
+            var fill = new LiepaHoleFill(m, loop);
+            Assert.False(fill.Apply());
+            Assert.Contains("folds", fill.FailureReason);
+            Assert.Empty(fill.FillTriangles);
+            Assert.True(double.IsNaN(fill.MaxDihedralAngle));
+            Assert.Equal(1, m.TriangleCount);
+        }
+
+        [Fact]
+        public void ReversedAndInconsistentLoops_AreRefusedWithoutChangingMesh()
+        {
+            // 1. Reversed loop on a large sphere cap (seam dihedral ~40 deg, so inverted seam is ~140 deg < 170 deg):
+            // without orientation validation, FillIsSound would pass and CheckValidity would fail.
+            DMesh3 cap = Hole(Sphere(16), Vector3d.AxisZ, 0.7);
+            EdgeLoop fwd = SmallestLoop(cap);
+            int[] revVerts = Enumerable.Reverse(fwd.Vertices).ToArray();
+            EdgeLoop rev = EdgeLoop.FromVertices(cap, revVerts, false);
+            int trisBefore = cap.TriangleCount;
+            var fCap = new LiepaHoleFill(cap, rev);
+            Assert.False(fCap.Apply());
+            Assert.Contains("orientation", fCap.FailureReason);
+            Assert.Equal(trisBefore, cap.TriangleCount);
+            Assert.True(cap.CheckValidity(false, FailMode.ReturnOnly));
+
+            // 2. Reversed flat loop even with CheckFill = false
+            DMesh3 flat = Annulus(6);
+            EdgeLoop flatRev = EdgeLoop.FromVertices(flat, Enumerable.Reverse(InnerLoop(flat).Vertices).ToArray(), false);
+            var fFlat = new LiepaHoleFill(flat, flatRev) { CheckFill = false };
+            Assert.False(fFlat.Apply());
+            Assert.Contains("orientation", fFlat.FailureReason);
+
+            // 3. Inconsistently oriented loop (one adjacent triangle flipped): must be refused
+            DMesh3 inc = Annulus(4);
+            int[] iv = InnerLoop(inc).Vertices.ToArray();
+            int e0 = inc.FindEdge(iv[0], iv[1]);
+            int t0 = inc.GetEdgeT(e0).a;
+            Index3i tri0 = inc.GetTriangle(t0);
+            inc.RemoveTriangle(t0, false, false);
+            inc.AppendTriangle(tri0.a, tri0.c, tri0.b);
+            var fInc = new LiepaHoleFill(inc, EdgeLoop.FromVertices(inc, iv, false)) { CheckFill = false };
+            Assert.False(fInc.Apply());
+            Assert.Contains("orientation", fInc.FailureReason);
         }
 
         [Fact]
@@ -542,6 +640,100 @@ namespace geometry3Sharp.Tests
                 Assert.True(double.IsNaN(fill.MaxDihedralAngle));
                 Assert.Equal(trisBefore, mb.TriangleCount);
             }
+        }
+
+        [Fact]
+        public void DegenerateInvalidAndNonConvexLoops_HandledCleanly()
+        {
+            // 1. Valid n == 3 hole (one triangle removed from sphere)
+            DMesh3 s3 = Sphere(8);
+            s3.RemoveTriangle(s3.TriangleIndices().First(), true, false);
+            EdgeLoop l3 = SmallestLoop(s3);
+            Assert.Equal(3, l3.VertexCount);
+            var f3 = new LiepaHoleFill(s3, l3);
+            Assert.True(f3.Apply(), f3.FailureReason);
+            Assert.Single(f3.FillTriangles);
+            Assert.True(s3.IsClosed() && s3.CheckValidity(false, FailMode.ReturnOnly));
+
+            // 2. Fewer than 3 vertices, repeated vertex, invalid vertex id, non-boundary edge
+            DMesh3 a6 = Annulus(6);
+            int[] v6 = InnerLoop(a6).Vertices;
+            Assert.False(new LiepaHoleFill(a6, new EdgeLoop(a6, new[] { v6[0], v6[1] }, new int[0], false)).Apply());
+            Assert.False(new LiepaHoleFill(a6, new EdgeLoop(a6, new[] { v6[0], v6[1], v6[0], v6[2] }, new int[0], false)).Apply());
+            Assert.False(new LiepaHoleFill(a6, new EdgeLoop(a6, new[] { v6[0], v6[1], 999999 }, new int[0], false)).Apply());
+            Assert.False(new LiepaHoleFill(a6, new EdgeLoop(a6, new[] { v6[0], v6[2], v6[4] }, new int[0], false)).Apply());
+
+            // 3. All-coincident loop vertices -> degenerate loop
+            DMesh3 coinc = Annulus(4);
+            EdgeLoop lCoinc = InnerLoop(coinc);
+            foreach (int v in lCoinc.Vertices) coinc.SetVertex(v, new Vector3d(1, 2, 3));
+            var fCoinc = new LiepaHoleFill(coinc, lCoinc);
+            Assert.False(fCoinc.Apply());
+            Assert.Contains("degenerate", fCoinc.FailureReason);
+
+            // 4. Overflowing loop extent (+/- 1e308)
+            DMesh3 ovf = Annulus(4);
+            EdgeLoop lOvf = InnerLoop(ovf);
+            ovf.SetVertex(lOvf.Vertices[0], new Vector3d(-1e308, 0, 0));
+            ovf.SetVertex(lOvf.Vertices[1], new Vector3d(1e308, 0, 0));
+            var fOvf = new LiepaHoleFill(ovf, lOvf);
+            Assert.False(fOvf.Apply());
+            Assert.Contains("overflow", fOvf.FailureReason);
+
+            // 5. All-collinear slit -> no valid triangulation
+            DMesh3 slit = Annulus(4);
+            EdgeLoop lSlit = InnerLoop(slit);
+            for (int i = 0; i < 4; ++i) slit.SetVertex(lSlit.Vertices[i], new Vector3d(i, 0, 0));
+            var fSlit = new LiepaHoleFill(slit, lSlit);
+            Assert.False(fSlit.Apply());
+            Assert.Contains("no valid triangulation", fSlit.FailureReason);
+
+            // 6. Non-convex planar hole (L-shape cut from a flat grid): outward normals, no self-intersections
+            DMesh3 grid = NoisyPlane(7, 1);
+            foreach (int v in grid.VertexIndices()) { Vector3d p = grid.GetVertex(v); grid.SetVertex(v, new Vector3d(p.x, p.y, 0)); }
+            // remove an L-shaped block of 3 grid squares: (2,2), (3,2), (2,3)
+            foreach (int t in grid.TriangleIndices().ToList()) {
+                Vector3d c = grid.GetTriCentroid(t);
+                bool inL = (c.x > 2 && c.x < 4 && c.y > 2 && c.y < 3) || (c.x > 2 && c.x < 3 && c.y > 3 && c.y < 4);
+                if (inL) grid.RemoveTriangle(t, true, false);
+            }
+            EdgeLoop lShape = SmallestLoop(grid);
+            Assert.Equal(8, lShape.VertexCount);
+            var fL = new LiepaHoleFill(grid, lShape);
+            Assert.True(fL.Apply(), fL.FailureReason);
+            Assert.Equal(6, fL.FillTriangles.Length);
+            Assert.True(fL.MaxDihedralAngle < 1e-9);
+            foreach (int t in fL.FillTriangles)
+                Assert.True(Math.Abs(grid.GetTriNormal(t).z - 1) < 1e-12);
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(grid));
+            Assert.True(grid.CheckValidity(false, FailMode.ReturnOnly));
+
+            // 7. Mesh with triangle groups enabled: rollback leaves existing groups and triangles intact
+            DMesh3 grouped = Annulus(8);
+            grouped.EnableTriangleGroups(7);
+            grouped.AppendTriangle(
+                grouped.AppendVertex(new Vector3d(-0.5, -0.5, -0.5)),
+                grouped.AppendVertex(new Vector3d(0.5, 0.5, -0.5)),
+                grouped.AppendVertex(new Vector3d(0, 0, 1)), 9);
+            var gBefore = grouped.TriangleIndices().ToDictionary(t => t, t => (grouped.GetTriangle(t), grouped.GetTriangleGroup(t)));
+            var fGrp = new LiepaHoleFill(grouped, InnerLoop(grouped));
+            Assert.False(fGrp.Apply());
+            Assert.Equal(gBefore.Count, grouped.TriangleCount);
+            foreach (var kv in gBefore) {
+                Assert.True(grouped.IsTriangle(kv.Key));
+                Assert.Equal(kv.Value.Item1, grouped.GetTriangle(kv.Key));
+                Assert.Equal(kv.Value.Item2, grouped.GetTriangleGroup(kv.Key));
+            }
+            Assert.True(grouped.CheckValidity(false, FailMode.ReturnOnly));
+
+            // 8. Adjacent triangle with non-finite off-loop vertex: does not throw or corrupt loop fill
+            DMesh3 adjBad = Annulus(6);
+            EdgeLoop lAdj = InnerLoop(adjBad);
+            int offLoop = adjBad.VertexIndices().First(v => !lAdj.Vertices.Contains(v));
+            adjBad.SetVertex(offLoop, new Vector3d(double.NaN, 0, 0));
+            var fAdj = new LiepaHoleFill(adjBad, lAdj);
+            Assert.True(fAdj.Apply(), fAdj.FailureReason);
+            Assert.Equal(4, fAdj.FillTriangles.Length);
         }
 
         static string PositionKey(DMesh3 m, int t)

@@ -8,9 +8,10 @@ namespace g3.Examples
     /// <summary>
     /// Filling holes, in place: find the boundary loops with MeshBoundaryLoops, then fill each one.
     /// MinimalHoleFill triangulates the boundary vertices (normally no new vertices) and flips towards a
-    /// flat, developable fill (good for CAD-like holes); SmoothedHoleFill adds vertices at TargetEdgeLength
-    /// (absolute, set it, eg to the border edge length; smooth patches for large holes); AutoHoleFill runs
-    /// MinimalHoleFill and falls back to SmoothedHoleFill.
+    /// flat, developable fill (good for CAD-like holes); LiepaHoleFill triangulates the boundary vertices
+    /// only via Liepa's O(n^3) dihedral-and-area dynamic programme with an exact soundness check;
+    /// SmoothedHoleFill adds vertices at TargetEdgeLength (absolute, set it, eg to the border edge length;
+    /// smooth patches for large holes); AutoHoleFill runs MinimalHoleFill and falls back to SmoothedHoleFill.
     /// </summary>
     public static class HoleFillExample
     {
