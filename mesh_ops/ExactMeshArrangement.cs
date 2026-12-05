@@ -1733,11 +1733,10 @@ namespace g3
         /// approximations' absolute errors exceed their distances. Each coordinate is the exact difference x - o,
         /// rounded once (ExactPoint3.ToDouble: to nearest since #1410, a 64-bit truncated quotient before), so its error
         /// is below 2^-52 of its magnitude; o cancels exactly in both determinants, which are polynomials in the
-        /// differences of the points. Computed when a point first needs it; one instance per triangle and thread.
+        /// differences of the points. Computed when a point first needs it; one instance per worker thread, reset per triangle.
         /// </summary>
         internal sealed class LocalPoints
         {
-            const int PoolMaxPoints = 4096;
             readonly ExactMeshArrangement arr;
             InputTriangle t;
             int i, j;
@@ -1832,20 +1831,11 @@ namespace g3
                 Decided = 0;
                 Zeros = 0;
                 if (points != null) {
-                    if (points.Capacity > PoolMaxPoints) {
-                        points = null;
-                        index = null;
-                    } else {
-                        points.Clear();
-                        index.Clear();
-                    }
+                    points.Clear();
+                    index.Clear();
                 }
-                if (cuts != null) {
-                    if (cuts.Count > PoolMaxPoints)
-                        cuts = null;
-                    else
-                        cuts.Clear();
-                }
+                if (cuts != null)
+                    cuts.Clear();
             }
 
             /// <summary> the local coordinates of p (x, y, and the bound of their errors as z), false if not usable </summary>
@@ -2982,22 +2972,15 @@ namespace g3
 
         sealed class PrepareScratch
         {
-            const int PoolMaxSegments = 4096;
             public readonly BoxGrid2 Grid = new BoxGrid2();
-            public HashSet<long> Seen = new HashSet<long>(EdgeKeyComparer.Instance);
-            public List<SegmentKey> SegKeys = new List<SegmentKey>(32);
+            public readonly HashSet<long> Seen = new HashSet<long>(EdgeKeyComparer.Instance);
+            public readonly List<SegmentKey> SegKeys = new List<SegmentKey>(32);
             public readonly SegmentKeyComparer SegComparer;
             public PrepareScratch(ExactMeshArrangement arr) { SegComparer = new SegmentKeyComparer(arr); }
             public void ResetForNext()
             {
-                if (Seen.Count > PoolMaxSegments)
-                    Seen = new HashSet<long>(EdgeKeyComparer.Instance);
-                else
-                    Seen.Clear();
-                if (SegKeys.Capacity > PoolMaxSegments)
-                    SegKeys = new List<SegmentKey>(32);
-                else
-                    SegKeys.Clear();
+                Seen.Clear();
+                SegKeys.Clear();
             }
         }
 
@@ -3013,13 +2996,12 @@ namespace g3
         // per-worker reusable scratch for triangulate / triangulate_touched (one instance per parallel worker)
         sealed class TriangulateScratch
         {
-            const int PoolMaxItems = 4096;
             readonly ExactMeshArrangement arr;
             public readonly LocalPoints Local;
             public readonly ExactTriangulation2 Tri = new ExactTriangulation2();
             public readonly BoxGrid2 Grid = new BoxGrid2();
-            public List<int> Candidates = new List<int>(32);
-            public List<int> On = new List<int>(16);
+            public readonly List<int> Candidates = new List<int>(32);
+            public readonly List<int> On = new List<int>(16);
             public readonly AlongComparer Along;
             public readonly Func<int, int, int, int> OrientDel;
             public readonly Func<int, int, int, int, int> InCircleDel;
@@ -3034,20 +3016,12 @@ namespace g3
                 InCircleDel = (a, b, c, d) => this.arr.InCircle(curT, a, b, c, d, Local);
             }
 
-            public void BeginTriangle(InputTriangle t, int pointCount)
+            public void BeginTriangle(InputTriangle t)
             {
                 curT = t;
                 if (Local != null)
                     Local.Reset(t);
-                Tri.Reset(t.Corners[0], t.Corners[1], t.Corners[2], OrientDel, InCircleDel, pointCount);
-                if (Candidates.Capacity > PoolMaxItems)
-                    Candidates = new List<int>(32);
-                else
-                    Candidates.Clear();
-                if (On.Capacity > PoolMaxItems)
-                    On = new List<int>(16);
-                else
-                    On.Clear();
+                Tri.Reset(t.Corners[0], t.Corners[1], t.Corners[2], OrientDel, InCircleDel);
             }
         }
 
@@ -3065,8 +3039,7 @@ namespace g3
             prepare_touched(ti, t, scratch);
         }
 
-        // (a method of its own: the lambdas' closure is created when the method is entered, here only for the
-        // triangles that need it)
+        // (kept out of prepare_triangle so the hot untouched-triangle fast path stays small)
         [MethodImpl(JitHints.Optimize)]
         void prepare_touched(int ti, InputTriangle t, PrepareScratch scratch)
         {
@@ -3180,7 +3153,7 @@ namespace g3
             triangulate_touched(ti, t, scratch, out output, out constraints);
         }
 
-        // (a method of its own, as prepare_touched)
+        // (kept out of triangulate so the hot untouched-triangle fast path stays small)
         [MethodImpl(JitHints.Optimize)]
         void triangulate_touched(int ti, InputTriangle t, TriangulateScratch scratch, out List<OutputTriangle> output, out List<long> constraints)
         {
@@ -3198,7 +3171,7 @@ namespace g3
             }
             constraints = new List<long>();
 
-            scratch.BeginTriangle(t, pts.Length);
+            scratch.BeginTriangle(t);
             LocalPoints local = scratch.Local;
             ExactTriangulation2 tri = scratch.Tri;
             int[] ordered = pts;
@@ -3325,14 +3298,12 @@ namespace g3
         /// </summary>
         sealed class BoxGrid2
         {
-            const int PoolMaxItems = 4096;
-            const int PoolMaxCells = 16384;
             ExactMeshArrangement arr;
             int i, j, n0;
             Box2 bounds;
             int n;
             double cx, cy;
-            List<Box2> boxes = new List<Box2>(16);
+            readonly List<Box2> boxes = new List<Box2>(16);
             bool built;
             // flat CSR storage for multi-cell grids (n > 1); unused when n == 1
             int[] cellCount;
@@ -3378,18 +3349,7 @@ namespace g3
                 built = false;
                 n = 1;
                 Examined = 0;
-                if (boxes.Capacity > PoolMaxItems)
-                    boxes = new List<Box2>(16);
-                else
-                    boxes.Clear();
-                if (cellCount != null && cellCount.Length > PoolMaxCells) {
-                    cellCount = null;
-                    cellStart = null;
-                }
-                if (cellItems != null && cellItems.Length > PoolMaxItems * 8)
-                    cellItems = null;
-                if (itemRange != null && itemRange.Length > PoolMaxItems * 4)
-                    itemRange = null;
+                boxes.Clear();
             }
 
             [MethodImpl(JitHints.Optimize)]

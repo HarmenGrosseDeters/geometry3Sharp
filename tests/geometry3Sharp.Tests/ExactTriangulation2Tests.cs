@@ -337,60 +337,132 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Reset_ReusesInstanceAcrossSmallOversizedAndDirtyStates_BitIdenticalToFresh()
+        public void Reset_ReusesInstanceAcrossDirtyAndExceptionStates_BitIdenticalToFresh()
         {
             var reusable = new ExactTriangulation2();
 
-            // Round 1: leave NeedsDelaunay == true and non-default rng/free/last state before Reset.
+            // Round 1: leave NeedsDelaunay == true, a constrained interior edge (du, dv), and LinearSearches > 0.
             var ptsDirty = new Points();
             int[] outerD = { ptsDirty.Add(-20, -20), ptsDirty.Add(60, -20), ptsDirty.Add(-20, 60) };
             int du = ptsDirty.Add(0, 10), dv = ptsDirty.Add(20, 10);
             int[] innerD = { du, dv, ptsDirty.Add(10, 11), ptsDirty.Add(10, 9), ptsDirty.Add(5, 12), ptsDirty.Add(15, 8) };
-            reusable.Reset(outerD[0], outerD[1], outerD[2], ptsDirty.Orient, ptsDirty.InCircle, innerD.Length);
+            int outsidePt = ptsDirty.Add(200, 200);
+            reusable.Reset(outerD[0], outerD[1], outerD[2], ptsDirty.Orient, ptsDirty.InCircle);
             foreach (int p in innerD) reusable.InsertPoint(p);
             reusable.InsertConstraint(du, dv);
             Assert.True(reusable.NeedsDelaunay);
+            Assert.Throws<InvalidOperationException>(() => reusable.InsertPoint(outsidePt));
+            Assert.True(reusable.LinearSearches > 0);
 
-            // Round 2: medium random triangulation after dirty state — Reset must clear NeedsDelaunay, rng, and containers.
-            var rand = new Random(42);
-            var ptsMed = new Points();
-            int[] outerM = { ptsMed.Add(0, 0), ptsMed.Add(1000, 0), ptsMed.Add(0, 1000) };
-            var innerM = new List<int>();
-            var used = new HashSet<(int, int)>();
-            while (innerM.Count < 40) {
-                int x = rand.Next(1, 490), y = rand.Next(1, 490);
-                if (used.Add((x, y))) innerM.Add(ptsMed.Add(x, y));
-            }
-            reusable.Reset(outerM[0], outerM[1], outerM[2], ptsMed.Orient, ptsMed.InCircle, innerM.Count);
+            // Round 2: reuse point IDs (du, dv) = (3, 4) where edge (3, 4) is NOT constrained and MUST flip to Delaunay.
+            // Kills omitting constrained.Clear(), LinearSearches = 0, and needDelaunay = false in Reset.
+            var ptsFlip = new Points();
+            int[] outerF = { ptsFlip.Add(-50, -50), ptsFlip.Add(150, -50), ptsFlip.Add(-50, 150) };
+            // IDs 3 and 4 match du and dv from Round 1. Put (3, 4) as the long diagonal of a flat diamond, with 5 and 6
+            // very close above and below it so (3, 4) is created first and then MUST flip to (5, 6).
+            int p3 = ptsFlip.Add(0, 20), p4 = ptsFlip.Add(40, 20);
+            Assert.Equal(du, p3);
+            Assert.Equal(dv, p4);
+            int p5 = ptsFlip.Add(20, 21), p6 = ptsFlip.Add(20, 19);
+            reusable.Reset(outerF[0], outerF[1], outerF[2], ptsFlip.Orient, ptsFlip.InCircle);
             Assert.False(reusable.NeedsDelaunay);
-            var freshMed = new ExactTriangulation2(outerM[0], outerM[1], outerM[2], ptsMed.Orient, ptsMed.InCircle, innerM.Count);
-            foreach (int p in innerM) {
+            Assert.Equal(0, reusable.LinearSearches);
+            var freshFlip = new ExactTriangulation2(outerF[0], outerF[1], outerF[2], ptsFlip.Orient, ptsFlip.InCircle);
+            foreach (int p in new[] { p3, p4, p5, p6 }) {
                 reusable.InsertPoint(p);
-                freshMed.InsertPoint(p);
+                freshFlip.InsertPoint(p);
+            }
+            Assert.Equal(freshFlip.Triangles().ToList(), reusable.Triangles().ToList());
+            AssertConstrainedDelaunay(ptsFlip, reusable, outerF.Concat(new[] { p3, p4, p5, p6 }), outerF, new List<(int, int)>(), delaunay: true);
+
+            // Round 3: exception thrown inside incircle mid-legalize leaves legalStack dirty; Reset must clear it.
+            bool throwArmed = false;
+            Func<int, int, int, int, int> throwingInCircle = (a, b, c, d) => {
+                if (throwArmed) throw new InvalidOperationException("injected");
+                return ptsFlip.InCircle(a, b, c, d);
+            };
+            reusable.Reset(outerF[0], outerF[1], outerF[2], ptsFlip.Orient, throwingInCircle);
+            reusable.InsertPoint(p3);
+            reusable.InsertPoint(p4);
+            reusable.InsertPoint(p5);
+            throwArmed = true;
+            Assert.Throws<InvalidOperationException>(() => reusable.InsertPoint(p6));
+
+            // Round 4: dense integer grid with many points landing on existing interior edges.
+            // Comparing orient call trace and slot-for-slot triangles against fresh kills omitting rng reset and legalStack.Clear().
+            var (ptsGrid, outerG, innerG, constraintsG) = RandomInput(seed: 3, n: 8, count: 25, constraintCount: 10);
+            var traceR = new List<Index3i>();
+            var traceF = new List<Index3i>();
+            Func<int, int, int, int> orientR = (a, b, c) => { traceR.Add(new Index3i(a, b, c)); return ptsGrid.Orient(a, b, c); };
+            Func<int, int, int, int> orientF = (a, b, c) => { traceF.Add(new Index3i(a, b, c)); return ptsGrid.Orient(a, b, c); };
+            reusable.Reset(outerG[0], outerG[1], outerG[2], orientR, ptsGrid.InCircle);
+            var freshGrid = new ExactTriangulation2(outerG[0], outerG[1], outerG[2], orientF, ptsGrid.InCircle);
+            foreach (int p in innerG) {
+                reusable.InsertPoint(p);
+                freshGrid.InsertPoint(p);
+            }
+            foreach (var (u, v) in constraintsG) {
+                reusable.InsertConstraint(u, v);
+                freshGrid.InsertConstraint(u, v);
             }
             reusable.EnsureDelaunay();
-            freshMed.MakeDelaunay();
-            Assert.Equal(freshMed.LinearSearches, reusable.LinearSearches);
-            Assert.Equal(freshMed.TriangleSlotCount, reusable.TriangleSlotCount);
-            for (int s = 0; s < freshMed.TriangleSlotCount; ++s) {
-                bool okF = freshMed.TryGetTriangle(s, out Index3i fF);
+            freshGrid.MakeDelaunay();
+            Assert.Equal(traceF, traceR);
+            Assert.Equal(freshGrid.LinearSearches, reusable.LinearSearches);
+            Assert.Equal(freshGrid.TriangleSlotCount, reusable.TriangleSlotCount);
+            for (int s = 0; s < freshGrid.TriangleSlotCount; ++s) {
+                bool okF = freshGrid.TryGetTriangle(s, out Index3i fF);
                 bool okR = reusable.TryGetTriangle(s, out Index3i fR);
                 Assert.Equal(okF, okR);
                 if (okF) Assert.Equal(fF, fR);
             }
+        }
 
-            // Round 3: oversized (> 4096 triangles) to exercise pool-drop path, followed by Round 4 small reuse.
-            var (ptsBig, outerB, innerB) = ZigZagColumns(1100);
-            reusable.Reset(outerB[0], outerB[1], outerB[2], ptsBig.Orient, FastInCircle(ptsBig), innerB.Count);
-            foreach (int p in innerB) reusable.InsertPoint(p);
-            Assert.True(reusable.TriangleSlotCount > 4096);
+        [Fact]
+        public void Legalize_GuardTrip_SetsNeedsDelaunayAndClearsStack_EnsureDelaunayRestores()
+        {
+            // Insert points so inserting pTrigger triggers multiple cascading Delaunay flips in legalize().
+            // With LegalizeGuardForTests = 1, legalize stops early leaving edges on legalStack, sets NeedsDelaunay = true,
+            // and clears legalStack so a later unrelated InsertPoint does not pop stale edges.
+            var pts = new Points();
+            int[] outer = { pts.Add(-50, -50), pts.Add(200, -50), pts.Add(-50, 200) };
+            // Long thin corridor of points followed by a central point that invalidates multiple circumcircles at once.
+            int[] basePts = {
+                pts.Add(0, 20), pts.Add(40, 20),
+                pts.Add(10, 21), pts.Add(10, 19),
+                pts.Add(20, 22), pts.Add(20, 18),
+                pts.Add(30, 21), pts.Add(30, 19)
+            };
+            int pTrigger = pts.Add(20, 20);
+            int pFar = pts.Add(-30, 140);
 
-            reusable.Reset(outerM[0], outerM[1], outerM[2], ptsMed.Orient, ptsMed.InCircle, innerM.Count);
-            Assert.False(reusable.NeedsDelaunay);
-            foreach (int p in innerM) reusable.InsertPoint(p);
-            reusable.EnsureDelaunay();
-            Assert.Equal(freshMed.Triangles().ToList(), reusable.Triangles().ToList());
-            Assert.Equal(freshMed.LinearSearches, reusable.LinearSearches);
+            var tr = new ExactTriangulation2(outer[0], outer[1], outer[2], pts.Orient, pts.InCircle);
+            var reference = new ExactTriangulation2(outer[0], outer[1], outer[2], pts.Orient, pts.InCircle);
+            foreach (int p in basePts) {
+                tr.InsertPoint(p);
+                reference.InsertPoint(p);
+            }
+            Assert.False(tr.NeedsDelaunay);
+
+            tr.LegalizeGuardForTests = 1;
+            tr.InsertPoint(pTrigger);
+            reference.InsertPoint(pTrigger);
+            Assert.True(tr.NeedsDelaunay);
+            List<Index3i> afterTrip = tr.Triangles().ToList();
+            List<Index3i> refBeforeFar = reference.Triangles().ToList();
+            Assert.NotEqual(refBeforeFar, afterTrip); // guard stopped before all flips completed
+
+            // Restore guard and insert a far-away point whose local edges are already Delaunay:
+            // if legalStack was NOT cleared on guard trip, the stale queued edges would be flipped here.
+            tr.LegalizeGuardForTests = 10000;
+            tr.InsertPoint(pFar);
+            reference.InsertPoint(pFar);
+            Assert.NotEqual(reference.Triangles().ToList(), tr.Triangles().ToList());
+
+            tr.EnsureDelaunay();
+            Assert.False(tr.NeedsDelaunay);
+            AssertConstrainedDelaunay(pts, tr, outer.Concat(basePts).Concat(new[] { pTrigger, pFar }),
+                outer, new List<(int, int)>(), delaunay: true);
         }
     }
 }

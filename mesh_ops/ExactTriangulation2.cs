@@ -7,7 +7,7 @@ namespace g3
 {
     /// <summary>
     /// Constrained Delaunay triangulation of a triangle with points and segments inside, on exact points
-    /// given by index. Only the orientation and incircle predicates are used, so the result is exact
+    /// given by non-negative index (&gt;= 0). Only the orientation and incircle predicates are used, so the result is exact
     /// if they are. Points are inserted into the triangle that contains them, constraint segments by
     /// edge flips (Sloan 1993), then non-constrained edges are flipped to Delaunay (Lawson).
     /// Points must be distinct, inside the closed outer triangle, and constraint segments must not cross
@@ -15,7 +15,7 @@ namespace g3
     /// </summary>
     internal class ExactTriangulation2
     {
-        const int PoolMaxTriangles = 4096;
+        // Removed triangle slots hold (-1, -1, -1); vertex indices are always >= 0.
         static readonly Index3i RemovedTri = new Index3i(-1, -1, -1);
 
         // orient(a, b, c): +1 counter-clockwise, -1 clockwise, 0 collinear. The outer triangle is counter-clockwise.
@@ -23,16 +23,17 @@ namespace g3
         // incircle(a, b, c, d): +1 if d is inside the circle through counter-clockwise a, b, c
         Func<int, int, int, int, int> incircle;
 
-        List<Index3i> tris;
+        readonly List<Index3i> tris;
         readonly List<int> free = new List<int>();
-        Dictionary<long, int> edgeTri;     // directed edge -> triangle
-        HashSet<long> constrained = new HashSet<long>(EdgeKeyComparer.Instance);                 // undirected
-        HashSet<int> vertices;
-        Dictionary<int, int> vertexTri;    // vertex -> a triangle that had it (check before use)
+        readonly Dictionary<long, int> edgeTri;     // directed edge -> triangle
+        readonly HashSet<long> constrained = new HashSet<long>(EdgeKeyComparer.Instance);                 // undirected
+        readonly HashSet<int> vertices;
+        readonly Dictionary<int, int> vertexTri;    // vertex -> a triangle that had it (check before use)
         readonly Stack<long> legalStack = new Stack<long>();
-        Stack<long> delaunayStack = new Stack<long>();
-        Queue<long> constraintQueue = new Queue<long>();
+        readonly Stack<long> delaunayStack = new Stack<long>();
+        readonly Queue<long> constraintQueue = new Queue<long>();
         bool needDelaunay;
+        internal int LegalizeGuardForTests = 10000;
 
         /// <summary>
         /// the outer triangle c0, c1, c2 (counter-clockwise). points: the number of points that will be inserted, if
@@ -67,34 +68,25 @@ namespace g3
         }
 
         /// <summary>
-        /// Re-initialize this instance for a new outer triangle, reusing internal containers when they are not
-        /// oversized. Produces the same triangulation, in the same triangle slot order, as a fresh instance.
+        /// Re-initialize this instance for a new outer triangle, reusing internal containers.
+        /// Produces the same triangulation, in the same triangle slot order, as a fresh instance.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        internal void Reset(int c0, int c1, int c2, Func<int, int, int, int> orient, Func<int, int, int, int, int> incircle, int points = 0)
+        internal void Reset(int c0, int c1, int c2, Func<int, int, int, int> orient, Func<int, int, int, int, int> incircle)
         {
             this.orient = orient;
             this.incircle = incircle;
-            if (tris.Capacity > PoolMaxTriangles) {
-                int triangles = 1 + 2 * Math.Max(0, points);
-                tris = new List<Index3i>(Math.Max(32, triangles));
-                edgeTri = new Dictionary<long, int>(Math.Max(96, 3 * triangles), EdgeKeyComparer.Instance);
-                constrained = new HashSet<long>(EdgeKeyComparer.Instance);
-                vertices = new HashSet<int>();
-                vertexTri = new Dictionary<int, int>(Math.Max(32, 3 + Math.Max(0, points)));
-                delaunayStack = new Stack<long>();
-                constraintQueue = new Queue<long>();
-            } else {
-                tris.Clear();
-                edgeTri.Clear();
-                constrained.Clear();
-                vertices.Clear();
-                vertexTri.Clear();
-                delaunayStack.Clear();
-                constraintQueue.Clear();
-            }
+            tris.Clear();
+            edgeTri.Clear();
+            constrained.Clear();
+            vertices.Clear();
+            vertexTri.Clear();
+            // free is balanced (every remove_tri is followed by >= 1 add_tri without invoking callbacks); cleared defensively
+            // Stryker disable once Statement
             free.Clear();
             legalStack.Clear();
+            // locate falls back to slot 0 whenever last >= tris.Count (== 1 after Reset), so resetting last is purely defensive
+            // Stryker disable once Statement
             last = 0;
             LinearSearches = 0;
             rng = 0x9E3779B9;
@@ -215,7 +207,7 @@ namespace g3
         {
             legalStack.Push(dkey(a0, b0));
             int guard = 0;
-            while (legalStack.Count > 0 && ++guard < 10000) {
+            while (legalStack.Count > 0 && ++guard < LegalizeGuardForTests) {
                 long e = legalStack.Pop();
                 int a = (int)(e >> 32), b = (int)(e & 0xFFFFFFFF);
                 if (constrained.Contains(ukey(a, b)))
