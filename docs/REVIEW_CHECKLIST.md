@@ -310,3 +310,13 @@ needs checking only when that condition holds for the diff; a bullet without it 
   have many bits)?
 - *(when: a fuzzer of an operation with several input classes)* Do the fuzzers cover every input class the class doc advertises (meshing M3 review: no holes, no regions with an area
   bound and no locked segments in the refinement fuzz, so a filled hole and wrong labels went unnoticed)?
+
+## 13. Global work budget for search loops (#2138, #2139, #2148, #2153)
+
+**Trigger:** a new or changed loop that searches, probes, escalates, retries, or drains a worklist (`Queue<`, `Stack<`, `worklist`, `Retry`, `Escalat`, `Probe`, `MaxPasses`, `MaxIter`, `MaxRetries`, `MaxCandidates`, `MaxProbes`, `Budget`, or a `while (` loop).
+<!-- trigger: add=\b(Queue|Stack)<|\bworklist\b|\bRetry|\bRetries\b|\bEscalat|\bProbes?\b|\bMaxPasses\b|\bMaxIter|\bMaxRetries\b|\bMaxCandidates|\bMaxProbes|\bBudget\b|\bwhile\s*\( -->
+
+- **Global cap, not only per-step:** A per-vertex, per-pair, or per-pass cap still lets a large input with many candidates run past 20 s (`#2138`, `#2139`, `#2148`). Require a deterministic global work cap (total probes, evaluations, node visits, or attempts) across the whole operation, and verify the status or fallback when the cap is hit (never silent success; see class 1).
+- **Failed attempts count toward the budget:** Retries, rejected probes, and rejected edits must increment the global work counter, not only accepted edits (a loop that caps only accepted edits can run unboundedly when every attempt is rejected).
+- **Size-series work-count test:** Add a deterministic test over a growing size series (3 sizes where practical) that asserts on a **work counter** (probes, evaluations, edge visits, or visited elements — not wall-clock time) showing growth is not super-linear, and verifies the global cap is enforced.
+

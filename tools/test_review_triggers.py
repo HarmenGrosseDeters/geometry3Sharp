@@ -125,7 +125,7 @@ class RealSamples(unittest.TestCase):
         "1": "return Success;", "2": "double tol = 1e-6;", "3": "var n = v.Normalized();", "4": "if (m.IsBoundaryEdge(e)) {}",
         "5": "int i = (int)x;", "6": "int cells = nx * ny;", "7": "public bool Compute() {", "8": "var d = double.Parse(s);",
         "9": "Parallel.For(0, n, i => {});", "10": "var g = new SpatialHash();" , "10a": "var oracle = new Oracle();",
-        "11": "public class Foo {", "12": "var g = new Generator();",
+        "11": "public class Foo {", "12": "var g = new Generator();", "13": "while (worklist.Count > 0) {}",
     }
 
     def test_every_class_has_a_matching_sample(self):
@@ -153,6 +153,11 @@ class RealChecklist(unittest.TestCase):
 
     def test_reader_matches_untrusted_input(self):
         self.assertIn("8", self.hits(diff("io/FooReader.cs", "x")))
+
+    def test_search_loop_matches_global_work_budget_class(self):
+        self.assertIn("13", self.hits(diff("mesh_ops/A.cs", "if (probes >= MaxProbesPerPair) break;")))
+        self.assertIn("13", self.hits(diff("mesh_ops/A.cs", "var q = new Queue<int>();")))
+        self.assertNotIn("13", self.hits(diff("mesh_ops/A.cs", "int x = a + b;")))
 
 
 class Console(unittest.TestCase):
