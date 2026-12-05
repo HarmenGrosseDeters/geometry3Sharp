@@ -310,3 +310,26 @@ needs checking only when that condition holds for the diff; a bullet without it 
   have many bits)?
 - *(when: a fuzzer of an operation with several input classes)* Do the fuzzers cover every input class the class doc advertises (meshing M3 review: no holes, no regions with an area
   bound and no locked segments in the refinement fuzz, so a filled hole and wrong labels went unnoticed)?
+
+## 13. Gate files (owner 2026-12-05)
+
+**Trigger:** a changed file of `tools/gate_files.txt`: workflows, thresholds, allow lists, analyzer lists, CI scripts,
+mutation configs, golden rows, the rules.
+<!-- trigger: gates -->
+
+- Does the change keep, tighten or loosen a check? Name the gate file and the verdict in the review.
+- A loosening (a threshold lowered, a new allow-list, `SLOW_BACKLOG.txt` or suppression entry, a warning disabled, a CI job or
+  test removed or disabled, a trigger narrowed) and a change of the rules (`CLAUDE.md`, `AGENTS.md`,
+  `docs/AGENT_WORKFLOW.md`, this checklist) are the owner's decision: ask before the merge. In doubt, the owner.
+- A change of a workflow or `tools/ci_scope.py` can change what `full-ci` covers: check that the PR does not make its own
+  merge gate green without the tests.
+- A new gate input (a threshold, allow list or baseline file) goes into `tools/gate_files.txt` in the PR that adds it.
+
+## 14. Global work budget for search loops (#2138, #2139, #2148, #2153)
+
+**Trigger:** a new or changed loop that searches, probes, escalates, retries, or drains a worklist (`Queue<`, `Stack<`, `worklist`, `Retry`, `Escalat`, `Probe`, `MaxPasses`, `MaxIter`, `MaxRetries`, `MaxCandidates`, `MaxProbes`, or `Budget`).
+<!-- trigger: add=\b(Queue|Stack)<|\bworklist\b|\bRetry|\bRetries\b|\bEscalat|\bProbes?\b|\bMaxPasses\b|\bMaxIter|\bMaxRetries\b|\bMaxCandidates|\bMaxProbes|\bBudget\b -->
+
+- **Global cap, not only per-step:** A per-vertex, per-pair, or per-pass cap still lets a large input with many candidates run past 20 s (`#2138`, `#2139`, `#2148`). Require a deterministic global work cap (total probes, evaluations, node visits, or attempts) across the whole operation, and verify the status or fallback when the cap is hit (never silent success; see class 1).
+- **Failed attempts count toward the budget:** Retries, rejected probes, and rejected edits must increment the global work counter, not only accepted edits (a loop that caps only accepted edits can run unboundedly when every attempt is rejected).
+- **Size-series work-count test:** Add a deterministic test over a growing size series (3 sizes where practical) that asserts on a **work counter** (probes, evaluations, edge visits, or visited elements — not wall-clock time) showing growth is not super-linear, and verifies the global cap is enforced.
