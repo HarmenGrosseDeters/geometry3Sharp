@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -34,12 +34,12 @@ namespace gs
 
         // span represents an interval of loop indices on either side that
         // need to be stitched together
-        struct span
+        struct StitchSpan
         {
             public Interval1i span0;
             public Interval1i span1;
         }
-        List<span> spans = new List<span>();
+        List<StitchSpan> spans = new List<StitchSpan>();
 
 
         public MeshStitchLoops(DMesh3 mesh, EdgeLoop l0, EdgeLoop l1)
@@ -48,7 +48,7 @@ namespace gs
             Loop0 = new EdgeLoop(l0);
             Loop1 = new EdgeLoop(l1);
 
-            span s = new span() {
+            StitchSpan s = new StitchSpan() {
                 span0 = new Interval1i(0, 0),
                 span1 = new Interval1i(0, 0)
             };
@@ -61,27 +61,61 @@ namespace gs
         /// </summary>
         public void AddKnownCorrespondences(int[] verts0, int[] verts1)
         {
+            if (verts0 == null)
+                throw new ArgumentNullException(nameof(verts0));
+            if (verts1 == null)
+                throw new ArgumentNullException(nameof(verts1));
+
             int N = verts0.Length;
             if (N != verts1.Length)
-                throw new Exception("MeshStitchLoops.AddKnownCorrespondence: lengths not the same!");
+                throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondence: lengths not the same!");
+            if (N < 2)
+                throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: at least 2 correspondences are required.");
+            if (Loop0 == null || Loop1 == null || Loop0.Vertices == null || Loop1.Vertices == null
+                || Loop0.Vertices.Length < 2 || Loop1.Vertices.Length < 2)
+                throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: loops must have at least 2 vertices.");
 
             // construct list of pair correspondences as loop indices
-            List<Index2i> pairs = new List<Index2i>();
+            List<Index2i> pairs = new List<Index2i>(N);
+            HashSet<int> seen0 = new HashSet<int>();
+            HashSet<int> seen1 = new HashSet<int>();
             for ( int k = 0; k < N; ++k ) {
                 int i0 = Loop0.FindVertexIndex(verts0[k]);
+                if (i0 < 0)
+                    throw new ArgumentException($"MeshStitchLoops.AddKnownCorrespondences: vertex {verts0[k]} is not in Loop0.");
                 int i1 = Loop1.FindVertexIndex(verts1[k]);
+                if (i1 < 0)
+                    throw new ArgumentException($"MeshStitchLoops.AddKnownCorrespondences: vertex {verts1[k]} is not in Loop1.");
+                if (!seen0.Add(i0))
+                    throw new ArgumentException($"MeshStitchLoops.AddKnownCorrespondences: duplicate correspondence vertex {verts0[k]} in Loop0.");
+                if (!seen1.Add(i1))
+                    throw new ArgumentException($"MeshStitchLoops.AddKnownCorrespondences: duplicate correspondence vertex {verts1[k]} in Loop1.");
                 pairs.Add(new Index2i(i0, i1));
             }
 
             // sort by increasing index in loop0 (arbitrary)
             pairs.Sort((pair1, pair2) => { return pair1.a.CompareTo(pair2.a); });
 
+            // verify Loop1 indices advance monotonically once around Loop1 (no wrap-around overlap or reversed order)
+            int N1 = Loop1.Vertices.Length;
+            long totalSteps1 = 0;
+            for (int k = 0; k < pairs.Count; ++k) {
+                int b1 = pairs[k].b;
+                int b2 = pairs[(k + 1) % pairs.Count].b;
+                int step = (b2 - b1 + N1) % N1;
+                if (step == 0)
+                    throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: duplicate correspondence index in Loop1.");
+                totalSteps1 += step;
+            }
+            if (totalSteps1 != N1)
+                throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: correspondences are not cyclically monotonic along Loop1.");
+
             // now construct spans
-            List<span> new_spans = new List<span>();
+            List<StitchSpan> new_spans = new List<StitchSpan>(pairs.Count);
             for ( int k = 0; k < pairs.Count; ++k ) {
                 Index2i p1 = pairs[k];
                 Index2i p2 = pairs[(k + 1) % pairs.Count];
-                span s = new span() {
+                StitchSpan s = new StitchSpan() {
                     span0 = new Interval1i(p1.a, p2.a),
                     span1 = new Interval1i(p1.b, p2.b)
                 };
@@ -97,20 +131,31 @@ namespace gs
         {
             if (spans.Count == 1)
                 throw new Exception("MeshStitchLoops.Stitch: blind stitching not supported yet...");
+            if (Mesh == null || Loop0 == null || Loop1 == null || Loop0.Vertices == null || Loop1.Vertices == null
+                || Loop0.Vertices.Length < 3 || Loop1.Vertices.Length < 3 || spans.Count == 0)
+                return false;
 
             int gid = Group.GetGroupID(Mesh);
-
+            List<int> addedTris = new List<int>(Loop0.Vertices.Length + Loop1.Vertices.Length);
             bool all_ok = true;
 
             int NS = spans.Count;
-            for ( int si = 0; si < NS; si++ ) {
-                span s = spans[si];
+            for ( int si = 0; si < NS && all_ok; si++ ) {
+                StitchSpan s = spans[si];
 
-                if (stitch_span_simple(s, gid) == false)
+                if (stitch_span_simple(s, gid, addedTris) == false)
                     all_ok = false;
             }
 
-            return all_ok;
+            if (all_ok == false) {
+                for (int i = addedTris.Count - 1; i >= 0; --i) {
+                    if (Mesh.IsTriangle(addedTris[i]))
+                        Mesh.RemoveTriangle(addedTris[i], false, false);
+                }
+                return false;
+            }
+
+            return true;
         }
 
 
@@ -119,10 +164,8 @@ namespace gs
         /// this just does back-and-forth zippering, of as many quads as possible, and
         /// then a triangle-fan to finish whichever side is longer
         /// </summary>
-        bool stitch_span_simple(span s, int gid)
+        bool stitch_span_simple(StitchSpan s, int gid, List<int> addedTris)
         {
-            bool all_ok = true;
-
             int N0 = Loop0.Vertices.Length;
             int N1 = Loop1.Vertices.Length;
 
@@ -135,10 +178,10 @@ namespace gs
 
                 int a = Loop0.Vertices[cur0], b = Loop0.Vertices[next0];
                 int c = Loop1.Vertices[cur1], d = Loop1.Vertices[next1];
-                if (add_triangle(b, a, c, gid) == false)
-                    all_ok = false;
-                if (add_triangle(c, d, b, gid) == false)
-                    all_ok = false;
+                if (add_triangle(b, a, c, gid, addedTris) == false)
+                    return false;
+                if (add_triangle(c, d, b, gid, addedTris) == false)
+                    return false;
 
                 cur0 = next0;
                 cur1 = next1;
@@ -149,8 +192,8 @@ namespace gs
             while (cur0 != end0) {
                 int next0 = (cur0 + 1) % N0;
                 int a = Loop0.Vertices[cur0], b = Loop0.Vertices[next0];
-                if (add_triangle(b, a, last_c, gid) == false)
-                    all_ok = false;
+                if (add_triangle(b, a, last_c, gid, addedTris) == false)
+                    return false;
                 cur0 = next0;
             }
 
@@ -159,28 +202,34 @@ namespace gs
             while (cur1 != end1) {
                 int next1 = (cur1 + 1) % N1;
                 int c = Loop1.Vertices[cur1], d = Loop1.Vertices[next1];
-                if (add_triangle(c, d, last_b, gid) == false)
-                    all_ok = false;
+                if (add_triangle(c, d, last_b, gid, addedTris) == false)
+                    return false;
                 cur1 = next1;
             }
 
-            return all_ok;
+            return true;
         }
 
 
 
 
-        bool add_triangle(int a, int b, int c, int gid)
+        bool add_triangle(int a, int b, int c, int gid, List<int> addedTris)
         {
             int new_tid = DMesh3.InvalidID;
             if (TrustLoopOrientations == false) {
                 int eid = Mesh.FindEdge(a, b);
+                if (eid == DMesh3.InvalidID || Mesh.IsBoundaryEdge(eid) == false)
+                    return false;
                 Index2i ab = Mesh.GetOrientedBoundaryEdgeV(eid);
                 new_tid = Mesh.AppendTriangle(ab.b, ab.a, c, gid);
             } else {
                 new_tid = Mesh.AppendTriangle(a, b, c, gid);
             }
-            return (new_tid >= 0);
+            if (new_tid >= 0) {
+                addedTris.Add(new_tid);
+                return true;
+            }
+            return false;
         }
 
 
