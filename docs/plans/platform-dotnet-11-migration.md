@@ -148,9 +148,14 @@ an upstream tooling release rather than disabling any analyzer). Stop and report
 
 - New JIT optimizations in .NET 11 (eg aggressive FMA fusion or vectorization) could silently break exact-predicate
   rounding guarantees: `DeterminismHarness` + `ExactArithmeticTests` + `GeneratedPredicatesTests` are mandatory gates.
-- `Math.Round(x, digits)` changed in .NET 11. The kernel scope lists only `Math.Round(Double)` (unchanged). A first
-  search found no `Math.Round` with digits in library code, but it was not exhaustive: search again (incl.
-  `MidpointRounding` overloads) in PR 1 and replace or document each hit.
+- `Math.Round(x, digits)` changed in .NET 11. The kernel scope lists only `Math.Round(Double)` (unchanged), but library
+  code outside it does call the digits overload: `Round(int nDecimals)` of `Vector2d`, `Vector3d`, `Vector4d` and their
+  `float` twins, and `SVGWriter` (`Precision`). The decimal snap grid of `QualityMesh2` / `ConstrainedDelaunayMesh2`
+  (`OutputDecimalPlaces`) does not call it but documents its output as bit-identical to `Math.Round(double, int)`, and
+  `SnapRounding2TestsDecimalGrid` / `QualityMesh2OptimizationTests` compare against it. In PR 1 (or PR 2 at the
+  latest, before the .NET 11 leg goes green): check what the change does to these, then keep the documented
+  bit identity (a library-owned rounding, as for the conversion) or restate the contract against one runtime; the
+  `MidpointRounding` overloads (`CoreMath`, `Colorb`) need the same check.
 - `probe.cast-range`: the cause of the 22 differences is not established; check whether library code relies on
   out-of-range casts (inside the kernel the `cast` entries of `DeterministicApis.txt` forbid it).
 - Golden data: tests that pin approximation bits change once in PR 1; list them in the PR.

@@ -1,6 +1,6 @@
 # Plan: Opt-In Attribute & Provenance Propagation for `ExactMeshBoolean` (Phase 1 — 2A, done by #1764)
 
-- **Umbrella study:** [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) (Area 2A)
+- **Umbrella study:** [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) (Area 2A)
 - **Kind:** Phase 1 — **done by #1764** (merged 2026-11-29); no separate pre-implementation spike was needed
 - **Tier:** M/L (touches `mesh_ops/ExactMeshBoolean.cs`, `ExactPlanarSimplify`, `mesh_ops/ExactMeshArrangementRegions.cs`, and `MeshRoundingRepair`; no changes to exact predicates or error bounds, but touching `mesh_ops/ExactMesh*` triggers the incremental mutation gate and exact-code review per `AGENTS.md`)
 - **Plan status:** implemented by #1764; updated 2026-11-29 (Berlin) with what was built. The text below keeps the plan; the "As built" section lists the differences. The plan moves to the archive when the owner closes the item.
@@ -14,7 +14,7 @@
   - `TrackFaceProvenance` keeps every input triangle in its own `ExactPlanarSimplify` group, that is, planar simplification no longer merges across input triangles while it is on (so the output has more triangles than without the flag).
   - `SolidBooleanPipeline.ResultProvenance` is null when a reduction runs (the reduction remeshes its copy); triangles of inputs repaired by `InputRepair` carry `TriangleProvenance.None`.
   - `Reducer.PairCoincidentVertices` is off whenever group boundary edges exist (the reducer does not combine it with `MeshConstraints`).
-- **Tests (real file names):** `ExactBooleanInputOrderTestsProvenance.cs`, `ExactMeshArrangementRegionTestsGroups.cs`, `ExactPlanarSimplifyTestsProvenance.cs`, `MeshAttributeTransferTests.cs`, `SolidBooleanPipelineTestsProvenance.cs` (all in `tests/geometry3Sharp.Tests/`; not `ExactBooleanProvenanceTests.cs`). Guide: [booleans-and-imprint.md](../guides/booleans-and-imprint.md); example `docs/examples/BooleanAttributeTransferExample.cs`.
+- **Tests (real file names):** `ExactBooleanInputOrderTestsProvenance.cs`, `ExactMeshArrangementRegionTestsGroups.cs`, `ExactPlanarSimplifyTestsProvenance.cs`, `MeshAttributeTransferTests.cs`, `SolidBooleanPipelineTestsProvenance.cs` (all in `tests/geometry3Sharp.Tests/`; not `ExactBooleanProvenanceTests.cs`). Guide: [booleans-and-imprint.md](../../guides/booleans-and-imprint.md); example `docs/examples/BooleanAttributeTransferExample.cs`.
 
 ## Current state (before #1764)
 
@@ -68,7 +68,7 @@ Plus `MeshAttributeTransfer.Transfer(DMesh3 result, TriangleProvenance[] provena
 ## Look before you build
 
 1. Library: `mesh_ops/ExactMeshBoolean.cs`, `mesh_ops/ExactMeshResultBuilder.cs`, `mesh_ops/ExactPlanarSimplify.cs`, `mesh_ops/ExactMeshArrangementRegions.cs`, `mesh_ops/MeshRoundingRepair.cs`, `mesh_ops/ExactMeshImprint.cs`.
-2. Literature / prior art: Manifold `originalID` + per-vertex property channels (Apache-2.0, concept only); CGAL PMP face-index maps; [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) §2.
+2. Literature / prior art: Manifold `originalID` + per-vertex property channels (Apache-2.0, concept only); CGAL PMP face-index maps; [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) §2.
 
 ## Steps (one PR, clean commits)
 

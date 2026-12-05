@@ -10,7 +10,7 @@
 - `mesh_ops/AlphaWrapFeaturePass.cs` (630 lines, opt-in, #736, 2026-11-13): plane snap, crease snap (two planes), edge
   splits and flips on the wrap, every move exactly checked (no input crossing, swept-region test, normal-turn limit).
   Its doc comment (line 29): "Corners (three planes) are not handled."
-- Sharp-feature study (owner 2026-11-12, `runs/sharp-features`; [research.md HP 4](../roadmap/research.md#hard-open-problems-candidates-for-a-stronger-model)):
+- Sharp-feature study (owner 2026-11-12, `runs/sharp-features`; [research.md HP 4](../../roadmap/research.md#hard-open-problems-candidates-for-a-stronger-model)):
   T1 KR edge F 0.61 -> 0.88, crease normal error 14.7° -> 4.6°, concave crease within 1 offset 0.02 -> 0.75, 20/20 clean,
   0 input crossings, 0.72x triangles, +1.1 s; procedural CAD solids 0.995 / 0.03° / 0.98.
 - After the 800 run the pass stays opt-in (owner 2026-11-17). Follow-ups named: corners (vertices where three or more
