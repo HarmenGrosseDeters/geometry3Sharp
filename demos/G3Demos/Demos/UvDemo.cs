@@ -22,6 +22,8 @@ namespace G3Demos.Demos
         static DMesh3 MakeInput(UvParams p, UploadedMesh uploaded)
         {
             switch (p.Shape) {
+                case "corrugated-torus": return ComplexShapes.CorrugatedTorus();
+                case "twisted-gear": return ComplexShapes.TwistedGear();
                 case "sphere": return Shapes.Sphere(Vector3d.Zero, 0.5, 8);
                 case "l-bracket": return ComplexShapes.LBracket(14);
                 case "genus2": return ComplexShapes.Genus2(20, 10);
@@ -116,7 +118,7 @@ namespace G3Demos.Demos
                 res.OutputHash = "none";
             }
 
-            bool bad = exception != null || atlas.Status == UVAtlasStatus.Failed || atlas.Status == UVAtlasStatus.InvalidMesh || !overlapFree;
+            bool bad = exception != null || (atlas.Status != UVAtlasStatus.Success && atlas.Status != UVAtlasStatus.DistortionLimitExceeded) || !overlapFree;
             res.Headline = bad
                 ? $"Problem: {exception ?? atlas.Error ?? atlas.Status.ToString()}"
                 : $"{atlas.Status}: {atlas.ChartCount} chart(s), {atlas.Coverage:P1} coverage, 0 overlaps, {ms} ms";

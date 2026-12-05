@@ -1,0 +1,31 @@
+{
+  "stryker-config": {
+    "project": "geometry3Sharp_netstandard.csproj",
+    "test-projects": [
+      "../geometry3Sharp.Tests/geometry3Sharp.Tests.csproj"
+    ],
+    "target-framework": "net10.0",
+    "mutate": [
+      "**/comp_geom/QualityMesh2.cs{68945..71029}",
+      "**/comp_geom/QualityMesh2.cs{71719..72302}",
+      "**/comp_geom/QualityMesh2.cs{73432..76766}",
+      "**/comp_geom/QualityMesh2.cs{101329..118858}"
+    ],
+    "test-case-filter": "FullyQualifiedName~QualityMesh2CoarseningTests",
+    "coverage-analysis": "perTest",
+    "configuration": "Release",
+    "additional-timeout": 30000,
+    "reporters": [
+      "progress",
+      "html",
+      "json",
+      "markdown"
+    ],
+    "thresholds": {
+      "high": 86,
+      "low": 85,
+      "break": 83
+    },
+    "concurrency": 2
+  }
+}

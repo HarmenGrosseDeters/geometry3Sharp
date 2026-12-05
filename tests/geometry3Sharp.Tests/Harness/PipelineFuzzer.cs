@@ -26,8 +26,9 @@ namespace geometry3Sharp.Tests
     ///
     /// A step has only relative parameters (fractions of the extent of its input) drawn from its own seed, so a chain is a short text:
     /// "sphere 8 4 | Remesh 17 | Offset 5 | Reduce 99", and the same text gives the same run. Extending: derive a PipelineStep (Name,
-    /// Run) and add an instance to PipelineFuzzer.Steps; the generator picks from that list by name. Steps of ExactMeshBoolean,
-    /// SolidBooleanPipeline and Meshing2D are to be added there after the open Boolean and Meshing PRs merge.
+    /// Run) and add an instance to PipelineFuzzer.SecondSteps (or a later set), not to Steps: Generate maps a seed to its chain by the index into
+    /// Steps, and tests reproduce inputs from those seeds. GenerateExtended draws from ExtendedSteps (sets 1-3) and all input kinds;
+    /// GenerateLong draws 10 to 30 steps from AllSteps (sets 1-4) and all input kinds.
     /// </summary>
     public sealed class PipelineStepSpec
     {
@@ -66,7 +67,7 @@ namespace geometry3Sharp.Tests
 
     public sealed class PipelineFailure
     {
-        /// <summary> exception, status, finite, empty, closed, clean, determinism, serial, invariance, time </summary>
+        /// <summary> input (the input could not be built; StepIndex -1), exception, status, finite, empty, closed, clean, determinism, serial, invariance, time </summary>
         public string Kind;
         public int StepIndex;
         public string StepName;
@@ -94,10 +95,12 @@ namespace geometry3Sharp.Tests
         /// <summary> the chance that a step is also run in a frame of Similarity.All() (0 = never, 1 = every step) </summary>
         public double InvarianceRate = 0.25;
         public bool Determinism = true;
-        /// <summary> the steps a chain's names refer to; null: PipelineFuzzer.Steps (a test of the machinery gives its own, with faulty steps) </summary>
+        /// <summary> the steps a chain's names refer to; null: PipelineFuzzer.AllSteps (a test of the machinery gives its own, with faulty steps) </summary>
         public List<PipelineStep> Steps;
         /// <summary> filled by Run: the chain's steps that ran (not skipped) and the seconds they took </summary>
         public int StepsRun;
+        /// <summary> filled by Run: the names of the steps that ran (not skipped) in the chain's own run, in order </summary>
+        public List<string> StepNamesRun = new List<string>();
         public double Seconds;
         public static PipelineOptions Default => new PipelineOptions();
     }
@@ -121,7 +124,7 @@ namespace geometry3Sharp.Tests
         public static FuzzStepResult Fail(string error) => new FuzzStepResult { Error = error };
     }
 
-    /// <summary> a step of the first set; Run gets a mesh it may keep (a private copy) and a generator seeded from the step's seed </summary>
+    /// <summary> a step of the fuzzer; Run gets a mesh it may keep (a private copy) and a generator seeded from the step's seed </summary>
     public abstract class PipelineStep
     {
         public abstract string Name { get; }
@@ -141,6 +144,11 @@ namespace geometry3Sharp.Tests
     {
         // ------------------------------------------------------------------ inputs
         public static readonly string[] InputKinds = { "sphere", "torus", "cylinder", "box", "patch" };
+        /// <summary>
+        /// the input kinds of GenerateExtended: InputKinds and "profile" (a 2D outline with a hole, QualityMesh2, extruded: ProfileInput). Generate keeps
+        /// InputKinds, so a seed of the first set gives the chain it always gave (tests reproduce inputs from such seeds, eg MeshOffsetFrameVerdictTests)
+        /// </summary>
+        public static readonly string[] AllInputKinds = { "sphere", "torus", "cylinder", "box", "patch", "profile" };
 
         /// <summary> the smallest and the largest Size of an input kind (a chain's Size is within them; the shrinker goes down to the first) </summary>
         public static (int min, int max) SizeRange(string kind)
@@ -150,6 +158,7 @@ namespace geometry3Sharp.Tests
                 case "torus": return (6, 10);
                 case "cylinder": return (3, 24);
                 case "box": return (1, 1);
+                case "profile": return (6, 24);
                 default: return (2, 16);
             }
         }
@@ -164,29 +173,53 @@ namespace geometry3Sharp.Tests
                 }
                 case "cylinder": return ScenarioParts.Cylinder(0, 0, 0, 1 + 0.5 * (c.Variant % 3), 0.5, c.Size);
                 case "box": return ScenarioParts.Box(new Vector3d(0, 0, 0), new Vector3d(1, 1 + 0.5 * (c.Variant % 3), 0.6));
+                case "profile": return ProfileInput.Build(c.Size, c.Variant);
                 default: return ScenarioInputs.HeightGridMesh(c.Size, 1, (x, y) => 0.15 * Math.Sin(3 * x + c.Variant) * Math.Cos(2 * y));
             }
         }
 
         // ------------------------------------------------------------------ steps (the extensible list)
+        /// <summary> the first set (the chains of Generate: a seed of it gives the chain it always gave) </summary>
         public static readonly List<PipelineStep> Steps = new List<PipelineStep> {
             new RemeshStep(), new ReduceStep(), new OffsetStep(), new AutoRepairStep(), new SmoothStep(),
             new IoRoundTripStep(), new GeodesicStep(), new CurvatureStep(),
         };
 
+        /// <summary> the second set (#1786: the Booleans, MeshRobustRepair, QuadRemesher with its CrossField, RemeshQualityPass; PipelineFuzzerSteps2) </summary>
+        public static readonly List<PipelineStep> SecondSteps = new List<PipelineStep> {
+            new ExactBooleanStep(), new SolidBooleanStep(), new RobustRepairStep(), new QuadRemeshStep(), new RemeshQualityStep(),
+        };
+
+        /// <summary> the third set (#1786: MeshMiteredOffset, MeshAlphaWrap, CertifiedRemesher, solid-feeding I/O round trip, similarity transform; PipelineFuzzerSteps3) </summary>
+        public static readonly List<PipelineStep> ThirdSteps = new List<PipelineStep> {
+            new MiteredOffsetStep(), new AlphaWrapStep(), new CertifiedRemeshStep(), new SolidIoRoundTripStep(), new SimilarityTransformStep(),
+        };
+
+        /// <summary> sets 1-3: the chains of GenerateExtended (kept stable so existing GenerateExtended seeds keep their chains) </summary>
+        public static readonly List<PipelineStep> ExtendedSteps = Steps.Concat(SecondSteps).Concat(ThirdSteps).ToList();
+
+        /// <summary> the fourth set (#1786: near-degenerate Booleans with volume checks, and UTM far offset 5712043.5; PipelineFuzzerSteps4) </summary>
+        public static readonly List<PipelineStep> FourthSteps = new List<PipelineStep> {
+            new NearDegenerateExactBooleanStep(), new NearDegenerateSolidBooleanStep(), new FarOffsetStep(),
+        };
+
+        /// <summary> all sets (1-4): the chains of GenerateLong, and the steps a chain's names are looked up in </summary>
+        public static readonly List<PipelineStep> AllSteps = ExtendedSteps.Concat(FourthSteps).ToList();
+
         public static PipelineStep FindStep(string name, IList<PipelineStep> steps = null)
         {
-            PipelineStep s = (steps ?? Steps).FirstOrDefault(x => x.Name == name);
+            PipelineStep s = (steps ?? AllSteps).FirstOrDefault(x => x.Name == name);
             if (s == null) throw new ArgumentException("no step " + name);
             return s;
         }
 
         /// <summary> a seeded chain of 3 to 6 steps on a seeded input: the same seed gives the same chain </summary>
-        public static PipelineChain Generate(int seed, int minSteps = 3, int maxSteps = 6, IList<PipelineStep> steps = null)
+        public static PipelineChain Generate(int seed, int minSteps = 3, int maxSteps = 6, IList<PipelineStep> steps = null, string[] kinds = null)
         {
             IList<PipelineStep> pool = steps ?? Steps;
+            kinds = kinds ?? InputKinds;
             var rng = new Random(seed);
-            string kind = InputKinds[rng.Next(InputKinds.Length)];
+            string kind = kinds[rng.Next(kinds.Length)];
             var (lo, hi) = SizeRange(kind);
             int size = lo + rng.Next(hi - lo + 1), variant = rng.Next(100);
             int n = minSteps + rng.Next(maxSteps - minSteps + 1);
@@ -196,13 +229,27 @@ namespace geometry3Sharp.Tests
             return new PipelineChain(kind, size, variant, specs);
         }
 
+        /// <summary> a seeded chain of 3 to 6 steps over ExtendedSteps (sets 1-3) and every input kind (AllInputKinds) </summary>
+        public static PipelineChain GenerateExtended(int seed, int minSteps = 3, int maxSteps = 6) =>
+            Generate(seed, minSteps, maxSteps, ExtendedSteps, AllInputKinds);
+
+        /// <summary> a seeded long chain of 10 to 30 steps over all step sets (AllSteps, sets 1-4) and every input kind (AllInputKinds) </summary>
+        public static PipelineChain GenerateLong(int seed, int minSteps = 10, int maxSteps = 30) =>
+            Generate(seed, minSteps, maxSteps, AllSteps, AllInputKinds);
+
         // ------------------------------------------------------------------ running
         /// <summary> runs the chain and checks the contract after every step; null if it holds </summary>
         public static PipelineFailure Run(PipelineChain chain, PipelineOptions options = null)
         {
             options = options ?? PipelineOptions.Default;
-            options.StepsRun = 0; options.Seconds = 0;
-            DMesh3 mesh = BuildInput(chain);
+            options.StepsRun = 0; options.Seconds = 0; options.StepNamesRun = new List<string>();
+            DMesh3 mesh;
+            try {
+                mesh = BuildInput(chain);
+            } catch (Exception e) {
+                // (an input that cannot be built, eg a 2D mesher failure of the profile: a failure of the chain, not of the loop that runs it)
+                return new PipelineFailure { Kind = "input", StepIndex = -1, StepName = chain.Input, Detail = e.GetType().Name + ": " + e.Message };
+            }
             string[] frameNames = Similarity.All().Select(s => s.Name).ToArray();
             var total = Stopwatch.StartNew();
             for (int i = 0; i < chain.Steps.Count; ++i) {
@@ -248,9 +295,10 @@ namespace geometry3Sharp.Tests
             FuzzStepResult r = RunStep(step, mesh, spec.Seed, false);
             double seconds = timer.Elapsed.TotalSeconds;
             if (r.Error != null) return Fail("status", i, step, r.Error);
+            if (seconds > options.StepSeconds) return Fail("time", i, step, seconds.ToString("F1") + " s on " + mesh.TriangleCount + " triangles (budget " + options.StepSeconds + " s)" + (r.Skipped ? " (refused)" : ""));
             if (r.Skipped) return null;
             ++options.StepsRun;
-            if (seconds > options.StepSeconds) return Fail("time", i, step, seconds.ToString("F1") + " s on " + mesh.TriangleCount + " triangles (budget " + options.StepSeconds + " s)");
+            options.StepNamesRun.Add(step.Name);
             if (r.Mesh != null) {
                 string err = ContractError(mesh, r, r.Mesh);
                 if (err != null) return Fail(err.Split(':')[0], i, step, err);
@@ -273,8 +321,11 @@ namespace geometry3Sharp.Tests
                 FuzzStepResult rf;
                 try {
                     DMesh3 moved = Invariance.Transformed(mesh, s);
+                    var ftimer = Stopwatch.StartNew();
                     rf = RunStep(step, moved, spec.Seed, false);
+                    double fseconds = ftimer.Elapsed.TotalSeconds;
                     if (rf.Error != null) return Fail("invariance", i, step, "status: " + rf.Error, s.Name);
+                    if (fseconds > options.StepSeconds) return Fail("time", i, step, fseconds.ToString("F1") + " s on " + moved.TriangleCount + " triangles (budget " + options.StepSeconds + " s)" + (rf.Skipped ? " (refused)" : ""), s.Name);
                     // (a refusal that depends on the numbers of the frame, eg a status that a rounding of the coordinates changes, is a no-op there;
                     // at a power of two the frame changes no bit, so there it is a failure)
                     if (rf.Skipped && s.IsExact) return Fail("invariance", i, step, "refused in this frame, not in the input's", s.Name);
@@ -315,6 +366,21 @@ namespace geometry3Sharp.Tests
                 return f != null && f.Kind == failure.Kind && f.StepName == failure.StepName;
             };
             PipelineChain best = new PipelineChain(chain.Input, chain.Size, chain.Variant, chain.Steps.Take(failure.StepIndex + 1));
+            // Fast delta-debugging prefix/chunk reduction for long (10-30 step) chains before the 1-by-1 pass:
+            if (best.Steps.Count > 2) {
+                var lastOnly = new PipelineChain(best.Input, best.Size, best.Variant, new[] { best.Steps[best.Steps.Count - 1] });
+                if (fails(lastOnly)) best = lastOnly;
+            }
+            for (int chunk = (best.Steps.Count - 1) / 2; chunk >= 2 && best.Steps.Count > 2; chunk /= 2) {
+                for (int start = 0; start < best.Steps.Count - 1; start += chunk) {
+                    int len = Math.Min(chunk, best.Steps.Count - 1 - start);
+                    if (len < 2) break;
+                    var steps = best.Steps.ToList(); steps.RemoveRange(start, len);
+                    if (steps.Count <= 1) continue;
+                    var c = new PipelineChain(best.Input, best.Size, best.Variant, steps);
+                    if (fails(c)) { best = c; start -= chunk; }
+                }
+            }
             bool changed = true;
             while (changed) {
                 changed = false;
@@ -363,5 +429,110 @@ namespace geometry3Sharp.Tests
             PipelineFailure again = Run(small, options) ?? failure;
             return "pipeline fuzzer: " + failure + "\n  chain " + chain + "\n  shrunk " + small + " (" + again + ")\n" + RegressionTest(small, again);
         }
+
+        /// <summary>
+        /// Open-issue ratchet for Nightly_LongChainsOfTheDay (#1786, like alkis_known.json): each entry matches a narrow signature
+        /// (step, failure kind, and coordinate-frame precondition) of an already-filed library issue so the nightly stays focused on new
+        /// findings while those issues are open. Remove an entry as soon as its issue is fixed.
+        /// </summary>
+        public static readonly PipelineKnownFinding[] KnownFindings = {
+            new PipelineKnownFinding {
+                Issue = "#2134",
+                StepName = "Geodesic",
+                Kind = "time",
+                RequiresFar = true,
+                RequiresRefusedDetail = true,
+                Description = "PolyhedralGeodesicDistance >20 s before WindowLimit at UTM/far coordinates"
+            },
+            new PipelineKnownFinding {
+                Issue = "#2135",
+                StepName = "RobustRepair",
+                Kind = "time",
+                RequiresFarOrRotated = true,
+                RequiresRefusedDetail = false,
+                Description = "MeshRobustRepair >20 s on rotated/UTM mesh via wrap fallback"
+            },
+        };
+
+        /// <summary> Returns the matching open-issue ratchet entry for a failure, or null if the failure is new. </summary>
+        public static PipelineKnownFinding MatchKnownFinding(PipelineChain chain, PipelineFailure failure)
+        {
+            if (chain == null || failure == null) return null;
+            bool hasFar = failure.Frame != null && failure.Frame.IndexOf("utm", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool hasRotated = failure.Frame != null && failure.Frame.IndexOf("rotated", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (failure.StepIndex > 0) {
+                int limit = Math.Min(failure.StepIndex, chain.Steps.Count);
+                for (int i = 0; i < limit && !(hasFar && hasRotated); ++i) {
+                    PipelineStepSpec sp = chain.Steps[i];
+                    if (sp.Name == "FarOffset") {
+                        hasFar = true;
+                    } else if (sp.Name == "SimilarityTransform") {
+                        SimilarityTransformStep.ClassifySeed(sp.Seed, out bool rot, out bool far);
+                        if (rot) hasRotated = true;
+                        if (far) hasFar = true;
+                    }
+                }
+            }
+            bool isRefused = failure.Detail != null && failure.Detail.IndexOf("(refused)", StringComparison.Ordinal) >= 0;
+            foreach (PipelineKnownFinding k in KnownFindings) {
+                if (k.StepName != failure.StepName || k.Kind != failure.Kind) continue;
+                if (k.RequiresFar && !hasFar) continue;
+                if (k.RequiresFarOrRotated && !(hasFar || hasRotated)) continue;
+                if (k.RequiresRefusedDetail && !isRefused) continue;
+                return k;
+            }
+            return null;
+        }
+    }
+
+    /// <summary> One entry in the known-findings ratchet (PipelineFuzzer.KnownFindings); remove once its issue is closed. </summary>
+    public sealed class PipelineKnownFinding
+    {
+        public string Issue;
+        public string StepName;
+        public string Kind;
+        public bool RequiresFar;
+        public bool RequiresFarOrRotated;
+        public bool RequiresRefusedDetail;
+        public string Description;
+    }
+
+    /// <summary>
+    /// The seeds of a nightly run of the pipeline fuzzer (#1786: the exit criterion is "nothing new in 7 consecutive nightly runs", so every
+    /// night runs new chains). The base seed comes from the UTC date of the run: First + (days since Epoch) * PerDay, so two dates have disjoint
+    /// ranges and the same date the same one; the run takes GenerateCount seeds of Generate from the base, ExtendedCount seeds of
+    /// GenerateExtended after them, and LongCount seeds of GenerateLong (10-30 steps, all sets including near-degenerate Booleans) after those.
+    /// The variable OverrideVariable (a base seed) replaces the date, to repeat a run: the test prints the base.
+    /// First lies above the fixed seeds the tests use (the smoke sets, 100000 to 101000 and 200000 to 200500 of the nightly before #1786
+    /// rotated, MeshOffsetFrameVerdictTests' 300000s).
+    /// </summary>
+    public static class NightlySeeds
+    {
+        public static readonly DateTime Epoch = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+        public const int First = 1000000, PerDay = 2000, GenerateCount = 1000, ExtendedCount = 500, LongCount = 200;
+        public const string OverrideVariable = "G3_FUZZ_NIGHTLY_BASE";
+
+        /// <summary> the base seed of the UTC date of utc (a date before Epoch is an error) </summary>
+        public static int BaseFor(DateTime utc)
+        {
+            if (utc.Kind == DateTimeKind.Local) utc = utc.ToUniversalTime();
+            long day = (long)(utc.Date - Epoch).TotalDays;
+            if (day < 0) throw new ArgumentOutOfRangeException(nameof(utc), "the nightly seeds start at " + Epoch.ToString("yyyy-MM-dd"));
+            return checked((int)(First + day * PerDay));
+        }
+
+        /// <summary> the override if it is set (a base seed, an integer from 0 to int.MaxValue - PerDay), else the base of the date </summary>
+        public static int Resolve(DateTime utcNow, string overrideValue)
+        {
+            if (string.IsNullOrWhiteSpace(overrideValue)) return BaseFor(utcNow);
+            int b = int.Parse(overrideValue.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture);
+            if (b < 0 || b > int.MaxValue - PerDay) throw new ArgumentOutOfRangeException(nameof(overrideValue), OverrideVariable + " must be from 0 to " + (int.MaxValue - PerDay));
+            return b;
+        }
+
+        /// <summary> the Generate, GenerateExtended, and GenerateLong (10-30 steps) seed ranges of a base </summary>
+        public static (int first, int count) GenerateRange(int baseSeed) => (baseSeed, GenerateCount);
+        public static (int first, int count) ExtendedRange(int baseSeed) => (baseSeed + GenerateCount, ExtendedCount);
+        public static (int first, int count) LongRange(int baseSeed) => (baseSeed + GenerateCount + ExtendedCount, LongCount);
     }
 }

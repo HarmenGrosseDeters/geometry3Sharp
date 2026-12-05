@@ -1100,6 +1100,45 @@ namespace geometry3Sharp.Tests
             for (int v = 0; v < qr.Result.VertexCount; ++v) Assert.True(qr.Result.GetVertex(v).IsFinite);
         }
 
+        // scenario S4 (#1786): union of two spheres -> CrossField -> QuadRemesher with the field given (edges well below the target)
+        [Fact]
+        public void QuadRemeshExample_CrossFieldThenQuads_IsAClosedQuadMesh()
+        {
+            QuadRemesher qr = QuadRemeshExample.CrossFieldThenQuads(out CrossField field);
+            Assert.NotNull(qr);
+            Assert.Equal(CrossFieldStatus.Success, field.Status);
+            Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(qr.Mesh));
+            Assert.Equal(QuadRemeshStatus.Success, qr.Status);
+            PolyMeshMetrics metrics = PolyMeshMetrics.Compute(qr.Result);
+            Assert.True(metrics.IsManifold);
+            Assert.Equal(0, metrics.BoundaryVertices);
+            Assert.Equal(2, metrics.EulerCharacteristic);
+            Assert.True(metrics.QuadFraction > 0.75);
+            for (int v = 0; v < qr.Result.VertexCount; ++v) Assert.True(qr.Result.GetVertex(v).IsFinite);
+        }
+
+        [Fact]
+        public void ProfileToSolidExample_MeshesExtrudesCutsAndImproves()
+        {
+            ConstrainedTriangulation2Result mesh2 = ProfileToSolidExample.MeshProfile(ProfileToSolidExample.Profile());
+            Assert.Equal(Triangulation2Status.Success, mesh2.Status);
+            DMesh3 solid = ProfileToSolidExample.Extrude(mesh2.Mesh, 2);
+            Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(solid));
+            DMesh3 result = ProfileToSolidExample.Run(out string error);
+            Assert.True(result != null, error);
+            Assert.Equal("", error);
+            Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(result));
+            // the profile (54 - the 24-gon) times 2, minus the box's 4.5 inside the solid; the quality pass keeps the volume within its band
+            double expected = 2 * (54 - 12 * Math.Sin(Math.PI / 12)) - 4.5, band = 1e-3 * result.CachedBounds.DiagonalLength;
+            Vector2d volumeArea = MeshMeasurements.VolumeArea(result, result.TriangleIndices(), result.GetVertex);
+            Assert.True(Math.Abs(volumeArea.x - expected) < band * volumeArea.y, $"volume {volumeArea.x} vs {expected}");
+            Assert.Throws<ArgumentOutOfRangeException>(() => ProfileToSolidExample.Extrude(mesh2.Mesh, -1));
+            // the certified remesh of the result (scenario S8)
+            DMesh3 certified = ProfileToSolidExample.CertifiedRemesh(result, out string certifyError);
+            Assert.True(certified != null, certifyError);
+            Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(certified));
+        }
+
         [Fact]
         public void Meshing2DExample_TriangulatesAndRefinesDomainWithHoleAndRegions()
         {
@@ -1410,6 +1449,58 @@ namespace geometry3Sharp.Tests
             Assert.Single(pipe.Report.RepairedInputs);
             Assert.Equal("MeshMiteredOffset", pipe.Report.RepairedInputs[0].Method);
             Assert.Equal(4.3225, Volume(pipe.Result), 4);
+        }
+
+        [Fact]
+        public void ExactMeshPartitionExample_PartitionsAndExtractsCleanConformalMaterials()
+        {
+            ExactMeshPartition part = ExactMeshPartitionExample.PartitionThreeBoxes(out Dictionary<int, DMesh3> mats);
+            Assert.Equal(PartitionStatus.Success, part.Status);
+            Assert.True(part.RoundingClean);
+            Assert.NotNull(part.Complex);
+            Assert.NotNull(part.ResultProvenance);
+            Assert.Equal(new[] { 1, 2, 3 }, part.MaterialIds);
+            Assert.Equal(3, mats.Count);
+            double[] expectedVols = { 8.0, 5.75, 2.9375 };
+            double volSum = 0;
+            for (int i = 0; i < part.MaterialIds.Length; ++i) {
+                int m = part.MaterialIds[i];
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(mats[m]));
+                var iv = part.ExactMaterialVolumes[m];
+                Assert.True(iv.Lo <= expectedVols[i] && expectedVols[i] <= iv.Hi,
+                    $"mat {m}: expected {expectedVols[i]} inside [{iv.Lo:R}, {iv.Hi:R}]");
+                Assert.True(iv.Hi - iv.Lo < 1e-12);
+                volSum += 0.5 * (iv.Lo + iv.Hi);
+            }
+            Assert.Equal(16.6875, volSum, 12);
+
+            ExactMeshPartition occ = ExactMeshPartitionExample.PartitionByOccupancyMask();
+            Assert.Equal(PartitionStatus.Success, occ.Status);
+            Assert.True(occ.RoundingClean);
+            Assert.Equal(7, occ.MaterialIds.Length);
+            Assert.Equal(7, occ.OccupancyMaskOfMaterial.Count);
+        }
+
+        [Fact]
+        public void ToleranceBandBooleanExample_ComputesCleanEnclosuresAndMeshes()
+        {
+            ToleranceBandBoolean explicitOp = ToleranceBandBooleanExample.EvaluateWithExplicitEnvelopes(0.1);
+            Assert.Equal(ToleranceBandStatus.Success, explicitOp.Status);
+            Assert.True(explicitOp.RoundingClean);
+            Assert.True(explicitOp.CertainMesh.IsClosed() && explicitOp.CertainMesh.TriangleCount > 0);
+            Assert.True(explicitOp.PossibleMesh.IsClosed() && explicitOp.PossibleMesh.TriangleCount > 0);
+            Assert.True(explicitOp.UncertainBandMesh.IsClosed() && explicitOp.UncertainBandMesh.TriangleCount > 0);
+            Assert.True(explicitOp.CertainVolume.Hi <= explicitOp.PossibleVolume.Lo);
+            Assert.Equal(explicitOp.CertainVolume.Lo, explicitOp.VolumeInterval.Lo);
+            Assert.Equal(explicitOp.PossibleVolume.Hi, explicitOp.VolumeInterval.Hi);
+
+            ToleranceBandBoolean nomOp = ToleranceBandBooleanExample.EvaluateDifferenceFromNominal(0.1);
+            Assert.Equal(ToleranceBandStatus.Success, nomOp.Status);
+            Assert.True(nomOp.RoundingClean);
+            Assert.True(nomOp.CertainMesh.IsClosed() && nomOp.CertainMesh.TriangleCount > 0);
+            Assert.True(nomOp.PossibleMesh.IsClosed() && nomOp.PossibleMesh.TriangleCount > 0);
+            // Nominal (8*8 - 4*4) * 6 = 288 must lie strictly inside VolumeInterval.
+            Assert.True(nomOp.VolumeInterval.Lo < 288.0 && nomOp.VolumeInterval.Hi > 288.0);
         }
     }
 }

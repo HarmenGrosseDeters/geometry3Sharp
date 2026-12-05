@@ -154,12 +154,53 @@ made fan) stops the coarsening for the run with a diagnostic. Cost: about linear
 rounds; on 200k (`p/area-130000`) at 20 / 30 / 33°: 163 886 / 168 361 / 169 157 triangles in 7.8 / 7.5 / 8.4 s with the idle rule,
 163 558 / 167 987 / 168 695 in 37 / 39 / 71 s before. On the 56 default cases of the `angles` benchmark nothing changes.
 Measured and not built (#1990): a frontier across rounds (only vertices whose neighbourhood changed are tried again) gives the same
-results but no gain, since the smoothing moves about 70 % of the vertices in every round; smoothing only near removals after the
-first round: about 4.8 s for about 1 % more triangles (a possible later opt-in). The idle rule is a stopping rule: each round
-still visits every vertex, and a run that keeps removing one in a thousand Steiner vertices per round can use all
-`CoarseningRounds`; scaled linearly, about 500k triangles would pass 20 s again. The open follow-up of #1990 is a worklist across
-rounds that pays off, which needs the smoothing to settle or to run only near removals.
+results but no gain, since the smoothing moves about 70 % of the vertices in every round. The idle rule is a stopping rule: each
+round still visits every vertex, so the theoretical cost remains linear in the mesh per round. A run stopped by the Steiner limit
+does not enter coarsening. A caller that raises that limit can still choose `CoarseningLocalSmoothing` for the lower-work frontier.
+
+**Opt-in `CoarseningLocalSmoothing` (2026-12-01, #1990).** After the first round the smoothing moves only vertices near the
+removals and (2,1) moves, and each pass tries only the vertices whose neighbourhood changed since it last tried them (one flag per
+vertex and pass, set from the kernel's written slots: the vertices of the changed triangles, of the triangles sharing an edge with
+them, and their neighbours for the (2,1) move; a smoothing move sets the flags of the removal and the (2,1) move only). Every
+decision of the three passes reads only that neighbourhood, so the frontier alone is exact: with the global smoothing kept (a test
+switch) it gives the default's mesh bit for bit. Measured with 100 rounds (raw:
+`benchmarks/Meshing2Benchmark/perf/angles-coarsen-local-2026-12-01-net10.txt`; one run per row, so the times differ from the
+paragraph above, another run of the same default by a few tenths of a second):
+
+| case | default | `CoarseningLocalSmoothing` |
+|---|---|---|
+| p/area-130000 (200k triangles) at 20° | 163 886 triangles, 8.1 s | 165 226 (+0.82 %), 5.4 s |
+| at 30° | 168 361, 8.2 s | 169 571 (+0.72 %), 5.8 s |
+| at 33° | 169 157, 9.0 s | 170 291 (+0.67 %), 5.6 s |
+| the 56 default cases of `angles` | 14 753 triangles, 1.9 s | 15 065 (+2.1 %), 2.0 s |
+| the unit square at area 1/4000, 20°: vertices tried by the passes | 75 663 | 24 938 |
+
+So on large meshes about 30 to 40 % less time (29 to 38 % in this run, 35 to 39 % in an earlier one) for 0.7 to 0.8 % more
+triangles; on small meshes 2 % more triangles and no gain in time.
+
+The default is unchanged. Not on the snap grid (its pixel checks reach beyond a vertex's neighbourhood; the option is ignored
+there). A default change would be an owner decision with corpus and Herne numbers.
 Refinement never runs again after a coarsening step, so termination is that of refinement plus a bounded number of passes.
+
+**Issue #1990 recheck (2026-12-05).** The original 200k regression no longer reproduces after the idle rule (#2019) and the
+local frontier (#2059, #2132). Current master, Release net10.0, one run:
+
+```text
+dotnet run --project benchmarks\Meshing2Benchmark -c Release -f net10.0 --no-restore -- angles --no-oracle --repeats 1 --seconds 300 --angles 20,30,33 --cases p/area-130000 --coarsen 100
+```
+
+The global path took 7,518 / 7,669 / 7,408 ms at 20 / 30 / 33 degrees and produced the same 163,886 / 168,361 / 169,157 triangles
+already pinned in the design note, so it is below the 20 s rule and preserves the output. Raw output:
+`benchmarks/Meshing2Benchmark/perf/angles-coarsen-recheck-2026-12-05-net10.txt`. #1990 therefore closes after its GitHub
+bookkeeping is updated; its remaining choices (local smoothing by default and a further work cap for caller-raised Steiner limits)
+are optional feature work, not defects in the current default path.
+
+**Default-path recheck (2026-12-05).** The complete non-slow catalogue through `angles --cases all` (252 pairs at
+20 / 25 / 30 / 33°) was compared with 10 coarsening rounds. Coarsening produced no row with more triangles and lowered
+1,077,184 triangles to 944,088 (0.876×), but total mesher time rose from 5,487 to 12,374 ms (2.255×). It therefore fails the
+repository's 10 % time rule for making an opt-in behaviour the default. Keep `CoarseningRounds = 0`; the public corpus and
+Herne decisions remain optional product work, not a reason to change the API default. Raw output and commands:
+`benchmarks/Meshing2Benchmark/perf/angles-coarsen-default-recheck-2026-12-05-net10.txt`.
 
 **Results** (100 rounds; `benchmarks/Meshing2Benchmark/perf/angles-coarsen-2026-11-30-net10.txt`, every run judged ok, both modes):
 
