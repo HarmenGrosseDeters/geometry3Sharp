@@ -2090,5 +2090,194 @@ namespace geometry3Sharp.Tests
             crossVert[3] = ExactPoint3.Create(8000, 0, 0, 1);
             Assert.False(PolyhedralMesh3.IsLoopWeaklySimpleExact(crossVert, polyLoop, 0, 1, 1));
         }
+
+        [Fact]
+        public void HollowBox_SplitThroughCavityAtX2_PreservesExactPerCellVolumes()
+        {
+            // B1 + M5 killer: [0,4]^3 box with void cavity [1,3]^3 split by CustomPlanes at x = 2.
+            // Both half-cells share an annular internal cap face with 1 hole loop and must each have exact volume 28
+            // (ExactVol6 == 168 on ScaleExponent == 0), NOT 30.667 and 25.333.
+            DMesh3 outer = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+            DMesh3 cavity = MakeBox(new Vector3d(1, 1, 1), new Vector3d(3, 3, 3));
+
+            var mesher = new PolyhedralCutCellMesher(new[] { outer, cavity }) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = w => (w[0] > 0 && w[1] == 0) ? 1 : 0,
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new List<RationalPlane> { new RationalPlane(0, 2, 1) }
+            };
+            Assert.True(mesher.Compute(), mesher.Error);
+            Assert.Equal(PolyhedralMesherStatus.Success, mesher.Status);
+            Assert.True(mesher.Metrics.IsFullyConformal);
+            Assert.Equal(2, mesher.Result.CellCount);
+            Assert.Equal(0, mesher.Result.ScaleExponent);
+
+            int annularInternalFaces = 0;
+            for (int fi = 0; fi < mesher.Result.FaceCount; ++fi) {
+                PolyhedralFace f = mesher.Result.Faces[fi];
+                if (f.IsInternal && f.HoleLoops.Length == 1)
+                    annularInternalFaces++;
+            }
+            Assert.Equal(1, annularInternalFaces);
+
+            ExactRational expectedVol6 = ExactRational.FromInteger(168); // 6 * 28 = 168
+            for (int ci = 0; ci < mesher.Result.CellCount; ++ci) {
+                PolyhedralCell cell = mesher.Result.Cells[ci];
+                Assert.Equal(1, cell.MaterialId);
+                Assert.Equal(expectedVol6, cell.ExactVol6);
+                Assert.Equal(28.0, cell.Volume, 12);
+            }
+
+            // Independent per-cell check must ALSO refuse a same-material cancelling volume error (+16 / -16,
+            // where the per-material sum 184 + 152 == 336 is still conserved!).
+            var tampered = new PolyhedralCutCellMesher(new[] { outer, cavity }) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = w => (w[0] > 0 && w[1] == 0) ? 1 : 0,
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new List<RationalPlane> { new RationalPlane(0, 2, 1) },
+                PostFinalizeHookForTest = m => {
+                    var c0 = m.Cells[0];
+                    var c1 = m.Cells[1];
+                    ExactRational delta = ExactRational.FromInteger(16);
+                    var badCells = new[] {
+                        new PolyhedralCell(c0.CellId, c0.MaterialId, c0.FaceIds, c0.FaceReversed, c0.ShellCount,
+                            c0.ExactVol6 + delta, (c0.ExactVol6 + delta).ToDouble() / 6.0, c0.SurfaceArea, c0.Centroid,
+                            c0.IsPureHex, c0.IsConvex, c0.IsStarShaped),
+                        new PolyhedralCell(c1.CellId, c1.MaterialId, c1.FaceIds, c1.FaceReversed, c1.ShellCount,
+                            c1.ExactVol6 - delta, (c1.ExactVol6 - delta).ToDouble() / 6.0, c1.SurfaceArea, c1.Centroid,
+                            c1.IsPureHex, c1.IsConvex, c1.IsStarShaped)
+                    };
+                    return new PolyhedralMesh3(m.ScaleExponent, m.ExactVertices.ToArray(), m.Vertices.ToArray(), m.Faces.ToArray(), badCells);
+                }
+            };
+            Assert.False(tampered.Compute());
+            Assert.Equal(PolyhedralMesherStatus.TopologyError, tampered.Status);
+            Assert.Null(tampered.Result);
+            Assert.Null(tampered.Metrics);
+        }
+
+        [Fact]
+        public void CustomPlanes_CapsDeduplicatesAndBoundsSliceFaceVisits()
+        {
+            // B2: Verify CustomPlanes enforces plane count cap (4,096), skips out-of-bounds planes,
+            // deduplicates repeated planes, and enforces the global SliceFaceVisitCount budget.
+            DMesh3 box = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+
+            // 1. > MaxCustomPlanes (4096) returns BudgetExceeded immediately without slicing.
+            var tooMany = new List<RationalPlane>(PolyhedralCutCellMesher.MaxCustomPlanes + 1);
+            for (int i = 0; i <= PolyhedralCutCellMesher.MaxCustomPlanes; ++i)
+                tooMany.Add(new RationalPlane(0, 100 + i, 1));
+            var overCap = new PolyhedralCutCellMesher(new[] { box }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = tooMany
+            };
+            Assert.False(overCap.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, overCap.Status);
+            Assert.Null(overCap.Result);
+
+            // 2. 2,000 duplicate planes at x = 2 are deduplicated to 1 plane (6 face visits, 2 cells of volume 32).
+            var dupPlanes = new List<RationalPlane>(2000);
+            for (int i = 0; i < 2000; ++i)
+                dupPlanes.Add(new RationalPlane(0, 2 * (i + 1), i + 1)); // all equal to x = 2/1
+            var dupMesher = new PolyhedralCutCellMesher(new[] { box }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = dupPlanes
+            };
+            Assert.True(dupMesher.Compute(), dupMesher.Error);
+            Assert.Equal(2, dupMesher.Result.CellCount);
+            Assert.Equal(6L, dupMesher.Metrics.SliceFaceVisitCount);
+            Assert.Equal(32.0, dupMesher.Result.Cells[0].Volume, 12);
+            Assert.Equal(32.0, dupMesher.Result.Cells[1].Volume, 12);
+
+            // 3. 2,000 out-of-bounds planes (outside [0,4]^3) are skipped with 0 face visits.
+            var oobPlanes = new List<RationalPlane>(2000);
+            for (int i = 0; i < 2000; ++i)
+                oobPlanes.Add(new RationalPlane(0, 10 + i, 1));
+            var oobMesher = new PolyhedralCutCellMesher(new[] { box }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = oobPlanes
+            };
+            Assert.True(oobMesher.Compute(), oobMesher.Error);
+            Assert.Equal(1, oobMesher.Result.CellCount);
+            Assert.Equal(0L, oobMesher.Metrics.SliceFaceVisitCount);
+
+            // 4. Distinct in-bounds planes exceeding MaxSliceFaceVisits return BudgetExceeded.
+            var manyInBounds = new List<RationalPlane>(100);
+            for (int i = 1; i <= 100; ++i)
+                manyInBounds.Add(new RationalPlane(0, i, 26)); // strictly inside (0, 4)
+            var visitCapped = new PolyhedralCutCellMesher(new[] { box }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = manyInBounds,
+                MaxSliceFaceVisitsForTest = 200
+            };
+            Assert.False(visitCapped.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, visitCapped.Status);
+            Assert.Contains("face-visit", visitCapped.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Null(visitCapped.Result);
+        }
+
+        [Fact]
+        public void LPrism_NonConvexStarShapedBoundary_CentroidOnReflexPlanes_IsNotStarShaped()
+        {
+            // M10 killer: clean 12-vertex L-prism with notch at (a, a) has base vertices
+            // (0,0), (2,0), (2,a), (a,a), (a,2), (0,2). At a = 1, vertex centroid is exactly (1, 1, 0.5),
+            // lying ON both reflex planes x = 1 and y = 1 (SignedEval == 0).
+            // CheckPointStrictlyInsideCellExact rejects SignedEval >= 0, so IsStarShaped MUST be false;
+            // mutating >= 0 -> > 0 (M10) flips IsStarShaped to true.
+            DMesh3 MakeLPrism(double a)
+            {
+                var m = new DMesh3();
+                var xy = new[] {
+                    new Vector2d(0, 0), new Vector2d(2, 0), new Vector2d(2, a),
+                    new Vector2d(a, a), new Vector2d(a, 2), new Vector2d(0, 2)
+                };
+                for (int i = 0; i < 6; ++i) m.AppendVertex(new Vector3d(xy[i].x, xy[i].y, 0.0));
+                for (int i = 0; i < 6; ++i) m.AppendVertex(new Vector3d(xy[i].x, xy[i].y, 1.0));
+                // Bottom (z=0, outward -Z -> CW seen from +Z): split L from (0,0) into 4 tris
+                m.AppendTriangle(0, 2, 1);
+                m.AppendTriangle(0, 3, 2);
+                m.AppendTriangle(0, 4, 3);
+                m.AppendTriangle(0, 5, 4);
+                // Top (z=1, outward +Z -> CCW seen from +Z)
+                m.AppendTriangle(6, 7, 8);
+                m.AppendTriangle(6, 8, 9);
+                m.AppendTriangle(6, 9, 10);
+                m.AppendTriangle(6, 10, 11);
+                // 6 vertical side walls (outward normals)
+                for (int i = 0; i < 6; ++i) {
+                    int ni = (i + 1) % 6;
+                    m.AppendTriangle(i, ni, 6 + ni);
+                    m.AppendTriangle(i, 6 + ni, 6 + i);
+                }
+                return m;
+            }
+
+            var lOnPlane = new PolyhedralCutCellMesher(new[] { MakeLPrism(1.0) }) {
+                CutMode = PolyhedralCutMode.DirectBRep,
+                MergeCoplanarFaces = true
+            };
+            Assert.True(lOnPlane.Compute(), lOnPlane.Error);
+            Assert.Equal(1, lOnPlane.Result.CellCount);
+            PolyhedralCell cBoundary = lOnPlane.Result.Cells[0];
+            Assert.Equal(3.0, cBoundary.Volume, 12);
+            Assert.Equal(1.0, cBoundary.Centroid.x, 12);
+            Assert.Equal(1.0, cBoundary.Centroid.y, 12);
+            Assert.Equal(0.5, cBoundary.Centroid.z, 12);
+            Assert.False(cBoundary.IsConvex);
+            Assert.False(cBoundary.IsStarShaped);
+
+            // Positive control: notch at a = 1.5 gives centroid (7/6, 7/6, 0.5), strictly behind all planes (< 1.5),
+            // so the non-convex cell IS certified IsStarShaped == true.
+            var lStrict = new PolyhedralCutCellMesher(new[] { MakeLPrism(1.5) }) {
+                CutMode = PolyhedralCutMode.DirectBRep,
+                MergeCoplanarFaces = true
+            };
+            Assert.True(lStrict.Compute(), lStrict.Error);
+            Assert.Equal(1, lStrict.Result.CellCount);
+            PolyhedralCell cStrict = lStrict.Result.Cells[0];
+            Assert.Equal(3.75, cStrict.Volume, 12);
+            Assert.False(cStrict.IsConvex);
+            Assert.True(cStrict.IsStarShaped);
+        }
     }
 }

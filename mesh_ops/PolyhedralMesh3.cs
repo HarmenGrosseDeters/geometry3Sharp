@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading;
 
 namespace g3
 {
@@ -689,6 +690,16 @@ namespace g3
             IReadOnlyDictionary<int, MaterialVolumeInterval> referenceMaterialVolumes = null,
             double? gridCellVolume = null)
         {
+            return ComputeMetricsInternal(referenceMaterialVolumes, gridCellVolume, default(CancellationToken), out _);
+        }
+
+        internal PolyhedralMeshMetrics ComputeMetricsInternal(
+            IReadOnlyDictionary<int, MaterialVolumeInterval> referenceMaterialVolumes,
+            double? gridCellVolume,
+            CancellationToken cancellation,
+            out bool cancelled)
+        {
+            cancelled = false;
             var m = new PolyhedralMeshMetrics {
                 CellCount = cells.Length,
                 FaceCount = faces.Length,
@@ -701,6 +712,7 @@ namespace g3
             // 1. Face counts, exact planarity, double planarity, collinear vertices, and twin half-face audit.
             var cellHasFace = new HashSet<IntPairKey>();
             for (int ci = 0; ci < cells.Length; ++ci) {
+                if ((ci & 255) == 0 && cancellation.IsCancellationRequested) { cancelled = true; return null; }
                 PolyhedralCell c = cells[ci];
                 for (int k = 0; k < c.FaceIds.Length; ++k) {
                     cellHasFace.Add(new IntPairKey(ci, c.FaceIds[k]));
@@ -715,6 +727,7 @@ namespace g3
             var uniqueEdgeList = new List<long>();
 
             for (int fi = 0; fi < faces.Length; ++fi) {
+                if ((fi & 255) == 0 && cancellation.IsCancellationRequested) { cancelled = true; return null; }
                 PolyhedralFace f = faces[fi];
                 if (f.IsBoundary) {
                     m.BoundaryFaceCount++;
@@ -953,7 +966,9 @@ namespace g3
 
             // 3. Independent geometric T-junction (hanging node) audit:
             // check if any vertex lies strictly in the open interior of any edge in exact arithmetic.
-            m.HangingNodeCount = CountExactHangingNodes(uniqueEdgeList);
+            if (cancellation.IsCancellationRequested) { cancelled = true; return null; }
+            m.HangingNodeCount = CountExactHangingNodes(uniqueEdgeList, cancellation, out cancelled);
+            if (cancelled) return null;
 
             // 4. Per-material exact volume comparison against ExactMeshPartition.ExactMaterialVolumes.
 
@@ -1013,8 +1028,9 @@ namespace g3
             return -1;
         }
 
-        int CountExactHangingNodes(List<long> edgeList)
+        int CountExactHangingNodes(List<long> edgeList, CancellationToken cancellation, out bool cancelled)
         {
+            cancelled = false;
             if (vertices.Length == 0 || edgeList.Count == 0)
                 return 0;
 
@@ -1050,6 +1066,7 @@ namespace g3
             if (!allFinite || !MathUtil.IsFinite(pad) || !MathUtil.IsFinite(sx) || !MathUtil.IsFinite(sy) || !MathUtil.IsFinite(sz)) {
                 int exactHanging = 0;
                 for (int ei = 0; ei < edgeList.Count; ++ei) {
+                    if ((ei & 63) == 0 && cancellation.IsCancellationRequested) { cancelled = true; return 0; }
                     long ek = edgeList[ei];
                     int u = (int)(ek >> 32);
                     int v = (int)(ek & 0xFFFFFFFFL);
@@ -1083,6 +1100,7 @@ namespace g3
 
             int hanging = 0;
             for (int ei = 0; ei < edgeList.Count; ++ei) {
+                if ((ei & 255) == 0 && cancellation.IsCancellationRequested) { cancelled = true; return 0; }
                 long ek = edgeList[ei];
                 int u = (int)(ek >> 32);
                 int v = (int)(ek & 0xFFFFFFFFL);
@@ -1294,6 +1312,9 @@ namespace g3
             return (dax * dbx + day * dby + daz * dbz).Sign > 0;
         }
 
+        // Checks that a 2D-projected face loop has no zero-length edges, no repeated undirected edges,
+        // no 0/360-degree U-turns, no proper edge-edge crossings, and non-crossing cyclic order at repeated
+        // pinch vertices. Vertex-on-open-edge contact (T-junction) is independently audited by CountExactHangingNodes.
         internal static bool IsLoopWeaklySimpleExact(
             ExactPoint3[] verts, int[] loop, int uAxis, int vAxis, int domSign)
         {

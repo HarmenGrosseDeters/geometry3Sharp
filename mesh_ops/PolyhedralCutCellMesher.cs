@@ -82,7 +82,11 @@ namespace g3
         /// <summary>Maximum adaptive octree refinement depth on interface/boundary cells (default <c>3</c>).</summary>
         public int OctreeMaxDepth { get; set; } = 3;
 
-        /// <summary>Exact rational cutting planes used when <see cref="CutMode"/> is <see cref="PolyhedralCutMode.CustomPlanes"/>.</summary>
+        /// <summary>
+        /// Exact rational cutting planes used when <see cref="CutMode"/> is <see cref="PolyhedralCutMode.CustomPlanes"/>.
+        /// Duplicate planes and planes outside the exact mesh bounds are skipped; passing more than 4,096 planes
+        /// or exceeding the global slice face-visit budget aborts cleanly with <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
+        /// </summary>
         public IReadOnlyList<RationalPlane> CustomPlanes { get; set; }
 
         /// <summary>
@@ -97,6 +101,15 @@ namespace g3
         /// exceeding this budget aborts cleanly with <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
         /// </summary>
         public int MaxFaces { get; set; } = 120000;
+
+        /// <summary>Maximum number of entries accepted in <see cref="CustomPlanes"/> before returning <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.</summary>
+        internal const int MaxCustomPlanes = 4096;
+
+        /// <summary>Default global cap on total face visits across all slicing planes before returning <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.</summary>
+        internal const long DefaultMaxSliceFaceVisits = 2_000_000L;
+
+        /// <summary>(Tests) Optional override for the slice face-visit cap (&gt; 0 to override <see cref="DefaultMaxSliceFaceVisits"/>).</summary>
+        internal long MaxSliceFaceVisitsForTest;
 
         /// <summary>When true (default), merges coplanar polygons sharing the same cell pair and exact supporting plane.</summary>
         public bool MergeCoplanarFaces { get; set; } = true;
@@ -246,9 +259,14 @@ namespace g3
                     "Initial partition cell count exceeds MaxCells.");
             }
             state.MaxFaces = MaxFaces;
+            state.MaxSliceFaceVisits = MaxSliceFaceVisitsForTest > 0 ? MaxSliceFaceVisitsForTest : DefaultMaxSliceFaceVisits;
             if (state.LiveFaceCount > MaxFaces) {
                 return Fail(PolyhedralMesherStatus.BudgetExceeded,
                     "Initial partition face count exceeds MaxFaces.");
+            }
+            if (CutMode == PolyhedralCutMode.CustomPlanes && CustomPlanes != null && CustomPlanes.Count > MaxCustomPlanes) {
+                return Fail(PolyhedralMesherStatus.BudgetExceeded,
+                    "CustomPlanes count exceeds maximum allowed planes (4096).");
             }
 
             // Record exact per-material 6*V on the shifted 2^e grid before any slicing for exact conservation audit.
@@ -330,7 +348,8 @@ namespace g3
                             Dictionary<int, CellSplit> splits = SliceCellsExact(state, active, activeList, axis, mid.Num, mid.Den, MaxCells, out HashSet<int> hasNeg, out HashSet<int> hasPos, out bool budgetExceeded);
                             if (budgetExceeded) {
                                 return Fail(PolyhedralMesherStatus.BudgetExceeded,
-                                    state.ExceededMaxFaces ? "AdaptiveOctree exceeded MaxFaces." : "AdaptiveOctree exceeded MaxCells.");
+                                    state.ExceededMaxSliceFaceVisits ? "AdaptiveOctree exceeded slice face-visit budget."
+                                    : (state.ExceededMaxFaces ? "AdaptiveOctree exceeded MaxFaces." : "AdaptiveOctree exceeded MaxCells."));
                             }
                             UpdateChildBoxes(cellBoxes, activeList, splits, hasNeg, hasPos, axis, mid);
 
@@ -349,16 +368,25 @@ namespace g3
                 }
             } else if (CutMode == PolyhedralCutMode.CustomPlanes) {
                 if (CustomPlanes != null) {
-                    // Convert world-space rational planes into the shifted grid 2^ScaleExponent.
+                    var seenPlanes = new HashSet<CustomPlaneKey>(CustomPlanes.Count);
+                    // Convert world-space rational planes into the shifted grid 2^ScaleExponent,
+                    // skipping duplicates and planes on or outside the exact mesh bounding box.
                     for (int pi = 0; pi < CustomPlanes.Count; ++pi) {
                         if (Cancellation.IsCancellationRequested)
                             return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
                         RationalPlane rp = CustomPlanes[pi];
                         ExactRational shifted = WorldRationalToGrid(rp.Numerator, rp.Denominator, state.ScaleExponent);
+                        ExactRational boxMin = rp.Axis == 0 ? rootBox.MinX : (rp.Axis == 1 ? rootBox.MinY : rootBox.MinZ);
+                        ExactRational boxMax = rp.Axis == 0 ? rootBox.MaxX : (rp.Axis == 1 ? rootBox.MaxY : rootBox.MaxZ);
+                        if (shifted.CompareTo(boxMin) <= 0 || shifted.CompareTo(boxMax) >= 0)
+                            continue;
+                        if (!seenPlanes.Add(new CustomPlaneKey(rp.Axis, shifted)))
+                            continue;
                         SliceCellsExact(state, null, null, rp.Axis, shifted.Num, shifted.Den, MaxCells, out _, out _, out bool budgetExceeded);
                         if (budgetExceeded) {
                             return Fail(PolyhedralMesherStatus.BudgetExceeded,
-                                state.ExceededMaxFaces ? "CustomPlanes slicing exceeded MaxFaces." : "CustomPlanes slicing exceeded MaxCells.");
+                                state.ExceededMaxSliceFaceVisits ? "CustomPlanes slicing exceeded slice face-visit budget."
+                                : (state.ExceededMaxFaces ? "CustomPlanes slicing exceeded MaxFaces." : "CustomPlanes slicing exceeded MaxCells."));
                         }
                     }
                 }
@@ -370,14 +398,16 @@ namespace g3
                 state.CompactFaces(rebuildIndices: false);
 
             // 3. Split disconnected/non-manifold shells, attach inner cavities via exact ray parity, compact and build PolyhedralMesh3.
-            PolyhedralMesh3 mesh = FinalizeMesh(state, MaxCells, out PolyhedralMesherStatus finalizeStatus, out string finalizeError);
+            PolyhedralMesh3 mesh = FinalizeMesh(state, MaxCells, Cancellation, out PolyhedralMesherStatus finalizeStatus, out string finalizeError);
             if (mesh == null)
                 return Fail(finalizeStatus, finalizeError ?? "Failed to assemble closed polyhedral cells");
 
             if (PostFinalizeHookForTest is object)
                 mesh = PostFinalizeHookForTest(mesh);
 
-            PolyhedralMeshMetrics metrics = mesh.ComputeMetrics(part.ExactMaterialVolumes, gridCellVol);
+            PolyhedralMeshMetrics metrics = mesh.ComputeMetricsInternal(part.ExactMaterialVolumes, gridCellVol, Cancellation, out bool metricsCancelled);
+            if (metricsCancelled)
+                return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
             metrics.DroppedUnclosedLoopCount = state.DroppedUnclosedLoopCount;
             metrics.DroppedZeroAreaLoopCount = state.DroppedZeroAreaLoopCount;
             metrics.DroppedUnassignedHoleCount = state.DroppedUnassignedHoleCount;
@@ -395,8 +425,10 @@ namespace g3
                 }
             }
 
-            // Exact per-material 6*V volume conservation check on the common 2^e grid.
-            bool exactVolConserved = VerifyExactMaterialVolumesConserved(initialMatIds, initialMatVol6, mesh, out string volErr);
+            // Exact per-cell (independent 2D signed-area x plane-distance + vector-area closure) and per-material 6*V conservation check.
+            bool exactVolConserved = VerifyExactMaterialVolumesConserved(initialMatIds, initialMatVol6, mesh, Cancellation, out bool volCancelled, out string volErr);
+            if (volCancelled)
+                return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
 
             sw.Stop();
             double totalMs = sw.Elapsed.TotalMilliseconds;
@@ -472,7 +504,8 @@ namespace g3
                         out HashSet<int> hasNeg, out HashSet<int> hasPos, out bool budgetExceeded);
                     if (budgetExceeded) {
                         failStatus = PolyhedralMesherStatus.BudgetExceeded;
-                        failErr = state.ExceededMaxFaces ? "UniformGrid exceeded MaxFaces." : "UniformGrid exceeded MaxCells.";
+                        failErr = state.ExceededMaxSliceFaceVisits ? "UniformGrid exceeded slice face-visit budget."
+                            : (state.ExceededMaxFaces ? "UniformGrid exceeded MaxFaces." : "UniformGrid exceeded MaxCells.");
                         return false;
                     }
 
@@ -661,6 +694,19 @@ namespace g3
             }
         }
 
+        readonly struct CustomPlaneKey : IEquatable<CustomPlaneKey>
+        {
+            public readonly int Axis;
+            public readonly ExactRational Pos;
+            public CustomPlaneKey(int axis, ExactRational pos) { Axis = axis; Pos = pos; }
+            public bool Equals(CustomPlaneKey o) => Axis == o.Axis && Pos.Equals(o.Pos);
+            public override bool Equals(object obj) => obj is CustomPlaneKey o && Equals(o);
+            public override int GetHashCode()
+            {
+                unchecked { return Axis * 397 ^ Pos.GetHashCode(); }
+            }
+        }
+
         sealed class SliceState
         {
             public int ScaleExponent;
@@ -674,6 +720,8 @@ namespace g3
             public int NextCellId = 1;
             public int MaxFaces;
             public bool ExceededMaxFaces;
+            public long MaxSliceFaceVisits;
+            public bool ExceededMaxSliceFaceVisits;
             public long SliceFaceVisitCount;
             public long ConvexCheckEdgeVisitCount;
             public int DroppedUnclosedLoopCount;
@@ -882,11 +930,89 @@ namespace g3
             List<int> expectedMatIds,
             Dictionary<int, ExactRational> expectedMatVol6,
             PolyhedralMesh3 mesh,
+            CancellationToken cancellation,
+            out bool cancelled,
             out string error)
         {
+            cancelled = false;
+            int faceCount = mesh.FaceCount;
+            var faceIndepVol6 = new ExactRational[faceCount];
+            var faceVecAreaX = new ExactRational[faceCount];
+            var faceVecAreaY = new ExactRational[faceCount];
+            var faceVecAreaZ = new ExactRational[faceCount];
+            IReadOnlyList<ExactPoint3> verts = mesh.ExactVertices;
+
+            // Independent per-face 6*V and 2*A_f computed from exact projected 2D signed area over outer + hole loops:
+            //   2*A_f = (S_f / |N_dom|) * (NX, NY, NZ),   6*V_f = (D / |N_dom|) * S_f,
+            // where S_f = SignedArea2DExact(OuterLoop) + sum_h SignedArea2DExact(HoleLoops[h]).
+            // Completely independent of ComputeFaceVol6Term's 3D Det3 fan; catches per-cell errors even when
+            // opposite errors on an internal same-material face cancel in the per-material sum.
+            for (int fi = 0; fi < faceCount; ++fi) {
+                if ((fi & 255) == 0 && cancellation.IsCancellationRequested) {
+                    cancelled = true;
+                    error = "operation was cancelled";
+                    return false;
+                }
+                PolyhedralFace pf = mesh.Faces[fi];
+                ExactPlaneKey plane = pf.ExactPlane;
+                BigInteger domAbs = BigInteger.Abs(plane.NormalComponent(plane.DomAxis));
+                if (domAbs.IsZero) {
+                    error = "Face has degenerate zero supporting plane normal.";
+                    return false;
+                }
+                PolyhedralMesh3.GetProjectionAxes(plane, out int uAxis, out int vAxis, out int domSign);
+                var areaTerms = new List<ExactRational>(1 + pf.HoleLoops.Length);
+                areaTerms.Add(PolyhedralMesh3.SignedArea2DExact(verts, pf.OuterLoop, uAxis, vAxis, domSign));
+                for (int h = 0; h < pf.HoleLoops.Length; ++h)
+                    areaTerms.Add(PolyhedralMesh3.SignedArea2DExact(verts, pf.HoleLoops[h], uAxis, vAxis, domSign));
+                ExactRational netArea2 = ExactRational.Sum(areaTerms);
+                ExactRational scale = netArea2 * ExactRational.Create(BigInteger.One, domAbs);
+                faceIndepVol6[fi] = scale * ExactRational.FromInteger(plane.D);
+                faceVecAreaX[fi] = scale * ExactRational.FromInteger(plane.NX);
+                faceVecAreaY[fi] = scale * ExactRational.FromInteger(plane.NY);
+                faceVecAreaZ[fi] = scale * ExactRational.FromInteger(plane.NZ);
+            }
+
             var actualMatTerms = new Dictionary<int, List<ExactRational>>(expectedMatIds.Count);
+            var cellVolTerms = new List<ExactRational>(16);
+            var cellAxTerms = new List<ExactRational>(16);
+            var cellAyTerms = new List<ExactRational>(16);
+            var cellAzTerms = new List<ExactRational>(16);
             for (int ci = 0; ci < mesh.CellCount; ++ci) {
+                if ((ci & 255) == 0 && cancellation.IsCancellationRequested) {
+                    cancelled = true;
+                    error = "operation was cancelled";
+                    return false;
+                }
                 PolyhedralCell c = mesh.Cells[ci];
+                cellVolTerms.Clear();
+                cellAxTerms.Clear();
+                cellAyTerms.Clear();
+                cellAzTerms.Clear();
+                for (int k = 0; k < c.FaceIds.Length; ++k) {
+                    int fi = c.FaceIds[k];
+                    bool rev = c.FaceReversed[k];
+                    ExactRational fv = faceIndepVol6[fi];
+                    if (fv.Sign != 0) cellVolTerms.Add(rev ? (ExactRational.Zero - fv) : fv);
+                    ExactRational ax = faceVecAreaX[fi];
+                    if (ax.Sign != 0) cellAxTerms.Add(rev ? (ExactRational.Zero - ax) : ax);
+                    ExactRational ay = faceVecAreaY[fi];
+                    if (ay.Sign != 0) cellAyTerms.Add(rev ? (ExactRational.Zero - ay) : ay);
+                    ExactRational az = faceVecAreaZ[fi];
+                    if (az.Sign != 0) cellAzTerms.Add(rev ? (ExactRational.Zero - az) : az);
+                }
+                ExactRational indepVol6 = ExactRational.Sum(cellVolTerms);
+                if (c.ExactVol6.Sign <= 0 || !indepVol6.Equals(c.ExactVol6)) {
+                    error = "Independent exact per-cell 6*V volume mismatch.";
+                    return false;
+                }
+                // Divergence-theorem closure (sum_f 2*A_f == 0): guarantees 6*V is invariant under any reference-point shift.
+                if (ExactRational.Sum(cellAxTerms).Sign != 0 ||
+                    ExactRational.Sum(cellAyTerms).Sign != 0 ||
+                    ExactRational.Sum(cellAzTerms).Sign != 0) {
+                    error = "Cell boundary failed exact vector-area closure check.";
+                    return false;
+                }
                 if (!actualMatTerms.TryGetValue(c.MaterialId, out List<ExactRational> terms)) {
                     terms = new List<ExactRational>();
                     actualMatTerms[c.MaterialId] = terms;
@@ -1185,6 +1311,11 @@ namespace g3
                     }
                 }
                 candidateFaces.Sort();
+            }
+            if (st.MaxSliceFaceVisits > 0 && st.SliceFaceVisitCount + candidateFaces.Count > st.MaxSliceFaceVisits) {
+                st.ExceededMaxSliceFaceVisits = true;
+                budgetExceeded = true;
+                return splits;
             }
             st.SliceFaceVisitCount += candidateFaces.Count;
 
@@ -2325,10 +2456,15 @@ namespace g3
         }
 
         static PolyhedralMesh3 FinalizeMesh(
-            SliceState st, int maxCells, out PolyhedralMesherStatus failStatus, out string error)
+            SliceState st, int maxCells, CancellationToken cancellation, out PolyhedralMesherStatus failStatus, out string error)
         {
             failStatus = PolyhedralMesherStatus.TopologyError;
             error = null;
+            if (cancellation.IsCancellationRequested) {
+                failStatus = PolyhedralMesherStatus.Cancelled;
+                error = "operation was cancelled";
+                return null;
+            }
             st.CompactFaces(rebuildIndices: false);
 
             // 1. Compact unused vertices in deterministic order.
@@ -2384,6 +2520,11 @@ namespace g3
             var finalCellShellCounts = new List<int>();
 
             for (int ci = 0; ci < initialIds.Count; ++ci) {
+                if ((ci & 63) == 0 && cancellation.IsCancellationRequested) {
+                    failStatus = PolyhedralMesherStatus.Cancelled;
+                    error = "operation was cancelled";
+                    return null;
+                }
                 int oldId = initialIds[ci];
                 int matId = st.CellMaterials[oldId];
                 List<int> flist = cellToFaces[oldId];
@@ -2574,6 +2715,11 @@ namespace g3
             var polyCells = new PolyhedralCell[totalCells];
             var cellVolTerms = new List<ExactRational>(16);
             for (int ci = 0; ci < totalCells; ++ci) {
+                if ((ci & 63) == 0 && cancellation.IsCancellationRequested) {
+                    failStatus = PolyhedralMesherStatus.Cancelled;
+                    error = "operation was cancelled";
+                    return null;
+                }
                 int[] fids = cellFaceIdsList[ci].ToArray();
                 bool[] frev = cellFaceRevList[ci].ToArray();
                 int shellCount = finalCellShellCounts[ci];
@@ -3004,7 +3150,6 @@ namespace g3
             var adjNext = new List<int>(faceCount * 3);
 
             int uniqueEdges = 0;
-            int pairedEdges = 0;
 
             for (int i = 0; i < faceCount; ++i) {
                 int[] loop = faces[fids[i]].OuterLoop;
@@ -3035,17 +3180,14 @@ namespace g3
                             return false; // face meets itself along an edge
 
                         edgeFirst[ek] = 0;
-                        pairedEdges++;
                         edgeVisitCount++;
 
                         ExactPlaneKey planeA = planes[firstLocal];
                         ExactPlaneKey planeB = planes[i];
                         if (!planeA.Equals(planeB)) {
-                            if (planeA.Equals(planeB.Flipped()))
-                                return false; // 0/360-degree coplanar fold
-
                             // Face i traverses u -> v, so firstLocal traverses d = v -> u (opposite sign -> pu - pv).
                             // Inward tangent of face i from edge is w_B = d x n_B; dihedral < pi iff n_A . w_B < 0.
+                            // Opposite coplanar folds (n_A == -n_B) also yield dihedral == 0 and are rejected here.
                             ExactPoint3 pu = exactVerts[u];
                             ExactPoint3 pv = exactVerts[v];
                             BigInteger dx = pu.X * pv.W - pv.X * pu.W;
@@ -3056,7 +3198,7 @@ namespace g3
                             BigInteger wz = dx * planeB.NY - dy * planeB.NX;
                             BigInteger dihedral = planeA.NX * wx + planeA.NY * wy + planeA.NZ * wz;
                             if (dihedral.Sign >= 0)
-                                return false; // > 0: strictly reflex dihedral; == 0: degenerate/parallel
+                                return false; // > 0: strictly reflex dihedral; == 0: degenerate/parallel/coplanar fold
                         }
 
                         int eIdx1 = adjTo.Count;
@@ -3072,11 +3214,11 @@ namespace g3
                 }
             }
 
-            if (pairedEdges != uniqueEdges)
-                return false;
-
-            // Verify face-edge dual graph is connected (k == 1). Together with edge-manifoldness and chi == 2,
-            // chi = (2 - 2g) - sum_v (c(v) - 1) = 2 forces g = 0 and c(v) = 1 for every vertex (topological 2-sphere).
+            // Verify face-edge dual graph is connected (k == 1; FinalizeMesh already guarantees shellCount == 1 in
+            // production, while keeping CheckCellConvexExact standalone for direct unit tests).
+            // Together with edge-manifoldness (<= 2 oppositely oriented faces per edge) and chi == 2:
+            // any connected orientable surface with b >= 1 unpaired boundary loops has V - E + F <= 2 - 2g - b <= 1 < 2
+            // (vertex pinches only reduce V), so chi == 2 simultaneously forces b = 0 (closed), g = 0, and c(v) = 1.
             var visited = new bool[faceCount];
             var stack = new int[faceCount];
             int sp = 0;
