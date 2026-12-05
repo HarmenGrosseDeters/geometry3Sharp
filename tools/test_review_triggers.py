@@ -125,7 +125,7 @@ class RealSamples(unittest.TestCase):
         "1": "return Success;", "2": "double tol = 1e-6;", "3": "var n = v.Normalized();", "4": "if (m.IsBoundaryEdge(e)) {}",
         "5": "int i = (int)x;", "6": "int cells = nx * ny;", "7": "public bool Compute() {", "8": "var d = double.Parse(s);",
         "9": "Parallel.For(0, n, i => {});", "10": "var g = new SpatialHash();" , "10a": "var oracle = new Oracle();",
-        "11": "public class Foo {", "12": "var g = new Generator();", "13": "while (worklist.Count > 0) {}",
+        "11": "public class Foo {", "12": "var g = new Generator();", "14": "while (worklist.Count > 0) {}",
     }
 
     def test_every_class_has_a_matching_sample(self):
@@ -154,10 +154,31 @@ class RealChecklist(unittest.TestCase):
     def test_reader_matches_untrusted_input(self):
         self.assertIn("8", self.hits(diff("io/FooReader.cs", "x")))
 
+    def test_gate_file_matches_the_gate_class(self):
+        self.assertIn("13", self.hits(diff(".github/workflows/ci.yml", "x")))
+        self.assertIn("13", self.hits(diff("tests/mutation/stryker-mesh-fixed.json", "x")))
+        self.assertNotIn("13", self.hits(diff("mesh_ops/A.cs", "x")))
+        self.assertNotIn("13", self.hits(diff("docs/guides/meshing-2d-and-tet.md", "x")))
+
+    def test_broken_gate_list_still_names_the_class(self):
+        old = r.gate_check.GATE_FILES
+        try:
+            r.gate_check.load_gates.__defaults__ = (os.path.join(ROOT, "no-such-gate-list.txt"),)
+            hits, _ = r.review_classes(diff("mesh_ops/A.cs", "x"), "## 13. Gates\n<!-- trigger: gates -->\n")
+            self.assertEqual([c[0] for c, _ in hits], ["13"])
+            self.assertIn("unreadable", hits[0][1])
+        finally:
+            r.gate_check.load_gates.__defaults__ = (old,)
+
+    def test_gate_trigger_parses(self):
+        cs = r.parse_checklist("## 13. Gates\n<!-- trigger: gates -->\n")
+        self.assertTrue(cs[0][7])
+        self.assertEqual(names(diff("CLAUDE.md", "x"), "## 13. Gates\n<!-- trigger: gates -->\n"), ["13"])
+
     def test_search_loop_matches_global_work_budget_class(self):
-        self.assertIn("13", self.hits(diff("mesh_ops/A.cs", "if (probes >= MaxProbesPerPair) break;")))
-        self.assertIn("13", self.hits(diff("mesh_ops/A.cs", "var q = new Queue<int>();")))
-        self.assertNotIn("13", self.hits(diff("mesh_ops/A.cs", "int x = a + b;")))
+        self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "if (probes >= MaxProbesPerPair) break;")))
+        self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "var q = new Queue<int>();")))
+        self.assertNotIn("14", self.hits(diff("mesh_ops/A.cs", "int x = a + b;")))
 
 
 class Console(unittest.TestCase):
