@@ -479,7 +479,7 @@ Done and removed from this list: #824 (closed 2026-11-16), #858 (closed 2026-11-
 3. Runtime watch rule (#888, owner 2026-11-15; #888 closed 2026-11-16): the 20 s hard limit is for tests; tail cases are judged by the
    regression rule only, once a baseline exists ([QA.md 3.3](../QA.md#33-runtime-watch-extreme-cases-nightly)).
 4. Done: #913 and the rest of #615 (#958) are merged.
-5. Tests and CI: #698 (full-run starvation; open; [plan #1243](../plans/platform-tests-above-20s.md)), #947 (slow fuzz units: the oracle, not the library; measured and partly fixed, closed 2026-11-16, [meshing2d.md](meshing2d.md)). A third net48 shard only if the queue wait is
+5. Tests and CI: #698 (full-run starvation; closed, superseded by #1928; [plan #1243](../archive/plans/platform-tests-above-20s.md)), #947 (slow fuzz units: the oracle, not the library; measured and partly fixed, closed 2026-11-16, [meshing2d.md](meshing2d.md)). A third net48 shard only if the queue wait is
    short and shard b stays the critical path (check 2026-11-16; [plan #1272](../plans/platform-third-net48-shard.md)).
 6. Determinism: #804 audited and converted (2026-11-16, [CAST_AUDIT_804.md](../design/CAST_AUDIT_804.md)); #804 closed; the sizes that are still too large after saturation are a documented limit (owner 2026-11-16; the same on every runtime).
 7. net48 vs net10 comparison #929 (open): the owner's local run (2026-11-15/16). Thread scaling #858 is closed (2026-11-17).

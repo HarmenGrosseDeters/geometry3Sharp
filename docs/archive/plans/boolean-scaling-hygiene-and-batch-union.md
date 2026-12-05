@@ -1,9 +1,9 @@
 # Plan: Boolean Scaling Hygiene (`4B-0`, done) & Opt-In `BatchUnion` Mode (`4A-2`); `4C-1` Dropped
 
-- **Umbrella study:** [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) (Area 4)
+- **Umbrella study:** [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) (Area 4)
 - **Kind:** Phase 1 (`4B-0`, **done by #1758**, merged 2026-11-29) → Phase 2 (`4A-2`); Spikes `4C-0` & `4A-2-0` **completed 2026-11-28**, **`4C-1` dropped (NO-GO)**; `4A-1` cell-graph DFS is bundled with Phase 3 ([boolean-multimaterial-partition-spike-2b0.md](boolean-multimaterial-partition-spike-2b0.md)); `4B-1` linear coplanar BVH is parked.
 - **Tier:** S/L (`4B-0`, done: a small hygiene change that touched `mesh_ops/ExactMeshArrangementRegions.cs` and `mesh_ops/ExactMeshArrangement.cs` under `mesh_ops/ExactMesh*`, so it triggered the incremental mutation gate and exact-code review per `AGENTS.md`) + S/M (`4A-2`: the `SolidBooleanPipeline.BatchUnion` field)
-- **Plan status:** (the boolean speed stop of 2026-11-16, under which `4A-2` as a speed lever was not scheduled, was lifted completely by the owner on 2026-11-29) `4B-0` done (#1758); `4A-2` implemented with committed 24-case benchmark ([SolidBooleanBatchUnion](../../benchmarks/SolidBooleanBatchUnion/README.md)) and cross-TFM parity tests (`net10.0`, `netstandard2.0`, `net48`), in draft PR for gate review. Updated 2026-11-29 (Berlin). See [EXACT_BOOLEAN_SPIKES_2026-11.md](../research/EXACT_BOOLEAN_SPIKES_2026-11.md).
+- **Plan status:** (the boolean speed stop of 2026-11-16, under which `4A-2` as a speed lever was not scheduled, was lifted completely by the owner on 2026-11-29) `4B-0` done (#1758); `4A-2` implemented with committed 24-case benchmark ([SolidBooleanBatchUnion](../../../benchmarks/SolidBooleanBatchUnion/README.md)) and cross-TFM parity tests (`net10.0`, `netstandard2.0`, `net48`), in draft PR for gate review. Updated 2026-11-29 (Berlin). See [EXACT_BOOLEAN_SPIKES_2026-11.md](../../research/EXACT_BOOLEAN_SPIKES_2026-11.md).
 
 ## Current state (Post-Spike `4C-0` & `4A-2-0`)
 
@@ -12,7 +12,7 @@
   - Speed across all 77 shared steps: `ours / geogram` median **`0.49×`** (Step 1 `0.36×`, Step 2 `0.66×`, Step 3 median `1.58×` yet total wall time `18,865 ms` vs `28,641 ms = 0.66×`).
   - Phase breakdown across all 35 Step-3 chains (`69,225 ms`): `rounding` `33.2%` (dominated by `iud` sub-ulp sliver cleanup where Geogram/CGAL crash), `intersections.intersect` `18.7%` (cross-mesh coplanar pairs; `31.1%` on Step 2), `classification` `15.4%` (directly helped by `4A-1`), `triangulation` `7.9%`, `merge` `7.6%`, `intersections.planes` `7.8%`, while **`intersections.pairs` (cross + self-join combined) is only `2.9%` on Step 3 (`4.6%` on Step 2, `7.8%` on Step 1)**.
   - **Verdict: `4C-1` (content-stamped self-join skip) is NO-GO** — fails its `>= 15%` stop rule by >5×.
-  - **Scope of this verdict:** it concerns the `intersections.pairs` phase (cross + self-join combined) on the `abc-chained` workload, Step 3: `2.9 %` of the run. It is a different workload from [boolean-ember-lever-2.md](boolean-ember-lever-2.md) (parked, owner 2026-11-16; measured −24 % at 1 thread and −15 % at 4 on T6-like steps with two certified operands, [EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](../research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md) section 5) and from item 10 of #1774; both stay as they are. This verdict neither confirms nor refutes them. Cross-reference: the EMBER plan points back here.
+  - **Scope of this verdict:** it concerns the `intersections.pairs` phase (cross + self-join combined) on the `abc-chained` workload, Step 3: `2.9 %` of the run. It is a different workload from [boolean-ember-lever-2.md](../../plans/boolean-ember-lever-2.md) (parked, owner 2026-11-16; measured −24 % at 1 thread and −15 % at 4 on T6-like steps with two certified operands, [EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md](../../research/EXACT_BOOLEAN_SPEED_LEVERS_2026-11.md) section 5) and from item 10 of #1774; both stay as they are. This verdict neither confirms nor refutes them. Cross-reference: the EMBER plan points back here.
 - **Spike `4A-2-0` (`BatchUnion` density predictor, uncommitted local scratch probe on `master` `2959dfaa`, 24 procedural cases in 8 families; a committed benchmark replaces the probe, see Acceptance):**
   - `batch16` (Morton-ordered groups of 16 + balanced tree) is **3.3×–11.0× faster** on dense packings (`6.4×–11.0×` on the three largest: `dense104_192`: `20,081 → 3,115 ms = 0.16×`; `dense_cyls_96`: `13,818 → 1,696 ms = 0.12×`; `dense_boxes_144`: `30,364 → 2,758 ms = 0.09×`), 100% clean, volume error `< 1e-10`.
   - **Adversarial bug caught:** Naive `aabb_deg` fails on cubic `lattice_216` (`aabb_deg = 18.0`, yet batching is `1.81×` slower); BOTH `aabb_deg` and 4×4×4 `subbox_deg` fail on thin diagonal rods `diag_rods_144` (`aabb_deg = subbox_deg = 140.0`, yet batching is `2.05×` slower!).
@@ -21,7 +21,7 @@
 - **`#1630` (`4B-0`) — DONE by #1758 (merged 2026-11-29):** `#1744` (`RegionClipping` default ON) left one small review defect: `ExactMeshArrangementRegions.flat_edge` checked `rep[ti] == rep[oi]` only, so equal planes split by `round_key` or overflowing `MaxPlaneCandidates = 8` (both in `mesh_ops/ExactMeshArrangement.cs`) missed region joins (order-dependent, never unsound). #1758 closed it differently from this plan:
   - **Implementation:** `flat_edge` now decides coplanarity of two non-degenerate triangles that share the edge `a-b` by the exact predicate `ExactPredicates.Orient3d(a, b, c, d) == 0` (filtered double, exact adaptive fallback; no `BigInteger` work on non-coplanar edges), followed by the strict opposite-side test `Orient(T, a, b, d) == -1`. The planned lazy `same_plane` fallback behind a normal-alignment prefilter was **not** built.
   - **Shared-plane eligibility filter dropped:** `ExactMeshArrangement.cs` no longer computes `shared[]`/`eligible[]` (the triangles that share an exact plane with another candidate-pair triangle); `build_regions(needed)` takes every triangle that is in a candidate pair.
-  - **Tests:** `tests/geometry3Sharp.Tests/ExactMeshArrangementRegionTests.cs` (not `ExactCoplanarRegionTests.cs`). Design note: [COPLANAR_REGION_CLIPPING.md](../design/COPLANAR_REGION_CLIPPING.md).
+  - **Tests:** `tests/geometry3Sharp.Tests/ExactMeshArrangementRegionTests.cs` (not `ExactCoplanarRegionTests.cs`). Design note: [COPLANAR_REGION_CLIPPING.md](../../design/COPLANAR_REGION_CLIPPING.md).
   - Full linear pair-stage (`4B-1`) remains parked.
 
 ## Goal
@@ -53,7 +53,7 @@
 ## Look before you build
 
 1. Library: `mesh_ops/ExactMeshArrangementRegions.cs` (`flat_edge`), `mesh_ops/ExactMeshArrangement.cs` (`MaxPlaneCandidates = 8`, `round_key`), `mesh_ops/SolidBooleanPipeline.cs`, `containment/ContBox3.cs` (`ContOrientedBox3`).
-2. Spike results & prior research: [EXACT_BOOLEAN_SPIKES_2026-11.md](../research/EXACT_BOOLEAN_SPIKES_2026-11.md), [NARY_UNION_DENSE_2026-11.md](../research/NARY_UNION_DENSE_2026-11.md), [COPLANAR_REGION_CLIPPING.md](../design/COPLANAR_REGION_CLIPPING.md), [BOOLEAN_COPLANAR_PREDECISION.md](../perf/BOOLEAN_COPLANAR_PREDECISION.md).
+2. Spike results & prior research: [EXACT_BOOLEAN_SPIKES_2026-11.md](../../research/EXACT_BOOLEAN_SPIKES_2026-11.md), [NARY_UNION_DENSE_2026-11.md](../../research/NARY_UNION_DENSE_2026-11.md), [COPLANAR_REGION_CLIPPING.md](../../design/COPLANAR_REGION_CLIPPING.md), [BOOLEAN_COPLANAR_PREDECISION.md](../../perf/BOOLEAN_COPLANAR_PREDECISION.md).
 
 ## Steps (separate clean PRs per stage)
 
