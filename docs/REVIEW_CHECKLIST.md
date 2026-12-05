@@ -310,3 +310,17 @@ needs checking only when that condition holds for the diff; a bullet without it 
   have many bits)?
 - *(when: a fuzzer of an operation with several input classes)* Do the fuzzers cover every input class the class doc advertises (meshing M3 review: no holes, no regions with an area
   bound and no locked segments in the refinement fuzz, so a filled hole and wrong labels went unnoticed)?
+
+## 13. Gate files (owner 2026-12-05)
+
+**Trigger:** a changed file of `tools/gate_files.txt`: workflows, thresholds, allow lists, analyzer lists, CI scripts,
+mutation configs, golden rows, the rules.
+<!-- trigger: gates -->
+
+- Does the change keep, tighten or loosen a check? Name the gate file and the verdict in the review.
+- A loosening (a threshold lowered, a new allow-list, `SLOW_BACKLOG.txt` or suppression entry, a warning disabled, a CI job or
+  test removed or disabled, a trigger narrowed) and a change of the rules (`CLAUDE.md`, `AGENTS.md`,
+  `docs/AGENT_WORKFLOW.md`, this checklist) are the owner's decision: ask before the merge. In doubt, the owner.
+- A change of a workflow or `tools/ci_scope.py` can change what `full-ci` covers: check that the PR does not make its own
+  merge gate green without the tests.
+- A new gate input (a threshold, allow list or baseline file) goes into `tools/gate_files.txt` in the PR that adds it.
