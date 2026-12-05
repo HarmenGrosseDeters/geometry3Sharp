@@ -190,9 +190,9 @@ namespace geometry3Sharp.Tests
             return f;
         }
 
-        // Two discs that share only the bowtie vertices A and B. These coordinates make the left-turn rule of
-        // the filtered walk go x B y A z B w A, an interleaving without a simple sub-loop, which is the only way
-        // to reach FellBackToSpansOnFailure and FailureBowties without seeding them.
+        // Two discs that share only the bowtie vertices A and B. These coordinates make the left-turn rule
+        // interleave A and B along the closed walk (x B y A z B w A), testing cycle splitting without a
+        // simple A->A or B->B sub-loop.
         static void AppendInterleavedBowties(DMesh3 mesh)
         {
             Func<double, double, double, int> add = (x, y, z) => mesh.AppendVertex(new Vector3d(x, y, z));
@@ -271,7 +271,8 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // A first Compute that really produces the diagnostic; asserts that it did, so the reset test cannot be vacuous.
+        // A first Compute that produces the diagnostic (or seeds legacy failure fields kept for 1.0.324 API compat)
+        // so the reset test cannot be vacuous.
         static MeshBoundaryLoops ComputedWithDiagnostic(string diagnostic)
         {
             MeshBoundaryLoops loops;
@@ -284,14 +285,13 @@ namespace geometry3Sharp.Tests
                     Assert.True(loops.SawOpenSpans);
                     break;
                 case nameof(MeshBoundaryLoops.FellBackToSpansOnFailure):
-                    loops = new MeshBoundaryLoops(InterleavedBowties(), false) { EdgeFilterF = e => true };
-                    loops.Compute();
+                    loops = new MeshBoundaryLoops(OpenBox());
+                    loops.FellBackToSpansOnFailure = true;
                     Assert.True(loops.FellBackToSpansOnFailure);
                     break;
                 case nameof(MeshBoundaryLoops.FailureBowties):
-                    loops = new MeshBoundaryLoops(InterleavedBowties(), false) {
-                        EdgeFilterF = e => true, FailureBehavior = MeshBoundaryLoops.FailureBehaviors.ThrowException };
-                    Assert.Throws<MeshBoundaryLoopsException>(() => loops.Compute());
+                    loops = new MeshBoundaryLoops(OpenBox());
+                    loops.FailureBowties = new List<int> { 0 };
                     Assert.NotEmpty(loops.FailureBowties);
                     break;
                 case nameof(MeshBoundaryLoops.SawInconsistentOrientation):
@@ -343,21 +343,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Reuse_AfterExceptionMidWalk_NextRunIsClean()
+        public void Reuse_AfterException_NextRunIsClean()
         {
-            // The filter opens the triangle first (SawOpenSpans), then the interleaved bowties throw (FailureBowties).
             var mesh = new DMesh3();
             int a = mesh.AppendVertex(new Vector3d(20, 0, 0)), b = mesh.AppendVertex(new Vector3d(21, 0, 0)), c = mesh.AppendVertex(new Vector3d(20, 0, 1));
             Assert.True(mesh.AppendTriangle(a, b, c) >= 0);
             AppendInterleavedBowties(mesh);
             int filteredOut = mesh.FindEdge(a, b);
             var loops = new MeshBoundaryLoops(mesh, false) {
-                EdgeFilterF = e => e != filteredOut, FailureBehavior = MeshBoundaryLoops.FailureBehaviors.ThrowException };
+                EdgeFilterF = e => e != filteredOut,
+                SpanBehavior = MeshBoundaryLoops.SpanBehaviors.ThrowException
+            };
             Assert.Throws<MeshBoundaryLoopsException>(() => loops.Compute());
-            Assert.True(loops.SawOpenSpans);
-            Assert.NotEmpty(loops.FailureBowties);
 
             loops.EdgeFilterF = null;
+            loops.SpanBehavior = MeshBoundaryLoops.SpanBehaviors.Compute;
             Assert.True(loops.Compute());
             AssertSuccessfulCycles(mesh, loops);
             Assert.Null(loops.FailureBowties);
@@ -380,6 +380,7 @@ namespace geometry3Sharp.Tests
             Assert.True(loops.SawOpenSpans);
             if (policy == MeshBoundaryLoops.SpanBehaviors.Compute) {
                 Assert.Single(loops.Spans);
+                Assert.True(loops.Spans[0].CheckValidity(FailMode.ReturnOnly));
                 int[] expected = MeshIterators.BoundaryEdges(mesh).Where(e => e != removed).OrderBy(e => e).ToArray();
                 Assert.Equal(expected, loops.Spans.SelectMany(s => s.Edges).OrderBy(e => e).ToArray());
             } else Assert.Empty(loops.Spans);
@@ -388,6 +389,211 @@ namespace geometry3Sharp.Tests
             Assert.True(loops.Compute());
             AssertSuccessfulCycles(mesh, loops);
             Assert.Equal(PartitionKeys(mesh, new MeshBoundaryLoops(mesh)), PartitionKeys(mesh, loops));
+        }
+
+        [Fact]
+        public void Filtered_InterleavedBowties_DecomposesIntoSimpleLoopsWithoutFallback()
+        {
+            DMesh3 mesh = InterleavedBowties();
+            var unfiltered = new MeshBoundaryLoops(mesh);
+            var filtered = new MeshBoundaryLoops(mesh, false) {
+                EdgeFilterF = e => true,
+                FailureBehavior = MeshBoundaryLoops.FailureBehaviors.ThrowException,
+                SpanBehavior = MeshBoundaryLoops.SpanBehaviors.ThrowException
+            };
+            Assert.True(filtered.Compute());
+            AssertSuccessfulCycles(mesh, filtered);
+            Assert.All(filtered.Loops, l => Assert.True(l.CheckValidity(FailMode.ReturnOnly)));
+            Assert.Equal(PartitionKeys(mesh, unfiltered), PartitionKeys(mesh, filtered));
+        }
+
+        [Fact]
+        public void Filtered_InconsistentOrientation_ProducesValidLoopsAndSpans()
+        {
+            DMesh3 mesh = OpenBox();
+            int flippedTri = MeshIterators.BoundaryEdges(mesh).Select(e => mesh.GetEdgeT(e).a).First();
+            mesh.ReverseTriOrientation(flippedTri);
+
+            // All boundary edges accepted: single valid 4-vertex closed loop.
+            var allFiltered = new MeshBoundaryLoops(mesh, false) {
+                EdgeFilterF = e => true,
+                FailureBehavior = MeshBoundaryLoops.FailureBehaviors.ThrowException
+            };
+            Assert.True(allFiltered.Compute());
+            Assert.Equal(1, allFiltered.Count);
+            Assert.Equal(0, allFiltered.SpanCount);
+            Assert.True(allFiltered.SawInconsistentOrientation);
+            Assert.False(allFiltered.IsConsistentlyOriented(allFiltered[0]));
+            Assert.True(allFiltered[0].CheckValidity(FailMode.ReturnOnly));
+            Validate(mesh, allFiltered, false);
+
+            // One non-flipped boundary edge removed: single 3-edge open span containing the flipped edge.
+            int removed = MeshIterators.BoundaryEdges(mesh).First(e => mesh.GetEdgeT(e).a != flippedTri);
+            var openFiltered = new MeshBoundaryLoops(mesh, false) {
+                EdgeFilterF = e => e != removed,
+                FailureBehavior = MeshBoundaryLoops.FailureBehaviors.ThrowException
+            };
+            Assert.True(openFiltered.Compute());
+            Assert.Empty(openFiltered.Loops);
+            Assert.Single(openFiltered.Spans);
+            Assert.True(openFiltered.SawOpenSpans);
+            Assert.True(openFiltered.SawInconsistentOrientation);
+            Assert.True(openFiltered.Spans[0].CheckValidity(FailMode.ReturnOnly));
+            int[] expected = MeshIterators.BoundaryEdges(mesh).Where(e => e != removed).OrderBy(e => e).ToArray();
+            Assert.Equal(expected, openFiltered.Spans[0].Edges.OrderBy(e => e).ToArray());
+        }
+
+        [Fact]
+        public void Filtered_LollipopAndOddDegreeJunction_SeparateCyclesAndSpansAndEvaluateFilterOncePerEdge()
+        {
+            BoundaryFixture f = Fans(4);
+            DMesh3 mesh = f.Mesh;
+            // Drop one edge incident to the bowtie center from fan 0: center now has odd filtered degree 7
+            // (3 intact fans + 1 open 3-edge chain attached at center).
+            var baseline = new MeshBoundaryLoops(mesh);
+            EdgeLoop victim = baseline[0];
+            int center = mesh.VertexIndices().First(v => mesh.IsBowtieVertex(v));
+            int dropEdge = victim.Edges.First(e => mesh.edge_has_v(e, center));
+            var evalCounts = new Dictionary<int, int>();
+            var loops = new MeshBoundaryLoops(mesh, false) {
+                EdgeFilterF = e => {
+                    evalCounts.TryGetValue(e, out int c);
+                    evalCounts[e] = c + 1;
+                    return e != dropEdge;
+                }
+            };
+            Assert.True(loops.Compute());
+            Assert.Equal(3, loops.Count);
+            Assert.Single(loops.Spans);
+            Assert.Equal(3, loops.Spans[0].EdgeCount);
+            Assert.True(loops.SawOpenSpans);
+            Assert.False(loops.FellBackToSpansOnFailure);
+            Assert.All(loops.Loops, l => Assert.True(l.CheckValidity(FailMode.ReturnOnly)));
+            Assert.All(loops.Spans, s => Assert.True(s.CheckValidity(FailMode.ReturnOnly)));
+            Assert.All(evalCounts.Values, c => Assert.Equal(1, c));
+
+            int[] expectedEdges = MeshIterators.BoundaryEdges(mesh).Where(e => e != dropEdge).OrderBy(e => e).ToArray();
+            int[] actualEdges = loops.Loops.SelectMany(l => l.Edges).Concat(loops.Spans.SelectMany(s => s.Edges)).OrderBy(e => e).ToArray();
+            Assert.Equal(expectedEdges, actualEdges);
+
+            // SpanBehavior.Ignore still extracts all 3 closed loops attached to the odd-degree bowtie.
+            loops.SpanBehavior = MeshBoundaryLoops.SpanBehaviors.Ignore;
+            Assert.True(loops.Compute());
+            Assert.Equal(3, loops.Count);
+            Assert.Empty(loops.Spans);
+            Assert.True(loops.SawOpenSpans);
+
+            // Y-junction at bowtie center: keep exactly 3 edges incident to center (odd degree 3 at center,
+            // odd degree 1 at each of the 3 outer endpoints) -> 0 loops, 2 simple spans covering all 3 edges.
+            var yEdges = new HashSet<int>(MeshIterators.BoundaryEdges(mesh).Where(e => mesh.edge_has_v(e, center)).Take(3));
+            var yLoops = new MeshBoundaryLoops(mesh, false) { EdgeFilterF = e => yEdges.Contains(e) };
+            Assert.True(yLoops.Compute());
+            Assert.Empty(yLoops.Loops);
+            Assert.Equal(2, yLoops.SpanCount);
+            Assert.True(yLoops.SawOpenSpans);
+            Assert.All(yLoops.Spans, s => Assert.True(s.CheckValidity(FailMode.ReturnOnly)));
+            Assert.Equal(yEdges.OrderBy(e => e).ToArray(), yLoops.Spans.SelectMany(s => s.Edges).OrderBy(e => e).ToArray());
+        }
+
+        [Theory]
+        [InlineData(1e-310)]
+        [InlineData(1e-160)]
+        [InlineData(1e160)]
+        [InlineData(1e300)]
+        public void Bowties_ExtremeScales_DoNotThrowAndProduceValidLoops(double scale)
+        {
+            foreach (DMesh3 src in new[] { GridWithBowtieHoles(), InterleavedBowties() }) {
+                var mesh = new DMesh3(src);
+                foreach (int vid in mesh.VertexIndices())
+                    mesh.SetVertex(vid, mesh.GetVertex(vid) * scale);
+
+                var loops = new MeshBoundaryLoops(mesh);
+                AssertSuccessfulCycles(mesh, loops);
+                Assert.All(loops.Loops, l => Assert.True(l.CheckValidity(FailMode.ReturnOnly)));
+            }
+        }
+
+        [Fact]
+        public void Bowties_PowerOfTwoExtremeScales_MatchUnitPartitionBitForBit()
+        {
+            DMesh3 src = InterleavedBowties();
+            var baseline = new MeshBoundaryLoops(src);
+            Func<MeshBoundaryLoops, string[]> edgeIds = x => x.Loops
+                .Select(l => string.Join(",", l.Edges.OrderBy(e => e)))
+                .OrderBy(k => k, StringComparer.Ordinal).ToArray();
+            string[] expected = edgeIds(baseline);
+
+            foreach (double scale in new[] { Math.Pow(2.0, -200), Math.Pow(2.0, 200) }) {
+                var mesh = new DMesh3(src);
+                foreach (int vid in mesh.VertexIndices())
+                    mesh.SetVertex(vid, mesh.GetVertex(vid) * scale);
+                var loops = new MeshBoundaryLoops(mesh);
+                AssertSuccessfulCycles(mesh, loops);
+                Assert.Equal(expected, edgeIds(loops));
+            }
+        }
+
+        [Fact]
+        public void Bowties_NonFiniteVerticesAndOpposingNormals_DoNotThrowAndDecomposeCleanly()
+        {
+            // Non-finite vertex at bowtie and neighbor must not throw ArithmeticException in Math.Sign(NaN).
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity }) {
+                DMesh3 mesh = GridWithBowtieHoles();
+                int bowtie = mesh.VertexIndices().First(v => mesh.IsBowtieVertex(v));
+                mesh.SetVertex(bowtie, new Vector3d(bad, 0, 0));
+                var loops = new MeshBoundaryLoops(mesh);
+                AssertSuccessfulCycles(mesh, loops);
+                Assert.Equal(3, loops.Count);
+                Assert.All(loops.Loops, l => Assert.True(l.CheckValidity(FailMode.ReturnOnly)));
+            }
+
+            // Two opposite-facing fans touching at a bowtie (summed normal cancels to zero).
+            var opposing = new DMesh3();
+            int c = opposing.AppendVertex(Vector3d.Zero);
+            int a1 = opposing.AppendVertex(new Vector3d(1, 0, 0)), b1 = opposing.AppendVertex(new Vector3d(0, 1, 0));
+            int a2 = opposing.AppendVertex(new Vector3d(-1, 0, 0)), b2 = opposing.AppendVertex(new Vector3d(0, -1, 0));
+            opposing.AppendTriangle(c, a1, b1);   // +Z normal
+            opposing.AppendTriangle(c, b2, a2);   // -Z normal
+            var oppLoops = new MeshBoundaryLoops(opposing);
+            AssertSuccessfulCycles(opposing, oppLoops);
+            Assert.Equal(2, oppLoops.Count);
+            Assert.All(oppLoops.Loops, l => Assert.True(l.CheckValidity(FailMode.ReturnOnly)));
+
+            // Mixed-exponent triangle edges (1e200 by 1e-200) meeting at a bowtie must not overflow or throw.
+            var mixed = new DMesh3();
+            int mc = mixed.AppendVertex(Vector3d.Zero);
+            int ma1 = mixed.AppendVertex(new Vector3d(1e200, 0, 0)), mb1 = mixed.AppendVertex(new Vector3d(0, 1e-200, 0));
+            int ma2 = mixed.AppendVertex(new Vector3d(-1e200, 0, 0)), mb2 = mixed.AppendVertex(new Vector3d(0, -1e-200, 0));
+            mixed.AppendTriangle(mc, ma1, mb1);
+            mixed.AppendTriangle(mc, ma2, mb2);
+            var mixedLoops = new MeshBoundaryLoops(mixed);
+            AssertSuccessfulCycles(mixed, mixedLoops);
+            Assert.Equal(2, mixedLoops.Count);
+            Assert.All(mixedLoops.Loops, l => Assert.True(l.CheckValidity(FailMode.ReturnOnly)));
+        }
+
+        [Fact]
+        public void EdgeLoop_ReverseAndCorrectOrientation_KeepEdgesAlignedWithVertices()
+        {
+            DMesh3 mesh = OpenBox();
+            EdgeLoop loop = new MeshBoundaryLoops(mesh)[0];
+            Assert.True(loop.CheckValidity(FailMode.ReturnOnly));
+            int[] origVerts = (int[])loop.Vertices.Clone();
+            int[] origEdges = (int[])loop.Edges.Clone();
+
+            loop.Reverse();
+            Assert.True(loop.CheckValidity(FailMode.ReturnOnly));
+            int n = loop.VertexCount;
+            for (int i = 0; i < n; ++i) {
+                Index2i ev = mesh.GetEdgeV(loop.Edges[i]);
+                int a = loop.Vertices[i], b = loop.Vertices[(i + 1) % n];
+                Assert.True((ev.a == a && ev.b == b) || (ev.a == b && ev.b == a));
+            }
+
+            Assert.True(loop.CorrectOrientation());
+            Assert.True(loop.CheckValidity(FailMode.ReturnOnly));
+            Assert.Equal(origVerts, loop.Vertices);
+            Assert.Equal(origEdges, loop.Edges);
         }
 
         [Fact]
