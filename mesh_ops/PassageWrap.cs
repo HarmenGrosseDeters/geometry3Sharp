@@ -101,7 +101,8 @@ namespace gs
         /// <summary>
         /// Budget (0 or less = none): if the size of the wrap estimated at the alpha the pins need (MeshAlphaWrap.EstimateDensity *
         /// area / alpha^2, open components twice, as MeshAlphaWrap.MaxEstimatedTriangles) is above this, Compute() returns BudgetExceeded
-        /// without wrapping. It never coarsens alpha past what the pins allow.
+        /// without wrapping. It never coarsens alpha past what the pins allow. Whatever this is, an estimate above 4 *
+        /// MeshAlphaWrap.MaxSteinerPoints (Euler: about two triangles per vertex) is refused too, as the wrap could not hold it.
         /// </summary>
         public int MaxTriangles = 0;
         /// <summary> an upper limit of alpha for a finer wrap than the pins need (0 or less = none; NaN is InvalidPins) </summary>
@@ -316,23 +317,40 @@ namespace gs
             if (MaxAlphaLimit > 0)
                 bound = Math.Min(bound, MaxAlphaLimit);
             BoundAlpha = bound;
+            // The wrap cannot hold more triangles than its Steiner cap allows: the result's vertices are among the Delaunay points it
+            // inserted (at most MeshAlphaWrap.MaxSteinerPoints), and a closed surface with V vertices has about 2 V triangles (Euler), so
+            // a finished wrap has at most about 2 * MaxSteinerPoints. The estimate overestimates by up to about 3.6x (measured), so the
+            // limit 4 * MaxSteinerPoints can refuse a wrap of more than about 1.1 * MaxSteinerPoints triangles that would likely have
+            // ended at the cap too (its interior Delaunay points count against it as well), after minutes. A pin whose estimate is above it would run until the cap (or forever
+            // without CancelF), so it is refused here, whatever MaxTriangles is.
+            double steinerTriangles = 4.0 * new MeshAlphaWrap((DMesh3)null).MaxSteinerPoints;
+            double budget = MaxTriangles > 0 ? Math.Min((double)MaxTriangles, steinerTriangles) : steinerTriangles;
             EstimatedTriangles = estimate(bound, MaxTriangles > 0);
-            if (MaxTriangles > 0 && EstimatedTriangles > MaxTriangles) {
+            double firstEst = EstimatedTriangles;
+            // (open components count twice: a one-sided estimate above half the cap is checked again with them)
+            if (MaxTriangles <= 0 && firstEst > 0.5 * steinerTriangles)
+                firstEst = estimate(bound, true);
+            if (firstEst > budget) {
                 Status = PassageStatus.BudgetExceeded;
-                Error = "estimated " + EstimatedTriangles.ToString("F0") + " triangles at alpha " + bound + ", budget " + MaxTriangles;
+                if (MaxTriangles > 0 && EstimatedTriangles > MaxTriangles)
+                    Error = "estimated " + EstimatedTriangles.ToString("F0") + " triangles at alpha " + bound + ", budget " + MaxTriangles;
+                else
+                    Error = "estimated " + firstEst.ToString("F0") + " triangles at alpha " + bound + ", above " + steinerTriangles.ToString("F0") + " (4 * MeshAlphaWrap.MaxSteinerPoints)";
                 return false;
             }
 
             double alpha = bound * FirstAlphaScale;
             for (int step = 0; step <= MaxFallbackSteps; ++step, alpha *= FallbackFactor) {
                 if (CancelF()) { Status = PassageStatus.Cancelled; Error = "cancelled"; return false; }
-                if (step > 0 && MaxTriangles > 0) {
+                if (step > 0) {
                     // a fallback wrap is finer: the budget holds for it too. As documented, BudgetExceeded leaves no Result (it kept the last
                     // wrap that failed the check, and EstimatedTriangles became the fallback's estimate instead of the one at BoundAlpha, #1786)
                     double est = estimate(alpha, true);
-                    if (est > MaxTriangles) {
+                    if (est > budget) {
                         Status = PassageStatus.BudgetExceeded;
-                        Error = "fallback at alpha " + alpha + " is estimated at " + est.ToString("F0") + " triangles, budget " + MaxTriangles;
+                        Error = MaxTriangles > 0 && est > MaxTriangles
+                            ? "fallback at alpha " + alpha + " is estimated at " + est.ToString("F0") + " triangles, budget " + MaxTriangles
+                            : "fallback at alpha " + alpha + " is estimated at " + est.ToString("F0") + " triangles, above " + steinerTriangles.ToString("F0") + " (4 * MeshAlphaWrap.MaxSteinerPoints)";
                         Result = null;
                         return false;
                     }
