@@ -60,6 +60,73 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void HullWedge_ReportsInputAngleExemptedTriangles()
+        {
+            var input = ConstrainedDelaunayMesh2Candidate.Convert(HullWedge(30, 2.6));
+            var result = new QualityMesh2 { MinAngle = 30, Conforming = false }.Compute(input);
+            Assert.Equal(Triangulation2Status.Success, result.Status);
+            Assert.False(result.Mesh.SteinerLimitReached);
+            Assert.NotEmpty(result.Mesh.InputAngleExemptedTriangles);
+            Assert.All(result.Mesh.InputAngleExemptedTriangles, t => Assert.Contains(t, result.Mesh.BadTriangles));
+            // without the Steiner limit, every triangle left below the angle is forced by the input
+            Assert.Equal(result.Mesh.BadTriangles.OrderBy(t => t), result.Mesh.InputAngleExemptedTriangles.OrderBy(t => t));
+        }
+
+        /// <summary> the Refine path (a mesh in, the input mapping applied afterwards) keeps the exempted list </summary>
+        [Fact]
+        public void HullWedge_Refine_KeepsInputAngleExemptedTriangles()
+        {
+            var initial = new ConstrainedDelaunayMesh2().Compute(ConstrainedDelaunayMesh2Candidate.Convert(HullWedge(30, 2.6)));
+            Assert.Equal(Triangulation2Status.Success, initial.Status);
+            var result = new QualityMesh2 { MinAngle = 30, Conforming = false }.Refine(initial.Mesh, new double?[initial.Mesh.TriangleCount]);
+            Assert.Equal(Triangulation2Status.Success, result.Status);
+            Assert.False(result.Mesh.SteinerLimitReached);
+            Assert.NotEmpty(result.Mesh.InputAngleExemptedTriangles);
+            Assert.Equal(result.Mesh.BadTriangles.OrderBy(t => t), result.Mesh.InputAngleExemptedTriangles.OrderBy(t => t));
+        }
+
+        /// <summary> a long thin rectangle has no small input angle (its corners are 90 degrees): with a Steiner limit of 2 the triangles
+        /// left below 30 degrees are refinable, so none of them is exempted (kills an exemption that lists every bad triangle) </summary>
+        [Fact]
+        public void SteinerLimit_RefinableBadTriangles_AreNotExempted()
+        {
+            var input = new ConstrainedMesh2Input();
+            input.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 0.3), new Vector2d(0, 0.3) });
+            for (int i = 0; i < 4; ++i) input.Segments.Add(new Mesh2Segment(i, (i + 1) % 4, 0, false));
+            var result = new QualityMesh2 { MinAngle = 30, SteinerLimit = 2 }.Compute(input);
+            Assert.Equal(Triangulation2Status.Success, result.Status);
+            Assert.True(result.Mesh.SteinerLimitReached);
+            Assert.NotEmpty(result.Mesh.BadTriangles);
+            Assert.Empty(result.Mesh.InputAngleExemptedTriangles);
+        }
+
+        /// <summary> the exempted triangles of the hull wedge under every 2D similarity: all bad triangles are exempted in every frame, and at
+        /// the 2^k scales the exempted triangle ids are the same (CLAUDE.md invariance rule) </summary>
+        [Theory]
+        [MemberData(nameof(Similarities))]
+        public void HullWedge_InputAngleExemptedTriangles_Similarity_All2D(string name)
+        {
+            var s = Similarity.All2D().First(x => x.Name == name);
+            var ex = s.Rotation * Vector3d.AxisX;
+            double norm = Math.Sqrt(ex.x * ex.x + ex.y * ex.y), cos = ex.x / norm, sin = ex.y / norm;
+            var raw = ConstrainedDelaunayMesh2Candidate.Convert(HullWedge(30, 2.6));
+            var transformed = new ConstrainedMesh2Input();
+            foreach (var p in raw.Points)
+                transformed.Points.Add(new Vector2d(s.Scale * (cos * p.x - sin * p.y) + s.Translation.x, s.Scale * (sin * p.x + cos * p.y) + s.Translation.y));
+            transformed.Segments.AddRange(raw.Segments);
+            var id = new QualityMesh2 { MinAngle = 30, Conforming = false }.Compute(raw);
+            var tr = new QualityMesh2 { MinAngle = 30, Conforming = false }.Compute(transformed);
+            Assert.Equal(Triangulation2Status.Success, tr.Status);
+            Assert.False(tr.Mesh.SteinerLimitReached);
+            Assert.NotEmpty(tr.Mesh.InputAngleExemptedTriangles);
+            // in every frame each triangle left below the angle is forced by the input (the mesh itself may differ outside the 2^k
+            // scales, as in HullWedge_Similarity_All2D, so the count may too)
+            Assert.Equal(tr.Mesh.BadTriangles.OrderBy(t => t), tr.Mesh.InputAngleExemptedTriangles.OrderBy(t => t));
+            if (name == "scale 2^-10" || name == "scale 2^10")
+                Assert.Equal(id.Mesh.InputAngleExemptedTriangles, tr.Mesh.InputAngleExemptedTriangles);
+        }
+
         /// <summary> the wedge on a snap grid (a pixel of 2^-8), where its chains share pixels near the apex: valid (no pinch, no
         /// off-grid vertex), and still no cascade (master: 57 and 178 triangles) </summary>
         [Theory]

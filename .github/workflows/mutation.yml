@@ -103,6 +103,7 @@ on:
       - 'mesh_ops/ContouringTopologyCertificate.cs'
       - 'mesh_ops/PolyhedralCutCellMesher.cs'
       - 'mesh_ops/PolyhedralMesh3.cs'
+      - 'mesh_ops/ToleranceBandBoolean.cs'
       - 'tests/mutation/*'
       - 'tests/mutation/local-results/**'
       - '.config/dotnet-tools.json'

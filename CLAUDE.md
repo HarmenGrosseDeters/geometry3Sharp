@@ -118,13 +118,17 @@ A draft PR gets no GitHub CI, so the local checks above are the gate of a draft.
 (Actions tab, or `gh workflow run ci.yml --ref <branch>`; the checks attach to the head commit; manual runs run the full tier).
 CI has two stages on a ready PR (owner 2026-11-23, [docs/qa/ci-and-gates.md](docs/qa/ci-and-gates.md) 2.14): every push
 runs the job `quick` (the library builds for net10.0 and netstandard2.0 and the net10.0 tests of the changed areas,
-`tools/ci_scope.py --quick`; a signal); the full matrix (linux, netstandard a/b with net48, isolated, time-rule, tier-rule,
+`tools/ci_scope.py --quick`; a signal); the full matrix (linux, netstandard with net48, windows-net10, isolated, time-rule, tier-rule,
 new-tests-on-base, determinism) runs only while the PR has the label `full-ci`, which the coordinator sets (like
 `bugfix`, best after it: setting `bugfix` later re-runs the full matrix, `bugfix` without `full-ci` and other labels start nothing). The merge rule: the
 commit status `full-ci` green on the final head (it covers all of these; for a PR of Markdown that no test reads `docs.yml`
 posts it). Master runs batched every 2 hours (skipped when only Markdown that no test reads changed, tools-only batches without
 the library suites; `tools/master_batch.py`; a red batch: `tools/master_bisect.py`), manual runs and tags run everything; a PR that changes only
-tools, benchmarks or docs the tests do not read skips the library suites (`tools/ci_scope.py`). Locally:
+tools, benchmarks or docs the tests do not read skips the library suites (`tools/ci_scope.py`). net48 on a PR (owner 2026-12-03,
+cost audit, [ci-and-gates.md](docs/qa/ci-and-gates.md) 2.16) is one job `netstandard`: the net48 build of the test project, the
+net48 tests of the changed areas (the `--quick` selection) and a fixed platform set (formatting, locale, libm, casts,
+determinism; `tools/ci_scope.py --net48 pr`); the full net48 suite (shards `netstandard` / `netstandard-b`) runs on master (the
+batched runs), manual runs and tags only, so a net48-only failure can first show on master. Locally:
 `dotnet test ... --filter "Category!=Slow"` for the quick set.
 
 Every push gets a PR; watch its CI (a draft has none) and fix red CI right away. CI runs on pull requests and on master (batched) only (a branch
@@ -145,8 +149,8 @@ The review of a PR that touches exact arithmetic (`math/Exact*`, `math/AdaptiveP
 gets a test in the same PR. Stryker runs in full on master only at milestones (a release candidate, the end of a feature or
 speed track, a new exact file: `workflow_dispatch` of `mutation.yml`); there is no scheduled run, and a PR runs it only under
 the label `mutation`, which the coordinator sets when a review asks for it. A shard below its threshold in a milestone run
-gets a follow-up PR with tests, a revert only for a real defect. Shard offsets (`resplit.py apply`) are brought up to date
-before a milestone run, not in every PR.
+gets a follow-up PR with tests, a revert only for a real defect. A PR that edits a split file runs `resplit.py apply` when
+`resplit.py check` (or `MutationConfigTests`) asks for it; re-balancing the splits waits for a milestone run.
 
 Performance or quality claims are backed by a benchmark (`benchmarks/`), with before/after numbers in the
 benchmark README or the PR.
