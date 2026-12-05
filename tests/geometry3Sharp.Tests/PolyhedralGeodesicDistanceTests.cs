@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using g3;
 using Xunit;
 
@@ -20,7 +21,7 @@ namespace geometry3Sharp.Tests
 
         // ------------------------------------------------------------------ meshes
 
-        static DMesh3 Grid(double x0, double y0, double x1, double y1, int nx, int ny, Func<double, double, double> h)
+        static DMesh3 Grid(double x0, double y0, double x1, double y1, int nx, int ny, Func<double, double, double> h, bool alternating = true)
         {
             var m = new DMesh3();
             for (int j = 0; j < ny; ++j)
@@ -31,7 +32,7 @@ namespace geometry3Sharp.Tests
             for (int j = 0; j < ny - 1; ++j)
                 for (int i = 0; i < nx - 1; ++i) {
                     int a = j * nx + i, b = a + 1, c = a + nx, d = c + 1;
-                    if (((i + j) & 1) == 0) { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); }
+                    if (!alternating || ((i + j) & 1) == 0) { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); }
                     else { m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c); }
                 }
             return m;
@@ -404,6 +405,119 @@ namespace geometry3Sharp.Tests
                 if (sim.IsExact) Assert.Equal(g0.Distance[v] * sim.Scale, g.Distance[v]);
                 else Assert.True(Math.Abs(g.Distance[v] / sim.Scale - g0.Distance[v]) <= 1e-8 * (1 + g0.Distance[v]) + sim.Resolution(8) * 1e3, $"{name}: vertex {v}");
             }
+        }
+
+        [Theory]
+        [InlineData(12, 0)] [InlineData(15, 12)] [InlineData(18, 0)] [InlineData(21, 12)]
+        [InlineData(24, 0)] [InlineData(26, 12)] [InlineData(28, 0)] [InlineData(29, 12)]
+        public void ThinStrip_IndexedScanMatchesFullScan(int exponent, int source)
+        {
+            double h = Math.Pow(2, -exponent);
+            DMesh3 mesh = Grid(-1, -h, 1, h, 5, 5, (x, y) => 0);
+            var indexed = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 6000 };
+            var full = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 6000 };
+            // Reflection allows the test to compile on the pre-index master and report the missing oracle.
+            PropertyInfo useFull = typeof(PolyhedralGeodesicDistance).GetProperty("UseFullWindowScan", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(useFull);
+            useFull.SetValue(full, true);
+            Assert.Equal(full.Compute(new[] { source }), indexed.Compute(new[] { source }));
+            Assert.Equal(full.Windows, indexed.Windows);
+            Assert.Equal(full.Merges, indexed.Merges);
+            Assert.Equal(full.Distance.Select(BitConverter.DoubleToInt64Bits), indexed.Distance.Select(BitConverter.DoubleToInt64Bits));
+            Assert.Equal(full.NearestSource, indexed.NearestSource);
+        }
+
+        [Fact]
+        public void ThinStrip_MergeGuardMatchesFullScan()
+        {
+            // With the xiCap guard removed, the block skip misses a merge on this strip.
+            // The full scan and the optimized scan both finish under the small budget.
+            double h = Math.Pow(2, -28);
+            DMesh3 mesh = Grid(-1, -h, 1, h, 9, 5, (x, y) => 0, alternating: false);
+            var indexed = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 1500 };
+            var full = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 1500 };
+            PropertyInfo useFull = typeof(PolyhedralGeodesicDistance).GetProperty("UseFullWindowScan", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(useFull);
+            useFull.SetValue(full, true);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { 18 }));
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, indexed.Compute(new[] { 18 }));
+            Assert.Equal(full.Windows, indexed.Windows);
+            Assert.Equal(full.Merges, indexed.Merges);
+            Assert.Equal(full.Distance.Select(BitConverter.DoubleToInt64Bits), indexed.Distance.Select(BitConverter.DoubleToInt64Bits));
+            Assert.Equal(full.NearestSource, indexed.NearestSource);
+        }
+
+        [Fact]
+        public void ThinStrip_DoublingTheWindowBudgetGrowsVisitsSubquadratically()
+        {
+            // Grazing windows accumulate on a few sides of this flat strip. Its 25 vertices and
+            // small budgets also make the regression check cheap with the original full scan.
+            double h = 1.0 / (1 << 26);
+            DMesh3 mesh = Grid(-1, -h, 1, h, 5, 5, (x, y) => 0);
+            var g = new PolyhedralGeodesicDistance(mesh);
+            // The test also compiles against the pre-index library in the New tests on base job.
+            PropertyInfo counter = typeof(PolyhedralGeodesicDistance).GetProperty("WindowVisits", BindingFlags.Instance | BindingFlags.NonPublic);
+            long Visits(long budget)
+            {
+                g.MaxWindows = budget;
+                Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
+                Assert.True(g.Windows > budget);
+                Assert.All(g.Distance, d => Assert.True(double.IsNaN(d)));
+                Assert.NotNull(counter);
+                return (long)counter.GetValue(g);
+            }
+            long small = Visits(1500), large = Visits(3000);
+            Assert.True(small > 0 && 2 * large < 7 * small, $"pruning visited {small} windows or index nodes at 1500 and {large} at 3000");
+            Assert.Equal(small, Visits(1500));
+        }
+
+        [Fact]
+        public void DyadicSaddle_AtUtmKeepsDistancesAndWindowCount()
+        {
+            // Every coordinate survives the translation exactly, so the distance comparison uses the class tolerance.
+            var mesh = Grid(1, 9, (x, y) => (x * x - y * y) / 8);
+            int source = 40;
+            var baseline = Run(mesh, source);
+            DMesh3 moved = Invariance.Transformed(mesh, Similarity.Utm);
+            var run = new PolyhedralGeodesicDistance(moved) { MaxWindows = 20000 };
+            Assert.Equal(baseline.Status, run.Compute(new[] { source }));
+            Assert.InRange(run.Windows, baseline.Windows / 2, 2 * baseline.Windows);
+            AssertClosedForm(moved, run, v => baseline.Distance[v]);
+        }
+
+        [Theory]
+        [InlineData(-1)]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void TinyRectangle_FarConstantCoordinateDoesNotOverflowTheFrame(int shift)
+        {
+            double size = Math.Pow(2, -100);
+            DMesh3 Rectangle(double x)
+            {
+                var mesh = new DMesh3();
+                mesh.AppendVertex(new Vector3d(x, 0, 0));
+                mesh.AppendVertex(new Vector3d(x, size, 0));
+                mesh.AppendVertex(new Vector3d(x, size, size));
+                mesh.AppendVertex(new Vector3d(x, 0, size));
+                mesh.AppendVertex(Vector3d.Zero); // an unused vertex must not determine the triangle frame
+                mesh.AppendTriangle(0, 1, 2);
+                mesh.AppendTriangle(0, 2, 3);
+                return mesh;
+            }
+
+            var baseline = Run(Rectangle(0), 1);
+            double x = shift * 1.5 * Math.Pow(2, 1000);
+            var moved = Run(Rectangle(x), 1);
+            Assert.Equal(baseline.Windows, moved.Windows);
+            Assert.Equal(baseline.Distance, moved.Distance);
+            double diagonal = size * Math.Sqrt(2);
+            Assert.InRange(Math.Abs(moved.Distance[3] - diagonal), 0, Tol(diagonal, size));
+            var barycentric = new Vector3d(0.558190047753348, 0.2921782373688128, 0.14963171487783916);
+            var path = moved.TracePath(1, barycentric);
+            Assert.Equal(PolyhedralGeodesicPathStatus.Ok, path.Status);
+            Assert.Equal(baseline.TracePath(1, barycentric).Distance, path.Distance);
+            Assert.InRange(Math.Abs(path.Length - path.Distance), 0, Tol(path.Distance, size));
+            Assert.Equal(x, path.Points[path.Points.Count - 1].Position.x);
         }
 
         // ------------------------------------------------------------------ the pruning decisions, pinned
