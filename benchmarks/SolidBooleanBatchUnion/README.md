@@ -1,6 +1,6 @@
 # SolidBooleanBatchUnion
 
-Committed benchmark for `SolidBooleanPipeline.BatchUnion` (`Off` vs. `Auto` vs. `ForceBatched`), replacing the scratch `Spike 4A-2-0` probe from `docs/plans/boolean-scaling-hygiene-and-batch-union.md`.
+Committed benchmark for `SolidBooleanPipeline.BatchUnion` (`Off` vs. `Auto` vs. `ForceBatched`), replacing the scratch `Spike 4A-2-0` probe from `docs/archive/plans/boolean-scaling-hygiene-and-batch-union.md`.
 
 All 24 cases across 8 families are generated procedurally (no committed mesh files):
 
