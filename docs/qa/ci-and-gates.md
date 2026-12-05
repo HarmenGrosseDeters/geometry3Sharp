@@ -205,7 +205,7 @@ Limits of the gate (review of #1469):
   that is not re-tested on the PR ("require branches to be up to date" would close this at the cost of a full run per merge);
   the batched master run catches the combination.
 - A same-repository PR could post `full-ci` itself from a changed workflow or `tools/ci_scope.py`: such a PR changes gate files,
-  so its review names checklist class 13 and the owner decides on exactly that.
+  so its review names checklist class 13 and the owner decides on exactly that (a review rule, not enforced by CI).
 - `.md` is matched case-sensitively, like GitHub's path filter: a `README.MD` is not Markdown for either, so it runs CI.
 - GitHub disables scheduled workflows of a repository after 60 days without activity; then the batched master run stops until
   it is re-enabled (Actions tab).

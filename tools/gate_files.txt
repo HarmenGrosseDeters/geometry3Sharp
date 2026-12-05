@@ -5,7 +5,7 @@
 
 # --- the check itself
 tools/gate_files.txt | this list
-tools/gate_check.py | the script that applies this list
+tools/gate_check.py | the glob rules and parser of this list (used by tools/review_triggers.py)
 tools/test_gate_check.py | the tests of that script
 .github/** | workflows (what runs, with which thresholds, on which triggers), composite actions, CODEOWNERS
 .github/copilot-instructions.md | agent instructions (bind agents like CLAUDE.md)

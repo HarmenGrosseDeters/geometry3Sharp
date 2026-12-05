@@ -160,6 +160,16 @@ class RealChecklist(unittest.TestCase):
         self.assertNotIn("13", self.hits(diff("mesh_ops/A.cs", "x")))
         self.assertNotIn("13", self.hits(diff("docs/guides/meshing-2d-and-tet.md", "x")))
 
+    def test_broken_gate_list_still_names_the_class(self):
+        old = r.gate_check.GATE_FILES
+        try:
+            r.gate_check.load_gates.__defaults__ = (os.path.join(ROOT, "no-such-gate-list.txt"),)
+            hits, _ = r.review_classes(diff("mesh_ops/A.cs", "x"), "## 13. Gates\n<!-- trigger: gates -->\n")
+            self.assertEqual([c[0] for c, _ in hits], ["13"])
+            self.assertIn("unreadable", hits[0][1])
+        finally:
+            r.gate_check.load_gates.__defaults__ = (old,)
+
     def test_gate_trigger_parses(self):
         cs = r.parse_checklist("## 13. Gates\n<!-- trigger: gates -->\n")
         self.assertTrue(cs[0][7])

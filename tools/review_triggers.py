@@ -113,7 +113,11 @@ def matches(cls, paths, added, removed, lib):
     if always:
         return "always"
     if gates:
-        hits = gate_check.find_hits(gate_check.load_gates(), paths)
+        try:
+            gate_list = gate_check.load_gates()
+        except (OSError, ValueError) as e:  # a broken list still names the class (this helper exits 0)
+            return "gate list unreadable: %s" % e
+        hits = gate_check.find_hits(gate_list, paths)
         if hits:
             return "gate file %s (%s)" % (hits[0][0], hits[0][2][:60])
     for g in globs:
