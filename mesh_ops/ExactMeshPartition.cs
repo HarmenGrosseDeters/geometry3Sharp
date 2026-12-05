@@ -814,18 +814,21 @@ namespace g3
                         return false; // Cancelled
 
                     if (escClean) {
-                        if (!build_complex_output(escSnap.SheetKeys, escPos, escTris, escSheets, escProv))
-                            return false;
-                        AbsorbedCells = absorbedList.ToArray();
-                        SharedThreeWitnesses = new SharedThreeWitness[0];
-                        RoundingClean = true;
-                        Counts["partition_sheets"] = escSnap.SheetKeys.Count;
-                        Counts["partition_triangles"] = Complex.TriangleCount;
-                        Counts["partition_vertices"] = Complex.VertexCount;
-                        Counts["partition_absorbed_cells"] = absorbedList.Count;
-                        Counts["partition_coupled_escalations"] = 1;
-                        Status = PartitionStatus.Success;
-                        return true;
+                        if (build_complex_output(escSnap.SheetKeys, escPos, escTris, escSheets, escProv,
+                                setFailureState: false, forceFailForTest: ForceEscalationBuildFailureForTest)) {
+                            AbsorbedCells = absorbedList.ToArray();
+                            SharedThreeWitnesses = new SharedThreeWitness[0];
+                            RoundingClean = true;
+                            Counts["partition_sheets"] = escSnap.SheetKeys.Count;
+                            Counts["partition_triangles"] = Complex.TriangleCount;
+                            Counts["partition_vertices"] = Complex.VertexCount;
+                            Counts["partition_absorbed_cells"] = absorbedList.Count;
+                            Counts["partition_coupled_escalations"] = 1;
+                            Status = PartitionStatus.Success;
+                            return true;
+                        }
+                        // S4: If building the escalated NTMesh3 fails (e.g. valence limit), fall back to the intact
+                        // baseline outputs, witnesses, ExactMaterialVolumes, and OccupancyMaskOfMaterial below.
                     }
 
                     lastInvertedMaterials = savedInvMats;
@@ -3418,7 +3421,9 @@ namespace g3
             return a.z.CompareTo(b.z);
         }
 
-        bool build_complex_output(List<Index2i> sheetKeys, Vector3d[] pos, Index3i[] tris, int[] sheets, TriangleProvenance[] prov)
+        bool build_complex_output(
+            List<Index2i> sheetKeys, Vector3d[] pos, Index3i[] tris, int[] sheets, TriangleProvenance[] prov,
+            bool setFailureState = true, bool forceFailForTest = false)
         {
             var complex = new NTMesh3();
             complex.EnableTriangleGroups(0);
@@ -3443,8 +3448,10 @@ namespace g3
             for (int i = 0; i < tris.Length; ++i) {
                 Index3i t = tris[i];
                 int tid = complex.AppendTriangle(gToC[t.a], gToC[t.b], gToC[t.c], sheets[i]);
-                if (tid < 0)
-                    return fail(PartitionStatus.RoundingNotClean, "NTMesh3 failed to append complex triangle (degenerate face or vertex valence limit exceeded)");
+                if (tid < 0 || forceFailForTest)
+                    return setFailureState
+                        ? fail(PartitionStatus.RoundingNotClean, "NTMesh3 failed to append complex triangle (degenerate face or vertex valence limit exceeded)")
+                        : false;
                 while (ifaceList.Count <= tid) ifaceList.Add(new Index2i(0, 0));
                 Index2i sk = sheetKeys[sheets[i]];
                 ifaceList[tid] = sk;

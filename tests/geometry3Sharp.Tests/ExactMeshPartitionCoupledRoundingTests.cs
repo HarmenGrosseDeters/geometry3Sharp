@@ -747,6 +747,285 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < boxTris.Length; ++i) sheets3.Add(0);
             for (int i = 0; i < 4; ++i) sheets3.Add(1);
             Assert.True(ExactMeshPartition.TestAuditCrossMaterialNesting(pos1.ToArray(), tris3.ToArray(), sheets3.ToArray(), sheetKeys));
+
+            // 4. S2 exact rational barycentre (inside by +1/3 ulp): slab m2 = [1, 1+u] x [0,10] x [0,10] has thickness 1 ulp.
+            //    Material 1 tet spans 4 shared corners (0, 3, 4, 6); double centroid (1 + 1 + (1+u)) * (1/3) rounds onto x = 1 (AtOrigin),
+            //    whereas exact rational barycentre x = 1 + u/3 lies strictly inside m2 -> MUST reject.
+            double u1 = UlpOf(1.0);
+            var slabVerts = new[] {
+                new Vector3d(1.0, 0, 0), new Vector3d(1.0 + u1, 0, 0), new Vector3d(1.0 + u1, 10, 0), new Vector3d(1.0, 10, 0),
+                new Vector3d(1.0, 0, 10), new Vector3d(1.0 + u1, 0, 10), new Vector3d(1.0 + u1, 10, 10), new Vector3d(1.0, 10, 10)
+            };
+            var tris4 = new List<Index3i>(boxTris) {
+                new Index3i(0, 4, 3), new Index3i(0, 3, 6), new Index3i(3, 4, 6), new Index3i(4, 0, 6)
+            };
+            var sheets4 = new List<int>();
+            for (int i = 0; i < boxTris.Length; ++i) sheets4.Add(0);
+            for (int i = 0; i < 4; ++i) sheets4.Add(1);
+            Assert.False(ExactMeshPartition.TestAuditCrossMaterialNesting(slabVerts, tris4.ToArray(), sheets4.ToArray(), sheetKeys));
+
+            // 5. S2 exact rational barycentre control (outside by -1/3 ulp): m2 has two disjoint boxes [1, 11]x[0,10]^2
+            //    and [1-2u, 1-u]x[2,3]^2; material 1 tet spans 4 shared vertices (0, 3, 4) on x=1 and (1-u, 2, 2) on x=1-u.
+            //    Double centroid rounds onto x = 1, whereas exact rational barycentre x = 1 - u/3 lies strictly in the 1-ulp gap -> MUST pass.
+            var gapVerts = new List<Vector3d> {
+                new Vector3d(1.0, 0, 0), new Vector3d(11.0, 0, 0), new Vector3d(11.0, 10, 0), new Vector3d(1.0, 10, 0),
+                new Vector3d(1.0, 0, 10), new Vector3d(11.0, 0, 10), new Vector3d(11.0, 10, 10), new Vector3d(1.0, 10, 10),
+                new Vector3d(1.0 - 2.0 * u1, 2, 2), new Vector3d(1.0 - u1, 2, 2), new Vector3d(1.0 - u1, 3, 2), new Vector3d(1.0 - 2.0 * u1, 3, 2),
+                new Vector3d(1.0 - 2.0 * u1, 2, 3), new Vector3d(1.0 - u1, 2, 3), new Vector3d(1.0 - u1, 3, 3), new Vector3d(1.0 - 2.0 * u1, 3, 3)
+            };
+            var tris5 = new List<Index3i>(boxTris);
+            for (int i = 0; i < boxTris.Length; ++i)
+                tris5.Add(new Index3i(boxTris[i].a + 8, boxTris[i].b + 8, boxTris[i].c + 8));
+            // Exterior tet using corners 0=(1,0,0), 3=(1,10,0), 4=(1,0,10) and 9=(1-u, 2, 2)
+            tris5.Add(new Index3i(0, 3, 4));
+            tris5.Add(new Index3i(0, 4, 9));
+            tris5.Add(new Index3i(4, 3, 9));
+            tris5.Add(new Index3i(3, 0, 9));
+            var sheets5 = new List<int>();
+            for (int i = 0; i < 2 * boxTris.Length; ++i) sheets5.Add(0);
+            for (int i = 0; i < 4; ++i) sheets5.Add(1);
+            Assert.True(ExactMeshPartition.TestAuditCrossMaterialNesting(gapVerts.ToArray(), tris5.ToArray(), sheets5.ToArray(), sheetKeys));
+        }
+
+        static void AssertFullBaselineEquality(ExactMeshPartition baseline, ExactMeshPartition actual, string label)
+        {
+            Assert.Equal(baseline.Status, actual.Status);
+            Assert.Equal(baseline.Error, actual.Error);
+            Assert.Equal(baseline.RoundingClean, actual.RoundingClean);
+            Assert.Equal(baseline.SharedThreeWitnesses.Count, actual.SharedThreeWitnesses.Count);
+            for (int i = 0; i < baseline.SharedThreeWitnesses.Count; ++i) {
+                var wa = baseline.SharedThreeWitnesses[i];
+                var wb = actual.SharedThreeWitnesses[i];
+                Assert.Equal(wa.SheetA, wb.SheetA);
+                Assert.Equal(wa.SheetB, wb.SheetB);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wa.A.x), BitConverter.DoubleToInt64Bits(wb.A.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wa.A.y), BitConverter.DoubleToInt64Bits(wb.A.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wa.A.z), BitConverter.DoubleToInt64Bits(wb.A.z));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wa.B.x), BitConverter.DoubleToInt64Bits(wb.B.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wa.B.y), BitConverter.DoubleToInt64Bits(wb.B.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wa.B.z), BitConverter.DoubleToInt64Bits(wb.B.z));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wa.C.x), BitConverter.DoubleToInt64Bits(wb.C.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wa.C.y), BitConverter.DoubleToInt64Bits(wb.C.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(wa.C.z), BitConverter.DoubleToInt64Bits(wb.C.z));
+            }
+            Assert.Equal(baseline.ExactMaterialVolumes.Count, actual.ExactMaterialVolumes.Count);
+            foreach (var kv in baseline.ExactMaterialVolumes) {
+                Assert.True(actual.ExactMaterialVolumes.TryGetValue(kv.Key, out var av), $"{label}: missing ExactMaterialVolumes[{kv.Key}]");
+                Assert.Equal(BitConverter.DoubleToInt64Bits(kv.Value.Lo), BitConverter.DoubleToInt64Bits(av.Lo));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(kv.Value.Hi), BitConverter.DoubleToInt64Bits(av.Hi));
+            }
+            Assert.Equal(baseline.OccupancyMaskOfMaterial.Count, actual.OccupancyMaskOfMaterial.Count);
+            foreach (var kv in baseline.OccupancyMaskOfMaterial) {
+                Assert.True(actual.OccupancyMaskOfMaterial.TryGetValue(kv.Key, out var am), $"{label}: missing OccupancyMask[{kv.Key}]");
+                Assert.Equal(kv.Value, am);
+            }
+            if (baseline.ResultProvenance == null) {
+                Assert.Null(actual.ResultProvenance);
+            } else {
+                Assert.NotNull(actual.ResultProvenance);
+                Assert.Equal(baseline.ResultProvenance.Length, actual.ResultProvenance.Length);
+                for (int i = 0; i < baseline.ResultProvenance.Length; ++i) {
+                    Assert.Equal(baseline.ResultProvenance[i].MeshIndex, actual.ResultProvenance[i].MeshIndex);
+                    Assert.Equal(baseline.ResultProvenance[i].SourceTriangle, actual.ResultProvenance[i].SourceTriangle);
+                    Assert.Equal(baseline.ResultProvenance[i].Reversed, actual.ResultProvenance[i].Reversed);
+                }
+            }
+            foreach (var kv in baseline.Counts) {
+                if (kv.Key.StartsWith("partition_coupled_", StringComparison.Ordinal)) continue;
+                Assert.True(actual.Counts.TryGetValue(kv.Key, out long av), $"{label}: missing count {kv.Key}");
+                Assert.Equal(kv.Value, av);
+            }
+            AssertBitIdenticalPartitions(baseline, actual, label);
+        }
+
+        [Fact]
+        public void EscalationBuildFailure_FallsBackToIntactBaselineOutputs()
+        {
+            // S4: If build_complex_output fails on a certified escalated complex, Compute() must NOT return false or
+            // wipe ExactMaterialVolumes / Error; with StrictRounding=false it falls back to the bit-identical baseline Success output.
+            var inputs = MakeB1CanonicalFixture();
+
+            // Control: verify this exact configuration actually reaches escClean == true when build succeeds.
+            var cleanControl = new ExactMeshPartition(inputs) {
+                Rule = PartitionMaterialRule.HighestIndexWins,
+                SafeRounding = true,
+                AbsorbThinCells = false,
+                StrictRounding = false,
+                TrackFaceProvenance = true,
+                EnableCoupledEscalation = true
+            };
+            Assert.True(cleanControl.Compute(), cleanControl.Error);
+            Assert.True(cleanControl.RoundingClean);
+            Assert.Equal(1L, cleanControl.Counts["partition_coupled_escalations"]);
+
+            var baseline = new ExactMeshPartition(inputs) {
+                Rule = PartitionMaterialRule.HighestIndexWins,
+                SafeRounding = true,
+                AbsorbThinCells = false,
+                StrictRounding = false,
+                TrackFaceProvenance = true,
+                EnableCoupledEscalation = false
+            };
+            Assert.True(baseline.Compute(), baseline.Error);
+            Assert.False(baseline.RoundingClean);
+            Assert.NotEmpty(baseline.ExactMaterialVolumes);
+
+            var buildFail = new ExactMeshPartition(inputs) {
+                Rule = PartitionMaterialRule.HighestIndexWins,
+                SafeRounding = true,
+                AbsorbThinCells = false,
+                StrictRounding = false,
+                TrackFaceProvenance = true,
+                EnableCoupledEscalation = true,
+                ForceEscalationBuildFailureForTest = true
+            };
+            Assert.True(buildFail.Compute(), buildFail.Error);
+            Assert.Equal(PartitionStatus.Success, buildFail.Status);
+            Assert.False(buildFail.RoundingClean);
+            Assert.False(buildFail.Counts.ContainsKey("partition_coupled_escalations"));
+            AssertFullBaselineEquality(baseline, buildFail, "S4_BuildFailureFallback");
+        }
+
+        [Fact]
+        public void CollapseVolumeGate_RejectsShellInvertingCollapse()
+        {
+            // M11 killer: an octahedron lobe (6V = +2.02 -> +2.00 after collapsing sliver edge 3-0 of length 0.01)
+            // plus a distant inverted lobe (6V = -2.01) in the same shell (initial 6V = +0.01 > 0).
+            // All pre-volume checks (WithinBounds, per-sheet link condition, afterDeg < beforeDeg, no SI, swept-tet)
+            // pass; ONLY ShellCollapseKeepsVolume rejects the inversion (6V -> -0.01 < 0).
+            Index3i[] MakeShellTris() => new[] {
+                // Lobe A (octahedron around [0,1]^2 x [-1,1], sliver tris at index 3 and 7)
+                new Index3i(0, 1, 5), new Index3i(1, 2, 5), new Index3i(2, 3, 5), new Index3i(3, 0, 5),
+                new Index3i(1, 0, 4), new Index3i(2, 1, 4), new Index3i(3, 2, 4), new Index3i(0, 3, 4),
+                // Lobe B (distant inward-oriented tetrahedron at x in [50, 51])
+                new Index3i(6, 7, 8), new Index3i(6, 8, 9), new Index3i(8, 7, 9), new Index3i(7, 6, 9)
+            };
+            Vector3d[] MakePos(double z9) => new[] {
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 0.01, 0),
+                new Vector3d(0.5, 0.5, -1.0), new Vector3d(0.5, 0.5, 1.0),
+                new Vector3d(50, 0, 0), new Vector3d(51, 0, 0), new Vector3d(50, 1, 0), new Vector3d(50, 0, z9)
+            };
+            var tris = MakeShellTris();
+            var sheets = new int[tris.Length];
+            var sheetKeys = new List<Index2i> { new Index2i(1, 0) };
+            var part = new ExactMeshPartition(Array.Empty<DMesh3>()) { RoundingMaxDisplacement = 1e-4 };
+
+            // Control: z9 = 1.99 => 6V drops +0.03 -> +0.01 > 0 => collapse MUST succeed.
+            Assert.True(part.TestTryCollapse(MakePos(1.99), tris, sheets, sheetKeys, dtIdx: 3, shellMatId: 1, expectedSign: 1, compDiag: 2e5));
+
+            // Inversion case: z9 = 2.01 => 6V flips +0.01 -> -0.01 < 0 => ShellCollapseKeepsVolume MUST reject.
+            Assert.False(part.TestTryCollapse(MakePos(2.01), tris, sheets, sheetKeys, dtIdx: 3, shellMatId: 1, expectedSign: 1, compDiag: 2e5));
+        }
+
+        static DMesh3[] MakeCurvedSandwichRepro(int edgeVertices)
+        {
+            Vector3d axis = new Vector3d(-0.52, 0.31, 0.79);
+            axis.Normalize();
+            Quaterniond q = Quaterniond.AxisAngleD(axis, 41.0);
+            Vector3d shift = new Vector3d(0.08, -0.12, 0.0);
+            Vector3d nTop = (q * Vector3d.AxisZ).Normalized;
+            Vector3d u = nTop.Cross(Vector3d.AxisX).Normalized;
+
+            double gap = 80.0 * UlpOf(3.0);
+            var boxBot = MakeRotatedBox(shift - nTop * 1.0, new Vector3d(3.0, 3.0, 1.0), q);
+            Quaterniond qTop = Quaterniond.AxisAngleD(u, 2e-12) * q;
+            var boxTop = MakeRotatedBox(shift + nTop * (1.0 + gap), new Vector3d(3.0, 3.0, 1.0), qTop);
+
+            var sph = new Sphere3Generator_NormalizedCube { Radius = 0.7, EdgeVertices = edgeVertices }.Generate().MakeDMesh();
+            MeshTransforms.Translate(sph, shift);
+            return new[] { sph, boxBot, boxTop };
+        }
+
+        [Fact]
+        public void B1_CurvedSandwichWorkCount_IncrementalVolumeAndGlobalCapsBounded()
+        {
+            // B1 Class 10 work-count scaling test (reproducer from #2148 review):
+            // Family C sandwich with gap = 80 ulp(3) and Sphere3Generator_NormalizedCube(R=0.7) at growing resolutions.
+            // Verifies global joint-probe and collapse-attempt caps AND O(deg) incremental shell volume work
+            // (shell_vol_tris grows far slower than O(N * probes) when mesh triangle count more than doubles).
+            int[] sizes = { 7, 10 };
+            long[] volTris = new long[sizes.Length];
+            int[] inputTris = new int[sizes.Length];
+
+            for (int i = 0; i < sizes.Length; ++i) {
+                var inputs = MakeCurvedSandwichRepro(sizes[i]);
+                inputTris[i] = inputs[0].TriangleCount + inputs[1].TriangleCount + inputs[2].TriangleCount;
+                var part = new ExactMeshPartition(inputs) {
+                    Rule = PartitionMaterialRule.HighestIndexWins,
+                    SafeRounding = true,
+                    AbsorbThinCells = true,
+                    StrictRounding = true
+                };
+                Assert.False(part.Compute());
+                Assert.Equal(PartitionStatus.RoundingNotClean, part.Status);
+                Assert.True(part.Counts.TryGetValue("partition_coupled_joint_probes", out long probes) && probes > 0 && probes <= 131072,
+                    $"ev={sizes[i]}: expected 0 < probes <= 131072, got {probes}");
+                Assert.True(part.Counts.TryGetValue("partition_coupled_collapse_attempts", out long cAtt) && cAtt <= 4096,
+                    $"ev={sizes[i]}: expected collapse_attempts <= 4096, got {cAtt}");
+                Assert.True(part.Counts.TryGetValue("partition_coupled_shell_vol_tris", out long vt) && vt > 0,
+                    $"ev={sizes[i]}: expected shell_vol_tris > 0, got {vt}");
+                // Incremental O(deg) volume updates evaluate < 16 shell triangles per probe on average,
+                // whereas O(|shell|) full recomputation would evaluate >= inputTris * probes (~10^8).
+                Assert.True(vt < 16L * (probes + cAtt + inputTris[i]),
+                    $"ev={sizes[i]}: shell_vol_tris={vt} exceeded O(deg) incremental bound for probes={probes}, cAtt={cAtt}, inputTris={inputTris[i]}");
+                volTris[i] = vt;
+            }
+
+            // Input triangles more than double (468 -> 996, 2.13x), while incremental shell_vol_tris stays nearly flat (< 1.5x).
+            Assert.True(inputTris[1] > 2 * inputTris[0], $"Expected >2x triangle growth, got {inputTris[0]} -> {inputTris[1]}");
+            Assert.True(volTris[1] * 2L < volTris[0] * 3L,
+                $"Expected sub-linear incremental shell volume work (< 1.5x), got {volTris[0]} -> {volTris[1]}");
+        }
+
+        [Theory]
+        [InlineData(false, false, false)]
+        [InlineData(false, true, true)]
+        [InlineData(true, false, true)]
+        [InlineData(true, true, false)]
+        public void PublicOptOut_AndFailingEscalation_PreserveBaselineOutputsBitIdentically(
+            bool strictRounding, bool absorbThinCells, bool trackProvenance)
+        {
+            // S3 + S5 + M4: On a genuinely failing scene (curved sandwich ev=7, gap=80 ulp), verify:
+            //  1) Public EnableCoupledEscalation = false disables escalation completely (no partition_coupled_* counts or phase timer).
+            //  2) Default EnableCoupledEscalation = true runs escalation, records diagnostic partition_coupled_* work counts
+            //     and coupled_escalation phase timer, and on non-certification preserves Status, Error, RoundingClean,
+            //     SharedThreeWitnesses, AbsorbedCells, Complex, InterfaceMaterials, ResultProvenance, MaterialIds,
+            //     ExactMaterialVolumes, OccupancyMaskOfMaterial, and all baseline Counts bit-identically to the opt-out baseline.
+            var inputs = MakeCurvedSandwichRepro(7);
+
+            var optOut = new ExactMeshPartition(inputs) {
+                Rule = PartitionMaterialRule.HighestIndexWins,
+                SafeRounding = true,
+                StrictRounding = strictRounding,
+                AbsorbThinCells = absorbThinCells,
+                TrackFaceProvenance = trackProvenance,
+                EnableCoupledEscalation = false
+            };
+            bool okOff = optOut.Compute();
+            Assert.Equal(!strictRounding, okOff);
+            Assert.False(optOut.RoundingClean);
+            foreach (var k in optOut.Counts.Keys)
+                Assert.False(k.StartsWith("partition_coupled_", StringComparison.Ordinal), $"Unexpected coupled count {k} when opt-out");
+            Assert.False(optOut.PhaseMilliseconds.ContainsKey("coupled_escalation"));
+
+            var escalated = new ExactMeshPartition(inputs) {
+                Rule = PartitionMaterialRule.HighestIndexWins,
+                SafeRounding = true,
+                StrictRounding = strictRounding,
+                AbsorbThinCells = absorbThinCells,
+                TrackFaceProvenance = trackProvenance
+            };
+            Assert.True(escalated.EnableCoupledEscalation);
+            bool okOn = escalated.Compute();
+            Assert.Equal(okOff, okOn);
+            Assert.False(escalated.RoundingClean);
+            Assert.False(escalated.Counts.ContainsKey("partition_coupled_escalations"));
+            Assert.True(escalated.Counts.TryGetValue("partition_coupled_joint_probes", out long probes) && probes > 0,
+                $"Expected escalation to run and record probes > 0, got {probes}");
+            Assert.True(escalated.PhaseMilliseconds.ContainsKey("coupled_escalation"));
+
+            AssertFullBaselineEquality(optOut, escalated, $"S3S5_strict={strictRounding}_abs={absorbThinCells}_prov={trackProvenance}");
         }
     }
 }
+
