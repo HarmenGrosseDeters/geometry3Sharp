@@ -3145,5 +3145,328 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, st);
             Assert.Contains("below", msg);
         }
+
+        static DMesh3 MakeCylinderZ(double cx, double cy, double z0, double z1, double apothem, int slices)
+        {
+            double radius = apothem / Math.Cos(Math.PI / slices);
+            var m = new DMesh3();
+            int[] bot = new int[slices];
+            int[] top = new int[slices];
+            for (int i = 0; i < slices; ++i) {
+                double ang = (2.0 * Math.PI * i) / slices;
+                double x = cx + radius * Math.Cos(ang);
+                double y = cy + radius * Math.Sin(ang);
+                bot[i] = m.AppendVertex(new Vector3d(x, y, z0));
+                top[i] = m.AppendVertex(new Vector3d(x, y, z1));
+            }
+            int vBot = m.AppendVertex(new Vector3d(cx, cy, z0));
+            int vTop = m.AppendVertex(new Vector3d(cx, cy, z1));
+            for (int i = 0; i < slices; ++i) {
+                int j = (i + 1) % slices;
+                m.AppendTriangle(bot[i], bot[j], top[j]);
+                m.AppendTriangle(bot[i], top[j], top[i]);
+                m.AppendTriangle(vBot, bot[j], bot[i]);
+                m.AppendTriangle(vTop, top[i], top[j]);
+            }
+            return m;
+        }
+
+        [Fact]
+        public void CoplanarSimplify_BoxAndCylinder32_MeetsIssue2080Targets()
+        {
+            // 1. Box [-10,10]x[-10,10]x[0,12], d = 0.05, Outward: must reach exactly 12 triangles (was 228).
+            DMesh3 box = Box(new Vector3d(-10, -10, 0), new Vector3d(10, 10, 12));
+            var boxRaw = new MeshMiteredOffset {
+                Mesh = box,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.05,
+                SimplifyFlatRegions = false
+            };
+            Assert.True(boxRaw.Compute(), boxRaw.Error);
+            AssertClean(boxRaw.Result, "box raw");
+            Assert.True(boxRaw.Result.TriangleCount > 100, $"expected bloated pre-#2080 box, got {boxRaw.Result.TriangleCount}");
+
+            var boxClean = new MeshMiteredOffset {
+                Mesh = box,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.05
+            };
+            Assert.True(boxClean.Compute(), boxClean.Error);
+            AssertClean(boxClean.Result, "box simplified");
+            Assert.Equal(12, boxClean.Result.TriangleCount);
+            Assert.Equal(8, boxClean.Result.VertexCount);
+            Assert.True(boxClean.SimplifyVerticesRemoved > 0);
+            Assert.False(boxClean.SimplifyReverted);
+            Assert.Equal(20.1 * 20.1 * 12.1, Volume(boxClean.Result), 6);
+
+            // 2. 32-slice cylinder, d = 0.10, Outward: must be within 1.2x of Inward (124 tris => <= 148 tris; was 2236).
+            DMesh3 cyl32 = MakeCylinderZ(0, 0, -2, 14, 5.0, 32);
+            var cylIn = new MeshMiteredOffset {
+                Mesh = cyl32,
+                Mode = MeshMiteredOffset.OffsetModes.Inward,
+                Distance = 0.10
+            };
+            Assert.True(cylIn.Compute(), cylIn.Error);
+            AssertClean(cylIn.Result, "cyl32 inward");
+
+            var cylRaw = new MeshMiteredOffset {
+                Mesh = cyl32,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.10,
+                SimplifyFlatRegions = false
+            };
+            Assert.True(cylRaw.Compute(), cylRaw.Error);
+            AssertClean(cylRaw.Result, "cyl32 raw");
+            Assert.True(cylRaw.Result.TriangleCount > 1500, $"expected bloated pre-#2080 cyl32, got {cylRaw.Result.TriangleCount}");
+
+            var cylClean = new MeshMiteredOffset {
+                Mesh = cyl32,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.10
+            };
+            Assert.True(cylClean.Compute(), cylClean.Error);
+            AssertClean(cylClean.Result, "cyl32 simplified");
+            int maxAllowedCyl32 = (int)Math.Floor(1.2 * cylIn.Result.TriangleCount);
+            output.WriteLine($"Box Outward: {boxRaw.Result.TriangleCount} -> {boxClean.Result.TriangleCount} tris | Cyl32 Inward={cylIn.Result.TriangleCount}, Outward: {cylRaw.Result.TriangleCount} -> {cylClean.Result.TriangleCount} tris (limit <= {maxAllowedCyl32})");
+            Assert.True(cylClean.Result.TriangleCount <= maxAllowedCyl32,
+                $"expected Cyl32 Outward <= {maxAllowedCyl32} tris (1.2x of Inward {cylIn.Result.TriangleCount}), got {cylClean.Result.TriangleCount}");
+            Assert.True(cylClean.SimplifyVerticesRemoved > 0);
+            Assert.False(cylClean.SimplifyReverted);
+            Assert.Equal(Volume(cylRaw.Result), Volume(cylClean.Result), 6);
+
+            // 3. Rotated box Outward also reaches 12 triangles.
+            DMesh3 rotBox = Invariance.Transformed(box, Similarity.Rotated);
+            var rotClean = new MeshMiteredOffset {
+                Mesh = rotBox,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.05
+            };
+            Assert.True(rotClean.Compute(), rotClean.Error);
+            AssertClean(rotClean.Result, "rotated box simplified");
+            Assert.Equal(12, rotClean.Result.TriangleCount);
+            Assert.Equal(20.1 * 20.1 * 12.1, Volume(rotClean.Result), 5);
+
+            // 4. Non-convex L-shape (Outward and general-path Inward) and DoubleSided OpenLBracket simplify cleanly.
+            DMesh3 lshape = LShapeSolid();
+            var lRaw = new MeshMiteredOffset { Mesh = lshape, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.5, SimplifyFlatRegions = false };
+            var lClean = new MeshMiteredOffset { Mesh = lshape, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.5 };
+            Assert.True(lRaw.Compute(), lRaw.Error);
+            Assert.True(lClean.Compute(), lClean.Error);
+            AssertClean(lClean.Result, "L-shape outward simplified");
+            Assert.Equal(480.0, Volume(lClean.Result), 6);
+            Assert.False(lClean.SimplifyReverted);
+            Assert.True(lClean.Result.TriangleCount < lRaw.Result.TriangleCount / 4,
+                $"expected L-shape outward reduction: raw={lRaw.Result.TriangleCount}, clean={lClean.Result.TriangleCount}");
+
+            var lInRaw = new MeshMiteredOffset { Mesh = lshape, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.5, SimplifyFlatRegions = false };
+            var lInClean = new MeshMiteredOffset { Mesh = lshape, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.5 };
+            Assert.True(lInRaw.Compute(), lInRaw.Error);
+            Assert.True(lInClean.Compute(), lInClean.Error);
+            Assert.False(lInClean.UsedConvexInset);
+            AssertClean(lInClean.Result, "L-shape inward simplified");
+            Assert.Equal(168.0, Volume(lInClean.Result), 6);
+            Assert.False(lInClean.SimplifyReverted);
+            Assert.True(lInClean.Result.TriangleCount <= lInRaw.Result.TriangleCount,
+                $"expected L-shape inward no bloat: raw={lInRaw.Result.TriangleCount}, clean={lInClean.Result.TriangleCount}");
+            output.WriteLine($"L-shape Outward: {lRaw.Result.TriangleCount} -> {lClean.Result.TriangleCount} tris | Inward: {lInRaw.Result.TriangleCount} -> {lInClean.Result.TriangleCount} tris");
+
+            DMesh3 bracket = OpenLBracket(2.0, 1.0, 2.0);
+            var bRaw = new MeshMiteredOffset { Mesh = bracket, Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.1, SimplifyFlatRegions = false };
+            var bClean = new MeshMiteredOffset { Mesh = bracket, Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.1 };
+            Assert.True(bRaw.Compute(), bRaw.Error);
+            Assert.True(bClean.Compute(), bClean.Error);
+            AssertClean(bClean.Result, "OpenLBracket double-sided simplified");
+            Assert.Equal(0.80, Volume(bClean.Result), 7);
+            Assert.True(bClean.Result.TriangleCount < bRaw.Result.TriangleCount / 2,
+                $"expected bracket reduction: raw={bRaw.Result.TriangleCount}, clean={bClean.Result.TriangleCount}");
+            output.WriteLine($"OpenLBracket DoubleSided: {bRaw.Result.TriangleCount} -> {bClean.Result.TriangleCount} tris");
+        }
+
+        [Fact]
+        public void CoplanarSimplify_TouchingSolidsAndCurvedCylinder_PreservesSeamsAndFacets()
+        {
+            // 1. Two cubes touching along a shared edge (#1956): Outward stays clean and exact.
+            DMesh3 touchingEdge = Box(Vector3d.Zero, Vector3d.One);
+            new MeshEditor(touchingEdge).AppendMesh(Box(new Vector3d(1, 1, 0), new Vector3d(2, 2, 1)));
+            var touchOutRaw = new MeshMiteredOffset { Mesh = touchingEdge, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, SimplifyFlatRegions = false };
+            var touchOut = new MeshMiteredOffset { Mesh = touchingEdge, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1 };
+            Assert.True(touchOutRaw.Compute(), touchOutRaw.Error);
+            Assert.True(touchOut.Compute(), touchOut.Error);
+            AssertClean(touchOut.Result, "touching edge outward");
+            Assert.False(touchOut.SimplifyReverted);
+            Assert.Equal(Volume(touchOutRaw.Result), Volume(touchOut.Result), 6);
+            Assert.True(touchOut.Result.TriangleCount < touchOutRaw.Result.TriangleCount / 4,
+                $"expected touching-edge reduction: raw={touchOutRaw.Result.TriangleCount}, clean={touchOut.Result.TriangleCount}");
+
+            // 2. Two boxes separated by exact 2*d = 0.5 ([0,1]^3 and [1.5,2.5]^2x[0,1], d=0.25) so their outward offsets
+            //    meet along the exact shared edge x=1.25, y=1.25 (Contacts > 0).
+            DMesh3 contactPair = Box(Vector3d.Zero, Vector3d.One);
+            new MeshEditor(contactPair).AppendMesh(Box(new Vector3d(1.5, 1.5, 0), new Vector3d(2.5, 2.5, 1)));
+            var contactRaw = new MeshMiteredOffset { Mesh = contactPair, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.25, SimplifyFlatRegions = false };
+            var contactClean = new MeshMiteredOffset { Mesh = contactPair, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.25 };
+            Assert.True(contactRaw.Compute(), contactRaw.Error);
+            Assert.True(contactClean.Compute(), contactClean.Error);
+            Assert.True(contactClean.RoundingClean);
+            Assert.False(contactClean.SimplifyReverted);
+            Assert.True(contactClean.Contacts > 0, "expected preserved exact touching contacts");
+            Assert.Equal(contactRaw.Contacts, contactClean.Contacts);
+            Assert.True(contactClean.Result.TriangleCount < contactRaw.Result.TriangleCount / 4,
+                $"expected contact-pair reduction without rollback: raw={contactRaw.Result.TriangleCount}, clean={contactClean.Result.TriangleCount}");
+            Assert.Equal(Volume(contactRaw.Result), Volume(contactClean.Result), 6);
+            string reason = MeshRobustRepair.NotCleanReason(contactClean.Result, checkSelfIntersections: true);
+            Assert.True(reason == "" || MeshMiteredOffset.is_pure_contacts_only(contactClean.Result, reason),
+                "unexpected cleanliness failure on contact pair: " + reason);
+
+            // 3. 48-slice cylinder: genuine 7.5-degree dihedral creases must NEVER be flattened.
+            DMesh3 cyl48 = MakeCylinderZ(0, 0, 0, 10, 5.0, 48);
+            var cyl48Clean = new MeshMiteredOffset { Mesh = cyl48, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1 };
+            Assert.True(cyl48Clean.Compute(), cyl48Clean.Error);
+            AssertClean(cyl48Clean.Result, "cyl48 outward");
+            // A 48-gon prism requires at least 48*2 + 46 + 46 = 188 triangles; losing any facet would drop below 188.
+            Assert.True(cyl48Clean.Result.TriangleCount >= 188,
+                $"expected >= 188 tris for 48-gon prism (no lost facets), got {cyl48Clean.Result.TriangleCount}");
+            Assert.True(cyl48Clean.Result.TriangleCount <= 220,
+                $"expected <= 220 tris after simplification, got {cyl48Clean.Result.TriangleCount}");
+            double expectedVol48 = 10.2 * 48 * Math.Tan(Math.PI / 48) * 5.1 * 5.1;
+            Assert.Equal(expectedVol48, Volume(cyl48Clean.Result), 4);
+        }
+
+        [Fact]
+        public void CoplanarSimplify_RollbackGuard_BudgetCap_Reuse_And_Determinism()
+        {
+            DMesh3 box = Box(new Vector3d(-10, -10, 0), new Vector3d(10, 10, 12));
+
+            // 1. Fail-closed rollback when candidate is corrupted:
+            //    (a) open mesh (fails IsWindingClosed),
+            //    (b) volume-corrupted mesh (fails VolumeArea check),
+            //    (c) volume-preserving rigid translation (passes closed/clean/volume, caught by verify_result_distances_core).
+            var openHook = new MeshMiteredOffset {
+                Mesh = box,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.05,
+                SimplifyResultHook = m => {
+                    var bad = new DMesh3(m);
+                    bad.RemoveTriangle(bad.TriangleIndices().First(), bRemoveIsolatedVertices: false, bPreserveManifold: false);
+                    return bad;
+                }
+            };
+            Assert.True(openHook.Compute(), openHook.Error);
+            Assert.True(openHook.SimplifyReverted);
+            Assert.Equal(0, openHook.SimplifyVerticesRemoved);
+            AssertClean(openHook.Result, "reverted open candidate");
+            Assert.True(openHook.Result.TriangleCount > 100);
+
+            var badVolHook = new MeshMiteredOffset {
+                Mesh = box,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.05,
+                SimplifyResultHook = m => {
+                    var bad = new DMesh3(m);
+                    int v0 = bad.VertexIndices().First();
+                    bad.SetVertex(v0, bad.GetVertex(v0) + new Vector3d(10.0, 0, 0));
+                    return bad;
+                }
+            };
+            Assert.True(badVolHook.Compute(), badVolHook.Error);
+            Assert.True(badVolHook.SimplifyReverted);
+            AssertClean(badVolHook.Result, "reverted bad-volume candidate");
+
+            var badDistHook = new MeshMiteredOffset {
+                Mesh = box,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.05,
+                SimplifyResultHook = m => {
+                    var shifted = new DMesh3(m);
+                    foreach (int vid in shifted.VertexIndices())
+                        shifted.SetVertex(vid, shifted.GetVertex(vid) + new Vector3d(0.05, 0, 0));
+                    return shifted;
+                }
+            };
+            Assert.True(badDistHook.Compute(), badDistHook.Error);
+            Assert.True(badDistHook.SimplifyReverted);
+            AssertClean(badDistHook.Result, "reverted shifted-distance candidate");
+
+            // 2. Tight global work budget terminates strictly at the budget and leaves a clean mesh.
+            var tightBudget = new MeshMiteredOffset {
+                Mesh = box,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.05,
+                SimplifyWorkBudget = 16
+            };
+            Assert.True(tightBudget.Compute(), tightBudget.Error);
+            AssertClean(tightBudget.Result, "tight budget");
+            Assert.True(tightBudget.SimplifyWorkCount <= 16, $"budget overrun: {tightBudget.SimplifyWorkCount}");
+
+            // 3. Reuse across SimplifyFlatRegions true -> false -> true matches fresh runs bit-for-bit,
+            //    and 2^k scaling is bit-for-bit identical.
+            var reused = new MeshMiteredOffset { Mesh = box, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.05, SimplifyFlatRegions = true };
+            Assert.True(reused.Compute(), reused.Error);
+            DMesh3 firstSimplified = new DMesh3(reused.Result);
+            Assert.Equal(12, firstSimplified.TriangleCount);
+
+            reused.SimplifyFlatRegions = false;
+            Assert.True(reused.Compute(), reused.Error);
+            Assert.True(reused.Result.TriangleCount > 100);
+            Assert.Equal(0, reused.SimplifyVerticesRemoved);
+            Assert.Equal(0, reused.SimplifyWorkCount);
+
+            reused.SimplifyFlatRegions = true;
+            Assert.True(reused.Compute(), reused.Error);
+            Assert.Equal("", Invariance.Difference(firstSimplified, reused.Result));
+
+            foreach (Similarity sim in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
+                var scaled = new MeshMiteredOffset {
+                    Mesh = Invariance.Transformed(box, sim),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = sim.ApplyLength(0.05)
+                };
+                Assert.True(scaled.Compute(), sim.Name + ": " + scaled.Error);
+                Assert.Equal(12, scaled.Result.TriangleCount);
+                Assert.Equal("", Invariance.Difference(firstSimplified, Invariance.MappedBack(scaled.Result, sim)));
+            }
+
+            // 4. SafeRounding = false still simplifies cleanly.
+            var noSafe = new MeshMiteredOffset {
+                Mesh = box,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.05,
+                SafeRounding = false
+            };
+            Assert.True(noSafe.Compute(), noSafe.Error);
+            Assert.Equal(12, noSafe.Result.TriangleCount);
+            Assert.False(noSafe.RoundingClean);
+
+            // 5. Cancellation during simplification verification returns Cancelled cleanly.
+            using var cts = new CancellationTokenSource();
+            var cancelOp = new MeshMiteredOffset {
+                Mesh = box,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.05,
+                Cancellation = cts.Token,
+                SimplifyResultHook = m => { cts.Cancel(); return m; }
+            };
+            Assert.False(cancelOp.Compute());
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Cancelled, cancelOp.Status);
+        }
+
+        [Fact]
+        public void CoplanarSimplify_WorkScaling_LinearAcrossCylinderResolutions()
+        {
+            // Class 13 size-series work-count scaling across growing cylinder resolutions (8, 12, 16, 24 slices).
+            int[] sliceSeries = { 8, 12, 16, 24 };
+            double maxWorkPerRawTri = 0.0;
+            foreach (int slices in sliceSeries) {
+                DMesh3 cyl = MakeCylinderZ(0, 0, 0, 10, 5.0, slices);
+                var simp = new MeshMiteredOffset { Mesh = cyl, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1 };
+                Assert.True(simp.Compute(), $"slices={slices} simp: {simp.Error}");
+                AssertClean(simp.Result, $"slices={slices}");
+                Assert.Equal(4 * slices - 4, simp.Result.TriangleCount);
+                int rawTris = simp.Result.TriangleCount + 2 * simp.SimplifyVerticesRemoved;
+                double workPerTri = (double)simp.SimplifyWorkCount / Math.Max(1, rawTris);
+                maxWorkPerRawTri = Math.Max(maxWorkPerRawTri, workPerTri);
+                output.WriteLine($"Cyl({slices}): rawTris={rawTris}, simpTris={simp.Result.TriangleCount}, removed={simp.SimplifyVerticesRemoved}, work={simp.SimplifyWorkCount} ({workPerTri:F1}/rawTri)");
+            }
+            Assert.True(maxWorkPerRawTri < 32.0, $"expected linear work per raw triangle (< 32), got {maxWorkPerRawTri:F1}");
+        }
     }
 }
