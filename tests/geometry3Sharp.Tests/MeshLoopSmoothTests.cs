@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    public class MeshLoopSmoothTests
+    {
+        static (DMesh3 mesh, EdgeLoop loop) ZigZagCylinder(int slices = 12, double scale = 1.0)
+        {
+            DMesh3 m = new OpenCylinderGenerator() { BaseRadius = (float)scale, TopRadius = (float)scale, Height = (float)scale, Slices = slices }.Generate().MakeDMesh();
+            var loops = new MeshBoundaryLoops(m).Loops;
+            EdgeLoop top = loops.OrderByDescending(l => l.Vertices.Average(v => m.GetVertex(v).y)).First();
+            // Zig-zag the top loop vertically so smoothing produces a clear geometric change.
+            for (int i = 0; i < top.Vertices.Length; ++i) {
+                Vector3d p = m.GetVertex(top.Vertices[i]);
+                p.y += ((i % 2 == 0) ? 0.2 : -0.2) * scale;
+                m.SetVertex(top.Vertices[i], p);
+            }
+            return (m, top);
+        }
+
+        [Fact]
+        public void EmptyLoopAndReuseWithLongerLoop_DoNotCrash()
+        {
+            var (mSmall, lSmall) = ZigZagCylinder(6);
+            var emptyLoop = new EdgeLoop(mSmall, Array.Empty<int>(), Array.Empty<int>(), false);
+            var smoother = new MeshLoopSmooth(mSmall, emptyLoop) { Alpha = 0.5, Rounds = 5 };
+            Assert.NotEqual(ValidationStatus.Ok, smoother.Validate());
+            Assert.True(smoother.Smooth());
+
+            // Reuse the same MeshLoopSmooth instance with a longer loop (previously IndexOutOfRangeException).
+            var (mBig, lBig) = ZigZagCylinder(16);
+            smoother.Mesh = mBig;
+            smoother.Loop = lBig;
+            Assert.Equal(ValidationStatus.Ok, smoother.Validate());
+            Assert.True(smoother.Smooth());
+            Assert.True(mBig.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            Assert.All(lBig.Vertices, v => Assert.True(mBig.GetVertex(v).IsFinite));
+        }
+
+        [Fact]
+        public void NonFiniteAlphaOrNegativeRounds_ReturnsFalseWithoutModifyingVertices()
+        {
+            var (m, loop) = ZigZagCylinder(8);
+            Vector3d[] before = loop.Vertices.Select(v => m.GetVertex(v)).ToArray();
+
+            var sNaN = new MeshLoopSmooth(m, loop) { Alpha = double.NaN, Rounds = 5 };
+            Assert.False(sNaN.Smooth());
+            for (int i = 0; i < loop.Vertices.Length; ++i)
+                Assert.Equal(before[i], m.GetVertex(loop.Vertices[i]));
+
+            var sNeg = new MeshLoopSmooth(m, loop) { Alpha = 0.5, Rounds = -1 };
+            Assert.False(sNeg.Smooth());
+            for (int i = 0; i < loop.Vertices.Length; ++i)
+                Assert.Equal(before[i], m.GetVertex(loop.Vertices[i]));
+        }
+
+        [Fact]
+        public void NonFiniteVertex_DoesNotSpreadNaNToFiniteNeighbors()
+        {
+            var (m, loop) = ZigZagCylinder(10);
+            int badVid = loop.Vertices[0];
+            m.SetVertex(badVid, new Vector3d(double.NaN, 0, 0));
+
+            var smoother = new MeshLoopSmooth(m, loop) { Alpha = 0.5, Rounds = 10 };
+            Assert.True(smoother.Smooth());
+
+            Assert.True(double.IsNaN(m.GetVertex(badVid).x));
+            for (int i = 1; i < loop.Vertices.Length; ++i)
+                Assert.True(m.GetVertex(loop.Vertices[i]).IsFinite, $"NaN spread to loop vertex index {i}");
+        }
+
+        [Fact]
+        public void ExtremeHugeCoordinates_DoNotOverflowToInfinity()
+        {
+            double big = 1.0e308;
+            var (m, loop) = ZigZagCylinder(8, 1.0);
+            foreach (int vid in m.VertexIndices())
+                m.SetVertex(vid, m.GetVertex(vid) * (big * 0.5));
+
+            var smoother = new MeshLoopSmooth(m, loop) { Alpha = 0.5, Rounds = 5 };
+            Assert.True(smoother.Smooth());
+            Assert.All(loop.Vertices, v => Assert.True(m.GetVertex(v).IsFinite, $"overflowed vertex {v}: {m.GetVertex(v)}"));
+        }
+
+        [Fact]
+        public void StatefulProjectF_IsInvokedSeriallyInDeterministicOrder()
+        {
+            var (m, loop) = ZigZagCylinder(32);
+            var visited = new List<int>();
+            var smoother = new MeshLoopSmooth(m, loop) {
+                Alpha = 0.3,
+                Rounds = 3,
+                ProjectF = (pos, vid) => {
+                    // Non-thread-safe List<int>.Add would race/corrupt under parallel bake.
+                    visited.Add(vid);
+                    return pos;
+                }
+            };
+            Assert.True(smoother.Smooth());
+            Assert.Equal(3 * loop.Vertices.Length, visited.Count);
+            for (int round = 0; round < 3; ++round) {
+                for (int i = 0; i < loop.Vertices.Length; ++i)
+                    Assert.Equal(loop.Vertices[(i + 1) % loop.Vertices.Length], visited[round * loop.Vertices.Length + i]);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void AllSimilarities_PreserveSmoothedLoopPositions(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var (orig, origLoop) = ZigZagCylinder(12);
+            DMesh3 transformed = Invariance.Transformed(orig, s);
+            EdgeLoop tLoop = EdgeLoop.FromVertices(transformed, origLoop.Vertices);
+
+            Assert.True(new MeshLoopSmooth(orig, origLoop) { Alpha = 0.4, Rounds = 8 }.Smooth());
+            Assert.True(new MeshLoopSmooth(transformed, tLoop) { Alpha = 0.4, Rounds = 8 }.Smooth());
+
+            double tol = Math.Max(1e-12, 64 * s.Resolution(2.0));
+            foreach (int vid in origLoop.Vertices) {
+                Vector3d expected = s.Apply(orig.GetVertex(vid));
+                Vector3d actual = transformed.GetVertex(vid);
+                if (s.IsExact)
+                    Assert.Equal(expected, actual);
+                else
+                    Assert.True(s.Inverse(actual).Distance(orig.GetVertex(vid)) <= tol,
+                        $"{name} vid {vid} err={s.Inverse(actual).Distance(orig.GetVertex(vid))} tol={tol}");
+            }
+        }
+    }
+}
