@@ -551,14 +551,12 @@ namespace g3
         readonly struct CertEntryJob
         {
             public readonly int Plane;
-            public readonly int EntryIdx;
             public readonly PlaneMeshEntry Entry;
             public readonly bool SingleOnPlane;
 
-            public CertEntryJob(int plane, int entryIdx, PlaneMeshEntry entry, bool singleOnPlane)
+            public CertEntryJob(int plane, PlaneMeshEntry entry, bool singleOnPlane)
             {
                 Plane = plane;
-                EntryIdx = entryIdx;
                 Entry = entry;
                 SingleOnPlane = singleOnPlane;
             }
@@ -587,7 +585,12 @@ namespace g3
             public readonly List<int> ActiveA = new List<int>(8);
             public readonly List<int> ActiveB = new List<int>(8);
             public readonly List<LineSweepEvent> EvList = new List<LineSweepEvent>(32);
+            public LineSweepEvent[] EvArr;
+            public LineSweepEvent[] EvBuf;
         }
+
+        int stage5ParallelDispatches;
+        internal int Stage5ParallelDispatches { get { return UsedLinearCoplanarPairs ? stage5ParallelDispatches : 0; } }
 
         void certify_plane_entries_parallel(
             List<CertEntryJob> jobs,
@@ -630,6 +633,7 @@ namespace g3
                         isProxied[ti] = true;
                 }
                 CoplanarRegionIndex idx = CoplanarRegionIndex.TryBuild(this, emb, isProxied);
+                // Defensive fallback: TryBuild returns null only if all 8 randomized Seidel DAG attempts exceed the depth cap.
                 if (idx == null) {
                     for (int i = 0; i < tris.Count; ++i)
                         isProxied[tris[i]] = false;
@@ -638,9 +642,10 @@ namespace g3
                 results[j] = new CertEntryResult { Embedded = true, Isolated = false, Index = idx };
             }
 
-            if (jobs.Count >= 4)
+            if (jobs.Count >= 4) {
+                stage5ParallelDispatches++;
                 gParallel.ForRange(jobs.Count, run_one);
-            else {
+            } else {
                 for (int j = 0; j < jobs.Count; ++j)
                     run_one(j);
             }
@@ -655,7 +660,7 @@ namespace g3
             int[] triPlane,
             bool[] isProxied)
         {
-            const int ChunkSize = 32;
+            const int ChunkSize = 16;
             int n = walkTriPlane.Count;
             int nChunks = (n + ChunkSize - 1) / ChunkSize;
             var chunkResults = new WalkChunkResult[nChunks];
@@ -737,7 +742,9 @@ namespace g3
                         }
                     }
                 }
-                if (localPairs != null || localCuts != null || localExtraPts != null || localSelf != 0 || localExtraInter != 0) {
+                // Allocation-only elision: an empty chunk merges as a no-op (localSelf and localExtraInter imply Pairs or Cuts).
+                // Stryker disable once Statement
+                if (localPairs != null || localCuts != null || localExtraPts != null) {
                     chunkResults[c] = new WalkChunkResult {
                         Pairs = localPairs,
                         Cuts = localCuts,
@@ -748,12 +755,11 @@ namespace g3
                 }
             }
 
-            if (n >= 16)
+            if (nChunks > 1) {
+                stage5ParallelDispatches++;
                 gParallel.ForRange(nChunks, () => new CoplanarWalkScratch(), run_chunk);
-            else {
-                var scratch = new CoplanarWalkScratch();
-                for (int c = 0; c < nChunks; ++c)
-                    run_chunk(c, scratch);
+            } else {
+                run_chunk(0, new CoplanarWalkScratch());
             }
             return chunkResults;
         }
@@ -764,7 +770,7 @@ namespace g3
             List<PlaneMeshEntry>[] planeEntries,
             bool[] isProxied)
         {
-            const int ChunkSize = 32;
+            const int ChunkSize = 16;
             int n = walkPlanePlane.Count;
             int nChunks = (n + ChunkSize - 1) / ChunkSize;
             var chunkResults = new WalkChunkResult[nChunks];
@@ -852,16 +858,24 @@ namespace g3
                             evList.Add(new LineSweepEvent { PointId = ev.Vertex, Kind = 3, Index = cB });
                     }
 
-                    if (evList.Count < 2)
+                    int evCount = evList.Count;
+                    if (evCount < 2)
                         continue;
-                    LineSweepEvent[] evArr = evList.ToArray();
-                    merge_sort_line_events(evArr, new LineSweepEvent[evArr.Length], 0, evArr.Length, in d);
+                    if (ws.EvArr == null || ws.EvArr.Length < evCount) {
+                        int cap = Math.Max(evCount, ws.EvArr == null ? 32 : ws.EvArr.Length * 2);
+                        ws.EvArr = new LineSweepEvent[cap];
+                        ws.EvBuf = new LineSweepEvent[cap];
+                    }
+                    LineSweepEvent[] evArr = ws.EvArr;
+                    for (int j = 0; j < evCount; ++j)
+                        evArr[j] = evList[j];
+                    merge_sort_line_events(evArr, ws.EvBuf, 0, evCount, in d);
 
                     activeA.Clear();
                     activeB.Clear();
                     int lastPointA = -1, lastCountA = 0;
 
-                    for (int j = 0; j < evArr.Length; ++j) {
+                    for (int j = 0; j < evCount; ++j) {
                         LineSweepEvent ev = evArr[j];
                         switch (ev.Kind) {
                             case 0: {
@@ -957,7 +971,9 @@ namespace g3
                         }
                     }
                 }
-                if (localPairs != null || localCuts != null || localExtraPts != null || localSelf != 0 || localExtraInter != 0) {
+                // Allocation-only elision: an empty chunk merges as a no-op (localSelf implies Pairs or Cuts; localExtraInter can be non-zero alone on vertex-vertex touches).
+                // Stryker disable once Statement
+                if (localPairs != null || localCuts != null || localExtraPts != null || localExtraInter != 0) {
                     chunkResults[c] = new WalkChunkResult {
                         Pairs = localPairs,
                         Cuts = localCuts,
@@ -968,12 +984,11 @@ namespace g3
                 }
             }
 
-            if (n >= 16)
+            if (nChunks > 1) {
+                stage5ParallelDispatches++;
                 gParallel.ForRange(nChunks, () => new PlanePlaneWorkerScratch(), run_chunk);
-            else {
-                var ws = new PlanePlaneWorkerScratch();
-                for (int c = 0; c < nChunks; ++c)
-                    run_chunk(c, ws);
+            } else {
+                run_chunk(0, new PlanePlaneWorkerScratch());
             }
             return chunkResults;
         }
@@ -1140,6 +1155,7 @@ namespace g3
             out int extraIntersecting,
             out LinearCoplanarState state)
         {
+            stage5ParallelDispatches = 0;
             selfCount = 0;
             extraNeeded = null;
             extraPoints = null;
@@ -1372,7 +1388,7 @@ namespace g3
                     continue;
                 bool singleOnPlane = entries.Count == 1;
                 for (int ei = 0; ei < entries.Count; ++ei)
-                    certJobs.Add(new CertEntryJob(p, ei, entries[ei], singleOnPlane));
+                    certJobs.Add(new CertEntryJob(p, entries[ei], singleOnPlane));
             }
             var certResults = new CertEntryResult[certJobs.Count];
             certify_plane_entries_parallel(certJobs, certResults, planeRefs, boxes, localIdx, meshHasNeighbor, meshActiveTris, compParent, compSize, isProxied);
@@ -1966,7 +1982,7 @@ namespace g3
             List<int> nonEmbTris,
             bool[] triCertified)
         {
-            const int ChunkSize = 32;
+            const int ChunkSize = 16;
             int n = realSegs.Count;
             int nChunks = (n + ChunkSize - 1) / ChunkSize;
             var chunkResults = new PassChunkResult[nChunks];
@@ -2039,7 +2055,7 @@ namespace g3
                         certInputTree.Query(s.Box, certHits);
                         if (certHits.Count > 1) {
                             if (ws.CertHitsBuf == null || ws.CertHitsBuf.Length < certHits.Count)
-                                ws.CertHitsBuf = new int[certHits.Count];
+                                ws.CertHitsBuf = new int[Math.Max(certHits.Count, ws.CertHitsBuf == null ? 16 : ws.CertHitsBuf.Length * 2)];
                             MergeSortInts(certHits, ws.CertHitsBuf, 0, certHits.Count);
                         }
                         for (int h = 0; h < certHits.Count; ++h)
@@ -2105,8 +2121,9 @@ namespace g3
                         eq.Z * ep.W - ep.Z * eq.W);
                     int nSp = splitPts.Count;
                     if (ws.SpArr == null || ws.SpArr.Length < nSp) {
-                        ws.SpArr = new int[nSp];
-                        ws.SpBuf = new int[nSp];
+                        int cap = Math.Max(nSp, ws.SpArr == null ? 16 : ws.SpArr.Length * 2);
+                        ws.SpArr = new int[cap];
+                        ws.SpBuf = new int[cap];
                     }
                     int[] spArr = ws.SpArr;
                     for (int j = 0; j < nSp; ++j) spArr[j] = splitPts[j];
@@ -2138,6 +2155,8 @@ namespace g3
                     }
                 }
 
+                // Allocation-only elision: an empty chunk merges as a no-op.
+                // Stryker disable once Statement
                 if (localSegs != null || localPts != null) {
                     chunkResults[c] = new PassChunkResult {
                         Segs = localSegs,
@@ -2146,12 +2165,11 @@ namespace g3
                 }
             }
 
-            if (n >= 16)
+            if (nChunks > 1) {
+                stage5ParallelDispatches++;
                 gParallel.ForRange(nChunks, () => new PassWorkerScratch(), run_chunk);
-            else {
-                var ws = new PassWorkerScratch();
-                for (int c = 0; c < nChunks; ++c)
-                    run_chunk(c, ws);
+            } else {
+                run_chunk(0, new PassWorkerScratch());
             }
             return chunkResults;
         }
@@ -2209,7 +2227,7 @@ namespace g3
                         certInputTree.Query(vBox, certHits);
                         if (certHits.Count > 1) {
                             if (ws.CertHitsBuf == null || ws.CertHitsBuf.Length < certHits.Count)
-                                ws.CertHitsBuf = new int[certHits.Count];
+                                ws.CertHitsBuf = new int[Math.Max(certHits.Count, ws.CertHitsBuf == null ? 16 : ws.CertHitsBuf.Length * 2)];
                             MergeSortInts(certHits, ws.CertHitsBuf, 0, certHits.Count);
                         }
                         for (int h = 0; h < certHits.Count; ++h) {
@@ -2265,12 +2283,11 @@ namespace g3
                 chunkPts[c] = localPts;
             }
 
-            if (n >= 32)
+            if (nChunks > 1) {
+                stage5ParallelDispatches++;
                 gParallel.ForRange(nChunks, () => new Pass2CWorkerScratch(), run_chunk);
-            else {
-                var ws = new Pass2CWorkerScratch();
-                for (int c = 0; c < nChunks; ++c)
-                    run_chunk(c, ws);
+            } else {
+                run_chunk(0, new Pass2CWorkerScratch());
             }
             return chunkPts;
         }

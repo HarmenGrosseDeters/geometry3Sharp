@@ -2171,8 +2171,8 @@ namespace g3
     /// </summary>
     internal sealed class CoplanarWalkScratch
     {
-        // Internal (rather than private) only so tests can exercise Stamp wraparound and inspect walk output buffers;
-        // production callers treat this instance as opaque and own one instance per thread.
+        // Internal (rather than private) so tests can exercise Stamp wraparound; production callers treat the stamp
+        // arrays as opaque, read walk results from VisitedList / Events, and own one instance per thread.
         internal int[] TriStamp = new int[0];
         internal int[] EdgeStamp = new int[0];
         internal int[] VertStamp = new int[0];

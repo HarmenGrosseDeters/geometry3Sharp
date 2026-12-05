@@ -20,8 +20,8 @@ using System.Diagnostics.CodeAnalysis;
 
 // ExactMeshArrangement: per-index conversions, per-triangle preparation / triangulation / input triangles, per-mesh
 // box trees, candidate pairs (thread-local lists, int count; within a mesh by the self-join's work items, each into
-// its own list), per-triangle plane buckets, per-pair intersection
-// (locked per-triangle lists, int counters), point intervals per index and disjoint point clusters (int count)
+// its own list), per-triangle plane buckets, per-pair intersection (locked per-triangle lists, int counters), point
+// intervals per index and disjoint point clusters (int count), manifold flat-edge scan, and Stage 5 coplanar passes
 [assembly: SuppressMessage("Reliability", "G3E0002", Scope = "member", Target = "~M:g3.ExactMeshArrangement.PointsToVectors(System.Collections.Generic.IList{System.Int32})~g3.Vector3d[]", Justification = "reviewed: per-index writes, no floating-point reduction")]
 [assembly: SuppressMessage("Reliability", "G3E0002", Scope = "member", Target = "~M:g3.ExactMeshArrangement.merge_points", Justification = "reviewed: per-index intervals, disjoint clusters, int count only")]
 [assembly: SuppressMessage("Reliability", "G3E0002", Scope = "member", Target = "~M:g3.ExactMeshArrangement.Compute", Justification = "reviewed: per-triangle preparation and triangulation (points in a locked index, normalized later), no floating-point reduction")]
