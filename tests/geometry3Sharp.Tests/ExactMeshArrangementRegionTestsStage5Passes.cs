@@ -843,5 +843,170 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(inputsB, Ops.Union, expectActive: true, checkStacks: true, label: "non-finite case (b) Union");
             AssertBitIdentical(inputsB, Ops.Difference, expectActive: true, checkStacks: true, label: "non-finite case (b) Difference");
         }
+
+        [Fact]
+        public void IndirectCentroid_ZeroAddedPoints_FiltersOff_SimilarityReuseAndDeterminism()
+        {
+            DMesh3 a0 = FineBox(0, 0, 0, 3, 3, 2, 3);
+            DMesh3 b0 = FineBox(0.5, 0.5, 0, 3.5, 3.5, 2, 3);
+            var inputs0 = new List<DMesh3> { a0, b0 };
+
+            // (1) Standalone ExactMeshArrangement PointCount must equal ExactMeshBoolean's Arrangement.PointCount
+            // across all three coplanar paths: RegionClipping=true + Linear=false (legacy coplanar_stack),
+            // RegionClipping=true + Linear=true (Stage 5 active TrapMap.Locate + coplanar_stack),
+            // and RegionClipping=false (coplanar_walk) — proving zero centroid points are inserted into arr.
+            foreach (var cfg in new[] {
+                (region: true, linear: false, label: "legacy coplanar_stack"),
+                (region: true, linear: true, label: "Stage 5 active coplanar_stack"),
+                (region: false, linear: false, label: "coplanar_walk")
+            }) {
+                var standArr = new ExactMeshArrangement(inputs0) {
+                    SelfIntersections = true,
+                    PreDecideCoplanar = true,
+                    RecordEdgeLines = cfg.region == false,
+                    RegionClipping = cfg.region,
+                    LinearCoplanarPairs = cfg.linear
+                };
+                standArr.Compute();
+
+                var eb = new ExactMeshBoolean(inputs0, Ops.Union) {
+                    RegionClipping = cfg.region,
+                    ArrangementLinearCoplanarPairs = cfg.linear
+                };
+                Assert.True(eb.Compute(), $"{cfg.label}: {eb.Error}");
+                ResultChecks.AssertClean(eb.Result);
+                Assert.Equal(standArr.PointCount, eb.Arrangement.PointCount);
+                if (cfg.linear)
+                    Assert.True(eb.Arrangement.HasActiveCoplanarPlanes);
+                string hBase = MeshHash(eb.Result);
+
+                // Reuse: second Compute() on the same instance matches bit for bit and keeps PointCount identical.
+                Assert.True(eb.Compute(), $"{cfg.label} reuse: {eb.Error}");
+                Assert.Equal(hBase, MeshHash(eb.Result));
+                Assert.Equal(standArr.PointCount, eb.Arrangement.PointCount);
+
+                // Serial order adversary { 0, -1, 1 } matches parallel bit for bit.
+                bool prevSerial = gParallel.SerialOnThisThread;
+                int prevOrder = gParallel.SerialOrderOnThisThread;
+                try {
+                    foreach (int order in new[] { 0, -1, 1 }) {
+                        gParallel.SerialOnThisThread = true;
+                        gParallel.SerialOrderOnThisThread = order;
+                        var ser = new ExactMeshBoolean(inputs0, Ops.Union) {
+                            RegionClipping = cfg.region,
+                            ArrangementLinearCoplanarPairs = cfg.linear
+                        };
+                        Assert.True(ser.Compute(), $"{cfg.label} serial({order}): {ser.Error}");
+                        Assert.Equal(hBase, MeshHash(ser.Result));
+                        Assert.Equal(standArr.PointCount, ser.Arrangement.PointCount);
+                    }
+                } finally {
+                    gParallel.SerialOrderOnThisThread = prevOrder;
+                    gParallel.SerialOnThisThread = prevSerial;
+                }
+            }
+
+            // (2) Similarity invariance across Similarity.All() + RotatedZ + RotatedZUtmMillimetre for both legacy and Stage 5.
+            var frames = Similarity.All()
+                .Append(Similarity.RotatedZ)
+                .Append(Similarity.RotatedZUtmMillimetre)
+                .ToList();
+            string identityHash = null;
+            int exactChecked = 0;
+            foreach (Similarity s in frames) {
+                DMesh3 a = Invariance.Transformed(a0, s);
+                DMesh3 b = Invariance.Transformed(b0, s);
+                var finputs = new List<DMesh3> { a, b };
+
+                var leg = new ExactMeshBoolean(finputs, Ops.Difference) {
+                    RegionClipping = true,
+                    ArrangementLinearCoplanarPairs = false
+                };
+                Assert.True(leg.Compute(), $"{s.Name} legacy: {leg.Error}");
+                ResultChecks.AssertClean(leg.Result);
+                string hLeg = MeshHash(leg.Result);
+
+                var lin = new ExactMeshBoolean(finputs, Ops.Difference) {
+                    RegionClipping = true,
+                    ArrangementLinearCoplanarPairs = true
+                };
+                Assert.True(lin.Compute(), $"{s.Name} linear: {lin.Error}");
+                Assert.Equal(hLeg, MeshHash(lin.Result));
+
+                if (s == Similarity.Identity) {
+                    identityHash = hLeg;
+                } else if (s.IsExact) {
+                    Assert.Equal(identityHash, MeshHash(Invariance.MappedBack(leg.Result, s)));
+                    exactChecked++;
+                }
+            }
+            Assert.NotNull(identityHash);
+            Assert.True(exactChecked >= 2);
+
+            // (3) Direct CoplanarTrapMap.Locate(arr, ref CentroidQuery) parity with Locate(arr, int) across all 4 outcomes:
+            // Interior, Edge, Vertex, and Outside.
+            var sheet = new DMesh3();
+            int s0 = sheet.AppendVertex(new Vector3d(0, 0, 0));
+            int s1 = sheet.AppendVertex(new Vector3d(6, 0, 0));
+            int s2 = sheet.AppendVertex(new Vector3d(6, 6, 0));
+            int s3 = sheet.AppendVertex(new Vector3d(0, 6, 0));
+            int sc = sheet.AppendVertex(new Vector3d(3, 3, 0));
+            sheet.AppendTriangle(s0, s1, sc);
+            sheet.AppendTriangle(s1, s2, sc);
+            sheet.AppendTriangle(s2, s3, sc);
+            sheet.AppendTriangle(s3, s0, sc);
+
+            // Additional query points on z = 0 to form triangles whose centroids hit Interior, Edge, Vertex, and Outside.
+            var qmesh = new DMesh3();
+            int qA = qmesh.AppendVertex(new Vector3d(9, 0, 0));
+            int qB = qmesh.AppendVertex(new Vector3d(9, 6, 0));
+            int qC = qmesh.AppendVertex(new Vector3d(12, 3, 0));
+            qmesh.AppendTriangle(qA, qB, qC);
+
+            var mapArr = new ExactMeshArrangement(new List<DMesh3> { sheet, qmesh });
+            mapArr.Compute();
+            var planeRef = CoplanarPlaneRef.FromTriangle(mapArr, 0);
+            var emb = ExactMeshCoplanarPlane.CertifyEmbedding(mapArr, planeRef, new List<int> { 0, 1, 2, 3 });
+            Assert.NotNull(emb);
+            var trapMap = CoplanarTrapMap.Build(mapArr, emb);
+            Assert.True(trapMap.BuildSucceeded);
+
+            int p0 = mapArr.VertexPoints[0][s0];
+            int p1 = mapArr.VertexPoints[0][s1];
+            int p2 = mapArr.VertexPoints[0][s2];
+            int p3 = mapArr.VertexPoints[0][s3];
+            int pc = mapArr.VertexPoints[0][sc];
+            int pqA = mapArr.VertexPoints[1][qA];
+            int pqB = mapArr.VertexPoints[1][qB];
+            int pqC = mapArr.VertexPoints[1][qC];
+
+            // (p0, p1, pc) -> Interior (3, 1); (p0, p1, p2) -> centroid (4, 2) on edge (p1, pc) or interior;
+            // (p0, p2, pc) -> centroid (3, 3) == vertex pc! (p0, p0, p1) -> centroid (2, 0) on boundary edge (p0, p1)!
+            // (pqA, pqB, pqC) -> Outside (10, 3)!
+            var queries = new[] {
+                (a: p0, b: p1, c: pc, expectedKind: TrapLocationKind.Interior),
+                (a: p0, b: p0, c: p1, expectedKind: TrapLocationKind.Edge),
+                (a: p0, b: p2, c: pc, expectedKind: TrapLocationKind.Vertex),
+                (a: pqA, b: pqB, c: pqC, expectedKind: TrapLocationKind.Outside)
+            };
+            int beforePts = mapArr.PointCount;
+            foreach (var q in queries) {
+                var cq = new ExactMeshArrangement.CentroidQuery(mapArr, q.a, q.b, q.c);
+                TrapLocation locCq = trapMap.Locate(mapArr, ref cq);
+                Assert.Equal(beforePts, mapArr.PointCount);
+                Assert.Equal(q.expectedKind, locCq.Kind);
+
+                ExactPoint3 ep = cq.Exact(mapArr);
+                int pid = mapArr.AddPoint(ExactPoint3.Create(ep.X, ep.Y, ep.Z, ep.W));
+                TrapLocation locId = trapMap.Locate(mapArr, pid);
+                Assert.Equal(locId.Kind, locCq.Kind);
+                Assert.Equal(locId.Triangle, locCq.Triangle);
+                Assert.Equal(locId.EdgeIndex, locCq.EdgeIndex);
+                Assert.Equal(locId.TriA, locCq.TriA);
+                Assert.Equal(locId.TriB, locCq.TriB);
+                Assert.Equal(locId.VertexId, locCq.VertexId);
+                beforePts = mapArr.PointCount;
+            }
+        }
     }
 }

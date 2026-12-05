@@ -75,6 +75,11 @@ namespace g3
             return arr.Orient(RefTri, p, q, r) * Sign;
         }
 
+        public int CanonicalOrient(ExactMeshArrangement arr, int p, int q, ref ExactMeshArrangement.CentroidQuery c)
+        {
+            return arr.OrientCentroid(RefTri, p, q, ref c) * Sign;
+        }
+
         /// <summary>
         /// Exact symbolic-shear lexicographic order &lt;_lex in (u, v): compares along DirU, breaking ties
         /// along DirV, using the existing ExactMeshArrangement.compare_along predicate (no new error bound).
@@ -87,6 +92,14 @@ namespace g3
             if (cu != 0)
                 return cu;
             return arr.compare_along(in DirV, p, q);
+        }
+
+        public int LexCompare(ExactMeshArrangement arr, ref ExactMeshArrangement.CentroidQuery c, int q)
+        {
+            int cu = arr.CompareCentroidAlong(in DirU, ref c, q);
+            if (cu != 0)
+                return cu;
+            return arr.CompareCentroidAlong(in DirV, ref c, q);
         }
 
         /// <summary>
@@ -1328,6 +1341,47 @@ namespace g3
                         if (PlaneRef.LexCompare(arr, pointId, e.P) == 0)
                             return TrapLocation.Vertex(e.P);
                         if (PlaneRef.LexCompare(arr, pointId, e.Q) == 0)
+                            return TrapLocation.Vertex(e.Q);
+                        return TrapLocation.Edge(n.Ref, e.AboveTri, e.BelowTri);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Exact point location for an indirect triangle centroid without inserting a point into arr.
+        /// Produces the identical TrapLocation as Locate(arr, arr.AddPoint(centroid)).
+        /// </summary>
+        internal TrapLocation Locate(ExactMeshArrangement arr, ref ExactMeshArrangement.CentroidQuery centroid)
+        {
+            if (BuildSucceeded == false)
+                throw new InvalidOperationException("Cannot query a CoplanarTrapMap whose build exceeded the depth cap.");
+            if (arr == null)
+                throw new ArgumentNullException(nameof(arr));
+
+            int nodeIdx = 0;
+            while (true) {
+                DagNode n = nodes[nodeIdx];
+                if (n.Kind == KindLeaf) {
+                    int tri = traps[n.Ref].TriangleId;
+                    return tri >= 0 ? TrapLocation.Interior(tri) : TrapLocation.Outside();
+                }
+                if (n.Kind == KindX) {
+                    int c = PlaneRef.LexCompare(arr, ref centroid, n.Ref);
+                    if (c == 0)
+                        return TrapLocation.Vertex(n.Ref);
+                    nodeIdx = c < 0 ? n.Left : n.Right;
+                } else {
+                    CoplanarEdge e = edges[n.Ref];
+                    int o = PlaneRef.CanonicalOrient(arr, e.P, e.Q, ref centroid);
+                    if (o > 0)
+                        nodeIdx = n.Left;
+                    else if (o < 0)
+                        nodeIdx = n.Right;
+                    else {
+                        if (PlaneRef.LexCompare(arr, ref centroid, e.P) == 0)
+                            return TrapLocation.Vertex(e.P);
+                        if (PlaneRef.LexCompare(arr, ref centroid, e.Q) == 0)
                             return TrapLocation.Vertex(e.Q);
                         return TrapLocation.Edge(n.Ref, e.AboveTri, e.BelowTri);
                     }

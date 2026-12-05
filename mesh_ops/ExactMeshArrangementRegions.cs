@@ -586,11 +586,11 @@ namespace g3
             return d != null && d.TriActivePlane[ti] >= 0;
         }
 
-        void locate_certified_partner(ActivePlaneLookup pl, int ci, int srcMesh, int centroidPointId, List<int> partners)
+        void locate_certified_partner(ActivePlaneLookup pl, int ci, int srcMesh, ref CentroidQuery centroid, List<int> partners)
         {
             if (pl.CertifiedMeshes[ci] == srcMesh)
                 return;
-            TrapLocation loc = pl.CertifiedMaps[ci].Locate(this, centroidPointId);
+            TrapLocation loc = pl.CertifiedMaps[ci].Locate(this, ref centroid);
             switch (loc.Kind) {
                 case TrapLocationKind.Interior:
                     partners.Add(loc.Triangle);
@@ -612,7 +612,7 @@ namespace g3
         // partner triangle indices from other meshes on sourceTi's active Stage 5 plane (caller deduplicates & confirms).
         internal void QueryActiveCoplanarPartners(
             int sourceTi,
-            int centroidPointId,
+            ref CentroidQuery centroid,
             double gx0, double gy0, double gz0,
             double gx1, double gy1, double gz1,
             List<int> partners)
@@ -641,23 +641,23 @@ namespace g3
                         pl.CertifiedGridTree.Query(qbox, hits);
                         int[] cIdx = pl.CertifiedGridIndices;
                         for (int i = 0; i < hits.Count; ++i)
-                            locate_certified_partner(pl, cIdx[hits[i]], srcMesh, centroidPointId, partners);
+                            locate_certified_partner(pl, cIdx[hits[i]], srcMesh, ref centroid, partners);
                     } else if (pl.CertifiedGridIndices != null) {
                         int[] cIdx = pl.CertifiedGridIndices;
                         AxisAlignedBox3d[] cBoxes = pl.CertifiedGridBoxes;
                         for (int i = 0; i < cIdx.Length; ++i) {
                             if (boxes_overlap_3d(in cBoxes[i], in qbox))
-                                locate_certified_partner(pl, cIdx[i], srcMesh, centroidPointId, partners);
+                                locate_certified_partner(pl, cIdx[i], srcMesh, ref centroid, partners);
                         }
                     }
                     if (pl.CertifiedFallback != null) {
                         int[] cFb = pl.CertifiedFallback;
                         for (int i = 0; i < cFb.Length; ++i)
-                            locate_certified_partner(pl, cFb[i], srcMesh, centroidPointId, partners);
+                            locate_certified_partner(pl, cFb[i], srcMesh, ref centroid, partners);
                     }
                 } else {
                     for (int i = 0; i < cMeshes.Length; ++i)
-                        locate_certified_partner(pl, i, srcMesh, centroidPointId, partners);
+                        locate_certified_partner(pl, i, srcMesh, ref centroid, partners);
                 }
             }
 

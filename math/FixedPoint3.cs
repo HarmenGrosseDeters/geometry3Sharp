@@ -428,11 +428,19 @@ namespace g3
         // ComparePoints: per side 3 products of 5, sums of 6 and 7, times W 11: 39; the coordinates 6 products of 8:
         // 48; together 126. (Exceeding them throws: FixedArena.Take.)
         const int OrientScratch = 144;
+        // OrientCentroid (all 5 FixedPoint3 operands have <= 4 limbs/coord):
+        // centroid (wbc/wac/wab: 3*8 = 24; cx, cy: 2*(3*12 + 13 + 14) = 126, <= 14 limbs; cw = 3*aw*wbc: 12+13 = 25, <= 13 limbs -> 175)
+        // + Det3Sign(4,4,4; 4,4,4; 14,14,13): t1 17+18+19+23=77, t2 77, t3 18+18+19+23=78, sums 24+25=49 -> 281; total 456.
+        const int OrientCentroidScratch = 464;
         const int InCircleScratch = 1080;
         const int CompareScratch = 128;
         // CompareAlong (direction components of at most 8 limbs): per side 3 products of 12, sums of 13 and 14, times W
         // 18: 81; together 162.
         const int AlongScratch = 168;
+        // CompareCentroidAlong (d <= 8 limbs, 4 FixedPoint3 operands <= 4 limbs):
+        // centroid (wbc/wac/wab: 24; cx, cy, cz: 3*63 = 189, <= 14 limbs; cw: 25, <= 13 limbs -> 238)
+        // + ka: (3*22 + 23 + 24) + 28 = 141 + kb: (3*12 + 13 + 14) + 27 = 90 -> 469.
+        const int CentroidAlongScratch = 480;
 
         /// <summary> sign of Det3 of the rows (x_i, x_j, W) of a, b, c (ExactMeshArrangement.Orient) </summary>
 #if NET
@@ -447,6 +455,85 @@ namespace g3
             return Det3Sign(a.Get(i, v), a.Get(j, v + 4), a.Get(3, v + 8),
                 b.Get(i, v + 12), b.Get(j, v + 16), b.Get(3, v + 20),
                 c.Get(i, v + 24), c.Get(j, v + 28), c.Get(3, v + 32), ref ar);
+        }
+
+        /// <summary>
+        /// sign of Det3 of the rows (x_i, x_j, W) of p, q, and the exact centroid (ca + cb + cc) / 3
+        /// (ExactMeshArrangement.OrientCentroid), evaluated on the stack with zero BigInteger allocation.
+        /// </summary>
+#if NET
+        [SkipLocalsInit]
+#endif
+        [MethodImpl(JitHints.Optimize)]
+        public static int OrientCentroid(ref FixedPoint3 p, ref FixedPoint3 q,
+                                         ref FixedPoint3 ca, ref FixedPoint3 cb, ref FixedPoint3 cc, int i, int j)
+        {
+            ulong* v = stackalloc ulong[61];
+            ulong* s = stackalloc ulong[OrientCentroidScratch];
+            var ar = new FixedArena(s, OrientCentroidScratch);
+            FixedInt px = p.Get(i, v), py = p.Get(j, v + 4), pw = p.Get(3, v + 8);
+            FixedInt qx = q.Get(i, v + 12), qy = q.Get(j, v + 16), qw = q.Get(3, v + 20);
+            FixedInt cax = ca.Get(i, v + 24), cay = ca.Get(j, v + 28);
+            FixedInt cbx = cb.Get(i, v + 36), cby = cb.Get(j, v + 40);
+            FixedInt ccx = cc.Get(i, v + 48), ccy = cc.Get(j, v + 52);
+            v[60] = 3UL;
+            FixedInt three = new FixedInt(v + 60, 1, false);
+            FixedInt cx, cy, cw;
+            if (ca.WIsOne && cb.WIsOne && cc.WIsOne) {
+                cx = Add(Add(cax, cbx, ref ar), ccx, ref ar);
+                cy = Add(Add(cay, cby, ref ar), ccy, ref ar);
+                cw = three;
+            } else {
+                FixedInt caw = ca.Get(3, v + 32), cbw = cb.Get(3, v + 44), ccw = cc.Get(3, v + 56);
+                FixedInt wbc = Mul(cbw, ccw, ref ar);
+                FixedInt wac = Mul(caw, ccw, ref ar);
+                FixedInt wab = Mul(caw, cbw, ref ar);
+                cx = Add(Add(Mul(cax, wbc, ref ar), Mul(cbx, wac, ref ar), ref ar), Mul(ccx, wab, ref ar), ref ar);
+                cy = Add(Add(Mul(cay, wbc, ref ar), Mul(cby, wac, ref ar), ref ar), Mul(ccy, wab, ref ar), ref ar);
+                cw = Mul(Mul(caw, wbc, ref ar), three, ref ar);
+            }
+            return Det3Sign(px, py, pw, qx, qy, qw, cx, cy, cw, ref ar);
+        }
+
+        /// <summary>
+        /// ExactMeshArrangement.CompareCentroidAlong: (d . centroid(ca, cb, cc)) W_q against (d . q) W_centroid,
+        /// for a direction d with components of at most 8 limbs, evaluated on the stack.
+        /// </summary>
+#if NET
+        [SkipLocalsInit]
+#endif
+        [MethodImpl(JitHints.Optimize)]
+        public static int CompareCentroidAlong(ref FixedPoint3 ca, ref FixedPoint3 cb, ref FixedPoint3 cc, ref FixedPoint3 q,
+                                               FixedInt dx, FixedInt dy, FixedInt dz)
+        {
+            ulong* v = stackalloc ulong[65];
+            ulong* s = stackalloc ulong[CentroidAlongScratch];
+            var ar = new FixedArena(s, CentroidAlongScratch);
+            FixedInt cax = ca.Get(0, v), cay = ca.Get(1, v + 4), caz = ca.Get(2, v + 8);
+            FixedInt cbx = cb.Get(0, v + 16), cby = cb.Get(1, v + 20), cbz = cb.Get(2, v + 24);
+            FixedInt ccx = cc.Get(0, v + 32), ccy = cc.Get(1, v + 36), ccz = cc.Get(2, v + 40);
+            FixedInt qx = q.Get(0, v + 48), qy = q.Get(1, v + 52), qz = q.Get(2, v + 56), qw = q.Get(3, v + 60);
+            v[64] = 3UL;
+            FixedInt three = new FixedInt(v + 64, 1, false);
+            FixedInt cx, cy, cz, cw;
+            if (ca.WIsOne && cb.WIsOne && cc.WIsOne) {
+                cx = Add(Add(cax, cbx, ref ar), ccx, ref ar);
+                cy = Add(Add(cay, cby, ref ar), ccy, ref ar);
+                cz = Add(Add(caz, cbz, ref ar), ccz, ref ar);
+                cw = three;
+            } else {
+                FixedInt caw = ca.Get(3, v + 12), cbw = cb.Get(3, v + 28), ccw = cc.Get(3, v + 44);
+                FixedInt wbc = Mul(cbw, ccw, ref ar);
+                FixedInt wac = Mul(caw, ccw, ref ar);
+                FixedInt wab = Mul(caw, cbw, ref ar);
+                cx = Add(Add(Mul(cax, wbc, ref ar), Mul(cbx, wac, ref ar), ref ar), Mul(ccx, wab, ref ar), ref ar);
+                cy = Add(Add(Mul(cay, wbc, ref ar), Mul(cby, wac, ref ar), ref ar), Mul(ccy, wab, ref ar), ref ar);
+                cz = Add(Add(Mul(caz, wbc, ref ar), Mul(cbz, wac, ref ar), ref ar), Mul(ccz, wab, ref ar), ref ar);
+                cw = Mul(Mul(caw, wbc, ref ar), three, ref ar);
+            }
+            FixedInt ka = Add(Add(Mul(dx, cx, ref ar), Mul(dy, cy, ref ar), ref ar), Mul(dz, cz, ref ar), ref ar);
+            FixedInt kb = Add(Add(Mul(dx, qx, ref ar), Mul(dy, qy, ref ar), ref ar), Mul(dz, qz, ref ar), ref ar);
+            return Compare(Mul(ka, qw, ref ar), Mul(kb, cw, ref ar));
         }
 
         /// <summary>
