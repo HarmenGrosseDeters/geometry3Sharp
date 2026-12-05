@@ -135,9 +135,12 @@ namespace g3
         /// <see cref="SmoothingPasses"/> (a move need only keep the smallest angle above <see cref="MinAngle"/>), so the result meets
         /// every bound refinement met, with fewer triangles. The rounds stop when one neither removes nor moves a vertex, or after two
         /// idle rounds in a row (fewer removals than one in a thousand of the live Steiner vertices, at least one). Disabled like
-        /// <see cref="ReduceSteiner"/>, with a diagnostic; serial and deterministic. The global path visits every vertex in a round;
-        /// the opt-in <see cref="CoarseningLocalSmoothing"/> keeps a frontier between rounds. On the 200k-triangle benchmark the
-        /// idle rule keeps 100 requested rounds below 10 s on net10.0 (docs/design/MESHING2D_GRADED_SEEDING.md).
+        /// <see cref="ReduceSteiner"/>, with a diagnostic; deterministic. All three passes of each round (removal, (2,1) move and
+        /// ODT smoothing) are evaluated speculatively on several threads from 4 000 Steiner vertices on (not on the snap grid) and
+        /// committed serially in the serial order, so the result is the serial one bit for bit for every thread count
+        /// (<see cref="CoarseningMaxThreads"/>). The global path visits every vertex in a round; the opt-in
+        /// <see cref="CoarseningLocalSmoothing"/> keeps a frontier between rounds. On the 200k-triangle benchmark the idle rule
+        /// keeps 100 requested rounds below 10 s on net10.0 (docs/design/MESHING2D_GRADED_SEEDING.md).
         /// </summary>
         public int CoarseningRounds;
 
@@ -151,8 +154,17 @@ namespace g3
         /// </summary>
         public bool CoarseningLocalSmoothing;
 
+        /// <summary>
+        /// The most threads the three passes of <see cref="CoarseningRounds"/> (removal, (2,1) move and ODT smoothing) evaluate on
+        /// (default 0: the processor count up to 8, and 1 on a thread pool thread or inside <see cref="gParallel.SerialOnThisThread"/>;
+        /// 1: serial). The result does not depend on it: the evaluations are speculative and read-only, commits happen serially in
+        /// the serial order, and any speculation invalidated by an earlier commit of its block is evaluated again serially. Passes with
+        /// fewer than 4 000 Steiner vertices (or on the snap grid) are always serial.
+        /// </summary>
+        public int CoarseningMaxThreads;
+
         /// <exception cref="ArgumentException">An option or the input is invalid (an angle outside [0, 60), a non-positive area, an invalid WedgeTolerance, or conflicting SnapTolerance / OutputDecimalPlaces).</exception>
-        /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>, or <see cref="SmoothingPasses"/> or <see cref="CoarseningRounds"/> is negative.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>, or <see cref="SmoothingPasses"/>, <see cref="CoarseningRounds"/> or <see cref="CoarseningMaxThreads"/> is negative.</exception>
         public ConstrainedTriangulation2Result Compute(ConstrainedMesh2Input input, CancellationToken cancellationToken = default(CancellationToken))
         {
             if (input == null) throw new ArgumentNullException(nameof(input));
@@ -193,7 +205,7 @@ namespace g3
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is null.</exception>
         /// <exception cref="ArgumentException">An option is invalid, or <paramref name="triangleMaxAreas"/> has the wrong length or a non-positive/non-finite entry.</exception>
-        /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>, or <see cref="SmoothingPasses"/> or <see cref="CoarseningRounds"/> is negative.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>, or <see cref="SmoothingPasses"/>, <see cref="CoarseningRounds"/> or <see cref="CoarseningMaxThreads"/> is negative.</exception>
         public ConstrainedTriangulation2Result Refine(TriangulationMesh2 mesh, IReadOnlyList<double?> triangleMaxAreas = null, CancellationToken cancellationToken = default(CancellationToken))
         {
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
@@ -218,7 +230,7 @@ namespace g3
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <exception cref="ArgumentNullException"><paramref name="mesh"/> is null.</exception>
         /// <exception cref="ArgumentException">An option is invalid, or <paramref name="triangleMaxAreas"/> has the wrong length or a non-positive/non-finite entry.</exception>
-        /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>, or <see cref="SmoothingPasses"/> or <see cref="CoarseningRounds"/> is negative.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>, or <see cref="SmoothingPasses"/>, <see cref="CoarseningRounds"/> or <see cref="CoarseningMaxThreads"/> is negative.</exception>
         public ConstrainedTriangulation2Result Refine(ConstrainedMesh2 mesh, IReadOnlyList<double?> triangleMaxAreas = null, CancellationToken cancellationToken = default(CancellationToken))
         {
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
@@ -420,6 +432,7 @@ namespace g3
             if (snapTolerance != 0 && (!(snapTolerance > 0) || double.IsInfinity(snapTolerance))) throw new ArgumentException("SnapTolerance must be zero or positive and finite (spec O11)");
             if (SmoothingPasses < 0) throw new ArgumentOutOfRangeException(nameof(SmoothingPasses), "SmoothingPasses must not be negative (spec O15)");
             if (CoarseningRounds < 0) throw new ArgumentOutOfRangeException(nameof(CoarseningRounds), "CoarseningRounds must not be negative");
+            if (CoarseningMaxThreads < 0) throw new ArgumentOutOfRangeException(nameof(CoarseningMaxThreads), "CoarseningMaxThreads must not be negative");
         }
 
         static double?[] ValidateTriangleAreas(IReadOnlyList<double?> triangleMaxAreas, int triangleCount)
@@ -541,6 +554,8 @@ namespace g3
             /// of 7 leaves them uncounted)
             /// </summary>
             [ThreadStatic] internal static long[] CountsForBenchmarks;
+            /// <summary> benchmarks only (all threads): called with true before and false after the coarsening rounds (the GC measurement of the corpus command) </summary>
+            internal static Action<bool> CoarseningBoundaryForBenchmarks;
             int splitCause;
 
             /// <summary> benchmarks only: off-centres on or off (null: the default, on) </summary>
@@ -963,16 +978,20 @@ namespace g3
                         for (int v = 0; v < coarseDirty.Length; ++v) coarseDirty[v] = DirtyAll;
                         k.Dirty = new List<int>();
                     }
-                    for (int round = 0, idle = 0; round < options.CoarseningRounds; ++round) {
-                        CoarseningRoundsRunForTests = round + 1;
-                        int removed = ReduceSteiner();
-                        removed += SiftPass();
-                        // (a (2,1) move whose made fan is not the checked one stops the coarsening: reported, never silent)
-                        if (siftAborted) { b.diagnostics.Add("coarsening stopped: " + siftAbortReason); break; }
-                        int moved = OdtSmooth();
-                        idle = IdleRound(removed, LiveSteinerCount()) ? idle + 1 : 0;
-                        if ((moved == 0 && removed == 0) || idle >= 2) break;
-                    }
+                    coarsening = true; specThreads = 0;
+                    CoarseningBoundaryForBenchmarks?.Invoke(true);
+                    try {
+                        for (int round = 0, idle = 0; round < options.CoarseningRounds; ++round) {
+                            CoarseningRoundsRunForTests = round + 1;
+                            int removed = ReduceSteiner();
+                            removed += SiftPass();
+                            // (a (2,1) move whose made fan is not the checked one stops the coarsening: reported, never silent)
+                            if (siftAborted) { b.diagnostics.Add("coarsening stopped: " + siftAbortReason); break; }
+                            int moved = OdtSmooth();
+                            idle = IdleRound(removed, LiveSteinerCount()) ? idle + 1 : 0;
+                            if ((moved == 0 && removed == 0) || idle >= 2) break;
+                        }
+                    } finally { SpecTearDown(); CoarseningBoundaryForBenchmarks?.Invoke(false); }
                     coarseDirty = null; k.Dirty = null;
                 }
                 if (options.SmoothingPasses > 0) SmoothSteiner();
@@ -1089,100 +1108,124 @@ namespace g3
             /// </summary>
             int ReduceSteiner()
             {
-                const int maxStarDegree = 64;
                 int vc = k.VertexCount;
                 if (firstSteiner >= vc) return 0;
 
-                var frontier = new List<int>(vc - firstSteiner);
+                var frontier = redListA; frontier.Clear();
                 for (int v = firstSteiner; v < vc; ++v)
                     if (v != k.Infinite) frontier.Add(v);
-                var nextFrontier = new List<int>(64);
-                var inNext = new bool[vc];
-                var neighbors = new List<int>(32);
+                var nextFrontier = redListB; nextFrontier.Clear();
+                if (redInNext.Length < vc) redInNext = new bool[vc];
+                var inNext = redInNext;
 
                 int checkedCount = 0, removed = 0;
                 while (frontier.Count > 0) {
                     nextFrontier.Clear();
-                    for (int fi = 0; fi < frontier.Count; ++fi) {
-                        if ((++checkedCount & 255) == 0) b.cancel.ThrowIfCancellationRequested();
-                        int v = frontier[fi];
-                        // (with the local smoothing, only the vertices whose neighbourhood changed since their last try, read when they are
-                        // reached: a removal before them in this sweep marks them, so the neighbours a removal collects for the next sweep
-                        // are marked too, unless a try after the removal cleared the mark with nothing changed since)
-                        if (!TakeDirty(v, DirtyReduce)) continue;
-                        ++CoarseningTriesForTests;
-                        neighbors.Clear();
-
-                        bool deleted = k.DeleteVertexIf(v, (tV, tH, outer, outerSeg, m, tag) => {
-                            if (tag < 0) return false;
-                            double? regionMaxArea = options.MaxArea;
-                            if (tag > 0) {
-                                var ra = b.input.Regions[tag - 1].MaxArea;
-                                if (ra != null) regionMaxArea = regionMaxArea == null ? ra : Math.Min(regionMaxArea.Value, ra.Value);
-                            }
-                            for (int i = 0; i < m; ++i) {
-                                int a = tV[3 * i], c = tV[3 * i + 1], d = tV[3 * i + 2];
-                                var pa = k.Point(a); var pc = k.Point(c); var pd = k.Point(d);
-                                if (!NewTriangleWithinBounds(pa, pc, pd, regionMaxArea, out _)) return false;
-
-                                for (int j = 0; j < 3; ++j) {
-                                    int lh = tH[3 * i + j];
-                                    if (lh >= 0) continue;
-                                    int bi = -lh - 1;
-                                    int twin = outer[bi];
-                                    int nt = twin / 3;
-                                    int segId = outerSeg[bi];
-                                    int u = tV[3 * i + j];
-                                    int w = tV[3 * i + (j + 1) % 3];
-                                    int apex = tV[3 * i + (j + 2) % 3];
-                                    var pu = k.Point(u); var pw = k.Point(w); var pApex = k.Point(apex);
-                                    if (segId < 0) {
-                                        if (!k.IsGhost(nt)) {
-                                            int opp = k.V[Prev(twin)];
-                                            if (ExactPredicates.InCircle(pu, pw, pApex, k.Point(opp)) > 0) return false;
-                                        }
-                                    } else {
-                                        if (!LockedSeg(segId) && EncroachesOn(pu, pw, pApex)) return false;
-                                        if (options.Conforming && !k.IsGhost(nt)) {
-                                            int opp = k.V[Prev(twin)];
-                                            if (ExactPredicates.InCircle(pu, pw, pApex, k.Point(opp)) > 0) return false;
-                                        }
-                                    }
-                                }
-                            }
-
-                            // Collect boundary ring and immediate opposite vertices whose local neighborhood changed
-                            for (int bi = 0; bi < outer.Length; ++bi) {
-                                int twin = outer[bi];
-                                int nt = twin / 3;
-                                int rv = k.V[twin];
-                                if (rv >= firstSteiner && rv != k.Infinite) neighbors.Add(rv);
-                                if (!k.IsGhost(nt)) {
-                                    int opp = k.V[Prev(twin)];
-                                    if (opp >= firstSteiner && opp != k.Infinite) neighbors.Add(opp);
-                                }
-                            }
-                            return true;
-                        }, maxStarDegree);
-
-                        if (deleted) {
-                            FlushChanges(-1);
-                            ++removed;
-                            for (int ni = 0; ni < neighbors.Count; ++ni) {
-                                int u = neighbors[ni];
-                                if (!inNext[u]) {
-                                    inNext[u] = true;
-                                    nextFrontier.Add(u);
-                                }
-                            }
+                    redNextFrontier = nextFrontier;
+                    if (SpecEnabled(frontier.Count, SpecPassKind.Reduce)) removed += SpecPass(SpecPassKind.Reduce, frontier);
+                    else
+                        for (int fi = 0; fi < frontier.Count; ++fi) {
+                            if ((++checkedCount & 255) == 0) b.cancel.ThrowIfCancellationRequested();
+                            int v = frontier[fi];
+                            // (with the local smoothing, only the vertices whose neighbourhood changed since their last try, read when they are
+                            // reached: a removal before them in this sweep marks them, so the neighbours a removal collects for the next sweep
+                            // are marked too, unless a try after the removal cleared the mark with nothing changed since)
+                            if (!TakeDirty(v, DirtyReduce)) continue;
+                            ++CoarseningTriesForTests;
+                            if (RemoveOne(v)) ++removed;
                         }
-                    }
                     if (nextFrontier.Count == 0) break;
                     nextFrontier.Sort();
                     for (int i = 0; i < nextFrontier.Count; ++i) inNext[nextFrontier[i]] = false;
                     var tmp = frontier; frontier = nextFrontier; nextFrontier = tmp;
                 }
                 return removed;
+            }
+
+            /// <summary> the removal passes cap the star degree of a removed vertex at this </summary>
+            const int MaxRemovalDegree = 64;
+            readonly List<int> redListA = new List<int>(), redListB = new List<int>(), redNeighbours = new List<int>(32);
+            List<int> redNextFrontier;
+            bool[] redInNext = new bool[0];
+
+            /// <summary>
+            /// The removal of v (spec O14), the serial step: the retriangulation of its star is prepared on the kernel's scratch, checked
+            /// against every bound, and made only if it passes; the Steiner neighbours of the removal go to the next sweep. True when v was removed
+            /// </summary>
+            bool RemoveOne(int v)
+            {
+                var s = serialWorker.Del;
+                if (!k.PrepareDeletion(v, MaxRemovalDegree, s) || !RemovalBoundsOk(s)) return false;
+                // Collect boundary ring and immediate opposite vertices whose local neighborhood changed
+                var neighbors = redNeighbours; neighbors.Clear();
+                for (int bi = 0; bi < s.Degree; ++bi) {
+                    int twin = s.Outer[bi];
+                    int nt = twin / 3;
+                    int rv = k.V[twin];
+                    if (rv >= firstSteiner && rv != k.Infinite) neighbors.Add(rv);
+                    if (!k.IsGhost(nt)) {
+                        int opp = k.V[Prev(twin)];
+                        if (opp >= firstSteiner && opp != k.Infinite) neighbors.Add(opp);
+                    }
+                }
+                if (specActive) SpecMarkStar(v);
+                k.CommitDeletion(v, s);
+                if (specActive) NoteSlotChanges();
+                FlushChanges(-1);
+                if (specActive) k.Dirty.Clear();
+                var inNext = redInNext; var nextFrontier = redNextFrontier;
+                for (int ni = 0; ni < neighbors.Count; ++ni) {
+                    int u = neighbors[ni];
+                    if (!inNext[u]) {
+                        inNext[u] = true;
+                        nextFrontier.Add(u);
+                    }
+                }
+                return true;
+            }
+
+            /// <summary> the prepared removal (<see cref="DelaunayKernel2.PrepareDeletion"/>) meets every bound: reads the kernel and the scratch only </summary>
+            bool RemovalBoundsOk(DelaunayKernel2.DeletionScratch s)
+            {
+                int tag = s.Tag, m = s.M;
+                var tV = s.TV; var tH = s.TH; var outer = s.Outer; var outerSeg = s.OuterSeg;
+                if (tag < 0) return false;
+                double? regionMaxArea = options.MaxArea;
+                if (tag > 0) {
+                    var ra = b.input.Regions[tag - 1].MaxArea;
+                    if (ra != null) regionMaxArea = regionMaxArea == null ? ra : Math.Min(regionMaxArea.Value, ra.Value);
+                }
+                for (int i = 0; i < m; ++i) {
+                    int a = tV[3 * i], c = tV[3 * i + 1], d = tV[3 * i + 2];
+                    var pa = k.Point(a); var pc = k.Point(c); var pd = k.Point(d);
+                    if (!NewTriangleWithinBounds(pa, pc, pd, regionMaxArea, out _)) return false;
+
+                    for (int j = 0; j < 3; ++j) {
+                        int lh = tH[3 * i + j];
+                        if (lh >= 0) continue;
+                        int bi = -lh - 1;
+                        int twin = outer[bi];
+                        int nt = twin / 3;
+                        int segId = outerSeg[bi];
+                        int u = tV[3 * i + j];
+                        int w = tV[3 * i + (j + 1) % 3];
+                        int apex = tV[3 * i + (j + 2) % 3];
+                        var pu = k.Point(u); var pw = k.Point(w); var pApex = k.Point(apex);
+                        if (segId < 0) {
+                            if (!k.IsGhost(nt)) {
+                                int opp = k.V[Prev(twin)];
+                                if (ExactPredicates.InCircle(pu, pw, pApex, k.Point(opp)) > 0) return false;
+                            }
+                        } else {
+                            if (!LockedSeg(segId) && EncroachesOn(pu, pw, pApex)) return false;
+                            if (options.Conforming && !k.IsGhost(nt)) {
+                                int opp = k.V[Prev(twin)];
+                                if (ExactPredicates.InCircle(pu, pw, pApex, k.Point(opp)) > 0) return false;
+                            }
+                        }
+                    }
+                }
+                return true;
             }
 
             /// <summary>
@@ -1474,69 +1517,95 @@ namespace g3
             /// </summary>
             int OdtSmooth()
             {
-                var star = odtStar; star.Clear();
-                var off = odtOffsets;
+                if (SpecEnabled(k.VertexCount - firstSteiner, SpecPassKind.Odt)) return SpecPass(SpecPassKind.Odt, null);
                 int moved = 0, checkedCount = 0;
                 for (int v = firstSteiner; v < k.VertexCount; ++v) {
                     if ((++checkedCount & 255) == 0) b.cancel.ThrowIfCancellationRequested();
                     if (v == k.Infinite || !TakeDirty(v, DirtyOdt)) continue;
                     ++CoarseningTriesForTests;
-                    star.Clear();
-                    bool free = true;
-                    foreach (int e in k.Star(v)) {
-                        int t = e / 3;
-                        if (k.IsGhost(t) || !InDomain(t) || k.Seg[e] >= 0 || k.Seg[Prev(e)] >= 0) { free = false; break; }
-                        star.Add(e);
-                    }
-                    if (!free || star.Count < 3) continue;
-                    var oldPos = k.Point(v);
-                    int deg = star.Count, ex = int.MinValue, oldBelow = 0;
-                    double oldMinSin2 = double.MaxValue;
-                    off.Clear();
-                    for (int i = 0; i < deg; ++i) {
-                        int e = star[i];
-                        var pu = k.Point(k.V[Next(e)]); var pw = k.Point(k.V[Prev(e)]);
-                        off.Add((pu.x - oldPos.x, pu.y - oldPos.y, pw.x - oldPos.x, pw.y - oldPos.y));
-                        ex = Math.Max(ex, ScaleOf(pu.x - oldPos.x, pu.y - oldPos.y, pw.x - oldPos.x, pw.y - oldPos.y));
-                        double s2 = TriMinSin2ForTriangle(e / 3, v, oldPos);
-                        if (s2 < oldMinSin2) oldMinSin2 = s2;
-                        if (options.MinAngle > 0 && s2 < sin2Min) ++oldBelow;
-                    }
-                    double sumA = 0, sumX = 0, sumY = 0;
-                    bool ok = true;
-                    for (int i = 0; i < deg && ok; ++i) {
-                        var (ux, uy, wx, wy) = off[i];
-                        ux = ExactPoint3.ScaleB(ux, -ex); uy = ExactPoint3.ScaleB(uy, -ex); wx = ExactPoint3.ScaleB(wx, -ex); wy = ExactPoint3.ScaleB(wy, -ex);
-                        if (!TryLocalCircumcentreOffset(ux, uy, wx, wy, out double cx, out double cy)) { ok = false; break; }
-                        double a = Math.Abs(ux * wy - uy * wx);
-                        sumA += a; sumX += a * cx; sumY += a * cy;
-                    }
-                    if (!ok || !(sumA > 0)) continue;
-                    double tx = ExactPoint3.ScaleB(sumX / sumA, ex), ty = ExactPoint3.ScaleB(sumY / sumA, ex);
-                    // (the threshold of CanMoveSteiner is strict: a star above the bound stays above it, one below it gets no worse)
-                    double required = options.MinAngle > 0 ? Math.Min(oldMinSin2, sin2Min) : oldMinSin2;
-                    for (double step = 1; step >= 0.25; step *= 0.5) {
-                        var cand = new Vector2d(oldPos.x + step * tx, oldPos.y + step * ty);
-                        if (!Usable(cand)) continue;
-                        if (grid != null) {
-                            if (!RoundableOnGrid(grid, cand)) continue;
-                            cand = grid.Round(cand);
-                        }
-                        cand = new Vector2d(cand.x == 0 ? 0.0 : cand.x, cand.y == 0 ? 0.0 : cand.y);
-                        if (cand == oldPos) continue;
-                        if (!CanMoveSteiner(v, oldPos, cand, star, oldBelow, required, out _)) continue;
-                        k.X[v] = cand.x; k.Y[v] = cand.y;
-                        if (grid != null) {
-                            while (pixels.Count <= v) pixels.Add((long.MinValue, long.MinValue));
-                            pixels[v] = (grid.Pixel(cand.x), grid.Pixel(cand.y));
-                        }
-                        if (b.heights != null) b.SetHeightOnReference(v);
-                        FlushChanges(v);
-                        ++moved;
-                        break;
-                    }
+                    if (OdtTry(v)) ++moved;
                 }
                 return moved;
+            }
+
+            /// <summary> the smoothing of v, serial: evaluated and, when a step passes, made; true when v moved </summary>
+            bool OdtTry(int v)
+            {
+                if (OdtEvaluate(v, serialWorker, out Vector2d cand) != SpecMove) return false;
+                OdtApply(v, cand);
+                return true;
+            }
+
+            /// <summary> moves v to <paramref name="cand"/> (a position <see cref="OdtEvaluate"/> accepted for the current mesh) </summary>
+            void OdtApply(int v, Vector2d cand)
+            {
+                k.X[v] = cand.x; k.Y[v] = cand.y;
+                if (grid != null) {
+                    while (pixels.Count <= v) pixels.Add((long.MinValue, long.MinValue));
+                    pixels[v] = (grid.Pixel(cand.x), grid.Pixel(cand.y));
+                }
+                if (b.heights != null) b.SetHeightOnReference(v);
+                if (specActive) SpecMarkStar(v);
+                FlushChanges(v);
+            }
+
+            /// <summary>
+            /// The smoothing step of v on the current mesh, without a write to the kernel or to this object (only the buffers of
+            /// <paramref name="sw"/>): <see cref="SpecSkip"/> when v is not free, <see cref="SpecFailed"/> when no step is accepted,
+            /// <see cref="SpecMove"/> with the position in <paramref name="result"/>
+            /// </summary>
+            byte OdtEvaluate(int v, SpecWorker sw, out Vector2d result)
+            {
+                result = default;
+                var star = sw.OdtStar; star.Clear();
+                var off = sw.OdtOff;
+                bool free = true;
+                foreach (int e in k.Star(v)) {
+                    int t = e / 3;
+                    if (k.IsGhost(t) || !InDomain(t) || k.Seg[e] >= 0 || k.Seg[Prev(e)] >= 0) { free = false; break; }
+                    star.Add(e);
+                }
+                if (!free || star.Count < 3) return SpecSkip;
+                var oldPos = k.Point(v);
+                int deg = star.Count, ex = int.MinValue, oldBelow = 0;
+                double oldMinSin2 = double.MaxValue;
+                off.Clear();
+                for (int i = 0; i < deg; ++i) {
+                    int e = star[i];
+                    var pu = k.Point(k.V[Next(e)]); var pw = k.Point(k.V[Prev(e)]);
+                    off.Add((pu.x - oldPos.x, pu.y - oldPos.y, pw.x - oldPos.x, pw.y - oldPos.y));
+                    ex = Math.Max(ex, ScaleOf(pu.x - oldPos.x, pu.y - oldPos.y, pw.x - oldPos.x, pw.y - oldPos.y));
+                    double s2 = TriMinSin2ForTriangle(e / 3, v, oldPos);
+                    if (s2 < oldMinSin2) oldMinSin2 = s2;
+                    if (options.MinAngle > 0 && s2 < sin2Min) ++oldBelow;
+                }
+                double sumA = 0, sumX = 0, sumY = 0;
+                bool ok = true;
+                for (int i = 0; i < deg && ok; ++i) {
+                    var (ux, uy, wx, wy) = off[i];
+                    ux = ExactPoint3.ScaleB(ux, -ex); uy = ExactPoint3.ScaleB(uy, -ex); wx = ExactPoint3.ScaleB(wx, -ex); wy = ExactPoint3.ScaleB(wy, -ex);
+                    if (!TryLocalCircumcentreOffset(ux, uy, wx, wy, out double cx, out double cy)) { ok = false; break; }
+                    double a = Math.Abs(ux * wy - uy * wx);
+                    sumA += a; sumX += a * cx; sumY += a * cy;
+                }
+                if (!ok || !(sumA > 0)) return SpecFailed;
+                double tx = ExactPoint3.ScaleB(sumX / sumA, ex), ty = ExactPoint3.ScaleB(sumY / sumA, ex);
+                // (the threshold of CanMoveSteiner is strict: a star above the bound stays above it, one below it gets no worse)
+                double required = options.MinAngle > 0 ? Math.Min(oldMinSin2, sin2Min) : oldMinSin2;
+                for (double step = 1; step >= 0.25; step *= 0.5) {
+                    var cand = new Vector2d(oldPos.x + step * tx, oldPos.y + step * ty);
+                    if (!Usable(cand)) continue;
+                    if (grid != null) {
+                        if (!RoundableOnGrid(grid, cand)) continue;
+                        cand = grid.Round(cand);
+                    }
+                    cand = new Vector2d(cand.x == 0 ? 0.0 : cand.x, cand.y == 0 ? 0.0 : cand.y);
+                    if (cand == oldPos) continue;
+                    if (!CanMoveSteiner(v, oldPos, cand, star, oldBelow, required, out _)) continue;
+                    result = cand;
+                    return SpecMove;
+                }
+                return SpecFailed;
             }
 
             /// <summary>
@@ -1587,28 +1656,334 @@ namespace g3
             int SiftPass()
             {
                 if (grid != null) return 0;
+                if (SpecEnabled(k.VertexCount - firstSteiner, SpecPassKind.Sift)) return SpecPass(SpecPassKind.Sift, null);
+                return SiftPassSerial();
+            }
+
+            int SiftPassSerial()
+            {
                 int sifted = 0, checkedCount = 0;
-                var cav = siftCavity; var next = siftNext; var outerOf = siftOuter; var ring = siftRing; var cands = siftCandidates; var nbrs = siftNeighbours;
                 for (int v = firstSteiner; v < k.VertexCount; ++v) {
                     if ((++checkedCount & 255) == 0) b.cancel.ThrowIfCancellationRequested();
                     if (siftAborted) return sifted;
                     if (v == k.Infinite || !TakeDirty(v, DirtySift)) continue;
                     ++CoarseningTriesForTests;
-                    if (!FreeSteiner(v)) continue;
-                    nbrs.Clear();
-                    foreach (int e in k.Star(v)) nbrs.Add(k.V[Next(e)]);
-                    for (int ni = 0; ni < nbrs.Count; ++ni) {
-                        int w = nbrs[ni];
-                        if (w <= v || !FreeSteiner(w)) continue;
-                        if (TrySift(v, w, cav, next, outerOf, ring, cands)) { FlushChanges(-1); ++sifted; break; }
-                        if (siftAborted) return sifted;
-                    }
+                    if (SiftVertex(v)) ++sifted;
                 }
                 return sifted;
             }
 
+            /// <summary> the (2,1) moves of v, after the frontier took it: the first neighbour w &gt; v that succeeds; true when a move was made </summary>
+            bool SiftVertex(int v)
+            {
+                var cav = siftCavity; var next = siftNext; var outerOf = siftOuter; var ring = siftRing; var cands = siftCandidates; var nbrs = siftNeighbours;
+                if (!FreeSteiner(v)) return false;
+                nbrs.Clear();
+                foreach (int e in k.Star(v)) nbrs.Add(k.V[Next(e)]);
+                for (int ni = 0; ni < nbrs.Count; ++ni) {
+                    int w = nbrs[ni];
+                    if (w <= v || !FreeSteiner(w)) continue;
+                    if (TrySift(v, w, cav, next, outerOf, ring, cands)) {
+                        if (specActive) NoteSlotChanges();
+                        FlushChanges(-1);
+                        if (specActive) k.Dirty.Clear();
+                        return true;
+                    }
+                    if (siftAborted) return false;
+                }
+                return false;
+            }
+
+            // ------------------------------------------------------------ speculative parallel passes
+
+            /// <summary> the vertices consecutive tries are evaluated for at once on the parallel path </summary>
+            internal const int SpecBlock = 256;
+            /// <summary> the parallel passes start above this many Steiner vertices (a worker team costs more below) </summary>
+            internal const int SpecMinVertices = 4000;
+            /// <summary> tests only (per thread): the vertex threshold of the parallel passes instead of <see cref="SpecMinVertices"/> </summary>
+            [ThreadStatic] internal static int? SpecMinVerticesForTests;
+            /// <summary> tests only (per thread): the passes that may run speculatively, one bit per <see cref="SpecPassKind"/> (null: all) </summary>
+            [ThreadStatic] internal static int? SpecPassesForTests;
+            /// <summary> tests only (per thread): called on the caller's thread before each block of the parallel passes </summary>
+            [ThreadStatic] internal static Action SpecBlockForTests;
+            /// <summary> tests only (per thread): per pass (index 3 * kind): the speculative tries that were used, [+1] the ones invalidated by an
+            /// earlier commit of the same block (and tried again serially), [+2] the used ones that found a move; summed over the runs </summary>
+            [ThreadStatic] static long[] specCountsForTests;
+            internal static long[] SpecCountsForTests => specCountsForTests ?? (specCountsForTests = new long[9]);
+
+            internal enum SpecPassKind { Reduce = 0, Sift = 1, Odt = 2 }
+
+            /// <summary> the worker threads of the passes: <see cref="QualityMesh2.CoarseningMaxThreads"/>, by default the processor count up to 8 (1 on a thread pool thread) </summary>
+            int CoarseningThreads()
+            {
+                int n = options.CoarseningMaxThreads;
+                if (n > 0) return n;
+                if (gParallel.SerialOnThisThread || System.Threading.Thread.CurrentThread.IsThreadPoolThread) return 1;
+                return Math.Min(8, Environment.ProcessorCount);
+            }
+
+            /// <summary> true while the coarsening rounds run (the passes may be speculative then, and only then) </summary>
+            bool coarsening;
+            int specThreads;
+
+            /// <summary> a pass over <paramref name="count"/> vertices runs speculatively: coarsening, not on the snap grid, large enough, more than one thread </summary>
+            bool SpecEnabled(int count, SpecPassKind kind)
+            {
+                if (!coarsening || grid != null || count < (SpecMinVerticesForTests ?? SpecMinVertices)) return false;
+                if (SpecPassesForTests != null && (SpecPassesForTests.Value & (1 << (int)kind)) == 0) return false;
+                if (specThreads == 0) specThreads = CoarseningThreads();
+                return specThreads > 1;
+            }
+
+            /// <summary> the buffers of one thread of the passes (the serial path has its own: <see cref="serialWorker"/>) </summary>
+            sealed class SpecWorker
+            {
+                // the (2,1) move
+                internal readonly HashSet<int> Cav = new HashSet<int>();
+                internal readonly Dictionary<int, int> Next = new Dictionary<int, int>(), Outer = new Dictionary<int, int>();
+                internal readonly List<int> Ring = new List<int>(), Nbrs = new List<int>();
+                internal readonly List<Vector2d> Cands = new List<Vector2d>();
+                // the removal
+                internal readonly DelaunayKernel2.DeletionScratch Del = new DelaunayKernel2.DeletionScratch();
+                // the smoothing
+                internal readonly List<int> OdtStar = new List<int>(16);
+                internal readonly List<(double ux, double uy, double wx, double wy)> OdtOff = new List<(double, double, double, double)>(16);
+                // the vertices whose triangles the evaluation in progress read (its own vertex, and for the (2,1) move the neighbours it tried)
+                internal List<int> Reads;
+            }
+
+            readonly SpecWorker serialWorker = new SpecWorker();
+
+            /// <summary> the outcome of the speculative evaluation of one vertex: 0 not evaluated, 1 nothing to try (not free), 2 every try failed, 3 a move was found </summary>
+            const byte SpecNone = 0, SpecSkip = 1, SpecFailed = 2, SpecMove = 3;
+
+            WorkerTeam specTeam;
+            SpecWorker[] specWorkers;
+            byte[] specStatus; int[] specMoveW; Vector2d[] specCand; List<int>[] specReads;
+            Action<int, int> specBody;
+            int specFirst; SpecPassKind specKind; List<int> specFrontier;
+
+            /// <summary> per vertex: the block stamp of the last commit that changed it (changes since the snapshot of the block); the stamp never repeats in a run </summary>
+            int[] specChanged = new int[0];
+            int specStamp;
+            /// <summary> a speculative pass is running (commits record what they change); <see cref="specAny"/>: one did in this block </summary>
+            bool specActive, specAny;
+
+            void SpecMark(int v)
+            {
+                if (v < 0 || v == k.Infinite) return;
+                if (v >= specChanged.Length) Array.Resize(ref specChanged, Math.Max(v + 1, 2 * specChanged.Length));
+                specChanged[v] = specStamp;
+                specAny = true;
+            }
+
+            /// <summary>
+            /// Marks as changed every vertex a speculative evaluation could have read through the triangle t: the vertices of t (the
+            /// evaluations read the triangles at their vertices) and those of the three triangles across its edges (they read the apex
+            /// across an edge of a triangle at their vertex). An evaluation of a vertex reads exactly the vertices of the triangles at it
+            /// and the apexes across their edges (<see cref="SpecEvaluate"/> records the vertices it started from), so it read t, or
+            /// what lies across an edge of t, only if its vertex is marked here
+            /// </summary>
+            void SpecMarkNear(int t)
+            {
+                if (t < 0 || t >= k.TriangleSlots) return;
+                for (int j = 0; j < 3; ++j) {
+                    int e = 3 * t + j;
+                    SpecMark(k.V[e]);
+                    int f = k.H[e];
+                    if (f >= 0) { int n3 = f / 3 * 3; SpecMark(k.V[n3]); SpecMark(k.V[n3 + 1]); SpecMark(k.V[n3 + 2]); }
+                }
+            }
+
+            /// <summary> <see cref="SpecMarkNear"/> for every triangle at u (before a commit changes them) </summary>
+            void SpecMarkStar(int u)
+            {
+                foreach (int e in k.Star(u)) SpecMarkNear(e / 3);
+            }
+
+            /// <summary> after a commit: <see cref="SpecMarkNear"/> for every triangle slot the kernel wrote since the last flush (k.Dirty) </summary>
+            void NoteSlotChanges()
+            {
+                foreach (int t in k.Dirty) SpecMarkNear(t);
+            }
+
+            /// <summary> adds to the read set of the evaluation in progress the vertex u whose triangles it reads </summary>
+            static void SpecRead(SpecWorker w, int u) => w.Reads.Add(u);
+
+            /// <summary> a commit of this block changed a vertex the evaluation read </summary>
+            bool SpecReadsChanged(List<int> reads)
+            {
+                var ch = specChanged; int stamp = specStamp;
+                for (int r = 0; r < reads.Count; ++r) { int u = reads[r]; if ((uint)u < (uint)ch.Length && ch[u] == stamp) return true; }
+                return false;
+            }
+
+            void SpecSetUp()
+            {
+                if (specTeam != null) return;
+                int threads = specThreads == 0 ? (specThreads = CoarseningThreads()) : specThreads;
+                specTeam = new WorkerTeam(threads);
+                specWorkers = new SpecWorker[specTeam.Threads];
+                for (int i = 0; i < specWorkers.Length; ++i) specWorkers[i] = new SpecWorker();
+                specStatus = new byte[SpecBlock]; specMoveW = new int[SpecBlock]; specCand = new Vector2d[SpecBlock];
+                specReads = new List<int>[SpecBlock];
+                for (int i = 0; i < SpecBlock; ++i) specReads[i] = new List<int>(64);
+                specBody = SpecEvaluate;
+            }
+
+            void SpecTearDown()
+            {
+                specTeam?.Dispose(); specTeam = null; specWorkers = null;
+                specActive = false; coarsening = false;
+            }
+
+            static byte DirtyBitOf(SpecPassKind kind) => kind == SpecPassKind.Reduce ? DirtyReduce : kind == SpecPassKind.Sift ? DirtySift : DirtyOdt;
+
+            /// <summary> the evaluation of item i of the block on the unchanged mesh, on the thread's own buffers (the body of the team's loop) </summary>
+            void SpecEvaluate(int i, int wid)
+            {
+                int j = specFirst + i;
+                int v = specFrontier != null ? specFrontier[j] : firstSteiner + j;
+                // (a vertex the frontier will not take is not evaluated; a bit set after the snapshot takes the serial code)
+                if (v == k.Infinite || (coarseDirty != null && v < coarseDirty.Length && (coarseDirty[v] & DirtyBitOf(specKind)) == 0)) { specStatus[i] = SpecNone; return; }
+                var w = specWorkers[wid];
+                w.Reads = specReads[i]; w.Reads.Clear();
+                switch (specKind) {
+                    case SpecPassKind.Sift:
+                        specStatus[i] = SiftSpeculate(v, w, out specMoveW[i]);
+                        break;
+                    case SpecPassKind.Reduce:
+                        SpecRead(w, v);
+                        specStatus[i] = k.PrepareDeletion(v, MaxRemovalDegree, w.Del) && RemovalBoundsOk(w.Del) ? SpecMove : SpecFailed;
+                        break;
+                    default:
+                        SpecRead(w, v);
+                        specStatus[i] = OdtEvaluate(v, w, out specCand[i]);
+                        break;
+                }
+            }
+
+            /// <summary>
+            /// The tries of v on the unchanged mesh (the body of <see cref="SiftVertex"/> without the commit), and in the worker's read set
+            /// the vertices of every triangle it read (those at v and at each neighbour w &gt; v, and the apexes across their edges)
+            /// </summary>
+            byte SiftSpeculate(int v, SpecWorker s, out int moveW)
+            {
+                moveW = -1;
+                SpecRead(s, v);
+                if (!FreeSteiner(v)) return SpecSkip;
+                var nbrs = s.Nbrs; nbrs.Clear();
+                foreach (int e in k.Star(v)) nbrs.Add(k.V[Next(e)]);
+                for (int ni = 0; ni < nbrs.Count; ++ni) {
+                    int w = nbrs[ni];
+                    if (w <= v) continue;
+                    SpecRead(s, w);
+                    if (!FreeSteiner(w)) continue;
+                    if (EvaluateSift(v, w, s.Cav, s.Next, s.Outer, s.Ring, s.Cands, out _, out _)) { moveW = w; return SpecMove; }
+                }
+                return SpecFailed;
+            }
+
+            /// <summary>
+            /// A pass of the coarsening with speculative parallel evaluation and a serial commit in the serial order (the frontier's
+            /// order for the removal, the vertex-index order for the (2,1) move and the smoothing). A block of consecutive vertices is evaluated
+            /// at once on the unchanged mesh (the evaluations are read-only: <see cref="EvaluateSift"/>, <see cref="DelaunayKernel2.PrepareDeletion"/>,
+            /// <see cref="OdtEvaluate"/>); then the block is visited in order exactly as the serial pass does. A speculative result stands
+            /// when no vertex it read was changed by a commit earlier in the block (<see cref="NoteSlotChanges"/>): a try with no move
+            /// is skipped, a smoothing step is made as evaluated, any other vertex takes the serial code. The mesh is the serial
+            /// pass's, bit for bit, for every team size. Returns what the serial pass returns (removals, sifts, moves)
+            /// </summary>
+            int SpecPass(SpecPassKind kind, List<int> frontier)
+            {
+                SpecSetUp();
+                bool ownDirty = k.Dirty == null;
+                if (ownDirty) k.Dirty = new List<int>();
+                specActive = true; specKind = kind; specFrontier = frontier;
+                var counts = SpecCountsForTests; int ci = 3 * (int)kind;
+                byte bit = DirtyBitOf(kind);
+                try {
+                    int result = 0, checkedCount = 0;
+                    for (int lo = 0; ;) {
+                        int total = frontier != null ? frontier.Count : k.VertexCount - firstSteiner;
+                        if (lo >= total) break;
+                        int n = Math.Min(SpecBlock, total - lo);
+                        specFirst = lo;
+                        ++specStamp; specAny = false;
+                        SpecBlockForTests?.Invoke();
+                        specTeam.For(n, specBody);
+                        b.cancel.ThrowIfCancellationRequested();
+                        for (int i = 0; i < n; ++i) {
+                            int v = frontier != null ? frontier[lo + i] : firstSteiner + lo + i;
+                            if ((++checkedCount & 255) == 0) b.cancel.ThrowIfCancellationRequested();
+                            if (siftAborted) return result;
+                            if (v == k.Infinite || !TakeDirty(v, bit)) continue;
+                            ++CoarseningTriesForTests;
+                            bool valid = false; byte st = specStatus[i];
+                            if (st != SpecNone) {
+                                valid = !specAny || !SpecReadsChanged(specReads[i]);
+                                if (valid) {
+                                    ++counts[ci];
+                                    if (st != SpecMove) continue;
+                                    ++counts[ci + 2];
+                                } else ++counts[ci + 1];
+                            }
+                            switch (kind) {
+                                case SpecPassKind.Reduce: if (RemoveOne(v)) ++result; break;
+                                case SpecPassKind.Sift:
+                                    if (valid) {
+                                        if (TrySift(v, specMoveW[i], siftCavity, siftNext, siftOuter, siftRing, siftCandidates)) {
+                                            NoteSlotChanges();
+                                            FlushChanges(-1);
+                                            k.Dirty.Clear();
+                                            ++result;
+                                        }
+                                    } else if (SiftVertex(v)) ++result;
+                                    break;
+                                default:
+                                    if (valid) { OdtApply(v, specCand[i]); ++result; }
+                                    else if (OdtTry(v)) ++result;
+                                    break;
+                            }
+                        }
+                        lo += n;
+                    }
+                    return result;
+                } finally {
+                    specActive = false; specFrontier = null;
+                    if (ownDirty) k.Dirty = null;
+                }
+            }
+
             bool TrySift(int v, int w, HashSet<int> cav, Dictionary<int, int> next, Dictionary<int, int> outerOf, List<int> ring, List<Vector2d> cands)
             {
+                if (!EvaluateSift(v, w, cav, next, outerOf, ring, cands, out Vector2d best, out double? regionMaxArea)) return false;
+                if (specActive) { SpecMarkStar(v); SpecMarkStar(w); }
+                // (both are free: the deletions cannot refuse; the fan is the unique constrained Delaunay triangulation of the cavity with q)
+                // (both are free and inside the domain: the deletions are not expected to refuse; if one does, or the made fan is not the
+                // checked one, the coarsening stops for this run with a diagnostic: never going on silently after a broken invariant)
+                if (!k.DeleteVertex(v)) { Abort("a free Steiner vertex could not be deleted"); return false; }
+                if (!k.DeleteVertex(w)) { Abort("the second vertex of a (2,1) move could not be deleted"); return true; }
+                { int fe = k.FindEdge(ring[0], ring[1]); if (fe >= 0) k.LocateHint(fe / 3); }
+                int qv = k.InsertPoint(best.x, best.y);
+                if (b.heights != null) b.SetHeightOnReference(qv);
+                int deg = 0;
+                foreach (int e in k.Star(qv)) {
+                    ++deg;
+                    // the made fan, checked again with every per-triangle bound (angles, maximum angle, area)
+                    if (!NewTriangleWithinBounds(k.Point(k.V[e]), k.Point(k.V[Next(e)]), k.Point(k.V[Prev(e)]), regionMaxArea, out _)) { Abort("a triangle of a (2,1) move broke a bound"); return true; }
+                }
+                if (deg != ring.Count) { Abort("a (2,1) move made another fan than the checked one"); return true; }
+                return true;
+            }
+
+            /// <summary>
+            /// The evaluation of the (2,1) move of v and w: read-only on the kernel and on this object (it writes only the scratch
+            /// collections it is given, so threads with their own scratch may run it at the same time on an unchanged mesh). True when a
+            /// candidate point <paramref name="best"/> meets every bound
+            /// </summary>
+            bool EvaluateSift(int v, int w, HashSet<int> cav, Dictionary<int, int> next, Dictionary<int, int> outerOf, List<int> ring, List<Vector2d> cands, out Vector2d best, out double? regionMaxArea)
+            {
+                best = default; regionMaxArea = null;
                 cav.Clear(); next.Clear(); outerOf.Clear(); ring.Clear();
                 int tag = int.MinValue;
                 foreach (int e in k.Star(v)) { tag = k.Tag[e / 3]; break; }
@@ -1640,7 +2015,7 @@ namespace g3
                     if (cur == start) break;
                 }
                 if (ring.Count != next.Count) return false;
-                double? regionMaxArea = options.MaxArea;
+                regionMaxArea = options.MaxArea;
                 if (tag > 0) { var ra = b.input.Regions[tag - 1].MaxArea; if (ra != null) regionMaxArea = regionMaxArea == null ? ra : Math.Min(regionMaxArea.Value, ra.Value); }
                 // the candidates in the frame at v scaled by 2^-ex (ex: the cavity's largest offset)
                 var pv = k.Point(v);
@@ -1662,7 +2037,7 @@ namespace g3
                 }
                 if (sa > 0) { var odt = sc / sa; cands.Add(odt); cands.Add((odt + cen) * 0.5); }
                 cands.Add((cen + mid) * 0.5);
-                Vector2d best = default; double bestS2 = -1;
+                double bestS2 = -1;
                 for (int ci = 0; ci < cands.Count; ++ci) {
                     var q = new Vector2d(pv.x + ExactPoint3.ScaleB(cands[ci].x, ex), pv.y + ExactPoint3.ScaleB(cands[ci].y, ex));
                     if (!Usable(q)) continue;
@@ -1694,23 +2069,7 @@ namespace g3
                     }
                     if (good && minS2 > bestS2) { bestS2 = minS2; best = q; }
                 }
-                if (bestS2 < 0) return false;
-                // (both are free: the deletions cannot refuse; the fan is the unique constrained Delaunay triangulation of the cavity with q)
-                // (both are free and inside the domain: the deletions are not expected to refuse; if one does, or the made fan is not the
-                // checked one, the coarsening stops for this run with a diagnostic: never going on silently after a broken invariant)
-                if (!k.DeleteVertex(v)) { Abort("a free Steiner vertex could not be deleted"); return false; }
-                if (!k.DeleteVertex(w)) { Abort("the second vertex of a (2,1) move could not be deleted"); return true; }
-                { int fe = k.FindEdge(ring[0], ring[1]); if (fe >= 0) k.LocateHint(fe / 3); }
-                int qv = k.InsertPoint(best.x, best.y);
-                if (b.heights != null) b.SetHeightOnReference(qv);
-                int deg = 0;
-                foreach (int e in k.Star(qv)) {
-                    ++deg;
-                    // the made fan, checked again with every per-triangle bound (angles, maximum angle, area)
-                    if (!NewTriangleWithinBounds(k.Point(k.V[e]), k.Point(k.V[Next(e)]), k.Point(k.V[Prev(e)]), regionMaxArea, out _)) { Abort("a triangle of a (2,1) move broke a bound"); return true; }
-                }
-                if (deg != ring.Count) { Abort("a (2,1) move made another fan than the checked one"); return true; }
-                return true;
+                return bestS2 >= 0;
             }
 
             bool FreeSteiner(int v)
@@ -1724,9 +2083,6 @@ namespace g3
                 return any;
             }
 
-
-            readonly List<int> odtStar = new List<int>(16);
-            readonly List<(double ux, double uy, double wx, double wy)> odtOffsets = new List<(double, double, double, double)>(16);
 
             double TriMinSin2ForTriangle(int t, int v, Vector2d pos)
             {

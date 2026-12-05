@@ -35,6 +35,10 @@ namespace Meshing2Acceptance
             }
             var angles = (arg(args, "--angles") ?? "0,20,25,30").Split(',').Select(s => double.Parse(s, CultureInfo.InvariantCulture)).ToArray();
             string filter = arg(args, "--filter");
+            // coarsening of M3 (as in the angles command): --coarsen N rounds, --coarsen-local, --coarsen-threads N (1: serial; default: the library's)
+            QualityMesh2Candidate.CoarseningRoundsForBenchmarks = int.Parse(arg(args, "--coarsen") ?? "0", CultureInfo.InvariantCulture);
+            QualityMesh2Candidate.CoarseningLocalForBenchmarks = args.Contains("--coarsen-local");
+            QualityMesh2Candidate.CoarseningMaxThreadsForBenchmarks = int.Parse(arg(args, "--coarsen-threads") ?? "0", CultureInfo.InvariantCulture);
             // --mode constrained: the M3 runs in the constrained quality mode (lenses, judged as constrained Delaunay)
             string modeArg = arg(args, "--mode");
             if (modeArg != null && modeArg != "constrained") throw new ArgumentException("--mode: only \"constrained\" is known");
@@ -45,6 +49,10 @@ namespace Meshing2Acceptance
             bool Matches(string name) => filter == null || (filter.EndsWith("$")
                 ? name.EndsWith(filter.Substring(0, filter.Length - 1), StringComparison.OrdinalIgnoreCase)
                 : name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0);
+            // --gc: per M3 run, the garbage collector's counters over the coarsening rounds and over the whole run (allocated bytes,
+            // collections of generation 0/1/2, pause time and its share of the wall time); measurement only, no library API
+            bool gc = args.Contains("--gc");
+            if (gc) GcProbe.Install();
             var items = Load(dir).Where(i => Matches(i.Name)).ToList();
             var tally = new SortedDictionary<string, int>(StringComparer.Ordinal);
             void Count(string key) { tally.TryGetValue(key, out int n); tally[key] = n + 1; }
@@ -60,7 +68,9 @@ namespace Meshing2Acceptance
                     runs.Add(("M3@" + a.ToString(CultureInfo.InvariantCulture), Milestone.M3, q));
                 }
                 foreach (var (mode, m, input) in runs) {
+                    if (gc) GcProbe.Reset();
                     string verdict = Judge(CandidateRegistry.For(m), m, input, seconds, judgeLimit, out string detail);
+                    if (gc && m == Milestone.M3) Console.WriteLine("GC " + item.Name + " " + mode + " " + GcProbe.Report());
                     Count(mode.Substring(0, 2) + " " + verdict);
                     if (verdict != "ok" && verdict != "unjudged") ++bad;
                     Console.WriteLine(item.Name + " " + mode + ": " + verdict + " | " + detail);
@@ -89,6 +99,50 @@ namespace Meshing2Acceptance
                         if (a[0] != b[0] || a[1] != b[1]) segs.Add((a[0], a[1], b[0], b[1]));
                     }
                 if (segs.Count > 0) yield return (item.Name, segs);
+            }
+        }
+
+        /// <summary> the GC counters at the start and end of the coarsening rounds of a run (<c>--gc</c>) </summary>
+        static class GcProbe
+        {
+            static long wall0, alloc0, pause0, wallSum, allocSum, pauseSum; static int c00, c10, c20, g0, g1, g2;
+            static long runWall0, runAlloc0, runPause0; static int r0, r1, r2;
+            static readonly Stopwatch clock = Stopwatch.StartNew();
+            static bool seen;
+
+            internal static void Install()
+            {
+                g3.QualityMesh2.Refiner.CoarseningBoundaryForBenchmarks = begin => {
+                    if (begin) {
+                        wall0 = clock.ElapsedTicks; alloc0 = GC.GetTotalAllocatedBytes(true); pause0 = GC.GetTotalPauseDuration().Ticks;
+                        c00 = GC.CollectionCount(0); c10 = GC.CollectionCount(1); c20 = GC.CollectionCount(2); seen = true;
+                    } else {
+                        wallSum += clock.ElapsedTicks - wall0; allocSum += GC.GetTotalAllocatedBytes(true) - alloc0; pauseSum += GC.GetTotalPauseDuration().Ticks - pause0;
+                        g0 += GC.CollectionCount(0) - c00; g1 += GC.CollectionCount(1) - c10; g2 += GC.CollectionCount(2) - c20;
+                    }
+                };
+            }
+
+            internal static void Reset()
+            {
+                wallSum = allocSum = pauseSum = 0; g0 = g1 = g2 = 0; seen = false;
+                runWall0 = clock.ElapsedTicks; runAlloc0 = GC.GetTotalAllocatedBytes(true); runPause0 = GC.GetTotalPauseDuration().Ticks;
+                r0 = GC.CollectionCount(0); r1 = GC.CollectionCount(1); r2 = GC.CollectionCount(2);
+            }
+
+            static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
+
+            internal static string Report()
+            {
+                double runWall = Ms(clock.ElapsedTicks - runWall0), runPause = new TimeSpan(GC.GetTotalPauseDuration().Ticks - runPause0).TotalMilliseconds;
+                string F(double d) => d.ToString("F1", CultureInfo.InvariantCulture);
+                string coarsen = seen
+                    ? "coarsening: wall " + F(Ms(wallSum)) + " ms, allocated " + F(allocSum / 1048576.0) + " MiB, gc " + g0 + "/" + g1 + "/" + g2
+                        + ", pause " + F(new TimeSpan(pauseSum).TotalMilliseconds) + " ms (" + F(100.0 * new TimeSpan(pauseSum).TotalMilliseconds / Math.Max(1e-9, Ms(wallSum))) + " % of wall)"
+                    : "coarsening: none";
+                return coarsen + " | whole run (with oracle): wall " + F(runWall) + " ms, allocated " + F((GC.GetTotalAllocatedBytes(true) - runAlloc0) / 1048576.0) + " MiB, gc "
+                    + (GC.CollectionCount(0) - r0) + "/" + (GC.CollectionCount(1) - r1) + "/" + (GC.CollectionCount(2) - r2) + ", pause " + F(runPause) + " ms ("
+                    + F(100.0 * runPause / Math.Max(1e-9, runWall)) + " % of wall); gc mode: " + (System.Runtime.GCSettings.IsServerGC ? "server" : "workstation") + (System.Runtime.GCSettings.LatencyMode.ToString() != "" ? ", " + System.Runtime.GCSettings.LatencyMode : "");
             }
         }
 
