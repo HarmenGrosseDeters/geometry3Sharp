@@ -1,6 +1,6 @@
 # Plan: Agent-Native Remediation Contracts in `SolidBooleanPipeline` + `g3cli` / MCP (Phase 1 — 5A–5C)
 
-- **Umbrella study:** [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) (Area 5)
+- **Umbrella study:** [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) (Area 5)
 - **Kind:** Phase 1 — ready to start (no pre-implementation spike needed)
 - **Tier:** M (pure C# pipeline diagnostics/contracts + `tools/g3cli` CLI/MCP adapter; zero exact-kernel changes)
 - **Plan status:** Stage 5A + 5B merged (#1923: `SolidBooleanPipeline` hygiene, `Diagnose()`, typed `SolidBooleanRemediation` contract); Stage 5C (`g3cli` / MCP `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, MCP `2025-06-18` tool annotations, `strict_agent` default on MCP, `--timeout-ms` / `timeout_ms`) PR open (2026-11-30, Berlin).
@@ -65,7 +65,7 @@
 ## Look before you build
 
 1. Library: `mesh_ops/SolidBooleanPipeline.cs`, `mesh_ops/MeshSheetExtension.cs`, `tools/g3cli/McpServer.cs`, `tools/g3cli/Commands.cs`, `tools/g3cli/CommandSpec.cs`.
-2. Audit & prior art: [SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md](../research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md) (F1–F7), [SHEET_EXTENSION.md](../design/SHEET_EXTENSION.md), [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) §2.
+2. Audit & prior art: [SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md](../../research/SOLID_BOOLEAN_PIPELINE_AUDIT_2026-11.md) (F1–F7), [SHEET_EXTENSION.md](../../design/SHEET_EXTENSION.md), [EXACT_BOOLEAN_NEXT_PHASE_2026-11.md](../../research/EXACT_BOOLEAN_NEXT_PHASE_2026-11.md) §2.
 
 ## Steps (one PR, clean commits per stage 5A / 5B / 5C)
 

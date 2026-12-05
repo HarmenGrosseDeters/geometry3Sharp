@@ -110,13 +110,13 @@ Part of the [roadmap](../ROADMAP.md).
 - **`narrow_tests.py` duration lookup misses theory rows (#1517, issue).** The estimated saving of a narrowed filter is too
   optimistic; the lookup of durations has to include the theory rows.
 
-- **.NET 11 (owner 2026-11-12: released, migrate later, not scheduled).** Today the library targets net10.0 (LTS) plus
+- **.NET 11 (investigated 2026-12-04; rounding policy decided 2026-12-05).** Today the library targets net10.0 (LTS) plus
   netstandard2.0, and the tests target net10.0 plus net48. .NET 11 is a standard-term release. Proposed scope when it is
   scheduled: build and test on the .NET 11 SDK in CI (a test matrix leg); add a net11.0 library target only if it brings
   measurable gains (eg new intrinsics or runtime improvements, backed by a benchmark); keep net10.0 and netstandard2.0, and
   keep API compatibility with 1.0.324 (`dotnet pack` validation). Check the analyzers (BannedSymbols, G3E0001-3), the
   Stryker and coverage tooling, and the bit-identical results of the exact code and the 2^k invariance tests on the new
-  runtime (JIT changes must not change results: FMA contraction stays banned there).
+  runtime (JIT changes must not change results: FMA contraction stays banned there). The [2026-12-04 probe](../research/DOTNET11_COMPATIBILITY_2026-12.md) found that .NET 11 correctly rounds BigInteger conversions and changes intermediate approximation bits. Owner decision (2026-12-05): adopt the correctly rounded conversion on every runtime through a library-owned conversion, so cross-runtime bit identity and the fixed-width/BigInteger agreement are kept; see the [migration plan](../plans/platform-dotnet-11-migration.md). Existing checks remain in force.
 - **PR mutation gate narrowed (owner 2026-11-13):** PR mutation shards no longer block a merge, except for PRs that
   touch exact arithmetic (`math/Exact*`, `math/AdaptivePredicates.cs`, implicit points) or add or change an error bound,
   where the incremental run stays mandatory. Other PRs merge on green CI and review; their shards run nightly on master
@@ -363,7 +363,7 @@ Tier: S, M. Parallel: up to 2 sessions
     fixed example test (QA.md 2.4).
   - [ ] Further test tools (owner 2026-11-08; one bounded task each):
     - [x] Changed-line coverage gate (QA.md item 8) with coverlet (MIT): core, Clipper2 and CLI changed executable
-      lines require 100% coverage across the Linux test runs, checked nightly on master and on demand (`coverage.yml`, not on PRs: runner cost), each uncovered line named with its PR; missing evidence fails closed. No global
+      lines require 100% coverage across the Linux test runs, checked weekly on master (since 2026-12-03; nightly before) and on demand (`coverage.yml`, not on PRs: runner cost), each uncovered line named with its PR; missing evidence fails closed. No global
       threshold or extra test campaign. See [QA.md 2.6](../QA.md#26-coverage-in-ci).
     - FPTaylor (MIT, QA.md item 12): new floating-point filter bounds also derived by the tool and compared with
       the hand derivation (complements Z3, which checks logical rules).
@@ -394,7 +394,7 @@ and the test tiers and time limit (#447, the backlog program).
     a replay corpus;
   - every floating-point filter has a tool-checked bound (FPTaylor) and every filter or termination rule a Z3 lemma;
   - every robustness-critical module has a property campaign and a mutation shard;
-  - the changed-line coverage gate runs nightly and its findings are worked off.
+  - the changed-line coverage gate runs weekly (owner 2026-12-03) and its findings are worked off.
 - **First results (mesh-ops fuzz pilot, Boolean session, 2026-11-09, 45 min, 3 workers):** two real defects, each
   in a bugfix PR: #451 (`DMeshAABBTree3` top-down build: stack overflow / IndexOutOfRange when extreme centroids are
   adjacent doubles, and every triangle dropped above ~1e154 by an overflowing `LengthSquared`), #452
@@ -479,10 +479,10 @@ Done and removed from this list: #824 (closed 2026-11-16), #858 (closed 2026-11-
 3. Runtime watch rule (#888, owner 2026-11-15; #888 closed 2026-11-16): the 20 s hard limit is for tests; tail cases are judged by the
    regression rule only, once a baseline exists ([QA.md 3.3](../QA.md#33-runtime-watch-extreme-cases-nightly)).
 4. Done: #913 and the rest of #615 (#958) are merged.
-5. Tests and CI: #698 (full-run starvation; open; [plan #1243](../plans/platform-tests-above-20s.md)), #947 (slow fuzz units: the oracle, not the library; measured and partly fixed, closed 2026-11-16, [meshing2d.md](meshing2d.md)). A third net48 shard only if the queue wait is
+5. Tests and CI: #698 (full-run starvation; closed, superseded by #1928; [plan #1243](../archive/plans/platform-tests-above-20s.md)), #947 (slow fuzz units: the oracle, not the library; measured and partly fixed, closed 2026-11-16, [meshing2d.md](meshing2d.md)). A third net48 shard only if the queue wait is
    short and shard b stays the critical path (check 2026-11-16; [plan #1272](../plans/platform-third-net48-shard.md)).
 6. Determinism: #804 audited and converted (2026-11-16, [CAST_AUDIT_804.md](../design/CAST_AUDIT_804.md)); #804 closed; the sizes that are still too large after saturation are a documented limit (owner 2026-11-16; the same on every runtime).
 7. net48 vs net10 comparison #929 (open): the owner's local run (2026-11-15/16). Thread scaling #858 is closed (2026-11-17).
 8. Clipper2: #955 (remaining failures after #949) is closed with #1059 (merged 2026-11-17): 73 grid-rounding losses (oracle allowance), 1 resolution-dependent engine error, 8 zero-area rings at the 40-bit default; all 82 reproduced and pinned. No engine port or frame change.
 9. Thingi10K full corpus: the draft PR #385 was closed unmerged on 2026-11-16 (its final results, 10 000 models per mode, are in its description).
-10. .NET 11 migration (not scheduled; [plan #1271](../plans/platform-dotnet-11-migration.md)).
+10. .NET 11 migration (investigated; rounding policy decided 2026-12-05; [plan #1271](../plans/platform-dotnet-11-migration.md)).

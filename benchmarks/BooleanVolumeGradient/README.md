@@ -158,7 +158,7 @@ Opt-in certified volumetric moments (`moments 11`, serial with full `ExactInterv
 
 Reading:
 - **Default `V`-only path:** unchanged and bit-identical (`73.9 ms` before vs `73.5 ms` after summed across `spheres n=32`, within run-to-run noise; `19.2–20.7 %` of boolean time in `moments 11`).
-- **Certified moments scaling:** `V+M1` (4 functionals: `V`, `M1x`, `M1y`, `M1z`) costs ~4× the `V`-only time (`75.9–88.0 %` of boolean on `spheres n=32`), and `V+M1+M2` (10 functionals: `V`, 3 first moments, 6 second moments, plus central/inertia tensors and `PullbackSE3`) costs ~10× the `V`-only time (`174.7–214.3 %` of boolean on `spheres n=32`, `45.9–58.3 %` on flush boxes), scaling linearly with the number of certified `ExactInterval` channels per vertex. Reaching `< 20 %` for full `V+M1+M2` with sound bounds would require the same running-error-bound or deterministic parallel block reduction noted in `docs/plans/boolean-differentiable-volumetric-csg.md`.
+- **Certified moments scaling:** `V+M1` (4 functionals: `V`, `M1x`, `M1y`, `M1z`) costs ~4× the `V`-only time (`75.9–88.0 %` of boolean on `spheres n=32`), and `V+M1+M2` (10 functionals: `V`, 3 first moments, 6 second moments, plus central/inertia tensors and `PullbackSE3`) costs ~10× the `V`-only time (`174.7–214.3 %` of boolean on `spheres n=32`, `45.9–58.3 %` on flush boxes), scaling linearly with the number of certified `ExactInterval` channels per vertex. Reaching `< 20 %` for full `V+M1+M2` with sound bounds would require the same running-error-bound or deterministic parallel block reduction noted in `docs/archive/plans/boolean-differentiable-volumetric-csg.md`.
 
 ## `ExactMeshBoolean.SkipMeshOutput` (`skip-mesh` and `skip-mesh-moments`, 2026-11-30)
 
