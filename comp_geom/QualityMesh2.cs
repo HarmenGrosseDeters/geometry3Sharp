@@ -1563,8 +1563,8 @@ namespace g3
 
             /// <summary> tests only (per thread): sifts whose triangulation was not reproduced exactly by the deletions and the insertion (expected 0) </summary>
             [ThreadStatic] internal static int SiftMismatchForTests;
-            /// <summary> tests only (per thread): sifts won by the worst-triangle placement push or by the general Delaunay pocket fallback </summary>
-            [ThreadStatic] internal static int SiftPushWinsForTests, SiftPocketWinsForTests;
+            /// <summary> tests only (per thread): sifts won by the worst-triangle placement push, by the general Delaunay pocket fallback, or via the 4-way interior-diagonal pocket split </summary>
+            [ThreadStatic] internal static int SiftPushWinsForTests, SiftPocketWinsForTests, SiftPocketEdgeSplitForTests;
 
             sealed class SiftPocketScratch
             {
@@ -1636,6 +1636,7 @@ namespace g3
                     var pa = pts[i]; var pc = pts[(i + 1) % rn]; var ppr = pts[(i + rn - 1) % rn];
                     // (orientation keeps q in the cavity's kernel; min-angle and orientation failures are candidates for the placement push)
                     if (ExactPredicates.Orient2d(pa, pc, q) <= 0) return 3;
+                    if (i == 0 && ExactPredicates.Orient2d(ppr, pa, q) <= 0) return 3;
                     double s2 = TriMinSin2(pa, pc, q);
                     if (options.MinAngle > 0 && s2 < sin2Min) return 3;
                     if (hasMax && maxRefine.AnyCornerAbove(pa, pc, q)) return 0;
@@ -1818,6 +1819,7 @@ namespace g3
                         } else if (outsideIn) return false;
                     }
                 }
+                if (hitEdge >= 0) ++SiftPocketEdgeSplitForTests;
                 return true;
             }
 
@@ -1889,7 +1891,7 @@ namespace g3
                 // O(1) area pigeonhole reject: rn replacement triangles cannot all stay within regionMaxArea if the cavity's area exceeds rn * regionMaxArea
                 if (regionMaxArea != null && sa > 0) {
                     double scaledArea = ExactPoint3.ScaleB(regionMaxArea.Value, -2 * ex);
-                    if (scaledArea > 0 && !double.IsInfinity(scaledArea) && sa > 2.0 * rn * scaledArea * 1.0001) return false;
+                    if (scaledArea > 0 && !double.IsInfinity(scaledArea) && sa > 2.0 * rn * scaledArea * 1.01) return false;
                 }
                 if (sa > 0) { var odt = sc / sa; cands.Add(odt); cands.Add((odt + cen) * 0.5); }
                 cands.Add((cen + mid) * 0.5);

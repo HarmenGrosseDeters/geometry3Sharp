@@ -728,8 +728,10 @@ namespace geometry3Sharp.Tests
             Assert.True(QualityMesh2.Refiner.SiftPocketWinsForTests > 0, "expected pocket wins on baseline");
 
             foreach (var sim in Similarity.All2D()) {
+                QualityMesh2.Refiner.SiftMismatchForTests = 0;
                 var res = At(Mesher(), basePoints.Select(sim.Apply2d));
                 Assert.Equal(Triangulation2Status.Success, res.Status);
+                Assert.Equal(0, QualityMesh2.Refiner.SiftMismatchForTests);
                 Assert.Empty(res.Mesh.BadTriangles);
                 if (!sim.IsExact) continue;
                 Assert.Equal(baseline.Mesh.Vertices.Count, res.Mesh.Vertices.Count);
@@ -742,8 +744,10 @@ namespace geometry3Sharp.Tests
             }
             foreach (int k in new[] { -500, 200 }) {
                 double s2 = Math.Pow(2, k);
+                QualityMesh2.Refiner.SiftMismatchForTests = 0;
                 var res = At(Mesher(), basePoints.Select(p => p * s2));
                 Assert.Equal(Triangulation2Status.Success, res.Status);
+                Assert.Equal(0, QualityMesh2.Refiner.SiftMismatchForTests);
                 Assert.Equal(baseline.Mesh.Vertices.Count, res.Mesh.Vertices.Count);
                 for (int i = 0; i < baseline.Mesh.Vertices.Count; ++i) Assert.Equal(baseline.Mesh.Vertices[i] * s2, res.Mesh.Vertices[i]);
                 for (int i = 0; i < baseline.Mesh.Triangles.Count; ++i) Assert.Equal(baseline.Mesh.Triangles[i], res.Mesh.Triangles[i]);
@@ -755,10 +759,33 @@ namespace geometry3Sharp.Tests
 
             // MaxAngle bound preserved through push and pocket
             QualityMesh2.Refiner.SiftMismatchForTests = 0;
+            QualityMesh2.Refiner.SiftPushWinsForTests = 0;
+            QualityMesh2.Refiner.SiftPocketWinsForTests = 0;
             var maxRes = At(Mesher(120), basePoints);
             Assert.Equal(Triangulation2Status.Success, maxRes.Status);
             Assert.Equal(0, QualityMesh2.Refiner.SiftMismatchForTests);
+            Assert.True(QualityMesh2.Refiner.SiftPushWinsForTests + QualityMesh2.Refiner.SiftPocketWinsForTests > 0, "expected push or pocket wins under MaxAngle");
             Assert.Empty(maxRes.Mesh.BadTriangles);
+        }
+
+        /// <summary>
+        /// Exercises the 4-way interior-diagonal split branch (<c>hitEdge >= 0</c>) of <c>EvalSiftPocket</c> on symmetric area-refined
+        /// meshes where a candidate point lands directly on an ear-clipped interior diagonal, verifying zero reproduction mismatches
+        /// and oracle validity.
+        /// </summary>
+        [Fact]
+        public void Coarsening_SiftPocket_FourWayInteriorEdgeSplit_IsExercised()
+        {
+            QualityMesh2.Refiner.SiftMismatchForTests = 0;
+            QualityMesh2.Refiner.SiftPocketEdgeSplitForTests = 0;
+            foreach (var (w, area, deg) in new[] { (1.0, 1.0 / 256, 20.0), (2.0, 1.0 / 1024, 25.0), (4.0, 1.0 / 512, 20.0), (1.0, 1.0 / 1024, 30.0) }) {
+                var input = new B().Rect(0, 0, w, 1).Area(area).Min(deg).Build();
+                input.Conforming = true;
+                var res = Run(input, new QualityMesh2 { MinAngle = deg, MaxArea = area, Conforming = true, CoarseningRounds = 50 });
+                Assert.Equal(0, QualityMesh2.Refiner.SiftMismatchForTests);
+                AssertOracleClean(input, res);
+            }
+            Assert.True(QualityMesh2.Refiner.SiftPocketEdgeSplitForTests > 0, "expected at least one 4-way interior-diagonal pocket split");
         }
     }
 }
