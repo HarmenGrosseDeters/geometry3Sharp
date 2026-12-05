@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -38,7 +38,7 @@ namespace g3
         public MeshExtrudeFaces(DMesh3 mesh, int[] triangles, bool bForceCopyArray = false)
         {
             Mesh = mesh;
-            if (bForceCopyArray) 
+            if (bForceCopyArray && triangles != null)
                 Triangles = (int[])triangles.Clone();
             else
                 Triangles = triangles;
@@ -51,7 +51,7 @@ namespace g3
         public MeshExtrudeFaces(DMesh3 mesh, IEnumerable<int> triangles)
         {
             Mesh = mesh;
-            Triangles = triangles.ToArray();
+            Triangles = (triangles != null) ? triangles.ToArray() : null;
 
             ExtrudedPositionF = (pos, normal, idx) => {
                 return pos + Vector3d.AxisY;
@@ -62,9 +62,12 @@ namespace g3
 
         public virtual ValidationStatus Validate()
         {
-            // [todo] check that boundary is ok
-
-
+            if (Mesh == null || Triangles == null || Triangles.Length == 0)
+                return ValidationStatus.NotATriangle;
+            for (int i = 0; i < Triangles.Length; ++i) {
+                if (Mesh.IsTriangle(Triangles[i]) == false)
+                    return ValidationStatus.NotATriangle;
+            }
             return ValidationStatus.Ok;
         }
 
@@ -77,9 +80,23 @@ namespace g3
         /// </summary>
         public virtual bool Extrude()
         {
+            EdgePairs = null;
+            ExtrudeVertices = null;
+            JoinTriangles = null;
+            JoinIncomplete = false;
+
+            if (Mesh == null || Triangles == null || Triangles.Length == 0 || ExtrudedPositionF == null)
+                return false;
+            for (int i = 0; i < Triangles.Length; ++i) {
+                if (Mesh.IsTriangle(Triangles[i]) == false)
+                    return false;
+            }
+
             MeshEditor editor = new MeshEditor(Mesh);
 
             bool bOK = editor.SeparateTriangles(Triangles, true, out EdgePairs);
+            if (!bOK)
+                return false;
 
             MeshNormals normals = null;
             bool bHaveNormals = Mesh.HasVertexNormals;

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Diagnostics;
 
 namespace g3
@@ -37,6 +37,8 @@ namespace g3
 
         public virtual ValidationStatus Validate()
         {
+            if (Mesh == null || Loop == null || Loop.Vertices == null || Loop.Vertices.Length < 3)
+                return ValidationStatus.NotAVertex;
             ValidationStatus loopStatus = MeshValidation.IsBoundaryLoop(Mesh, Loop);
             return loopStatus;
         }
@@ -44,34 +46,54 @@ namespace g3
 
         public virtual bool Extrude(int group_id = -1)
         {
-            // duplicate loop vertices
-            int NV = Loop.Vertices.Length;
-            NewLoop = new EdgeLoop(Mesh);
-            NewLoop.Vertices = new int[NV];
+            NewTriangles = null;
+            NewLoop = null;
 
-            for ( int i = 0; i < NV; ++i ) {
-                int vid = Loop.Vertices[i];
-                NewLoop.Vertices[i] = Mesh.AppendVertex(Mesh, vid);
+            if (Mesh == null || Loop == null || Loop.Vertices == null || PositionF == null)
+                return false;
+
+            int NV = Loop.Vertices.Length;
+            if (NV < 3)
+                return false;
+
+            for (int i = 0; i < NV; ++i) {
+                if (!Mesh.IsVertex(Loop.Vertices[i]))
+                    return false;
             }
 
-            // move to offset positions
-            for ( int i = 0; i < NV; ++i ) {
-                Vector3d v = Mesh.GetVertex(Loop.Vertices[i]);
-                Vector3f n = Mesh.GetVertexNormal(Loop.Vertices[i]);
-                Vector3d new_v = PositionF(v, n, i);
-                Mesh.SetVertex(NewLoop.Vertices[i], new_v);
+            // compute offset positions first so an exception in PositionF leaves Mesh unmodified
+            bool hasNormals = Mesh.HasVertexNormals;
+            Vector3d[] newPositions = new Vector3d[NV];
+            for (int i = 0; i < NV; ++i) {
+                int vid = Loop.Vertices[i];
+                Vector3d v = Mesh.GetVertex(vid);
+                Vector3f n = hasNormals ? Mesh.GetVertexNormal(vid) : (Vector3f)MeshNormals.QuickCompute(Mesh, vid);
+                newPositions[i] = PositionF(v, n, i);
+            }
+
+            // duplicate loop vertices and set offset positions
+            EdgeLoop newLoop = new EdgeLoop(Mesh);
+            newLoop.Vertices = new int[NV];
+            for (int i = 0; i < NV; ++i) {
+                int vid = Loop.Vertices[i];
+                int newVid = Mesh.AppendVertex(Mesh, vid);
+                Mesh.SetVertex(newVid, newPositions[i]);
+                newLoop.Vertices[i] = newVid;
             }
 
             // stitch interior
             MeshEditor edit = new MeshEditor(Mesh);
-            NewTriangles = edit.StitchLoop(Loop.Vertices, NewLoop.Vertices, group_id);
-            if (NewTriangles == null) {
+            int[] newTris = edit.StitchLoop(Loop.Vertices, newLoop.Vertices, group_id);
+            if (newTris == null) {
                 // stitch failed (and was backed out), remove the duplicated vertices again
-                foreach (int vid in NewLoop.Vertices)
+                foreach (int vid in newLoop.Vertices)
                     Mesh.RemoveVertex(vid, false);
                 return false;
             }
 
+            newLoop.Edges = EdgeLoop.VertexLoopToEdgeLoop(Mesh, newLoop.Vertices);
+            NewTriangles = newTris;
+            NewLoop = newLoop;
             return true;
         }
 
