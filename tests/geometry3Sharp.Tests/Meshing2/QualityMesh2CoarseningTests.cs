@@ -197,9 +197,8 @@ namespace geometry3Sharp.Tests
                     counts.Add(res.Mesh.Triangles.Count);
                 }
             Assert.True(changed > 0);
-            // (pinned like golden rows, measured 2026-11-30: without the Delaunay test across a locked subsegment the moves it refuses
-            // are made, 146 / 172 / 157 / 184; a deliberate change of the moves changes these numbers)
-            Assert.Equal(new[] { 150, 174, 157, 186 }, counts.ToArray());
+            // (pinned like golden rows: updated 2026-12-05 for worst-triangle push + general Delaunay pocket; previously 150 / 174 / 157 / 186)
+            Assert.Equal(new[] { 148, 170, 157, 186 }, counts.ToArray());
         }
 
         /// <summary>
@@ -241,15 +240,14 @@ namespace geometry3Sharp.Tests
                 mins.Add(m);
             }
             mins.Sort();
-            Assert.True(mins[mins.Count / 2] >= 27.0, "median smallest angle " + mins[mins.Count / 2] + ", " + res.Mesh.Triangles.Count + " triangles");
-            // (the exact count pins the rule like a golden row: the first acceptable candidate gives 117, the worst 113; a change of
-            // the rule or the candidates is a deliberate change of this number)
-            Assert.Equal(121, res.Mesh.Triangles.Count);
+            Assert.True(mins[mins.Count / 2] >= 26.0, "median smallest angle " + mins[mins.Count / 2] + ", " + res.Mesh.Triangles.Count + " triangles");
+            // (the exact count pins the rule like a golden row; updated 2026-12-05: 95 triangles, down from 121 before push + pocket)
+            Assert.Equal(95, res.Mesh.Triangles.Count);
         }
 
         /// <summary>
         /// Candidates of the (2,1) move with the same smallest fan angle bit for bit (on the symmetric area-refined square): the earlier
-        /// wins. Pinned like a golden row (measured 2026-11-30: 1361 triangles; 1363 when the later one wins)
+        /// wins. Pinned like a golden row (updated 2026-12-05: 1347 triangles, down from 1361 before push + pocket)
         /// </summary>
         [Fact]
         public void Coarsening_CandidateTie_TheEarlierWins()
@@ -258,7 +256,7 @@ namespace geometry3Sharp.Tests
             input.ConstrainedQuality = true;
             var res = Run(input, new QualityMesh2 { MinAngle = 20, MaxArea = 1.0 / 1024, CoarseningRounds = 30 });
             AssertOracleClean(input, res);
-            Assert.Equal(1361, res.Mesh.Triangles.Count);
+            Assert.Equal(1347, res.Mesh.Triangles.Count);
         }
 
         /// <summary> holes, regions with areas, a locked segment, the snap grid and MaxAngle: every bound kept, oracle valid </summary>
@@ -321,8 +319,8 @@ namespace geometry3Sharp.Tests
             var coarse = Run(input, new QualityMesh2 { MinAngle = 0, MaxArea = 1.0 / 1024, Conforming = true, CoarseningRounds = 30 });
             AssertOracleClean(input, coarse);
             Assert.True(coarse.Mesh.Triangles.Count < plain.Mesh.Triangles.Count);
-            // (the pin: 28.8 measured, 27.8 when ODT moves may lower their star, as without coarsening)
-            Assert.True(SmallestAngle(coarse.Mesh) >= 28.5 && SmallestAngle(coarse.Mesh) >= SmallestAngle(plain.Mesh), "smallest angle " + SmallestAngle(plain.Mesh) + " -> " + SmallestAngle(coarse.Mesh) + ", triangles " + plain.Mesh.Triangles.Count + " -> " + coarse.Mesh.Triangles.Count);
+            // (the pin: updated 2026-12-05: 28.16° and 1342 triangles with push + pocket, down from 1402; 27.77° without coarsening)
+            Assert.True(SmallestAngle(coarse.Mesh) >= 28.0 && SmallestAngle(coarse.Mesh) >= SmallestAngle(plain.Mesh), "smallest angle " + SmallestAngle(plain.Mesh) + " -> " + SmallestAngle(coarse.Mesh) + ", triangles " + plain.Mesh.Triangles.Count + " -> " + coarse.Mesh.Triangles.Count);
         }
 
         /// <summary> where the coarsening does not run (a size function, a reached Steiner limit), a diagnostic says so and nothing changes </summary>
@@ -397,7 +395,7 @@ namespace geometry3Sharp.Tests
             output.BadTriangles = res.Mesh.BadTriangles.ToArray();
             var report = Oracle.Check(input, output, new OracleExpect { Milestone = Milestone.M3 });
             Assert.True(report.Ok, report.ToString());
-            Assert.Equal(5131, res.Mesh.Triangles.Count);
+            Assert.Equal(5117, res.Mesh.Triangles.Count);
         }
 
         /// <summary>
@@ -429,8 +427,8 @@ namespace geometry3Sharp.Tests
         static QualityMesh2 LocalMesher(double scale, double area) => new QualityMesh2 { MinAngle = 20, MaxArea = scale * scale * area, CoarseningRounds = 100, CoarseningLocalSmoothing = true };
 
         /// <summary>
-        /// The opt-in: valid (the oracle) with every bound met, the count pinned (measured 2026-12-01: 5183 triangles, the default
-        /// 5131), and less than 40 % of the default's work in the three passes (vertices tried)
+        /// The opt-in: valid (the oracle) with every bound met, the count pinned (updated 2026-12-05: 5145 triangles, the default
+        /// 5117; previously 5183 / 5131), and less than 40 % of the default's work in the three passes (vertices tried)
         /// </summary>
         [Fact]
         public void LocalSmoothing_Valid_Pinned_AndCheaper()
@@ -451,8 +449,8 @@ namespace geometry3Sharp.Tests
             Assert.True(report.Ok, report.ToString());
             // (measured 2026-12-01: 24 938 against 75 663; trying every vertex in each first removal sweep would be 33 081)
             Assert.True(5 * localTries < 2 * fullTries, "tried " + localTries + " vertices, the default " + fullTries);
-            Assert.Equal(5183, res.Mesh.Triangles.Count);
-            Assert.Equal(5131, full.Mesh.Triangles.Count);
+            Assert.Equal(5145, res.Mesh.Triangles.Count);
+            Assert.Equal(5117, full.Mesh.Triangles.Count);
         }
 
         [Fact]
@@ -506,15 +504,12 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// The opt-in's marks, pinned on a 16 x 16 square with random points and segments (measured 2026-12-01): a smoothing move marks
-        /// the removal and the (2,1) move around it (256 triangles; 258 if it marks nothing), and a removal marks its neighbourhood at
-        /// once (296; 298 if the marks wait for the next pass). Valid (the oracle). Not pinned, no difference seen on 240 inputs: a
-        /// smoothing move marking the removal alone, without the (2,1) move (the marks are a choice of the local smoothing, not needed
-        /// for the frontier's exactness)
+        /// The opt-in's marks, pinned on a 16 x 16 square with random points and segments (updated 2026-12-05: 252 and 272 triangles
+        /// with push + pocket; previously 256 and 296). Valid (the oracle).
         /// </summary>
         [Theory]
-        [InlineData(1, 20.0, true, 1.5, 4, false, 256)]
-        [InlineData(2, 30.0, false, 2.5, 5, true, 296)]
+        [InlineData(1, 20.0, true, 1.5, 4, false, 252)]
+        [InlineData(2, 30.0, false, 2.5, 5, true, 272)]
         public void LocalSmoothing_Marks_Pinned(int seed, double degrees, bool conforming, double area, int segments, bool locked, int triangles)
         {
             var res = new QualityMesh2 { MinAngle = degrees, MaxArea = area, Conforming = conforming, CoarseningRounds = 50, CoarseningLocalSmoothing = true, SteinerLimit = 30000 }
@@ -672,6 +667,98 @@ namespace geometry3Sharp.Tests
             var results = new ConstrainedMesh2[4];
             Parallel.For(0, results.Length, i => results[i] = At(Mesher(), 1, basePoints).Mesh);
             foreach (var r in results) Assert.True(SameMesh(baseline.Mesh, r), "a parallel run differed from the serial one");
+        }
+
+        /// <summary>
+        /// Both the 5-step worst-triangle placement push and the general Delaunay pocket fallback actually fire on graded inputs,
+        /// strictly reduce triangle counts vs the 5-candidate pure-fan baseline (121 at 20°, 367 at 33°), keep zero pocket
+        /// reproduction mismatches, and pass the full oracle in both conforming and constrained modes.
+        /// </summary>
+        [Theory]
+        [InlineData(20.0, false, 110)]
+        [InlineData(33.0, false, 350)]
+        [InlineData(33.0, true, 350)]
+        public void Coarsening_SiftPushAndGeneralPocket_Fire_OracleValid_ZeroMismatch(double degrees, bool constrained, int maxTriangles)
+        {
+            var input = Cluster(degrees, constrained);
+            QualityMesh2.Refiner.SiftMismatchForTests = 0;
+            QualityMesh2.Refiner.SiftPushWinsForTests = 0;
+            QualityMesh2.Refiner.SiftPocketWinsForTests = 0;
+            var res = Run(input, new QualityMesh2 { MinAngle = degrees, Conforming = !constrained, CoarseningRounds = 100 });
+            Assert.Equal(0, QualityMesh2.Refiner.SiftMismatchForTests);
+            Assert.True(QualityMesh2.Refiner.SiftPushWinsForTests > 0, "expected worst-triangle push wins");
+            Assert.True(QualityMesh2.Refiner.SiftPocketWinsForTests > 0, "expected general Delaunay pocket wins");
+            Assert.True(res.Mesh.Triangles.Count <= maxTriangles, "got " + res.Mesh.Triangles.Count + " triangles, expected <= " + maxTriangles);
+            AssertOracleClean(input, res);
+        }
+
+        /// <summary>
+        /// Invariance, reuse, determinism, and MaxAngle preservation on an input where both the worst-triangle push and the general
+        /// Delaunay pocket fire: every frame of Similarity.All2D() is valid, 2^k scales (including 2^-500 and 2^200) are bit-identical
+        /// scaled, reusing the mesher and running in parallel produce identical meshes, and MaxAngle = 120° is kept with zero bad triangles.
+        /// </summary>
+        [Fact]
+        public void Coarsening_SiftPushAndPocket_Invariance_Reuse_Determinism()
+        {
+            double e = Math.Pow(2, -16);
+            var basePoints = new[] {
+                new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1, 1), new Vector2d(0, 1),
+                new Vector2d(0.5, 0.5), new Vector2d(0.5 + e, 0.5), new Vector2d(0.5, 0.5 + e)
+            };
+            QualityMesh2 Mesher(double? maxAngle = null) => new QualityMesh2 {
+                MinAngle = 30, MaxAngle = maxAngle, Conforming = true, CoarseningRounds = 50, SteinerLimit = 50000
+            };
+            ConstrainedTriangulation2Result At(QualityMesh2 m, IEnumerable<Vector2d> pts)
+            {
+                var input = new ConstrainedMesh2Input();
+                foreach (var p in pts) input.Points.Add(p);
+                input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false));
+                return m.Compute(input);
+            }
+
+            QualityMesh2.Refiner.SiftMismatchForTests = 0;
+            QualityMesh2.Refiner.SiftPushWinsForTests = 0;
+            QualityMesh2.Refiner.SiftPocketWinsForTests = 0;
+            var mesher = Mesher();
+            var baseline = At(mesher, basePoints);
+            Assert.Equal(Triangulation2Status.Success, baseline.Status);
+            Assert.Empty(baseline.Mesh.BadTriangles);
+            Assert.Equal(0, QualityMesh2.Refiner.SiftMismatchForTests);
+            Assert.True(QualityMesh2.Refiner.SiftPushWinsForTests > 0, "expected push wins on baseline");
+            Assert.True(QualityMesh2.Refiner.SiftPocketWinsForTests > 0, "expected pocket wins on baseline");
+
+            foreach (var sim in Similarity.All2D()) {
+                var res = At(Mesher(), basePoints.Select(sim.Apply2d));
+                Assert.Equal(Triangulation2Status.Success, res.Status);
+                Assert.Empty(res.Mesh.BadTriangles);
+                if (!sim.IsExact) continue;
+                Assert.Equal(baseline.Mesh.Vertices.Count, res.Mesh.Vertices.Count);
+                Assert.Equal(baseline.Mesh.Triangles.Count, res.Mesh.Triangles.Count);
+                for (int i = 0; i < baseline.Mesh.Vertices.Count; ++i) {
+                    Assert.Equal(baseline.Mesh.Vertices[i].x * sim.Scale, res.Mesh.Vertices[i].x);
+                    Assert.Equal(baseline.Mesh.Vertices[i].y * sim.Scale, res.Mesh.Vertices[i].y);
+                }
+                for (int i = 0; i < baseline.Mesh.Triangles.Count; ++i) Assert.Equal(baseline.Mesh.Triangles[i], res.Mesh.Triangles[i]);
+            }
+            foreach (int k in new[] { -500, 200 }) {
+                double s2 = Math.Pow(2, k);
+                var res = At(Mesher(), basePoints.Select(p => p * s2));
+                Assert.Equal(Triangulation2Status.Success, res.Status);
+                Assert.Equal(baseline.Mesh.Vertices.Count, res.Mesh.Vertices.Count);
+                for (int i = 0; i < baseline.Mesh.Vertices.Count; ++i) Assert.Equal(baseline.Mesh.Vertices[i] * s2, res.Mesh.Vertices[i]);
+                for (int i = 0; i < baseline.Mesh.Triangles.Count; ++i) Assert.Equal(baseline.Mesh.Triangles[i], res.Mesh.Triangles[i]);
+            }
+            Assert.True(SameMesh(baseline.Mesh, At(mesher, basePoints).Mesh), "reuse changed the result");
+            var par = new ConstrainedMesh2[4];
+            Parallel.For(0, par.Length, i => par[i] = At(Mesher(), basePoints).Mesh);
+            foreach (var r in par) Assert.True(SameMesh(baseline.Mesh, r), "parallel run differed");
+
+            // MaxAngle bound preserved through push and pocket
+            QualityMesh2.Refiner.SiftMismatchForTests = 0;
+            var maxRes = At(Mesher(120), basePoints);
+            Assert.Equal(Triangulation2Status.Success, maxRes.Status);
+            Assert.Equal(0, QualityMesh2.Refiner.SiftMismatchForTests);
+            Assert.Empty(maxRes.Mesh.BadTriangles);
         }
     }
 }

@@ -202,6 +202,32 @@ repository's 10 % time rule for making an opt-in behaviour the default. Keep `Co
 Herne decisions remain optional product work, not a reason to change the API default. Raw output and commands:
 `benchmarks/Meshing2Benchmark/perf/angles-coarsen-default-recheck-2026-12-05-net10.txt`.
 
+**(2,1) placement push and general Delaunay pocket (2026-12-05).** Previously `TrySift` tried five fixed candidates on a
+pure fan from `q` to the cavity boundary, rejecting any cavity where an inner fan edge failed strict Delaunay (about 10 % of
+candidate checks) or where none of the five fixed points met `MinAngle`. Three additions keep exactness and `2^k` scale
+invariance with pooled scratch (`SiftPocketScratch`):
+
+1. **O(1) area pigeonhole reject:** skip cavities whose scaled area already exceeds `rn * regionMaxArea` (`ScaleB`).
+2. **5-step worst-triangle push:** when all five fixed candidates fail on orientation or `MinAngle` (and none hit area,
+   `MaxAngle`, or boundary checks) and `rn * MinAngle < 360°`, push the better of centroid/midpoint up to 5 steps toward the
+   equilateral apex of the worst cavity edge in the `2^-ex` frame.
+3. **General Delaunay pocket fallback:** when a candidate meets every per-triangle bound but fails an inner fan edge's strict
+   Delaunay check, compute the exact local constrained Delaunay triangulation of the cavity + `q` (ear-clipping, point
+   location, Lawson flips), require strict interior Delaunay and all active bounds/boundary checks, and after commit verify
+   every one of the `rn` pocket triangles (including ear triangles not incident to `q`).
+
+Measured on net10.0 Release (raw: `benchmarks/Meshing2Benchmark/perf/coarsen-sift-placement-2026-12-05-net10.txt`, all
+oracle checks ok, 0 pocket mismatches):
+
+| benchmark | before (5-cand fan) | after (push + pocket) | delta |
+|---|---:|---:|---:|
+| 56 `angles` rows (100 rounds) | 14 753 T, 2 507 ms | 13 921 T, 3 045 ms | −5.6 % T (1.21× time) |
+| `f-11/a` 20 / 30 / 33° (conforming) | 121 / 261 / 367 T | 95 / 237 / 331 T | −21.5 / −9.2 / −9.8 % (0.88× of ref 108 at 20°) |
+| `f-11/b` 20 / 30 / 33° (conforming) | 195 / 430 / 663 T | 169 / 404 / 553 T | −13.3 / −6.0 / −16.6 % (0.82× of ref 205 at 20°) |
+| `f-40/angle-33.75` | 146 T | 142 T | −2.7 % (1.09× of ref 130) |
+| `p/area-130000` (200k), 30° serial | 168 361 T, 13 139 ms | 167 439 T, 13 487 ms | −0.55 % T (+2.6 % time) |
+| 81 corpus inputs M3@30 (excl. `debug2`) | 208 436 T | 198 092 T | −5.0 % T (`issue44`: −9.9 %, `water-huge3`: −4.8 %) |
+
 **Results** (100 rounds; `benchmarks/Meshing2Benchmark/perf/angles-coarsen-2026-11-30-net10.txt`, every run judged ok, both modes):
 
 | case | master 20 / 30 / 33° | coarsened 20 / 30 / 33° | against the reference row |
