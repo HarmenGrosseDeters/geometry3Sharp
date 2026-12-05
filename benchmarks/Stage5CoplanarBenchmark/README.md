@@ -122,3 +122,71 @@ The remaining gap on the `K × K` grid splits into two parts:
 Replacing all four dense `[nM, nP]` arrays (`planeMeshTris`, `planeEmbedded`, `planeIndex`, `planeMeshBox`) with sparse per-plane `PlaneMeshEntry` lists, retaining `ActivePlaneState` only for active planes, and skipping `CoplanarRegionIndex.TryBuild` / proxy BVH construction for isolated single-plane certified meshes cuts 2,048-sheet allocations **11.0× vs. pre-fix `#2133`** (`304.69 -> 27.72 MiB`) and **4.2× vs. `master`** (`116.65 -> 27.72 MiB`).
 
 At `ring = 961`, candidate pairs drop **241×** on Case S (`1,393,928 -> 5,776`) and **227×** on Case R (`1,210,632 -> 5,344`), cutting total boolean wall time **9.3×** on Case S (`14,243 -> 1,527 ms`) and **8.6×** on Case R (`6,687 -> 782 ms`) with 100 % bit-identical full 256-bit SHA-256 hashes across all repetitions on every row.
+
+## Measured Results — Stage 5 Commit 4 (default ON, post-#2171 + #2175)
+
+Scope in Commit 4: flips `ExactMeshArrangement.LinearCoplanarPairs`, `ExactMeshBoolean.ArrangementLinearCoplanarPairs`, and `ExactMeshPartition.ArrangementLinearCoplanarPairs` to default `true` (on top of parallel Stage 5 passes `#2171` and triangulation scratch pooling `#2175`), audits legacy pair-count/bucket tests, and verifies bit-identical output across the full test suite.
+
+Environment: Linux x64, 2 cores, .NET 10.0 (`Release`), `DOTNET_TieredPGO=0`, command:
+```bash
+DOTNET_TieredPGO=0 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --rings 61,121,241,481,961 --reps 3 --legacy-961
+```
+
+### Case S (shift of 2 ulps)
+
+| ring | reps | linear | legacy ms | stage5 ms | ratio | stage5 growth | arr+cls ms | pairs (leg -> s5) | rnd+asm ms | cand pairs (leg -> s5) | inter pairs (leg -> s5) | sha256 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 61 | 3 | yes | 143 | 92 | x0.65 | - | 60 | 6 -> 13 | 26 | 6128 -> 376 | 2470 -> 374 | OK (77BF5C99573E) |
+| 121 | 3 | yes | 318 | 132 | x0.41 | x1.42 | 60 | 21 -> 12 | 58 | 23048 -> 736 | 8530 -> 734 | OK (B4653D3BB31D) |
+| 241 | 3 | yes | 1090 | 276 | x0.25 | x2.10 | 148 | 79 -> 42 | 131 | 89288 -> 1456 | 31450 -> 1454 | OK (283352E8DD8F) |
+| 481 | 3 | yes | 4199 | 611 | x0.15 | x2.21 | 284 | 353 -> 77 | 339 | 351368 -> 2896 | 120490 -> 2894 | OK (CC1C01BF3502) |
+| 961 | 1 | yes | 15056 | 1464 | x0.10 | x2.40 | 653 | 1291 -> 152 | 865 | 1393928 -> 5776 | 471370 -> 5774 | OK (AEF95B55A3CA) |
+
+### Case R (shift of 0.25)
+
+| ring | reps | linear | legacy ms | stage5 ms | ratio | stage5 growth | arr+cls ms | pairs (leg -> s5) | rnd+asm ms | cand pairs (leg -> s5) | inter pairs (leg -> s5) | sha256 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 61 | 3 | yes | 51 | 24 | x0.48 | - | 18 | 4 -> 5 | 4 | 5464 -> 352 | 2018 -> 350 | OK (4BD0FD7327D3) |
+| 121 | 3 | yes | 168 | 64 | x0.38 | x2.65 | 49 | 18 -> 12 | 11 | 20376 -> 688 | 6626 -> 686 | OK (8189F8992529) |
+| 241 | 3 | yes | 546 | 124 | x0.23 | x1.93 | 99 | 71 -> 24 | 35 | 77856 -> 1352 | 23614 -> 1350 | OK (E459090016F3) |
+| 481 | 3 | yes | 1936 | 312 | x0.16 | x2.52 | 264 | 299 -> 40 | 82 | 306336 -> 2680 | 88870 -> 2678 | OK (8BA3094ADC3C) |
+| 961 | 1 | yes | 7516 | 813 | x0.11 | x2.61 | 665 | 1150 -> 144 | 269 | 1210632 -> 5344 | 344354 -> 5342 | OK (73BBCE6B5297) |
+
+### Crossing spheres (non-coplanar fallback overhead)
+
+| n | triangles | reps | linear | legacy ms | stage5 ms | ratio | arr+cls (leg -> s5) | pairs ms (leg -> s5) | sha256 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 30 | 20184 | 3 | no | 88 | 100 | x1.14 | 41 -> 44 | 10 -> 12 | OK (84BA1A620BBB) |
+| 60 | 83544 | 3 | no | 478 | 445 | x0.93 | 241 -> 227 | 77 -> 87 | OK (71875AD8F93C) |
+| 120 | 339864 | 3 | no | 1233 | 1249 | x1.01 | 595 -> 628 | 230 -> 261 | OK (5ABE71657CFC) |
+
+### Many meshes on one plane (`K × K` touching `FineBox(n = 3)` + 1 slab, `Union`)
+
+| K | meshes | reps | linear | legacy ms | stage5 ms | ratio | pairs (leg -> s5) | intersect (leg -> s5) | stacks ms (leg -> s5) | sha256 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 | 17 | 3 | yes | 32 | 49 | x1.54 | 6 -> 21 | 16 -> 18 | 0.0 -> 2.1 | OK (7D182BF26820) |
+| 16 | 257 | 3 | yes | 652 | 948 | x1.45 | 107 -> 431 | 330 -> 353 | 76.0 -> 63.7 | OK (6A2A7061F725) |
+| 22 | 485 | 3 | yes | 1304 | 1728 | x1.33 | 244 -> 759 | 677 -> 662 | 93.2 -> 108.1 | OK (1633F925B85F) |
+
+### Disjoint sheets (serial, `SelfIntersections = true`, 0 candidate pairs)
+
+| sheets | linear | legacy MiB | stage5 MiB | legacy ms | stage5 ms |
+| --- | --- | --- | --- | --- | --- |
+| 2048 | yes | 8.09 | 27.82 | 25.4 | 115.1 |
+
+### `BooleanComparison profile` (`grid:5`, `grid:7`, `grid:9`, `spheres:16`, default OFF vs. default ON)
+
+Command (`DOTNET_TieredPGO=0`, Linux x64, 2 cores, median of 3; `alloc` uses `GC.GetTotalAllocatedBytes(true)` across all threads via `NetCompat.AllocatedBytes()`):
+```bash
+DOTNET_TieredPGO=0 dotnet run --project benchmarks/BooleanComparison -c Release -- profile --median --repeat 3 grid:5 grid:7 grid:9 spheres:16
+```
+
+| case | master (`bda3646c`, default OFF) ms | Commit 4 (default ON) ms | delta | alloc (OFF -> ON) MB | hash |
+| --- | --- | --- | --- | --- | --- |
+| `grid:5` | 759 | 787 | +3.7% | 150.4 -> 150.9 | `C364C5261BE2C255` (match) |
+| `grid:7` | 2059 | 2111 | +2.5% | 437.7 -> 439.3 | `7FE8A223614DD7D0` (match) |
+| `grid:9` | 5298 | 5151 | -2.8% | 994.4 -> 996.5 | `C0ADA9D2515F8960` (match) |
+| `spheres:16` | 370 | 410 | +10.8% | 112.6 -> 115.6 | `3D8CE732FE2457F2` (match) |
+
+On `grid:5/7/9` (2-triangle box faces `< K_min = 4`) and `spheres:16` (0 coplanar regions), Stage 5 falls back after the Step 2 flat-edge scan (`UsedLinearCoplanarPairs = false`), leaving hashes bit-identical and adding ~3 MB / ~15 ms on `spheres:16` (`pairs` `48 -> 63 ms`). On coplanar-fan inputs (`#1630` Case S / R ring 961), the default-ON path cuts end-to-end time **10.3×** (`15,056 -> 1,464 ms`) and **9.2×** (`7,516 -> 813 ms`), and with `#2171` parallel Stage 5 passes the `K = 22` touching-box grid drops from `2,904 ms` (`x2.37`) to `1,728 ms` (`x1.33`).
+

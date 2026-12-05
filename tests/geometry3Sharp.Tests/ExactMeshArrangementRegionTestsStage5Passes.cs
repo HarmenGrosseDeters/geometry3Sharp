@@ -1181,5 +1181,115 @@ namespace geometry3Sharp.Tests
             Assert.True(multiChunkFrames >= 8, $"expected >= 8 similarity frames to hit multi-chunk parallel Stage 5, got {multiChunkFrames}");
             Assert.True(exactScaledChecked >= 2, $"expected >= 2 non-identity 2^k scale frames, got {exactScaledChecked}");
         }
+
+        [Fact]
+        public void Stage5Commit4_DefaultLinearCoplanarPairsOn_BooleanArrangementAndPartition()
+        {
+            DMesh3 a = FineBox(0, 0, 0, 3, 3, 2, 3);
+            DMesh3 b = FineBox(0.5, 0.5, 0, 3.5, 3.5, 2, 3);
+            var inputs = new List<DMesh3> { a, b };
+
+            // 1. ExactMeshArrangement defaults LinearCoplanarPairs to true, matches explicit false, and is reusable.
+            var arrDef = new ExactMeshArrangement(inputs) { SelfIntersections = true, RegionClipping = true };
+            Assert.True(arrDef.LinearCoplanarPairs);
+            arrDef.Compute();
+            Assert.True(arrDef.UsedLinearCoplanarPairs);
+            Assert.True(arrDef.HasActiveCoplanarPlanes);
+            string hArrDef = ArrangementHash(arrDef);
+
+            arrDef.Compute();
+            Assert.True(arrDef.UsedLinearCoplanarPairs);
+            Assert.Equal(hArrDef, ArrangementHash(arrDef));
+
+            var arrOff = new ExactMeshArrangement(inputs) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
+            arrOff.Compute();
+            Assert.False(arrOff.UsedLinearCoplanarPairs);
+            Assert.Equal(ArrangementHash(arrOff), hArrDef);
+
+            // 2. ExactMeshBoolean defaults ArrangementLinearCoplanarPairs to true, matches explicit false, is reusable,
+            //    and is deterministic across serial orders.
+            var boolDef = new ExactMeshBoolean(inputs, Ops.Union);
+            Assert.True(boolDef.ArrangementLinearCoplanarPairs);
+            Assert.True(boolDef.Compute(), boolDef.Error);
+            Assert.True(boolDef.Arrangement.UsedLinearCoplanarPairs);
+            Assert.True(boolDef.Arrangement.HasActiveCoplanarPlanes);
+            ResultChecks.AssertClean(boolDef.Result);
+            string hBoolDef = MeshHash(boolDef.Result);
+
+            Assert.True(boolDef.Compute(), boolDef.Error);
+            Assert.True(boolDef.Arrangement.UsedLinearCoplanarPairs);
+            Assert.Equal(hBoolDef, MeshHash(boolDef.Result));
+
+            var boolOff = new ExactMeshBoolean(inputs, Ops.Union) { ArrangementLinearCoplanarPairs = false };
+            Assert.True(boolOff.Compute(), boolOff.Error);
+            Assert.False(boolOff.Arrangement.UsedLinearCoplanarPairs);
+            Assert.Equal(MeshHash(boolOff.Result), hBoolDef);
+
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            try {
+                foreach (int order in new[] { 0, -1, 1 }) {
+                    gParallel.SerialOnThisThread = true;
+                    gParallel.SerialOrderOnThisThread = order;
+                    var ser = new ExactMeshBoolean(inputs, Ops.Union);
+                    Assert.True(ser.Compute(), $"serial({order}): {ser.Error}");
+                    Assert.True(ser.Arrangement.UsedLinearCoplanarPairs);
+                    Assert.Equal(hBoolDef, MeshHash(ser.Result));
+                }
+            } finally {
+                gParallel.SerialOrderOnThisThread = prevOrder;
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+
+            // Similarity invariance on default-configured ExactMeshBoolean (with bit-identical legacy parity).
+            string identityHash = null;
+            int exactScaledChecked = 0;
+            foreach (Similarity s in Similarity.All()) {
+                var simInputs = new List<DMesh3> { Invariance.Transformed(a, s), Invariance.Transformed(b, s) };
+                var simBool = new ExactMeshBoolean(simInputs, Ops.Union);
+                Assert.True(simBool.Compute(), $"{s.Name}: {simBool.Error}");
+                ResultChecks.AssertClean(simBool.Result);
+                if (!s.IsRotated)
+                    Assert.True(simBool.Arrangement.UsedLinearCoplanarPairs, $"{s.Name}: expected linear coplanar pairs");
+                string hSim = MeshHash(simBool.Result);
+
+                var simOff = new ExactMeshBoolean(simInputs, Ops.Union) { ArrangementLinearCoplanarPairs = false };
+                Assert.True(simOff.Compute(), $"{s.Name} legacy: {simOff.Error}");
+                Assert.False(simOff.Arrangement.UsedLinearCoplanarPairs);
+                Assert.Equal(MeshHash(simOff.Result), hSim);
+
+                if (s == Similarity.Identity) {
+                    identityHash = hSim;
+                } else if (s.IsExact) {
+                    Assert.Equal(identityHash, MeshHash(Invariance.MappedBack(simBool.Result, s)));
+                    exactScaledChecked++;
+                }
+            }
+            Assert.NotNull(identityHash);
+            Assert.True(exactScaledChecked >= 2);
+
+            // 3. ExactMeshPartition defaults ArrangementLinearCoplanarPairs to true, matches explicit false, and is reusable.
+            var partDef = new ExactMeshPartition(inputs);
+            Assert.True(partDef.ArrangementLinearCoplanarPairs);
+            Assert.True(partDef.Compute(), partDef.Error);
+            Assert.True(partDef.RoundingClean);
+            Assert.True(partDef.Arrangement.UsedLinearCoplanarPairs);
+            Assert.True(partDef.Arrangement.HasActiveCoplanarPlanes);
+            Assert.True(partDef.Complex.TriangleCount > 0);
+            Assert.True(partDef.MaterialIds.Length > 0);
+            string hPartDef = ComplexHash(partDef.Complex);
+
+            Assert.True(partDef.Compute(), partDef.Error);
+            Assert.True(partDef.Arrangement.UsedLinearCoplanarPairs);
+            Assert.Equal(hPartDef, ComplexHash(partDef.Complex));
+
+            var partOff = new ExactMeshPartition(inputs) { ArrangementLinearCoplanarPairs = false };
+            Assert.True(partOff.Compute(), partOff.Error);
+            Assert.False(partOff.Arrangement.UsedLinearCoplanarPairs);
+            Assert.Equal(partOff.Status, partDef.Status);
+            Assert.Equal(partOff.RoundingClean, partDef.RoundingClean);
+            Assert.Equal(partOff.MaterialIds, partDef.MaterialIds);
+            Assert.Equal(ComplexHash(partOff.Complex), hPartDef);
+        }
     }
 }
