@@ -277,5 +277,120 @@ namespace geometry3Sharp.Tests
             tr2.InsertConstraint(s, t);
             AssertThrows("constraint segments cross", () => tr2.InsertConstraint(p, q));
         }
+
+        [Fact]
+        public void EnsureDelaunay_SkipsWhenAlreadyDelaunay_AndFlipsAfterCrossingConstraint()
+        {
+            // Points arranged so a long diagonal constraint (u, v) crosses existing Delaunay edges and leaves a
+            // non-Delaunay edge in the flipped cavity until EnsureDelaunay / MakeDelaunay runs.
+            var pts = new Points();
+            int[] outer = { pts.Add(-30, -30), pts.Add(120, -30), pts.Add(-30, 120) };
+            int u = pts.Add(0, 20), v = pts.Add(40, 20);
+            int topL = pts.Add(14, 38), topR = pts.Add(26, 38);
+            int[] inner = {
+                u, v, topL, topR,
+                pts.Add(6, 21), pts.Add(6, 19),
+                pts.Add(13, 22), pts.Add(13, 18),
+                pts.Add(20, 24), pts.Add(20, 16),
+                pts.Add(27, 22), pts.Add(27, 18),
+                pts.Add(34, 21), pts.Add(34, 19)
+            };
+
+            int incircleCalls = 0;
+            Func<int, int, int, int, int> countedInCircle = (a, b, c, d) => {
+                incircleCalls++;
+                return pts.InCircle(a, b, c, d);
+            };
+
+            var tr = new ExactTriangulation2(outer[0], outer[1], outer[2], pts.Orient, countedInCircle, inner.Length);
+            var reference = new ExactTriangulation2(outer[0], outer[1], outer[2], pts.Orient, pts.InCircle, inner.Length);
+            foreach (int p in inner) {
+                tr.InsertPoint(p);
+                reference.InsertPoint(p);
+            }
+            Assert.False(tr.NeedsDelaunay);
+            int beforeEnsure = incircleCalls;
+            tr.EnsureDelaunay();
+            Assert.Equal(beforeEnsure, incircleCalls); // skipped redundant sweep
+            reference.MakeDelaunay();
+            Assert.Equal(reference.Triangles().ToList(), tr.Triangles().ToList());
+
+            // Constraining an already-present Delaunay edge that does not cross (u, v) keeps NeedsDelaunay == false.
+            tr.InsertConstraint(topL, topR);
+            reference.InsertConstraint(topL, topR);
+            Assert.False(tr.NeedsDelaunay);
+
+            // Constraining (u, v) crosses edges and flips them, setting NeedsDelaunay == true.
+            tr.InsertConstraint(u, v);
+            reference.InsertConstraint(u, v);
+            Assert.True(tr.NeedsDelaunay);
+            List<Index3i> beforeFix = tr.Triangles().ToList();
+            reference.MakeDelaunay();
+            List<Index3i> refAfter = reference.Triangles().ToList();
+            Assert.NotEqual(refAfter, beforeFix); // at least one Delaunay flip is needed after the crossing constraint
+
+            tr.EnsureDelaunay();
+            Assert.False(tr.NeedsDelaunay);
+            Assert.Equal(refAfter, tr.Triangles().ToList());
+            AssertConstrainedDelaunay(pts, tr, outer.Concat(inner), outer,
+                new List<(int, int)> { (topL, topR), (u, v) }, delaunay: true);
+        }
+
+        [Fact]
+        public void Reset_ReusesInstanceAcrossSmallOversizedAndDirtyStates_BitIdenticalToFresh()
+        {
+            var reusable = new ExactTriangulation2();
+
+            // Round 1: leave NeedsDelaunay == true and non-default rng/free/last state before Reset.
+            var ptsDirty = new Points();
+            int[] outerD = { ptsDirty.Add(-20, -20), ptsDirty.Add(60, -20), ptsDirty.Add(-20, 60) };
+            int du = ptsDirty.Add(0, 10), dv = ptsDirty.Add(20, 10);
+            int[] innerD = { du, dv, ptsDirty.Add(10, 11), ptsDirty.Add(10, 9), ptsDirty.Add(5, 12), ptsDirty.Add(15, 8) };
+            reusable.Reset(outerD[0], outerD[1], outerD[2], ptsDirty.Orient, ptsDirty.InCircle, innerD.Length);
+            foreach (int p in innerD) reusable.InsertPoint(p);
+            reusable.InsertConstraint(du, dv);
+            Assert.True(reusable.NeedsDelaunay);
+
+            // Round 2: medium random triangulation after dirty state — Reset must clear NeedsDelaunay, rng, and containers.
+            var rand = new Random(42);
+            var ptsMed = new Points();
+            int[] outerM = { ptsMed.Add(0, 0), ptsMed.Add(1000, 0), ptsMed.Add(0, 1000) };
+            var innerM = new List<int>();
+            var used = new HashSet<(int, int)>();
+            while (innerM.Count < 40) {
+                int x = rand.Next(1, 490), y = rand.Next(1, 490);
+                if (used.Add((x, y))) innerM.Add(ptsMed.Add(x, y));
+            }
+            reusable.Reset(outerM[0], outerM[1], outerM[2], ptsMed.Orient, ptsMed.InCircle, innerM.Count);
+            Assert.False(reusable.NeedsDelaunay);
+            var freshMed = new ExactTriangulation2(outerM[0], outerM[1], outerM[2], ptsMed.Orient, ptsMed.InCircle, innerM.Count);
+            foreach (int p in innerM) {
+                reusable.InsertPoint(p);
+                freshMed.InsertPoint(p);
+            }
+            reusable.EnsureDelaunay();
+            freshMed.MakeDelaunay();
+            Assert.Equal(freshMed.LinearSearches, reusable.LinearSearches);
+            Assert.Equal(freshMed.TriangleSlotCount, reusable.TriangleSlotCount);
+            for (int s = 0; s < freshMed.TriangleSlotCount; ++s) {
+                bool okF = freshMed.TryGetTriangle(s, out Index3i fF);
+                bool okR = reusable.TryGetTriangle(s, out Index3i fR);
+                Assert.Equal(okF, okR);
+                if (okF) Assert.Equal(fF, fR);
+            }
+
+            // Round 3: oversized (> 4096 triangles) to exercise pool-drop path, followed by Round 4 small reuse.
+            var (ptsBig, outerB, innerB) = ZigZagColumns(1100);
+            reusable.Reset(outerB[0], outerB[1], outerB[2], ptsBig.Orient, FastInCircle(ptsBig), innerB.Count);
+            foreach (int p in innerB) reusable.InsertPoint(p);
+            Assert.True(reusable.TriangleSlotCount > 4096);
+
+            reusable.Reset(outerM[0], outerM[1], outerM[2], ptsMed.Orient, ptsMed.InCircle, innerM.Count);
+            Assert.False(reusable.NeedsDelaunay);
+            foreach (int p in innerM) reusable.InsertPoint(p);
+            reusable.EnsureDelaunay();
+            Assert.Equal(freshMed.Triangles().ToList(), reusable.Triangles().ToList());
+            Assert.Equal(freshMed.LinearSearches, reusable.LinearSearches);
+        }
     }
 }

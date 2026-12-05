@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
@@ -145,6 +146,93 @@ namespace geometry3Sharp.Tests
             // at most about all pairs of the segments of each triangle (the box tests without a grid)
             long allPairs = arr.Triangles.Sum(t => (long)t.Segments.Count * (t.Segments.Count - 1) / 2);
             Assert.True(arr.CandidateTests < allPairs + 30 * segments, arr.CandidateTests + " tests, all pairs " + allPairs);
+        }
+
+        // Large slab pierced by a 5x5 array of boxes: the slab's faces carry > 50 segments and points (exercising
+        // BoxGrid2's multi-cell flat CSR layout in both prepare_touched and triangulate_touched), while the small
+        // boxes carry < 16 items (exercising the single-cell fast path). Checks parallel == serial == reversed-order,
+        // reuse, closed/finite output, and Similarity.All().
+        [Fact]
+        public void PooledScratchAndFlatCsrBoxGrid_DenseAndSmallFaces_SerialEqualsParallel_ReuseAndSimilarity()
+        {
+            var meshes = new List<DMesh3> { Box(-0.5, -0.5, 0.0, 5.5, 5.5, 1.0) };
+            for (int ix = 0; ix < 5; ++ix)
+                for (int iy = 0; iy < 5; ++iy)
+                    meshes.Add(Box(ix + 0.15, iy + 0.15, -0.3, ix + 0.85, iy + 0.85, 1.3));
+
+            var op = new ExactMeshBoolean(meshes, Ops.Union);
+            Assert.True(op.Compute(), op.Error);
+            DMesh3 first = new DMesh3(op.Result);
+            ResultChecks.AssertClosed(first);
+            Assert.True(Invariance.AllFinite(first));
+
+            // Non-vacuous check: both multi-cell CSR (>= 16 segments) and single-cell (< 16 segments) BoxGrid2 paths ran,
+            // and every triangle's Segments list is canonically sorted by (min(P, Q), max(P, Q)) under ComparePoints.
+            ExactMeshArrangement arr = op.Arrangement;
+            int denseFaces = 0, smallFaces = 0, reversedSegs = 0;
+            foreach (var t in arr.Triangles) {
+                if (t.Segments.Count >= 50) denseFaces++;
+                else if (t.Segments.Count > 0 && t.Segments.Count < 16) smallFaces++;
+                int prevLo = -1, prevHi = -1;
+                for (int k = 0; k < t.Segments.Count; ++k) {
+                    var s = t.Segments[k];
+                    int cmpPQ = arr.ComparePoints(s.P, s.Q);
+                    if (cmpPQ > 0) reversedSegs++;
+                    int lo = (cmpPQ <= 0) ? s.P : s.Q;
+                    int hi = (lo == s.P) ? s.Q : s.P;
+                    if (k > 0) {
+                        int c = arr.ComparePoints(prevLo, lo);
+                        if (c == 0) c = arr.ComparePoints(prevHi, hi);
+                        Assert.True(c < 0, $"Segments not canonically sorted at k={k}: ({prevLo},{prevHi}) before ({lo},{hi})");
+                    }
+                    prevLo = lo; prevHi = hi;
+                }
+            }
+            Assert.True(denseFaces > 0, "expected >= 1 face with >= 50 segments (CSR BoxGrid2 path)");
+            Assert.True(smallFaces > 0, "expected >= 1 face with < 16 segments (single-cell BoxGrid2 path)");
+            Assert.True(reversedSegs > 0, "expected >= 1 segment with ComparePoints(P, Q) > 0");
+
+            // Reuse on the same instance.
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal("", Invariance.Difference(first, op.Result));
+
+            // Serial (order 0) and reversed-order serial (-1) must match parallel bit for bit.
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            try {
+                foreach (int order in new[] { 0, -1 }) {
+                    gParallel.SerialOnThisThread = true;
+                    gParallel.SerialOrderOnThisThread = order;
+                    var ser = new ExactMeshBoolean(meshes, Ops.Union);
+                    Assert.True(ser.Compute(), ser.Error);
+                    Assert.Equal("", Invariance.Difference(first, ser.Result));
+                }
+            } finally {
+                gParallel.SerialOrderOnThisThread = prevOrder;
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+
+            // Similarity.All() invariance (exact 2^k scales bit-identical, general similarities within volume/area tolerance).
+            double baseVol = Invariance.Volume(first);
+            double baseArea = Invariance.Area(first);
+            foreach (Similarity sim in Similarity.All()) {
+                List<DMesh3> tm = meshes.Select(m => Invariance.Transformed(m, sim)).ToList();
+                var sop = new ExactMeshBoolean(tm, Ops.Union);
+                Assert.True(sop.Compute(), $"{sim.Name}: {sop.Error}");
+                DMesh3 res = sop.Result;
+                ResultChecks.AssertClosed(res);
+                Assert.True(Invariance.AllFinite(res), $"{sim.Name}: non-finite vertex");
+                DMesh3 back = Invariance.MappedBack(res, sim);
+                if (sim.IsExact) {
+                    Assert.Equal("", Invariance.Difference(first, back));
+                } else {
+                    double tol = Math.Max(1e-9, 100 * sim.Resolution(6.0));
+                    Assert.True(Math.Abs(baseVol - Invariance.Volume(back)) <= tol * Math.Max(1.0, baseVol),
+                        $"{sim.Name}: volume {Invariance.Volume(back)} vs {baseVol}");
+                    Assert.True(Math.Abs(baseArea - Invariance.Area(back)) <= tol * Math.Max(1.0, baseArea),
+                        $"{sim.Name}: area {Invariance.Area(back)} vs {baseArea}");
+                }
+            }
         }
     }
 }
