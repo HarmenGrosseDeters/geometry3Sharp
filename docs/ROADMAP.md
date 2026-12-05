@@ -45,7 +45,7 @@ Status on **2026-12-05 (Berlin)**, after merges up to `#2165`. See [OPEN_TOPICS.
   - Merged: `MeshAlphaWrap.SnapToInput` (`#1988`), sharp-feature pass K corners (`#2105`), `g3cli passage_wrap` (`#2100`), `MeshMiteredOffset` convex inward inset (`#2022`), `MeshRobustRepair` cluster repair (`#1930`), open-sheet handling (`#1983`, `#2010`, `#2011`), needle volume guard (`#2001`), and capped-volume orientation (`#1994`).
   - Active PR / open work: `PassageWrap` Steiner-capacity refusal (`#2169`); `MeshMiteredOffset` follow-ups (`#1806`, `#2062`, `#2080`, `#2114`, `#2145`). [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
 - **Polyhedral Geodesics & Meshing:**
-  - Active PRs: `PolyhedralGeodesicDistance` far-translated plane rule (`#2093`, `#1965`) and window-scan skip (`#2151`); `QualityMesh2` input-angle exemptions (`#2170`, coarsening frontier `#2132` merged, `#1990` open). [meshing2d.md](roadmap/meshing2d.md), [parameterization-geodesics.md](roadmap/parameterization-geodesics.md)
+  - Active PRs: `PolyhedralGeodesicDistance` far-translated plane rule (`#2093`, `#1965`) and window-scan skip (`#2151`); `QualityMesh2` input-angle exemptions merged (`#2165`; docs follow-up `#2170`), coarsening frontier `#2132` merged, `#1990` open. [meshing2d.md](roadmap/meshing2d.md), [parameterization-geodesics.md](roadmap/parameterization-geodesics.md)
 - **Platform, .NET 11 & Documentation Hygiene:**
   - `.NET 11` compatibility probed (`#2160`, [DOTNET11_COMPATIBILITY_2026-12.md](research/DOTNET11_COMPATIBILITY_2026-12.md)); decision recorded in `#2172` (library-owned correctly rounded conversion on every runtime as a Tier-L PR, then the `.NET 11` CI leg).
   - Test-time cleanup (`#1928`) ongoing in slices (`#2124`, `#2143`, `#2162` merged).
@@ -57,6 +57,7 @@ Checked on **2026-12-05**.
 
 - **Branch deletion (decided, owner action pending; [plan #1252](plans/platform-delete-merged-branches.md)):** the coordinator lists merged/superseded remote branches and the owner deletes them (owner 2026-11-17; sessions cannot delete branches; `runs/*` data branches stay).
 - **Exact pipeline review ideas (`#2153`):** items 8–11 (rigid patch translation after `#2148`, exact-coordinate chaining, small-cell agglomeration, Steiner-free tet export) are parked pending owner go / caller demand.
+- **Who takes over `#2139` and `#2148`** (their author has no budget left): owner decision.
 - **Pilot-to-production inventory (`#1774`):** optional follow-ups (e.g., running-error-bound / parallel reduction for `BooleanVolumeGradient` moments, `SymbolicTaylor` Stage-1.5 filter) wait on owner prioritization.
 
 Standing rules (not pending): a Phase 5 item that is not small goes to the owner first (owner 2026-11-03); each port from Geogram (BSD-3, may be read and ported, owner 2026-11-03) or another permissive library is a decision with an A/B ([sources-surveys.md](roadmap/sources-surveys.md#open)). Earlier recorded decision logs (2026-11-17, 2026-11-22) live in the topic subpages and [history.md](roadmap/history.md).
@@ -94,6 +95,8 @@ Standing rules (not pending): a Phase 5 item that is not small goes to the owner
 ## Session limits
 
 - At most 5 implementation sessions at once in the cloud, of which at most 2 large (tier L; [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) section 6), plus **one review session** that only reviews (independent reviews with `REVIEW_CHECKLIST.md`, bounds reviews, re-running numbers) and writes no production code. The owner's local work does not count. Each session has its own worktree and one PR-sized topic.
+- **Budget pause (owner 2026-12-01, in force):** worker sessions are paused; reviews, one Sonnet session at a time and
+  review subagents continue. It overrides the suspension of the caps below while it lasts.
 - **Suspended (owner 2026-11-12) / caps ignored (owner 2026-11-22):** the session count caps and usage warnings are suspended/ignored (overriding the usage-limit stop rule of [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) section 8); the coordinator still keeps one PR-sized topic per session and keeps parallel sessions off the same production files.
 - The bottleneck is review, serial merges, and mutation runners: a session whose PR waits for review does not start the next PR-sized topic in a mutated file.
 - Merges are serial because many PRs touch shared index files (`docs/ROADMAP.md`, `docs/OPEN_TOPICS.md`, `docs/QA.md`, `docs/SOURCES.md`, `docs/OPERATIONS.md`). Keep status text in the PR, not in the roadmap.
