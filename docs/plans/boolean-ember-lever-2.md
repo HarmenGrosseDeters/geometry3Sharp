@@ -24,7 +24,7 @@
 
 ## Relation to Spike `4C-0` (cross-reference)
 
-The `4C-1` verdict of [boolean-scaling-hygiene-and-batch-union.md](boolean-scaling-hygiene-and-batch-union.md) (NO-GO: `intersections.pairs` = 2.9 % of `abc-chained` Step 3) measured a different workload (chained steps on `abc-chained` at `threads=all`, cross + self-join pairs combined). It does not change this plan: the T6-like steps with two certified operands (−24 % at 1 thread, −15 % at 4) and the "concrete caller" trigger below stay as they are, as does item 10 of #1774.
+The `4C-1` verdict of [boolean-scaling-hygiene-and-batch-union.md](../archive/plans/boolean-scaling-hygiene-and-batch-union.md) (NO-GO: `intersections.pairs` = 2.9 % of `abc-chained` Step 3) measured a different workload (chained steps on `abc-chained` at `threads=all`, cross + self-join pairs combined). It does not change this plan: the T6-like steps with two certified operands (−24 % at 1 thread, −15 % at 4) and the "concrete caller" trigger below stay as they are, as does item 10 of #1774.
 
 ## Trigger / decision needed
 

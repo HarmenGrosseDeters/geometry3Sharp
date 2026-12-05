@@ -9,41 +9,23 @@ Back to [QA Hub](README.md) · [docs/QA.md](../QA.md)
 This is in place since #92: pack validates the public API against 1.0.324. Accepted breaks are listed in
 `CompatibilitySuppressions.xml`, and changed results in [UPSTREAM_CHANGES.md](../UPSTREAM_CHANGES.md).
 
-## 2.8a Gate-change check (owner 2026-11-17)
+## 2.8a Gate files (owner 2026-11-17; label and workflow retired 2026-12-05)
 
-A change must not modify the checks that judge it. `.github/workflows/gate-change.yml` (`pull_request_target`, so it runs
-from the base branch and never checks out or runs PR code; token `contents: read`, `pull-requests: read`) lists the PR's
-changed files through the REST API (`filename` and `previous_filename`, so a rename out of a gate path counts) and the live
-labels, reads the gate list `tools/gate_files.txt` from the base branch and applies it with `tools/gate_check.py` (unit tests:
-`tools/test_gate_check.py`, in the `linux` job and at the start of the workflow). A PR that changes a gate file fails
-unless it carries the label `gate-change` (in enforce mode, see below). The list holds globs with a reason each: the
-workflows, the analyzers and their lists (`BannedSymbols.txt`, `DeterministicApis.txt`, `core/ExactCodeAllowList.cs`,
-`.editorconfig`, `CompatibilitySuppressions.xml`), the time-rule inputs (`SLOW_BACKLOG.txt`, `tools/*.py`), the
-mutation configs, thresholds and test filters, the golden rows and ratchet limits of the 2D mesher, the design notes
-that tests check against generators, the rules (`CLAUDE.md`, `AGENTS.md`, `docs/AGENT_WORKFLOW.md`,
-`docs/REVIEW_CHECKLIST.md`) and the list and script themselves. A new gate input (a threshold, allow list or baseline
-file) is added to the list in the PR that introduces it.
+A change must not loosen the checks that judge it unnoticed. `tools/gate_files.txt` lists the gate files, one glob with a reason
+each: the workflows, the analyzers and their lists (`BannedSymbols.txt`, `DeterministicApis.txt`, `core/ExactCodeAllowList.cs`,
+`.editorconfig`, `CompatibilitySuppressions.xml`), the time-rule inputs (`SLOW_BACKLOG.txt`, `tools/*.py`), the mutation configs,
+thresholds and test filters, the golden rows and ratchet limits of the 2D mesher, the design notes that tests check against
+generators, the rules (`CLAUDE.md`, `AGENTS.md`, `docs/AGENT_WORKFLOW.md`, `docs/REVIEW_CHECKLIST.md`) and the list itself. A
+new gate input (a threshold, allow list or baseline file) is added to the list in the PR that introduces it.
 
-The check runs on `opened`, `synchronize`, `reopened` and `ready_for_review`, and on `labeled` / `unlabeled` only for the label
-`gate-change` (the only label its verdict reads); other label events skip the job without a runner and run in their own
-concurrency group, so they cannot cancel a judgement under way.
+The review applies it: `tools/review_triggers.py` names the checklist class 13 "Gate files" for a diff that changes one of
+them (glob rules and tests: `tools/gate_check.py`, `tools/test_gate_check.py`, run in the `linux` job). The review says whether
+the change keeps, tightens or loosens a check; a loosening, or a change of the rules, is the owner's decision before the merge.
 
-Who sets the label (owner 2026-11-17): the coordinator, after reviewing the gate-file diff, for a change that keeps or
-tightens the checks (tests added to filters or projects, a `#pragma` for the obsolete warning CS0618 in a tool or test, a new
-CI test, a threshold raised), and logs it with the PR and the gate file; the owner for a change that loosens a check (a
-threshold lowered, a new allow-list, `SLOW_BACKLOG.txt` or suppression entry, any other warning disabled, a job or test removed
-or disabled, a trigger narrowed) or changes the gate check itself (list, script, workflow) or the rules; in doubt, the owner.
-Workers never set it. A push after the coordinator's label gets a fresh review of the gate-file diff before the merge; if it
-loosens a check, the label is removed and the owner decides ([AGENT_WORKFLOW.md](../AGENT_WORKFLOW.md) section 8).
-
-Limits of the label (a social rule, not a technical one): it approves the PR, not a diff, so it is set after the last
-push (a later push keeps it, hence the fresh review above); and nothing checks who set it (branch protection and the repository's permissions do). A broken
-`gate_files.txt` or a failing `test_gate_check.py` fails the job (a broken list must not pass silently; the unit-test step only
-in enforce mode). A PR against another base branch is judged by that branch's workflow and list.
-
-Observe mode is the current state: the job reports (step summary, one warning annotation per file) and passes. The owner
-switches to enforce mode with the repository variable `GATE_CHANGE_ENFORCE=1`; no PR is needed. A PR with 3000 or more changed
-files (the REST list is cut there) counts as a gate change. The workflow itself takes effect only once it is on master.
+History: from 2026-11-17 a `pull_request_target` workflow (`gate-change.yml`, observe mode) flagged such PRs and asked for the
+label `gate-change`. GitHub blocks `pull_request_target` by default in public repositories since 2026-12-02, so the workflow
+failed at startup on every PR from then on. The owner retired the workflow and the label on 2026-12-05: in 140 labelled PRs
+it caught nothing the review did not, and the label cost a step and often a full-CI re-run per PR.
 
 ## 2.12 Scheduled runs: dispatch path and guard (2026-11-13)
 
@@ -203,7 +185,7 @@ runner capacity rather than for a difference needs a re-run of the failed jobs.
 - The coordinator sets `full-ci` (like `bugfix`) when the PR is ready to merge. The `labeled` event starts the full stage on the
   current head; every later push while the label is on runs it again on the new head, so no removing and re-adding is needed.
 - Setting `bugfix` re-runs it (so `new-tests-on-base` then requires a failing test). Any other label (`mutation`,
-  `gate-change`, ...) starts a run in a concurrency group of its own whose jobs are all skipped: it cancels nothing and posts no
+  `documentation`, ...) starts a run in a concurrency group of its own whose jobs are all skipped: it cancels nothing and posts no
   status (the gate is the status, not the job checks; its skipped job checks stand next to the real ones of the same head).
   Still, set `bugfix` before `full-ci` when it is known, to save a full run. Removing a label starts nothing.
 - When the full stage runs, `quick` is skipped (the full stage covers it).
@@ -223,7 +205,7 @@ Limits of the gate (review of #1469):
   that is not re-tested on the PR ("require branches to be up to date" would close this at the cost of a full run per merge);
   the batched master run catches the combination.
 - A same-repository PR could post `full-ci` itself from a changed workflow or `tools/ci_scope.py`: such a PR changes gate files,
-  so it needs the label `gate-change` and the owner's review of exactly that.
+  so its review names checklist class 13 and the owner decides on exactly that (a review rule, not enforced by CI).
 - `.md` is matched case-sensitively, like GitHub's path filter: a `README.MD` is not Markdown for either, so it runs CI.
 - GitHub disables scheduled workflows of a repository after 60 days without activity; then the batched master run stops until
   it is re-enabled (Actions tab).
@@ -233,7 +215,7 @@ ruleset): "Require status checks to pass before merging" with the single require
 any). Remove the old job names (`linux`, `netstandard`, `netstandard-b`, `isolated`, `time-rule`) if they are required now: they
 are skipped on every push without the label, and a skipped check counts as passed. Not `quick` (a docs-only PR has none, and the
 full stage covers it), not `tier-rule`, `new-tests-on-base`, `determinism` (all in `full-ci` now). "Require branches to be up to
-date" stays off (it would re-run the full stage after every merge to master). `gate-change` stays as it is.
+date" stays off (it would re-run the full stage after every merge to master).
 
 **Batched master CI**: no run per merge. `ci.yml` runs on master every 2 hours (`schedule`, `41 */2 * * *` UTC) and on
 `workflow_dispatch`; tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
@@ -255,10 +237,6 @@ merges; `--filter "<the failing tests from the run's log>"` bisects them locally
 builds and no runner minutes, and names the first bad merge. A failure that shows only on the Windows net48 shards and cannot be
 reproduced locally: make a branch at the middle merge, `gh workflow run ci.yml --ref <branch>`, and halve by hand (each step
 one full run). The bad merge gets a fix PR (with `bugfix`), a revert only for a real defect that cannot wait.
-
-**gate-change** runs on every `synchronize` and label event of every PR; a run is one short job (about 15 s, billed as a
-minute). A `paths` filter would make the check disappear for PRs without gate files (a required check would then wait forever)
-and an early exit inside the job saves seconds, not billed minutes, so it stays as it is.
 
 ## 2.15 The Windows net10.0 leg (owner 2026-11-27)
 

@@ -7,7 +7,7 @@ namespace g3
 {
     /// <summary>
     /// Constrained Delaunay triangulation of a triangle with points and segments inside, on exact points
-    /// given by index. Only the orientation and incircle predicates are used, so the result is exact
+    /// given by non-negative index (&gt;= 0). Only the orientation and incircle predicates are used, so the result is exact
     /// if they are. Points are inserted into the triangle that contains them, constraint segments by
     /// edge flips (Sloan 1993), then non-constrained edges are flipped to Delaunay (Lawson).
     /// Points must be distinct, inside the closed outer triangle, and constraint segments must not cross
@@ -15,19 +15,25 @@ namespace g3
     /// </summary>
     internal class ExactTriangulation2
     {
-        // orient(a, b, c): +1 counter-clockwise, -1 clockwise, 0 collinear. The outer triangle is counter-clockwise.
-        readonly Func<int, int, int, int> orient;
-        // incircle(a, b, c, d): +1 if d is inside the circle through counter-clockwise a, b, c
-        readonly Func<int, int, int, int, int> incircle;
+        // Removed triangle slots hold (-1, -1, -1); vertex indices are always >= 0.
+        static readonly Index3i RemovedTri = new Index3i(-1, -1, -1);
 
-        readonly List<int[]> tris;
+        // orient(a, b, c): +1 counter-clockwise, -1 clockwise, 0 collinear. The outer triangle is counter-clockwise.
+        Func<int, int, int, int> orient;
+        // incircle(a, b, c, d): +1 if d is inside the circle through counter-clockwise a, b, c
+        Func<int, int, int, int, int> incircle;
+
+        readonly List<Index3i> tris;
         readonly List<int> free = new List<int>();
-        readonly List<int[]> spare = new List<int[]>();
         readonly Dictionary<long, int> edgeTri;     // directed edge -> triangle
         readonly HashSet<long> constrained = new HashSet<long>(EdgeKeyComparer.Instance);                 // undirected
         readonly HashSet<int> vertices;
         readonly Dictionary<int, int> vertexTri;    // vertex -> a triangle that had it (check before use)
-        readonly int[] outer;
+        readonly Stack<long> legalStack = new Stack<long>();
+        readonly Stack<long> delaunayStack = new Stack<long>();
+        readonly Queue<long> constraintQueue = new Queue<long>();
+        bool needDelaunay;
+        internal int LegalizeGuardForTests = 10000;
 
         /// <summary>
         /// the outer triangle c0, c1, c2 (counter-clockwise). points: the number of points that will be inserted, if
@@ -41,7 +47,7 @@ namespace g3
             this.orient = orient;
             this.incircle = incircle;
             int triangles = 1 + 2 * Math.Max(0, points);
-            tris = new List<int[]>(triangles);
+            tris = new List<Index3i>(triangles);
             edgeTri = new Dictionary<long, int>(3 * triangles, EdgeKeyComparer.Instance);
 #if NETSTANDARD2_0
             vertices = new HashSet<int>();      // (no capacity constructor in netstandard2.0)
@@ -49,17 +55,72 @@ namespace g3
             vertices = new HashSet<int>(3 + Math.Max(0, points));
 #endif
             vertexTri = new Dictionary<int, int>(3 + Math.Max(0, points));
-            outer = new[] { c0, c1, c2 };
+            init_outer(c0, c1, c2);
+        }
+
+        // reusable per-worker instance (caller must call Reset before use)
+        internal ExactTriangulation2()
+        {
+            tris = new List<Index3i>(32);
+            edgeTri = new Dictionary<long, int>(96, EdgeKeyComparer.Instance);
+            vertices = new HashSet<int>();
+            vertexTri = new Dictionary<int, int>(32);
+        }
+
+        /// <summary>
+        /// Re-initialize this instance for a new outer triangle, reusing internal containers.
+        /// Produces the same triangulation, in the same triangle slot order, as a fresh instance.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal void Reset(int c0, int c1, int c2, Func<int, int, int, int> orient, Func<int, int, int, int, int> incircle)
+        {
+            this.orient = orient;
+            this.incircle = incircle;
+            tris.Clear();
+            edgeTri.Clear();
+            constrained.Clear();
+            vertices.Clear();
+            vertexTri.Clear();
+            // free is balanced (every remove_tri is followed by >= 1 add_tri without invoking callbacks); cleared defensively
+            // Stryker disable once Statement
+            free.Clear();
+            legalStack.Clear();
+            // locate falls back to slot 0 whenever last >= tris.Count (== 1 after Reset), so resetting last is purely defensive
+            // Stryker disable once Statement
+            last = 0;
+            LinearSearches = 0;
+            rng = 0x9E3779B9;
+            needDelaunay = false;
+            init_outer(c0, c1, c2);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void init_outer(int c0, int c1, int c2)
+        {
             add_tri(c0, c1, c2);
             vertices.Add(c0); vertices.Add(c1); vertices.Add(c2);
             constrained.Add(ukey(c0, c1)); constrained.Add(ukey(c1, c2)); constrained.Add(ukey(c2, c0));
         }
 
+        /// <summary> true if any flip since the last MakeDelaunay may have left a non-constrained edge non-Delaunay </summary>
+        internal bool NeedsDelaunay { get { return needDelaunay; } }
+
+        internal int TriangleSlotCount { get { return tris.Count; } }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool TryGetTriangle(int slot, out Index3i f)
+        {
+            f = tris[slot];
+            return f.a >= 0;
+        }
+
         public IEnumerable<Index3i> Triangles()
         {
-            foreach (int[] t in tris)
-                if (t != null)
-                    yield return new Index3i(t[0], t[1], t[2]);
+            for (int k = 0; k < tris.Count; ++k) {
+                Index3i t = tris[k];
+                if (t.a >= 0)
+                    yield return t;
+            }
         }
 
         static long dkey(int a, int b) { return ((long)a << 32) | (uint)b; }
@@ -69,15 +130,7 @@ namespace g3
         int add_tri(int a, int b, int c)
         {
             int ti;
-            // (the arrays of removed triangles are reused: nothing keeps them after remove_tri)
-            int[] t;
-            if (spare.Count > 0) {
-                t = spare[spare.Count - 1];
-                spare.RemoveAt(spare.Count - 1);
-                t[0] = a; t[1] = b; t[2] = c;
-            } else {
-                t = new[] { a, b, c };
-            }
+            Index3i t = new Index3i(a, b, c);
             if (free.Count > 0) {
                 ti = free[free.Count - 1];
                 free.RemoveAt(free.Count - 1);
@@ -94,22 +147,27 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void remove_tri(int ti)
         {
-            int[] t = tris[ti];
-            edgeTri.Remove(dkey(t[0], t[1])); edgeTri.Remove(dkey(t[1], t[2])); edgeTri.Remove(dkey(t[2], t[0]));
-            tris[ti] = null;
+            Index3i t = tris[ti];
+            edgeTri.Remove(dkey(t.a, t.b)); edgeTri.Remove(dkey(t.b, t.c)); edgeTri.Remove(dkey(t.c, t.a));
+            tris[ti] = RemovedTri;
             free.Add(ti);
-            spare.Add(t);
         }
 
         // vertex of triangle ti opposite to directed edge (a, b)
         [MethodImpl(JitHints.Optimize)]
         int opposite(int ti, int a, int b)
         {
-            int[] t = tris[ti];
-            for (int k = 0; k < 3; ++k)
-                if (t[k] != a && t[k] != b)
-                    return t[k];
+            Index3i t = tris[ti];
+            if (t.a != a && t.a != b) return t.a;
+            if (t.b != a && t.b != b) return t.b;
+            if (t.c != a && t.c != b) return t.c;
             throw new InvalidOperationException("ExactTriangulation2: degenerate triangle");
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static int index_of(Index3i t, int u)
+        {
+            return (t.a == u) ? 0 : (t.b == u) ? 1 : (t.c == u) ? 2 : -1;
         }
 
 
@@ -123,34 +181,33 @@ namespace g3
             int ti = locate(p, out o0, out o1, out o2);
             if (ti < 0)
                 throw new InvalidOperationException("ExactTriangulation2: point outside of the outer triangle");
-            int[] t = tris[ti];
+            Index3i t = tris[ti];
             int zeros = (o0 == 0 ? 1 : 0) + (o1 == 0 ? 1 : 0) + (o2 == 0 ? 1 : 0);
             if (zeros >= 2)
                 throw new InvalidOperationException("ExactTriangulation2: point coincides with a vertex");
             vertices.Add(p);
             if (zeros == 0) {
-                int a = t[0], b = t[1], c = t[2];
+                int a = t.a, b = t.b, c = t.c;
                 remove_tri(ti);
                 last = add_tri(a, b, p); add_tri(b, c, p); add_tri(c, a, p);
                 legalize(a, b); legalize(b, c); legalize(c, a);
             } else if (o0 == 0) {
-                split_edge(t[0], t[1], p);
+                split_edge(t.a, t.b, p);
             } else if (o1 == 0) {
-                split_edge(t[1], t[2], p);
+                split_edge(t.b, t.c, p);
             } else {
-                split_edge(t[2], t[0], p);
+                split_edge(t.c, t.a, p);
             }
         }
 
         // incremental Delaunay: flip the edges around a new point while they are not locally Delaunay (constrained
-        // edges stay), so that the triangulation stays well shaped for walking; MakeDelaunay finishes
-        readonly Stack<long> legalStack = new Stack<long>();
+        // edges stay), so that the triangulation stays well shaped for walking; MakeDelaunay finishes if the guard stops early
         [MethodImpl(JitHints.Optimize)]
         void legalize(int a0, int b0)
         {
             legalStack.Push(dkey(a0, b0));
             int guard = 0;
-            while (legalStack.Count > 0 && ++guard < 10000) {
+            while (legalStack.Count > 0 && ++guard < LegalizeGuardForTests) {
                 long e = legalStack.Pop();
                 int a = (int)(e >> 32), b = (int)(e & 0xFFFFFFFF);
                 if (constrained.Contains(ukey(a, b)))
@@ -164,7 +221,10 @@ namespace g3
                 flip(a, b, out c, out d);
                 legalStack.Push(dkey(a, d)); legalStack.Push(dkey(d, b)); legalStack.Push(dkey(b, c)); legalStack.Push(dkey(c, a));
             }
-            legalStack.Clear();
+            if (legalStack.Count > 0) {
+                needDelaunay = true;
+                legalStack.Clear();
+            }
         }
 
         int last = 0;
@@ -179,20 +239,21 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         int locate(int p, out int o0, out int o1, out int o2)
         {
-            int ti = (last < tris.Count && tris[last] != null) ? last : -1;
+            int ti = (last < tris.Count && tris[last].a >= 0) ? last : -1;
             for (int k = 0; ti < 0 && k < tris.Count; ++k)
-                if (tris[k] != null) ti = k;
+                if (tris[k].a >= 0) ti = k;
             int limit = 64 + 4 * (int)Math.Sqrt(tris.Count);
             for (int step = 0; ti >= 0 && step < limit; ++step) {
-                int[] t = tris[ti];
+                Index3i t = tris[ti];
                 rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
                 int start = (int)(rng % 3), next = -1;
                 for (int j = 0; j < 3 && next < 0; ++j) {
                     int k = (start + j) % 3;
-                    o[k] = orient(t[k], t[(k + 1) % 3], p);
+                    int tk = t[k], tk1 = t[(k + 1) % 3];
+                    o[k] = orient(tk, tk1, p);
                     if (o[k] < 0) {
                         int nb;
-                        next = edgeTri.TryGetValue(dkey(t[(k + 1) % 3], t[k]), out nb) ? nb : -2;
+                        next = edgeTri.TryGetValue(dkey(tk1, tk), out nb) ? nb : -2;
                     }
                 }
                 if (next == -2)
@@ -205,14 +266,14 @@ namespace g3
             }
             LinearSearches++;
             for (ti = 0; ti < tris.Count; ++ti) {
-                int[] t = tris[ti];
-                if (t == null)
+                Index3i t = tris[ti];
+                if (t.a < 0)
                     continue;
-                o0 = orient(t[0], t[1], p);
+                o0 = orient(t.a, t.b, p);
                 if (o0 < 0) continue;
-                o1 = orient(t[1], t[2], p);
+                o1 = orient(t.b, t.c, p);
                 if (o1 < 0) continue;
-                o2 = orient(t[2], t[0], p);
+                o2 = orient(t.c, t.a, p);
                 if (o2 < 0) continue;
                 return ti;
             }
@@ -293,14 +354,16 @@ namespace g3
                 constrained.Add(ukey(u, v));
                 return;
             }
-            var queue = new Queue<long>();
+            Queue<long> queue = constraintQueue;
+            queue.Clear();
             if (walk_crossings(u, v, queue) == false) {
                 // (the walk only fails if the input breaks the preconditions: the scan finds the reason)
                 queue.Clear();
                 LinearSearches++;
                 var seen = new HashSet<long>(EdgeKeyComparer.Instance);
-                foreach (int[] t in tris) {
-                    if (t == null) continue;
+                for (int ti = 0; ti < tris.Count; ++ti) {
+                    Index3i t = tris[ti];
+                    if (t.a < 0) continue;
                     for (int k = 0; k < 3; ++k) {
                         int x = t[k], y = t[(k + 1) % 3];
                         long key = ukey(x, y);
@@ -328,6 +391,7 @@ namespace g3
                 // the quad a, d, b, c is strictly convex iff a and b are on opposite sides of c-d
                 if (orient(c, d, a) * orient(c, d, b) < 0) {
                     flip(a, b, out c, out d);
+                    needDelaunay = true;
                     if (crosses(c, d, u, v))
                         queue.Enqueue(dkey(c, d));
                 } else {
@@ -336,14 +400,17 @@ namespace g3
             }
             if (is_edge(u, v) == false) {
                 int remaining = 0, through = 0;
-                foreach (int[] t in tris) {
-                    if (t == null) continue;
+                for (int ti = 0; ti < tris.Count; ++ti) {
+                    Index3i t = tris[ti];
+                    if (t.a < 0) continue;
                     for (int k = 0; k < 3; ++k) {
                         int x = t[k], y = t[(k + 1) % 3];
                         if (crosses(x, y, u, v)) remaining++;
                     }
-                    foreach (int x in t)
+                    for (int k = 0; k < 3; ++k) {
+                        int x = t[k];
                         if (x != u && x != v && orient(u, v, x) == 0) through++;
+                    }
                 }
                 throw new InvalidOperationException("ExactTriangulation2: constraint was not inserted (" + remaining + " crossing edges, " + through + " collinear vertex uses)");
             }
@@ -358,15 +425,15 @@ namespace g3
         bool walk_crossings(int u, int v, Queue<long> queue)
         {
             int ti;
-            if (vertexTri.TryGetValue(u, out ti) == false || tris[ti] == null || Array.IndexOf(tris[ti], u) < 0)
+            if (vertexTri.TryGetValue(u, out ti) == false || tris[ti].a < 0 || index_of(tris[ti], u) < 0)
                 return false;
             // around u: counter-clockwise, triangle (u, p, q) is followed by the one with directed edge (u, q);
             // clockwise (after reaching the boundary) it is preceded by the one with directed edge (p, u)
             int p = -1, q = -1, start = ti;
             bool found = false, clockwise = false;
             for (int steps = 0; steps < 2 * tris.Count + 2; ++steps) {
-                int[] t = tris[ti];
-                int i = Array.IndexOf(t, u);
+                Index3i t = tris[ti];
+                int i = index_of(t, u);
                 p = t[(i + 1) % 3]; q = t[(i + 2) % 3];
                 // v strictly inside the wedge at u: the segment leaves through (p, q)
                 if (orient(u, p, v) > 0 && orient(u, v, q) > 0) {
@@ -378,8 +445,8 @@ namespace g3
                     if (clockwise)
                         return false;
                     clockwise = true;
-                    int[] s0 = tris[start];
-                    int i0 = Array.IndexOf(s0, u);
+                    Index3i s0 = tris[start];
+                    int i0 = index_of(s0, u);
                     if (edgeTri.TryGetValue(dkey(s0[(i0 + 1) % 3], u), out next) == false)
                         return false;
                 }
@@ -407,15 +474,31 @@ namespace g3
             return false;
         }
 
+        /// <summary>
+        /// Flip non-constrained edges until the triangulation is constrained Delaunay, skipping the full edge sweep
+        /// when every operation since the last Delaunay state already preserved the local Delaunay invariant
+        /// (incremental point legalization completed within its guard, and constraint insertion performed no flips).
+        /// Produces the exact same triangulation as <see cref="MakeDelaunay"/>.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal void EnsureDelaunay()
+        {
+            if (needDelaunay)
+                MakeDelaunay();
+        }
+
         /// <summary> flip non-constrained edges until the triangulation is constrained Delaunay </summary>
         [MethodImpl(JitHints.Optimize)]
         public void MakeDelaunay()
         {
-            var stack = new Stack<long>(3 * tris.Count);
-            foreach (int[] t in tris) {
-                if (t == null) continue;
-                for (int k = 0; k < 3; ++k)
-                    stack.Push(dkey(t[k], t[(k + 1) % 3]));
+            Stack<long> stack = delaunayStack;
+            stack.Clear();
+            for (int ti = 0; ti < tris.Count; ++ti) {
+                Index3i t = tris[ti];
+                if (t.a < 0) continue;
+                stack.Push(dkey(t.a, t.b));
+                stack.Push(dkey(t.b, t.c));
+                stack.Push(dkey(t.c, t.a));
             }
             // (long: the int product wraps at about 26 000 triangles)
             long guard = 0, limit = 1000L + 100L * stack.Count * Math.Max(1, (int)Math.Sqrt(stack.Count));
@@ -435,6 +518,7 @@ namespace g3
                 flip(a, b, out c, out d);
                 stack.Push(dkey(a, d)); stack.Push(dkey(d, b)); stack.Push(dkey(b, c)); stack.Push(dkey(c, a));
             }
+            needDelaunay = false;
         }
     }
 }

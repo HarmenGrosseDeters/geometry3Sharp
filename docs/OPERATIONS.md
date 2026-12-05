@@ -15,7 +15,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 |---|---|
 | [Getting Started](guides/getting-started.md) | Project file (`geometry3Sharp_netstandard.csproj`), targets, `g3` vs. `gs`, `DMesh3` conventions, Unity interop |
 | [File Formats & I/O](guides/file-formats.md) | OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ, g3mesh, UTM precision, `PolyMeshIO`, `TetMeshWriter`, `HeightGridReader` |
-| [Booleans & Imprinting](guides/booleans-and-imprint.md) | `ExactMeshBoolean`, `ExactMeshPartition`, `ExactMesh` chains, `SolidBooleanPipeline`, `ExactMeshImprint`, validation checklist |
+| [Booleans & Imprinting](guides/booleans-and-imprint.md) | `ExactMeshBoolean`, `ExactMeshPartition`, `ToleranceBandBoolean`, `ExactMesh`, `SolidBooleanPipeline`, `ExactMeshImprint`, validation checklist |
 | [Repair & Wrapping](guides/repair-and-wrapping.md) | `MeshAutoRepair`, `MeshRobustRepair`, hole fillers, `MeshWindingNumberSolidify`, `MeshAlphaWrap`, `PassageWrap` |
 | [Remeshing & Deformation](guides/remeshing-and-deformation.md) | `Remesher`/`Pro`, `Reducer`, `PartitionedReducer`, `MeshEnvelope`, `QuadRemesher`, smoothing, ARAP, Biharmonic, `MeshPlaneCut` |
 | [2D & Tetrahedral Meshing](guides/meshing-2d-and-tet.md) | `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `QualityMesh2`, `Clipper2Polygons`, `PlanarComplex`, `MeshTetrahedralization` |
@@ -101,7 +101,7 @@ Full documentation for `geometry3Sharp.Clipper2` (`Clipper2Polygons`, `ClipperFr
 
 ### Command line and MCP (g3cli)
 
-All headless CLI commands (`measure`, `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `simplify`, `uv`, `convert`, `mesh2d`, `slope`, `dgm`, `dgm_tin`, `cell_volumes`, `query2d`, `fidelity`, `quality`, `curvature`, `offset`, `wrap`, `tetmesh`, `quad`, `tpms`, `geodesic`, `query3d`, `deviation`, `thickness`, `fit`, `polygon2d`, `polygon_solids`, `hull2d`) and the MCP server (`g3cli mcp`) are documented in [tools/g3cli/README.md](../tools/g3cli/README.md).
+All headless CLI commands (`measure`, `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `simplify`, `uv`, `convert`, `mesh2d`, `slope`, `dgm`, `dgm_tin`, `cell_volumes`, `query2d`, `fidelity`, `quality`, `curvature`, `offset`, `wrap`, `passage_wrap`, `tetmesh`, `quad`, `tpms`, `geodesic`, `query3d`, `deviation`, `thickness`, `fit`, `polygon2d`, `polygon_solids`, `hull2d`) and the MCP server (`g3cli mcp`) are documented in [tools/g3cli/README.md](../tools/g3cli/README.md).
 
 ---
 

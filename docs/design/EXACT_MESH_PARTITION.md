@@ -6,7 +6,7 @@
 > - The 2026-11-16 boolean speed stop was lifted completely, so `4A-1` inside `ExactMeshBoolean` is no longer blocked by it.
 > - The `2B` acceptance bar has **two clauses**: (1) **$\ge 98\%$** clean conformal output on resolvable, non-collapsed junctions, **AND** (2) **100% honest detection** (`AbsorbThinCells` collapse or `RoundingNotClean` refusal with witness) on `shared = 3` collapsed double faces.
 > **Pre-implementation evidence & prerequisites (all merged on `master`):**
-> - Spike `2B-0` & Z3 proofs: [EXACT_BOOLEAN_SPIKES_2026-11.md](../research/EXACT_BOOLEAN_SPIKES_2026-11.md), [boolean-multimaterial-partition-spike-2b0.md](../plans/boolean-multimaterial-partition-spike-2b0.md), `tools/Z3Pilot/boolean_next_phase_spikes.py` (PR `#1754`).
+> - Spike `2B-0` & Z3 proofs: [EXACT_BOOLEAN_SPIKES_2026-11.md](../research/EXACT_BOOLEAN_SPIKES_2026-11.md), [boolean-multimaterial-partition-spike-2b0.md](../archive/plans/boolean-multimaterial-partition-spike-2b0.md), `tools/Z3Pilot/boolean_next_phase_spikes.py` (PR `#1754`).
 > - Merged code prerequisites: PR `#1758` (`4B-0` exact `flat_edge`) and PR `#1764` (`2A` `TriangleProvenance`, `ExactPlanarSimplify.EnablePreserveSources()`, `ExactPlanarSimplify.SetGroupKeys()`).
 
 ---
@@ -40,7 +40,7 @@ Unify exact arrangement cell-graph classification across two tightly coupled cap
 ### 2.1 Motivation & Measured Baseline
 Per-patch exact ray casting (`ExactMeshBoolean.patch_winding`) scales as $\approx 0.28 N k^3$ on dense multi-solid arrangements (64% of 4.6 s at 192 dense balls in `#1466`, [NARY_UNION_DENSE_2026-11.md](../research/NARY_UNION_DENSE_2026-11.md)), and `classification` accounts for `15.4%` (`10,679 ms` of `69,225 ms`) on Step 3 of `abc-chained` (GitHub Actions run `46138598811`, [EXACT_BOOLEAN_SPIKES_2026-11.md](../research/EXACT_BOOLEAN_SPIKES_2026-11.md) §1). Pairwise batch trees (`SolidBooleanPipeline.BatchUnion`, `4A-2`) apply only to associative unions, not general $N$-ary predicates (`AtLeast(k)`, `XOR`, `Difference`), unrounded `ExactMesh`, or multi-material partitions (`2B`).
 
-In Spike `2B-0` Part A (uncommitted local scratch probe on `master` `2959dfaa`, `dense104` 192 balls, 861,508 pieces, [EXACT_BOOLEAN_SPIKES_2026-11.md](../research/EXACT_BOOLEAN_SPIKES_2026-11.md) §4 & [boolean-multimaterial-partition-spike-2b0.md](../plans/boolean-multimaterial-partition-spike-2b0.md)):
+In Spike `2B-0` Part A (uncommitted local scratch probe on `master` `2959dfaa`, `dense104` 192 balls, 861,508 pieces, [EXACT_BOOLEAN_SPIKES_2026-11.md](../research/EXACT_BOOLEAN_SPIKES_2026-11.md) §4 & [boolean-multimaterial-partition-spike-2b0.md](../archive/plans/boolean-multimaterial-partition-spike-2b0.md)):
 - Exact agreement against per-patch `patch_winding`: **`mis = 0`, `unv = 0`** across all **861,508 pieces**.
 - Iterative DFS propagation itself: **`50.9 ms`** (single `int[nm]` state, zero $O(C \cdot N)$ allocation).
 - Curve-level deduplication reduced `radial_order` calls from `265,756` to `119,200` (`5,297 ms` vs. `13,574 ms` old winding = `2.6×` faster), with unfiltered `BigInteger` `radial_order` taking `5,246 ms` (99% of `4A-1` time) — establishing why the filtered degree-4 `Orient3d` fast path (§2.4) is a locked requirement.
@@ -111,7 +111,7 @@ Along every patch-boundary edge $e = (u, v)$ (oriented canonically so `arr.Compa
 - **Degree $\neq 2, 4$ (including all degree $\ge 5$ edges) or any fallback:** Call existing exact `ExactMeshBoolean.radial_order(arr, tris, edgeList, u, v, reportTies: false)`.
 
 ### 2.5 2D $\to$ 3D Geometric Lifting Argument (Explicit Scope Separation)
-This subsection makes explicit the boundary between what Z3 proves mechanically and the geometric/topological arguments to be verified in design review (as required by [boolean-multimaterial-partition-spike-2b0.md](../plans/boolean-multimaterial-partition-spike-2b0.md) and [EXACT_BOOLEAN_SPIKES_2026-11.md](../research/EXACT_BOOLEAN_SPIKES_2026-11.md) §5):
+This subsection makes explicit the boundary between what Z3 proves mechanically and the geometric/topological arguments to be verified in design review (as required by [boolean-multimaterial-partition-spike-2b0.md](../archive/plans/boolean-multimaterial-partition-spike-2b0.md) and [EXACT_BOOLEAN_SPIKES_2026-11.md](../research/EXACT_BOOLEAN_SPIKES_2026-11.md) §5):
 
 #### Part A — What Z3 Mechanically Proves (2D `cross2` Model)
 In `tools/Z3Pilot/boolean_next_phase_spikes.py` (33 total obligations across all spikes; Family 1 has `2 UNSAT + 10 SAT`, `0 UNKNOWN` on `z3-solver==4.15.4.0`), Z3 proves in exact real arithmetic (`QF_NRA`) over 2D vectors in $\mathbb{R}^2$ with $\mathbf{a}_1 = (1, 0)$ fixed and an independent non-circular angular total order `strictly_before_from_pos_x(p, q)` ($0 < \theta(p) < \theta(q) < 2\pi$):
