@@ -39,6 +39,8 @@ namespace g3
         /// The subset of <see cref="BadTriangles"/> below the minimum angle that is allowed by an input constraint: either the
         /// smallest angle is between two constrained edges, or its short edge spans a small input-angle pair. These triangles are
         /// valid residuals of the input geometry, not evidence that refinement stopped or failed.
+        /// Input angles only: on a snap grid, a triangle kept by the two-pixel angle floor is not listed here (it is a residual of
+        /// the grid, not of the input).
         /// </summary>
         public IReadOnlyList<int> InputAngleExemptedTriangles { get; internal set; } = new int[0];
         /// <summary> Refinement stopped at the Steiner limit: the mesh is valid, its quality is not guaranteed (spec O7, Q11). </summary>
