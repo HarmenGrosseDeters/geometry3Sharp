@@ -3655,5 +3655,136 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(maxWorkPerRawTri < 32.0, $"expected linear work per raw triangle (< 32), got {maxWorkPerRawTri:F1}");
         }
+
+        [Fact]
+        public void CoplanarSimplify_NonSimpleDoubleWindingFan_KeepsCenterVertex()
+        {
+            // Kills M1 (removing `if (m > 3 && !is_simple_2d_polygon(p2))` at its call site in try_ear_clip):
+            // 8-vertex, 12-triangle strictly 2-manifold double-winding bipyramid whose 6 top fan triangles around
+            // vTop=(5,5,2) wind twice (+120,+120,+125,+120,+120,+115 deg: inner triangle r=1, outer triangle r=5
+            // shifted +5 deg). Every top fan triangle has large +Z area so all 6 merge into one flat patch.
+            // Without is_simple_2d_polygon, ear-clipping peels the inner vertices and closes on the CCW outer triangle,
+            // removing vTop (removed == 1); with the guard, the self-crossing rim is rejected and vTop is kept.
+            var star = new DMesh3();
+            int vTop = star.AppendVertex(new Vector3d(5.0, 5.0, 2.0));
+            int vBot = star.AppendVertex(new Vector3d(5.0, 5.0, 0.0));
+            double[] degs = { 0.0, 120.0, 240.0, 5.0, 125.0, 245.0 };
+            double[] radii = { 1.0, 1.0, 1.0, 5.0, 5.0, 5.0 };
+            var rim = new int[6];
+            for (int k = 0; k < 6; ++k) {
+                double ang = degs[k] * (Math.PI / 180.0);
+                rim[k] = star.AppendVertex(new Vector3d(5.0 + radii[k] * Math.Cos(ang), 5.0 + radii[k] * Math.Sin(ang), 2.0));
+            }
+            for (int k = 0; k < 6; ++k) {
+                int kn = (k + 1) % 6;
+                star.AppendTriangle(vTop, rim[k], rim[kn]); // +Z outward
+                star.AppendTriangle(vBot, rim[kn], rim[k]); // tilted bottom outward
+            }
+
+            DMesh3 res = MeshMiteredOffset.CoplanarSimplifier.Run(star, 0.1, 10.0, 10000, CancellationToken.None, out _, out int removed);
+            Assert.Null(res);
+            Assert.Equal(0, removed);
+        }
+
+        [Fact]
+        public void CoplanarSimplify_PhaseBCreaseSliverNegativeProj_KeepsCreaseVertex()
+        {
+            // Kills M4 (replacing `(!anyDistinctPlanes || bestProj >= 0.0)` with `true` in Phase B):
+            // Closed 9-vertex, 14-triangle 2-manifold unit box with crease sliver t=(t1, t0, c) along top-front crease
+            // where c = (0.5, +5e-11, 1 + 5e-11) lies within planTol (1e-10 for dWork=0.1, diagWork=2.0) of BOTH the top
+            // plane (+Z) and front plane (-Y), with cr.Dot(pn) = -5e-11 < 0 against BOTH compatible neighbor planes.
+            // Phase B must refuse to assign t (anyDistinctPlanes == true && bestProj < 0), keeping vertex c unremoved;
+            // replacing the admission rule with `true` assigns t and removes c (removed == 1).
+            var m = new DMesh3();
+            int b0 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int b1 = m.AppendVertex(new Vector3d(1, 0, 0));
+            int b2 = m.AppendVertex(new Vector3d(1, 1, 0));
+            int b3 = m.AppendVertex(new Vector3d(0, 1, 0));
+            int t0 = m.AppendVertex(new Vector3d(0, 0, 1));
+            int t1 = m.AppendVertex(new Vector3d(1, 0, 1));
+            int t2 = m.AppendVertex(new Vector3d(1, 1, 1));
+            int t3 = m.AppendVertex(new Vector3d(0, 1, 1));
+            int c = m.AppendVertex(new Vector3d(0.5, 5e-11, 1.0 + 5e-11));
+
+            // Bottom z=0, Back y=1, Left x=0, Right x=1
+            m.AppendTriangle(b0, b2, b1);
+            m.AppendTriangle(b0, b3, b2);
+            m.AppendTriangle(b3, t3, t2);
+            m.AppendTriangle(b3, t2, b2);
+            m.AppendTriangle(b0, t0, t3);
+            m.AppendTriangle(b0, t3, b3);
+            m.AppendTriangle(b1, b2, t2);
+            m.AppendTriangle(b1, t2, t1);
+            // Top z=1 (+Z): half-edge (t0 -> t1) pairs with sliver's (t1 -> t0)
+            m.AppendTriangle(t0, t1, t2);
+            m.AppendTriangle(t0, t2, t3);
+            // Front y=0 (-Y): half-edges (c -> t0) and (t1 -> c) pair with sliver's (t0 -> c) and (c -> t1)
+            m.AppendTriangle(b0, b1, c);
+            m.AppendTriangle(b0, c, t0);
+            m.AppendTriangle(b1, t1, c);
+            // Crease sliver t=(t1, t0, c): cr = (t0 - t1) x (c - t1) = (0, +5e-11, -5e-11) -> proj < 0 on BOTH +Z and -Y!
+            m.AppendTriangle(t1, t0, c);
+
+            DMesh3 res = MeshMiteredOffset.CoplanarSimplifier.Run(m, 0.1, 2.0, 10000, CancellationToken.None, out _, out int removed);
+            Assert.Null(res);
+            Assert.Equal(0, removed);
+        }
+
+        static readonly Lazy<DMesh3> Cyl32OutwardBaseline = new Lazy<DMesh3>(() => {
+            DMesh3 cyl32 = MakeCylinderZ(0, 0, -2, 14, 5.0, 32);
+            var op = new MeshMiteredOffset {
+                Mesh = cyl32,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.10
+            };
+            Assert.True(op.Compute(), op.Error);
+            AssertClean(op.Result, "cyl32 baseline");
+            Assert.Equal(124, op.Result.TriangleCount);
+            return op.Result;
+        });
+
+        public static IEnumerable<object[]> CoplanarSimilarityFrames()
+        {
+            foreach (Similarity s in Similarity.All())
+                yield return new object[] { s.Name };
+        }
+
+        [Theory]
+        [MemberData(nameof(CoplanarSimilarityFrames))]
+        public void CoplanarSimplify_Cylinder32_InvariantAcrossAllSimilarities(string frameName)
+        {
+            // Exercises full crease removal, ear clipping, and Lawson flips on the 32-slice cylinder over all Similarity.All() frames,
+            // asserting bit-for-bit identity at exact 2^k scales (Identity, Pow2Small, Pow2Large).
+            Similarity sim = Similarity.ByName(frameName);
+            DMesh3 baseline = Cyl32OutwardBaseline.Value;
+            double baseVol = Volume(baseline);
+
+            if (sim == Similarity.Identity) {
+                Assert.Equal(124, baseline.TriangleCount);
+                return;
+            }
+
+            DMesh3 cyl32 = Invariance.Transformed(MakeCylinderZ(0, 0, -2, 14, 5.0, 32), sim);
+            var op = new MeshMiteredOffset {
+                Mesh = cyl32,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = sim.ApplyLength(0.10)
+            };
+            Assert.True(op.Compute(), $"{frameName}: {op.Error}");
+            AssertClean(op.Result, $"cyl32 {frameName}");
+            Assert.False(op.SimplifyReverted, $"{frameName}: unexpected rollback");
+            Assert.True(op.SimplifyVerticesRemoved > 0, $"{frameName}: expected redundant vertices removed");
+            int maxTris = sim == Similarity.RotatedUtmMillimetre ? 1600 : (sim.IsRotated ? 250 : 148);
+            Assert.True(op.Result.TriangleCount >= 124 && op.Result.TriangleCount <= maxTris,
+                $"{frameName}: expected 124..{maxTris} tris, got {op.Result.TriangleCount}");
+
+            DMesh3 back = Invariance.MappedBack(op.Result, sim);
+            double backVol = Volume(back);
+            Assert.True(Math.Abs(backVol - baseVol) <= 1e-5 * baseVol,
+                $"{frameName}: volume mismatch back={backVol:R} vs base={baseVol:R}");
+
+            if (sim == Similarity.Pow2Small || sim == Similarity.Pow2Large)
+                Assert.Equal("", Invariance.Difference(baseline, back));
+        }
     }
 }

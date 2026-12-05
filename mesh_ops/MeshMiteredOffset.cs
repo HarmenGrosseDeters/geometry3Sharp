@@ -3205,7 +3205,8 @@ namespace gs
                 return true;
 
             long budget = SimplifyWorkBudget > 0 ? SimplifyWorkBudget : Math.Max(65536L, 64L * res.TriangleCount);
-            DMesh3 candidate = CoplanarSimplifier.Run(res, dWork, diagWork, budget, Cancellation, out long workCount, out int removed);
+            DMesh3 candidate = CoplanarSimplifier.Run(res, dWork, diagWork, budget, Cancellation, out long workCount, out int removed,
+                requireNonDegenerate: SafeRounding);
             SimplifyWorkCount = workCount;
 
             if (is_cancelled()) {
@@ -3273,6 +3274,7 @@ namespace gs
             readonly double planTol;
             readonly double lineTol;
             readonly double sliverAltTol;
+            readonly double minTriArea2;
             readonly long workBudget;
             readonly CancellationToken cancellation;
 
@@ -3287,7 +3289,8 @@ namespace gs
                 return true;
             }
 
-            CoplanarSimplifier(DMesh3 mesh, double dWork, double diagWork, long workBudget, CancellationToken cancellation)
+            CoplanarSimplifier(DMesh3 mesh, double dWork, double diagWork, long workBudget, CancellationToken cancellation,
+                bool requireNonDegenerate)
             {
                 this.workBudget = Math.Max(1L, workBudget);
                 this.cancellation = cancellation;
@@ -3299,6 +3302,13 @@ namespace gs
                 // Triangles narrower than 2e5 * planTol can tilt past CoplanarDotThreshold (1.4e-5 rad) from planTol
                 // rounding alone, so only wider triangles seed new patches; narrower ones bridge into adjacent patches.
                 sliverAltTol = 2e5 * planTol;
+                if (requireNonDegenerate) {
+                    double meshDiag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+                    double dRef = (meshDiag > 0.0 && MathUtil.IsFinite(meshDiag)) ? meshDiag : diagWork;
+                    minTriArea2 = 4e-12 * dRef * dRef;
+                } else {
+                    minTriArea2 = 0.0;
+                }
 
                 int nv = mesh.VertexCount;
                 int nt = mesh.TriangleCount;
@@ -3388,9 +3398,9 @@ namespace gs
             }
 
             public static DMesh3 Run(DMesh3 mesh, double dWork, double diagWork, long workBudget,
-                CancellationToken cancellation, out long workCount, out int removed)
+                CancellationToken cancellation, out long workCount, out int removed, bool requireNonDegenerate = false)
             {
-                var s = new CoplanarSimplifier(mesh, dWork, diagWork, workBudget, cancellation);
+                var s = new CoplanarSimplifier(mesh, dWork, diagWork, workBudget, cancellation, requireNonDegenerate);
                 DMesh3 result = s.execute();
                 workCount = s.workCount;
                 removed = s.removed;
@@ -3642,8 +3652,7 @@ namespace gs
                         int dstRoot = patchVerts[rA].Count >= patchVerts[rB].Count ? rA : rB;
                         int srcRoot = dstRoot == rA ? rB : rA;
                         parent[srcRoot] = dstRoot;
-                        if (dstRoot != planeSrc)
-                            patchPlaneGen[dstRoot]++;
+                        patchPlaneGen[dstRoot]++;
                         patchNormal[dstRoot] = keepN;
                         patchOffset[dstRoot] = keepC;
                         patchArea2[dstRoot] = patchArea2[rA] + patchArea2[rB];
@@ -4056,17 +4065,19 @@ namespace gs
                     p2.Add(project_2d(poly[i], axis, flip));
                 }
 
-                // Polygon must be strictly simple and positively oriented in the patch's outward projection.
-                double area2 = 0.0;
-                Vector2d o2 = p2[0];
-                for (int i = 1; i < m - 1; ++i) {
-                    Vector2d d1 = p2[i] - o2;
-                    Vector2d d2 = p2[i + 1] - o2;
-                    area2 += d1.x * d2.y - d1.y * d2.x;
-                }
-                if (!(area2 > 0.0))
-                    return false;
+                // Polygon must be strictly simple and positively oriented (exact CCW at its lexicographically smallest vertex).
                 if (m > 3 && !is_simple_2d_polygon(p2))
+                    return false;
+                int minIdx = 0;
+                Vector2d minP = p2[0];
+                for (int i = 1; i < m; ++i) {
+                    Vector2d q = p2[i];
+                    if (q.x < minP.x || (q.x == minP.x && q.y < minP.y)) {
+                        minIdx = i;
+                        minP = q;
+                    }
+                }
+                if (ExactPredicates.Orient2d(p2[(minIdx + m - 1) % m], minP, p2[(minIdx + 1) % m]) <= 0)
                     return false;
 
                 var addedDiags = new HashSet<long>();
@@ -4098,7 +4109,7 @@ namespace gs
                             continue;
 
                         Vector3d a3 = verts[vPrev], b3 = verts[vCurr], c3 = verts[vNext];
-                        if (!(((b3 - a3).Cross(c3 - a3)).Dot(patchN) > 0.0))
+                        if (!(((b3 - a3).Cross(c3 - a3)).Dot(patchN) > minTriArea2))
                             continue;
 
                         bool blocked = false;
@@ -4138,7 +4149,7 @@ namespace gs
                 if (ExactPredicates.Orient2d(p2[0], p2[1], p2[2]) <= 0)
                     return false;
                 Vector3d f0 = verts[ring[0]], f1 = verts[ring[1]], f2 = verts[ring[2]];
-                if (!(((f1 - f0).Cross(f2 - f0)).Dot(patchN) > 0.0))
+                if (!(((f1 - f0).Cross(f2 - f0)).Dot(patchN) > minTriArea2))
                     return false;
                 outTris.Add(new Index3i(ring[0], ring[1], ring[2]));
                 return true;
@@ -4271,8 +4282,8 @@ namespace gs
                         continue;
 
                     Vector3d patchN = patchNormal[pid];
-                    if (!(((verts[d] - verts[a]).Cross(verts[c] - verts[a])).Dot(patchN) > 0.0)
-                        || !(((verts[c] - verts[b]).Cross(verts[d] - verts[b])).Dot(patchN) > 0.0))
+                    if (!(((verts[d] - verts[a]).Cross(verts[c] - verts[a])).Dot(patchN) > minTriArea2)
+                        || !(((verts[c] - verts[b]).Cross(verts[d] - verts[b])).Dot(patchN) > minTriArea2))
                         continue;
 
                     remove_tri_edges_only(t0);
