@@ -110,14 +110,32 @@ namespace Meshing2Acceptance
             static readonly Stopwatch clock = Stopwatch.StartNew();
             static bool seen;
 
+            static long AllocatedBytes()
+            {
+#if NET
+                return GC.GetTotalAllocatedBytes(true);
+#else
+                return 0;
+#endif
+            }
+
+            static long PauseTicks()
+            {
+#if NET7_0_OR_GREATER
+                return GC.GetTotalPauseDuration().Ticks;
+#else
+                return 0;
+#endif
+            }
+
             internal static void Install()
             {
                 g3.QualityMesh2.Refiner.CoarseningBoundaryForBenchmarks = begin => {
                     if (begin) {
-                        wall0 = clock.ElapsedTicks; alloc0 = GC.GetTotalAllocatedBytes(true); pause0 = GC.GetTotalPauseDuration().Ticks;
+                        wall0 = clock.ElapsedTicks; alloc0 = AllocatedBytes(); pause0 = PauseTicks();
                         c00 = GC.CollectionCount(0); c10 = GC.CollectionCount(1); c20 = GC.CollectionCount(2); seen = true;
                     } else {
-                        wallSum += clock.ElapsedTicks - wall0; allocSum += GC.GetTotalAllocatedBytes(true) - alloc0; pauseSum += GC.GetTotalPauseDuration().Ticks - pause0;
+                        wallSum += clock.ElapsedTicks - wall0; allocSum += AllocatedBytes() - alloc0; pauseSum += PauseTicks() - pause0;
                         g0 += GC.CollectionCount(0) - c00; g1 += GC.CollectionCount(1) - c10; g2 += GC.CollectionCount(2) - c20;
                     }
                 };
@@ -126,7 +144,7 @@ namespace Meshing2Acceptance
             internal static void Reset()
             {
                 wallSum = allocSum = pauseSum = 0; g0 = g1 = g2 = 0; seen = false;
-                runWall0 = clock.ElapsedTicks; runAlloc0 = GC.GetTotalAllocatedBytes(true); runPause0 = GC.GetTotalPauseDuration().Ticks;
+                runWall0 = clock.ElapsedTicks; runAlloc0 = AllocatedBytes(); runPause0 = PauseTicks();
                 r0 = GC.CollectionCount(0); r1 = GC.CollectionCount(1); r2 = GC.CollectionCount(2);
             }
 
@@ -134,13 +152,13 @@ namespace Meshing2Acceptance
 
             internal static string Report()
             {
-                double runWall = Ms(clock.ElapsedTicks - runWall0), runPause = new TimeSpan(GC.GetTotalPauseDuration().Ticks - runPause0).TotalMilliseconds;
+                double runWall = Ms(clock.ElapsedTicks - runWall0), runPause = new TimeSpan(PauseTicks() - runPause0).TotalMilliseconds;
                 string F(double d) => d.ToString("F1", CultureInfo.InvariantCulture);
                 string coarsen = seen
                     ? "coarsening: wall " + F(Ms(wallSum)) + " ms, allocated " + F(allocSum / 1048576.0) + " MiB, gc " + g0 + "/" + g1 + "/" + g2
                         + ", pause " + F(new TimeSpan(pauseSum).TotalMilliseconds) + " ms (" + F(100.0 * new TimeSpan(pauseSum).TotalMilliseconds / Math.Max(1e-9, Ms(wallSum))) + " % of wall)"
                     : "coarsening: none";
-                return coarsen + " | whole run (with oracle): wall " + F(runWall) + " ms, allocated " + F((GC.GetTotalAllocatedBytes(true) - runAlloc0) / 1048576.0) + " MiB, gc "
+                return coarsen + " | whole run (with oracle): wall " + F(runWall) + " ms, allocated " + F((AllocatedBytes() - runAlloc0) / 1048576.0) + " MiB, gc "
                     + (GC.CollectionCount(0) - r0) + "/" + (GC.CollectionCount(1) - r1) + "/" + (GC.CollectionCount(2) - r2) + ", pause " + F(runPause) + " ms ("
                     + F(100.0 * runPause / Math.Max(1e-9, runWall)) + " % of wall); gc mode: " + (System.Runtime.GCSettings.IsServerGC ? "server" : "workstation") + (System.Runtime.GCSettings.LatencyMode.ToString() != "" ? ", " + System.Runtime.GCSettings.LatencyMode : "");
             }

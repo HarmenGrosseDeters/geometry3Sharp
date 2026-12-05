@@ -221,7 +221,8 @@ re-evaluated serially, keeping the output bit-identical to serial for every thre
 | full corpus M3@20,30 (166 common runs, 0 mismatches) | 28 167 ms | 25 975 ms | 1.08× (1.20× excl. `debug2`) | 959 603 (identical) |
 
 GC pause measurement (`corpus --gc` on `water-huge3` M3@30): coarsening allocates 11.0 MiB serial / 11.8 MiB parallel (0–1 GC
-collections, 0.0–17.2 ms pause, 0.0–0.7 % of coarsening wall time; 0 collections / 0.0 ms on `issue44` and `touching-holes6`).
+collections, 0.0–16.0 ms pause, 0.0–0.7 % of coarsening wall time global; up to 16.9 ms / 1.0 % with `--coarsen-local`;
+0 collections / 0.0 ms on `issue44` and `touching-holes6`).
 Switching `DOTNET_gcServer=1`, `DOTNET_gcConcurrent=0`, or `DOTNET_GCgen0size=4000000` eliminates the single pause but changes
 wall time by less than measurement noise; GC is not a bottleneck. Many-core (4–8+ threads) scaling awaits owner-runner runs.
 

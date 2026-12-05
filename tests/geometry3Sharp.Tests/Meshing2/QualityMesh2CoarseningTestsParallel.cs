@@ -224,7 +224,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// Invariance: under every frame of Similarity.All2D() the parallel mesh equals the serial mesh of that frame bit for bit,
-        /// and under the exact frames (2^k scales, quarter turns) it is the scaled baseline bit for bit
+        /// and under the exact frames (2^k scales) it is the scaled baseline bit for bit
         /// </summary>
         [Fact]
         public void Invariance_AllSimilarities_ParallelEqualsSerial_ExactFramesScaled()
@@ -236,14 +236,20 @@ namespace geometry3Sharp.Tests
                 input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false));
                 return input;
             }
+            ConstrainedMesh2 ComputeOk(QualityMesh2 m, ConstrainedMesh2Input input)
+            {
+                var res = m.Compute(input);
+                Assert.True(res.Status == Triangulation2Status.Success, string.Join("; ", res.Diagnostics));
+                return res.Mesh;
+            }
             QualityMesh2 Mesher(double scale, int threads) => new QualityMesh2 { MinAngle = 20, MaxArea = scale * scale / 500, CoarseningRounds = 100, CoarseningMaxThreads = threads };
             QualityMesh2.Refiner.SpecMinVerticesForTests = LowThreshold;
             try {
-                var baseline = Mesher(1, 1).Compute(Unit(null)).Mesh;
+                var baseline = ComputeOk(Mesher(1, 1), Unit(null));
                 foreach (var sim in Similarity.All2D()) {
-                    var serial = Mesher(sim.Scale, 1).Compute(Unit(sim)).Mesh;
+                    var serial = ComputeOk(Mesher(sim.Scale, 1), Unit(sim));
                     Array.Clear(QualityMesh2.Refiner.SpecCountsForTests, 0, 9);
-                    var par = Mesher(sim.Scale, 2).Compute(Unit(sim)).Mesh;
+                    var par = ComputeOk(Mesher(sim.Scale, 2), Unit(sim));
                     Assert.True(QualityMesh2.Refiner.SpecCountsForTests[0] > 0 && QualityMesh2.Refiner.SpecCountsForTests[3] > 0, sim.Name);
                     AssertSame(serial, par, sim.Name);
                     if (!sim.IsExact) continue;
@@ -256,12 +262,62 @@ namespace geometry3Sharp.Tests
                     var scaled = new ConstrainedMesh2Input();
                     foreach (var p in Unit(null).Points) scaled.Points.Add(p * s2);
                     scaled.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false));
-                    var par = Mesher(s2, 8).Compute(scaled).Mesh;
+                    var par = ComputeOk(Mesher(s2, 8), scaled);
                     Assert.Equal(baseline.Vertices.Count, par.Vertices.Count);
                     for (int i = 0; i < baseline.Vertices.Count; ++i) Assert.Equal(baseline.Vertices[i] * s2, par.Vertices[i]);
                     Assert.Equal(baseline.Triangles, par.Triangles);
                 }
             } finally { QualityMesh2.Refiner.SpecMinVerticesForTests = null; }
+        }
+
+        /// <summary> default CoarseningMaxThreads (0) stays serial on thread-pool threads and under gParallel.SerialOnThisThread, and uses workers on a dedicated thread </summary>
+        [Fact]
+        public void DefaultMaxThreads_RespectsThreadPool_SerialGuard_AndDedicatedThread()
+        {
+            var c = Find("points conforming");
+            var serial = Mesh(c, 1);
+
+            // 1. Thread-pool thread: default stays serial (0 speculations)
+            long poolSum = -1;
+            ConstrainedMesh2 poolMesh = null;
+            System.Threading.Tasks.Task.Run(() => {
+                poolMesh = Mesh(c, 0, false, out var counts);
+                poolSum = counts.Sum();
+            }).GetAwaiter().GetResult();
+            Assert.Equal(0, poolSum);
+            AssertSame(serial, poolMesh, "thread-pool default");
+
+            // 2. Dedicated thread under gParallel.SerialOnThisThread: stays serial
+            long guardedSum = -1;
+            ConstrainedMesh2 guardedMesh = null;
+            Exception err = null;
+            var t1 = new Thread(() => {
+                bool prev = gParallel.SerialOnThisThread;
+                gParallel.SerialOnThisThread = true;
+                try {
+                    guardedMesh = Mesh(c, 0, false, out var counts);
+                    guardedSum = counts.Sum();
+                } catch (Exception ex) { err = ex; }
+                finally { gParallel.SerialOnThisThread = prev; }
+            });
+            t1.Start(); t1.Join();
+            Assert.Null(err);
+            Assert.Equal(0, guardedSum);
+            AssertSame(serial, guardedMesh, "SerialOnThisThread default");
+
+            // 3. Dedicated thread without guard: uses min(8, ProcessorCount) workers and matches serial
+            long dedSum = -1;
+            ConstrainedMesh2 dedMesh = null;
+            var t2 = new Thread(() => {
+                try {
+                    dedMesh = Mesh(c, 0, false, out var counts);
+                    dedSum = counts.Sum();
+                } catch (Exception ex) { err = ex; }
+            });
+            t2.Start(); t2.Join();
+            Assert.Null(err);
+            AssertSame(serial, dedMesh, "dedicated thread default");
+            if (Environment.ProcessorCount > 1) Assert.True(dedSum > 0, "expected speculation on dedicated thread");
         }
 
         /// <summary> cancellation during the parallel pass reaches the caller (checked after the evaluation of every block) </summary>

@@ -9,7 +9,7 @@
       "**/comp_geom/QualityMesh2.cs{70514..72885}",
       "**/comp_geom/QualityMesh2.cs{73575..74158}",
       "**/comp_geom/QualityMesh2.cs{75288..78622}",
-      "**/comp_geom/QualityMesh2.cs{104162..139851}"
+      "**/comp_geom/QualityMesh2.cs{104162..139928}"
     ],
     "test-case-filter": "FullyQualifiedName~QualityMesh2CoarseningTests",
     "coverage-analysis": "perTest",

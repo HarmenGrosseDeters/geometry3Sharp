@@ -1822,7 +1822,7 @@ namespace g3
             {
                 if (specTeam != null) return;
                 int threads = specThreads == 0 ? (specThreads = CoarseningThreads()) : specThreads;
-                specTeam = new WorkerTeam(threads);
+                specTeam = new WorkerTeam(Math.Min(threads, SpecBlock));
                 specWorkers = new SpecWorker[specTeam.Threads];
                 for (int i = 0; i < specWorkers.Length; ++i) specWorkers[i] = new SpecWorker();
                 specStatus = new byte[SpecBlock]; specMoveW = new int[SpecBlock]; specCand = new Vector2d[SpecBlock];
@@ -1904,6 +1904,7 @@ namespace g3
                 try {
                     int result = 0, checkedCount = 0;
                     for (int lo = 0; ;) {
+                        if (siftAborted) return result;
                         int total = frontier != null ? frontier.Count : k.VertexCount - firstSteiner;
                         if (lo >= total) break;
                         int n = Math.Min(SpecBlock, total - lo);

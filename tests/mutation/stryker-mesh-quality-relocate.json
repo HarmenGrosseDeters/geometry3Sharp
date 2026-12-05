@@ -8,9 +8,9 @@
     "mutate": [
       "**/comp_geom/QualityMesh2.cs{62511..63538}",
       "**/comp_geom/QualityMesh2.cs{96638..103408}",
-      "**/comp_geom/QualityMesh2.cs{190192..190353}",
-      "**/comp_geom/QualityMesh2.cs{268239..268446}",
-      "**/comp_geom/QualityMesh2.cs{276916..281540}"
+      "**/comp_geom/QualityMesh2.cs{190269..190430}",
+      "**/comp_geom/QualityMesh2.cs{268316..268523}",
+      "**/comp_geom/QualityMesh2.cs{276993..281617}"
     ],
     "test-case-filter": "FullyQualifiedName~QualityMesh2MaxAngleTests|FullyQualifiedName~QualityMesh2MaxAngleCandidateTests|FullyQualifiedName~QualityMesh2MaxAngleRelocationTests",
     "coverage-analysis": "perTest",
