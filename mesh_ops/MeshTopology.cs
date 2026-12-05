@@ -1,4 +1,4 @@
-﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -116,6 +116,63 @@ namespace gs
 
 
 
+        static double Pow2(int exp)
+        {
+            long bits = (long)(exp + 1023) << 52;
+            return BitConverter.Int64BitsToDouble(bits);
+        }
+
+        static bool try_unit(Vector3d v, out Vector3d unit)
+        {
+            unit = Vector3d.Zero;
+            if (!v.IsFinite)
+                return false;
+            double m = v.MaxAbs;
+            if (m == 0 || !MathUtil.IsFinite(m))
+                return false;
+            if (m < 1e-290) {
+                v *= Pow2(1000);
+                m = v.MaxAbs;
+            }
+            int e = (int)((BitConverter.DoubleToInt64Bits(m) >> 52) & 0x7FFL) - 1023;
+            Vector3d vs = v * Pow2(-e);
+            double len = vs.Length;
+            if (!(len > 0) || !MathUtil.IsFinite(len))
+                return false;
+            unit = vs / len;
+            return true;
+        }
+
+        bool try_tri_normal(int tid, out Vector3d normal)
+        {
+            normal = Vector3d.Zero;
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+            Mesh.GetTriVertices(tid, ref v0, ref v1, ref v2);
+            if (!v0.IsFinite || !v1.IsFinite || !v2.IsFinite)
+                return false;
+
+            Vector3d e1, e2;
+            if (v0.MaxAbs > 1e150 || v1.MaxAbs > 1e150 || v2.MaxAbs > 1e150) {
+                double down = Pow2(-512);
+                Vector3d s0 = v0 * down, s1 = v1 * down, s2 = v2 * down;
+                e1 = s1 - s0;
+                e2 = s2 - s1;
+            } else {
+                e1 = v1 - v0;
+                e2 = v2 - v1;
+            }
+
+            if (!try_unit(e1, out Vector3d u1) || !try_unit(e2, out Vector3d u2))
+                return false;
+
+            Vector3d cross = u1.Cross(u2);
+            // Reject near-collinear slivers so 1-ulp noise is not amplified into an arbitrary normal.
+            if (cross.MaxAbs <= 1e-12)
+                return false;
+
+            return try_unit(cross, out normal);
+        }
+
         void find_crease_edges(double angle_tol)
         {
             CreaseEdges = new HashSet<int>();
@@ -130,8 +187,9 @@ namespace gs
                     continue;
                 }
 
-                Vector3d n0 = Mesh.GetTriNormal(et.a);
-                Vector3d n1 = Mesh.GetTriNormal(et.b);
+                if (!try_tri_normal(et.a, out Vector3d n0) || !try_tri_normal(et.b, out Vector3d n1))
+                    continue;
+
                 // If the two triangles are inconsistently oriented, their normals point in opposite
                 // directions on a flat surface, so compare |dot|. Otherwise use the signed dot, so that
                 // edges folded back onto themselves (dot ~ -1) count as creases too.
@@ -143,7 +201,7 @@ namespace gs
                 }
             }
 
-            AllEdges = new HashSet<int>(CreaseEdges); ;
+            AllEdges = new HashSet<int>(CreaseEdges);
             foreach ( int eid in BoundaryEdges ) 
                 AllEdges.Add(eid);
 

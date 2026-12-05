@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -129,8 +129,8 @@ namespace g3
 
                         if (pathE != null) {
                             Util.gDevAssert(pathE.Count == path.VertexCount);
-                            if (reverse)
-                                pathE.Reverse();
+                            if (reverse && pathE.Count > 1)
+                                pathE.Reverse(0, pathE.Count - 1);
                             c.LoopEdges.Add(pathE);
                         }
 
@@ -194,8 +194,8 @@ namespace g3
                 if (polyE != null) {
                     polyE.RemoveAt(polyE.Count - 1);
                     Util.gDevAssert(polyE.Count == poly.VertexCount);
-                    if (reverse)
-                        polyE.Reverse();
+                    if (reverse && polyE.Count > 1)
+                        polyE.Reverse(0, polyE.Count - 1);
                     c.LoopEdges.Add(polyE);
                 }
             }
@@ -275,8 +275,12 @@ namespace g3
                     }
                 } else {
                     path.Add(next_vtx);
-                    cur_vid = next_vtx;
-                    cur_eid = next_eid;
+                    if (next_vtx == fromVtx || next_eid == eid) {
+                        bContinue = false;
+                    } else {
+                        cur_vid = next_vtx;
+                        cur_eid = next_eid;
+                    }
                 }
             }
             return path;
