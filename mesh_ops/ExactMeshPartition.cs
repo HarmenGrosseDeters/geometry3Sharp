@@ -824,6 +824,9 @@ namespace g3
                             Counts["partition_vertices"] = Complex.VertexCount;
                             Counts["partition_absorbed_cells"] = absorbedList.Count;
                             Counts["partition_coupled_escalations"] = 1;
+                            // MaxRoundingBound retains the baseline Policy R2 pass value (coupled escalation enforces
+                            // the same per-vertex vert_d2_bound via WithinBounds), and partition_shared3_witnesses
+                            // stays unset as on baseline-clean runs.
                             Status = PartitionStatus.Success;
                             return true;
                         }

@@ -14,9 +14,11 @@ namespace g3
         /// exact certification gates (global audit, rounded orientations, unrounded shell volume sign, exact
         /// cross-material nesting, swept-tetrahedron anti-tunneling, and vertex drift bounds). Setting this property
         /// to <c>false</c> disables escalation and restores the previous baseline-only behavior bit-for-bit.
-        /// When escalation runs and fails to certify a clean complex, the baseline outputs, witnesses, status, and
-        /// error are preserved unchanged while diagnostic <c>partition_coupled_*</c> counts and the
-        /// <c>coupled_escalation</c> phase timer record the attempted escalation.
+        /// On escalation success, <see cref="SharedThreeWitnesses"/> is empty (and <c>partition_shared3_witnesses</c>
+        /// is not recorded) while internal <c>MaxRoundingBound</c> retains the baseline Policy R2 bound (escalation
+        /// enforces the same per-vertex drift bound). When escalation runs and fails to certify a clean complex, the
+        /// baseline outputs, witnesses, status, and error are preserved unchanged while diagnostic
+        /// <c>partition_coupled_*</c> counts and the <c>coupled_escalation</c> phase timer record the attempt.
         /// </summary>
         public bool EnableCoupledEscalation { get; set; } = true;
 
@@ -37,79 +39,49 @@ namespace g3
             public double[] CompDiag;
         }
 
-        // ==================== Exact Dyadic Arithmetic & Incremental Shell Volume ====================
+        // ==================== Exact Dyadic Det3 & Incremental Shell Volume (uses g3.ExactDyadic) ====================
 
-        internal readonly struct ExactDyadic
+        static void track_min_exp(double v, ref int minExp, ref bool any)
         {
-            public readonly BigInteger Mant;
-            public readonly int Exp;
-
-            public static readonly ExactDyadic Zero = new ExactDyadic(BigInteger.Zero, 0);
-
-            public ExactDyadic(BigInteger mant, int exp)
-            {
-                if (mant.IsZero) { Mant = BigInteger.Zero; Exp = 0; }
-                else { Mant = mant; Exp = exp; }
+            if (v == 0.0) return;
+            ExactPoint3.Decompose(v, out BigInteger m, out int e);
+            if (!m.IsZero) {
+                if (!any || e < minExp) minExp = e;
+                any = true;
             }
+        }
 
-            public int Sign => Mant.Sign;
+        static BigInteger to_int_at_exp(double v, int minExp)
+        {
+            if (v == 0.0) return BigInteger.Zero;
+            ExactPoint3.Decompose(v, out BigInteger m, out int e);
+            if (m.IsZero) return BigInteger.Zero;
+            return m << (e - minExp);
+        }
 
-            public static ExactDyadic Add(ExactDyadic a, ExactDyadic b)
-            {
-                if (a.Mant.IsZero) return b;
-                if (b.Mant.IsZero) return a;
-                if (a.Exp == b.Exp) return new ExactDyadic(a.Mant + b.Mant, a.Exp);
-                if (a.Exp > b.Exp) return new ExactDyadic((a.Mant << (a.Exp - b.Exp)) + b.Mant, b.Exp);
-                return new ExactDyadic(a.Mant + (b.Mant << (b.Exp - a.Exp)), a.Exp);
-            }
+        // Exact det(a - o, b - o, c - o) = (c - o) . ((a - o) x (b - o)) as g3.ExactDyadic, matching ExactPredicates.VolumeSign.
+        internal static ExactDyadic det3_exact_dyadic(Vector3d a, Vector3d b, Vector3d c, Vector3d o)
+        {
+            if ((a.x == b.x && a.y == b.y && a.z == b.z) ||
+                (b.x == c.x && b.y == c.y && b.z == c.z) ||
+                (c.x == a.x && c.y == a.y && c.z == a.z))
+                return ExactDyadic.Zero;
 
-            public static ExactDyadic Sub(ExactDyadic a, ExactDyadic b)
-            {
-                return Add(a, new ExactDyadic(-b.Mant, b.Exp));
-            }
+            int minExp = 0;
+            bool any = false;
+            track_min_exp(a.x, ref minExp, ref any); track_min_exp(a.y, ref minExp, ref any); track_min_exp(a.z, ref minExp, ref any);
+            track_min_exp(b.x, ref minExp, ref any); track_min_exp(b.y, ref minExp, ref any); track_min_exp(b.z, ref minExp, ref any);
+            track_min_exp(c.x, ref minExp, ref any); track_min_exp(c.y, ref minExp, ref any); track_min_exp(c.z, ref minExp, ref any);
+            track_min_exp(o.x, ref minExp, ref any); track_min_exp(o.y, ref minExp, ref any); track_min_exp(o.z, ref minExp, ref any);
+            if (!any) return ExactDyadic.Zero;
 
-            static void TrackMinExp(double v, ref int minExp, ref bool any)
-            {
-                if (v == 0.0) return;
-                ExactPoint3.Decompose(v, out BigInteger m, out int e);
-                if (!m.IsZero) {
-                    if (!any || e < minExp) minExp = e;
-                    any = true;
-                }
-            }
+            BigInteger ox = to_int_at_exp(o.x, minExp), oy = to_int_at_exp(o.y, minExp), oz = to_int_at_exp(o.z, minExp);
+            BigInteger ux = to_int_at_exp(a.x, minExp) - ox, uy = to_int_at_exp(a.y, minExp) - oy, uz = to_int_at_exp(a.z, minExp) - oz;
+            BigInteger vx = to_int_at_exp(b.x, minExp) - ox, vy = to_int_at_exp(b.y, minExp) - oy, vz = to_int_at_exp(b.z, minExp) - oz;
+            BigInteger wx = to_int_at_exp(c.x, minExp) - ox, wy = to_int_at_exp(c.y, minExp) - oy, wz = to_int_at_exp(c.z, minExp) - oz;
 
-            static BigInteger ToIntAtExp(double v, int minExp)
-            {
-                if (v == 0.0) return BigInteger.Zero;
-                ExactPoint3.Decompose(v, out BigInteger m, out int e);
-                if (m.IsZero) return BigInteger.Zero;
-                return m << (e - minExp);
-            }
-
-            // Exact det(a - o, b - o, c - o) = (c - o) . ((a - o) x (b - o)), matching ExactPredicates.VolumeSign.
-            public static ExactDyadic Det3(Vector3d a, Vector3d b, Vector3d c, Vector3d o)
-            {
-                if ((a.x == b.x && a.y == b.y && a.z == b.z) ||
-                    (b.x == c.x && b.y == c.y && b.z == c.z) ||
-                    (c.x == a.x && c.y == a.y && c.z == a.z))
-                    return Zero;
-
-                int minExp = 0;
-                bool any = false;
-                TrackMinExp(a.x, ref minExp, ref any); TrackMinExp(a.y, ref minExp, ref any); TrackMinExp(a.z, ref minExp, ref any);
-                TrackMinExp(b.x, ref minExp, ref any); TrackMinExp(b.y, ref minExp, ref any); TrackMinExp(b.z, ref minExp, ref any);
-                TrackMinExp(c.x, ref minExp, ref any); TrackMinExp(c.y, ref minExp, ref any); TrackMinExp(c.z, ref minExp, ref any);
-                TrackMinExp(o.x, ref minExp, ref any); TrackMinExp(o.y, ref minExp, ref any); TrackMinExp(o.z, ref minExp, ref any);
-                if (!any) return Zero;
-
-                BigInteger ox = ToIntAtExp(o.x, minExp), oy = ToIntAtExp(o.y, minExp), oz = ToIntAtExp(o.z, minExp);
-                BigInteger ux = ToIntAtExp(a.x, minExp) - ox, uy = ToIntAtExp(a.y, minExp) - oy, uz = ToIntAtExp(a.z, minExp) - oz;
-                BigInteger vx = ToIntAtExp(b.x, minExp) - ox, vy = ToIntAtExp(b.y, minExp) - oy, vz = ToIntAtExp(b.z, minExp) - oz;
-                BigInteger wx = ToIntAtExp(c.x, minExp) - ox, wy = ToIntAtExp(c.y, minExp) - oy, wz = ToIntAtExp(c.z, minExp) - oz;
-
-                BigInteger det = wx * (uy * vz - uz * vy) + wy * (uz * vx - ux * vz) + wz * (ux * vy - uy * vx);
-                return det.IsZero ? Zero : new ExactDyadic(det, 3 * minExp);
-            }
+            BigInteger det = wx * (uy * vz - uz * vy) + wy * (uz * vx - ux * vz) + wz * (ux * vy - uy * vx);
+            return det.IsZero ? ExactDyadic.Zero : new ExactDyadic(det, 3 * minExp);
         }
 
         [MethodImpl(JitHints.Optimize)]
@@ -339,17 +311,22 @@ namespace g3
                 return SheetKeys[Sheets[flatTriIdx]].a == sh.MaterialId ? t : new Index3i(t.a, t.c, t.b);
             }
 
+            public ExactDyadic ShellExactVol6Fresh(CoupledShell sh)
+            {
+                ExactDyadic sum = ExactDyadic.Zero;
+                for (int k = 0; k < sh.FlatTris.Count; ++k) {
+                    int ti = sh.FlatTris[k];
+                    if (TriDead != null && TriDead[ti]) continue;
+                    Index3i ot = OrientedShellTri(sh, ti);
+                    sum = sum + det3_exact_dyadic(Pos[ot.a], Pos[ot.b], Pos[ot.c], sh.Origin);
+                }
+                return sum;
+            }
+
             ExactDyadic EnsureExactVol6(CoupledShell sh)
             {
                 if (!sh.HasExactVol6) {
-                    ExactDyadic sum = ExactDyadic.Zero;
-                    for (int k = 0; k < sh.FlatTris.Count; ++k) {
-                        int ti = sh.FlatTris[k];
-                        if (TriDead != null && TriDead[ti]) continue;
-                        Index3i ot = OrientedShellTri(sh, ti);
-                        sum = ExactDyadic.Add(sum, ExactDyadic.Det3(Pos[ot.a], Pos[ot.b], Pos[ot.c], sh.Origin));
-                    }
-                    sh.ExactVol6 = sum;
+                    sh.ExactVol6 = ShellExactVol6Fresh(sh);
                     sh.HasExactVol6 = true;
                     TotalShellVolTriEvals += sh.LiveTriCount;
                 }
@@ -434,9 +411,8 @@ namespace g3
                         Vector3d oa = ot.a == movedU ? oldU : (ot.a == movedV ? oldV : Pos[ot.a]);
                         Vector3d ob = ot.b == movedU ? oldU : (ot.b == movedV ? oldV : Pos[ot.b]);
                         Vector3d oc = ot.c == movedU ? oldU : (ot.c == movedV ? oldV : Pos[ot.c]);
-                        deltaEx = ExactDyadic.Add(deltaEx, ExactDyadic.Sub(
-                            ExactDyadic.Det3(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig),
-                            ExactDyadic.Det3(oa, ob, oc, orig)));
+                        deltaEx = deltaEx + (det3_exact_dyadic(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig)
+                            - det3_exact_dyadic(oa, ob, oc, orig));
                     }
                 }
                 if (listV != null) {
@@ -448,12 +424,11 @@ namespace g3
                         Vector3d oa = ot.a == movedV ? oldV : Pos[ot.a];
                         Vector3d ob = ot.b == movedV ? oldV : Pos[ot.b];
                         Vector3d oc = ot.c == movedV ? oldV : Pos[ot.c];
-                        deltaEx = ExactDyadic.Add(deltaEx, ExactDyadic.Sub(
-                            ExactDyadic.Det3(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig),
-                            ExactDyadic.Det3(oa, ob, oc, orig)));
+                        deltaEx = deltaEx + (det3_exact_dyadic(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig)
+                            - det3_exact_dyadic(oa, ob, oc, orig));
                     }
                 }
-                return ExactDyadic.Add(baseExact, deltaEx).Sign;
+                return (baseExact + deltaEx).Sign;
             }
 
             // O(deg) incremental commit for a 1V or 2V move. Pos still holds oldU/oldV on entry; updates Pos and shells.
@@ -485,9 +460,8 @@ namespace g3
                             Vector3d oc = ot.c == movedU ? oldU : (ot.c == movedV ? oldV : Pos[ot.c]);
                             deltaInt = deltaInt + (tri_vol6_interval(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig) - tri_vol6_interval(oa, ob, oc, orig));
                             if (updateEx)
-                                deltaEx = ExactDyadic.Add(deltaEx, ExactDyadic.Sub(
-                                    ExactDyadic.Det3(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig),
-                                    ExactDyadic.Det3(oa, ob, oc, orig)));
+                                deltaEx = deltaEx + (det3_exact_dyadic(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig)
+                                    - det3_exact_dyadic(oa, ob, oc, orig));
                         }
                     }
                     if (listV != null) {
@@ -501,13 +475,12 @@ namespace g3
                             Vector3d oc = ot.c == movedV ? oldV : Pos[ot.c];
                             deltaInt = deltaInt + (tri_vol6_interval(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig) - tri_vol6_interval(oa, ob, oc, orig));
                             if (updateEx)
-                                deltaEx = ExactDyadic.Add(deltaEx, ExactDyadic.Sub(
-                                    ExactDyadic.Det3(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig),
-                                    ExactDyadic.Det3(oa, ob, oc, orig)));
+                                deltaEx = deltaEx + (det3_exact_dyadic(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig)
+                                    - det3_exact_dyadic(oa, ob, oc, orig));
                         }
                     }
                     sh.VolInterval = sh.VolInterval + deltaInt;
-                    if (updateEx) sh.ExactVol6 = ExactDyadic.Add(sh.ExactVol6, deltaEx);
+                    if (updateEx) sh.ExactVol6 = sh.ExactVol6 + deltaEx;
                 }
             }
 
@@ -557,17 +530,17 @@ namespace g3
                     int na = ot.a == dropV ? keepV : ot.a;
                     int nb = ot.b == dropV ? keepV : ot.b;
                     int nc = ot.c == dropV ? keepV : ot.c;
-                    ExactDyadic oldE = ExactDyadic.Det3(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig);
+                    ExactDyadic oldE = det3_exact_dyadic(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig);
                     if (na == nb || nb == nc || nc == na) {
-                        deltaEx = ExactDyadic.Sub(deltaEx, oldE);
+                        deltaEx = deltaEx - oldE;
                     } else {
                         Vector3d pa = ot.a == dropV ? keepP : Pos[ot.a];
                         Vector3d pb = ot.b == dropV ? keepP : Pos[ot.b];
                         Vector3d pc = ot.c == dropV ? keepP : Pos[ot.c];
-                        deltaEx = ExactDyadic.Add(deltaEx, ExactDyadic.Sub(ExactDyadic.Det3(pa, pb, pc, orig), oldE));
+                        deltaEx = deltaEx + (det3_exact_dyadic(pa, pb, pc, orig) - oldE);
                     }
                 }
-                return ExactDyadic.Add(baseExact, deltaEx).Sign == sh.ExpectedSign;
+                return (baseExact + deltaEx).Sign == sh.ExpectedSign;
             }
 
             // O(deg(dropV)) incremental update of shell volumes, live counts, and VertToTris BEFORE Tris/TriDead are mutated.
@@ -597,21 +570,20 @@ namespace g3
                             removed++;
                             deltaInt = deltaInt - oldI;
                             if (updateEx)
-                                deltaEx = ExactDyadic.Sub(deltaEx, ExactDyadic.Det3(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig));
+                                deltaEx = deltaEx - det3_exact_dyadic(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig);
                         } else {
                             Vector3d pa = ot.a == dropV ? keepP : Pos[ot.a];
                             Vector3d pb = ot.b == dropV ? keepP : Pos[ot.b];
                             Vector3d pc = ot.c == dropV ? keepP : Pos[ot.c];
                             deltaInt = deltaInt + (tri_vol6_interval(pa, pb, pc, orig) - oldI);
                             if (updateEx)
-                                deltaEx = ExactDyadic.Add(deltaEx, ExactDyadic.Sub(
-                                    ExactDyadic.Det3(pa, pb, pc, orig),
-                                    ExactDyadic.Det3(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig)));
+                                deltaEx = deltaEx + (det3_exact_dyadic(pa, pb, pc, orig)
+                                    - det3_exact_dyadic(Pos[ot.a], Pos[ot.b], Pos[ot.c], orig));
                             AddShellVertTri(sh.VertToTris, keepV, ti);
                         }
                     }
                     sh.VolInterval = sh.VolInterval + deltaInt;
-                    if (updateEx) sh.ExactVol6 = ExactDyadic.Add(sh.ExactVol6, deltaEx);
+                    if (updateEx) sh.ExactVol6 = sh.ExactVol6 + deltaEx;
                     sh.LiveTriCount -= removed;
                     sh.VertToTris.Remove(dropV);
                     add_sorted_unique(VertShells[keepV], affectedShells[si]);
@@ -766,7 +738,29 @@ namespace g3
             inc_count("partition_coupled_antitunnel_rejects", state.AntiTunnelRejects);
             inc_count("partition_coupled_shell_vol_tris", state.TotalShellVolTriEvals);
 
-            // Final global exact audit + Layer 2 orientation & cross-material non-overlap nesting audit.
+            outPos = state.Pos;
+            outTris = state.Tris;
+            outSheets = state.Sheets;
+            outProv = state.Prov;
+            isClean = certify_final_coupled_state(state, sheetKeys, out sharedThreeHits);
+            return true;
+        }
+
+        // Final independent exact certification gate (global audit, Layer 2 rounded orientations, fresh unrounded
+        // shell volume signs ignoring the incremental cache, cross-material nesting, and hard-cap vertex drift bounds).
+        internal bool TestCertifyFinalCoupledState(
+            CoupledComplexState state, List<Index2i> sheetKeys, out int sharedThreeCount)
+        {
+            bool ok = certify_final_coupled_state(state, sheetKeys, out List<SharedThreeHit> hits);
+            sharedThreeCount = hits != null ? hits.Count : 0;
+            return ok;
+        }
+
+        bool certify_final_coupled_state(
+            CoupledComplexState state, List<Index2i> sheetKeys, out List<SharedThreeHit> sharedThreeHits)
+        {
+            List<int> degenTris;
+            List<Index2i> crossingPairs;
             audit_global(state.Pos, state.Tris, state.Sheets, sheetKeys, state.VComp, state.AreaDiag,
                 out degenTris, out crossingPairs, out sharedThreeHits);
             audit_rounded_orientations(state.Pos, state.Tris, state.Sheets, sheetKeys,
@@ -792,13 +786,8 @@ namespace g3
                 if (usedVerts[gv] && !state.WithinBounds(gv, state.Pos[gv])) { boundsOk = false; break; }
             }
 
-            outPos = state.Pos;
-            outTris = state.Tris;
-            outSheets = state.Sheets;
-            outProv = state.Prov;
-            isClean = degenTris.Count == 0 && crossingPairs.Count == 0 && sharedThreeHits.Count == 0
+            return degenTris.Count == 0 && crossingPairs.Count == 0 && sharedThreeHits.Count == 0
                 && lastInvertedMaterials.Count == 0 && finalInvShells.Count == 0 && crossNestOk && boundsOk;
-            return true;
         }
 
         static List<int> collect_sorted_materials(List<Index2i> sheetKeys)
@@ -960,6 +949,8 @@ namespace g3
 
                 for (int s = 0; s < localExact.Count; ++s) {
                     int expSign = compute_unrounded_shell_volume_sign(arr, localExact[s]);
+                    // Valid closed exact arrangement shells always have non-zero exact signed volume (+1 outer, -1 cavity);
+                    // if a degenerate/open unrounded shell ever yields 0, require +1 so a 0-volume rounded shell never certifies clean.
                     if (expSign == 0) expSign = 1;
                     int gid = shells.Count;
                     var idxs = localIdxs[s];
@@ -1880,7 +1871,7 @@ namespace g3
 
         // ==================== Complex-Aware Edge Collapses (O(deg) FIFO Drain) ====================
 
-        bool drain_complex_aware_collapses(CoupledComplexState state)
+        internal bool drain_complex_aware_collapses(CoupledComplexState state)
         {
             int nT = state.Tris.Length;
             if (nT == 0 || is_coupled_cancelled()) return false;
@@ -1918,7 +1909,7 @@ namespace g3
             return anyCollapsed;
         }
 
-        static bool try_complex_aware_edge_collapse(
+        internal static bool try_complex_aware_edge_collapse(
             CoupledComplexState state, int dtIdx, List<int> queryBuf, Queue<int> worklist, bool[] inQueue)
         {
             Index3i dt = state.Tris[dtIdx];

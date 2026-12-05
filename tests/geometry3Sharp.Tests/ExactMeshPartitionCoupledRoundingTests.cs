@@ -907,9 +907,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void IncrementalExactDyadicShellVolume_MovesAndChainedCollapses_MatchFreshExactVolume()
         {
-            // S2: Two cancelling lobes in one shell (outward 6-gon bipyramid with 6V = +4 and distant inward tetrahedron
+            // B1 (kills m01, m02, m03, m04, m06, m10):
+            // Two cancelling lobes in one shell (outward 6-gon bipyramid with 6V = +4 and distant inward tetrahedron
             // at x in [100, 101] with 6V = -(4 - 2*ulp(4))). Net exact 6V = +2*ulp(4) > 0, while ExactInterval straddles 0
             // due to the x=100 lever arm, forcing ExactDyadic fallback on 1V moves, shared-edge 2V moves, and chained collapses.
+            // Every step verifies exact ExactVol6 value equality against ShellExactVol6Fresh AND ExactInterval enclosure.
             double u4 = UlpOf(4.0);
             var pos = new[] {
                 new Vector3d(0, 0, 0),       // 0: e0
@@ -965,12 +967,24 @@ namespace geometry3Sharp.Tests
             };
             state.RebuildAdjacencyAndTree();
 
+            void AssertCacheExactAndEnclosed(string step)
+            {
+                ExactDyadic fresh = state.ShellExactVol6Fresh(shell);
+                Assert.True(shell.HasExactVol6, $"{step}: expected HasExactVol6");
+                Assert.Equal(0, ExactDyadic.Compare(fresh, shell.ExactVol6));
+                Assert.True(ExactDyadic.Compare(ExactDyadic.Of(shell.VolInterval.Lo), fresh) <= 0,
+                    $"{step}: VolInterval.Lo exceeded fresh exact 6V");
+                Assert.True(ExactDyadic.Compare(fresh, ExactDyadic.Of(shell.VolInterval.Hi)) <= 0,
+                    $"{step}: VolInterval.Hi fell below fresh exact 6V");
+                Assert.Equal(state.ShellVolumeSignFresh(shell), state.ShellVolumeSignCurrent(shell));
+            }
+
             // Precondition: ExactInterval straddles 0 (Sign() == 2 undecided), lazy ExactDyadic not yet initialized.
             Assert.Equal(2, shell.VolInterval.Sign());
             Assert.False(shell.HasExactVol6);
             Assert.Equal(1, state.ShellVolumeSignFresh(shell));
 
-            // 1. 1V probe triggers lazy EnsureExactVol6 while Pos[11] holds candidate, flipping 6V from +2*u4 to -2*u4.
+            // 1. 1V probe triggers lazy EnsureExactVol6 while Pos[11] holds candidate, flipping 6V from +2*u4 to -2*u4 (kills m10, m06).
             Vector3d old11 = state.Pos[11];
             state.Pos[11] = new Vector3d(100, 0, 4.0 + 2.0 * u4);
             int probe1v = state.ShellVolumeSignAfterMove(shell, 11, old11, -1, default(Vector3d));
@@ -978,38 +992,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal(-1, probe1v);
             Assert.Equal(state.ShellVolumeSignFresh(shell), probe1v);
             state.Pos[11] = old11;
-            Assert.Equal(1, state.ShellVolumeSignCurrent(shell));
+            AssertCacheExactAndEnclosed("after_lazy_init");
 
-            // Commit 1V move so 6V = +4*u4 (still inside ExactInterval uncertainty).
+            // Commit 1V move so exact 6V changes from +2*u4 to +4*u4 (kills m02: value check AND subsequent sign-separating probe).
             var affected = new List<int> { 0 };
             state.CommitMoveToShells(11, new Vector3d(100, 0, 4.0 - 4.0 * u4), -1, default(Vector3d), affected);
             Assert.Equal(2, shell.VolInterval.Sign());
-            Assert.Equal(1, state.ShellVolumeSignCurrent(shell));
-            Assert.Equal(state.ShellVolumeSignFresh(shell), state.ShellVolumeSignCurrent(shell));
+            AssertCacheExactAndEnclosed("after_1v_commit");
 
-            // 2. Shared-edge 2V move on adjacent vertices 3 (e3) and 4 (e4) sharing two triangles:
-            //    (a) negative-y move flips 6V negative; (b) tiny positive-y move keeps 6V positive, then restore to y=1.
-            Vector3d old3 = state.Pos[3], old4 = state.Pos[4];
-            state.Pos[3] = new Vector3d(0.4, 1.0 - 16.0 * u4, 0);
-            state.Pos[4] = new Vector3d(0.0, 1.0 - 16.0 * u4, 0);
-            int probe2vNeg = state.ShellVolumeSignAfterMove(shell, 3, old3, 4, old4);
-            Assert.Equal(-1, probe2vNeg);
-            Assert.Equal(state.ShellVolumeSignFresh(shell), probe2vNeg);
+            // 2. Shared-edge 2V probe on adjacent vertices 2 (e2) and 3 (e3) sharing two triangles (2,3,7) and (3,2,6):
+            //    With base 6V = +4*u4, moving v2 by +2*u4 and v3 by -2*u4 in y gives true 6V = +2.4*u4 > 0 (+1),
+            //    whereas double-counting the shared triangles in listV adds -4*u4 -> -1.6*u4 < 0 (-1) (kills m01).
+            Vector3d old2 = state.Pos[2], old3 = state.Pos[3];
+            state.Pos[2] = new Vector3d(1.0, 1.0 + 2.0 * u4, 0);
+            state.Pos[3] = new Vector3d(0.4, 1.0 - 2.0 * u4, 0);
+            int probe2vSep = state.ShellVolumeSignAfterMove(shell, 2, old2, 3, old3);
+            Assert.Equal(1, probe2vSep);
+            Assert.Equal(state.ShellVolumeSignFresh(shell), probe2vSep);
+            state.Pos[2] = old2;
             state.Pos[3] = old3;
-            state.Pos[4] = old4;
 
-            state.CommitMoveToShells(3, new Vector3d(0.4, 1.0 + 2.0 * u4, 0), 4, new Vector3d(0.0, 1.0 + 2.0 * u4, 0), affected);
-            Assert.Equal(1, state.ShellVolumeSignCurrent(shell));
-            Assert.Equal(state.ShellVolumeSignFresh(shell), state.ShellVolumeSignCurrent(shell));
-            // Commit back to y = 1.0 so edge (2,3,4) is exactly collinear for the first collapse.
-            state.CommitMoveToShells(3, old3, 4, old4, affected);
-            Assert.Equal(1, state.ShellVolumeSignCurrent(shell));
-            Assert.Equal(state.ShellVolumeSignFresh(shell), state.ShellVolumeSignCurrent(shell));
+            // Commit shared-edge 2V move and verify exact value + interval enclosure, then restore.
+            state.CommitMoveToShells(2, new Vector3d(1.0, 1.0 + 2.0 * u4, 0), 3, new Vector3d(0.4, 1.0 - 2.0 * u4, 0), affected);
+            AssertCacheExactAndEnclosed("after_2v_commit");
+            state.CommitMoveToShells(2, old2, 3, old3, affected);
+            AssertCacheExactAndEnclosed("after_2v_restore");
 
-            // 3. Chained collapse with HasExactVol6 == true:
-            //    Collapse 1: dropV=3 -> keepV=4 (collinear on y=1 -> exact 6V unchanged at +4*u4 > 0 -> MUST keep volume).
+            // 3. Collapse with nonzero removed-triangle volume while interval straddles 0 (kills m03 and m04):
+            //    Move z11 -> 4 + 4*u4 and v3 -> (0.4, 1 + 8*u4, 0) so exact 6V = +12*u4 > 0 with straddling interval.
+            //    Collapsing dropV=3 -> keepV=4 removes triangles (3,4,7) and (4,3,6) whose exact 6V sum is +0.8,
+            //    dropping net exact 6V from +12*u4 to -4*u4 < 0 while (VolInterval + deltaInt) still straddles 0.
+            //    - Without `-oldE` in ShellCollapseKeepsVolume exact path (m03), deltaEx omits -0.8 -> +0.8 > 0 (wrongly returns true).
+            //    - Without `-oldI` in UpdateShellsBeforeCollapse (m04), VolInterval shifts to [+0.8 - eps, +0.8 + eps] (wrongly +1 & unenclosed).
+            state.CommitMoveToShells(11, new Vector3d(100, 0, 4.0 + 4.0 * u4), 3, new Vector3d(0.4, 1.0 + 8.0 * u4, 0), affected);
             Assert.Equal(2, shell.VolInterval.Sign());
-            Assert.True(state.ShellCollapseKeepsVolume(shell, dropV: 3, keepV: 4));
+            Assert.Equal(1, state.ShellVolumeSignCurrent(shell));
+            AssertCacheExactAndEnclosed("before_collapse_1");
+
+            Assert.False(state.ShellCollapseKeepsVolume(shell, dropV: 3, keepV: 4));
             state.UpdateShellsBeforeCollapse(dropV: 3, keepV: 4, affected);
             for (int ti = 0; ti < state.Tris.Length; ++ti) {
                 if (state.TriDead[ti]) continue;
@@ -1018,10 +1038,11 @@ namespace geometry3Sharp.Tests
                 if (na == nb || nb == nc || nc == na) state.TriDead[ti] = true;
                 else state.Tris[ti] = new Index3i(na, nb, nc);
             }
-            Assert.Equal(1, state.ShellVolumeSignCurrent(shell));
-            Assert.Equal(state.ShellVolumeSignFresh(shell), state.ShellVolumeSignCurrent(shell));
+            Assert.Equal(2, shell.VolInterval.Sign());
+            Assert.Equal(-1, state.ShellVolumeSignCurrent(shell));
+            AssertCacheExactAndEnclosed("after_collapse_1");
 
-            //    Collapse 2 (chained on keepV=4 -> new keepV=5): removes corner (0,1), dropping 6V by 0.6 -> flips negative!
+            //    Collapse 2 (chained on keepV=4 -> new keepV=5): removes corner (0,1), dropping 6V further negative.
             Assert.False(state.ShellCollapseKeepsVolume(shell, dropV: 4, keepV: 5));
             state.UpdateShellsBeforeCollapse(dropV: 4, keepV: 5, affected);
             for (int ti = 0; ti < state.Tris.Length; ++ti) {
@@ -1032,7 +1053,124 @@ namespace geometry3Sharp.Tests
                 else state.Tris[ti] = new Index3i(na, nb, nc);
             }
             Assert.Equal(-1, state.ShellVolumeSignCurrent(shell));
-            Assert.Equal(state.ShellVolumeSignFresh(shell), state.ShellVolumeSignCurrent(shell));
+            AssertCacheExactAndEnclosed("after_collapse_2");
+        }
+
+        [Fact]
+        public void FinalFreshShellGate_RejectsInvertedShellEvenWhenIncrementalCacheLies()
+        {
+            // B2 (kills m11): A clean outward unit box passes audit_global, audit_rounded_orientations (nShells == 1
+            // with positive volume), audit_cross_material_nesting (1 material), and WithinBounds (zero drift).
+            // When the shell's unrounded ground-truth ExpectedSign is -1 (e.g. a flipped cavity) AND its incremental
+            // cache is corrupted to falsely match -1 (so the cached check reports 0 inverted shells), ONLY the final
+            // fresh-shell gate (finalInvShells.Count == 0 in certify_final_coupled_state) catches the inversion.
+            var box = MakeBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
+            var pos = new Vector3d[box.VertexCount];
+            for (int v = 0; v < box.VertexCount; ++v) pos[v] = box.GetVertex(v);
+            var tris = new Index3i[box.TriangleCount];
+            for (int t = 0; t < box.TriangleCount; ++t) tris[t] = box.GetTriangle(t);
+            var sheets = new int[tris.Length];
+            var sheetKeys = new List<Index2i> { new Index2i(1, 0) };
+            var shellBack = new int[tris.Length];
+            var shellFront = new int[tris.Length];
+            for (int i = 0; i < tris.Length; ++i) { shellBack[i] = 0; shellFront[i] = -1; }
+
+            ExactMeshPartition.CoupledComplexState BuildState(int expectedSign, bool corruptCache)
+            {
+                var sh = new ExactMeshPartition.CoupledShell {
+                    MaterialId = 1,
+                    ExpectedSign = expectedSign,
+                    FlatTris = new List<int>(tris.Length),
+                    SortedVerts = new List<int>(pos.Length)
+                };
+                var part = new ExactMeshPartition(Array.Empty<DMesh3>()) { RoundingMaxDisplacement = 1e-4 };
+                var st = new ExactMeshPartition.CoupledComplexState {
+                    Owner = part,
+                    Pos = (Vector3d[])pos.Clone(),
+                    OrigPos = (Vector3d[])pos.Clone(),
+                    VComp = new int[pos.Length],
+                    CompMaxAbs = new[] { 1.0 },
+                    CompDiag = new[] { Math.Sqrt(3.0) },
+                    AreaDiag = new[] { Math.Sqrt(3.0) },
+                    MergedVerts = new List<int>[pos.Length],
+                    Tris = (Index3i[])tris.Clone(),
+                    Sheets = (int[])sheets.Clone(),
+                    SheetKeys = sheetKeys,
+                    ShellBack = (int[])shellBack.Clone(),
+                    ShellFront = (int[])shellFront.Clone(),
+                    Shells = new List<ExactMeshPartition.CoupledShell> { sh }
+                };
+                st.RebuildAdjacencyAndTree();
+                if (corruptCache) {
+                    sh.VolInterval = new ExactInterval(-6.0, -6.0);
+                    sh.ExactVol6 = ExactDyadic.Of(-6.0);
+                    sh.HasExactVol6 = true;
+                }
+                return st;
+            }
+
+            // Control: ExpectedSign == +1 matches the outward box -> certifies clean.
+            var okState = BuildState(expectedSign: 1, corruptCache: false);
+            Assert.True(okState.Owner.TestCertifyFinalCoupledState(okState, sheetKeys, out int okS3));
+            Assert.Equal(0, okS3);
+
+            // Corrupted-cache inversion: cached sign says -1 (matches ExpectedSign == -1), fresh volume sign is +1 -> MUST fail.
+            var badState = BuildState(expectedSign: -1, corruptCache: true);
+            Assert.Equal(-1, badState.ShellVolumeSignCurrent(badState.Shells[0]));
+            Assert.Equal(1, badState.ShellVolumeSignFresh(badState.Shells[0]));
+            Assert.False(badState.Owner.TestCertifyFinalCoupledState(badState, sheetKeys, out int badS3));
+            Assert.Equal(0, badS3);
+        }
+
+        [Fact]
+        public void CollapseAttemptCap_StopsAtMaxTotalCollapseAttempts()
+        {
+            // B3 (kills m09): 700 uncollapsible collinear triangles (700 * 6 = 4200 > MaxTotalCollapseAttempts = 4096)
+            // with RoundingMaxDisplacement = 1e-12 so every edge attempt fails WithinBounds in O(1).
+            // Triangle #682 enters try_complex_aware_edge_collapse at 682 * 6 = 4092 attempts and must stop mid-triangle
+            // at exactly MaxTotalCollapseAttempts (4096); removing the cap inside try_complex_aware_edge_collapse (m09)
+            // overshoots to 4098.
+            const int nTris = 700;
+            var pos = new Vector3d[nTris * 3];
+            var tris = new Index3i[nTris];
+            var sheets = new int[nTris];
+            var shellBack = new int[nTris];
+            var shellFront = new int[nTris];
+            for (int i = 0; i < nTris; ++i) {
+                pos[3 * i + 0] = new Vector3d(i, 0.0, 0.0);
+                pos[3 * i + 1] = new Vector3d(i + 0.5, 0.0, 0.0);
+                pos[3 * i + 2] = new Vector3d(i + 0.8, 0.0, 0.0);
+                tris[i] = new Index3i(3 * i + 0, 3 * i + 1, 3 * i + 2);
+                shellBack[i] = -1;
+                shellFront[i] = -1;
+            }
+            var sheetKeys = new List<Index2i> { new Index2i(1, 0) };
+            var part = new ExactMeshPartition(Array.Empty<DMesh3>()) { RoundingMaxDisplacement = 1e-12 };
+            var state = new ExactMeshPartition.CoupledComplexState {
+                Owner = part,
+                Pos = (Vector3d[])pos.Clone(),
+                OrigPos = (Vector3d[])pos.Clone(),
+                VComp = new int[pos.Length],
+                CompMaxAbs = new[] { (double)nTris },
+                CompDiag = new[] { (double)nTris },
+                AreaDiag = new[] { (double)nTris },
+                MergedVerts = new List<int>[pos.Length],
+                Tris = tris,
+                Sheets = sheets,
+                SheetKeys = sheetKeys,
+                ShellBack = shellBack,
+                ShellFront = shellFront,
+                Shells = new List<ExactMeshPartition.CoupledShell>()
+            };
+            state.RebuildAdjacencyAndTree();
+
+            Assert.False(part.drain_complex_aware_collapses(state));
+            Assert.Equal(ExactMeshPartition.CoupledComplexState.MaxTotalCollapseAttempts, state.TotalCollapseAttempts);
+
+            // Direct follow-up call at the cap must also return false without incrementing TotalCollapseAttempts.
+            Assert.False(ExactMeshPartition.try_complex_aware_edge_collapse(
+                state, 0, new List<int>(8), new Queue<int>(), new bool[nTris]));
+            Assert.Equal(ExactMeshPartition.CoupledComplexState.MaxTotalCollapseAttempts, state.TotalCollapseAttempts);
         }
 
         [Fact]
