@@ -2446,8 +2446,10 @@ namespace g3
             LinearCoplanarState linearState = null;
             List<AxisAlignedBox3d> meshBoxes = null;
             TriangleBoxTree meshTree = null;
+            plap0();
             bool usedLinear = LinearCoplanarPairs && RegionClipping && SelfIntersections
                 && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraIntersecting, out linearState, out meshBoxes, out meshTree);
+            plap("L.rest_until_return");
             UsedLinearCoplanarPairs = usedLinear;
             if (usedLinear == false) {
                 // the pairs of meshes to intersect (their boxes overlap; with many meshes most pairs are far apart),
@@ -2501,8 +2503,10 @@ namespace g3
                         if (list != null)
                             pairs.AddRange(list);
                 }
+                plap("G.candidates");
                 if (SelfIntersections && SelfJoin)
                     self += self_pairs(boxes, trees, pairs);
+                plap("G.self_pairs");
             }
             SelfIntersectingPairs += self;
             clock.Lap("intersections.pairs");

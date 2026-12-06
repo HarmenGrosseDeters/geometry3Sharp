@@ -1222,6 +1222,14 @@ namespace g3
             }
         }
 
+        internal static readonly System.Collections.Generic.Dictionary<string, long> ProbeT = new System.Collections.Generic.Dictionary<string, long>();
+        static readonly System.Diagnostics.Stopwatch probeSw = System.Diagnostics.Stopwatch.StartNew();
+        static long probeLast;
+        internal static void plap(string k) { long t = probeSw.ElapsedTicks; long d = t - probeLast; probeLast = t; lock (ProbeT) { ProbeT.TryGetValue(k, out long v); ProbeT[k] = v + d; } }
+        internal static void plap0() { probeLast = probeSw.ElapsedTicks; }
+        internal static readonly System.Collections.Generic.Dictionary<string, long> ProbeC = new System.Collections.Generic.Dictionary<string, long>();
+        static void pc(string k, long v) { lock (ProbeC) { ProbeC.TryGetValue(k, out long o); ProbeC[k] = o + v; } }
+        static void pcmax(string k, long v) { lock (ProbeC) { ProbeC.TryGetValue(k, out long o); if (v > o) ProbeC[k] = v; } }
         bool find_intersections_linear(
             List<AxisAlignedBox3d>[] boxes,
             TriangleBoxTree[] trees,
@@ -1234,6 +1242,7 @@ namespace g3
             out List<AxisAlignedBox3d> meshBoxes,
             out TriangleBoxTree meshTree)
         {
+            plap0();
             reset_stage5_diagnostics();
             selfCount = 0;
             extraNeeded = null;
@@ -1276,6 +1285,7 @@ namespace g3
                 }
             }
 
+            plap("L.prefilter");
             // Step 2: coarse coplanar components per mesh over non-culled, non-degenerate triangles.
             // Fast path: when mesh mi has no two distinct DMesh3 vertices welded to the same position, every
             // geometric shared edge is a DMesh3 edge -> parallel chunked GetEdge scan with zero hash allocation.
@@ -1394,6 +1404,7 @@ namespace g3
             if (anyLarge == false)
                 return false;
 
+            plap("L.step2_flat_edges");
             // Step 3: exact plane grouping for every plane carrying at least one component with |R| >= LinearProxyMinSize.
             var planeByKey = new Dictionary<NormalizedPlaneKey, int>();
             var planeRepTri = new List<int>();
@@ -1473,6 +1484,31 @@ namespace g3
                 meshActiveTris[m] = activeCnt;
             }
 
+            {
+                var pdeg = new int[inputCoords.Count];
+                for (int ti = 0; ti < nT; ++ti) {
+                    if (triDegenerate[ti] || Culled[ti]) continue;
+                    Index3i c = triCorners[ti]; pdeg[c.a]++; pdeg[c.b]++; pdeg[c.c]++;
+                }
+                int md = 0; long v64 = 0, v256 = 0;
+                foreach (int d in pdeg) { if (d > md) md = d; if (d >= 64) v64++; if (d >= 256) v256++; }
+                pcmax("probe_max_deg", md); pc("probe_v_deg64", v64); pc("probe_v_deg256", v256); pc("probe_active_tris", nT);
+                pc("probe_planes", nP);
+                for (int p = 0; p < nP; ++p) {
+                    var entries = planeEntries[p]; if (entries == null) continue;
+                    long N = 0, S = 0; int pm = 0;
+                    foreach (var e in entries) foreach (int ti in e.Tris) { N++; Index3i c = triCorners[ti]; S += (long)pdeg[c.a] + pdeg[c.b] + pdeg[c.c]; pm = Math.Max(pm, Math.Max(pdeg[c.a], Math.Max(pdeg[c.b], pdeg[c.c]))); }
+                    double r = (double)S / (3.0 * N);
+                    string b = r < 10 ? "lt10" : r < 33 ? "10_33" : r < 80 ? "33_80" : "ge80";
+                    pc("probe_planes_r_" + b, 1); pc("probe_plane_tris_r_" + b, N);
+                    pc("probe_plane_tris", N);
+                    pc("probe_planes_meshes" + Math.Min(entries.Count, 3), 1);
+                    bool fan2282 = (long)pm * 4 >= N;
+                    if (fan2282) { pc("probe_planes_2282fan", 1); pc("probe_plane_tris_2282fan", N); }
+                    pcmax("probe_plane_max_tris", N);
+                }
+            }
+            plap("L.step3_planes_entries");
             // Step 4a: Theorem E1 certification for populated (m, p) on candidate planes (CoplanarRegionIndex is built lazily in Step 4b).
             // Exact-plane B1 / large non-fan skip: after exact NormalizedPlaneKey grouping across all meshes:
             //   1) A single-mesh plane (entries.Count == 1) can never become an active coplanar plane; skip E1 + proxying
@@ -1651,6 +1687,7 @@ namespace g3
             if (proxies.Count == 0 && anyCertified == false)
                 return false;
 
+            plap("L.step4a_rules_certify");
             // Step 5: Region-Proxy 3D BVH per mesh (reuses Trees[m] when mesh m has no proxies; skips isolated certified sheets).
             var proxyTrees = new TriangleBoxTree[nM];
             var proxyBoxes = new List<AxisAlignedBox3d>[nM];
@@ -1686,6 +1723,7 @@ namespace g3
                 }
             }
 
+            plap("L.step5_proxy_bvh");
             // Step 6: Proxy pair search (Commit 3: mark active coplanar planes & skip O(n^2) coplanar proxy pairs;
             // deduplicate non-coplanar walks and record non-coplanar cuts on every candidate plane).
             var neededExtra = new bool[nT];
@@ -1896,6 +1934,7 @@ namespace g3
                 }
             }
 
+            plap("L.step6_pairs");
             // Step 4b: lazily build CoplanarRegionIndex only for certified (m, p) entries actually needed by
             // walkTriPlane, walkPlanePlane, or active coplanar planes (planeActive[p] == true).
             for (int i = 0; i < walkTriPlane.Count; ++i) {

@@ -1156,6 +1156,19 @@ namespace g3
             foreach (var kv in arr.PhaseAllocatedBytes)
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
+            lock (ExactMeshArrangement.ProbeT) {
+                foreach (var kv in ExactMeshArrangement.ProbeT) PhaseMilliseconds["probe." + kv.Key + "_us"] = kv.Value * 1000000 / System.Diagnostics.Stopwatch.Frequency;
+                ExactMeshArrangement.ProbeT.Clear();
+            }
+            lock (ExactMeshArrangement.ProbeC) {
+                foreach (var kv in ExactMeshArrangement.ProbeC) Counts[kv.Key] = kv.Value;
+                ExactMeshArrangement.ProbeC.Clear();
+            }
+            Counts["probe_used_linear"] = arr.UsedLinearCoplanarPairs ? 1 : 0;
+            Counts["probe_s5_entries_certified"] = arr.Stage5EntriesCertified;
+            Counts["probe_s5_single_skipped"] = arr.Stage5SingleMeshPlanesSkipped;
+            Counts["probe_s5_localized_skipped"] = arr.Stage5LocalizedPlanesSkipped;
+            Counts["probe_s5_isolated_skipped"] = arr.Stage5MeshesSkippedIsolated;
             Counts["self_join_skipped"] = arr.SkippedSelfJoins;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
