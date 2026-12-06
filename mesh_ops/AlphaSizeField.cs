@@ -56,8 +56,8 @@ namespace gs
             this.alpha0 = alpha0; this.slope = slope;
             hasReach = alpha0 > alphaMin && slope > 0;
             radius = hasReach ? (alpha0 - alphaMin) / slope : 0;
-            cell = radius / 2;
             double h = alphaMin / 2;
+            cell = double.IsInfinity(radius) ? h : radius / 2;
             Dictionary<(long, long, long), int> best = null;
             Dictionary<(long, long, long, byte), int> wideBest = null;
             for (int i = 0; i < pos.Length; ++i) {
