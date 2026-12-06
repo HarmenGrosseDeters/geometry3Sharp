@@ -235,6 +235,44 @@ namespace geometry3Sharp.Tests
             Assert.True(on.skipped.Skip(1).All(n => n > 0), "a step after the first skips the self-join of the previous result: " + string.Join(",", on.skipped));
         }
 
+        // random chains of boxes on a lattice (faces coplanar with the faces of the part, edges and vertices touching) and rotated cylinders, unions and
+        // differences: the same result at every step with and without certificates (also where a step is refused: the same status)
+        [Theory]
+        [InlineData(1), InlineData(2), InlineData(3), InlineData(4), InlineData(5), InlineData(6)]
+        public void RandomChains_GiveTheSameResultsWithAndWithoutCertificates(int seed)
+        {
+            var results = new List<List<string>>();
+            for (int pass = 0; pass < 2; ++pass) {
+                bool old = SelfIntersectionCertificate.Enabled;
+                SelfIntersectionCertificate.Enabled = pass == 1;
+                var log = new List<string>();
+                try {
+                    var rnd = new Random(seed);
+                    DMesh3 cur = ScenarioParts.Box(Vector3d.Zero, new Vector3d(40, 30, 10));
+                    for (int step = 0; step < 8; ++step) {
+                        DMesh3 tool;
+                        bool union = rnd.Next(3) != 0;
+                        if (rnd.Next(2) == 0) {
+                            double x = 2 * rnd.Next(0, 18), y = 2 * rnd.Next(0, 13), z = 2 * rnd.Next(-1, 5);
+                            tool = ScenarioParts.Box(new Vector3d(x, y, z), new Vector3d(x + 2 * rnd.Next(1, 6), y + 2 * rnd.Next(1, 6), z + 2 * rnd.Next(1, 5)));
+                        } else {
+                            var c = new Vector3d(5 + 30 * rnd.NextDouble(), 5 + 20 * rnd.NextDouble(), 5);
+                            tool = ScenarioParts.Rotated(ScenarioParts.Cylinder(c.x, c.y, 0, 12, 1.5 + 2 * rnd.NextDouble(), 12), c, new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, 1), 360 * rnd.NextDouble());
+                        }
+                        var p = new SolidBooleanPipeline(cur, tool, union ? Ops.Union : Ops.Difference);
+                        bool ok = p.Compute();
+                        log.Add(ok ? $"{p.Status} {p.Report.Clean} {Hash(p.Result):x16}" : $"refused {p.Status}");
+                        if (ok == false || p.Result.TriangleCount == 0)
+                            break;
+                        cur = p.Result;
+                    }
+                } finally { SelfIntersectionCertificate.Enabled = old; }
+                results.Add(log);
+            }
+            Assert.Equal(results[0], results[1]);
+            Assert.True(results[0].Count >= 3, "the chain ran: " + string.Join("; ", results[0]));
+        }
+
         // the premise: the arrangement's own self-join finds no pair in any certified result of the chain (the pipeline's final check
         // is at least as strict as the arrangement's test), also with the certificates switched off for this check
         [Fact]
