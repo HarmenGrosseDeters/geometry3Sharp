@@ -60,7 +60,10 @@ namespace gs
         // that any thread finds, and whether there is one does not depend on the threads. Vertices at one position count as one
         // vertex in each mesh (by its lowest ID), so the triangles of an unwelded soup that a snap closes share their edges
         // and corners as in a welded mesh: they touch there without counting
-        internal static bool HasNewSelfIntersections(DMesh3 before, DMesh3 after)
+        // A triangle that is not degenerate before and is after (the snap made it a segment or a point) is a fold too: the self-join skips
+        // degenerate triangles, so it would not see it (#2216 review). The join polls cancel; a cancelled check returns false and the
+        // caller, which polls the token as well, does not use the answer
+        internal static bool HasNewSelfIntersections(DMesh3 before, DMesh3 after, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
             var moved = new bool[after.MaxVertexID];
             bool any = false;
@@ -71,6 +74,17 @@ namespace gs
             }
             if (!any)
                 return false;
+            foreach (int t in after.TriangleIndices()) {
+                Index3i it = after.GetTriangle(t);
+                if (!moved[it.a] && !moved[it.b] && !moved[it.c])
+                    continue;
+                Triangle3d A = triangle(after, t);
+                if (!ExactTriangleIntersection.IsDegenerate(ref A))
+                    continue;
+                A = triangle(before, t);
+                if (!ExactTriangleIntersection.IsDegenerate(ref A))
+                    return true;
+            }
             int[] atAfter = byPosition(after);
             var atBefore = new Lazy<int[]>(() => byPosition(before));     // (only for a pair that intersects after the snap: rare)
             Func<int, int, bool> isNew = (ta, tb) => {
@@ -84,7 +98,7 @@ namespace gs
                 return ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B)
                     || !Remesher.pair_intersects(mapped(ia, atBefore.Value), ref A, mapped(ib, atBefore.Value), ref B);
             };
-            return self_intersection_pairs(after, 1, isNew).Count > 0;
+            return self_intersection_pairs(after, 1, isNew, cancel).Count > 0;
         }
 
         // for each vertex the lowest ID of the vertices at its position (+0.0 makes -0.0 and 0.0 one key)
@@ -111,7 +125,7 @@ namespace gs
         // pairs are sorted at the end, so with maxPairs = int.MaxValue the result does not depend on the threads
         // (with a smaller maxPairs the pairs found first are kept, which thread timing decides).
         // (pairOf, if given, decides a candidate pair (ta < tb) in place of the exact test of the triangles of mesh)
-        static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null)
+        static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
             var tids = new List<int>(mesh.TriangleCount);
             var boxes = new List<AxisAlignedBox3d>(mesh.TriangleCount);
@@ -129,9 +143,10 @@ namespace gs
             var found = new List<Index2i>[tasks.Count];
             int count = 0;
             gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
-                if (System.Threading.Volatile.Read(ref count) >= maxPairs) return;
+                if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
                 List<Index2i> local = null;
                 tree.SelfPairs(tasks[k], (i, j) => {
+                    if (cancel.IsCancellationRequested) return false;
                     int ta = Math.Min(tids[i], tids[j]), tb = Math.Max(tids[i], tids[j]);
                     bool hit;
                     if (pairOf != null) {

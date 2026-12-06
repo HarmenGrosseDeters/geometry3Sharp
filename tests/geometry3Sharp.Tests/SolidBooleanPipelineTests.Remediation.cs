@@ -1204,11 +1204,13 @@ namespace geometry3Sharp.Tests
             Assert.True(pClosedDiag.Diagnose(), pClosedDiag.Status + ": " + pClosedDiag.Error);
             Assert.True(pClosedDiag.Report.InputClosed[0]);
             Assert.True(pClosedDiag.Report.InputSnappedVertices > 0);
+            Assert.Empty(pClosedDiag.Report.InputsUsedUnsnapped);       // (the snap welds the crack: no new contact, the snapped copy is used)
 
             var pClosedComp = new SolidBooleanPipeline(cracked, solid, U) { InputGrid = grid };
             Assert.True(pClosedComp.Compute(), pClosedComp.Status + ": " + pClosedComp.Error);
             Assert.NotNull(pClosedComp.Result);
             Assert.True(pClosedComp.Result.IsClosed());
+            Assert.Empty(pClosedComp.Report.InputsUsedUnsnapped);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(pClosedComp.Result));
         }
 

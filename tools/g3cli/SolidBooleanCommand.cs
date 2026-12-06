@@ -994,6 +994,7 @@ namespace g3cli
                 ["removed_thin_solids_count"] = rep.RemovedThinSolids?.Count ?? 0,
                 ["inputs_with_winding_outside_zero_one"] = new JsonArray((rep.InputsWithWindingOutsideZeroOne ?? new List<int>()).Select(i => (JsonNode)i).ToArray()),
                 ["input_snapped_vertices"] = rep.InputSnappedVertices,
+                ["inputs_used_unsnapped"] = new JsonArray((rep.InputsUsedUnsnapped ?? new List<int>()).Select(i => (JsonNode)i).ToArray()),
                 ["boolean_triangles"] = rep.BooleanTriangles,
                 ["result_triangles"] = rep.ResultTriangles,
                 ["stop_reason"] = ToSnake(rep.StopReason.ToString()),

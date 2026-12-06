@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using g3;
 using gs;
@@ -117,6 +118,91 @@ namespace geometry3Sharp.Tests
             Assert.True(plain.Compute(), plain.Error);
             Assert.Empty(plain.Report.InputsUsedUnsnapped);
         }
+        // vertices at one position count as one in the copy before the snap too: an unwelded soup of two triangles with an edge in common
+        // (each with its own vertices) is no contact before the snap; the snap moves the apexes onto one point across the shared edge, which
+        // is new (review of #2216: with raw vertex ids, or the ids of the snapped copy, for the copy before, the pair counts as there before)
+        [Fact]
+        public void NewPairs_SoupSharingAnEdge_IsMergedByPositionInTheCopyBefore()
+        {
+            var soup = new DMesh3();
+            Func<double, double, double, int> v = (x, y, z) => soup.AppendVertex(new Vector3d(x, y, z));
+            soup.AppendTriangle(v(0, 0.6, 0), v(4, 0.4, 0), v(1, 0.9, 0));
+            soup.AppendTriangle(v(0, 0.6, 0), v(1, 0.52, 0), v(4, 0.4, 0));
+            DMesh3 snapped = SolidBooleanPipeline.Snapped(soup, 1.0, out int moved);
+            Assert.Equal(soup.VertexCount, moved);     // (all six vertices move)
+            Assert.True(MeshRepairMetrics.HasNewSelfIntersections(soup, snapped));
+            // and the pipeline reports it (the soup is open: used as given, so the run is the one without InputGrid)
+            var other = ScenarioParts.Box(new Vector3d(10, 10, 10), new Vector3d(12, 12, 12));
+            var p = new SolidBooleanPipeline(soup, other, ExactMeshBoolean.Operations.Union) { InputGrid = 1.0 };
+            p.Diagnose();
+            Assert.Equal(new[] { 0, 1 }, p.Report.InputsUsedUnsnapped);
+        }
+
+        // a component that the snap collapses (a closed tetrahedron of 0.005 next to the box, on the grid of 2^-6: below half a cell, above the rounding bound of the unsnapped run) has degenerate triangles
+        // after it and none before, and no pair of triangles that is new: the self-join skips degenerate triangles, so only the scan for
+        // them sees the fold (#2216 review: a cylinder of 8000 slices lost triangles to the snap and failed in the boolean)
+        static DMesh3 BoxWithASpeck()
+        {
+            DMesh3 m = ScenarioParts.Box(new Vector3d(0, 0, 0), new Vector3d(10, 10, 10));
+            var speck = new DMesh3();
+            int a = speck.AppendVertex(new Vector3d(20, 0, 0)), b = speck.AppendVertex(new Vector3d(20 + 0.005, 0, 0));
+            int c = speck.AppendVertex(new Vector3d(20, 0.005, 0)), d = speck.AppendVertex(new Vector3d(20, 0, 0.005));
+            speck.AppendTriangle(a, c, b); speck.AppendTriangle(a, b, d); speck.AppendTriangle(a, d, c); speck.AppendTriangle(b, c, d);
+            MeshEditor.Append(m, speck);
+            return m;
+        }
+
+        [Fact]
+        public void SnapThatMakesATriangleDegenerate_IsAFold()
+        {
+            double g = ScaleB(1, -6);
+            DMesh3 input = BoxWithASpeck();
+            DMesh3 snapped = SolidBooleanPipeline.Snapped(input, g, out int moved);
+            Assert.True(moved > 0);
+            Assert.True(snapped.TriangleIndices().Any(t => { var T = new Triangle3d(snapped.GetVertex(snapped.GetTriangle(t).a), snapped.GetVertex(snapped.GetTriangle(t).b), snapped.GetVertex(snapped.GetTriangle(t).c)); return ExactTriangleIntersection.IsDegenerate(ref T); }));
+            Assert.True(MeshRepairMetrics.HasNewSelfIntersections(input, snapped));
+            Assert.False(MeshRepairMetrics.HasNewSelfIntersections(snapped, snapped));
+            Assert.False(MeshRepairMetrics.HasNewSelfIntersections(input, new DMesh3(input)));
+            // a triangle that is a segment before and after (its vertices move along it) is no fold
+            var line = new DMesh3();
+            line.AppendTriangle(line.AppendVertex(new Vector3d(0.1, 0, 0)), line.AppendVertex(new Vector3d(1.1, 0, 0)), line.AppendVertex(new Vector3d(2.1, 0, 0)));
+            DMesh3 lineSnapped = SolidBooleanPipeline.Snapped(line, 1.0, out int lineMoved);
+            Assert.Equal(3, lineMoved);
+            Assert.False(MeshRepairMetrics.HasNewSelfIntersections(line, lineSnapped));
+
+            var tool = ScenarioParts.Box(new Vector3d(5, 5, 5), new Vector3d(15, 15, 15));
+            var p = new SolidBooleanPipeline(input, tool, ExactMeshBoolean.Operations.Difference) { InputGrid = g };
+            Assert.True(p.Compute(), p.Status + " " + p.Error);
+            Assert.Equal(new[] { 0, 1 }, p.Report.InputsUsedUnsnapped);
+            Assert.True(p.Report.Clean, p.Report.NotCleanReason);
+            var q = new SolidBooleanPipeline(input, tool, ExactMeshBoolean.Operations.Difference);
+            Assert.True(q.Compute(), q.Error);
+            Assert.Equal("", Invariance.Difference(q.Result, p.Result));
+        }
+
+        // a token that is cancelled before the check stops the join: no answer from it (the pipeline polls the token itself)
+        [Fact]
+        public void NewPairs_CancelledCheck_StopsTheJoin()
+        {
+            var soup = new DMesh3();
+            Func<double, double, double, int> v = (x, y, z) => soup.AppendVertex(new Vector3d(x, y, z));
+            soup.AppendTriangle(v(0, 0.6, 0), v(4, 0.4, 0), v(1, 0.9, 0));
+            soup.AppendTriangle(v(0, 0.6, 0), v(1, 0.52, 0), v(4, 0.4, 0));
+            DMesh3 snapped = SolidBooleanPipeline.Snapped(soup, 1.0, out _);
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                Assert.True(MeshRepairMetrics.HasNewSelfIntersections(soup, snapped, cts.Token));
+                cts.Cancel();
+                Assert.False(MeshRepairMetrics.HasNewSelfIntersections(soup, snapped, cts.Token));
+            }
+            // and through the pipeline: cancelled before Compute, the status is Cancelled
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                cts.Cancel();
+                var p = new SolidBooleanPipeline(BoxWithASpeck(), ScenarioParts.Box(new Vector3d(5, 5, 5), new Vector3d(15, 15, 15)), ExactMeshBoolean.Operations.Difference) { InputGrid = ScaleB(1, -6), Cancellation = cts.Token };
+                Assert.False(p.Compute());
+                Assert.Equal(SolidBooleanPipeline.PipelineStatus.Cancelled, p.Status);
+            }
+        }
+
         // the metric: a pair counts as there before only where both triangles are non-degenerate before; a collinear triangle
         // lying in another one that the snap opens into a triangle through it is a new pair; a pair that did not move is never new
         [Fact]

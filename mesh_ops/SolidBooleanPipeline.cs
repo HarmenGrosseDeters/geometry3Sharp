@@ -333,7 +333,8 @@ namespace gs
         /// position count as one, so a soup that the snap welds is snapped), the run uses every input as given (a snapped tool next to an
         /// unsnapped input would be off its faces by up to half a cell): all indices are listed, InputSnappedVertices is 0 and the run is
         /// the one without InputGrid, except that the Grid step (AutomaticSteps) does not run either. A feature thinner than the grid that
-        /// the snap collapses makes its faces touch, so it is used as given too. Empty without InputGrid and where no snap folds
+        /// the snap collapses makes its faces touch, or a triangle degenerate that was not (a component that collapses to a point or a segment),
+        /// so it is used as given too. Empty without InputGrid and where no snap folds
         /// </summary>
         public List<int> InputsUsedUnsnapped = new List<int>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
@@ -806,8 +807,9 @@ namespace gs
         /// (each vertex moves on its own), so in a rotated frame the snap of a Boolean result fed into the next step can fold
         /// its thin triangles. Where the snapped copy of an input has a triangle pair that intersects or touches and does not in
         /// the input as given, the run uses all inputs as given, unsnapped (Report.InputsUsedUnsnapped, #1805); for a chain, snap
-        /// the original parts once. The check is one exact self-intersection test per input with a moved vertex, of the pairs
-        /// with a moved vertex, and stops at the first new pair. The snap of an extended sheet's strip (SheetExtension) has no
+        /// the original parts once. A triangle that is not degenerate in the input and is in its snapped copy counts as a fold too. The check is a scan
+        /// of the triangles with a moved vertex and one exact self-intersection test per input, of the pairs with a moved vertex; it stops at the first
+        /// new pair and polls Cancellation. The snap of an extended sheet's strip (SheetExtension) has no
         /// such check. Not a power of two, negative or not finite: InvalidInput
         /// </summary>
         public double InputGrid = 0;
@@ -2911,7 +2913,7 @@ namespace gs
         DMesh3 snapInputToGrid(int i, out int moved)
         {
             DMesh3 c = Snapped(Inputs[i], InputGrid, out moved);
-            if (moved > 0 && MeshRepairMetrics.HasNewSelfIntersections(Inputs[i], c))
+            if (moved > 0 && MeshRepairMetrics.HasNewSelfIntersections(Inputs[i], c, Cancellation))
                 Report.InputsUsedUnsnapped.Add(i);
             return c;
         }

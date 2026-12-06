@@ -120,9 +120,14 @@ namespace geometry3Sharp.Tests
             int k = (int)Math.Round(Math.Log(s.Scale, 2));
             double grid = s.IsExact ? ScaleB(g, k) : g * s.Scale;
             grid = ScaleB(1, (int)Math.Round(Math.Log(grid, 2)));     // a power of two near the scaled grid
-            DMesh3 result = RunChain(r, grid, s, steps: 4);
+            // (which inputs are used unsnapped, per step: the same in the 2^k frames, as the result. In the other frames the snap rounds other
+            // coordinates, so a step that folds in one can be snapped in the other (rotated, 1e3, 1e-3, utm: step ribX), #2216 review)
+            var used = new List<string>();
+            DMesh3 result = RunChain(r, grid, s, (name, p) => used.Add(name + ":" + string.Join(",", p.Report.InputsUsedUnsnapped)), 4);
+            var usedReference = new List<string>();
+            DMesh3 reference = RunChain(r, g, check: (name, p) => usedReference.Add(name + ":" + string.Join(",", p.Report.InputsUsedUnsnapped)), steps: 4);
             if (s.IsExact) {
-                DMesh3 reference = RunChain(r, g, steps: 4);
+                Assert.Equal(usedReference, used);
                 Assert.Equal("", Invariance.Difference(reference, Invariance.MappedBack(result, s)));
             }
         }

@@ -133,7 +133,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [MemberData(nameof(Rotated))]
-        [Trait("Category", "Slow")]     // a rotated frame: 3x the triangles, about 5 s with the full chain (see RotatedFrames)
+        [Trait("Category", "Slow")]     // a rotated frame: 3x the triangles, 6 to 7 s with the full chain in a parallel run, about 5 s alone (see RotatedFrames)
         public void ExactChain_MeetsTheContract_RotatedFrames(string name) => ExactChain(name);
 
         static void ExactChain(string name)
@@ -253,7 +253,7 @@ namespace geometry3Sharp.Tests
         // BooleanFailed after eleven); such an input is used unsnapped (Report.InputsUsedUnsnapped)
         [Theory]
         [MemberData(nameof(Rotated))]
-        [Trait("Category", "Slow")]     // a rotated frame: 3x the triangles, about 5 s with the full chain (see RotatedFrames)
+        [Trait("Category", "Slow")]     // a rotated frame: 3x the triangles, 6 to 7 s with the full chain in a parallel run, about 5 s alone (see RotatedFrames)
         public void GridChain_MeetsTheContract_RotatedFrames(string name) => GridChain_MeetsTheContract(name);
 
         // a 15 x 15 grid of holes drilled one by one (225 steps): clean after every step, and the step time does not grow with the
