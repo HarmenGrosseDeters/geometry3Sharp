@@ -146,6 +146,35 @@ static class Program
             if (r == ProcessResult.Ok_Split) ++splits; else if (r == ProcessResult.Ok_Collapsed) ++collapses; else if (r == ProcessResult.Ok_Flipped) ++flips;
             return r;
         }
+        // why is the collapse of this short edge refused? The decision of ProcessEdge replayed up to the first refusal (the intersection test of
+        // PreventSelfIntersections is not replayed: "other" includes it, the link condition of the mesh, and a collapse that would succeed)
+        public string BlockerOf(int eid)
+        {
+            if (!Mesh.IsEdge(eid)) return "not_an_edge";
+            EdgeConstraint con = Constraints == null ? EdgeConstraint.Unconstrained : Constraints.GetEdgeConstraint(eid);
+            if (con.NoModifications) return "edge_fully_constrained";
+            if (!con.CanCollapse) return "edge_cannot_collapse";
+            int a = 0, b = 0, t0 = 0, t1 = 0;
+            Mesh.GetEdge(eid, ref a, ref b, ref t0, ref t1);
+            Index2i ov = Mesh.GetEdgeOpposingV(eid);
+            int collapse_to;
+            if (!can_collapse_constraints(eid, a, b, ov.a, ov.b, t0, t1, out collapse_to)) return "vertex_constraints";
+            Vector3d vA = Mesh.GetVertex(a), vB = Mesh.GetVertex(b), pos = (vA + vB) * 0.5;
+            int keep = b;
+            if (collapse_to == b) pos = vB; else if (collapse_to == a) { keep = a; pos = vA; } else pos = get_projected_collapse_position(keep, pos);
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+            object[] argsFlat = { a, b, pos, t0, t1 };
+            // (as in ProcessEdge: flat, flip or invalid and turn from the ring run only with PreventNormalFlips or MinTriangleQuality, the feature fold with MinTriangleQuality)
+            bool normalGuards = PreventNormalFlips || MinTriangleQuality > 0;
+            if (normalGuards && (bool)typeof(Remesher).GetMethod("collapse_creates_flat", flags).Invoke(this, argsFlat)) return "flat";
+            if (normalGuards && (collapse_creates_flip_or_invalid(a, b, ref pos, t0, t1) || collapse_creates_flip_or_invalid(b, a, ref pos, t0, t1))) return "flip_or_invalid";
+            // the guards that are not visible to this assembly, by reflection (measurement only)
+            object[] args = { a, b, pos, t0, t1 };
+            if (normalGuards && (bool)typeof(Remesher).GetMethod("collapse_turns_from_ring", flags).Invoke(this, args)) return "turns_from_ring";
+            object[] args2 = { a, b, keep, pos, t0, t1 };
+            if (MinTriangleQuality > 0 && (bool)typeof(Remesher).GetMethod("collapse_creates_feature_fold", flags).Invoke(this, args2)) return "feature_fold";
+            return "other";
+        }
         protected override void end_ops() { base.end_ops(); AfterOps.Add(Below(Mesh, 5)); Splits.Add(splits); Collapses.Add(collapses); Flips.Add(flips); }
         protected override void end_smooth() { base.end_smooth(); AfterSmooth.Add(Below(Mesh, 5)); }
         protected override void end_project() { base.end_project(); AfterProject.Add(Below(Mesh, 5)); }
@@ -202,6 +231,14 @@ static class Program
         return 0;
     }
 
+    static double MinAngle(Vector3d a, Vector3d b, Vector3d c)
+    {
+        TriangleQualityStatistics.Measure(a, b, c, out double minA, out double maxA, out double _, out double _, out double _);
+        return minA;
+    }
+
+    static bool SameVertex(DMesh3 input, DMesh3 m, int v) => input.IsVertex(v) && input.GetVertex(v) == m.GetVertex(v);
+
     static int Attribute(string[] a)
     {
         DMesh3 input = Load(a[1]);
@@ -224,11 +261,69 @@ static class Program
             mins.Add(minA); if (minA < 0.5) ++b05; if (minA < 5) ++b5;
         }
         mins.Sort();
+        // the triangles below 5 degrees that are left: how many touch a constrained edge or vertex (the boundary loops and the crease curves of
+        // PreserveBoundaryAndFeatures: no flip, collapse or move of those), how many are triangles of the input itself
+        int sEdge = 0, sVertex = 0, sNone = 0, sOriginal = 0, cCap = 0, cCapLong = 0, cNeedle = 0, cNeedleLong = 0, cNeedleShort = 0, hFix = 0, hImprove = 0, hNone = 0, hSplitDue = 0, hCollapseDue = 0;
+        double target = MeanEdge(input) * factor;
+        var blockers = new SortedDictionary<string, int>();
+        MeshConstraints cons = r.Constraints;
+        foreach (int t in m.TriangleIndices()) {
+            Vector3d p = Vector3d.Zero, q = Vector3d.Zero, w = Vector3d.Zero;
+            m.GetTriVertices(t, ref p, ref q, ref w);
+            TriangleQualityStatistics.Measure(p, q, w, out double minA, out double maxA, out double _, out double _, out double _);
+            if (!(minA < 5)) continue;
+            Index3i tv = m.GetTriangle(t), te = m.GetTriEdges(t);
+            bool e = cons != null && (cons.HasEdgeConstraint(te.a) || cons.HasEdgeConstraint(te.b) || cons.HasEdgeConstraint(te.c));
+            bool v = cons != null && (cons.HasVertexConstraint(tv.a) || cons.HasVertexConstraint(tv.b) || cons.HasVertexConstraint(tv.c));
+            if (e) ++sEdge; if (v) ++sVertex; if (!e && !v) ++sNone;
+            // caps (an angle above 170 degrees) and needles (the rest), and whether the longest (the shortest) edge is the constrained one
+            int longE = te.a, shortE = te.a; double longL = -1, shortL = double.MaxValue;
+            foreach (int ed in new[] { te.a, te.b, te.c }) {
+                Index2i ev = m.GetEdgeV(ed);
+                double len = m.GetVertex(ev.a).Distance(m.GetVertex(ev.b));
+                if (len > longL) { longL = len; longE = ed; }
+                if (len < shortL) { shortL = len; shortE = ed; }
+            }
+            // headroom: would a flip of one of its unconstrained interior edges raise the smaller minimum angle of the pair (hImprove) or lift it to 5 degrees (hFix)?
+            // and is an edge of it longer than the split length (1.33 x target) or shorter than the collapse length (0.66 x target): an operation that is due
+            {
+                bool fix = false, improve = false;
+                foreach (int ed in new[] { te.a, te.b, te.c }) {
+                    if (cons != null && cons.HasEdgeConstraint(ed)) continue;
+                    Index2i et = m.GetEdgeT(ed);
+                    if (et.b == DMesh3.InvalidID) continue;
+                    Index2i ev = m.GetEdgeV(ed);
+                    int c1 = IndexUtil.find_tri_other_vtx(ev.a, ev.b, m.GetTriangle(et.a)), c2 = IndexUtil.find_tri_other_vtx(ev.a, ev.b, m.GetTriangle(et.b));
+                    Vector3d A = m.GetVertex(ev.a), B = m.GetVertex(ev.b), C1 = m.GetVertex(c1), C2 = m.GetVertex(c2);
+                    double before = Math.Min(MinAngle(A, B, C1), MinAngle(A, B, C2));
+                    Vector3d n1 = (B - A).Cross(C1 - A), n2 = (B - A).Cross(C2 - A);
+                    // the flipped pair (C1, C2, A) and (C1, C2, B): both must keep the side of the old normals (no inversion)
+                    Vector3d f1 = (C2 - C1).Cross(A - C1), f2 = (C2 - C1).Cross(B - C1);
+                    bool valid = (f1.Dot(n1) > 0 && f2.Dot(n1) < 0) || (f1.Dot(n1) < 0 && f2.Dot(n1) > 0);
+                    if (!valid || m.FindEdge(c1, c2) != DMesh3.InvalidID) continue;
+                    double after = Math.Min(MinAngle(C1, C2, A), MinAngle(C1, C2, B));
+                    if (after > before) improve = true;
+                    if (after >= 5 && before < 5) fix = true;
+                }
+                if (fix) ++hFix; else if (improve) ++hImprove; else ++hNone;
+                if (shortL < 0.66 * target) {
+                    string bl = r.BlockerOf(shortE);
+                    blockers[bl] = blockers.TryGetValue(bl, out int bc) ? bc + 1 : 1;
+                }
+                if (longL > 1.33 * target) ++hSplitDue;
+                if (shortL < 0.66 * target) ++hCollapseDue;
+            }
+            if (maxA > 170) { ++cCap; if (cons != null && cons.HasEdgeConstraint(longE)) ++cCapLong; }
+            else { ++cNeedle; if (cons != null && cons.HasEdgeConstraint(longE)) ++cNeedleLong; if (cons != null && cons.HasEdgeConstraint(shortE)) ++cNeedleShort; }
+            // inherited: the triangle is a triangle of the input (DMesh3 reuses freed ids, so an id below the input's range proves nothing: the vertices must
+            // be bit-equal to the input's at that id, and the input must have a triangle on exactly these three ids)
+            if (SameVertex(input, m, tv.a) && SameVertex(input, m, tv.b) && SameVertex(input, m, tv.c) && input.FindTriangle(tv.a, tv.b, tv.c) != DMesh3.InvalidID) ++sOriginal;
+        }
         string L(List<int> x) => "[" + string.Join(",", x) + "]";
         Console.WriteLine("{\"variant\":\"" + variant + "\",\"factor\":" + D(factor) + ",\"in_triangles\":" + input.TriangleCount + ",\"triangles\":" + m.TriangleCount
             + ",\"in_below5\":" + Below(input, 5) + ",\"ops\":" + L(r.AfterOps) + ",\"smooth\":" + L(r.AfterSmooth) + ",\"project\":" + L(r.AfterProject)
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
-            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5
+            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
             + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + "}");
         return 0;
     }

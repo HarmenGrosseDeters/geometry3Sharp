@@ -493,16 +493,24 @@ namespace g3
             int maxEid = mesh.MaxEdgeID;
             const int ChunkSize = 4096;
             int nChunks = (maxEid + ChunkSize - 1) / ChunkSize;
-            var chunkHits = new List<int>[nChunks];
-            gParallel.ForRange(nChunks, (c) => {
-                int start = c * ChunkSize;
-                int end = start + ChunkSize;
-                if (end > maxEid) end = maxEid;
-                chunkHits[c] = scan_edge_chunk(mesh, vp, triBase, tidToTri, start, end);
-            });
+            List<int>[] chunkHits = null;
+            List<int> singleHits = null;
+            if (nChunks <= 1) {
+                if (maxEid > 0)
+                    singleHits = scan_edge_chunk(mesh, vp, triBase, tidToTri, 0, maxEid);
+            } else {
+                chunkHits = new List<int>[nChunks];
+                gParallel.ForRange(nChunks, (c) => {
+                    int start = c * ChunkSize;
+                    int end = start + ChunkSize;
+                    if (end > maxEid) end = maxEid;
+                    chunkHits[c] = scan_edge_chunk(mesh, vp, triBase, tidToTri, start, end);
+                });
+            }
             int sva = 0, svb = 0, set0 = 0, set1 = 0;
-            for (int c = 0; c < nChunks; ++c) {
-                List<int> hits = chunkHits[c];
+            int hitLists = nChunks <= 1 ? 1 : nChunks;
+            for (int c = 0; c < hitLists; ++c) {
+                List<int> hits = nChunks <= 1 ? singleHits : chunkHits[c];
                 if (hits == null)
                     continue;
                 for (int i = 0; i < hits.Count; ++i) {
@@ -533,6 +541,8 @@ namespace g3
             public int Mesh;
             public List<int> Tris;
             public bool Embedded;
+            public bool NeedsIndex;
+            public CoplanarEmbeddingResult Embedding;
             public CoplanarRegionIndex Index;
             public AxisAlignedBox3d Box;
         }
@@ -568,6 +578,7 @@ namespace g3
         {
             public bool Embedded;
             public bool Isolated;
+            public CoplanarEmbeddingResult Embedding;
             public CoplanarRegionIndex Index;
         }
 
@@ -591,6 +602,10 @@ namespace g3
             public LineSweepEvent[] EvBuf;
         }
 
+        const int SmallIsolatedMeshMaxTris = 16;
+        const int SmallFaceCertSkip = 24;
+        const int LargeNonFanMinTris = 64;
+
         int stage5ParallelDispatches;
         internal int Stage5ParallelDispatches { get { return UsedLinearCoplanarPairs ? stage5ParallelDispatches : 0; } }
         /// <summary>
@@ -600,8 +615,60 @@ namespace g3
         internal int SmallProxyPairExpand = 512;
         int smallProxyPairsExpanded;
         internal int SmallProxyPairsExpanded { get { return UsedLinearCoplanarPairs ? smallProxyPairsExpanded : 0; } }
+        int stage5EntriesCertified;
+        /// <summary>
+        /// Number of (mesh, plane) entries submitted to Theorem E1 certification in Step 4a.
+        /// Intentionally stays set after a <c>return false</c> legacy fallback (cleared only on the next
+        /// <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
+        internal int Stage5EntriesCertified { get { return stage5EntriesCertified; } }
+        int stage5IndicesBuilt;
+        /// <summary>
+        /// Number of certified entries for which Step 4b lazily built a <see cref="CoplanarRegionIndex"/>.
+        /// Intentionally stays set after a <c>return false</c> legacy fallback (cleared only on the next
+        /// <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
+        internal int Stage5IndicesBuilt { get { return stage5IndicesBuilt; } }
+        int stage5MeshesSkippedIsolated;
+        /// <summary>
+        /// Number of small isolated meshes skipped in Step 2 by the multi-mesh broad-phase pre-filter.
+        /// Intentionally stays set after a <c>return false</c> legacy fallback (for example,
+        /// <c>DisjointSheets1024</c> relies on observing this counter when every mesh skips and Stage 5
+        /// falls back to legacy; cleared only on the next <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
+        internal int Stage5MeshesSkippedIsolated { get { return stage5MeshesSkippedIsolated; } }
+        int stage5SingleMeshPlanesSkipped;
+        /// <summary>
+        /// Number of single-mesh candidate planes skipped in Step 4a (large non-fan planes or small outer
+        /// faces whose bounding box hits no other mesh). Intentionally stays set after a <c>return false</c>
+        /// legacy fallback (cleared only on the next <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
+        internal int Stage5SingleMeshPlanesSkipped { get { return stage5SingleMeshPlanesSkipped; } }
+        int stage5LocalizedPlanesSkipped;
+        /// <summary>
+        /// Number of 2-mesh candidate planes skipped in Step 4a by the localized non-fan overlap heuristic.
+        /// Intentionally stays set after a <c>return false</c> legacy fallback (cleared only on the next
+        /// <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
+        internal int Stage5LocalizedPlanesSkipped { get { return stage5LocalizedPlanesSkipped; } }
+        /// <summary>Test hook: forces the first lazy CoplanarRegionIndex.TryBuild to fail (return null), exercising the legacy fallback.</summary>
+        internal bool ForceLazyIndexFailureForTests;
+        /// <summary>Test hook: reverses the lazy CoplanarRegionIndex build list before executing Step 4b to verify build-order independence.</summary>
+        internal bool ReverseLazyIndexBuildOrderForTests;
         /// <summary>Sorted non-coplanar cut-triangle lists per active plane (populated only when KeepCandidatePairs is true).</summary>
         internal int[][] ActivePlaneCutLists;
+
+        void reset_stage5_diagnostics()
+        {
+            stage5ParallelDispatches = 0;
+            smallProxyPairsExpanded = 0;
+            stage5EntriesCertified = 0;
+            stage5IndicesBuilt = 0;
+            stage5MeshesSkippedIsolated = 0;
+            stage5SingleMeshPlanesSkipped = 0;
+            stage5LocalizedPlanesSkipped = 0;
+            ActivePlaneCutLists = null;
+        }
 
         void certify_plane_entries_parallel(
             List<CertEntryJob> jobs,
@@ -619,6 +686,12 @@ namespace g3
             {
                 CertEntryJob job = jobs[j];
                 PlaneMeshEntry entry = job.Entry;
+                if (planeRefs == null) {
+                    if (ForceLazyIndexFailureForTests && j == 0)
+                        return;
+                    results[j] = new CertEntryResult { Index = CoplanarRegionIndex.TryBuild(this, entry.Embedding, isProxied) };
+                    return;
+                }
                 int m = entry.Mesh;
                 List<int> tris = entry.Tris;
                 AxisAlignedBox3d pbox = AxisAlignedBox3d.Empty;
@@ -643,14 +716,7 @@ namespace g3
                     if (compSize[compParent[ti]] >= LinearProxyMinSize)
                         isProxied[ti] = true;
                 }
-                CoplanarRegionIndex idx = CoplanarRegionIndex.TryBuild(this, emb, isProxied);
-                // Defensive fallback: TryBuild returns null only if all CoplanarTrapMap.DefaultMaxSeedAttempts (4) randomized Seidel DAG attempts exceed the depth cap.
-                if (idx == null) {
-                    for (int i = 0; i < tris.Count; ++i)
-                        isProxied[tris[i]] = false;
-                    return;
-                }
-                results[j] = new CertEntryResult { Embedded = true, Isolated = false, Index = idx };
+                results[j] = new CertEntryResult { Embedded = true, Isolated = false, Embedding = emb };
             }
 
             if (jobs.Count >= 4) {
@@ -1164,21 +1230,51 @@ namespace g3
             out bool[] extraNeeded,
             out List<Index2i> extraPoints,
             out int extraIntersecting,
-            out LinearCoplanarState state)
+            out LinearCoplanarState state,
+            out List<AxisAlignedBox3d> meshBoxes,
+            out TriangleBoxTree meshTree)
         {
-            stage5ParallelDispatches = 0;
-            smallProxyPairsExpanded = 0;
-            ActivePlaneCutLists = null;
+            reset_stage5_diagnostics();
             selfCount = 0;
             extraNeeded = null;
             extraPoints = null;
             extraIntersecting = 0;
             state = null;
+            meshBoxes = null;
+            meshTree = null;
 
             int nT = Triangles.Count;
             int nM = Meshes.Count;
             if (nT < LinearProxyMinSize)
                 return false;
+
+            // Broad-phase per-mesh neighbor detection before Step 2:
+            // in a multi-mesh scene, an isolated mesh (meshHasNeighbor[m] == false) with <= SmallIsolatedMeshMaxTris
+            // triangles never shares a plane with another mesh and is faster on legacy leaf self-pair checks than
+            // running flat-edge scan + NormalizedPlaneKey + Theorem E1 certification (per-mesh, never per-run).
+            meshBoxes = new List<AxisAlignedBox3d>(nM);
+            for (int m = 0; m < nM; ++m) {
+                AxisAlignedBox3d mb = AxisAlignedBox3d.Empty;
+                List<AxisAlignedBox3d> bList = boxes[m];
+                for (int k = 0; k < bList.Count; ++k)
+                    mb.Contain(bList[k]);
+                meshBoxes.Add(mb);
+            }
+            meshTree = new TriangleBoxTree(meshBoxes);
+            var near = new List<int>();
+            var meshHasNeighbor = new bool[nM];
+            for (int m = 0; m < nM; ++m) {
+                if (boxes[m].Count == 0)
+                    continue;
+                near.Clear();
+                meshTree.Query(meshBoxes[m], near);
+                for (int ni = 0; ni < near.Count; ++ni) {
+                    if (near[ni] != m) {
+                        meshHasNeighbor[m] = true;
+                        break;
+                    }
+                }
+            }
 
             // Step 2: coarse coplanar components per mesh over non-culled, non-degenerate triangles.
             // Fast path: when mesh mi has no two distinct DMesh3 vertices welded to the same position, every
@@ -1186,16 +1282,30 @@ namespace g3
             // Unwelded/duplicate-vertex meshes fall back to a pre-sized Dictionary.
             int[] compParent = null;
             uint[] posBits = null;
+            List<int> touchedPosWords = null;
+            var meshSkippedIsolated = new bool[nM];
             for (int mi = 0; mi < nM; ++mi) {
                 List<int> mtris = MeshTriangles[mi];
                 int mCount = mtris.Count;
                 if (mCount < LinearProxyMinSize)
                     continue;
+                if (nM > 1 && meshHasNeighbor[mi] == false && mCount <= SmallIsolatedMeshMaxTris) {
+                    meshSkippedIsolated[mi] = true;
+                    stage5MeshesSkippedIsolated++;
+                    continue;
+                }
                 DMesh3 mesh = Meshes[mi];
-                if (posBits == null)
+                if (posBits == null) {
                     posBits = new uint[(inputCoords.Count + 31) >> 5];
-                else
+                    touchedPosWords = new List<int>(64);
+                } else if (touchedPosWords.Count * 4 >= posBits.Length) {
                     Array.Clear(posBits, 0, posBits.Length);
+                    touchedPosWords.Clear();
+                } else {
+                    for (int tw = 0; tw < touchedPosWords.Count; ++tw)
+                        posBits[touchedPosWords[tw]] = 0;
+                    touchedPosWords.Clear();
+                }
                 int[] vp = VertexPoints[mi];
                 int maxVid = mesh.MaxVertexID;
                 bool hasUnweldedDuplicate = false;
@@ -1205,11 +1315,14 @@ namespace g3
                     int pid = vp[vid];
                     uint mask = 1u << (pid & 31);
                     int word = pid >> 5;
-                    if ((posBits[word] & mask) != 0) {
+                    uint curWord = posBits[word];
+                    if ((curWord & mask) != 0) {
                         hasUnweldedDuplicate = true;
                         break;
                     }
-                    posBits[word] |= mask;
+                    if (curWord == 0)
+                        touchedPosWords.Add(word);
+                    posBits[word] = curWord | mask;
                 }
 
                 if (hasUnweldedDuplicate == false) {
@@ -1301,9 +1414,10 @@ namespace g3
             }
 
             int nP = planeRepTri.Count;
-            // Assign smaller components (including singletons) to candidate planes so Theorem E1 sees ALL triangles of (m, Pi).
+            // Assign smaller components (including singletons) to candidate planes so Theorem E1 sees ALL triangles of (m, Pi),
+            // while keeping Step-2-skipped isolated meshes on legacy leaf handling (so RegionOf/flatMask stay consistent).
             for (int r = 0; r < nT; ++r) {
-                if (compSize[r] == 0 || compPlane[r] >= 0)
+                if (compSize[r] == 0 || compPlane[r] >= 0 || meshSkippedIsolated[triMesh[r]])
                     continue;
                 if (nP <= 32) {
                     for (int p = 0; p < nP; ++p) {
@@ -1325,7 +1439,6 @@ namespace g3
             for (int p = 0; p < nP; ++p) planeLowestTri[p] = int.MaxValue;
             var localIdx = new int[nT];
             var meshActiveTris = new int[nM];
-            var meshBoxes = new List<AxisAlignedBox3d>(nM);
 
             for (int m = 0; m < nM; ++m) {
                 List<int> mtris = MeshTriangles[m];
@@ -1358,33 +1471,17 @@ namespace g3
                     entry.Tris.Add(ti);
                 }
                 meshActiveTris[m] = activeCnt;
-                AxisAlignedBox3d mb = AxisAlignedBox3d.Empty;
-                for (int k = 0; k < boxes[m].Count; ++k)
-                    mb.Contain(boxes[m][k]);
-                meshBoxes.Add(mb);
             }
 
-            var planeRefs = new CoplanarPlaneRef[nP];
-            for (int p = 0; p < nP; ++p)
-                planeRefs[p] = CoplanarPlaneRef.FromTriangle(this, planeLowestTri[p]);
-
-            var meshTree = new TriangleBoxTree(meshBoxes);
-            var near = new List<int>();
-            var meshHasNeighbor = new bool[nM];
-            for (int m = 0; m < nM; ++m) {
-                if (boxes[m].Count == 0)
-                    continue;
-                near.Clear();
-                meshTree.Query(meshBoxes[m], near);
-                for (int ni = 0; ni < near.Count; ++ni) {
-                    if (near[ni] != m) {
-                        meshHasNeighbor[m] = true;
-                        break;
-                    }
-                }
-            }
-
-            // Step 4: Theorem E1 + CoplanarRegionIndex for EVERY populated (m, p) on a candidate plane (all component sizes >= 1, B2).
+            // Step 4a: Theorem E1 certification for populated (m, p) on candidate planes (CoplanarRegionIndex is built lazily in Step 4b).
+            // Exact-plane B1 / large non-fan skip: after exact NormalizedPlaneKey grouping across all meshes:
+            //   1) A single-mesh plane (entries.Count == 1) can never become an active coplanar plane; skip E1 + proxying
+            //      when (a) it is a small outer face (<= SmallFaceCertSkip) of a multi-mesh object whose box does not overlap
+            //      any other mesh, OR (b) it is a large non-fan plane (>= LargeNonFanMinTris with maxVertexDegree * 4 < |tris|),
+            //      where legacy BVH pairs are already O(n) (e.g. perforated plates in LongHoleGrid; radial fans stay certified).
+            //   2) A 2-mesh plane (entries.Count == 2) where at least one mesh is large (>= LargeNonFanMinTris), neither is a
+            //      radial fan, and their overlap box touches only a localized subset (< 25% of one side and kA * kB <= 2 * (|A| + |B|)),
+            //      also skips E1 + CoplanarTrapMap because legacy BVH leaf pairs do O(kA * kB) work vs O(|A| + |B|) on the whole plate.
             var isProxied = new bool[nT];
             var triCertified = new bool[nT];
             var proxyOfTri = new int[nT];
@@ -1394,15 +1491,113 @@ namespace g3
             var proxies = new List<ProxyComponent>();
             var meshProxies = new List<int>[nM];
 
+            var planeRefs = new CoplanarPlaneRef[nP];
             var certJobs = new List<CertEntryJob>();
+            int[] degCounts = null;
+            List<int> touchedDeg = null;
+            bool is_non_fan_entry(List<int> tris)
+            {
+                if (tris.Count < LargeNonFanMinTris)
+                    return true;
+                if (degCounts == null) {
+                    degCounts = new int[inputCoords.Count];
+                    touchedDeg = new List<int>(256);
+                }
+                int maxDeg = 0;
+                for (int i = 0; i < tris.Count; ++i) {
+                    Index3i c = triCorners[tris[i]];
+                    for (int k = 0; k < 3; ++k) {
+                        int v = c[k];
+                        int d = degCounts[v];
+                        if (d == 0)
+                            touchedDeg.Add(v);
+                        d++;
+                        degCounts[v] = d;
+                        if (d > maxDeg) maxDeg = d;
+                    }
+                }
+                for (int i = 0; i < touchedDeg.Count; ++i)
+                    degCounts[touchedDeg[i]] = 0;
+                touchedDeg.Clear();
+                return (long)maxDeg * 4 < tris.Count;
+            }
+
+            List<int> overlapHits = null;
             for (int p = 0; p < nP; ++p) {
                 List<PlaneMeshEntry> entries = planeEntries[p];
                 if (entries == null)
                     continue;
                 bool singleOnPlane = entries.Count == 1;
+                if (singleOnPlane) {
+                    PlaneMeshEntry e0 = entries[0];
+                    List<int> tris = e0.Tris;
+                    bool skipSingle = false;
+                    if (tris.Count >= LargeNonFanMinTris) {
+                        skipSingle = is_non_fan_entry(tris);
+                    } else if (meshHasNeighbor[e0.Mesh] && tris.Count <= SmallFaceCertSkip) {
+                        AxisAlignedBox3d fbox = AxisAlignedBox3d.Empty;
+                        List<AxisAlignedBox3d> bList = boxes[e0.Mesh];
+                        for (int i = 0; i < tris.Count; ++i)
+                            fbox.Contain(bList[localIdx[tris[i]]]);
+                        near.Clear();
+                        meshTree.Query(fbox, near);
+                        bool hitsOtherMesh = false;
+                        for (int ni = 0; ni < near.Count; ++ni) {
+                            if (near[ni] != e0.Mesh) {
+                                hitsOtherMesh = true;
+                                break;
+                            }
+                        }
+                        if (hitsOtherMesh == false)
+                            skipSingle = true;
+                    }
+                    if (skipSingle) {
+                        stage5SingleMeshPlanesSkipped++;
+                        for (int i = 0; i < tris.Count; ++i)
+                            triPlane[tris[i]] = -1;
+                        continue;
+                    }
+                } else if (entries.Count == 2) {
+                    PlaneMeshEntry eA = entries[0], eB = entries[1];
+                    int maxN = eA.Tris.Count > eB.Tris.Count ? eA.Tris.Count : eB.Tris.Count;
+                    if (maxN >= LargeNonFanMinTris && is_non_fan_entry(eA.Tris) && is_non_fan_entry(eB.Tris)) {
+                        AxisAlignedBox3d boxA = AxisAlignedBox3d.Empty, boxB = AxisAlignedBox3d.Empty;
+                        List<AxisAlignedBox3d> bA = boxes[eA.Mesh], bB = boxes[eB.Mesh];
+                        for (int i = 0; i < eA.Tris.Count; ++i) boxA.Contain(bA[localIdx[eA.Tris[i]]]);
+                        for (int i = 0; i < eB.Tris.Count; ++i) boxB.Contain(bB[localIdx[eB.Tris[i]]]);
+                        AxisAlignedBox3d interBox = intersect_box(in boxA, in boxB);
+                        long kA = 0, kB = 0;
+                        if (box_nonempty(in interBox)) {
+                            if (overlapHits == null) overlapHits = new List<int>(64);
+                            overlapHits.Clear();
+                            trees[eA.Mesh].Query(interBox, overlapHits);
+                            List<int> mTrisA = MeshTriangles[eA.Mesh];
+                            for (int i = 0; i < overlapHits.Count; ++i)
+                                if (triPlane[mTrisA[overlapHits[i]]] == p) kA++;
+                            overlapHits.Clear();
+                            trees[eB.Mesh].Query(interBox, overlapHits);
+                            List<int> mTrisB = MeshTriangles[eB.Mesh];
+                            for (int i = 0; i < overlapHits.Count; ++i)
+                                if (triPlane[mTrisB[overlapHits[i]]] == p) kB++;
+                        }
+                        bool localized = kA * 4 < eA.Tris.Count || kB * 4 < eB.Tris.Count;
+                        long estPairs = kA * kB;
+                        if (localized && estPairs <= 2L * ((long)eA.Tris.Count + eB.Tris.Count)) {
+                            stage5LocalizedPlanesSkipped++;
+                            for (int i = 0; i < eA.Tris.Count; ++i) triPlane[eA.Tris[i]] = -1;
+                            for (int i = 0; i < eB.Tris.Count; ++i) triPlane[eB.Tris[i]] = -1;
+                            continue;
+                        }
+                    }
+                }
+                planeRefs[p] = CoplanarPlaneRef.FromTriangle(this, planeLowestTri[p]);
                 for (int ei = 0; ei < entries.Count; ++ei)
                     certJobs.Add(new CertEntryJob(p, entries[ei], singleOnPlane));
             }
+            if (certJobs.Count == 0)
+                return false;
+
+            stage5EntriesCertified = certJobs.Count;
             var certResults = new CertEntryResult[certJobs.Count];
             certify_plane_entries_parallel(certJobs, certResults, planeRefs, boxes, localIdx, meshHasNeighbor, meshActiveTris, compParent, compSize, isProxied);
 
@@ -1423,7 +1618,7 @@ namespace g3
                     meshIsolatedCertified[m] = true;
                     continue;
                 }
-                entry.Index = res.Index;
+                entry.Embedding = res.Embedding;
 
                 // Create one ProxyComponent per large component (|R| >= LinearProxyMinSize) in ascending root order.
                 var proxyByRoot = new Dictionary<int, int>();
@@ -1649,6 +1844,10 @@ namespace g3
                 int count = proxyBoxes[m].Count;
                 if (count < 2)
                     continue;
+                if (skip_self_pairs(m)) {
+                    SkippedSelfJoins++;
+                    continue;
+                }
                 if (SelfJoin) {
                     List<Index2i> tasks = proxyTrees[m].SelfPairTasks(SelfJoinTasks);
                     for (int t = 0; t < tasks.Count; ++t) {
@@ -1697,6 +1896,71 @@ namespace g3
                 }
             }
 
+            // Step 4b: lazily build CoplanarRegionIndex only for certified (m, p) entries actually needed by
+            // walkTriPlane, walkPlanePlane, or active coplanar planes (planeActive[p] == true).
+            for (int i = 0; i < walkTriPlane.Count; ++i) {
+                TriPlaneKey k = walkTriPlane[i];
+                find_plane_mesh(planeEntries[k.Plane], k.Mesh).NeedsIndex = true;
+            }
+            for (int i = 0; i < walkPlanePlane.Count; ++i) {
+                PlanePlaneKey k = walkPlanePlane[i].Key;
+                find_plane_mesh(planeEntries[k.PlaneA], k.MeshA).NeedsIndex = true;
+                find_plane_mesh(planeEntries[k.PlaneB], k.MeshB).NeedsIndex = true;
+            }
+            int activePlaneCount = 0;
+            for (int p = 0; p < nP; ++p) {
+                if (planeActive[p] == false)
+                    continue;
+                activePlaneCount++;
+                List<PlaneMeshEntry> entries = planeEntries[p];
+                for (int ei = 0; ei < entries.Count; ++ei) {
+                    if (entries[ei].Embedded)
+                        entries[ei].NeedsIndex = true;
+                }
+            }
+
+            var indexJobs = new List<CertEntryJob>();
+            for (int p = 0; p < nP; ++p) {
+                List<PlaneMeshEntry> entries = planeEntries[p];
+                if (entries == null)
+                    continue;
+                for (int ei = 0; ei < entries.Count; ++ei) {
+                    PlaneMeshEntry entry = entries[ei];
+                    if (entry.NeedsIndex)
+                        indexJobs.Add(new CertEntryJob(p, entry, false));
+                    else
+                        entry.Embedding = default;
+                }
+            }
+            if (indexJobs.Count > 0) {
+                if (ReverseLazyIndexBuildOrderForTests)
+                    indexJobs.Reverse();
+                var indexResults = new CertEntryResult[indexJobs.Count];
+                certify_plane_entries_parallel(indexJobs, indexResults, null, null, null, null, null, null, null, isProxied);
+                bool anyIndexFailed = false;
+                for (int j = 0; j < indexJobs.Count; ++j) {
+                    PlaneMeshEntry entry = indexJobs[j].Entry;
+                    entry.Embedding = default;
+                    if (indexResults[j].Index == null) {
+                        anyIndexFailed = true;
+                        break;
+                    }
+                    entry.Index = indexResults[j].Index;
+                }
+                if (anyIndexFailed) {
+                    // Defensive fallback: if any required lazy CoplanarTrapMap exceeds DefaultMaxSeedAttempts (4),
+                    // clear partial Stage 5 pairs and fall back deterministically to the legacy pair search.
+                    pairs.Clear();
+                    selfCount = 0;
+                    extraNeeded = null;
+                    extraPoints = null;
+                    extraIntersecting = 0;
+                    state = null;
+                    return false;
+                }
+                stage5IndicesBuilt = indexJobs.Count;
+            }
+
             // Execute deduplicated non-coplanar walks in parallel chunks and merge serially in ascending task order.
             var extraPts = new List<Index2i>();
             int extraInter = 0;
@@ -1726,10 +1990,6 @@ namespace g3
                 merge_walk_chunks(run_tri_plane_walks_parallel(walkTriPlane, planeRefs, planeEntries, boxes, localIdx, triPlane, isProxied));
             if (walkPlanePlane.Count > 0)
                 merge_walk_chunks(run_plane_plane_walks_parallel(walkPlanePlane, planeRefs, planeEntries, isProxied));
-
-            int activePlaneCount = 0;
-            for (int p = 0; p < nP; ++p)
-                if (planeActive[p]) activePlaneCount++;
 
             if (activePlaneCount > 0) {
                 var activePlanes = new ActivePlaneState[activePlaneCount];

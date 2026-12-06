@@ -40,7 +40,7 @@ Status on **2026-12-05 (Berlin)**, after merges up to `#2165`. See [OPEN_TOPICS.
   - Active PRs: `ExactMeshPartition` coupled multi-sheet rounding escalation (`#2148`), `PolyhedralCutCellMesher` (`#2139`), and Stage 5 parallelization (`#2171`, `#1630`). [exact-boolean.md](roadmap/exact-boolean.md), [boolean-speed-program.md](plans/boolean-speed-program.md)
 - **Stabilisation, Fuzzing & Contract Audits (`#1786`):**
   - Guide-claims contract audits (`docs/qa/guide-claims.md`) merged across terrain, file formats, remeshing, contouring, geodesics, analysis, 2D/tet meshing, Clipper2, and getting started.
-  - Pipeline fuzzer and nightly metamorphic hunts are active; open 20 s / defect findings are tracked as GitHub issues (`#2114`, `#2127`, `#2134`, `#2135`, `#2142`, `#2145`, `#2158`) and in [OPEN_TOPICS.md](OPEN_TOPICS.md).
+  - Pipeline fuzzer and nightly metamorphic hunts are active; open 20 s / defect findings are tracked as GitHub issues (`#2114`, `#2127`, `#2134`, `#2135`, `#2142`, `#2145`) and in [OPEN_TOPICS.md](OPEN_TOPICS.md).
 - **Repair, Wrapping & Offsets:**
   - Merged: `MeshAlphaWrap.SnapToInput` (`#1988`), sharp-feature pass K corners (`#2105`), `g3cli passage_wrap` (`#2100`), `MeshMiteredOffset` convex inward inset (`#2022`), `MeshRobustRepair` cluster repair (`#1930`), open-sheet handling (`#1983`, `#2010`, `#2011`), needle volume guard (`#2001`), and capped-volume orientation (`#1994`).
   - Active PR / open work: `PassageWrap` Steiner-capacity refusal (`#2169`); `MeshMiteredOffset` follow-ups (`#1806`, `#2062`, `#2080`, `#2114`, `#2145`). [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
@@ -66,7 +66,7 @@ Standing rules (not pending): a Phase 5 item that is not small goes to the owner
 
 - Land in-flight exact-pipeline PRs (`#2139`, `#2148`, `#2171`) and follow up on `#2153` items 3, 5–7 (balanced `ExactRational` sum audit, global work-budget review class, nightly fuzzing of new operations, exact-kernel cost table).
 - `.NET 11` Tier-L rounding PR + `.NET 11` CI leg (per `#2172` / [platform-dotnet-11-migration.md](plans/platform-dotnet-11-migration.md)).
-- Clear remaining `#1928` slow-test backlog and open 20 s / metamorphic defects (`#2114`, `#2127`, `#2134`, `#2135`, `#2142`, `#2145`, `#2158`).
+- Clear remaining `#1928` slow-test backlog and open 20 s / metamorphic defects (`#2114`, `#2127`, `#2134`, `#2135`, `#2142`, `#2145`).
 - Complete remaining user-guide readability passes (splitting `booleans-and-imprint.md` into 3 guides after `#2036` + `#2166` merge, then tightening remaining guides one per PR).
 
 ## Later / research

@@ -349,10 +349,10 @@ namespace gs
 
         /// <summary> the volume IoU (missing, extra as MeshRepairMetrics.VolumeIoU); NaN if no sample is in the reference's solid </summary>
         internal double VolumeIoU(Func<Vector3d, bool> referenceInside, Func<Vector3d, bool> resultInside, out double missing, out double extra,
-            int samples, int seed, bool serial)
+            int samples, int seed, bool serial, bool pilotAlreadyPassed = false)
         {
             missing = extra = 0;
-            if (pilot_hits(referenceInside, seed) == false)
+            if (!pilotAlreadyPassed && pilot_hits(referenceInside, seed) == false)
                 return double.NaN;
             var c1 = new Counts(); var c2 = new Counts();
             split(samples, out int n1, out int n2);
@@ -382,9 +382,9 @@ namespace gs
         /// a sample has been in the input's solid. iou is the estimate from the samples used; NaN (and true) if none was in the input's solid.
         /// </summary>
         internal bool VolumeIoUAtLeast(Func<Vector3d, bool> referenceInside, Func<Vector3d, bool> resultInside, double minIoU, out double iou_,
-            int samples, int seed, double z, MeshRepairMetrics.VolumeCheckStats stats)
+            int samples, int seed, double z, MeshRepairMetrics.VolumeCheckStats stats, bool pilotAlreadyPassed = false)
         {
-            if (pilot_hits(referenceInside, seed) == false) {
+            if (!pilotAlreadyPassed && pilot_hits(referenceInside, seed) == false) {
                 iou_ = double.NaN;
                 return true;
             }
