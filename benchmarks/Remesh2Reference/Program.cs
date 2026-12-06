@@ -127,7 +127,9 @@ static class Program
         times.Sort();
         double ms = times[times.Count / 2];
         WriteObj(a[2], result);
-        Console.WriteLine("{\"tool\":\"ours\",\"op\":\"" + op + "\",\"variant\":\"" + variant + "\",\"target\":" + D(target) + ",\"ms\":" + D(ms) + ",\"runs\":" + times.Count + "}");
+        // (the cleanliness of the result in memory, to tell a difference of the OBJ round trip from one of the operation: the baseline benchmark judges in memory)
+        string mem = MeshRobustRepair.NotCleanReasons(result, false).Replace("\"", "'");
+        Console.WriteLine("{\"tool\":\"ours\",\"op\":\"" + op + "\",\"variant\":\"" + variant + "\",\"target\":" + D(target) + ",\"ms\":" + D(ms) + ",\"runs\":" + times.Count + ",\"not_clean_mem\":\"" + mem + "\",\"triangles_mem\":" + result.TriangleCount + "}");
         return 0;
     }
 

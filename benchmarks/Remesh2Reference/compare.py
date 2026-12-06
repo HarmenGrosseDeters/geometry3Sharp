@@ -75,7 +75,7 @@ def main():
                 rc, o, e, _ = run(dn + ["ours", inp, outp, "reduce", variant, str(frac)], a.timeout)
                 j = last_json(o)
                 if rc == 0 and j:
-                    ev = evaluate("ours", "reduce", variant, frac, outp, j["ms"])
+                    ev = evaluate("ours", "reduce", variant, frac, outp, j["ms"], {"not_clean_mem": j.get("not_clean_mem"), "triangles_mem": j.get("triangles_mem")})
                     if variant == "default": ours_reduce = ev
                 else: failed("ours", "reduce", variant, frac, "timeout" if rc == -9 else "failed")
             if a.meshopt:
@@ -109,7 +109,7 @@ def main():
                 rc, o, e, _ = run(dn + ["ours", inp, outp, "remesh", variant, str(factor)], a.timeout)
                 j = last_json(o)
                 if rc == 0 and j:
-                    ev = evaluate("ours", "remesh", variant, factor, outp, j["ms"])
+                    ev = evaluate("ours", "remesh", variant, factor, outp, j["ms"], {"not_clean_mem": j.get("not_clean_mem"), "triangles_mem": j.get("triangles_mem")})
                     if variant == "default": ours_remesh = ev
                 else: failed("ours", "remesh", variant, factor, "timeout" if rc == -9 else "failed")
             if a.pmp:
