@@ -138,6 +138,24 @@ jobs:
         run: python3 tests/mutation/exclude_other_sources.py check --root .
       - name: Build the library (net10.0, netstandard2.0)
         run: dotnet build geometry3Sharp_netstandard.csproj -c Release
+      # The net48 builds of the net48-capable projects that the PR changes (owner 2026-12-06, #2270: a benchmark change passed quick and broke
+      # the net48 build). The projects come from the csproj files (tools/ci_scope.py --net48-builds); the library and the test projects are built for
+      # net48 by the job netstandard and are not repeated here. Nothing runs when no such project changed.
+      - name: Which net48-capable projects changed
+        id: net48
+        run: |
+          git diff --name-only --no-renames HEAD^1 HEAD | python3 tools/ci_scope.py --net48-builds --summary "$GITHUB_STEP_SUMMARY" > net48-builds.txt
+          cat net48-builds.txt
+          echo "any=$([ -s net48-builds.txt ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Build the changed net48-capable projects (net48)
+        if: steps.net48.outputs.any == 'true'
+        run: |
+          set -e
+          while IFS='|' read -r project props; do
+            echo "::group::$project -f net48 $props"
+            dotnet build "$project" -c Release -f net48 $props
+            echo "::endgroup::"
+          done < net48-builds.txt
       - name: Build the tests (net10.0)
         if: needs.scope.outputs.library == 'true'
         run: dotnet build tests/geometry3Sharp.Tests -c Release -f net10.0
