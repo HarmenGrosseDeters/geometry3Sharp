@@ -515,33 +515,49 @@ namespace geometry3Sharp.Tests
         /// <summary>
         /// <see cref="QualityMesh2.GradedMinAreaFirst"/> defaults to <c>false</c> and leaves default output bit-identical to
         /// <c>master</c> (worst-angle-first, 3 petal arc points per side) on representative golden rows in both conforming and
-        /// constrained modes, while setting <c>GradedMinAreaFirst = true</c> cuts triangle counts and stays oracle-valid.
+        /// constrained modes (verified by exact vertex/triangle hashes computed on <c>origin/master</c> <c>2674ba93</c> so even a
+        /// count-neutral change of the default path fails), while setting <c>GradedMinAreaFirst = true</c> cuts triangle counts
+        /// and stays oracle-valid.
         /// </summary>
         [Fact]
         public void GradedMinAreaAndExpandedPetal_DefaultOff_BitIdenticalToMaster()
         {
             Assert.False(new QualityMesh2().GradedMinAreaFirst);
 
-            var cases = new (string name, Mesh2Input input, int masterTriangles, int gradedTriangles)[] {
-                ("f-11/a@20 cf", QualityMesh2GradingTests.Cluster(false), 215, 165),
-                ("f-11/a@20 cq", QualityMesh2GradingTests.Cluster(true), 159, 123),
-                ("f-11/a@30 cf", new B().Square(1).Point(0.5, 0.5).Point(0.5 + Math.Pow(2, -20), 0.5).Point(0.5, 0.5 + Math.Pow(2, -20)).Min(30).Build(), 697, 638),
-                ("f-11/b@20 cf", new B().Square(1).Point(0.5, 0.5).Point(0.5 + Math.Pow(2, -33), 0.5).Point(0.5, 0.5 + Math.Pow(2, -33)).Min(20).Build(), 363, 293),
-                ("f-11/b@20 cq", new B().Square(1).Point(0.5, 0.5).Point(0.5 + Math.Pow(2, -33), 0.5).Point(0.5, 0.5 + Math.Pow(2, -33)).Min(20).Build(), 249, 203),
+            static ulong MeshHash(ConstrainedMesh2 m)
+            {
+                ulong h = 14695981039346656037UL;
+                void Mix(ulong x) { h ^= x; h *= 1099511628211UL; }
+                Mix((ulong)m.Vertices.Count);
+                foreach (var v in m.Vertices) { Mix((ulong)BitConverter.DoubleToInt64Bits(v.x)); Mix((ulong)BitConverter.DoubleToInt64Bits(v.y)); }
+                Mix((ulong)m.Triangles.Count);
+                foreach (var t in m.Triangles) { Mix((ulong)t.a); Mix((ulong)t.b); Mix((ulong)t.c); }
+                return h;
+            }
+
+            // Hashes computed on origin/master 2674ba93 (vertices bit-for-bit + triangle vertex indices).
+            var cases = new (string name, Mesh2Input input, int masterTriangles, ulong masterHash, int gradedTriangles)[] {
+                ("f-11/a@20 cf", QualityMesh2GradingTests.Cluster(false), 215, 0x4a20adc7e86130f5UL, 165),
+                ("f-11/a@20 cq", QualityMesh2GradingTests.Cluster(true), 159, 0x9077b20cc4a35e2fUL, 123),
+                ("f-11/a@30 cf", new B().Square(1).Point(0.5, 0.5).Point(0.5 + Math.Pow(2, -20), 0.5).Point(0.5, 0.5 + Math.Pow(2, -20)).Min(30).Build(), 697, 0xf9beceec3601d9f9UL, 638),
+                ("f-11/b@20 cf", new B().Square(1).Point(0.5, 0.5).Point(0.5 + Math.Pow(2, -33), 0.5).Point(0.5, 0.5 + Math.Pow(2, -33)).Min(20).Build(), 363, 0xcca73edd8356b2edUL, 293),
+                ("f-11/b@20 cq", new B().Square(1).Point(0.5, 0.5).Point(0.5 + Math.Pow(2, -33), 0.5).Point(0.5, 0.5 + Math.Pow(2, -33)).Min(20).Build(), 249, 0x32c679ac648f3f54UL, 203),
             };
             cases[2].input.Conforming = true;
             cases[3].input.Conforming = true;
             cases[4].input.ConstrainedQuality = true;
 
-            foreach (var (name, inp, masterT, gradedT) in cases) {
+            foreach (var (name, inp, masterT, masterHash, gradedT) in cases) {
                 var g3In = ConstrainedDelaunayMesh2Candidate.Convert(inp);
                 bool conforming = !inp.ConstrainedQuality;
                 double deg = inp.MinAngleDeg ?? 20.0;
 
-                // Default (GradedMinAreaFirst = false) must be bit-identical to explicitly disabling both levers and match master's golden count.
+                // Default (GradedMinAreaFirst = false) must match master's exact count and bit-for-bit vertex/triangle hash
+                // and be bit-identical to explicitly disabling both levers.
                 var defRes = new QualityMesh2 { MinAngle = deg, Conforming = conforming }.Compute(g3In);
                 Assert.Equal(Triangulation2Status.Success, defRes.Status);
                 Assert.Equal(masterT, defRes.Mesh.Triangles.Count);
+                Assert.Equal(masterHash, MeshHash(defRes.Mesh));
 
                 QualityMesh2.Refiner.SmallAreaFirstForBenchmarks = false;
                 QualityMesh2.Refiner.ExpandedPetalForBenchmarks = false;
