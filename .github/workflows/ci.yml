@@ -460,6 +460,26 @@ jobs:
           sed -n 's/^filter=//p' which.txt > filter.txt
           [ -s filter.txt ] || { echo "::error::tools/ci_scope.py --net48 gave no filter"; exit 1; }
           cat filter.txt
+      # The same net48 build of the changed net48-capable projects as in the job quick (tools/ci_scope.py --net48-builds), so that it is
+      # part of the merge gate: quick does not run in the full stage. Only the PR leg has a changed list.
+      - name: Which net48-capable projects changed
+        id: net48
+        if: needs.scope.outputs.library == 'true' && matrix.shard == 'pr'
+        shell: bash
+        run: |
+          python tools/ci_scope.py --net48-builds --summary "$GITHUB_STEP_SUMMARY" < changed.txt > net48-builds.txt
+          cat net48-builds.txt
+          echo "any=$([ -s net48-builds.txt ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Build the changed net48-capable projects (net48)
+        if: steps.net48.outputs.any == 'true'
+        shell: bash
+        run: |
+          set -e
+          while IFS='|' read -r project props; do
+            echo "::group::$project -f net48 $props"
+            dotnet build "$project" -c Release -f net48 $props
+            echo "::endgroup::"
+          done < net48-builds.txt
       - name: Test (net48 / netstandard2.0)
         if: needs.scope.outputs.library == 'true'
         shell: bash

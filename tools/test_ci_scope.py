@@ -723,3 +723,8 @@ class Net48Builds(unittest.TestCase):
         self.assertIsNotNone(net48)
         self.assertIn("tests/geometry3Sharp.Tests -c Release -f net48", net48.group(1))
         self.assertIn("tests/geometry3Sharp.Clipper2.Tests -c Release -f net48", net48.group(1))
+        # the full stage (merge gate full-ci) builds them too: quick does not run there, so both jobs carry the step
+        for name, job in (("quick", quick), ("netstandard", net48.group(1))):
+            self.assertIn("tools/ci_scope.py --net48-builds", job, name)
+            self.assertRegex(job, r"dotnet build \"\$project\" -c Release -f net48 \$props", name)
+            self.assertIn("if: steps.net48.outputs.any == 'true'", job, name)
