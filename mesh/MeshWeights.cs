@@ -123,21 +123,6 @@ namespace g3
 			if (!Vi.IsFinite)
 				return Vi;
 
-			bool needScaled = Vi.MaxAbs > 1e140;
-			if (!needScaled) {
-				foreach ( int nbr in mesh.VtxVerticesItr(v_i) ) {
-					Vector3d Vj = mesh.GetVertex(nbr);
-					if (!Vj.IsFinite)
-						return Vi;
-					if (Vj.MaxAbs > 1e140) {
-						needScaled = true;
-						break;
-					}
-				}
-			}
-			if (needScaled)
-				return CotanCentroidScaled(mesh, v_i, Vi);
-
 			Vector3d vSum = Vector3d.Zero;
 			double wSum = 0;
 
@@ -153,14 +138,18 @@ namespace g3
 					break;
 				}
 				Vector3d Vj = mesh.GetVertex(v_j);
+				Vector3d Vo1 = mesh.GetVertex(opp_v1);
+				if (!Vj.IsFinite || !Vo1.IsFinite)
+					return Vi;
 
 				// VectorCot also returns 0 for a right angle, which is a valid weight, so test for a
 				// degenerate triangle separately
-				Vector3d Vo1 = mesh.GetVertex(opp_v1);
 				Vector3d d1a = Vi - Vo1, d1b = Vj - Vo1;
-				if ((d1a.MaxAbs > 0 && d1a.MaxAbs < 1e-140) || (d1b.MaxAbs > 0 && d1b.MaxAbs < 1e-140))
-					return CotanCentroidScaled(mesh, v_i, Vi);
 				Vector3d a1 = d1a.Normalized, b1 = d1b.Normalized;
+				if (!d1a.IsFinite || !d1b.IsFinite
+					|| (d1a != Vector3d.Zero && a1 == Vector3d.Zero)
+					|| (d1b != Vector3d.Zero && b1 == Vector3d.Zero))
+					return CotanCentroidScaled(mesh, v_i, Vi);
 				if ( a1.Cross(b1).LengthSquared < MathUtil.ZeroTolerance ) {
 					bAborted = true;
 					break;
@@ -170,10 +159,14 @@ namespace g3
 
 				if ( opp_v2 != DMesh3.InvalidID ) {
 					Vector3d Vo2 = mesh.GetVertex(opp_v2);
+					if (!Vo2.IsFinite)
+						return Vi;
 					Vector3d d2a = Vi - Vo2, d2b = Vj - Vo2;
-					if ((d2a.MaxAbs > 0 && d2a.MaxAbs < 1e-140) || (d2b.MaxAbs > 0 && d2b.MaxAbs < 1e-140))
-						return CotanCentroidScaled(mesh, v_i, Vi);
 					Vector3d a2 = d2a.Normalized, b2 = d2b.Normalized;
+					if (!d2a.IsFinite || !d2b.IsFinite
+						|| (d2a != Vector3d.Zero && a2 == Vector3d.Zero)
+						|| (d2b != Vector3d.Zero && b2 == Vector3d.Zero))
+						return CotanCentroidScaled(mesh, v_i, Vi);
 					if ( a2.Cross(b2).LengthSquared < MathUtil.ZeroTolerance ) {
 						bAborted = true;
 						break;
@@ -185,7 +178,11 @@ namespace g3
 				vSum += w_ij * Vj;
 				wSum += w_ij;
 			}
-			if ( bAborted || !MathUtil.IsFinite(wSum) || Math.Abs(wSum) < MathUtil.ZeroTolerance )
+			if ( bAborted )
+				return Vi;
+			if ( !MathUtil.IsFinite(wSum) || !vSum.IsFinite )
+				return CotanCentroidScaled(mesh, v_i, Vi);
+			if ( Math.Abs(wSum) < MathUtil.ZeroTolerance )
 				return Vi;
 			Vector3d res = vSum / wSum;
 			return res.IsFinite ? res : CotanCentroidScaled(mesh, v_i, Vi);
@@ -277,18 +274,24 @@ namespace g3
 				Vector3d Vij = Vj - Vi;
 				Vector3d Vik = Vk - Vi;
 				Vector3d Vjk = Vk - Vj;
-				double m1 = Vij.MaxAbs, m2 = Vik.MaxAbs, m3 = Vjk.MaxAbs;
-				if (!Vij.IsFinite || !Vik.IsFinite || !Vjk.IsFinite
-					|| m1 == 0 || m2 == 0 || m3 == 0
-					|| m1 < 1e-70 || m2 < 1e-70 || m3 < 1e-70
-					|| m1 > 1e70 || m2 > 1e70 || m3 > 1e70) {
+				if (!Vij.IsFinite || !Vik.IsFinite || !Vjk.IsFinite) {
 					areaSum += VoronoiTriangleAreaScaled(Vi, Vj, Vk);
 					continue;
 				}
+				if (Vij == Vector3d.Zero || Vik == Vector3d.Zero || Vjk == Vector3d.Zero)
+					continue;
 
 				if ( MathUtil.IsObtuse(Vi, Vj, Vk) ) {
 					double areaT = 0.5 * Vij.Cross(Vik).Length;		// triangle area, from the unnormalized edges
+					if (!MathUtil.IsFinite(areaT) || areaT == 0) {
+						areaSum += VoronoiTriangleAreaScaled(Vi, Vj, Vk);
+						continue;
+					}
 					Vij.Normalize(); Vik.Normalize();
+					if (Vij == Vector3d.Zero || Vik == Vector3d.Zero) {
+						areaSum += VoronoiTriangleAreaScaled(Vi, Vj, Vk);
+						continue;
+					}
 					if ( Vector3d.AngleR(Vij, Vik) > MathUtil.HalfPI )
 						areaSum += (areaT * 0.5);   // obtuse at v_i
 					else
@@ -300,15 +303,22 @@ namespace g3
 					Vector3d Vki = Vi - Vk;
 					double dist_ki = Vki.Normalize();
 					Vector3d Vkj = (Vj - Vk).Normalized;
+					if (dist_ji == 0 || dist_ki == 0 || Vkj == Vector3d.Zero
+						|| !MathUtil.IsFinite(dist_ji) || !MathUtil.IsFinite(dist_ki)) {
+						areaSum += VoronoiTriangleAreaScaled(Vi, Vj, Vk);
+						continue;
+					}
 
 					double cot_alpha_ij = MathUtil.VectorCot(Vki, Vkj);
 					double cot_alpha_ik = MathUtil.VectorCot(Vji, -Vkj);
 					double a1 = dist_ji * dist_ji * cot_alpha_ij * 0.125;
 					double a2 = dist_ki * dist_ki * cot_alpha_ik * 0.125;
-					if (MathUtil.IsFinite(a1) && MathUtil.IsFinite(a2)) {
-						areaSum += a1;
-						areaSum += a2;
+					if (!MathUtil.IsFinite(a1) || !MathUtil.IsFinite(a2) || (a1 == 0 && a2 == 0)) {
+						areaSum += VoronoiTriangleAreaScaled(Vi, Vj, Vk);
+						continue;
 					}
+					areaSum += a1;
+					areaSum += a2;
 				}
 			}
 			return areaSum;
@@ -366,39 +376,9 @@ namespace g3
 			if (!Vi.IsFinite)
 				return Vi;
 
-			double maxCoord = Vi.MaxAbs;
-			double maxEdge = 0;
-			double minNonZeroEdge = double.PositiveInfinity;
-			bool hasEdge = false;
-			foreach ( int nbr in mesh.VtxVerticesItr(v_i) ) {
-				Vector3d Vj = mesh.GetVertex(nbr);
-				if (!Vj.IsFinite)
-					return Vi;
-				double mc = Vj.MaxAbs;
-				if (mc > maxCoord)
-					maxCoord = mc;
-				Vector3d d = Vj - Vi;
-				if (!d.IsFinite) {
-					maxEdge = double.PositiveInfinity;
-				} else {
-					double md = d.MaxAbs;
-					if (md > maxEdge)
-						maxEdge = md;
-					if (md > 0 && md < minNonZeroEdge)
-						minNonZeroEdge = md;
-				}
-				hasEdge = true;
-			}
-			if (!hasEdge)
-				return Vi;
-
-			// Use the scaled path only when coordinates or edge lengths leave the safe upstream range
-			// (upstream skips len < 1e-8 and returns Vi when wSum < 1e-8, breaking around scale 1e+-12 and beyond).
-			if (maxCoord > 1e10 || (maxEdge > 0 && (maxEdge < 1e-6 || maxEdge > 1e6)) || minNonZeroEdge < 1e-140)
-				return MeanValueCentroidScaled(mesh, v_i, Vi);
-
 			Vector3d vSum = Vector3d.Zero;
 			double wSum = 0;
+			bool hasNonCoincident = false;
 
 			int v_j = DMesh3.InvalidID, opp_v1 = DMesh3.InvalidID, opp_v2 = DMesh3.InvalidID;
 			int t1 = DMesh3.InvalidID, t2 = DMesh3.InvalidID;
@@ -410,17 +390,34 @@ namespace g3
 					return Vi;
 
 				Vector3d Vj = mesh.GetVertex(v_j);
-				Vector3d vVj = (Vj - Vi);
+				Vector3d Vo1 = mesh.GetVertex(opp_v1);
+				if (!Vj.IsFinite || !Vo1.IsFinite)
+					return Vi;
+				Vector3d dVj = Vj - Vi;
+				if (dVj == Vector3d.Zero)
+					continue; // skip coincident edge, matching upstream
+				hasNonCoincident = true;
+
+				Vector3d vVj = dVj;
 				double len_vVj = vVj.Normalize();
-				// [RMS] is this the right thing to do? if vertices are coincident,
-				//   weight of this vertex should be very high!
-				if ( len_vVj < MathUtil.ZeroTolerance )
-					continue;
-				Vector3d vVdelta = (mesh.GetVertex(opp_v1) - Vi).Normalized;
+				// Only leave the upstream path when a non-coincident edge hits upstream's absolute 1e-8 skip or overflows Normalize.
+				if (!dVj.IsFinite || len_vVj < MathUtil.ZeroTolerance || !MathUtil.IsFinite(len_vVj))
+					return MeanValueCentroidScaled(mesh, v_i, Vi);
+
+				Vector3d dDelta = Vo1 - Vi;
+				Vector3d vVdelta = dDelta.Normalized;
+				if (!dDelta.IsFinite || (dDelta != Vector3d.Zero && vVdelta == Vector3d.Zero))
+					return MeanValueCentroidScaled(mesh, v_i, Vi);
 				double w_ij = VectorTanHalfAngle(vVj, vVdelta);
 
 				if ( opp_v2 != DMesh3.InvalidID ) {
-					Vector3d vVgamma = (mesh.GetVertex(opp_v2) - Vi).Normalized;
+					Vector3d Vo2 = mesh.GetVertex(opp_v2);
+					if (!Vo2.IsFinite)
+						return Vi;
+					Vector3d dGamma = Vo2 - Vi;
+					Vector3d vVgamma = dGamma.Normalized;
+					if (!dGamma.IsFinite || (dGamma != Vector3d.Zero && vVgamma == Vector3d.Zero))
+						return MeanValueCentroidScaled(mesh, v_i, Vi);
 					w_ij += VectorTanHalfAngle(vVj, vVgamma);
 				}
 
@@ -429,8 +426,11 @@ namespace g3
 				vSum += w_ij * Vj;
 				wSum += w_ij;
 			}
-			if ( !MathUtil.IsFinite(wSum) || wSum < MathUtil.ZeroTolerance )
+			if (!hasNonCoincident)
 				return Vi;
+			// Only leave the upstream path when wSum hits upstream's absolute 1e-8 abort (large scale) or overflows.
+			if (!MathUtil.IsFinite(wSum) || wSum < MathUtil.ZeroTolerance || !vSum.IsFinite)
+				return MeanValueCentroidScaled(mesh, v_i, Vi);
 			Vector3d res = vSum / wSum;
 			return res.IsFinite ? res : MeanValueCentroidScaled(mesh, v_i, Vi);
 		}
@@ -474,7 +474,10 @@ namespace g3
 					continue;
 
 				double tau_ij;
-				if (TryUnitDelta(mesh.GetVertex(opp_v1), Vi, out Vector3d vVdelta, out _, out _)) {
+				Vector3d Vo1 = mesh.GetVertex(opp_v1);
+				if (!Vo1.IsFinite)
+					return Vi;
+				if (TryUnitDelta(Vo1, Vi, out Vector3d vVdelta, out _, out _)) {
 					if (!TryTanHalfAngle(vVj, vVdelta, out double tan1))
 						return Vi;
 					tau_ij = tan1;
@@ -483,7 +486,10 @@ namespace g3
 				}
 
 				if ( opp_v2 != DMesh3.InvalidID ) {
-					if (TryUnitDelta(mesh.GetVertex(opp_v2), Vi, out Vector3d vVgamma, out _, out _)) {
+					Vector3d Vo2 = mesh.GetVertex(opp_v2);
+					if (!Vo2.IsFinite)
+						return Vi;
+					if (TryUnitDelta(Vo2, Vi, out Vector3d vVgamma, out _, out _)) {
 						if (!TryTanHalfAngle(vVj, vVgamma, out double tan2))
 							return Vi;
 						tau_ij += tan2;
@@ -543,8 +549,6 @@ namespace g3
 		// tan(theta/2) = +/- sqrt( (1-cos(theta)) / (1+cos(theta)) )
 		// (in context above we never want negative value!)
 		public static double VectorTanHalfAngle(Vector3d a, Vector3d b) {
-			if (!a.IsFinite || !b.IsFinite)
-				return 0;
 			double cosAngle = a.Dot(b);
 			// Only for near-unit inputs near 0 or pi (where 1 +/- cosAngle cancels) use the sin/(1+cos) form.
 			if (Math.Abs(cosAngle) > 0.999999999999) {

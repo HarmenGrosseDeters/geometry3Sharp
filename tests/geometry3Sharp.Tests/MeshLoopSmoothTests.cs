@@ -76,14 +76,21 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ExtremeHugeCoordinates_DoNotOverflowToInfinity()
         {
-            double big = 1.0e308;
+            // Scale + shift so prev + next > double.MaxValue (~1.797e308) on master, triggering overflow without the fallback.
             var (m, loop) = ZigZagCylinder(8, 1.0);
+            Vector3d hugeOffset = new Vector3d(1.1e308, 1.1e308, 1.1e308);
             foreach (int vid in m.VertexIndices())
-                m.SetVertex(vid, m.GetVertex(vid) * (big * 0.5));
+                m.SetVertex(vid, hugeOffset + m.GetVertex(vid) * 1.0e307);
+
+            double spreadBefore = loop.Vertices.Max(v => m.GetVertex(v).y) - loop.Vertices.Min(v => m.GetVertex(v).y);
+            Assert.True(spreadBefore > 1e306);
 
             var smoother = new MeshLoopSmooth(m, loop) { Alpha = 0.5, Rounds = 5 };
             Assert.True(smoother.Smooth());
             Assert.All(loop.Vertices, v => Assert.True(m.GetVertex(v).IsFinite, $"overflowed vertex {v}: {m.GetVertex(v)}"));
+
+            double spreadAfter = loop.Vertices.Max(v => m.GetVertex(v).y) - loop.Vertices.Min(v => m.GetVertex(v).y);
+            Assert.True(spreadAfter < spreadBefore * 0.5, $"expected smoothing to shrink zig-zag spread: {spreadBefore} -> {spreadAfter}");
         }
 
         [Fact]

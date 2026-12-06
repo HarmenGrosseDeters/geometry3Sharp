@@ -202,10 +202,6 @@ namespace gs
                 return true;
 
             Vector3d cross = ua.Cross(ub);
-            // Rotation-invariant collinearity test so 1-ulp noise on slivers is not amplified to an arbitrary normal.
-            if (cross.LengthSquared <= 1e-24)
-                return true;
-
             if (!try_unit(cross, out normal))
                 normal = Vector3d.Zero;
             return true;

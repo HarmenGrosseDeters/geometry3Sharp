@@ -85,8 +85,14 @@ namespace g3
             JoinTriangles = null;
             JoinIncomplete = false;
 
-            if (Mesh == null || Triangles == null || Triangles.Length == 0 || ExtrudedPositionF == null)
-                return false;
+            if (Mesh == null)
+                throw new InvalidOperationException("MeshExtrudeFaces.Extrude: Mesh is null.");
+            if (Triangles == null)
+                throw new ArgumentNullException(nameof(Triangles));
+            if (ExtrudedPositionF == null)
+                throw new InvalidOperationException("MeshExtrudeFaces.Extrude: ExtrudedPositionF is null.");
+            if (Triangles.Length == 0)
+                return true;
             for (int i = 0; i < Triangles.Length; ++i) {
                 if (Mesh.IsTriangle(Triangles[i]) == false)
                     return false;

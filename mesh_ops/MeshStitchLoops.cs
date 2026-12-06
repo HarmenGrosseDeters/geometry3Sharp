@@ -69,8 +69,6 @@ namespace gs
             int N = verts0.Length;
             if (N != verts1.Length)
                 throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondence: lengths not the same!");
-            if (N < 2)
-                throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: at least 2 correspondences are required.");
             if (Loop0 == null || Loop1 == null || Loop0.Vertices == null || Loop1.Vertices == null
                 || Loop0.Vertices.Length < 2 || Loop1.Vertices.Length < 2)
                 throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: loops must have at least 2 vertices.");
@@ -97,18 +95,20 @@ namespace gs
             pairs.Sort((pair1, pair2) => { return pair1.a.CompareTo(pair2.a); });
 
             // verify Loop1 indices advance monotonically once around Loop1 (no wrap-around overlap or reversed order)
-            int N1 = Loop1.Vertices.Length;
-            long totalSteps1 = 0;
-            for (int k = 0; k < pairs.Count; ++k) {
-                int b1 = pairs[k].b;
-                int b2 = pairs[(k + 1) % pairs.Count].b;
-                int step = (b2 - b1 + N1) % N1;
-                if (step == 0)
-                    throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: duplicate correspondence index in Loop1.");
-                totalSteps1 += step;
+            if (pairs.Count >= 2) {
+                int N1 = Loop1.Vertices.Length;
+                long totalSteps1 = 0;
+                for (int k = 0; k < pairs.Count; ++k) {
+                    int b1 = pairs[k].b;
+                    int b2 = pairs[(k + 1) % pairs.Count].b;
+                    int step = (b2 - b1 + N1) % N1;
+                    if (step == 0)
+                        throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: duplicate correspondence index in Loop1.");
+                    totalSteps1 += step;
+                }
+                if (totalSteps1 != N1)
+                    throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: correspondences are not cyclically monotonic along Loop1.");
             }
-            if (totalSteps1 != N1)
-                throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: correspondences are not cyclically monotonic along Loop1.");
 
             // now construct spans
             List<StitchSpan> new_spans = new List<StitchSpan>(pairs.Count);
@@ -137,8 +137,6 @@ namespace gs
                 throw new InvalidOperationException("MeshStitchLoops.Stitch: Loop0 and Loop1 must be non-null.");
             if (Loop0.Vertices.Length < 3 || Loop1.Vertices.Length < 3)
                 throw new ArgumentException("MeshStitchLoops.Stitch: Loop0 and Loop1 must have at least 3 vertices.");
-            if (spans.Count == 0)
-                throw new InvalidOperationException("MeshStitchLoops.Stitch: no correspondence spans specified.");
 
             int N0 = Loop0.Vertices.Length;
             int N1 = Loop1.Vertices.Length;

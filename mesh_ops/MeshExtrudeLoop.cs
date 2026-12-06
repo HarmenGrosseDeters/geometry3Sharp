@@ -49,8 +49,12 @@ namespace g3
             NewTriangles = null;
             NewLoop = null;
 
-            if (Mesh == null || Loop == null || Loop.Vertices == null || PositionF == null)
-                return false;
+            if (Mesh == null)
+                throw new InvalidOperationException("MeshExtrudeLoop.Extrude: Mesh is null.");
+            if (Loop == null || Loop.Vertices == null)
+                throw new InvalidOperationException("MeshExtrudeLoop.Extrude: Loop is null.");
+            if (PositionF == null)
+                throw new InvalidOperationException("MeshExtrudeLoop.Extrude: PositionF is null.");
 
             int NV = Loop.Vertices.Length;
             if (NV < 3)

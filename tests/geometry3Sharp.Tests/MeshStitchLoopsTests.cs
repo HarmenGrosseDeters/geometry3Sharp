@@ -69,11 +69,15 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentException>(() =>
                 st.AddKnownCorrespondences(new[] { l0.Vertices[0], l0.Vertices[4] }, new[] { l1.Vertices[0], l1.Vertices[0] }));
 
-            // Fewer than 2 correspondences
-            Assert.Throws<ArgumentException>(() =>
-                st.AddKnownCorrespondences(Array.Empty<int>(), Array.Empty<int>()));
-            Assert.Throws<ArgumentException>(() =>
-                st.AddKnownCorrespondences(new[] { l0.Vertices[0] }, new[] { l1.Vertices[0] }));
+            // 0 correspondences keeps upstream no-op behavior (Stitch returns true and adds 0 triangles);
+            // 1 correspondence keeps upstream blind-stitching exception in Stitch().
+            int triBefore = mesh.TriangleCount;
+            st.AddKnownCorrespondences(Array.Empty<int>(), Array.Empty<int>());
+            Assert.True(st.Stitch());
+            Assert.Equal(triBefore, mesh.TriangleCount);
+
+            st.AddKnownCorrespondences(new[] { l0.Vertices[0] }, new[] { l1.Vertices[0] });
+            Assert.Throws<Exception>(() => st.Stitch());
 
             // Non-monotonic cyclic order on Loop1 (reversed order wraps Loop1 twice -> overlapping triangles)
             Assert.Throws<ArgumentException>(() =>

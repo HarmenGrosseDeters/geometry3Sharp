@@ -121,7 +121,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MeshExtrudeFaces_ValidateRejectsEmptyAndInvalidTriangleIds()
+        public void MeshExtrudeFaces_ValidateRejectsEmptyAndInvalidTriangleIds_AndExtrudeMatchesUpstreamNullEmpty()
         {
             DMesh3 box = CenterPatchBox(out int[] patch);
 
@@ -130,12 +130,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ValidationStatus.NotATriangle, new MeshExtrudeFaces(box, new[] { patch[0], 999999 }).Validate());
             Assert.Equal(ValidationStatus.NotATriangle, new MeshExtrudeFaces(box, (int[])null).Validate());
 
-            // Extrude on invalid/empty input must return false without modifying Mesh.
+            // Extrude on invalid triangle id must return false without modifying Mesh.
             int tBefore = box.TriangleCount, vBefore = box.VertexCount;
             var bad = new MeshExtrudeFaces(box, new[] { patch[0], 999999 });
             Assert.False(bad.Extrude());
             Assert.Equal(tBefore, box.TriangleCount);
             Assert.Equal(vBefore, box.VertexCount);
+
+            // Empty triangle array keeps upstream behavior: returns true as a no-op.
+            Assert.True(new MeshExtrudeFaces(box, Array.Empty<int>()).Extrude());
+            Assert.Equal(tBefore, box.TriangleCount);
+            Assert.Equal(vBefore, box.VertexCount);
+
+            // Null inputs throw instead of silently returning false.
+            Assert.Throws<ArgumentNullException>(() => new MeshExtrudeFaces(box, (int[])null).Extrude());
+            Assert.Throws<InvalidOperationException>(() => new MeshExtrudeLoop(box, null).Extrude());
+            Assert.Throws<InvalidOperationException>(() => new MeshExtrudeLoop(box, new EdgeLoop(box)) { PositionF = null }.Extrude());
         }
 
         [Fact]

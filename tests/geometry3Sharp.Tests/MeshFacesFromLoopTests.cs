@@ -42,21 +42,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void EmptyCurveAndEmptyMesh_ProduceEmptySelectionWithoutCrashing()
+        public void EmptyCurveAndEmptyMesh_ThrowArgumentException()
         {
             DMesh3 grid = Grid(4);
             var spatial = new DMeshAABBTree3(grid, true);
             var emptyCurve = new DCurve3() { Closed = true };
-            var res = new MeshFacesFromLoop(grid, emptyCurve, spatial);
-            Assert.Empty(res.PathTriangles);
-            Assert.Empty(res.InteriorTriangles);
-            Assert.Empty(res.ToArray());
+            Assert.Throws<ArgumentException>(() => new MeshFacesFromLoop(grid, emptyCurve, spatial));
 
             var emptyMesh = new DMesh3();
             var emptySpatial = new DMeshAABBTree3(emptyMesh, true);
-            var resEmpty = new MeshFacesFromLoop(emptyMesh, CircleCurveXZ(1.0, 8), emptySpatial);
-            Assert.Empty(resEmpty.PathTriangles);
-            Assert.Empty(resEmpty.InteriorTriangles);
+            Assert.Throws<ArgumentException>(() => new MeshFacesFromLoop(emptyMesh, CircleCurveXZ(1.0, 8), emptySpatial));
         }
 
         [Fact]

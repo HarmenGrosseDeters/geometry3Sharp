@@ -53,7 +53,7 @@ namespace g3
                 if (!Mesh.IsVertex(Loop.Vertices[i]))
                     throw new ArgumentOutOfRangeException(nameof(Loop), $"MeshLoopSmooth.Smooth: loop vertex {Loop.Vertices[i]} is not a valid vertex in Mesh.");
             }
-            if (NV < 3)
+            if (NV == 0)
                 return true;
 
             if (SmoothedPostions == null || SmoothedPostions.Length < NV)
@@ -76,16 +76,14 @@ namespace g3
                         return;
                     }
 
-                    Vector3d res;
-                    if (cur.MaxAbs > 1e150 || prev.MaxAbs > 1e150 || next.MaxAbs > 1e150) {
+                    Vector3d centroid = (prev + next) * 0.5;
+                    Vector3d res = (1 - a) * cur + (a) * centroid;
+                    if (!res.IsFinite) {
                         Vector3d halfCur = 0.5 * cur;
                         Vector3d dp = (0.5 * prev) - halfCur;
                         Vector3d dn = (0.5 * next) - halfCur;
                         Vector3d halfNew = halfCur + a * (0.5 * dp + 0.5 * dn);
                         res = 2.0 * halfNew;
-                    } else {
-                        Vector3d centroid = (prev + next) * 0.5;
-                        res = (1 - a) * cur + (a) * centroid;
                     }
                     SmoothedPostions[i] = res.IsFinite ? res : cur;
                 });

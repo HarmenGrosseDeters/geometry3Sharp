@@ -21,32 +21,36 @@ namespace g3
 
         public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial)
         {
+            if (SpaceCurve == null || SpaceCurve.VertexCount == 0)
+                throw new ArgumentException("MeshFacesFromLoop: SpaceCurve must not be null or empty.", nameof(SpaceCurve));
             this.Mesh = Mesh;
 
-            int N = (SpaceCurve != null) ? SpaceCurve.VertexCount : 0;
+            int N = SpaceCurve.VertexCount;
             InitialLoopT = new int[N];
             for (int i = 0; i < N; ++i)
                 InitialLoopT[i] = Spatial.FindNearestTriangle(SpaceCurve[i]);
 
             find_path();
-            if (PathT.Count == 0) {
-                InteriorT = new List<int>();
-                return;
-            }
+            if (PathT.Count == 0)
+                throw new ArgumentException("MeshFacesFromLoop: SpaceCurve did not map to any valid mesh triangles.", nameof(SpaceCurve));
             find_interior_from_tris();
         }
 
 
         public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial, int tSeed)
         {
+            if (SpaceCurve == null || SpaceCurve.VertexCount == 0)
+                throw new ArgumentException("MeshFacesFromLoop: SpaceCurve must not be null or empty.", nameof(SpaceCurve));
             this.Mesh = Mesh;
 
-            int N = (SpaceCurve != null) ? SpaceCurve.VertexCount : 0;
+            int N = SpaceCurve.VertexCount;
             InitialLoopT = new int[N];
             for (int i = 0; i < N; ++i)
                 InitialLoopT[i] = Spatial.FindNearestTriangle(SpaceCurve[i]);
 
             find_path();
+            if (PathT.Count == 0)
+                throw new ArgumentException("MeshFacesFromLoop: SpaceCurve did not map to any valid mesh triangles.", nameof(SpaceCurve));
             find_interior_from_seed(tSeed);
         }
 

@@ -114,16 +114,82 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void UtmOffsetWithLargeMixedSignCotanWeights_AvoidsCatastrophicCancellation()
+        public void ExtremeOverflowAndDegenerateFallbacks_KillEveryFallbackMutant()
         {
-            // Sharp acute + obtuse triangles give large opposing cotan weights (|w_ij| ~ 1e3, wSum ~ 1).
-            // Summing w_ij * Vj in absolute UTM coordinates loses ~3-4 extra digits vs offset summation.
+            // OneRingCentroid overflow fallback: at offset (1e308, 1e308, 1e308), summing 5 neighbors (~5e308)
+            // overflows double.MaxValue to +Infinity on master.
+            Vector3d hugeOff = new Vector3d(1e308, 1e308, 1e308);
+            DMesh3 hugeOneRing = AsymmetricFan(1e307, hugeOff);
+            Vector3d gotOneHuge = MeshWeights.OneRingCentroid(hugeOneRing, 0);
+            Assert.True(gotOneHuge.IsFinite, $"OneRingCentroid overflowed at 1e308 offset: {gotOneHuge}");
+            Vector3d refOne = MeshWeights.OneRingCentroid(AsymmetricFan(1.0), 0);
+            Assert.True(((gotOneHuge - hugeOff) / 1e307).Distance(refOne) < 1e-11);
+
+            // VoronoiArea obtuse overflow fallback: obtuse triangle with edges ~1e100 has finite area 0.5e200
+            // (Voronoi area 0.25e200), but Vij.Cross(Vik).Length = sqrt(1e400) = +Infinity on master.
+            var obtuseHuge = new DMesh3();
+            int oa = obtuseHuge.AppendVertex(Vector3d.Zero);
+            int ob = obtuseHuge.AppendVertex(new Vector3d(1e100, 0, 0));
+            int oc = obtuseHuge.AppendVertex(new Vector3d(-1e100, 1e100, 0));
+            obtuseHuge.AppendTriangle(oa, ob, oc);
+            double gotObtuseArea = MeshWeights.VoronoiArea(obtuseHuge, oa);
+            Assert.True(MathUtil.IsFinite(gotObtuseArea) && Math.Abs(gotObtuseArea - 0.25e200) / 0.25e200 < 1e-12,
+                $"Expected 0.25e200, got {gotObtuseArea}");
+
+            // CotanCentroid opp_v2 overflow fallback: edge (v0,v1) has opp_v1 with LengthSquared=0.89e308 (passes upstream)
+            // and opp_v2 with LengthSquared=2.5e308 (overflows Normalized to Zero on master -> aborts to v0).
+            var opp2Mesh = new DMesh3();
+            int v0 = opp2Mesh.AppendVertex(Vector3d.Zero);
+            int v1 = opp2Mesh.AppendVertex(new Vector3d(1e154, 0, 0));
+            int v2 = opp2Mesh.AppendVertex(new Vector3d(0.5e154, 0.8e154, 0));
+            int v3 = opp2Mesh.AppendVertex(new Vector3d(0.5e154, -1.5e154, 0));
+            opp2Mesh.AppendTriangle(v0, v1, v2);   // opp_v1 = v2 (0.89e308 < MaxValue)
+            opp2Mesh.AppendTriangle(v1, v0, v3);   // opp_v2 = v3 (2.5e308 -> +Infinity)
+            Vector3d gotCotOpp2 = MeshWeights.CotanCentroid(opp2Mesh, v0);
+            Assert.True(gotCotOpp2.IsFinite && gotCotOpp2.Distance(Vector3d.Zero) > 1e153,
+                $"Expected non-zero cotan centroid on opp_v2 overflow mesh, got {gotCotOpp2}");
+
+            // MeanValueCentroid on scaled path with coincident neighbor must skip the coincident edge (not abort to Vi).
+            DMesh3 coincTiny = AsymmetricFan(1e-12);
+            Vector3d tinyV0 = coincTiny.GetVertex(0);
+            coincTiny.SetVertex(1, tinyV0);
+            Vector3d gotMvcTinyCoinc = MeshWeights.MeanValueCentroid(coincTiny, 0);
+            Assert.True(gotMvcTinyCoinc.IsFinite && gotMvcTinyCoinc.Distance(tinyV0) > 1e-14,
+                $"Expected scaled MeanValueCentroid to skip coincident edge, got {gotMvcTinyCoinc}");
+
+            // MeanValueCentroid at edges 1e-7, 2e6, and ECEF in um (5e12, edges 1e6) must stay bit-for-bit on upstream path.
+            foreach (var (s, off) in new[] { (1e-7, Vector3d.Zero), (2e6, Vector3d.Zero), (1e6, new Vector3d(5e12, 4e12, 3e12)) }) {
+                DMesh3 m = AsymmetricFan(s, off);
+                Vector3d Vi = m.GetVertex(0);
+                Vector3d vSum = Vector3d.Zero;
+                double wSum = 0;
+                int vj = -1, o1 = -1, o2 = -1, t1 = -1, t2 = -1;
+                foreach (int eid in m.VtxEdgesItr(0)) {
+                    o2 = -1;
+                    m.GetVtxNbrhood(eid, 0, ref vj, ref o1, ref o2, ref t1, ref t2);
+                    Vector3d Vj = m.GetVertex(vj);
+                    Vector3d vVj = Vj - Vi;
+                    double len = vVj.Normalize();
+                    double w = MeshWeights.VectorTanHalfAngle(vVj, (m.GetVertex(o1) - Vi).Normalized);
+                    if (o2 != -1)
+                        w += MeshWeights.VectorTanHalfAngle(vVj, (m.GetVertex(o2) - Vi).Normalized);
+                    w /= len;
+                    vSum += w * Vj;
+                    wSum += w;
+                }
+                Assert.Equal(vSum / wSum, MeshWeights.MeanValueCentroid(m, 0));
+            }
+        }
+
+        [Fact]
+        public void UtmOffsetWithLargeMixedSignCotanWeights_StaysAccurate()
+        {
             DMesh3 BuildMesh(Vector3d offset)
             {
                 var m = new DMesh3();
                 int v0 = m.AppendVertex(offset + new Vector3d(0.0, 0.0, 0.0));
                 int v1 = m.AppendVertex(offset + new Vector3d(1.0, 0.0, 0.0));
-                int v2 = m.AppendVertex(offset + new Vector3d(0.5, 0.005, 0.0)); // very obtuse opposite v0-v1
+                int v2 = m.AppendVertex(offset + new Vector3d(0.5, 0.005, 0.0));
                 int v3 = m.AppendVertex(offset + new Vector3d(-1.0, 0.0, 0.0));
                 int v4 = m.AppendVertex(offset + new Vector3d(0.0, -1.0, 0.0));
                 m.AppendTriangle(v0, v1, v2);
@@ -139,9 +205,8 @@ namespace geometry3Sharp.Tests
 
             Vector3d localCot = MeshWeights.CotanCentroid(local, 0);
             Vector3d shiftedCot = MeshWeights.CotanCentroid(shifted, 0);
-            // ULP at 5.7e6 is ~1.3e-9; offset-based sum stays within ~1e-8 (absolute sum drifts by ~1e-5).
             double err = (shiftedCot - utm).Distance(localCot);
-            Assert.True(err < 1e-7, $"UTM cotan cancellation error={err}");
+            Assert.True(err < 1e-7, $"UTM cotan error={err}");
 
             Vector3d localMvc = MeshWeights.MeanValueCentroid(local, 0);
             Vector3d shiftedMvc = MeshWeights.MeanValueCentroid(shifted, 0);
@@ -151,7 +216,6 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MeanValueCentroid_180DegreeDegenerateTriangle_StaysFiniteAndDoesNotOverflow()
         {
-            // Vertex 0 lies strictly on the segment between v1 and v2 (180 deg angle in triangle (0,1,2)).
             var m = new DMesh3();
             int v0 = m.AppendVertex(new Vector3d(1e6, 2e6, 0));
             int v1 = m.AppendVertex(new Vector3d(1e6 + 1, 2e6, 0));
@@ -204,7 +268,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void VectorTanHalfAngle_AccurateForSmallAndNearPi_KeepsNonUnitUpstreamValues()
+        public void VectorTanHalfAngle_AccurateForSmallAndNearPi_PinsUpstreamGateAndNonUnitValues()
         {
             double smallTheta = 1e-10;
             Vector3d a = Vector3d.AxisX;
@@ -217,16 +281,26 @@ namespace geometry3Sharp.Tests
             double gotNearPi = MeshWeights.VectorTanHalfAngle(a, bNearPi);
             Assert.True(Math.Abs(gotNearPi - Math.Tan(nearPi * 0.5)) / Math.Tan(nearPi * 0.5) < 1e-6);
 
-            // Non-unit inputs must keep the exact upstream Sqrt(Clamp((1 - dot)/(1 + dot), 0, MaxValue)) values.
-            Vector3d nuA = new Vector3d(0.5, 0.25, 0.0);
-            Vector3d nuB = new Vector3d(0.6, 0.1, 0.0);
-            double dot = nuA.Dot(nuB);
-            double expectedNu = Math.Sqrt(MathUtil.Clamp((1 - dot) / (1 + dot), 0, double.MaxValue));
-            Assert.Equal(expectedNu, MeshWeights.VectorTanHalfAngle(nuA, nuB));
+            // Unit vectors with cosAngle = 0.95 (between 0.9 and 0.999999999999) must match upstream bit-for-bit
+            // (kills loosening the 0.999999999999 gate to 0.9).
+            Vector3d uMid = new Vector3d(0.95, Math.Sqrt(1.0 - 0.95 * 0.95), 0.0);
+            double midCos = a.Dot(uMid);
+            double expectedMid = Math.Sqrt(MathUtil.Clamp((1 - midCos) / (1 + midCos), 0, double.MaxValue));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expectedMid), BitConverter.DoubleToInt64Bits(MeshWeights.VectorTanHalfAngle(a, uMid)));
+
+            // Non-unit vectors whose dot exceeds 0.999999999999 must still match upstream bit-for-bit
+            // (kills removing the near-unit length guard).
+            Vector3d nuHighA = new Vector3d(2.0, 0.0, 0.0);
+            Vector3d nuHighB = new Vector3d(0.49999999999975, 0.01, 0.0);
+            double dotHigh = nuHighA.Dot(nuHighB);
+            Assert.True(dotHigh > 0.999999999999);
+            double expectedHigh = Math.Sqrt(MathUtil.Clamp((1 - dotHigh) / (1 + dotHigh), 0, double.MaxValue));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expectedHigh), BitConverter.DoubleToInt64Bits(MeshWeights.VectorTanHalfAngle(nuHighA, nuHighB)));
             Assert.Equal(1.0, MeshWeights.VectorTanHalfAngle(Vector3d.AxisX, Vector3d.Zero));
 
             Assert.True(MathUtil.IsFinite(MeshWeights.VectorTanHalfAngle(a, -a)));
-            Assert.Equal(0.0, MeshWeights.VectorTanHalfAngle(new Vector3d(double.NaN, 0, 0), a));
+            // Upstream returns NaN for NaN inputs.
+            Assert.True(double.IsNaN(MeshWeights.VectorTanHalfAngle(new Vector3d(double.NaN, 0, 0), a)));
         }
 
         [Fact]

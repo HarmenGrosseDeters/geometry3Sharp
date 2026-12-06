@@ -341,7 +341,7 @@ the realistic failure path. "Probed" means a procedural repro was run on master.
 | 10 | intersection/IntrLine2Triangle2.cs:169,174; IntrLine3Box3.cs:119,131; IntrLine3AxisAlignedBox3.cs:117,129 | `ZeroTolerance` | length along a unit direction | no | scale <= 1e-6 | low |
 | 11 | curve/DGraph2Util.cs:141..253, PolySimplification2.cs:143..213 | `Epsilon` (2.2e-16) | endpoint distance (length) | equal to exact compare | exact compare | harmless: coincident points stay coincident under one transform |
 | 12 | distance/DistPoint3Circle3.cs:59, DistPoint2Circle2.cs:58, curve/Arc2.cs:122,195,217 | `Epsilon` | distance to the circle centre | no | a small circle (see #1823) | known, #1823 |
-| 13 | mesh/MeshWeights.cs | `ZeroTolerance` | neighbour distance (length) | no | scale <= 1e-6 or >= 1e6 | fixed: `MeanValueCentroid` switches to a scale-free fallback past `1e-6`/`1e6` edge length (`1e10` coord); normal scale keeps upstream |
+| 13 | mesh/MeshWeights.cs | `ZeroTolerance` | neighbour distance (length) | no | scale <= 1e-8 or wSum < 1e-8 | fixed: `MeanValueCentroid` keeps upstream bit-for-bit until a non-coincident edge/wSum hits the `1e-8` cutoff or overflows, then uses scale-free fallback |
 | 14 | mesh_ops/TerrainVolumeDifference.cs:87 | `1e-10 * Max(1, MaxDim)` | zero height (length), floor 1e-10 | no | 1e-7 of the size at 1e-3 | low |
 | 15 | mesh_ops/VolumeSampleCells.cs:229,230 | `1e-9` | ray parameter of a box clip (length for a unit direction) | no | widening only (conservative) | harmless |
 
