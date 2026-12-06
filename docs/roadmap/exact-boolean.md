@@ -5,10 +5,11 @@ Part of the [roadmap](../ROADMAP.md).
 - **Scope:** `ExactMeshBoolean` / `ExactMeshArrangement`, SafeRounding, boolean performance (fixed-width points,
   predicate compiler, indirect predicates, cheaper constructions), the Exact Boolean 2.0 milestone, external corpora
   (manifold, Thingi10K, EMBER-style pairs), EMBER and the mesh-kernel paper, allocations, GPU and SIMD.
+- **Speed program (owner 2026-11-29 / 12-01):** active, lane G1: [plan](../plans/boolean-speed-program.md) (#2032), Track 1 Stage 5 (`4B-1`, design #2052) in #2065, #2111, #2188, #2185, #2202; see the [week plan](../plans/week-2026-12-06.md).
 - **Status (2026-11-18):** milestone "ExactMeshBoolean 1.0" reached on 2026-11-01, "Exact Boolean 2.0" on 2026-11-11
   (D1 #513, counted as 2.1, merged as 69f13be3 after its 8 full rounding mutation shards passed). Exact Boolean 3.0:
   all functional and speed work is merged (see [3.0 progress](#exact-boolean-30-progress); last: #962 parallel
-  assembly, #967, the `touch_only` filter #1002; speed work stopped, owner 2026-11-16), T6 is closed (#1013) and
+  assembly, #967, the `touch_only` filter #1002; the speed stop of 2026-11-16 was lifted by the owner on 2026-11-29), T6 is closed (#1013) and
   `ExactMeshImprint` is merged (#981, #990). **Exact Boolean 3.0 is complete (2026-11-18):** every touched mutation shard has a
   full run above its threshold on master with no change to its mutated files since (the runs are listed in the
   [roadmap](../ROADMAP.md#now); the last: rounding-13 and boolean-2 in 44295650298, exact-arithmetic, imprint, planar and
@@ -894,7 +895,7 @@ are about 3 % higher (1.47x instead of 1.43x at 12 threads). Ours is the median 
   - ABC chains: Geogram fails its radial sort on 46-49 of the later steps (27 of about 31 ulp-shift placements); ours has
     no failure.
   - Lead: step 3 of the chains (operands that share A's surface), where ours is 1.1-2.2x slower than Geogram and than
-    CGAL. Not diagnosed; no speed work is scheduled for it (the boolean speed work stopped, owner 2026-11-16).
+    CGAL. Not diagnosed; not in the speed program's tracks yet ([plan](../plans/boolean-speed-program.md); the stop of 2026-11-16 was lifted 2026-11-29).
 
 **Triage of the research ideas.**
 
@@ -995,7 +996,7 @@ lever 1 (#902) and closed as a no-go (#915), #789 closed by #934, #825 closed as
 3. The tail above 20 s: #888 is closed (#960, 2026-11-16); tail cases are judged by the regression rule only. #1047 (42327
    with its rotated copy, 18-26 s, the time is in the classification) is reduced by PR #1064 (merged; box prefilter for the coplanar stacks,
    memo of L2's exact sides, -7 to -14 % on 42327, bit-identical; 19.5 s median for the union, still above 20 s in one of 10
-   processes); the further levers are not built under the speed stop ([plan #1253](../plans/boolean-speed-work-parked.md)); #1047 is dropped as a documented tail (owner 2026-11-19).
+   processes); the further levers were not built under the speed stop ([plan #1253](../plans/boolean-speed-work-parked.md); stop lifted 2026-11-29, #1047 is Track 2 of the [speed program](../plans/boolean-speed-program.md)); #1047 was dropped as a documented tail (owner 2026-11-19).
 4. Rounding: the `rebuild_tree` reuse is dropped (see [After 3.0](#after-30-owner-2026-11-16)); lever 2 of #837 parked for the
    rotated-CAD class ([plan #1258](../plans/repair-rounding-cost-levers.md)).
 5. Thread scaling beyond 4 cores (#858): answered and closed 2026-11-17 by the owner's 1 / 4 / 12-thread A/B of #962 (T6 closing
