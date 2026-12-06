@@ -103,8 +103,8 @@ def main():
                 else: failed("pmp", "reduce", "decimate", frac, "timeout" if rc == -9 else "failed")
         for factor in (1.0, 2.0):
             ours_remesh = None
-            for variant in ("default", "safe"):
-                if variant == "safe" and tris > 60000: continue
+            for variant in ("default", "safe", "safe+qp", "safe+qp_free"):
+                if variant != "default" and tris > 60000: continue
                 outp = os.path.join(a.work, f"{fid}.ours.remesh.{variant}.{factor}.obj")
                 rc, o, e, _ = run(dn + ["ours", inp, outp, "remesh", variant, str(factor)], a.timeout)
                 j = last_json(o)

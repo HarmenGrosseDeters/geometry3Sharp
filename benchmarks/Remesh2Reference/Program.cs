@@ -110,13 +110,29 @@ static class Program
             // the settings of `g3cli remesh` (as benchmarks/ReducerRemesherBaseline): 20 passes, smoothing 0.5, projection onto the input,
             // boundary loops and 30 degree creases kept (corner angle at its default, the crease angle)
             var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = si };
-            if (variant == "safe") r.ApplySafePreset();
+            if (variant.Split('+').Contains("safe")) r.ApplySafePreset();
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);      // (corner angle: the default, the crease angle, as the baseline benchmark)
             r.SetTargetEdgeLength(MeanEdge(input) * target);
             for (int k = 0; k < 20; ++k) r.BasicRemeshPass();
+            PostPass(m, input, r.Constraints, variant);
         }
         return m;
+    }
+
+    // Step 1b (#2229): the variants qp and qp_free run RemeshQualityPass after the passes (null for the others). Band: 0.5 % of the input's box diagonal (the
+    // band of benchmarks/RemeshQualityBenchmark; the safe preset has none: the Remesher's MaxDeviation is off), the Remesher's MeshConstraints are passed.
+    // qp: the pass's defaults (PinCreaseCorners true, MergeCreases false); qp_free: PinCreaseCorners false and MergeCreases true (the Hu-style corners that move
+    // within the band)
+    const double PostBandFraction = 0.005;
+    static RemeshQualityResult PostPass(DMesh3 m, DMesh3 input, MeshConstraints cons, string variant)
+    {
+        var parts = variant.Split('+');
+        bool free = parts.Contains("qp_free");
+        if (!free && !parts.Contains("qp")) return null;
+        var pass = new RemeshQualityPass(m, input) {
+            MaxDeviation = PostBandFraction * input.GetBounds().Diagonal.Length, Constraints = cons, PinCreaseCorners = !free, MergeCreases = free };
+        return pass.Compute();
     }
 
     // the triangles below 5 degrees (smallest angle) of a mesh
@@ -158,7 +174,19 @@ static class Program
             Mesh.GetEdge(eid, ref a, ref b, ref t0, ref t1);
             Index2i ov = Mesh.GetEdgeOpposingV(eid);
             int collapse_to;
-            if (!can_collapse_constraints(eid, a, b, ov.a, ov.b, t0, t1, out collapse_to)) return "vertex_constraints";
+            // can_collapse_constraints split into its two parts (step 1b): the vertex part (can_collapse_vtx: a pinned or fixed vertex at one or both ends) and
+            // the lost side edge part (the collapse would lose a constrained edge of the two side triangles). Same order and conditions as the function
+            if (Constraints != null) {
+                if (!can_collapse_vtx(eid, a, b, out collapse_to)) {
+                    VertexConstraint ca = Constraints.GetVertexConstraint(a), cb = Constraints.GetVertexConstraint(b);
+                    if (ca.Fixed && cb.Fixed) return "vertex_both_pinned";      // two pinned vertices (the curve corners of PreserveBoundaryAndFeatures)
+                    if (ca.Fixed || cb.Fixed) return "vertex_pinned_target";       // one pinned, the other on a different curve
+                    return "vertex_curves_differ";                                // both on curves, not the same curve with the edge on it
+                }
+                int lose = collapse_to == a ? b : a;
+                if (ov.a != DMesh3.InvalidID && !Constraints.GetEdgeConstraint(Mesh.FindEdgeFromTri(lose, ov.a, t0)).IsUnconstrained) return "lost_side_edge";
+                if (ov.b != DMesh3.InvalidID && !Constraints.GetEdgeConstraint(Mesh.FindEdgeFromTri(lose, ov.b, t1)).IsUnconstrained) return "lost_side_edge";
+            } else if (!can_collapse_constraints(eid, a, b, ov.a, ov.b, t0, t1, out collapse_to)) return "vertex_curves_differ";
             Vector3d vA = Mesh.GetVertex(a), vB = Mesh.GetVertex(b), pos = (vA + vB) * 0.5;
             int keep = b;
             if (collapse_to == b) pos = vB; else if (collapse_to == a) { keep = a; pos = vA; } else pos = get_projected_collapse_position(keep, pos);
@@ -187,6 +215,7 @@ static class Program
             switch (part) {
                 case "default": break;
                 case "safe": r.ApplySafePreset(); break;
+                case "qp": case "qp_free": break;      // (the post-pass of step 1b, run by PostPass after the passes)
                 case "si": r.PreventSelfIntersections = true; break;
                 case "flips_off": r.EnableFlips = false; break;
                 case "collapses_off": r.EnableCollapses = false; break;
@@ -253,6 +282,11 @@ static class Program
         var sw = Stopwatch.StartNew();
         for (int k = 0; k < 20; ++k) r.BasicRemeshPass();
         double ms = sw.Elapsed.TotalMilliseconds;
+        // step 1b: the post-pass (qp, qp_free). The constraints' edge ids refer to the mesh before it, so the analysis of the survivors below is skipped for these
+        // variants (their p01, below 0.5 / 5 degrees, clean and times are the point)
+        sw.Restart();
+        RemeshQualityResult post = PostPass(m, input, r.Constraints, variant);
+        double postMs = sw.Elapsed.TotalMilliseconds;
         var mins = new List<double>(); int b05 = 0, b5 = 0;
         foreach (int t in m.TriangleIndices()) {
             Vector3d p = Vector3d.Zero, q = Vector3d.Zero, w = Vector3d.Zero;
@@ -267,11 +301,14 @@ static class Program
         double target = MeanEdge(input) * factor;
         var blockers = new SortedDictionary<string, int>();
         MeshConstraints cons = r.Constraints;
-        foreach (int t in m.TriangleIndices()) {
+        int sAcute = 0, sAcuteDue = 0;
+        foreach (int t in post != null ? Enumerable.Empty<int>() : m.TriangleIndices()) {
             Vector3d p = Vector3d.Zero, q = Vector3d.Zero, w = Vector3d.Zero;
             m.GetTriVertices(t, ref p, ref q, ref w);
             TriangleQualityStatistics.Measure(p, q, w, out double minA, out double maxA, out double _, out double _, out double _);
             if (!(minA < 5)) continue;
+            bool acute = InAcuteConstrainedSector(m, cons, t);
+            if (acute) ++sAcute;
             Index3i tv = m.GetTriangle(t), te = m.GetTriEdges(t);
             bool e = cons != null && (cons.HasEdgeConstraint(te.a) || cons.HasEdgeConstraint(te.b) || cons.HasEdgeConstraint(te.c));
             bool v = cons != null && (cons.HasVertexConstraint(tv.a) || cons.HasVertexConstraint(tv.b) || cons.HasVertexConstraint(tv.c));
@@ -308,6 +345,7 @@ static class Program
                 if (fix) ++hFix; else if (improve) ++hImprove; else ++hNone;
                 if (shortL < 0.66 * target) {
                     string bl = r.BlockerOf(shortE);
+                    if (acute) ++sAcuteDue;
                     blockers[bl] = blockers.TryGetValue(bl, out int bc) ? bc + 1 : 1;
                 }
                 if (longL > 1.33 * target) ++hSplitDue;
@@ -323,9 +361,45 @@ static class Program
         Console.WriteLine("{\"variant\":\"" + variant + "\",\"factor\":" + D(factor) + ",\"in_triangles\":" + input.TriangleCount + ",\"triangles\":" + m.TriangleCount
             + ",\"in_below5\":" + Below(input, 5) + ",\"ops\":" + L(r.AfterOps) + ",\"smooth\":" + L(r.AfterSmooth) + ",\"project\":" + L(r.AfterProject)
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
-            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
-            + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + "}");
+            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"s_acute\":" + sAcute + ",\"s_acute_due\":" + sAcuteDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
+            + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + ",\"post_ms\":" + D(postMs)
+            + (post != null ? ",\"post\":\"" + post.Status + "\",\"post_flips\":" + post.Flips + ",\"post_collapses\":" + post.Collapses + ",\"post_splits\":" + post.Splits + ",\"post_relocations\":" + post.Relocations : "") + "}");
         return 0;
+    }
+
+    // Step 1b: does a corner of the survivor t below 5 degrees lie in a sector of less than 5 degrees between two constrained (or boundary) edges at its vertex,
+    // a sector no edge operation can widen without relaxing the constraints? The sector is the fan of triangles around the vertex between the nearest constrained
+    // edges on both sides of the corner; its angle is the sum of the corners of the fan. A vertex with no constrained edge on a side has no sector
+    static bool InAcuteConstrainedSector(DMesh3 m, MeshConstraints cons, int t)
+    {
+        if (cons == null) return false;
+        bool constrained(int e) => m.IsBoundaryEdge(e) || (cons.HasEdgeConstraint(e) && !cons.GetEdgeConstraint(e).IsUnconstrained);
+        // walks from t across the edge [v, other] (and the next ones) until a constrained edge; adds the corners at v of the triangles entered
+        bool walk(int v, int start, ref double sum)
+        {
+            int cur = t, other = start;
+            Vector3d pv = m.GetVertex(v);
+            for (int guard = 0; guard < 100000; ++guard) {
+                int e = m.FindEdge(v, other);
+                if (constrained(e)) return true;
+                Index2i et = m.GetEdgeT(e);
+                int next = et.a == cur ? et.b : et.a;
+                if (next == t || next == DMesh3.InvalidID) return false;
+                int third = IndexUtil.find_tri_other_vtx(v, other, m.GetTriangle(next));
+                sum += Vector3d.AngleD((m.GetVertex(other) - pv).Normalized, (m.GetVertex(third) - pv).Normalized);
+                cur = next; other = third;
+            }
+            return false;
+        }
+        Index3i tv = m.GetTriangle(t);
+        for (int c = 0; c < 3; ++c) {
+            int v = tv[c], o1 = tv[(c + 1) % 3], o2 = tv[(c + 2) % 3];
+            Vector3d pv = m.GetVertex(v);
+            double sum = Vector3d.AngleD((m.GetVertex(o1) - pv).Normalized, (m.GetVertex(o2) - pv).Normalized);
+            if (sum >= 5) continue;
+            if (walk(v, o1, ref sum) && walk(v, o2, ref sum) && sum < 5) return true;
+        }
+        return false;
     }
 
     static int Ours(string[] a)

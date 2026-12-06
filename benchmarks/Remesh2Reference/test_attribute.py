@@ -14,6 +14,19 @@ class PhasesTest(unittest.TestCase):
         j = {"in_below5": 0, "ops": [0, 0], "smooth": [0, 0], "project": [0, 0]}
         self.assertEqual(attribute.phases(j), ({"ops": 0, "smooth": 0, "project": 0}, {"ops": 0, "smooth": 0, "project": 0}))
 
+    def test_analyse_with_post_rows(self):
+        import os, tempfile
+        base = {"variant": "safe", "factor": 1.0, "in_below5": 2, "ops": [3], "smooth": [3], "project": [3], "splits": [1], "collapses": [1], "flips": [1],
+                "p01": 5.0, "below05": 4, "below5": 50, "not_clean": "", "ms": 1000.0, "s_acute": 3, "s_acute_due": 2, "blockers": {"vertex_both_pinned": 7, "lost_side_edge": 2}, "h_collapse_due": 9}
+        post = dict(base, variant="safe+qp", p01=11.0, below5=20, post="Improved", post_ms=500.0, post_flips=1, post_collapses=2, post_splits=3, post_relocations=4)
+        del post["s_acute"], post["s_acute_due"], post["blockers"]
+        with tempfile.TemporaryDirectory() as d:
+            attribute.analyse([base, post], os.path.join(d, "a.md"))
+            text = open(os.path.join(d, "a.md")).read()
+        self.assertIn("| safe | 1 x | 50 | 3 | 2 |", text)
+        self.assertIn("| safe+qp | 1 x | 1 | 0.50 | 1 / 2 / 3 / 4 |", text)
+        self.assertIn("vertex_both_pinned", text)
+
 
 if __name__ == "__main__":
     unittest.main()
