@@ -14,6 +14,7 @@ namespace G3Demos.Demos
         public string Method = "exact";         // exact | heat | intrinsic-heat
         public double SeedFraction = 0.0;       // 0..1 vertex index fraction for source
         public double TargetFraction = 0.48;    // 0..1 vertex index fraction for path target
+        public int WindowsPerVertex = 0;        // exact method: MaxWindows = this x vertex count (0 = library default, 64 per vertex)
         public int Isolines = 12;               // 0 = smooth gradient, else dark contour bands
         public bool ShowPath = true;
         public bool ShowBezier = false;
@@ -92,6 +93,8 @@ namespace G3Demos.Demos
             try {
                 if (p.Method == "exact") {
                     poly = new PolyhedralGeodesicDistance(mesh);
+                    if (p.WindowsPerVertex > 0)
+                        poly.MaxWindows = (long)p.WindowsPerVertex * mesh.VertexCount;
                     PolyhedralGeodesicStatus st = poly.Compute(new[] { seedVid });
                     statusText = st.ToString();
                     ok = st == PolyhedralGeodesicStatus.Ok || st == PolyhedralGeodesicStatus.PartiallyReached;
@@ -125,6 +128,10 @@ namespace G3Demos.Demos
                 .Add("time", $"{ms} ms");
             if (poly != null)
                 dg.Add("windows / unreached", $"{poly.Windows} / {poly.UnreachedVertices}");
+            if (poly != null)
+                dg.Add("MaxWindows", p.WindowsPerVertex > 0 ? $"{p.WindowsPerVertex} per vertex = {poly.MaxWindows}" : "library default (64 per vertex)");
+            if (poly != null && statusText == nameof(PolyhedralGeodesicStatus.WindowLimit))
+                dg.Add("hint", "the window budget ran out: a larger MaxWindows (windows per vertex) lets the run finish", RowState.Warn);
             if (refineRes != null)
                 dg.Add("intrinsic refinement", $"{refineRes.Status}, +{refineRes.InsertedVertices} verts");
             res.Groups.Add(dg);
