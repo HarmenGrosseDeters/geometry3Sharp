@@ -9,6 +9,7 @@ phase of the pass, or the last phase of the previous pass; the input's count bef
 """
 import argparse, csv, json, os, re, statistics, subprocess, sys
 
+BLOCKERS = ["edge_fully_constrained", "edge_cannot_collapse", "vertex_constraints", "flat", "flip_or_invalid", "turns_from_ring", "feature_fold", "other", "not_an_edge"]
 VARIANTS = ["default", "safe", "si", "flips_off", "collapses_off", "splits_off", "smooth_off", "project_off", "cotan", "meanvalue",
             "q0.2", "q0.3", "q0.4", "cotan+q0.2", "smooth0.25", "smooth1", "safe+cotan"]
 
@@ -98,6 +99,51 @@ def analyse(rows, path, inv_rows=()):
                      f"{med([r['below5'] for r in rs]):.0f} | {med([r['ms'] for r in rs]) / 1000:.2f} | {cr[0]:.0f} / {cr[1]:.0f} / {cr[2]:.0f} | {rm[0]:.0f} / {rm[1]:.0f} / {rm[2]:.0f} | "
                      f"{ops[0]:.0f} / {ops[1]:.0f} / {ops[2]:.0f} |")
         L.append("")
+    L += ["## The triangles below 5 degrees that are left", "",
+          "Per variant, medians over the meshes: all of them, those touching a constrained edge, those touching a constrained vertex, those touching neither, and those whose "
+          "are triangles of the input itself (their three vertices bit-equal to the input's at the same ids, and the input has a triangle on those ids).", "",
+          "| variant | target | below 5 | at a constrained edge | at a constrained vertex | unconstrained | inherited from the input |", "|---|---|---|---|---|---|---|"]
+    for v in dict.fromkeys(r["variant"] for r in rows):
+        for factor in (1.0, 2.0):
+            rs = [r for r in rows if r["variant"] == v and r["factor"] == factor and "s_edge" in r]
+            if rs:
+                L.append(f"| {v} | {factor:g} x | {med([r['below5'] for r in rs]):.0f} | {med([r['s_edge'] for r in rs]):.0f} | {med([r['s_vertex'] for r in rs]):.0f} | "
+                         f"{med([r['s_none'] for r in rs]):.0f} | {med([r['s_original'] for r in rs]):.0f} |")
+    L.append("")
+    L += ["## Caps and needles among the survivors", "",
+          "Medians over the meshes of the triangles below 5 degrees that are left: caps (an angle above 170 degrees) and of them those whose longest edge is constrained; "
+          "needles (the other ones) and of them those whose longest edge, and those whose shortest edge, is constrained.", "",
+          "| variant | target | caps | cap, longest edge constrained | needles | needle, longest constrained | needle, shortest constrained |", "|---|---|---|---|---|---|---|"]
+    for v in dict.fromkeys(r["variant"] for r in rows):
+        for factor in (1.0, 2.0):
+            rs = [r for r in rows if r["variant"] == v and r["factor"] == factor and "c_cap" in r]
+            if rs:
+                L.append(f"| {v} | {factor:g} x | {med([r['c_cap'] for r in rs]):.0f} | {med([r['c_cap_long'] for r in rs]):.0f} | {med([r['c_needle'] for r in rs]):.0f} | "
+                         f"{med([r['c_needle_long'] for r in rs]):.0f} | {med([r['c_needle_short'] for r in rs]):.0f} |")
+    L.append("")
+    L += ["## Headroom of a flip, and operations that are due, among the survivors", "",
+          "Medians over the meshes of the triangles below 5 degrees that are left: for how many a flip of one of their unconstrained interior edges lifts the pair's smaller minimum "
+          "angle to 5 degrees (fix), raises it without reaching 5 (improve), or nothing helps (none; a flip that inverts a triangle is not counted); and how many have an edge "
+          "above the split length (1.33 x the target) or below the collapse length (0.66 x the target) at the end of the 20 passes.", "",
+          "| variant | target | survivors | flip fixes | flip improves | flip no help | edge above split length | edge below collapse length |", "|---|---|---|---|---|---|---|---|"]
+    for v in dict.fromkeys(r["variant"] for r in rows):
+        for factor in (1.0, 2.0):
+            rs = [r for r in rows if r["variant"] == v and r["factor"] == factor and "h_fix" in r]
+            if rs:
+                L.append(f"| {v} | {factor:g} x | {med([r['below5'] for r in rs]):.0f} | {med([r['h_fix'] for r in rs]):.0f} | {med([r['h_improve'] for r in rs]):.0f} | {med([r['h_none'] for r in rs]):.0f} | "
+                         f"{med([r['h_split_due'] for r in rs]):.0f} | {med([r['h_collapse_due'] for r in rs]):.0f} |")
+    L.append("")
+    L += ["## Why the short edge of a survivor is not collapsed", "",
+          "Medians over the meshes of the survivors (triangles below 5 degrees) whose shortest edge is below the collapse length (0.66 x the target), by the first refusal of the collapse "
+          "decision of `Remesher.ProcessEdge` replayed on the final mesh (edge_fully_constrained, edge_cannot_collapse, vertex_constraints, flat, flip_or_invalid, turns_from_ring, "
+          "feature_fold; other: the intersection test, the link condition, or a collapse that would go through).", "",
+          "| variant | target | due | " + " | ".join(BLOCKERS) + " |", "|---|---|---|" + "---|" * len(BLOCKERS)]
+    for v in dict.fromkeys(r["variant"] for r in rows):
+        for factor in (1.0, 2.0):
+            rs = [r for r in rows if r["variant"] == v and r["factor"] == factor and "blockers" in r]
+            if rs:
+                L.append(f"| {v} | {factor:g} x | {med([r['h_collapse_due'] for r in rs]):.0f} | " + " | ".join(f"{med([r['blockers'].get(b, 0) for r in rs]):.0f}" for b in BLOCKERS) + " |")
+    L.append("")
     if inv_rows:
         L += ["## Share of RejectInvertingPasses in the time of the 20 passes", "",
               "Time with the guard on against off (no counters; minimum of 3 runs, 1 for the safe path): share = 1 - off / on, per mesh; median over the meshes (min to max).", "",

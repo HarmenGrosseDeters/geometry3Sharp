@@ -41,6 +41,57 @@ namespace geometry3Sharp.Tests
         /// <summary> candidates the union cover took to the exact clips of their chart, and the ones the box prefilter rejected before (the last coverage test) </summary>
         public int UnionCandidatesClipped, UnionCandidatesFiltered;
 
+        // ---------------------------------------------------------------- diagnosis of the triangles that stay uncovered (#1712)
+
+        /// <summary> for diagnosis, default off: the coverage test records the triangles it leaves uncovered (at most UncoveredRecordMax) in UncoveredTriangles; nothing else changes </summary>
+        public bool RecordUncovered;
+        public const int UncoveredRecordMax = 20, UncoveredNearestMax = 6;
+        /// <summary> the triangles of the last coverage test that stayed uncovered, when RecordUncovered is set </summary>
+        public readonly List<UncoveredTriangleInfo> UncoveredTriangles = new List<UncoveredTriangleInfo>();
+
+        /// <summary> an uncovered triangle: the clause (C5, which mesh against which), its index in the list of that mesh's triangles, corners as doubles (approximations of the exact corners, relative error below 2^-50), area, the candidates the grid gave and the nearest ones </summary>
+        public sealed class UncoveredTriangleInfo
+        {
+            public string Clause { get; set; }
+            public int Index { get; set; }
+            public int Candidates { get; set; }
+            public double Area { get; set; }
+            public double[][] Corners { get; set; }
+            public List<CandidateInfo> Nearest { get; set; }
+        }
+
+        /// <summary> a triangle of the other mesh near an uncovered one: its index, corners, the distance of each corner of the uncovered triangle to it, and of the centroid (Delta is the bound that covers) </summary>
+        public sealed class CandidateInfo
+        {
+            public int Index { get; set; }
+            public double[][] Corners { get; set; }
+            public double[] CornerDistances { get; set; }
+            public double CentroidDistance { get; set; }
+        }
+
+        static double[] Dbl(Vector3d v) => new[] { v.x, v.y, v.z };
+
+        void RecordUncoveredTriangle(string fromName, string toName, int index, Q[][] tri, List<int> cand, TriApprox[] toApprox)
+        {
+            var pts = new Vector3d[3]; bool ok = true;
+            for (int k = 0; k < 3; ++k) ok &= ApproxPoint(tri[k], out pts[k]);
+            if (!ok) { UncoveredTriangles.Add(new UncoveredTriangleInfo { Clause = $"C5 ({fromName} against {toName})", Index = index, Candidates = cand.Count, Area = double.NaN, Corners = new double[0][], Nearest = new List<CandidateInfo>() }); return; }
+            Vector3d centre = (pts[0] + pts[1] + pts[2]) / 3.0;
+            var near = new List<CandidateInfo>();
+            foreach (int j in cand) {
+                TriApprox ta = toApprox[j];
+                if (!ta.Ok) continue;
+                near.Add(new CandidateInfo {
+                    Index = j, Corners = new[] { Dbl(ta.A), Dbl(ta.B), Dbl(ta.C) },
+                    CornerDistances = pts.Select(p => DistanceToTriangleApprox(p, ta.A, ta.B, ta.C)).ToArray(),
+                    CentroidDistance = DistanceToTriangleApprox(centre, ta.A, ta.B, ta.C) });
+            }
+            UncoveredTriangles.Add(new UncoveredTriangleInfo {
+                Clause = $"C5 ({fromName} against {toName})", Index = index, Candidates = cand.Count,
+                Area = 0.5 * (pts[1] - pts[0]).Cross(pts[2] - pts[0]).Length, Corners = pts.Select(Dbl).ToArray(),
+                Nearest = near.OrderBy(c => c.CentroidDistance).Take(UncoveredNearestMax).ToList() });
+        }
+
         // the charts of the exact triangles of the other mesh per (index, axis): they do not depend on the triangle being covered
         sealed class CandChart
         {

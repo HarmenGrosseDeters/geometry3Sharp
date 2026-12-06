@@ -11,6 +11,8 @@ name: Certify Thingi10K operations
 # The default inputs reproduce the sample of the note in which the four operations were found: the first 3 pairs per contact variant under 20000 triangles per model,
 # restricted to the variants where they were (ulp-shift, ulp-shift-few, mirror): 9 cases (9 models), 24 operations of the note plus the one that timed out (900 s).
 # self_count / pairs_count add the self-unions and the thingi-pairs pairs of the note's sample (20 each) for the complete table.
+# only_case / extra_args (#1712, the mirror union of model 591248): a single case of the plan, with extra arguments of the tool (clauses, split=N, ops=...), one run per ;-separated
+# set; empty (the defaults) keeps the run above. The log of a case that is not certified prints the counts of its row (uncovered, pieces, checker time) and the last 20 lines of stderr.
 on:
   workflow_dispatch:
     inputs:
@@ -35,6 +37,12 @@ on:
       timeout_s:
         description: 'Timeout per case in seconds (all three operations and the certificate)'
         default: '900'
+      only_case:
+        description: 'Only these cases of the plan (comma list of case names, eg contact-0001-mirror; empty: all; an unknown name fails the plan)'
+        default: ''
+      extra_args:
+        description: 'Arguments of the tool added to every case, one run per set, sets separated by ; (eg "ops=union clauses split=3;ops=union clauses split=5": clauses = the time of each clause on stderr, split=N = SplitDepth; empty: one run, no extra argument, as before). The rows of the first set are in rows.jsonl, of the others in rows-1.jsonl, ...'
+        default: ''
 
 permissions:
   contents: read
@@ -74,25 +82,36 @@ jobs:
           CONTACT: ${{ inputs.contact_count }}
           VARIANTS: ${{ inputs.contact_variants }}
           MAX_TRIS: ${{ inputs.max_tris }}
+          ONLY: ${{ inputs.only_case }}
         run: |
           S=scripts/benchmarks/BooleanComparison/data/certify_thingi.py
-          python3 $S plan cases.jsonl --self "$SELF" --pairs "$PAIRS" --contact "$CONTACT" --max-tris "$MAX_TRIS" --variants "$VARIANTS"
+          python3 $S plan cases.jsonl --self "$SELF" --pairs "$PAIRS" --contact "$CONTACT" --max-tris "$MAX_TRIS" --variants "$VARIANTS" --only-case "$ONLY"
           python3 $S fetch data cases.jsonl
       - name: Certify each case (union, intersection, difference)
         env:
           TIMEOUT: ${{ inputs.timeout_s }}
+          EXTRA: ${{ inputs.extra_args }}
         run: |
-          python3 scripts/benchmarks/BooleanComparison/data/certify_thingi.py run cases.jsonl data rows.jsonl --timeout "$TIMEOUT" --tool frozen/BooleanComparison.dll
+          # one run per set of extra arguments (none given: one run, no extra argument); the timeout is per case and per set
+          IFS=';' read -ra SETS <<< "${EXTRA:- }"
+          i=0
+          for set in "${SETS[@]}"; do
+            out=rows.jsonl; if [ "$i" -gt 0 ]; then out="rows-$i.jsonl"; fi
+            echo "::group::extra arguments: '$set' -> $out"
+            python3 scripts/benchmarks/BooleanComparison/data/certify_thingi.py run cases.jsonl data "$out" --timeout "$TIMEOUT" --tool frozen/BooleanComparison.dll --extra="$set"
+            echo "::endgroup::"
+            i=$((i+1))
+          done
       - name: Report
         if: always()
         run: |
           set -o pipefail
-          python3 scripts/benchmarks/BooleanComparison/data/certify_thingi.py summary rows.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/benchmarks/BooleanComparison/data/certify_thingi.py summary rows*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: certify-thingi
           path: |
-            rows.jsonl
+            rows*.jsonl
             report.md
             lib_sha.txt

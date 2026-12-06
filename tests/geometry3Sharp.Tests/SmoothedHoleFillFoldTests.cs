@@ -11,8 +11,8 @@ namespace geometry3Sharp.Tests
     /// <summary>#1507: SmoothedHoleFill (ConstrainToHoleInterior, SmoothAlpha = 1) must not fold over the seam or self-intersect.</summary>
     public class SmoothedHoleFillFoldTests
     {
-        // fill triangle count and total area of the clean first attempts, measured on master and with the fix
-        const int PinnedCornerTriangles = 364, PinnedCapTriangles = 1156;
+        // fill triangle count and total area of the clean first attempts (cap was 1156 before R42 stopped splitting 8 own chords)
+        const int PinnedCornerTriangles = 364, PinnedCapTriangles = 1140;
         const double PinnedCornerArea = 21.62314108599864, PinnedCapArea = 12.519208818219392;
 
         public static IEnumerable<object[]> InvarianceCases()

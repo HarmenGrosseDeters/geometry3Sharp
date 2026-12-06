@@ -1844,6 +1844,10 @@ namespace g3
                 int count = proxyBoxes[m].Count;
                 if (count < 2)
                     continue;
+                if (skip_self_pairs(m)) {
+                    SkippedSelfJoins++;
+                    continue;
+                }
                 if (SelfJoin) {
                     List<Index2i> tasks = proxyTrees[m].SelfPairTasks(SelfJoinTasks);
                     for (int t = 0; t < tasks.Count; ++t) {
