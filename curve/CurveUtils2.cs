@@ -295,8 +295,9 @@ namespace g3
                     continue;
                 }
 
-                // (a length of 0 would ask for int.MaxValue points on this edge; the input is not changed)
-                if (length == 0 && len > 0)
+                // (a length of +0 would ask for int.MaxValue points on this edge; the input is not changed. -0 gave int.MinValue
+                // steps, no split, and still does)
+                if (length == 0 && 1.0 / length > 0 && len > 0)
                     throw new ArgumentException("CurveUtils2.SplitToTargetLength: length must not be 0", nameof(length));
                 int steps = MathUtil.ToIntSaturating(Math.Ceiling(len / length));
                 for (int k = 1; k < steps; ++k) {

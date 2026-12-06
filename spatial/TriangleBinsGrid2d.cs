@@ -190,7 +190,8 @@ namespace g3
         /// <summary>
         /// the bins yi * bins_x + xi of the cells imin to imax that exist: as before for a triangle inside the bounds (and
         /// for one partly beside them, whose columns wrap into the neighbouring row, as they always did); the indices before
-        /// the first bin or past the last one, which threw or went into storage no query reads, are left out. In long, and
+        /// the first bin or past the last one, which threw or (the first one past, inside the storage's first block) went
+        /// into the list of bin 0 where a query found them, are left out. In long, and
         /// the rows and columns limited to those that can give an existing bin, so that a far triangle costs nothing.
         /// </summary>
         IEnumerable<int> bin_indices(Vector2i imin, Vector2i imax)

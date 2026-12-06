@@ -8,7 +8,10 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The hangs of the 2026-12 upstream audit (docs/ROBUSTNESS_SWEEP.md R59 to R63): each now ends, and ordinary input
-    /// gives what it gave before. The reproducers themselves are cases of RobustnessSweepTests.Audit.cs.
+    /// gives what it gave before. The reproducers themselves are cases of RobustnessSweepTests.Audit.cs. The tests here run
+    /// against the old library too (new-tests-on-base): none of them may grow without bound there, so the reproducers that
+    /// allocate until the memory is gone (a walk around a ring, a length of 0 for SplitToTargetLength) are the sweep cases
+    /// only, and the splitting of an edge is bounded by a graph that stops it (RunawayGraph).
     /// </summary>
     public class UpstreamAuditHangFixTests
     {
@@ -24,16 +27,26 @@ namespace geometry3Sharp.Tests
             return g;
         }
 
-        // ---- R59 DGraph2Util.WalkToNextNonRegularVtx ----
-
-        [Fact]
-        public void WalkToNextNonRegularVtx_Ring_EndsBackAtTheStart()
+        /// <summary> a graph whose edge splits end in an exception after a limit: a splitting that never ends fails here, not by the memory </summary>
+        sealed class RunawayGraph : DGraph2
         {
-            DGraph2 g = Ring(6);
-            List<int> path = null;
-            AssertFinishes(() => path = DGraph2Util.WalkToNextNonRegularVtx(g, 2, g.FindEdge(2, 3)), "the walk around a ring");
-            Assert.Equal(new[] { 2, 3, 4, 5, 0, 1, 2 }, path.ToArray());
+            int splits;
+            protected override int append_new_split_vertex(int a, int b)
+            {
+                if (++splits > 5000) throw new InvalidOperationException("the splitting does not end");
+                return base.append_new_split_vertex(a, b);
+            }
         }
+
+        static RunawayGraph RunawayRing(int n)
+        {
+            var g = new RunawayGraph();
+            for (int i = 0; i < n; ++i) g.AppendVertex(new Vector2d(Math.Cos(i * 2 * Math.PI / n), Math.Sin(i * 2 * Math.PI / n)));
+            for (int i = 0; i < n; ++i) g.AppendEdge(i, (i + 1) % n);
+            return g;
+        }
+
+        // ---- R59 DGraph2Util.WalkToNextNonRegularVtx (the ring: sweep case "ring of valence-2 vertices") ----
 
         [Fact]
         public void WalkToNextNonRegularVtx_ToAJunction_Unchanged()
@@ -96,7 +109,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SplitToMaxEdgeLength_EdgeOfOneUlp_IsLeft()
         {
-            var g = new DGraph2();
+            var g = new RunawayGraph();
             double x = 1e6, x1 = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1);
             g.AppendVertex(new Vector2d(x, 0)); g.AppendVertex(new Vector2d(x1, 0));
             g.AppendEdge(0, 1);
@@ -111,7 +124,7 @@ namespace geometry3Sharp.Tests
         [InlineData(double.NegativeInfinity)]
         public void SplitToMaxEdgeLength_NonPositiveLength_Throws(double len)
         {
-            DGraph2 g = Ring(4);
+            DGraph2 g = RunawayRing(4);
             bool threw = false;
             AssertFinishes(() => { try { new DGraph2Resampler(g).SplitToMaxEdgeLength(len); } catch (ArgumentException) { threw = true; } }, "SplitToMaxEdgeLength(" + len + ")");
             Assert.True(threw);
@@ -207,19 +220,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SplitToTargetLength_ZeroLength_Throws_EmptyPolygon_IsEmpty()
+        public void SplitToTargetLength_EmptyPolygon_IsEmpty_AndNothingToSplitIsAsBefore()
         {
             Polygon2d sq = Polygon2d.MakeRectangle(Vector2d.Zero, 1, 1);
-            bool threw = false;
-            AssertFinishes(() => { try { CurveUtils2.SplitToTargetLength(sq, 0); } catch (ArgumentException) { threw = true; } }, "SplitToTargetLength(0)");
-            Assert.True(threw);
             Assert.Equal(0, CurveUtils2.SplitToTargetLength(new Polygon2d(), 1).VertexCount);
             // nothing to split (one vertex, or coincident vertices) with length 0: returned as before
             Assert.Equal(1, CurveUtils2.SplitToTargetLength(new Polygon2d(new[] { new Vector2d(1, 2) }), 0).VertexCount);
             Assert.Equal(3, CurveUtils2.SplitToTargetLength(new Polygon2d(new[] { new Vector2d(1, 2), new Vector2d(1, 2), new Vector2d(1, 2) }), 0).VertexCount);
-            // a negative or NaN length was no hang and stays as it was: the polygon itself
+            // a negative, NaN or negative-zero length was no hang and stays as it was: the polygon itself (-0 gave no split,
+            // as steps = int.MinValue; only +0, int.MaxValue steps, is refused: the sweep case "length 0")
             Assert.Equal(4, CurveUtils2.SplitToTargetLength(sq, -1).VertexCount);
             Assert.Equal(4, CurveUtils2.SplitToTargetLength(sq, double.NaN).VertexCount);
+            Assert.Equal(4, CurveUtils2.SplitToTargetLength(sq, -0.0).VertexCount);
         }
 
         [Fact]
@@ -274,6 +286,26 @@ namespace geometry3Sharp.Tests
             var found = new HashSet<int>();
             grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0.45, 0.05, 0.5), found);
             Assert.Equal(new[] { 7 }, found.ToArray());
+        }
+
+        [Fact]
+        public void TriangleBinsGrid2d_TriangleAboveTheGrid_IsNotFoundByTheRangeQuery()
+        {
+            // 6 x 6 bins (cells of 0.25 with a margin of half a cell). The second triangle is in the top row of bins (y = 1.2)
+            // and reaches column 6 = bins_x, so its last index, 36, is one past the last bin: on master it went into the list of
+            // bin 0 (the storage's first block reads 0 there), and the query of the unit square returned it
+            var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
+            Vector2d a1 = new Vector2d(0.1, 0.1), b1 = new Vector2d(0.12, 0.1), c1 = new Vector2d(0.1, 0.12);
+            Vector2d a2 = new Vector2d(0.05, 1.2), b2 = new Vector2d(1.42, 1.2), c2 = new Vector2d(0.05, 1.22);
+            grid.InsertTriangle(1, ref a1, ref b1, ref c1);
+            grid.InsertTriangle(2, ref a2, ref b2, ref c2);
+            var found = new HashSet<int>();
+            grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
+            Assert.Equal(new[] { 1 }, found.ToArray());
+            grid.RemoveTriangle(2, ref a2, ref b2, ref c2);
+            found.Clear();
+            grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
+            Assert.Equal(new[] { 1 }, found.ToArray());
         }
 
         [Theory]
