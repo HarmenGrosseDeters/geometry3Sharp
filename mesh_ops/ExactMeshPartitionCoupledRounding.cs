@@ -1838,7 +1838,7 @@ namespace g3
             CoupledComplexState state,
             List<int> invShells, List<Index2i> crossingPairs, List<int> activeDegens, List<Index2i> blockerPairs)
         {
-            var seen = new HashSet<long>();
+            var seen = new HashSet<long>(EdgeKeyComparer.Instance);
             var pairs = new List<Index2i>(24);
             void AddPair(int a, int b)
             {
