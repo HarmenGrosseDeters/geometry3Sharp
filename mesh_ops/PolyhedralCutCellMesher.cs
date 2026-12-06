@@ -39,7 +39,7 @@ namespace g3
         Cancelled = 4,
         /// <summary>Output polyhedral complex failed exact topological, loop, manifold, or volume-conservation verification.</summary>
         TopologyError = 5,
-        /// <summary>Cell or face count exceeded <see cref="PolyhedralCutCellMesher.MaxCells"/> or <see cref="PolyhedralCutCellMesher.MaxFaces"/> during slicing.</summary>
+        /// <summary>Cell count, face count, custom plane count/bit-length, or slice face-visit budget exceeded during slicing.</summary>
         BudgetExceeded = 6
     }
 
@@ -62,8 +62,12 @@ namespace g3
     /// pinch not split by any cutting plane) cannot be represented as a single edge-manifold FV/VEM cell and is refused
     /// with <see cref="PolyhedralMesherStatus.TopologyError"/>. <see cref="OctreeMaxDepth"/> is capped at 10,
     /// <see cref="GridResolution"/> per axis at 1024 (at most 1,000,000 grid cells), live cells are bounded by
-    /// <see cref="MaxCells"/> (default 50,000), and live polygonal faces are bounded during slicing by
-    /// <see cref="MaxFaces"/> (default 120,000; both return <see cref="PolyhedralMesherStatus.BudgetExceeded"/> when exceeded).
+    /// <see cref="MaxCells"/> (default 50,000), live polygonal faces are bounded during slicing by
+    /// <see cref="MaxFaces"/> (default 120,000), and all slicing modes (<see cref="PolyhedralCutMode.UniformGrid"/>,
+    /// <see cref="PolyhedralCutMode.AdaptiveOctree"/>, and <see cref="PolyhedralCutMode.CustomPlanes"/>) share a
+    /// global bit-weighted slice face-visit budget of 2,000,000 (plus a 4,096 plane-count cap and 256-bit shifted
+    /// rational coordinate cap on <see cref="CustomPlanes"/>; exceeding any budget returns
+    /// <see cref="PolyhedralMesherStatus.BudgetExceeded"/>).
     /// </remarks>
     public sealed class PolyhedralCutCellMesher
     {
@@ -73,19 +77,20 @@ namespace g3
         /// <summary>Spatial cutting mode (default <see cref="PolyhedralCutMode.UniformGrid"/>).</summary>
         public PolyhedralCutMode CutMode { get; set; } = PolyhedralCutMode.UniformGrid;
 
-        /// <summary>Grid resolution <c>(Nx, Ny, Nz)</c> when <see cref="CutMode"/> is <see cref="PolyhedralCutMode.UniformGrid"/> (default <c>4x4x4</c>).</summary>
+        /// <summary>Grid resolution <c>(Nx, Ny, Nz)</c> when <see cref="CutMode"/> is <see cref="PolyhedralCutMode.UniformGrid"/> (default <c>4x4x4</c>). Slicing is also bounded by the global 2,000,000 face-visit budget.</summary>
         public Index3i GridResolution { get; set; } = new Index3i(4, 4, 4);
 
         /// <summary>Minimum uniform octree refinement depth when <see cref="CutMode"/> is <see cref="PolyhedralCutMode.AdaptiveOctree"/> (default <c>1</c>).</summary>
         public int OctreeMinDepth { get; set; } = 1;
 
-        /// <summary>Maximum adaptive octree refinement depth on interface/boundary cells (default <c>3</c>).</summary>
+        /// <summary>Maximum adaptive octree refinement depth on interface/boundary cells (default <c>3</c>). Slicing is also bounded by the global 2,000,000 face-visit budget.</summary>
         public int OctreeMaxDepth { get; set; } = 3;
 
         /// <summary>
         /// Exact rational cutting planes used when <see cref="CutMode"/> is <see cref="PolyhedralCutMode.CustomPlanes"/>.
-        /// Duplicate planes and planes outside the exact mesh bounds are skipped; passing more than 4,096 planes
-        /// or exceeding the global slice face-visit budget aborts cleanly with <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
+        /// Duplicate planes and planes on or outside the exact mesh bounds are skipped; passing more than 4,096 planes,
+        /// a plane whose shifted grid rational exceeds 256 bits, or exceeding the global 2,000,000 bit-weighted slice
+        /// face-visit budget aborts cleanly with <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
         /// </summary>
         public IReadOnlyList<RationalPlane> CustomPlanes { get; set; }
 
@@ -105,7 +110,13 @@ namespace g3
         /// <summary>Maximum number of entries accepted in <see cref="CustomPlanes"/> before returning <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.</summary>
         internal const int MaxCustomPlanes = 4096;
 
-        /// <summary>Default global cap on total face visits across all slicing planes before returning <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.</summary>
+        /// <summary>Maximum allowed bit length of numerator or denominator of a custom plane after shifting to the working grid.</summary>
+        internal const int MaxCustomPlaneBits = 256;
+
+        /// <summary>Maximum raw bit length of an untrusted custom plane numerator or denominator before grid shifting.</summary>
+        internal const int MaxRawCustomPlaneBits = 4096;
+
+        /// <summary>Default global cap on total bit-weighted face visits across all slicing modes before returning <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.</summary>
         internal const long DefaultMaxSliceFaceVisits = 2_000_000L;
 
         /// <summary>(Tests) Optional override for the slice face-visit cap (&gt; 0 to override <see cref="DefaultMaxSliceFaceVisits"/>).</summary>
@@ -135,7 +146,7 @@ namespace g3
         /// <summary>Optional cancellation token.</summary>
         public CancellationToken Cancellation { get; set; }
 
-        /// <summary>(Tests) Optional post-finalize hook to inject a corrupted mesh before the final verification gate.</summary>
+        /// <summary>(Tests) Optional post-finalize hook to inject a corrupted mesh or trigger late cancellation before the final verification gate.</summary>
         internal Func<PolyhedralMesh3, PolyhedralMesh3> PostFinalizeHookForTest;
 
         /// <summary>Execution status of the last <see cref="Compute"/> call.</summary>
@@ -375,6 +386,11 @@ namespace g3
                         if (Cancellation.IsCancellationRequested)
                             return Fail(PolyhedralMesherStatus.Cancelled, "operation was cancelled");
                         RationalPlane rp = CustomPlanes[pi];
+                        int rawBits = Math.Max(BigIntegerBitLength(rp.Numerator), BigIntegerBitLength(rp.Denominator));
+                        if (rawBits > MaxRawCustomPlaneBits) {
+                            return Fail(PolyhedralMesherStatus.BudgetExceeded,
+                                "CustomPlanes plane bit length exceeds maximum raw limit (4096).");
+                        }
                         ExactRational shifted = WorldRationalToGrid(rp.Numerator, rp.Denominator, state.ScaleExponent);
                         ExactRational boxMin = rp.Axis == 0 ? rootBox.MinX : (rp.Axis == 1 ? rootBox.MinY : rootBox.MinZ);
                         ExactRational boxMax = rp.Axis == 0 ? rootBox.MaxX : (rp.Axis == 1 ? rootBox.MaxY : rootBox.MaxZ);
@@ -382,6 +398,11 @@ namespace g3
                             continue;
                         if (!seenPlanes.Add(new CustomPlaneKey(rp.Axis, shifted)))
                             continue;
+                        int shiftedBits = Math.Max(BigIntegerBitLength(shifted.Num), BigIntegerBitLength(shifted.Den));
+                        if (shiftedBits > MaxCustomPlaneBits) {
+                            return Fail(PolyhedralMesherStatus.BudgetExceeded,
+                                "CustomPlanes shifted plane bit length exceeds maximum allowed (256).");
+                        }
                         SliceCellsExact(state, null, null, rp.Axis, shifted.Num, shifted.Den, MaxCells, out _, out _, out bool budgetExceeded);
                         if (budgetExceeded) {
                             return Fail(PolyhedralMesherStatus.BudgetExceeded,
@@ -926,7 +947,7 @@ namespace g3
             return result;
         }
 
-        static bool VerifyExactMaterialVolumesConserved(
+        internal static bool VerifyExactMaterialVolumesConserved(
             List<int> expectedMatIds,
             Dictionary<int, ExactRational> expectedMatVol6,
             PolyhedralMesh3 mesh,
@@ -1002,11 +1023,14 @@ namespace g3
                     if (az.Sign != 0) cellAzTerms.Add(rev ? (ExactRational.Zero - az) : az);
                 }
                 ExactRational indepVol6 = ExactRational.Sum(cellVolTerms);
+                // Defence in depth (K6): FinalizeMesh already rejects zero/negative-volume shells, so c.ExactVol6.Sign <= 0
+                // is an invariant backstop alongside the independent per-cell 6*V match.
                 if (c.ExactVol6.Sign <= 0 || !indepVol6.Equals(c.ExactVol6)) {
                     error = "Independent exact per-cell 6*V volume mismatch.";
                     return false;
                 }
-                // Divergence-theorem closure (sum_f 2*A_f == 0): guarantees 6*V is invariant under any reference-point shift.
+                // Defence in depth (K5): divergence-theorem closure (sum_f 2*A_f == 0) certifies 6*V is invariant under
+                // any reference-point shift; an unclosed cell (e.g. a dropped D=0 face) is also caught by NonManifoldCellEdgeCount.
                 if (ExactRational.Sum(cellAxTerms).Sign != 0 ||
                     ExactRational.Sum(cellAyTerms).Sign != 0 ||
                     ExactRational.Sum(cellAzTerms).Sign != 0) {
@@ -1038,6 +1062,18 @@ namespace g3
         // ---------------------------------------------------------------------------
         // Step 1: Exact initialization from ExactMeshPartition.Complex
         // ---------------------------------------------------------------------------
+
+        internal static PolyhedralMesh3 FinalizePartitionForTest(
+            ExactMeshPartition part, int maxCells, CancellationToken cancellation,
+            out PolyhedralMesherStatus failStatus, out string error)
+        {
+            SliceState st = InitFromPartition(part, out error);
+            if (st == null) {
+                failStatus = PolyhedralMesherStatus.PartitionFailed;
+                return null;
+            }
+            return FinalizeMesh(st, maxCells, cancellation, out failStatus, out error);
+        }
 
         static SliceState InitFromPartition(ExactMeshPartition part, out string error)
         {
@@ -1162,6 +1198,32 @@ namespace g3
             if (scaleExp >= 0)
                 return ExactRational.Create(num, den << scaleExp);
             return ExactRational.Create(num << (-scaleExp), den);
+        }
+
+        internal static int BigIntegerBitLength(BigInteger value)
+        {
+            if (value.IsZero)
+                return 0;
+            byte[] bytes = BigInteger.Abs(value).ToByteArray();
+            int hi = bytes.Length - 1;
+            while (hi > 0 && bytes[hi] == 0)
+                hi--;
+            int top = 0;
+            byte b = bytes[hi];
+            while (b != 0) {
+                b >>= 1;
+                top++;
+            }
+            return (hi << 3) + top;
+        }
+
+        internal static long ComputePlaneVisitWeight(BigInteger planeNum, BigInteger planeDen)
+        {
+            int bits = Math.Max(BigIntegerBitLength(planeNum), BigIntegerBitLength(planeDen));
+            if (bits <= 64)
+                return 1L;
+            long excess = Math.Min(bits - 64, 65536);
+            return 1L + ((excess * excess + 1023L) >> 10);
         }
 
         static ExactBox3 ComputeExactBounds(List<ExactPoint3> verts)
@@ -1312,12 +1374,14 @@ namespace g3
                 }
                 candidateFaces.Sort();
             }
-            if (st.MaxSliceFaceVisits > 0 && st.SliceFaceVisitCount + candidateFaces.Count > st.MaxSliceFaceVisits) {
+            long visitWeight = ComputePlaneVisitWeight(planeNum, planeDen);
+            long weightedVisits = (long)candidateFaces.Count * visitWeight;
+            if (st.MaxSliceFaceVisits > 0 && st.SliceFaceVisitCount + weightedVisits > st.MaxSliceFaceVisits) {
                 st.ExceededMaxSliceFaceVisits = true;
                 budgetExceeded = true;
                 return splits;
             }
-            st.SliceFaceVisitCount += candidateFaces.Count;
+            st.SliceFaceVisitCount += weightedVisits;
 
             // Step 1: Classify and split straddling polygonal faces locally.
             var touchedFaces = new List<int>(candidateFaces.Count + 16);

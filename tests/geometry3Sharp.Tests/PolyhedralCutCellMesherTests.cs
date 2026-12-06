@@ -2279,5 +2279,189 @@ namespace geometry3Sharp.Tests
             Assert.False(cStrict.IsConvex);
             Assert.True(cStrict.IsStarShaped);
         }
+
+        [Fact]
+        public void CustomPlanes_HighBitLengthPlanes_RefusedAndWeightedFast()
+        {
+            // B2 killer: untrusted high-bit-length rational planes (e.g. FromDouble(axis, 1e-300) ~1000-bit dyadics
+            // or huge BigInteger denominators) must be rejected quickly with BudgetExceeded instead of blowing past
+            // the 20 s work bound, and medium-bit planes within MaxCustomPlaneBits (256) must be bit-weighted.
+            DMesh3 ico3 = MakeIcosphere(Vector3d.Zero, 1.0, 3);
+            var part = new ExactMeshPartition(new[] { ico3 });
+            Assert.True(part.Compute(), part.Error);
+
+            // 1. 36 planes FromDouble(axis, (i+1)*1e-300) (~1000-bit dyadics): must fail fast with BudgetExceeded.
+            var tinyPlanes = new List<RationalPlane>(36);
+            for (int axis = 0; axis < 3; ++axis)
+                for (int i = 0; i < 12; ++i)
+                    tinyPlanes.Add(RationalPlane.FromDouble(axis, (i + 1) * 1e-300));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var tinyMesher = new PolyhedralCutCellMesher(part) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = tinyPlanes
+            };
+            Assert.False(tinyMesher.Compute());
+            sw.Stop();
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, tinyMesher.Status);
+            Assert.Contains("bit length", tinyMesher.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.True(sw.Elapsed.TotalSeconds < 2.0, $"tiny-offset plane rejection took {sw.Elapsed.TotalSeconds:F2} s");
+
+            // 2. Huge raw BigInteger plane (> MaxRawCustomPlaneBits = 4096) rejected before GCD/shifting.
+            var hugeMesher = new PolyhedralCutCellMesher(part) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, BigInteger.One, BigInteger.One << 5000) }
+            };
+            Assert.False(hugeMesher.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, hugeMesher.Status);
+            Assert.Contains("bit length", hugeMesher.Error, StringComparison.OrdinalIgnoreCase);
+
+            // 3. 36 planes right at the 256-bit cap (12 per axis, 255-bit denominators) on Icosphere(3):
+            //    bit-weighted visits bound total work well under 5 s.
+            var atCapPlanes = new List<RationalPlane>(36);
+            BigInteger den254 = BigInteger.One << 254;
+            for (int axis = 0; axis < 3; ++axis)
+                for (int i = 1; i <= 12; ++i)
+                    atCapPlanes.Add(new RationalPlane(axis, new BigInteger(i) * (BigInteger.One << 250) + 1, den254 + i));
+            sw.Restart();
+            var atCapMesher = new PolyhedralCutCellMesher(part) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = atCapPlanes
+            };
+            bool atCapOk = atCapMesher.Compute();
+            sw.Stop();
+            Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"255-bit planes took {sw.Elapsed.TotalSeconds:F2} s");
+            if (!atCapOk)
+                Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, atCapMesher.Status);
+
+            // 4. Medium-bit plane (128-bit shifted rational, within MaxCustomPlaneBits=256) on box [0,4]^3 succeeds
+            //    and records bit-weighted SliceFaceVisitCount > raw face count (6), killing unweighted visits.
+            DMesh3 box = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+            BigInteger den126 = BigInteger.One << 126;
+            var medPlane = new RationalPlane(0, (BigInteger.One << 127) + 1, den126); // 2 + 2^-126, strictly in (0,4)
+            var medMesher = new PolyhedralCutCellMesher(new[] { box }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { medPlane }
+            };
+            Assert.True(medMesher.Compute(), medMesher.Error);
+            Assert.Equal(2, medMesher.Result.CellCount);
+            Assert.True(medMesher.Metrics.SliceFaceVisitCount > 6L,
+                $"expected bit-weighted visits > 6 for 128-bit plane, got {medMesher.Metrics.SliceFaceVisitCount}");
+        }
+
+        [Fact]
+        public void CustomPlanes_BoundaryPlanesAndExactVisitCap_KillK12AndK14()
+        {
+            DMesh3 box = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+
+            // K12 killer: exact boundary planes x = 0 and x = 4 must be skipped with 0 face visits.
+            var bndMesher = new PolyhedralCutCellMesher(new[] { box }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] {
+                    new RationalPlane(0, 0, 1),
+                    new RationalPlane(0, 4, 1)
+                }
+            };
+            Assert.True(bndMesher.Compute(), bndMesher.Error);
+            Assert.Equal(1, bndMesher.Result.CellCount);
+            Assert.Equal(0L, bndMesher.Metrics.SliceFaceVisitCount);
+
+            // K14 killer (> -> >= at SliceCellsExact visit cap): x = 2 on [0,4]^3 takes exactly 6 face visits.
+            // Setting MaxSliceFaceVisitsForTest == 6 must succeed; 5 must return BudgetExceeded.
+            var exactCap = new PolyhedralCutCellMesher(new[] { box }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, 2, 1) },
+                MaxSliceFaceVisitsForTest = 6
+            };
+            Assert.True(exactCap.Compute(), exactCap.Error);
+            Assert.Equal(2, exactCap.Result.CellCount);
+            Assert.Equal(6L, exactCap.Metrics.SliceFaceVisitCount);
+
+            var underCap = new PolyhedralCutCellMesher(new[] { box }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, 2, 1) },
+                MaxSliceFaceVisitsForTest = 5
+            };
+            Assert.False(underCap.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, underCap.Status);
+            Assert.Contains("face-visit", underCap.Error, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void CustomPlanes_DefaultFaceVisitBudget_ReachedWithoutOverride_KillsK13()
+        {
+            // K13 killer: reach DefaultMaxSliceFaceVisits (2,000,000) with default settings (no MaxSliceFaceVisitsForTest).
+            DMesh3 box = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+            var planes = new List<RationalPlane>(PolyhedralCutCellMesher.MaxCustomPlanes);
+            for (int i = 1; i <= PolyhedralCutCellMesher.MaxCustomPlanes; ++i)
+                planes.Add(new RationalPlane(0, i, 1025)); // 4096 distinct planes strictly inside (0, 4)
+
+            var mesher = new PolyhedralCutCellMesher(new[] { box }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = planes
+            };
+            Assert.False(mesher.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, mesher.Status);
+            Assert.Contains("face-visit", mesher.Error, StringComparison.OrdinalIgnoreCase);
+            Assert.Null(mesher.Result);
+        }
+
+        [Fact]
+        public void LateCancellation_DuringFinalizeMetricsAndVolumeAudit_ReturnsCancelled()
+        {
+            // K15 killer: cancel after slicing completes to exercise late cancellation in FinalizeMesh,
+            // ComputeMetricsInternal / CountExactHangingNodes, and VerifyExactMaterialVolumesConserved.
+            DMesh3 box = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+
+            // 1. Direct late cancellation inside FinalizeMesh.
+            var part = new ExactMeshPartition(new[] { box });
+            Assert.True(part.Compute(), part.Error);
+            using (var ctsFin = new CancellationTokenSource()) {
+                ctsFin.Cancel();
+                PolyhedralMesh3 finRes = PolyhedralCutCellMesher.FinalizePartitionForTest(
+                    part, 50000, ctsFin.Token, out PolyhedralMesherStatus finStatus, out _);
+                Assert.Null(finRes);
+                Assert.Equal(PolyhedralMesherStatus.Cancelled, finStatus);
+            }
+
+            // 2. Cancel inside PostFinalizeHookForTest (before ComputeMetricsInternal and VerifyExactMaterialVolumesConserved).
+            PolyhedralMesh3 capturedMesh = null;
+            using (var ctsPost = new CancellationTokenSource()) {
+                var mPost = new PolyhedralCutCellMesher(new[] { box }) {
+                    CutMode = PolyhedralCutMode.CustomPlanes,
+                    CustomPlanes = new[] { new RationalPlane(0, 2, 1) },
+                    Cancellation = ctsPost.Token,
+                    PostFinalizeHookForTest = mesh => {
+                        capturedMesh = mesh;
+                        ctsPost.Cancel();
+                        return mesh;
+                    }
+                };
+                Assert.False(mPost.Compute());
+                Assert.Equal(PolyhedralMesherStatus.Cancelled, mPost.Status);
+                Assert.Null(mPost.Result);
+            }
+            Assert.NotNull(capturedMesh);
+
+            // 3. Direct cancellation checks on VerifyExactMaterialVolumesConserved and ComputeMetricsInternal.
+            using (var preCancelled = new CancellationTokenSource()) {
+                preCancelled.Cancel();
+                var matIds = new List<int> { 1 };
+                var matVol6 = new Dictionary<int, ExactRational> { [1] = ExactRational.FromInteger(384) };
+                bool okVol = PolyhedralCutCellMesher.VerifyExactMaterialVolumesConserved(
+                    matIds, matVol6, capturedMesh, preCancelled.Token, out bool volCancelled, out _);
+                Assert.False(okVol);
+                Assert.True(volCancelled);
+
+                PolyhedralMeshMetrics cancelledMetrics = capturedMesh.ComputeMetricsInternal(
+                    null, null, preCancelled.Token, out bool metricsCancelled);
+                Assert.Null(cancelledMetrics);
+                Assert.True(metricsCancelled);
+
+                int hangRes = capturedMesh.CountExactHangingNodes(
+                    new List<long> { 1L }, preCancelled.Token, out bool hangCancelled);
+                Assert.Equal(0, hangRes);
+                Assert.True(hangCancelled);
+            }
+        }
     }
 }

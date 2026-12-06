@@ -1028,7 +1028,7 @@ namespace g3
             return -1;
         }
 
-        int CountExactHangingNodes(List<long> edgeList, CancellationToken cancellation, out bool cancelled)
+        internal int CountExactHangingNodes(List<long> edgeList, CancellationToken cancellation, out bool cancelled)
         {
             cancelled = false;
             if (vertices.Length == 0 || edgeList.Count == 0)
