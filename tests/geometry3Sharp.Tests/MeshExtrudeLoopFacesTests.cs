@@ -16,7 +16,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MeshExtrudeLoop_PopulatesNewLoopEdges_AndComputesNormalsWhenMissing()
+        public void MeshExtrudeLoop_PopulatesNewLoopEdges_AndPreservesUpstreamAxisYWhenNoNormals()
         {
             DMesh3 m = OpenCylinderNoNormals(12);
             EdgeLoop top = new MeshBoundaryLoops(m).Loops
@@ -41,11 +41,9 @@ namespace geometry3Sharp.Tests
             Assert.True(extrude.NewLoop.CheckValidity(FailMode.ReturnOnly));
             Assert.Equal(ValidationStatus.Ok, MeshValidation.IsBoundaryLoop(m, extrude.NewLoop));
 
-            // Cylinder wall vertices have radial (horizontal) normals, NOT dummy AxisY (0, 1, 0).
-            foreach (Vector3f n in observedNormals) {
-                Assert.True(Math.Abs(n.y) < 1e-4f, $"expected radial normal, got dummy {n}");
-                Assert.True(Math.Abs(n.Length - 1.0f) < 1e-4f, $"expected unit normal, got {n}");
-            }
+            // Upstream passes Mesh.GetVertexNormal(vid) == Vector3f.AxisY when the mesh has no normals.
+            foreach (Vector3f n in observedNormals)
+                Assert.Equal(Vector3f.AxisY, n);
         }
 
         [Fact]

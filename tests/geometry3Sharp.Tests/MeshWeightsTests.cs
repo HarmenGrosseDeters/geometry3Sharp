@@ -171,15 +171,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void CoincidentAndNonFiniteNeighbors_ReturnFiniteWithoutNaN()
+        public void CoincidentAndNonFiniteNeighbors_ReturnFiniteAndKeepUpstreamSkip()
         {
             DMesh3 m = AsymmetricFan(1.0);
             Vector3d v0 = m.GetVertex(0);
 
-            // Coincident neighbor
+            // Coincident neighbor: MeanValueCentroid keeps skipping the coincident edge (like upstream),
+            // CotanCentroid aborts to v0, VoronoiArea skips degenerate triangles without NaN.
             DMesh3 coinc = new DMesh3(m);
             coinc.SetVertex(1, v0);
-            Assert.Equal(v0, MeshWeights.MeanValueCentroid(coinc, 0));
+            Vector3d mvcCoinc = MeshWeights.MeanValueCentroid(coinc, 0);
+            Assert.True(mvcCoinc.IsFinite);
+            Assert.True(mvcCoinc.Distance(v0) > 1e-2, "Expected coincident edge to be skipped as in upstream");
             Assert.Equal(v0, MeshWeights.CotanCentroid(coinc, 0));
             Assert.True(MathUtil.IsFinite(MeshWeights.VoronoiArea(coinc, 0)));
 
@@ -201,7 +204,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void VectorTanHalfAngle_AccurateForSmallAndNearPi_AndSafeForNonFinite()
+        public void VectorTanHalfAngle_AccurateForSmallAndNearPi_KeepsNonUnitUpstreamValues()
         {
             double smallTheta = 1e-10;
             Vector3d a = Vector3d.AxisX;
@@ -213,6 +216,14 @@ namespace geometry3Sharp.Tests
             Vector3d bNearPi = new Vector3d(Math.Cos(nearPi), Math.Sin(nearPi), 0);
             double gotNearPi = MeshWeights.VectorTanHalfAngle(a, bNearPi);
             Assert.True(Math.Abs(gotNearPi - Math.Tan(nearPi * 0.5)) / Math.Tan(nearPi * 0.5) < 1e-6);
+
+            // Non-unit inputs must keep the exact upstream Sqrt(Clamp((1 - dot)/(1 + dot), 0, MaxValue)) values.
+            Vector3d nuA = new Vector3d(0.5, 0.25, 0.0);
+            Vector3d nuB = new Vector3d(0.6, 0.1, 0.0);
+            double dot = nuA.Dot(nuB);
+            double expectedNu = Math.Sqrt(MathUtil.Clamp((1 - dot) / (1 + dot), 0, double.MaxValue));
+            Assert.Equal(expectedNu, MeshWeights.VectorTanHalfAngle(nuA, nuB));
+            Assert.Equal(1.0, MeshWeights.VectorTanHalfAngle(Vector3d.AxisX, Vector3d.Zero));
 
             Assert.True(MathUtil.IsFinite(MeshWeights.VectorTanHalfAngle(a, -a)));
             Assert.Equal(0.0, MeshWeights.VectorTanHalfAngle(new Vector3d(double.NaN, 0, 0), a));

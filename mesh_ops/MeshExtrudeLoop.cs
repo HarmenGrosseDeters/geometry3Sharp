@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Diagnostics;
 
 namespace g3
@@ -62,12 +62,11 @@ namespace g3
             }
 
             // compute offset positions first so an exception in PositionF leaves Mesh unmodified
-            bool hasNormals = Mesh.HasVertexNormals;
             Vector3d[] newPositions = new Vector3d[NV];
             for (int i = 0; i < NV; ++i) {
                 int vid = Loop.Vertices[i];
                 Vector3d v = Mesh.GetVertex(vid);
-                Vector3f n = hasNormals ? Mesh.GetVertexNormal(vid) : (Vector3f)MeshNormals.QuickCompute(Mesh, vid);
+                Vector3f n = Mesh.GetVertexNormal(vid);
                 newPositions[i] = PositionF(v, n, i);
             }
 

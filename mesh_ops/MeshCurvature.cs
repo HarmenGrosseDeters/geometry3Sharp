@@ -37,8 +37,9 @@ namespace gs
     ///
     /// Scale: H scales with 1 / s and K with 1 / s^2 under a scale by s; scaling by a power of two gives the scaled
     /// values bit for bit, and a rotation or translation the same values up to rounding. Deterministic, O(n).
-    /// The existing MeshUtil.DiscreteGaussCurvature (the negative angle deficit, not divided by an area) and
-    /// MeshWeights.VoronoiArea (absolute thresholds, NaN at coincident vertices) are left as they are.
+    /// The existing MeshUtil.DiscreteGaussCurvature (the negative angle deficit, not divided by an area) is left
+    /// as it is; MeshWeights.VoronoiArea keeps its upstream formula at normal scale and falls back to scale-safe
+    /// finite handling at extreme scales or coincident/non-finite vertices.
     /// </summary>
     public class MeshCurvature
     {

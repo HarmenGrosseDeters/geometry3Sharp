@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace g3
@@ -41,15 +41,17 @@ namespace g3
 
         public virtual bool Smooth()
         {
-            if (Mesh == null || Loop == null || Loop.Vertices == null)
-                return false;
-            if (!MathUtil.IsFinite(Alpha) || Rounds < 0)
+            if (Mesh == null)
+                throw new InvalidOperationException("MeshLoopSmooth.Smooth: Mesh is null.");
+            if (Loop == null || Loop.Vertices == null)
+                throw new InvalidOperationException("MeshLoopSmooth.Smooth: Loop is null.");
+            if (!MathUtil.IsFinite(Alpha))
                 return false;
 
             int NV = Loop.Vertices.Length;
             for (int i = 0; i < NV; ++i) {
                 if (!Mesh.IsVertex(Loop.Vertices[i]))
-                    return false;
+                    throw new ArgumentOutOfRangeException(nameof(Loop), $"MeshLoopSmooth.Smooth: loop vertex {Loop.Vertices[i]} is not a valid vertex in Mesh.");
             }
             if (NV < 3)
                 return true;
@@ -62,7 +64,7 @@ namespace g3
 
             for (int round = 0; round < num_rounds; ++round) {
 
-                // compute (pure read of Mesh, disjoint writes to SmoothedPostions)
+                // compute
                 gParallel.ForEach(Interval1i.Range(NV), (i) => {
                     int vid = Loop.Vertices[(i + 1) % NV];
                     Vector3d prev = Mesh.GetVertex(Loop.Vertices[i]);
@@ -82,25 +84,22 @@ namespace g3
                         Vector3d halfNew = halfCur + a * (0.5 * dp + 0.5 * dn);
                         res = 2.0 * halfNew;
                     } else {
-                        Vector3d offset = 0.5 * (prev - cur) + 0.5 * (next - cur);
-                        res = cur + a * offset;
+                        Vector3d centroid = (prev + next) * 0.5;
+                        res = (1 - a) * cur + (a) * centroid;
                     }
                     SmoothedPostions[i] = res.IsFinite ? res : cur;
                 });
 
-                // bake serially so repeated vertices and non-thread-safe ProjectF delegates are race-free and deterministic
-                for (int i = 0; i < NV; ++i) {
+                // bake
+                gParallel.ForEach(Interval1i.Range(NV), (i) => {
                     int vid = Loop.Vertices[(i + 1) % NV];
                     Vector3d pos = SmoothedPostions[i];
 
-                    if (ProjectF != null && pos.IsFinite) {
-                        Vector3d proj = ProjectF(pos, vid);
-                        if (proj.IsFinite)
-                            pos = proj;
-                    }
+                    if (ProjectF != null)
+                        pos = ProjectF(pos, vid);
 
                     Mesh.SetVertex(vid, pos);
-                }
+                });
             }
 
             return true;

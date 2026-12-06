@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Stitch_MutatedShorterLoopAfterCorrespondences_ReturnsFalseCleanly()
+        public void Stitch_MutatedShorterLoopAfterCorrespondences_ThrowsWithoutModifyingMesh()
         {
             var (mesh, l0, l1) = TwoCollars(8, 12);
             var st = new MeshStitchLoops(mesh, l0, l1);
@@ -165,7 +165,7 @@ namespace geometry3Sharp.Tests
             // Replace Loop0 with a shorter loop so previously computed span indices [5, 7] are out of range.
             st.Loop0 = new EdgeLoop(mesh, l0.Vertices.Take(3).ToArray(), l0.Edges.Take(3).ToArray(), false);
             int triBefore = mesh.TriangleCount;
-            Assert.False(st.Stitch());
+            Assert.Throws<ArgumentOutOfRangeException>(() => st.Stitch());
             Assert.Equal(triBefore, mesh.TriangleCount);
         }
     }

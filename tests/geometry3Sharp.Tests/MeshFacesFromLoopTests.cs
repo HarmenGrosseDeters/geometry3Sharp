@@ -60,7 +60,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OpenMeshLoopAndInvalidSeed_NeverLeakInvalidTriangleIds()
+        public void OpenMeshLoopAndInvalidSeed_ValidatesSelectionAndThrowsOnInvalidSeed()
         {
             DMesh3 grid = Grid(10);
             var spatial = new DMeshAABBTree3(grid, true);
@@ -72,42 +72,9 @@ namespace geometry3Sharp.Tests
             Assert.All(res.InteriorTriangles, tid => Assert.True(grid.IsTriangle(tid)));
             Assert.True(res.InteriorTriangles.Count < grid.TriangleCount / 2);
 
-            // Seeded with invalid id must not leak InvalidID into InteriorTriangles.
-            var badSeed = new MeshFacesFromLoop(grid, curve, spatial, DMesh3.InvalidID);
-            Assert.All(badSeed.InteriorTriangles, tid => Assert.True(grid.IsTriangle(tid)));
-        }
-
-        [Fact]
-        public void FragmentedOutsideBorderStrip_StillSelectsTrueInteriorNotOutside()
-        {
-            // Loop on a 10x10 grid that touches the top boundary (z = +5) at a narrow point, splitting
-            // the 1-ring outside strip along the curve into two separate boundary strips whose combined
-            // flood-fill is one outside region, while the smaller enclosed interior is a distinct region.
-            DMesh3 grid = Grid(10);
-            // Remove one outer-edge triangle on the top border so the curve's outside 1-ring splits in two.
-            foreach (int tid in grid.TriangleIndices().ToArray()) {
-                Vector3d c = grid.GetTriCentroid(tid);
-                if (c.z > 4.0 && Math.Abs(c.x) < 1.0)
-                    grid.RemoveTriangle(tid, true, false);
-            }
-            var spatial = new DMeshAABBTree3(grid, true);
-            // Small square loop centered at (0, 2.5) with radius 1.5 touching the removed notch at z = 4.
-            var curve = new DCurve3() { Closed = true };
-            curve.AppendVertex(new Vector3d(-1.5, 0, 1.0));
-            curve.AppendVertex(new Vector3d(1.5, 0, 1.0));
-            curve.AppendVertex(new Vector3d(1.5, 0, 3.8));
-            curve.AppendVertex(new Vector3d(-1.5, 0, 3.8));
-
-            var res = new MeshFacesFromLoop(grid, curve, spatial);
-            Assert.NotEmpty(res.InteriorTriangles);
-            Assert.All(res.InteriorTriangles, tid => Assert.True(grid.IsTriangle(tid)));
-            // Every interior triangle centroid must lie inside the loop (not the huge outside region).
-            Assert.True(res.InteriorTriangles.Count < grid.TriangleCount / 3,
-                $"expected interior (< {grid.TriangleCount / 3}), got {res.InteriorTriangles.Count}");
-            Assert.All(res.InteriorTriangles, tid => {
-                Vector3d c = grid.GetTriCentroid(tid);
-                Assert.True(Math.Abs(c.x) < 2.0 && c.z > 0.5 && c.z < 4.5, $"leaked outside tri at {c}");
-            });
+            // Seeded with invalid id must throw ArgumentException instead of silently leaking InvalidID.
+            Assert.Throws<ArgumentException>(() => new MeshFacesFromLoop(grid, curve, spatial, DMesh3.InvalidID));
+            Assert.Throws<ArgumentException>(() => new MeshFacesFromLoop(grid, curve, spatial, grid.MaxTriangleID + 10));
         }
 
         [Theory]

@@ -122,7 +122,7 @@ classes (distance, curve, 2D graph utilities, parameterization helpers, I/O) and
 | MeshRefinerBase | - | - | - | - | - | no frame test |
 | MeshTransforms | MeshRoundingRepair, MeshDeviation, MeshFidelityMetrics (+19) | bit | Y | Y | Y | none found |
 | MeshUtil | - | - | - | - | - | no frame test |
-| MeshWeights | - | - | - | - | - | no frame test |
+| MeshWeights | MeshWeights | bit | Y | Y | Y | upstream formula at normal scale; scaled fallback past defect thresholds |
 | RegionRemesher | RemesherIssueCases | bit | Y | Y | Y | none found |
 | Remesher | RemesherInversionGuard, RemesherPreventNormalFlips, RemesherIssueCases (+14) | bit | Y | Y | Y | none found |
 | SimpleQuadMesh | - | - | - | - | - | no frame test |
@@ -341,12 +341,12 @@ the realistic failure path. "Probed" means a procedural repro was run on master.
 | 10 | intersection/IntrLine2Triangle2.cs:169,174; IntrLine3Box3.cs:119,131; IntrLine3AxisAlignedBox3.cs:117,129 | `ZeroTolerance` | length along a unit direction | no | scale <= 1e-6 | low |
 | 11 | curve/DGraph2Util.cs:141..253, PolySimplification2.cs:143..213 | `Epsilon` (2.2e-16) | endpoint distance (length) | equal to exact compare | exact compare | harmless: coincident points stay coincident under one transform |
 | 12 | distance/DistPoint3Circle3.cs:59, DistPoint2Circle2.cs:58, curve/Arc2.cs:122,195,217 | `Epsilon` | distance to the circle centre | no | a small circle (see #1823) | known, #1823 |
-| 13 | mesh/MeshWeights.cs:131 | `ZeroTolerance` | neighbour distance (length) | no | scale <= 1e-8 | negligible (the cotan test at :45 normalizes first: fine) |
+| 13 | mesh/MeshWeights.cs | `ZeroTolerance` | neighbour distance (length) | no | scale <= 1e-6 or >= 1e6 | fixed: `MeanValueCentroid` switches to a scale-free fallback past `1e-6`/`1e6` edge length (`1e10` coord); normal scale keeps upstream |
 | 14 | mesh_ops/TerrainVolumeDifference.cs:87 | `1e-10 * Max(1, MaxDim)` | zero height (length), floor 1e-10 | no | 1e-7 of the size at 1e-3 | low |
 | 15 | mesh_ops/VolumeSampleCells.cs:229,230 | `1e-9` | ray parameter of a box clip (length for a unit direction) | no | widening only (conservative) | harmless |
 
 Seen and fine (not dimensional or already scaled; kept here so the next reader does not redo them): `QualityMesh2.cs:1350` (the input is
-scaled by a power of two first), `MeshWeights.cs:45,55` (vectors normalized), `MeshPlaneCut`, `MeshInsertUVPolyCurve`,
+scaled by a power of two first), `MeshWeights.CotanCentroid` (vectors normalized; scaled fallback at extreme scales), `MeshPlaneCut`, `MeshInsertUVPolyCurve`,
 `MeshAutoRepair`, `MergeCoincidentEdges`, `RemoveDuplicateTriangles`, `RemoveOccludedTriangles` (absolute value only if the user sets it; the default is
 relative through `MeshScaleTolerance`), `RemesherPro.cs:124`, `Reducer.cs:76` (relative to trace(A)), `MeshFidelityMetrics.cs:77,93` (times `size`),
 `MeshDeviation.cs:453`, `TriangleQualityStatistics.cs:89`, `MeshWallThickness.cs:394-397`, `TerrainGridTin.cs:256` (cell units),

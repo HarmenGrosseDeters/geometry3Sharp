@@ -42,7 +42,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void NonFiniteAlphaOrNegativeRounds_ReturnsFalseWithoutModifyingVertices()
+        public void NonFiniteAlpha_ReturnsFalse_AndNegativeRounds_ClampsToZeroLikeUpstream()
         {
             var (m, loop) = ZigZagCylinder(8);
             Vector3d[] before = loop.Vertices.Select(v => m.GetVertex(v)).ToArray();
@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(before[i], m.GetVertex(loop.Vertices[i]));
 
             var sNeg = new MeshLoopSmooth(m, loop) { Alpha = 0.5, Rounds = -1 };
-            Assert.False(sNeg.Smooth());
+            Assert.True(sNeg.Smooth());
             for (int i = 0; i < loop.Vertices.Length; ++i)
                 Assert.Equal(before[i], m.GetVertex(loop.Vertices[i]));
         }
@@ -87,25 +87,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void StatefulProjectF_IsInvokedSeriallyInDeterministicOrder()
+        public void NormalScale_MatchesUpstreamFormulaBitForBit()
         {
-            var (m, loop) = ZigZagCylinder(32);
-            var visited = new List<int>();
-            var smoother = new MeshLoopSmooth(m, loop) {
-                Alpha = 0.3,
-                Rounds = 3,
-                ProjectF = (pos, vid) => {
-                    // Non-thread-safe List<int>.Add would race/corrupt under parallel bake.
-                    visited.Add(vid);
-                    return pos;
-                }
-            };
-            Assert.True(smoother.Smooth());
-            Assert.Equal(3 * loop.Vertices.Length, visited.Count);
-            for (int round = 0; round < 3; ++round) {
-                for (int i = 0; i < loop.Vertices.Length; ++i)
-                    Assert.Equal(loop.Vertices[(i + 1) % loop.Vertices.Length], visited[round * loop.Vertices.Length + i]);
+            var (m, loop) = ZigZagCylinder(17);
+            int nv = loop.Vertices.Length;
+            double a = 0.25;
+            Vector3d[] expected = new Vector3d[nv];
+            for (int i = 0; i < nv; ++i) {
+                Vector3d prev = m.GetVertex(loop.Vertices[i]);
+                Vector3d cur = m.GetVertex(loop.Vertices[(i + 1) % nv]);
+                Vector3d next = m.GetVertex(loop.Vertices[(i + 2) % nv]);
+                Vector3d centroid = (prev + next) * 0.5;
+                expected[i] = (1 - a) * cur + a * centroid;
             }
+
+            Assert.True(new MeshLoopSmooth(m, loop) { Alpha = a, Rounds = 1 }.Smooth());
+            for (int i = 0; i < nv; ++i)
+                Assert.Equal(expected[i], m.GetVertex(loop.Vertices[(i + 1) % nv]));
         }
 
         [Theory]
@@ -151,13 +149,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TinyLoopWithInvalidVertex_ReturnsFalse()
+        public void InvalidVertexInLoop_ThrowsArgumentOutOfRangeException()
         {
             var (m, _) = ZigZagCylinder(6);
             var badTiny = new EdgeLoop(m, new[] { 999999 }, Array.Empty<int>(), false);
             var smoother = new MeshLoopSmooth(m, badTiny);
             Assert.NotEqual(ValidationStatus.Ok, smoother.Validate());
-            Assert.False(smoother.Smooth());
+            Assert.Throws<ArgumentOutOfRangeException>(() => smoother.Smooth());
         }
     }
 }

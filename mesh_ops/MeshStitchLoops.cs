@@ -1,4 +1,4 @@
-// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
+﻿// Copyright (c) Ryan Schmidt (rms@gradientspace.com) - All Rights Reserved
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -131,9 +131,14 @@ namespace gs
         {
             if (spans.Count == 1)
                 throw new Exception("MeshStitchLoops.Stitch: blind stitching not supported yet...");
-            if (Mesh == null || Loop0 == null || Loop1 == null || Loop0.Vertices == null || Loop1.Vertices == null
-                || Loop0.Vertices.Length < 3 || Loop1.Vertices.Length < 3 || spans.Count == 0)
-                return false;
+            if (Mesh == null)
+                throw new InvalidOperationException("MeshStitchLoops.Stitch: Mesh is null.");
+            if (Loop0 == null || Loop1 == null || Loop0.Vertices == null || Loop1.Vertices == null)
+                throw new InvalidOperationException("MeshStitchLoops.Stitch: Loop0 and Loop1 must be non-null.");
+            if (Loop0.Vertices.Length < 3 || Loop1.Vertices.Length < 3)
+                throw new ArgumentException("MeshStitchLoops.Stitch: Loop0 and Loop1 must have at least 3 vertices.");
+            if (spans.Count == 0)
+                throw new InvalidOperationException("MeshStitchLoops.Stitch: no correspondence spans specified.");
 
             int N0 = Loop0.Vertices.Length;
             int N1 = Loop1.Vertices.Length;
@@ -141,7 +146,7 @@ namespace gs
                 StitchSpan s = spans[si];
                 if (s.span0.a < 0 || s.span0.a >= N0 || s.span0.b < 0 || s.span0.b >= N0
                     || s.span1.a < 0 || s.span1.a >= N1 || s.span1.b < 0 || s.span1.b >= N1)
-                    return false;
+                    throw new ArgumentOutOfRangeException(nameof(spans), "MeshStitchLoops.Stitch: span index is out of range for Loop0/Loop1.");
             }
 
             int gid = Group.GetGroupID(Mesh);

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -73,51 +73,45 @@ namespace g3
         }
 
 
-        // assumes PathT contains a set of triangles that separates the mesh into regions
-        // so a flood-fill cannot escape across PathT
+        // assumes PathT is contains set of triangles
+        // that are fully connected, ie a flood-fill cannot escape!
         void find_interior_from_tris()
         {
-            HashSet<int> border_tris = new HashSet<int>(PathT);
-            List<int> seedNbrs = new List<int>();
-            HashSet<int> seedSeen = new HashSet<int>();
-            foreach (int tid in PathT) {
-                Index3i nbrs = Mesh.GetTriNeighbourTris(tid);
-                for (int j = 0; j < 3; ++j) {
-                    int n = nbrs[j];
-                    if (n != DMesh3.InvalidID && !border_tris.Contains(n) && seedSeen.Add(n))
-                        seedNbrs.Add(n);
-                }
-            }
-            seedNbrs.Sort();
+            MeshFaceSelection pathNbrs = new MeshFaceSelection(Mesh);
+            pathNbrs.Select(PathT);
+            pathNbrs.ExpandToOneRingNeighbours();
+            pathNbrs.Deselect(PathT);
 
-            // Partition all regions adjacent to PathT into true disjoint connected regions of (Mesh \ PathT),
-            // visiting each triangle at most once so fragmented boundary strips on the same side merge.
-            HashSet<int> visited = new HashSet<int>();
-            List<List<int>> regions = new List<List<int>>();
-            Func<int, bool> borderF = (tid) => !border_tris.Contains(tid);
+            MeshConnectedComponents connected = new MeshConnectedComponents(Mesh);
+            connected.FilterSet = pathNbrs;
+            connected.FindConnectedT();
+            int N = connected.Count;
 
-            for (int i = 0; i < seedNbrs.Count; ++i) {
-                int seed = seedNbrs[i];
-                if (visited.Contains(seed))
-                    continue;
-                MeshFaceSelection sel = new MeshFaceSelection(Mesh);
-                sel.FloodFill(seed, borderF);
-                List<int> region = new List<int>(sel);
-                region.Sort();
-                foreach (int t in region)
-                    visited.Add(t);
-                regions.Add(region);
-            }
-
-            if (regions.Count < 2)
+            if (N < 2)
                 throw new Exception("MeshFacesFromLoop.find_interior: only found one connected component!");
 
-            // Choose the smaller of the two largest connected regions (deterministic tie-break by smallest triangle ID).
-            regions.Sort((a, b) => {
-                int cmp = b.Count.CompareTo(a.Count);
-                return (cmp != 0) ? cmp : a[0].CompareTo(b[0]);
-            });
-            InteriorT = regions[1];
+            // only consider 2 largest. somehow we are sometimes getting additional
+            // "outside" components, and if we do growing from there, it covers whole mesh??
+            connected.SortByCount(false);
+            N = 2;
+
+            MeshFaceSelection[] selections = new MeshFaceSelection[N];
+            bool[] done = new bool[N];
+            for (int i = 0; i < N; ++i) {
+                selections[i] = new MeshFaceSelection(Mesh);
+                selections[i].Select(connected.Components[i].Indices);
+                done[i] = false;
+            }
+
+            HashSet<int> border_tris = new HashSet<int>(PathT);
+            Func<int, bool> borderF = (tid) => { return border_tris.Contains(tid) == false; };
+
+            // 'largest' flood fill is expensive...if we had a sense of tooth size we could reduce cost?
+            for (int i = 0; i < N; ++i) {
+                selections[i].FloodFill(connected.Components[i].Indices, borderF);
+            }
+            Array.Sort(selections, (a, b) => { return a.Count.CompareTo(b.Count); });
+            InteriorT = new List<int>(selections[0]);
         }
 
 
@@ -125,10 +119,8 @@ namespace g3
         // that are fully connected, ie a flood-fill cannot escape!
         void find_interior_from_seed(int tSeed)
         {
-            if (!Mesh.IsTriangle(tSeed)) {
-                InteriorT = new List<int>(PathT);
-                return;
-            }
+            if (!Mesh.IsTriangle(tSeed))
+                throw new ArgumentException($"MeshFacesFromLoop: seed triangle {tSeed} is not a valid triangle in Mesh.", nameof(tSeed));
             MeshFaceSelection selection = new MeshFaceSelection(Mesh);
             selection.Select(PathT);
             selection.FloodFill(tSeed);
