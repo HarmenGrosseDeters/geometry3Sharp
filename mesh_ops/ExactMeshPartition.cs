@@ -1670,7 +1670,7 @@ namespace g3
             }
 
             // Exact post-rounding orientation audit (B1) on the final rounded coordinates.
-            audit_rounded_orientations(workPos, trisArr, sheetsArr, sheetKeys, out lastInvertedMaterials, out lastInvertedShellBoxes);
+            audit_rounded_orientations(workPos, trisArr, sheetsArr, sheetKeys, out lastInvertedMaterials, out lastInvertedShellBoxes, out int touchingCavityShells);
             stageClock.Lap("audit");
             add_phase_ms("audit", phaseLapMs["audit"]);
 
@@ -1692,7 +1692,13 @@ namespace g3
             outSheets = sheetsArr;
             outProv = provArr;
             isClean = degenTris.Count == 0 && crossingPairs.Count == 0 && sharedThreeHits.Count == 0 && lastInvertedMaterials.Count == 0;
-            if (!isClean && SafeRounding && EnableCoupledEscalation && (lastStage1FailureReason is null)) {
+            // (#2203: a cavity that touches its encloser at a vertex of the complex stays touching whatever the rounding does, so
+            // when such cavities are the only defects the coupled escalation cannot make the result clean and is not started)
+            bool onlyTouchingCavities = degenTris.Count == 0 && crossingPairs.Count == 0 && sharedThreeHits.Count == 0
+                && touchingCavityShells > 0 && touchingCavityShells == lastInvertedShellBoxes.Count;
+            if (onlyTouchingCavities)
+                Counts["partition_touching_cavities"] = touchingCavityShells;
+            if (!isClean && !onlyTouchingCavities && SafeRounding && EnableCoupledEscalation && (lastStage1FailureReason is null)) {
                 lastEscSnap = new RoundingSheetSnapshot {
                     SheetKeys = sheetKeys,
                     SheetExactTris = sheetExactTris,
@@ -2138,10 +2144,11 @@ namespace g3
         // inverted cavity shell, or non-positive total material volume is reported so an inside-out result is never clean.
         static void audit_rounded_orientations(
             Vector3d[] pos, Index3i[] tris, int[] sheets, List<Index2i> sheetKeys,
-            out List<int> invertedMaterials, out List<AxisAlignedBox3d> invertedShellBoxes)
+            out List<int> invertedMaterials, out List<AxisAlignedBox3d> invertedShellBoxes, out int touchingCavityShells)
         {
             invertedMaterials = new List<int>();
             invertedShellBoxes = new List<AxisAlignedBox3d>();
+            touchingCavityShells = 0;
             if (tris.Length == 0 || sheetKeys.Count == 0)
                 return;
 
@@ -2264,7 +2271,8 @@ namespace g3
                     }
                     // #2203: correctly nested cavities that the material's extraction cannot give cleanly
                     if (cavities != null && !matHasDefect) {
-                        List<int> unclean = cavities_not_clean_after_extraction(pos, shellList, cavities);
+                        List<int> unclean = cavities_not_clean_after_extraction(pos, shellList, cavities, out int touching);
+                        touchingCavityShells += touching;
                         foreach (int s in unclean) {
                             // the materials that fill the cavity are flagged too (void included): thin-cell absorption takes its
                             // candidates from the flagged materials, and the cell to absorb is the one inside the cavity
@@ -2305,8 +2313,10 @@ namespace g3
         /// Known gap: a cavity that touches its encloser along an edge is joined to it by the radial pairing, so it is not a
         /// separate shell here and is not found (#2205).
         /// </summary>
-        static List<int> cavities_not_clean_after_extraction(Vector3d[] pos, List<List<Index3i>> shells, List<(int Shell, List<int> Enclosers)> cavities)
+        static List<int> cavities_not_clean_after_extraction(Vector3d[] pos, List<List<Index3i>> shells, List<(int Shell, List<int> Enclosers)> cavities,
+            out int touchingCount)
         {
+            touchingCount = 0;
             var touching = new bool[cavities.Count];
             int remaining = 0;
             for (int ci = 0; ci < cavities.Count; ++ci) {
@@ -2325,7 +2335,9 @@ namespace g3
                     if (touches) break;
                 }
                 touching[ci] = touches;
-                if (!touches)
+                if (touches)
+                    touchingCount++;
+                else
                     remaining++;
             }
             bool fires = false;

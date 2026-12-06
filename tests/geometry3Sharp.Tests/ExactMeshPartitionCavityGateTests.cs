@@ -189,6 +189,32 @@ namespace geometry3Sharp.Tests
             ExactMeshPartition p = Run(new[] { outer, tet }, absorb: true, strict: true);
             Assert.Equal(PartitionStatus.RoundingNotClean, p.Status);
             Assert.Contains("cavities that touch their material", p.Error);
+            // the touching stays whatever the rounding does: the coupled escalation, which cannot help, does not start
+            Assert.Equal(1, p.Counts["partition_touching_cavities"]);
+            Assert.False(p.PhaseMilliseconds.ContainsKey("coupled_escalation"));
+            Assert.False(p.Counts.ContainsKey("partition_coupled_escalations"));
+        }
+
+        [Fact]
+        public void CavityInAShellThatTouchesItselfAlongAnEdge_IsRefusedNotCalledClean()
+        {
+            // material 1: boxes A and B that touch along an edge (x = 2, y = 2), joined by a slab C on top, so one shell whose own
+            // surface meets itself at that edge (a pinch inside one shell, #2205), with a thick cavity in A filled by material 2.
+            // The cavity cannot be judged on a 2-manifold copy of that shell, so it is refused rather than called clean (a
+            // splitting of the edge as in ExtractMaterial is a follow-up under #2205)
+            var a = Box(new Vector3d(0, 0, 0), new Vector3d(2, 2, 2));
+            var b = Box(new Vector3d(2, 2, 0), new Vector3d(4, 4, 2));
+            var c = Box(new Vector3d(0, 0, 2), new Vector3d(4, 4, 3));
+            var d = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(1.5, 1.5, 1.5));
+            var p = new ExactMeshPartition(new[] { a, b, c, d }) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = w => w[3] > 0 ? 2 : (w[0] > 0 || w[1] > 0 || w[2] > 0) ? 1 : 0,
+                SafeRounding = true, AbsorbThinCells = true, StrictRounding = false
+            };
+            Assert.True(p.Compute(), p.Error);
+            Assert.False(p.RoundingClean);
+            // (the reason is the extraction: material 1 is not clean by NotCleanReason, the contact along the edge)
+            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(p.ExtractMaterial(1), checkSelfIntersections: true));
         }
 
         [Fact]
