@@ -631,5 +631,56 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(firstA.BadTriangles, m.BadTriangles);
             }
         }
+
+        /// <summary>
+        /// Direct test of the <c>TriangleQueue</c> sequence tie-break (<c>a.seq &lt; b.seq</c>) in both heap modes: smallest-area-first
+        /// (<c>MaxArea = null</c>) and smallest-<c>MinSin2</c>-first (<c>MaxArea = 1000</c>). Two congruent point triples placed
+        /// symmetrically near <c>y = 0</c> and <c>y = 10</c> inside a dyadic <c>[0, 10] × [0, 10]</c> square create symmetric initial
+        /// bad triangles with bit-identical area and <c>MinSin2</c> keys across <c>y = 5</c>. Asserts that the first split point
+        /// comes from the earlier-enqueued <c>y &gt; 5</c> half (reversing <c>a.seq &lt; b.seq</c> immediately flips it to <c>y &lt; 5</c>)
+        /// and that the resulting mesh passes the oracle with zero bad triangles.
+        /// </summary>
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TriangleQueue_SeqTieBreak_PopsEarlierEnqueuedFirst(bool withSizeBound)
+        {
+            var meshInput = new B()
+                .Square(10)
+                .Point(4, 0.25).Point(6, 0.25).Point(5, 0.5)
+                .Point(4, 9.75).Point(6, 9.75).Point(5, 9.5)
+                .Min(25).Build();
+            meshInput.Conforming = true;
+            if (withSizeBound) meshInput.MaxArea = 1000.0;
+            var g3Input = ConstrainedDelaunayMesh2Candidate.Convert(meshInput);
+
+            // Verify that the initial CDT actually contains tied symmetric bad triangles (bit-identical area and minSin2) on both sides of y = 5.
+            var cdt = new ConstrainedDelaunayMesh2().Compute(g3Input).Mesh;
+            var sidesByKey = new Dictionary<(double area2, double minSin2), (bool lo, bool hi)>();
+            double sin2Min = Math.Pow(Math.Sin(25.0 * Math.PI / 180.0), 2);
+            foreach (var t in cdt.Triangles) {
+                var a = cdt.Vertices[t.a]; var b = cdt.Vertices[t.b]; var c = cdt.Vertices[t.c];
+                double area2 = Math.Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+                double ab2 = (b - a).LengthSquared, bc2 = (c - b).LengthSquared, ca2 = (a - c).LengthSquared;
+                double minS2 = (area2 * area2) / Math.Max(ab2 * bc2, Math.Max(bc2 * ca2, ca2 * ab2));
+                if (minS2 < sin2Min) {
+                    double cy = (a.y + b.y + c.y) / 3.0;
+                    var key = (area2, minS2);
+                    sidesByKey.TryGetValue(key, out var s);
+                    if (cy < 5.0) s.lo = true; else if (cy > 5.0) s.hi = true;
+                    sidesByKey[key] = s;
+                }
+            }
+            Assert.Contains(sidesByKey.Values, s => s.lo && s.hi);
+
+            var picks = new List<Vector2d>();
+            var output = Run(meshInput, picked: (f, r, o, pt) => picks.Add(pt));
+            Assert.Equal(Mesh2Status.Success, output.Status);
+            Assert.True(Judge(meshInput, output).Ok);
+            Assert.Empty(output.BadTriangles);
+            Assert.True(picks.Count >= 2, "expected at least two bad-triangle picks");
+            // Earlier-enqueued tied triangle lies in the y > 5 half; reversing a.seq < b.seq flips the first pick to y < 5.
+            Assert.True(picks[0].y > 5.0, $"expected first pick in y > 5 half (earlier seq), got {picks[0]}");
+        }
     }
 }

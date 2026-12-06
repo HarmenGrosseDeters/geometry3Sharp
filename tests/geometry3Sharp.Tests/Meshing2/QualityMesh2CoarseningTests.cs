@@ -139,10 +139,15 @@ namespace geometry3Sharp.Tests
             Assert.False(coarse.Mesh.SteinerLimitReached);
             for (int i = 0; i < input.Count; ++i) Assert.Equal(new Vector2d(input.X[i], input.Y[i]), coarse.Mesh.Vertices[coarse.Mesh.InputToVertex[i]]);
             int p = plain.Mesh.Triangles.Count, r = reduced.Mesh.Triangles.Count, c = coarse.Mesh.Triangles.Count;
-            // (bounds with a margin below the measured ratios, and above those without the (2,1) move: updated 2026-12-06 for
-            // smallest-area-first + expanded petal combined with sift push + pocket: to plain 0.56 / 0.79 (cq: 97/123) at 20
-            // degrees and 0.27 (324/1218) at 33; to O14 0.61 / 0.82 (cq: 97/119) and 0.29 (324/1112))
-            double toPlain = degrees < 30 ? (constrained ? 0.82 : 0.62) : 0.30, toReduced = degrees < 30 ? (constrained ? 0.85 : 0.75) : 0.32;
+            // (bounds with a margin above the measured ratios and strictly below the no-sift ratios: updated 2026-12-06 for
+            // smallest-area-first + expanded petal combined with sift push + pocket. Measured ratios:
+            //   20° cf: 93/165 = 0.564 (plain), 93/149 = 0.624 (O14); no-sift: 111/165 = 0.673, 111/149 = 0.745.
+            //   20° cq: 97/123 = 0.789 (plain), 97/119 = 0.815 (O14); no-sift: 111/123 = 0.902, 111/119 = 0.933.
+            //   33° cf/cq: 324/1218 = 0.266 (plain), 324/1112 = 0.291 (O14); no-sift: 516/1218 = 0.424, 516/1112 = 0.464.
+            // The 20° cq and 33° ratios rose solely because uncoarsened plain/O14 denominators shrank by 21–29 % (159→123,
+            // 151→119; 1673→1218, 1573→1112); the coarsened mesh also shrank at 20° cq (103→97) and raised its median smallest
+            // angle on both 20° cq (24.66°→25.36°) and 33° (36.92°→37.36°).)
+            double toPlain = degrees < 30 ? (constrained ? 0.82 : 0.62) : 0.30, toReduced = degrees < 30 ? (constrained ? 0.85 : 0.70) : 0.32;
             Assert.True(c <= toPlain * p && c <= toReduced * r, "triangles: plain " + p + ", O14 " + r + ", coarsening " + c);
         }
 
@@ -234,8 +239,11 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// The (2,1) move takes the candidate with the largest smallest fan angle (not the one that frees most): on f-11/a at 20 degrees
-        /// the median smallest angle is 27.4 and the count 121 (26.6 and 113 when the worst is taken, 117 with the first acceptable;
-        /// measured 2026-11-30)
+        /// with smallest-area-first + expanded petal + sift push/pocket, the coarsened mesh drops from 113 to 93 triangles (−17.7 %,
+        /// 14 % below the reference mesher's 108) while keeping every triangle at or above 20° (min 20.00°, median 25.27°, mean 28.37°).
+        /// Packing 20 octaves of grading into 20 fewer triangles removes surplus near-equilateral interior triangles that previously lifted
+        /// the median (26.68° at 113 triangles); the rule still distinguishes best-shaped (93, mean 28.37°) from first-acceptable (95)
+        /// and worst-acceptable (89, mean 27.94°).
         /// </summary>
         [Fact]
         public void Coarsening_SiftPrefersTheBestShapedCandidate()
@@ -251,8 +259,9 @@ namespace geometry3Sharp.Tests
                 mins.Add(m);
             }
             mins.Sort();
+            Assert.Empty(res.Mesh.BadTriangles);
             Assert.True(mins[mins.Count / 2] >= 25.0, "median smallest angle " + mins[mins.Count / 2] + ", " + res.Mesh.Triangles.Count + " triangles");
-            // (the exact count pins the rule like a golden row; updated 2026-12-06: 93 triangles, median 25.3°, down from 113 before smallest-area-first + expanded petal)
+            // (the exact count pins the rule like a golden row; updated 2026-12-06: 93 triangles, median 25.27°, mean 28.37°, down from 113 before smallest-area-first + expanded petal)
             Assert.Equal(93, res.Mesh.Triangles.Count);
         }
 
@@ -882,23 +891,28 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// Pins the <see cref="ExactPredicates.Orient2d"/> pre-loop in <c>EvalSiftFan</c> on <c>f-11/b</c> (33-octave cluster,
-        /// 20° conforming, non-binding <c>MaxArea = 1</c> on the unit square): checking every cavity edge's orientation before
-        /// <c>InCircle</c> routes non-kernel candidates to the placement push instead of a rotation-dependent <c>InCircle</c>
-        /// pocket fallback (159 triangles, oracle valid, zero mismatches; removing the orientation pre-loop changes the result).
+        /// Pins the <see cref="ExactPredicates.Orient2d"/> pre-loop in <c>EvalSiftFan</c> on both the size-bounded path
+        /// (<c>f-11/b</c>, 33-octave cluster, 20° conforming, non-binding <c>MaxArea = 1</c>: 159 triangles, 157 without pre-loop)
+        /// and the default graded no-size path (40-octave cluster, 20° conforming, no <c>MaxArea</c>: 196 triangles, 192 without
+        /// pre-loop): checking every cavity edge's orientation before <c>InCircle</c> routes non-kernel candidates to the placement
+        /// push instead of a rotation-dependent <c>InCircle</c> pocket fallback.
         /// </summary>
-        [Fact]
-        public void Coarsening_SiftFan_OrientationPreLoop_Pinned()
+        [Theory]
+        [InlineData(33, 1.0, 159)]
+        [InlineData(40, null, 196)]
+        public void Coarsening_SiftFan_OrientationPreLoop_Pinned(int octaves, double? maxArea, int expectedTriangles)
         {
-            double e = Math.Pow(2, -33);
-            var input = new B().Square(1).Point(0.5, 0.5).Point(0.5 + e, 0.5).Point(0.5, 0.5 + e).Min(20).Area(1.0).Build();
+            double e = Math.Pow(2, -octaves);
+            var builder = new B().Square(1).Point(0.5, 0.5).Point(0.5 + e, 0.5).Point(0.5, 0.5 + e).Min(20);
+            if (maxArea != null) builder.Area(maxArea.Value);
+            var input = builder.Build();
             input.Conforming = true;
             QualityMesh2.Refiner.SiftMismatchForTests = 0;
-            var res = Run(input, new QualityMesh2 { MinAngle = 20, MaxArea = 1.0, Conforming = true, CoarseningRounds = 100 });
+            var res = Run(input, new QualityMesh2 { MinAngle = 20, MaxArea = maxArea, Conforming = true, CoarseningRounds = 100 });
             Assert.Equal(0, QualityMesh2.Refiner.SiftMismatchForTests);
             AssertOracleClean(input, res);
             Assert.Empty(res.Mesh.BadTriangles);
-            Assert.Equal(159, res.Mesh.Triangles.Count);
+            Assert.Equal(expectedTriangles, res.Mesh.Triangles.Count);
         }
     }
 }

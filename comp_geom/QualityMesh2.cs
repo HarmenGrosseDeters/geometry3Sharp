@@ -4114,6 +4114,7 @@ namespace g3
             const int PetalArcPoints = 3;
             /// <summary> at most this many triangles near t are searched for circumcentres in the petal </summary>
             const int PetalSearch = 64;
+            /// <summary> the arc points of the petal on each side of its far end when <see cref="expandedPetal"/> is active (<see cref="PetalCandidates"/>) </summary>
             const int ExpandedPetalArcPoints = 5;
             readonly Queue<int> petalQueue = new Queue<int>();
             readonly List<int> petalTris = new List<int>(PetalSearch);
