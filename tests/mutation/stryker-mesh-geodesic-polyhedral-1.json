@@ -6,9 +6,9 @@
     ],
     "target-framework": "net10.0",
     "mutate": [
-      "**/mesh_ops/PolyhedralGeodesicDistance.cs{0..27608}"
+      "**/mesh_ops/PolyhedralGeodesicDistance.cs{0..30645}"
     ],
-    "test-case-filter": "FullyQualifiedName~PolyhedralGeodesicDistanceTests|FullyQualifiedName~PolyhedralGeodesicBoundTests|FullyQualifiedName~PolyhedralGeodesicPathTests|FullyQualifiedName~PolyhedralGeodesicSliverTests|FullyQualifiedName~CoverageGate2DPolyhedralGeodesicTests|FullyQualifiedName~CoverageGate3PolyhedralGeodesicTests|FullyQualifiedName~CoverageGate3PolyhedralGeodesicGrowthTests|FullyQualifiedName~PolyhedralGeodesicWindowLimitTests|FullyQualifiedName~PolyhedralGeodesicWindowLimitBoundTests|FullyQualifiedName~PolyhedralGeodesicCoverTests",
+    "test-case-filter": "FullyQualifiedName~PolyhedralGeodesicDistanceTests|FullyQualifiedName~PolyhedralGeodesicBoundTests|FullyQualifiedName~PolyhedralGeodesicPathTests|FullyQualifiedName~PolyhedralGeodesicSliverTests|FullyQualifiedName~CoverageGate2DPolyhedralGeodesicTests|FullyQualifiedName~CoverageGate3PolyhedralGeodesicTests|FullyQualifiedName~CoverageGate3PolyhedralGeodesicGrowthTests|FullyQualifiedName~PolyhedralGeodesicWindowLimitTests|FullyQualifiedName~PolyhedralGeodesicWindowLimitBoundTests|FullyQualifiedName~PolyhedralGeodesicCoverTests|FullyQualifiedName~PolyhedralGeodesicChordKeepTests|FullyQualifiedName~PolyhedralGeodesicChordBoundTests",
     "coverage-analysis": "perTest",
     "configuration": "Release",
     "additional-timeout": 30000,

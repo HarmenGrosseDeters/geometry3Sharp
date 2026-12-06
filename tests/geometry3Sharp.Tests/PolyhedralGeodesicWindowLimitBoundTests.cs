@@ -7,6 +7,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The keep test of GEODESICS.md A.11 (#1966) at its boundary, and why each of its terms is needed: (d + xi + X) (1 + 8 Eps) &lt; K.
+    /// The runs here turn the chord rule (#2208) off, so the keep test alone decides; PolyhedralGeodesicChordBoundTests has the two together.
     /// </summary>
     public class PolyhedralGeodesicWindowLimitBoundTests
     {
@@ -42,7 +43,7 @@ namespace geometry3Sharp.Tests
         public void KeptSet_IsTheKeepTestOnTheStopsState()
         {
             DMesh3 m = PolyhedralGeodesicWindowLimitTests.Family("saddle");
-            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 20000 };
+            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 20000, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { PolyhedralGeodesicWindowLimitTests.Centre }));
             Assert.True(g.StopKey > 0 && g.StopMaxXi >= 0 && g.StopMaxXi < 1e-6, $"K {g.StopKey}, X {g.StopMaxXi}");
             int kept = 0, reached = 0;
@@ -93,7 +94,7 @@ namespace geometry3Sharp.Tests
         public void SliverFan_HasReachedVerticesInTheXiGap_AndDoesNotKeepThem()
         {
             DMesh3 m = PolyhedralGeodesicSliverTests.Fan(12, 1e-7, 0); int src = 6 * 13 + 6;
-            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 89 };
+            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 89, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { src }));
             int gap = 0, kept = 0;
             foreach (int v in m.VertexIndices()) {
@@ -120,7 +121,7 @@ namespace geometry3Sharp.Tests
             var full = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { c }));
             double worstReached = 0, worstKept = 0;
             foreach (int pct in new[] { 10, 30, 60 }) {
-                var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = full.Windows * pct / 100 };
+                var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = full.Windows * pct / 100, ChordRule = false };
                 Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { c }));
                 foreach (int v in m.VertexIndices()) {
                     if (double.IsNaN(g.ReachedAtStop[v])) continue;
