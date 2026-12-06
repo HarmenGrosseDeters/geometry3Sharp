@@ -776,8 +776,13 @@ namespace g3
         /// index here, also unreferenced ones), and the triangles of every valid face (<see cref="TriangulateFace"/>), in face
         /// order, each with the group of its face. triangleToFace[t] is the face of triangle t. Faces that give no
         /// triangle are listed in skippedFaces (if not null): invalid faces, and faces with a triangle that DMesh3
-        /// refuses (an edge that would get more than two triangles,);
+        /// refuses (an edge that would get more than two triangles);
         /// the other triangles of such a face stay in the mesh. Never throws for invalid input.
+        /// A cut of the ear clipping that is already an edge of the mesh, or the cut of a face before, is passed over for another ear
+        /// (see the class remarks), so a closed manifold polygon mesh is converted to a closed mesh in all but three cases: every ear
+        /// of a face is blocked (the first ear is cut, as without the rule), a face is a fan (more than <see cref="MaxEarClipVertices"/>
+        /// vertices or a zero normal; its cuts are not looked at), and the choice is greedy in face order (a free cut may be taken
+        /// that a later face needed as its only one).
         /// </summary>
         public DMesh3 ToDMesh3(out int[] triangleToFace, List<int> skippedFaces = null)
         {

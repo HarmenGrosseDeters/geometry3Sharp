@@ -123,6 +123,53 @@ namespace geometry3Sharp.Tests
             Assert.Contains(blocked, t => t.a == 1 && t.b == 2 && t.c == 3);
         }
 
+        // the tetrahedron mesh with midpoints on the edges a-x and c-y: the triangles (a,c,x) and (a,y,c) become quads, the quad a
+        // hexagon (a, m1, x, c, m2, y) whose opposite corners a and c are joined by an edge of the two quads. The first cut (corner m1,
+        // the chord a-x) is free; the cut a-c comes later in the ring
+        static DPolyMesh HexagonWhoseChordIsAnEdge()
+        {
+            var m = new DPolyMesh();
+            Vector3d a = new Vector3d(1, 1, 1), c = new Vector3d(1, -1, -1), x = new Vector3d(-1, 1, -1), y = new Vector3d(-1, -1, 1);
+            foreach (Vector3d p in new[] { a, c, x, y, 0.5 * (a + x) + new Vector3d(0.1, 0.2, 0.3), 0.5 * (c + y) + new Vector3d(-0.2, 0.1, 0.2) })
+                m.AppendVertex(p);          // a = 0, c = 1, x = 2, y = 3, m1 = 4, m2 = 5
+            m.AppendFace(new[] { 0, 1, 2, 4 });
+            m.AppendFace(new[] { 0, 3, 5, 1 });
+            m.AppendFace(new[] { 0, 4, 2, 1, 5, 3 });
+            return m;
+        }
+
+        [Fact]
+        public void ToDMesh3_HexagonWhoseChordIsAnEdge_StaysClosed()
+        {
+            DPolyMesh m = HexagonWhoseChordIsAnEdge();
+            DMesh3 t = Triangulate(m, out List<int> skipped);
+            Assert.Empty(skipped);
+            Assert.Equal(8, t.TriangleCount);
+            Assert.True(t.IsClosed());
+            Assert.True(t.CheckValidity(true, FailMode.ReturnOnly));
+            // by the old rule alone (every face on its own) the mesh is open: the test has something to test
+            var plain = new DMesh3(false, false, false, true);
+            for (int i = 0; i < m.VertexCount; ++i) plain.AppendVertex(m.GetVertex(i));
+            var list = new List<Index3i>();
+            for (int f = 0; f < m.FaceCount; ++f) { list.Clear(); m.TriangulateFace(f, list); foreach (Index3i tri in list) plain.AppendTriangle(tri, 0); }
+            Assert.False(plain.IsClosed());
+        }
+
+        [Fact]
+        public void ToDMesh3_EveryEarBlocked_IsAsBefore_TheFaceIsSkipped()
+        {
+            // the dart of the test above with two more triangles on its only diagonal 1-3: nothing can be done, the face is skipped as it
+            // always was (documented: the rule makes a closed result likely, not certain)
+            var m = new DPolyMesh();
+            foreach (Vector3d p in new[] { new Vector3d(0, 0, 0), new Vector3d(1, 2, 0), new Vector3d(2, 0, 0), new Vector3d(1, 0.5, 0), new Vector3d(1, 3, 1), new Vector3d(1, 3, -1) })
+                m.AppendVertex(p);
+            m.AppendTriangle(1, 3, 4);
+            m.AppendTriangle(3, 1, 5);
+            m.AppendFace(new[] { 0, 1, 2, 3 });
+            DMesh3 t = Triangulate(m, out List<int> skipped);
+            Assert.Equal(new[] { 2 }, skipped.ToArray());
+        }
+
         // a mesh without a conflict: 9 x 9 cells with jittered corners (skew and some concave quads, a quarter of the cells as two triangles)
         // and a pentagon and a hexagon of their own
         static DPolyMesh MixedMeshWithoutAConflict(Func<Vector3d, Vector3d> map = null)
