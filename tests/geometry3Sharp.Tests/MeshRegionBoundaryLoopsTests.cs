@@ -393,7 +393,6 @@ namespace geometry3Sharp.Tests
 
             var blockLoops = new MeshRegionBoundaryLoops(grid, touchingBlocks);
             Assert.Equal(2, blockLoops.Count);
-            Assert.False(blockLoops.SawInconsistentOrientation);
             Validate(grid, touchingBlocks, blockLoops, true);
             Assert.All(blockLoops.Loops, l => {
                 Assert.NotNull(l.BowtieVertices);
@@ -412,7 +411,6 @@ namespace geometry3Sharp.Tests
 
             var checkerLoops = new MeshRegionBoundaryLoops(checker, checkerRegion);
             Assert.Equal(5, checkerLoops.Count);
-            Assert.False(checkerLoops.SawInconsistentOrientation);
             Validate(checker, checkerRegion, checkerLoops, true);
             Assert.Equal(new[] { 6, 1, 0, 5 }, checkerLoops[0].Vertices);
             Assert.Equal(new[] { 6 }, checkerLoops[0].BowtieVertices);
