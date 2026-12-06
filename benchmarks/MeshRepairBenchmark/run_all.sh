@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the benchmark and runs it on all downloaded meshes.
-# Usage: run_all.sh <default|cleanup|instr> [std|soup|manual] [none|meters|geo] [rel|tolerance factor]
+# Usage: run_all.sh <default|cleanup|instr> [std|soup|manual] [none|meters|geo|rot|rotgeo] [rel|tolerance factor]
 # Writes results/<mode>.jsonl and results/<mode>_large.jsonl
 # Env: BENCH_DATA=holdout reads data/holdout/ (fetch_data.py --holdout) and writes results/holdout/
 set -e
