@@ -80,13 +80,14 @@ namespace geometry3Sharp.Tests
     public sealed class PipelineOptions
     {
         /// <summary>
-        /// Per-step CPU-time budget (in seconds) when thread CPU time is readable (Windows, Linux), else wall-clock seconds (#2158);
-        /// a step above it is a failure of kind "time".
+        /// Per-step calling-thread CPU-time budget (in seconds) when thread CPU time is readable (Windows, Linux), else wall-clock seconds (#2158);
+        /// a step above it is a failure of kind "time". For caller-participating loops (gParallel, Parallel.For, WorkerTeam) calling-thread CPU
+        /// approximates unloaded wall time; imbalanced or offloaded worker work where the caller blocks is bounded by StepWallCeilingSeconds.
         /// </summary>
         public double StepSeconds = 20;
         /// <summary>
-        /// Wall-clock safety ceiling (in seconds) for a step that uses almost no CPU (eg a stall or deadlock that eventually returns);
-        /// null uses Math.Max(120, 20 * StepSeconds), matching Timed.Finishes.
+        /// Wall-clock safety ceiling (in seconds) for a step that uses almost no CPU on the calling thread (eg a stall, deadlock, or offloaded work
+        /// that eventually returns); null uses Math.Max(120, 20 * StepSeconds), matching Timed.Finishes.
         /// </summary>
         public double? StepWallCeilingSeconds;
         /// <summary>
@@ -296,16 +297,16 @@ namespace geometry3Sharp.Tests
             return serial ? ScenarioParts.Serial(() => step.Run(copy, new Random(seed))) : step.Run(copy, new Random(seed));
         }
 
-        // Measure a step's thread CPU time (falling back to wall clock when thread CPU time is unreadable) so runner
+        // Measure a step's calling-thread CPU time (falling back to wall clock when thread CPU time is unreadable) so runner
         // contention on a loaded CI host does not trigger false "time" failures while real CPU-heavy steps still fail (#2158).
-        static FuzzStepResult MeasureStep(PipelineStep step, DMesh3 input, int seed, bool serial,
+        static FuzzStepResult MeasureStep(PipelineStep step, DMesh3 input, int seed,
             out double workSeconds, out double wallSeconds, out bool isCpu)
         {
             int tid = ThreadCpu.CurrentOsThreadId();
             TimeSpan cpuBefore = default;
             bool haveCpu = tid > 0 && ThreadCpu.TryGetCurrent(tid, out cpuBefore);
             var timer = Stopwatch.StartNew();
-            FuzzStepResult r = RunStep(step, input, seed, serial);
+            FuzzStepResult r = RunStep(step, input, seed, false);
             wallSeconds = timer.Elapsed.TotalSeconds;
             if (haveCpu && ThreadCpu.TryGetCurrent(tid, out TimeSpan cpuAfter) && cpuAfter >= cpuBefore) {
                 workSeconds = (cpuAfter - cpuBefore).TotalSeconds;
@@ -320,23 +321,28 @@ namespace geometry3Sharp.Tests
         internal static string StepBudgetError(double workSeconds, double wallSeconds, bool isCpu, int triangles, bool skipped, PipelineOptions options)
         {
             string suffix = skipped ? " (refused)" : "";
+            double stepBudget = options.StepSeconds;
+            double wallCeiling = options.StepWallCeilingSeconds.HasValue
+                ? options.StepWallCeilingSeconds.Value
+                : (double.IsNaN(stepBudget) ? double.NaN : Math.Max(120.0, 20.0 * stepBudget));
             if (isCpu) {
-                if (workSeconds > options.StepSeconds)
-                    return FormattableString.Invariant($"{workSeconds:F1} s CPU (wall {wallSeconds:F1} s) on {triangles} triangles (budget {options.StepSeconds:G} s){suffix}");
-                double wallCeiling = options.StepWallCeilingSeconds ?? Math.Max(120.0, 20.0 * options.StepSeconds);
-                if (wallSeconds > wallCeiling)
+                if (!(workSeconds <= stepBudget))
+                    return FormattableString.Invariant($"{workSeconds:F1} s CPU (wall {wallSeconds:F1} s) on {triangles} triangles (budget {stepBudget:G} s){suffix}");
+                if (!(wallSeconds <= wallCeiling))
                     return FormattableString.Invariant($"{wallSeconds:F1} s wall (CPU {workSeconds:F1} s) on {triangles} triangles (wall ceiling {wallCeiling:G} s){suffix}");
                 return null;
             }
-            if (wallSeconds > options.StepSeconds)
-                return FormattableString.Invariant($"{wallSeconds:F1} s on {triangles} triangles (budget {options.StepSeconds:G} s){suffix}");
+            if (!(wallSeconds <= stepBudget))
+                return FormattableString.Invariant($"{wallSeconds:F1} s on {triangles} triangles (budget {stepBudget:G} s){suffix}");
+            if (options.StepWallCeilingSeconds.HasValue && !(wallSeconds <= wallCeiling))
+                return FormattableString.Invariant($"{wallSeconds:F1} s wall on {triangles} triangles (wall ceiling {wallCeiling:G} s){suffix}");
             return null;
         }
 
         static PipelineFailure CheckStep(PipelineChain chain, int i, PipelineStep step, PipelineStepSpec spec, ref DMesh3 mesh, PipelineOptions options, string[] frameNames)
         {
             if (mesh.TriangleCount > options.MaxTriangles) return null;
-            FuzzStepResult r = MeasureStep(step, mesh, spec.Seed, false, out double workSeconds, out double wallSeconds, out bool isCpu);
+            FuzzStepResult r = MeasureStep(step, mesh, spec.Seed, out double workSeconds, out double wallSeconds, out bool isCpu);
             if (r.Error != null) return Fail("status", i, step, r.Error);
             string timeError = StepBudgetError(workSeconds, wallSeconds, isCpu, mesh.TriangleCount, r.Skipped, options);
             if (timeError != null) return Fail("time", i, step, timeError);
@@ -365,7 +371,7 @@ namespace geometry3Sharp.Tests
                 FuzzStepResult rf;
                 try {
                     DMesh3 moved = Invariance.Transformed(mesh, s);
-                    rf = MeasureStep(step, moved, spec.Seed, false, out double fworkSeconds, out double fwallSeconds, out bool fisCpu);
+                    rf = MeasureStep(step, moved, spec.Seed, out double fworkSeconds, out double fwallSeconds, out bool fisCpu);
                     if (rf.Error != null) return Fail("invariance", i, step, "status: " + rf.Error, s.Name);
                     string ftimeError = StepBudgetError(fworkSeconds, fwallSeconds, fisCpu, moved.TriangleCount, rf.Skipped, options);
                     if (ftimeError != null) return Fail("time", i, step, ftimeError, s.Name);
