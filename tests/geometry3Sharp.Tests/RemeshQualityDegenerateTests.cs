@@ -52,7 +52,7 @@ namespace geometry3Sharp.Tests
                 FuzzStepResult r = PipelineFuzzer.FindStep(c.Steps[i].Name, PipelineFuzzer.AllSteps).Run(new DMesh3(m), new Random(c.Steps[i].Seed));
                 if (r.Mesh != null) m = r.Mesh;
             }
-            maxDeviation = m.CachedBounds.MaxDim * (0.002 + 0.008 * new Random(c.Steps.Last().Seed).NextDouble());
+            maxDeviation = m.GetBounds().MaxDim * (0.002 + 0.008 * new Random(c.Steps.Last().Seed).NextDouble());
             return m;
         }
 
@@ -133,9 +133,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.8, false)]    // below 1e-12 diag^2: refused (kills a threshold halved)
-        [InlineData(1.05, false)]   // above 1e-12 diag^2 but below 1e-12 L^2, L = diag + 2 sqrt(3) MaxDeviation (kills the growth term removed)
-        [InlineData(1.2, true)]     // above both: accepted
+        [InlineData(0.8, false)]    // below 1e-12 diag^2: refused (kills the threshold halved)
+        [InlineData(1.05, false)]   // above 1.01e-12 diag^2 but below 1.01e-12 L^2, L = diag + 2 sqrt(3) MaxDeviation (kills the growth term removed)
+        [InlineData(1.2, true)]     // above both (1.01 * 1.105 = 1.116): accepted
         public void Accept_DegenerateAreaGuard_MeasuresAgainstTheLargestResultDiagonal(double k, bool accepted)
         {
             // MaxDeviation 0.05 on a sphere of radius 1 (diagonal 2 sqrt(3)): the result's bounds may grow by 2 sqrt(3) 0.05,
@@ -149,6 +149,56 @@ namespace geometry3Sharp.Tests
             bool ok = pass.accept(new List<Index3i> { new Index3i(N - 1, N - 2, N - 3) }, new List<Triangle3d> { tri }, new HashSet<int>(),
                 new List<KeyValuePair<Vector3d, Vector3d>>());
             Assert.Equal(accepted, ok);
+        }
+
+        [Fact]
+        public void Accept_MeshWithASliverNearTheThreshold_KeepsItsBounds()
+        {
+            // a clean sphere with a sliver of 1.05e-12 of the diagonal squared (above NotCleanReason's 1e-12): a result whose
+            // bounds grew by the band could make it degenerate, so no new vertex may leave the mesh's bounds; without such a
+            // sliver the same triangle is accepted
+            DMesh3 sphere = Defects.Sphere(Vector3d.Zero, 1, 6);
+            double diag = MeshRepairMetrics.TriangleBounds(sphere).DiagonalLength;
+            DMesh3 sliver = new DMesh3(sphere);
+            int e = sliver.EdgeIndices().First();
+            Index2i et = sliver.GetEdgeT(e);
+            double area = Math.Min(sliver.GetTriArea(et.a), sliver.GetTriArea(et.b));
+            Assert.Equal(MeshResult.Ok, sliver.SplitEdge(e, out DMesh3.EdgeSplitInfo info, 1.05e-12 * diag * diag / area));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(sliver));
+            // a face at the vertex of largest x, that vertex moved 0.02 outwards (within the band of 0.05 of the sphere)
+            int vx = sphere.VertexIndices().OrderByDescending(v => sphere.GetVertex(v).x).First();
+            int tx = sphere.VtxTrianglesItr(vx).First();
+            Index3i tv = sphere.GetTriangle(tx);
+            Vector3d Moved(int v) => v == vx ? sphere.GetVertex(v) + new Vector3d(0.02, 0, 0) : sphere.GetVertex(v);
+            var outward = new Triangle3d(Moved(tv.a), Moved(tv.b), Moved(tv.c));
+            const int N = int.MaxValue;
+            foreach (bool withSliver in new[] { false, true }) {
+                DMesh3 m = withSliver ? sliver : sphere;
+                var pass = new RemeshQualityPass(new DMesh3(m), sphere) { MaxDeviation = 0.05, PreventSelfIntersections = false };
+                pass.Prepare();
+                bool ok = pass.accept(new List<Index3i> { new Index3i(N - 1, N - 2, N - 3) }, new List<Triangle3d> { outward }, new HashSet<int>(),
+                    new List<KeyValuePair<Vector3d, Vector3d>>());
+                Assert.Equal(!withSliver, ok);
+            }
+        }
+
+        [Fact]
+        public void Accept_LargerReference_RaisesTheDiagonal()
+        {
+            // a reference 4 % larger than the mesh: new vertices may move onto it, so the guard measures against the union
+            // of the bounds plus the band: (1.04 diag + 2 sqrt(3) 0.1)^2 = 1.30 diag^2 (with the margin of 1 %: 1.31); by the
+            // mesh's bounds alone it would be 1.21 (1.22): a triangle of 1.27e-12 diag^2 is refused
+            DMesh3 sphere = Defects.Sphere(Vector3d.Zero, 1, 6), reference = Defects.Sphere(Vector3d.Zero, 1.04, 6);
+            var pass = new RemeshQualityPass(new DMesh3(sphere), reference) { MaxDeviation = 0.1, PreventSelfIntersections = false };
+            pass.Prepare();
+            double diag = MeshRepairMetrics.TriangleBounds(sphere).DiagonalLength;
+            const int N = int.MaxValue;
+            foreach (var (k, accepted) in new[] { (1.27, false), (1.4, true) }) {
+                Triangle3d tri = SliverOnFace(sphere, sphere.TriangleIndices().First(), k * 1e-12 * diag * diag);
+                bool ok = pass.accept(new List<Index3i> { new Index3i(N - 1, N - 2, N - 3) }, new List<Triangle3d> { tri }, new HashSet<int>(),
+                    new List<KeyValuePair<Vector3d, Vector3d>>());
+                Assert.True(accepted == ok, "k = " + k);
+            }
         }
     }
 }
