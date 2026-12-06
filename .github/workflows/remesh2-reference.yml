@@ -103,6 +103,11 @@ jobs:
           PMP_COMMIT: ${{ steps.tools.outputs.pmp }}
         run: |
           { echo "library $(git rev-parse HEAD); meshoptimizer $MESHOPT_COMMIT; pmp-library $PMP_COMMIT; $(nproc) cores"; echo; cat results/analysis.md; } >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Print the results into the job log (readable through the jobs API by a session that cannot download artifacts)
+        if: always()
+        run: |
+          echo "::group::analysis.md"; cat results/analysis.md || true; echo "::endgroup::"
+          echo "::group::reference.jsonl (first 900 KB)"; head -c 900000 results/reference.jsonl || true; echo; echo "::endgroup::"
       - name: Upload the metrics (JSON lines and analysis, no meshes)
         if: always()
         uses: actions/upload-artifact@v4
@@ -134,6 +139,11 @@ jobs:
           { echo "# library $(git rev-parse HEAD), $(nproc) cores, $(dotnet --version)"; } > baseline.md
           dotnet run -c Release --no-build --project benchmarks/ReducerRemesherBaseline -- thingi=benchmarks/RemeshBenchmark/data/meshes inv_max=100000 json=baseline.jsonl >> baseline.md
           tail -n +1 baseline.md | head -c 60000 >> "$GITHUB_STEP_SUMMARY"
+      - name: Print the results into the job log (readable through the jobs API by a session that cannot download artifacts)
+        if: always()
+        run: |
+          echo "::group::baseline.md"; cat baseline.md || true; echo "::endgroup::"
+          echo "::group::baseline.jsonl (first 900 KB)"; head -c 900000 baseline.jsonl || true; echo; echo "::endgroup::"
       - name: Upload (JSON lines and tables, no meshes)
         if: always()
         uses: actions/upload-artifact@v4
