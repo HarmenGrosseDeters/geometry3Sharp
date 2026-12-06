@@ -120,8 +120,14 @@ namespace gs
 
         // vertices of at least this many non-degenerate triangles are hubs of the self-intersection join (#2230): the triangles
         // of a star (all with one vertex in common) have boxes that all overlap, so a box join enumerates d (d - 1) / 2 pairs of a
-        // star of degree d. Tests set it (2: every vertex of a triangle pair is a hub)
-        internal static volatile int HubDegree = 64;
+        // star of degree d. Tests and benchmarks set it for the calling thread only (2: every vertex of a triangle pair is a hub), so a test
+        // class that lowers it cannot slow down the tests of other classes that run in parallel; 64 where it is not set
+        internal static int HubDegree {
+            get { return hubDegreeOverride > 0 ? hubDegreeOverride : DefaultHubDegree; }
+            set { hubDegreeOverride = value; }
+        }
+        internal const int DefaultHubDegree = 64;
+        [ThreadStatic] static int hubDegreeOverride;
         // tests: the work of the last join on this thread: box pairs of the tree join, hits of the cross queries, pairs that the
         // star test left as candidates (and, where it gave up, all the pairs of the star)
         [ThreadStatic] internal static long LastJoinWork;
@@ -312,15 +318,30 @@ namespace gs
                     for (int from = 0; from < members[g].Count; from += ChunkTriangles)
                         items.Add(new JoinItem { Kind = 1, A = g, From = from, To = Math.Min(members[g].Count, from + ChunkTriangles) });
             }
-            for (int g = 0; g < nh; ++g) {
-                if (members[g] == null) continue;
-                for (int g2 = g + 1; g2 < nh; ++g2) {
-                    if (members[g2] == null || !touches(boxG[g], boxG[g2])) continue;
-                    // (the smaller group queries the tree of the larger one)
-                    int q = members[g].Count <= members[g2].Count ? g : g2, t = q == g ? g2 : g;
-                    for (int from = 0; from < members[q].Count; from += ChunkTriangles)
-                        items.Add(new JoinItem { Kind = 2, A = q, B = t, From = from, To = Math.Min(members[q].Count, from + ChunkTriangles) });
+            // the groups whose boxes touch: a self-join of the group boxes (a tree: with many hubs, as in a grid where every vertex is one,
+            // all pairs of groups would be nh^2 / 2 box tests), in the order of ascending (g, g2)
+            var gids = new List<int>();
+            var gboxes = new List<AxisAlignedBox3d>();
+            for (int g = 0; g < nh; ++g)
+                if (members[g] != null) { gids.Add(g); gboxes.Add(boxG[g]); }
+            var touching = new List<Index2i>();
+            if (gids.Count > 1) {
+                var gTree = new TriangleBoxTree(gboxes);
+                var gPairs = new List<Index2i>();
+                foreach (Index2i task in gTree.SelfPairTasks(1))
+                    gTree.SelfPairs(task, gPairs);
+                foreach (Index2i pr in gPairs) {
+                    int x = gids[pr.a], y = gids[pr.b];
+                    touching.Add(x < y ? new Index2i(x, y) : new Index2i(y, x));
                 }
+                touching.Sort((u, v) => u.a != v.a ? u.a.CompareTo(v.a) : u.b.CompareTo(v.b));
+            }
+            foreach (Index2i pr in touching) {
+                int g = pr.a, g2 = pr.b;
+                // (the smaller group queries the tree of the larger one)
+                int q = members[g].Count <= members[g2].Count ? g : g2, t = q == g ? g2 : g;
+                for (int from = 0; from < members[q].Count; from += ChunkTriangles)
+                    items.Add(new JoinItem { Kind = 2, A = q, B = t, From = from, To = Math.Min(members[q].Count, from + ChunkTriangles) });
             }
             long starWork = 0;
             for (int h = 0; h < nh; ++h) {
@@ -424,12 +445,6 @@ namespace gs
             count = Math.Max(count, cnt);
             System.Threading.Interlocked.Add(ref work, wk);
             return found;
-        }
-
-        // the closed boxes overlap (AxisAlignedBox3d.Intersects excludes boxes that only touch)
-        static bool touches(AxisAlignedBox3d a, AxisAlignedBox3d b)
-        {
-            return a.Min.x <= b.Max.x && b.Min.x <= a.Max.x && a.Min.y <= b.Max.y && b.Min.y <= a.Max.y && a.Min.z <= b.Max.z && b.Min.z <= a.Max.z;
         }
 
         /// <summary>

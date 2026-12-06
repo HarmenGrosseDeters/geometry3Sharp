@@ -400,7 +400,9 @@ of the tree join, the hits of the cross queries and the candidates of the stars.
 | cylinder_zigzag_caps_32k (control: no hub) | 31996 | 3043 | 2585 | 1.2 | 93344325 | 93344325 |
 | uv_sphere_65k_poles_256 (ordinary, two hubs of 256) | 65024 | 24 | 28 | 0.9 | 530465 | 465697 |
 | bumpy_sphere_18k (ordinary, no hub) | 18252 | 7 | 7 | 1.0 | 114251 | 114251 |
+| grid_80k_every_vertex_hub (HubDegree 6, 39601 hubs) | 80000 | 55 | 310 | 0.2 | 476805 | 672816 |
 
+- The grid row is the worst case for the hub bookkeeping, not a use case: `HubDegree` 6 (the default is 64) makes every interior vertex of a flat grid a hub (39601 hubs, each with a star of 6 triangles and a group of its own). The join of the groups themselves is a tree self-join over their boxes (before, all pairs of groups: 2.5 s on a similar grid in the review); the remaining 310 ms against 55 ms is the per-hub work (stars, trees).
 - What is left in the cylinder rows is the pairs of the cap triangles with the wall (20 % of the pairs of the plain join): long thin
   triangles, the held second step of #2230. The zigzag control has no hub and takes the plain path in both columns, so its 1.2 is the noise
   of the machine (about 15 %); the sphere with two hubs of 256 is within it as well.

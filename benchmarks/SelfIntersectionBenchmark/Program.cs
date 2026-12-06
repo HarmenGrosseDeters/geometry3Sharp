@@ -67,6 +67,8 @@ static class Program
                 ("cylinder_fan_caps_128k", Tilted(FanCylinder(32000))), ("cylinder_zigzag_caps_32k", Tilted(ZigzagCylinder(8000))),
                 ("uv_sphere_65k_poles_256", Tilted(UvSphere(256, 128))), ("bumpy_sphere_18k", BumpySphere(40)) })
                 MetricStars(name, mesh, mruns, only);
+            // many hubs: a flat grid of 200 x 200 cells, HubDegree 6, so every interior vertex is a hub (the join of the hub groups themselves)
+            MetricStars("grid_80k_every_vertex_hub (HubDegree 6)", Tilted(GridMesh(200)), mruns, only, 6);
         }
         if (A.ContainsKey("thingi")) {
             DMesh3 m = StandardMeshReader.ReadMesh(A["thingi"]);
@@ -79,14 +81,14 @@ static class Program
         return 0;
     }
 
-    static void MetricStars(string name, DMesh3 mesh, int runs, Regex only)
+    static void MetricStars(string name, DMesh3 mesh, int runs, Regex only, int hubDegree = -1)
     {
         if (only != null && !only.IsMatch(name)) return;
         long[] ms = new long[2]; long[] work = new long[2]; int hubs = 0; var pairs = new List<Index2i>[2];
         int old = MeshRepairMetrics.HubDegree;
         try {
             for (int k = 0; k < 2; ++k) {
-                MeshRepairMetrics.HubDegree = k == 0 ? int.MaxValue : old;
+                MeshRepairMetrics.HubDegree = k == 0 ? int.MaxValue : hubDegree > 0 ? hubDegree : old;
                 long best = long.MaxValue;
                 for (int r = 0; r < runs; ++r) {
                     var sw = Stopwatch.StartNew();
@@ -99,6 +101,21 @@ static class Program
         } finally { MeshRepairMetrics.HubDegree = old; }
         bool equal = pairs[0].Count == pairs[1].Count && pairs[0].SequenceEqual(pairs[1]);
         Console.WriteLine($"| {name} | {mesh.TriangleCount} | {ms[0]} | {ms[1]} | {(ms[1] > 0 ? (double)ms[0] / ms[1] : 0):F1} | {hubs} | {work[0]} | {work[1]} | {(equal ? "yes (" + pairs[0].Count + ")" : "NO")} |");
+    }
+
+    // a flat grid of n x n cells (z = 0), two triangles per cell: interior vertices have degree 6
+    static DMesh3 GridMesh(int n)
+    {
+        var m = new DMesh3();
+        var id = new int[n + 1, n + 1];
+        for (int i = 0; i <= n; ++i)
+            for (int j = 0; j <= n; ++j) id[i, j] = m.AppendVertex(new Vector3d(i, j, 0));
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j) {
+                m.AppendTriangle(id[i, j], id[i + 1, j], id[i + 1, j + 1]);
+                m.AppendTriangle(id[i, j], id[i + 1, j + 1], id[i, j + 1]);
+            }
+        return m;
     }
 
     // a planar disk of d triangles around one hub (radius 50, z = 0)

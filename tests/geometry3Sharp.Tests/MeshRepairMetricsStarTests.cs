@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     /// star are never joined by their boxes (they all overlap) but by MeshStarIntersections's candidates and the same exact pair
     /// test. The result must be the join's result without hubs, on every input: the oracle is the all-pairs loop over the same exact
     /// test, on random soups (shared and unwelded coincident vertices, degenerate and duplicated triangles), defective stars, bowties.
-    /// The tests set HubDegree (a static of the library), so they share one collection and do not run at the same time.
+    /// The tests set HubDegree (a setting of the calling thread, so other test classes are not slowed down).
     /// </summary>
     [Collection("MeshStarHub")]
     public class MeshRepairMetricsStarTests
@@ -124,6 +124,55 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(expected.Count > 0, With(hd, () => MeshRepairMetrics.HasSelfIntersections(mesh)));
                 Assert.Equal(expected.Count, With(hd, () => MeshRepairMetrics.SelfIntersections(mesh)));
             }
+        }
+
+        // a flat grid of n x n cells (two triangles per cell, interior vertices of degree 6) with three triangles that pierce it
+        static DMesh3 PiercedGrid(int n)
+        {
+            var m = new DMesh3();
+            var id = new int[n + 1, n + 1];
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j) id[i, j] = m.AppendVertex(new Vector3d(i, j, 0));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    m.AppendTriangle(id[i, j], id[i + 1, j], id[i + 1, j + 1]);
+                    m.AppendTriangle(id[i, j], id[i + 1, j + 1], id[i, j + 1]);
+                }
+            foreach (var (x, y) in new[] { (2.25, 3.5), (n - 3.25, n - 4.5), (n / 2 + 0.5, 1.25) }) {
+                int a = m.AppendVertex(new Vector3d(x, y, -1)), b = m.AppendVertex(new Vector3d(x + 0.5, y, 1)), c = m.AppendVertex(new Vector3d(x, y + 0.5, 1));
+                m.AppendTriangle(a, b, c);
+            }
+            return m;
+        }
+
+        // many hubs (#2245 review): with HubDegree 6 every interior vertex of the grid is a hub, and the groups of neighbouring hubs touch
+        [Fact]
+        public void GridWhereEveryVertexIsAHub_GivesTheAllPairsResult()
+        {
+            DMesh3 mesh = PiercedGrid(14);
+            List<Index2i> expected = Brute(mesh);
+            Assert.NotEmpty(expected);
+            List<Index2i> got = With(6, () => MeshRepairMetrics.SelfIntersectionPairs(mesh));
+            Assert.True(expected.SequenceEqual(got), $"expected {Show(expected)}, got {Show(got)}");
+            Assert.True(MeshRepairMetrics.LastJoinHubs >= 13 * 13 - 10, "hubs " + MeshRepairMetrics.LastJoinHubs);
+            // the same in the exact frames and with HubDegree 2 (every vertex of a triangle pair a hub)
+            AssertSame(mesh, "pierced grid");
+        }
+
+        // HubDegree is a setting of the calling thread: a test that lowers it cannot slow down the tests that run in parallel on other threads
+        [Fact]
+        public void HubDegree_IsPerThread()
+        {
+            Assert.Equal(MeshRepairMetrics.DefaultHubDegree, MeshRepairMetrics.HubDegree);
+            int other = -1;
+            With(2, () => {
+                Assert.Equal(2, MeshRepairMetrics.HubDegree);
+                var th = new System.Threading.Thread(() => other = MeshRepairMetrics.HubDegree);
+                th.Start(); th.Join();
+                return 0;
+            });
+            Assert.Equal(MeshRepairMetrics.DefaultHubDegree, other);
+            Assert.Equal(MeshRepairMetrics.DefaultHubDegree, MeshRepairMetrics.HubDegree);
         }
 
         // random soups in every frame: shared vertices, unwelded coincident vertices, duplicated and degenerate triangles
