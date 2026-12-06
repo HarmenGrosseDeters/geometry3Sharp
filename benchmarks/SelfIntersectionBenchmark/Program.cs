@@ -54,6 +54,10 @@ static class Program
             Boolean("boolean_difference_box_sphere", GridBox(30), Moved(Scaled(BumpySphere(40), 4), new Vector3d(9, 8, 7)), ExactMeshBoolean.Operations.Difference, runs, only);
             Boolean("boolean_union_tilted_plates_coplanar", Tilted(Slab(JitterPlate(40, 0.3, 1))), Tilted(Moved(Slab(JitterPlate(40, 0.3, 2)), new Vector3d(10.5, 10.5, 0))), ExactMeshBoolean.Operations.Union, runs, only);
         }
+        if (A.ContainsKey("s2chain")) {
+            // the ScenarioS2 chain through SolidBooleanPipeline with and without the certificates of the clean results (#2273)
+            S2Chain.Run(A.ContainsKey("runs") ? runs : 5);
+        }
         if (A.ContainsKey("fancap")) {
             // ExactMeshBoolean, serial, of a fan-capped cylinder (4 n triangles, a hub of degree n on each cap) with a small sphere on the top hub:
             // the simplification of the cap clips link polygons that grow with n (#2257)
