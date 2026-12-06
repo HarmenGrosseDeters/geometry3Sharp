@@ -550,7 +550,7 @@ namespace g3
         /// <summary>Number of hole loops that could not be assigned to any enclosing outer loop during polygon extraction (diagnostic; expected <c>0</c>).</summary>
         public int DroppedUnassignedHoleCount { get; internal set; }
 
-        /// <summary>Total candidate work-face visits across all slicing calls during <see cref="PolyhedralCutCellMesher.Compute"/> (for scaling and work-bound diagnostics).</summary>
+        /// <summary>Total bit-weighted candidate work-face visits across all slicing calls during <see cref="PolyhedralCutCellMesher.Compute"/> (weight 1 for shifted plane bit length &lt;= 64, scaling quadratically above 64 bits; for scaling and work-bound diagnostics).</summary>
         public long SliceFaceVisitCount { get; internal set; }
 
         /// <summary>Total paired cell-edge dihedral checks performed by exact cell convexity verification during <see cref="PolyhedralCutCellMesher.Compute"/> (for O(E) scaling diagnostics).</summary>

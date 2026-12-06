@@ -2315,13 +2315,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, hugeMesher.Status);
             Assert.Contains("bit length", hugeMesher.Error, StringComparison.OrdinalIgnoreCase);
 
-            // 3. 36 planes right at the 256-bit cap (12 per axis, 255-bit denominators) on Icosphere(3):
-            //    bit-weighted visits bound total work well under 5 s.
+            // 3. 36 planes near the 256-bit shifted cap (12 per axis, shifted bit length ~250..255 <= 256) on Icosphere(3):
+            //    all planes pass the 256-bit shifted cap and actually enter slicing; bit-weighted visits bound total work well under 5 s.
+            var icoDirect = new PolyhedralCutCellMesher(part) { CutMode = PolyhedralCutMode.DirectBRep };
+            Assert.True(icoDirect.Compute(), icoDirect.Error);
+            int icoScaleExp = icoDirect.Result.ScaleExponent;
+            int negShift = icoScaleExp < 0 ? -icoScaleExp : 0;
+            int denBits = Math.Max(80, 252 - negShift);
+            BigInteger baseDen = BigInteger.One << (denBits - 1);
             var atCapPlanes = new List<RationalPlane>(36);
-            BigInteger den254 = BigInteger.One << 254;
-            for (int axis = 0; axis < 3; ++axis)
-                for (int i = 1; i <= 12; ++i)
-                    atCapPlanes.Add(new RationalPlane(axis, new BigInteger(i) * (BigInteger.One << 250) + 1, den254 + i));
+            for (int axis = 0; axis < 3; ++axis) {
+                for (int i = 1; i <= 12; ++i) {
+                    BigInteger den = baseDen + (2 * i + 1); // odd, denBits bits
+                    // Place strictly inside (-0.8, 0.8) with odd numerator so shifted numerator reaches ~248..255 bits <= 256.
+                    BigInteger num = ((new BigInteger(i) * baseDen) / 15) | BigInteger.One;
+                    if ((i & 1) == 0) num = -num;
+                    atCapPlanes.Add(new RationalPlane(axis, num, den));
+                }
+            }
             sw.Restart();
             var atCapMesher = new PolyhedralCutCellMesher(part) {
                 CutMode = PolyhedralCutMode.CustomPlanes,
@@ -2329,12 +2340,16 @@ namespace geometry3Sharp.Tests
             };
             bool atCapOk = atCapMesher.Compute();
             sw.Stop();
-            Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"255-bit planes took {sw.Elapsed.TotalSeconds:F2} s");
-            if (!atCapOk)
+            Assert.True(sw.Elapsed.TotalSeconds < 5.0, $"near-256-bit shifted planes took {sw.Elapsed.TotalSeconds:F2} s");
+            if (atCapOk) {
+                Assert.True(atCapMesher.Metrics.SliceFaceVisitCount > 0L);
+            } else {
                 Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, atCapMesher.Status);
+                Assert.Contains("face-visit", atCapMesher.Error, StringComparison.OrdinalIgnoreCase);
+            }
 
-            // 4. Medium-bit plane (128-bit shifted rational, within MaxCustomPlaneBits=256) on box [0,4]^3 succeeds
-            //    and records bit-weighted SliceFaceVisitCount > raw face count (6), killing unweighted visits.
+            // 4. Medium-bit plane (2 + 2^-126 strictly in (0,4)) on box [0,4]^3 (ScaleExponent == 2, so shifted
+            //    rational is (2^127 + 1) / 2^128 with max bit length 129 -> excess 65 -> weight 6 -> 6 * 6 = 36 visits).
             DMesh3 box = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
             BigInteger den126 = BigInteger.One << 126;
             var medPlane = new RationalPlane(0, (BigInteger.One << 127) + 1, den126); // 2 + 2^-126, strictly in (0,4)
@@ -2343,9 +2358,89 @@ namespace geometry3Sharp.Tests
                 CustomPlanes = new[] { medPlane }
             };
             Assert.True(medMesher.Compute(), medMesher.Error);
+            Assert.Equal(2, medMesher.Result.ScaleExponent);
             Assert.Equal(2, medMesher.Result.CellCount);
-            Assert.True(medMesher.Metrics.SliceFaceVisitCount > 6L,
-                $"expected bit-weighted visits > 6 for 128-bit plane, got {medMesher.Metrics.SliceFaceVisitCount}");
+            Assert.Equal(36L, medMesher.Metrics.SliceFaceVisitCount);
+        }
+
+        [Fact]
+        public void BitLengthAndVisitWeight_ExactTableAndBoundaryCaps_KillN1ToN12()
+        {
+            // N10 killer: exact BigIntegerBitLength table (zero, unit, byte boundaries, negatives, 64-bit & 4096-bit boundaries).
+            Assert.Equal(0, PolyhedralCutCellMesher.BigIntegerBitLength(BigInteger.Zero));
+            Assert.Equal(1, PolyhedralCutCellMesher.BigIntegerBitLength(BigInteger.One));
+            Assert.Equal(1, PolyhedralCutCellMesher.BigIntegerBitLength(BigInteger.MinusOne));
+            Assert.Equal(8, PolyhedralCutCellMesher.BigIntegerBitLength(new BigInteger(255)));
+            Assert.Equal(9, PolyhedralCutCellMesher.BigIntegerBitLength(new BigInteger(256)));
+            Assert.Equal(9, PolyhedralCutCellMesher.BigIntegerBitLength(new BigInteger(-256)));
+            Assert.Equal(63, PolyhedralCutCellMesher.BigIntegerBitLength((BigInteger.One << 63) - 1));
+            Assert.Equal(64, PolyhedralCutCellMesher.BigIntegerBitLength(BigInteger.One << 63));
+            Assert.Equal(64, PolyhedralCutCellMesher.BigIntegerBitLength(-(BigInteger.One << 63)));
+            Assert.Equal(65, PolyhedralCutCellMesher.BigIntegerBitLength(BigInteger.One << 64));
+            Assert.Equal(4096, PolyhedralCutCellMesher.BigIntegerBitLength(BigInteger.One << 4095));
+
+            // N5, N6, N7, N8, N11, N12 killers: exact ComputePlaneVisitWeight table + asymmetric numerator/denominator.
+            Assert.Equal(1L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.Zero, BigInteger.One));
+            Assert.Equal(1L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.One << 62, BigInteger.One)); // 63 bits
+            Assert.Equal(1L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.One << 63, BigInteger.One)); // 64 bits (kills N7: <= 63)
+            Assert.Equal(2L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.One << 64, BigInteger.One)); // 65 bits (kills N8: <= 65, N6: drop +1023)
+            Assert.Equal(2L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.One << 95, BigInteger.One)); // 96 bits
+            Assert.Equal(3L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.One << 96, BigInteger.One)); // 97 bits (kills N5: drop square, N11: >>11)
+            Assert.Equal(37L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.One << 255, BigInteger.One)); // 256 bits
+            // Asymmetric denominator-driven weight (kills N12: numerator-only) and numerator/negative symmetry.
+            Assert.Equal(20L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.One, BigInteger.One << 199)); // 200-bit den
+            Assert.Equal(20L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.One << 199, BigInteger.One)); // 200-bit num
+            Assert.Equal(20L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(-(BigInteger.One << 199), BigInteger.One)); // -200-bit num
+            Assert.Equal(37L, PolyhedralCutCellMesher.ComputePlaneVisitWeight(BigInteger.One, BigInteger.One << 255)); // 256-bit den
+
+            // N1 (raw > -> >= 4096) & N2 (raw cap removed) killers using out-of-bounds planes on [0,4]^3:
+            //   - 4096-bit raw out-of-bounds plane passes raw cap, is skipped by bounds check -> Success with 0 visits (N1 refuses it).
+            //   - 4097-bit and 5001-bit raw out-of-bounds planes are refused before bounds check with "raw" message (N2 skips them).
+            DMesh3 box4 = MakeBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+            var rawAtCap = new PolyhedralCutCellMesher(new[] { box4 }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, BigInteger.One << 4095, BigInteger.One) }
+            };
+            Assert.True(rawAtCap.Compute(), rawAtCap.Error);
+            Assert.Equal(1, rawAtCap.Result.CellCount);
+            Assert.Equal(0L, rawAtCap.Metrics.SliceFaceVisitCount);
+
+            var rawJustOver = new PolyhedralCutCellMesher(new[] { box4 }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, BigInteger.One << 4096, BigInteger.One) }
+            };
+            Assert.False(rawJustOver.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, rawJustOver.Status);
+            Assert.Contains("raw", rawJustOver.Error, StringComparison.OrdinalIgnoreCase);
+
+            var rawWayOver = new PolyhedralCutCellMesher(new[] { box4 }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, BigInteger.One << 5000, BigInteger.One) }
+            };
+            Assert.False(rawWayOver.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, rawWayOver.Status);
+            Assert.Contains("raw", rawWayOver.Error, StringComparison.OrdinalIgnoreCase);
+
+            // N3 (shifted > -> >= 256) killer on unit box [0,1]^3 (ScaleExponent == 0):
+            //   - shifted rational with exact 256-bit denominator (2^254 / (2^255 + 1), gcd == 1) succeeds with 6 * 37 = 222 visits.
+            //   - shifted rational with exact 257-bit denominator (2^255 / (2^256 + 1), gcd == 1) returns BudgetExceeded.
+            DMesh3 unitBox = MakeBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
+            var shifted256 = new PolyhedralCutCellMesher(new[] { unitBox }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, BigInteger.One << 254, (BigInteger.One << 255) + 1) }
+            };
+            Assert.True(shifted256.Compute(), shifted256.Error);
+            Assert.Equal(0, shifted256.Result.ScaleExponent);
+            Assert.Equal(2, shifted256.Result.CellCount);
+            Assert.Equal(222L, shifted256.Metrics.SliceFaceVisitCount);
+
+            var shifted257 = new PolyhedralCutCellMesher(new[] { unitBox }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, BigInteger.One << 255, (BigInteger.One << 256) + 1) }
+            };
+            Assert.False(shifted257.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, shifted257.Status);
+            Assert.Contains("256", shifted257.Error, StringComparison.OrdinalIgnoreCase);
         }
 
         [Fact]
@@ -2442,7 +2537,7 @@ namespace geometry3Sharp.Tests
             }
             Assert.NotNull(capturedMesh);
 
-            // 3. Direct cancellation checks on VerifyExactMaterialVolumesConserved and ComputeMetricsInternal.
+            // 3. Direct cancellation checks on VerifyExactMaterialVolumesConserved, ComputeMetricsInternal, and CountExactHangingNodes.
             using (var preCancelled = new CancellationTokenSource()) {
                 preCancelled.Cancel();
                 var matIds = new List<int> { 1 };
@@ -2456,6 +2551,16 @@ namespace geometry3Sharp.Tests
                     null, null, preCancelled.Token, out bool metricsCancelled);
                 Assert.Null(cancelledMetrics);
                 Assert.True(metricsCancelled);
+
+                // K15c killer: on an empty mesh, CountExactHangingNodes returns 0 immediately without checking
+                // cancellation, so ONLY ComputeMetricsInternal's own cancellation checks can cancel this call.
+                var emptyMesh = new PolyhedralMesh3(
+                    0, Array.Empty<ExactPoint3>(), Array.Empty<Vector3d>(),
+                    Array.Empty<PolyhedralFace>(), Array.Empty<PolyhedralCell>());
+                PolyhedralMeshMetrics emptyMetrics = emptyMesh.ComputeMetricsInternal(
+                    null, null, preCancelled.Token, out bool emptyCancelled);
+                Assert.Null(emptyMetrics);
+                Assert.True(emptyCancelled);
 
                 int hangRes = capturedMesh.CountExactHangingNodes(
                     new List<long> { 1L }, preCancelled.Token, out bool hangCancelled);

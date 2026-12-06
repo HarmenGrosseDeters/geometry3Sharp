@@ -65,9 +65,12 @@ namespace g3
     /// <see cref="MaxCells"/> (default 50,000), live polygonal faces are bounded during slicing by
     /// <see cref="MaxFaces"/> (default 120,000), and all slicing modes (<see cref="PolyhedralCutMode.UniformGrid"/>,
     /// <see cref="PolyhedralCutMode.AdaptiveOctree"/>, and <see cref="PolyhedralCutMode.CustomPlanes"/>) share a
-    /// global bit-weighted slice face-visit budget of 2,000,000 (plus a 4,096 plane-count cap and 256-bit shifted
-    /// rational coordinate cap on <see cref="CustomPlanes"/>; exceeding any budget returns
-    /// <see cref="PolyhedralMesherStatus.BudgetExceeded"/>).
+    /// global bit-weighted slice face-visit budget of 2,000,000. <see cref="CustomPlanes"/> additionally enforces a
+    /// 4,096 plane-count cap, a 4,096-bit raw numerator/denominator cap checked before grid shifting and bounds
+    /// filtering (refusing out-of-bounds planes above 4,096 raw bits), and a 256-bit shifted rational cap on the
+    /// mesh's common power-of-two grid (<c>2^ScaleExponent</c>, so the world-space bit limit depends on
+    /// <see cref="PolyhedralMesh3.ScaleExponent"/>); exceeding any budget returns
+    /// <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
     /// </remarks>
     public sealed class PolyhedralCutCellMesher
     {
@@ -88,9 +91,13 @@ namespace g3
 
         /// <summary>
         /// Exact rational cutting planes used when <see cref="CutMode"/> is <see cref="PolyhedralCutMode.CustomPlanes"/>.
-        /// Duplicate planes and planes on or outside the exact mesh bounds are skipped; passing more than 4,096 planes,
-        /// a plane whose shifted grid rational exceeds 256 bits, or exceeding the global 2,000,000 bit-weighted slice
-        /// face-visit budget aborts cleanly with <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
+        /// Each plane's raw numerator and denominator are first checked against a 4,096-bit cap before grid shifting
+        /// and bounds filtering (planes above 4,096 raw bits are refused even if outside the mesh bounds). Within that
+        /// cap, duplicate planes and planes on or outside the exact mesh bounds are skipped; passing more than 4,096
+        /// planes, an in-bounds plane whose coordinate shifted to the mesh's working grid (<c>2^ScaleExponent</c>)
+        /// exceeds 256 bits (which depends on <see cref="PolyhedralMesh3.ScaleExponent"/>), or exceeding the global
+        /// 2,000,000 bit-weighted slice face-visit budget aborts cleanly with
+        /// <see cref="PolyhedralMesherStatus.BudgetExceeded"/>.
         /// </summary>
         public IReadOnlyList<RationalPlane> CustomPlanes { get; set; }
 
