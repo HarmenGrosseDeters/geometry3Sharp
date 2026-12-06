@@ -59,6 +59,42 @@ namespace geometry3Sharp.Tests
             Assert.True(g.StopMaxXi >= PolyhedralGeodesicDistance.PinSlack * cEps, $"X {g.StopMaxXi}");
         }
 
+        // X is the windows' largest xi and the running maximum of every xi SetDist accepted (A.11 point 7). Next to a sliver ring (1e-3 around the
+        // source of a 12 x 12 fan) the running maximum exceeds every window's xi at early stops, so neither term is dominated there
+        [Fact]
+        public void StopMaxXi_TakesTheRunningMaximumOfTheAcceptedXi()
+        {
+            DMesh3 m = PolyhedralGeodesicSliverTests.Fan(12, 1e-3, 0); int src = 6 * 13 + 6;
+            int above = 0;
+            for (long budget = 1; budget <= 40; ++budget) {
+                var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = budget };
+                Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { src }));
+                Assert.Equal(Math.Max(g.StopWindowsXi, g.StopXiSeen), g.StopMaxXi);
+                foreach (int v in m.VertexIndices()) if (!double.IsNaN(g.XiAtStop[v])) Assert.True(g.XiAtStop[v] <= g.StopXiSeen, $"budget {budget}, vertex {v}");
+                if (g.StopXiSeen > g.StopWindowsXi) ++above;
+            }
+            Assert.True(above >= 3, $"the accepted xi exceeded the windows' at {above} budgets (measured 5 of 40)");
+        }
+
+        // the vertex's own xi decides: next to a sliver ring (1e-7 around the source) the stop at 89 windows has reached vertices with
+        // dist + X < K <= dist + xi + X, which a test without xi would keep
+        [Fact]
+        public void SliverFan_HasReachedVerticesInTheXiGap_AndDoesNotKeepThem()
+        {
+            DMesh3 m = PolyhedralGeodesicSliverTests.Fan(12, 1e-7, 0); int src = 6 * 13 + 6;
+            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 89 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { src }));
+            int gap = 0, kept = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (double.IsNaN(g.ReachedAtStop[v])) continue;
+                bool keep = PolyhedralGeodesicDistance.IsFinalAtStop(g.ReachedAtStop[v], g.XiAtStop[v], g.StopMaxXi, g.StopKey);
+                Assert.Equal(keep, !double.IsNaN(g.Distance[v]));
+                if (keep) ++kept;
+                else if (PolyhedralGeodesicDistance.IsFinalAtStop(g.ReachedAtStop[v], 0, g.StopMaxXi, g.StopKey)) ++gap;
+            }
+            Assert.True(gap >= 1 && kept >= 1, $"{gap} in the gap, {kept} kept (measured 2 and more)");
+        }
+
         // without the comparison with K (keep every reached vertex, the looser rule) a kept value would be wrong: the stop has reached
         // vertices whose values later fall by up to about 6e-3. Dropping one of the terms X, xi or the factor, or < to <=, keeps nothing more
         // on these runs (measured at every budget of 1 to 99 %: X is below 2e-8 against gaps of the order of an edge, and X >= xi); only

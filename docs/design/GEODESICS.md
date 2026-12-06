@@ -1739,12 +1739,16 @@ is, bit for bit (below).
 7. *Why both xi sets enter X.* The frontier window's own xi bounds (3). In (4) the item that covered q is a window, or the step along an edge from
    a pseudo-source (`Emit`'s edges, with xi = xiV of the emitter + cEps), and the xi it gave q may since have been replaced in `xiV[q]` by a lower
    value's smaller one, while the current dist[q] is still bounded only by the old: so X takes every window's xi and the running maximum of every xi
-   `SetDist` accepted (review of #1966). Measured, no vertex's xi has exceeded the windows' largest (four 9 x 9 grids, every budget of 1 to 600
-   windows), so this term changes nothing on any input found; it stays because (4) uses it.
+   `SetDist` accepted (review of #1966). Neither term dominates the other: next to a sliver ring of 1e-3 around the source (12 x 12 fan) the running
+   maximum exceeds every window's xi at early stops (an end beyond a window's interval adds its excess to the vertex, and the window's children
+   need not carry it), and on grids the windows' xi is the larger. The vertex's own xi decides too: with a ring of 1e-7, the stop at 89 windows has
+   reached vertices with dist + X < K <= dist + xi + X (`PolyhedralGeodesicWindowLimitBoundTests`).
 
 **MaxDistance.** C holds within MaxDistance as in A.7 (rule 4' is off with a finite one), not beyond: `Add` tests the whole window's key against
 MaxDistance before the trims, so a piece can enter the heap with a key above it, and K can exceed it. So a kept vertex also needs dist[v] <=
-MaxDistance, as in an `Ok` run. `TracePath` still needs `Ok` or `PartiallyReached`.
+MaxDistance, as in an `Ok` run. The check matters only for a stop at which every pending item lies beyond MaxDistance (the last window-creating pop left only
+trimmed pieces beyond it) and a reached vertex lies between MaxDistance and K - X; no such stop occurred in about 8000 stops near the ends of runs
+with MaxDistance on grids and sliver fans, so no test reaches it, and it stays for soundness. `TracePath` still needs `Ok` or `PartiallyReached`.
 
 **Where it helps, where not (measured).** On 41 x 41 grids (plane, saddle 0.3 (x^2 - y^2), terrain), with `MaxWindows` at 10 to 90 % of the
 complete run's windows, the rule keeps 75 to 96 % of the reached vertices, each the complete run's value and source bit for bit. The reached

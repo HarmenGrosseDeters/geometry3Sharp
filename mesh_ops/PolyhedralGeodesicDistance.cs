@@ -163,7 +163,7 @@ namespace g3
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0;
-            StopKey = StopMaxXi = double.NaN; ReachedAtStop = XiAtStop = null;
+            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = double.NaN; ReachedAtStop = XiAtStop = null;
             try {
                 Status = Run(sourceVertices);
             } finally {
@@ -298,6 +298,7 @@ namespace g3
         {
             double K = hkey[0], X = 0;      // (the heap is not empty: the run stops between steps of the loop while (hn > 0))
             for (int i = 0; i < wcount; ++i) X = Math.Max(X, W(i).Xi);
+            if (RecordStopState) { StopWindowsXi = Up(X); StopXiSeen = Up(xiSeen); }
             X = Math.Max(X, xiSeen);
             if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); ReachedAtStop = new double[n]; XiAtStop = new double[n]; }
             for (int v = 0; v < n; ++v) {
@@ -311,6 +312,8 @@ namespace g3
         internal bool RecordStopState { get; set; }
         internal double StopKey { get; private set; }
         internal double StopMaxXi { get; private set; }
+        internal double StopWindowsXi { get; private set; }
+        internal double StopXiSeen { get; private set; }
         internal double[] ReachedAtStop { get; private set; }
         internal double[] XiAtStop { get; private set; }
 
