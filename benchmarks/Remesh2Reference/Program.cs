@@ -5,7 +5,7 @@
 //   dotnet Remesh2Reference.dll to-obj in.mesh out.obj
 //       the input as OBJ (vertices in id order, faces in triangle id order): the input of the drivers and the reference of evaluate
 //   dotnet Remesh2Reference.dll info in.obj
-//       one JSON line: triangles, vertices, mean edge length, box diagonal
+//       one JSON line: triangles, vertices, mean edge length, box diagonal, surface area
 //   dotnet Remesh2Reference.dll ours in.obj out.obj <reduce|remesh> <variant> <target>
 //       reduce: target = the fraction of the input's triangles (0.1); remesh: target = the factor of the mean edge length (1, 2);
 //       variant: default | si (PreventSelfIntersections) | safe (Remesher.ApplySafePreset, remesh only). One JSON line with the time
@@ -83,7 +83,9 @@ static class Program
     static int Info(string[] a)
     {
         DMesh3 m = Load(a[1]);
-        Console.WriteLine("{\"triangles\":" + m.TriangleCount + ",\"vertices\":" + m.VertexCount + ",\"mean_edge\":" + D(MeanEdge(m)) + ",\"diagonal\":" + D(m.GetBounds().Diagonal.Length) + "}");
+        double area = 0;
+        foreach (int t in m.TriangleIndices()) area += m.GetTriArea(t);
+        Console.WriteLine("{\"triangles\":" + m.TriangleCount + ",\"vertices\":" + m.VertexCount + ",\"mean_edge\":" + D(MeanEdge(m)) + ",\"diagonal\":" + D(m.GetBounds().Diagonal.Length) + ",\"area\":" + D(area) + "}");
         return 0;
     }
 
@@ -125,7 +127,9 @@ static class Program
         times.Sort();
         double ms = times[times.Count / 2];
         WriteObj(a[2], result);
-        Console.WriteLine("{\"tool\":\"ours\",\"op\":\"" + op + "\",\"variant\":\"" + variant + "\",\"target\":" + D(target) + ",\"ms\":" + D(ms) + ",\"runs\":" + times.Count + "}");
+        // (the cleanliness of the result in memory, to tell a difference of the OBJ round trip from one of the operation: the baseline benchmark judges in memory)
+        string mem = MeshRobustRepair.NotCleanReasons(result, false).Replace("\"", "'");
+        Console.WriteLine("{\"tool\":\"ours\",\"op\":\"" + op + "\",\"variant\":\"" + variant + "\",\"target\":" + D(target) + ",\"ms\":" + D(ms) + ",\"runs\":" + times.Count + ",\"not_clean_mem\":\"" + mem + "\",\"triangles_mem\":" + result.TriangleCount + "}");
         return 0;
     }
 

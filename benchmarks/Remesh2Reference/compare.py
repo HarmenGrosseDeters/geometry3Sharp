@@ -53,7 +53,7 @@ def main():
         rc, o, e, _ = run(dn + ["to-obj", os.path.join(a.meshes, src), inp], a.timeout)
         if rc != 0: print("to-obj failed", fid, e[-300:], file=sys.stderr); continue
         info = last_json(run(dn + ["info", inp], a.timeout)[1])
-        tris, vs, mean_edge = info["triangles"], info["vertices"], info["mean_edge"]
+        tris, vs, mean_edge, diag, area = info["triangles"], info["vertices"], info["mean_edge"], info["diagonal"], info["area"]
         print(f"== {fid}: {tris} triangles", flush=True)
 
         def evaluate(tool, op, variant, target, outp, ms, extra=None):
@@ -62,17 +62,21 @@ def main():
             j["file"] = fid
             if extra: j.update(extra)
             out.write(json.dumps(j) + "\n"); out.flush()
+            return j
 
         def failed(tool, op, variant, target, what):
             out.write(json.dumps({"file": fid, "tool": tool, "op": op, "variant": variant, "target": target, "status": what, "in_triangles": tris}) + "\n"); out.flush()
 
         for frac in (0.1, 0.01):
+            ours_reduce = None
             for variant in ("default", "si"):
                 if variant == "si" and tris > 60000: continue
                 outp = os.path.join(a.work, f"{fid}.ours.reduce.{variant}.{frac}.obj")
                 rc, o, e, _ = run(dn + ["ours", inp, outp, "reduce", variant, str(frac)], a.timeout)
                 j = last_json(o)
-                if rc == 0 and j: evaluate("ours", "reduce", variant, frac, outp, j["ms"])
+                if rc == 0 and j:
+                    ev = evaluate("ours", "reduce", variant, frac, outp, j["ms"], {"not_clean_mem": j.get("not_clean_mem"), "triangles_mem": j.get("triangles_mem")})
+                    if variant == "default": ours_reduce = ev
                 else: failed("ours", "reduce", variant, frac, "timeout" if rc == -9 else "failed")
             if a.meshopt:
                 for mode in ("simplify", "sloppy"):
@@ -81,6 +85,15 @@ def main():
                     j = last_json(o)
                     if rc == 0 and j and j.get("status") == "ok": evaluate("meshopt", "reduce", mode, frac, outp, j["ms"])
                     else: failed("meshopt", "reduce", mode, frac, "timeout" if rc == -9 else "failed")
+                # the error-bounded mode: as far as the certified Hausdorff distance of our default result allows (the larger of the two
+                # directions, times the diagonal); the oracle then measures the real distance and the triangle count
+                if ours_reduce and ours_reduce.get("status") == "ok" and ours_reduce.get("hd_in_to_out") is not None:
+                    err = max(ours_reduce["hd_in_to_out"], ours_reduce["hd_out_to_in"]) * diag
+                    outp = os.path.join(a.work, f"{fid}.meshopt.error.{frac}.obj")
+                    rc, o, e, _ = run([a.meshopt, inp, outp, "error", repr(err)], a.timeout)
+                    j = last_json(o)
+                    if rc == 0 and j and j.get("status") == "ok": evaluate("meshopt", "reduce", "simplify_error", frac, outp, j["ms"])
+                    else: failed("meshopt", "reduce", "simplify_error", frac, "timeout" if rc == -9 else "failed")
             if a.pmp:
                 outp = os.path.join(a.work, f"{fid}.pmp.decimate.{frac}.obj")
                 nv = max(8, int(round(vs * frac)))      # closed manifold input: vertices = triangles / 2 + 2 (genus aside), the same fraction
@@ -89,12 +102,15 @@ def main():
                 if rc == 0 and j and j.get("status") == "ok": evaluate("pmp", "reduce", "decimate", frac, outp, j["ms"])
                 else: failed("pmp", "reduce", "decimate", frac, "timeout" if rc == -9 else "failed")
         for factor in (1.0, 2.0):
+            ours_remesh = None
             for variant in ("default", "safe"):
                 if variant == "safe" and tris > 60000: continue
                 outp = os.path.join(a.work, f"{fid}.ours.remesh.{variant}.{factor}.obj")
                 rc, o, e, _ = run(dn + ["ours", inp, outp, "remesh", variant, str(factor)], a.timeout)
                 j = last_json(o)
-                if rc == 0 and j: evaluate("ours", "remesh", variant, factor, outp, j["ms"])
+                if rc == 0 and j:
+                    ev = evaluate("ours", "remesh", variant, factor, outp, j["ms"], {"not_clean_mem": j.get("not_clean_mem"), "triangles_mem": j.get("triangles_mem")})
+                    if variant == "default": ours_remesh = ev
                 else: failed("ours", "remesh", variant, factor, "timeout" if rc == -9 else "failed")
             if a.pmp:
                 outp = os.path.join(a.work, f"{fid}.pmp.remesh.{factor}.obj")
@@ -102,6 +118,16 @@ def main():
                 j = last_json(o)
                 if rc == 0 and j and j.get("status") == "ok": evaluate("pmp", "remesh", "uniform", factor, outp, j["ms"])
                 else: failed("pmp", "remesh", "uniform", factor, "timeout" if rc == -9 else "failed")
+                # matched size: the edge length that gives our triangle count (equilateral triangles: area = sqrt(3)/4 L^2 per triangle);
+                # at 1 x the input's count, at 2 x the count of our default result (the Remesher's count at that edge length)
+                n_target = tris if factor == 1.0 else (ours_remesh.get("triangles") if ours_remesh and ours_remesh.get("status") == "ok" else None)
+                if n_target:
+                    L = (4.0 * area / (3 ** 0.5 * n_target)) ** 0.5
+                    outp = os.path.join(a.work, f"{fid}.pmp.remesh.matched.{factor}.obj")
+                    rc, o, e, _ = run([a.pmp, inp, outp, "remesh", repr(L)], a.timeout)
+                    j = last_json(o)
+                    if rc == 0 and j and j.get("status") == "ok": evaluate("pmp", "remesh", "uniform_matched", factor, outp, j["ms"])
+                    else: failed("pmp", "remesh", "uniform_matched", factor, "timeout" if rc == -9 else "failed")
         # keep the work directory small: the outputs of this mesh are not needed any more
         for f in os.listdir(a.work):
             if f.startswith(fid + ".") and f != fid + ".obj": os.remove(os.path.join(a.work, f))
@@ -132,6 +158,7 @@ def analyse(path, out):
                 newp = sum(1 for r in ok if r.get("self_pairs_out", 0) > r.get("self_pairs_in", 0))
                 hd = [max(r["hd_in_to_out"], r["hd_out_to_in"]) for r in ok if r.get("hd_in_to_out") is not None and r.get("hd_out_to_in") is not None]
                 us = [1000 * r["ms"] / r["in_triangles"] for r in ok if r.get("ms") is not None]
+                # (relative to our default's triangle count in the same group of meshes is in tris / target)
                 gen = sum(1 for r in ok if r.get("genus_in") != r.get("genus_out"))
                 L.append(f"| {tool} | {variant} | {len(ok)} / {len(rs)} | {clean} | {newp} | {med([r.get('triangle_ratio') for r in ok]):.2f} | {med([r.get('p01') for r in ok]):.1f} | "
                          f"{med([r.get('below05') for r in ok]):.0f} | {med(hd):.4f} ({max(hd) if hd else float('nan'):.3f}) | {med(us):.2f} | {gen} |")
