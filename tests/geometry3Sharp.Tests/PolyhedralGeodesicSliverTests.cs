@@ -46,6 +46,33 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
+        // the rotations of the pinned far-translated planes, stored (#2093, review B1): Matrix3d.AxisAngleD's sin and cos may differ in the last bit
+        // between runtimes (windows-net10, net48), and one ulp of a rotation entry changes the window counts of these planes in 37 of 180 trials;
+        // the entries are AxisAngleD(axis, angle) of each plane's InlineData, as linux net10.0 computed them on 2026-12-06, written as round-trip
+        // literals, so every runtime builds the same mesh bit for bit (the rest of Moved, products and sums, is the same everywhere)
+        static readonly Dictionary<int, double[]> FarPlaneRotation = new Dictionary<int, double[]> {
+            [65] = new double[] { -0.04236738794148637, 0.12605703584897804, 0.9911178679410361, 0.9921173341204383, 0.1224038568521093, 0.026841966498052316, -0.1179330308979204, 0.9844424409485288, -0.13024930204240015 },
+            [22] = new double[] { 0.9087784961937776, 0.31160472541488426, -0.2775322322810284, -0.21045556796776166, 0.9165833328815325, 0.33997565765088056, 0.36031943989624404, -0.2505543633283932, 0.8985501723609876 },
+            [1000] = new double[] { 0.9798077009589239, 0.02186710094742661, 0.19874279619081323, 0.03337649353326726, 0.9621661256321031, -0.27041145753375867, -0.19713670084743692, 0.2715845661709499, 0.9420079323427829 },
+            [1002] = new double[] { 0.5300187750975265, -0.7837097053075354, 0.32385057642513704, 0.8411578733961352, 0.534266735725082, -0.08374059422619586, -0.1073942739060543, 0.3167935493415882, 0.9423949899207602 },
+            [1018] = new double[] { 0.8539551235521726, -0.3413530474206475, 0.3927324075953382, 0.367648155245266, 0.9299228213608108, 0.00885326251176663, -0.3682329166488873, 0.1368270562753825, 0.919610175980707 },
+            [1025] = new double[] { 0.9897978227723758, 0.1284907108519928, -0.06156628346598539, -0.12571707772726617, 0.9909521454689076, 0.047000656998443226, 0.06704838851740583, -0.03878121472205812, 0.9969957527401512 },
+            [1036] = new double[] { 0.4629739137215406, -0.722710713711984, 0.5131709067155642, 0.7904255497544997, 0.5986177671264418, 0.12993929034687704, -0.40110173959814277, 0.3454648942605716, 0.8483934236690405 },
+            [1038] = new double[] { -0.9802734251677057, -0.09160137571834208, 0.1751376597893265, 0.18741680155360918, -0.14942519945289479, 0.9708486247937305, -0.0627610898996329, 0.9845208467752065, 0.1636451889290984 },
+            [2064] = new double[] { 0.701819033056444, 0.38342262031115065, -0.6003641720434765, -0.12078836756395889, 0.8946358964285207, 0.4301590206920822, 0.7020400381039189, -0.22937677967760467, 0.674185492163529 }
+        };
+
+        // x moved by d ulps (d = -1, 0, 1) away from or towards zero along its sign; net48 has no Math.BitIncrement (the entries are nonzero)
+        static double Ulps(double x, int d) => d == 0 ? x : BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + (x > 0 ? d : -d));
+
+        static DMesh3 MovedStored(DMesh3 m, double[] rotation, double scale, Vector3d t)
+        {
+            var R = new Matrix3d(rotation);
+            var r = new DMesh3(m);
+            foreach (int v in r.VertexIndices()) r.SetVertex(v, scale * (R * r.GetVertex(v)) + t);
+            return r;
+        }
+
         // the largest |Distance - straight distance| relative to the extent
         static double StraightError(DMesh3 m, PolyhedralGeodesicDistance g, int src, out double below)
         {
@@ -102,7 +129,8 @@ namespace geometry3Sharp.Tests
         public void FarTranslatedPlane_StaysWithinMastersWindows(int seed, int n, double rho, double ax, double ay, double az, double angle, double scale, double tx, double ty, double tz, int src,
             long windows, long merges, long windowsFinite, long mergesFinite)
         {
-            DMesh3 m = Moved(Fan(n, rho, 0), new Vector3d(ax, ay, az), angle, scale, new Vector3d(tx, ty, tz));
+            // (the rotation from its stored entries, FarPlaneRotation: the counts are exact only for one mesh; ax .. angle record where it came from)
+            DMesh3 m = MovedStored(Fan(n, rho, 0), FarPlaneRotation[seed], scale, new Vector3d(tx, ty, tz));
             var g = new PolyhedralGeodesicDistance(m);
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             double perVertex = (double)g.Windows / m.VertexCount;
@@ -115,6 +143,28 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PolyhedralGeodesicStatus.Ok, f.Compute(new[] { src }));
             Assert.Equal((windowsFinite, mergesFinite), (f.Windows, f.Merges));
             foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(f.Distance[v] - g.Distance[v]) <= 1e-11 * m.CachedBounds.MaxDim, $"seed {seed}: vertex {v}");
+        }
+
+        // the pins above hold for one mesh; one ulp of a rotation entry moves the counts (review of #2093: 37 of 180 trials). What must hold for
+        // every such mesh is the result: Ok and the straight distance within the class's bound. So each pinned plane is rebuilt with each of its
+        // nine stored rotation entries moved by -1, 0 or +1 ulp at random, three times, and checked against that bound, not against counts
+        [Fact]
+        public void FarTranslatedPlane_OneUlpOfTheRotation_KeepsTheDistances()
+        {
+            var planes = new (int seed, int n, double rho, double scale, Vector3d t, int src)[] {
+                (65, 19, 0.01132418515222342, 0.23198727057016724, new Vector3d(112.32634197868829, 248.69789178284827, 466.07221684885513), 298),
+                (1038, 19, 1.4747908424742375E-08, 3.136974782074103, new Vector3d(60.67030134642045, 761.8551411488351, 772.1469214987694), 116),
+                (2064, 8, 5.717281996193409E-07, 1.2906886131294266, new Vector3d(947.8226848634996, 724.7508604660401, 521.3471048145309), 82) };
+            var rnd = new Random(2093);
+            foreach (var (seed, n, rho, scale, t, src) in planes)
+                for (int trial = 0; trial < 3; ++trial) {
+                    double[] R = (double[])FarPlaneRotation[seed].Clone();
+                    for (int k = 0; k < 9; ++k) R[k] = Ulps(R[k], rnd.Next(3) - 1);
+                    DMesh3 m = MovedStored(Fan(n, rho, 0), R, scale, t);
+                    var g = new PolyhedralGeodesicDistance(m);
+                    Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
+                    Assert.True(StraightError(m, g, src, out _) <= 1e-11, $"seed {seed}, trial {trial}");
+                }
         }
 
         // a tilted pyramid fan: the source is the apex 3e-8 above a ring 1e-7 wide; master ran into WindowLimit at the default budget

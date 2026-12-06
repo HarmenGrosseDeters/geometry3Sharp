@@ -739,5 +739,19 @@ namespace geometry3Sharp.Tests
             Assert.True(n > 2000, "collapses " + n);
             Assert.True(aboveOld > 100, $"the old charge 8 cEps is exceeded in {aboveOld} of {n} cases");
         }
+
+        // rule 4' tests whether the window reaches the end q of the child's edge at q's parameter on the parent edge (GEODESICS.md A.7). The four
+        // ends: the left child va -> c (va = pv at 0, c at xc), the right child c -> vb (c = pv at xc, vb at L). A wrong end admits a collapse the
+        // proof excludes: va mapped to xc lets a window that reaches c but not va collapse at va (#2093 review, T2/T4); the far planes reach
+        // only some of these cases, so each is pinned here
+        [Fact]
+        public void CollapseEndParameter_IsTheEndsParameterOnTheParentEdge()
+        {
+            const int va = 3, c = 7, vb = 11; const double xc = 0.375, L = 1.25;
+            Assert.Equal(0.0, PolyhedralGeodesicDistance.CollapseEndParameter(va, va, true, xc, L));     // left child, q = va
+            Assert.Equal(xc, PolyhedralGeodesicDistance.CollapseEndParameter(c, va, true, xc, L));       // left child, q = c
+            Assert.Equal(xc, PolyhedralGeodesicDistance.CollapseEndParameter(c, c, false, xc, L));       // right child, q = c
+            Assert.Equal(L, PolyhedralGeodesicDistance.CollapseEndParameter(vb, c, false, xc, L));       // right child, q = vb
+        }
     }
 }

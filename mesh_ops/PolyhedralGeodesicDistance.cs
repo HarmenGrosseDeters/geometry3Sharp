@@ -885,7 +885,7 @@ namespace g3
             if (!collapse && h <= w.Xi + 8 * cEps && h + 2 * Pc <= PinSlack * cEps && double.IsPositiveInfinity(maxDistU)) {
                 int q = csx <= 0 ? edgeA[e2] : (csx >= len ? edgeB[e2] : -1);
                 // (and w reaches q: the proof needs q's recorded distance sigma + |Sq|, which a q outside w's clip does not have from w)
-                double tq = (q == pv) ? (left ? 0 : xc) : (left ? xc : L), Etq = EP(w, tq, L);
+                double tq = CollapseEndParameter(q, pv, left, xc, L), Etq = EP(w, tq, L);
                 collapse = q >= 0 && kind[q] == 1 && tq >= t0 - Etq && tq <= t1 + Etq;
             }
             double u0, u1, errU;
@@ -1004,6 +1004,11 @@ namespace g3
         // the error of the child's unit direction (B - A) / len against the true one (GEODESICS.md A.10 (2)): its own rounding 3 Eps, and the
         // turn of the placed ends, Delta' = 18 Eps (|A|_1 + |B|_1), by Dunkl-Williams (exact, so also for an edge as short as its placement
         // error: the direction is then unknown, an error of 2)
+        // the parameter on the parent edge (0 .. L) of an end q of the child's edge, for rule 4' (GEODESICS.md A.7): the proof needs q's recorded
+        // distance, so the window must reach q, and its clip is tested at q's parameter. The left child runs from va (the parent's 0, pv) to c (xc),
+        // the right child from c (xc, pv) to vb (L). Mapping va to xc would let a window that reaches c but not va collapse at va (#2093 review)
+        internal static double CollapseEndParameter(int q, int pv, bool left, double xc, double L) => (q == pv) ? (left ? 0 : xc) : (left ? xc : L);
+
         internal static double DirectionError(double nA, double nB, double len)
         {
             double dl = 18 * Eps * (nA + nB);
