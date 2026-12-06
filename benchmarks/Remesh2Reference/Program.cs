@@ -202,6 +202,8 @@ static class Program
         return 0;
     }
 
+    static bool SameVertex(DMesh3 input, DMesh3 m, int v) => input.IsVertex(v) && input.GetVertex(v) == m.GetVertex(v);
+
     static int Attribute(string[] a)
     {
         DMesh3 input = Load(a[1]);
@@ -225,7 +227,7 @@ static class Program
         }
         mins.Sort();
         // the triangles below 5 degrees that are left: how many touch a constrained edge or vertex (the boundary loops and the crease curves of
-        // PreserveBoundaryAndFeatures: no flip, collapse or move of those), how many have only vertices of the input
+        // PreserveBoundaryAndFeatures: no flip, collapse or move of those), how many are triangles of the input itself
         int sEdge = 0, sVertex = 0, sNone = 0, sOriginal = 0;
         MeshConstraints cons = r.Constraints;
         foreach (int t in m.TriangleIndices()) {
@@ -237,7 +239,9 @@ static class Program
             bool e = cons != null && (cons.HasEdgeConstraint(te.a) || cons.HasEdgeConstraint(te.b) || cons.HasEdgeConstraint(te.c));
             bool v = cons != null && (cons.HasVertexConstraint(tv.a) || cons.HasVertexConstraint(tv.b) || cons.HasVertexConstraint(tv.c));
             if (e) ++sEdge; if (v) ++sVertex; if (!e && !v) ++sNone;
-            if (tv.a < input.MaxVertexID && tv.b < input.MaxVertexID && tv.c < input.MaxVertexID) ++sOriginal;
+            // inherited: the triangle is a triangle of the input (DMesh3 reuses freed ids, so an id below the input's range proves nothing: the vertices must
+            // be bit-equal to the input's at that id, and the input must have a triangle on exactly these three ids)
+            if (SameVertex(input, m, tv.a) && SameVertex(input, m, tv.b) && SameVertex(input, m, tv.c) && input.FindTriangle(tv.a, tv.b, tv.c) != DMesh3.InvalidID) ++sOriginal;
         }
         string L(List<int> x) => "[" + string.Join(",", x) + "]";
         Console.WriteLine("{\"variant\":\"" + variant + "\",\"factor\":" + D(factor) + ",\"in_triangles\":" + input.TriangleCount + ",\"triangles\":" + m.TriangleCount

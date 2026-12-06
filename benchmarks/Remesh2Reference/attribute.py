@@ -100,8 +100,8 @@ def analyse(rows, path, inv_rows=()):
         L.append("")
     L += ["## The triangles below 5 degrees that are left", "",
           "Per variant, medians over the meshes: all of them, those touching a constrained edge, those touching a constrained vertex, those touching neither, and those whose "
-          "three vertices are vertices of the input (not created by a split).", "",
-          "| variant | target | below 5 | at a constrained edge | at a constrained vertex | unconstrained | only input vertices |", "|---|---|---|---|---|---|---|"]
+          "are triangles of the input itself (their three vertices bit-equal to the input's at the same ids, and the input has a triangle on those ids).", "",
+          "| variant | target | below 5 | at a constrained edge | at a constrained vertex | unconstrained | inherited from the input |", "|---|---|---|---|---|---|---|"]
     for v in dict.fromkeys(r["variant"] for r in rows):
         for factor in (1.0, 2.0):
             rs = [r for r in rows if r["variant"] == v and r["factor"] == factor and "s_edge" in r]
