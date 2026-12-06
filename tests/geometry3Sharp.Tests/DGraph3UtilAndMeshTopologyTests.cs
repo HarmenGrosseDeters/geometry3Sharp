@@ -240,5 +240,17 @@ namespace geometry3Sharp.Tests
             // At least one crease edge not touching the NaN triangles must still be found.
             Assert.Contains(originalCreases, eid => reuseTopo.CreaseEdges.Contains(eid));
         }
+
+        [Fact]
+        public void MeshTopology_RotatedCappedCylinder_MatchesUpstreamCreaseEdgesExactly()
+        {
+            DMesh3 cyl = new CappedCylinderGenerator() { Slices = 8, Height = 2 }.Generate().MakeDMesh();
+            Quaterniond rot = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37.0);
+            MeshTransforms.Rotate(cyl, Vector3d.Zero, rot);
+
+            var topo = new MeshTopology(cyl) { CreaseAngle = 90 };
+            topo.Compute();
+            Assert.Equal(new[] { 2, 7, 12, 15, 16, 19, 20, 23, 27, 28, 31 }, topo.CreaseEdges.OrderBy(e => e).ToArray());
+        }
     }
 }

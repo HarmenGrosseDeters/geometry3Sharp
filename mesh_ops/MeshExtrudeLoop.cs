@@ -37,8 +37,6 @@ namespace g3
 
         public virtual ValidationStatus Validate()
         {
-            if (Mesh == null || Loop == null || Loop.Vertices == null || Loop.Vertices.Length < 3)
-                return ValidationStatus.NotAVertex;
             ValidationStatus loopStatus = MeshValidation.IsBoundaryLoop(Mesh, Loop);
             return loopStatus;
         }
@@ -50,22 +48,15 @@ namespace g3
             NewLoop = null;
 
             if (Mesh == null)
-                throw new InvalidOperationException("MeshExtrudeLoop.Extrude: Mesh is null.");
+                throw new ArgumentNullException(nameof(Mesh));
             if (Loop == null || Loop.Vertices == null)
-                throw new InvalidOperationException("MeshExtrudeLoop.Extrude: Loop is null.");
+                throw new ArgumentNullException(nameof(Loop));
             if (PositionF == null)
-                throw new InvalidOperationException("MeshExtrudeLoop.Extrude: PositionF is null.");
+                throw new ArgumentNullException(nameof(PositionF));
 
             int NV = Loop.Vertices.Length;
-            if (NV < 3)
-                return false;
 
-            for (int i = 0; i < NV; ++i) {
-                if (!Mesh.IsVertex(Loop.Vertices[i]))
-                    return false;
-            }
-
-            // compute offset positions first so an exception in PositionF leaves Mesh unmodified
+            // compute offset positions first so an invalid vertex or throwing PositionF leaves Mesh unmodified
             Vector3d[] newPositions = new Vector3d[NV];
             for (int i = 0; i < NV; ++i) {
                 int vid = Loop.Vertices[i];

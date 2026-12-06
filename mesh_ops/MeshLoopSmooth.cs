@@ -20,11 +20,9 @@ namespace g3
         public MeshLoopSmooth(DMesh3 mesh, EdgeLoop loop)
         {
             Mesh = mesh;
-            Loop = loop;
+            Loop = loop ?? throw new ArgumentNullException(nameof(loop));
 
-            SmoothedPostions = (loop != null && loop.Vertices != null)
-                ? new Vector3d[loop.Vertices.Length]
-                : Array.Empty<Vector3d>();
+            SmoothedPostions = new Vector3d[Loop.Vertices.Length];
 
             ProjectF = null;
         }
@@ -32,8 +30,6 @@ namespace g3
 
         public virtual ValidationStatus Validate()
         {
-            if (Mesh == null || Loop == null || Loop.Vertices == null || Loop.Vertices.Length < 3)
-                return ValidationStatus.NotAVertex;
             ValidationStatus loopStatus = MeshValidation.IsEdgeLoop(Mesh, Loop);
             return loopStatus;
         }
@@ -42,17 +38,13 @@ namespace g3
         public virtual bool Smooth()
         {
             if (Mesh == null)
-                throw new InvalidOperationException("MeshLoopSmooth.Smooth: Mesh is null.");
+                throw new ArgumentNullException(nameof(Mesh));
             if (Loop == null || Loop.Vertices == null)
-                throw new InvalidOperationException("MeshLoopSmooth.Smooth: Loop is null.");
+                throw new ArgumentNullException(nameof(Loop));
             if (!MathUtil.IsFinite(Alpha))
                 return false;
 
             int NV = Loop.Vertices.Length;
-            for (int i = 0; i < NV; ++i) {
-                if (!Mesh.IsVertex(Loop.Vertices[i]))
-                    throw new ArgumentOutOfRangeException(nameof(Loop), $"MeshLoopSmooth.Smooth: loop vertex {Loop.Vertices[i]} is not a valid vertex in Mesh.");
-            }
             if (NV == 0)
                 return true;
 

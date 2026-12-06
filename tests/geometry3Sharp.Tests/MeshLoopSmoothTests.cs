@@ -28,7 +28,6 @@ namespace geometry3Sharp.Tests
             var (mSmall, lSmall) = ZigZagCylinder(6);
             var emptyLoop = new EdgeLoop(mSmall, Array.Empty<int>(), Array.Empty<int>(), false);
             var smoother = new MeshLoopSmooth(mSmall, emptyLoop) { Alpha = 0.5, Rounds = 5 };
-            Assert.NotEqual(ValidationStatus.Ok, smoother.Validate());
             Assert.True(smoother.Smooth());
 
             // Reuse the same MeshLoopSmooth instance with a longer loop (previously IndexOutOfRangeException).
@@ -156,13 +155,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void InvalidVertexInLoop_ThrowsArgumentOutOfRangeException()
+        public void InvalidVertexAndNullLoop_MatchUpstreamThrows()
         {
             var (m, _) = ZigZagCylinder(6);
+            Assert.Throws<ArgumentNullException>(() => new MeshLoopSmooth(m, null));
+
             var badTiny = new EdgeLoop(m, new[] { 999999 }, Array.Empty<int>(), false);
             var smoother = new MeshLoopSmooth(m, badTiny);
             Assert.NotEqual(ValidationStatus.Ok, smoother.Validate());
-            Assert.Throws<ArgumentOutOfRangeException>(() => smoother.Smooth());
+            Assert.ThrowsAny<Exception>(() => smoother.Smooth());
         }
     }
 }

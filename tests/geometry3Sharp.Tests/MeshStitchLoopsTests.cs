@@ -52,26 +52,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void AddKnownCorrespondences_RejectsMissingDuplicateAndNonMonotonicVertices()
+        public void AddKnownCorrespondences_KeepsUpstreamContractsAndRollsBackReversedOrSwappedStitches()
         {
             var (mesh, l0, l1) = TwoCollars(8, 12);
             var st = new MeshStitchLoops(mesh, l0, l1);
+            int triBefore = mesh.TriangleCount;
 
-            // Missing vertex (not in loop) must throw immediately instead of storing -1 and hanging/crashing in Stitch().
-            Assert.Throws<ArgumentException>(() =>
-                st.AddKnownCorrespondences(new[] { l0.Vertices[0], 999999 }, new[] { l1.Vertices[0], l1.Vertices[6] }));
-            Assert.Throws<ArgumentException>(() =>
-                st.AddKnownCorrespondences(new[] { l0.Vertices[0], l0.Vertices[4] }, new[] { l1.Vertices[0], 999999 }));
-
-            // Duplicate vertex in either loop
-            Assert.Throws<ArgumentException>(() =>
-                st.AddKnownCorrespondences(new[] { l0.Vertices[0], l0.Vertices[0] }, new[] { l1.Vertices[0], l1.Vertices[6] }));
-            Assert.Throws<ArgumentException>(() =>
-                st.AddKnownCorrespondences(new[] { l0.Vertices[0], l0.Vertices[4] }, new[] { l1.Vertices[0], l1.Vertices[0] }));
+            // Null arrays throw ArgumentNullException; length mismatch keeps upstream Exception.
+            Assert.Throws<ArgumentNullException>(() => st.AddKnownCorrespondences(null, Array.Empty<int>()));
+            Assert.Throws<ArgumentNullException>(() => st.AddKnownCorrespondences(Array.Empty<int>(), null));
+            Assert.Throws<Exception>(() => st.AddKnownCorrespondences(new[] { l0.Vertices[0] }, Array.Empty<int>()));
 
             // 0 correspondences keeps upstream no-op behavior (Stitch returns true and adds 0 triangles);
             // 1 correspondence keeps upstream blind-stitching exception in Stitch().
-            int triBefore = mesh.TriangleCount;
             st.AddKnownCorrespondences(Array.Empty<int>(), Array.Empty<int>());
             Assert.True(st.Stitch());
             Assert.Equal(triBefore, mesh.TriangleCount);
@@ -79,11 +72,19 @@ namespace geometry3Sharp.Tests
             st.AddKnownCorrespondences(new[] { l0.Vertices[0] }, new[] { l1.Vertices[0] });
             Assert.Throws<Exception>(() => st.Stitch());
 
-            // Non-monotonic cyclic order on Loop1 (reversed order wraps Loop1 twice -> overlapping triangles)
-            Assert.Throws<ArgumentException>(() =>
-                st.AddKnownCorrespondences(
-                    new[] { l0.Vertices[0], l0.Vertices[2], l0.Vertices[5] },
-                    new[] { l1.Vertices[0], l1.Vertices[8], l1.Vertices[4] }));
+            // Missing vertex (not in loop): throws IndexOutOfRangeException in Stitch() without modifying Mesh.
+            st.AddKnownCorrespondences(new[] { l0.Vertices[0], 999999 }, new[] { l1.Vertices[0], l1.Vertices[6] });
+            Assert.Throws<IndexOutOfRangeException>(() => st.Stitch());
+            Assert.Equal(triBefore, mesh.TriangleCount);
+
+            // Reversed / swapped correspondences on TwoCollars(8, 12): AddKnownCorrespondences succeeds like
+            // upstream, Stitch() returns false, and rollback leaves zero stray triangles.
+            st.AddKnownCorrespondences(
+                new[] { l0.Vertices[0], l0.Vertices[2], l0.Vertices[5] },
+                new[] { l1.Vertices[0], l1.Vertices[8], l1.Vertices[4] });
+            Assert.False(st.Stitch());
+            Assert.Equal(triBefore, mesh.TriangleCount);
+            Assert.True(mesh.CheckValidity(eFailMode: FailMode.ReturnOnly));
         }
 
         [Fact]
@@ -169,7 +170,7 @@ namespace geometry3Sharp.Tests
             // Replace Loop0 with a shorter loop so previously computed span indices [5, 7] are out of range.
             st.Loop0 = new EdgeLoop(mesh, l0.Vertices.Take(3).ToArray(), l0.Edges.Take(3).ToArray(), false);
             int triBefore = mesh.TriangleCount;
-            Assert.Throws<ArgumentOutOfRangeException>(() => st.Stitch());
+            Assert.Throws<IndexOutOfRangeException>(() => st.Stitch());
             Assert.Equal(triBefore, mesh.TriangleCount);
         }
     }

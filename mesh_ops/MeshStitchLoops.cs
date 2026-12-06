@@ -68,47 +68,18 @@ namespace gs
 
             int N = verts0.Length;
             if (N != verts1.Length)
-                throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondence: lengths not the same!");
-            if (Loop0 == null || Loop1 == null || Loop0.Vertices == null || Loop1.Vertices == null
-                || Loop0.Vertices.Length < 2 || Loop1.Vertices.Length < 2)
-                throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: loops must have at least 2 vertices.");
+                throw new Exception("MeshStitchLoops.AddKnownCorrespondence: lengths not the same!");
 
             // construct list of pair correspondences as loop indices
             List<Index2i> pairs = new List<Index2i>(N);
-            HashSet<int> seen0 = new HashSet<int>();
-            HashSet<int> seen1 = new HashSet<int>();
             for ( int k = 0; k < N; ++k ) {
                 int i0 = Loop0.FindVertexIndex(verts0[k]);
-                if (i0 < 0)
-                    throw new ArgumentException($"MeshStitchLoops.AddKnownCorrespondences: vertex {verts0[k]} is not in Loop0.");
                 int i1 = Loop1.FindVertexIndex(verts1[k]);
-                if (i1 < 0)
-                    throw new ArgumentException($"MeshStitchLoops.AddKnownCorrespondences: vertex {verts1[k]} is not in Loop1.");
-                if (!seen0.Add(i0))
-                    throw new ArgumentException($"MeshStitchLoops.AddKnownCorrespondences: duplicate correspondence vertex {verts0[k]} in Loop0.");
-                if (!seen1.Add(i1))
-                    throw new ArgumentException($"MeshStitchLoops.AddKnownCorrespondences: duplicate correspondence vertex {verts1[k]} in Loop1.");
                 pairs.Add(new Index2i(i0, i1));
             }
 
             // sort by increasing index in loop0 (arbitrary)
             pairs.Sort((pair1, pair2) => { return pair1.a.CompareTo(pair2.a); });
-
-            // verify Loop1 indices advance monotonically once around Loop1 (no wrap-around overlap or reversed order)
-            if (pairs.Count >= 2) {
-                int N1 = Loop1.Vertices.Length;
-                long totalSteps1 = 0;
-                for (int k = 0; k < pairs.Count; ++k) {
-                    int b1 = pairs[k].b;
-                    int b2 = pairs[(k + 1) % pairs.Count].b;
-                    int step = (b2 - b1 + N1) % N1;
-                    if (step == 0)
-                        throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: duplicate correspondence index in Loop1.");
-                    totalSteps1 += step;
-                }
-                if (totalSteps1 != N1)
-                    throw new ArgumentException("MeshStitchLoops.AddKnownCorrespondences: correspondences are not cyclically monotonic along Loop1.");
-            }
 
             // now construct spans
             List<StitchSpan> new_spans = new List<StitchSpan>(pairs.Count);
@@ -132,11 +103,11 @@ namespace gs
             if (spans.Count == 1)
                 throw new Exception("MeshStitchLoops.Stitch: blind stitching not supported yet...");
             if (Mesh == null)
-                throw new InvalidOperationException("MeshStitchLoops.Stitch: Mesh is null.");
-            if (Loop0 == null || Loop1 == null || Loop0.Vertices == null || Loop1.Vertices == null)
-                throw new InvalidOperationException("MeshStitchLoops.Stitch: Loop0 and Loop1 must be non-null.");
-            if (Loop0.Vertices.Length < 3 || Loop1.Vertices.Length < 3)
-                throw new ArgumentException("MeshStitchLoops.Stitch: Loop0 and Loop1 must have at least 3 vertices.");
+                throw new ArgumentNullException(nameof(Mesh));
+            if (Loop0 == null || Loop0.Vertices == null)
+                throw new ArgumentNullException(nameof(Loop0));
+            if (Loop1 == null || Loop1.Vertices == null)
+                throw new ArgumentNullException(nameof(Loop1));
 
             int N0 = Loop0.Vertices.Length;
             int N1 = Loop1.Vertices.Length;
@@ -144,11 +115,11 @@ namespace gs
                 StitchSpan s = spans[si];
                 if (s.span0.a < 0 || s.span0.a >= N0 || s.span0.b < 0 || s.span0.b >= N0
                     || s.span1.a < 0 || s.span1.a >= N1 || s.span1.b < 0 || s.span1.b >= N1)
-                    throw new ArgumentOutOfRangeException(nameof(spans), "MeshStitchLoops.Stitch: span index is out of range for Loop0/Loop1.");
+                    throw new IndexOutOfRangeException("MeshStitchLoops.Stitch: span index is out of range for Loop0/Loop1.");
             }
 
             int gid = Group.GetGroupID(Mesh);
-            List<int> addedTris = new List<int>(Loop0.Vertices.Length + Loop1.Vertices.Length);
+            List<int> addedTris = new List<int>(N0 + N1);
             bool all_ok = true;
 
             int NS = spans.Count;

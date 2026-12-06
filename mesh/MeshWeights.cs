@@ -400,9 +400,10 @@ namespace g3
 
 				Vector3d vVj = dVj;
 				double len_vVj = vVj.Normalize();
-				// Only leave the upstream path when a non-coincident edge hits upstream's absolute 1e-8 skip or overflows Normalize.
-				if (!dVj.IsFinite || len_vVj < MathUtil.ZeroTolerance || !MathUtil.IsFinite(len_vVj))
+				if (!dVj.IsFinite || !MathUtil.IsFinite(len_vVj))
 					return MeanValueCentroidScaled(mesh, v_i, Vi);
+				if (len_vVj < MathUtil.ZeroTolerance)
+					continue; // skip near-duplicate edge, matching upstream; all-tiny rings fall back below via wSum < ZeroTolerance
 
 				Vector3d dDelta = Vo1 - Vi;
 				Vector3d vVdelta = dDelta.Normalized;

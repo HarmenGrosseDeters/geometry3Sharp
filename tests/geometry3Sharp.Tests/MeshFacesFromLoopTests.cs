@@ -42,16 +42,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void EmptyCurveAndEmptyMesh_ThrowArgumentException()
+        public void EmptyCurveEmptyMeshNullAndNanPoint_ThrowLikeUpstream()
         {
             DMesh3 grid = Grid(4);
             var spatial = new DMeshAABBTree3(grid, true);
+            Assert.Throws<ArgumentNullException>(() => new MeshFacesFromLoop(grid, null, spatial));
+
             var emptyCurve = new DCurve3() { Closed = true };
-            Assert.Throws<ArgumentException>(() => new MeshFacesFromLoop(grid, emptyCurve, spatial));
+            Assert.Throws<IndexOutOfRangeException>(() => new MeshFacesFromLoop(grid, emptyCurve, spatial));
 
             var emptyMesh = new DMesh3();
             var emptySpatial = new DMeshAABBTree3(emptyMesh, true);
-            Assert.Throws<ArgumentException>(() => new MeshFacesFromLoop(emptyMesh, CircleCurveXZ(1.0, 8), emptySpatial));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshFacesFromLoop(emptyMesh, CircleCurveXZ(1.0, 8), emptySpatial));
+
+            // One NaN curve point maps to InvalidID (-1); must throw instead of silently dropping the point.
+            DCurve3 nanCurve = CircleCurveXZ(1.0, 8);
+            nanCurve[3] = new Vector3d(double.NaN, 0, 0);
+            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshFacesFromLoop(grid, nanCurve, spatial));
         }
 
         [Fact]
@@ -67,9 +74,9 @@ namespace geometry3Sharp.Tests
             Assert.All(res.InteriorTriangles, tid => Assert.True(grid.IsTriangle(tid)));
             Assert.True(res.InteriorTriangles.Count < grid.TriangleCount / 2);
 
-            // Seeded with invalid id must throw ArgumentException instead of silently leaking InvalidID.
-            Assert.Throws<ArgumentException>(() => new MeshFacesFromLoop(grid, curve, spatial, DMesh3.InvalidID));
-            Assert.Throws<ArgumentException>(() => new MeshFacesFromLoop(grid, curve, spatial, grid.MaxTriangleID + 10));
+            // Seeded with invalid id must throw ArgumentOutOfRangeException instead of silently leaking InvalidID.
+            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshFacesFromLoop(grid, curve, spatial, DMesh3.InvalidID));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshFacesFromLoop(grid, curve, spatial, grid.MaxTriangleID + 10));
         }
 
         [Theory]

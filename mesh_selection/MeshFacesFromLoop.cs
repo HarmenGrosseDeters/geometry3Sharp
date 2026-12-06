@@ -21,8 +21,8 @@ namespace g3
 
         public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial)
         {
-            if (SpaceCurve == null || SpaceCurve.VertexCount == 0)
-                throw new ArgumentException("MeshFacesFromLoop: SpaceCurve must not be null or empty.", nameof(SpaceCurve));
+            if (SpaceCurve == null)
+                throw new ArgumentNullException(nameof(SpaceCurve));
             this.Mesh = Mesh;
 
             int N = SpaceCurve.VertexCount;
@@ -31,16 +31,14 @@ namespace g3
                 InitialLoopT[i] = Spatial.FindNearestTriangle(SpaceCurve[i]);
 
             find_path();
-            if (PathT.Count == 0)
-                throw new ArgumentException("MeshFacesFromLoop: SpaceCurve did not map to any valid mesh triangles.", nameof(SpaceCurve));
             find_interior_from_tris();
         }
 
 
         public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial, int tSeed)
         {
-            if (SpaceCurve == null || SpaceCurve.VertexCount == 0)
-                throw new ArgumentException("MeshFacesFromLoop: SpaceCurve must not be null or empty.", nameof(SpaceCurve));
+            if (SpaceCurve == null)
+                throw new ArgumentNullException(nameof(SpaceCurve));
             this.Mesh = Mesh;
 
             int N = SpaceCurve.VertexCount;
@@ -49,8 +47,6 @@ namespace g3
                 InitialLoopT[i] = Spatial.FindNearestTriangle(SpaceCurve[i]);
 
             find_path();
-            if (PathT.Count == 0)
-                throw new ArgumentException("MeshFacesFromLoop: SpaceCurve did not map to any valid mesh triangles.", nameof(SpaceCurve));
             find_interior_from_seed(tSeed);
         }
 
@@ -124,7 +120,7 @@ namespace g3
         void find_interior_from_seed(int tSeed)
         {
             if (!Mesh.IsTriangle(tSeed))
-                throw new ArgumentException($"MeshFacesFromLoop: seed triangle {tSeed} is not a valid triangle in Mesh.", nameof(tSeed));
+                throw new ArgumentOutOfRangeException(nameof(tSeed), $"MeshFacesFromLoop: seed triangle {tSeed} is not a valid triangle in Mesh.");
             MeshFaceSelection selection = new MeshFaceSelection(Mesh);
             selection.Select(PathT);
             selection.FloodFill(tSeed);
@@ -136,20 +132,16 @@ namespace g3
         void find_path()
         {
             PathT = new List<int>();
-            List<int> validLoop = new List<int>(InitialLoopT.Length);
-            for (int i = 0; i < InitialLoopT.Length; ++i) {
-                int tid = InitialLoopT[i];
-                if (Mesh.IsTriangle(tid))
-                    validLoop.Add(tid);
-            }
-            if (validLoop.Count == 0)
-                return;
+            int t0 = InitialLoopT[0];
+            if (!Mesh.IsTriangle(t0))
+                throw new ArgumentOutOfRangeException(nameof(InitialLoopT), $"MeshFacesFromLoop: curve point 0 mapped to invalid triangle {t0}.");
+            PathT.Add(t0);
 
-            PathT.Add(validLoop[0]);
-
-            for (int i = 1; i <= validLoop.Count; ++i) {
+            for (int i = 1; i <= InitialLoopT.Length; ++i) {
                 int prevT = PathT[PathT.Count - 1];
-                int nextT = validLoop[i % validLoop.Count];
+                int nextT = InitialLoopT[i % InitialLoopT.Length];
+                if (!Mesh.IsTriangle(nextT))
+                    throw new ArgumentOutOfRangeException(nameof(InitialLoopT), $"MeshFacesFromLoop: curve point {i % InitialLoopT.Length} mapped to invalid triangle {nextT}.");
 
                 // if in same tri, we can skip this vtx
                 if (nextT == prevT)

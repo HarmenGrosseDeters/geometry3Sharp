@@ -147,8 +147,9 @@ namespace gs
         }
 
         // Returns false only if any vertex of the triangle is non-finite.
-        // For finite collinear/degenerate slivers, sets normal = Vector3d.Zero (matching upstream GetTriNormal so
-        // crease chains across zero-area slivers on sharp CAD edges stay unbroken) and returns true.
+        // Uses Mesh.GetTriNormal directly on ordinary triangles (bit-identical to upstream) and falls back
+        // to power-of-two edge scaling only when GetTriNormal returns non-finite or zero (extreme scales
+        // or degenerate slivers; genuinely collinear slivers still yield Vector3d.Zero).
         bool try_tri_normal(int tid, out Vector3d normal)
         {
             normal = Vector3d.Zero;
@@ -156,6 +157,12 @@ namespace gs
             Mesh.GetTriVertices(tid, ref v0, ref v1, ref v2);
             if (!v0.IsFinite || !v1.IsFinite || !v2.IsFinite)
                 return false;
+
+            Vector3d n = Mesh.GetTriNormal(tid);
+            if (n.IsFinite && n != Vector3d.Zero) {
+                normal = n;
+                return true;
+            }
 
             Vector3d e01, e12, e20;
             if (v0.MaxAbs > 1e300 || v1.MaxAbs > 1e300 || v2.MaxAbs > 1e300) {

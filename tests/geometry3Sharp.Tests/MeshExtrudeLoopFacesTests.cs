@@ -50,12 +50,21 @@ namespace geometry3Sharp.Tests
         public void MeshExtrudeLoop_EmptyLoopAndReuseAfterFailure_CleanState()
         {
             DMesh3 m = OpenCylinderNoNormals(8);
+            int vInit = m.VertexCount, tInit = m.TriangleCount;
+            // Empty loop keeps upstream behavior: Extrude returns true with empty NewLoop.
             var emptyLoop = new EdgeLoop(m, Array.Empty<int>(), Array.Empty<int>(), false);
-            var bad = new MeshExtrudeLoop(m, emptyLoop);
-            Assert.NotEqual(ValidationStatus.Ok, bad.Validate());
-            Assert.False(bad.Extrude());
-            Assert.Null(bad.NewLoop);
-            Assert.Null(bad.NewTriangles);
+            var emptyEx = new MeshExtrudeLoop(m, emptyLoop);
+            Assert.True(emptyEx.Extrude());
+            Assert.NotNull(emptyEx.NewLoop);
+            Assert.Empty(emptyEx.NewLoop.Vertices);
+            Assert.Equal(vInit, m.VertexCount);
+            Assert.Equal(tInit, m.TriangleCount);
+
+            // Invalid vertex id throws ArgumentOutOfRangeException without mutating Mesh.
+            var invalidLoop = new EdgeLoop(m, new[] { 999999 }, Array.Empty<int>(), false);
+            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshExtrudeLoop(m, invalidLoop).Extrude());
+            Assert.Equal(vInit, m.VertexCount);
+            Assert.Equal(tInit, m.TriangleCount);
 
             // Extrude a valid boundary loop once, then reuse the same object on the same (now interior) loop:
             // second Extrude() must fail cleanly, reset NewLoop/NewTriangles to null, and leave Mesh unchanged.
@@ -121,31 +130,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MeshExtrudeFaces_ValidateRejectsEmptyAndInvalidTriangleIds_AndExtrudeMatchesUpstreamNullEmpty()
+        public void MeshExtrudeFacesAndLoop_KeepUpstreamThrowAndEmptyContracts()
         {
             DMesh3 box = CenterPatchBox(out int[] patch);
-
-            Assert.Equal(ValidationStatus.Ok, new MeshExtrudeFaces(box, patch).Validate());
-            Assert.Equal(ValidationStatus.NotATriangle, new MeshExtrudeFaces(box, Array.Empty<int>()).Validate());
-            Assert.Equal(ValidationStatus.NotATriangle, new MeshExtrudeFaces(box, new[] { patch[0], 999999 }).Validate());
-            Assert.Equal(ValidationStatus.NotATriangle, new MeshExtrudeFaces(box, (int[])null).Validate());
-
-            // Extrude on invalid triangle id must return false without modifying Mesh.
             int tBefore = box.TriangleCount, vBefore = box.VertexCount;
-            var bad = new MeshExtrudeFaces(box, new[] { patch[0], 999999 });
-            Assert.False(bad.Extrude());
-            Assert.Equal(tBefore, box.TriangleCount);
-            Assert.Equal(vBefore, box.VertexCount);
 
             // Empty triangle array keeps upstream behavior: returns true as a no-op.
+            Assert.Equal(ValidationStatus.Ok, new MeshExtrudeFaces(box, patch).Validate());
+            Assert.Equal(ValidationStatus.Ok, new MeshExtrudeFaces(box, Array.Empty<int>()).Validate());
             Assert.True(new MeshExtrudeFaces(box, Array.Empty<int>()).Extrude());
             Assert.Equal(tBefore, box.TriangleCount);
             Assert.Equal(vBefore, box.VertexCount);
 
-            // Null inputs throw instead of silently returning false.
-            Assert.Throws<ArgumentNullException>(() => new MeshExtrudeFaces(box, (int[])null).Extrude());
-            Assert.Throws<InvalidOperationException>(() => new MeshExtrudeLoop(box, null).Extrude());
-            Assert.Throws<InvalidOperationException>(() => new MeshExtrudeLoop(box, new EdgeLoop(box)) { PositionF = null }.Extrude());
+            // Extrude on invalid triangle id throws ArgumentOutOfRangeException like upstream.
+            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshExtrudeFaces(box, new[] { patch[0], 999999 }).Extrude());
+
+            // Null inputs throw (NullReferenceException -> ArgumentNullException for MeshExtrudeLoop).
+            Assert.Throws<ArgumentNullException>(() => new MeshExtrudeFaces(box, (System.Collections.Generic.IEnumerable<int>)null));
+            Assert.Throws<ArgumentNullException>(() => new MeshExtrudeLoop(box, null).Extrude());
+            Assert.Throws<ArgumentNullException>(() => new MeshExtrudeLoop(box, new EdgeLoop(box)) { PositionF = null }.Extrude());
         }
 
         [Fact]

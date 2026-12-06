@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using g3;
 using Xunit;
 
@@ -330,6 +331,63 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1e-200, MeshWeights.OneRingCentroid(ring, v0).y);
             Assert.Equal(1e-200, MeshWeights.CotanCentroid(ring, v0).y);
             Assert.Equal(1e-200, MeshWeights.MeanValueCentroid(ring, v0).y);
+        }
+
+        [Fact]
+        public void VoronoiArea_NearRightTinyAngleAndScaledObtuseOther_ExactAndKillMutants()
+        {
+            // Item 3a: near-90 deg + tiny angle clamps VectorCot in upstream (7e-7 relative error);
+            // the (a1 == 0 && a2 == 0) fallback recovers the exact Voronoi area to ~1e-17.
+            DMesh3 grid = new GriddedRectGenerator() { EdgeVertices = 5 }.Generate().MakeDMesh();
+            grid.SetVertex(6, new Vector3d(1e-6, 3e-7, 0));
+            double area = MeshWeights.VoronoiArea(grid, 6);
+            Assert.True(Math.Abs(area - 0.046875073250985965) < 1e-15, $"expected 0.046875073250985965, got {area:R}");
+
+            // Item 3b: scaled Voronoi obtuse-at-another-vertex (0.25 * triArea = 0.125 * dblAreaMant).
+            // Kills changing 0.125 -> 0.25 in VoronoiTriangleAreaScaled.
+            double scale = Math.Pow(2.0, -500);
+            var obtuse = new DMesh3();
+            int vi = obtuse.AppendVertex(Vector3d.Zero);
+            int vj = obtuse.AppendVertex(new Vector3d(scale, 0, 0));
+            int vk = obtuse.AppendVertex(new Vector3d(2.0 * scale, scale, 0)); // angle at vj is 135 deg (obtuse), triArea = 0.5 * scale^2
+            obtuse.AppendTriangle(vi, vj, vk);
+            double expected = 0.125 * scale * scale; // 0.25 * (0.5 * scale^2)
+            double got = MeshWeights.VoronoiArea(obtuse, vi);
+            Assert.True(Math.Abs(got - expected) / expected < 1e-14, $"expected {expected:R}, got {got:R}");
+        }
+
+        [Fact]
+        public void MeanValueCentroid_SingleNearDuplicateNeighborAtUnitScale_MatchesUpstreamSkip()
+        {
+            // Item 4: 5x5 grid with one neighbor of the center moved 1e-9 away.
+            // Upstream skips that single edge and computes the mean-value centroid over the remaining edges.
+            DMesh3 grid = new GriddedRectGenerator() { EdgeVertices = 5 }.Generate().MakeDMesh();
+            int center = grid.VertexIndices().First(v => grid.GetVertex(v).Length < 1e-9);
+            int nbr = grid.VtxVerticesItr(center).First();
+            Vector3d vc = grid.GetVertex(center);
+            grid.SetVertex(nbr, vc + new Vector3d(1e-9, 0, 0));
+
+            // Compute upstream reference directly (skipping len_vVj < ZeroTolerance).
+            Vector3d vSum = Vector3d.Zero;
+            double wSum = 0;
+            int v_j = DMesh3.InvalidID, opp1 = DMesh3.InvalidID, opp2 = DMesh3.InvalidID, t1 = DMesh3.InvalidID, t2 = DMesh3.InvalidID;
+            foreach (int eid in grid.VtxEdgesItr(center)) {
+                opp1 = opp2 = DMesh3.InvalidID;
+                grid.GetVtxNbrhood(eid, center, ref v_j, ref opp1, ref opp2, ref t1, ref t2);
+                Vector3d Vj = grid.GetVertex(v_j);
+                Vector3d vVj = Vj - vc;
+                double len = vVj.Normalize();
+                if (len < MathUtil.ZeroTolerance) continue;
+                double w = MeshWeights.VectorTanHalfAngle(vVj, (grid.GetVertex(opp1) - vc).Normalized);
+                if (opp2 != DMesh3.InvalidID)
+                    w += MeshWeights.VectorTanHalfAngle(vVj, (grid.GetVertex(opp2) - vc).Normalized);
+                w /= len;
+                vSum += w * Vj;
+                wSum += w;
+            }
+            Vector3d expected = vSum / wSum;
+            Vector3d actual = MeshWeights.MeanValueCentroid(grid, center);
+            Assert.Equal(expected, actual);
         }
     }
 }
