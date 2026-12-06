@@ -394,18 +394,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(expected, actual);
         }
 
-        static ulong HashMeshVertices(DMesh3 m)
-        {
-            ulong h = 14695981039346656037UL;
-            foreach (int vid in m.VertexIndices()) {
-                Vector3d v = m.GetVertex(vid);
-                h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(v.x)) * 1099511628211UL;
-                h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(v.y)) * 1099511628211UL;
-                h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(v.z)) * 1099511628211UL;
-            }
-            return h;
-        }
-
         // Exact copy of the pre-#2215 master MeanValueCentroid fast path (absolute 1e-8 / 2.22e-16 cutoffs),
         // used to prove bit-for-bit identity on ordinary meshes and to demonstrate master's scale-flip defects.
         static Vector3d MasterMeanValueCentroid(DMesh3 mesh, int v_i)
@@ -480,16 +468,6 @@ namespace geometry3Sharp.Tests
             double[] originScales = { Math.Pow(2.0, -10), Math.Pow(2.0, -5), 1.0, Math.Pow(2.0, 5), Math.Pow(2.0, 10) };
             double[] utmScales = { Math.Pow(2.0, -10), 1.0, Math.Pow(2.0, 10) };
 
-            // Pinned master (origin/master 8fb8c315) hashes at scale 1 (origin and UTM):
-            var pinned = new Dictionary<(string, string), (ulong mvc, ulong smooth)> {
-                { ("sphere", "origin"), (0x69D209C590387555UL, 0x6E225793FE1366C2UL) },
-                { ("sphere", "utm"), (0x128BF3F649651054UL, 0x61AF8C5009821BECUL) },
-                { ("torus", "origin"), (0x0DB060B4565AFEE0UL, 0xF5E95E8D9FACB9EDUL) },
-                { ("torus", "utm"), (0x47FA31FBCA4E352AUL, 0x72EF21573A4372BDUL) },
-                { ("remeshed_cyl", "origin"), (0xD0CEA78D3FE10652UL, 0xA41FCC68133BAB75UL) },
-                { ("remeshed_cyl", "utm"), (0x00324A79CAA681C3UL, 0x0DC437CBB9AA2868UL) },
-            };
-
             foreach (var (name, factory) in new (string, Func<DMesh3>)[] {
                 ("sphere", MakeSphere), ("torus", MakeTorus), ("remeshed_cyl", MakeRemeshedCyl) }) {
                 foreach (var (frameName, offset, scales) in new[] {
@@ -499,14 +477,10 @@ namespace geometry3Sharp.Tests
                         if (scale != 1.0) MeshTransforms.Scale(m, scale);
                         if (offset != Vector3d.Zero) MeshTransforms.Translate(m, offset);
 
-                        ulong hMvc = 14695981039346656037UL;
                         foreach (int vid in m.VertexIndices()) {
                             Vector3d got = MeshWeights.MeanValueCentroid(m, vid);
                             Vector3d master = MasterMeanValueCentroid(m, vid);
                             AssertBitEqual(master, got, $"{name} {frameName} scale={scale} vid={vid}");
-                            hMvc = (hMvc ^ (ulong)BitConverter.DoubleToInt64Bits(got.x)) * 1099511628211UL;
-                            hMvc = (hMvc ^ (ulong)BitConverter.DoubleToInt64Bits(got.y)) * 1099511628211UL;
-                            hMvc = (hMvc ^ (ulong)BitConverter.DoubleToInt64Bits(got.z)) * 1099511628211UL;
                         }
 
                         // One MeshIterativeSmooth (MeanValue) pass must match the master formula bit-for-bit.
@@ -528,27 +502,32 @@ namespace geometry3Sharp.Tests
                             smMaster.SetVertex(kv.Key, kv.Value);
 
                         Assert.Equal("", Invariance.Difference(smMaster, smActual));
-                        if (scale == 1.0) {
-                            var exp = pinned[(name, frameName)];
-                            Assert.Equal(exp.mvc, hMvc);
-                            Assert.Equal(exp.smooth, HashMeshVertices(smActual));
-                        }
                     }
                 }
             }
 
-            // Library callers Remesher and RemesherPro (SmoothType = MeanValue) on an ordinary mesh stay bit-identical to master.
-            DMesh3 rm1 = MakeSphere();
-            var rem1 = new Remesher(rm1) { SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
-            rem1.SetTargetEdgeLength(0.35);
-            rem1.BasicRemeshPass();
-            Assert.Equal(0x0868904E35115DECUL, HashMeshVertices(rm1));
+            // Library callers Remesher and RemesherPro (SmoothType = MeanValue) on an ordinary mesh stay bit-identical
+            // to the verbatim master formula across every platform.
+            Func<DMesh3, int, double, Vector3d> masterSmoothF = (mesh, vid, t) =>
+                (1.0 - t) * mesh.GetVertex(vid) + t * MasterMeanValueCentroid(mesh, vid);
 
-            DMesh3 rm2 = MakeSphere();
-            var rem2 = new RemesherPro(rm2) { SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
-            rem2.SetTargetEdgeLength(0.35);
-            rem2.FastestRemesh();
-            Assert.Equal(0xC92AE5B155C8D896UL, HashMeshVertices(rm2));
+            DMesh3 rm1Actual = MakeSphere(), rm1Master = MakeSphere();
+            var rem1Actual = new Remesher(rm1Actual) { SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
+            rem1Actual.SetTargetEdgeLength(0.35);
+            rem1Actual.BasicRemeshPass();
+            var rem1Master = new Remesher(rm1Master) { CustomSmoothF = masterSmoothF, SmoothSpeedT = 0.25 };
+            rem1Master.SetTargetEdgeLength(0.35);
+            rem1Master.BasicRemeshPass();
+            Assert.Equal("", Invariance.Difference(rm1Master, rm1Actual));
+
+            DMesh3 rm2Actual = MakeSphere(), rm2Master = MakeSphere();
+            var rem2Actual = new RemesherPro(rm2Actual) { SmoothType = Remesher.SmoothTypes.MeanValue, SmoothSpeedT = 0.25 };
+            rem2Actual.SetTargetEdgeLength(0.35);
+            rem2Actual.FastestRemesh();
+            var rem2Master = new RemesherPro(rm2Master) { CustomSmoothF = masterSmoothF, SmoothSpeedT = 0.25 };
+            rem2Master.SetTargetEdgeLength(0.35);
+            rem2Master.FastestRemesh();
+            Assert.Equal("", Invariance.Difference(rm2Master, rm2Actual));
 
             // Determinism and reuse: repeated calls and serial vs parallel runs match bit-for-bit.
             DMesh3 detBase = MakeSphere();
