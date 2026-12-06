@@ -316,5 +316,51 @@ namespace geometry3Sharp.Tests
             Assert.Equal(gHi, hi, 12);
             Assert.True(lo < hi);
         }
+
+        [Fact]
+        public void WholeBoxEarlyPilot_SwitchesOnlyWhenStrataHitMore_AndNeverRepeatsPilot_Issue2142()
+        {
+            var (box, st) = OnePartInABig();
+
+            // 1. Sparse WholeBox where strata hit strictly more often than whole-box round 1: switches after round 1
+            //    (625 of 20000 samples) and evaluates the strata pilot only once (not twice).
+            int sparseCalls = 0;
+            Func<Vector3d, bool> sparseRef = p => { System.Threading.Interlocked.Increment(ref sparseCalls); return st.InCore(p); };
+            Func<Vector3d, bool> halfCore = p => st.InCore(p) && p.x < 10.0;
+            var sparseRegion = new MeshRepairMetrics.SampleRegion(box) { StrataSource = () => st, WholeBox = true };
+            var sparseStats = new MeshRepairMetrics.VolumeCheckStats();
+            bool sparseOk = MeshRepairMetrics.volume_iou_at_least(sparseRef, sparseRegion, null, halfCore, 0.99, out double sparseIoU, 20000, 1, 4, sparseStats, false);
+            Assert.False(sparseOk);
+            Assert.InRange(sparseIoU, 0.35, 0.65);
+            // Round 1 (625) + strata (<= 20000) <= 20625 (without #2142 Part 1: 20000 whole-box + 20000 strata = 40000)
+            Assert.True(sparseStats.Samples <= 20000 / 32 + 20000, "expected switch after round 1 (<= 20625), got " + sparseStats.Samples);
+            // Total reference calls = round1 + strataSamples (== sparseStats.Samples) + 1 pilot (PilotSamples), NOT + 2 * PilotSamples
+            Assert.Equal(sparseStats.Samples + SampleStrata.PilotSamples, sparseCalls);
+
+            // 2. Dense WholeBox where region hits more often than strata (solid outside core): keeps region bit-for-bit
+            //    and runs the strata pilot only once (never repeats it at done == samples).
+            int denseCalls = 0;
+            Func<Vector3d, bool> denseRef = p => { System.Threading.Interlocked.Increment(ref denseCalls); return !st.InCore(p); };
+            Func<Vector3d, bool> denseRes = p => p.x < 5;
+            bool plainOk = MeshRepairMetrics.volume_iou_at_least(p => !st.InCore(p), new MeshRepairMetrics.SampleRegion(box), null, denseRes, 0.625, out double plainIoU, 20000, 1, 4, null, false);
+            var denseRegion = new MeshRepairMetrics.SampleRegion(box) { StrataSource = () => st, WholeBox = true };
+            var denseStats = new MeshRepairMetrics.VolumeCheckStats();
+            bool denseOk = MeshRepairMetrics.volume_iou_at_least(denseRef, denseRegion, null, denseRes, 0.625, out double denseIoU, 20000, 1, 4, denseStats, false);
+            Assert.Equal(plainOk, denseOk);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(plainIoU), BitConverter.DoubleToInt64Bits(denseIoU));
+            Assert.Equal(20000, denseStats.Samples);
+            Assert.Equal(20000 + SampleStrata.PilotSamples, denseCalls);
+
+            // 3. Empty reference solid (no hits in region or pilot): runs all region samples, returns NaN, and never repeats the 0-hit pilot.
+            int emptyCalls = 0;
+            Func<Vector3d, bool> emptyRef = p => { System.Threading.Interlocked.Increment(ref emptyCalls); return false; };
+            var emptyRegion = new MeshRepairMetrics.SampleRegion(box) { StrataSource = () => st, WholeBox = true };
+            var emptyStats = new MeshRepairMetrics.VolumeCheckStats();
+            bool emptyOk = MeshRepairMetrics.volume_iou_at_least(emptyRef, emptyRegion, null, denseRes, 0.99, out double emptyIoU, 20000, 1, 4, emptyStats, false);
+            Assert.True(emptyOk);
+            Assert.True(double.IsNaN(emptyIoU));
+            Assert.Equal(20000, emptyStats.Samples);
+            Assert.Equal(20000 + SampleStrata.PilotSamples, emptyCalls);
+        }
     }
 }

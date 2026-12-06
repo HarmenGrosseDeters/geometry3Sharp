@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
             var stats = new MeshRepairMetrics.VolumeCheckStats();
             Assert.False(MeshRepairMetrics.VolumeIoUAtLeast(new MeshRepairMetrics.SolidReference(scene), MeshRepairMetrics.SolidReference.Unoriented(blob), 0.99,
                 out double iouAtLeast, stats: stats, useCells: false));
-            Assert.True(stats.Samples > 100000, "samples " + stats.Samples);        // the region's 100000, then the strata's
+            Assert.True(stats.Samples > 0 && stats.Samples < 25000, "samples " + stats.Samples);        // #2142: round 1 of the whole box, then the strata's early-out
             // (the strata's estimate, not the 0 that has_solid gives for a solid the samples missed)
             Assert.True(iouAtLeast > 0 && iouAtLeast < 0.2, "iou (at least) " + iouAtLeast);
         }
@@ -251,6 +251,77 @@ namespace geometry3Sharp.Tests
                     Assert.InRange(iou, 0.0, 0.1);
                 }
                 Assert.InRange(v, 0.0, 0.1);
+            }
+        }
+
+        [Fact]
+        public void FarApartPlates_VolumeIoUAtLeast_SkipsWholeBoxSweep_Issue2142()
+        {
+            // #2142 part 1: sparse scenes above MaxSampledComponents (64) switch to SampleStrata after round 1
+            // instead of spending all 100k whole-box uniform samples on empty space.
+            DMesh3 scene32 = PlateScene(32), blob32 = Blobs(32, 0.5);
+            var blobStats = new MeshRepairMetrics.VolumeCheckStats();
+            bool blobOk = MeshRepairMetrics.VolumeIoUAtLeast(
+                new MeshRepairMetrics.SolidReference(scene32), MeshRepairMetrics.SolidReference.Unoriented(blob32),
+                0.99, out double blobIoU, stats: blobStats, useCells: false);
+            Assert.False(blobOk);
+            Assert.True(blobIoU > 0 && blobIoU < 0.2, "blob iou " + blobIoU);
+            Assert.True(blobStats.Samples < 25000, "expected round 1 + strata early-out (< 25000), got " + blobStats.Samples);
+
+            DMesh3 scene17 = SeventeenPlates();
+            var selfStats = new MeshRepairMetrics.VolumeCheckStats();
+            bool selfOk = MeshRepairMetrics.VolumeIoUAtLeast(
+                new MeshRepairMetrics.SolidReference(scene17), MeshRepairMetrics.SolidReference.Unoriented(new DMesh3(scene17)),
+                0.99, out double selfIoU, stats: selfStats, useCells: false);
+            Assert.True(selfOk);
+            Assert.Equal(1.0, selfIoU);
+            // Before #2142: 100000 whole-box + 100000 strata = 200000 samples; now round 1 (3125) + strata (<= 100000) <= 103125
+            Assert.True(selfStats.Samples < 110000, "expected < 110000 samples, got " + selfStats.Samples);
+        }
+
+        [Fact]
+        public void FarApartPlates_VolumeIoUAtLeast_DeterministicReuseAndSimilarityInvariant_Issue2142()
+        {
+            DMesh3 scene = SeventeenPlates(), blob = Blobs(17, 0.5);
+            var refA = new MeshRepairMetrics.SolidReference(scene);
+            var refB = MeshRepairMetrics.SolidReference.Unoriented(blob);
+
+            // Parallel vs serial and repeated reuse on the same SolidReference instances must be bit-identical
+            var st1 = new MeshRepairMetrics.VolumeCheckStats();
+            bool ok1 = MeshRepairMetrics.VolumeIoUAtLeast(refA, refB, 0.99, out double iou1, stats: st1, useCells: false);
+            var st2 = new MeshRepairMetrics.VolumeCheckStats();
+            bool ok2 = MeshRepairMetrics.VolumeIoUAtLeast(refA, refB, 0.99, out double iou2, stats: st2, useCells: false);
+            var stSer = new MeshRepairMetrics.VolumeCheckStats();
+            double iouSer = 0;
+            bool okSer = ScenarioParts.Serial(() => MeshRepairMetrics.VolumeIoUAtLeast(refA, refB, 0.99, out iouSer, stats: stSer, useCells: false));
+
+            Assert.False(ok1);
+            Assert.Equal(ok1, ok2);
+            Assert.Equal(ok1, okSer);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(iou1), BitConverter.DoubleToInt64Bits(iou2));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(iou1), BitConverter.DoubleToInt64Bits(iouSer));
+            Assert.Equal(st1.Samples, st2.Samples);
+            Assert.Equal(st1.Samples, stSer.Samples);
+            Assert.True(st1.Samples < 25000, "samples " + st1.Samples);
+
+            // Similarity.All(): bit-exact under 2^k scaling, within tolerance and same verdict in all other frames
+            foreach (Similarity s in Similarity.All()) {
+                if (s == Similarity.Identity) continue;
+                DMesh3 ts = Invariance.Transformed(scene, s);
+                DMesh3 tb = Invariance.Transformed(blob, s);
+                var st = new MeshRepairMetrics.VolumeCheckStats();
+                bool ok = MeshRepairMetrics.VolumeIoUAtLeast(
+                    new MeshRepairMetrics.SolidReference(ts), MeshRepairMetrics.SolidReference.Unoriented(tb),
+                    0.99, out double iou, stats: st, useCells: false);
+                Assert.False(ok);
+                Assert.True(iou > 0 && iou < 0.2, $"{s.Name}: iou {iou}");
+                Assert.True(st.Samples < 50000, $"{s.Name}: samples {st.Samples}");
+                if (s.IsExact) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(iou1), BitConverter.DoubleToInt64Bits(iou));
+                    Assert.Equal(st1.Samples, st.Samples);
+                } else {
+                    Assert.True(Math.Abs(iou1 - iou) < 0.03, $"{s.Name}: {iou} against {iou1}");
+                }
             }
         }
     }
