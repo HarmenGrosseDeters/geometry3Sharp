@@ -280,10 +280,15 @@ namespace geometry3Sharp.Tests
         public void SimilarityInvariance_AllTransforms_ClosedManifoldSmooth()
         {
             DMesh3 baseMesh = SphereHole(0.75, 12);
+            EdgeLoop baseLoop = SmallestLoop(baseMesh);
+            AxisAlignedBox3d loopBounds = AxisAlignedBox3d.Empty;
+            foreach (int v in baseLoop.Vertices)
+                loopBounds.Contain(baseMesh.GetVertex(v));
+            double holeSize = loopBounds.DiagonalLength;
+
             DMesh3 refMesh = new DMesh3(baseMesh);
             var fRef = new BiharmonicHoleFill(refMesh, SmallestLoop(refMesh));
             Assert.True(fRef.Apply(), fRef.FailureReason);
-            var refErr = PatchSurfaceError(refMesh, fRef.FillTriangles, p => p.Length - 1.0);
 
             foreach (Similarity sim in Similarity.All()) {
                 DMesh3 m = new DMesh3(baseMesh);
@@ -304,13 +309,15 @@ namespace geometry3Sharp.Tests
                         f.FillTriangles.Select(t => m.GetTriangle(t)).ToArray());
                     for (int i = 0; i < fRef.FillVertices.Length; ++i)
                         Assert.Equal(refMesh.GetVertex(fRef.FillVertices[i]), sim.Inverse(m.GetVertex(f.FillVertices[i])));
+                } else {
+                    // Non-power-of-two frames can take a slightly different discrete remesh split decision, so assert
+                    // an absolute error bound relative to the hole size rather than a ratio to the reference run.
+                    var invErr = PatchSurfaceError(m, f.FillTriangles, p => sim.Inverse(p).Length - 1.0);
+                    Assert.True(invErr.maxErr < 0.035 * holeSize,
+                        $"{sim.Name}: maxErr {invErr.maxErr:F5} ({invErr.maxErr / holeSize:F4} * holeSize)");
+                    Assert.True(invErr.rmsErr < 0.015 * holeSize,
+                        $"{sim.Name}: rmsErr {invErr.rmsErr:F5} ({invErr.rmsErr / holeSize:F4} * holeSize)");
                 }
-
-                // Compare mapped-back surface accuracy directly against the reference run (non-power-of-two scales
-                // can take one different discrete remesh split decision on a corner chord, so allow a small margin)
-                var invErr = PatchSurfaceError(m, f.FillTriangles, p => sim.Inverse(p).Length - 1.0);
-                Assert.True(invErr.maxErr < refErr.maxErr * 1.8, $"{sim.Name}: maxErr {invErr.maxErr:F5} vs ref {refErr.maxErr:F5}");
-                Assert.True(invErr.rmsErr < refErr.rmsErr * 1.7, $"{sim.Name}: rmsErr {invErr.rmsErr:F5} vs ref {refErr.rmsErr:F5}");
             }
         }
 
@@ -905,6 +912,289 @@ namespace geometry3Sharp.Tests
             Assert.True(rem.BackPropropagate(bAllowSubmeshRepairs: false));
             Assert.True(mExt.CheckValidity(false, FailMode.ReturnOnly));
             Assert.Equal(4, rem.CurrentBaseTriangles.Length);
+        }
+
+        [Fact]
+        public void ExplicitTargetEdgeLength_ScalesWithMeshAndMatchesBitIdenticallyOnPowerOfTwoScales()
+        {
+            // Kills M11 (normTarget = TargetEdgeLength * scale -> TargetEdgeLength): explicit TargetEdgeLength must
+            // be multiplied by the local normalization power-of-two scale across both 2^k and non-2^k scales.
+            const double baseTarget = 0.12;
+            DMesh3 baseMesh = SphereHole(0.75, 12);
+            EdgeLoop baseLoop = SmallestLoop(baseMesh);
+            AxisAlignedBox3d loopBounds = AxisAlignedBox3d.Empty;
+            foreach (int v in baseLoop.Vertices)
+                loopBounds.Contain(baseMesh.GetVertex(v));
+            double holeSize = loopBounds.DiagonalLength;
+
+            DMesh3 refMesh = new DMesh3(baseMesh);
+            var fRef = new BiharmonicHoleFill(refMesh, SmallestLoop(refMesh)) { TargetEdgeLength = baseTarget };
+            Assert.True(fRef.Apply(), fRef.FailureReason);
+            Assert.NotEmpty(fRef.FillVertices);
+            Assert.True(refMesh.IsClosed() && refMesh.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(refMesh));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(refMesh));
+
+            // Exact power-of-two scales (2^10 and 2^-10) must match the unscaled run bit for bit.
+            foreach (int exp in new[] { -10, 10 }) {
+                double s = Math.Pow(2.0, exp);
+                double invS = Math.Pow(2.0, -exp);
+                DMesh3 m = new DMesh3(baseMesh);
+                foreach (int vid in m.VertexIndices())
+                    m.SetVertex(vid, m.GetVertex(vid) * s);
+                var f = new BiharmonicHoleFill(m, SmallestLoop(m)) { TargetEdgeLength = baseTarget * s };
+                Assert.True(f.Apply(), $"scale 2^{exp}: {f.FailureReason}");
+                Assert.True(m.IsClosed() && m.CheckValidity(false, FailMode.ReturnOnly), $"scale 2^{exp}");
+                Assert.True(Invariance.AllFinite(m), $"scale 2^{exp}");
+                Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+                Assert.Equal(fRef.FillTriangles.Length, f.FillTriangles.Length);
+                Assert.Equal(fRef.FillVertices.Length, f.FillVertices.Length);
+                Assert.Equal(
+                    fRef.FillTriangles.Select(t => refMesh.GetTriangle(t)).ToArray(),
+                    f.FillTriangles.Select(t => m.GetTriangle(t)).ToArray());
+                for (int i = 0; i < fRef.FillVertices.Length; ++i)
+                    Assert.Equal(refMesh.GetVertex(fRef.FillVertices[i]), m.GetVertex(f.FillVertices[i]) * invS);
+            }
+
+            // Non-power-of-two scales (1e-3 and 1000) with TargetEdgeLength scaled accordingly.
+            foreach (double s in new[] { 1e-3, 1000.0 }) {
+                DMesh3 m = new DMesh3(baseMesh);
+                foreach (int vid in m.VertexIndices())
+                    m.SetVertex(vid, m.GetVertex(vid) * s);
+                var f = new BiharmonicHoleFill(m, SmallestLoop(m)) { TargetEdgeLength = baseTarget * s };
+                Assert.True(f.Apply(), $"scale {s}: {f.FailureReason}");
+                Assert.NotEmpty(f.FillVertices);
+                Assert.True(m.IsClosed() && m.CheckValidity(false, FailMode.ReturnOnly), $"scale {s}");
+                Assert.True(Invariance.AllFinite(m), $"scale {s}");
+                Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+                Assert.InRange(f.FillTriangles.Length, (int)(fRef.FillTriangles.Length * 0.75), (int)(fRef.FillTriangles.Length * 1.35));
+                var err = PatchSurfaceError(m, f.FillTriangles, p => (p / s).Length - 1.0);
+                Assert.True(err.maxErr < 0.035 * holeSize, $"scale {s}: maxErr {err.maxErr:F5}");
+                Assert.True(err.rmsErr < 0.015 * holeSize, $"scale {s}: rmsErr {err.rmsErr:F5}");
+            }
+        }
+
+        [Fact]
+        public void StationarityResidualCheck_RefusesLargeResidualAndLeavesMeshUnchanged()
+        {
+            // Kills M12 (stationarity residual check in solve_biharmonic): a solve whose post-solve relative
+            // stationarity residual exceeds MaxStationarityResidual (1e-6) or is non-finite must return false
+            // with "biharmonic linear solve failed" and leave the input mesh completely unchanged.
+            DMesh3 m = SphereHole(0.75, 12);
+            m.EnableTriangleGroups(3);
+            var trisBefore = m.TriangleIndices().ToDictionary(t => t, t => (m.GetTriangle(t), m.GetTriangleGroup(t)));
+            var vertsBefore = m.VertexIndices().ToDictionary(v => v, v => m.GetVertex(v));
+
+            // 1. Large finite residual (~1e-3 > 1e-6) on a free vertex: must refuse and leave mesh unchanged.
+            var fillLarge = new BiharmonicHoleFill(m, SmallestLoop(m)) {
+                PostSolvePerturbForTests = pos => pos[pos.Length - 1] += new Vector3d(0, 0, 1e-3)
+            };
+            Assert.False(fillLarge.Apply());
+            Assert.Equal("biharmonic linear solve failed", fillLarge.FailureReason);
+            Assert.Empty(fillLarge.FillTriangles);
+            Assert.Empty(fillLarge.FillVertices);
+            Assert.Equal(trisBefore.Count, m.TriangleCount);
+            Assert.Equal(vertsBefore.Count, m.VertexCount);
+            foreach (var kv in trisBefore) {
+                Assert.True(m.IsTriangle(kv.Key));
+                Assert.Equal(kv.Value.Item1, m.GetTriangle(kv.Key));
+                Assert.Equal(kv.Value.Item2, m.GetTriangleGroup(kv.Key));
+            }
+            foreach (var kv in vertsBefore) {
+                Assert.True(m.IsVertex(kv.Key));
+                Assert.Equal(kv.Value, m.GetVertex(kv.Key));
+            }
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+
+            // 2. Non-finite residual: must also refuse cleanly without mutating the mesh.
+            var fillNan = new BiharmonicHoleFill(m, SmallestLoop(m)) {
+                PostSolvePerturbForTests = pos => pos[pos.Length - 1] = new Vector3d(double.NaN, 0, 0)
+            };
+            Assert.False(fillNan.Apply());
+            Assert.Equal("biharmonic linear solve failed", fillNan.FailureReason);
+            Assert.Empty(fillNan.FillTriangles);
+            Assert.Empty(fillNan.FillVertices);
+            Assert.Equal(trisBefore.Count, m.TriangleCount);
+            Assert.Equal(vertsBefore.Count, m.VertexCount);
+
+            // 3. Tiny perturbation well below MaxStationarityResidual (1e-10 << 1e-6): must succeed cleanly.
+            var fillSmall = new BiharmonicHoleFill(m, SmallestLoop(m)) {
+                PostSolvePerturbForTests = pos => pos[pos.Length - 1] += new Vector3d(0, 0, 1e-10)
+            };
+            Assert.True(fillSmall.Apply(), fillSmall.FailureReason);
+            Assert.True(m.IsClosed() && m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(m));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+        }
+
+        [Fact]
+        public void CotangentClamp_KeepsSolveConditionedWithNeedleAndObtuseInteriorTriangles()
+        {
+            // Kills M8 (removing the +/- MaxCotangent clamp in half_cot):
+            // 1. Acute needle triangle touching free interior vertices (angle ~1e-8 -> unclamped cot ~ +1e8):
+            //    without the +MaxCotangent clamp, L^T M^-1 L loses conditioning and SparseCholesky.Factorize() fails.
+            const double delta = 1e-8;
+            var locAcute = new DMesh3();
+            int b0 = locAcute.AppendVertex(new Vector3d(-1, -1, 0));
+            int b1 = locAcute.AppendVertex(new Vector3d(1, -1, 0));
+            int b2 = locAcute.AppendVertex(new Vector3d(1, 1, 0));
+            int b3 = locAcute.AppendVertex(new Vector3d(-1, 1, 0));
+            int f0 = locAcute.AppendVertex(new Vector3d(0, 0, 0));
+            int f1 = locAcute.AppendVertex(new Vector3d(delta, 0, 0));
+            int f2 = locAcute.AppendVertex(new Vector3d(delta, delta, 0));
+            locAcute.AppendTriangle(f0, f1, f2);
+            locAcute.AppendTriangle(b0, b1, f0);
+            locAcute.AppendTriangle(b1, f1, f0);
+            locAcute.AppendTriangle(b1, b2, f1);
+            locAcute.AppendTriangle(b2, f2, f1);
+            locAcute.AppendTriangle(b2, b3, f2);
+            locAcute.AppendTriangle(b3, f0, f2);
+            locAcute.AppendTriangle(b3, b0, f0);
+            int e0 = locAcute.AppendVertex(new Vector3d(-2, -2, 0.4));
+            int e1 = locAcute.AppendVertex(new Vector3d(2, -2, -0.4));
+            int e2 = locAcute.AppendVertex(new Vector3d(2, 2, 0.4));
+            int e3 = locAcute.AppendVertex(new Vector3d(-2, 2, -0.4));
+            int[] B = { b0, b1, b2, b3 };
+            int[] E = { e0, e1, e2, e3 };
+            for (int i = 0; i < 4; ++i) {
+                int j = (i + 1) % 4;
+                locAcute.AppendTriangle(E[i], E[j], B[j]);
+                locAcute.AppendTriangle(E[i], B[j], B[i]);
+            }
+            Assert.True(BiharmonicHoleFill.solve_biharmonic(locAcute, new HashSet<int>(B), new List<int> { f0, f1, f2 }, 1));
+            foreach (int fv in new[] { f0, f1, f2 }) {
+                Vector3d p = locAcute.GetVertex(fv);
+                Assert.True(p.IsFinite);
+                Assert.InRange(p.Length, 0.0, 2.0);
+            }
+
+            // 2. Obtuse cap triangle touching free interior vertices (angle pi - O(obtuseDelta) -> unclamped cot ~ -2.5e9):
+            //    without the -MaxCotangent clamp, L^T M^-1 L likewise fails factorization.
+            const double obtuseDelta = 1e-10;
+            var locObtuse = new DMesh3();
+            int ob0 = locObtuse.AppendVertex(new Vector3d(-1, -1, 0));
+            int ob1 = locObtuse.AppendVertex(new Vector3d(1, -1, 0));
+            int ob2 = locObtuse.AppendVertex(new Vector3d(1, 1, 0));
+            int ob3 = locObtuse.AppendVertex(new Vector3d(-1, 1, 0));
+            int of0 = locObtuse.AppendVertex(new Vector3d(-0.5, 0, 0));
+            int of1 = locObtuse.AppendVertex(new Vector3d(0.5, 0, 0));
+            int of2 = locObtuse.AppendVertex(new Vector3d(0.0, obtuseDelta, 0)); // angle at of2 is pi - 4*obtuseDelta -> cot ~ -2.5e9
+            locObtuse.AppendTriangle(of0, of1, of2);
+            locObtuse.AppendTriangle(ob0, ob1, of0);
+            locObtuse.AppendTriangle(ob1, of1, of0);
+            locObtuse.AppendTriangle(ob1, ob2, of1);
+            locObtuse.AppendTriangle(ob2, of2, of1);
+            locObtuse.AppendTriangle(ob2, ob3, of2);
+            locObtuse.AppendTriangle(ob3, of0, of2);
+            locObtuse.AppendTriangle(ob3, ob0, of0);
+            int oe0 = locObtuse.AppendVertex(new Vector3d(-2, -2, 0.4));
+            int oe1 = locObtuse.AppendVertex(new Vector3d(2, -2, -0.4));
+            int oe2 = locObtuse.AppendVertex(new Vector3d(2, 2, 0.4));
+            int oe3 = locObtuse.AppendVertex(new Vector3d(-2, 2, -0.4));
+            int[] OB = { ob0, ob1, ob2, ob3 };
+            int[] OE = { oe0, oe1, oe2, oe3 };
+            for (int i = 0; i < 4; ++i) {
+                int j = (i + 1) % 4;
+                locObtuse.AppendTriangle(OE[i], OE[j], OB[j]);
+                locObtuse.AppendTriangle(OE[i], OB[j], OB[i]);
+            }
+            Assert.True(BiharmonicHoleFill.solve_biharmonic(locObtuse, new HashSet<int>(OB), new List<int> { of0, of1, of2 }, 1));
+            foreach (int fv in new[] { of0, of1, of2 }) {
+                Vector3d p = locObtuse.GetVertex(fv);
+                Assert.True(p.IsFinite);
+                Assert.InRange(p.Length, 0.0, 2.0);
+            }
+        }
+
+        [Fact]
+        public void SeamFoldBetween170And179Degrees_RefusedWithMeshUnchanged()
+        {
+            // Kills M13 (seam limit 179.9 instead of 170.0): a manifold 3-vertex hole whose smooth collar folds back
+            // over the hole at ~174.3 degrees (inputSharpest < 15 deg, so limit = MaxSeamAngleDeg = 170 deg) with
+            // zero self-intersections and non-degenerate triangles must be rejected strictly by the seam-angle check.
+            var m = new DMesh3();
+            int[] innerV = new int[3], outerV = new int[3];
+            for (int i = 0; i < 3; ++i) {
+                double a = 2.0 * Math.PI * i / 3.0;
+                innerV[i] = m.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), 0));
+                outerV[i] = m.AppendVertex(new Vector3d(0.4 * Math.Cos(a), 0.4 * Math.Sin(a), 0.03));
+            }
+            for (int i = 0; i < 3; ++i) {
+                int j = (i + 1) % 3;
+                m.AppendTriangle(innerV[i], innerV[j], outerV[j]);
+                m.AppendTriangle(innerV[i], outerV[j], outerV[i]);
+            }
+            EdgeLoop loop = new MeshBoundaryLoops(m).Loops
+                .OrderByDescending(l => l.Vertices.Average(v => m.GetVertex(v).xy.Length)).First();
+            int tBefore = m.TriangleCount, vBefore = m.VertexCount;
+
+            var fChecked = new BiharmonicHoleFill(m, loop) { RemeshRounds = 0 };
+            Assert.False(fChecked.Apply());
+            Assert.Contains("folds", fChecked.FailureReason);
+            Assert.Empty(fChecked.FillTriangles);
+            Assert.Empty(fChecked.FillVertices);
+            Assert.Equal(tBefore, m.TriangleCount);
+            Assert.Equal(vBefore, m.VertexCount);
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+
+            // Confirm with CheckFill = false that the patch is non-degenerate, manifold, and intersection-free,
+            // with seam dihedral strictly in (171, 178) degrees (so 170 rejects it and 179.9 would accept it).
+            DMesh3 mUnchecked = new DMesh3(m);
+            EdgeLoop loopU = new MeshBoundaryLoops(mUnchecked).Loops
+                .OrderByDescending(l => l.Vertices.Average(v => mUnchecked.GetVertex(v).xy.Length)).First();
+            var fUnchecked = new BiharmonicHoleFill(mUnchecked, loopU) { RemeshRounds = 0, CheckFill = false };
+            Assert.True(fUnchecked.Apply(), fUnchecked.FailureReason);
+            Assert.True(mUnchecked.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(mUnchecked));
+            double seamDeg = MaxSeamDihedralDeg(mUnchecked, fUnchecked.FillTriangles);
+            Assert.InRange(seamDeg, 171.0, 178.0);
+
+            // Also check the upper cap (180 - SeamMarginDeg * 0.5 = 175 deg) on a sharp knife-edge collar:
+            // seam dihedral ~176.6 deg (> 175 deg, < 179.9 deg) must be refused even when inputSharpest ~ 177.1 deg.
+            var sharp = new DMesh3();
+            int sv0 = sharp.AppendVertex(new Vector3d(0, 0, 0));
+            int sv1 = sharp.AppendVertex(new Vector3d(1, 0, 0));
+            int sv2 = sharp.AppendVertex(new Vector3d(0.5, 0.05, 0.025));
+            int sa1 = sharp.AppendVertex(new Vector3d(0.5, 1.0, 0.0));
+            int sb1 = sharp.AppendVertex(new Vector3d(0.5, 1.0, -0.05));
+            sharp.AppendTriangle(sv0, sv1, sa1);
+            sharp.AppendTriangle(sv1, sv0, sb1);
+            int sharpFill = sharp.AppendTriangle(sv1, sv2, sa1);
+            Assert.True(sharpFill >= 0);
+            double sharpSeamDeg = BiharmonicHoleFill.NormalAngleR(
+                BiharmonicHoleFill.UnitTriNormal(sharp, 0),
+                BiharmonicHoleFill.UnitTriNormal(sharp, sharpFill)) * MathUtil.Rad2Deg;
+            Assert.InRange(sharpSeamDeg, 175.5, 179.0);
+            Assert.False(BiharmonicHoleFill.fill_is_sound(sharp, new List<int> { sharpFill }));
+        }
+
+        [Fact]
+        public void LargeLoop_DefaultTargetExceedsMaxFillTriangles_ExplicitTargetSucceeds()
+        {
+            // A circular loop of 160 vertices exceeds MaxFillTriangles = 4096 under the default mean-loop-edge target,
+            // and succeeds cleanly with an explicit larger TargetEdgeLength. A 501-vertex loop also succeeds with an
+            // explicit TargetEdgeLength (BiharmonicHoleFill uses MinimalHoleFill, not LiepaHoleFill's 500-vertex cap).
+            DMesh3 m160Default = Annulus(160);
+            int t160 = m160Default.TriangleCount, v160 = m160Default.VertexCount;
+            var f160Default = new BiharmonicHoleFill(m160Default, InnerLoop(m160Default));
+            Assert.False(f160Default.Apply());
+            Assert.Contains("TargetEdgeLength would exceed MaxFillTriangles", f160Default.FailureReason);
+            Assert.Equal(t160, m160Default.TriangleCount);
+            Assert.Equal(v160, m160Default.VertexCount);
+
+            DMesh3 m160Explicit = Annulus(160);
+            var f160Explicit = new BiharmonicHoleFill(m160Explicit, InnerLoop(m160Explicit)) { TargetEdgeLength = 0.25 };
+            Assert.True(f160Explicit.Apply(), f160Explicit.FailureReason);
+            Assert.True(m160Explicit.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(m160Explicit));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m160Explicit));
+
+            DMesh3 m501 = Annulus(501);
+            var f501 = new BiharmonicHoleFill(m501, InnerLoop(m501)) { TargetEdgeLength = 0.25 };
+            Assert.True(f501.Apply(), f501.FailureReason);
+            Assert.True(m501.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(m501));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m501));
         }
     }
 }

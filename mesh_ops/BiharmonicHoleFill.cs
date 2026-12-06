@@ -21,8 +21,13 @@ namespace gs
     /// seam folds (scale-safe unit normals), and exact triangle-triangle intersections against itself and the rest of
     /// the mesh (testing only pairs involving a fill triangle via a fill-triangle box tree and exact predicates).
     ///
-    /// Limits: patch triangle count is capped by <see cref="MaxFillTriangles"/>. Existing vertex normals and attributes
-    /// are preserved (new interior vertices receive unit normals when <see cref="DMesh3.HasVertexNormals"/> is true).
+    /// Limits: patch triangle count is capped by <see cref="MaxFillTriangles"/> (a roughly circular loop of more than
+    /// ~150 vertices exceeds the default 4096 limit with the default mean-loop-edge target; set a larger
+    /// <see cref="TargetEdgeLength"/>, raise <see cref="MaxFillTriangles"/>, or set <see cref="RemeshRounds"/> to 0).
+    /// Because the initial triangulation uses <see cref="MinimalHoleFill"/> (not <see cref="LiepaHoleFill"/>), there is
+    /// no 500-vertex loop cap beyond <see cref="MaxFillTriangles"/> and <see cref="DMesh3"/>'s vertex valence limit.
+    /// Existing vertex normals and attributes are preserved (new interior vertices receive unit normals when
+    /// <see cref="DMesh3.HasVertexNormals"/> is true).
     /// If any step fails, all added triangles and vertices are removed again, leaving existing triangles and vertices
     /// intact (metadata such as MaxVertexID, MaxTriangleID, MaxEdgeID, MaxGroupID, IsCompact, and Timestamp may still
     /// advance when a committed patch is rolled back); <see cref="FailureReason"/> explains why.
@@ -71,6 +76,7 @@ namespace gs
         internal const double MinRelativeMassShare = 1e-12;
         internal const double FallbackUniformWeight = 0.25;
         internal const double MaxStationarityResidual = 1e-6;
+        internal Action<Vector3d[]> PostSolvePerturbForTests;
 
         /*
          * Outputs
@@ -239,7 +245,7 @@ namespace gs
             } else {
                 MinimalHoleFill initialFill = new MinimalHoleFill(local, localLoop);
                 if (initialFill.Apply() == false || initialFill.FillTriangles == null || initialFill.FillTriangles.Length == 0)
-                    return fail("initial minimal hole triangulation failed");
+                    return fail("initial minimal hole triangulation failed (fan fill could not be added: non-manifold edge or valence limit)");
                 patchTris = initialFill.FillTriangles;
             }
 
@@ -317,7 +323,7 @@ namespace gs
 
             // Solve C^1 biharmonic cotangent fairing on the normalized local mesh.
             if (freeLocalVerts.Count > 0) {
-                if (solve_biharmonic(local, localLoopSet, freeLocalVerts, FairIterations) == false)
+                if (solve_biharmonic(local, localLoopSet, freeLocalVerts, FairIterations, PostSolvePerturbForTests) == false)
                     return fail("biharmonic linear solve failed");
             }
 
@@ -397,7 +403,9 @@ namespace gs
 
         // Solve min 1/2 x^T L^T M^-1 L x over freeLocalVerts with all non-free vertices (boundary loop + exterior
         // 1-ring) fixed, iterating FairIterations times to adapt cotangent weights to the curved surface.
-        static bool solve_biharmonic(DMesh3 local, HashSet<int> localLoopSet, List<int> freeLocalVerts, int iterations)
+        internal static bool solve_biharmonic(
+            DMesh3 local, HashSet<int> localLoopSet, List<int> freeLocalVerts, int iterations,
+            Action<Vector3d[]> postSolvePerturbForTests = null)
         {
             List<int> allVerts = new List<int>(local.VertexIndices());
             allVerts.Sort();
@@ -551,6 +559,8 @@ namespace gs
                     pos[freeToAll[i]] = p;
                 }
 
+                postSolvePerturbForTests?.Invoke(pos);
+
                 // Backward-error / stationarity check on free rows so a near-singular PSD solve cannot pass silently.
                 double residual = stationarity_residual(rows, mass, activeRow, freeIdx, pos);
                 if (MathUtil.IsFinite(residual) == false || residual > MaxStationarityResidual)
@@ -563,7 +573,7 @@ namespace gs
         }
 
         // Largest over free vertices of |grad_i| / sum of absolute term bounds for grad(1/2 x^T L^T M^-1 L x).
-        static double stationarity_residual(
+        internal static double stationarity_residual(
             Dictionary<int, double>[] rows, double[] mass, bool[] activeRow, int[] freeIdx, Vector3d[] pos)
         {
             int nAll = pos.Length;

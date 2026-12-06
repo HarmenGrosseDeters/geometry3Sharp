@@ -155,6 +155,19 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 `gs.BiharmonicHoleFill` preserves existing vertex normals and attributes (setting unit normals on new interior vertices when `HasVertexNormals` is enabled) and falls back to C^0 continuity at loop vertices that also lie on another open boundary. On failure, all added triangles and vertices are removed cleanly (allocation counters such as `MaxVertexID`/`MaxTriangleID`/`Timestamp` may still advance).
 
+```csharp
+using g3;
+using gs;
+
+foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
+    var fill = new BiharmonicHoleFill(mesh, loop);
+    if (!fill.Apply())
+        Console.WriteLine(fill.FailureReason);
+}
+```
+
+- **Limits (`BiharmonicHoleFill`):** The initial triangulation uses `MinimalHoleFill` (not `LiepaHoleFill`, so there is no `MaxLoopVertices = 500` cap; loops are bounded by `n - 2 <= MaxFillTriangles` and `DMesh3`'s vertex valence limit of 32,766). With the default `TargetEdgeLength = 0` (mean loop edge length), a roughly circular loop of more than ~150 vertices exceeds `MaxFillTriangles = 4096` (`area / (sqrt(3)/4 * L^2) ≈ n^2 / 5.44`); set a larger explicit `TargetEdgeLength`, raise `MaxFillTriangles`, or set `RemeshRounds = 0` to keep the initial `n - 2`-triangle triangulation.
+
 ---
 
 ## `MeshWindingNumberSolidify`
