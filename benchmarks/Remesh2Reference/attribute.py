@@ -120,6 +120,18 @@ def analyse(rows, path, inv_rows=()):
                 L.append(f"| {v} | {factor:g} x | {med([r['c_cap'] for r in rs]):.0f} | {med([r['c_cap_long'] for r in rs]):.0f} | {med([r['c_needle'] for r in rs]):.0f} | "
                          f"{med([r['c_needle_long'] for r in rs]):.0f} | {med([r['c_needle_short'] for r in rs]):.0f} |")
     L.append("")
+    L += ["## Headroom of a flip, and operations that are due, among the survivors", "",
+          "Medians over the meshes of the triangles below 5 degrees that are left: for how many a flip of one of their unconstrained interior edges lifts the pair's smaller minimum "
+          "angle to 5 degrees (fix), raises it without reaching 5 (improve), or nothing helps (none; a flip that inverts a triangle is not counted); and how many have an edge "
+          "above the split length (1.33 x the target) or below the collapse length (0.66 x the target) at the end of the 20 passes.", "",
+          "| variant | target | survivors | flip fixes | flip improves | flip no help | edge above split length | edge below collapse length |", "|---|---|---|---|---|---|---|---|"]
+    for v in dict.fromkeys(r["variant"] for r in rows):
+        for factor in (1.0, 2.0):
+            rs = [r for r in rows if r["variant"] == v and r["factor"] == factor and "h_fix" in r]
+            if rs:
+                L.append(f"| {v} | {factor:g} x | {med([r['below5'] for r in rs]):.0f} | {med([r['h_fix'] for r in rs]):.0f} | {med([r['h_improve'] for r in rs]):.0f} | {med([r['h_none'] for r in rs]):.0f} | "
+                         f"{med([r['h_split_due'] for r in rs]):.0f} | {med([r['h_collapse_due'] for r in rs]):.0f} |")
+    L.append("")
     if inv_rows:
         L += ["## Share of RejectInvertingPasses in the time of the 20 passes", "",
               "Time with the guard on against off (no counters; minimum of 3 runs, 1 for the safe path): share = 1 - off / on, per mesh; median over the meshes (min to max).", "",
