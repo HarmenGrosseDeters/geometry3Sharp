@@ -943,6 +943,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(bl.Compute());
                 Assert.Equal(2 * K, bl.Count);
                 Assert.Empty(bl.Spans);
+                Assert.Equal(1, bl.CompactionCount);
                 return bl.FallbackWorkCount;
             }
 
@@ -952,6 +953,106 @@ namespace geometry3Sharp.Tests
             Assert.True(w64 > 0);
             Assert.True(w256 < 5 * w64, $"Expected linear work growth: w64={w64}, w256={w256}");
             Assert.True(w1024 < 5 * w256, $"Expected linear work growth: w256={w256}, w1024={w1024}");
+        }
+
+        [Fact]
+        public void Filtered_ThrowCompactsNullsAndReuseIsClean_AndOneEdgeRuleIsComponentLocal()
+        {
+            // F1 (7458829067): fallback unwinds a clean loop (creating a null slot) and a later component throws
+            // under SpanBehavior.ThrowException on the fast path. finally must compact Loops/Spans so no nulls leak.
+            var throwMesh = new DMesh3();
+            int b = throwMesh.AppendVertex(Vector3d.Zero);
+            int l1 = throwMesh.AppendVertex(new Vector3d(-1, 0, 0));
+            int l2 = throwMesh.AppendVertex(new Vector3d(0, -1, 0));
+            throwMesh.AppendTriangle(b, l1, l2); // clean fast-path loop unwound by flipped fan fallback
+            int v1 = throwMesh.AppendVertex(new Vector3d(1, 0, 0));
+            int v2 = throwMesh.AppendVertex(new Vector3d(1, 1, 0));
+            int v3 = throwMesh.AppendVertex(new Vector3d(0, 1, 0));
+            throwMesh.AppendTriangle(b, v1, v2);
+            throwMesh.AppendTriangle(b, v3, v2); // flipped
+            int oa = throwMesh.AppendVertex(new Vector3d(10, 0, 0));
+            int ob = throwMesh.AppendVertex(new Vector3d(11, 0, 0));
+            int oc = throwMesh.AppendVertex(new Vector3d(10, 1, 0));
+            throwMesh.AppendTriangle(oa, ob, oc);
+            int dropOpen = throwMesh.FindEdge(ob, oc);
+
+            var blThrow = new MeshBoundaryLoops(throwMesh, false) {
+                EdgeFilterF = e => e != dropOpen,
+                SpanBehavior = MeshBoundaryLoops.SpanBehaviors.ThrowException
+            };
+            var ex = Assert.Throws<MeshBoundaryLoopsException>(() => blThrow.Compute());
+            Assert.True(ex.UnclosedLoop);
+            Assert.All(blThrow.Loops, l => Assert.NotNull(l));
+            Assert.All(blThrow.Spans, s => Assert.NotNull(s));
+            Assert.Equal(2, blThrow.Count);
+            Assert.True(blThrow.MaxVerticesLoopIndex >= 0);
+
+            // F1 reuse: running Compute() twice on the same instance with fallback + open span gives identical output.
+            var blReuse = new MeshBoundaryLoops(throwMesh, false) { EdgeFilterF = e => e != dropOpen };
+            Assert.True(blReuse.Compute());
+            int[][] firstLoops = blReuse.Loops.Select(l => l.Vertices.ToArray()).ToArray();
+            int[][] firstSpans = blReuse.Spans.Select(s => s.Vertices.ToArray()).ToArray();
+            bool firstSawOpen = blReuse.SawOpenSpans;
+
+            Assert.True(blReuse.Compute());
+            Assert.All(blReuse.Loops, l => Assert.NotNull(l));
+            Assert.All(blReuse.Spans, s => Assert.NotNull(s));
+            Assert.Equal(firstSawOpen, blReuse.SawOpenSpans);
+            Assert.Equal(firstLoops.Length, blReuse.Count);
+            Assert.Equal(firstSpans.Length, blReuse.SpanCount);
+            for (int i = 0; i < firstLoops.Length; ++i)
+                Assert.Equal(firstLoops[i], blReuse.Loops[i].Vertices);
+            for (int i = 0; i < firstSpans.Length; ++i)
+                Assert.Equal(firstSpans[i], blReuse.Spans[i].Vertices);
+
+            // F2 (7458829067): 1-edge closed-walk -1 rule must not depend on an unrelated component's open span.
+            // Pinwheel (o,a,b), (o,c,b), (o,c,d), (o,a,d) has 4 alternating boundary edges (a->b, c->b, c->d, a->d)
+            // all ending at bowtie sinks b and d (whose clean low-eid loops L_b, L_d consume their only outgoing edges).
+            // Every edge hits eNext == -1 at loop_edges.Count == 1 with orig_bdry == bdry_nbrs == 4; with cross-component
+            // SawOpenSpans, a preceding unrelated open-span triangle turns the pinwheel loop into four 1-edge spans.
+            int AppendAlternatingPinwheel(DMesh3 m)
+            {
+                int bV = m.AppendVertex(new Vector3d(1, 0, 0));
+                int bl1 = m.AppendVertex(new Vector3d(2, 0, 0));
+                int bl2 = m.AppendVertex(new Vector3d(2, 1, 0));
+                m.AppendTriangle(bV, bl1, bl2);     // clean low-eid loop at bowtie sink bV
+                int dV = m.AppendVertex(new Vector3d(-1, 0, 0));
+                int dl1 = m.AppendVertex(new Vector3d(-2, 0, 0));
+                int dl2 = m.AppendVertex(new Vector3d(-2, -1, 0));
+                m.AppendTriangle(dV, dl1, dl2);     // clean low-eid loop at bowtie sink dV
+                int o = m.AppendVertex(Vector3d.Zero);
+                int aV = m.AppendVertex(new Vector3d(0, 1, 0));
+                int cV = m.AppendVertex(new Vector3d(0, -1, 0));
+                m.AppendTriangle(o, aV, bV);        // boundary aV -> bV
+                m.AppendTriangle(o, cV, bV);        // boundary cV -> bV (flipped)
+                m.AppendTriangle(o, cV, dV);        // boundary cV -> dV
+                m.AppendTriangle(o, aV, dV);        // boundary aV -> dV (flipped)
+                return bV;
+            }
+
+            var alone = new DMesh3();
+            int bAlone = AppendAlternatingPinwheel(alone);
+            var blAlone = new MeshBoundaryLoops(alone, false) { EdgeFilterF = e => true };
+            Assert.True(blAlone.Compute());
+            Assert.Equal(3, blAlone.Count);
+            Assert.Empty(blAlone.Spans);
+            Assert.True(blAlone.SawInconsistentOrientation);
+
+            var withUnrelated = new DMesh3();
+            int ua = withUnrelated.AppendVertex(new Vector3d(-20, 0, 0));
+            int ub = withUnrelated.AppendVertex(new Vector3d(-19, 0, 0));
+            int uc = withUnrelated.AppendVertex(new Vector3d(-20, 1, 0));
+            withUnrelated.AppendTriangle(ua, ub, uc);
+            int dropUnrelated = withUnrelated.FindEdge(ub, uc);
+            int bWith = AppendAlternatingPinwheel(withUnrelated);
+            var blWith = new MeshBoundaryLoops(withUnrelated, false) { EdgeFilterF = e => e != dropUnrelated };
+            Assert.True(blWith.Compute());
+            Assert.Equal(3, blWith.Count);
+            Assert.Single(blWith.Spans); // only the unrelated triangle's span; pinwheel component has 0 spans
+            Assert.DoesNotContain(bWith, blWith.Spans[0].Vertices);
+            Assert.Equal(
+                blAlone.Loops.Select(l => l.VertexCount).OrderBy(x => x).ToArray(),
+                blWith.Loops.Select(l => l.VertexCount).OrderBy(x => x).ToArray());
         }
 
         [Theory]
