@@ -91,6 +91,15 @@ crossing of its dual Voronoi edge with the offset surface), here otherwise the p
 circumcenter (as rule 2), each only with the separation min(offset, alpha - offset). Measurements are in
 `docs/design/ALPHA_WRAP_PAPER_NOTES.md` section 7.
 
+## Scale-aware curve corners (`Remesher.ScaleAwareCorners`)
+
+Implemented from the paper, no code taken over (Hu et al.'s implementation builds on CGAL, GPL; it was not looked at). A feature is relative to the scale: a
+corner is judged at the target edge length, not by the turn between two short neighbouring segments, and a short edge between two corners may collapse.
+
+| Part | Source |
+|---|---|
+| Corners relative to the scale (neighbour test, not an absolute turn); a short edge between two corners collapses onto the stronger one; corners may move within the error bound (not here: the collapse keeps the stronger corner in place) | K. Hu, D.-M. Yan, D. Bommes, P. Alliez, B. Benes, *Error-Bounded and Feature Preserving Surface Remeshing with Minimal Angle Improvement*, IEEE TVCG 23(12), 2017 |
+
 ## Alpha wrap quality pass (`AlphaWrapQualityPass`, `MeshRobustRepair.AlphaWrapQualityPass`)
 
 Implemented from the papers, no code taken over (Hu et al.'s implementation builds on CGAL, GPL; it was not looked

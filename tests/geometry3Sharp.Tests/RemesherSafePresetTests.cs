@@ -86,9 +86,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.2, r.MinTriangleQuality);
             Assert.Equal(0.2, Remesher.SafePresetMinTriangleQuality);
             Assert.True(r.PreventSelfIntersections);
+            Assert.True(r.ScaleAwareCorners);
             // nothing else changes: every other public field of the remesher keeps its default
             foreach (var f in typeof(Remesher).GetFields().Where(f => !f.IsStatic && !f.IsLiteral && !f.IsInitOnly
-                         && f.Name != nameof(Remesher.MinTriangleQuality) && f.Name != nameof(Remesher.PreventSelfIntersections)
+                         && f.Name != nameof(Remesher.MinTriangleQuality) && f.Name != nameof(Remesher.PreventSelfIntersections) && f.Name != nameof(Remesher.ScaleAwareCorners)
                          && (f.FieldType.IsPrimitive || f.FieldType.IsEnum)))
                 Assert.True(Equals(f.GetValue(before), f.GetValue(r)), f.Name);
             var pro = new RemesherPro(new DMesh3());

@@ -111,6 +111,7 @@ static class Program
             // boundary loops and 30 degree creases kept (corner angle at its default, the crease angle)
             var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = si };
             if (variant.Split('+').Contains("safe")) r.ApplySafePreset();
+            if (variant.Split('+').Contains("scale_off")) r.ScaleAwareCorners = false;      // the preset of master (step 1b: before / after of ScaleAwareCorners)
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);      // (corner angle: the default, the crease angle, as the baseline benchmark)
             r.SetTargetEdgeLength(MeanEdge(input) * target);
@@ -177,7 +178,7 @@ static class Program
             // can_collapse_constraints split into its two parts (step 1b): the vertex part (can_collapse_vtx: a pinned or fixed vertex at one or both ends) and
             // the lost side edge part (the collapse would lose a constrained edge of the two side triangles). Same order and conditions as the function
             if (Constraints != null) {
-                if (!can_collapse_vtx(eid, a, b, out collapse_to)) {
+                if (!can_collapse_vtx(eid, a, b, out collapse_to) && !(ScaleAwareCorners && can_collapse_corner_pair(eid, a, b, ov.a, ov.b, t0, t1, out collapse_to))) {
                     VertexConstraint ca = Constraints.GetVertexConstraint(a), cb = Constraints.GetVertexConstraint(b);
                     if (ca.Fixed && cb.Fixed) return "vertex_both_pinned";      // two pinned vertices (the curve corners of PreserveBoundaryAndFeatures)
                     if (ca.Fixed || cb.Fixed) return "vertex_pinned_target";       // one pinned, the other on a different curve
@@ -215,6 +216,7 @@ static class Program
             switch (part) {
                 case "default": break;
                 case "safe": r.ApplySafePreset(); break;
+                case "scale_off": r.ScaleAwareCorners = false; break;      // (after safe: the safe preset without the scale-aware corners, as on master)
                 case "qp": case "qp_free": break;      // (the post-pass of step 1b, run by PostPass after the passes)
                 case "si": r.PreventSelfIntersections = true; break;
                 case "flips_off": r.EnableFlips = false; break;
@@ -362,7 +364,7 @@ static class Program
             + ",\"in_below5\":" + Below(input, 5) + ",\"ops\":" + L(r.AfterOps) + ",\"smooth\":" + L(r.AfterSmooth) + ",\"project\":" + L(r.AfterProject)
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
             + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"s_acute\":" + sAcute + ",\"s_acute_due\":" + sAcuteDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
-            + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + ",\"post_ms\":" + D(postMs)
+            + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + ",\"post_ms\":" + D(postMs) + ",\"corners_released\":" + r.CornersReleased
             + (post != null ? ",\"post\":\"" + post.Status + "\",\"post_flips\":" + post.Flips + ",\"post_collapses\":" + post.Collapses + ",\"post_splits\":" + post.Splits + ",\"post_relocations\":" + post.Relocations : "") + "}");
         return 0;
     }

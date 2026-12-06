@@ -10,8 +10,7 @@ phase of the pass, or the last phase of the previous pass; the input's count bef
 import argparse, csv, json, os, re, statistics, subprocess, sys
 
 BLOCKERS = ["edge_fully_constrained", "edge_cannot_collapse", "vertex_both_pinned", "vertex_pinned_target", "vertex_curves_differ", "lost_side_edge", "flat", "flip_or_invalid", "turns_from_ring", "feature_fold", "other", "not_an_edge"]
-VARIANTS = ["default", "safe", "si", "flips_off", "collapses_off", "splits_off", "smooth_off", "project_off", "cotan", "meanvalue",
-            "q0.2", "q0.3", "q0.4", "cotan+q0.2", "smooth0.25", "smooth1", "safe+cotan", "safe+qp", "safe+qp_free"]
+VARIANTS = ["default", "safe", "safe+scale_off", "safe+qp"]      # (step 1b: safe is the preset with ScaleAwareCorners, safe+scale_off the preset of master; the 17 variants of step 1a: --variants)
 
 def run(cmd, timeout):
     try:
