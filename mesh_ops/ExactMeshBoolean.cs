@@ -2653,9 +2653,9 @@ namespace g3
             if (arr.IsOnActiveCoplanarPlane(ot.Source)) {
                 double sx0, sy0, sz0, sx1, sy1, sz1;
                 piece_box(ot, out sx0, out sy0, out sz0, out sx1, out sy1, out sz1);
-                int sc = centroid(ot);
+                var sc = new ExactMeshArrangement.CentroidQuery(arr, ot.A, ot.B, ot.C);
                 var cands = new List<int>(8);
-                arr.QueryActiveCoplanarPartners(ot.Source, sc, sx0, sy0, sz0, sx1, sy1, sz1, cands);
+                arr.QueryActiveCoplanarPartners(ot.Source, ref sc, sx0, sy0, sz0, sx1, sy1, sz1, cands);
                 bool sFilter = CoplanarBoxFilter && boxes != null;
                 foreach (int ui in src.Coplanar) {
                     if (sFilter && boxes_meet(boxes, ui, sx0, sy0, sz0, sx1, sy1, sz1) == false)
@@ -2675,7 +2675,7 @@ namespace g3
                         continue;
                     prev = ui;
                     ++sTests;
-                    if (inside_coplanar(src, arr.Triangles[ui], sc)) {
+                    if (inside_coplanar(src, arr.Triangles[ui], ref sc)) {
                         if (stack == null)
                             stack = new List<int>() { ot.Source };
                         stack.Add(ui);
@@ -2702,13 +2702,13 @@ namespace g3
                     return true;
             }
             bool representative = true;
-            int c = centroid(ot);
+            var c = new ExactMeshArrangement.CentroidQuery(arr, ot.A, ot.B, ot.C);
             long tests = 0;
             foreach (int ui in src.Coplanar) {
                 if (filter && boxes_meet(boxes, ui, x0, y0, z0, x1, y1, z1) == false)
                     continue;
                 ++tests;
-                if (inside_coplanar(src, arr.Triangles[ui], c)) {
+                if (inside_coplanar(src, arr.Triangles[ui], ref c)) {
                     if (stack == null)
                         stack = new List<int>() { ot.Source };
                     stack.Add(ui);
@@ -2820,7 +2820,8 @@ namespace g3
                         representative[s + q] = representative[s + p];
                         continue;
                     }
-                    int c = centroid(output[s + q]);
+                    var oq = output[s + q];
+                    var c = new ExactMeshArrangement.CentroidQuery(arr, oq.A, oq.B, oq.C);
                     // (the members of p's stack after the source, in ascending order, then the changes)
                     int size = sp == null ? 0 : sp.Count - 1;
                     if (members.Length < size + planes.Length)
@@ -2830,7 +2831,7 @@ namespace g3
                     foreach (int ui in planes) {
                         // (a recorded plane is the edge plane of a clipped edge of u, so u is in src.Coplanar: clip_into adds it to the source's list whenever it adds a segment)
                         ++tests;
-                        bool inside = inside_coplanar(src, arr.Triangles[ui], c);
+                        bool inside = inside_coplanar(src, arr.Triangles[ui], ref c);
                         int at = 0;
                         while (at < size && members[at] < ui)
                             ++at;
@@ -2956,12 +2957,12 @@ namespace g3
         int[] patch_winding(int i, List<int> stack, TriangleBoxTree closedTree, List<int> openMeshes, List<int> candidates)
         {
             var ot = arr.Output[i];
-            int p = centroid(ot);
             // (no error bound needed: the box corners are input doubles, the map from grid to input
             // coordinates is exact and its rounding to double monotone, so a point in the exact box rounds
             // into the double box; the pad only widens the query, front_winding tests the box exactly)
-            // (the exact point and its doubles once per patch, not per candidate mesh)
-            var center = new Center(arr.Exact(p));
+            // (the exact point and its doubles once per patch, not per candidate mesh; unreduced W > 0 avoids
+            // GCD and arr.AddPoint shard locking, matching the other Center call sites)
+            var center = new Center(centroid_point(ot, false));
             center.Input = arr.ToInputVector(center.P);
             Vector3d pv = center.Input;
             double pad = 1e-9 * (Math.Abs(pv.x) + Math.Abs(pv.y) + Math.Abs(pv.z)) + 1e-300;
@@ -5264,12 +5265,6 @@ namespace g3
         }
 
 
-        [MethodImpl(JitHints.Optimize)]
-        int centroid(ExactMeshArrangement.OutputTriangle ot)
-        {
-            return arr.AddPoint(centroid_point(ot, true));
-        }
-
         // the exact centroid of a piece (not added to the arrangement); canonical (reduced by the gcd) only if asked for:
         // the ray of front_crossings needs only its value
         [MethodImpl(JitHints.Optimize)]
@@ -5290,13 +5285,13 @@ namespace g3
                 3 * a.W * wbc);
         }
 
-        // point p (in the common plane of t and u) is in the closed triangle u
+        // indirect centroid p (in the common plane of t and u) is in the closed triangle u
         [MethodImpl(JitHints.Optimize)]
-        bool inside_coplanar(ExactMeshArrangement.InputTriangle t, ExactMeshArrangement.InputTriangle u, int p)
+        bool inside_coplanar(ExactMeshArrangement.InputTriangle t, ExactMeshArrangement.InputTriangle u, ref ExactMeshArrangement.CentroidQuery p)
         {
             int s = arr.Orient(t, u.Corners[0], u.Corners[1], u.Corners[2]);
             for (int k = 0; k < 3; ++k)
-                if (arr.Orient(t, u.Corners[k], u.Corners[(k + 1) % 3], p) * s < 0)
+                if (arr.OrientCentroid(t, u.Corners[k], u.Corners[(k + 1) % 3], ref p) * s < 0)
                     return false;
             return true;
         }

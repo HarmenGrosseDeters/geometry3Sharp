@@ -31,9 +31,12 @@ namespace geometry3Sharp.Tests
         public void F1c_SmallSphereNextToBox_ErodedWithTrue_Seed_geB1(string part) =>
             Assert.Equal("", Run(part, -4, P(0, -2, 2, 5, 30, 0, 35), P(2, -6, 0, 4, 2, 1, 900), P(1, -5, 0, 0, 2, 16, 202)));
 
-        [Fact]
-        public void F1b_FalseReturnsAPartAtAFractionOfItsVolume_Seed_5KB1() =>
-            Assert.Equal("", Run(10, P(2, 1, 2, 1, 17, 0, 152), P(0, 8, 0, 3, 2, 22, 934)));
+        // in three rows as the examples below (the base run with its repeat, the scaled run against the base run, the run with
+        // CheckLostComponents): the whole property took 2.4 s alone and 5.8 s in the full run, a row about a third (#1928)
+        [Theory]
+        [InlineData("base")] [InlineData("scale")] [InlineData("lost")]
+        public void F1b_FalseReturnsAPartAtAFractionOfItsVolume_Seed_5KB1(string part) =>
+            Assert.Equal("", Run(part, 10, P(2, 1, 2, 1, 17, 0, 152), P(0, 8, 0, 3, 2, 22, 934)));
 
         // Slow, and in three rows as above: four repairs of about 1.7 s took 6.6 s alone in one test, a row takes up to 3.5 s alone (#1928)
         [Trait("Category", "Slow")]

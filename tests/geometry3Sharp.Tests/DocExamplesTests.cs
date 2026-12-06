@@ -1502,5 +1502,25 @@ namespace geometry3Sharp.Tests
             // Nominal (8*8 - 4*4) * 6 = 288 must lie strictly inside VolumeInterval.
             Assert.True(nomOp.VolumeInterval.Lo < 288.0 && nomOp.VolumeInterval.Hi > 288.0);
         }
+
+        [Fact]
+        public void PolyhedralCutCellMesherExample_ProducesConformalVolumeConservingCells()
+        {
+            PolyhedralCutCellMesher gridOp = PolyhedralCutCellMesherExample.MeshTwoMaterialUniformGrid();
+            Assert.Equal(PolyhedralMesherStatus.Success, gridOp.Status);
+            Assert.NotNull(gridOp.Result);
+            Assert.True(gridOp.Metrics.IsFullyConformal);
+            Assert.True(gridOp.Metrics.AllMaterialsWithinExactInterval);
+            Assert.Equal(56.0, gridOp.Metrics.MaterialVolumes[1], 12);
+            Assert.Equal(8.0, gridOp.Metrics.MaterialVolumes[2], 12);
+
+            PolyhedralCutCellMesher hollowOp = PolyhedralCutCellMesherExample.MeshHollowBoxCustomPlane();
+            Assert.Equal(PolyhedralMesherStatus.Success, hollowOp.Status);
+            Assert.NotNull(hollowOp.Result);
+            Assert.True(hollowOp.Metrics.IsFullyConformal);
+            Assert.Equal(2, hollowOp.Result.CellCount);
+            Assert.Equal(28.0, hollowOp.Result.Cells[0].Volume, 12);
+            Assert.Equal(28.0, hollowOp.Result.Cells[1].Volume, 12);
+        }
     }
 }
