@@ -229,7 +229,7 @@ namespace geometry3Sharp.Tests
         }
 
         // one material with a touching cavity (a thick tet whose apex is on the top face) and an ordinary thick cavity (a box well inside):
-        // both valid, RoundingClean; the touching cavity must not make the nesting check of the other one fire (it is left out of that check)
+        // both valid, RoundingClean; the touching cavity must not make the nesting check of the other one fire (that check nests it)
         [Fact]
         public void TouchingCavity_NextToAThickCavity_BothStay()
         {
@@ -246,6 +246,75 @@ namespace geometry3Sharp.Tests
 
         // a scene with both: the sub-ulp void of seed 1001886 (the gate's floating-point nesting check) and a thick tet whose apex is a bottom
         // corner of the lower box (a touching cavity, valid). The void must be found although a touching cavity is in the same material.
+        // an island of material 1 inside a touching cavity (a tet of material 2 whose apex is on the top face), and an ordinary thick
+        // cavity of material 3 elsewhere: the nesting check runs for the thick cavity on all shells of material 1. Were the touching
+        // cavity's shell left out, the island would sit in the outer shell alone, look inside out, and the thick cavity would be refused.
+        [Fact]
+        public void IslandInATouchingCavity_NextToAThickCavity_IsValid()
+        {
+            var outer = Box(new Vector3d(0, 0, 0), new Vector3d(6, 6, 6));
+            DMesh3 tet = Tet(new Vector3d(1, 1, 1), new Vector3d(5, 1, 1), new Vector3d(3, 5, 1), new Vector3d(3, 3, 6));
+            var island = Box(new Vector3d(2.7, 2.2, 1.5), new Vector3d(3.3, 2.8, 2.1));
+            var cube = Box(new Vector3d(4.5, 4.5, 0.2), new Vector3d(5.5, 5.5, 0.8));
+            var p = new ExactMeshPartition(new[] { outer, tet, island, cube }) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = w => w[2] > 0 ? 1 : w[1] > 0 ? 2 : w[3] > 0 ? 3 : w[0] > 0 ? 1 : 0,
+                SafeRounding = true, AbsorbThinCells = true, StrictRounding = true
+            };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(p.RoundingClean);
+            Assert.Empty(p.AbsorbedCells);
+            Assert.Equal(new[] { 1, 2, 3 }, p.MaterialIds);
+            Assert.Equal(1, p.Counts["partition_touching_cavities"]);
+        }
+
+        // a flat island of material 1, 2 ulps thick (exact input coordinates, so the rounding does not touch it), inside a thick touching
+        // cavity of material 2: valid exact output. The absorption of the touching cavity takes its candidates from the materials inside the
+        // cavity (2), not from the cavity's own material (1), so the island stays; with 1 as a candidate it would be absorbed as a thin cell
+        [Fact]
+        public void ThinIslandOfTheOwnMaterial_InATouchingCavity_IsNotAbsorbed()
+        {
+            var outer = Box(new Vector3d(0, 0, 0), new Vector3d(6, 6, 6));
+            DMesh3 tet = Tet(new Vector3d(1, 1, 1), new Vector3d(5, 1, 1), new Vector3d(3, 5, 1), new Vector3d(3, 3, 6));
+            double z = 2.0, h = 2 * Math.Pow(2, -52) * 2.0;     // 2 ulps of 2.0
+            DMesh3 flat = Tet(new Vector3d(2.5, 2.0, z), new Vector3d(3.5, 2.0, z), new Vector3d(3.0, 3.0, z), new Vector3d(3.0, 2.4, z + h));
+            var p = new ExactMeshPartition(new[] { outer, tet, flat }) {
+                Rule = PartitionMaterialRule.Custom,
+                MaterialOf = w => w[2] > 0 ? 1 : w[1] > 0 ? 2 : w[0] > 0 ? 1 : 0,
+                SafeRounding = true, AbsorbThinCells = true, StrictRounding = false
+            };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(1, p.Counts["partition_touching_cavities"]);
+            Assert.Empty(p.AbsorbedCells);
+            Assert.Equal(3, MeshConnectedComponents.Separate(p.ExtractMaterial(1)).Count());
+        }
+
+        // the fallback of decision (b): if the rounding pass after the absorption of a touching cavity is not clean (forced by a test hook),
+        // the clean result from before the absorption is returned: the result without absorption, bit for bit
+        [Fact]
+        public void TouchingCavityAbsorption_WhoseNextPassIsNotClean_FallsBackToTheCleanResult()
+        {
+            DMesh3[] inputs = GrazingTetScene(1001382);
+            ExactMeshPartition without = Run(inputs, absorb: false, strict: true);
+            Assert.True(without.RoundingClean);
+            var p = new ExactMeshPartition(inputs.Select(m => new DMesh3(m)).ToArray()) {
+                Rule = PartitionMaterialRule.HighestIndexWins, SafeRounding = true, AbsorbThinCells = true, StrictRounding = true,
+                ForceNotCleanAfterTouchingAbsorptionForTest = true
+            };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(1, p.Counts["partition_touching_absorption_fallbacks"]);
+            AssertBitIdentical(without, p, "fallback");
+            Assert.Empty(p.AbsorbedCells);
+            Assert.Equal(without.ExactMaterialVolumes.Keys.OrderBy(k => k), p.ExactMaterialVolumes.Keys.OrderBy(k => k));
+            foreach (var kv in without.ExactMaterialVolumes) {
+                Assert.Equal(kv.Value.Lo, p.ExactMaterialVolumes[kv.Key].Lo);
+                Assert.Equal(kv.Value.Hi, p.ExactMaterialVolumes[kv.Key].Hi);
+            }
+            Assert.Equal(without.UnroundedPieceBackMat, p.UnroundedPieceBackMat);
+            Assert.Equal(without.UnroundedPieceFrontMat, p.UnroundedPieceFrontMat);
+            // without the hook the same scene absorbs the void (GrazingTet_WithAbsorption_FillsTheVoid_AndEveryMaterialIsClean)
+        }
+
         // GrazingTetScene(seed) plus one more input, given in the scene's frame before its rotation and shift and moved with the same
         // transform (a point of the lower box, eg its corner (0, 0, 0), goes to the same bits as that box's vertex there)
         static DMesh3[] GrazingTetScenePlus(int seed, DMesh3 extra)

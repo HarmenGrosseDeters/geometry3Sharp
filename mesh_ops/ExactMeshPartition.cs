@@ -146,7 +146,7 @@ namespace g3
         /// </summary>
         public bool StrictRounding { get; set; } = false;
 
-        /// <summary>When true (default), absorbs sub-resolution defect cells (<c>shared = 3</c>, inverted shells, the cells inside a cavity that the extraction cannot nest or that touches its encloser at a vertex (#2203), or when <see cref="SafeRounding"/> is true, remaining degenerate/crossing sheets) with certified exact thickness <c>&lt;= 4 * ulp(cellMaxAbs)</c>.</summary>
+        /// <summary>When true (default), absorbs sub-resolution defect cells (<c>shared = 3</c>, inverted shells, the cells inside a cavity that the extraction cannot nest, or, when the result is otherwise clean, inside one that touches its encloser at a vertex (#2203), or when <see cref="SafeRounding"/> is true, remaining degenerate/crossing sheets) with certified exact thickness <c>&lt;= 4 * ulp(cellMaxAbs)</c>.</summary>
         public bool AbsorbThinCells { get; set; } = true;
 
         /// <summary>Maximum allowed rounding displacement as a fraction of each connected component's diagonal (default <c>1e-5</c>).</summary>
@@ -213,6 +213,25 @@ namespace g3
         internal double MaxRoundingBound { get; private set; }
         internal bool DisableFilters { get; set; } = false;
         internal bool ArrangementSingleShard { get; set; } = false;
+        /// <summary>Test hook (#2203): the rounding pass after an absorption of a touching cavity is taken as not clean, to test the fallback.</summary>
+        internal bool ForceNotCleanAfterTouchingAbsorptionForTest { get; set; } = false;
+
+        // #2203: the clean result before an absorption of a touching cavity, returned if the pass after it is not clean (decision (b):
+        // a touching cavity never costs a clean result)
+        sealed class TouchingAbsorptionSnapshot
+        {
+            public List<Index2i> SheetKeys;
+            public Vector3d[] Pos;
+            public Index3i[] Tris;
+            public int[] Sheets;
+            public TriangleProvenance[] Prov;
+            public double MaxBound;
+            public int AbsorbedCount;
+            public Dictionary<int, MaterialVolumeInterval> Volumes;
+            public int[] Back, Front;
+            public bool[] Flip;
+            public long TouchingCavities;
+        }
 
         // Per-iteration rounding audit diagnostics (cleared in reset_state and at the start of run_rounding_pipeline).
         string lastStage1FailureReason;
@@ -699,6 +718,7 @@ namespace g3
             List<KeptPiece> currentKept = keptPieces;
 
             int maxAbsorbIter = Math.Max(1, keptPieces.Count);
+            TouchingAbsorptionSnapshot touchSnap = null;
             for (int absorbIter = 0; ; ++absorbIter) {
                 if (Cancellation.IsCancellationRequested)
                     return cancelled();
@@ -728,6 +748,27 @@ namespace g3
                     return false; // Cancelled
 
                 MaxRoundingBound = maxBound;
+
+                if (touchSnap != null && (!clean || ForceNotCleanAfterTouchingAbsorptionForTest)) {
+                    // the absorption of a touching cavity did not give a clean result: return the clean one from before it
+                    sheetKeys = touchSnap.SheetKeys;
+                    finalPos = touchSnap.Pos;
+                    finalTris = touchSnap.Tris;
+                    finalSheets = touchSnap.Sheets;
+                    finalProv = touchSnap.Prov;
+                    MaxRoundingBound = touchSnap.MaxBound;
+                    while (absorbedList.Count > touchSnap.AbsorbedCount)
+                        absorbedList.RemoveAt(absorbedList.Count - 1);
+                    ExactMaterialVolumes = touchSnap.Volumes;
+                    for (int i = 0; i < nPieces; ++i) {
+                        unroundedBack[i] = touchSnap.Back[i];
+                        unroundedFront[i] = touchSnap.Front[i];
+                        unroundedFlip[i] = touchSnap.Flip[i];
+                    }
+                    Counts["partition_touching_cavities"] = touchSnap.TouchingCavities;
+                    Counts["partition_touching_absorption_fallbacks"] = 1;
+                    return succeed_clean();
+                }
 
                 bool succeed_clean()
                 {
@@ -776,6 +817,7 @@ namespace g3
                         }
                     }
 
+                    int absorbedBefore = absorbedList.Count;
                     absorbedAny = absorbTouching
                         ? try_absorb_thin_defect_cells(
                             arr, keptPieces, unroundedCells, unroundedCellMat, finalPos,
@@ -787,6 +829,19 @@ namespace g3
                             absorbedList, out nextKept);
 
                     if (absorbedAny) {
+                        if (absorbTouching) {
+                            touchSnap = new TouchingAbsorptionSnapshot {
+                                SheetKeys = sheetKeys, Pos = finalPos, Tris = finalTris, Sheets = finalSheets, Prov = finalProv, MaxBound = maxBound,
+                                AbsorbedCount = absorbedBefore, Volumes = ExactMaterialVolumes,
+                                Back = new int[nPieces], Front = new int[nPieces], Flip = new bool[nPieces],
+                                TouchingCavities = Counts.TryGetValue("partition_touching_cavities", out long tc) ? tc : 0
+                            };
+                            for (int i = 0; i < nPieces; ++i) {
+                                touchSnap.Back[i] = unroundedBack[i];
+                                touchSnap.Front[i] = unroundedFront[i];
+                                touchSnap.Flip[i] = unroundedFlip[i];
+                            }
+                        }
                         currentKept = nextKept;
                         // Synchronize ExactMaterialVolumes on the updated unrounded partition (§3.2 step 4, §3.3 req 5).
                         ExactMaterialVolumes = compute_exact_material_volumes(arr, currentKept);
