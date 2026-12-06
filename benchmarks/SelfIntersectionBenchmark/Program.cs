@@ -54,6 +54,10 @@ static class Program
             Boolean("boolean_difference_box_sphere", GridBox(30), Moved(Scaled(BumpySphere(40), 4), new Vector3d(9, 8, 7)), ExactMeshBoolean.Operations.Difference, runs, only);
             Boolean("boolean_union_tilted_plates_coplanar", Tilted(Slab(JitterPlate(40, 0.3, 1))), Tilted(Moved(Slab(JitterPlate(40, 0.3, 2)), new Vector3d(10.5, 10.5, 0))), ExactMeshBoolean.Operations.Union, runs, only);
         }
+        if (A.ContainsKey("s2chain")) {
+            // the ScenarioS2 chain through SolidBooleanPipeline with and without the certificates of the clean results (#2273)
+            S2Chain.Run(A.ContainsKey("runs") ? runs : 5);
+        }
         if (A.ContainsKey("metric")) {
             // the self-intersection join of MeshRepairMetrics (HasSelfIntersections, NotCleanReason) on vertex stars (#2230): hubs off (the
             // plain box join) against the default HubDegree. runs=1 is enough: the 128k row of the plain join takes about a minute

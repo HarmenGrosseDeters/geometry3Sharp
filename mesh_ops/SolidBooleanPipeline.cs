@@ -2602,6 +2602,10 @@ namespace gs
 
             Result = result;
             Status = PipelineStatus.Success;
+            // (the result passed the final check without any defect, and nothing changes it from here: its certificate lets a boolean
+            // that takes it as an input skip its self-pairs, #2273; a result with contacts or a crossing has none)
+            if (Report.Clean && result.TriangleCount > 0)
+                SelfIntersectionCertificate.Issue(result);
             Report.TotalMilliseconds = total.ElapsedMilliseconds;
             return true;
         }
@@ -3581,6 +3585,7 @@ namespace gs
         ExactMeshBoolean runBoolean(List<DMesh3> meshes, List<int> active, bool batchLeaf = false)
         {
             var op = new ExactMeshBoolean(meshes, Operation);
+            op.CertifiedInputs = SelfIntersectionCertificate.ValidOf(meshes);      // (the result of a step of this pipeline that was clean, handed on as it was)
             op.Orientation = Orientation;
             op.CountInsideOutCells = true;      // (the InsideOutInput refusal and Report.InsideOutCells)
             op.PreserveTriangleGroups = PreserveTriangleGroups;
