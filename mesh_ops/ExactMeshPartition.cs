@@ -138,13 +138,15 @@ namespace g3
 
         /// <summary>
         /// When true, fails with <see cref="PartitionStatus.RoundingNotClean"/> and <see cref="Complex"/> = null if global exact audit
-        /// finds any remaining degeneracy, crossing, inverted/zero-volume shell, out-of-range coordinate, or unabsorbed <c>shared = 3</c> double face.
+        /// finds any remaining degeneracy, crossing, inverted/zero-volume shell, cavity that <see cref="ExtractMaterial"/> cannot give cleanly (#2203: one that touches
+        /// its encloser, or that <see cref="MeshRobustRepair.NotCleanReason"/> cannot nest, eg one thinner than the ulp of its coordinates), out-of-range coordinate,
+        /// or unabsorbed <c>shared = 3</c> double face.
         /// Default is false (matches <see cref="ExactMeshBoolean.StrictRounding"/>); callers requiring certified clean geometry should
         /// set <c>StrictRounding = true</c> or check <see cref="RoundingClean"/>.
         /// </summary>
         public bool StrictRounding { get; set; } = false;
 
-        /// <summary>When true (default), absorbs sub-resolution defect cells (<c>shared = 3</c>, inverted shells, or when <see cref="SafeRounding"/> is true, remaining degenerate/crossing sheets) with certified exact thickness <c>&lt;= 4 * ulp(cellMaxAbs)</c>.</summary>
+        /// <summary>When true (default), absorbs sub-resolution defect cells (<c>shared = 3</c>, inverted shells, the cells inside a cavity that the extraction cannot give cleanly (#2203), or when <see cref="SafeRounding"/> is true, remaining degenerate/crossing sheets) with certified exact thickness <c>&lt;= 4 * ulp(cellMaxAbs)</c>.</summary>
         public bool AbsorbThinCells { get; set; } = true;
 
         /// <summary>Maximum allowed rounding displacement as a fraction of each connected component's diagonal (default <c>1e-5</c>).</summary>
@@ -170,13 +172,13 @@ namespace g3
         /// <summary>Human-readable error message when <see cref="Status"/> is not <see cref="PartitionStatus.Success"/> (or when rounding failed in non-strict mode).</summary>
         public string Error { get; private set; }
 
-        /// <summary>True when global exact audit found zero degeneracies, zero crossings, zero inverted/zero-volume shells, in-range Stage 1 repair, and zero unabsorbed <c>shared = 3</c> double faces.</summary>
+        /// <summary>True when global exact audit found zero degeneracies, zero crossings, zero inverted/zero-volume shells, zero cavities that touch their encloser or that <see cref="MeshRobustRepair.NotCleanReason"/> cannot nest (#2203), in-range Stage 1 repair, and zero unabsorbed <c>shared = 3</c> double faces. (A material may still touch itself at a vertex or an edge outside a cavity: a pinch, #2205.)</summary>
         public bool RoundingClean { get; private set; }
 
         /// <summary>Sorted distinct non-zero material IDs present in the partition.</summary>
         public int[] MaterialIds { get; private set; } = new int[0];
 
-        /// <summary>Cell IDs absorbed because a <c>shared = 3</c> face collapsed, a rounded shell inverted, or a sheet retained degenerate/crossing triangles and exact thickness was <c>&lt;= 4 * ulp(cellMaxAbs)</c>.</summary>
+        /// <summary>Cell IDs absorbed because a <c>shared = 3</c> face collapsed, a rounded shell inverted, a cavity could not be extracted cleanly (#2203), or a sheet retained degenerate/crossing triangles and exact thickness was <c>&lt;= 4 * ulp(cellMaxAbs)</c>.</summary>
         public IReadOnlyList<int> AbsorbedCells { get; private set; } = new int[0];
 
         /// <summary>3D rounded-coordinate witnesses for unresolvable <c>shared = 3</c> double faces when <see cref="RoundingClean"/> is false.</summary>
@@ -855,7 +857,7 @@ namespace g3
                             "StrictRounding refused: {0} unresolvable shared=3 collapsed double face(s) remain", new object[] { witnesses.Length });
                     } else if (hasInverted) {
                         reason = string.Format(CultureInfo.InvariantCulture,
-                            "StrictRounding refused: {0} inverted or zero-volume rounded material shell(s) remain", new object[] { lastInvertedShellBoxes.Count });
+                            "StrictRounding refused: {0} inverted or zero-volume rounded material shell(s), or cavities that touch their material or that its clean check cannot nest (#2203), remain", new object[] { lastInvertedShellBoxes.Count });
                     } else {
                         reason = "StrictRounding refused: rounding audit found remaining degeneracies or crossings";
                     }
@@ -2151,17 +2153,24 @@ namespace g3
 
             var matToIdx = new Dictionary<int, int>(matList.Count);
             var matTrisAll = new List<Index3i>[matList.Count];
+            // (the material on the other side of each of those triangles: the cell inside a cavity, #2203)
+            var matOtherAll = new List<int>[matList.Count];
             for (int mi = 0; mi < matList.Count; ++mi) {
                 matToIdx[matList[mi]] = mi;
                 matTrisAll[mi] = new List<Index3i>();
+                matOtherAll[mi] = new List<int>();
             }
             for (int i = 0; i < tris.Length; ++i) {
                 Index2i sk = sheetKeys[sheets[i]];
                 Index3i t = tris[i];
-                if (sk.a > 0)
+                if (sk.a > 0) {
                     matTrisAll[matToIdx[sk.a]].Add(t);
-                if (sk.b > 0)
+                    matOtherAll[matToIdx[sk.a]].Add(sk.b);
+                }
+                if (sk.b > 0) {
                     matTrisAll[matToIdx[sk.b]].Add(new Index3i(t.a, t.c, t.b));
+                    matOtherAll[matToIdx[sk.b]].Add(sk.a);
+                }
             }
 
             for (int mi = 0; mi < matList.Count; ++mi) {
@@ -2199,6 +2208,7 @@ namespace g3
                 }
 
                 var shellList = new List<List<Index3i>>();
+                var shellOther = new List<List<int>>();
                 var rootToShell = new Dictionary<int, int>();
                 for (int i = 0; i < nT; ++i) {
                     int r = uf_find(triParent, i);
@@ -2207,8 +2217,10 @@ namespace g3
                         sid = shellList.Count;
                         rootToShell[r] = sid;
                         shellList.Add(new List<Index3i>());
+                        shellOther.Add(new List<int>());
                     }
                     shellList[sid].Add(matTris[i]);
+                    shellOther[sid].Add(matOtherAll[mi][i]);
                 }
 
                 int nShells = shellList.Count;
@@ -2232,16 +2244,28 @@ namespace g3
                             continue;
                         }
                         int depth = 0;
+                        List<int> enclosers = null;
                         for (int o = 0; o < nShells; ++o) {
                             if (o == s) continue;
                             if (!boxes_intersect(shellBoxes[o], shellBoxes[s])) continue;
-                            if (shell_is_inside_other_exact(pos, shellList[s], shellList[o], shellBoxes[o]))
+                            if (shell_is_inside_other_exact(pos, shellList[s], shellList[o], shellBoxes[o])) {
                                 depth++;
+                                (enclosers ?? (enclosers = new List<int>())).Add(o);
+                            }
                         }
                         bool expectedPositive = (depth & 1) == 0;
                         if (expectedPositive ? (shellSigns[s] < 0) : (shellSigns[s] > 0)) {
                             matHasDefect = true;
                             invertedShellBoxes.Add(shellBoxes[s]);
+                        } else if (!expectedPositive && cavity_not_clean_after_extraction(pos, shellList, s, enclosers)) {
+                            // #2203: a correctly nested cavity that the material's extraction cannot represent cleanly.
+                            // The materials that fill it are flagged too: thin-cell absorption takes its candidates from
+                            // the flagged materials, and the cell to absorb is the one inside the cavity.
+                            matHasDefect = true;
+                            invertedShellBoxes.Add(shellBoxes[s]);
+                            foreach (int inside in shellOther[s])
+                                if (inside > 0)
+                                    add_sorted_unique(invertedMaterials, inside);
                         }
                     }
                     // Total exact signed volume of material m must also be strictly positive.
@@ -2256,6 +2280,54 @@ namespace g3
                 if (matHasDefect)
                     add_sorted_unique(invertedMaterials, m);
             }
+        }
+
+        /// <summary>
+        /// #2203: whether a cavity shell (nested in an odd number of shells of its material, of the expected negative exact
+        /// volume) would fail MeshRobustRepair.NotCleanReason in ExtractMaterial although the exact partition is valid:
+        /// (1) it touches an encloser: it shares a vertex of the complex with a shell that contains it, which the extraction
+        /// splits into two vertices at one position (a contact, "self-intersections"; FindInvertedComponents does not
+        /// nest a touching cavity), decided on the vertex ids, so exactly; or (2) the floating-point nesting test of
+        /// NotCleanReason (MeshPostRepairCleanup.FindInvertedComponents: interior samples and winding numbers) cannot see
+        /// it nested, as for a cavity thinner than the ulp of its coordinates ("inside-out components"). (2) asks that
+        /// test itself (FindDefects on the cavity with its enclosers, as ExtractMaterial would give them), so the partition
+        /// and the clean check cannot disagree, and no tolerance of its own enters.
+        /// </summary>
+        static bool cavity_not_clean_after_extraction(Vector3d[] pos, List<List<Index3i>> shells, int s, List<int> enclosers)
+        {
+            if (enclosers == null || enclosers.Count == 0)
+                return false;
+            var cavityVerts = new HashSet<int>();
+            foreach (Index3i t in shells[s]) {
+                cavityVerts.Add(t.a); cavityVerts.Add(t.b); cavityVerts.Add(t.c);
+            }
+            foreach (int o in enclosers)
+                foreach (Index3i t in shells[o])
+                    if (cavityVerts.Contains(t.a) || cavityVerts.Contains(t.b) || cavityVerts.Contains(t.c))
+                        return true;
+            // the cavity and its enclosers as separate shells (no shared vertex, by the test above), in the order of the
+            // shell list (deterministic: enclosers is ascending)
+            var mesh = new DMesh3();
+            for (int k = 0; k < shells.Count; ++k) {
+                if (k != s && !enclosers.Contains(k))
+                    continue;
+                var map = new Dictionary<int, int>();
+                foreach (Index3i t in shells[k]) {
+                    int a = map_shell_vertex(mesh, map, pos, t.a), b = map_shell_vertex(mesh, map, pos, t.b), c = map_shell_vertex(mesh, map, pos, t.c);
+                    if (mesh.AppendTriangle(a, b, c) < 0)
+                        return false;       // not a 2-manifold shell: the other audits judge it
+                }
+            }
+            return (gs.MeshRobustRepair.FindDefects(mesh, false) & gs.MeshRobustRepair.Defects.InsideOutComponents) != 0;
+        }
+
+        static int map_shell_vertex(DMesh3 mesh, Dictionary<int, int> map, Vector3d[] pos, int v)
+        {
+            if (!map.TryGetValue(v, out int id)) {
+                id = mesh.AppendVertex(pos[v]);
+                map[v] = id;
+            }
+            return id;
         }
 
         static int exact_volume_sign_of_tris(Vector3d[] pos, List<Index3i> tris, out AxisAlignedBox3d box)
