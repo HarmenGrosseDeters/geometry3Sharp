@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using g3;
 using gs;
 using Xunit;
@@ -253,6 +255,159 @@ namespace geometry3Sharp.Tests
             Assert.Equal(clusters * perCluster * 3 - clusters * (perCluster / 2), manyClusters.EdgeCount);
         }
 
+        static string ExactMeshSha256(DMesh3 m)
+        {
+            using (var ms = new MemoryStream())
+            using (var bw = new BinaryWriter(ms)) {
+                bw.Write(m.MaxVertexID);
+                bw.Write(m.VertexCount);
+                for (int v = 0; v < m.MaxVertexID; ++v) {
+                    bw.Write(m.IsVertex(v));
+                    if (m.IsVertex(v)) {
+                        Vector3d p = m.GetVertex(v);
+                        bw.Write(BitConverter.DoubleToInt64Bits(p.x));
+                        bw.Write(BitConverter.DoubleToInt64Bits(p.y));
+                        bw.Write(BitConverter.DoubleToInt64Bits(p.z));
+                    }
+                }
+                bw.Write(m.MaxTriangleID);
+                bw.Write(m.TriangleCount);
+                for (int t = 0; t < m.MaxTriangleID; ++t) {
+                    bw.Write(m.IsTriangle(t));
+                    if (m.IsTriangle(t)) {
+                        Index3i tv = m.GetTriangle(t);
+                        bw.Write(tv.a);
+                        bw.Write(tv.b);
+                        bw.Write(tv.c);
+                    }
+                }
+                bw.Write(m.MaxEdgeID);
+                bw.Write(m.EdgeCount);
+                for (int e = 0; e < m.MaxEdgeID; ++e) {
+                    bw.Write(m.IsEdge(e));
+                    if (m.IsEdge(e)) {
+                        Index4i ev = m.GetEdge(e);
+                        bw.Write(ev.a);
+                        bw.Write(ev.b);
+                        bw.Write(ev.c);
+                        bw.Write(ev.d);
+                    }
+                }
+                using (var sha = SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(ms.ToArray())).Replace("-", "");
+            }
+        }
+
+        [Theory]
+        [InlineData(true, "108B5745A1552EB8361F7C456F94142E58C4BA9214B3E69FD32E48D65211B943")]
+        [InlineData(false, "FD7B2F810A9B2A7B96A1C6CC21FC712BFFDDA62B5868A7A3738FD64C17A5A167")]
+        public void UniquePairsPlusOversizedCluster_MatchesMasterHashBitForBit(bool sphereFirst, string expectedMasterSha256)
+        {
+            // When nothing is ranked and an oversized cluster falls back, unique pairs and oversized edges must
+            // enter the same single DynamicPriorityQueue in remaining-iteration order so the result matches
+            // master bit for bit regardless of part ordering.
+            var gen = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 12, NoSharedVertices = true };
+            gen.Generate();
+            DMesh3 sp = gen.MakeDMesh();
+            var stack = new DMesh3();
+            for (int i = 0; i < 74; ++i) {
+                int v0 = stack.AppendVertex(new Vector3d(5, 0, 0));
+                int v1 = stack.AppendVertex(new Vector3d(6, 0, 0));
+                int v2 = stack.AppendVertex(new Vector3d(5.5, (i % 2 == 0) ? -(1.0 + i) : (1.0 + i), 0));
+                if (i % 2 == 0) stack.AppendTriangle(v0, v1, v2);
+                else stack.AppendTriangle(v1, v0, v2);
+            }
+            DMesh3 m = sphereFirst ? new DMesh3(sp) : new DMesh3(stack);
+            MeshEditor.Append(m, sphereFirst ? stack : sp);
+
+            var merge = new MergeCoincidentEdges(m);
+            Assert.True(merge.Apply());
+            Assert.Equal(0, merge.LastRankedPairs);
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(expectedMasterSha256, ExactMeshSha256(m));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void CloserFoldedPair_BeatsFartherCoplanarPair(bool coplanarFirst)
+        {
+            // Tie-key order: endpoint distance must outrank dihedral angle.
+            // Base triangle at z=0 (normal -z), folded 90-deg candidate at z=0.2*r (closer),
+            // coplanar 0-deg candidate at z=0.8*r (farther). The closer folded pair must weld.
+            const double r = 0.01;
+            var m = new DMesh3();
+            int AddBase() {
+                int v0 = m.AppendVertex(new Vector3d(0, 0, 0));
+                int v1 = m.AppendVertex(new Vector3d(1, 0, 0));
+                int v2 = m.AppendVertex(new Vector3d(0.5, -1, 0));
+                return m.AppendTriangle(v0, v1, v2);
+            }
+            int AddFoldedClose() {
+                double z = 0.2 * r;
+                int v0 = m.AppendVertex(new Vector3d(1, 0, z));
+                int v1 = m.AppendVertex(new Vector3d(0, 0, z));
+                int v2 = m.AppendVertex(new Vector3d(0.5, 0, z + 1.0)); // normal +y (90 deg vs -z)
+                return m.AppendTriangle(v0, v1, v2);
+            }
+            int AddCoplanarFar() {
+                double z = 0.8 * r;
+                int v0 = m.AppendVertex(new Vector3d(1, 0, z));
+                int v1 = m.AppendVertex(new Vector3d(0, 0, z));
+                int v2 = m.AppendVertex(new Vector3d(0.5, 1, z)); // normal -z (0 deg vs -z)
+                return m.AppendTriangle(v0, v1, v2);
+            }
+
+            int tCoplanar, tBase, tFolded;
+            if (coplanarFirst) {
+                tCoplanar = AddCoplanarFar();
+                tBase = AddBase();
+                tFolded = AddFoldedClose();
+            } else {
+                tBase = AddBase();
+                tFolded = AddFoldedClose();
+                tCoplanar = AddCoplanarFar();
+            }
+
+            var merge = new MergeCoincidentEdges(m) { MergeDistance = r };
+            Assert.True(merge.Apply());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(ShareEdge(m, tBase, tFolded), "closer folded pair (0.2*r, 90 deg) must beat farther coplanar pair (0.8*r, 0 deg)");
+            Assert.False(ShareEdge(m, tBase, tCoplanar));
+        }
+
+        [Fact]
+        public void MixedRankedAndOversizedClusters_DoNotThrowAndWeldCleanly()
+        {
+            // Mixed cluster: 40 edges at z=0 and 40 at z=0.008 (each sees 85 > 64 candidates -> fallback),
+            // flanked by 6 edges at z=-0.008 and 6 at z=0.016 (each sees 45 <= 64 candidates -> ranked, with
+            // oversized partners in their EquivSets). merge_ambiguous_ranked must skip oversized partners cleanly.
+            var m = new DMesh3();
+            int nextApex = 1;
+            void AddLayer(double z, int count) {
+                for (int i = 0; i < count; ++i) {
+                    int v0 = m.AppendVertex(new Vector3d(0, 0, z));
+                    int v1 = m.AppendVertex(new Vector3d(1, 0, z));
+                    double y = (i % 2 == 0) ? -(1.0 + nextApex) : (1.0 + nextApex);
+                    nextApex++;
+                    int v2 = m.AppendVertex(new Vector3d(0.5, y, z));
+                    if (i % 2 == 0) m.AppendTriangle(v0, v1, v2);
+                    else m.AppendTriangle(v1, v0, v2);
+                }
+            }
+            AddLayer(0.0, 40);
+            AddLayer(0.008, 40);
+            AddLayer(-0.008, 6);
+            AddLayer(0.016, 6);
+            int totalTris = m.TriangleCount;
+
+            var merge = new MergeCoincidentEdges(m) { MergeDistance = 1e-2 };
+            Assert.True(merge.Apply());
+            Assert.True(merge.LastRankedPairs > 0, "expected the 6-edge flanks to be ranked");
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(totalTris * 3 - totalTris / 2, m.EdgeCount);
+        }
+
         [Fact]
         public void OnlyUniquePairs_MergesUniquePairAndSkipsThreeWayAmbiguous()
         {
@@ -341,18 +496,25 @@ namespace geometry3Sharp.Tests
             var fRef2 = new MergeCoincidentEdges(ref2) { MergeDistance = 1e-3 * 100.0 };
             Assert.True(fRef2.Apply());
 
-            // fail (null) -> succeed (m1) -> succeed (m2) on the same instance
-            var reused = new MergeCoincidentEdges(null);
+            // ambiguous (LastRankedPairs > 0) -> fail (null, resets to 0) -> unambiguous m1 (0) -> m2 (0)
+            var reused = new MergeCoincidentEdges(TJunction(new[] { 0, 1, 2 }, out _, out _, out _)) { MergeDistance = 1e-4 };
+            Assert.True(reused.Apply());
+            Assert.True(reused.LastRankedPairs > 0);
+
+            reused.Mesh = null;
             Assert.False(reused.Apply());
+            Assert.Equal(0, reused.LastRankedPairs);
 
             reused.Mesh = m1;
             reused.MergeDistance = 1e-3;
             Assert.True(reused.Apply());
+            Assert.Equal(0, reused.LastRankedPairs);
             Assert.Equal("", Invariance.Difference(ref1, m1));
 
             reused.Mesh = m2;
             reused.MergeDistance = 1e-3 * 100.0;
             Assert.True(reused.Apply());
+            Assert.Equal(0, reused.LastRankedPairs);
             Assert.Equal(fRef2.EffectiveMergeDistance, reused.EffectiveMergeDistance);
             Assert.Equal("", Invariance.Difference(ref2, m2));
         }

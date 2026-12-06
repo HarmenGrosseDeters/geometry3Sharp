@@ -163,14 +163,14 @@ namespace gs
 			// deterministically by endpoint distance, then attached-triangle dihedral angle, then edge ID,
 			// up to MaxRankedCandidatesPerEdge per edge and MaxRankedPairs total; oversized clusters fall
 			// back to master's priority-queue pass so worst-case degenerate stacks stay linear in candidates.
-			DynamicPriorityQueue<DuplicateEdge> Q = new DynamicPriorityQueue<DuplicateEdge>();
+			List<int> uniquePairs = new List<int>();
 			List<int> ranked = OnlyUniquePairs ? null : new List<int>();
 			List<int> fallback = OnlyUniquePairs ? null : new List<int>();
 			foreach ( int i in remaining ) {
 				if (EquivSets[i].Count == 1) {
 					int j = EquivSets[i][0];
 					if (EquivSets[j] != null && EquivSets[j].Count == 1 && EquivSets[j][0] == i) {
-						Q.Enqueue(new DuplicateEdge() { eid = i }, 1);
+						uniquePairs.Add(i);
 						continue;
 					}
 				}
@@ -182,24 +182,15 @@ namespace gs
 				}
 			}
 
-			while ( Q.Count > 0 ) {
-				DuplicateEdge e = Q.Dequeue();
-				if (Mesh.IsEdge(e.eid) == false || EquivSets[e.eid] == null || remaining.Contains(e.eid) == false )
-					continue;               // dealt with this edge already
-				if (Mesh.IsBoundaryEdge(e.eid) == false)
-					continue;
-
-				int other_eid = EquivSets[e.eid][0];
-				if ( Mesh.IsEdge(other_eid) && Mesh.IsBoundaryEdge(other_eid) ) {
-					DMesh3.MergeEdgesInfo info;
-					if ( Mesh.MergeEdges(e.eid, other_eid, out info) == MeshResult.Ok ) {
-						EquivSets[other_eid] = null;
-						remaining.Remove(other_eid);
-					}
-				}
-				EquivSets[e.eid] = null;
-				remaining.Remove(e.eid);
+			// When nothing is ranked and at least one oversized cluster falls back, run master's single
+			// queue over all remaining edges in remaining-iteration order so heap tie-breaking matches master.
+			if (ranked != null && ranked.Count == 0 && fallback.Count > 0) {
+				merge_ambiguous_queue(remaining, EquivSets, remaining);
+				return true;
 			}
+
+			if (uniquePairs.Count > 0)
+				merge_ambiguous_queue(uniquePairs, EquivSets, remaining);
 
 			if (ranked != null && ranked.Count > 0)
 				merge_ambiguous_ranked(ranked, EquivSets, remaining, absDist, fallback);
@@ -295,11 +286,10 @@ namespace gs
 			}
 		}
 
-		void merge_ambiguous_queue(List<int> edges, List<int>[] equivSets, HashSet<int> remaining)
+		void merge_ambiguous_queue(IEnumerable<int> edges, List<int>[] equivSets, HashSet<int> remaining)
 		{
 			DynamicPriorityQueue<DuplicateEdge> Q = new DynamicPriorityQueue<DuplicateEdge>();
-			for (int i = 0; i < edges.Count; ++i) {
-				int eid = edges[i];
+			foreach (int eid in edges) {
 				if (equivSets[eid] != null && remaining.Contains(eid))
 					Q.Enqueue(new DuplicateEdge() { eid = eid }, equivSets[eid].Count);
 			}
