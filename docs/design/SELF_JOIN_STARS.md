@@ -15,7 +15,7 @@ All triangles of a vertex star contain the vertex, so their boxes overlap pairwi
 | 128k | 59.1 s | 9.5 to 10.3 s (`NotCleanReason` 9.3 s) | 1284 M | 260 M |
 | fan disk, 8000 triangles | 962 ms | 9 ms | 32 M | 8000 |
 
-What is left is the pairs of the cap triangles with the wall triangles (boxes of long thin triangles that overlap: section 8), 20 % of the pairs of the cylinder.
+The rows of the benchmark (`benchmarks/SelfIntersectionBenchmark`, `metric`, [README](../../benchmarks/SelfIntersectionBenchmark/README.md)) are within noise of these. What is left is the pairs of the cap triangles with the wall triangles (boxes of long thin triangles that overlap: section 8), 20 % of the pairs of the cylinder.
 
 ## 3. The join with hubs
 
