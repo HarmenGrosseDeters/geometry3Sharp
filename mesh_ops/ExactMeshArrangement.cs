@@ -1332,6 +1332,8 @@ namespace g3
             canonical = null;
             triangleCount = 0;
             triMesh = null; triTid = null; triCorners = null; triDegenerate = null; triPlanes = null; triTouch = null; RegionOf = null; flatMask = null; regionClipped = null; activeCoplanar = null;
+            UsedLinearCoplanarPairs = false;
+            reset_stage5_diagnostics();
             touchedPoints = null;
             planeRep = null;
             Culled = null;

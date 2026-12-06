@@ -1257,12 +1257,14 @@ namespace g3
             int[] compParent = null;
             uint[] posBits = null;
             List<int> touchedPosWords = null;
+            var meshSkippedIsolated = new bool[nM];
             for (int mi = 0; mi < nM; ++mi) {
                 List<int> mtris = MeshTriangles[mi];
                 int mCount = mtris.Count;
                 if (mCount < LinearProxyMinSize)
                     continue;
                 if (nM > 1 && meshHasNeighbor[mi] == false && mCount <= SmallIsolatedMeshMaxTris) {
+                    meshSkippedIsolated[mi] = true;
                     stage5MeshesSkippedIsolated++;
                     continue;
                 }
@@ -1386,9 +1388,10 @@ namespace g3
             }
 
             int nP = planeRepTri.Count;
-            // Assign smaller components (including singletons) to candidate planes so Theorem E1 sees ALL triangles of (m, Pi).
+            // Assign smaller components (including singletons) to candidate planes so Theorem E1 sees ALL triangles of (m, Pi),
+            // while keeping Step-2-skipped isolated meshes on legacy leaf handling (so RegionOf/flatMask stay consistent).
             for (int r = 0; r < nT; ++r) {
-                if (compSize[r] == 0 || compPlane[r] >= 0)
+                if (compSize[r] == 0 || compPlane[r] >= 0 || meshSkippedIsolated[triMesh[r]])
                     continue;
                 if (nP <= 32) {
                     for (int p = 0; p < nP; ++p) {

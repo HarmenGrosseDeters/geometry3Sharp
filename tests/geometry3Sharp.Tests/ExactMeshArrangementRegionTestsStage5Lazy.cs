@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Threading;
 using g3;
 using gs;
 using Xunit;
@@ -238,10 +239,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ArrangementHash(leg), ArrangementHash(lin));
 
             // Exact SmallIsolatedMeshMaxTris (16) boundary in a multi-mesh scene:
-            // 16-tri isolated sheet IS skipped, 18-tri isolated sheet is NOT skipped (kills <= -> < and raising bound).
+            // 16-tri isolated sheet IS skipped, 17-tri isolated mesh is NOT skipped (kills <= -> < and 16 -> 17).
+            DMesh3 sheet17 = GridSheetZ(0, 0, 4, 2, 20.0, 4, 2); // 16 tris
+            int e0 = sheet17.AppendVertex(new Vector3d(4, 0, 20.0));
+            int e1 = sheet17.AppendVertex(new Vector3d(5, 1, 20.0));
+            int e2 = sheet17.AppendVertex(new Vector3d(4, 2, 20.0));
+            sheet17.AppendTriangle(e0, e1, e2); // 17 tris total
             var boundInputs = new List<DMesh3> {
                 GridSheetZ(0, 0, 4, 2, 10.0, 4, 2), // 16 tris, isolated -> skipped
-                GridSheetZ(0, 0, 3, 3, 20.0, 3, 3), // 18 tris, isolated -> certified (not skipped)
+                sheet17,                             // 17 tris, isolated -> certified (not skipped)
                 FineBox(0, 0, 0, 2, 2, 1, 3),
                 FineBox(0.5, 0.5, 0, 2.5, 2.5, 1, 3)
             };
@@ -253,6 +259,36 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, bLin.Stage5MeshesSkippedIsolated);
             Assert.Equal(bLeg.SelfIntersectingPairs, bLin.SelfIntersectingPairs);
             Assert.Equal(ArrangementHash(bLeg), ArrangementHash(bLin));
+
+            // Review finding 1: isolated small meshes lying on the SAME infinite plane z = 0 as an active coplanar cluster
+            // (including one isolated sheet on z = 0 with a self-piercing triangle) must stay skipped in Step 3 so they
+            // neither run Step 4a/4b/8 nor break RegionOf/flatMask consistency (kills M19: omitting meshSkippedIsolated in Step 3).
+            var samePlaneIso = new List<DMesh3> {
+                GridSheetZ(0, 0, 2, 2, 0.0, 2, 2),
+                GridSheetZ(0.5, 0.5, 2.5, 2.5, 0.0, 2, 2)
+            };
+            for (int k = 0; k < 20; ++k)
+                samePlaneIso.Add(GridSheetZ(20.0 + k * 4.0, 0.0, 22.0 + k * 4.0, 2.0, 0.0, 2, 1)); // 4 tris on z = 0, isolated
+            DMesh3 isoPierced = GridSheetZ(200.0, 0.0, 202.0, 2.0, 0.0, 2, 1); // 4 tris on z = 0
+            int ip0 = isoPierced.AppendVertex(new Vector3d(201.0, 1.0, -1.0));
+            int ip1 = isoPierced.AppendVertex(new Vector3d(201.5, 1.5, 1.0));
+            int ip2 = isoPierced.AppendVertex(new Vector3d(200.5, 1.5, 1.0));
+            isoPierced.AppendTriangle(ip0, ip1, ip2); // 5 tris total, self-piercing, isolated on z = 0
+            samePlaneIso.Add(isoPierced);
+
+            var spIsoLeg = new ExactMeshArrangement(samePlaneIso) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
+            var spIsoLin = new ExactMeshArrangement(samePlaneIso) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true };
+            spIsoLeg.Compute();
+            spIsoLin.Compute();
+            Assert.True(spIsoLin.UsedLinearCoplanarPairs);
+            Assert.True(spIsoLin.HasActiveCoplanarPlanes);
+            Assert.Equal(21, spIsoLin.Stage5MeshesSkippedIsolated);
+            Assert.Equal(2, spIsoLin.Stage5EntriesCertified);
+            Assert.Equal(2, spIsoLin.Stage5IndicesBuilt);
+            Assert.Equal(spIsoLeg.SelfIntersectingPairs, spIsoLin.SelfIntersectingPairs);
+            Assert.True(spIsoLin.SelfIntersectingPairs > 0);
+            Assert.Equal(spIsoLeg.RegionOf, spIsoLin.RegionOf);
+            Assert.Equal(ArrangementHash(spIsoLeg), ArrangementHash(spIsoLin));
 
             // Single-mesh (nM == 1) 8-tri isolated sheet must NOT be skipped by the multi-mesh pre-filter (kills M1: dropping nM > 1).
             var single = new ExactMeshArrangement(new List<DMesh3> { GridSheetZ(0, 0, 2, 2, 0.0, 2, 2) }) {
@@ -432,6 +468,42 @@ namespace geometry3Sharp.Tests
             Assert.True(fanSingle.UsedLinearCoplanarPairs);
             Assert.Equal(0, fanSingle.Stage5SingleMeshPlanesSkipped);
             Assert.True(fanSingle.Stage5EntriesCertified >= 2);
+
+            // (4) Exact LargeNonFanMinTris (64) and fan-ratio (maxDeg * 4 < tris.Count) boundaries:
+            //     - 64-tri non-fan single-mesh sheet (8x4 grid, maxDeg = 6) skips (>= 64 -> > 64 killed).
+            //     - 62-tri non-fan single-mesh sheet (31x1 grid, maxDeg = 4) does NOT skip.
+            //     - 64-tri single-mesh sheet with a 16-wedge fan hub (maxDeg = 16 -> 16 * 4 == 64, NOT < 64)
+            //       plus 48 grid tris does NOT skip (kills < -> <= and * 4 -> * 2).
+            var nf64 = new ExactMeshArrangement(new List<DMesh3> { GridSheetZ(0, 0, 8, 4, 0.0, 8, 4) }) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true
+            };
+            nf64.Compute();
+            Assert.Equal(1, nf64.Stage5SingleMeshPlanesSkipped);
+
+            var nf62 = new ExactMeshArrangement(new List<DMesh3> { GridSheetZ(0, 0, 31, 1, 0.0, 31, 1) }) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true
+            };
+            nf62.Compute();
+            Assert.Equal(0, nf62.Stage5SingleMeshPlanesSkipped);
+            Assert.Equal(1, nf62.Stage5EntriesCertified);
+
+            // 64-tri sheet on z = 0 composed of a 16-wedge fan (maxDeg == 16) plus a disjoint 24x1 grid (48 tris):
+            // total = 64 tris, maxDeg = 16, 16 * 4 == 64 (not < 64) -> must NOT skip!
+            DMesh3 hub64 = GridSheetZ(10, 0, 34, 1, 0.0, 24, 1); // 48 tris, maxDeg <= 4
+            int hc = hub64.AppendVertex(new Vector3d(0, 0, 0));
+            var hring = new int[16];
+            for (int i = 0; i < 16; ++i) {
+                double ang = 2.0 * Math.PI * i / 16;
+                hring[i] = hub64.AppendVertex(new Vector3d(Math.Cos(ang), Math.Sin(ang), 0));
+            }
+            for (int i = 0; i < 16; ++i)
+                hub64.AppendTriangle(hc, hring[i], hring[(i + 1) % 16]);
+            var hubArr = new ExactMeshArrangement(new List<DMesh3> { hub64 }) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true
+            };
+            hubArr.Compute();
+            Assert.Equal(0, hubArr.Stage5SingleMeshPlanesSkipped);
+            Assert.Equal(1, hubArr.Stage5EntriesCertified);
         }
 
         [Fact]
@@ -542,7 +614,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(origBuilt, arrLin.Stage5IndicesBuilt);
             Assert.Equal(hLeg, ArrangementHash(arrLin));
 
-            // ExactMeshBoolean output bits, clean check, and Similarity.All() invariance.
+            // Review finding 2: cancelling a reused instance before find_intersections() must still clear
+            // UsedLinearCoplanarPairs and all Stage 5 diagnostics (kills M20: omitting reset in reset_run_state).
+            using (var cts = new CancellationTokenSource()) {
+                cts.Cancel();
+                arrLin.Cancellation = cts.Token;
+                arrLin.Compute();
+                Assert.False(arrLin.UsedLinearCoplanarPairs);
+                Assert.Equal(0, arrLin.Stage5EntriesCertified);
+                Assert.Equal(0, arrLin.Stage5IndicesBuilt);
+                Assert.Equal(0, arrLin.Stage5MeshesSkippedIsolated);
+                Assert.Equal(0, arrLin.Stage5SingleMeshPlanesSkipped);
+                Assert.Equal(0, arrLin.Stage5LocalizedPlanesSkipped);
+                Assert.Equal(0, arrLin.Stage5ParallelDispatches);
+                Assert.Equal(0, arrLin.SmallProxyPairsExpanded);
+                Assert.Null(arrLin.ActivePlaneCutLists);
+            }
+            arrLin.Cancellation = CancellationToken.None;
+            arrLin.Compute();
+            Assert.True(arrLin.UsedLinearCoplanarPairs);
+            Assert.Equal(origCert, arrLin.Stage5EntriesCertified);
+            Assert.Equal(origBuilt, arrLin.Stage5IndicesBuilt);
+            Assert.Equal(hLeg, ArrangementHash(arrLin));
+
+            // ExactMeshBoolean output bits, clean check, and full Similarity.All() invariance (including UTM & rotated frames).
             var bLeg = new ExactMeshBoolean(inputs, Ops.Union) { ArrangementLinearCoplanarPairs = false };
             var bLin = new ExactMeshBoolean(inputs, Ops.Union) { ArrangementLinearCoplanarPairs = true };
             Assert.True(bLeg.Compute(), bLeg.Error);
@@ -552,15 +647,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hBool, MeshHash(bLin.Result));
 
             foreach (Similarity s in Similarity.All()) {
-                if (!s.IsExact || s == Similarity.Identity)
+                if (s == Similarity.Identity)
                     continue;
                 var xInputs = inputs.Select(m => Invariance.Transformed(m, s)).ToList();
-                var xBool = new ExactMeshBoolean(xInputs, Ops.Union);
-                Assert.True(xBool.Compute(), $"{s.Name}: {xBool.Error}");
+                var xLeg = new ExactMeshBoolean(xInputs, Ops.Union) { ArrangementLinearCoplanarPairs = false };
+                var xBool = new ExactMeshBoolean(xInputs, Ops.Union) { ArrangementLinearCoplanarPairs = true };
+                Assert.True(xLeg.Compute(), $"{s.Name} legacy: {xLeg.Error}");
+                Assert.True(xBool.Compute(), $"{s.Name} stage5: {xBool.Error}");
                 ResultChecks.AssertClean(xBool.Result);
-                Assert.Equal(origCert, xBool.Arrangement.Stage5EntriesCertified);
-                Assert.Equal(origBuilt, xBool.Arrangement.Stage5IndicesBuilt);
-                Assert.Equal(hBool, MeshHash(Invariance.MappedBack(xBool.Result, s)));
+                Assert.Equal(MeshHash(xLeg.Result), MeshHash(xBool.Result));
+                if (s.IsExact) {
+                    Assert.Equal(origCert, xBool.Arrangement.Stage5EntriesCertified);
+                    Assert.Equal(origBuilt, xBool.Arrangement.Stage5IndicesBuilt);
+                    Assert.Equal(hBool, MeshHash(Invariance.MappedBack(xBool.Result, s)));
+                }
             }
         }
 
