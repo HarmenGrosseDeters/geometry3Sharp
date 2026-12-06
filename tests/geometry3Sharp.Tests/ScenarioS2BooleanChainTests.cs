@@ -16,8 +16,7 @@ namespace geometry3Sharp.Tests
     /// a through pocket coplanar with top and bottom, a chamfer, holes along x), with ExactMeshBoolean, SolidBooleanPipeline,
     /// the lazy ExactMesh (one n-ary boolean) and snap rounding (SolidBooleanPipeline.InputGrid). After every step: the
     /// status, finite coordinates, NotCleanReason == ""; over Similarity.All() (2^k bit for bit), repeated runs and serial ==
-    /// parallel. Not in here while their issue is open: the lazy chain in the rotated frame (#1804) and snap rounding in the
-    /// rotated frames (#1805).
+    /// parallel. Not in here while its issue is open: the lazy chain in the rotated frame (#1804).
     /// </summary>
     public class ScenarioS2BooleanChainTests
     {
@@ -239,8 +238,7 @@ namespace geometry3Sharp.Tests
         }
 
         // snap rounding of the inputs to a grid of 2^-13 (scaled with the frame): the same chain, clean after every step
-        // (the rotated frames: #1805, contacts after two steps)
-        public static IEnumerable<object[]> GridFrames() => ScenarioParts.NamesExcept(Similarity.Rotated.Name, Similarity.RotatedUtmMillimetre.Name);
+        public static IEnumerable<object[]> GridFrames() => AxisFrames();
 
         [Theory]
         [MemberData(nameof(GridFrames))]
@@ -250,6 +248,13 @@ namespace geometry3Sharp.Tests
             List<DMesh3> r = Shared(s, Mode.Grid);
             AssertFinalVolume(s, r.Last(), 1e-5);     // the grid moves the inputs by up to half a cell
         }
+
+        // the rotated frames (#1805): the snap of a result of an earlier step folded thin triangles (contacts after two steps,
+        // BooleanFailed after eleven); such an input is used unsnapped (Report.InputsUsedUnsnapped)
+        [Theory]
+        [MemberData(nameof(Rotated))]
+        [Trait("Category", "Slow")]     // a rotated frame: 3x the triangles, about 5 s with the full chain (see RotatedFrames)
+        public void GridChain_MeetsTheContract_RotatedFrames(string name) => GridChain_MeetsTheContract(name);
 
         // a 15 x 15 grid of holes drilled one by one (225 steps): clean after every step, and the step time does not grow with the
         // mesh (measured 50-90 ms per step from 1.8k to 19k triangles, 15 s in all: above the 10 s cap of the PR tier). The time

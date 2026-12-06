@@ -321,10 +321,21 @@ namespace gs
         public List<int> InputsWithWindingOutsideZeroOne = new List<int>();
         /// <summary> triangles per input as given (before any repair) </summary>
         public int[] InputTriangles = new int[0];
-        /// <summary> per input: ExactMeshBoolean.IsWindingClosed of the input as given (with InputGrid: of its snapped copy) </summary>
+        /// <summary> per input: ExactMeshBoolean.IsWindingClosed of the input as given (with InputGrid: of its snapped copy, unless InputsUsedUnsnapped lists it) </summary>
         public bool[] InputClosed = new bool[0];
         /// <summary> with InputGrid, or in the retry of the Grid step (AutomaticSteps): the input vertices that the snap moved (of all inputs); 0 otherwise </summary>
         public int InputSnappedVertices;
+        /// <summary>
+        /// with InputGrid: the indices (as passed to the pipeline, ascending) of the inputs used as given, unsnapped. The snap of a face that
+        /// is not parallel to a coordinate plane (eg a Boolean result fed into the next step in a rotated frame) can fold thin triangles,
+        /// and the boolean would keep the folds as contacts (#1805). Where a pair of triangles of any input intersects or touches in its
+        /// snapped copy but not in the input as given (exact test, as MeshRobustRepair.NotCleanReason's self-intersections; vertices at one
+        /// position count as one, so a soup that the snap welds is snapped), the run uses every input as given (a snapped tool next to an
+        /// unsnapped input would be off its faces by up to half a cell): all indices are listed, InputSnappedVertices is 0 and the run is
+        /// the one without InputGrid, except that the Grid step (AutomaticSteps) does not run either. A feature thinner than the grid that
+        /// the snap collapses makes its faces touch, so it is used as given too. Empty without InputGrid and where no snap folds
+        /// </summary>
+        public List<int> InputsUsedUnsnapped = new List<int>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
@@ -558,7 +569,8 @@ namespace gs
     /// counts the refusals at contacts).</description></item>
     /// <item><description>MeshRobustRepair.NotCleanReason of the returned mesh (Report.NotCleanReason, Report.Clean), and, if the target was
     /// not reached, the cause (Report.StopReason, StopDetail). Every refusal and actionable warning populates
-    /// Report.Remediations; Diagnose() runs a fast non-mutating O(V + T) pre-flight scan populating Report.InputDiagnostics
+    /// Report.Remediations; Diagnose() runs a fast non-mutating O(V + T) pre-flight scan (with InputGrid also the self-intersection check
+    /// of the snapped copies) populating Report.InputDiagnostics
     /// and Report.Remediations without running the boolean.</description></item>
     /// </list>
     /// Compute() and Diagnose() can be called again (also after changing the settings); Result and Report belong to the last call.
@@ -788,9 +800,15 @@ namespace gs
         /// BooleanStatus RoundingNotClean); on the grid, vertices of the two sides that lie within it of each other become one
         /// point, and faces through the same grid points coincide exactly, which the exact boolean handles without slivers.
         /// Vertices move by at most half the grid per coordinate (Report.InputSnappedVertices counts those that moved; a
-        /// multiple that would overflow is replaced by its neighbour towards zero); features thinner than the grid can
-        /// collapse. The input check and the repair see the snapped copies; a repaired input is not snapped again (a hole fill
-        /// can add vertices off the grid). Not a power of two, negative or not finite: InvalidInput
+        /// multiple that would overflow is replaced by its neighbour towards zero); a feature thinner than the grid that collapses
+        /// makes faces touch, which leads to the run without the snap (below). The input check and the repair see the snapped copies; a repaired input is not snapped again (a hole fill
+        /// can add vertices off the grid). The limit: a face that is not parallel to a coordinate plane does not stay a plane
+        /// (each vertex moves on its own), so in a rotated frame the snap of a Boolean result fed into the next step can fold
+        /// its thin triangles. Where the snapped copy of an input has a triangle pair that intersects or touches and does not in
+        /// the input as given, the run uses all inputs as given, unsnapped (Report.InputsUsedUnsnapped, #1805); for a chain, snap
+        /// the original parts once. The check is one exact self-intersection test per input with a moved vertex, of the pairs
+        /// with a moved vertex, and stops at the first new pair. The snap of an extended sheet's strip (SheetExtension) has no
+        /// such check. Not a power of two, negative or not finite: InvalidInput
         /// </summary>
         public double InputGrid = 0;
         /// <summary>
@@ -1306,7 +1324,8 @@ namespace gs
         }
 
         /// <summary>
-        /// Fast, non-mutating O(V + T) pre-flight diagnosis of the configured options and <see cref="Inputs"/> without
+        /// Fast, non-mutating O(V + T) pre-flight diagnosis (with <see cref="InputGrid"/>: plus the self-intersection check of the
+        /// snapped copies, a box-tree self-join) of the configured options and <see cref="Inputs"/> without
         /// running the exact boolean or modifying any input mesh. Populates <see cref="Report"/> (<c>InputDiagnostics</c>,
         /// <c>Remediations</c>, <c>InputTriangles</c>, <c>InputClosed</c>, <c>InputSnappedVertices</c> when <see cref="InputGrid"/> &gt; 0,
         /// <c>DroppedInsideOutComponents</c> when thin inside-out components are dropped, and <c>ThinInputs</c> when <see cref="MinThickness"/> &gt; 0)
@@ -1384,9 +1403,10 @@ namespace gs
                             return false;
                         }
                         int moved;
-                        given.Add(Snapped(Inputs[i], InputGrid, out moved));
+                        given.Add(snapInputToGrid(i, out moved));
                         Report.InputSnappedVertices += moved;
                     }
+                    given = unsnapIfFolded(given);
                 }
             }
 
@@ -2171,13 +2191,17 @@ namespace gs
             var clock = Stopwatch.StartNew();
             int n = Inputs.Count;
             List<DMesh3> given = Inputs;
+            if (InputGrid > 0)
+                grid = InputGrid;       // (a run before this one in the same Compute may have set it to 0, below)
             if (grid > 0) {
                 given = new List<DMesh3>(n);
                 for (int i = 0; i < n; ++i) {
                     int moved;
-                    given.Add(Snapped(Inputs[i], grid, out moved));
+                    given.Add(InputGrid > 0 ? snapInputToGrid(i, out moved) : Snapped(Inputs[i], grid, out moved));
                     Report.InputSnappedVertices += moved;
                 }
+                if (InputGrid > 0)
+                    given = unsnapIfFolded(given);
             }
             Report.InputTriangles = new int[n];
             Report.InputClosed = new bool[n];
@@ -2880,6 +2904,31 @@ namespace gs
                     moved++;
             }
             return c;
+        }
+
+        // InputGrid's snap of input i; adds i to Report.InputsUsedUnsnapped where the snap makes triangle pairs intersect or touch
+        // that did not (#1805). Called once per input, in order; then unsnapIfFolded
+        DMesh3 snapInputToGrid(int i, out int moved)
+        {
+            DMesh3 c = Snapped(Inputs[i], InputGrid, out moved);
+            if (moved > 0 && MeshRepairMetrics.HasNewSelfIntersections(Inputs[i], c))
+                Report.InputsUsedUnsnapped.Add(i);
+            return c;
+        }
+
+        // where the snap of an input folds triangles, every input is used as given (a snapped tool next to an unsnapped first input
+        // would be off the first input's faces by up to half a cell, which the grid is meant to avoid): the inputs, no vertex moved,
+        // and the grid of the run is 0
+        List<DMesh3> unsnapIfFolded(List<DMesh3> snapped)
+        {
+            if (Report.InputsUsedUnsnapped.Count == 0)
+                return snapped;
+            Report.InputsUsedUnsnapped.Clear();
+            for (int i = 0; i < Inputs.Count; ++i)
+                Report.InputsUsedUnsnapped.Add(i);
+            Report.InputSnappedVertices = 0;
+            grid = 0;       // (the run is the one without InputGrid: an extended sheet is not snapped, the strip check and the tolerance of Verification see no grid)
+            return Inputs;
         }
 
         static long bits(double x) { return BitConverter.DoubleToInt64Bits(x); }

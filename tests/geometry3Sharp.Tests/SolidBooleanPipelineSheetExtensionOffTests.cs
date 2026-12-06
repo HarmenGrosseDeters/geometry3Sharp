@@ -104,6 +104,8 @@ namespace geometry3Sharp.Tests
                 if (f.Name.EndsWith("Milliseconds") || f.Name == "Route" || f.Name == "SheetExtensions"
                     || f.Name == "InputDiagnostics" || f.Name == "Remediations")
                     continue;
+                if (f.Name == "InputsUsedUnsnapped" && p.Report.InputsUsedUnsnapped.Count == 0)
+                    continue;       // (added after the hashes were taken, #1805: empty, as in every fixture here, it is the run before it)
                 str(f.Name); str(Flat(f.GetValue(p.Report)));
             }
             if (p.Result != null) {
