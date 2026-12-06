@@ -436,12 +436,12 @@ jobs:
     # run in shard a and in the PR leg: `matrix.shard != 'b'`.)
     steps:
       - uses: actions/checkout@v4
-        if: needs.scope.outputs.library == 'true' || (matrix.shard != 'b' && needs.scope.outputs.ps1 == 'true')
+        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.shard != 'b' && needs.scope.outputs.ps1 == 'true')
         with:
           # (the PR leg diffs the merge commit against its first parent, the base, like the job quick)
           fetch-depth: 2
       - uses: actions/setup-dotnet@v4
-        if: needs.scope.outputs.library == 'true' || (matrix.shard != 'b' && needs.scope.outputs.ps1 == 'true')
+        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.shard != 'b' && needs.scope.outputs.ps1 == 'true')
         with:
           dotnet-version: 10.0.x
       # A net48 shard hung until the 60-minute timeout without a trx or a name (#824). --blame-hang kills the test host after 10 minutes
@@ -461,13 +461,14 @@ jobs:
           [ -s filter.txt ] || { echo "::error::tools/ci_scope.py --net48 gave no filter"; exit 1; }
           cat filter.txt
       # The same net48 build of the changed net48-capable projects as in the job quick (tools/ci_scope.py --net48-builds), so that it is
-      # part of the merge gate: quick does not run in the full stage. Only the PR leg has a changed list.
+      # part of the merge gate: quick does not run in the full stage. Only the PR leg has a changed list. Independent of `library`: a
+      # benchmark-only PR (library false, the #2270 case) starts this job (the checkout and setup of the PR leg are unconditional) and builds.
       - name: Which net48-capable projects changed
         id: net48
-        if: needs.scope.outputs.library == 'true' && matrix.shard == 'pr'
+        if: matrix.shard == 'pr'
         shell: bash
         run: |
-          python tools/ci_scope.py --net48-builds --summary "$GITHUB_STEP_SUMMARY" < changed.txt > net48-builds.txt
+          git diff --name-only --no-renames HEAD^1 HEAD | python tools/ci_scope.py --net48-builds --summary "$GITHUB_STEP_SUMMARY" > net48-builds.txt
           cat net48-builds.txt
           echo "any=$([ -s net48-builds.txt ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Build the changed net48-capable projects (net48)

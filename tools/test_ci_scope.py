@@ -650,6 +650,23 @@ class Net48Builds(unittest.TestCase):
                      "tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj", "tests/geometry3Sharp.Clipper2.Tests/geometry3Sharp.Clipper2.Tests.csproj"):
             self.assertNotIn(name, self.projects, name)
 
+    def test_a_benchmark_only_change_is_not_library_but_selects_the_net48_build(self):
+        # the #2270 case: library is false, so every `library == 'true'` step of the job netstandard is skipped; the net48 build
+        # must not depend on it, and the PR leg must check out and set up without it
+        p = "benchmarks/BooleanComparison/CertifyThingi.cs"
+        self.assertFalse(c.scope([p])["library"])
+        self.assertEqual(self.builds(p), {"benchmarks/BooleanComparison/BooleanComparison.csproj": ["-p:BenchNet48=true"]})
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            text = f.read()
+        job = re.search(r"\n  netstandard:\n(.*?)(?=\n  [a-z0-9-]+:\n)", text, re.S).group(1)
+        step = re.search(r"- name: Which net48-capable projects changed\n(.*?)(?=\n      - name:)", job, re.S).group(1)
+        self.assertIn("if: matrix.shard == 'pr'\n", step)
+        self.assertNotIn("library", step)
+        self.assertIn("git diff --name-only", step)
+        for use in ("actions/checkout@v4", "actions/setup-dotnet@v4"):
+            i = job.index("- uses: " + use)
+            self.assertIn("matrix.shard == 'pr'", job[i:i + 250], use)
+
     def test_every_csproj_that_lists_net48_is_either_listed_or_has_a_reason(self):
         listed = set(self.projects)
         for rel in c.csproj_files():
