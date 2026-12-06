@@ -7,6 +7,7 @@
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- path 101,201   TracePath of the public class: the exact paths to about 2000 vertices (time, points, length against distance)
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- poly 101,201,317   the public PolyhedralGeodesicDistance (docs/design/GEODESICS.md 6e): time, windows, memory; no oracle
 //   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- thin-strip   540 procedural runs and a result digest
+//   dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- agree 81,101   the saddle against the oracle, the check of the Nightly test (#2234)
 using System;
 using System.Linq;
 using System.Diagnostics;
@@ -62,9 +63,39 @@ static class Program
         Console.WriteLine($"| {name} | {m.VertexCount} | {r} | {secs:F2} | {g.Windows} | {gap} |");
     }
 
+    // the check of PolyhedralGeodesicDistanceTests.LargeGrids_AgreeWithTheCertifiedOracle on the saddle 0.3 (x^2 - y^2), centre source, at the
+    // given sizes (#2234: the Nightly test runs it at 81 x 81, this mode keeps 101 x 101): every Distance within [Lower, Upper] by the tests'
+    // tolerance 5e-15 d + 5e-16 extent; the exit code is the number of sizes that fail
+    static int Agree(int[] sizes)
+    {
+        Console.WriteLine("| saddle | vertices | run: seconds, windows | oracle: seconds, windows | outside the enclosure |");
+        Console.WriteLine("|---|---|---|---|---|");
+        int failed = 0;
+        foreach (int n in sizes) {
+            DMesh3 m = Grid(1, n, (x, y) => 0.3 * (x * x - y * y)); int src = (n / 2) * n + n / 2;
+            var sw = Stopwatch.StartNew();
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3_000_000 }; var st = g.Compute(new[] { src });
+            double tg = sw.Elapsed.TotalSeconds; sw.Restart();
+            var orc = new ExactMeshGeodesicDistance(m) { MaxWindows = 3_000_000 }; var r = orc.Compute(new[] { src });
+            double to = sw.Elapsed.TotalSeconds;
+            var b = m.CachedBounds; double ext = Math.Max(b.Max.x - b.Min.x, Math.Max(b.Max.y - b.Min.y, b.Max.z - b.Min.z));
+            int outside = 0;
+            if (st == PolyhedralGeodesicStatus.Ok && r == ExactMeshGeodesicDistance.Result.Ok)
+                foreach (int v in m.VertexIndices()) {
+                    double tol = 5e-15 * orc.Upper[v] + 5e-16 * ext;
+                    if (!(g.Distance[v] >= orc.Lower[v] - tol && g.Distance[v] <= orc.Upper[v] + tol)) ++outside;
+                }
+            bool ok = st == PolyhedralGeodesicStatus.Ok && r == ExactMeshGeodesicDistance.Result.Ok && outside == 0;
+            if (!ok) ++failed;
+            Console.WriteLine($"| {n} x {n} | {m.VertexCount} | {st}: {tg:F2}, {g.Windows} | {r}: {to:F2}, {orc.Windows} | {(ok ? "0" : $"{outside} (FAIL)")} |");
+        }
+        return failed;
+    }
+
     static int Main(string[] args)
     {
         string mode = args.Length > 0 ? args[0] : "reach";
+        if (mode == "agree") return Agree(args.Length > 1 ? args[1].Split(',').Select(int.Parse).ToArray() : new[] { 101 });
         Console.WriteLine("| mesh | vertices | status | seconds | windows | largest (Upper - Lower) / Lower |");
         Console.WriteLine("|---|---|---|---|---|---|");
         if (mode == "reach") {
