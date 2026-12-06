@@ -126,6 +126,82 @@ class AnalysisScripts(unittest.TestCase):
         self.assertRegex(out, r'without result \(exception, timeout\)\s+1')
 
 
+def _find_dll():
+    import glob
+    dlls = sorted(glob.glob(os.path.join(HERE, 'bin', 'Release', 'net*', 'MeshRepairBenchmark.dll')), key=os.path.getmtime)
+    return dlls[-1] if dlls else None
+
+
+class InputTransforms(unittest.TestCase):
+    """rot / rotgeo (#2221): the transform is applied to the input before the repair, is the one documented, and is the same on every run.
+    Procedural unit cube written as an OBJ (no mesh files); the benchmark has to be built (run_all.sh builds it, else: dotnet build -c Release)."""
+
+    CUBE = ('v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\n'
+            'f 1 3 2\nf 1 4 3\nf 5 6 7\nf 5 7 8\nf 1 2 6\nf 1 6 5\nf 2 3 7\nf 2 7 6\nf 3 4 8\nf 3 8 7\nf 4 1 5\nf 4 5 8\n')
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dll = _find_dll()
+        cls.dir = tempfile.mkdtemp()
+        cls.cube = os.path.join(cls.dir, 'cube.obj')
+        with open(cls.cube, 'w') as f:
+            f.write(cls.CUBE)
+
+    def run_bbox(self, xform):
+        env = dict(os.environ, BENCH_REPAIR='analysis')
+        out = subprocess.run(['dotnet', self.dll, self.cube, 'std', xform, 'rel'], capture_output=True, text=True, env=env, timeout=300).stdout.strip().splitlines()
+        row = json.loads(out[-1])
+        self.assertEqual(row['xform'], xform)
+        return row['xform_bbox']
+
+    @staticmethod
+    def expected_rot_bbox():
+        import math
+        n = math.sqrt(14.0)
+        ax = (1 / n, 2 / n, 3 / n)
+        c, s = math.cos(0.7), math.sin(0.7)
+        def rot(p):
+            q = [p[i] - 0.5 for i in range(3)]
+            d = sum(ax[i] * q[i] for i in range(3))
+            cr = (ax[1] * q[2] - ax[2] * q[1], ax[2] * q[0] - ax[0] * q[2], ax[0] * q[1] - ax[1] * q[0])
+            return [q[i] * c + cr[i] * s + ax[i] * d * (1 - c) + 0.5 for i in range(3)]
+        pts = [rot((x, y, z)) for x in (0, 1) for y in (0, 1) for z in (0, 1)]
+        return [min(p[i] for p in pts) for i in range(3)] + [max(p[i] for p in pts) for i in range(3)]
+
+    @unittest.skipUnless(_find_dll(), 'MeshRepairBenchmark is not built')
+    def test_rot_is_the_documented_rotation_and_repeatable(self):
+        none = self.run_bbox('none')
+        self.assertEqual(none, [0, 0, 0, 1, 1, 1])
+        rot = self.run_bbox('rot')
+        self.assertEqual(rot, self.run_bbox('rot'), 'two runs differ')
+        for got, want in zip(rot, self.expected_rot_bbox()):
+            self.assertAlmostEqual(got, want, places=12)
+        self.assertGreater(rot[3] - rot[0], 1.2)   # rotated: its box is wider than the cube's
+
+    @unittest.skipUnless(_find_dll(), 'MeshRepairBenchmark is not built')
+    def test_an_unknown_transform_name_is_refused(self):
+        # a typo must not run untransformed under a wrong label: non-zero exit, no JSON line (the scripts refuse it too)
+        for name in ['rotgo', 'ROT', 'geo2']:
+            p = subprocess.run(['dotnet', self.dll, self.cube, 'std', name, 'rel'], capture_output=True, text=True, timeout=300)
+            self.assertNotEqual(p.returncode, 0, name)
+            self.assertEqual(p.stdout.strip(), '', name)
+            self.assertIn('unknown transform', p.stderr)
+            p = subprocess.run(['bash', os.path.join(HERE, 'run.sh'), self.cube, 'std', name], capture_output=True, text=True, timeout=300)
+            self.assertNotEqual(p.returncode, 0, name)
+            self.assertNotIn('"file"', p.stdout)
+
+    @unittest.skipUnless(_find_dll(), 'MeshRepairBenchmark is not built')
+    def test_rotgeo_is_rot_then_the_utm_offset_and_geo_is_unchanged(self):
+        rot = self.run_bbox('rot')
+        rotgeo = self.run_bbox('rotgeo')
+        self.assertEqual(rotgeo, self.run_bbox('rotgeo'), 'two runs differ')
+        for got, base, off in zip(rotgeo, rot, [500000, 5712043.5, 0] * 2):
+            self.assertAlmostEqual(got, base + off, places=6)
+        geo = self.run_bbox('geo')
+        for got, base, off in zip(geo, [0, 0, 0, 1, 1, 1], [500000, 5000000, 0] * 2):
+            self.assertAlmostEqual(got, base + off, places=6)
+
+
 class WrapQualityGate(unittest.TestCase):
     """paired_fidelity.py (#199 gate, and its noise-aware variant) and noise_floor.py"""
 
