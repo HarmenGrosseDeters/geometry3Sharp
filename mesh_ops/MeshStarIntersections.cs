@@ -27,12 +27,12 @@ namespace gs
     ///    paired with every other triangle of the star.
     ///  - The error of an azimuth. For a link vertex p, q = fl(p - v) has a relative error of at most u = 2^-53 in each component
     ///    (a correctly rounded difference). x = fl(q.e1) has at most 4 roundings (the one of q, three products and two sums
-    ///    counted together at their worst: gamma_4 = 4 u / (1 - 4 u)) so |x - x_true| <= gamma_4 Sx with Sx = sum |q_k e1_k|,
+    ///    counted together at their worst: gamma_4 = 4 u / (1 - 4 u)) so |x - x_true| &lt;= gamma_4 Sx with Sx = sum |q_k e1_k|,
     ///    and the same for y with Sy. Let E = 1.001 gamma_4 (Sx + Sy) (the factor covers the rounding of E itself): E is at
-    ///    least the 2-norm of the error of the computed vector (x, y). With r = E / hypot(x, y) <= 1/4 the angle between the
-    ///    computed and the true direction is at most arcsin(r / (1 - r)) <= 1.5 r. atan2 adds at most AtanError (4e-15 rad,
+    ///    least the 2-norm of the error of the computed vector (x, y). With r = E / hypot(x, y) &lt;= 1/4 the angle between the
+    ///    computed and the true direction is at most arcsin(r / (1 - r)) &lt;= 1.5 r. atan2 adds at most AtanError (4e-15 rad,
     ///    about 4 ulp at pi; the libm of the platforms are below 2 ulp). So the true azimuth of p is within
-    ///    delta_p = 1.5 E / hypot(x, y) + AtanError of the computed one. A link vertex with r > 1/4 (the direction is not
+    ///    delta_p = 1.5 E / hypot(x, y) + AtanError of the computed one. A link vertex with r &gt; 1/4 (the direction is not
     ///    determined: p is almost on the axis), with hypot = 0, with a non-finite or a very large or tiny component (below the
     ///    range where the bound holds), or with delta_p above MaxBound makes the triangle WIDE.
     ///  - The interval. With the azimuths phi_a, phi_b and the bounds, the wedge's true azimuth range is the arc between the true
