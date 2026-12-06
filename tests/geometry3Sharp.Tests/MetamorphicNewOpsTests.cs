@@ -346,7 +346,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// the second named exemption of E1, "pinch" (issue PINCH_ISSUE, an owner decision): a small component of the material (|volume| below 1e-6 of the largest) that alone passes
+        /// the second named exemption of E1, "pinch" (#2205, an owner decision): a small component of the material (|volume| below 1e-6 of the largest) that alone passes
         /// NotCleanReason, with the material having more than one component, no crossing triangles, and the small component touching the others only at shared vertex positions
         /// (every vertex of it is either at the exact position of a vertex of another component or off their surfaces). EXEMPTION TO REMOVE when that issue is decided.
         /// </summary>
