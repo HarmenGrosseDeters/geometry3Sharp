@@ -317,6 +317,66 @@ namespace geometry3Sharp.Tests
             // QA 2.0 T1 (RobustnessSweepTests.GapOps.cs, .Families.cs)
             { "MarchingCubesPro.SingleLerp|extreme scale 1E+160", "R31" },
             { "MarchingCubesPro.SingleLerp|extreme scale 1E+300", "R31" },
+            // 2026-12 audit of untouched upstream classes (RobustnessSweepTests.Audit.cs)
+            { "DGraph2Util.WalkToNextNonRegularVtx|audit: ring of valence-2 vertices", "hang R59" },
+            { "Polygon2dBoxTree|audit: empty polygon", "hang R60" },
+            { "DGraph2Resampler.SplitToMaxEdgeLength|audit: max length below the coordinate resolution", "hang R61" },
+            { "CurveUtils2.LaplacianSmoothConstrained|audit: max_dist 0, the halving stalls", "hang R62" },
+            { "CurveUtils2.SplitToTargetLength|audit: length 0", "hang R62" },
+            { "TriangleBinsGrid2d.InsertTriangle|audit: after a triangle outside the bounds", "hang R63" },
+            { "QuadraticFit2.FitCircle2|audit: circle at UTM coordinates", "R37" },
+            { "DistSegment2Segment2|audit: crossing nearly parallel segments", "R38" },
+            { "DistLine2Line2|audit: crossing nearly parallel lines", "R38" },
+            { "DistRay3Segment3|audit: crossing nearly parallel ray and segment", "R38" },
+            { "DistRay3Ray3|audit: diverging nearly parallel rays", "R38" },
+            { "DistLine3Ray3|audit: crossing nearly parallel line and ray", "R38" },
+            { "DistPoint3Cylinder3|audit: point on the midplane of a flat cylinder", "R39" },
+            { "GraphCells2d.FindCells|audit: figure 8 (two triangles at a pinch vertex)", "R40" },
+            { "GraphCells2d.FindCells|audit: square with a dangling spur", "R40" },
+            { "DijkstraGraphDistance.GetDistance|audit: sparse, after GetPathToSeed of an unreachable node", "R41" },
+            { "DijkstraGraphDistance.GetDistance|audit: sparse, a node not yet frozen", "R41" },
+            { "DijkstraGraphDistance.ComputeToMaxDistance|audit: sparse, resumed with a larger distance", "R41" },
+            { "RegionOperator.BackPropropagate|audit: unmodified region", "R42" },
+            { "RegionRemesher.BackPropropagate|audit: unmodified region", "R42" },
+            { "LaplacianMeshDeformer.SolveAndUpdateMesh|audit: at UTM coordinates", "R43" },
+            { "BiArcFit2|audit: at scale 2^-14", "R44" },
+            { "MeshAssembly.Decompose|audit: one closed solid keeps its face groups", "R45" },
+            { "GraphCells2d.ContainedCells|audit: cells of 2^-24", "R46" },
+            { "ContMinBox2|audit: points at scale 2^-56", "R47" },
+            { "IntrTriangle2Triangle2.Test|audit: disjoint collinear triangles", "R48" },
+            { "IntrTriangle2Triangle2.Test|audit: NaN vertex", "R48" },
+            { "DistSegment2Segment2|audit: disjoint zero-length segments", "R49" },
+            { "MeshIterativeSmooth.Smooth|audit: Alpha NaN", "R50" },
+            { "MeshIterativeSmooth.Smooth|audit: isolated vertex", "R50" },
+            { "InPlaceIterativeCurveSmooth|audit: Alpha NaN", "R51" },
+            { "QuadraticFit2.FitCircle2|audit: collinear points", "R52" },
+            { "LaplacianMeshDeformer.SolveAndUpdateMesh|audit: constraint on a deleted vertex", "R53" },
+            { "MeshFaceSelection.ExpandToFaceNeighbours|audit: filter on an open boundary", "R54" },
+            { "MeshFaceSelection.FloodFill|audit: invalid seed", "R54" },
+            { "MeshVertexSelection.FloodFill|audit: invalid seed", "R54" },
+            { "MeshConnectedComponents.FindConnectedT|audit: static, invalid seed", "R54" },
+            { "MeshValidation.IsBoundaryLoop|audit: boundary loop listed twice", "R55" },
+            { "MeshValidation.IsEdgeLoop|audit: two-vertex loop", "R55" },
+            { "MeshValidation.IsBoundaryLoop|audit: invalid vertex id", "R55" },
+            { "DGraph2Util.DisconnectJunctions|audit: junction of overlapping edges", "R56" },
+            { "MeshAssembly.Decompose|audit: called twice", "R57" },
+            { "SimpleHoleFiller.Fill|audit: outputs after a failed second call", "R57" },
+            { "MeshIterativeSmooth.Smooth|audit: reuse with more vertices", "R57" },
+            { "RegionOperator.BackPropropagate|audit: after an aborted reinsert", "R58" },
+            { "MeshTrimLoop.Trim|audit: open mesh: failure after removing triangles", "R58" },
+            { "Polygon2dBoxTree|audit: one-vertex polygon", "R60" },
+            { "CurveUtils2.SplitToTargetLength|audit: empty polygon", "R62" },
+            { "CurveUtils2.LaplacianSmooth|audit: empty open list", "R62" },
+            { "DGraph2Util.PathLength|audit: empty path", "R64" },
+            { "DCurve3BoxTree.NearestPoint|audit: one-vertex curve", "R64" },
+            { "EdgeSpan.FromVertices|audit: empty list", "R64" },
+            { "EdgeSpan.FromEdges|audit: empty list", "R64" },
+            { "EdgeSpan.IsInternalSpan|audit: vertices without an edge", "R64" },
+            { "MeshConnectedComponents.FindConnectedT|audit: FilterSet with an invalid id", "R64" },
+            { "MeshConnectedComponents.LargestByCount|audit: empty mesh", "R64" },
+            { "ArcLengthSoftTranslation|audit: empty curve", "R64" },
+            { "MeshDecomposition.BuildLinear|audit: MaxComponentSize 2", "R64" },
+            { "PointSetHashtable.FindInBall|audit: coincident points", "R64" },
         };
 
         static readonly object ReportLock = new object();
@@ -485,7 +545,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Sweep_KnownFailuresNameExistingCases()
         {
-            var keys = new HashSet<string>(SimilarityCases().Concat(NonFiniteCases()).Concat(DefectCases()).Concat(ExtremeScaleCases()).Select(x => x[0] + "|" + x[1]));
+            var keys = new HashSet<string>(SimilarityCases().Concat(NonFiniteCases()).Concat(DefectCases()).Concat(ExtremeScaleCases()).Concat(AuditCases()).Select(x => x[0] + "|" + x[1]));
             foreach (string key in KnownFailures.Keys.Concat(KnownFailuresNet48.Keys))
                 Assert.True(keys.Contains(key), "unknown case " + key);
             // every finding id has a row in docs/ROBUSTNESS_SWEEP.md (found from the test directory upwards)
