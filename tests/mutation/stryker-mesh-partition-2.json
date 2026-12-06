@@ -6,7 +6,7 @@
     ],
     "target-framework": "net10.0",
     "mutate": [
-      "**/mesh_ops/ExactMeshPartition.cs{50199..64336}"
+      "**/mesh_ops/ExactMeshPartition.cs{51791..65928}"
     ],
     "test-case-filter": "FullyQualifiedName~ExactMeshPartitionTests",
     "ignore-methods": [

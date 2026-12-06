@@ -359,6 +359,25 @@ namespace geometry3Sharp.Tests
             return true;
         }
 
+        /// <summary>
+        /// The touching-cavity exemption of E1 (#2205): a closed, valid, self-intersection free component that shares a vertex position with
+        /// another component and lies in the largest one (its winding number at least 0.4 at every vertex: inside or on the boundary, which
+        /// it touches). NotCleanReason calls it inside out because it is not nested (the shared position is a contact); the exact partition
+        /// is valid there. REMOVE when #2205 decides otherwise.
+        /// </summary>
+        static bool TouchingCavity(DMesh3 comp, List<DMesh3> others, DMeshAABBTree3 bigTree)
+        {
+            var positions = new HashSet<Vector3d>();
+            foreach (var o in others)
+                foreach (int v in o.VertexIndices())
+                    positions.Add(o.GetVertex(v));
+            bool shares = comp.VertexIndices().Any(v => positions.Contains(comp.GetVertex(v)));
+            if (!shares) return false;
+            foreach (int v in comp.VertexIndices())
+                if (bigTree.WindingNumber(comp.GetVertex(v)) < 0.4) return false;
+            return comp.IsClosed() && comp.CheckValidity(false, FailMode.ReturnOnly) && !MeshRepairMetrics.HasSelfIntersections(comp);
+        }
+
         static string CheckPartitionClean(ExactMeshPartition part, string label, ref int contactsOut)
         {
             if (part.Status != PartitionStatus.Success) return $"{label}: Compute() true with status {part.Status} (E1)";
@@ -373,16 +392,24 @@ namespace geometry3Sharp.Tests
                 if (!mat.IsClosed()) return $"{label} material {m}: not closed (E1)";
                 string reason = MeshRobustRepair.NotCleanReason(mat);
                 if (!string.IsNullOrEmpty(reason)) {
-                    // One exact contact is accepted, as in family D of ExactMeshPartitionCoupledRoundingTests: pinch contacts (every component alone is clean).
-                    // Cavities get no exemption any more: since #2203 the partition absorbs a sliver cavity whose surface touches the material's, or refuses
-                    // it (RoundingNotClean under StrictRounding), so a Success with such a cavity is a defect.
+                    // Two exact contacts are accepted (#2205, the owner's decision: exact contacts are valid output): pinch contacts, as in family D of
+                    // ExactMeshPartitionCoupledRoundingTests (every component alone is clean), and a cavity that touches its encloser at a vertex: a
+                    // closed, valid component of negative volume inside the largest component that shares a vertex position with another component.
+                    // A cavity that touches nothing gets no exemption: since #2203 the partition absorbs a sub-ulp one or refuses it.
                     var comps = MeshConnectedComponents.Separate(mat).ToList();
                     double big = comps.Max(c => H.Volume(c));
+                    DMesh3 bigComp = comps.First(c => H.Volume(c) == big);
+                    var bigTree = new DMeshAABBTree3(bigComp, true);
                     foreach (var comp in comps) {
                         double vol = H.Volume(comp);
                         string cr = MeshRobustRepair.NotCleanReason(comp, checkSelfIntersections: true);
-                        if (vol < 0 && -vol <= 1e-6 * big)
-                            cr = PinchContact(comp, comps.Where(c => !ReferenceEquals(c, comp)).ToList(), big, vol) ? "" : (string.IsNullOrEmpty(cr) ? "small negative component that is no pinch" : cr);
+                        if (vol < 0 && -vol <= 1e-6 * big) {
+                            var others = comps.Where(c => !ReferenceEquals(c, comp)).ToList();
+                            if (TouchingCavity(comp, others, bigTree))
+                                cr = "";
+                            else
+                                cr = PinchContact(comp, others, big, vol) ? "" : (string.IsNullOrEmpty(cr) ? "small negative component that is no pinch" : cr);
+                        }
                         if (!string.IsNullOrEmpty(cr)) return $"{label} material {m}: NotCleanReason=\"{reason}\", component \"{cr}\" (E1)";
                     }
                     // the components must not cross each other (touching is the exempted contact), as H.CheckSolidMesh checks
@@ -467,7 +494,7 @@ namespace geometry3Sharp.Tests
                 if (refused) refusedCount++;
                 if (r != "") failures.Add(r);
             }
-            output.WriteLine($"{total} scenes, {escalatedCount} escalated, {refusedCount} honest refusals, {contactCount} with a cavity or pinch contact, {wall.Elapsed.TotalSeconds:F0} s");
+            output.WriteLine($"{total} scenes, {escalatedCount} escalated, {refusedCount} honest refusals, {contactCount} with a pinch or touching-cavity contact, {wall.Elapsed.TotalSeconds:F0} s");
             Assert.True(failures.Count == 0, $"coupled escalation nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(10)));
         }
     }

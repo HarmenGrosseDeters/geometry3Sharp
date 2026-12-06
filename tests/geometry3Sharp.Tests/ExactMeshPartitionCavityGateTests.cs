@@ -9,10 +9,12 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// #2203: a cavity of a material that the exact partition nests correctly, but that ExtractMaterial cannot give as a clean
-    /// mesh: it touches its encloser (a shared vertex, split by the extraction), or it is thinner than the ulp of its
-    /// coordinates, so NotCleanReason's floating-point nesting test calls it inside out. The partition used to return it with
-    /// RoundingClean == true. Now such a cavity is treated as an inverted shell: thin-cell absorption fills it, or the result
-    /// is not RoundingClean (RoundingNotClean under StrictRounding).
+    /// mesh.
+    /// - Thinner than the ulp of its coordinates, so NotCleanReason's floating-point nesting test calls it inside out: the partition
+    ///   used to return it with RoundingClean == true. Now it is treated as an inverted shell: thin-cell absorption fills it, or the
+    ///   result is not RoundingClean (RoundingNotClean under StrictRounding).
+    /// - Touching its encloser at a vertex (split by the extraction into a contact): valid exact output, like a pinch (#2205, the
+    ///   owner's decision on exact contacts). With AbsorbThinCells a thin one is absorbed; otherwise RoundingClean is unchanged.
     /// The scenes are the "grazing tet" scenes of the #2204 nightly (MetamorphicNewOpsTests.MakePartitionScene, kind 2): a
     /// tet a few ulps high on the plane between two stacked boxes, rotated and moved to UTM coordinates, so the rounding of
     /// the input puts the tet inside the lower box. Seed 1001886: all four tet vertices strictly inside (an enclosed void
@@ -94,22 +96,34 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Theory]
-        [InlineData(1001886)]       // enclosed void, 0.02 ulp thick: "inside-out components" before
-        [InlineData(1001382)]       // void touching the box's top face at the tet's apex: "self-intersections" before
-        public void GrazingTet_WithoutAbsorption_IsNotRoundingClean(int seed)
+        // seed 1001886: the enclosed void, 0.02 ulp thick ("inside-out components" in the extraction)
+        [Fact]
+        public void GrazingTet_SubUlpVoid_WithoutAbsorption_IsNotRoundingClean()
         {
+            int seed = 1001886;
             DMesh3[] inputs = GrazingTetScene(seed);
 
             ExactMeshPartition strict = Run(inputs, absorb: false, strict: true);
             Assert.Equal(PartitionStatus.RoundingNotClean, strict.Status);
-            Assert.Contains("cavities that touch their material or that its clean check cannot nest", strict.Error);
+            Assert.Contains("cavities that its clean check cannot nest", strict.Error);
 
             // without StrictRounding the result is returned, but not called clean, and its material 1 is the one the clean check rejects
             ExactMeshPartition lenient = Run(inputs, absorb: false, strict: false);
             Assert.Equal(PartitionStatus.Success, lenient.Status);
             Assert.False(lenient.RoundingClean);
             Assert.NotEqual("", MeshRobustRepair.NotCleanReason(lenient.ExtractMaterial(1), checkSelfIntersections: true));
+        }
+
+        // seed 1001382: the void touches the box's top face at the tet's apex ("self-intersections" in the extraction): valid exact output
+        // without absorption (#2205), RoundingClean as on master, under StrictRounding too; with absorption it is filled (below)
+        [Fact]
+        public void GrazingTet_TouchingVoid_WithoutAbsorption_IsValidOutput()
+        {
+            ExactMeshPartition p = Run(GrazingTetScene(1001382), absorb: false, strict: true);
+            Assert.True(p.Status == PartitionStatus.Success, $"{p.Status} {p.Error}");
+            Assert.True(p.RoundingClean);
+            Assert.Equal(1, p.Counts["partition_touching_cavities"]);
+            Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(p.ExtractMaterial(1), checkSelfIntersections: true));
         }
 
         [Theory]
@@ -176,23 +190,126 @@ namespace geometry3Sharp.Tests
             AssertEveryMaterialClean(p, "thick cavity");
         }
 
-        [Fact]
-        public void TouchingCavity_OfThickness_IsNotRoundingCleanWithoutAbsorption()
+        // a positively oriented tet (the order of the last two vertices is swapped if needed)
+        static DMesh3 Tet(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
         {
-            // a void that touches its box at one vertex without being thin: the extraction splits that vertex, so the gate
-            // refuses it; the cell is far thicker than 4 ulps, so absorption leaves it, and the result stays not clean
-            var outer = Box(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+            if ((b - a).Cross(c - a).Dot(d - a) < 0) { Vector3d t = c; c = d; d = t; }
             var tet = new DMesh3();
-            int a = tet.AppendVertex(new Vector3d(1, 1, 1)), b = tet.AppendVertex(new Vector3d(3, 1, 1)), c = tet.AppendVertex(new Vector3d(2, 3, 1));
-            int d = tet.AppendVertex(new Vector3d(2, 2, 4));     // the apex on the box's top face
-            tet.AppendTriangle(a, c, b); tet.AppendTriangle(a, b, d); tet.AppendTriangle(b, c, d); tet.AppendTriangle(c, a, d);
-            ExactMeshPartition p = Run(new[] { outer, tet }, absorb: true, strict: true);
-            Assert.Equal(PartitionStatus.RoundingNotClean, p.Status);
-            Assert.Contains("cavities that touch their material", p.Error);
-            // the touching stays whatever the rounding does: the coupled escalation, which cannot help, does not start
+            int ia = tet.AppendVertex(a), ib = tet.AppendVertex(b), ic = tet.AppendVertex(c), id = tet.AppendVertex(d);
+            tet.AppendTriangle(ia, ic, ib); tet.AppendTriangle(ia, ib, id); tet.AppendTriangle(ib, ic, id); tet.AppendTriangle(ic, ia, id);
+            return tet;
+        }
+
+        // a thick tet inside a box that touches the box's top face at its apex (vertex) or along an edge: valid exact output (#2205, the
+        // owner's decision on exact contacts), so RoundingClean as on master, under StrictRounding too; the cell is far thicker than 4 ulps,
+        // so absorption leaves it. The vertex contact is counted as a touching cavity; the edge contact is joined to the box's shell by the
+        // radial pairing and is not a separate cavity at all. Both extract with a contact that NotCleanReason reports.
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        public void TouchingCavity_OfThickness_IsValidOutput(bool alongAnEdge, bool absorb)
+        {
+            var outer = Box(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4));
+            DMesh3 tet = alongAnEdge
+                ? Tet(new Vector3d(1, 1, 1), new Vector3d(3, 2, 1), new Vector3d(1.5, 3, 4), new Vector3d(2.5, 3, 4))
+                : Tet(new Vector3d(1, 1, 1), new Vector3d(3, 1, 1), new Vector3d(2, 3, 1), new Vector3d(2, 2, 4));
+            ExactMeshPartition p = Run(new[] { outer, tet }, absorb: absorb, strict: true);
+            Assert.True(p.Status == PartitionStatus.Success, $"{p.Status} {p.Error}");
+            Assert.True(p.RoundingClean);
+            Assert.Empty(p.AbsorbedCells);
+            Assert.Equal(new[] { 1, 2 }, p.MaterialIds);
+            if (alongAnEdge)
+                Assert.False(p.Counts.ContainsKey("partition_touching_cavities"));
+            else
+                Assert.Equal(1, p.Counts["partition_touching_cavities"]);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(p.ExtractMaterial(2), checkSelfIntersections: true));
+            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(p.ExtractMaterial(1), checkSelfIntersections: true));
+        }
+
+        // one material with a touching cavity (a thick tet whose apex is on the top face) and an ordinary thick cavity (a box well inside):
+        // both valid, RoundingClean; the touching cavity must not make the nesting check of the other one fire (it is left out of that check)
+        [Fact]
+        public void TouchingCavity_NextToAThickCavity_BothStay()
+        {
+            var outer = Box(new Vector3d(0, 0, 0), new Vector3d(6, 6, 6));
+            DMesh3 tet = Tet(new Vector3d(1, 1, 3), new Vector3d(3, 1, 3), new Vector3d(2, 3, 3), new Vector3d(2, 2, 6));
+            var cube = Box(new Vector3d(4, 4, 1), new Vector3d(5, 5, 2));
+            ExactMeshPartition p = Run(new[] { outer, tet, cube }, absorb: true, strict: true);
+            Assert.True(p.Status == PartitionStatus.Success, $"{p.Status} {p.Error}");
+            Assert.True(p.RoundingClean);
+            Assert.Empty(p.AbsorbedCells);
+            Assert.Equal(new[] { 1, 2, 3 }, p.MaterialIds);
             Assert.Equal(1, p.Counts["partition_touching_cavities"]);
-            Assert.False(p.PhaseMilliseconds.ContainsKey("coupled_escalation"));
-            Assert.False(p.Counts.ContainsKey("partition_coupled_escalations"));
+        }
+
+        // a scene with both: the sub-ulp void of seed 1001886 (the gate's floating-point nesting check) and a thick tet whose apex is a bottom
+        // corner of the lower box (a touching cavity, valid). The void must be found although a touching cavity is in the same material.
+        // GrazingTetScene(seed) plus one more input, given in the scene's frame before its rotation and shift and moved with the same
+        // transform (a point of the lower box, eg its corner (0, 0, 0), goes to the same bits as that box's vertex there)
+        static DMesh3[] GrazingTetScenePlus(int seed, DMesh3 extra)
+        {
+            DMesh3[] grazing = GrazingTetScene(seed);
+            var rng = new Random(seed * 4813 + 29);
+            Vector3d axis = new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() + 0.2).Normalized;
+            Quaterniond q = Quaterniond.AxisAngleD(axis, 10.0 + 70.0 * rng.NextDouble());
+            MeshTransforms.Rotate(extra, Vector3d.Zero, q);
+            MeshTransforms.Translate(extra, new Vector3d(632117.25, 5712043.5, 113.75));
+            return new[] { grazing[0], grazing[1], grazing[2], extra };
+        }
+
+        // a scene with both: the sub-ulp void of seed 1001886 (the gate's floating-point nesting check) and a thick tet whose apex is the
+        // bottom corner (0, 0, 0) of the lower box (a touching cavity, valid). The void must be found although a touching cavity is in the
+        // same material.
+        static DMesh3[] MixedScene()
+        {
+            Vector3d corner = Vector3d.Zero, g = new Vector3d(1, 1, 0.5);
+            Vector3d[] near = { new Vector3d(2, 0, 0), new Vector3d(0, 2, 0), new Vector3d(0, 0, 1) };
+            var pts = new Vector3d[3];
+            for (int i = 0; i < 3; ++i)
+                pts[i] = corner + 0.25 * (near[i] - corner) + 0.25 * (g - corner);
+            return GrazingTetScenePlus(1001886, Tet(corner, pts[0], pts[1], pts[2]));
+        }
+
+        // the other way round: the touching sub-ulp void of seed 1001382 and an ordinary thick cavity (a small box) in the same lower box.
+        // The nesting check runs (a non-touching cavity is there) and does not fire: it nests the touching void too. Without absorption the
+        // result is valid (RoundingClean), with absorption the void is filled
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TouchingSubUlpVoid_NextToAThickCavity_TheThickCavityIsNotFlagged(bool absorb)
+        {
+            DMesh3[] inputs = GrazingTetScenePlus(1001382, Box(new Vector3d(0.3, 1.3, 0.2), new Vector3d(0.7, 1.7, 0.6)));
+            ExactMeshPartition p = Run(inputs, absorb: absorb, strict: true);
+            Assert.True(p.Status == PartitionStatus.Success, $"{p.Status} {p.Error}");
+            Assert.True(p.RoundingClean);
+            Assert.Equal(absorb ? 1 : 0, p.AbsorbedCells.Count);
+            Assert.Contains(4, p.MaterialIds);
+        }
+
+        [Fact]
+        public void MixedScene_SubUlpVoidAndTouchingCavity_TheVoidIsAbsorbed_TheTouchingCavityStays()
+        {
+            DMesh3[] inputs = MixedScene();
+            // the corner is shared bit for bit (the tet's first vertex)
+            Vector3d apex = inputs[3].GetVertex(0);
+            Assert.Contains(inputs[0].VertexIndices(), v => inputs[0].GetVertex(v) == apex);
+            ExactMeshPartition p = Run(inputs, absorb: true, strict: true);
+            Assert.True(p.Status == PartitionStatus.Success, $"{p.Status} {p.Error}");
+            Assert.True(p.RoundingClean);
+            Assert.Single(p.AbsorbedCells);
+            Assert.Equal(new[] { 1, 3, 4 }, p.MaterialIds);
+            Assert.Equal(1, p.Counts["partition_touching_cavities"]);
+        }
+
+        [Fact]
+        public void MixedScene_WithoutAbsorption_IsRefused_AndTheEscalationRuns()
+        {
+            ExactMeshPartition p = Run(MixedScene(), absorb: false, strict: true);
+            Assert.Equal(PartitionStatus.RoundingNotClean, p.Status);
+            Assert.Contains("cavities that its clean check cannot nest", p.Error);
+            Assert.True(p.PhaseMilliseconds.ContainsKey("coupled_escalation"), "the escalation runs for the sub-ulp void");
         }
 
         [Fact]
@@ -223,8 +340,7 @@ namespace geometry3Sharp.Tests
             // material 1: a box with an empty box-shaped cavity (void) and, inside it, a tet island of material 1 whose apex
             // touches the cavity's top wall. The island is a positive nested shell, a pinch contact of #2205 (whose decision is
             // the owner's), not a cavity: the gate leaves it, and the result stays RoundingClean. (With the cavity filled by a
-            // material, the island would be a touching cavity of that material, which the gate refuses: see
-            // TouchingCavity_OfThickness_IsNotRoundingCleanWithoutAbsorption.)
+            // material, the island would be a touching cavity of that material, valid as well: see TouchingCavity_OfThickness_IsValidOutput.)
             var outer = Box(new Vector3d(0, 0, 0), new Vector3d(6, 6, 6));
             var middle = Box(new Vector3d(1, 1, 1), new Vector3d(5, 5, 5));
             var tet = new DMesh3();
@@ -240,6 +356,7 @@ namespace geometry3Sharp.Tests
             Assert.True(p.RoundingClean);
             Assert.Empty(p.AbsorbedCells);
             Assert.Equal(3, MeshConnectedComponents.Separate(p.ExtractMaterial(1)).Count());
+            Assert.False(p.Counts.ContainsKey("partition_touching_cavities"), "an island is no cavity");
         }
 
         [Theory]
