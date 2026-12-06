@@ -454,8 +454,8 @@ namespace g3
                     }
                 } else {
                     path.Add(next_vtx);
-                    // a ring of regular vertices: the walk is back at its start (the path ends with fromVtx again)
-                    if (next_vtx == fromVtx) {
+                    // a ring of regular vertices: the next step would repeat the first edge (the path ends where eid starts)
+                    if (next_eid == eid) {
                         bContinue = false;
                     } else {
                         cur_vid = next_vtx;

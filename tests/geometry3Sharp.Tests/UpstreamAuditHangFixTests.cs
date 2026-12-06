@@ -119,6 +119,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SplitToMaxEdgeLength_EdgeOfTwoUlps_SplitsAsBefore()
+        {
+            // 2 ulps with fMaxLen 0.6 ulp: halved into two edges of 1 ulp, each split once more (a midpoint rounds onto an end
+            // point, and 1 ulp is not above 2 fMaxLen, so the halves are not split again): 5 vertices, as before
+            double x = 1e6, ulp = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1) - x;
+            var g = new DGraph2();
+            g.AppendVertex(new Vector2d(x, 0)); g.AppendVertex(new Vector2d(x + 2 * ulp, 0));
+            g.AppendEdge(0, 1);
+            new DGraph2Resampler(g).SplitToMaxEdgeLength(0.6 * ulp);
+            Assert.Equal(5, g.VertexCount);
+        }
+
+        [Fact]
+        public void SplitToMaxEdgeLength_ZeroWithNothingToSplit_ReturnsAsBefore()
+        {
+            new DGraph2Resampler(new DGraph2()).SplitToMaxEdgeLength(0);
+            var g = new DGraph2();
+            g.AppendVertex(new Vector2d(1, 1)); g.AppendVertex(new Vector2d(1, 1));
+            g.AppendEdge(0, 1);
+            new DGraph2Resampler(g).SplitToMaxEdgeLength(0);
+            Assert.Equal(2, g.VertexCount);
+        }
+
+        [Fact]
         public void SplitToMaxEdgeLength_NaN_DoesNothingAsBefore()
         {
             DGraph2 g = Ring(4);
@@ -190,6 +214,9 @@ namespace geometry3Sharp.Tests
             AssertFinishes(() => { try { CurveUtils2.SplitToTargetLength(sq, 0); } catch (ArgumentException) { threw = true; } }, "SplitToTargetLength(0)");
             Assert.True(threw);
             Assert.Equal(0, CurveUtils2.SplitToTargetLength(new Polygon2d(), 1).VertexCount);
+            // nothing to split (one vertex, or coincident vertices) with length 0: returned as before
+            Assert.Equal(1, CurveUtils2.SplitToTargetLength(new Polygon2d(new[] { new Vector2d(1, 2) }), 0).VertexCount);
+            Assert.Equal(3, CurveUtils2.SplitToTargetLength(new Polygon2d(new[] { new Vector2d(1, 2), new Vector2d(1, 2), new Vector2d(1, 2) }), 0).VertexCount);
             // a negative or NaN length was no hang and stays as it was: the polygon itself
             Assert.Equal(4, CurveUtils2.SplitToTargetLength(sq, -1).VertexCount);
             Assert.Equal(4, CurveUtils2.SplitToTargetLength(sq, double.NaN).VertexCount);
@@ -237,15 +264,45 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TriangleBinsGrid2d_TriangleRightOfBounds_DoesNotWrapIntoTheNextRow()
+        public void TriangleBinsGrid2d_TriangleRightOfBounds_KeepsTheBinsOfBefore()
         {
-            // cells of 0.25 with a half-cell margin: x in [1.4, 1.45] is column 6 = bins_x, which wrapped to column 0 of
-            // the next row (y in [0.375, 0.625))
+            // cells of 0.25 with a half-cell margin: x in [1.4, 1.45] is column 6 = bins_x, which wraps to column 0 of the
+            // next row (y in [0.375, 0.625)), as it always did (unchanged; only bins that do not exist are left out)
             var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
             Vector2d a = new Vector2d(1.4, 0.3), b = new Vector2d(1.45, 0.3), c = new Vector2d(1.4, 0.35);
             grid.InsertTriangle(7, ref a, ref b, ref c);
             var found = new HashSet<int>();
             grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0.45, 0.05, 0.5), found);
+            Assert.Equal(new[] { 7 }, found.ToArray());
+        }
+
+        [Theory]
+        [InlineData(0.5, -1e300, 0.5, 1e300)]
+        [InlineData(-1e300, 0.5, 1e300, 0.5)]
+        public void TriangleBinsGrid2d_TriangleAcrossTheIntRange_Finishes(double x0, double y0, double x1, double y1)
+        {
+            // a triangle whose cells span the whole int range of rows (or columns): only the rows and columns that give an
+            // existing bin are visited
+            var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
+            Vector2d a = new Vector2d(x0, y0), b = new Vector2d(x1, y1), c = new Vector2d(x0 + 0.1, y0);
+            AssertFinishes(() => { grid.InsertTriangle(3, ref a, ref b, ref c); grid.RemoveTriangle(3, ref a, ref b, ref c); }, "a triangle across the int range");
+            var found = new HashSet<int>();
+            grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
+            Assert.Empty(found);
+        }
+
+        [Theory]
+        [InlineData(0.5, 1e9)]
+        [InlineData(0.5, -1e9)]
+        [InlineData(-1e9, 0.5)]
+        [InlineData(1e300, 1e300)]
+        public void TriangleBinsGrid2d_FarTriangle_InsertsAndRemovesWithoutBins(double x, double y)
+        {
+            var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
+            Vector2d a = new Vector2d(x, y), b = new Vector2d(x + 0.1, y), c = new Vector2d(x, y + 0.1);
+            AssertFinishes(() => { grid.InsertTriangle(3, ref a, ref b, ref c); grid.RemoveTriangle(3, ref a, ref b, ref c); }, "a far triangle");
+            var found = new HashSet<int>();
+            grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
             Assert.Empty(found);
         }
 

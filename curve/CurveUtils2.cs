@@ -282,8 +282,6 @@ namespace g3
 
         public static Polygon2d SplitToTargetLength(Polygon2d poly, double length)
         {
-            if (length == 0)
-                throw new ArgumentException("CurveUtils2.SplitToTargetLength: length must not be 0", nameof(length));
             Polygon2d result = new Polygon2d();
             if (poly.VertexCount == 0)
                 return result;
@@ -297,6 +295,9 @@ namespace g3
                     continue;
                 }
 
+                // (a length of 0 would ask for int.MaxValue points on this edge; the input is not changed)
+                if (length == 0 && len > 0)
+                    throw new ArgumentException("CurveUtils2.SplitToTargetLength: length must not be 0", nameof(length));
                 int steps = MathUtil.ToIntSaturating(Math.Ceiling(len / length));
                 for (int k = 1; k < steps; ++k) {
                     double t = (double)(k) / (double)steps;

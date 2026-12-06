@@ -155,17 +155,11 @@ namespace g3
 
             try {
                 AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
-                Vector2i imin = clamp_to_grid(indexer.ToGrid(bounds.Min));
-                Vector2i imax = clamp_to_grid(indexer.ToGrid(bounds.Max));
-
-                for ( int yi = imin.y; yi <= imax.y; ++yi ) {
-                    for (int xi = imin.x; xi <= imax.x; ++xi) {
-
-                        // check if triangle overlaps this grid cell...
-
-                        int bin_i = yi * bins_x + xi;
-                        bins_list.Insert(bin_i, triangle_id);
-                    }
+                Vector2i imin = indexer.ToGrid(bounds.Min);
+                Vector2i imax = indexer.ToGrid(bounds.Max);
+                foreach (int bin_i in bin_indices(imin, imax)) {
+                    // check if triangle overlaps this grid cell...
+                    bins_list.Insert(bin_i, triangle_id);
                 }
             } finally {
                 // (an exception must not leave the lock taken: the next call would spin forever)
@@ -183,14 +177,10 @@ namespace g3
 
             try {
                 AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
-                Vector2i imin = clamp_to_grid(indexer.ToGrid(bounds.Min));
-                Vector2i imax = clamp_to_grid(indexer.ToGrid(bounds.Max));
-                for (int yi = imin.y; yi <= imax.y; ++yi) {
-                    for (int xi = imin.x; xi <= imax.x; ++xi) {
-                        int bin_i = yi * bins_x + xi;
-                        bins_list.Remove(bin_i, triangle_id);
-                    }
-                }
+                Vector2i imin = indexer.ToGrid(bounds.Min);
+                Vector2i imax = indexer.ToGrid(bounds.Max);
+                foreach (int bin_i in bin_indices(imin, imax))
+                    bins_list.Remove(bin_i, triangle_id);
             } finally {
                 if (lockTaken)
                     spinlock.Exit();
@@ -198,13 +188,22 @@ namespace g3
         }
 
         /// <summary>
-        /// a grid index clamped to the bins: a triangle (partly) outside the bounds goes into the border bins instead of
-        /// an index that wraps into the next row or runs past the last bin (the queries look only at bins inside the
-        /// bounds, and their callers test each candidate)
+        /// the bins yi * bins_x + xi of the cells imin to imax that exist: as before for a triangle inside the bounds (and
+        /// for one partly beside them, whose columns wrap into the neighbouring row, as they always did); the indices before
+        /// the first bin or past the last one, which threw or went into storage no query reads, are left out. In long, and
+        /// the rows and columns limited to those that can give an existing bin, so that a far triangle costs nothing.
         /// </summary>
-        Vector2i clamp_to_grid(Vector2i idx)
+        IEnumerable<int> bin_indices(Vector2i imin, Vector2i imax)
         {
-            return new Vector2i(MathUtil.Clamp(idx.x, 0, bins_x - 1), MathUtil.Clamp(idx.y, 0, bins_y - 1));
+            long nbins = (long)bins_x * bins_y;
+            long y0 = Math.Max(imin.y, FloorDiv(-(long)imax.x, bins_x)), y1 = Math.Min(imax.y, FloorDiv(nbins - 1 - imin.x, bins_x));
+            for (long yi = y0; yi <= y1; ++yi) {
+                long x0 = Math.Max(imin.x, -yi * bins_x), x1 = Math.Min(imax.x, nbins - 1 - yi * bins_x);
+                for (long xi = x0; xi <= x1; ++xi)
+                    yield return (int)(yi * bins_x + xi);
+            }
         }
+
+        static long FloorDiv(long a, long b) => (a >= 0) ? a / b : -((-a + b - 1) / b);
     }
 }
