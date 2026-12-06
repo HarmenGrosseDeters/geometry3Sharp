@@ -409,9 +409,11 @@ namespace g3
 
         void SetDist(int v, double d, int rootSource, double xi, byte how = 0, int e = -1, int side = -1, int origin = -1, double ox = 0, double oy = 0)
         {
+            // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R)
+            if (xi > xiSeen && !(d - xi > dist[v] + xiV[v])) xiSeen = xi;
             if (d < dist[v] || (d == dist[v] && rootSource >= 0 && rootSource < root[v])) {
                 bool lower = d < dist[v];
-                dist[v] = d; root[v] = rootSource; xiV[v] = xi; if (xi > xiSeen) xiSeen = xi;
+                dist[v] = d; root[v] = rootSource; xiV[v] = xi;
                 ref VRec vr = ref vrec[v]; vr.Kind = how; vr.E = e; vr.Side = side; vr.Org = origin; vr.X = ox; vr.Y = oy;
                 if (lower && kind[v] == 1 && d <= maxDistU) Push(~v, d);
             }

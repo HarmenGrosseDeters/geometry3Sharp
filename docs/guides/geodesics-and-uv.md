@@ -15,7 +15,9 @@ This guide covers intrinsic Delaunay triangulations (`IntrinsicTriangulation`), 
 | Straighten edge path / closed loop into an intrinsic geodesic | `gs.MeshGeodesicPath` | FlipOut edge flips (Sharp & Crane 2020); locally shortest in homotopy class | [IntrinsicTriangulationExample.cs](../examples/IntrinsicTriangulationExample.cs) |
 | Geodesic Bezier curves on a surface | `gs.MeshGeodesicBezier` | De Casteljau via geodesic subdivisions on a shared `IntrinsicTriangulation` | — |
 
-`PolyhedralGeodesicDistance` at `WindowLimit` (the `MaxWindows` budget, 64 per vertex by default, is used up) keeps the distances that are already final, with the same guarantee as an `Ok` run, and leaves NaN elsewhere ([GEODESICS.md A.11](../design/GEODESICS.md#a11-final-distances-at-windowlimit-1966-2026-12-06-for-review)). Before #1966 it returned NaN everywhere. On grids cut at 10 to 90 % of the needed budget it keeps 75 to 96 % of the reached vertices. Thin strips (aspect ratio beyond about 1e5) stay all NaN or nearly so at `WindowLimit`: the error bounds of the windows along the strip grow to the strip's length, so no value can be shown final (#2208).
+`PolyhedralGeodesicDistance` at `WindowLimit` (the `MaxWindows` budget, 64 per vertex by default, is used up) keeps the distances that are already final, with the same guarantee as an `Ok` run (as far as A.7's coverage holds, #2228), and leaves NaN elsewhere ([GEODESICS.md A.11](../design/GEODESICS.md#a11-final-distances-at-windowlimit-1966-2026-12-06-for-review)). On grids cut at 10 to 90 % of the needed budget it keeps 75 to 96 % of the reached vertices (before #1966: NaN everywhere).
+
+Thin strips (aspect ratio beyond about 1e5) stay all NaN or nearly so at `WindowLimit`: the error bounds of the windows along the strip grow to the strip's length, so no value can be shown final (#2208).
 
 All intrinsic and geodesic math uses correctly rounded `CoreMath` elementary functions, so results are meant to be bit-identical across operating systems, CPUs, and .NET runtimes; the cross-platform determinism harness (`tools/DeterminismHarness`) checks the geodesic cases, no test method pins it.
 

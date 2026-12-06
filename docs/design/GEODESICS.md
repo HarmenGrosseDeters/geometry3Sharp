@@ -1698,15 +1698,25 @@ over the windows and the vertices.
 
 **The rule.** At the stop, take:
 - K, the smallest key in the heap. The heap is not empty there, since the loop runs while it is.
-- X, the largest xi of any window created (`Xi`, which only grows: a merge takes the larger) and of any value ever given to a vertex (`SetDist`
-  keeps the running maximum, since a lower value with a smaller xi can replace a vertex's covering one).
+- X, the largest xi of any window created (`Xi`, which only grows: a merge takes the larger) and of any candidate `SetDist` was offered that can
+  cover its vertex, accepted or not (a running maximum: a lower value with a smaller xi can replace the covering one, and a covering candidate can
+  arrive after a lower one; by R a candidate covers v only if d - xi <= d(v) <= dist[v] + xiV[v], which filters the others out).
 
 Keep v (its `Distance` and `NearestSource`) exactly where the computed test (dist[v] + xiV[v] + X) (1 + 8 Eps) < K holds. Every other vertex is NaN.
 The status stays `WindowLimit`.
 
-**Claim.** For a kept v, d(v) - xiV[v] <= dist[v] <= d(v) + xi_c, with xi_c the xi of a window of the run (C's bound). These are the bounds an `Ok`
-run gives v; v's value can still fall later, within them, so a kept value is not claimed to be the complete run's value. On the tested families it
-is, bit for bit (below).
+**Claim.** For a kept v, d(v) - xiV[v] <= dist[v] <= d(v) + xi_c, with xi_c the xi of a window or candidate of the run (C's bound). These are the
+bounds an `Ok` run gives v; v's value can still fall later, within them, so a kept value is not claimed to be the complete run's value. On the
+tested families it is, bit for bit (below).
+
+*Condition: A.7's C.* The proof uses C as A.7 states it. The Gemini cross-review of #2219 found a gap in C itself (#2228): `Emit` gives its windows
+the xi of the vertex's last accepted value, which can be smaller than the covering one, so emitted windows can overshoot d by more than their Xi,
+and the overshoot can grow along a chain of pseudo-sources. That affects `Ok` runs alike. Until #2228 is fixed, a kept value has the guarantee of an
+`Ok` run as far as C holds, and no more.
+
+*What the terms buy.* Without xiV[v] + X the test (dist[v] (1 + 8 Eps) < K) would still give dist[v] < d(v) + xi_F for the frontier item F, but
+xi_F can be any pending window's, eg a grazing window's of the size of the mesh. The terms prove the stronger statement that no frontier item is
+left on gamma, so xi_c comes from the chain that reached v (Gemini cross-review of #2219, 2.3).
 
 **Proof.**
 1. *R holds at any moment.* Realisability is a property of each window (f_w(x) >= d(x) - xi_w on its interval), and `SetDist` records f_w at v with
@@ -1716,7 +1726,8 @@ is, bit for bit (below).
    - it is propagated, and its child covers crossing i + 1 (A.7 rules 1 to 3), or a window b already on that side covers it (a merge, or the
      domination drop, whose margins xi_w + xi_b leave the cover to b with f_b <= f_w);
    - gamma passes a pseudo-source q (a saddle, boundary vertex or source): q's value is bounded by C, and q's emission, popped as q's vertex event,
-     covers gamma's next crossing; rule 4' hands the cover to q in the same way (A.7, proof of coverage).
+     covers gamma's next crossing; rule 4' and the vertex pins of A.7 rule 2 (d) hand the cover to q or the pin p in the same way (A.7, proof of
+     coverage and (d): the wedge behind p lies beyond p, so d(p) <= d(x) <= d(v), and dist[p] <= sigma + |S p| is recorded by w).
    The vertex test drops no crossing of gamma: it drops a piece of w only where min f_w - xi_w > U(u) + xiV[u] + |u x| + margin, while by C at the
    crossing f_w - xi_w <= d(crossing) <= d(u) + |u x| <= U(u) + xiV[u] + |u x| (R at u). So it needs no vertex event, and u may be of any kind.
    So at the stop, either C has reached v (dist[v] <= d(v) + xi_c), or some crossing j, or a pseudo-source q on gamma, is covered by an item that is
@@ -1732,23 +1743,23 @@ is, bit for bit (below).
 5. *The rounding of the keys (the factor).* A key is fl(sigma + Hyp(fl(x* - sx), sy)) with x* the clamp of sx into the interval, exact. The
    difference rounds by Eps (the unit roundoff 2^-53), so its square by 2 Eps, the square itself by Eps, the sum by Eps; the root halves the
    relative error of the radicand (4 Eps) and rounds by Eps: `Hyp` is within (1 + 3 Eps + O(Eps^2)) of the exact length. The sum with sigma >= 0
-   rounds by Eps more. So the key is at most (1 + 4 Eps + 3 Eps^2) m.
+   rounds by Eps more. So the key is at most (1 + Eps)^4 m = (1 + 4 Eps + 6 Eps^2 + ...) m (Gemini cross-review: not 3 Eps^2).
 6. *The rounding of the test.* The computed s = fl(fl(dist + xiV) + X) of non-negative terms is at least (1 - 2 Eps) times the exact sum, and
    the product with 1 + 8 Eps (exactly 1 + 2^-50) rounds by Eps more. So the computed test passes only if the exact sum times
-   (1 - 2 Eps)(1 + 8 Eps)(1 - Eps) >= 1 + 4.9 Eps is below K, which (3) and (4) need with 1 + 4 Eps + 3 Eps^2.
-7. *Why both xi sets enter X.* The frontier window's own xi bounds (3). In (4) the item that covered q is a window, or the step along an edge from
-   a pseudo-source (`Emit`'s edges, with xi = xiV of the emitter + cEps), and the xi it gave q may since have been replaced in `xiV[q]` by a lower
-   value's smaller one, while the current dist[q] is still bounded only by the old: so X takes every window's xi and the running maximum of every xi
-   `SetDist` accepted (review of #1966). Neither term dominates the other: next to a sliver ring of 1e-3 around the source (12 x 12 fan) the running
-   maximum exceeds every window's xi at early stops (an end beyond a window's interval adds its excess to the vertex, and the window's children
-   need not carry it), and on grids the windows' xi is the larger. The vertex's own xi decides too: with a ring of 1e-7, the stop at 89 windows has
-   reached vertices with dist + X < K <= dist + xi + X (`PolyhedralGeodesicWindowLimitBoundTests`).
+   (1 - Eps)^3 (1 + 8 Eps) >= 1 + 4.9 Eps is below K, which (3) and (4) need with (1 + Eps)^4. In unit scale X >= 64 cEps >= 2^-44 once a
+   window exists and distances stay below 2^31, so no subnormal or overflow enters.
+7. *Why both xi sets enter X.* The frontier window's own xi bounds (3). In (4) the candidate that covered q is a window, a terminal window on a
+   boundary edge (which no window list holds), or the step along an edge from a pseudo-source (`Emit`'s edges, xi = xiV of the emitter + cEps);
+   it may have been rejected (a lower value was there first) or replaced in `xiV[q]` since, while dist[q] is bounded only by it. So X takes every
+   window's xi and the running maximum over every candidate that can cover (review of #1966 and Gemini 2.2). Neither term dominates the other: next
+   to a sliver ring of 1e-3 around the source (12 x 12 fan) the running maximum exceeds every window's xi at early stops, and on grids the windows'
+   xi is the larger. The vertex's own xi decides too: with a ring of 1e-7, the stop at 89 windows has reached vertices with dist + X < K <= dist +
+   xi + X. Minimal inputs for each term are in `PolyhedralGeodesicWindowLimitTests` (from the Gemini cross-review).
 
-**MaxDistance.** C holds within MaxDistance as in A.7 (rule 4' is off with a finite one), not beyond: `Add` tests the whole window's key against
-MaxDistance before the trims, so a piece can enter the heap with a key above it, and K can exceed it. So a kept vertex also needs dist[v] <=
-MaxDistance, as in an `Ok` run. The check matters only for a stop at which every pending item lies beyond MaxDistance (the last window-creating pop left only
-trimmed pieces beyond it) and a reached vertex lies between MaxDistance and K - X; no such stop occurred in about 8000 stops near the ends of runs
-with MaxDistance on grids and sliver fans, so no test reaches it, and it stays for soundness. `TracePath` still needs `Ok` or `PartiallyReached`.
+**MaxDistance.** C holds within MaxDistance as in A.7 (rule 4' is off with a finite one), not beyond. `Add` tests the whole window's key against
+MaxDistance before the trims, so a piece can enter the heap with a key above it, and K can exceed it: three sources 0.94 apart, MaxDistance 0.95,
+the vertex test trims the emission windows so that every pending key is at least 1.33, while a vertex has reached 0.98 (Gemini cross-review). So a
+kept vertex also needs dist[v] <= MaxDistance, as in an `Ok` run.
 
 **Where it helps, where not (measured).** On 41 x 41 grids (plane, saddle 0.3 (x^2 - y^2), terrain), with `MaxWindows` at 10 to 90 % of the
 complete run's windows, the rule keeps 75 to 96 % of the reached vertices, each the complete run's value and source bit for bit. The reached

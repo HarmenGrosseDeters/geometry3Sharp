@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
             Assert.True(g.StopMaxXi >= PolyhedralGeodesicDistance.PinSlack * cEps, $"X {g.StopMaxXi}");
         }
 
-        // X is the windows' largest xi and the running maximum of every xi SetDist accepted (A.11 point 7). Next to a sliver ring (1e-3 around the
+        // X is the windows' largest xi and the running maximum of every xi SetDist was offered by a candidate that can cover (A.11 point 7). Next to a sliver ring (1e-3 around the
         // source of a 12 x 12 fan) the running maximum exceeds every window's xi at early stops, so neither term is dominated there
         [Fact]
         public void StopMaxXi_TakesTheRunningMaximumOfTheAcceptedXi()

@@ -137,6 +137,90 @@ namespace geometry3Sharp.Tests
             Assert.Equal(d1, g.Distance); Assert.Equal(s1, g.NearestSource);
         }
 
+        static DMesh3 Mesh(double[][] v, int[][] t)
+        {
+            var m = new DMesh3();
+            foreach (var p in v) m.AppendVertex(new Vector3d(p[0], p[1], 0));
+            foreach (var q in t) Assert.True(m.AppendTriangle(q[0], q[1], q[2]) >= 0);
+            return m;
+        }
+
+        // minimal inputs of the Gemini cross-review of #2219, one per term of the keep test; each asserts what the term decides
+
+        // the vertex's own xi: at the stop (3 windows) vertex 1 has dist 0.5 and K = 0.5 + 2.5e-13, within dist + xi + X; without xi it would be kept
+        [Fact]
+        public void TheVertexsXi_DecidesAVertexJustBelowK()
+        {
+            double h = 0.5000000000002474;
+            DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0, 0.5 }, new[] { 0.2, 0.6 }, new[] { -0.2, 0.9 }, new[] { 0.0, 1 }, new[] { h, -0.1 }, new[] { h, 0.1 }, new[] { 1.0, 0 } },
+                new[] { new[] { 0, 2, 1 }, new[] { 1, 2, 3 }, new[] { 2, 4, 3 }, new[] { 0, 6, 2 }, new[] { 0, 5, 6 }, new[] { 5, 7, 6 } });
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
+            Assert.Equal(0.0, g.Distance[0]);
+            Assert.True(double.IsNaN(g.Distance[1]), $"vertex 1 kept: {g.Distance[1]:R}");
+        }
+
+        // X takes the running maximum of the accepted xi: next to a boundary edge of 1e-6 (sources 0 and 3, stop at 4 windows) a vertex's xi
+        // exceeds every window's, and vertex 7 lies within that X below K
+        [Fact]
+        public void TheAcceptedXi_DecidesAVertexJustBelowK()
+        {
+            DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0.1, -0.1 }, new[] { 0.2, -0.1 }, new[] { 0.1 + 1e-6, -0.1 - 1e-7 }, new[] { 0.5, 0.2 }, new[] { 0.5, -0.05 }, new[] { 1.0, 0 },
+                new[] { -0.08955334711713808, 0 }, new[] { -0.5, -0.5 } },
+                new[] { new[] { 0, 1, 2 }, new[] { 1, 3, 2 }, new[] { 0, 2, 5 }, new[] { 0, 5, 4 }, new[] { 5, 6, 4 }, new[] { 0, 4, 7 }, new[] { 0, 7, 8 } });
+            var full = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { 0, 3 }));
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 4 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0, 3 }));
+            Assert.Equal(full.Distance[1], g.Distance[1]);
+            Assert.True(double.IsNaN(g.Distance[7]), $"vertex 7 kept: {g.Distance[7]:R}");
+        }
+
+        // X takes the xi of a covering candidate SetDist rejected, too: on the mesh above without its fan, vertex 7 placed 1.0049872621e-6 from
+        // source 0 lies, at the stop after 3 windows, within the rejected candidates' xi below K, beyond the accepted ones' and the windows'
+        [Fact]
+        public void ARejectedCandidatesXi_DecidesAVertexJustBelowK()
+        {
+            DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0.1, -0.1 }, new[] { 0.2, -0.1 }, new[] { 0.1 + 1e-6, -0.1 - 1e-7 }, new[] { 0.5, 0.2 }, new[] { 0.5, -0.05 }, new[] { 1.0, 0 },
+                new[] { -1.0049872621133704E-06, 0 }, new[] { -0.5, -0.5 } },
+                new[] { new[] { 0, 1, 2 }, new[] { 1, 3, 2 }, new[] { 0, 2, 5 }, new[] { 0, 5, 4 }, new[] { 5, 6, 4 }, new[] { 0, 4, 7 }, new[] { 0, 7, 8 } });
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0, 3 }));
+            Assert.Equal(0.0, g.Distance[0]);
+            Assert.True(double.IsNaN(g.Distance[7]), $"vertex 7 kept: {g.Distance[7]:R}");
+        }
+
+        // X takes the windows' xi: a triangle apart from the saddle grid (its own source, no windows: its far edge is a boundary) puts a vertex
+        // 0.0901459951473858 from that source, which at the stop after 351 windows lies within the windows' xi below K but beyond every candidate's
+        [Fact]
+        public void TheWindowsXi_DecidesAVertexJustBelowK()
+        {
+            var m = new DMesh3(Family("saddle"));
+            int s2 = m.AppendVertex(new Vector3d(0.3, 0.3, 0.01)), p = m.AppendVertex(new Vector3d(0.3 + 0.09014599514738583, 0.3, 0.01)), q = m.AppendVertex(new Vector3d(0.3, 0.95, 0.01));
+            Assert.True(m.AppendTriangle(s2, p, q) >= 0);
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 351 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { Centre, s2 }));
+            Assert.Equal(0.0, g.Distance[s2]);
+            Assert.True(double.IsNaN(g.Distance[p]), $"vertex {p} kept: {g.Distance[p]:R}");
+        }
+
+        // MaxDistance: the vertex test trims the sources' windows so that every pending item lies beyond MaxDistance (K = 1.33 > 0.95), while
+        // vertex 5 has reached 0.98; it stays NaN, as in the complete run
+        [Fact]
+        public void BeyondMaxDistance_NothingIsKept_EvenWhenKIsBeyondIt()
+        {
+            DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0, 0.94 }, new[] { 0, -0.94 }, new[] { 1.5, 0.94 }, new[] { 1.5, -0.94 }, new[] { -0.98, 0 }, new[] { 0.75, 2 }, new[] { 0.75, -2 } },
+                new[] { new[] { 0, 3, 1 }, new[] { 1, 3, 6 }, new[] { 0, 1, 5 }, new[] { 0, 5, 2 }, new[] { 0, 2, 4 }, new[] { 2, 7, 4 } });
+            int[] src = { 0, 1, 2 };
+            var full = new PolyhedralGeodesicDistance(m) { MaxDistance = 0.95 }; Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(src));
+            var g = new PolyhedralGeodesicDistance(m) { MaxDistance = 0.95, MaxWindows = 2 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(src));
+            foreach (int v in m.VertexIndices()) {
+                Assert.True(double.IsNaN(g.Distance[v]) || g.Distance[v] <= 0.95, $"vertex {v}: {g.Distance[v]:R}");
+                if (!double.IsNaN(g.Distance[v])) Assert.Equal(full.Distance[v], g.Distance[v]);
+            }
+            Assert.Equal(new[] { 0.0, 0, 0 }, src.Select(s => g.Distance[s]));
+        }
+
         // the thin strips (#2208): WindowLimit keeps almost nothing there (xi grows to the strip's length), and what it keeps is right
         [Fact]
         public void ThinStrips_KeptValuesAreTheStraightDistance()
