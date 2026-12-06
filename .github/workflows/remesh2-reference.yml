@@ -23,6 +23,11 @@ on:
       only:
         description: 'Regex on the Thingi10K file ids (empty: all 20)'
         default: ''
+      jobs:
+        description: 'Which jobs to run: both, reference (the comparison only) or baseline (ReducerRemesherBaseline only)'
+        type: choice
+        options: [both, reference, baseline]
+        default: 'both'
 
 env:
   DOTNET_NOLOGO: true
@@ -37,7 +42,7 @@ permissions:
 
 jobs:
   reference:
-    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    if: github.repository == 'harmengrossedeters/geometry3Sharp' && inputs.jobs != 'baseline'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 240
     steps:
@@ -109,7 +114,7 @@ jobs:
           if-no-files-found: error
 
   baseline:
-    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    if: github.repository == 'harmengrossedeters/geometry3Sharp' && inputs.jobs != 'reference'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
