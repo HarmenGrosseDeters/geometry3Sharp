@@ -904,9 +904,13 @@ namespace geometry3Sharp.Tests
                     int expected = ExactPoint3.Det3(maxP[i], maxP[j], maxP.W, maxQ[i], maxQ[j], maxQ.W, maxCent[i], maxCent[j], maxCent.W).Sign;
                     Assert.Equal(expected, FixedArith.OrientCentroid(ref fMaxP, ref fMaxQ, ref fMaxA, ref fMaxB, ref fMaxC, i, j));
                 }
-            // Explicit 420-limb peak patterns at exact magnitude Limit (both pair-wise and coord-grouped (+,+,+,-,-,+,-,+,-,-)).
+            // Explicit high-limb peak patterns (including a 421-limb input and 420-limb Limit patterns).
             BigInteger L = Limit;
+            BigInteger half = (BigInteger.One << 254) - 1;
+            BigInteger p192 = BigInteger.One << 192;
             var peakOrientCases = new[] {
+                (ExactPoint3.CreateUnreduced(-half, -L, L, L), ExactPoint3.CreateUnreduced(L - 1, -L, L, half),
+                 ExactPoint3.CreateUnreduced(L, p192, L, L - 1), ExactPoint3.CreateUnreduced(p192, half, L, L), ExactPoint3.CreateUnreduced(L - 1, half, L, L - 1)),
                 (ExactPoint3.CreateUnreduced(L, L, L, L), ExactPoint3.CreateUnreduced(L, -L, -L, L),
                  ExactPoint3.CreateUnreduced(-L, L, -L, L), ExactPoint3.CreateUnreduced(-L, L, -L, L), ExactPoint3.CreateUnreduced(-L, -L, -L, L)),
                 (ExactPoint3.CreateUnreduced(L, L, L, L), ExactPoint3.CreateUnreduced(L, -L, L, L),
@@ -975,7 +979,7 @@ namespace geometry3Sharp.Tests
             BigInteger maxDir = (BigInteger.One << 511) - 1;
 
             // Peak-growth 4-limb (255-bit) points + 8-limb (511-bit) direction at exact Limit across all 8 direction sign
-            // patterns (exercising the true 420-limb peak of CentroidAlongScratch).
+            // patterns (masks 0 and 7 reach 447 limbs of CentroidAlongScratch).
             ExactPoint3 maxA = ExactPoint3.CreateUnreduced(Limit, Limit - 1, Limit - 2, Limit);
             ExactPoint3 maxB = ExactPoint3.CreateUnreduced(Limit - 3, Limit - 4, Limit - 5, Limit - 2);
             ExactPoint3 maxC = ExactPoint3.CreateUnreduced(Limit - 6, Limit - 7, Limit - 8, Limit - 4);
@@ -1315,9 +1319,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, m9Expected);
             Assert.Equal(m9Expected, m9Cmp);
 
-            // (5b) Implicit intersection points symmetric about an input vertex q:
+            // (5b) Exact-tie coverage on implicit intersection points symmetric about an input vertex q:
             //      plane z = 0 crossed by slanted triangles producing exact implicit points at x = 2/3, 4/3, and 1
-            //      (exact centroid x = 1 == q, approxErr[q] == 0, c.ApproxErr > 0).
+            //      (note: double ((fl(2/3)+fl(4/3))+1)/3 rounds to 1.0, so (5a) above is the M9 killer while (5b)
+            //      verifies exact-0 parity for implicit-point centroids with zero PointCount growth).
             var symPlane = new DMesh3();
             int sp0 = symPlane.AppendVertex(new Vector3d(-1, -2, 0));
             int sp1 = symPlane.AppendVertex(new Vector3d(4, -2, 0));
@@ -1362,6 +1367,94 @@ namespace geometry3Sharp.Tests
             int symExpected = symArr.compare_along(in m9DirX, symAdded, symQ);
             Assert.Equal(0, symExpected);
             Assert.Equal(symExpected, symCmp);
+
+            // (6) M9b killer: dropping approxErr[q] in CompareCentroidAlong's filter (MaxExact(c.ApproxErr, approxErr[q]) -> c.ApproxErr).
+            //     A near-parallel plane intersection produces an implicit point whose exact x is 0.75 while its double
+            //     approximation drifts by ~4.4e-4 with a huge approxErr; an exact-vertex centroid CentroidQuery(v,v,v)
+            //     has tiny c.ApproxErr, so dropping approxErr[q] causes the filter to return +1 instead of exact -1.
+            foreach (double vx in new[] { 0.7499, 0.7498, 0.7497, 0.7496 }) {
+                var a6 = new DMesh3();
+                int a60 = a6.AppendVertex(new Vector3d(0, 0, 0));
+                int a61 = a6.AppendVertex(new Vector3d(1, 0, 0));
+                int a62 = a6.AppendVertex(new Vector3d(0, 1, 0));
+                int a6v = a6.AppendVertex(new Vector3d(vx, 100, 100));
+                int a64 = a6.AppendVertex(new Vector3d(6, 100, 100));
+                int a65 = a6.AppendVertex(new Vector3d(0.75, 101, 100));
+                a6.AppendTriangle(a60, a61, a62);
+                a6.AppendTriangle(a6v, a64, a65);
+                var b6 = new DMesh3();
+                int b60 = b6.AppendVertex(new Vector3d(0.25, 0.25, -1e-12));
+                int b61 = b6.AppendVertex(new Vector3d(0.75, 0.25, 1e-12));
+                int b62 = b6.AppendVertex(new Vector3d(0.25, 0.75, 1e-12));
+                b6.AppendTriangle(b60, b61, b62);
+                var arr6 = new ExactMeshArrangement(new List<DMesh3> { a6, b6 });
+                arr6.Compute();
+                int v6 = arr6.VertexPoints[0][a6v];
+                int q6 = -1;
+                for (int pid = 0; pid < arr6.PointCount; ++pid) {
+                    if (arr6.KindOf(pid) != ExactMeshArrangement.PointKind.Input && arr6.ApproxError(pid) > 1.0) {
+                        Vector3d exactV = arr6.PointToVector(pid);
+                        if (Math.Abs(exactV.x - 0.75) < 1e-12) { q6 = pid; break; }
+                    }
+                }
+                Assert.True(q6 >= 0, $"expected near-parallel implicit point at exact x = 0.75 (vx={vx})");
+                int cnt6 = arr6.PointCount;
+                var cq6 = new ExactMeshArrangement.CentroidQuery(arr6, v6, v6, v6);
+                int got6 = arr6.CompareCentroidAlong(in m9DirX, ref cq6, q6);
+                Assert.Equal(cnt6, arr6.PointCount);
+                arr6.DisableFilters = true;
+                int exp6 = arr6.CompareCentroidAlong(in m9DirX, ref cq6, q6);
+                arr6.DisableFilters = false;
+                Assert.Equal(-1, exp6);
+                Assert.Equal(exp6, got6);
+            }
+
+            // (7) M13 killer: dropping approxErr[p] / approxErr[q] in OrientCentroid's filter
+            //     (MaxExact(MaxExact(approxErr[p], approxErr[q]), c.ApproxErr) -> c.ApproxErr).
+            //     With the same near-parallel implicit point p (exact x = 0.75, large approxErr) and q = (0.75, 101, 100)
+            //     tested in both (p, q) and (q, p) orders against CentroidQuery(v,v,v), dropping approxErr[p] or
+            //     approxErr[q] causes the filter to flip the sign from exact +1/-1 to -1/+1.
+            foreach (double vx in new[] { 0.749999, 0.749998, 0.749997, 0.7499999 }) {
+                var a7 = new DMesh3();
+                int a70 = a7.AppendVertex(new Vector3d(0, 0, 0));
+                int a71 = a7.AppendVertex(new Vector3d(1, 0, 0));
+                int a72 = a7.AppendVertex(new Vector3d(0, 1, 0));
+                int a7v = a7.AppendVertex(new Vector3d(vx, 100, 100));
+                int a74 = a7.AppendVertex(new Vector3d(6, 100, 100));
+                int a75 = a7.AppendVertex(new Vector3d(0.75, 101, 100));
+                a7.AppendTriangle(a70, a71, a72);
+                a7.AppendTriangle(a7v, a74, a75);
+                var b7 = new DMesh3();
+                int b70 = b7.AppendVertex(new Vector3d(0.25, 0.25, -1e-12));
+                int b71 = b7.AppendVertex(new Vector3d(0.75, 0.25, 1e-12));
+                int b72 = b7.AppendVertex(new Vector3d(0.25, 0.75, 1e-12));
+                b7.AppendTriangle(b70, b71, b72);
+                var arr7 = new ExactMeshArrangement(new List<DMesh3> { a7, b7 });
+                arr7.Compute();
+                int v7 = arr7.VertexPoints[0][a7v];
+                int q7 = arr7.VertexPoints[0][a75];
+                int p7 = -1;
+                for (int pid = 0; pid < arr7.PointCount; ++pid) {
+                    if (arr7.KindOf(pid) != ExactMeshArrangement.PointKind.Input && arr7.ApproxError(pid) > 1.0) {
+                        Vector3d exactV = arr7.PointToVector(pid);
+                        if (Math.Abs(exactV.x - 0.75) < 1e-12) { p7 = pid; break; }
+                    }
+                }
+                Assert.True(p7 >= 0, $"expected near-parallel implicit point at exact x = 0.75 (vx={vx})");
+                int cnt7 = arr7.PointCount;
+                var cq7 = new ExactMeshArrangement.CentroidQuery(arr7, v7, v7, v7);
+                int gotPQ = arr7.OrientCentroid(arr7.Triangles[0], p7, q7, ref cq7);
+                int gotQP = arr7.OrientCentroid(arr7.Triangles[0], q7, p7, ref cq7);
+                Assert.Equal(cnt7, arr7.PointCount);
+                arr7.DisableFilters = true;
+                int expPQ = arr7.OrientCentroid(arr7.Triangles[0], p7, q7, ref cq7);
+                int expQP = arr7.OrientCentroid(arr7.Triangles[0], q7, p7, ref cq7);
+                arr7.DisableFilters = false;
+                Assert.Equal(1, expPQ);
+                Assert.Equal(-1, expQP);
+                Assert.Equal(expPQ, gotPQ);
+                Assert.Equal(expQP, gotQP);
+            }
         }
     }
 }

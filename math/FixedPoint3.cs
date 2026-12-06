@@ -431,7 +431,7 @@ namespace g3
         // OrientCentroid (all 5 FixedPoint3 operands have <= 4 limbs/coord):
         // centroid (wbc/wac/wab: 3*8 = 24; cx, cy: 2*(3*12 + 13 + 14) = 126, <= 14 limbs; cw = 3*aw*wbc: 12+13 = 25, <= 13 limbs -> 175)
         // + Det3Sign(4,4,4; 4,4,4; 14,14,13): t1 17+18+19+23=77, t2 77, t3 18+18+19+23=78, sums 24+25=49 -> 281;
-        // algebraic bound 456 (reachable maximum 420 limbs by exhaustive sign search).
+        // algebraic bound 456 (proven); largest seen >= 421 limbs.
         const int OrientCentroidScratch = 464;
         const int InCircleScratch = 1080;
         const int CompareScratch = 128;
@@ -441,7 +441,7 @@ namespace g3
         // CompareCentroidAlong (d <= 8 limbs, 4 FixedPoint3 operands <= 4 limbs):
         // centroid (wbc/wac/wab: 24; cx, cy, cz: 3*63 = 189, <= 14 limbs; cw: 25, <= 13 limbs -> 238)
         // + ka: (3*22 + 23 + 24) + 28 = 141 + kb: (3*12 + 13 + 14) + 27 = 90;
-        // algebraic bound 469 (reachable maximum 420 limbs by exhaustive sign search).
+        // algebraic bound 469 (proven); largest seen >= 447 limbs.
         const int CentroidAlongScratch = 480;
 
         /// <summary> sign of Det3 of the rows (x_i, x_j, W) of a, b, c (ExactMeshArrangement.Orient) </summary>
