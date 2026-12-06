@@ -505,7 +505,7 @@ namespace gs
         /// <summary>
         /// A copy of the mesh whose edges are at most maxEdge long, by midpoint splits (the longest edge first, ties by edge id), or null if
         /// no edge is longer than maxEdge or the copy would exceed its size budget (4 times the input's triangles plus 250000; checked before
-        /// the splits with an estimate of 8 triangles per maxEdge^2 of area, and during them). Midpoints are exact under power of two scalings, and the order of the splits depends on the lengths and ids only,
+        /// the splits with an estimate of 8 triangles per maxEdge^2 of area, and during them, where 4 times the estimate plus 1000 is the limit too). Midpoints are exact under power of two scalings, and the order of the splits depends on the lengths and ids only,
         /// so the copy is deterministic and the same at every 2^k scale up to the scaling. Vertex ids of the input are kept.
         /// </summary>
         internal static DMesh3 RefinedCopy(DMesh3 mesh, double maxEdge, out int splits)
@@ -523,7 +523,12 @@ namespace gs
             double area = 0;
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
             double budget = 4.0 * mesh.TriangleCount + 250000;
-            if (!(mesh.TriangleCount + 8 * (area / max2) <= budget)) return null;
+            double estimate = mesh.TriangleCount + 8 * (area / max2);
+            if (!(estimate <= budget)) return null;
+            // (#2227: the copy of a mesh with needle triangles, whose edges stay as they are, can keep regenerating long edges: 130000
+            // triangles and 40 s for an input of 52 triangles where the estimate says 4500. The copies of 113 closed inputs had up to 2.45 times
+            // the estimate; at 4 times and 1000 triangles the copy is given up, as one over the budget)
+            double cap = Math.Min(budget, 4 * estimate + 1000);
             var m = new DMesh3(mesh);
             var failed = new HashSet<int>();
             var longEdges = new List<KeyValuePair<double, int>>();
@@ -545,7 +550,7 @@ namespace gs
                     DMesh3.EdgeSplitInfo info;
                     if (m.SplitEdge(e, out info) != MeshResult.Ok) { failed.Add(e); continue; }
                     ++splits;
-                    if (m.TriangleCount > budget) { splits = 0; return null; }
+                    if (m.TriangleCount > cap) { splits = 0; return null; }
                 }
             }
             return m;
