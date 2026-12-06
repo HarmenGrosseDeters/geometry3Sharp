@@ -282,6 +282,18 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(got - expected) <= 1e-9 * (1 + expected) + 1e-12, $"{pair} {what}: {got}, oracle {expected}");
         }
 
+        [Fact]
+        public void Line2Line2_UtmLinesCrossingAt2e8Rad_ClosestPointsCoincide()
+        {
+            // the review's input: lines at UTM coordinates (not normalised directions), 1.9e-8 rad, crossing 5e4 from the origins
+            var l1 = new Line2d(new Vector2d(500000.0, 5700000.0), new Vector2d(-0.3614604622817507, -0.9323874378213507));
+            var l2 = new Line2d(new Vector2d(552528.0946016135, 5835496.240462583), new Vector2d(-0.3614604804308413, -0.932387430785457));
+            var q = new DistLine2Line2(l1, l2).Compute();
+            Assert.Equal(0.0, q.DistanceSquared);
+            double gap = q.Line1Closest.Distance(q.Line2Closest);
+            Assert.True(gap <= 2e-5, $"closest points {gap} apart");
+        }
+
         // ---- non-finite input keeps the old branch ----------------------------------------------------------------------
 
         [Fact]
