@@ -618,7 +618,7 @@ namespace g3
 
         readonly List<int> cavity = new List<int>();
         readonly List<(int cell, int facet)> boundary = new List<(int, int)>();
-        readonly Dictionary<long, int> edgeLinks = new Dictionary<long, int>();
+        readonly Dictionary<long, int> edgeLinks = new Dictionary<long, int>(EdgeKeyComparer.Instance);
         readonly List<int> boundaryVerts = new List<int>();
         readonly List<int> newCells = new List<int>();
         int[] vmark = new int[0];
@@ -1218,7 +1218,7 @@ namespace g3
             internal readonly List<(int cell, int facet)> Boundary = new List<(int, int)>();
             internal readonly List<int> BoundaryVerts = new List<int>();
             internal readonly CellSet VertSet = new CellSet();
-            internal readonly Dictionary<long, int> EdgeLinks = new Dictionary<long, int>();
+            internal readonly Dictionary<long, int> EdgeLinks = new Dictionary<long, int>(EdgeKeyComparer.Instance);
         }
 
         /// <summary> small open-addressed set of non-negative ints with O(count) clear </summary>

@@ -116,6 +116,113 @@ namespace gs
 
 
 
+        static double Pow2(int exp)
+        {
+            long bits = (long)(exp + 1023) << 52;
+            return BitConverter.Int64BitsToDouble(bits);
+        }
+
+        static bool try_unit(Vector3d v, out Vector3d unit)
+        {
+            unit = Vector3d.Zero;
+            if (!v.IsFinite)
+                return false;
+            double m = v.MaxAbs;
+            if (m == 0 || !MathUtil.IsFinite(m))
+                return false;
+            if (m > 1e300) {
+                v *= 0.25;
+                m = v.MaxAbs;
+            } else if (m < 1e-290) {
+                v *= Pow2(1000);
+                m = v.MaxAbs;
+            }
+            int e = (int)((BitConverter.DoubleToInt64Bits(m) >> 52) & 0x7FFL) - 1023;
+            Vector3d vs = v * Pow2(-e);
+            double len = vs.Length;
+            if (!(len > 0) || !MathUtil.IsFinite(len))
+                return false;
+            unit = vs / len;
+            return true;
+        }
+
+        // Returns false only if any vertex of the triangle is non-finite.
+        // Uses Mesh.GetTriNormal directly on ordinary triangles (bit-identical to upstream) and falls back
+        // to power-of-two edge scaling only when GetTriNormal returns non-finite or zero (extreme scales
+        // or degenerate slivers; genuinely collinear slivers still yield Vector3d.Zero).
+        bool try_tri_normal(int tid, out Vector3d normal)
+        {
+            normal = Vector3d.Zero;
+            Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+            Mesh.GetTriVertices(tid, ref v0, ref v1, ref v2);
+            if (!v0.IsFinite || !v1.IsFinite || !v2.IsFinite)
+                return false;
+
+            Vector3d n = Mesh.GetTriNormal(tid);
+            if (n.IsFinite && n != Vector3d.Zero) {
+                normal = n;
+                return true;
+            }
+
+            Vector3d e01, e12, e20;
+            bool extremeCoords = v0.MaxAbs > 1e300 || v1.MaxAbs > 1e300 || v2.MaxAbs > 1e300;
+            if (extremeCoords) {
+                Vector3d s0 = v0 * 0.25, s1 = v1 * 0.25, s2 = v2 * 0.25;
+                e01 = s1 - s0;
+                e12 = s2 - s1;
+                e20 = s0 - s2;
+            } else {
+                e01 = v1 - v0;
+                e12 = v2 - v1;
+                e20 = v0 - v2;
+                // GetTriNormal normalizes e01 and e12 with MathUtil.Epsilon; if both are well inside
+                // the safe normalization range (or coincident), Zero means a genuinely collinear/degenerate
+                // triangle and must stay Zero rather than normalizing ~1e-17 rounding noise.
+                if (n.IsFinite) {
+                    double m01 = e01.MaxAbs, m12 = e12.MaxAbs;
+                    if (m01 == 0 || m12 == 0 || (m01 >= 1e-14 && m01 <= 1e150 && m12 >= 1e-14 && m12 <= 1e150))
+                        return true;
+                }
+            }
+
+            // Normalize all three edges by their common power-of-two scale to compare lengths without overflow/underflow.
+            double m = Math.Max(e01.MaxAbs, Math.Max(e12.MaxAbs, e20.MaxAbs));
+            if (m == 0 || !MathUtil.IsFinite(m))
+                return true;
+            if (m > 1e300) {
+                e01 *= 0.25; e12 *= 0.25; e20 *= 0.25;
+                m = Math.Max(e01.MaxAbs, Math.Max(e12.MaxAbs, e20.MaxAbs));
+            } else if (m < 1e-290) {
+                double lift = Pow2(1000);
+                e01 *= lift; e12 *= lift; e20 *= lift;
+                m = Math.Max(e01.MaxAbs, Math.Max(e12.MaxAbs, e20.MaxAbs));
+            }
+            int e = (int)((BitConverter.DoubleToInt64Bits(m) >> 52) & 0x7FFL) - 1023;
+            double inv = Pow2(-e);
+            double l01 = (e01 * inv).LengthSquared;
+            double l12 = (e12 * inv).LengthSquared;
+            double l20 = (e20 * inv).LengthSquared;
+
+            // Cross the two edges meeting at the vertex opposite the longest edge (largest included angle,
+            // cyclic-order-independent) so valid needles keep full precision regardless of vertex permutation.
+            Vector3d a, b;
+            if (l01 >= l12 && l01 >= l20) {
+                a = e12; b = e20;
+            } else if (l12 >= l01 && l12 >= l20) {
+                a = e20; b = e01;
+            } else {
+                a = e01; b = e12;
+            }
+
+            if (!try_unit(a, out Vector3d ua) || !try_unit(b, out Vector3d ub))
+                return true;
+
+            Vector3d cross = ua.Cross(ub);
+            if (cross.Length <= MathUtil.Epsilon || !try_unit(cross, out normal))
+                normal = Vector3d.Zero;
+            return true;
+        }
+
         void find_crease_edges(double angle_tol)
         {
             CreaseEdges = new HashSet<int>();
@@ -130,8 +237,9 @@ namespace gs
                     continue;
                 }
 
-                Vector3d n0 = Mesh.GetTriNormal(et.a);
-                Vector3d n1 = Mesh.GetTriNormal(et.b);
+                if (!try_tri_normal(et.a, out Vector3d n0) || !try_tri_normal(et.b, out Vector3d n1))
+                    continue;
+
                 // If the two triangles are inconsistently oriented, their normals point in opposite
                 // directions on a flat surface, so compare |dot|. Otherwise use the signed dot, so that
                 // edges folded back onto themselves (dot ~ -1) count as creases too.
@@ -143,7 +251,7 @@ namespace gs
                 }
             }
 
-            AllEdges = new HashSet<int>(CreaseEdges); ;
+            AllEdges = new HashSet<int>(CreaseEdges);
             foreach ( int eid in BoundaryEdges ) 
                 AllEdges.Add(eid);
 

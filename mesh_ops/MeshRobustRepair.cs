@@ -3612,6 +3612,9 @@ namespace gs
         // of about 2^-517 the threshold underflowed to 0 and no triangle was, not even an exactly flat one. Differences,
         // not coordinates: a tiny extent far from the origin would overflow when its coordinates are scaled up. 2^k
         // scales give the same answer
+        /// <summary> true if a triangle is below the degenerate area of NotCleanReason (1e-12 of the squared diagonal of the mesh's own bounds) </summary>
+        internal static bool HasDegenerateTriangles(DMesh3 mesh) { return has_degenerate_triangles(mesh); }
+
         static bool has_degenerate_triangles(DMesh3 mesh)
         {
             return has_degenerate_triangles(mesh, MeshRepairMetrics.TriangleBounds(mesh));

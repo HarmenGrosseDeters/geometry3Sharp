@@ -88,6 +88,7 @@ namespace gs
         /// <summary> tests: whether the cache holds the angle (the global count is shared with every test that reaches TanLowerBound) </summary>
         internal static bool TanCacheContains(double a) { return tanCache.ContainsKey(BitConverter.DoubleToInt64Bits(a)); }
 
+        [LongKeyDefaultHash("keys are the bit patterns of doubles (angles), not pair keys; the cache is tiny")]
         static readonly System.Collections.Concurrent.ConcurrentDictionary<long, double> tanCache =
             new System.Collections.Concurrent.ConcurrentDictionary<long, double>();
 

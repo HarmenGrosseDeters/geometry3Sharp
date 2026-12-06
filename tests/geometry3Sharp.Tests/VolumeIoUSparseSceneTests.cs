@@ -92,7 +92,7 @@ namespace geometry3Sharp.Tests
             // Apply() true, and ResultVolumeIoU read 1. Since #1987 the wrap is judged by parts and refused (WrapPartNotKept): Apply() is false,
             // no wrap is returned, and no blob is accepted. (The volume IoU of such a blob against the plates, which ResultVolumeIoU would read,
             // is FarApartPlates_ABlobOfTenTimesTheVolume_IsNotOneAnyMore: below 0.2.)
-            // (20 parts, 80 components: above MaxFarParts (64) as the 32 of #1985, where the guard of far-apart parts does not run and the per-part
+            // (20 parts, 80 components: above MeshRepairMetrics.MaxSampledComponents (the assert below) and the private MaxFarParts of MeshRobustRepair (both 64) as the 32 of #1985, where the guard of far-apart parts does not run and the per-part
             // guard decides; a third cheaper, #1928. Without the per-part guard of the wrap the blob is taken here as with 32)
             DMesh3 scene = PlateScene(20);
             Assert.True(MeshConnectedComponents.Separate(scene).Length > MeshRepairMetrics.MaxSampledComponents);

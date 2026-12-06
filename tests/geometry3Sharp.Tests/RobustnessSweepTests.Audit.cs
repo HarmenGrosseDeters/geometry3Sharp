@@ -13,8 +13,8 @@ namespace geometry3Sharp.Tests
     /// up). Each case calls the library on a small procedural input and returns "" when the behaviour is correct, else
     /// what is wrong; the failing ones are strict entries of KnownFailures ("hang R..": not run, see SkipKnownHang).
     /// Release only: in a Debug build, `after an aborted reinsert` and `vertices without an edge` hit library Debug.Asserts,
-    /// which end the test process on .NET. Report mode (G3_SWEEP_REPORT=1) runs the hangs in the test host, where R59, R61
-    /// and R62 keep allocating: run each of them alone (--filter on its case).
+    /// which end the test process on .NET. Report mode (G3_SWEEP_REPORT=1) runs known hangs in the test host, where they keep
+    /// their thread: run each of them alone (--filter on its case). (The hangs R59 to R63 are fixed; their cases pass now.)
     /// </summary>
     public partial class RobustnessSweepTests
     {

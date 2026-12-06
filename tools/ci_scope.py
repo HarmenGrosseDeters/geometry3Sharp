@@ -315,7 +315,7 @@ NET48_SHARD_A = (
 # missing APIs are the build's): number formatting and parsing under a culture (the writers, the readers' doubles, #1803), the
 # platform libm and the correctly rounded CoreMath that replaces it, the integer casts and bit patterns that must be the same on
 # every runtime (#804, the portable branches of the exact kernel), and the determinism tests (the parallel race #882 was a
-# net48-only catch). The analyzer tests (ExactCodeAnalyzerTests, DeterminismScopeAnalyzerTests, DeterminismStage1ObligationTests)
+# net48-only catch). The analyzer tests (ExactCodeAnalyzerTests, LongKeyHashAnalyzerTests, DeterminismScopeAnalyzerTests, DeterminismStage1ObligationTests)
 # are net10.0 only (Roslyn, the test csproj): the net10.0 jobs run them. Every prefix must name an existing class (test_ci_scope.py).
 NET48_PLATFORM_PREFIXES = (
     # formatting, locale, parsing

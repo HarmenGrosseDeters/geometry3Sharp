@@ -53,6 +53,7 @@ namespace g3
         // constraints of t, and its ends where they are on a constraint or on a side of t that is not a flat edge of t's own region, are vertices of t: the same points
         // that every other triangle carrying that constraint segment or that side gets from its pair with the triangle that carries the flat edge (a function of the
         // constraint segment, whatever the number of coplanar layers). Crossings with other ghosts are not needed: neither is a constraint.
+        [MethodImpl(JitHints.Optimize)]
         void ghost_points(InputTriangle t, int ti, Segment g, BoxGrid2 grid, List<Segment> real)
         {
             // (a triangle of a region that is not embedded takes every side as a side to keep points on: its flat neighbours may be culled, and the fallback is the old rule)
@@ -65,25 +66,25 @@ namespace g3
                         break;
                     }
             }
-            grid.Query(g.P, g.Q, (k) => {
-                Segment a = real[k];
-                if (a.P == g.P || a.P == g.Q || a.Q == g.P || a.Q == g.Q)
-                    return;
-                int o1 = Orient(t, a.P, a.Q, g.P), o2 = Orient(t, a.P, a.Q, g.Q);
-                if (o1 * o2 < 0) {
-                    int o3 = Orient(t, g.P, g.Q, a.P), o4 = Orient(t, g.P, g.Q, a.Q);
-                    if (o3 * o4 < 0)
-                        t.Points.Add(PlanesPointImplicit(4 * ti, a.Line, g.Line));
-                }
-                for (int e = 0; e < 2; ++e) {
-                    int y = e == 0 ? g.P : g.Q;
-                    if (Orient(t, a.P, a.Q, y) != 0)
-                        continue;
-                    Direction d = line_direction(t, PlaneOf(a.Line));
-                    if (compare_along(d, a.P, y) * compare_along(d, y, a.Q) > 0)
-                        t.Points.Add(y);
-                }
-            });
+            grid.ForEachGhost(t, ti, g, real);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void test_ghost_against_real(InputTriangle t, int ti, Segment g, Segment a)
+        {
+            if (a.P == g.P || a.P == g.Q || a.Q == g.P || a.Q == g.Q)
+                return;
+            int o1 = Orient(t, a.P, a.Q, g.P), o2 = Orient(t, a.P, a.Q, g.Q);
+            if (o1 * o2 < 0) {
+                int o3 = Orient(t, g.P, g.Q, a.P), o4 = Orient(t, g.P, g.Q, a.Q);
+                if (o3 * o4 < 0)
+                    t.Points.Add(PlanesPointImplicit(4 * ti, a.Line, g.Line));
+            } else {
+                if (o1 == 0 && strictly_between_points(a.P, a.Q, g.P))
+                    t.Points.Add(g.P);
+                if (o2 == 0 && strictly_between_points(a.P, a.Q, g.Q))
+                    t.Points.Add(g.Q);
+            }
         }
 
         /// <summary>
@@ -1054,11 +1055,11 @@ namespace g3
             return d != null && d.TriActivePlane[ti] >= 0;
         }
 
-        void locate_certified_partner(ActivePlaneLookup pl, int ci, int srcMesh, int centroidPointId, List<int> partners)
+        void locate_certified_partner(ActivePlaneLookup pl, int ci, int srcMesh, ref CentroidQuery centroid, List<int> partners)
         {
             if (pl.CertifiedMeshes[ci] == srcMesh)
                 return;
-            TrapLocation loc = pl.CertifiedMaps[ci].Locate(this, centroidPointId);
+            TrapLocation loc = pl.CertifiedMaps[ci].Locate(this, ref centroid);
             switch (loc.Kind) {
                 case TrapLocationKind.Interior:
                     partners.Add(loc.Triangle);
@@ -1080,7 +1081,7 @@ namespace g3
         // partner triangle indices from other meshes on sourceTi's active Stage 5 plane (caller deduplicates & confirms).
         internal void QueryActiveCoplanarPartners(
             int sourceTi,
-            int centroidPointId,
+            ref CentroidQuery centroid,
             double gx0, double gy0, double gz0,
             double gx1, double gy1, double gz1,
             List<int> partners)
@@ -1109,23 +1110,23 @@ namespace g3
                         pl.CertifiedGridTree.Query(qbox, hits);
                         int[] cIdx = pl.CertifiedGridIndices;
                         for (int i = 0; i < hits.Count; ++i)
-                            locate_certified_partner(pl, cIdx[hits[i]], srcMesh, centroidPointId, partners);
+                            locate_certified_partner(pl, cIdx[hits[i]], srcMesh, ref centroid, partners);
                     } else if (pl.CertifiedGridIndices != null) {
                         int[] cIdx = pl.CertifiedGridIndices;
                         AxisAlignedBox3d[] cBoxes = pl.CertifiedGridBoxes;
                         for (int i = 0; i < cIdx.Length; ++i) {
                             if (boxes_overlap_3d(in cBoxes[i], in qbox))
-                                locate_certified_partner(pl, cIdx[i], srcMesh, centroidPointId, partners);
+                                locate_certified_partner(pl, cIdx[i], srcMesh, ref centroid, partners);
                         }
                     }
                     if (pl.CertifiedFallback != null) {
                         int[] cFb = pl.CertifiedFallback;
                         for (int i = 0; i < cFb.Length; ++i)
-                            locate_certified_partner(pl, cFb[i], srcMesh, centroidPointId, partners);
+                            locate_certified_partner(pl, cFb[i], srcMesh, ref centroid, partners);
                     }
                 } else {
                     for (int i = 0; i < cMeshes.Length; ++i)
-                        locate_certified_partner(pl, i, srcMesh, centroidPointId, partners);
+                        locate_certified_partner(pl, i, srcMesh, ref centroid, partners);
                 }
             }
 
