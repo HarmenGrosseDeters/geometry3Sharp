@@ -259,6 +259,8 @@ not depend on the implementer's own tests. Order of priority:
    step summary) lists per test: fails, passes, skipped, crash or hang (one by one after an aborted run), no
    result, does not compile. Informational (exit 0, also when the comparison cannot be made: the reason is in the
    report), except with the PR label `bugfix`: then at least one new test must fail, crash or hang on the base.
+   A `bugfix` PR therefore keeps the tests that show the defect in a file that compiles against the base (existing API
+   only), apart from the tests of members it adds; otherwise every new test is "does not compile" and the job fails.
    Not covered: `tests/g3cli.Tests`, changed (not added) test methods, tests with a `DisplayName` (reported, not
    run).
 2. **API compatibility with upstream 1.0.324**: .NET package validation (`EnablePackageValidation` with baseline

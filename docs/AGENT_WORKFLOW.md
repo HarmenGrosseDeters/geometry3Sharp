@@ -98,6 +98,10 @@ Every worker session gets a brief with these fields, and nothing open-ended:
   `benchmarks/BooleanComparison/perf/` does). The reviewer re-runs a sample.
 - Machine checks replace review where possible ([QA.md 4a](QA.md#4a-making-agent-work-verifiable), items 1-3):
   - new tests must fail on the old code (CI job `New tests on base`; required for PRs labelled `bugfix`);
+    a test file that uses a member the PR adds does not compile against the old library, and all its tests count as
+    "does not compile", none as failing: keep the tests that show the defect through the existing API in their own file,
+    the tests of new members in another, and check with `python3 tools/new_tests_on_base.py --base origin/master`
+    before the push (#2231, #2183);
   - package validation against 1.0.324 (enforced in `dotnet pack`);
   - banned APIs in exact code (enforced at build time: FMA, `float`, parallel loops outside the allow-list).
 
