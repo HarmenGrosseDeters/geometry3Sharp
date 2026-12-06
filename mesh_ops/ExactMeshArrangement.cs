@@ -2397,6 +2397,14 @@ namespace g3
         /// query per triangle (each pair found twice, once dropped): the same pairs, in another order
         /// </summary>
         internal bool SelfJoin = true;
+        /// <summary>
+        /// per mesh (null: none): the mesh is certified to have no self-intersections (SelfIntersectionCertificate, set by ExactMeshBoolean), so
+        /// the pairs of its triangles with each other are not looked for. The pairs with the triangles of other meshes are found as before
+        /// </summary>
+        internal bool[] SkipSelfPairs;
+        internal bool skip_self_pairs(int mesh) { return SkipSelfPairs != null && mesh < SkipSelfPairs.Length && SkipSelfPairs[mesh]; }
+        /// <summary> the number of times a certified mesh's self-join was skipped (for tests; a mesh counts once in each pair-finding path that asks: self_pairs and the same-mesh proxy loop of the regions. The candidates() path with SelfJoin == false also skips the mesh's own pairs, but does not count: it runs in the pair search's parallel part, and the count would have to be summed there) </summary>
+        internal int SkippedSelfJoins;
         /// <summary> per mesh: box tree of its triangles (in the order of MeshTriangles), after Compute() (ExactMeshBoolean releases them after its classification) </summary>
         public TriangleBoxTree[] Trees;
 
@@ -2454,7 +2462,7 @@ namespace g3
                         continue;
                     near.Clear();
                     meshTree.Query(meshBoxes[ma], (mb) => {
-                        if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false))
+                        if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false && skip_self_pairs(ma) == false))
                             near.Add(mb);
                     });
                     near.Sort();
@@ -2757,6 +2765,10 @@ namespace g3
                 List<int> tris = MeshTriangles[m];
                 if (tris.Count < 2)
                     continue;
+                if (skip_self_pairs(m)) {
+                    SkippedSelfJoins++;
+                    continue;
+                }
                 TriangleBoxTree tree = trees[m];
                 // (map: the indices into tris of the kept triangles, increasing; null if none of the mesh is culled)
                 int[] map = null;
