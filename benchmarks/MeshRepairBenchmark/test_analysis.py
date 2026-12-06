@@ -179,6 +179,18 @@ class InputTransforms(unittest.TestCase):
         self.assertGreater(rot[3] - rot[0], 1.2)   # rotated: its box is wider than the cube's
 
     @unittest.skipUnless(_find_dll(), 'MeshRepairBenchmark is not built')
+    def test_an_unknown_transform_name_is_refused(self):
+        # a typo must not run untransformed under a wrong label: non-zero exit, no JSON line (the scripts refuse it too)
+        for name in ['rotgo', 'ROT', 'geo2']:
+            p = subprocess.run(['dotnet', self.dll, self.cube, 'std', name, 'rel'], capture_output=True, text=True, timeout=300)
+            self.assertNotEqual(p.returncode, 0, name)
+            self.assertEqual(p.stdout.strip(), '', name)
+            self.assertIn('unknown transform', p.stderr)
+            p = subprocess.run(['bash', os.path.join(HERE, 'run.sh'), self.cube, 'std', name], capture_output=True, text=True, timeout=300)
+            self.assertNotEqual(p.returncode, 0, name)
+            self.assertNotIn('"file"', p.stdout)
+
+    @unittest.skipUnless(_find_dll(), 'MeshRepairBenchmark is not built')
     def test_rotgeo_is_rot_then_the_utm_offset_and_geo_is_unchanged(self):
         rot = self.run_bbox('rot')
         rotgeo = self.run_bbox('rotgeo')

@@ -25,8 +25,12 @@ class Program
     internal static readonly Vector3d GeoOffset = new Vector3d(500000, 5000000, 0);
     internal static readonly Vector3d RotGeoOffset = new Vector3d(500000, 5712043.5, 0);
 
+    internal static readonly string[] Transforms = { "none", "meters", "geo", "rot", "rotgeo" };
+
     internal static void ApplyTransform(DMesh3 mesh, string xform)
     {
+        if (Array.IndexOf(Transforms, xform) < 0)
+            throw new ArgumentException("unknown transform '" + xform + "'");
         if (xform == "meters")
             MeshTransforms.Scale(mesh, 0.001);
         else if (xform == "geo")
@@ -83,6 +87,11 @@ class Program
 
     static int Main(string[] args)
     {
+        // an unknown transform name (a typo) must not run untransformed under a wrong label: refuse before anything is read or printed
+        if (args.Length > 2 && Array.IndexOf(Transforms, args[2]) < 0) {
+            Console.Error.WriteLine("unknown transform '" + args[2] + "' (expected " + string.Join("|", Transforms) + ")");
+            return 2;
+        }
         if (args.Length > 0 && args[0] == "--morton-sweep")
             return MortonSweep(args.Skip(1).ToArray());
         var r = new System.Collections.Generic.Dictionary<string, object>();
