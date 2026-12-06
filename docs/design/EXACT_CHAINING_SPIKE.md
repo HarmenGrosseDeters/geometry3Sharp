@@ -17,8 +17,9 @@ a caller needs exact intermediates without knowing its next operation.
 
 1. **Root causes.** Only one of the four defects comes from rounding between chained steps, #1805. Its cause is not rounding to
    doubles: it is the coarse re-snap of every intermediate result to `InputGrid` (2^-13). The plain double chain of the same 65
-   steps is clean at every step, in both frames. #2145 and #2178 are single offsets: double constructions with square roots that
-   no exact representation removes. #2148 is the export rounding itself, which an exact chain still needs at the end, and
+   steps is clean at every step, in both frames. #2145 and #2178 are single offsets. #2145 is a rounding-repair policy (a
+   degenerate-area threshold relative to the diagonal, diagnosed 2026-12-06, fix assigned). The #2178 foldbacks are exact
+   features of the `sin` / `cos` inputs and the double offset construction. #2148 is the export rounding itself, which an exact chain still needs at the end, and
    with more to resolve ([section 1](#1-root-cause-per-defect)).
 2. **Bits stay flat.** On the 65-step S2 chain (rotated frame, B = 62), the exact result's largest numerator is 374-377 bits
    from step 8 to step 65. That is below the TPI(F, F, F) bound of 448 / 384 bits. The mean is 767-806 bits per vertex (X, Y, Z
@@ -29,8 +30,9 @@ a caller needs exact intermediates without knowing its next operation.
 3. **Upper bound.**
    - **Failures:** an exact chain fixes 1 of the 4 defects (#1805). That one already has a cheaper fix the owner decided on
      (use the unsnapped input when the snap makes contacts).
-   - **Regressions:** exact chaining is known to regress in two places, #1804 (6 of 90 rotations unclean; it still reproduces
-     on master) and long contact chains (21 of 108 newly unclean, stage 0).
+   - **Regressions:** exact chaining is known to regress in two places. #1804: 6 of 90 rotations unclean; it still reproduces
+     on master and is a documented limit (closed as not planned 2026-11-30; workaround `StrictRounding` or a sequential chain).
+     Long contact chains: 21 of 108 newly unclean (stage 0).
    - **Time:** rounding is 33.5 % of today's S2 chain in the rotated frame and 14.5 % in the identity frame. The lazy
      `ExactMesh` (one n-ary pass, one rounding) already takes 614 ms against the chain's 2343 ms in the rotated frame. A
      materialized exact form gains time only for a caller that does not know its next operation.
@@ -39,8 +41,8 @@ a caller needs exact intermediates without knowing its next operation.
 4. **Recommendation: no-go for a materialized public exact-mesh form now** (stage 2 of 4.0, effort L, high risk). It clears the
    10 % bar on time only where the lazy `ExactMesh` already captures the same gain. On failures it fixes nothing that lacks a
    cheaper fix, and it carries two known regressions. **Next candidates instead** (section 5): the #1805 unsnapped fallback
-   (owner-decided, closes #1805); the #1804 repair-rule study (a false contact between two distinct exact points), which removes
-   the main regression of the lazy chain; and a #2145 diagnosis (a single-operation limit). Re-open the materialized form when
+   (owner-decided, being implemented); and, as this spike's own proposal, a study of a repair rule for #1804's false contact
+   between two distinct exact points, which would remove the main regression of the lazy chain. Re-open the materialized form when
    a consumer needs exact intermediates without knowing the next operation (interactive modelling, tet meshing of exact
    results).
 
@@ -48,14 +50,14 @@ a caller needs exact intermediates without knowing its next operation.
 
 | defect | what fails | cause | rounding between chained steps? | exact chaining would fix | would not fix |
 |---|---|---|---|---|---|
-| #1805 `InputGrid` in a rotated frame | grid chain: first non-solid result at step 7, `BooleanFailed` at step 15 (measured here on the S2 chain, `2^-13`; issue: 6 / 11) | every step re-snaps the previous result to an axis grid. In a rotated frame its rounded intersection points are not grid points: 8 of 22 vertices move by up to g/2, and the rib base and the plate top stop being one plane (issue diagnosis 2026-11-29) | **yes**, but rounding to a coarse 2^-13 grid, not to doubles. Rounded to doubles, the same chain is clean at all 65 steps in the identity and rotated frames (measured) | the contacts: an exact chain never re-snaps an intermediate | the grid's purpose (coinciding grid faces) on non-axis parts. The owner's fix, item 2 (use the input unsnapped when its snapped copy has new contacts), is cheaper and already decided |
-| #2145 small offsets refused | `MeshMiteredOffset` with d ≤ 1e-5 relative, d = 1e-4 at UTM: `RoundingNotClean` | a single operation. The offset polyhedra are built in doubles from offset planes; a unit normal needs a square root, so the offset plane of a rotated face is not rational. The construction error then becomes comparable to d. Candidates named in the issue: the vertex snap, or the 0.9·d distance check | **no** (one operation) | nothing: there is no chain | the construction error. A rational mitered offset exists only for normals with rational length (axis or Pythagorean directions). This is a fundamental limit of exact arithmetic over the rationals, not a chaining question |
+| #1805 `InputGrid` in a rotated frame | grid chain: first non-solid result at step 7, `BooleanFailed` at step 15 (measured here on the full 65-step S2 chain at 2^-13 in `Similarity.Rotated`; the issue's 6 / 11 are for its shrunk repro, another chain and rotation) | every step re-snaps the previous result to an axis grid. In a rotated frame its rounded intersection points are not grid points: 8 of 22 vertices move by up to g/2, and the rib base and the plate top stop being one plane (issue diagnosis 2026-11-29) | **yes**, but rounding to a coarse 2^-13 grid, not to doubles. Rounded to doubles, the same chain is clean at all 65 steps in the identity and rotated frames (measured) | the contacts: an exact chain never re-snaps an intermediate | the grid's purpose (coinciding grid faces) on non-axis parts. The owner's fix, item 2 (use the input unsnapped when its snapped copy has new contacts), is cheaper and already decided |
+| #2145 small offsets refused | `MeshMiteredOffset` Outward below d/diag of 1.8e-6 (box) to 3.2e-5 (thin star prism): `RoundingNotClean` | a single operation. Diagnosis on the issue (2026-12-06): the strict rounding of the offset's `ExactMeshBoolean` (step 4) calls triangles below `MeshRoundingRepair.DegenerateArea` = 1e-12·diag² degenerate; the d-wide strips and d×d corner pieces fall under it, and removing them needs moves the d-tied bound refuses. An axis-aligned box fails too, so it is a policy, not a precision limit | **no** (one operation) | nothing: there is no chain | the threshold. The decided fix is an internal degenerate area tied to d (assigned); not a chaining question |
 | #2178 1-ulp trig foldbacks | 4-20 microscopic 180° foldback pleats per rotated 32-slice cylinder in the raw offset; the coplanar cleanup swept over them and rolled back (fixed in the PR by locking foldback triangles) | the input cylinder's `sin`/`cos` vertices (±1 ulp, platform-dependent) and the double offset construction. The pleats are in the exact union of the offset polyhedra already, before any rounding of the result | **no** | nothing: the pleats are exact features of the rounded inputs | the pleats. An exact pipeline would keep them, and a coplanar cleanup on exact data could not use the tolerances #2178 relies on |
 | #2148 multi-sheet rounding | `ExactMeshPartition` results with `RoundingClean` false (B0: 79 % strict clean on BlindSet200; 89.5 % after the escalation) | rounding one exact partition complex to doubles (coupled sheets, thin cells) | **no**: it is the export rounding itself | nothing | the export: a chain in exact coordinates still ends in this rounding, and it gets every sub-ulp feature of all steps at once (stage 0 section 8, #1804) |
 
 Reading: exact chaining removes rounding *between* steps. Of the four defects only #1805 has such a rounding, and that rounding
-is a deliberate coarse snap, not the double rounding a chain does today. #2145 and #2178 come from double constructions inside one
-operation (square roots and trigonometric inputs), and #2148 is the rounding that remains at export. Related evidence from earlier
+is a deliberate coarse snap, not the double rounding a chain does today. #2145 is a degenerate-area policy of the rounding repair inside one
+operation, #2178 comes from double constructions inside one operation (trigonometric inputs), and #2148 is the rounding that remains at export. Related evidence from earlier
 work points the same way: the lazy chain regresses where the single final rounding meets near-coincident sources (#1804;
 stage 0 section 8: 21 of 108 newly unclean on contact chains), because rounding an intermediate result puts near-coincident
 copies on the same doubles, and the next exact step then resolves them as coplanar.
@@ -71,7 +73,8 @@ Attene 2020, Cherchi et al. 2020 / 2022 and Lévy 2025. New here:
     P. Hachenberger, S. Hert, L. Kettner, K. Mehlhorn, M. Seel, *Boolean operations on 3D selective Nef complexes: data
     structure, algorithms, and implementation*, ESA 2003; P. Hachenberger, L. Kettner, K. Mehlhorn, *Boolean operations on 3D
     selective Nef complexes: data structure, algorithms, optimized implementation and experiments*, CGTA 38, 2007;
-    P. Hachenberger, dissertation, Saarland 2006.
+    P. Hachenberger, *Boolean operations on 3D selective Nef complexes: data structure, algorithms, optimized implementation,
+    experiments and applications*, dissertation, Saarland University 2006.
   - The idea: a closed algebra under Boolean and topological operations (closure, interior, boundary, regularization), with
     vertices as local sphere maps, exact homogeneous rational coordinates and supporting planes. So iterated operations are
     exact by construction: the "materialized, vertex-based exact form" of option C below.
@@ -79,7 +82,8 @@ Attene 2020, Cherchi et al. 2020 / 2022 and Lévy 2025. New here:
     implementation as orders of magnitude slower.
   - No bound on bit growth under iterated operations was found in the abstracts and summaries read. Rotations with rational
     approximations are the known source of growth: a rotated input has long rational coordinates.
-- **Nehring-Wirxel, Kern, Trettner, Kobbelt, *Exact and Efficient Mesh-Kernel Generation*, CGF 44 (SGP / EG 2025).** It uses the
+- **J. Nehring-Wirxel, P. Kern, P. Trettner, L. Kobbelt, *Exact and Efficient Mesh-Kernel Generation*, CGF 44(5), 2025 (SGP 2025),
+  doi:10.1111/cgf.70187.** It uses the
   plane-based integer framework of EMBER (inputs quantized once to short integers). The kernel is cut and the LP solved in one
   arithmetic, with 2D and 1D sub-problems kept as points embedded in 3D. It is relevant here only as a confirmation: the
   plane-based line keeps iterated constructions closed by quantizing the input once. No 2025 paper on plane-based Booleans by
@@ -100,7 +104,7 @@ Both canonicalized forms have bounded cost. The question is not bits but the fin
 
 ## 3. Measurements
 
-**Method.** A throwaway xUnit file (not committed) in `tests/geometry3Sharp.Tests`, run with `dotnet test
+**Method.** Measured on master 201d0bd9. A throwaway xUnit file (not committed) in `tests/geometry3Sharp.Tests`, run with `dotnet test
 tests/geometry3Sharp.Tests -c Release -f net10.0 --filter FullyQualifiedName~<scratch class>` on the 4-core cloud container,
 net10.0 Release, single runs (timings are indicative, about ±10 %; the first step includes JIT). Inputs: the S2 chain of
 `ScenarioS2BooleanChainTests.Chain()` (plate plus 65 operations, procedural), in the frames `identity` and `rotated` of
@@ -111,9 +115,14 @@ net10.0 Release, single runs (timings are indicative, about ±10 %; the first st
 - **Grid:** `SolidBooleanPipeline` with `InputGrid = 2^-13`.
 - **Exact chain proxy** (as in stage 0): `ExactMesh` over the original operands of steps 1..k, unrounded with
   `ComputeExactVertices`, then rounded. Bits are taken from the canonical `ExactPoint3` values.
+- **Bits:** per canonical `ExactPoint3` (gcd 1, W > 0), the numerator bits are the largest bit length of |X|, |Y|, |Z|; W is
+  counted alone; "mean bits per vertex" is the sum of the four bit lengths. "Dyadic" means W is a power of two. B is the grid bits
+  of all operands (`ChainExact.GridBits` of `benchmarks/BooleanComparison`).
 - **Predicate cost:** 2000 exact 4×4 BigInteger determinants (via `ExactPoint3.Det3` cofactors), per kind of row.
 - **FromNominal split:** `MeshMiteredOffset` at d = 1.125 τ with `SafeRounding` on and off (3 repetitions), and
-  `ToleranceBandBoolean.PhaseMilliseconds` for suite A of `ToleranceBandBooleanBenchmark` (inputs rebuilt with `ScenarioParts`).
+  `ToleranceBandBoolean.PhaseMilliseconds` for suite A of `ToleranceBandBooleanBenchmark` (inputs rebuilt with `ScenarioParts`;
+  2 runs, `StrictRounding`). All inputs are deterministic and procedural (no random seeds; the S2 chain's own `Random(7)` is
+  fixed). The predicate samples use `Random(k)` and `Random(1)`.
 
 **S2 chain, today's chained Booleans** (all 65 steps):
 
@@ -124,7 +133,7 @@ net10.0 Release, single runs (timings are indicative, about ±10 %; the first st
 
 **Exact chain proxy, rotated frame** (TPI(F, F, F) bound 448 / 384 bits):
 
-| k | exact triangles | vertices (dyadic) | max numerator bits | max W bits | mean bits per vertex | one pass unrounded | one pass rounded, clean | chain 1..k | orient on rational vertices |
+| k | exact triangles | vertices (dyadic) | max numerator bits | max W bits | mean bits per vertex | one pass unrounded | one pass rounded, clean | chained Booleans, cumulative | orient on rational vertices |
 |---|---|---|---|---|---|---|---|---|---|
 | 1 | 46 | 25 (13) | 218 | 214 | 471 | 1 ms | 4 ms, yes | 13 ms | 4.0 µs |
 | 4 | 128 | 66 (31) | 218 | 214 | 499 | 3 ms | 10 ms, yes | 50 ms | 4.2 µs |
@@ -143,7 +152,8 @@ Identity frame: max numerator 7 bits up to k = 4 (axis boxes on the grid), 103 b
     `NotCleanReason` with the self-intersection check ""). The #1804 note "the full 66-input S2 chain is unclean rotated" no
     longer holds for `Similarity.Rotated`.
   - The #1804 four-input repro (rotation 37° about (1, 2, 3)) still gives `RoundingClean` false, 1 contact and degenerate
-    triangles.
+    triangles. That is its documented state: #1804 was closed as not planned on 2026-11-30, with `StrictRounding` or a
+    sequential chain as the workaround (`docs/guides/booleans-and-imprint.md`).
 - **Reading:**
   - The bits plateau from step 8 on. That is the step where the first cylinder holes add TPIs of three rotated planes, and
     nothing grows after it. This is consistent with stage 0's constant-degree claim along a 65-step chain (8× longer than
@@ -213,15 +223,14 @@ All of these are exact code with new error bounds (stage 0, stages 2-3: 3-5 week
 - **No-go for C and D now.** The stop rule is the 10 % payoff bar on what the existing lazy form does not already give. That
   is about 0 on time (no caller with an unknown next operation). On failures it fixes 1 of 4 defects, and that one has a
   cheaper decided fix, while two known regressions remain.
-- **A is worth doing** (docs only), **B only after** the #1804 rule exists. Without that rule, a per-node policy has no
+- **A is worth doing** (docs only), **B only after** a rule for #1804's false contacts exists (the proposal in the table below). Without that rule, a per-node policy has no
   reliable trigger.
 - **The next candidates the measurement points to** (AGENT_WORKFLOW section 3, "a stop ends the design, not the search"):
 
   | candidate | what it fixes | bound | state |
   |---|---|---|---|
   | #1805 owner item 2: an input whose snapped copy has new contacts is used unsnapped | the only defect in this set caused by inter-step rounding | the rotated S2 grid chain: 8 non-solid steps and a failure at step 15 of 65, all from the snap | decided; being implemented (items 2 and 3, 2026-12-06) |
-  | #1804 study: a repair rule for a false contact between two distinct exact points (as `SharedPositionsTouch = false`) | the main regression of exact chaining; 6 of 90 rotations of the case | 6.7 % of that case. A corpus bound is the first step of the study | #1804 closed 2026-11-30 as a documented limit (guide caveat: #1910); the owner decided a study of the rule first, with the rule only after the owner's OK on it. The study is not started: there is no issue, OPEN_TOPICS row or roadmap entry for it |
-  | #2145 diagnosis | single-operation limit (offset construction vs d) | unknown until diagnosed; may be a documented limit (square roots) | open issue |
+  | a repair rule for a false contact between two distinct exact points (as `SharedPositionsTouch = false`): **this spike's proposal** | the main regression of exact chaining (#1804); 6 of 90 rotations of the case | 6.7 % of that case. A corpus bound is the first step of a study | #1804 is a documented limit with a workaround (closed as not planned 2026-11-30, [comment](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1804#issuecomment-7289063780)). An earlier comment of 2026-11-29 under "Owner decision" ([link](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1804#issuecomment-7261072958)) listed such a study; the closure does not carry it, and nothing tracks it. Owner's call |
   | stage 1c, the cull by the expression | the lazy chain's tail (iud k = 2 up to 68×) | stage 0 section 8 | parked |
 
 - **Re-open trigger for C:** a consumer that needs exact intermediates without knowing the next operation (interactive
