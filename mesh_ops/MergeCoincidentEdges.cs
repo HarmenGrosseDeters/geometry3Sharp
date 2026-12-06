@@ -216,7 +216,7 @@ namespace gs
 			}
 
 			double distQuantum = (absDist > 0 && MathUtil.IsFinite(absDist)) ? DistanceTieFraction * absDist : 0;
-			HashSet<long> seen = new HashSet<long>();
+			HashSet<long> seen = new HashSet<long>(EdgeKeyComparer.Instance);
 			List<EdgePair> pairs = new List<EdgePair>();
 			Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
 			Vector3d c = Vector3d.Zero, d = Vector3d.Zero;

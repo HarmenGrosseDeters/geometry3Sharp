@@ -1610,7 +1610,7 @@ namespace g3
 
         sealed class DirectedEdgeBag
         {
-            public readonly Dictionary<long, int> Counts = new Dictionary<long, int>();
+            public readonly Dictionary<long, int> Counts = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             public readonly List<long> Keys = new List<long>();
             public int Count => Counts.Count;
 
@@ -1632,7 +1632,7 @@ namespace g3
             public List<long> ExtractSortedActiveEdges(out Dictionary<long, int> rem)
             {
                 var sorted = new List<long>(Counts.Count);
-                rem = new Dictionary<long, int>(Counts.Count);
+                rem = new Dictionary<long, int>(Counts.Count, EdgeKeyComparer.Instance);
                 for (int i = 0; i < Keys.Count; ++i) {
                     long k = Keys[i];
                     if (Counts.TryGetValue(k, out int c) && c > 0 && !rem.ContainsKey(k)) {
@@ -1794,7 +1794,7 @@ namespace g3
 
             // Compute net in-degree minus out-degree at each on-plane vertex in negEdges.
             var deltaNeg = new Dictionary<int, int>(onPlane.Count);
-            var visitedNegKeys = new HashSet<long>();
+            var visitedNegKeys = new HashSet<long>(EdgeKeyComparer.Instance);
             for (int ki = 0; ki < negEdges.Keys.Count; ++ki) {
                 long ek = negEdges.Keys[ki];
                 if (!visitedNegKeys.Add(ek)) continue;
@@ -1858,7 +1858,7 @@ namespace g3
             if (onPlane.Count <= 2) return;
             List<long> splitKeys = null;
             List<int> splitCounts = null;
-            var seen = new HashSet<long>();
+            var seen = new HashSet<long>(EdgeKeyComparer.Instance);
             for (int ki = 0; ki < edges.Keys.Count; ++ki) {
                 long key = edges.Keys[ki];
                 if (!seen.Add(key)) continue;
@@ -2607,7 +2607,7 @@ namespace g3
 
                 // Group incident faces per undirected cell edge; pair manifold (deg 2) directly and
                 // radially pair non-manifold edges (deg > 2) using exact BigInteger angular order around +E.
-                var edgeFaces = new Dictionary<long, List<EdgeIncidentFace>>();
+                var edgeFaces = new Dictionary<long, List<EdgeIncidentFace>>(EdgeKeyComparer.Instance);
                 var edgeKeys = new List<long>();
                 for (int i = 0; i < nf; ++i) {
                     WorkFace f = st.Faces[flist[i]];

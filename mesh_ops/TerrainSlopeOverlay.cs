@@ -709,6 +709,7 @@ namespace gs
             }
         }
 
+        [LongKeyDefaultHash("keys are scalar A/B vertex ids, whose default hashes are already distinct (ContouringQualityLongHashTests)")]
         readonly Dictionary<long, int> containerOf = new Dictionary<long, int>();
 
         double terrain_z_at_a_vertex(long k)

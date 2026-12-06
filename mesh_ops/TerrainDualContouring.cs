@@ -839,7 +839,7 @@ namespace gs
                 if (leafVertex[li] >= 0) vertexLeaf[leafVertex[li]] = li;
 
             // corners of the leaves (finest-lattice points), each once
-            HashSet<long> corners = new HashSet<long>();
+            HashSet<long> corners = new HashSet<long>(EdgeKeyComparer.Instance);
             List<Vector2i> cornerList = new List<Vector2i>();
             foreach (Leaf leaf in leaves) {
                 if (leaf.Alive == false) continue;

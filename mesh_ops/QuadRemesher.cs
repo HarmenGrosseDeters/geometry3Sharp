@@ -905,10 +905,10 @@ namespace gs
             var result = new List<Tuple<int, int>>();
             var vs = vertices.Distinct().OrderBy(x => x).ToList();
             if (vs.Count == 0 || vs.Count > SurfaceMaxCrossingVertices) return result;
-            var edges = new List<Tuple<int, int>>(); var seen = new HashSet<long>();
+            var edges = new List<Tuple<int, int>>(); var seen = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (int v in vs) foreach (int w in g.Adj[v]) { int a = Math.Min(v, w), b = Math.Max(v, w); if (seen.Add(((long)a << 32) | (uint)b)) edges.Add(Tuple.Create(a, b)); }
             var len = edges.Select(e => (g.Pos[e.Item1] - g.Pos[e.Item2]).Length).ToList();
-            var chart = new Dictionary<long, Vector2d>();      // (a, x) -> the vector from a to x in the chart of a
+            var chart = new Dictionary<long, Vector2d>(EdgeKeyComparer.Instance);      // (a, x) -> the vector from a to x in the chart of a
             var start = new Dictionary<int, int>();
             Vector2d Vec(int a, int x)
             {
@@ -1042,7 +1042,7 @@ namespace gs
         /// <summary> the number of edges that belong to one face only </summary>
         internal static int BoundaryEdgeCount(DPolyMesh m)
         {
-            var count = new Dictionary<long, int>();
+            var count = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             for (int f = 0; f < m.FaceCount; ++f) {
                 int a = m.FaceOffsets[f], b = m.FaceOffsets[f + 1];
                 for (int i = a; i < b; ++i) {
@@ -1183,7 +1183,7 @@ namespace gs
             int ne = ea.Count;
             if (ne < 2 || !(sumLen > 0)) return 0;
             double cell = 2 * sumLen / ne;
-            var cells = new Dictionary<long, List<int>>();
+            var cells = new Dictionary<long, List<int>>(EdgeKeyComparer.Instance);
             for (int e = 0; e < ne; ++e) {
                 Vector3d p = g.Pos[ea[e]], q = g.Pos[eb[e]];
                 double pad = CrossingDistance * (p - q).Length;       // the other edge's crossing point can be that far from this one (EdgesCross), in any direction
@@ -1198,7 +1198,7 @@ namespace gs
                 }
             }
             var remove = new HashSet<int>();
-            var tested = new HashSet<long>();
+            var tested = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (var kv in cells) {
                 List<int> l = kv.Value;
                 for (int i = 0; i < l.Count; ++i)
@@ -1271,7 +1271,7 @@ namespace gs
             readonly List<double> chainLength = new List<double>();
             readonly List<bool> chainClosed = new List<bool>();
             readonly List<Vector3d> corners = new List<Vector3d>();
-            readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>();
+            readonly Dictionary<long, List<int>> cells = new Dictionary<long, List<int>>(EdgeKeyComparer.Instance);
             readonly double s, cell;
 
             public int Count { get { return A.Count; } }
@@ -1668,12 +1668,12 @@ namespace gs
                 for (int i = 0; i < fs.Count; ++i) {
                     int r = Find(parent, i), n;
                     if (!number.TryGetValue(r, out n)) { n = number.Count; number[r] = n; }
-                    if (n > 0) { if (fanOf == null) fanOf = new Dictionary<long, int>(); fanOf[(long)fs[i] * nv + v] = n; }
+                    if (n > 0) { if (fanOf == null) fanOf = new Dictionary<long, int>(EdgeKeyComparer.Instance); fanOf[(long)fs[i] * nv + v] = n; }
                 }
             }
             int[] remap = new int[nv];
             for (int k = 0; k < nv; ++k) remap[k] = -1;
-            var copies = fanOf == null ? null : new Dictionary<long, int>();      // (vertex, fan) -> mesh vertex
+            var copies = fanOf == null ? null : new Dictionary<long, int>(EdgeKeyComparer.Instance);      // (vertex, fan) -> mesh vertex
             var buf = new List<int>();
             foreach (int f in kept) {
                 int[] fv = loops[f];
