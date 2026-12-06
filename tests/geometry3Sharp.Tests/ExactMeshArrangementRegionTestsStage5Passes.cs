@@ -718,8 +718,10 @@ namespace geometry3Sharp.Tests
                 arr1024.Compute();
                 long alloc1024 = GC.GetAllocatedBytesForCurrentThread() - before1024;
 
-                Assert.True(arr512.UsedLinearCoplanarPairs);
-                Assert.True(arr1024.UsedLinearCoplanarPairs);
+                Assert.False(arr512.UsedLinearCoplanarPairs);
+                Assert.False(arr1024.UsedLinearCoplanarPairs);
+                Assert.Equal(512, arr512.Stage5MeshesSkippedIsolated);
+                Assert.Equal(1024, arr1024.Stage5MeshesSkippedIsolated);
                 Assert.False(arr1024.HasActiveCoplanarPlanes);
                 Assert.Equal(0, arr1024.CandidatePairs);
                 Assert.Equal(0, arr1024.SelfIntersectingPairs);
@@ -728,8 +730,8 @@ namespace geometry3Sharp.Tests
                 double growth = (double)alloc1024 / alloc512;
                 Assert.True(growth < 2.5,
                     $"Expected near-linear allocation growth alloc(1024)/alloc(512) < 2.5, got {growth:F2} ({alloc512 / (1024.0 * 1024.0):F2} -> {alloc1024 / (1024.0 * 1024.0):F2} MiB)");
-                Assert.True(alloc1024 < 28L * 1024 * 1024,
-                    $"Expected sparse per-plane allocation < 28 MiB for 1024 disjoint sheets, got {alloc1024 / (1024.0 * 1024.0):F2} MiB");
+                Assert.True(alloc1024 < 10L * 1024 * 1024,
+                    $"Expected isolated pre-filter allocation < 10 MiB for 1024 disjoint sheets, got {alloc1024 / (1024.0 * 1024.0):F2} MiB");
             } finally {
                 gParallel.SerialOnThisThread = prevSerial;
             }
