@@ -3936,6 +3936,9 @@ namespace g3
                             if (!(disc >= 0)) continue;
                             double sd = Math.Sqrt(disc);
                             double s1 = -bDot - sd, s2 = -bDot + sd;
+                            // Fast-path skip of the short petal arc on the non-t side of pq: any point on that arc sees pq under
+                            // pi - theta > 90°, so min(|ip - p|, |ip - q|) <= |pq| / (2 cos(theta / 2)) < |pq| / sqrt(2) < floor
+                            // (BestCandidate's floor is >= 1.3066 |pq| even under the 45° cap), so BestCandidate would reject it anyway.
                             if (s1 > 0 && s1 < segLen) { var ip = p0 + d * s1; if ((ip - m).Dot(dir) > 0) candidates.Add(Out(ip)); }
                             if (s2 > 0 && s2 < segLen) { var ip = p0 + d * s2; if ((ip - m).Dot(dir) > 0) candidates.Add(Out(ip)); }
                         }
