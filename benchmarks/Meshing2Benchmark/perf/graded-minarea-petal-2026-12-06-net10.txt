@@ -1,12 +1,12 @@
-# Before vs after: smallest-area-first queue ordering + expanded petal boundary candidates
+# Option off vs on: QualityMesh2.GradedMinAreaFirst (smallest-area-first queue + expanded petal boundary candidates)
 # (5 arc points per side + normalized Voronoi-edge/petal-circle intersections)
-# gated on pure angle-bound grading off the snap grid (bestCandidate && !hasSizeBound && !hasMax && grid == null)
+# gated on pure angle-bound grading off the snap grid (options.GradedMinAreaFirst && bestCandidate && !hasSizeBound && !hasMax && grid == null)
 #
-# Date:   2026-12-06
-# Target: net10.0 Release (Linux x64)
-# Before: origin/master e2e6509d (incl. PR #2187 45-deg halfCot cap and PR #2182 sift push + Delaunay pocket)
-# After:  feat/refinement-minarea-queue (smallest-area-first heap key + expanded petal candidates merged with e2e6509d)
-# Method: interleaved BEFORE/AFTER runs on the same machine; median ms across rounds (commands listed under each block)
+# Date:       2026-12-06
+# Target:     net10.0 Release (Linux x64)
+# Option off: GradedMinAreaFirst = false (default; bit-identical to origin/master e2e6509d incl. PR #2187 and PR #2182)
+# Option on:  GradedMinAreaFirst = true (smallest-area-first heap key + expanded petal candidates)
+# Method:     interleaved OFF/ON runs on the same machine; median ms across rounds (commands listed under each block)
 
 === angles conforming (default 56 rows) (interleaved x3) ===
   cmd: Meshing2Benchmark angles --repeats 1

@@ -163,6 +163,21 @@ namespace g3
         /// </summary>
         public int CoarseningMaxThreads;
 
+        /// <summary>
+        /// Opt-in smallest-area-first refinement queue and expanded petal boundary search for pure angle-bound grading
+        /// (default <c>false</c>: off, keeping the default output bit-identical to worst-angle-first refinement).
+        /// Applies only when <see cref="MinAngle"/> &gt; 0 and no size bound (<see cref="MaxArea"/>, <see cref="SizeFunction"/>,
+        /// per-region or per-triangle area bound), <see cref="MaxAngle"/> (&lt; 180), or snap grid (<see cref="SnapTolerance"/>,
+        /// <see cref="OutputDecimalPlaces"/>) is active; ignored otherwise. When active, poor-angle triangles split smallest-area
+        /// first using a scale-invariant normalized exponent key, and <c>PetalCandidates</c> adds 5 arc points per side plus
+        /// Voronoi-edge/petal-circle intersections while strictly preserving the <c>BestCandidate</c> insertion-radius floor
+        /// (docs/design/MESHING2D_GRADING.md, section 7). Trade-off: cuts triangle counts on most graded inputs (−21 % on the
+        /// <c>angles</c> suite, −4.5 to −11.7 % across 83 corpus inputs), while a few inputs grow slightly (e.g., <c>f-37</c>
+        /// 100 001 → 100 005) and corpus median runtime increases 4–16 % outside <c>angles</c>. Deterministic and <c>2^k</c>
+        /// scale-invariant.
+        /// </summary>
+        public bool GradedMinAreaFirst;
+
         /// <exception cref="ArgumentException">An option or the input is invalid (an angle outside [0, 60), a non-positive area, an invalid WedgeTolerance, or conflicting SnapTolerance / OutputDecimalPlaces).</exception>
         /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>, or <see cref="SmoothingPasses"/>, <see cref="CoarseningRounds"/> or <see cref="CoarseningMaxThreads"/> is negative.</exception>
         public ConstrainedTriangulation2Result Compute(ConstrainedMesh2Input input, CancellationToken cancellationToken = default(CancellationToken))
@@ -614,13 +629,14 @@ namespace g3
 
             /// <summary>
             /// The queue of triangles to look at. When an angle bound is active, triangles below the bound are ordered in a binary heap
-            /// (others follow in FIFO order): in pure angle-bound grading off the snap grid (<see cref="smallAreaFirst"/>), by smallest
-            /// triangle area first using the scale-invariant normalized representation <c>(2 * ex + ea, ScaleB(a, -ea))</c> so scaling
-            /// by <c>2^k</c> (including <c>2^-500</c> and <c>2^200</c>) preserves the heap order bit for bit without overflow or underflow;
-            /// when a size bound or snap grid is active, by smallest <see cref="MinSin2"/> first. Ties break by queue sequence, so the
-            /// order is deterministic. Processing smaller poor-angle triangles first expands outward from fine input features before
-            /// coarser outer triangles are split, reducing Steiner points without altering any insertion-radius termination bound
-            /// (MESHING2D_GRADING.md section 7). An entry may be stale; the main loop judges the triangle as it is when dequeued.
+            /// (others follow in FIFO order): by smallest <see cref="MinSin2"/> first by default, or by smallest triangle area first
+            /// when opt-in <see cref="QualityMesh2.GradedMinAreaFirst"/> is enabled for pure angle-bound grading off the snap grid
+            /// (<see cref="smallAreaFirst"/>), using the scale-invariant normalized representation <c>(2 * ex + ea, ScaleB(a, -ea))</c>
+            /// so scaling by <c>2^k</c> (including <c>2^-500</c> and <c>2^200</c>) preserves the heap order bit for bit without
+            /// overflow or underflow. Ties break by queue sequence, so the order is deterministic. Processing smaller poor-angle
+            /// triangles first expands outward from fine input features before coarser outer triangles are split, reducing Steiner
+            /// points without altering any insertion-radius termination bound (MESHING2D_GRADING.md section 7). An entry may be stale;
+            /// the main loop judges the triangle as it is when dequeued.
             /// </summary>
             internal sealed class TriangleQueue
             {
@@ -891,7 +907,7 @@ namespace g3
                 anyLocked = false;
                 for (int si = 0; si < b.sources.Count; ++si) if (b.sources[si].Locked) { anyLocked = true; break; }
                 hasSizeBound = options.MaxArea != null || options.SizeFunction != null || triangleAreas != null || HasRegionArea();
-                bool gradedNoSize = bestCandidate && !hasSizeBound && !hasMax && grid == null;
+                bool gradedNoSize = options.GradedMinAreaFirst && bestCandidate && !hasSizeBound && !hasMax && grid == null;
                 smallAreaFirst = SmallAreaFirstForBenchmarks ?? gradedNoSize;
                 expandedPetal = ExpandedPetalForBenchmarks ?? gradedNoSize;
                 int segmentCount = (b.input.Segments?.Count ?? 0);
@@ -4132,8 +4148,9 @@ namespace g3
             /// - the circumcentres (Voronoi vertices) of the triangles reached from t across unconstrained edges whose circumdisks meet the
             ///   petal, at most <see cref="PetalSearch"/> of them, that lie inside it;
             /// - points of its boundary arc: the far end and <see cref="PetalArcPoints"/> (3) on each side, or <see cref="ExpandedPetalArcPoints"/> (5)
-            ///   when <see cref="expandedPetal"/> is active (pure angle-bound grading off the snap grid), by the half-angle parameter
-            ///   s = tan(psi / 2) of the angle psi from the bisector at the petal's centre, spaced quadratically (rational in s, no trig);
+            ///   when <see cref="expandedPetal"/> is active (opt-in <see cref="QualityMesh2.GradedMinAreaFirst"/> for pure angle-bound
+            ///   grading off the snap grid), by the half-angle parameter s = tan(psi / 2) of the angle psi from the bisector at the petal's
+            ///   centre, spaced quadratically (rational in s, no trig);
             /// - when <see cref="expandedPetal"/> is active, the intersections of Voronoi edges incident to those reached triangles with the
             ///   petal circle boundary (on t's side of pq), computed in normalized direction coordinates so distant circumcentres neither
             ///   overflow nor lose <c>2^k</c> bit identity.
