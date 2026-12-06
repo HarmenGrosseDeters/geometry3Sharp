@@ -1174,6 +1174,8 @@ namespace gs
             int round = Math.Max(1, samples / 32);
             double pLow = 0, pHigh = 1;
             ulong[] packedOrder = null;
+            bool strataPilotChecked = false;
+            double strataPilotRate = 0;
             while (samples > 0) {
                 int end = Math.Min(samples, done + round);
                 for (int k = done; k < end; ++k)        // same sequence as VolumeIoU (on the region path)
@@ -1206,6 +1208,24 @@ namespace gs
                     break;
                 if (decidable && (pHigh < maxShare || pLow > maxShare))
                     break;
+                // Above MaxSampledComponents (WholeBox): if round 1 did not already decide, test the strata's pilot before
+                // spending the remaining ~97% of uniform whole-box samples on empty space (#2142). Dense scenes that decide
+                // in round 1 never build strata; sparse scenes switch immediately once strata hit the input solid more often.
+                if (!strataPilotChecked && cells == null && region != null && region.WholeBox && samples > SampleStrata.PilotSamples) {
+                    strataPilotChecked = true;
+                    SampleStrata strata = region.Strata;
+                    if (strata != null) {
+                        strataPilotRate = strata.PilotHitRate(referenceInside, seed);
+                        if (strataPilotRate > (double)inputSolid / done) {
+                            if (stats != null) {
+                                stats.Samples = done;
+                                stats.MortonSortedSamples = sortSamples ? done : 0;
+                                stats.UnionSamples = union;
+                            }
+                            return strata.VolumeIoUAtLeast(referenceInside, resultInside, minIoU, out iou, samples, seed, z, stats, pilotAlreadyPassed: true);
+                        }
+                    }
+                }
             }
             if (stats != null) {
                 stats.Samples = done;
@@ -1217,16 +1237,24 @@ namespace gs
             if (inputSolid == 0 && knownInput == 0) {
                 // (no sample in the input's solid: the strata, as in volume_iou, #1985)
                 SampleStrata strata = cells == null ? region?.Strata : null;
-                if (strata != null)
+                if (strata != null) {
+                    if (strataPilotChecked && !(strataPilotRate > 0)) {
+                        iou = double.NaN;
+                        return true;
+                    }
                     return strata.VolumeIoUAtLeast(referenceInside, resultInside, minIoU, out iou, samples, seed, z, stats);
+                }
                 iou = double.NaN;       // no reference solid (eg a single open sheet): not defined
                 return true;
             }
             if (cells == null) {
                 // (all the samples were used and the region's hits are fewer per sample than the strata's: they decide, as in volume_iou, #2005)
                 SampleStrata moreHits = done == samples ? region?.Strata : null;
-                if (moreHits != null && moreHits.PilotHitRate(referenceInside, seed) > (double)inputSolid / done)
-                    return moreHits.VolumeIoUAtLeast(referenceInside, resultInside, minIoU, out iou, samples, seed, z, stats);
+                if (moreHits != null) {
+                    double pilotRate = strataPilotChecked ? strataPilotRate : moreHits.PilotHitRate(referenceInside, seed);
+                    if (pilotRate > (double)inputSolid / done)
+                        return moreHits.VolumeIoUAtLeast(referenceInside, resultInside, minIoU, out iou, samples, seed, z, stats, pilotAlreadyPassed: true);
+                }
                 iou = (double)both / (both + onlyOne);
             } else
                 iou = (Kb + (done > 0 ? S * both / done : 0)) / (K + (done > 0 ? S * (both + onlyOne) / done : 0));
@@ -1278,6 +1306,7 @@ namespace gs
             // rest of the region's points nor the result's test on them is evaluated)
             SampleStrata strata = region.Strata;
             int pilot = strata == null ? 0 : Math.Min(samples, SampleStrata.PilotSamples);
+            double strataPilotRate = -1;
             if (pilot > 0) {
                 classify_reference(referenceInside, pts, cls, 0, pilot, serial);
                 int pilotHits = 0;
@@ -1286,8 +1315,9 @@ namespace gs
                 // the strata sample the cells at the components: where they hit the reference's solid more often per sample than the region did (#2005: a few hits
                 // in a region far larger than the parts see a lost part by chance, 100 boxes and a far sheet read IoU 1 with a tenth of them missing; the solid may be
                 // too small a share of the region to be hit at all, parts far apart, #1985). Both are unbiased; the one that puts more samples in the solid decides
-                if (strata.PilotHitRate(referenceInside, seed) > (double)pilotHits / pilot)
-                    return strata.VolumeIoU(referenceInside, resultInside, out missing, out extra, samples, seed, serial);
+                strataPilotRate = strata.PilotHitRate(referenceInside, seed);
+                if (strataPilotRate > (double)pilotHits / pilot)
+                    return strata.VolumeIoU(referenceInside, resultInside, out missing, out extra, samples, seed, serial, pilotAlreadyPassed: true);
             }
             classify_reference(referenceInside, pts, cls, pilot, samples, serial);
             int inputSolid = 0;
@@ -1295,8 +1325,11 @@ namespace gs
                 inputSolid += c;
             if (inputSolid == 0) {
                 // no sample in the reference's solid: the strata (NaN if they find none either, eg a single open sheet: not defined)
-                if (strata != null)
+                if (strata != null) {
+                    if (strataPilotRate == 0)
+                        return double.NaN;
                     return strata.VolumeIoU(referenceInside, resultInside, out missing, out extra, samples, seed, serial);
+                }
                 return double.NaN;
             }
             Vector3d[] known = resultCache != null && resultCache.Points != null && resultCache.Points.Length == samples ? resultCache.Points : null;

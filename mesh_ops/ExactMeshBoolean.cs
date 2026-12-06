@@ -933,9 +933,39 @@ namespace g3
         internal bool RegionClipping = true;
 
         // the arrangement of Compute() with this instance's settings (also the one-mesh arrangement of nest_input)
+        /// <summary>
+        /// internal: per input mesh (null: none; set by SolidBooleanPipeline from SelfIntersectionCertificate before Compute) whether the
+        /// mesh is certified to have no self-intersections, so that the arrangement does not look for the pairs of its triangles with
+        /// each other (#2273). Only an input that reaches the arrangement as the given object is skipped (not a prepared copy)
+        /// </summary>
+        internal bool[] CertifiedInputs;
+
+        // the mesh the caller gave as input i (Meshes, or MeshA and MeshB)
+        DMesh3 given_input(int i)
+        {
+            if (Meshes != null)
+                return i < Meshes.Count ? Meshes[i] : null;
+            return i == 0 ? MeshA : (i == 1 ? MeshB : null);
+        }
+
+        bool[] skip_self_pairs_of(List<DMesh3> inputs)
+        {
+            if (CertifiedInputs == null)
+                return null;
+            bool[] skip = null;
+            for (int i = 0; i < inputs.Count && i < CertifiedInputs.Length; ++i)
+                if (CertifiedInputs[i] && (object)inputs[i] == (object)given_input(i)) {
+                    if (skip == null)
+                        skip = new bool[inputs.Count];
+                    skip[i] = true;
+                }
+            return skip;
+        }
+
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
-            return new ExactMeshArrangement(inputs) { SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
+            return new ExactMeshArrangement(inputs) {
+                SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs,
@@ -1126,6 +1156,7 @@ namespace g3
             foreach (var kv in arr.PhaseAllocatedBytes)
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
+            Counts["self_join_skipped"] = arr.SkippedSelfJoins;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
             Counts["intersecting_pairs"] = arr.IntersectingPairs;

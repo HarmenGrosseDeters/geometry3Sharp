@@ -383,6 +383,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, HoleFillExample.Run(mesh));
             Assert.True(mesh.IsClosed());
             Assert.True(mesh.CheckValidity(false, FailMode.ReturnOnly));
+
+            // Curved sphere-cap hole filled via HoleFillExample.RunBiharmonic
+            DMesh3 cap = Sphere(1, Vector3d.Zero, 16);
+            foreach (int t in cap.TriangleIndices().ToList())
+                if (cap.GetTriCentroid(t).Normalized.z > 0.75)
+                    cap.RemoveTriangle(t, true, false);
+            Assert.Equal(1, new MeshBoundaryLoops(cap).Count);
+
+            Assert.Equal(0, HoleFillExample.RunBiharmonic(cap));
+            Assert.True(cap.IsClosed());
+            Assert.True(cap.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(cap));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(cap));
+            Assert.All(cap.VertexIndices(), v => Assert.InRange(cap.GetVertex(v).Length, 0.96, 1.04));
         }
 
         [Fact]
