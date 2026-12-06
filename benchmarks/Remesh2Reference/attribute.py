@@ -38,12 +38,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dll", required=True); ap.add_argument("--meshes", required=True); ap.add_argument("--selection", required=True)
     ap.add_argument("--work", required=True); ap.add_argument("--out", required=True)
-    ap.add_argument("--only", default=""); ap.add_argument("--variants", default=",".join(VARIANTS)); ap.add_argument("--timeout", type=int, default=900)
+    ap.add_argument("--only", default=""); ap.add_argument("--inv", action="store_true", help="also time RejectInvertingPasses on and off"); ap.add_argument("--variants", default=",".join(VARIANTS)); ap.add_argument("--timeout", type=int, default=900)
     a = ap.parse_args()
     os.makedirs(a.work, exist_ok=True); os.makedirs(a.out, exist_ok=True)
     dn = ["dotnet", a.dll]
     files = {os.path.splitext(f)[0]: f for f in os.listdir(a.meshes)}
-    rows = []
+    rows = []; inv_rows = []
     out = open(os.path.join(a.out, "attribution.jsonl"), "w")
     for r in csv.DictReader(open(a.selection)):
         fid = r["file_id"]
@@ -60,15 +60,25 @@ def main():
                 j["file"] = fid
                 out.write(json.dumps(j) + "\n"); out.flush()
                 if "ops" in j: rows.append(j)
+        if a.inv:
+            # the share of RejectInvertingPasses: the time of the passes with it on against off, no counters, minimum of 3 runs (1 for safe: 10 to 20 s each)
+            for factor in ("1", "2"):
+                for on, off, reps in (("default", "inv_off", 3), ("safe", "safe+inv_off", 1)):
+                    t = {}
+                    for v in (on, off):
+                        j = run(dn + ["timeit", inp, v, factor, str(reps)], a.timeout)
+                        t[v] = j["min_ms"] if j else None
+                    rec = {"file": fid, "factor": float(factor), "on": on, "off": off, "on_ms": t[on], "off_ms": t[off]}
+                    out.write(json.dumps(rec) + "\n"); out.flush(); inv_rows.append(rec)
         os.remove(inp)
     out.close()
-    analyse(rows, os.path.join(a.out, "attribution.md"))
+    analyse(rows, os.path.join(a.out, "attribution.md"), inv_rows)
 
 def med(x):
     x = [v for v in x if v is not None]
     return statistics.median(x) if x else float("nan")
 
-def analyse(rows, path):
+def analyse(rows, path, inv_rows=()):
     L = ["# Remesh 2.0 step 1a: where the slivers appear", "",
          "Per variant (20 passes, 20 Thingi10K meshes): medians over the meshes of p01 (degrees), triangles below 0.5 and below 5 degrees, time; clean = "
          "`NotCleanReasons` empty; created / removed = triangles below 5 degrees created and removed by each phase of the passes (edge operations, smoothing, "
@@ -87,6 +97,17 @@ def analyse(rows, path):
             L.append(f"| {v} | {len(rs)} | {sum(1 for r in rs if r['not_clean'] == '')} | {med([r['p01'] for r in rs]):.2f} | {med([r['below05'] for r in rs]):.0f} | "
                      f"{med([r['below5'] for r in rs]):.0f} | {med([r['ms'] for r in rs]) / 1000:.2f} | {cr[0]:.0f} / {cr[1]:.0f} / {cr[2]:.0f} | {rm[0]:.0f} / {rm[1]:.0f} / {rm[2]:.0f} | "
                      f"{ops[0]:.0f} / {ops[1]:.0f} / {ops[2]:.0f} |")
+        L.append("")
+    if inv_rows:
+        L += ["## Share of RejectInvertingPasses in the time of the 20 passes", "",
+              "Time with the guard on against off (no counters; minimum of 3 runs, 1 for the safe path): share = 1 - off / on, per mesh; median over the meshes (min to max).", "",
+              "| path | target | share of the time | median time on (s) |", "|---|---|---|---|"]
+        for on in ("default", "safe"):
+            for factor in (1.0, 2.0):
+                rs = [r for r in inv_rows if r["on"] == on and r["factor"] == factor and r["on_ms"] and r["off_ms"]]
+                if rs:
+                    sh = [1 - r["off_ms"] / r["on_ms"] for r in rs]
+                    L.append(f"| {on} | {factor:g} x | {100 * med(sh):.1f} % ({100 * min(sh):.1f} to {100 * max(sh):.1f}) | {med([r['on_ms'] for r in rs]) / 1000:.2f} |")
         L.append("")
     open(path, "w").write("\n".join(L) + "\n")
     print("\n".join(L))
