@@ -200,7 +200,7 @@ namespace g3 {
         /// are never released. (2) A curve edge between two such corners that is shorter than MinEdgeLength can be collapsed onto the
         /// corner with the larger turn at the target scale (the smaller vertex id on a tie); the collapse must pass every other
         /// guard (a lost constrained side edge, normal flips, MinTriangleQuality, PreventSelfIntersections, MaxDeviation). Without
-        /// it, a pinned vertex next to a pinned vertex keeps a short edge for ever, with a needle triangle on it. Off, the
+        /// it, a pinned vertex next to a pinned vertex keeps a short edge for ever, with a needle triangle on it. The corners are judged once, at the first pass, for the target length then (corners recorded later, or a later change of the target, are not judged), and not at all with TargetEdgeLengthF set (the scale is the global one; the corners stay pinned and no pair collapses). A feature on the curve smaller than a fraction of the target length (a spike of a quarter of it) is no corner at this scale and is smoothed away; set MaxDeviation to bound that. Off, the
         /// behaviour is exactly that of the Remesher without this option.
         /// </summary>
         public bool ScaleAwareCorners = false;
@@ -267,7 +267,7 @@ namespace g3 {
         // ScaleAwareCorners (1): release the corners that turn by at most the corner angle at the target scale (once per constraints object)
         void release_scale_corners()
         {
-            if (ScaleAwareCorners == false || constraints == null || ReferenceEquals(scaleCornersDone, constraints))
+            if (ScaleAwareCorners == false || TargetEdgeLengthF != null || constraints == null || ReferenceEquals(scaleCornersDone, constraints))
                 return;
             scaleCornersDone = constraints;
             double len = scale_corner_length();
@@ -304,7 +304,7 @@ namespace g3 {
         protected bool can_collapse_corner_pair(int eid, int a, int b, int c, int d, int tc, int td, out int collapse_to)
         {
             collapse_to = -1;
-            if (constraints == null || constraints.IsCurveCorner(a) == false || constraints.IsCurveCorner(b) == false)
+            if (TargetEdgeLengthF != null || constraints == null || constraints.IsCurveCorner(a) == false || constraints.IsCurveCorner(b) == false)
                 return false;
             if (constraints.GetEdgeConstraint(eid).Target == null)
                 return false;

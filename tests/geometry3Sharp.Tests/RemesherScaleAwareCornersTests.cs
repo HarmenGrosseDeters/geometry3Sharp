@@ -192,6 +192,18 @@ namespace geometry3Sharp.Tests
             Assert.Contains(mesh.VertexIndices(), v => mesh.GetVertex(v) == at);
         }
 
+        [Fact]
+        public void LocalSizingField_KeepsTheCornersPinned()
+        {
+            // the scale is the global target: with TargetEdgeLengthF set nothing is released and no pair collapses (the result is that of the option off)
+            DMesh3 input = Input();
+            var r = new Remesher(new DMesh3(input)) { TargetEdgeLengthF = p => 5 * MeanEdge(input) };
+            Setup(r, input, Edge(input), true, false);
+            r.TargetEdgeLengthF = p => Edge(input);
+            for (int k = 0; k < 3; ++k) r.BasicRemeshPass();
+            Assert.Equal(0, r.CornersReleased);
+        }
+
         // ---- two pinned neighbours below the collapse length ----
 
         // a square sheet (n x n quads of size 1 / n) whose corner (0, 0) is cut into two corners A = (0, c1), B = (c2, 0): the boundary turns by
