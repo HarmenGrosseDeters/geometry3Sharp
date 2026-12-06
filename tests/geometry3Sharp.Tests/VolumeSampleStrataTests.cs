@@ -361,6 +361,53 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(emptyIoU));
             Assert.Equal(20000, emptyStats.Samples);
             Assert.Equal(20000 + SampleStrata.PilotSamples, emptyCalls);
+
+            // 4. Boundary samples == PilotSamples (4096): early pilot does not run; post-loop inputSolid==0 still falls back to strata (kills > vs >= and removing strataPilotChecked).
+            int exactPilotCalls = 0;
+            Func<Vector3d, bool> exactPilotRef = p => { System.Threading.Interlocked.Increment(ref exactPilotCalls); return st.InCore(p); };
+            var exactPilotStats = new MeshRepairMetrics.VolumeCheckStats();
+            bool exactPilotOk = MeshRepairMetrics.volume_iou_at_least(exactPilotRef, new MeshRepairMetrics.SampleRegion(box) { StrataSource = () => st, WholeBox = true },
+                null, halfCore, 0.99, out double exactPilotIoU, SampleStrata.PilotSamples, 1, 4, exactPilotStats, false);
+            Assert.False(exactPilotOk);
+            Assert.InRange(exactPilotIoU, 0.3, 0.7);
+            Assert.True(exactPilotStats.Samples > SampleStrata.PilotSamples, "samples " + exactPilotStats.Samples);
+
+            // 5. WholeBox = false (<= 64 components): does not switch early at round 1; runs all region samples and uses post-loop moreHits with a single pilot.
+            int nonWholeCalls = 0;
+            Func<Vector3d, bool> nonWholeRef = p => { System.Threading.Interlocked.Increment(ref nonWholeCalls); return st.InCore(p) || p.x < -19.5; };
+            var nonWholeStats = new MeshRepairMetrics.VolumeCheckStats();
+            bool nonWholeOk = MeshRepairMetrics.volume_iou_at_least(nonWholeRef, new MeshRepairMetrics.SampleRegion(box) { StrataSource = () => st, WholeBox = false },
+                null, st.InCore, 0.0147, out double nonWholeIoU, 20000, 1, 4, nonWholeStats, false);
+            Assert.True(nonWholeStats.Samples > 20000, "WholeBox=false should not switch before done==samples, got " + nonWholeStats.Samples);
+            Assert.Equal(nonWholeStats.Samples + SampleStrata.PilotSamples, nonWholeCalls);
+            Assert.InRange(nonWholeIoU, 0.0, 0.1);
+            Assert.Equal(nonWholeIoU >= 0.0147, nonWholeOk);
+
+            // 6. Dense WholeBox deciding in round 1 never invokes StrataSource.
+            int strataBuilt = 0;
+            var round1Region = new MeshRepairMetrics.SampleRegion(box) { StrataSource = () => { strataBuilt++; return st; }, WholeBox = true };
+            var round1Stats = new MeshRepairMetrics.VolumeCheckStats();
+            bool round1Ok = MeshRepairMetrics.volume_iou_at_least(p => true, round1Region, null, p => p.x < 0, 0.99, out _, 20000, 1, 4, round1Stats, false);
+            Assert.False(round1Ok);
+            Assert.Equal(20000 / 32, round1Stats.Samples);
+            Assert.Equal(0, strataBuilt);
+
+            // 7. volume_iou pilot deduplication: single pilot on both strata-takeover and empty-reference paths.
+            int viouTakeoverCalls = 0;
+            double viouTakeover = MeshRepairMetrics.volume_iou(
+                p => { System.Threading.Interlocked.Increment(ref viouTakeoverCalls); return st.InCore(p); },
+                new MeshRepairMetrics.SampleRegion(box) { StrataSource = () => st, WholeBox = true },
+                halfCore, out _, out _, 20000, 1, false);
+            Assert.InRange(viouTakeover, 0.35, 0.65);
+            Assert.Equal(SampleStrata.PilotSamples + SampleStrata.PilotSamples + 20000, viouTakeoverCalls);
+
+            int viouEmptyCalls = 0;
+            double viouEmpty = MeshRepairMetrics.volume_iou(
+                p => { System.Threading.Interlocked.Increment(ref viouEmptyCalls); return false; },
+                new MeshRepairMetrics.SampleRegion(box) { StrataSource = () => st, WholeBox = true },
+                halfCore, out _, out _, 20000, 1, false);
+            Assert.True(double.IsNaN(viouEmpty));
+            Assert.Equal(20000 + SampleStrata.PilotSamples, viouEmptyCalls);
         }
     }
 }

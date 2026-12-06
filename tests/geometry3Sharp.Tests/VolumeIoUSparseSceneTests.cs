@@ -267,6 +267,8 @@ namespace geometry3Sharp.Tests
             Assert.False(blobOk);
             Assert.True(blobIoU > 0 && blobIoU < 0.2, "blob iou " + blobIoU);
             Assert.True(blobStats.Samples < 25000, "expected round 1 + strata early-out (< 25000), got " + blobStats.Samples);
+            Assert.Equal(100000 / 32, blobStats.MortonSortedSamples);
+            Assert.True(blobStats.UnionSamples > 0);
 
             DMesh3 scene17 = SeventeenPlates();
             var selfStats = new MeshRepairMetrics.VolumeCheckStats();

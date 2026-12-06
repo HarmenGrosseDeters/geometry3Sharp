@@ -1221,8 +1221,6 @@ namespace gs
                                 stats.Samples = done;
                                 stats.MortonSortedSamples = sortSamples ? done : 0;
                                 stats.UnionSamples = union;
-                                stats.IoULow = 1 - pHigh;
-                                stats.IoUHigh = 1 - pLow;
                             }
                             return strata.VolumeIoUAtLeast(referenceInside, resultInside, minIoU, out iou, samples, seed, z, stats, pilotAlreadyPassed: true);
                         }
@@ -1244,7 +1242,7 @@ namespace gs
                         iou = double.NaN;
                         return true;
                     }
-                    return strata.VolumeIoUAtLeast(referenceInside, resultInside, minIoU, out iou, samples, seed, z, stats, pilotAlreadyPassed: strataPilotChecked);
+                    return strata.VolumeIoUAtLeast(referenceInside, resultInside, minIoU, out iou, samples, seed, z, stats);
                 }
                 iou = double.NaN;       // no reference solid (eg a single open sheet): not defined
                 return true;
@@ -1330,7 +1328,7 @@ namespace gs
                 if (strata != null) {
                     if (strataPilotRate == 0)
                         return double.NaN;
-                    return strata.VolumeIoU(referenceInside, resultInside, out missing, out extra, samples, seed, serial, pilotAlreadyPassed: strataPilotRate > 0);
+                    return strata.VolumeIoU(referenceInside, resultInside, out missing, out extra, samples, seed, serial);
                 }
                 return double.NaN;
             }
