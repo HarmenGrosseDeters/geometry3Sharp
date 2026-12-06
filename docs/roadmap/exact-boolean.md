@@ -37,12 +37,14 @@ reasons is in #2153.
 - **Inside open PRs:** a deduplicated expression graph evaluated once per unique node in a deterministic order (#2138); the
   seam-preserving coplanar merge for `MeshMiteredOffset` (#2178, #2080 (B)).
 - **In progress (2026-12-06):** nightly fuzzing of `ToleranceBandBoolean`, the coupled escalation and, once #2139 is merged,
-  the cut-cell mesher; a design and cost-bound spike on chaining Booleans in exact coordinates (owner go/no-go on its note).
+  the cut-cell mesher.
 - **Ready:** an audit of the `ExactRational` / `BigInteger` accumulation loops for balanced pairwise sums (after #2139, after an
   upper-bound check with the cost table; its own PR with benchmark numbers).
 - **Parked:** rigid patch translation (measured on the scenes the nightly fuzzing still fails; the swept check covers every
   triangle of the patch); small-cell agglomeration in `PolyhedralMesh3` (no caller yet); Steiner-free multi-material tet
-  export (owner: tet P4(c)).
+  export (owner: tet P4(c)); chaining Booleans in exact coordinates (owner 2026-12-06: no-go for a materialized exact-mesh form,
+  [EXACT_CHAINING_SPIKE.md](../design/EXACT_CHAINING_SPIKE.md); reopen when a caller needs exact intermediates without knowing
+  its next operation).
 
 #### Coplanar fans: the pair stage is still quadratic (#1630, E' stages 0 to 3, 2026-11-27)
 
