@@ -2722,5 +2722,138 @@
    "Shape": "twisted-gear"
   },
   "expectedInputHash": "0ac74505edd79222"
+ },
+ {
+  "name": "bool/pipeline/open-box-refuse",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeA": "open-box"
+  },
+  "expectedInputHash": "fa0c56dfc7b739fd",
+  "expectContains": [
+   "Bad | Refused / failed: OpenInput",
+   "InputRepair is Refuse"
+  ]
+ },
+ {
+  "name": "bool/pipeline/open-box-autorepair",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeA": "open-box",
+   "InputRepair": "AutoRepair"
+  },
+  "expectedInputHash": "fa0c56dfc7b739fd",
+  "expectContains": [
+   "Good | Success, clean result"
+  ]
+ },
+ {
+  "name": "bool/pipeline/open-box-autorepairthenrobust",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeA": "open-box",
+   "InputRepair": "AutoRepairThenRobust"
+  },
+  "expectedInputHash": "fa0c56dfc7b739fd",
+  "expectContains": [
+   "Good | Success, clean result"
+  ]
+ },
+ {
+  "name": "bool/pipeline/sheet-difference-stated",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeB": "sheet",
+   "Operation": "Difference",
+   "BIsSheet": true
+  },
+  "expectedInputHash": "c88ec60224577d8b",
+  "expectContains": [
+   "Good | Success, clean result"
+  ]
+ },
+ {
+  "name": "bool/pipeline/sheet-union-stated-refused",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeB": "sheet",
+   "Operation": "Union",
+   "BIsSheet": true
+  },
+  "expectedInputHash": "c88ec60224577d8b",
+  "expectContains": [
+   "Bad | Refused / failed: BooleanFailed",
+   "a sheet cannot be used in a Union"
+  ]
+ },
+ {
+  "name": "geodesic/torus/windows-limit",
+  "demo": "geodesic",
+  "p": {
+   "Shape": "torus",
+   "Method": "exact",
+   "WindowsPerVertex": 1
+  },
+  "expectedInputHash": "701621c4108cbe89",
+  "expectContains": [
+   "Bad | Problem: WindowLimit",
+   "MaxWindows"
+  ]
+ },
+ {
+  "name": "geodesic/torus/windows-default",
+  "demo": "geodesic",
+  "p": {
+   "Shape": "torus",
+   "Method": "exact"
+  },
+  "expectedInputHash": "701621c4108cbe89",
+  "expectContains": [
+   "Good | Geodesic (exact)"
+  ]
+ },
+ {
+  "name": "tet/hollow-box/cavity-refused",
+  "demo": "tet",
+  "p": {
+   "Shape": "hollow-box"
+  },
+  "expectedInputHash": "9f0f493b28323d7d",
+  "expectContains": [
+   "Bad | Problem: CavityInput",
+   "FillEnclosedCavities"
+  ]
+ },
+ {
+  "name": "tet/hollow-box/fill-cavities",
+  "demo": "tet",
+  "p": {
+   "Shape": "hollow-box",
+   "FillEnclosedCavities": true
+  },
+  "expectedInputHash": "9f0f493b28323d7d",
+  "expectContains": [
+   "Good | Valid tet mesh"
+  ]
  }
 ]

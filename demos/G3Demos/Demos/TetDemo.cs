@@ -11,12 +11,13 @@ namespace G3Demos.Demos
     /// </summary>
     public sealed class TetParams
     {
-        public string Shape = "box";          // box | sphere | flange | l-bracket | torus | uploaded
+        public string Shape = "box";          // box | hollow-box | sphere | flange | l-bracket | torus | uploaded
         public double RelativeAlpha = 14;     // coarser default for snappy browser interaction
         public double RelativeOffset = 300;
         public double TargetEdgeRel = 0;      // 0 = auto, else TargetEdgeLength / diagonal
         public double GradingFactor = 0;      // 0 = off, else edge growth rate away from surface
         public double CreaseAngle = 0;        // 0 = off, else CreaseAngleDegrees (e.g. 30)
+        public bool FillEnclosedCavities = false;   // library default: a hollow input is refused (CavityInput)
         public double MaxDeviationRel = 0;    // 0 = off, else MaxSurfaceDeviation / diagonal
         public string SliceAxis = "y";        // none | x | y | z
         public double SliceFraction = 0.55;   // cutaway threshold in [0.1, 1.0]
@@ -28,6 +29,14 @@ namespace G3Demos.Demos
         static DMesh3 MakeInput(TetParams p, UploadedMesh uploaded)
         {
             switch (p.Shape) {
+                case "hollow-box": {
+                    // a closed box with a closed, inward-oriented box inside: a cavity
+                    DMesh3 outer = Shapes.Box(Vector3d.Zero, new Vector3d(0.5, 0.35, 0.25), 2);
+                    DMesh3 cavity = Shapes.Box(Vector3d.Zero, new Vector3d(0.2, 0.15, 0.1), 2);
+                    cavity.ReverseOrientation();
+                    new MeshEditor(outer).AppendMesh(cavity);
+                    return outer;
+                }
                 case "sphere": return Shapes.Sphere(Vector3d.Zero, 0.5, 6);
                 case "flange": return ComplexShapes.Flange(16);
                 case "l-bracket": return ComplexShapes.LBracket(14);
@@ -60,6 +69,7 @@ namespace G3Demos.Demos
                     TargetEdgeLength = p.TargetEdgeRel > 0 ? p.TargetEdgeRel * diag : 0,
                     GradingFactor = p.GradingFactor,
                     CreaseAngleDegrees = p.CreaseAngle,
+                    FillEnclosedCavities = p.FillEnclosedCavities,
                     MaxSurfaceDeviation = p.MaxDeviationRel > 0 ? p.MaxDeviationRel * diag : 0
                 };
                 ok = tet.Compute();

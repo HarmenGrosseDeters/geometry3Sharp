@@ -1332,6 +1332,8 @@ namespace g3
             canonical = null;
             triangleCount = 0;
             triMesh = null; triTid = null; triCorners = null; triDegenerate = null; triPlanes = null; triTouch = null; RegionOf = null; flatMask = null; regionClipped = null; activeCoplanar = null;
+            UsedLinearCoplanarPairs = false;
+            reset_stage5_diagnostics();
             touchedPoints = null;
             planeRep = null;
             Culled = null;
@@ -2397,6 +2399,14 @@ namespace g3
         /// query per triangle (each pair found twice, once dropped): the same pairs, in another order
         /// </summary>
         internal bool SelfJoin = true;
+        /// <summary>
+        /// per mesh (null: none): the mesh is certified to have no self-intersections (SelfIntersectionCertificate, set by ExactMeshBoolean), so
+        /// the pairs of its triangles with each other are not looked for. The pairs with the triangles of other meshes are found as before
+        /// </summary>
+        internal bool[] SkipSelfPairs;
+        internal bool skip_self_pairs(int mesh) { return SkipSelfPairs != null && mesh < SkipSelfPairs.Length && SkipSelfPairs[mesh]; }
+        /// <summary> the number of times a certified mesh's self-join was skipped (for tests; a mesh counts once in each pair-finding path that asks: self_pairs and the same-mesh proxy loop of the regions. The candidates() path with SelfJoin == false also skips the mesh's own pairs, but does not count: it runs in the pair search's parallel part, and the count would have to be summed there) </summary>
+        internal int SkippedSelfJoins;
         /// <summary> per mesh: box tree of its triangles (in the order of MeshTriangles), after Compute() (ExactMeshBoolean releases them after its classification) </summary>
         public TriangleBoxTree[] Trees;
 
@@ -2415,6 +2425,7 @@ namespace g3
             checkPrefilter = CheckPrefilterOnThisThread;
             UsedLinearCoplanarPairs = false;
             activeCoplanar = null;
+            reset_stage5_diagnostics();
             // boxes of the exact input coordinates
             var boxes = new List<AxisAlignedBox3d>[Meshes.Count];
             var trees = Trees = new TriangleBoxTree[Meshes.Count];
@@ -2433,20 +2444,24 @@ namespace g3
             List<Index2i> extraPoints = null;
             int extraIntersecting = 0;
             LinearCoplanarState linearState = null;
+            List<AxisAlignedBox3d> meshBoxes = null;
+            TriangleBoxTree meshTree = null;
             bool usedLinear = LinearCoplanarPairs && RegionClipping && SelfIntersections
-                && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraIntersecting, out linearState);
+                && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraIntersecting, out linearState, out meshBoxes, out meshTree);
             UsedLinearCoplanarPairs = usedLinear;
             if (usedLinear == false) {
                 // the pairs of meshes to intersect (their boxes overlap; with many meshes most pairs are far apart),
                 // in the order (ma, mb), mb >= ma (> ma without self-intersections)
-                var meshBoxes = new List<AxisAlignedBox3d>();
-                for (int mi = 0; mi < Meshes.Count; ++mi) {
-                    AxisAlignedBox3d mb = AxisAlignedBox3d.Empty;
-                    foreach (AxisAlignedBox3d b in boxes[mi])
-                        mb.Contain(b);
-                    meshBoxes.Add(mb);
+                if (meshBoxes == null) {
+                    meshBoxes = new List<AxisAlignedBox3d>(Meshes.Count);
+                    for (int mi = 0; mi < Meshes.Count; ++mi) {
+                        AxisAlignedBox3d mb = AxisAlignedBox3d.Empty;
+                        foreach (AxisAlignedBox3d b in boxes[mi])
+                            mb.Contain(b);
+                        meshBoxes.Add(mb);
+                    }
+                    meshTree = new TriangleBoxTree(meshBoxes);
                 }
-                var meshTree = new TriangleBoxTree(meshBoxes);
                 var meshPairs = new List<Index2i>();
                 var near = new List<int>();
                 for (int ma = 0; ma < Meshes.Count; ++ma) {
@@ -2454,7 +2469,7 @@ namespace g3
                         continue;
                     near.Clear();
                     meshTree.Query(meshBoxes[ma], (mb) => {
-                        if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false))
+                        if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false && skip_self_pairs(ma) == false))
                             near.Add(mb);
                     });
                     near.Sort();
@@ -2757,6 +2772,10 @@ namespace g3
                 List<int> tris = MeshTriangles[m];
                 if (tris.Count < 2)
                     continue;
+                if (skip_self_pairs(m)) {
+                    SkippedSelfJoins++;
+                    continue;
+                }
                 TriangleBoxTree tree = trees[m];
                 // (map: the indices into tris of the kept triangles, increasing; null if none of the mesh is culled)
                 int[] map = null;

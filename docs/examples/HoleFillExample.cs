@@ -10,6 +10,8 @@ namespace g3.Examples
     /// MinimalHoleFill triangulates the boundary vertices (normally no new vertices) and flips towards a
     /// flat, developable fill (good for CAD-like holes); LiepaHoleFill triangulates the boundary vertices
     /// only via Liepa's O(n^3) dihedral-and-area dynamic programme with an exact soundness check;
+    /// BiharmonicHoleFill isotropically remeshes the hole interior and fairs it with the C^1 cotangent
+    /// bilaplacian energy (good for curved patches like sphere caps and fillets);
     /// SmoothedHoleFill adds vertices at TargetEdgeLength (absolute, set it, eg to the border edge length;
     /// smooth patches for large holes); AutoHoleFill runs MinimalHoleFill and falls back to SmoothedHoleFill.
     /// </summary>
@@ -36,6 +38,19 @@ namespace g3.Examples
             int failed = 0;
             foreach (EdgeLoop loop in holes) {
                 var fill = new LiepaHoleFill(mesh, loop);
+                if (!fill.Apply())
+                    failed++;
+            }
+            return failed;
+        }
+
+        /// <summary> Fills every hole with BiharmonicHoleFill (isotropic remeshing + C^1 cotangent biharmonic fairing). </summary>
+        public static int RunBiharmonic(DMesh3 mesh)
+        {
+            List<EdgeLoop> holes = new MeshBoundaryLoops(mesh).Loops.ToList();
+            int failed = 0;
+            foreach (EdgeLoop loop in holes) {
+                var fill = new BiharmonicHoleFill(mesh, loop);
                 if (!fill.Apply())
                     failed++;
             }
