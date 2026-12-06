@@ -284,5 +284,137 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(dcPar1.Mesh.GetVertex(v), other.Mesh.GetVertex(v));
             }
         }
+
+        [Fact]
+        public void RotatedOpenPatch_2135C_SimilarityAll_ZeroSI_ClosedManifold_AndPowerOfTwoBitIdentical()
+        {
+            // Exercises the changed lastResort path (#2135 C winding field with HermiteF) across all 8 Similarity.All()
+            // frames at small resolution (64): requires 0 self-intersections, closed, manifold in every frame, and
+            // bit-for-bit identical DC mesh (vertices scaled, identical triangles) at the exact 2^k scales.
+            DMesh3 baseInput = RunChainUpToRepair("patch 6 43 | Remesh 455130 | SimilarityTransform 327548 | RobustRepair 26845");
+
+            DMesh3 RunDC(DMesh3 mesh, double cellSize)
+            {
+                var tree = new DMeshAABBTree3(mesh, true);
+                tree.WindingNumber(Vector3d.Zero);
+                AxisAlignedBox3d b = mesh.CachedBounds;
+                AxisAlignedBox3d padded = new AxisAlignedBox3d(b.Min - 2 * cellSize * Vector3d.One, b.Max + 2 * cellSize * Vector3d.One);
+                var dc = new DualContouring() {
+                    Implicit = new Fn { F = p => tree.FastWindingNumber(p) },
+                    IsoValue = 0.5,
+                    InsideIsLess = false,
+                    Bounds = padded,
+                    CellSize = cellSize,
+                    HermiteF = (Vector3d a, Vector3d bb, Vector3d crossing, out Vector3d hp, out Vector3d hn) => {
+                        int tid = tree.FindNearestTriangle(crossing);
+                        if (tid == DMesh3.InvalidID) { hp = crossing; hn = Vector3d.AxisZ; return false; }
+                        DistPoint3Triangle3 q = MeshQueries.TriangleDistance(mesh, tid, crossing);
+                        hp = q.TriangleClosest;
+                        hn = mesh.GetTriNormal(tid);
+                        return hn.LengthSquared > 0;
+                    }
+                };
+                dc.Generate();
+                Assert.True(dc.SelfIntersectionsFound > 0, "expected initial self-intersections so lastResort path runs");
+                Assert.Equal(0, dc.SelfIntersectionsLeft);
+                Assert.True(dc.SelfIntersectionFree);
+                Assert.Equal(0, dc.NonManifoldTriangles);
+                Assert.True(dc.Mesh.IsClosed());
+                Assert.True(dc.Mesh.CheckValidity(false, FailMode.ReturnOnly));
+                Assert.True(Invariance.AllFinite(dc.Mesh));
+                Assert.Equal(0, MeshRepairMetrics.SelfIntersections(dc.Mesh));
+                return dc.Mesh;
+            }
+
+            double baseCell = baseInput.CachedBounds.MaxDim / 64.0;
+            DMesh3 refMesh = RunDC(baseInput, baseCell);
+
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 transformed = Invariance.Transformed(baseInput, sim);
+                double cell = sim.IsExact ? baseCell * sim.Scale : transformed.CachedBounds.MaxDim / 64.0;
+                DMesh3 m = RunDC(transformed, cell);
+
+                if (sim.IsExact) {
+                    Assert.Equal(refMesh.VertexCount, m.VertexCount);
+                    Assert.Equal(refMesh.TriangleCount, m.TriangleCount);
+                    Assert.Equal(
+                        refMesh.TriangleIndices().Select(t => refMesh.GetTriangle(t)).ToArray(),
+                        m.TriangleIndices().Select(t => m.GetTriangle(t)).ToArray());
+                    foreach (int v in refMesh.VertexIndices())
+                        Assert.Equal(refMesh.GetVertex(v), sim.Inverse(m.GetVertex(v)));
+                }
+            }
+        }
+
+        [Fact]
+        public void CoarseRefinedOutOfCellHermite_ClampKeepsAllVerticesInsideBounds_PublicApi()
+        {
+            // Public-API guard that kills the clamp mutant (removing the [vlo, vhi] clamp on vertexLast):
+            // in sparse mode with F=2 local refinement, a coarse single-patch cell uses cellGroupCentroid as lastResort.
+            // A tilted HermiteF with crossings projected 2.0 units tangentially outside Bounds induces initial
+            // self-intersections so resolve_self_intersections reaches round 6 (lastResort); with the clamp every
+            // vertex stays inside Bounds and 0 SI remain, whereas without the clamp coarse vertices escape Bounds.
+            double cell = 0.25;
+            Vector3d bmin = new Vector3d(-1, -1, -1);
+            Vector3d bmax = new Vector3d(1, 1, 1);
+            Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(1, 1, 1).Normalized, 35);
+            Vector3d slabAxis = rot * Vector3d.AxisZ;
+            Vector3d slabTan = rot * Vector3d.AxisX;
+            Func<Vector3d, double> field = p => {
+                Vector3d rp = rot.Inverse() * p;
+                double slab = Math.Abs(rp.z) - 0.14;
+                double box = Math.Max(Math.Abs(rp.x) - 0.6, Math.Abs(rp.y) - 0.6);
+                return Math.Max(slab, box);
+            };
+            var candidates = new List<Vector3i>();
+            var refinedCells = new List<Vector3i>();
+            var fineCandidates = new List<Vector3i>();
+            for (int k = 0; k < 8; ++k)
+                for (int j = 0; j < 8; ++j)
+                    for (int i = 0; i < 8; ++i) {
+                        candidates.Add(new Vector3i(i, j, k));
+                        if (i == 4 && j == 4 && k == 4) {
+                            refinedCells.Add(new Vector3i(i, j, k));
+                            for (int dk = 0; dk < 2; ++dk)
+                                for (int dj = 0; dj < 2; ++dj)
+                                    for (int di = 0; di < 2; ++di)
+                                        fineCandidates.Add(new Vector3i(2 * i + di, 2 * j + dj, 2 * k + dk));
+                        }
+                    }
+            var dc = new DualContouring() {
+                Bounds = new AxisAlignedBox3d(bmin, bmax),
+                CellSize = cell,
+                InsideIsLess = true,
+                CandidateCells = candidates,
+                NodeValueF = idx => field(bmin + cell * new Vector3d(idx.x, idx.y, idx.z)),
+                HermiteF = (Vector3d a, Vector3d b, Vector3d crossing, out Vector3d hp, out Vector3d hn) => {
+                    Vector3d rp = rot.Inverse() * crossing;
+                    double side = rp.z >= 0 ? 1.0 : -1.0;
+                    // Push hp 2.0 units outward + tangentially (outside cell and outside Bounds), with a tilted normal
+                    // so initial QEF vertices fold and resolve_self_intersections reaches round 6 (lastResort).
+                    hp = crossing + 2.0 * slabTan + side * 0.5 * slabAxis;
+                    hn = (side * slabAxis + 0.6 * slabTan).Normalized;
+                    return true;
+                }
+            };
+            dc.SetRefinement(2, refinedCells, fineCandidates,
+                fidx => field(bmin + (0.5 * cell) * new Vector3d(fidx.x, fidx.y, fidx.z)));
+            dc.Generate();
+
+            Assert.True(dc.SelfIntersectionsFound > 0, "expected initial self-intersections so lastResort runs");
+            Assert.Equal(0, dc.SelfIntersectionsLeft);
+            Assert.True(dc.SelfIntersectionFree);
+            Assert.True(dc.Mesh.IsClosed());
+            Assert.True(dc.Mesh.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(dc.Mesh));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(dc.Mesh));
+            foreach (int v in dc.Mesh.VertexIndices()) {
+                Vector3d p = dc.Mesh.GetVertex(v);
+                Assert.True(p.x >= bmin.x && p.x <= bmax.x
+                         && p.y >= bmin.y && p.y <= bmax.y
+                         && p.z >= bmin.z && p.z <= bmax.z,
+                    $"vertex {v} at {p} escaped grid Bounds [{bmin}, {bmax}]");
+            }
+        }
     }
 }

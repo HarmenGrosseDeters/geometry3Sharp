@@ -196,8 +196,20 @@ namespace geometry3Sharp.Tests
                     list.Add(v);
                 }
                 Assert.NotEmpty(byCell);
+                Vector3d origin3 = dc.GridOriginForTests;
+                double h3 = dc.FineCellSizeForTests;
                 int separatedCells = 0;
                 foreach (var kv in byCell) {
+                    foreach (int vid in kv.Value) {
+                        Vector3i cm = dc.VertexCellMin(vid);
+                        double csize = h3 * dc.VertexCellSize(vid);
+                        Vector3d vcenter = origin3 + new Vector3d(cm.x * h3, cm.y * h3, cm.z * h3) + 0.5 * csize * Vector3d.One;
+                        Vector3d last = dc.VertexLastResortForTests(vid);
+                        double halfTol = 1e-9 * csize;
+                        for (int c = 0; c < 3; ++c)
+                            Assert.True(Math.Abs(last[c] - vcenter[c]) <= 0.25 * csize + halfTol,
+                                $"multi-patch lastResort {vid} coord {c} outside inner half-cell (0.5 lerp toward vcenter)");
+                    }
                     if (kv.Value.Count < 2) continue;
                     // Check slab-normal separation (identically 0 under mutant (iii) hpoints, nonzero under edgePoints).
                     Vector3d diff = dc.VertexLastResortForTests(kv.Value[0]) - dc.VertexLastResortForTests(kv.Value[1]);
@@ -205,6 +217,65 @@ namespace geometry3Sharp.Tests
                     if (normalSep > 0.05 * dc.CellSize) separatedCells++;
                 }
                 Assert.True(separatedCells > 0, "multi-patch cells must separate opposing patches' lastResort along the slab normal");
+            }
+
+            // 4. Pin the exact 0.5 lerp weight in Vector3d.Lerp(cellGroupEdgeCentroid, vcenter, 0.5):
+            //    45-degree diagonal slab |x + y - 0.25| <= 0.04 inside cells [0, 0.25] x [0, 0.25] x [z0, z0 + 0.25].
+            //    Inside corners (0, 0.25, z) and (0.25, 0, z) are disconnected across the diagonal, creating 2-patch
+            //    cells whose horizontal grid edges cross at (0, 0.21) & (0.04, 0.25) for patch A (edgeCentroid =
+            //    (0.02, 0.23, vcenter.z)) and (0.21, 0) & (0.25, 0.04) for patch B (edgeCentroid = (0.23, 0.02, vcenter.z)).
+            //    Even when HermiteF collapses both onto x + y = 0.25, Lerp(edgeCentroid, vcenter, 0.5) places last at
+            //    |last.x - vcenter.x| = |last.y - vcenter.y| = 0.25 * (csize - slabHalf) = 0.0525 (vs 0.105 at weight 0.0).
+            //    Kills any lerp-weight mutant (including 0.5 -> 0.0 and 0.5 -> 1.0) and mutant (iii).
+            {
+                const double slabHalf = 0.04;
+                const double xySum = 0.25;
+                Func<Vector3d, double> diagSlab = p => {
+                    double slab = Math.Abs(p.x + p.y - xySum) - slabHalf;
+                    double zBox = Math.Abs(p.z) - 0.6;
+                    double tBox = Math.Abs(p.x - p.y) - 0.6;
+                    return Math.Max(slab, Math.Max(zBox, tBox));
+                };
+                Vector3d nPos = new Vector3d(1, 1, 0).Normalized;
+                var dc = new DualContouring() {
+                    Implicit = new Fn { F = diagSlab },
+                    InsideIsLess = true,
+                    Bounds = new AxisAlignedBox3d(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1)),
+                    CellSize = 0.25,
+                    HermiteF = (Vector3d a, Vector3d b, Vector3d crossing, out Vector3d hp, out Vector3d hn) => {
+                        double s = crossing.x + crossing.y - xySum;
+                        hp = new Vector3d(crossing.x - 0.5 * s, crossing.y - 0.5 * s, crossing.z);
+                        hn = s >= 0 ? nPos : -nPos;
+                        return true;
+                    }
+                };
+                dc.Generate();
+                Assert.True(dc.SelfIntersectionFree);
+                Assert.Equal(0, dc.SelfIntersectionsLeft);
+                Assert.True(dc.Mesh.IsClosed());
+                Assert.True(dc.Mesh.CheckValidity(false, FailMode.ReturnOnly));
+                Assert.True(Invariance.AllFinite(dc.Mesh));
+                AssertAllCellVerticesInsideTheirCells(dc);
+
+                Vector3d origin4 = dc.GridOriginForTests;
+                double h4 = dc.FineCellSizeForTests;
+                int pinnedVerts = 0;
+                foreach (int v in dc.Mesh.VertexIndices()) {
+                    if (dc.VertexPatchCountForTests(v) != 2) continue;
+                    Vector3i cm = dc.VertexCellMin(v);
+                    double csize = h4 * dc.VertexCellSize(v);
+                    Vector3d vcenter = origin4 + new Vector3d(cm.x * h4, cm.y * h4, cm.z * h4) + 0.5 * csize * Vector3d.One;
+                    if (Math.Abs(vcenter.x - 0.125) > 1e-9 || Math.Abs(vcenter.y - 0.125) > 1e-9 || Math.Abs(vcenter.z) > 0.3)
+                        continue;
+                    pinnedVerts++;
+                    Vector3d last = dc.VertexLastResortForTests(v);
+                    // Exact expected offset from vcenter along x and y: 0.5 * (0.5 * csize - 0.5 * slabHalf) = 0.25 * (csize - slabHalf) = 0.0525
+                    double expectedDelta = 0.25 * (csize - slabHalf);
+                    Assert.Equal(expectedDelta, Math.Abs(last.x - vcenter.x), precision: 8);
+                    Assert.Equal(expectedDelta, Math.Abs(last.y - vcenter.y), precision: 8);
+                    Assert.Equal(vcenter.z, last.z, precision: 8);
+                }
+                Assert.True(pinnedVerts >= 4, $"expected >= 4 interior multi-patch vertices, got {pinnedVerts}");
             }
         }
 
