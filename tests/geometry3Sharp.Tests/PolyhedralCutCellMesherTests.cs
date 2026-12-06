@@ -2421,6 +2421,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, rawWayOver.Status);
             Assert.Contains("raw", rawWayOver.Error, StringComparison.OrdinalIgnoreCase);
 
+            // R1 killer (raw cap reading rp.Numerator only): out-of-bounds plane with 1-bit numerator (-1) and
+            // 4097-bit denominator (2^4096) must return BudgetExceeded with "raw" (under R1 it skips bounds and succeeds);
+            // symmetric 4096-bit denominator (2^4095) passes the raw cap and is skipped out-of-bounds with 0 visits.
+            var rawDenAtCap = new PolyhedralCutCellMesher(new[] { box4 }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, BigInteger.MinusOne, BigInteger.One << 4095) }
+            };
+            Assert.True(rawDenAtCap.Compute(), rawDenAtCap.Error);
+            Assert.Equal(1, rawDenAtCap.Result.CellCount);
+            Assert.Equal(0L, rawDenAtCap.Metrics.SliceFaceVisitCount);
+
+            var rawDenOver = new PolyhedralCutCellMesher(new[] { box4 }) {
+                CutMode = PolyhedralCutMode.CustomPlanes,
+                CustomPlanes = new[] { new RationalPlane(0, BigInteger.MinusOne, BigInteger.One << 4096) }
+            };
+            Assert.False(rawDenOver.Compute());
+            Assert.Equal(PolyhedralMesherStatus.BudgetExceeded, rawDenOver.Status);
+            Assert.Contains("raw", rawDenOver.Error, StringComparison.OrdinalIgnoreCase);
+
             // N3 (shifted > -> >= 256) killer on unit box [0,1]^3 (ScaleExponent == 0):
             //   - shifted rational with exact 256-bit denominator (2^254 / (2^255 + 1), gcd == 1) succeeds with 6 * 37 = 222 visits.
             //   - shifted rational with exact 257-bit denominator (2^255 / (2^256 + 1), gcd == 1) returns BudgetExceeded.
