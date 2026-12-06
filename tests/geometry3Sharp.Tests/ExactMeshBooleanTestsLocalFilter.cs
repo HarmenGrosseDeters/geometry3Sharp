@@ -304,6 +304,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.Difference(serial.Result, reused.Result));
                 Assert.Equal(serial.Counts["l3_local_decided"], reused.Counts["l3_local_decided"]);
                 Assert.Equal(serial.Counts["l3_local_points"], reused.Counts["l3_local_points"]);
+                Assert.Equal(serial.Counts["l3_construction_zeros"], reused.Counts["l3_construction_zeros"]);
             }
         }
     }
