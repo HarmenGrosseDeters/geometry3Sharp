@@ -2220,6 +2220,11 @@ namespace gs
                 // (a sheet is open by role: not an open input to refuse or repair)
                 anyOpen |= !Report.InputClosed[i] && !isSheet(i);
             }
+            // (a cancel during the snap and its check, which can be long, wins over the refusals below: ThinInput, DropThinInsideOut's work)
+            if (Cancellation.IsCancellationRequested) {
+                Report.InputCheckMilliseconds = clock.ElapsedMilliseconds;
+                return fail(PipelineStatus.Cancelled, "cancelled", total);
+            }
             // the thin inside-out components of the closed inputs (#1555): dropped from copies before the boolean
             if (!AllowInsideOutInputs && Orientation != ExactMeshBoolean.OrientationModes.ByNesting) {
                 var solid = new bool[n];

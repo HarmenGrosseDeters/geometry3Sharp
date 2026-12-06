@@ -203,6 +203,30 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a cancel wins over the thin-input refusal (review of #2216: the check of the snap is long, and a run cancelled in it that then
+        // reported ThinInput hid the cancel; the order was the same without InputGrid)
+        [Theory]
+        [InlineData(0.0, SolidBooleanPipeline.ThinInputModes.Refuse)]
+        [InlineData(0.0, SolidBooleanPipeline.ThinInputModes.TreatAsEmpty)]
+        [InlineData(1.0 / 8192, SolidBooleanPipeline.ThinInputModes.Refuse)]
+        [InlineData(1.0 / 8192, SolidBooleanPipeline.ThinInputModes.TreatAsEmpty)]
+        public void CancelledRun_WithAThinInput_IsCancelled(double grid, SolidBooleanPipeline.ThinInputModes mode)
+        {
+            DMesh3 slab = ScenarioParts.Box(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1e-3));       // thinner than MinThickness
+            DMesh3 solid = ScenarioParts.Box(new Vector3d(2, 0, 0), new Vector3d(3, 1, 1));
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                // not cancelled: the refusal (Refuse) or the run (TreatAsEmpty)
+                var control = new SolidBooleanPipeline(slab, solid, ExactMeshBoolean.Operations.Union) { InputGrid = grid, MinThickness = 1e-2, ThinInputs = mode, Cancellation = cts.Token };
+                Assert.Equal(mode != SolidBooleanPipeline.ThinInputModes.Refuse, control.Compute());
+                Assert.Equal(mode == SolidBooleanPipeline.ThinInputModes.Refuse ? SolidBooleanPipeline.PipelineStatus.ThinInput : SolidBooleanPipeline.PipelineStatus.Success, control.Status);
+                cts.Cancel();
+                var p = new SolidBooleanPipeline(slab, solid, ExactMeshBoolean.Operations.Union) { InputGrid = grid, MinThickness = 1e-2, ThinInputs = mode, Cancellation = cts.Token };
+                Assert.False(p.Compute());
+                Assert.Equal(SolidBooleanPipeline.PipelineStatus.Cancelled, p.Status);
+                Assert.Null(p.Result);
+            }
+        }
+
         // the metric: a pair counts as there before only where both triangles are non-degenerate before; a collinear triangle
         // lying in another one that the snap opens into a triangle through it is a new pair; a pair that did not move is never new
         [Fact]
