@@ -492,3 +492,14 @@ Papers read as abstracts only, no code read.
 ## Blazor 2D meshing data
 
 - [Natural Earth 1:10m land polygons, version 5.1.1](https://www.naturalearthdata.com/downloads/10m-physical-vectors/10m-land/), [public-domain terms](https://www.naturalearthdata.com/about/terms-of-use/). The Blazor demo downloads and verifies the versioned shapefile, then extracts one northern Norwegian island outline, rounds it to nine decimal places, and projects it to local demo coordinates; see `demos/G3Demos/Demos/NorwayCoast.cs` for the URL and checksum.
+
+## Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230)
+
+| Part | Source |
+|---|---|
+| The join of all pairs of overlapping boxes is quadratic in the degree of a vertex star (every box contains the vertex); the lower bound is an argument of this library | design note [SELF_JOIN_STARS.md](../design/SELF_JOIN_STARS.md) section 1 (new work: no published algorithm for the exact test inside a vertex star was found) |
+| Self-collision culling of adjacent triangles, the idea of skipping neighbours (checked: records and abstracts) | M. Teschner et al., *Collision Detection for Deformable Objects*, CGF 24(1):61-81, 2005; P. Volino, N. Magnenat-Thalmann, *Efficient self-collision detection on smoothly discretized surface animations using geometrical shape regularity*, CGF 13(3):155-166, 1994 |
+| Sweep over the azimuth intervals: sort by start, scan while the next start is within the end of the current one (reports each overlapping pair) | the standard interval-overlap reporting; no specific source. The segment sweep of M. I. Shamos, D. Hoey, *Geometric intersection problems*, FOCS 1976, 208-215 (record and secondary description only) is the exact variant, held |
+| Splitting long triangles into boxes (held, not in this step) | M. Ernst, G. Greiner, *Early Split Clipping for Bounding Volume Hierarchies*, IEEE RT 2007, 73-78; M. Stich, H. Friedrich, A. Dietrich, *Spatial Splits in Bounding Volume Hierarchies*, HPG 2009, 7-13 (abstracts only) |
+| Output-sensitive box intersection, the lowest-corner rule of duplicate avoidance (held) | A. Zomorodian, H. Edelsbrunner, *Fast software for box intersections*, IJCGA 12(1-2):143-172, 2002 (abstract; no library code read) |
+| The exact sweep on the sphere around the hub (held; the predicate degrees in the GX brainstorm of #2230) | J.-D. Boissonnat, F. P. Preparata, *Robust plane sweep for intersecting segments*, SIAM J. Comput. 29(5):1401-1421, 2000; I. J. Balaban, *An optimal algorithm for finding segments intersections*, SoCG 1995, 211-219 (records and abstracts only) |
