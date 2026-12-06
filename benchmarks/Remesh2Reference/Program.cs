@@ -146,6 +146,35 @@ static class Program
             if (r == ProcessResult.Ok_Split) ++splits; else if (r == ProcessResult.Ok_Collapsed) ++collapses; else if (r == ProcessResult.Ok_Flipped) ++flips;
             return r;
         }
+        // why is the collapse of this short edge refused? The decision of ProcessEdge replayed up to the first refusal (the intersection test of
+        // PreventSelfIntersections is not replayed: "other" includes it, the link condition of the mesh, and a collapse that would succeed)
+        public string BlockerOf(int eid)
+        {
+            if (!Mesh.IsEdge(eid)) return "not_an_edge";
+            EdgeConstraint con = Constraints == null ? EdgeConstraint.Unconstrained : Constraints.GetEdgeConstraint(eid);
+            if (con.NoModifications) return "edge_fully_constrained";
+            if (!con.CanCollapse) return "edge_cannot_collapse";
+            int a = 0, b = 0, t0 = 0, t1 = 0;
+            Mesh.GetEdge(eid, ref a, ref b, ref t0, ref t1);
+            Index2i ov = Mesh.GetEdgeOpposingV(eid);
+            int collapse_to;
+            if (!can_collapse_constraints(eid, a, b, ov.a, ov.b, t0, t1, out collapse_to)) return "vertex_constraints";
+            Vector3d vA = Mesh.GetVertex(a), vB = Mesh.GetVertex(b), pos = (vA + vB) * 0.5;
+            int keep = b;
+            if (collapse_to == b) pos = vB; else if (collapse_to == a) { keep = a; pos = vA; } else pos = get_projected_collapse_position(keep, pos);
+            var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+            object[] argsFlat = { a, b, pos, t0, t1 };
+            // (as in ProcessEdge: flat, flip or invalid and turn from the ring run only with PreventNormalFlips or MinTriangleQuality, the feature fold with MinTriangleQuality)
+            bool normalGuards = PreventNormalFlips || MinTriangleQuality > 0;
+            if (normalGuards && (bool)typeof(Remesher).GetMethod("collapse_creates_flat", flags).Invoke(this, argsFlat)) return "flat";
+            if (normalGuards && (collapse_creates_flip_or_invalid(a, b, ref pos, t0, t1) || collapse_creates_flip_or_invalid(b, a, ref pos, t0, t1))) return "flip_or_invalid";
+            // the guards that are not visible to this assembly, by reflection (measurement only)
+            object[] args = { a, b, pos, t0, t1 };
+            if (normalGuards && (bool)typeof(Remesher).GetMethod("collapse_turns_from_ring", flags).Invoke(this, args)) return "turns_from_ring";
+            object[] args2 = { a, b, keep, pos, t0, t1 };
+            if (MinTriangleQuality > 0 && (bool)typeof(Remesher).GetMethod("collapse_creates_feature_fold", flags).Invoke(this, args2)) return "feature_fold";
+            return "other";
+        }
         protected override void end_ops() { base.end_ops(); AfterOps.Add(Below(Mesh, 5)); Splits.Add(splits); Collapses.Add(collapses); Flips.Add(flips); }
         protected override void end_smooth() { base.end_smooth(); AfterSmooth.Add(Below(Mesh, 5)); }
         protected override void end_project() { base.end_project(); AfterProject.Add(Below(Mesh, 5)); }
@@ -236,6 +265,7 @@ static class Program
         // PreserveBoundaryAndFeatures: no flip, collapse or move of those), how many are triangles of the input itself
         int sEdge = 0, sVertex = 0, sNone = 0, sOriginal = 0, cCap = 0, cCapLong = 0, cNeedle = 0, cNeedleLong = 0, cNeedleShort = 0, hFix = 0, hImprove = 0, hNone = 0, hSplitDue = 0, hCollapseDue = 0;
         double target = MeanEdge(input) * factor;
+        var blockers = new SortedDictionary<string, int>();
         MeshConstraints cons = r.Constraints;
         foreach (int t in m.TriangleIndices()) {
             Vector3d p = Vector3d.Zero, q = Vector3d.Zero, w = Vector3d.Zero;
@@ -270,12 +300,16 @@ static class Program
                     // the flipped pair (C1, C2, A) and (C1, C2, B): both must keep the side of the old normals (no inversion)
                     Vector3d f1 = (C2 - C1).Cross(A - C1), f2 = (C2 - C1).Cross(B - C1);
                     bool valid = (f1.Dot(n1) > 0 && f2.Dot(n1) < 0) || (f1.Dot(n1) < 0 && f2.Dot(n1) > 0);
-                    if (!valid) continue;
+                    if (!valid || m.FindEdge(c1, c2) != DMesh3.InvalidID) continue;
                     double after = Math.Min(MinAngle(C1, C2, A), MinAngle(C1, C2, B));
                     if (after > before) improve = true;
                     if (after >= 5 && before < 5) fix = true;
                 }
                 if (fix) ++hFix; else if (improve) ++hImprove; else ++hNone;
+                if (shortL < 0.66 * target) {
+                    string bl = r.BlockerOf(shortE);
+                    blockers[bl] = blockers.TryGetValue(bl, out int bc) ? bc + 1 : 1;
+                }
                 if (longL > 1.33 * target) ++hSplitDue;
                 if (shortL < 0.66 * target) ++hCollapseDue;
             }
@@ -289,7 +323,7 @@ static class Program
         Console.WriteLine("{\"variant\":\"" + variant + "\",\"factor\":" + D(factor) + ",\"in_triangles\":" + input.TriangleCount + ",\"triangles\":" + m.TriangleCount
             + ",\"in_below5\":" + Below(input, 5) + ",\"ops\":" + L(r.AfterOps) + ",\"smooth\":" + L(r.AfterSmooth) + ",\"project\":" + L(r.AfterProject)
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
-            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue
+            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
             + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + "}");
         return 0;
     }

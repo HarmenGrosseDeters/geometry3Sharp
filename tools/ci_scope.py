@@ -21,6 +21,11 @@ With --quick (the job `quick` of ci.yml, the first stage of PR CI, owner 2026-11
                                   the smoke set plus the directly named classes only; the full matrix (label `full-ci`) is the gate
 and with --summary <file> a markdown summary of the selection (appended).
 
+With --net48-builds (the job `quick`, owner 2026-12-06) it prints one line `<csproj>|<build properties>` for every net48-capable project that
+the changed paths on stdin touch (read from the csproj files, see net48_projects), and with --summary <file> a markdown note: the net48 build the
+quick stage adds, so that a PR that changes a net48-capable benchmark or tool cannot pass quick and break net48 (#2270). Nothing else is built: the
+library and the test projects of the job `netstandard` are not selected.
+
 With --platform (the job `windows-net10` of the full stage, owner 2026-11-27) it prints filter=<dotnet test filter>: the --quick
 selection of the changed paths on stdin (none for a run that is not a PR) plus the fixed set PLATFORM_PREFIXES.
 
@@ -37,9 +42,11 @@ Usage:
     python3 tools/ci_scope.py --net48 a < /dev/null
 """
 
+import fnmatch
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 # directories and files below tools/, benchmarks/, docs/ that the test projects (tests/*/*.csproj) or the library read
 SHARED = (
@@ -383,7 +390,117 @@ DETERMINISM_PATHS = ("tools/DeterminismHarness/", "tools/DeterminismReach/", "do
                      ".github/workflows/determinism.yml")
 
 
+# --- the net48 builds of the quick stage (owner 2026-12-06): the net48-capable projects that a PR changes are built for net48 too.
+# A project is net48-capable when a TargetFrameworks element of its csproj lists net48 and its condition can be switched on on Linux: a property
+# set to true ('$(BenchNet48)' == 'true', '$(TestNet48)' == 'true', alone or in an Or with a Windows test) or no condition at all; a condition that is
+# only Windows ($([MSBuild]::IsOSPlatform('Windows')), '$(OS)' == 'Windows_NT') is not (quick runs on Linux). Nothing is listed by hand.
+
+# built for net48 by the job `netstandard` (the build of the test project is the library's net48 check): not repeated in quick
+NET48_COVERED = ("tests/geometry3Sharp.Tests/", "tests/geometry3Sharp.Clipper2.Tests/")
+BUILD_EXTS = (".cs", ".csproj", ".props", ".targets")                 # a changed README, script or data file builds nothing
+GLOBAL_BUILD_FILES = ("Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "global.json", "nuget.config")   # at the root: every project
+LIBRARY_PROJECT = "geometry3Sharp_netstandard.csproj"                 # built by quick for netstandard2.0 already (a library change adds nothing)
+
+
+def csproj_files(root=ROOT):
+    out = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = [x for x in dirs if x not in (".git", "bin", "obj", "node_modules")]
+        out += [os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/") for f in files if f.endswith(".csproj")]
+    return sorted(out)
+
+
+def _net48_switch(condition):
+    """(capable on Linux, the -p: properties) from the Condition of a TargetFrameworks element that lists net48"""
+    if not condition or not condition.strip():
+        return True, []
+    props = re.findall(r"'\$\((\w+)\)'\s*==\s*'true'", condition)
+    if not props:
+        return False, []                                         # only a Windows condition
+    return True, ["-p:%s=true" % p for p in (props if re.search(r"\bAnd\b", condition) else props[:1])]
+
+
+def _rel(root, base_dir, include):
+    """a path of an Include / Project attribute, relative to the root, '/' separators; $(MSBuildThisFileDirectory) is the project's directory"""
+    inc = include.replace("$(MSBuildThisFileDirectory)", "").replace("\\", "/")
+    return os.path.normpath(os.path.join(base_dir, inc)).replace(os.sep, "/")
+
+
+def net48_projects(root=ROOT):
+    """the net48-capable projects: [{'project': csproj path, 'props': [...], 'dir': its directory, 'files': glob patterns of its linked sources,
+    'dirs': directories of the projects it references, 'imports': files it imports}], read from the csproj files"""
+    found = []
+    for rel in csproj_files(root):
+        if rel == LIBRARY_PROJECT or rel.startswith(NET48_COVERED):
+            continue
+        try:
+            tree = ET.parse(os.path.join(root, rel))
+        except ET.ParseError:
+            continue
+        base = os.path.dirname(rel)
+        props = None
+        for el in tree.iter():
+            if el.tag in ("TargetFrameworks", "TargetFramework") and el.text and "net48" in el.text:
+                ok, p = _net48_switch(el.get("Condition"))
+                if ok:
+                    props = p
+                    break
+        if props is None:
+            continue
+        item = {"project": rel, "props": props, "dir": base, "files": [], "dirs": [], "imports": []}
+        for el in tree.iter():
+            inc = el.get("Include")
+            if el.tag == "Compile" and inc:
+                item["files"].append(_rel(root, base, inc))
+            elif el.tag == "ProjectReference" and inc:
+                target = _rel(root, base, inc)
+                if target != LIBRARY_PROJECT:
+                    item["dirs"].append(os.path.dirname(target))
+            elif el.tag == "Import" and el.get("Project"):
+                item["imports"].append(_rel(root, base, el.get("Project")))
+        found.append(item)
+    return found
+
+
+def net48_builds(paths, root=ROOT, projects=None):
+    """the net48 builds a change needs: [(csproj, [properties])] of the net48-capable projects that a changed path touches (a source or project file
+    under the project's directory, a source it links, a project it references, a file it imports and the sources next to that file, or a root build file)"""
+    projects = net48_projects(root) if projects is None else projects
+    out = []
+    for item in projects:
+        for path in (p.strip() for p in paths):
+            if not path:
+                continue
+            if path in GLOBAL_BUILD_FILES:
+                hit = True
+            elif not path.endswith(BUILD_EXTS):
+                continue
+            else:
+                hit = (path.startswith(item["dir"] + "/") or any(fnmatch.fnmatch(path, f.replace("**", "*")) or path == f for f in item["files"])
+                       or any(path.startswith(d + "/") for d in item["dirs"])
+                       or any(path == i or (path.endswith(".cs") and os.path.dirname(path) == os.path.dirname(i)) for i in item["imports"]))
+            if hit:
+                out.append((item["project"], item["props"]))
+                break
+    return out
+
+
+def net48_summary(builds):
+    if not builds:
+        return ""
+    return ("### Quick: net48 builds of the changed net48-capable projects\n\n"
+            + "".join("- `%s` `-f net48 %s`\n" % (p, " ".join(props)) for p, props in builds))
+
+
 def main(argv):
+    if "--net48-builds" in argv:
+        builds = net48_builds(sys.stdin.read().split("\n"))
+        for project, props in builds:
+            print(project + "|" + " ".join(props))
+        if "--summary" in argv and builds:
+            with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
+                f.write(net48_summary(builds))
+        return 0
     if "--docs-only" in argv:
         print("docs_only=" + ("true" if docs_only(sys.stdin.read().split("\n")) else "false"))
         return 0

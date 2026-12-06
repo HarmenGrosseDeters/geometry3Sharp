@@ -9,6 +9,7 @@ phase of the pass, or the last phase of the previous pass; the input's count bef
 """
 import argparse, csv, json, os, re, statistics, subprocess, sys
 
+BLOCKERS = ["edge_fully_constrained", "edge_cannot_collapse", "vertex_constraints", "flat", "flip_or_invalid", "turns_from_ring", "feature_fold", "other", "not_an_edge"]
 VARIANTS = ["default", "safe", "si", "flips_off", "collapses_off", "splits_off", "smooth_off", "project_off", "cotan", "meanvalue",
             "q0.2", "q0.3", "q0.4", "cotan+q0.2", "smooth0.25", "smooth1", "safe+cotan"]
 
@@ -131,6 +132,17 @@ def analyse(rows, path, inv_rows=()):
             if rs:
                 L.append(f"| {v} | {factor:g} x | {med([r['below5'] for r in rs]):.0f} | {med([r['h_fix'] for r in rs]):.0f} | {med([r['h_improve'] for r in rs]):.0f} | {med([r['h_none'] for r in rs]):.0f} | "
                          f"{med([r['h_split_due'] for r in rs]):.0f} | {med([r['h_collapse_due'] for r in rs]):.0f} |")
+    L.append("")
+    L += ["## Why the short edge of a survivor is not collapsed", "",
+          "Medians over the meshes of the survivors (triangles below 5 degrees) whose shortest edge is below the collapse length (0.66 x the target), by the first refusal of the collapse "
+          "decision of `Remesher.ProcessEdge` replayed on the final mesh (edge_fully_constrained, edge_cannot_collapse, vertex_constraints, flat, flip_or_invalid, turns_from_ring, "
+          "feature_fold; other: the intersection test, the link condition, or a collapse that would go through).", "",
+          "| variant | target | due | " + " | ".join(BLOCKERS) + " |", "|---|---|---|" + "---|" * len(BLOCKERS)]
+    for v in dict.fromkeys(r["variant"] for r in rows):
+        for factor in (1.0, 2.0):
+            rs = [r for r in rows if r["variant"] == v and r["factor"] == factor and "blockers" in r]
+            if rs:
+                L.append(f"| {v} | {factor:g} x | {med([r['h_collapse_due'] for r in rs]):.0f} | " + " | ".join(f"{med([r['blockers'].get(b, 0) for r in rs]):.0f}" for b in BLOCKERS) + " |")
     L.append("")
     if inv_rows:
         L += ["## Share of RejectInvertingPasses in the time of the 20 passes", "",

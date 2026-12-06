@@ -58,6 +58,15 @@ static class Program
             // the ScenarioS2 chain through SolidBooleanPipeline with and without the certificates of the clean results (#2273)
             S2Chain.Run(A.ContainsKey("runs") ? runs : 5);
         }
+        if (A.ContainsKey("fancap")) {
+            // ExactMeshBoolean, serial, of a fan-capped cylinder (4 n triangles, a hub of degree n on each cap) with a small sphere on the top hub:
+            // the simplification of the cap clips link polygons that grow with n (#2257)
+            foreach (int n in new[] { 2000, 4000, 8000, 16000 }) {
+                DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
+                ball = Moved(ball, new Vector3d(0, 0, 10));
+                Boolean("fancap_union_hub_" + 4 * n / 1000 + "k", FanCylinder(n), ball, ExactMeshBoolean.Operations.Union, runs, only);
+            }
+        }
         if (A.ContainsKey("metric")) {
             // the self-intersection join of MeshRepairMetrics (HasSelfIntersections, NotCleanReason) on vertex stars (#2230): hubs off (the
             // plain box join) against the default HubDegree. runs=1 is enough: the 128k row of the plain join takes about a minute
