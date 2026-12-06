@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -365,6 +365,7 @@ namespace g3
             int NC = crossings.Count;
             Vector3d[] hpoints = new Vector3d[NC];
             Vector3d[] hnormals = new Vector3d[NC];
+            Vector3d[] edgePoints = new Vector3d[NC];
             Action<int> compute_hermite = (ci) => {
                 GridEdge e = crossings[ci];
                 Vector3i nb = e.End(F);
@@ -375,7 +376,7 @@ namespace g3
                 Vector3d hp, hn;
                 bool aInside = is_inside(fa);
                 if (HermiteF != null && HermiteF(aInside ? pa : pb, aInside ? pb : pa, p, out hp, out hn)) {
-                    hpoints[ci] = hp; hnormals[ci] = hn.Normalized;
+                    hpoints[ci] = hp; hnormals[ci] = hn.Normalized; edgePoints[ci] = p;
                 } else if (ExactHermite && HermiteF == null && Implicit != null && bracketed(pa, pb, aInside)) {
                     // bisection in the parameter t of the edge (scale free: only powers of two and sign tests)
                     double lo = 0, hi = 1;
@@ -385,10 +386,10 @@ namespace g3
                         if (is_inside(Implicit.Value(ref pm)) == aInside) lo = mid; else hi = mid;
                     }
                     Vector3d pe = Vector3d.Lerp(pa, pb, 0.5 * (lo + hi));
-                    hpoints[ci] = pe; hnormals[ci] = unit_normal(exact_gradient(pe));
+                    hpoints[ci] = pe; hnormals[ci] = unit_normal(exact_gradient(pe)); edgePoints[ci] = pe;
                 } else {
                     // (ExactHermite = false keeps its output from before 2026-11, the absolute threshold of Normalized included)
-                    hpoints[ci] = p; hnormals[ci] = ExactHermite ? unit_normal(gradient(p)) : gradient(p).Normalized;
+                    hpoints[ci] = p; hnormals[ci] = ExactHermite ? unit_normal(gradient(p)) : gradient(p).Normalized; edgePoints[ci] = p;
                 }
             };
             if (ParallelCompute)
@@ -443,6 +444,7 @@ namespace g3
             Vector3d[][] cellGroupMass = new Vector3d[cellList.Length][];
             Vector3d[][] cellGroupPlane = new Vector3d[cellList.Length][];
             Vector3d[][] cellGroupCentroid = new Vector3d[cellList.Length][];
+            Vector3d[][] cellGroupEdgeCentroid = new Vector3d[cellList.Length][];
             int[][][] cellGroupCrossings = RecordVertexCrossings ? new int[cellList.Length][][] : null;
             bool[][] cellGroupFeature = new bool[cellList.Length][];
             int transitionErrors = 0;
@@ -469,7 +471,7 @@ namespace g3
                 }
                 Vector3d cmin = node_pos(cc.Cell.Min);
                 double csize = h * cell_size(cc.Cell);
-                Vector3d[] pos = new Vector3d[nGroups], mass = new Vector3d[nGroups], plane = new Vector3d[nGroups], centroid = new Vector3d[nGroups];
+                Vector3d[] pos = new Vector3d[nGroups], mass = new Vector3d[nGroups], plane = new Vector3d[nGroups], centroid = new Vector3d[nGroups], edgeCentroid = new Vector3d[nGroups];
                 bool[] feature = new bool[nGroups];
                 List<int> edges = new List<int>(12);
                 for (int g = 0; g < nGroups; ++g) {
@@ -482,9 +484,13 @@ namespace g3
                             if (faceGroups[i] == g)
                                 edges.Add(cc.FaceCrossings[i]);
                     pos[g] = solve_qef(qefSolver, cmin, csize, edges, hpoints, hnormals, out mass[g], out plane[g], out feature[g]);
-                    foreach (int ci in edges)
+                    foreach (int ci in edges) {
                         centroid[g] += hpoints[ci];
-                    centroid[g] /= Math.Max(edges.Count, 1);
+                        edgeCentroid[g] += edgePoints[ci];
+                    }
+                    int edgeCount = Math.Max(edges.Count, 1);
+                    centroid[g] /= edgeCount;
+                    edgeCentroid[g] /= edgeCount;
                 }
                 if (cellGroupCrossings != null) {
                     var lists = new int[nGroups][];
@@ -505,6 +511,7 @@ namespace g3
                 cellGroupMass[idx] = mass;
                 cellGroupPlane[idx] = plane;
                 cellGroupCentroid[idx] = centroid;
+                cellGroupEdgeCentroid[idx] = edgeCentroid;
                 cellGroupFeature[idx] = feature;
             };
             if (ParallelCompute)
@@ -535,14 +542,28 @@ namespace g3
                     vertexPlane.Add(cellGroupPlane[idx][g]);
                     vertexCell.Add(cellCrossings[cellList[idx]].Cell);
                     vertexPatches.Add(groupVertex.Length);
-                    // last resort for resolving self-intersections: the cell center if it is a fine cell with
-                    // one patch (the polygons are then squares between cell centers), else halfway between the
-                    // patch's crossing centroid and the cell center; in a coarse cell (its center can be far
-                    // from the surface) the crossing centroid
+                    // last resort for resolving self-intersections:
+                    // - single-patch cell at the finest resolution (!vc.Coarse || F == 1): the cell center (polygons
+                    //   are then squares between cell centers);
+                    // - single-patch coarse cell (vc.Coarse && F > 1, whose center can be far from the surface): the
+                    //   patch's crossing centroid;
+                    // - multi-patch cell: halfway between the patch's in-cell grid-edge crossing centroid and the cell
+                    //   center so opposing patches stay separated inside the cell even when HermiteF projects both onto
+                    //   the same input triangle;
+                    // - in every case, clamped strictly inside the cell with QEFCellMargin so resolve_self_intersections
+                    //   can never move a vertex outside its cell (preserving Wang's disjoint-envelope invariant).
                     Cell vc = cellCrossings[cellList[idx]].Cell;
-                    Vector3d vcenter = node_pos(vc.Min) + 0.5 * h * cell_size(vc) * Vector3d.One;
-                    vertexLast.Add(vc.Coarse ? cellGroupCentroid[idx][g]
-                        : groupVertex.Length == 1 ? vcenter : Vector3d.Lerp(cellGroupCentroid[idx][g], vcenter, 0.5));
+                    Vector3d vcmin = node_pos(vc.Min);
+                    double vcsize = h * cell_size(vc);
+                    Vector3d vcenter = vcmin + 0.5 * vcsize * Vector3d.One;
+                    Vector3d last = (groupVertex.Length == 1)
+                        ? ((vc.Coarse && F > 1) ? cellGroupCentroid[idx][g] : vcenter)
+                        : Vector3d.Lerp(cellGroupEdgeCentroid[idx][g], vcenter, 0.5);
+                    Vector3d vlo = vcmin + QEFCellMargin * vcsize * Vector3d.One;
+                    Vector3d vhi = vcmin + (1 - QEFCellMargin) * vcsize * Vector3d.One;
+                    for (int c = 0; c < 3; ++c)
+                        last[c] = (vlo[c] <= vhi[c] && !double.IsNaN(last[c])) ? MathUtil.Clamp(last[c], vlo[c], vhi[c]) : vcenter[c];
+                    vertexLast.Add(last);
                 }
                 int[] edgeVertex = new int[12];
                 for (int le = 0; le < 12; ++le)
@@ -1691,10 +1712,10 @@ namespace g3
         /// through few cells (eg a winding number field of a non-orientable input). If set, intersecting
         /// triangles are found with exact predicates and their vertices moved until none are left: halfway
         /// to a fallback position four times, then onto it (the QEF solution on the dominant plane only, which
-        /// stays on one input surface), then onto a last resort (the center of a fine cell with one patch,
-        /// where polygons between such cells become non-intersecting squares between cell centers; else
-        /// halfway between the patch's crossing centroid and the cell center, or in a coarse cell the
-        /// crossing centroid).
+        /// stays on one input surface), then onto a cell-clamped last resort (the cell center for a single-patch
+        /// cell at the finest resolution, the clamped crossing centroid for a single-patch coarse cell, or halfway
+        /// between the patch's in-cell grid-edge crossing centroid and the cell center for a multi-patch cell;
+        /// always clamped inside the cell with QEFCellMargin so no vertex leaves its cell).
         /// </summary>
         public bool ResolveSelfIntersections = true;
         /// <summary>
@@ -2196,6 +2217,11 @@ namespace g3
 
         /// <summary> (tests) the size (in fine nodes) of the cell of a vertex of the last Generate's mesh </summary>
         internal int VertexCellSize(int vid) { return cell_size(genCell[vid]); }
+        internal int VertexPatchCountForTests(int vid) { return genPatches[vid]; }
+        internal Vector3d VertexLastResortForTests(int vid) { return genLast[vid]; }
+        internal bool VertexCellIsCoarseForTests(int vid) { return genCell[vid].Coarse; }
+        internal Vector3d GridOriginForTests { get { return origin; } }
+        internal double FineCellSizeForTests { get { return h; } }
 
         /// <summary> (tests) the number of crossed grid edges of the last Generate </summary>
         internal int CrossingCount { get { return crossings == null ? 0 : crossings.Count; } }
