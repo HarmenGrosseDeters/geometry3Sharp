@@ -8,8 +8,8 @@ namespace gs
 {
 	/// <summary>
 	/// Close cracks by merging coincident boundary edges, in place: pairs of boundary edges whose endpoints
-	/// lie within MergeDistance of each other (strict &lt; for MergeDistance &gt; 0; 0 merges exact coincident
-	/// edges inclusively; negative values are a no-op) are welded (DMesh3.MergeEdges), so the mesh becomes
+	/// lie within |MergeDistance| of each other (strict &lt; for MergeDistance != 0; 0 merges exact coincident
+	/// edges inclusively) are welded (DMesh3.MergeEdges), so the mesh becomes
 	/// connected across the crack. Only boundary edges are considered; merges that DMesh3.MergeEdges rejects
 	/// (eg because they would create non-manifold topology) are skipped.
 	/// Unambiguous unique mutual pairs keep 1.0.324's exact priority-queue order. Within ambiguous clusters
@@ -26,8 +26,8 @@ namespace gs
 		public DMesh3 Mesh;
 
 		/// <summary>
-		/// maximum distance between corresponding endpoints of edges to merge (strict &lt; for positive values;
-		/// 0 merges exact coincident edges; negative values weld nothing). A finite positive value is an
+		/// maximum distance between corresponding endpoints of edges to merge (strict &lt; for non-zero values,
+		/// acting on |MergeDistance|; 0 merges exact coincident edges inclusively). A finite value is an
 		/// absolute distance. NaN (default): relative to the mesh, MathUtil.ZeroTolerancef times the diagonal
 		/// of the bounds of its triangles (the 1.0.324 value 1e-6 for a mesh of diagonal 1); see
 		/// EffectiveMergeDistance
@@ -76,8 +76,7 @@ namespace gs
 			double MergeDistance = double.IsNaN(this.MergeDistance)
 				? MeshScaleTolerance.Relative(Mesh, MathUtil.ZeroTolerancef) : this.MergeDistance;
 			EffectiveMergeDistance = MergeDistance;
-			if (MergeDistance < 0)
-				return true;
+			double absDist = Math.Abs(MergeDistance);
 			merge_r2 = MergeDistance * MergeDistance;
 
 			Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
@@ -88,7 +87,7 @@ namespace gs
 			List<int>[] EquivSets = new List<int>[Mesh.MaxEdgeID];
 			HashSet<int> remaining = new HashSet<int>();
 
-			if (MergeDistance == 0) {
+			if (absDist == 0) {
 				var exactMidpoints = new Dictionary<Vector3d, List<int>>();
 				foreach (int eid in Mesh.BoundaryEdgeIndices()) {
 					Vector3d midpt = Mesh.GetEdgePoint(eid, 0.5);
@@ -131,18 +130,18 @@ namespace gs
 				int hashN = 64;
 				if (Mesh.TriangleCount > 100000)   hashN = 128;
 				if (Mesh.TriangleCount > 1000000)  hashN = 256;
-				// FindInBall needs cells at least MergeDistance wide: when the boundary is one short crack, the
-				// midpoints span far less than hashN * MergeDistance
+				// FindInBall needs cells at least |MergeDistance| wide: when the boundary is one short crack, the
+				// midpoints span far less than hashN * |MergeDistance|
 				AxisAlignedBox3d bounds = BoundsUtil.Bounds(pointset);
 				double cellSize = bounds.MaxDim / hashN;
-				if (MergeDistance > cellSize) cellSize = MergeDistance;
+				if (absDist > cellSize) cellSize = absDist;
 				hash.Build(cellSize, bounds.Min);
 
 				int[] buffer = new int[1024];
 				foreach ( int eid in Mesh.BoundaryEdgeIndices() ) {
 					Vector3d midpt = Mesh.GetEdgePoint(eid, 0.5);
 					int N;
-					while (hash.FindInBall(midpt, MergeDistance, buffer, out N) == false)
+					while (hash.FindInBall(midpt, absDist, buffer, out N) == false)
 						buffer = new int[2 * buffer.Length];        // too many points for the buffer: grow it
 					if (N == 1 && buffer[0] != eid)
 						throw new Exception("MergeCoincidentEdges.Apply: how could this happen?!");
@@ -200,7 +199,7 @@ namespace gs
 				return true;
 
 			if (ranked != null && ranked.Count > 0)
-				merge_ambiguous_ranked(ranked, EquivSets, remaining, MergeDistance, fallback);
+				merge_ambiguous_ranked(ranked, EquivSets, remaining, absDist, fallback);
 
 			if (fallback != null && fallback.Count > 0)
 				merge_ambiguous_queue(fallback, EquivSets, remaining);

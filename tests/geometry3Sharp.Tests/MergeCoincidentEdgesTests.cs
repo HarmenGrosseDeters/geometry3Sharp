@@ -654,6 +654,42 @@ namespace geometry3Sharp.Tests
             Assert.False(ShareEdge(m2, tBase2, tHigh2));
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void OneSidedCandidateEdge_DeferredToRankedPass(bool farEdgeFirst)
+        {
+            // Three edges: i (z = +0.8e-3) lists only j (z = 0), while j lists both i and closer k (z = -0.4e-3)
+            // because dist(i, k) = 1.2e-3 > MergeDistance = 1e-3. i is NOT mutually unique with j and must defer
+            // to the ranked pass so j welds with closer k regardless of edge-ID / heap order.
+            var m = new DMesh3();
+            int AddFar() {
+                int i0 = m.AppendVertex(new Vector3d(0, 0, 0.8e-3)), i1 = m.AppendVertex(new Vector3d(1, 0, 0.8e-3)), i2 = m.AppendVertex(new Vector3d(0.5, -1, 0.8e-3));
+                return m.AppendTriangle(i0, i1, i2);
+            }
+            int AddMid() {
+                int j0 = m.AppendVertex(new Vector3d(1, 0, 0)), j1 = m.AppendVertex(new Vector3d(0, 0, 0)), j2 = m.AppendVertex(new Vector3d(0.5, 1, 0));
+                return m.AppendTriangle(j0, j1, j2);
+            }
+            int AddClose() {
+                int k0 = m.AppendVertex(new Vector3d(0, 0, -0.4e-3)), k1 = m.AppendVertex(new Vector3d(1, 0, -0.4e-3)), k2 = m.AppendVertex(new Vector3d(0.5, -2, -0.4e-3));
+                return m.AppendTriangle(k0, k1, k2);
+            }
+
+            int tI, tJ, tK;
+            if (farEdgeFirst) {
+                tI = AddFar(); tJ = AddMid(); tK = AddClose();
+            } else {
+                tK = AddClose(); tJ = AddMid(); tI = AddFar();
+            }
+
+            var merge = new MergeCoincidentEdges(m) { MergeDistance = 1e-3 };
+            Assert.True(merge.Apply());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(ShareEdge(m, tJ, tK), "one-sided count-1 edge must defer to ranked pass so closer pair welds");
+            Assert.False(ShareEdge(m, tJ, tI));
+        }
+
         [Fact]
         public void NullMeshAndNegativeDistance_FollowContract()
         {
@@ -661,15 +697,13 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentNullException>(() => mNull.Apply());
             Assert.True(double.IsNaN(mNull.EffectiveMergeDistance));
 
-            // Negative MergeDistance is a no-op (welds nothing, returns true), matching master.
+            // Negative MergeDistance acts as |d| (merge_r2 = d * d), matching master.
             DMesh3 m = MeshTestUtil.CubeWithShortCrack(0.01, 5e-4);
-            int vBefore = m.VertexCount, eBefore = m.EdgeCount;
             var neg = new MergeCoincidentEdges(m) { MergeDistance = -1e-3 };
             Assert.True(neg.Apply());
             Assert.Equal(-1e-3, neg.EffectiveMergeDistance);
-            Assert.False(m.IsClosed());
-            Assert.Equal(vBefore, m.VertexCount);
-            Assert.Equal(eBefore, m.EdgeCount);
+            Assert.True(m.IsClosed());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
         }
 
         [Fact]
