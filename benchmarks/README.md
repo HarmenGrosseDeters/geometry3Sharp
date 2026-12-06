@@ -26,6 +26,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [BooleanVolumeGradient](BooleanVolumeGradient/README.md) | `BooleanVolumeGradient`: its cost against the boolean, `RetainClassification`, and the default path before / after the change |
 | [Boolean30Prestudy](Boolean30Prestudy/README.md) | Stage profiling and measurement probes for Exact Boolean 3.0 |
 | [ExactHotspotsStudy](ExactHotspotsStudy/README.md) | Research probes of docs/research/EXACT_HOTSPOTS_STUDY_2026-11.md: the exact `orient3d` stage histogram, the repetition of the rounding repair's tri-tri tests, and a pair-cache spike (temporary library patch, not committed) |
+| [ExactKernelCostTable](ExactKernelCostTable/README.md) | Per-operation exact-kernel cost table (#2153 item 7): `ExactPredicates` filter vs. exact, `ExactPoint3.Det3` vs. `FixedArith.Orient` by bit width, left-to-right vs. balanced rational & `BigInteger` summation, `VolumeSignFilter` vs. `VolumeSignExact`, `ExactPoint3` GCD/rounding, and `ExactInterval` |
 | [ExactImprint](ExactImprint/README.md) | Cost of `ExactMeshImprint` compared to `ExactMeshBoolean` on procedural pairs |
 | [ImprintSliverSweep](ImprintSliverSweep/README.md) | Unclean runs of `ExactMeshImprint` on ulp-shifted near-duplicates, per shape, axis and frame (far from the origin) (#1489) |
 | [ExtremeBooleans](ExtremeBooleans/README.md) | Reproduction scripts and profiling for extreme-runtime boolean pairs |
