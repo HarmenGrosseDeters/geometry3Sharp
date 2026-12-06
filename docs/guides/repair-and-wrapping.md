@@ -9,11 +9,7 @@ This guide helps you choose between topology-preserving repair (`MeshAutoRepair`
 ```text
 Need to preserve original triangles?
 ├─ Yes, mostly good mesh with small holes / duplicates ──► MeshAutoRepair (PostRepairCleanup = true)
-<<<<<<< HEAD
-│   └─ Only want to fill boundary loops? ────────────────► MinimalHoleFill / SmoothedHoleFill / BiharmonicHoleFill / AutoHoleFill
-=======
-│   └─ Only want to fill boundary loops? ────────────────► MinimalHoleFill / SmoothedHoleFill / LiepaHoleFill / AutoHoleFill
->>>>>>> origin/master
+│   └─ Only want to fill boundary loops? ────────────────► MinimalHoleFill / SmoothedHoleFill / LiepaHoleFill / BiharmonicHoleFill / AutoHoleFill
 └─ Need a guaranteed closed, manifold, self-intersection-free solid?
     ├─ From any mesh (prefer exact/minimal change, fall back only if needed) ──► MeshRobustRepair
     ├─ From a triangle soup / overlapping shells (voxelized rebuild OK) ──────► MeshWindingNumberSolidify

@@ -293,7 +293,8 @@ namespace gs
                     if (rem.Region.SubMesh.TriangleCount > MaxFillTriangles)
                         return fail("remeshed patch exceeded MaxFillTriangles");
                 }
-                if (rem.BackPropropagate() == false)
+                split_external_chords(rem, local, patchTris);
+                if (rem.BackPropropagate(bAllowSubmeshRepairs: false) == false)
                     return fail("remeshed patch could not be reinserted into local mesh");
                 patchTris = rem.CurrentBaseTriangles;
                 if (patchTris == null || patchTris.Length == 0)
@@ -832,6 +833,49 @@ namespace gs
             if (len == 0 || double.IsInfinity(len) || double.IsNaN(len))
                 return Vector3d.Zero;
             return nn / len;
+        }
+
+        // Local workaround for RegionRemesher.BackPropropagate (R42): RepairPossibleNonManifoldEdges checks
+        // BaseMesh before cur_base_tris are removed, so it mistakes surviving chords of patchTris for exterior
+        // edges and splits them spuriously. Split only submesh chords that genuinely belong to a triangle outside
+        // patchTris before calling BackPropropagate(bAllowSubmeshRepairs: false).
+        internal static int split_external_chords(RegionRemesher rem, DMesh3 local, int[] patchTris)
+        {
+            HashSet<int> patchSet = new HashSet<int>(patchTris);
+            DMesh3 sub = rem.Region.SubMesh;
+            List<int> toSplit = null;
+            int maxE = sub.MaxEdgeID;
+            for (int eid = 0; eid < maxE; ++eid) {
+                if (sub.IsEdge(eid) == false || sub.IsBoundaryEdge(eid))
+                    continue;
+                Index2i ev = sub.GetEdgeV(eid);
+                if (sub.IsBoundaryVertex(ev.a) == false || sub.IsBoundaryVertex(ev.b) == false)
+                    continue;
+                int baseA = rem.Region.MapVertexToBaseMesh(ev.a);
+                int baseB = rem.Region.MapVertexToBaseMesh(ev.b);
+                if (baseA == DMesh3.InvalidID || baseB == DMesh3.InvalidID)
+                    continue;
+                int baseEid = local.FindEdge(baseA, baseB);
+                if (baseEid == DMesh3.InvalidID)
+                    continue;
+                Index2i et = local.GetEdgeT(baseEid);
+                bool ownedOutsidePatch = (patchSet.Contains(et.a) == false) ||
+                    (et.b != DMesh3.InvalidID && patchSet.Contains(et.b) == false);
+                if (ownedOutsidePatch) {
+                    if (toSplit == null)
+                        toSplit = new List<int>();
+                    toSplit.Add(eid);
+                }
+            }
+            if (toSplit == null)
+                return 0;
+            int splitCount = 0;
+            for (int i = 0; i < toSplit.Count; ++i) {
+                DMesh3.EdgeSplitInfo splitInfo;
+                if (sub.SplitEdge(toSplit[i], out splitInfo) == MeshResult.Ok)
+                    splitCount++;
+            }
+            return splitCount;
         }
 
         void rollback(List<int> addedTris, List<int> addedVerts)
