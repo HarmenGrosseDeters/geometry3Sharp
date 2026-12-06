@@ -26,9 +26,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1e-12, MeshMiteredOffset.rounding_degenerate_area(1e-6, 0.0));
         }
 
-        static MeshMiteredOffset Run(DMesh3 m, double relative)
+        static MeshMiteredOffset Run(DMesh3 m, double relative, long maxPieces = 0)
         {
-            var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = relative * m.CachedBounds.DiagonalLength };
+            var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = relative * m.CachedBounds.DiagonalLength, MaxPieces = maxPieces };
             op.Compute();
             return op;
         }
@@ -42,22 +42,39 @@ namespace geometry3Sharp.Tests
 
         // the fallback runs exactly when the default run is refused for degenerate triangles at d < 1e-4 diag, and then once:
         // - a box at 1e-6 (refused by the default run, RoundingNotClean): one fallback run, Success;
+        // - a box at 1e-6 with MaxPieces = 1 (refused by the default run with BudgetExceeded, not RoundingNotClean): no fallback run;
         // - a box at 1e-5 and at 1e-3, and a box with a tiny box at 1e-5 (the default run succeeds): no fallback run;
-        // - a star at 1e-6 refused by both runs: one fallback run, the final check's refusal;
-        // - a star at 2e-4 (above the limit; its default run succeeds): no fallback run
+        // - a star at 2e-4 (above the limit; its default run succeeds): no fallback run.
+        // A refusal by both runs is Fallback_KeptTinyComponent_ReachesTheFinalCheck (the star at 1e-6 takes 3 s alone, up to 10 s in parallel runs).
         [Theory]
-        [InlineData("box", 1e-6, 1, true)]
-        [InlineData("box", 1e-5, 0, true)]
-        [InlineData("box", 1e-3, 0, true)]
-        [InlineData("boxtiny", 1e-5, 0, true)]
-        [InlineData("star", 1e-6, 1, false)]
-        [InlineData("star", 2e-4, 0, true)]
-        public void Fallback_RunsOnlyOnARefusalBelowTheLimit_AndOnce(string shape, double relative, int runs, bool success)
+        [InlineData("box", 1e-6, 0L, 1, MeshMiteredOffset.OffsetStatus.Success)]
+        [InlineData("box", 1e-6, 1L, 0, MeshMiteredOffset.OffsetStatus.BudgetExceeded)]
+        [InlineData("box", 1e-5, 0L, 0, MeshMiteredOffset.OffsetStatus.Success)]
+        [InlineData("box", 1e-3, 0L, 0, MeshMiteredOffset.OffsetStatus.Success)]
+        [InlineData("boxtiny", 1e-5, 0L, 0, MeshMiteredOffset.OffsetStatus.Success)]
+        [InlineData("star", 2e-4, 0L, 0, MeshMiteredOffset.OffsetStatus.Success)]
+        public void Fallback_RunsOnlyOnARefusalBelowTheLimit_AndOnce(string shape, double relative, long maxPieces, int runs, MeshMiteredOffset.OffsetStatus status)
         {
             DMesh3 m = shape == "box" ? Box6() : shape == "boxtiny" ? MeshMiteredOffsetSmallDistanceTests.BoxWithTinyBox(3e-6) : Star();
-            var op = Run(m, relative);
+            var op = Run(m, relative, maxPieces);
             Assert.Equal(runs, op.SmallOffsetFallbackRuns);
-            Assert.True((op.Status == MeshMiteredOffset.OffsetStatus.Success) == success, $"{op.Status} {op.Error}");
+            Assert.True(op.Status == status, $"{op.Status} {op.Error}");
+        }
+
+        // reuse: the trigger of one Compute does not carry over to the next. A box at 1e-6 runs the fallback (Success); on the same instance with
+        // MaxPieces = 1 the default run is refused with BudgetExceeded, and no fallback runs.
+        [Fact]
+        public void Fallback_Reuse_ABudgetRefusalAfterAFallbackRun_RunsNoFallback()
+        {
+            DMesh3 box = Box6();
+            var op = new MeshMiteredOffset { Mesh = box, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 1e-6 * box.CachedBounds.DiagonalLength };
+            Assert.True(op.Compute(), $"{op.Status} {op.Error}");
+            Assert.Equal(1, op.SmallOffsetFallbackRuns);
+            op.MaxPieces = 1;
+            Assert.False(op.Compute());
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
+            Assert.Equal(0, op.SmallOffsetFallbackRuns);
+            Assert.Null(op.Result);
         }
 
         // N3: on the fallback path the repair keeps a small closed component that the default repair would remove (its area is below

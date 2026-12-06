@@ -1462,7 +1462,7 @@ namespace gs
 
         // The final check's reason, with the cause when the offset is small (#2145): below 1e-4 of the diagonal the rounding keeps triangles down to
         // c d^2 (rounding_degenerate_area), and what the coplanar cleanup cannot merge is refused here: the slivers of an acute part's offset, or of a
-        // rotated input whose faces are planar only up to rounding.
+        // rotated input whose faces are planar only up to rounding, or a small closed component that the fallback's repair kept.
         string with_small_offset_cause(string reason)
         {
             if (reason != "degenerate triangles" || !(offsetRatio < SmallOffsetLimit))
@@ -1472,8 +1472,8 @@ namespace gs
                 return reason + " (the offset distance is " + ratio + " of the diagonal; with SimplifyFlatRegions = false a small offset keeps its strips of width d,"
                     + " which can be below the degenerate area of 1e-12 diagonal^2; see the limits in the offsets guide, #2145)";
             return reason + " (the offset distance is " + ratio + " of the diagonal; at such a small distance the likely cause is the offset of an acute part,"
-                + " or of faces that are planar only up to rounding as in a rotated input, which keeps slivers below the degenerate area of 1e-12 diagonal^2;"
-                + " see the limits in the offsets guide, #2145)";
+                + " or of faces that are planar only up to rounding as in a rotated input, which keeps slivers below the degenerate area of 1e-12 diagonal^2,"
+                + " or a small closed component of the result; see the limits in the offsets guide, #2145)";
         }
 
         /// <summary>
