@@ -199,13 +199,14 @@ needs checking only when that condition holds for the diff; a bullet without it 
 
 ## 9. Ordering, determinism and exactness (#67, #77; and the findings of the determinism tests, see QA.md)
 
-**Trigger:** a `Parallel.For` / `gParallel` / `Task` / thread or lock, an entry in `core/ExactCodeAllowList.cs`, a sort or `Array.Sort`, a tie break, a hash-set / dictionary iteration that feeds output, an angle (`atan2`, `Math.Atan2`, a wrap at 2 pi, signposts), a libm call (`Math.Sin`, `Cos`, `Exp`, `Pow`), a bulk builder of a data structure, or an incremental step that relies on an invariant (CDT, Delaunay).
+**Trigger:** a parallel loop, task, thread or lock, an entry in `core/ExactCodeAllowList.cs`, a sort or tie break, a hash-set / dictionary iteration that feeds output, an angle (`Math.Atan2`, a wrap at 2 pi), a libm call (`Math.Sin`, `Exp`, `Pow`, ...), a bulk builder of a data structure, or an incremental step that relies on an invariant (CDT, Delaunay).
 <!-- trigger: path=core/ExactCodeAllowList* core/gParallel* *Determinism*; add=Parallel\.|gParallel|\bTask\.|\bThread\b|\block\s*\(|Interlocked|ConcurrentBag|Concurrent\w+|Array\.Sort|\.Sort\(|\bOrderBy|Atan2|\bwrap\(|Math\.PI|TwoPI|\bHashSet|\bDictionary|FromEdgeStructure|ForBlocks|Math\.(Sin|Cos|Tan|Asin|Acos|Atan|Exp|Log\w*|Pow|Cbrt)\( -->
 
 - Is an exact decision made with an inexact tool (`atan2`, angle sums, float sort keys)?
 - Angle wraps at 2 pi, boundary fans with angle sums above 2 pi.
-- *(when: trig or another libm function feeds a decision or a test input)* `Math.Sin`, `Cos`, `Exp`, `Pow` may differ in the
-  last bit between runtimes (glibc and the Windows CRT). Re-run a decision on rotated or curved inputs with the input moved
+- *(when: trig or another libm function feeds a decision or a test input)* `Math.Sin`, `Cos`, `Exp`, `Pow` and the other
+  transcendental functions may differ in the last bit between runtimes (glibc and the Windows CRT; `Pow` of a power of two
+  with an integer exponent is exact). Re-run a decision on rotated or curved inputs with the input moved
   by one ulp either way; protect edits that a flip can turn into a foldback with an exact check; keep an absolute tolerance
   well above the library's own rounding nudges (#2178: two Windows-only failures from 1-ulp `Sin`/`Cos` differences).
 - *(when: a test pins an exact count or bit pattern)* Build that input from dyadic coordinates without trig, so the pin holds
