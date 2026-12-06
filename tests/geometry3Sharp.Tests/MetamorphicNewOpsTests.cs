@@ -345,6 +345,29 @@ namespace geometry3Sharp.Tests
             return p;
         }
 
+        /// <summary>
+        /// the second named exemption of E1, "pinch" (issue PINCH_ISSUE, an owner decision): a small component of the material (|volume| below 1e-6 of the largest) that alone passes
+        /// NotCleanReason, with the material having more than one component, no crossing triangles, and the small component touching the others only at shared vertex positions
+        /// (every vertex of it is either at the exact position of a vertex of another component or off their surfaces). EXEMPTION TO REMOVE when that issue is decided.
+        /// </summary>
+        static bool PinchContact(DMesh3 comp, List<DMesh3> others, double bigVolume, double vol)
+        {
+            if (others.Count == 0 || Math.Abs(vol) > 1e-6 * bigVolume) return false;
+            if (!string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(comp, checkSelfIntersections: true))) return false;
+            var positions = new HashSet<Vector3d>();
+            foreach (var o in others) foreach (int v in o.VertexIndices()) positions.Add(o.GetVertex(v));
+            var trees = others.Select(o => new DMeshAABBTree3(o, true)).ToList();
+            foreach (int v in comp.VertexIndices()) {
+                Vector3d p = comp.GetVertex(v);
+                if (positions.Contains(p)) continue;
+                foreach (var t in trees) {
+                    int tid = t.FindNearestTriangle(p, out double dsq);
+                    if (tid >= 0 && dsq == 0.0) return false; // on a surface, not at a shared vertex
+                }
+            }
+            return true;
+        }
+
         static string CheckPartitionClean(ExactMeshPartition part, string label, ref int contactsOut)
         {
             if (part.Status != PartitionStatus.Success) return $"{label}: Compute() true with status {part.Status} (E1)";
@@ -378,7 +401,7 @@ namespace geometry3Sharp.Tests
                             foreach (int v in comp.VertexIndices()) minWind = Math.Min(minWind, bigTree.WindingNumber(comp.GetVertex(v)));
                             bool inside = minWind >= 0.4;
                             bool valid = comp.IsClosed() && comp.CheckValidity(false, FailMode.ReturnOnly) && !MeshRepairMetrics.HasSelfIntersections(comp);
-                            cr = inside && valid ? "" : $"cavity {(inside ? "" : $"not in the largest component (min winding {minWind:F2}), ")}{(valid ? "" : "not closed, invalid or self-intersecting")}";
+                            cr = inside && valid ? "" : (PinchContact(comp, comps.Where(c => !ReferenceEquals(c, comp)).ToList(), big, vol) ? "" : $"cavity {(inside ? "" : $"not in the largest component (min winding {minWind:F2}), ")}{(valid ? "" : "not closed, invalid or self-intersecting")}");
                         }
                         if (!string.IsNullOrEmpty(cr)) return $"{label} material {m}: NotCleanReason=\"{reason}\", component \"{cr}\" (E1)";
                     }
