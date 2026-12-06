@@ -182,7 +182,7 @@ The coordinator dispatches it; the same pairs also run rotated and translated to
 | Median per operation, 1000 pairs | <= 2x Manifold | 121 ms against 34 ms (3.5x) |
 | Median per operation, CGAL sample | <= CGAL EPECK | about 2.9x |
 | Size class (100k-1M) | no operation above 20 s; p90 <= 2 s | p90 3.0 s, max 23.4 s |
-| Rotated / UTM-frame inputs | <= 2x the time of the same pairs untransformed | rounding 72-86 % of the time on rotated inputs ([hotspots](../roadmap/hotspots.md)) |
+| Rotated / UTM-frame inputs | <= 2x the time of the same pairs untransformed | rounding 1-69 % of a boolean on 33 rotated operations, median 23 % (2026-11-12, after #327, before a further -32 %; [hotspots](../roadmap/hotspots.md)); a fresh rotated/UTM `thingi-pairs` baseline comes first |
 | Parallel scaling | >= 3x on 8 cores, bit-identical to serial | |
 
 The rounding cost in general position (rotated and UTM-frame inputs; [ROUNDING_COST_2026-11.md](../research/ROUNDING_COST_2026-11.md),
