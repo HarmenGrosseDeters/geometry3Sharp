@@ -95,8 +95,6 @@ Standing rules (not pending): a Phase 5 item that is not small goes to the owner
 ## Session limits
 
 - At most 5 implementation sessions at once in the cloud, of which at most 2 large (tier L; [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) section 6), plus **one review session** that only reviews (independent reviews with `REVIEW_CHECKLIST.md`, bounds reviews, re-running numbers) and writes no production code. The owner's local work does not count. Each session has its own worktree and one PR-sized topic.
-- **Budget pause (owner 2026-12-01, in force):** worker sessions are paused; reviews, one Sonnet session at a time and
-  review subagents continue. It overrides the suspension of the caps below while it lasts.
 - **Suspended (owner 2026-11-12) / caps ignored (owner 2026-11-22):** the session count caps and usage warnings are suspended/ignored (overriding the usage-limit stop rule of [AGENT_WORKFLOW.md](AGENT_WORKFLOW.md) section 8); the coordinator still keeps one PR-sized topic per session and keeps parallel sessions off the same production files.
 - The bottleneck is review, serial merges, and mutation runners: a session whose PR waits for review does not start the next PR-sized topic in a mutated file.
 - Merges are serial because many PRs touch shared index files (`docs/ROADMAP.md`, `docs/OPEN_TOPICS.md`, `docs/QA.md`, `docs/SOURCES.md`, `docs/OPERATIONS.md`). Keep status text in the PR, not in the roadmap.
