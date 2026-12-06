@@ -35,13 +35,13 @@ namespace g3
         /// others. (3) Next to slivers (vertices closer than about 1e-5 of the extent, eg the grid-corner slivers of MarchingCubes, #1599) the windows can
         /// grow quickly where the pinned vertices are flat (a flat source ring of 1e-7: over 20 s at 32 x 32, #1825), and the run ends with WindowLimit at
         /// the default budget. At WindowLimit, Distance keeps a reached value where the keep test of GEODESICS.md A.11 holds (measured: 75 to 96 % of
-        /// the reached vertices at 10 to 90 % of the budget a grid needs, each the complete run's value bit for bit), NaN elsewhere; its upper bound is
-        /// pending #2228, as for an Ok run. On the thin strips of limit (2) almost none is kept (their windows' error bounds grow to the strip's length, #2208). Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
+        /// the reached vertices at 10 to 90 % of the budget a grid needs, each the complete run's value bit for bit), NaN elsewhere; its upper bound holds
+        /// as far as coverage holds, as for an Ok run (known gap: a covering candidate rejected after a lower value, #2244). On the thin strips of limit (2) almost none is kept (their windows' error bounds grow to the strip's length, #2208). Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
         /// (measured: 0.4 % at a vertex two 1e-7 edges from the source of a MarchingCubes torus, #1850). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
     /// <para>Memory: a window is a 72-byte struct; a run holds at most about 128 bytes x (MaxWindows + 2 x the largest vertex
-    /// valence) plus about 89 bytes per vertex (see the design note; 32 of them are the record of how a vertex's distance arose, for <see cref="TracePath(int)"/>)
+    /// valence) plus about 97 bytes per vertex (see the design note; 8 of them the overshoot bound of #2228; 32 of them are the record of how a vertex's distance arose, for <see cref="TracePath(int)"/>)
     /// plus transient storage for precomputed side frames (80 bytes per edge) and the edge-side window index
     /// (10 bytes per edge, fewer than two 96-byte records per 16 windows, plus capacity slack).
     /// Serial (one Compute at a time per instance) and deterministic: every operation is IEEE
@@ -56,7 +56,7 @@ namespace g3
         public DMesh3 Mesh { get; private set; }
         /// <summary> no window is created beyond this distance; vertices farther away stay NaN. NaN or negative throws in Compute; 0 computes the sources only </summary>
         public double MaxDistance = double.PositiveInfinity;
-        /// <summary> the limit on the windows created; 0 means 64 x the vertex count. Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps a reached value where the keep test of GEODESICS.md A.11 holds (its upper bound pending #2228), NaN elsewhere </summary>
+        /// <summary> the limit on the windows created; 0 means 64 x the vertex count. Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps a reached value where the keep test of GEODESICS.md A.11 holds (its upper bound with the known gap of #2244), NaN elsewhere </summary>
         public long MaxWindows = 0;
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
@@ -76,6 +76,9 @@ namespace g3
         internal bool UseFullWindowScan { get; set; }
         /// <summary> merges of windows in the last Compute (diagnostics) </summary>
         internal long Merges { get; private set; }
+        /// <summary> for the tests: when set before Compute, each emission's vertex, distance, the bound it carries (#2228: max(xiV, cov)), R's xiV, and the
+        /// bound its edge steps and its windows carry less their own slack (cEps, PinSlack cEps), scaled back like Distance </summary>
+        internal List<(int Vertex, double Sigma, double Xi, double XiV, double EdgeXi, double WindowXi)> EmissionLog { get; set; }
         /// <summary> vertices classified on the fast double angle-sum path in the last Compute (diagnostics/tests) </summary>
         internal int FastClassifiedCount { get; private set; }
 
@@ -118,6 +121,8 @@ namespace g3
         int[] vpos;
 
         double[] dist, xiV, emitted; int[] root; byte[] kind; bool[] flat;
+        // cov[v]: a bound of the overshoot dist[v] - d(v) once C's covering candidate was accepted (A.7, #2228)
+        double[] cov;
         double[] vx, vy, vz;
         double[] elen;
         double extent, cEps, delta, xiCap;
@@ -163,7 +168,7 @@ namespace g3
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0;
-            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = double.NaN; ReachedAtStop = XiAtStop = null;
+            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = null;
             try {
                 Status = Run(sourceVertices);
             } finally {
@@ -208,7 +213,7 @@ namespace g3
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); elen[e] = Len(ev.a, ev.b); }
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); bool vanished = elen[e] == 0 && (vx[ev.a] != vx[ev.b] || vy[ev.a] != vy[ev.b] || vz[ev.a] != vz[ev.b]); if (vanished || (elen[e] > 0 && elen[e] < DisparityLimit)) return PolyhedralGeodesicStatus.DegenerateTriangles; }     // edge lengths more than 2^200 apart
             vrec = new VRec[n];
-            dist = new double[n]; xiV = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
+            dist = new double[n]; xiV = new double[n]; cov = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
             for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
             var oracle = new ExactMeshGeodesicDistance(Mesh);
             flat = new bool[n];
@@ -297,18 +302,19 @@ namespace g3
         // At WindowLimit: keep the distances that pass the keep test (GEODESICS.md A.11). K is the smallest key in the heap (a stale key of a cut or dead
         // window is lower than its window's, which only keeps fewer), X the largest xi of a window or ever given to a vertex. A vertex whose
         // dist + xiV + X lies below K, by the rounding factor of the keys, has the bounds of an Ok run: R bounds it from below, and coverage C
-        // has reached it, since the pending item where C would stop has a key of at most d(v) + X (+ its rounding) < K (C has a known gap, #2228).
+        // has reached it, since the pending item where C would stop has a key of at most d(v) + X (+ its rounding) < K (C has a known gap, #2244).
         void KeepFinalAtStop(int n)
         {
             double K = hkey[0], X = 0;      // (the heap is not empty: the run stops between steps of the loop while (hn > 0))
             for (int i = 0; i < wcount; ++i) X = Math.Max(X, W(i).Xi);
             if (RecordStopState) { StopWindowsXi = Up(X); StopXiSeen = Up(xiSeen); }
             X = Math.Max(X, xiSeen);
-            if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); ReachedAtStop = new double[n]; XiAtStop = new double[n]; }
+            for (int v = 0; v < n; ++v) if (cov[v] > X) X = cov[v];      // (#2228: C's overshoot bound of a frontier vertex, A.11 (4))
+            if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); ReachedAtStop = new double[n]; XiAtStop = new double[n]; CovAtStop = new double[n]; }
             for (int v = 0; v < n; ++v) {
                 bool reached = Mesh.IsVertex(v) && dist[v] < double.PositiveInfinity;
                 // (beyond MaxDistance C does not hold, and a piece of a window cut by the trims can enter the heap with a key above it)
-                if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; }
+                if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; }
                 if (reached && dist[v] <= maxDistU && IsFinalAtStop(dist[v], xiV[v], X, K)) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
             }
         }
@@ -320,6 +326,7 @@ namespace g3
         internal double StopXiSeen { get; private set; }
         internal double[] ReachedAtStop { get; private set; }
         internal double[] XiAtStop { get; private set; }
+        internal double[] CovAtStop { get; private set; }
 
         // the keep test of A.11: (d + xi + X) (1 + 8 Eps) < K. A key is the computed minimum of sigma + |x - S|, at most 4 Eps above the exact one
         // (sigma, the length >= 0), and the computed sum d + xi + X is at most 2 Eps below the exact one; the factor's product rounds by 1 Eps
@@ -418,16 +425,30 @@ namespace g3
             if (xi > xiSeen && MayCover(d, xi, dist[v], xiV[v])) xiSeen = xi;
             if (d < dist[v] || (d == dist[v] && rootSource >= 0 && rootSource < root[v])) {
                 bool lower = d < dist[v];
+                cov[v] = CoverAfterAccept(cov[v], dist[v], d, xi);
                 dist[v] = d; root[v] = rootSource; xiV[v] = xi;
                 ref VRec vr = ref vrec[v]; vr.Kind = how; vr.E = e; vr.Side = side; vr.Org = origin; vr.X = ox; vr.Y = oy;
                 if (lower && kind[v] == 1 && d <= maxDistU) Push(~v, d);
             }
+            // (a covering candidate rejected because a lower, non-covering value came first is not tracked: the gap of A.7 that #2228 leaves open, #2244)
+        }
+
+        // the overshoot bound after accepting d below distOld (A.7, #2228): the covering candidate's bound xi_k - (d_k - dist) shrinks by
+        // distOld - d, and the new candidate brings its own xi. Directed rounding: the drop rounded down (the next double below the rounded
+        // difference is below the exact one), then c less it rounded up; the first value gives its own xi
+        internal static double CoverAfterAccept(double c, double distOld, double d, double xi)
+        {
+            if (!(distOld < double.PositiveInfinity)) return xi;
+            double drop = ExactInterval.Down(distOld - d), t = ExactInterval.Up(c - drop);
+            return t > xi ? t : xi;
         }
 
         void Emit(int v)
         {
             double sl = dist[v]; emitted[v] = sl;
-            foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], xiV[v] + cEps, 2, -1, -1, v);
+            // the bound the emission carries: R's undercut xiV and C's overshoot cov (#2228)
+            double xe = Math.Max(xiV[v], cov[v]), xEdge = xe + cEps, winCarried = double.PositiveInfinity;
+            foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], xEdge, 2, -1, -1, v);
             foreach (int t in Mesh.VtxTrianglesItr(v)) {
                 Index3i tri = Mesh.GetTriangle(t);
                 int a = -1, b = -1; for (int k = 0; k < 3; ++k) if (tri[k] != v) { if (a < 0) a = tri[k]; else b = tri[k]; }
@@ -437,9 +458,11 @@ namespace g3
                 double L = elen[e];
                 // (the origin is the placed third vertex: its position error, GEODESICS.md A.10 (5), is also the error of f = sigma + |x - S|)
                 double pe = EmissionError(sideCx[sIn], sideCy[sIn], cEps);
-                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xiV[v] + pe + PinSlack * cEps, E = 8 * Eps, P = pe };
+                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xe + pe + PinSlack * cEps, E = 8 * Eps, P = pe };
+                if (EmissionLog != null) winCarried = Math.Min(winCarried, w.Xi - pe - PinSlack * cEps);
                 Add(ref w);
             }
+            EmissionLog?.Add((v, Up(sl), Up(xe), Up(xiV[v]), Up(xEdge - cEps), Up(winCarried)));
         }
 
         // ---- the indexed heap

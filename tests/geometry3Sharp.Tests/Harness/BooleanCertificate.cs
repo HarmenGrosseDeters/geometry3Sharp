@@ -2056,6 +2056,7 @@ namespace geometry3Sharp.Tests
         string CheckCoverage()
         {
             CoverageTests = Uncovered = UnionCovered = UnionLeftoverCovered = 0;
+            UncoveredTriangles.Clear();
             UnionCandidatesClipped = UnionCandidatesFiltered = 0;
             var rTris = Result.TriangleIndices().Select(t => {
                 Index3i i = Result.GetTriangle(t);
@@ -2259,6 +2260,7 @@ namespace geometry3Sharp.Tests
                 List<int> cand = grid.Query(box).OrderBy(x => x == i ? -1 : x).ToList();
                 if (Covered(from[i], cand, to, toApprox, delta2, SplitDepth)) continue;
                 Uncovered++;
+                if (RecordUncovered && UncoveredTriangles.Count < UncoveredRecordMax) RecordUncoveredTriangle(fromName, toName, i, from[i], cand, toApprox);
                 // not certified: is a corner farther than Delta from every triangle (a definite violation)?
                 foreach (Q[] corner in from[i]) {
                     bool near = false;
