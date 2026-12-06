@@ -53,6 +53,8 @@ static class Program
     // BOOLCMP_SAFE_ROUNDING=0|1: SafeRounding off or on; unset: the library's default
     internal static ExactMeshBoolean Configure(ExactMeshBoolean boolean)
     {
+        // MEASUREMENT BRANCH ONLY (B2 step 0, never merged): the legacy pair path, to bound the cost of LinearCoplanarPairs (bf0dac83) on Thingi pairs
+        boolean.ArrangementLinearCoplanarPairs = false;
         string s = Environment.GetEnvironmentVariable("BOOLCMP_SAFE_ROUNDING");
         if (s == "0" || s == "1")
             boolean.SafeRounding = s == "1";
