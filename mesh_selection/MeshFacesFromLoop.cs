@@ -119,11 +119,10 @@ namespace g3
         // that are fully connected, ie a flood-fill cannot escape!
         void find_interior_from_seed(int tSeed)
         {
-            if (!Mesh.IsTriangle(tSeed))
-                throw new ArgumentOutOfRangeException(nameof(tSeed), $"MeshFacesFromLoop: seed triangle {tSeed} is not a valid triangle in Mesh.");
             MeshFaceSelection selection = new MeshFaceSelection(Mesh);
             selection.Select(PathT);
-            selection.FloodFill(tSeed);
+            if (Mesh.IsTriangle(tSeed))
+                selection.FloodFill(tSeed);
 
             InteriorT = new List<int>(selection);
         }

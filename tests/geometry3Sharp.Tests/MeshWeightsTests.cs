@@ -356,16 +356,19 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(got - expected) / expected < 1e-14, $"expected {expected:R}, got {got:R}");
         }
 
-        [Fact]
-        public void MeanValueCentroid_SingleNearDuplicateNeighborAtUnitScale_MatchesUpstreamSkip()
+        [Theory]
+        [InlineData(1e-9)]
+        [InlineData(1e-17)]
+        public void MeanValueCentroid_SingleNearDuplicateNeighborAtUnitScale_MatchesUpstreamSkip(double offset)
         {
-            // Item 4: 5x5 grid with one neighbor of the center moved 1e-9 away.
-            // Upstream skips that single edge and computes the mean-value centroid over the remaining edges.
+            // 5x5 grid with one neighbor of the center moved 1e-9 or 1e-17 away at unit scale.
+            // Upstream skips that single edge (len < ZeroTolerance) and uses VectorTanHalfAngle(vVj, Zero) == 1
+            // when the 1e-17 neighbor appears as an opposite vertex; must stay on the upstream path bit-identically.
             DMesh3 grid = new GriddedRectGenerator() { EdgeVertices = 5 }.Generate().MakeDMesh();
             int center = grid.VertexIndices().First(v => grid.GetVertex(v).Length < 1e-9);
             int nbr = grid.VtxVerticesItr(center).First();
             Vector3d vc = grid.GetVertex(center);
-            grid.SetVertex(nbr, vc + new Vector3d(1e-9, 0, 0));
+            grid.SetVertex(nbr, vc + new Vector3d(offset, 0, 0));
 
             // Compute upstream reference directly (skipping len_vVj < ZeroTolerance).
             Vector3d vSum = Vector3d.Zero;

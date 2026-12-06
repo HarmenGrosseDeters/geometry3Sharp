@@ -406,9 +406,9 @@ namespace g3
 					continue; // skip near-duplicate edge, matching upstream; all-tiny rings fall back below via wSum < ZeroTolerance
 
 				Vector3d dDelta = Vo1 - Vi;
-				Vector3d vVdelta = dDelta.Normalized;
-				if (!dDelta.IsFinite || (dDelta != Vector3d.Zero && vVdelta == Vector3d.Zero))
+				if (!dDelta.IsFinite || dDelta.MaxAbs > 1e150)
 					return MeanValueCentroidScaled(mesh, v_i, Vi);
+				Vector3d vVdelta = dDelta.Normalized;
 				double w_ij = VectorTanHalfAngle(vVj, vVdelta);
 
 				if ( opp_v2 != DMesh3.InvalidID ) {
@@ -416,9 +416,9 @@ namespace g3
 					if (!Vo2.IsFinite)
 						return Vi;
 					Vector3d dGamma = Vo2 - Vi;
-					Vector3d vVgamma = dGamma.Normalized;
-					if (!dGamma.IsFinite || (dGamma != Vector3d.Zero && vVgamma == Vector3d.Zero))
+					if (!dGamma.IsFinite || dGamma.MaxAbs > 1e150)
 						return MeanValueCentroidScaled(mesh, v_i, Vi);
+					Vector3d vVgamma = dGamma.Normalized;
 					w_ij += VectorTanHalfAngle(vVj, vVgamma);
 				}
 

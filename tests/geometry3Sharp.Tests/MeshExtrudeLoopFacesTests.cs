@@ -66,9 +66,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(vInit, m.VertexCount);
             Assert.Equal(tInit, m.TriangleCount);
 
+            // Valid boundary loop with null PositionF must throw ArgumentNullException (not NRE) and leave Mesh unchanged (kills M10).
+            EdgeLoop top = new MeshBoundaryLoops(m).Loops[0];
+            var nullPosEx = new MeshExtrudeLoop(m, top) { PositionF = null };
+            Assert.Throws<ArgumentNullException>(() => nullPosEx.Extrude());
+            Assert.Equal(vInit, m.VertexCount);
+            Assert.Equal(tInit, m.TriangleCount);
+            Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
+
             // Extrude a valid boundary loop once, then reuse the same object on the same (now interior) loop:
             // second Extrude() must fail cleanly, reset NewLoop/NewTriangles to null, and leave Mesh unchanged.
-            EdgeLoop top = new MeshBoundaryLoops(m).Loops[0];
             var extrude = new MeshExtrudeLoop(m, top) { PositionF = (pos, n, i) => pos + new Vector3d(0, 0.5, 0) };
             Assert.True(extrude.Extrude());
             int vAfter = m.VertexCount, tAfter = m.TriangleCount;

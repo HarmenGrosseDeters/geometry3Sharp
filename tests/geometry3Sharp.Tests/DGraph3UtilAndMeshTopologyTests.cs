@@ -252,5 +252,48 @@ namespace geometry3Sharp.Tests
             topo.Compute();
             Assert.Equal(new[] { 2, 7, 12, 15, 16, 19, 20, 23, 27, 28, 31 }, topo.CreaseEdges.OrderBy(e => e).ToArray());
         }
+
+        [Theory]
+        [InlineData(1, 1.0)]
+        [InlineData(4, 1.0)]
+        [InlineData(4, 1e-4)]
+        [InlineData(1, 3.054936363499605e-151)] // 2^-500: bypasses safe-scale gate, exercises scaled cross <= Epsilon
+        public void MeshTopology_CollinearObliqueTriangle_AllThreeEdgesAreCreases(int k, double scale)
+        {
+            // Collinear triangle (o, o+d, o+0.37*d) with oblique d glued to three folded neighbors:
+            // GetTriNormal returns Zero, so all 3 shared edges have dot = 0 < cos(89 deg) and must be creases.
+            // k=4 at unit/1e-4 scale has scaled |ua x ub| = 2.78e-16 > Epsilon (kills removing safe-scale gate F1a);
+            // k=1 at 2^-500 has scaled |ua x ub| = 1.67e-16 <= Epsilon (kills removing cross.Length <= Epsilon F1b).
+            Vector3d d0 = new Vector3d(0.71 + 0.01 * k, 0.53 + 0.017 * k, 0.47 + 0.023 * k);
+            Vector3d o = new Vector3d(0.13 * k, -0.27 * k + 0.1, 0.41 * k - 0.3) * scale;
+            Vector3d d = d0 * scale;
+            Vector3d u = d0.Normalized;
+            Vector3d p1Unit = u.Cross(Vector3d.AxisX).Normalized;
+            Vector3d p1 = p1Unit * scale;
+            Vector3d p2 = u.Cross(p1Unit).Normalized * scale;
+
+            // Test both + and - fold hemispheres so any fabricated unit normal has dot > cos(89 deg) with a neighbor.
+            foreach (double sign in new[] { 1.0, -1.0 }) {
+                var mesh = new DMesh3();
+                int v0 = mesh.AppendVertex(o);
+                int v1 = mesh.AppendVertex(o + d);
+                int v2 = mesh.AppendVertex(o + 0.37 * d);
+                int a = mesh.AppendVertex(o + 0.5 * d + sign * p1);
+                int b = mesh.AppendVertex(o + 0.7 * d + sign * p2);
+                int c = mesh.AppendVertex(o + 0.2 * d - sign * p1);
+
+                int tCol = mesh.AppendTriangle(v0, v1, v2);
+                mesh.AppendTriangle(v1, v0, a);
+                mesh.AppendTriangle(v2, v1, b);
+                mesh.AppendTriangle(v0, v2, c);
+
+                Index3i colEdges = mesh.GetTriEdges(tCol);
+                int[] expected = new[] { colEdges.a, colEdges.b, colEdges.c }.OrderBy(e => e).ToArray();
+
+                var topo = new MeshTopology(mesh) { CreaseAngle = 89 };
+                topo.Compute();
+                Assert.Equal(expected, topo.CreaseEdges.OrderBy(e => e).ToArray());
+            }
+        }
     }
 }

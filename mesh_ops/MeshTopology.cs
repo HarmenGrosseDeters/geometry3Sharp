@@ -165,7 +165,8 @@ namespace gs
             }
 
             Vector3d e01, e12, e20;
-            if (v0.MaxAbs > 1e300 || v1.MaxAbs > 1e300 || v2.MaxAbs > 1e300) {
+            bool extremeCoords = v0.MaxAbs > 1e300 || v1.MaxAbs > 1e300 || v2.MaxAbs > 1e300;
+            if (extremeCoords) {
                 Vector3d s0 = v0 * 0.25, s1 = v1 * 0.25, s2 = v2 * 0.25;
                 e01 = s1 - s0;
                 e12 = s2 - s1;
@@ -174,6 +175,14 @@ namespace gs
                 e01 = v1 - v0;
                 e12 = v2 - v1;
                 e20 = v0 - v2;
+                // GetTriNormal normalizes e01 and e12 with MathUtil.Epsilon; if both are well inside
+                // the safe normalization range (or coincident), Zero means a genuinely collinear/degenerate
+                // triangle and must stay Zero rather than normalizing ~1e-17 rounding noise.
+                if (n.IsFinite) {
+                    double m01 = e01.MaxAbs, m12 = e12.MaxAbs;
+                    if (m01 == 0 || m12 == 0 || (m01 >= 1e-14 && m01 <= 1e150 && m12 >= 1e-14 && m12 <= 1e150))
+                        return true;
+                }
             }
 
             // Normalize all three edges by their common power-of-two scale to compare lengths without overflow/underflow.
@@ -209,7 +218,7 @@ namespace gs
                 return true;
 
             Vector3d cross = ua.Cross(ub);
-            if (!try_unit(cross, out normal))
+            if (cross.Length <= MathUtil.Epsilon || !try_unit(cross, out normal))
                 normal = Vector3d.Zero;
             return true;
         }

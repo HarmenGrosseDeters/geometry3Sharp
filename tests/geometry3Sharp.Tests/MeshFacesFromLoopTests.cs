@@ -62,7 +62,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OpenMeshLoopAndInvalidSeed_ValidatesSelectionAndThrowsOnInvalidSeed()
+        public void OpenMeshLoopAndInvalidSeed_ValidatesSelectionAndReturnsPathOnInvalidSeed()
         {
             DMesh3 grid = Grid(10);
             var spatial = new DMeshAABBTree3(grid, true);
@@ -74,9 +74,16 @@ namespace geometry3Sharp.Tests
             Assert.All(res.InteriorTriangles, tid => Assert.True(grid.IsTriangle(tid)));
             Assert.True(res.InteriorTriangles.Count < grid.TriangleCount / 2);
 
-            // Seeded with invalid id must throw ArgumentOutOfRangeException instead of silently leaking InvalidID.
-            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshFacesFromLoop(grid, curve, spatial, DMesh3.InvalidID));
-            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshFacesFromLoop(grid, curve, spatial, grid.MaxTriangleID + 10));
+            // Seeded with invalid id must not throw (matching master) and must return only the valid path triangles
+            // rather than leaking the invalid seed id into InteriorTriangles.
+            foreach (int badSeed in new[] { DMesh3.InvalidID, grid.MaxTriangleID + 10 }) {
+                var badRes = new MeshFacesFromLoop(grid, curve, spatial, badSeed);
+                Assert.All(badRes.InteriorTriangles, tid => Assert.True(grid.IsTriangle(tid)));
+                Assert.DoesNotContain(badSeed, badRes.InteriorTriangles);
+                Assert.Equal(
+                    badRes.PathTriangles.Distinct().OrderBy(t => t).ToArray(),
+                    badRes.InteriorTriangles.OrderBy(t => t).ToArray());
+            }
         }
 
         [Theory]
