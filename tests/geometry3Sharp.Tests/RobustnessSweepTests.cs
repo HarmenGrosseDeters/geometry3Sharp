@@ -330,8 +330,6 @@ namespace geometry3Sharp.Tests
             { "DijkstraGraphDistance.GetDistance|audit: sparse, after GetPathToSeed of an unreachable node", "R41" },
             { "DijkstraGraphDistance.GetDistance|audit: sparse, a node not yet frozen", "R41" },
             { "DijkstraGraphDistance.ComputeToMaxDistance|audit: sparse, resumed with a larger distance", "R41" },
-            { "RegionOperator.BackPropropagate|audit: unmodified region", "R42" },
-            { "RegionRemesher.BackPropropagate|audit: unmodified region", "R42" },
             { "BiArcFit2|audit: at scale 2^-14", "R44" },
             { "MeshAssembly.Decompose|audit: one closed solid keeps its face groups", "R45" },
             { "GraphCells2d.ContainedCells|audit: cells of 2^-24", "R46" },
