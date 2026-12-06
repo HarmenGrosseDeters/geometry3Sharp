@@ -106,7 +106,7 @@ namespace gs
                 if (diff > Math.PI) diff -= twoPi;
                 else if (diff <= -Math.PI) diff += twoPi;
                 double len = Math.Abs(diff);
-                if (len > Math.PI - 2 * d - 1e-12) {
+                if (NearlyAntiparallel(len, d)) {
                     wide.Add(i);
                     continue;
                 }
@@ -158,6 +158,17 @@ namespace gs
                     keys[u++] = keys[k];
             keys.RemoveRange(u, keys.Count - u);
             return keys.ToArray();
+        }
+
+        /// <summary>
+        /// the two link vertices of a wedge are antiparallel or nearly in the projection (the computed arc between their azimuths, of
+        /// length len, is within 2 delta + 1e-12 of pi, so the rounding of the two azimuths could have chosen the longer arc as the
+        /// shorter one): the wedge may contain the axis, where the azimuth is undefined, and is WIDE. The same expression as the
+        /// inline test was; a function of its own so that its edge is tested with hand-picked values
+        /// </summary>
+        internal static bool NearlyAntiparallel(double len, double delta)
+        {
+            return len > Math.PI - 2 * delta - 1e-12;
         }
 
         static void add(List<double> lo, List<double> hi, List<int> owner, double l, double h, int i)

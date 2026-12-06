@@ -479,6 +479,38 @@ namespace geometry3Sharp.Tests
             Assert.Contains((2L << 32) | 3u, keys);     // (a link vertex on the axis: the azimuth is undefined)
         }
 
+        // the edge of the guard against a wedge whose link vertices are (nearly) antiparallel in the projection, with hand-picked values:
+        // the exact antiparallel case, just inside the angle (pi - 2 delta - 1e-12) and just outside it
+        [Fact]
+        public void NearlyAntiparallelGuard_Edge()
+        {
+            double delta = 4e-15, edge = Math.PI - 2 * delta - 1e-12;
+            Assert.True(MeshStarIntersections.NearlyAntiparallel(Math.PI, delta));                     // exactly antiparallel
+            Assert.True(MeshStarIntersections.NearlyAntiparallel(edge + 1e-15, delta));                // just inside the angle
+            Assert.False(MeshStarIntersections.NearlyAntiparallel(edge - 1e-15, delta));               // just outside
+            Assert.False(MeshStarIntersections.NearlyAntiparallel(Math.PI / 2, delta));
+            Assert.False(MeshStarIntersections.NearlyAntiparallel(0, delta));
+            // the edge moves with the bound: a larger delta makes the guard fire earlier
+            Assert.True(MeshStarIntersections.NearlyAntiparallel(edge - 1e-15, 2e-13));
+        }
+
+        // a wedge whose link vertices are nearly antiparallel (azimuths 0 and pi - 1e-13: inside the guard) is wide, so it is a candidate of
+        // a wedge that lies on the other side, outside its computed half circle
+        [Fact]
+        public void NearlyAntiparallelWedge_IsPairedWithAll()
+        {
+            Vector3d[] a = { At(0), At(Math.PI + 0.5) };
+            Vector3d[] b = { At(Math.PI - 1e-13), At(Math.PI + 0.6) };
+            long[] keys = Cand(a, b, Z);
+            Assert.NotNull(keys);
+            Assert.Contains((0L << 32) | 1u, keys);
+            // and the same wedge with a clearly shorter arc (azimuths 0 and 3.0) is not: the other wedge is outside it
+            Vector3d[] b2 = { At(3.0), At(Math.PI + 0.6) };
+            long[] keys2 = Cand(a, b2, Z);
+            Assert.NotNull(keys2);
+            Assert.DoesNotContain((0L << 32) | 1u, keys2);
+        }
+
         // the soundness property: for random stars (all scales of the link, near the axis, near antiparallel, hubs far from the origin)
         // every pair that the exact test finds is a candidate (or the prefilter gives up: null)
         [Theory]
