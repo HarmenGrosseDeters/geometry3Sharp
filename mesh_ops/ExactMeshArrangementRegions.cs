@@ -189,6 +189,7 @@ namespace g3
         // SelfIntersectingPairs, and IntersectingPairs.
 
         const int LinearProxyMinSize = 4;
+        internal static int ProtoHubDegree = 64; internal static long ProtoSkippedComps, ProtoSkippedTris, ProtoEarlyExits;
 
         readonly struct NormalizedPlaneKey : IEquatable<NormalizedPlaneKey>
         {
@@ -1179,6 +1180,17 @@ namespace g3
             int nM = Meshes.Count;
             if (nT < LinearProxyMinSize)
                 return false;
+            int[] protoDeg = null;
+            if (ProtoHubDegree > 0) {
+                protoDeg = new int[inputCoords.Count];
+                int maxDeg = 0;
+                for (int ti = 0; ti < nT; ++ti) {
+                    if (triDegenerate[ti] || Culled[ti]) continue;
+                    Index3i c = triCorners[ti];
+                    maxDeg = Math.Max(maxDeg, Math.Max(++protoDeg[c.a], Math.Max(++protoDeg[c.b], ++protoDeg[c.c])));
+                }
+                if (maxDeg < ProtoHubDegree) { ProtoEarlyExits++; return false; }
+            }
 
             // Step 2: coarse coplanar components per mesh over non-culled, non-degenerate triangles.
             // Fast path: when mesh mi has no two distinct DMesh3 vertices welded to the same position, every
@@ -1280,6 +1292,22 @@ namespace g3
             }
             if (anyLarge == false)
                 return false;
+            if (ProtoHubDegree > 0) {
+                var deg = protoDeg;
+                var hub = new bool[nT];
+                for (int ti = 0; ti < nT; ++ti) {
+                    if (triDegenerate[ti] || Culled[ti]) continue;
+                    Index3i c = triCorners[ti];
+                    if (deg[c.a] >= ProtoHubDegree || deg[c.b] >= ProtoHubDegree || deg[c.c] >= ProtoHubDegree) hub[compParent[ti]] = true;
+                }
+                anyLarge = false;
+                for (int r = 0; r < nT; ++r) {
+                    if (compSize[r] >= LinearProxyMinSize && hub[r] == false) { ProtoSkippedComps++; ProtoSkippedTris += compSize[r]; compSize[r] = 0; }
+                    if (compSize[r] >= LinearProxyMinSize) anyLarge = true;
+                }
+                if (anyLarge == false)
+                    return false;
+            }
 
             // Step 3: exact plane grouping for every plane carrying at least one component with |R| >= LinearProxyMinSize.
             var planeByKey = new Dictionary<NormalizedPlaneKey, int>();
