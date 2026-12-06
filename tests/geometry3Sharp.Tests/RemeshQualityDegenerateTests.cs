@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -99,6 +100,55 @@ namespace geometry3Sharp.Tests
             new RemeshQualityPass(a, sphere) { MaxDeviation = 0.01 }.Compute();
             new RemeshQualityPass(b, sphere) { MaxDeviation = 0.01, DegenerateGuard = false }.Compute();
             Assert.Equal("", Invariance.Difference(a, b));
+        }
+
+        [Fact]
+        public void InputWithADegenerateSliver_StillImproves()
+        {
+            // the guard looks at the new triangles only: an input that has a triangle below the degenerate area already is
+            // not frozen (an edge split at 1e-13 of its length: two needles of about 1e-15 of the diagonal squared)
+            DMesh3 sphere = Defects.Sphere(Vector3d.Zero, 1, 6);
+            DMesh3 m = new DMesh3(sphere);
+            int e = m.EdgeIndices().First(x => !m.IsBoundaryEdge(x));
+            Assert.Equal(MeshResult.Ok, m.SplitEdge(e, out DMesh3.EdgeSplitInfo info, 1e-13));
+            Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(m));
+            DMesh3 work = new DMesh3(m);
+            RemeshQualityResult r = new RemeshQualityPass(work, sphere) { MaxDeviation = 0.01 }.Compute();
+            Assert.Equal(RemeshQualityStatus.Improved, r.Status);
+            Assert.True(r.Collapses > 0, "the needles are collapsed");
+            Assert.True(r.MinAngleAfter > r.MinAngleBefore, r.MinAngleBefore + " -> " + r.MinAngleAfter);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(work));
+        }
+
+        // a triangle on the face (a, b, c) of the mesh: a, b and a point at height h above the middle of ab towards c, of
+        // the given area (it lies in the face, so within any band of the reference)
+        static Triangle3d SliverOnFace(DMesh3 m, int t, double area)
+        {
+            Index3i tv = m.GetTriangle(t);
+            Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), c = m.GetVertex(tv.c);
+            Vector3d ab = b - a, mid = a + 0.5 * ab;
+            Vector3d up = (c - mid) - ((c - mid).Dot(ab) / ab.LengthSquared) * ab;
+            double h = 2 * area / ab.Length;
+            return new Triangle3d(a, b, mid + h * up.Normalized);
+        }
+
+        [Theory]
+        [InlineData(0.8, false)]    // below 1e-12 diag^2: refused (kills a threshold halved)
+        [InlineData(1.05, false)]   // above 1e-12 diag^2 but below 1e-12 L^2, L = diag + 2 sqrt(3) MaxDeviation (kills the growth term removed)
+        [InlineData(1.2, true)]     // above both: accepted
+        public void Accept_DegenerateAreaGuard_MeasuresAgainstTheLargestResultDiagonal(double k, bool accepted)
+        {
+            // MaxDeviation 0.05 on a sphere of radius 1 (diagonal 2 sqrt(3)): the result's bounds may grow by 2 sqrt(3) 0.05,
+            // (L / diag)^2 = 1.105, so a triangle of 1.05e-12 diag^2 could be degenerate by the result's diagonal
+            DMesh3 sphere = Defects.Sphere(Vector3d.Zero, 1, 6);
+            var pass = new RemeshQualityPass(new DMesh3(sphere), sphere) { MaxDeviation = 0.05, PreventSelfIntersections = false };
+            pass.Prepare();
+            double diag = MeshRepairMetrics.TriangleBounds(sphere).DiagonalLength;
+            Triangle3d tri = SliverOnFace(sphere, sphere.TriangleIndices().First(), k * 1e-12 * diag * diag);
+            const int N = int.MaxValue;
+            bool ok = pass.accept(new List<Index3i> { new Index3i(N - 1, N - 2, N - 3) }, new List<Triangle3d> { tri }, new HashSet<int>(),
+                new List<KeyValuePair<Vector3d, Vector3d>>());
+            Assert.Equal(accepted, ok);
         }
     }
 }
