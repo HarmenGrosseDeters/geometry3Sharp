@@ -649,11 +649,16 @@ namespace geometry3Sharp.Tests
             }
             double expectedVol = 16.0 + extraPinVol;
 
-            var op = new ExactMeshBoolean(meshes, Ops.Union);
+            var op = new ExactMeshBoolean(meshes, Ops.Union) { ArrangementLinearCoplanarPairs = false };
             Assert.True(op.Compute(), op.Error);
             DMesh3 first = new DMesh3(op.Result);
             ResultChecks.AssertClean(first);
             Assert.Equal(expectedVol, Invariance.Volume(first), 9);
+
+            // Default Stage 5 path must match the legacy ghost_points result bit-for-bit.
+            var opDefault = new ExactMeshBoolean(meshes, Ops.Union);
+            Assert.True(opDefault.Compute(), opDefault.Error);
+            Assert.Equal("", Invariance.Difference(first, opDefault.Result));
 
             // Verify coarse upper-left top triangle (z = 1, containing (0, 4, 1)) recorded ghost endpoint (1, 2, 1)
             // on Pin A's real edge, did NOT record exterior collinear ghost endpoint (1, 3, 1), and ran multi-cell BoxGrid2.
@@ -712,7 +717,7 @@ namespace geometry3Sharp.Tests
                 Box(0, 0, 0, 4, 4, 1),
                 o1Box,
                 Box(0, 1.5, 0.75, 2.0, 2.0, 1.75)  // north wall diagonal crosses z=1 at x=1.5: real segment (0,2)-(1.5,2) shares (0,2) with ghost (0,2)-(1,2)
-            }, Ops.Union);
+            }, Ops.Union) { ArrangementLinearCoplanarPairs = false };
             Assert.True(o1Op.Compute(), o1Op.Error);
             ResultChecks.AssertClean(o1Op.Result);
             bool foundO1Point = false;
@@ -740,7 +745,7 @@ namespace geometry3Sharp.Tests
                 Box(0, 0, 0, 4, 4, 1),
                 o2Box,
                 Box(2.0, 2.0, 0.25, 4.0, 2.5, 1.25)  // south wall diagonal crosses z=1 at x=2.5: real segment (2.5,2)-(4,2) shares (4,2) with ghost (3,2)-(4,2)
-            }, Ops.Union);
+            }, Ops.Union) { ArrangementLinearCoplanarPairs = false };
             Assert.True(o2Op.Compute(), o2Op.Error);
             ResultChecks.AssertClean(o2Op.Result);
             bool foundO2Point = false;
@@ -766,7 +771,7 @@ namespace geometry3Sharp.Tests
                 foreach (int order in new[] { 0, -1, 1 }) {
                     gParallel.SerialOnThisThread = true;
                     gParallel.SerialOrderOnThisThread = order;
-                    var ser = new ExactMeshBoolean(meshes, Ops.Union);
+                    var ser = new ExactMeshBoolean(meshes, Ops.Union) { ArrangementLinearCoplanarPairs = false };
                     Assert.True(ser.Compute(), ser.Error);
                     Assert.Equal("", Invariance.Difference(first, ser.Result));
                 }
@@ -779,7 +784,7 @@ namespace geometry3Sharp.Tests
             double baseVol = Invariance.Volume(first);
             foreach (Similarity sim in Similarity.All()) {
                 List<DMesh3> tm = meshes.Select(m => Invariance.Transformed(m, sim)).ToList();
-                var sop = new ExactMeshBoolean(tm, Ops.Union);
+                var sop = new ExactMeshBoolean(tm, Ops.Union) { ArrangementLinearCoplanarPairs = false };
                 Assert.True(sop.Compute(), $"{sim.Name}: {sop.Error}");
                 ResultChecks.AssertClosed(sop.Result);
                 DMesh3 back = Invariance.MappedBack(sop.Result, sim);
