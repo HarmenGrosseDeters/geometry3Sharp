@@ -6,7 +6,11 @@
     ],
     "target-framework": "net10.0",
     "mutate": [
+<<<<<<< HEAD
       "**/mesh_ops/PolyhedralCutCellMesher.cs{57915..107229}"
+=======
+      "**/mesh_ops/PolyhedralCutCellMesher.cs{57915..107114}"
+>>>>>>> origin/master
     ],
     "test-case-filter": "FullyQualifiedName~PolyhedralCutCellMesherTests",
     "coverage-analysis": "perTest",

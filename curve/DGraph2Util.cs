@@ -454,8 +454,13 @@ namespace g3
                     }
                 } else {
                     path.Add(next_vtx);
-                    cur_vid = next_vtx;
-                    cur_eid = next_eid;
+                    // a ring of regular vertices: the next step would repeat the first edge (the path ends where eid starts)
+                    if (next_eid == eid) {
+                        bContinue = false;
+                    } else {
+                        cur_vid = next_vtx;
+                        cur_eid = next_eid;
+                    }
                 }
             }
             return path;

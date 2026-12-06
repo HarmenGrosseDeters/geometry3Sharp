@@ -264,6 +264,11 @@ The types live in `mesh/SimpleQuadMesh.cs` and `io/MeshIOUtil.cs`, so that no pr
   cut anyway; zero normal, or more than 256 vertices (bounds the work on hostile input): fan from vertex 0. A convex planar face is the fan from its vertex 0. The decisions are signs of sums of
   products of coordinate differences, so a power-of-two scale of the vertices gives the same triangles bit for bit; other
   similarities give the same triangles unless a corner is within rounding of straight.
+  `ToDMesh3` adds a rule for the whole mesh (#2212): an ear whose cut is already an edge of a face of the mesh, or the cut of a face
+  triangulated before, is passed over for the next ear in the scan (that edge would get three or four triangles, `DMesh3` refuses one,
+  the face goes to `skippedFaces` and the result is open although the polygon mesh is closed; with no other ear the first is cut as
+  before). A mesh without such a conflict gets the triangles above bit for bit (pinned by a hash of the old output). The cost is a hash
+  set of the mesh's edges: about 4 % for 90,000 quads and about 2x for 1,000,000 (the set holds about two entries per quad), none for a mesh of triangles.
 - **Writers** (`PolyMeshIO.WriteOBJ`, `WritePLY` ascii and binary little endian, `WriteFile`): doubles as shortest round-trip text
   (PLY `float` with `doublePrecision: false`), faces whole, `g mmGroup<id>` lines / a `face_group` property only if some group is
   not 0, PLY list count `uchar` or `int` for faces above 255 vertices.

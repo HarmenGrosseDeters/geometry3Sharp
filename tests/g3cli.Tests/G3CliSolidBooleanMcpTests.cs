@@ -197,6 +197,37 @@ namespace g3cli.Tests
             AssertValidClosedSolid(retryOut, 500.0);
         }
 
+        // #1805: report.inputs_used_unsnapped lists the inputs that input_grid left as given (all of them where the snap of one folds triangles:
+        // here a closed speck of 0.005 that the grid of 2^-6 collapses to a point), and is an empty array where the snap was used
+        [Fact]
+        public void Mcp_InputGrid_ReportsTheInputsUsedUnsnapped()
+        {
+            DMesh3 withSpeck = MakeBox(Vector3d.Zero, new Vector3d(10, 10, 10));
+            var speck = new DMesh3();
+            int a = speck.AppendVertex(new Vector3d(20, 0, 0)), b = speck.AppendVertex(new Vector3d(20.005, 0, 0));
+            int c = speck.AppendVertex(new Vector3d(20, 0.005, 0)), d = speck.AppendVertex(new Vector3d(20, 0, 0.005));
+            speck.AppendTriangle(a, c, b); speck.AppendTriangle(a, b, d); speck.AppendTriangle(a, d, c); speck.AppendTriangle(b, c, d);
+            MeshEditor.Append(withSpeck, speck);
+            string aPath = WriteObj("grid_speck_a.obj", withSpeck);
+            string plainPath = WriteObj("grid_plain_a.obj", MakeBox(Vector3d.Zero, new Vector3d(10, 10, 10)));
+            string bPath = WriteObj("grid_speck_b.obj", MakeBox(new Vector3d(5, 5, 5), new Vector3d(15, 15, 15)));
+            var server = Server();
+
+            JsonObject r1 = Handle(server, Call(1, "solid_boolean", new JsonObject() {
+                ["a"] = aPath, ["b"] = bPath, ["output"] = m.Path_("grid_speck_out.obj"), ["op"] = "difference", ["input_grid"] = 0.015625
+            }));
+            Assert.False(B(r1["result"]["isError"]), r1.ToJsonString());
+            JsonArray used = r1["result"]["structuredContent"]["report"]["inputs_used_unsnapped"].AsArray();
+            Assert.Equal(new[] { 0, 1 }, used.Select(I).ToArray());
+            Assert.Equal(0, I(r1["result"]["structuredContent"]["report"]["input_snapped_vertices"]));
+
+            JsonObject r2 = Handle(server, Call(2, "solid_boolean", new JsonObject() {
+                ["a"] = plainPath, ["b"] = bPath, ["output"] = m.Path_("grid_plain_out.obj"), ["op"] = "difference", ["input_grid"] = 0.015625
+            }));
+            Assert.False(B(r2["result"]["isError"]), r2.ToJsonString());
+            Assert.Empty(r2["result"]["structuredContent"]["report"]["inputs_used_unsnapped"].AsArray());
+        }
+
         [Fact]
         public void Mcp_WorkflowB_OutwardCavityWall_BlockedByStrictAgent_ThenFixedByOrientByNesting()
         {

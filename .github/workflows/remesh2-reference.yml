@@ -1,0 +1,155 @@
+name: Remesh 2.0 reference comparison (meshoptimizer, PMP)
+
+# Step 0 of Remesh 2.0 (#2229): a fresh baseline of Reducer / Remesher on master (job baseline: benchmarks/ReducerRemesherBaseline on the
+# 20 Thingi10K meshes of benchmarks/RemeshBenchmark) and the comparison with two reference tools, judged by one oracle
+# (job reference: benchmarks/Remesh2Reference): meshoptimizer (simplification; MIT) and the PMP library (isotropic remeshing and
+# decimation; MIT). Both are black boxes: cloned and built here on the GitHub-hosted runner from their public API through
+# benchmarks/Remesh2Reference/{meshopt,pmp}/*_driver.cpp at pinned release tags; their source is not copied or ported into this
+# repository and is never read for its algorithms. Thingi10K meshes are fetched at run time and never committed (individual licences,
+# see benchmarks/RemeshBenchmark/fetch_data.py); only metrics (JSON lines, analysis) are published, the meshes and outputs stay on the runner.
+# Runs on demand only (workflow_dispatch; runner budget, about 1 to 2 hours expected). One process at a time inside a job: the times are the point.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Ref of the library and benchmarks to measure (master or a branch)'
+        default: 'master'
+      meshopt_ref:
+        description: 'meshoptimizer tag to build (pinned release)'
+        default: 'v0.22'
+      pmp_ref:
+        description: 'pmp-library tag to build (pinned release)'
+        default: '3.0.0'
+      only:
+        description: 'Regex on the Thingi10K file ids (empty: all 20)'
+        default: ''
+      jobs:
+        description: 'Which jobs to run: both, reference (the comparison only) or baseline (ReducerRemesherBaseline only)'
+        type: choice
+        options: [both, reference, baseline]
+        default: 'both'
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+concurrency:
+  group: remesh2-reference
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp' && inputs.jobs != 'baseline'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check the inputs
+        env:
+          ONLY: ${{ inputs.only }}
+          MESHOPT_REF: ${{ inputs.meshopt_ref }}
+          PMP_REF: ${{ inputs.pmp_ref }}
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          for k in ("MESHOPT_REF", "PMP_REF"):
+              if not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", os.environ[k]): sys.exit(k + ": not a tag name")
+          if not re.fullmatch(r"[A-Za-z0-9_|^$.+*()-]{0,80}", os.environ["ONLY"]): sys.exit("only: not an allowed regex")
+          PY
+      - name: Fetch the Thingi10K selection (20 meshes, run time only)
+        run: python3 benchmarks/RemeshBenchmark/fetch_data.py
+      - name: Build the oracle
+        run: dotnet build benchmarks/Remesh2Reference/Remesh2Reference.csproj -c Release -v q
+      - name: Build meshoptimizer and PMP (black boxes, pinned tags) and the drivers
+        id: tools
+        env:
+          MESHOPT_REF: ${{ inputs.meshopt_ref }}
+          PMP_REF: ${{ inputs.pmp_ref }}
+        run: |
+          git clone -q --depth 1 --branch "$MESHOPT_REF" https://github.com/zeux/meshoptimizer.git "$RUNNER_TEMP/meshoptimizer"
+          git clone -q --depth 1 --branch "$PMP_REF" https://github.com/pmp-library/pmp-library.git "$RUNNER_TEMP/pmp-library"
+          echo "meshopt=$(git -C "$RUNNER_TEMP/meshoptimizer" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "pmp=$(git -C "$RUNNER_TEMP/pmp-library" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          cmake -S benchmarks/Remesh2Reference -B "$RUNNER_TEMP/drivers" -DCMAKE_BUILD_TYPE=Release \
+            -DMESHOPT_DIR="$RUNNER_TEMP/meshoptimizer" -DPMP_DIR="$RUNNER_TEMP/pmp-library"
+          # (one tool failing to build must not take the other's rows with it: the run goes on with what was built)
+          cmake --build "$RUNNER_TEMP/drivers" --target meshopt_driver -j 4 || echo "::warning::meshopt_driver did not build"
+          cmake --build "$RUNNER_TEMP/drivers" --target pmp_driver -j 4 || echo "::warning::pmp_driver did not build"
+      - name: Run all tools on every mesh and evaluate every output
+        env:
+          ONLY: ${{ inputs.only }}
+        run: |
+          TOOLS=()
+          [ -x "$RUNNER_TEMP/drivers/meshopt_driver" ] && TOOLS+=(--meshopt "$RUNNER_TEMP/drivers/meshopt_driver")
+          [ -x "$RUNNER_TEMP/drivers/pmp_driver" ] && TOOLS+=(--pmp "$RUNNER_TEMP/drivers/pmp_driver")
+          python3 benchmarks/Remesh2Reference/compare.py \
+            --dll "$GITHUB_WORKSPACE/benchmarks/Remesh2Reference/bin/Release/net10.0/Remesh2Reference.dll" \
+            "${TOOLS[@]}" \
+            --selection benchmarks/RemeshBenchmark/data/selection.csv --meshes benchmarks/RemeshBenchmark/data/meshes \
+            --work "$RUNNER_TEMP/r2work" --out results --only "$ONLY" --timeout 900
+      - name: Summary
+        if: always()
+        env:
+          MESHOPT_COMMIT: ${{ steps.tools.outputs.meshopt }}
+          PMP_COMMIT: ${{ steps.tools.outputs.pmp }}
+        run: |
+          { echo "library $(git rev-parse HEAD); meshoptimizer $MESHOPT_COMMIT; pmp-library $PMP_COMMIT; $(nproc) cores"; echo; cat results/analysis.md; } >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Print the results into the job log (readable through the jobs API by a session that cannot download artifacts)
+        if: always()
+        run: |
+          echo "::group::analysis.md"; cat results/analysis.md || true; echo "::endgroup::"
+          echo "::group::reference.jsonl (first 900 KB)"; head -c 900000 results/reference.jsonl || true; echo; echo "::endgroup::"
+      - name: Upload the metrics (JSON lines and analysis, no meshes)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: remesh2-reference-results
+          path: |
+            results/reference.jsonl
+            results/analysis.md
+          if-no-files-found: error
+
+  baseline:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp' && inputs.jobs != 'reference'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Fetch the Thingi10K selection (20 meshes, run time only)
+        run: python3 benchmarks/RemeshBenchmark/fetch_data.py
+      - name: Build
+        run: dotnet build benchmarks/ReducerRemesherBaseline/ReducerRemesherBaseline.csproj -c Release -v q
+      - name: Baseline of Reducer and Remesher (library defaults and si), procedural and Thingi10K
+        run: |
+          { echo "# library $(git rev-parse HEAD), $(nproc) cores, $(dotnet --version)"; } > baseline.md
+          dotnet run -c Release --no-build --project benchmarks/ReducerRemesherBaseline -- thingi=benchmarks/RemeshBenchmark/data/meshes inv_max=100000 json=baseline.jsonl >> baseline.md
+          tail -n +1 baseline.md | head -c 60000 >> "$GITHUB_STEP_SUMMARY"
+      - name: Print the results into the job log (readable through the jobs API by a session that cannot download artifacts)
+        if: always()
+        run: |
+          echo "::group::baseline.md"; cat baseline.md || true; echo "::endgroup::"
+          echo "::group::baseline.jsonl (first 900 KB)"; head -c 900000 baseline.jsonl || true; echo; echo "::endgroup::"
+      - name: Upload (JSON lines and tables, no meshes)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: remesh2-baseline-results
+          path: |
+            baseline.jsonl
+            baseline.md
+          if-no-files-found: error
