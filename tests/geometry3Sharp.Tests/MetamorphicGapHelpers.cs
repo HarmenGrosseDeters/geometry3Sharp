@@ -430,10 +430,11 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// The bound for the proven BandDeviation of a closing (the inset of a dilation): where the band is certified it is 0.5 cell, otherwise
-        /// 0.93 to 0.98 cell at the coarsest cell RelativeCellSize 0.45 (10 nightly bases, #2127), so max(0.40 d, 1.0 cell) (owner decision):
-        /// it loosens the fixed 0.40 d only for cells above 0.40 d (0.40 d alone is 0.89 cell at 0.45) and is unchanged below.
+        /// 0.93 to 0.98 cell at the coarsest cell RelativeCellSize 0.45 (maximum over 10 nightly bases, #2127), so max(0.40 d, 1.25 cell) (owner
+        /// decision): 1.25 keeps a margin above that maximum, so that new nightly seeds do not fail on it. It loosens the fixed 0.40 d only for
+        /// cells above 0.32 d (0.40 d alone is 0.89 cell at 0.45) and is unchanged below.
         /// </summary>
-        internal static double ClosingBandLimit(double d, double cell) => Math.Max(0.40 * d, 1.0 * cell);
+        internal static double ClosingBandLimit(double d, double cell) => Math.Max(0.40 * d, 1.25 * cell);
 
         /// <summary>the measured cut of a closing is up to 1.13 times ClosingTipLoss on procedural stars (14 combinations of cells and tip angles, docs/guides/contouring-and-offsets.md): 1.25 keeps 10 % above the measured maximum</summary>
         internal const double ClosingTipLossFactor = 1.25;

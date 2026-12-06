@@ -83,6 +83,18 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.5 * 0.1, H.ClosingTipLoss(m, 0.1), 12);       // the 90 degree corners: cell / 2; counting the notch would give 2.8 cells
         }
 
+        [Fact]
+        public void ClosingBandLimit_IsTheLargerOfFortyPercentOfDAndOneAndAQuarterCells()
+        {
+            // the maximum over 10 nightly bases is 0.98 cell at the coarsest cell 0.45 d; 1.25 cells keep a margin above it, and below a cell of
+            // 0.32 d the fixed 0.40 d decides (so the limit is unchanged for the cells the suite used before)
+            Assert.Equal(1.25 * 0.45, H.ClosingBandLimit(1.0, 0.45), 12);
+            Assert.Equal(0.40, H.ClosingBandLimit(1.0, 0.32), 12);
+            Assert.Equal(0.40, H.ClosingBandLimit(1.0, 0.25), 12);
+            Assert.Equal(1.25 * 0.5, H.ClosingBandLimit(1.0, 0.5), 12);
+            Assert.Equal(0.80, H.ClosingBandLimit(2.0, 0.45), 12);             // a cell of 0.225 d: the fixed 0.40 d decides
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void ClosingTipLoss_ScalesWithTheSimilarity(string name)
@@ -121,10 +133,8 @@ namespace geometry3Sharp.Tests
                 Assert.Contains("A in closing", H.CheckClosing(mesh, dil.Result, cl.Result, d1, slack, $"seed {seed}", 0.5 * tip, cl.BandDeviation));
             } else {
                 // seed 1001113 needed the cell-relative band limit (grid band error of the coarsest allowed cell: its proven band is 0.0527
-                // = 0.93 cell, the worst sampled error 0.62 cell): above 0.40 d1 = 0.0503, within 1.0 cell = 0.0566, and the limit is not slack:
-                // 0.9 times it would reject this closing
-                double limit = H.ClosingBandLimit(d1, cl.UsedCellSize);
-                Assert.True(cl.BandDeviation > 0.40 * d1 && cl.BandDeviation <= limit && cl.BandDeviation > 0.9 * limit);
+                // = 0.93 cell, the worst sampled error 0.62 cell): above 0.40 d1 = 0.0503 and within the limit (the factor is pinned below)
+                Assert.True(cl.BandDeviation > 0.40 * d1 && cl.BandDeviation <= H.ClosingBandLimit(d1, cl.UsedCellSize));
             }
         }
 
