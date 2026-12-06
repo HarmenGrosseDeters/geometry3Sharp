@@ -36,7 +36,10 @@ namespace g3
         /// grow quickly where the pinned vertices are flat (a flat source ring of 1e-7: over 20 s at 32 x 32, #1825), and the run ends with WindowLimit at
         /// the default budget. At WindowLimit, Distance keeps a reached value where the keep test of GEODESICS.md A.11 holds (measured: 75 to 96 % of
         /// the reached vertices at 10 to 90 % of the budget a grid needs, each the complete run's value bit for bit), NaN elsewhere; its upper bound holds
-        /// as far as coverage holds, as for an Ok run (known gap: a covering candidate rejected after a lower value, #2244). On the thin strips of limit (2) almost none is kept (their windows' error bounds grow to the strip's length, #2208). Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
+        /// as far as coverage holds, as for an Ok run (known gap: a covering candidate rejected after a lower value, #2244). It also keeps a reached value at most 16 Eps of the extent above the straight distance to the nearest
+        /// source (the chord rule of A.11, #2208, for up to 64 sources): the straight distance is a lower bound of the geodesic, so that value has its
+        /// upper bound without coverage. On the flat thin strips of limit (2), where the keep test holds almost nowhere (the windows' error bounds grow to
+        /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
         /// (measured: 0.4 % at a vertex two 1e-7 edges from the source of a MarchingCubes torus, #1850). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
@@ -168,7 +171,7 @@ namespace g3
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0;
-            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = null;
+            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = ChordAtStop = null;
             try {
                 Status = Run(sourceVertices);
             } finally {
@@ -185,6 +188,7 @@ namespace g3
             var src = new List<int>();
             if (sourceVertices != null) foreach (int s in sourceVertices) if (s >= 0 && s < n && Mesh.IsVertex(s) && !src.Contains(s)) src.Add(s);
             if (src.Count == 0) return PolyhedralGeodesicStatus.NoSource;
+            sources = src.ToArray();
             bool hasIsolatedVertices = false;
             foreach (int v in Mesh.VertexIndices()) {
                 if (Mesh.IsBowtieVertex(v)) return PolyhedralGeodesicStatus.NonManifoldInput;
@@ -303,6 +307,8 @@ namespace g3
         // window is lower than its window's, which only keeps fewer), X the largest xi of a window or ever given to a vertex. A vertex whose
         // dist + xiV + X lies below K, by the rounding factor of the keys, has the bounds of an Ok run: R bounds it from below, and coverage C
         // has reached it, since the pending item where C would stop has a key of at most d(v) + X (+ its rounding) < K (C has a known gap, #2244).
+        // A vertex that fails it is still kept where the chord test holds (A.11, the chord rule, #2208): its value is at most cEps above the
+        // straight distance to the nearest source, a lower bound of d(v), so it is at most cEps above d(v) without C.
         void KeepFinalAtStop(int n)
         {
             double K = hkey[0], X = 0;      // (the heap is not empty: the run stops between steps of the loop while (hn > 0))
@@ -310,15 +316,38 @@ namespace g3
             if (RecordStopState) { StopWindowsXi = Up(X); StopXiSeen = Up(xiSeen); }
             X = Math.Max(X, xiSeen);
             for (int v = 0; v < n; ++v) if (cov[v] > X) X = cov[v];      // (#2228: C's overshoot bound of a frontier vertex, A.11 (4))
-            if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); ReachedAtStop = new double[n]; XiAtStop = new double[n]; CovAtStop = new double[n]; }
+            bool chord = ChordRule && sources.Length <= ChordSourceLimit;
+            if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); StopChordSlack = Up(cEps); ReachedAtStop = new double[n]; XiAtStop = new double[n]; CovAtStop = new double[n]; ChordAtStop = new double[n]; }
             for (int v = 0; v < n; ++v) {
                 bool reached = Mesh.IsVertex(v) && dist[v] < double.PositiveInfinity;
+                double L = reached && chord ? ChordLower(v) : double.NaN;
                 // (beyond MaxDistance C does not hold, and a piece of a window cut by the trims can enter the heap with a key above it)
-                if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; }
-                if (reached && dist[v] <= maxDistU && IsFinalAtStop(dist[v], xiV[v], X, K)) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+                if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; ChordAtStop[v] = Up(L); }
+                if (reached && dist[v] <= maxDistU && (IsFinalAtStop(dist[v], xiV[v], X, K) || (chord && IsChordFinal(dist[v], L, cEps)))) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
             }
         }
-        /// <summary> for the tests, with RecordStopState after WindowLimit (else NaN or null): the stop's K and X and every reached vertex's distance and xi, final or not (all scaled back like Distance) </summary>
+
+        int[] sources;
+        // the chord rule tests every source: a run with more sources keeps by the keep test alone (the cost is one pass over the reached vertices per source)
+        internal const int ChordSourceLimit = 64;
+
+        // a lower bound of the straight distance from v to the nearest source, so of d(v): any path on the surface is a curve in space. The unit-scale
+        // positions are the mesh's exactly (Down and the frame origin are exact), and the interval rounds each step outwards
+        double ChordLower(int v)
+        {
+            double L = double.PositiveInfinity;
+            foreach (int s in sources) L = Math.Min(L, ChordLower(vx[v], vy[v], vz[v], vx[s], vy[s], vz[s]));
+            return L;
+        }
+        internal static double ChordLower(double ax, double ay, double az, double bx, double by, double bz)
+        {
+            ExactInterval dx = ExactInterval.Of(ax) - ExactInterval.Of(bx), dy = ExactInterval.Of(ay) - ExactInterval.Of(by), dz = ExactInterval.Of(az) - ExactInterval.Of(bz);
+            return ExactInterval.Sqrt(ExactInterval.Square(dx) + ExactInterval.Square(dy) + ExactInterval.Square(dz)).Lo;
+        }
+        // the chord test: d <= L + cEps, with the sum rounded down, so the exact d is at most cEps above the exact chord's lower bound L
+        internal static bool IsChordFinal(double d, double L, double cEps) => d <= (ExactInterval.Of(L) + ExactInterval.Of(cEps)).Lo;
+
+        /// <summary> for the tests, with RecordStopState after WindowLimit (else NaN or null): the stop's K and X and every reached vertex's distance, xi and chord bound (NaN beyond ChordSourceLimit sources), final or not (all scaled back like Distance) </summary>
         internal bool RecordStopState { get; set; }
         internal double StopKey { get; private set; }
         internal double StopMaxXi { get; private set; }
@@ -327,6 +356,10 @@ namespace g3
         internal double[] ReachedAtStop { get; private set; }
         internal double[] XiAtStop { get; private set; }
         internal double[] CovAtStop { get; private set; }
+        internal double[] ChordAtStop { get; private set; }
+        internal double StopChordSlack { get; private set; }
+        /// <summary> for the tests of the keep test alone (A.11): false turns the chord rule off </summary>
+        internal bool ChordRule { get; set; } = true;
 
         // the keep test of A.11: (d + xi + X) (1 + 8 Eps) < K. A key is the computed minimum of sigma + |x - S|, at most 4 Eps above the exact one
         // (sigma, the length >= 0), and the computed sum d + xi + X is at most 2 Eps below the exact one; the factor's product rounds by 1 Eps
