@@ -1642,5 +1642,107 @@ namespace geometry3Sharp.Tests
             Assert.Equal(nNeedles, embN.VertexDegree(arrN.VertexPoints[0][0]));
             Assert.True(swN.Elapsed.TotalSeconds < 3.0, $"{nNeedles} long needles took {swN.Elapsed.TotalSeconds:F2} s");
         }
+
+        [Fact]
+        public void CoplanarTrapMap_LocateCentroidQuery_MatchesLocateById_AllBranchesAndGuards()
+        {
+            // Cover both Sign == +1 (normal +z) and Sign == -1 (normal -z) so CanonicalOrient's * Sign is exercised.
+            foreach (bool flipNormal in new[] { false, true }) {
+                DMesh3 grid = MakeGrid(2, 2, 0, 0, 6, 6, flipNormal: flipNormal);
+                // MakeGrid(2, 2, 0, 0, 6, 6) spans [0, 12] x [0, 12]; place outside triangle at x in [20, 23].
+                var outside = new DMesh3();
+                int o0 = outside.AppendVertex(new Vector3d(20, 0, 0));
+                int o1 = outside.AppendVertex(new Vector3d(23, 0, 0));
+                int o2 = outside.AppendVertex(new Vector3d(20, 6, 0));
+                outside.AppendTriangle(o0, o1, o2);
+
+                var arr = new ExactMeshArrangement(new List<DMesh3> { grid, outside });
+                arr.Compute();
+                List<int> gridTris = AllTrianglesOfMesh(arr, 0);
+                CoplanarPlaneRef planeRef = CoplanarPlaneRef.FromTriangle(arr, gridTris[0]);
+                Assert.Equal(flipNormal ? -1 : 1, planeRef.Sign);
+
+                CoplanarEmbeddingResult emb = ExactMeshCoplanarPlane.CertifyEmbedding(arr, planeRef, gridTris);
+                Assert.True(emb.IsEmbedded);
+                CoplanarTrapMap map = CoplanarTrapMap.Build(arr, emb);
+                Assert.True(map.BuildSucceeded);
+
+                // Guard checks: arr == null and BuildSucceeded == false.
+                var dummyCq = new ExactMeshArrangement.CentroidQuery(arr, arr.VertexPoints[0][0], arr.VertexPoints[0][1], arr.VertexPoints[0][2]);
+                Assert.Throws<ArgumentNullException>(() => map.Locate(null, ref dummyCq));
+
+                CoplanarTrapMap failedMap = CoplanarTrapMap.Build(arr, emb, depthCap: 2, maxAttempts: 4);
+                Assert.False(failedMap.BuildSucceeded);
+                Assert.Throws<InvalidOperationException>(() => failedMap.Locate(arr, ref dummyCq));
+
+                // Direct CoplanarPlaneRef.LexCompare (including DirU == 0 -> DirV < 0, == 0, > 0) and CanonicalOrient (+1, 0, -1).
+                // Grid vertices on x = 0 have identical u = 0 and increasing v = 0, 3, 6:
+                int v00 = arr.VertexPoints[0][0]; // (0, 0)
+                int v10 = arr.VertexPoints[0][1]; // (3, 0)
+                int v01 = arr.VertexPoints[0][3]; // (0, 3)
+                int v11 = arr.VertexPoints[0][4]; // (3, 3)
+                int v02 = arr.VertexPoints[0][6]; // (0, 6)
+                var cqOnX0 = new ExactMeshArrangement.CentroidQuery(arr, v00, v01, v02); // (0, 3) == v01
+                Assert.Equal(1, planeRef.LexCompare(arr, ref cqOnX0, v00));  // DirU == 0, DirV: 3 > 0
+                Assert.Equal(0, planeRef.LexCompare(arr, ref cqOnX0, v01));  // DirU == 0, DirV: 3 == 3
+                Assert.Equal(-1, planeRef.LexCompare(arr, ref cqOnX0, v02)); // DirU == 0, DirV: 3 < 6
+                Assert.Equal(-1, planeRef.LexCompare(arr, ref cqOnX0, v10)); // DirU: 0 < 3
+                var cqOnX3 = new ExactMeshArrangement.CentroidQuery(arr, v10, v11, v11); // (3, 2)
+                Assert.Equal(1, planeRef.LexCompare(arr, ref cqOnX3, v02));  // DirU: 3 > 0
+
+                // CanonicalOrient: (v00, v10, *) is CCW (+1) for y > 0, collinear (0) for y == 0, CW (-1) for reversed (v10, v00, *).
+                var cqAbove = new ExactMeshArrangement.CentroidQuery(arr, v00, v10, v11); // (2, 1)
+                var cqOnLine = new ExactMeshArrangement.CentroidQuery(arr, v00, v00, v10); // (1, 0)
+                Assert.Equal(1, planeRef.CanonicalOrient(arr, v00, v10, ref cqAbove));
+                Assert.Equal(-1, planeRef.CanonicalOrient(arr, v10, v00, ref cqAbove));
+                Assert.Equal(0, planeRef.CanonicalOrient(arr, v00, v10, ref cqOnLine));
+
+                // Locate(arr, ref CentroidQuery) across every vertex, edge midpoint, triangle centroid, and outside point:
+                // verify zero points added to arr and exact parity with Locate(arr, pid).
+                int interiorCount = 0, edgeCount = 0, vertexCount = 0, outsideCount = 0;
+                var testTriples = new List<(int a, int b, int c)>();
+                foreach (int ti in gridTris) {
+                    Index3i c = arr.Triangles[ti].Corners;
+                    testTriples.Add((c.a, c.b, c.c));     // Interior
+                    testTriples.Add((c.a, c.a, c.b));     // Edge (1/3 along edge)
+                    testTriples.Add((c.a, c.b, c.b));     // Edge (2/3 along edge)
+                    testTriples.Add((c.a, c.a, c.a));     // Vertex
+                    testTriples.Add((c.b, c.b, c.b));     // Vertex
+                    testTriples.Add((c.c, c.c, c.c));     // Vertex
+                }
+                testTriples.Add((arr.VertexPoints[1][o0], arr.VertexPoints[1][o1], arr.VertexPoints[1][o2])); // Outside
+                testTriples.Add((v00, v01, v02));         // Vertex v01 via distinct vertices on vertical wall x = 0
+
+                int countBefore = arr.PointCount;
+                var cqResults = new List<TrapLocation>(testTriples.Count);
+                foreach (var tr in testTriples) {
+                    var cq = new ExactMeshArrangement.CentroidQuery(arr, tr.a, tr.b, tr.c);
+                    TrapLocation loc = map.Locate(arr, ref cq);
+                    Assert.Equal(countBefore, arr.PointCount);
+                    cqResults.Add(loc);
+                    switch (loc.Kind) {
+                        case TrapLocationKind.Interior: interiorCount++; break;
+                        case TrapLocationKind.Edge: edgeCount++; break;
+                        case TrapLocationKind.Vertex: vertexCount++; break;
+                        case TrapLocationKind.Outside: outsideCount++; break;
+                    }
+                }
+                Assert.True(interiorCount > 0 && edgeCount > 0 && vertexCount > 0 && outsideCount > 0);
+
+                // Compare every result against Locate(arr, arr.AddPoint(exactCentroid)).
+                for (int i = 0; i < testTriples.Count; ++i) {
+                    var tr = testTriples[i];
+                    int pid = arr.AddPoint(ExactCentroid(arr, tr.a, tr.b, tr.c));
+                    TrapLocation locId = map.Locate(arr, pid);
+                    TrapLocation locCq = cqResults[i];
+                    Assert.Equal(locId.Kind, locCq.Kind);
+                    Assert.Equal(locId.Triangle, locCq.Triangle);
+                    Assert.Equal(locId.EdgeIndex, locCq.EdgeIndex);
+                    Assert.Equal(locId.TriA, locCq.TriA);
+                    Assert.Equal(locId.TriB, locCq.TriB);
+                    Assert.Equal(locId.VertexId, locCq.VertexId);
+                }
+            }
+        }
     }
 }
