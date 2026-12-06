@@ -8,7 +8,7 @@
     "mutate": [
       "**/mesh_ops/MeshMiteredOffset.cs{33706..95875}"
     ],
-    "test-case-filter": "FullyQualifiedName~MeshMiteredOffsetTests|FullyQualifiedName~MeshMiteredOffsetConvexInsetTests|FullyQualifiedName~MeshMiteredOffsetCellGraphTests|FullyQualifiedName~MeshMiteredOffsetCreaseVertexTests|FullyQualifiedName~MeshMiteredOffsetThinBladeTests|FullyQualifiedName~MeshMiteredOffsetThinBladeRuleTests|FullyQualifiedName~SolidBooleanPipelineTests.ThickenOpenSheet|FullyQualifiedName~DocExamplesTests.MiteredOffsetExample",
+    "test-case-filter": "FullyQualifiedName~MeshMiteredOffsetTests|FullyQualifiedName~MeshMiteredOffsetConvexInsetTests|FullyQualifiedName~MeshMiteredOffsetCellGraphTests|FullyQualifiedName~MeshMiteredOffsetCreaseVertexTests|FullyQualifiedName~MeshMiteredOffsetThinBladeTests|FullyQualifiedName~MeshMiteredOffsetThinBladeRuleTests|FullyQualifiedName~SolidBooleanPipelineTests.ThickenOpenSheet|FullyQualifiedName~DocExamplesTests.MiteredOffsetExample|FullyQualifiedName~MeshMiteredOffsetSmallDistance|FullyQualifiedName~ExactMeshBooleanTestsDegenerateArea",
     "coverage-analysis": "perTest",
     "configuration": "Release",
     "additional-timeout": 30000,

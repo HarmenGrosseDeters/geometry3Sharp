@@ -1462,8 +1462,7 @@ namespace gs
         /// The min() keeps the default for every d above 1e-4 diag (1e-4 (d/diag)^2 >= 1e-12), so those results are bit-identical to before.
         /// Below it the repair's other area guards scale with the same value (MeshRoundingRepair: tiny components below 1e4 DegenerateArea diag^2 are
         /// removed), so a small closed component of the exact result that the repair removed before is kept, and is then judged by the final check.
-        /// ExactMeshBoolean also uses it to decide whether an input is thin or tiny (KeepWhenEmptied); for the offset that cannot act, since the union
-        /// always contains the input.
+        /// It does not change whether ExactMeshBoolean takes an input as thin or tiny (KeepWhenEmptied, judged at 1e-12).
         /// c = 1e-4 was measured on a box, a needle tet, a sliver tet, a five-pointed star prism and a thin one.
         /// With 1e-2 the repair still collapses the acute parts' corner triangles, so they keep the old limits: the star is refused in the boolean
         /// below 1.8e-5 of its diagonal, against 5.6e-6 with 1e-4. 1e-6 gives the same limits as 1e-4, except on the sliver tet (1e-6 against 1.8e-5).
