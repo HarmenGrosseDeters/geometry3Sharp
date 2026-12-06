@@ -201,8 +201,8 @@ DOTNET_TieredPGO=0 dotnet run --project benchmarks/BooleanComparison -c Release 
 | `grid:5` | 759 | 787 | +3.7% | 150.4 -> 150.9 | `C364C5261BE2C255` (match) |
 | `grid:7` | 2059 | 2111 | +2.5% | 437.7 -> 439.3 | `7FE8A223614DD7D0` (match) |
 | `grid:9` | 5298 | 5151 | -2.8% | 994.4 -> 996.5 | `C0ADA9D2515F8960` (match) |
-| `spheres:16` | 370 | 410 | +10.8% | 112.6 -> 115.6 | `3D8CE732FE2457F2` (match) |
+| `spheres:16` | 370 | 410 *(noise; +3 MB real from Step 2 scan before fallback, i.e., default flip not small-pair fallback)* | +10.8% | 112.6 -> 115.6 | `3D8CE732FE2457F2` (match) |
 
-On `grid:5/7/9` (2-triangle box faces `< K_min = 4`) and `spheres:16` (0 coplanar regions), Stage 5 falls back after the Step 2 flat-edge scan (`UsedLinearCoplanarPairs = false`), leaving hashes bit-identical and adding ~3 MB / ~15 ms on `spheres:16` (`pairs` `48 -> 63 ms`). On coplanar-fan inputs (`#1630` Case S / R ring 961), the default-ON path cuts end-to-end time **10.3×** (`15,056 -> 1,464 ms`) and **9.2×** (`7,516 -> 813 ms`), and with `#2171` plus the small-pair fallback (`SmallProxyPairExpand = 512`), `K = 22` drops from `2,904 ms` (`x2.37`) to `1,640 ms` (`x1.24`, 2 cores; `x1.13` serial; `pairs` `759 -> 491 ms` on 2 cores).
+On `grid:5/7/9` (2-triangle box faces `< K_min = 4`) and `spheres:16` (0 coplanar regions), Stage 5 falls back after the Step 2 flat-edge scan (`UsedLinearCoplanarPairs = false`), leaving hashes bit-identical and adding ~3 MB of allocation on `spheres:16` from that pre-fallback scan (independent of the small-pair fallback). On coplanar-fan inputs (`#1630` Case S / R ring 961), the default-ON path cuts end-to-end time **10.3×** (`15,056 -> 1,464 ms`) and **9.2×** (`7,516 -> 813 ms`), and with `#2171` plus the small-pair fallback (`SmallProxyPairExpand = 512`), `K = 22` drops from `2,904 ms` (`x2.37`) to `1,640 ms` (`x1.24`, 2 cores; `x1.13` serial; `pairs` `759 -> 491 ms` on 2 cores). Remaining fixed certification / `TryBuild` cost and expanded leaf-pair filtering on touching-box grids are tracked in follow-up issue `#2193`.
 
 

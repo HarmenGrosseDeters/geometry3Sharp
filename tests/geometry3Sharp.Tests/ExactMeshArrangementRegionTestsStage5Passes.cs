@@ -1318,23 +1318,43 @@ namespace geometry3Sharp.Tests
             };
             arrOff.Compute();
 
+            var arrAll = new ExactMeshArrangement(touchInputs) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, SmallProxyPairExpand = int.MaxValue, KeepCandidatePairs = true
+            };
+            arrAll.Compute();
+
             // Kills "expansion off" mutant: default expansion must fire on small touching-box faces and stay 0 when disabled.
             Assert.True(arrOn.UsedLinearCoplanarPairs);
             Assert.True(arrOff.UsedLinearCoplanarPairs);
             Assert.True(arrOn.SmallProxyPairsExpanded > 0, "expected small-pair expansion to fire on touching boxes");
             Assert.Equal(0, arrOff.SmallProxyPairsExpanded);
+            Assert.True(arrAll.SmallProxyPairsExpanded >= arrOn.SmallProxyPairsExpanded);
+
+            // Kills M11 (dropping inner boxes_overlap_3d(bt, bu)) and M13 (swapping handle_pair(mb, tj, ma, ti)):
+            // every expanded candidate pair key (exact packed (ma_tri, mb_tri) long) must exist in legacy CandidatePairList.
+            Assert.NotNull(arrLeg.CandidatePairList);
+            Assert.NotNull(arrOn.CandidatePairList);
+            Assert.NotNull(arrAll.CandidatePairList);
+            var legPairs = new HashSet<long>(arrLeg.CandidatePairList);
+            for (int i = 0; i < arrOn.CandidatePairList.Count; ++i)
+                Assert.True(legPairs.Contains(arrOn.CandidatePairList[i]), $"arrOn pair {arrOn.CandidatePairList[i]} not in legacy CandidatePairList");
+            for (int i = 0; i < arrAll.CandidatePairList.Count; ++i)
+                Assert.True(legPairs.Contains(arrAll.CandidatePairList[i]), $"arrAll pair {arrAll.CandidatePairList[i]} not in legacy CandidatePairList");
 
             // SelfIntersectingPairs, IntersectingPairs (Stage 5 ON vs OFF), cut-list order, and output bits match.
             Assert.Equal(arrLeg.SelfIntersectingPairs, arrOn.SelfIntersectingPairs);
             Assert.Equal(arrOff.SelfIntersectingPairs, arrOn.SelfIntersectingPairs);
             Assert.Equal(arrOff.IntersectingPairs, arrOn.IntersectingPairs);
+            Assert.Equal(arrOff.IntersectingPairs, arrAll.IntersectingPairs);
             string hLeg = ArrangementHash(arrLeg);
             Assert.Equal(hLeg, ArrangementHash(arrOn));
             Assert.Equal(hLeg, ArrangementHash(arrOff));
+            Assert.Equal(hLeg, ArrangementHash(arrAll));
 
             // Cut-list order: both ON and OFF have identical active-plane count, strictly ascending deduplicated cut lists,
-            // every OFF cut is present in ON (leaf AABB expansion is a conservative superset of walkPlanePlane cuts), and
-            // serial-order adversary { 0, -1, 1 } produces identical cut lists, counts, and ArrangementHash.
+            // and every OFF cut is present in ON (OFF <= ON). A leaf pair only goes through separated() (a plane-side test),
+            // so ON can record extra candidate segments; those extra segments lie outside every certified region on their
+            // plane, so Pass 2A cannot change the output with them. Serial-order adversary { 0, -1, 1 } must match bit-for-bit.
             Assert.NotNull(arrOn.ActivePlaneCutLists);
             Assert.NotNull(arrOff.ActivePlaneCutLists);
             Assert.Equal(arrOff.ActivePlaneCutLists.Length, arrOn.ActivePlaneCutLists.Length);
@@ -1394,11 +1414,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(boolLeg.SelfIntersectingPairs, boolOn.SelfIntersectingPairs);
             Assert.Equal(hBool, MeshHash(boolOn.Result));
 
-            // Reuse: second Compute() on arrOn keeps SmallProxyPairsExpanded and hash identical; switching to 0 resets it.
+            // Reuse: second Compute() on arrOn keeps SmallProxyPairsExpanded and hash identical;
+            // running again with LinearCoplanarPairs = false resets SmallProxyPairsExpanded to 0 (kills M19);
+            // running again with KeepCandidatePairs = false clears ActivePlaneCutLists to null (kills M20);
+            // and switching SmallProxyPairExpand = 0 resets SmallProxyPairsExpanded to 0.
             int expandedCount = arrOn.SmallProxyPairsExpanded;
             arrOn.Compute();
             Assert.Equal(expandedCount, arrOn.SmallProxyPairsExpanded);
+            Assert.NotNull(arrOn.ActivePlaneCutLists);
             Assert.Equal(hLeg, ArrangementHash(arrOn));
+
+            arrOn.LinearCoplanarPairs = false;
+            arrOn.Compute();
+            Assert.False(arrOn.UsedLinearCoplanarPairs);
+            Assert.Equal(0, arrOn.SmallProxyPairsExpanded);
+            Assert.Equal(hLeg, ArrangementHash(arrOn));
+
+            arrOn.LinearCoplanarPairs = true;
+            arrOn.KeepCandidatePairs = false;
+            arrOn.Compute();
+            Assert.True(arrOn.UsedLinearCoplanarPairs);
+            Assert.Equal(expandedCount, arrOn.SmallProxyPairsExpanded);
+            Assert.Null(arrOn.ActivePlaneCutLists);
+            Assert.Equal(hLeg, ArrangementHash(arrOn));
+
             arrOn.SmallProxyPairExpand = 0;
             arrOn.Compute();
             Assert.Equal(0, arrOn.SmallProxyPairsExpanded);
