@@ -86,8 +86,8 @@ namespace geometry3Sharp.Tests
         /// </summary>
         public double StepSeconds = 20;
         /// <summary>
-        /// Wall-clock safety ceiling (in seconds) for a step that uses almost no CPU on the calling thread (eg a stall, deadlock, or offloaded work
-        /// that eventually returns); null uses Math.Max(120, 20 * StepSeconds), matching Timed.Finishes.
+        /// Wall-clock safety ceiling (in seconds) for a step that uses almost no CPU on the calling thread (eg a stall, deadlock, or an imbalanced
+        /// parallel worker holding one heavy chunk while the caller blocks); null uses Math.Max(60, 3 * StepSeconds) (60 s at the default 20 s).
         /// </summary>
         public double? StepWallCeilingSeconds;
         /// <summary>
@@ -324,7 +324,7 @@ namespace geometry3Sharp.Tests
             double stepBudget = options.StepSeconds;
             double wallCeiling = options.StepWallCeilingSeconds.HasValue
                 ? options.StepWallCeilingSeconds.Value
-                : (double.IsNaN(stepBudget) ? double.NaN : Math.Max(120.0, 20.0 * stepBudget));
+                : (double.IsNaN(stepBudget) ? double.NaN : Math.Max(60.0, 3.0 * stepBudget));
             if (isCpu) {
                 if (!(workSeconds <= stepBudget))
                     return FormattableString.Invariant($"{workSeconds:F1} s CPU (wall {wallSeconds:F1} s) on {triangles} triangles (budget {stepBudget:G} s){suffix}");

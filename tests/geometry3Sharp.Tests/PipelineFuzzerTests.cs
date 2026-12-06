@@ -461,8 +461,8 @@ namespace geometry3Sharp.Tests
         {
             // #2158: on a heavily loaded CI host (eg net48 shard running 20k tests), a light step can take >StepSeconds of
             // wall time while doing almost no CPU work. Measuring thread CPU time keeps such steps passing, both directly
-            // and in a similarity frame (eg scale 2^10), and also when refused.
-            if (!CpuTimeIsReadable) return;
+            // and in a similarity frame (eg scale 2^10), and also when refused. Where thread CPU time is unreadable, the
+            // wall-clock fallback must still report "time" rather than returning silently.
             var contended = new FaultStep("Contended", (m, r) => {
                 Thread.Sleep(250);
                 return new FuzzStepResult { Mesh = new DMesh3(m), Keeps = true };
@@ -471,8 +471,6 @@ namespace geometry3Sharp.Tests
             o1.StepSeconds = 0.08; o1.Determinism = false;
             o1.ForcedFrame = Similarity.Pow2Large.Name; o1.ForcedStep = "Contended";
             PipelineFailure f1 = PipelineFuzzer.Run(PipelineChain.Parse("box 1 0 | Contended 1"), o1);
-            Assert.True(f1 == null, f1?.ToString());
-            Assert.Equal(1, o1.StepsRun);
 
             var contendedSkip = new FaultStep("ContendedSkip", (m, r) => {
                 Thread.Sleep(250);
@@ -481,7 +479,18 @@ namespace geometry3Sharp.Tests
             PipelineOptions o2 = With(contendedSkip);
             o2.StepSeconds = 0.08; o2.Determinism = false;
             PipelineFailure f2 = PipelineFuzzer.Run(PipelineChain.Parse("box 1 0 | ContendedSkip 1"), o2);
-            Assert.True(f2 == null, f2?.ToString());
+
+            if (CpuTimeIsReadable) {
+                Assert.True(f1 == null, f1?.ToString());
+                Assert.Equal(1, o1.StepsRun);
+                Assert.True(f2 == null, f2?.ToString());
+            } else {
+                Assert.NotNull(f1);
+                Assert.Equal("time", f1.Kind);
+                Assert.NotNull(f2);
+                Assert.Equal("time", f2.Kind);
+                Assert.Contains("(refused)", f2.Detail);
+            }
         }
 
         [Fact]
@@ -489,15 +498,15 @@ namespace geometry3Sharp.Tests
         {
             // A step that burns almost no CPU (deadlock/stall that eventually unblocks) still fails once it crosses StepWallCeilingSeconds,
             // and Shrink forwards StepWallCeilingSeconds so the failure reproduces during shrinking.
-            // Use a trivial no-op step around Stalled (instead of Smooth, which uses gParallel) with a 0.25 s ceiling so CI load never flakes step 0.
+            // Use trivial no-op steps around Stalled with a generous 1.0 s wall ceiling so cold JIT under CI load never trips step 0.
             var nop = new FaultStep("Nop", (m, r) => new FuzzStepResult());
             var stalled = new FaultStep("Stalled", (m, r) => {
-                Thread.Sleep(450);
+                Thread.Sleep(1500);
                 return new FuzzStepResult { Mesh = new DMesh3(m), Keeps = true };
             });
             PipelineOptions o = With(nop, stalled);
-            o.StepSeconds = 2.0;
-            o.StepWallCeilingSeconds = 0.25;
+            o.StepSeconds = 5.0;
+            o.StepWallCeilingSeconds = 1.0;
             o.Determinism = false;
             var chain = PipelineChain.Parse("box 1 0 | Nop 1 | Stalled 2 | Nop 3");
             PipelineFailure f = PipelineFuzzer.Run(chain, o);
@@ -515,9 +524,9 @@ namespace geometry3Sharp.Tests
         {
             var opts = new PipelineOptions { StepSeconds = 20 };
 
-            // CPU mode: under both budgets passes (including exact boundary)
+            // CPU mode: under both budgets passes (including exact boundary: 20 s CPU, 60 s wall ceiling)
             Assert.Null(PipelineFuzzer.StepBudgetError(0.14, 21.8, isCpu: true, triangles: 318, skipped: false, opts));
-            Assert.Null(PipelineFuzzer.StepBudgetError(20.0, 400.0, isCpu: true, triangles: 318, skipped: false, opts));
+            Assert.Null(PipelineFuzzer.StepBudgetError(20.0, 60.0, isCpu: true, triangles: 318, skipped: false, opts));
 
             // CPU mode: CPU above StepSeconds fails and preserves (refused) suffix for KnownFindings ratchet
             string cpuErr = PipelineFuzzer.StepBudgetError(20.5, 25.0, isCpu: true, triangles: 514, skipped: false, opts);
@@ -531,20 +540,24 @@ namespace geometry3Sharp.Tests
             Assert.Contains("(refused)", cpuRefusedErr);
 
             // CPU mode: CPU error takes precedence when both CPU budget and wall ceiling are exceeded
-            string bothErr = PipelineFuzzer.StepBudgetError(25.0, 500.0, isCpu: true, triangles: 500, skipped: false, opts);
+            string bothErr = PipelineFuzzer.StepBudgetError(25.0, 100.0, isCpu: true, triangles: 500, skipped: false, opts);
             Assert.NotNull(bothErr);
             Assert.Contains("s CPU", bothErr);
 
-            // CPU mode: default wall ceiling is Math.Max(120, 20 * StepSeconds) and preserves (refused)
-            Assert.Null(PipelineFuzzer.StepBudgetError(0.1, 399.9, isCpu: true, triangles: 318, skipped: false, opts));
-            string wallCeilingErr = PipelineFuzzer.StepBudgetError(0.1, 400.1, isCpu: true, triangles: 318, skipped: true, opts);
+            // CPU mode: default wall ceiling is Math.Max(60, 3 * StepSeconds) and preserves (refused)
+            Assert.Null(PipelineFuzzer.StepBudgetError(0.1, 59.9, isCpu: true, triangles: 318, skipped: false, opts));
+            string wallCeilingErr = PipelineFuzzer.StepBudgetError(0.1, 60.1, isCpu: true, triangles: 318, skipped: true, opts);
             Assert.NotNull(wallCeilingErr);
             Assert.Contains("wall ceiling", wallCeilingErr);
             Assert.Contains("(refused)", wallCeilingErr);
 
             var smallOpts = new PipelineOptions { StepSeconds = 1.0 };
-            Assert.Null(PipelineFuzzer.StepBudgetError(0.1, 119.9, isCpu: true, triangles: 100, skipped: false, smallOpts));
-            Assert.NotNull(PipelineFuzzer.StepBudgetError(0.1, 120.1, isCpu: true, triangles: 100, skipped: false, smallOpts));
+            Assert.Null(PipelineFuzzer.StepBudgetError(0.1, 59.9, isCpu: true, triangles: 100, skipped: false, smallOpts));
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(0.1, 60.1, isCpu: true, triangles: 100, skipped: false, smallOpts));
+
+            var largeOpts = new PipelineOptions { StepSeconds = 30.0 };
+            Assert.Null(PipelineFuzzer.StepBudgetError(0.1, 89.9, isCpu: true, triangles: 100, skipped: false, largeOpts));
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(0.1, 90.1, isCpu: true, triangles: 100, skipped: false, largeOpts));
 
             // Explicit StepWallCeilingSeconds: exact boundary passes, above fails (in both CPU and wall-fallback modes)
             var explicitCeil = new PipelineOptions { StepSeconds = 10.0, StepWallCeilingSeconds = 2.0 };
