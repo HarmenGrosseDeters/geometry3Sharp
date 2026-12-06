@@ -224,11 +224,26 @@ static class Program
             mins.Add(minA); if (minA < 0.5) ++b05; if (minA < 5) ++b5;
         }
         mins.Sort();
+        // the triangles below 5 degrees that are left: how many touch a constrained edge or vertex (the boundary loops and the crease curves of
+        // PreserveBoundaryAndFeatures: no flip, collapse or move of those), how many have only vertices of the input
+        int sEdge = 0, sVertex = 0, sNone = 0, sOriginal = 0;
+        MeshConstraints cons = r.Constraints;
+        foreach (int t in m.TriangleIndices()) {
+            Vector3d p = Vector3d.Zero, q = Vector3d.Zero, w = Vector3d.Zero;
+            m.GetTriVertices(t, ref p, ref q, ref w);
+            TriangleQualityStatistics.Measure(p, q, w, out double minA, out double maxA, out double _, out double _, out double _);
+            if (!(minA < 5)) continue;
+            Index3i tv = m.GetTriangle(t), te = m.GetTriEdges(t);
+            bool e = cons != null && (cons.HasEdgeConstraint(te.a) || cons.HasEdgeConstraint(te.b) || cons.HasEdgeConstraint(te.c));
+            bool v = cons != null && (cons.HasVertexConstraint(tv.a) || cons.HasVertexConstraint(tv.b) || cons.HasVertexConstraint(tv.c));
+            if (e) ++sEdge; if (v) ++sVertex; if (!e && !v) ++sNone;
+            if (tv.a < input.MaxVertexID && tv.b < input.MaxVertexID && tv.c < input.MaxVertexID) ++sOriginal;
+        }
         string L(List<int> x) => "[" + string.Join(",", x) + "]";
         Console.WriteLine("{\"variant\":\"" + variant + "\",\"factor\":" + D(factor) + ",\"in_triangles\":" + input.TriangleCount + ",\"triangles\":" + m.TriangleCount
             + ",\"in_below5\":" + Below(input, 5) + ",\"ops\":" + L(r.AfterOps) + ",\"smooth\":" + L(r.AfterSmooth) + ",\"project\":" + L(r.AfterProject)
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
-            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5
+            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal
             + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + "}");
         return 0;
     }

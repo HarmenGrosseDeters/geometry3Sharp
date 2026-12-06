@@ -98,6 +98,17 @@ def analyse(rows, path, inv_rows=()):
                      f"{med([r['below5'] for r in rs]):.0f} | {med([r['ms'] for r in rs]) / 1000:.2f} | {cr[0]:.0f} / {cr[1]:.0f} / {cr[2]:.0f} | {rm[0]:.0f} / {rm[1]:.0f} / {rm[2]:.0f} | "
                      f"{ops[0]:.0f} / {ops[1]:.0f} / {ops[2]:.0f} |")
         L.append("")
+    L += ["## The triangles below 5 degrees that are left", "",
+          "Per variant, medians over the meshes: all of them, those touching a constrained edge, those touching a constrained vertex, those touching neither, and those whose "
+          "three vertices are vertices of the input (not created by a split).", "",
+          "| variant | target | below 5 | at a constrained edge | at a constrained vertex | unconstrained | only input vertices |", "|---|---|---|---|---|---|---|"]
+    for v in dict.fromkeys(r["variant"] for r in rows):
+        for factor in (1.0, 2.0):
+            rs = [r for r in rows if r["variant"] == v and r["factor"] == factor and "s_edge" in r]
+            if rs:
+                L.append(f"| {v} | {factor:g} x | {med([r['below5'] for r in rs]):.0f} | {med([r['s_edge'] for r in rs]):.0f} | {med([r['s_vertex'] for r in rs]):.0f} | "
+                         f"{med([r['s_none'] for r in rs]):.0f} | {med([r['s_original'] for r in rs]):.0f} |")
+    L.append("")
     if inv_rows:
         L += ["## Share of RejectInvertingPasses in the time of the 20 passes", "",
               "Time with the guard on against off (no counters; minimum of 3 runs, 1 for the safe path): share = 1 - off / on, per mesh; median over the meshes (min to max).", "",
