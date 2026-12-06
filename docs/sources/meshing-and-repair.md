@@ -34,6 +34,16 @@ The [procedural sphere-union study](../research/MOLECULAR_SURFACES_STUDY.md) use
 
 The [branching-tube study](../research/BRANCHING_TUBE_GENUS_STUDY.md) takes the skeleton-to-surface question from J. Bloomenthal and K. Shoemake, [Convolution Surfaces](https://www.bloomenthal.com/JBloom/pdf/CSurfFinal.pdf), SIGGRAPH 1991. It uses explicit tapered cylinders and a hard union to keep the geometric topology reference independent of blending. Paper text only.
 
+## Hole filling (`LiepaHoleFill`, `MeshAutoRepair.HoleFillModes.Liepa`)
+
+Implemented from the papers, no code read or taken over. CGAL's `triangulate_hole` (GPL) and MeshFix (GPL) were not opened.
+
+| Part | Source |
+|---|---|
+| Triangulation of a boundary loop by dynamic programming over the sub-polygons V[i..j], O(n^3) | G. Barequet, M. Sharir, *Filling Gaps in the Boundary of a Polyhedron*, Computer Aided Geometric Design 12(2), 1995 |
+| Weight: the largest dihedral angle (inside the fill and against the mesh across the loop edges) first, then the area | P. Liepa, *Filling Holes in Meshes*, Eurographics Symposium on Geometry Processing 2003, section 3. Its refinement and fairing steps are not implemented |
+| Tie break by the worst triangle shape, the relative thinness skip, the exact soundness check reused from `SmoothedHoleFill` | own choices, see the class comment |
+
 ## Alpha wrapping (`MeshAlphaWrap`, `Delaunay3`, `ExactPredicates.InSphere`)
 
 Implemented from the papers, no code taken over. CGAL's implementation (`Alpha_wrap_3`, GPL) was not used.
@@ -479,6 +489,17 @@ Papers read as abstracts only, no code read.
 |---|---|
 | Spectral relaxation of synchronization (the leading eigenvector of the normalized signed adjacency) | A. Singer, *Angular synchronization by eigenvectors and semidefinite programming*, ACHA 30(1), 2011; M. Cucuringu, *Synchronization over Z2 and community detection in signed multiplex networks with constraints*, arXiv 1504.04061, 2015 |
 | Prior art compared (not used): global flips per patch from winding numbers, patches and visibility, solidity labels | K. Takayama, A. Jacobson, L. Kavan, O. Sorkine-Hornung, *Consistently orienting facets in polygon meshes by minimizing the Dirichlet energy of generalized winding numbers*, arXiv 1406.5431, 2014 (a negative result by its abstract); F. Borodin, G. Zachmann, R. Klein, *Consistent normal orientation for polygonal meshes*, CGI 2004 (from memory); T. M. Murali, T. A. Funkhouser, *Consistent solid and boundary representations from arbitrary polygonal data*, I3D 1997 (from memory) |
+
+## Exact symbolic polyhedral & cut-cell volumetric meshing (`PolyhedralMesh3`, `PolyhedralCutCellMesher`)
+
+Design and measured metrics: [design/POLYHEDRAL_CUT_CELL_MESHING.md](../design/POLYHEDRAL_CUT_CELL_MESHING.md). Implemented from first principles on top of `ExactMeshPartition` and `ExactPoint3`; **papers only — no GPL, LGPL, AGPL, or MPL code was read or ported**.
+
+| Part | Source |
+|---|---|
+| Exact cut-cell polyhedral mesh generation from triangle meshes (prior art & problem framing) | M. Tao, C. Batty, E. Fiume, D. I. W. Levin, *Mandoline: Robust Cut-Cell Generation for Arbitrary Triangle Meshes*, ACM TOG 38(6) (SIGGRAPH Asia 2019); X. Fang, M. Desbrun, H. Bao, J. Huang, *TopoCut: Fast and Robust Planar Cutting of Arbitrary Domains*, ACM TOG 41(4) (SIGGRAPH 2022) |
+| Indirect-predicate convex polyhedral space partitioning and constrained Delaunay comparison | L. Diazzi, M. Attene, *Convex Polyhedral Meshing for Robust Solid Modeling*, ACM TOG 40(6) (SIGGRAPH Asia 2021); L. Diazzi, D. Panozzo, A. Vaxman, M. Attene, *Constrained Delaunay Tetrahedrizations: A Robust and Practical Approach*, ACM TOG 42(6), 2023; H. Si, *TetGen, a Delaunay-Based Quality Tetrahedral Mesh Generator*, ACM TOMS 41(2), 2015 |
+| Multi-material volumetric meshing peers and solver-readiness motivation (VEM / PolyFEM) | Y. Hu, T. Schneider, B. Wang, D. Zorin, D. Panozzo, *Fast Tetrahedral Meshing in the Wild*, ACM TOG 39(4), 2020; J. Bronson, J. A. Levine, R. T. Whitaker, *Lattice Cleaving: A Multimaterial Tetrahedral Meshing Algorithm with Guarantees*, IEEE TVCG 20(2), 2014; C. Geuzaine, J.-F. Remacle, *Gmsh*, IJNME 79(11), 2009; T. Schneider, J. Dumas, X. Gao, M. Botsch, D. Panozzo, D. Zorin, *Poly-Spline Finite-Element Method* / *PolyFEM*, ACM TOG 38(4), 2019; L. Beirão da Veiga, F. Brezzi, A. Cangiani, G. Manzini, L. D. Marini, A. Russo, *Basic Principles of Virtual Element Methods*, M3AS 23(1), 2013 |
+| Exact O(E) local-to-global convexity certificate (`CheckCellConvexExact`: weakly-simple hole-free faces including non-convex coplanar sub-polygons, edge-manifold genus-0 sphere `chi = 2`, every dihedral angle `<= pi`) | J. van Heijenoort, *On locally convex sets*, Comm. Pure Appl. Math. 5(2), 1952, 223–242; K. Mehlhorn, S. Näher, M. Seel, R. Seidel, T. Schilz, S. Schirra, C. Uhrig, *Checking geometric programs or verification of geometric structures*, Comput. Geom. 12(1–2), 1999, 85–103 (papers only, own exact `BigInteger` implementation) |
 
 ## Blazor 2D meshing data
 

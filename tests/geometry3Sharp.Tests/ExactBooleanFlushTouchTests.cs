@@ -10,11 +10,12 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// #2064, resolved as by design: the Difference of the solid of docs/examples/ProfileToSolidExample.cs and a box that is flush
-    /// with its front wall and top, placed in a rotated frame, has two vertices at one position. They are two copies of ONE exact
-    /// point (an input vertex of the box): the exact result touches itself there (two umbrellas at one point), which is the
-    /// documented duplicated vertex of ExactMeshBoolean.Contacts, not a false contact the rounding made (Rounding.InitialFalseContacts
-    /// and RemainingFalseContacts are 0 and rightly so). MeshRobustRepair.NotCleanReason is stricter than RoundingClean: it counts
+    /// #2064, resolved as by design: the Difference of an extruded 10 x 6 x 2 solid (fixed literal 2D triangulation, independent of
+    /// QualityMesh2) and the flush box of docs/examples/ProfileToSolidExample.cs ([7, 9] x [0, 2] x [1, 2], flush with its front
+    /// wall and top), placed in a rotated frame, has two vertices at one position. They are two copies of ONE exact point (the
+    /// shared box corner (9, 0, 2)): the exact result touches itself there (two umbrellas at one point), which is the documented
+    /// duplicated vertex of ExactMeshBoolean.Contacts, not a false contact the rounding made (Rounding.InitialFalseContacts and
+    /// RemainingFalseContacts are 0 and rightly so). MeshRobustRepair.NotCleanReason is stricter than RoundingClean: it counts
     /// a point touch as "self-intersections". The axis-aligned frames have no such touch.
     /// These tests pin that structure, and that the independent certifying checker (BooleanCertificate) accepts the result.
     /// </summary>
@@ -26,8 +27,34 @@ namespace geometry3Sharp.Tests
             public Fixture() { _ = Inputs.Value; }
         }
 
+        static DMesh3 FixedExtrudedSolid()
+        {
+            // Fixed literal CCW triangulation of [0, 10] x [0, 6] extruded from z = 0 to z = 2 so this exact-boolean test does not
+            // depend on QualityMesh2's Steiner placement (a 0.5-ULP rounding flip of a neighbour of (9, 0, 2) under the non-exact
+            // rotated/scale/UTM transform changes whether the exact difference has a point pinch or a single closed umbrella).
+            Vector2d[] pts = {
+                new Vector2d(0, 0), new Vector2d(6.5, 0), new Vector2d(7.25, 0), new Vector2d(8, 0),
+                new Vector2d(9, 0), new Vector2d(10, 0), new Vector2d(10, 2.5), new Vector2d(10, 6),
+                new Vector2d(0, 6), new Vector2d(0, 2.5), new Vector2d(6.5, 2.5), new Vector2d(8, 2.5),
+                new Vector2d(9, 2.5), new Vector2d(8.5, 0.6), new Vector2d(9.5, 0.6)
+            };
+            int[,] tris = {
+                { 9, 10, 8 }, { 10, 7, 8 }, { 10, 11, 7 }, { 11, 12, 7 }, { 12, 6, 7 },
+                { 0, 1, 10 }, { 0, 10, 9 },
+                { 1, 2, 10 }, { 2, 3, 13 }, { 2, 13, 11 }, { 2, 11, 10 },
+                { 3, 4, 13 }, { 4, 14, 13 }, { 4, 5, 14 },
+                { 5, 6, 14 }, { 14, 6, 12 }, { 14, 12, 13 }, { 13, 12, 11 }
+            };
+            var m = new DMesh3();
+            foreach (Vector2d p in pts) m.AppendVertex(new Vector3d(p.x, p.y, 0));
+            for (int i = 0; i < tris.GetLength(0); ++i) m.AppendTriangle(tris[i, 0], tris[i, 1], tris[i, 2]);
+            var extrude = new MeshExtrudeMesh(m) { ExtrudedPositionF = (p, normal, i) => new Vector3d(p.x, p.y, 2) };
+            Assert.True(extrude.Extrude());
+            return m;
+        }
+
         static readonly Lazy<(DMesh3 solid, DMesh3 flush)> Inputs = new Lazy<(DMesh3, DMesh3)>(() =>
-            (ProfileToSolidExample.Extrude(ProfileToSolidExample.MeshProfile(ProfileToSolidExample.Profile()).Mesh, 2), ProfileToSolidExample.FlushCutter()));
+            (FixedExtrudedSolid(), ProfileToSolidExample.FlushCutter()));
 
         // one computation per frame, shared by the tests (the 3D frames of the harness)
         static readonly Dictionary<string, ExactMeshBoolean> Computed = new Dictionary<string, ExactMeshBoolean>();

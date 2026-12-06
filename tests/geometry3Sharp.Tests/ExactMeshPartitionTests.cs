@@ -927,11 +927,12 @@ namespace geometry3Sharp.Tests
             tet.AppendTriangle(c, a, d);
             var waferUtm = new[] { bottom, tet, top };
 
-            // AbsorbThinCells = false + StrictRounding = true MUST refuse with witnesses!
+            // Baseline B0 (EnableCoupledEscalation = false): AbsorbThinCells = false + StrictRounding = true MUST refuse with witnesses!
             var pOffStrict = new ExactMeshPartition(waferUtm) {
                 Rule = PartitionMaterialRule.LowestIndexWins,
                 AbsorbThinCells = false,
-                StrictRounding = true
+                StrictRounding = true,
+                EnableCoupledEscalation = false
             };
             Assert.False(pOffStrict.Compute());
             Assert.Equal(PartitionStatus.RoundingNotClean, pOffStrict.Status);
@@ -942,16 +943,30 @@ namespace geometry3Sharp.Tests
             foreach (var w in pOffStrict.SharedThreeWitnesses)
                 AssertWitnessValid(w);
 
-            // Non-strict must return Success with RoundingClean = false and identical witness count.
+            // Non-strict B0 must return Success with RoundingClean = false and identical witness count.
             var pOffNonStrict = new ExactMeshPartition(waferUtm) {
                 Rule = PartitionMaterialRule.LowestIndexWins,
                 AbsorbThinCells = false,
-                StrictRounding = false
+                StrictRounding = false,
+                EnableCoupledEscalation = false
             };
             Assert.True(pOffNonStrict.Compute());
             Assert.False(pOffNonStrict.RoundingClean);
             Assert.NotNull(pOffNonStrict.Complex);
             Assert.Equal(pOffStrict.SharedThreeWitnesses.Count, pOffNonStrict.SharedThreeWitnesses.Count);
+
+            // Default internal coupled escalation resolves the 1-ulp UTM wafer cleanly with AbsorbThinCells = false (all 3 materials preserved).
+            var pOffEsc = new ExactMeshPartition(waferUtm) {
+                Rule = PartitionMaterialRule.LowestIndexWins,
+                AbsorbThinCells = false,
+                StrictRounding = true
+            };
+            Assert.True(pOffEsc.Compute(), $"waferUtm escalation failed: {pOffEsc.Error}");
+            Assert.True(pOffEsc.RoundingClean);
+            Assert.Empty(pOffEsc.AbsorbedCells);
+            Assert.Empty(pOffEsc.SharedThreeWitnesses);
+            Assert.Equal(new[] { 1, 2, 3 }, pOffEsc.MaterialIds);
+            AuditPartitionOrientationsExact(pOffEsc, "waferUtm_esc");
 
             // AbsorbThinCells = true MUST absorb the <= 4*ulp(utm) cell cleanly.
             var pOn = new ExactMeshPartition(waferUtm) {
@@ -1016,11 +1031,12 @@ namespace geometry3Sharp.Tests
             double ulp1 = ExactInterval.Up(1.0) - 1.0;
             var sub4UlpInputs = MakeShared3TetrahedronFixture(10.0 * ulp1, slabH);
 
-            // 1. AbsorbThinCells = false + StrictRounding = true MUST refuse with RoundingNotClean and non-empty 3D SharedThreeWitnesses.
+            // 1. Baseline B0 (EnableCoupledEscalation = false): AbsorbThinCells = false + StrictRounding = true MUST refuse with witnesses.
             var pOffStrict = new ExactMeshPartition(sub4UlpInputs) {
                 Rule = PartitionMaterialRule.LowestIndexWins,
                 AbsorbThinCells = false,
-                StrictRounding = true
+                StrictRounding = true,
+                EnableCoupledEscalation = false
             };
             Assert.False(pOffStrict.Compute());
             Assert.Equal(PartitionStatus.RoundingNotClean, pOffStrict.Status);
@@ -1033,11 +1049,12 @@ namespace geometry3Sharp.Tests
             foreach (var w in pOffStrict.SharedThreeWitnesses)
                 AssertWitnessValid(w);
 
-            // 2. AbsorbThinCells = false + StrictRounding = false returns Success with RoundingClean = false and identical witnesses.
+            // 2. Baseline B0: AbsorbThinCells = false + StrictRounding = false returns Success with RoundingClean = false and identical witnesses.
             var pOffNonStrict = new ExactMeshPartition(sub4UlpInputs) {
                 Rule = PartitionMaterialRule.LowestIndexWins,
                 AbsorbThinCells = false,
-                StrictRounding = false
+                StrictRounding = false,
+                EnableCoupledEscalation = false
             };
             Assert.True(pOffNonStrict.Compute());
             Assert.False(pOffNonStrict.RoundingClean);
@@ -1107,12 +1124,13 @@ namespace geometry3Sharp.Tests
 
             // 4. Tight negative control strictly between 4*ulp and 64*ulp (B3: kills 4*ulp -> 64*ulp mutant!):
             //    At height = 30 * ulp1, exact thickness t ~= 10 * ulp(1.8) is strictly in (4*ulp, 64*ulp),
-            //    while Stage 1 still contracts D -> A creating a genuine shared=3 double face -> MUST refuse!
+            //    while Stage 1 still contracts D -> A creating a genuine shared=3 double face -> baseline MUST refuse!
             var between4And64Inputs = MakeShared3TetrahedronFixture(30.0 * ulp1, slabH);
             var pMid = new ExactMeshPartition(between4And64Inputs) {
                 Rule = PartitionMaterialRule.LowestIndexWins,
                 AbsorbThinCells = true,
-                StrictRounding = true
+                StrictRounding = true,
+                EnableCoupledEscalation = false
             };
             Assert.False(pMid.Compute());
             Assert.Equal(PartitionStatus.RoundingNotClean, pMid.Status);
@@ -1122,12 +1140,24 @@ namespace geometry3Sharp.Tests
             foreach (var w in pMid.SharedThreeWitnesses)
                 AssertWitnessValid(w);
 
-            // 5. Coarse negative control at height = 1e-12 (~3.3e-13 >> 4*ulp) also refused with witnesses.
+            // Default internal escalation solves the > 4*ulp cell cleanly WITHOUT absorbing it (all 3 materials preserved).
+            var pMidEsc = new ExactMeshPartition(between4And64Inputs) {
+                Rule = PartitionMaterialRule.LowestIndexWins,
+                AbsorbThinCells = true,
+                StrictRounding = true
+            };
+            Assert.True(pMidEsc.Compute(), pMidEsc.Error);
+            Assert.True(pMidEsc.RoundingClean);
+            Assert.Empty(pMidEsc.AbsorbedCells);
+            Assert.Equal(new[] { 1, 2, 3 }, pMidEsc.MaterialIds);
+
+            // 5. Coarse negative control at height = 1e-12 (~3.3e-13 >> 4*ulp) also refused by baseline B0 with witnesses.
             var thickShared3Inputs = MakeShared3TetrahedronFixture(1e-12);
             var pThick = new ExactMeshPartition(thickShared3Inputs) {
                 Rule = PartitionMaterialRule.LowestIndexWins,
                 AbsorbThinCells = true,
-                StrictRounding = true
+                StrictRounding = true,
+                EnableCoupledEscalation = false
             };
             Assert.False(pThick.Compute());
             Assert.Equal(PartitionStatus.RoundingNotClean, pThick.Status);
@@ -1536,12 +1566,13 @@ namespace geometry3Sharp.Tests
             var shared3Inputs = MakeShared3TetrahedronFixture(ulp1);
             var orthoInputs = Make3MatOrthoBoxes();
 
-            // 1. Run shared=3 fixture with AbsorbThinCells=false, StrictRounding=true -> populates SharedThreeWitnesses on failure.
+            // 1. Run shared=3 fixture with baseline B0 + AbsorbThinCells=false, StrictRounding=true -> populates SharedThreeWitnesses on failure.
             var part = new ExactMeshPartition(shared3Inputs) {
                 Rule = PartitionMaterialRule.LowestIndexWins,
                 AbsorbThinCells = false,
                 StrictRounding = true,
-                TrackFaceProvenance = true
+                TrackFaceProvenance = true,
+                EnableCoupledEscalation = false
             };
             Assert.False(part.Compute());
             Assert.Equal(PartitionStatus.RoundingNotClean, part.Status);
@@ -1552,6 +1583,7 @@ namespace geometry3Sharp.Tests
 
             // 2. Reuse SAME instance with AbsorbThinCells=true -> witnesses MUST be cleared, AbsorbedCells populated, bit-identical to fresh!
             part.AbsorbThinCells = true;
+            part.EnableCoupledEscalation = true;
             Assert.True(part.Compute(), part.Error);
             Assert.True(part.RoundingClean);
             Assert.Empty(part.SharedThreeWitnesses);
@@ -1577,6 +1609,7 @@ namespace geometry3Sharp.Tests
             part.SafeRounding = true;
             part.StrictRounding = true;
             part.AbsorbThinCells = false;
+            part.EnableCoupledEscalation = false;
             Assert.False(part.Compute());
             Assert.Equal(PartitionStatus.RoundingNotClean, part.Status);
             Assert.NotEmpty(part.SharedThreeWitnesses);
@@ -1839,25 +1872,44 @@ namespace geometry3Sharp.Tests
             tetA.AppendTriangle(v1, v0, vp);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(tetA));
 
-            // 1. AbsorbThinCells=false, StrictRounding=true MUST refuse (never return inside-out as clean!).
+            // 1. Baseline B0: AbsorbThinCells=false, StrictRounding=true MUST refuse (never return inside-out as clean!).
             var pNoAbsorbStrict = new ExactMeshPartition(new[] { tetA, boxB }) {
                 Rule = PartitionMaterialRule.HighestIndexWins,
                 AbsorbThinCells = false,
-                StrictRounding = true
+                StrictRounding = true,
+                EnableCoupledEscalation = false
             };
             Assert.False(pNoAbsorbStrict.Compute());
             Assert.Equal(PartitionStatus.RoundingNotClean, pNoAbsorbStrict.Status);
             Assert.False(pNoAbsorbStrict.RoundingClean);
             Assert.Null(pNoAbsorbStrict.Complex);
 
-            // 2. AbsorbThinCells=false, StrictRounding=false returns Success with RoundingClean=false (honest!).
+            // 2. Baseline B0: AbsorbThinCells=false, StrictRounding=false returns Success with RoundingClean=false (honest!).
             var pNoAbsorbNonStrict = new ExactMeshPartition(new[] { tetA, boxB }) {
                 Rule = PartitionMaterialRule.HighestIndexWins,
                 AbsorbThinCells = false,
-                StrictRounding = false
+                StrictRounding = false,
+                EnableCoupledEscalation = false
             };
             Assert.True(pNoAbsorbNonStrict.Compute());
             Assert.False(pNoAbsorbNonStrict.RoundingClean);
+
+            // 2b. Default internal escalation resolves B1 cleanly without absorption and with positive exact orientation!
+            var pEscStrict = new ExactMeshPartition(new[] { tetA, boxB }) {
+                Rule = PartitionMaterialRule.HighestIndexWins,
+                AbsorbThinCells = false,
+                StrictRounding = true
+            };
+            Assert.True(pEscStrict.Compute(), $"B1 escalation should succeed cleanly: {pEscStrict.Error}");
+            Assert.True(pEscStrict.RoundingClean);
+            Assert.Empty(pEscStrict.AbsorbedCells);
+            AuditComplexExactClean(pEscStrict, out int dEsc, out int cEsc, out int s3Esc, "B1_TinyTetTip_Esc");
+            Assert.Equal(0, dEsc);
+            Assert.Equal(0, cEsc);
+            Assert.Equal(0, s3Esc);
+            AuditPartitionOrientationsExact(pEscStrict, "B1_TinyTetTip_Esc");
+            foreach (int m in pEscStrict.MaterialIds)
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(pEscStrict.ExtractMaterial(m)));
 
             // 3. Default AbsorbThinCells=true with StrictRounding=true MUST absorb the sub-4-ulp inverted tip cleanly
             //    (kills dropping step 2 inverted-shell candidates in try_absorb_thin_defect_cells!).
@@ -2290,7 +2342,8 @@ namespace geometry3Sharp.Tests
                 SafeRounding = true,
                 StrictRounding = false,
                 AbsorbThinCells = true,
-                SimplifyFlatRegions = true
+                SimplifyFlatRegions = true,
+                EnableCoupledEscalation = false
             };
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(PartitionStatus.Success, p.Status);
@@ -2325,6 +2378,22 @@ namespace geometry3Sharp.Tests
                 Assert.True(!double.IsNaN(v.z) && !double.IsInfinity(v.z));
             }
             Assert.Equal(0xa593c76c24fe8217UL, HashComplex2078(p.Complex));
+
+            // With default internal coupled escalation enabled, the 3-box UTM slab now rounds cleanly!
+            var pEsc = new ExactMeshPartition(BuildIssue2078SlabScene()) {
+                Rule = PartitionMaterialRule.ExactOccupancyMask,
+                SafeRounding = true,
+                StrictRounding = true,
+                AbsorbThinCells = true,
+                SimplifyFlatRegions = true
+            };
+            Assert.True(pEsc.Compute(), pEsc.Error);
+            Assert.True(pEsc.RoundingClean);
+            Assert.Empty(pEsc.SharedThreeWitnesses);
+            Assert.Equal(1L, pEsc.Counts["partition_coupled_escalations"]);
+            Assert.True(pEsc.PhaseMilliseconds.ContainsKey("coupled_escalation"));
+            foreach (int m in pEsc.MaterialIds)
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(pEsc.ExtractMaterial(m), checkSelfIntersections: true));
 
             // SafeRounding = false must still report the rounding phase keys with 0 R2 candidates and 0 policy_r2 ms.
             var pUnsafe = new ExactMeshPartition(BuildIssue2078SlabScene()) {
@@ -3681,6 +3750,26 @@ namespace geometry3Sharp.Tests
             double b1Ulp = (double)miBound.Invoke(part, new object[] { 1, vComp, compMaxAbs, compDiag });
             Assert.Equal(BitConverter.DoubleToInt64Bits(256.0 * ulp0), BitConverter.DoubleToInt64Bits(b0Ulp));
             Assert.Equal(BitConverter.DoubleToInt64Bits(256.0 * ulp1), BitConverter.DoubleToInt64Bits(b1Ulp));
+        }
+
+        [Fact]
+        public void ArrangementLinearCoplanarPairs_DefaultsTrue_AndActivatesOnCoplanarBoxes()
+        {
+            DMesh3 a = new GridBox3Generator() {
+                Box = new Box3d(new Vector3d(1.5, 1.5, 1), Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, new Vector3d(1.5, 1.5, 1)),
+                EdgeVertices = 4
+            }.Generate().MakeDMesh();
+            DMesh3 b = new GridBox3Generator() {
+                Box = new Box3d(new Vector3d(2.0, 2.0, 1), Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, new Vector3d(1.5, 1.5, 1)),
+                EdgeVertices = 4
+            }.Generate().MakeDMesh();
+            var part = new ExactMeshPartition(new List<DMesh3> { a, b });
+            Assert.True(part.ArrangementLinearCoplanarPairs);
+            Assert.True(part.Compute(), part.Error);
+            Assert.True(part.RoundingClean);
+            Assert.True(part.Arrangement.UsedLinearCoplanarPairs);
+            Assert.True(part.Arrangement.HasActiveCoplanarPlanes);
+            Assert.True(part.Complex.TriangleCount > 0);
         }
     }
 }

@@ -451,13 +451,13 @@ namespace gs
                     Index2i et = mesh.GetEdgeT(oe[j]);
                     if (et.b == DMesh3.InvalidID || fill.Contains(et.a) || fill.Contains(et.b))
                         continue;
-                    double ang = Vector3d.AngleD(mesh.GetTriNormal(et.a), mesh.GetTriNormal(et.b));
+                    double ang = LiepaHoleFill.NormalAngleR(LiepaHoleFill.UnitTriNormal(mesh, et.a), LiepaHoleFill.UnitTriNormal(mesh, et.b)) * MathUtil.Rad2Deg;
                     if (ang > inputSharpest) inputSharpest = ang;
                 }
             }
             double limit = Math.Min(Math.Max(MaxSeamAngleDeg, inputSharpest + SeamMarginDeg), 180 - SeamMarginDeg / 2);
             foreach (Index2i pair in seam)
-                if (Vector3d.AngleD(mesh.GetTriNormal(pair.a), mesh.GetTriNormal(pair.b)) > limit)
+                if (LiepaHoleFill.NormalAngleR(LiepaHoleFill.UnitTriNormal(mesh, pair.a), LiepaHoleFill.UnitTriNormal(mesh, pair.b)) * MathUtil.Rad2Deg > limit)
                     return false;
 
             List<int> near = new List<int>(fillList);
