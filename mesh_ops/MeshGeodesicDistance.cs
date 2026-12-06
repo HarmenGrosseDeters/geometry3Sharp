@@ -236,7 +236,7 @@ namespace gs
             // (and parallel intrinsic edges), negative sums (boundary edges opposite obtuse angles, or the mesh
             // triangles) set to 0 so that the heat system is an M-matrix
             mass = new double[N];
-            var weights = new Dictionary<long, double>();
+            var weights = new Dictionary<long, double>(EdgeKeyComparer.Instance);
             for (int k = 0; k < tris.Count; ++k) {
                 Index3i ti = tris[k];
                 for (int a = 0; a < 3; ++a) {
@@ -302,7 +302,7 @@ namespace gs
                 orig.Add(vid);
             }
             // per bowtie vertex: the fan of each triangle (triangles sharing an edge at the vertex), and its copy
-            var fanVertex = new Dictionary<long, int>();      // (vertex, triangle) -> vertex of the copy
+            var fanVertex = new Dictionary<long, int>(EdgeKeyComparer.Instance);      // (vertex, triangle) -> vertex of the copy
             foreach (int v in bowties) {
                 var tris = new List<int>(Mesh.VtxTrianglesItr(v));
                 var parent = new Dictionary<int, int>();

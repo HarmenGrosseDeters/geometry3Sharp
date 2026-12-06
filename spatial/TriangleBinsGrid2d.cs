@@ -153,22 +153,20 @@ namespace g3
             // [TODO] actually want to conservatively rasterize triangles here, not just
             // store in every cell in bbox!
 
-            AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
-            Vector2i imin = indexer.ToGrid(bounds.Min);
-            Vector2i imax = indexer.ToGrid(bounds.Max);
+            try {
+                AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
+                Vector2i imin = indexer.ToGrid(bounds.Min);
+                Vector2i imax = indexer.ToGrid(bounds.Max);
 
-            for ( int yi = imin.y; yi <= imax.y; ++yi ) {
-                for (int xi = imin.x; xi <= imax.x; ++xi) {
-
+                foreach (int bin_i in bin_indices(imin, imax)) {
                     // check if triangle overlaps this grid cell...
-
-                    int bin_i = yi * bins_x + xi;
                     bins_list.Insert(bin_i, triangle_id);
                 }
+            } finally {
+                // (an exception must not leave the lock taken: the next call would spin forever)
+                if (lockTaken)
+                    spinlock.Exit();
             }
-
-            if (lockTaken)
-                spinlock.Exit();
         }
 
 
@@ -178,18 +176,32 @@ namespace g3
             while (threadsafe == true && lockTaken == false)
                 spinlock.Enter(ref lockTaken);
 
-            AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
-            Vector2i imin = indexer.ToGrid(bounds.Min);
-            Vector2i imax = indexer.ToGrid(bounds.Max);
-            for (int yi = imin.y; yi <= imax.y; ++yi) {
-                for (int xi = imin.x; xi <= imax.x; ++xi) {
-                    int bin_i = yi * bins_x + xi;
+            try {
+                AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
+                Vector2i imin = indexer.ToGrid(bounds.Min);
+                Vector2i imax = indexer.ToGrid(bounds.Max);
+                foreach (int bin_i in bin_indices(imin, imax))
                     bins_list.Remove(bin_i, triangle_id);
-                }
+            } finally {
+                if (lockTaken)
+                    spinlock.Exit();
             }
+        }
 
-            if (lockTaken)
-                spinlock.Exit();
+        // The bins yi * bins_x + xi of the cells imin..imax, as master computes them. A range whose first or last bin
+        // lies outside the storage of bins_list throws before anything is changed (master threw midway, leaving
+        // part of the triangle inserted; a range of 2^31 rows also looped for minutes).
+        IEnumerable<int> bin_indices(Vector2i imin, Vector2i imax)
+        {
+            if (imin.y > imax.y || imin.x > imax.x)
+                yield break;
+            long first = (long)imin.y * bins_x + imin.x, last = (long)imax.y * bins_x + imax.x;
+            long storage = (1L + bins_list.Size / 2048) * 2048;
+            if (first < 0 || last >= storage)
+                throw new ArgumentOutOfRangeException("triangle", "TriangleBinsGrid2d: the triangle reaches bins outside the grid");
+            for (int yi = imin.y; yi <= imax.y; ++yi)
+                for (int xi = imin.x; xi <= imax.x; ++xi)
+                    yield return yi * bins_x + xi;
         }
     }
 }

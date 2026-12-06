@@ -21,6 +21,8 @@ namespace g3
 
         public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial)
         {
+            if (SpaceCurve == null)
+                throw new ArgumentNullException(nameof(SpaceCurve));
             this.Mesh = Mesh;
 
             int N = SpaceCurve.VertexCount;
@@ -35,6 +37,8 @@ namespace g3
 
         public MeshFacesFromLoop(DMesh3 Mesh, DCurve3 SpaceCurve, ISpatial Spatial, int tSeed)
         {
+            if (SpaceCurve == null)
+                throw new ArgumentNullException(nameof(SpaceCurve));
             this.Mesh = Mesh;
 
             int N = SpaceCurve.VertexCount;
@@ -57,7 +61,6 @@ namespace g3
         public MeshFaceSelection ToSelection()
         {
             MeshFaceSelection selection = new MeshFaceSelection(Mesh);
-            //selection.Select(PathT);
             selection.Select(InteriorT);
             return selection;
         }
@@ -68,9 +71,6 @@ namespace g3
         public IList<int> InteriorTriangles {
             get { return InteriorT; }
         }
-
-
-
 
 
         // assumes PathT is contains set of triangles
@@ -115,80 +115,32 @@ namespace g3
         }
 
 
-
-
         // assumes PathT contains set of triangles
         // that are fully connected, ie a flood-fill cannot escape!
         void find_interior_from_seed(int tSeed)
         {
             MeshFaceSelection selection = new MeshFaceSelection(Mesh);
             selection.Select(PathT);
-            selection.FloodFill(tSeed);
+            if (Mesh.IsTriangle(tSeed))
+                selection.FloodFill(tSeed);
 
             InteriorT = new List<int>(selection);
         }
 
 
-
-            // [RMS] this is nicer but it is also incredibly slow because ExpandToOneRingNbrs is O(N)
-            //   (maybe have ExpandToOneRingNeighbours that can take previous ring??)
-
-            //int nRemaining = N;
-            //while ( nRemaining > 1) {
-            //    nRemaining = 0;
-            //    for ( int i = 0; i < N; ++i ) {
-            //        if (done[i])
-            //            continue;
-            //        int prev = selections[i].Count;
-            //        selections[i].ExpandToOneRingNeighbours(borderF);
-            //        if (selections[i].Count == prev)
-            //            done[i] = true;
-            //        else
-            //            nRemaining++;
-            //    }
-            //}
-
-            //InteriorT = new List<int>(PathT);
-            //for ( int i = 0; i < N; ++i ) {
-            //    if (done[i])
-            //        InteriorT.AddRange(selections[i]);
-            //}
-
-
-
-            // [TODO] handle cases with > 2 components...right now only second-largest component
-            //   will be included, any smaller will be ignored...
-
-            // [RMS] this code doesn't work because using triangle count is not a reliable way
-            // to decide which set is on the inside!
-
-            //connected.SortByCount(false);
-            //int[] inner = connected.Components[1].Indices;
-            //HashSet<int> border_tris = new HashSet<int>(PathT);
-            //HashSet<int> inner_tris = new HashSet<int>(inner);
-
-            //MeshConnectedComponents connected2 = new MeshConnectedComponents(Mesh);
-            //connected2.FilterF = (tid) => { return border_tris.Contains(tid) == false; };
-            //connected2.SeedFilterF = (tid) => { return inner_tris.Contains(tid); };
-            //connected2.FindConnectedT();
-
-            //InteriorT = new List<int>();
-            //foreach (var component in connected2.Components)
-            //    InteriorT.AddRange(component.Indices);
-
-
-
-
-
-
         void find_path()
         {
             PathT = new List<int>();
-            PathT.Add(InitialLoopT[0]);
+            int t0 = InitialLoopT[0];
+            if (!Mesh.IsTriangle(t0))
+                throw new ArgumentOutOfRangeException(nameof(InitialLoopT), $"MeshFacesFromLoop: curve point 0 mapped to invalid triangle {t0}.");
+            PathT.Add(t0);
 
-            for ( int i = 1; i <= InitialLoopT.Length; ++i ) {
+            for (int i = 1; i <= InitialLoopT.Length; ++i) {
                 int prevT = PathT[PathT.Count - 1];
                 int nextT = InitialLoopT[i % InitialLoopT.Length];
+                if (!Mesh.IsTriangle(nextT))
+                    throw new ArgumentOutOfRangeException(nameof(InitialLoopT), $"MeshFacesFromLoop: curve point {i % InitialLoopT.Length} mapped to invalid triangle {nextT}.");
 
                 // if in same tri, we can skip this vtx
                 if (nextT == prevT)
@@ -196,7 +148,7 @@ namespace g3
 
                 // if tri is nbr of prev tri, then path is connected
                 Index3i nbrT = Mesh.GetTriNeighbourTris(prevT);
-                if ( nbrT.a == nextT || nbrT.b == nextT || nbrT.c == nextT ) {
+                if (nbrT.a == nextT || nbrT.b == nextT || nbrT.c == nextT) {
                     PathT.Add(nextT);
                     continue;
                 }
@@ -207,34 +159,30 @@ namespace g3
                 PathT.Add(nextT);
             }
 
-            if (PathT[PathT.Count - 1] == PathT[0])
+            if (PathT.Count > 1 && PathT[PathT.Count - 1] == PathT[0])
                 PathT.RemoveAt(PathT.Count - 1);
         }
-
-
 
 
         struct TriWithParent
         {
             public int tID;
-            public int parentID;
+            public int parentIdx;
         }
         List<TriWithParent> sequence = new List<TriWithParent>(32);
         HashSet<int> used = new HashSet<int>();
         List<int> buffer = new List<int>(32);
 
 
-        void push_onto_sequence(int parentID)
+        void push_onto_sequence(int parentID, int parentIdx)
         {
-            // [TODO] use distances here? if already in set, could check and replace w/ shortest distance?
-            //   - could store index in TriWithParent to make finding faster...
-
             Index3i nbrs = Mesh.GetTriNeighbourTris(parentID);
-            for ( int j = 0; j < 3; ++j ) {
-                if (used.Contains(nbrs[j]))
+            for (int j = 0; j < 3; ++j) {
+                int nbr = nbrs[j];
+                if (nbr == DMesh3.InvalidID || used.Contains(nbr))
                     continue;
-                sequence.Add(new TriWithParent() { tID = nbrs[j], parentID = parentID });
-                used.Add(nbrs[j]);
+                sequence.Add(new TriWithParent() { tID = nbr, parentIdx = parentIdx });
+                used.Add(nbr);
             }
         }
 
@@ -243,38 +191,34 @@ namespace g3
         // set does *not* contain t1 or t2
         List<int> find_path(int t1, int t2)
         {
-            // TODO: A* style that searches towards t2...
-
             buffer.Clear();
             sequence.Clear();
 
             used.Clear();
             used.Add(t1);
 
-
-            push_onto_sequence(t1);
+            push_onto_sequence(t1, -1);
             int si = 0;
             int foundi = -1;
 
-            while ( foundi == -1 ) { 
+            while (foundi == -1 && si < sequence.Count) {
                 TriWithParent t = sequence[si];
                 Index3i nbrs = Mesh.GetTriNeighbourTris(t.tID);
                 if (nbrs.a == t2 || nbrs.b == t2 || nbrs.c == t2)
                     foundi = si;
-                else 
-                    push_onto_sequence(t.tID);
+                else
+                    push_onto_sequence(t.tID, si);
                 si++;
             }
             if (foundi == -1)
                 throw new Exception("MeshFacesFromLoop.find_path : could not find path!!");
 
-            // walk backwards along path
-            TriWithParent tCur = sequence[foundi];
-            buffer.Add(tCur.tID);
-            while ( tCur.parentID != t1 ) {
-                // find parent
-                tCur = sequence.Find((x) => { return x.tID == tCur.parentID; });
+            // walk backwards along path in O(path length)
+            int curIdx = foundi;
+            while (curIdx >= 0) {
+                TriWithParent tCur = sequence[curIdx];
                 buffer.Add(tCur.tID);
+                curIdx = tCur.parentIdx;
             }
 
             buffer.Reverse();

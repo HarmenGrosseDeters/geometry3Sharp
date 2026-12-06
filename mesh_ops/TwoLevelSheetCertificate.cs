@@ -184,7 +184,7 @@ namespace g3
             try {
                 for (level = 0; level < 2; ++level) {
                     nodeSign = new sbyte[rec.NodeFlags.Length];
-                    edgeOk = new Dictionary<long, bool>(); faceOk = new Dictionary<long, bool>();
+                    edgeOk = new Dictionary<long, bool>(EdgeKeyComparer.Instance); faceOk = new Dictionary<long, bool>(EdgeKeyComparer.Instance);
                     cellPieces = new Dictionary<int, List<IntervalEnclosure>>();
                     cellState = new byte[nx * ny * nz];
                     for (int c = 0; c < cellState.Length; ++c) cellState[c] = UnvisitedState;
@@ -286,8 +286,8 @@ namespace g3
         bool nodeOk(int i, int j, int k) { return pointSign(i, j, k) == flagSign(i, j, k); }
 
         /// <summary> (S1) for one grid edge and (S2) for one grid face of the run of the last Compute: for tests of the two conditions on their own </summary>
-        internal bool EdgePasses(int forLevel, int axis, int i, int j, int k) { level = forLevel; edgeOk = new Dictionary<long, bool>(); return edge(axis, i, j, k); }
-        internal bool FacePasses(int forLevel, int axis, int i, int j, int k) { level = forLevel; faceOk = new Dictionary<long, bool>(); return face(axis, i, j, k); }
+        internal bool EdgePasses(int forLevel, int axis, int i, int j, int k) { level = forLevel; edgeOk = new Dictionary<long, bool>(EdgeKeyComparer.Instance); return edge(axis, i, j, k); }
+        internal bool FacePasses(int forLevel, int axis, int i, int j, int k) { level = forLevel; faceOk = new Dictionary<long, bool>(EdgeKeyComparer.Instance); return face(axis, i, j, k); }
 
         // ---- cubes ----
 
@@ -536,7 +536,7 @@ namespace g3
         /// </summary>
         internal static int Circles(TwoLevelMarchingTetrahedra.CertificateRecord rec, int level, int[] b)
         {
-            var parent = new Dictionary<long, long>();
+            var parent = new Dictionary<long, long>(EdgeKeyComparer.Instance);
             Func<long, long> find = null;
             find = a => { long p; if (!parent.TryGetValue(a, out p)) { parent[a] = a; return a; } return p == a ? a : (parent[a] = find(p)); };
             for (int axis = 0; axis < 3; ++axis) {
@@ -564,7 +564,7 @@ namespace g3
                     }
                 }
             }
-            var roots = new HashSet<long>();
+            var roots = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (long a in new List<long>(parent.Keys)) roots.Add(find(a));
             return roots.Count;
         }
@@ -579,7 +579,7 @@ namespace g3
         /// </summary>
         internal static bool MeshIsDisks(TwoLevelMarchingTetrahedra.CertificateRecord rec, int level, int[] b, int circles)
         {
-            var vertices = new HashSet<long>(); var segments = new Dictionary<ValueTuple<int, int, int>, int>();
+            var vertices = new HashSet<long>(EdgeKeyComparer.Instance); var segments = new Dictionary<ValueTuple<int, int, int>, int>();
             var parent = new List<int>();
             Func<int, int> find = null;
             find = a => parent[a] == a ? a : (parent[a] = find(parent[a]));

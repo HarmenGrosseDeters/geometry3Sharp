@@ -120,6 +120,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [GeodesicOracleBenchmark](GeodesicOracleBenchmark/README.md) | Window counts, interval width, and timing of `ExactMeshGeodesicDistance` and `PolyhedralGeodesicDistance` |
 | [ParameterizationBenchmark](ParameterizationBenchmark/README.md) | Timings and distortion metrics for LSCM, BFF, ARAP, SLIM, and Tutte parameterizations |
 | [PointCloudSurfaceBenchmark](PointCloudSurfaceBenchmark/README.md) | `PointCloudSurface` on a Fibonacci sphere: time, grid nodes, winding-number evaluations and a mesh hash; #1842 before/after (every grid node remembered) |
+| [Remesh2Reference](Remesh2Reference/README.md) | Remesh 2.0 step 0 (#2229): `Reducer` / `Remesher` against meshoptimizer and the PMP library (black boxes, built on a runner), judged by one oracle (clean, self-intersections, angles, certified Hausdorff, time) |
 | [UVAtlasBenchmark](UVAtlasBenchmark/README.md) | `UVAtlasGenerator` quality, packing efficiency, and comparison with `xatlas` |
 | [ArapDeformationBenchmark](ArapDeformationBenchmark/README.md) | `ArapMeshDeformer` convergence and runtime on procedural grids |
 | [ArapDeformationProbe](ArapDeformationProbe/README.md) | Micro-probe for ARAP covariance SVD building blocks |

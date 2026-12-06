@@ -18,7 +18,9 @@ namespace gs
     ///   - SelfIntersectionFree (reported, like BandCertified): true if the result has no self-intersections, decided exactly
     ///     by DualContouring (options A and B of docs/design/DC_INTERSECTION_FREE.md and its exact check of the remaining
     ///     triangles); false if its repair could not remove every intersection (not seen in the tests and the benchmark), with
-    ///     Status still Success;
+    ///     Status still Success. It is also false if a triangle that MeshRobustRepair.NotCleanReason calls degenerate is left (area below
+    ///     1e-12 of the squared diagonal of the result's box; the quad splitting avoids them, another grid shift is tried first, #2211), so
+    ///     true promises a clean solid (as far as NotCleanReason checks);
     ///   - the band (one side, proven): every point x of the result has |sd(x) - Distance| &lt;= BandDeviation. The bound comes from
     ///     the band certificate (CertifyBand): sd is 1-Lipschitz, so on a triangle within r of a point c it is within r of sd(c),
     ///     and sd(c) is enclosed by range-guarded hardware-double certified bounds (MO-1..MO-4, CTB-1/CTB-2) falling back to
@@ -180,6 +182,10 @@ namespace gs
         internal int Attempts;
         /// <summary> (tests) the most attempts of Compute (4, the number of grid shifts) </summary>
         internal int MaxAttempts = 4;
+        /// <summary> (internal) the area floor of the quad splitting for a box of this squared diagonal: the threshold of NotCleanReason (1e-12 of it), see Compute </summary>
+        internal static double AreaFloorFor(double squaredDiagonal) { return 1e-12 * squaredDiagonal; }
+        /// <summary> (tests) false: the quad splitting gets no area floor (#2211), as before; a degenerate triangle left then makes SelfIntersectionFree false </summary>
+        internal bool UseAreaFloor = true;
 
         public bool Compute()
         {
@@ -411,6 +417,11 @@ namespace gs
                         IsoValue = 0, CellSize = h, CancelF = CancelF, ParallelCompute = UseParallel,
                         QEFEigenTolerance = DualContouring.LegacyQEFEigenTolerance,   // pinned: the default changed with ExactHermite, this caller has its own HermiteF
                         Simplify = false,   // pinned: uniform output
+                        // the threshold of NotCleanReason (area below 1e-12 of the squared diagonal of the RESULT's box) taken for the box of the GRID: every vertex of the
+                        // contour lies in the grid, so the result's box is inside it, its diagonal is at most the grid's and this floor is at least NotCleanReason's own
+                        // threshold on the result (a triangle that NotCleanReason calls degenerate is below the floor: as strict, or stricter). A quad split with a triangle
+                        // below it loses against one without (#2211)
+                        AreaFloor = UseAreaFloor ? AreaFloorFor(Math.Pow(nx * h, 2) + Math.Pow(ny * h, 2) + Math.Pow(nz * h, 2)) : 0,
                         Bounds = new AxisAlignedBox3d(origin, origin + new Vector3d((nx - 1) * h, (ny - 1) * h, (nz - 1) * h)),
                         CandidateCells = cells,
                         NodeValueF = (Vector3i n) => (n.x < 0 || n.y < 0 || n.z < 0 || n.x >= nx || n.y >= ny || n.z >= nz) ? -cap : f[idx(n.x, n.y, n.z)]
@@ -470,6 +481,12 @@ namespace gs
                 SelfIntersectionFree = !MeshRepairMetrics.HasSelfIntersections(result);   // decided again on the returned coordinates
                 wayBackBroke = !SelfIntersectionFree;
                 phase("selfcheck");
+            }
+            if (SelfIntersectionFree && MeshRobustRepair.HasDegenerateTriangles(result)) {
+                // a triangle that NotCleanReason calls degenerate is left (both splits of a quad had one, or it is not from a quad): not a clean solid. Another
+                // grid shift may avoid it (as for the way back above); else the first attempt's result is returned with the flag false (#2211)
+                SelfIntersectionFree = false;
+                wayBackBroke = true;
             }
             Result = result;
             BandDeviation = dev * sInv;

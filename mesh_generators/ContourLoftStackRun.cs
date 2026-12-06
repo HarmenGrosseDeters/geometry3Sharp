@@ -232,7 +232,7 @@ namespace g3
             if (mesh.Subsegments.Count != totalEdges) throw Fail(ContourLoftStackStatus.CrossingContours, "contours of slice " + s + " touch (a vertex lies on another contour's edge)");
             for (int v = 0; v < mesh.InputCount; ++v)
                 if (mesh.InputToVertex[v] != v) throw Fail(ContourLoftStackStatus.CrossingContours, "contours of slice " + s + " touch (two vertices coincide)");
-            var constrained = new Dictionary<long, int>();       // edge -> contour (position in list)
+            var constrained = new Dictionary<long, int>(EdgeKeyComparer.Instance);       // edge -> contour (position in list)
             foreach (var sub in mesh.Subsegments) constrained[EdgeKey(sub.A, sub.B)] = segmentOwner[sub.Marker - 1];
 
             int T = mesh.TriangleCount;
@@ -321,7 +321,7 @@ namespace g3
             int nlo = lo.Count;
             Func<int, int> globalOf = pos => pos < nlo ? lo[pos] : hi[pos - nlo];
             // segment marker -> position in list
-            var constrained = new Dictionary<long, int[]>();
+            var constrained = new Dictionary<long, int[]>(EdgeKeyComparer.Instance);
             foreach (var sub in mesh.Subsegments) constrained[EdgeKey(sub.A, sub.B)] = sub.Markers;
 
             int T = mesh.TriangleCount;

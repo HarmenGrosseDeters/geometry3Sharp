@@ -673,7 +673,7 @@ namespace g3
                 }
             }
             readonly HashSet<long> unsplittable = new HashSet<long>(PairKeys.Comparer);
-            readonly HashSet<long> exempt = new HashSet<long>();
+            readonly HashSet<long> exempt = new HashSet<long>(EdgeKeyComparer.Instance);
             long limit, inserted, splits;
             /// <summary> vertices below this id existed before refinement: input points and crossings, the apexes of input angles </summary>
             int firstSteiner;

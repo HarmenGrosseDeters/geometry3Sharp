@@ -130,7 +130,7 @@ namespace gs
                 for (long c = 0; c < denseStart.Length; ++c) denseStart[c] = -1;
                 for (int j = 0; j < count; ++j) if (j == 0 || k0[j] != k0[j - 1]) denseStart[k0[j]] = j;
             } else {
-                cellStart = new Dictionary<long, int>();
+                cellStart = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 for (int j = 0; j < count; ++j) if (j == 0 || k0[j] != k0[j - 1]) cellStart[k0[j]] = j;
             }
             pts = new double[7 * count];

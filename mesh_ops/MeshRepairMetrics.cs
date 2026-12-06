@@ -53,13 +53,79 @@ namespace gs
             return self_intersection_pairs(mesh, 1).Count > 0;
         }
 
+        // true if a triangle pair of after intersects or touches (as HasSelfIntersections decides) where the same pair of before
+        // (a copy with the same triangles and other vertex positions, eg a snap to a grid) does not: a pair of before counts only
+        // where both triangles are non-degenerate there. Only a pair with a vertex that moved can be new (the others are the same
+        // triangles in both), so the exact tests run on those alone. Exact and deterministic: the join stops at the first new pair
+        // that any thread finds, and whether there is one does not depend on the threads. Vertices at one position count as one
+        // vertex in each mesh (by its lowest ID), so the triangles of an unwelded soup that a snap closes share their edges
+        // and corners as in a welded mesh: they touch there without counting
+        // A triangle that is not degenerate before and is after (the snap made it a segment or a point) is a fold too: the self-join skips
+        // degenerate triangles, so it would not see it (#2216 review). The join polls cancel; a cancelled check returns false and the
+        // caller, which polls the token as well, does not use the answer
+        internal static bool HasNewSelfIntersections(DMesh3 before, DMesh3 after, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
+        {
+            var moved = new bool[after.MaxVertexID];
+            bool any = false;
+            foreach (int v in after.VertexIndices()) {
+                Vector3d p = before.GetVertex(v), q = after.GetVertex(v);
+                moved[v] = p.x != q.x || p.y != q.y || p.z != q.z;
+                any |= moved[v];
+            }
+            if (!any)
+                return false;
+            foreach (int t in after.TriangleIndices()) {
+                Index3i it = after.GetTriangle(t);
+                if (!moved[it.a] && !moved[it.b] && !moved[it.c])
+                    continue;
+                Triangle3d A = triangle(after, t);
+                if (!ExactTriangleIntersection.IsDegenerate(ref A))
+                    continue;
+                A = triangle(before, t);
+                if (!ExactTriangleIntersection.IsDegenerate(ref A))
+                    return true;
+            }
+            int[] atAfter = byPosition(after);
+            var atBefore = new Lazy<int[]>(() => byPosition(before));     // (only for a pair that intersects after the snap: rare)
+            Func<int, int, bool> isNew = (ta, tb) => {
+                Index3i ia = after.GetTriangle(ta), ib = after.GetTriangle(tb);
+                if (!moved[ia.a] && !moved[ia.b] && !moved[ia.c] && !moved[ib.a] && !moved[ib.b] && !moved[ib.c])
+                    return false;
+                Triangle3d A = triangle(after, ta), B = triangle(after, tb);
+                if (!Remesher.pair_intersects(mapped(ia, atAfter), ref A, mapped(ib, atAfter), ref B))
+                    return false;
+                A = triangle(before, ta); B = triangle(before, tb);
+                return ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B)
+                    || !Remesher.pair_intersects(mapped(ia, atBefore.Value), ref A, mapped(ib, atBefore.Value), ref B);
+            };
+            return self_intersection_pairs(after, 1, isNew, cancel).Count > 0;
+        }
+
+        // for each vertex the lowest ID of the vertices at its position (+0.0 makes -0.0 and 0.0 one key)
+        static int[] byPosition(DMesh3 mesh)
+        {
+            var id = new int[mesh.MaxVertexID];
+            var first = new Dictionary<(double, double, double), int>(mesh.VertexCount);
+            foreach (int v in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(v);
+                var key = (p.x + 0.0, p.y + 0.0, p.z + 0.0);
+                if (!first.TryGetValue(key, out int f))
+                    first.Add(key, f = v);
+                id[v] = f;
+            }
+            return id;
+        }
+
+        static Index3i mapped(Index3i t, int[] id) => new Index3i(id[t.a], id[t.b], id[t.c]);
+
         // stop once maxPairs pairs are found (then at least maxPairs pairs are returned if there are as many).
         // The candidates are the pairs of overlapping (closed) boxes of the non-degenerate triangles, from the self-join of
         // a box tree (the one of the exact boolean): every intersecting pair has overlapping closed boxes, so none is
         // missed, and the exact test decides. The work items of the join run in parallel, each into its own list; the
         // pairs are sorted at the end, so with maxPairs = int.MaxValue the result does not depend on the threads
         // (with a smaller maxPairs the pairs found first are kept, which thread timing decides).
-        static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs)
+        // (pairOf, if given, decides a candidate pair (ta < tb) in place of the exact test of the triangles of mesh)
+        static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
             var tids = new List<int>(mesh.TriangleCount);
             var boxes = new List<AxisAlignedBox3d>(mesh.TriangleCount);
@@ -77,12 +143,19 @@ namespace gs
             var found = new List<Index2i>[tasks.Count];
             int count = 0;
             gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
-                if (System.Threading.Volatile.Read(ref count) >= maxPairs) return;
+                if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
                 List<Index2i> local = null;
                 tree.SelfPairs(tasks[k], (i, j) => {
+                    if (cancel.IsCancellationRequested) return false;
                     int ta = Math.Min(tids[i], tids[j]), tb = Math.Max(tids[i], tids[j]);
-                    Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
-                    if (Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B)) {
+                    bool hit;
+                    if (pairOf != null) {
+                        hit = pairOf(ta, tb);
+                    } else {
+                        Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
+                        hit = Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
+                    }
+                    if (hit) {
                         (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
                         // (stop this work item once the limit is reached anywhere)
                         if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref count) >= maxPairs) return false;

@@ -197,7 +197,7 @@ namespace gs
                 for (int k = 0; k < 3; ++k) { nrm[t[k]] += c; mass[t[k]] += f.Area / 3; }
             }
             // edges (first seen order), their triangles, and the cotangent weights
-            var edgeOf = new Dictionary<long, int>();
+            var edgeOf = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             var ea = new List<int>(); var eb = new List<int>(); var et0 = new List<int>(); var et1 = new List<int>();
             var triEdge = new int[3 * pm.Tris.Count];
             for (int ti = 0; ti < pm.Tris.Count; ++ti) {
@@ -311,7 +311,7 @@ namespace gs
             if (AlignCreases) {
                 var topo = new MeshTopology(Mesh) { CreaseAngle = CreaseAngleDegrees, CorrectlyRoundedThreshold = true };
                 topo.Compute();
-                creaseKeys = new HashSet<long>();
+                creaseKeys = new HashSet<long>(EdgeKeyComparer.Instance);
                 foreach (int eid in topo.CreaseEdges) {
                     Index2i ev = Mesh.GetEdgeV(eid);
                     int a = pm.ToIndex[ev.a], b = pm.ToIndex[ev.b];

@@ -103,7 +103,7 @@ namespace g3
                 if (count(lo, hi) > MaxCellsPerTriangle)
                     continue;
                 while (levels.Count <= level)
-                    levels.Add(new Dictionary<long, List<int>>());
+                    levels.Add(new Dictionary<long, List<int>>(EdgeKeyComparer.Instance));
                 var cells = levels[level];
                 long[] keys = new long[count(lo, hi)];
                 int idx = 0;
