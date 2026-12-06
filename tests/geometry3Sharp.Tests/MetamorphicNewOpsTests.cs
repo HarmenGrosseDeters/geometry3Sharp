@@ -338,7 +338,7 @@ namespace geometry3Sharp.Tests
                     // Two exact contacts are accepted, as in family D of ExactMeshPartitionCoupledRoundingTests: pinch contacts (every component alone is clean),
                     // and a cavity of a few ulps (a tet that pokes into a box through the plane it lies on) whose surface touches the material's: the cavity is
                     // a closed valid component of negative volume within the box of the largest component and below 1e-6 of its volume.
-                    // NotCleanReason can not call such a cavity nested, because its surface meets the outer one (#2153 item 6, noted in the PR).
+                    // NotCleanReason can not call such a cavity nested, because its surface meets the outer one: EXEMPTION TO REMOVE when #2203 is fixed.
                     var comps = MeshConnectedComponents.Separate(mat).ToList();
                     double big = comps.Max(c => H.Volume(c));
                     AxisAlignedBox3d bigBox = H.TriBounds(comps.First(c => H.Volume(c) == big));
