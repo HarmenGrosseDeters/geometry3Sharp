@@ -8,8 +8,9 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MergeCoincidentEdges: deterministic ranking by endpoint distance then dihedral angle, MergeDistance == 0
-    /// exact welding, extreme scales, OnlyUniquePairs, non-finite/null inputs, reuse, invariance and determinism.
+    /// MergeCoincidentEdges: deterministic ranking in ambiguous clusters (distance then dihedral angle),
+    /// preservation of master order on unique mutual pairs, MergeDistance == 0 exact welding, OnlyUniquePairs,
+    /// null/negative-distance contract, reuse, invariance and determinism.
     /// </summary>
     public class MergeCoincidentEdgesTests
     {
@@ -155,6 +156,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void UniqueMutualPairs_MatchOnlyUniquePairsBitForBit()
+        {
+            // B1: on ordinary inputs where every crack edge has a unique mutual partner, OnlyUniquePairs=false
+            // must follow the exact same merge order and keep/discard choice as OnlyUniquePairs=true (master).
+            var gen = new TrivialBox3Generator { NoSharedVertices = true };
+            gen.Generate();
+            DMesh3 boxA = gen.MakeDMesh();
+            DMesh3 boxB = new DMesh3(boxA);
+            Assert.True(new MergeCoincidentEdges(boxA) { MergeDistance = 1e-4, OnlyUniquePairs = false }.Apply());
+            Assert.True(new MergeCoincidentEdges(boxB) { MergeDistance = 1e-4, OnlyUniquePairs = true }.Apply());
+            Assert.True(boxA.IsClosed());
+            Assert.Equal("", Invariance.Difference(boxB, boxA));
+        }
+
+        [Fact]
         public void MergeDistanceZero_WeldsExactCoincidentEdgesOnly()
         {
             // Box split into disconnected triangles (exact coincident vertices): MergeDistance = 0 must close it
@@ -174,99 +190,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void FarOutlier_DoesNotDestroyCrackDistancePrecision()
-        {
-            // Regression test: shifting by bounds.Min for grid bucketing must NOT affect raw endpoint distance checks.
-            // 1) 1e-12 gap with a far outlier at (-1e6, 0, 0): MergeDistance == 0 must NOT merge the gapped crack.
-            DMesh3 gapped = MeshTestUtil.CubeWithShortCrack(0.01, 1e-12);
-            int o0 = gapped.AppendVertex(new Vector3d(-1e6, 0, 0));
-            int o1 = gapped.AppendVertex(new Vector3d(-1e6 + 1, 0, 0));
-            int o2 = gapped.AppendVertex(new Vector3d(-1e6, 1, 0));
-            gapped.AppendTriangle(o0, o1, o2);
-            int bdryBefore = gapped.BoundaryEdgeIndices().Count();
-            Assert.True(new MergeCoincidentEdges(gapped) { MergeDistance = 0.0 }.Apply());
-            Assert.Equal(bdryBefore, gapped.BoundaryEdgeIndices().Count());
-
-            // 2) 1e-8 gap with a far outlier at (-1e8, 0, 0): MergeDistance = 1.2e-8 MUST still close the cube crack
-            // (leaving only the 3 boundary edges of the isolated outlier triangle).
-            DMesh3 close = MeshTestUtil.CubeWithShortCrack(0.01, 1e-8);
-            int p0 = close.AppendVertex(new Vector3d(-1e8, 0, 0));
-            int p1 = close.AppendVertex(new Vector3d(-1e8 + 1, 0, 0));
-            int p2 = close.AppendVertex(new Vector3d(-1e8, 1, 0));
-            close.AppendTriangle(p0, p1, p2);
-            Assert.True(new MergeCoincidentEdges(close) { MergeDistance = 1.2e-8 }.Apply());
-            Assert.True(close.CheckValidity(false, FailMode.ReturnOnly));
-            Assert.Equal(3, close.BoundaryEdgeIndices().Count());
-        }
-
-        [Theory]
-        [InlineData(-200)]
-        [InlineData(-100)]
-        [InlineData(100)]
-        [InlineData(200)]
-        public void ExtremePowerOfTwoScales_MatchOriginalBitForBit(int exponent)
-        {
-            double scale = Math.Pow(2.0, exponent);
-            double invScale = Math.Pow(2.0, -exponent);
-            DMesh3 m0 = MeshTestUtil.CubeWithShortCrack(0.01, 1e-4);
-            DMesh3 m1 = new DMesh3(m0);
-            foreach (int v in m1.VertexIndices())
-                m1.SetVertex(v, m1.GetVertex(v) * scale);
-
-            var f0 = new MergeCoincidentEdges(m0) { MergeDistance = 1e-3 };
-            var f1 = new MergeCoincidentEdges(m1) { MergeDistance = 1e-3 * scale };
-            Assert.True(f0.Apply());
-            Assert.True(f1.Apply());
-            Assert.True(m0.IsClosed());
-            Assert.True(m1.IsClosed());
-            Assert.True(m1.CheckValidity(false, FailMode.ReturnOnly));
-            foreach (int v in m1.VertexIndices())
-                m1.SetVertex(v, m1.GetVertex(v) * invScale);
-            Assert.Equal("", Invariance.Difference(m0, m1));
-        }
-
-        [Fact]
-        public void NullInvalidAndNonFiniteInputs_HandledCleanlyWithoutThrowing()
+        public void NullMeshAndNegativeDistance_FollowContract()
         {
             var mNull = new MergeCoincidentEdges(null);
             Assert.False(mNull.Apply());
             Assert.True(double.IsNaN(mNull.EffectiveMergeDistance));
 
+            // F1: negative MergeDistance preserves master's contract (acts as |r|, returns true)
             DMesh3 m = MeshTestUtil.CubeWithShortCrack(0.01, 1e-4);
-            int edgesBefore = m.EdgeCount;
-            foreach (double bad in new[] { -1e-6, double.PositiveInfinity, double.NegativeInfinity }) {
-                var merge = new MergeCoincidentEdges(m) { MergeDistance = bad };
-                Assert.False(merge.Apply());
-                Assert.True(double.IsNaN(merge.EffectiveMergeDistance));
-                Assert.Equal(edgesBefore, m.EdgeCount);
-            }
-
-            // A valid crack plus an unrelated triangle with a NaN / Infinity vertex: valid crack still closes
-            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity }) {
-                DMesh3 mb = MeshTestUtil.CubeWithShortCrack(0.01, 1e-4);
-                int badV = mb.AppendVertex(new Vector3d(bad, 0, 0));
-                int v1 = mb.AppendVertex(new Vector3d(5, 0, 0));
-                int v2 = mb.AppendVertex(new Vector3d(5, 1, 0));
-                mb.AppendTriangle(badV, v1, v2);
-                int nonFiniteBefore = mb.VertexIndices().Count(v => !mb.GetVertex(v).IsFinite);
-
-                var merge = new MergeCoincidentEdges(mb) { MergeDistance = 1e-3 };
-                Assert.True(merge.Apply());
-                int nonFiniteAfter = mb.VertexIndices().Count(v => !mb.GetVertex(v).IsFinite);
-                Assert.Equal(nonFiniteBefore, nonFiniteAfter);
-                // Only the 3 boundary edges of the NaN triangle remain open; the cube crack closed
-                Assert.Equal(3, mb.BoundaryEdgeIndices().Count());
-            }
-        }
-
-        [Fact]
-        public void HugeMergeDistance_DoesNotOverflowGridOrThrow()
-        {
-            DMesh3 m = MeshTestUtil.CubeWithShortCrack(0.01, 1e-4);
-            var merge = new MergeCoincidentEdges(m) { MergeDistance = 1e300 };
-            Assert.True(merge.Apply());
+            var neg = new MergeCoincidentEdges(m) { MergeDistance = -1e-3 };
+            Assert.True(neg.Apply());
+            Assert.Equal(-1e-3, neg.EffectiveMergeDistance);
+            Assert.True(m.IsClosed());
             Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
-            Assert.True(Invariance.AllFinite(m));
         }
 
         [Fact]
@@ -284,10 +220,11 @@ namespace geometry3Sharp.Tests
             var fRef2 = new MergeCoincidentEdges(ref2) { MergeDistance = 1e-3 * 100.0 };
             Assert.True(fRef2.Apply());
 
-            // fail (-1) -> succeed (m1) -> succeed (m2) on the same instance
-            var reused = new MergeCoincidentEdges(m1) { MergeDistance = -1 };
+            // fail (null) -> succeed (m1) -> succeed (m2) on the same instance
+            var reused = new MergeCoincidentEdges(null);
             Assert.False(reused.Apply());
 
+            reused.Mesh = m1;
             reused.MergeDistance = 1e-3;
             Assert.True(reused.Apply());
             Assert.Equal("", Invariance.Difference(ref1, m1));

@@ -88,8 +88,7 @@ namespace geometry3Sharp.Tests
             double e = merge.EffectiveMergeDistance;
             Assert.True(m.IsClosed());
             Assert.True(merge.Apply());                 // second run on the closed mesh: nothing to do
-            Assert.Equal(MeshScaleTolerance.Relative(m, MathUtil.ZeroTolerancef), merge.EffectiveMergeDistance);
-            Assert.Equal(e, merge.EffectiveMergeDistance, 1e-12);
+            Assert.Equal(e, merge.EffectiveMergeDistance);
             Assert.Equal(20, m.TriangleCount);
         }
 

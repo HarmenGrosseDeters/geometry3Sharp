@@ -66,8 +66,8 @@ namespace geometry3Sharp.Tests
         public void Erosion_DoesNotEmptyASmallOpenMesh()
         {
             // A 1-quad-wide Mobius strip (every triangle touches the boundary): with CutOrientationSeams = false,
-            // erosion deletes ALL triangles in round 1. Previously IsClosed() was then true on 0 triangles and
-            // Apply() silently returned an empty mesh; now erosion rolls back.
+            // erosion deletes ALL triangles in round 1. Previously fill_inconsistent_loops then had no loops left
+            // to fill and Apply() returned an empty mesh (V0 T0); now erosion rolls back before fill_inconsistent_loops.
             DMesh3 m = MobiusStrip(12, 1);
             int origTris = m.TriangleCount;
             var stages = new List<string>();
@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
                 OnStage = (s, _) => stages.Add(s)
             };
             Assert.True(repair.Apply());
-            Assert.Contains("erosion", stages);
+            Assert.Equal(1, stages.Count(s => s == "erosion"));
             Assert.Contains("erosion_rollback", stages);
             Assert.True(stages.IndexOf("erosion_rollback") < stages.IndexOf("fill_inconsistent_loops"),
                 "erosion_rollback must restore the un-eroded mesh before fill_inconsistent_loops: " + string.Join(", ", stages));
@@ -131,11 +131,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Erosion_RemoveLonersEmptyingMesh_RollsBackBeforeFillInconsistentLoops()
         {
-            // Regression test for Blocker #2: construct a 1-row Mobius strip where quad 0 is split into 4 triangles
-            // around a quad center p. Erosion round 1 deletes all boundary-edge triangles, leaving ONLY the 2
-            // interior triangles (b,c,p) and (d,a,p) which share only vertex p (no edge). repeat_all then runs
-            // remove_loners(), which empties the mesh (TriangleCount == 0). Rollback must jump BEFORE
-            // fill_inconsistent_loops so the restored mesh is closed rather than returned open.
+            // Construct a 1-row Mobius strip where quad 0 is split into 4 triangles around a quad center p.
+            // Erosion round 1 deletes all boundary-edge triangles, leaving ONLY the 2 interior triangles
+            // (b,c,p) and (d,a,p) which share only vertex p (no edge). repeat_all then runs remove_loners(),
+            // which empties the mesh (TriangleCount == 0). Erosion stops and rolls back before fill_inconsistent_loops.
             DMesh3 m = MobiusStrip(12, 1);
             // Quad 0 is the first two triangles: (a, b, c) and (a, c, d)
             Index3i t0 = m.GetTriangle(0);
@@ -164,6 +163,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(repair.Apply());
             Assert.Equal(2, trisAfterErosion);
+            Assert.Equal(1, stages.Count(s => s == "erosion"));
             Assert.Contains("erosion_rollback", stages);
             Assert.Contains("fill_inconsistent_loops", stages);
             Assert.True(stages.IndexOf("erosion_rollback") < stages.IndexOf("fill_inconsistent_loops"),
