@@ -712,6 +712,7 @@ namespace g3
             // 1. Face counts, exact planarity, double planarity, collinear vertices, and twin half-face audit.
             var cellHasFace = new HashSet<IntPairKey>();
             for (int ci = 0; ci < cells.Length; ++ci) {
+                // Defence in depth: periodic cancellation check alongside the post-loop check before CountExactHangingNodes.
                 if ((ci & 255) == 0 && cancellation.IsCancellationRequested) { cancelled = true; return null; }
                 PolyhedralCell c = cells[ci];
                 for (int k = 0; k < c.FaceIds.Length; ++k) {
@@ -727,6 +728,7 @@ namespace g3
             var uniqueEdgeList = new List<long>();
 
             for (int fi = 0; fi < faces.Length; ++fi) {
+                // Defence in depth: periodic cancellation check alongside the cell-loop and post-loop checks.
                 if ((fi & 255) == 0 && cancellation.IsCancellationRequested) { cancelled = true; return null; }
                 PolyhedralFace f = faces[fi];
                 if (f.IsBoundary) {

@@ -1229,7 +1229,7 @@ namespace g3
             int bits = Math.Max(BigIntegerBitLength(planeNum), BigIntegerBitLength(planeDen));
             if (bits <= 64)
                 return 1L;
-            long excess = Math.Min(bits - 64, 65536);
+            long excess = bits - 64;
             return 1L + ((excess * excess + 1023L) >> 10);
         }
 
