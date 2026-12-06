@@ -163,6 +163,21 @@ namespace g3
         /// </summary>
         public int CoarseningMaxThreads;
 
+        /// <summary>
+        /// Opt-in smallest-area-first refinement queue and expanded petal boundary search for pure angle-bound grading
+        /// (default <c>false</c>: off, keeping the default output bit-identical to worst-angle-first refinement).
+        /// Applies only when <see cref="MinAngle"/> &gt; 0 and no size bound (<see cref="MaxArea"/>, <see cref="SizeFunction"/>,
+        /// per-region or per-triangle area bound), <see cref="MaxAngle"/> (&lt; 180), or snap grid (<see cref="SnapTolerance"/>,
+        /// <see cref="OutputDecimalPlaces"/>) is active; ignored otherwise. When active, poor-angle triangles split smallest-area
+        /// first using a scale-invariant normalized exponent key, and <c>PetalCandidates</c> adds 5 arc points per side plus
+        /// Voronoi-edge/petal-circle intersections while strictly preserving the <c>BestCandidate</c> insertion-radius floor
+        /// (docs/design/MESHING2D_GRADING.md, section 7). Trade-off: cuts triangle counts on most graded inputs (−21 % on the
+        /// <c>angles</c> suite, −4.5 to −11.7 % across 83 corpus inputs), while a few inputs grow slightly (e.g., <c>f-37</c>
+        /// 100 001 → 100 005) and corpus median runtime increases 4–16 % outside <c>angles</c>. Deterministic and <c>2^k</c>
+        /// scale-invariant.
+        /// </summary>
+        public bool GradedMinAreaFirst;
+
         /// <exception cref="ArgumentException">An option or the input is invalid (an angle outside [0, 60), a non-positive area, an invalid WedgeTolerance, or conflicting SnapTolerance / OutputDecimalPlaces).</exception>
         /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>, or <see cref="SmoothingPasses"/>, <see cref="CoarseningRounds"/> or <see cref="CoarseningMaxThreads"/> is negative.</exception>
         public ConstrainedTriangulation2Result Compute(ConstrainedMesh2Input input, CancellationToken cancellationToken = default(CancellationToken))
@@ -541,7 +556,20 @@ namespace g3
             readonly double tanMin;
             /// <summary> encroachment by the diametral lens instead of the circle (Shewchuk 2002, section 6.4) </summary>
             readonly bool lenses;
-            /// <summary> cot(theta / 2) of the angle bound theta: an off-centre lies |pq| cot(theta / 2) / 2 from the midpoint of pq </summary>
+            /// <summary>
+            /// Upper cap on <see cref="halfCot"/> when <see cref="bestCandidate"/> is active under diametral lenses off the snap grid
+            /// (<c>!Conforming</c>, <c>MinAngle</c> at most 25.65° / <c>sin^2 &lt;= 3/16</c>, <see cref="lenses"/> active, <c>grid == null</c>):
+            /// <c>cot(45° / 2) = 1 + sqrt(2)</c> places the default off-centre at most <c>(1 + sqrt(2)) / 2 ~= 1.2071</c> shortest-edge
+            /// lengths along the bisector (apex angle >= 45°, insertion radius >= <c>1 / (2 sin 22.5°) l ~= 1.3066 l</c>). Under diametral
+            /// lenses (120°, Shewchuk 2002 section 6.4) the expansion margin requires <c>&gt; 2 / sqrt(3) l ~= 1.1547 l</c>, so the cap keeps
+            /// a positive margin (<c>1.3066 * sqrt(3) / 2 ~= 1.1315 &gt; 1</c>), while unlocking the full MinAngle petal in
+            /// <see cref="BestCandidate"/> and pulling the <see cref="PetalCandidates"/> arc samples closer to the upper cap.
+            /// Everywhere else (<c>Conforming</c>, <c>MinAngle &gt; 25.65°</c>, diametral circles, or <c>grid != null</c>) <see cref="halfCot"/>
+            /// stays uncapped because diametral circles require <c>&gt;= sqrt(2) l ~= 1.4142 l</c> (<c>1.3066 / sqrt(2) ~= 0.924 &lt; 1</c>)
+            /// and snap-grid runs preserve near-corridor refinement (F-65).
+            /// </summary>
+            internal static readonly double DefaultOffCentreHalfCotCap = 1.0 + Math.Sqrt(2.0);
+            /// <summary> effective cot(theta / 2) for <see cref="OffCentre(int, out Vector2d)"/> and the <see cref="PetalCandidates"/> arc spacing: min(HalfCot(sin2Min), cap) when <see cref="bestCandidate"/> is active under constrained diametral lenses off the snap grid </summary>
             readonly double halfCot;
             /// <summary> bad triangles are split at off-centres (Ungor 2004) instead of circumcentres </summary>
             readonly bool offCentres;
@@ -560,6 +588,8 @@ namespace g3
 
             /// <summary> benchmarks only: off-centres on or off (null: the default, on) </summary>
             [ThreadStatic] internal static bool? OffCentresForBenchmarks;
+            /// <summary> tests and benchmarks only: override the half-cotangent cap (null: <see cref="DefaultOffCentreHalfCotCap"/>; double.PositiveInfinity: uncapped Ungor off-centre and petal spacing) </summary>
+            [ThreadStatic] internal static double? OffCentreCapForBenchmarks;
             /// <summary> tests only: the rule that keeps chains from coinciding (<see cref="ValidGridSplit"/>) on or off (null: the
             /// default, on); off gives the refinement of before the fix, whose outputs the oracle's tests of rule (ii') need </summary>
             [ThreadStatic] internal static bool? KeepChainsApartForTests;
@@ -573,9 +603,12 @@ namespace g3
             [ThreadStatic] internal static bool StallForTests;
             readonly Queue<long> segments = new Queue<long>();
             readonly TriangleQueue triangles;
-            /// <summary> benchmarks and tests only (per thread): bad triangles split worst first (smallest angle first) or in the order queued
-            /// (null: the default, worst first with an angle bound) </summary>
+            /// <summary> benchmarks and tests only (per thread): bad triangles split worst first (smallest area in pure angle grading off the snap grid, smallest angle otherwise) or in the order queued (null: the default, on with an angle bound) </summary>
             [ThreadStatic] internal static bool? WorstFirstForBenchmarks;
+            /// <summary> benchmarks and tests only (per thread): override smallest-area-first ordering of angle-bad triangles (null: default, active when bestCandidate &amp;&amp; !hasSizeBound &amp;&amp; !hasMax &amp;&amp; grid == null; false: smallest-angle MinSin2 ordering) </summary>
+            [ThreadStatic] internal static bool? SmallAreaFirstForBenchmarks;
+            /// <summary> benchmarks and tests only (per thread): override expanded petal candidates (5 arc points per side + Voronoi-edge/petal-circle intersections; null: default, active when bestCandidate &amp;&amp; !hasSizeBound &amp;&amp; !hasMax &amp;&amp; grid == null) </summary>
+            [ThreadStatic] internal static bool? ExpandedPetalForBenchmarks;
             /// <summary> benchmarks and tests only (per thread): the split point of a triangle bad by its angle chosen among candidates on the
             /// bisector of its shortest edge (<see cref="BestCandidate"/>) or always the off-centre or circumcentre (null: the default, chosen) </summary>
             [ThreadStatic] internal static bool? BestCandidateForBenchmarks;
@@ -595,38 +628,58 @@ namespace g3
             [ThreadStatic] internal static bool ScoreBoundOffForTests;
 
             /// <summary>
-            /// The queue of triangles to look at. Worst first: a binary heap keyed by the triangle's sin^2 of its smallest angle when queued
-            /// (<see cref="MinSin2"/>, scale-free), ties in the order queued, so the order is deterministic; only triangles below the angle bound, the others follow in the order queued. Splitting the worst triangle
-            /// first lets its new vertex remove the slightly bad triangles around it before they are split for themselves, which gives fewer
-            /// triangles (measured: MESHING2D_GRADING.md; the ordering is a known heuristic, see MESHING2D_PROVENANCE.md). An entry may
-            /// be stale (its slot refilled or freed); the main loop judges the triangle as it is when taken out.
+            /// The queue of triangles to look at. When an angle bound is active, triangles below the bound are ordered in a binary heap
+            /// (others follow in FIFO order): by smallest <see cref="MinSin2"/> first by default, or by smallest triangle area first
+            /// when opt-in <see cref="QualityMesh2.GradedMinAreaFirst"/> is enabled for pure angle-bound grading off the snap grid
+            /// (<see cref="smallAreaFirst"/>), using the scale-invariant normalized representation <c>(2 * ex + ea, ScaleB(a, -ea))</c>
+            /// so scaling by <c>2^k</c> (including <c>2^-500</c> and <c>2^200</c>) preserves the heap order bit for bit without
+            /// overflow or underflow. Ties break by queue sequence, so the order is deterministic. Processing smaller poor-angle
+            /// triangles first expands outward from fine input features before coarser outer triangles are split, reducing Steiner
+            /// points without altering any insertion-radius termination bound (MESHING2D_GRADING.md section 7). An entry may be stale;
+            /// the main loop judges the triangle as it is when dequeued.
             /// </summary>
             internal sealed class TriangleQueue
             {
                 readonly Refiner r;
                 readonly bool worstFirst;
                 readonly Queue<int> fifo = new Queue<int>();
-                readonly List<(double key, long seq, int t)> heap = new List<(double key, long seq, int t)>();
+                readonly List<(int exp, double key, long seq, int t)> heap = new List<(int exp, double key, long seq, int t)>();
                 long seq;
 
                 internal TriangleQueue(Refiner r, bool worstFirst) { this.r = r; this.worstFirst = worstFirst; }
 
                 internal int Count => heap.Count + fifo.Count;
 
-                static bool Less((double key, long seq, int t) a, (double key, long seq, int t) b) => a.key < b.key || (a.key == b.key && a.seq < b.seq);
+                static bool Less((int exp, double key, long seq, int t) a, (int exp, double key, long seq, int t) b)
+                    => a.exp != b.exp ? a.exp < b.exp : a.key != b.key ? a.key < b.key : a.seq < b.seq;
 
                 internal void Enqueue(int t)
                 {
                     if (!worstFirst) { fifo.Enqueue(t); return; }
                     // (a slot that is no real triangle now goes to the FIFO; the main loop drops it)
                     if (t >= r.k.TriangleSlots || r.k.IsGhost(t)) { fifo.Enqueue(t); return; }
-                    double key = r.MinSin2(t);
+                    double s2 = r.MinSin2AndLocalArea(t, out int ex, out double localArea2);
                     // (a needle whose squared edges underflow even in the scaled frame gives 0/0: the worst, and a NaN would break the order)
-                    if (double.IsNaN(key)) key = 0;
+                    if (double.IsNaN(s2)) s2 = 0;
                     // only triangles below the angle bound are ordered; the others (bad by size, or not bad: most of those queued) wait in
                     // the FIFO behind them, in the order queued as before (a heap of every triangle queued cost a quarter of the time)
-                    if (key >= r.sin2Min) { fifo.Enqueue(t); return; }
-                    var item = (key, seq++, t);
+                    if (s2 >= r.sin2Min) { fifo.Enqueue(t); return; }
+                    int keyExp; double keyVal;
+                    if (r.smallAreaFirst) {
+                        double a = Math.Abs(localArea2);
+                        if (a > 0) {
+                            int ea = Exponent(a);
+                            keyExp = 2 * ex + ea;
+                            keyVal = ExactPoint3.ScaleB(a, -ea);
+                        } else {
+                            keyExp = int.MinValue;
+                            keyVal = 0;
+                        }
+                    } else {
+                        keyExp = 0;
+                        keyVal = s2;
+                    }
+                    var item = (keyExp, keyVal, seq++, t);
                     heap.Add(item);
                     int i = heap.Count - 1;
                     while (i > 0) {
@@ -658,7 +711,7 @@ namespace g3
                 }
             }
             readonly HashSet<long> unsplittable = new HashSet<long>(PairKeys.Comparer);
-            readonly HashSet<long> exempt = new HashSet<long>();
+            readonly HashSet<long> exempt = new HashSet<long>(EdgeKeyComparer.Instance);
             long limit, inserted, splits;
             /// <summary> vertices below this id existed before refinement: input points and crossings, the apexes of input angles </summary>
             int firstSteiner;
@@ -684,7 +737,7 @@ namespace g3
                     areaFloor4 = 4 * JointAreaFloor(options.MinAngle, options.MaxAngle.Value);
                 }
                 tanMin = sin2Min > 0 ? Math.Sqrt(sin2Min / (1 - sin2Min)) : 0;
-                halfCot = HalfCot(sin2Min);
+                double rawHalfCot = HalfCot(sin2Min);
                 offCentres = OffCentresForBenchmarks ?? true;
                 keepChainsApart = KeepChainsApartForTests ?? true;
                 keepPinchFree = KeepPinchFreeForTests ?? keepChainsApart;
@@ -692,14 +745,18 @@ namespace g3
                 // (without an angle bound the order and the split point stay as before: size refinement takes circumcentres)
                 triangles = new TriangleQueue(this, WorstFirstForBenchmarks ?? options.MinAngle > 0);
                 bestCandidate = BestCandidateForBenchmarks ?? options.MinAngle > 0;
-                petal = PetalForBenchmarks ?? true;
                 // lenses only for constrained Delaunay and up to the bound proven for them, arcsin(sqrt 3 / 4) = 25.65 degrees, ie
                 // sin^2 <= 3/16 (exact in doubles); above it the diametral circle (owner decision 2026-11-02, rule 3i)
-                lenses = LensesForBenchmarks ?? (!options.Conforming && options.MinAngle > 0 && sin2Min <= 3.0 / 16);
+                bool lensProven = !options.Conforming && options.MinAngle > 0 && sin2Min <= 3.0 / 16;
+                lenses = LensesForBenchmarks ?? lensProven;
+                halfCot = bestCandidate && grid == null && lenses && lensProven
+                    ? Math.Min(rawHalfCot, OffCentreCapForBenchmarks ?? DefaultOffCentreHalfCotCap)
+                    : rawHalfCot;
+                petal = PetalForBenchmarks ?? true;
                 checkVertexSources = CheckVertexSourcesForTests;
             }
             readonly bool checkVertexSources;
-            bool hasSizeBound, anyLocked;
+            bool hasSizeBound, anyLocked, smallAreaFirst, expandedPetal;
             /// <summary> MaxAngle is set (below 180); the bound refinement splits against, and the nominal one BadTriangles reports (MaxAngleBound) </summary>
             readonly bool hasMax;
             readonly MaxAngleBound maxRefine, maxReport;
@@ -850,6 +907,9 @@ namespace g3
                 anyLocked = false;
                 for (int si = 0; si < b.sources.Count; ++si) if (b.sources[si].Locked) { anyLocked = true; break; }
                 hasSizeBound = options.MaxArea != null || options.SizeFunction != null || triangleAreas != null || HasRegionArea();
+                bool gradedNoSize = options.GradedMinAreaFirst && bestCandidate && !hasSizeBound && !hasMax && grid == null;
+                smallAreaFirst = SmallAreaFirstForBenchmarks ?? gradedNoSize;
+                expandedPetal = ExpandedPetalForBenchmarks ?? gradedNoSize;
                 int segmentCount = (b.input.Segments?.Count ?? 0);
                 foreach (var r in b.input.Rings ?? new List<Mesh2Ring>()) segmentCount += r.Vertices.Length;
                 limit = options.SteinerLimit ?? 10L * (b.n + segmentCount) + 100000;
@@ -1630,8 +1690,20 @@ namespace g3
 
             void Abort(string reason) { siftAborted = true; siftAbortReason = reason; ++SiftMismatchForTests; }
 
-            /// <summary> tests only (per thread): sifts whose fan was not reproduced exactly by the deletions and the insertion (expected 0) </summary>
+            /// <summary> tests only (per thread): sifts whose triangulation was not reproduced exactly by the deletions and the insertion (expected 0) </summary>
             [ThreadStatic] internal static int SiftMismatchForTests;
+            /// <summary> tests only (per thread): sifts won by the worst-triangle placement push, by the general Delaunay pocket fallback, or via the 4-way interior-diagonal pocket split </summary>
+            [ThreadStatic] internal static int SiftPushWinsForTests, SiftPocketWinsForTests, SiftPocketEdgeSplitForTests;
+
+            sealed class SiftPocketScratch
+            {
+                internal readonly Vector2d[] Pts = new Vector2d[MaxSiftDegree + 1];
+                internal readonly Vector2d[] Loc = new Vector2d[MaxSiftDegree];
+                internal readonly int[] OuterH = new int[MaxSiftDegree], OuterSeg = new int[MaxSiftDegree];
+                internal readonly int[] BaseV = new int[3 * MaxSiftDegree], BaseH = new int[3 * MaxSiftDegree];
+                internal readonly int[] TV = new int[3 * MaxSiftDegree], TH = new int[3 * MaxSiftDegree];
+                internal readonly int[] BNext = new int[MaxSiftDegree], BPrev = new int[MaxSiftDegree], BEdge = new int[MaxSiftDegree];
+            }
 
             readonly HashSet<int> siftCavity = new HashSet<int>();
             readonly Dictionary<int, int> siftNext = new Dictionary<int, int>(), siftOuter = new Dictionary<int, int>();
@@ -1641,17 +1713,18 @@ namespace g3
             /// <summary>
             /// The (2,1) move of <see cref="QualityMesh2.CoarseningRounds"/> ("Delaunay sifting": M. A. Abdelkader, S. A. Mitchell,
             /// M. S. Ebeida, <i>Steiner point reduction in planar Delaunay meshes</i>, CG:YRF 2014): two adjacent free Steiner vertices v
-            /// and w are replaced by one point q of their cavity (the triangles at v or w) when the fan from q to the cavity's boundary meets
-            /// every active bound: q in the kernel of the cavity (every fan triangle positively oriented), every fan triangle at least
-            /// <see cref="QualityMesh2.MinAngle"/> and at most <see cref="QualityMesh2.MaxAngle"/>, within the area bound, no subsegment of
-            /// the boundary encroached (unless locked), and the fan's inner edges strictly and the boundary edges locally Delaunay against the triangles
-            /// outside (across segments only in the conforming mode). The candidates, in this order, are the centroid of the boundary
-            /// vertices, the midpoint of vw, the optimal-Delaunay point of the cavity (L. Chen, J. Xu 2004) and the halfway points between
-            /// the centroid and the other two; the one with the largest smallest fan angle wins, ties to the earlier. The fan is then made by
-            /// deleting v and w and inserting q (with the fan's inner edges strictly Delaunay, the insertion's flips reproduce the fan). Pairs are taken in vertex-index order. The
-            /// candidates are computed in a frame at v scaled by a power of two: an input scaled by 2^k gives the same moves scaled by 2^k.
-            /// Not on the snap grid; cavities of more than 64 boundary vertices are skipped. A (2,1) move whose made fan is not the checked one
-            /// stops the coarsening for the run, with a diagnostic. Returns the number of vertices removed (one per sift).
+            /// and w are replaced by one point q of their cavity (the triangles at v or w) when the retriangulation of the cavity with q
+            /// meets every active bound: every triangle positively oriented, at least <see cref="QualityMesh2.MinAngle"/> and at most
+            /// <see cref="QualityMesh2.MaxAngle"/>, within the area bound, no subsegment of the boundary encroached (unless locked),
+            /// interior edges strictly Delaunay and boundary edges locally Delaunay against the triangles outside (across segments only in
+            /// the conforming mode). Five fixed candidates (boundary centroid, midpoint of vw, cavity ODT point, and midpoints between
+            /// centroid and the other two) are tried first on a pure fan from q; the best smallest fan angle wins, ties to the earlier.
+            /// If all five fail on orientation or minimum angle (not area or boundary), a 5-step worst-triangle push in the 2^-ex frame
+            /// searches for a better fan point. If a candidate met every per-triangle bound but failed an inner fan edge's Delaunay test,
+            /// an exact general Delaunay pocket (ear-clipping, point insertion, Lawson flips) is checked so non-fan cavities with ear
+            /// triangles can still succeed. The move is made by deleting v and w and inserting q, and every triangle of the made cavity
+            /// is verified to reproduce the checked triangulation. Pairs are taken in vertex-index order in a 2^k-scaled frame at v.
+            /// Not on the snap grid; cavities of more than 64 boundary vertices are skipped. Returns the number of vertices removed.
             /// </summary>
             int SiftPass()
             {
@@ -1683,7 +1756,7 @@ namespace g3
                 for (int ni = 0; ni < nbrs.Count; ++ni) {
                     int w = nbrs[ni];
                     if (w <= v || !FreeSteiner(w)) continue;
-                    if (TrySift(v, w, cav, next, outerOf, ring, cands)) {
+                    if (TrySift(v, w, cav, next, outerOf, ring, cands, serialWorker.Pocket)) {
                         if (specActive) NoteSlotChanges();
                         FlushChanges(-1);
                         if (specActive) k.Dirty.Clear();
@@ -1743,6 +1816,7 @@ namespace g3
                 internal readonly Dictionary<int, int> Next = new Dictionary<int, int>(), Outer = new Dictionary<int, int>();
                 internal readonly List<int> Ring = new List<int>(), Nbrs = new List<int>();
                 internal readonly List<Vector2d> Cands = new List<Vector2d>();
+                internal readonly SiftPocketScratch Pocket = new SiftPocketScratch();
                 // the removal
                 internal readonly DelaunayKernel2.DeletionScratch Del = new DelaunayKernel2.DeletionScratch();
                 // the smoothing
@@ -1879,7 +1953,7 @@ namespace g3
                     if (w <= v) continue;
                     SpecRead(s, w);
                     if (!FreeSteiner(w)) continue;
-                    if (EvaluateSift(v, w, s.Cav, s.Next, s.Outer, s.Ring, s.Cands, out _, out _)) { moveW = w; return SpecMove; }
+                    if (EvaluateSift(v, w, s.Cav, s.Next, s.Outer, s.Ring, s.Cands, s.Pocket, out _, out _, out _)) { moveW = w; return SpecMove; }
                 }
                 return SpecFailed;
             }
@@ -1932,7 +2006,7 @@ namespace g3
                                 case SpecPassKind.Reduce: if (RemoveOne(v)) ++result; break;
                                 case SpecPassKind.Sift:
                                     if (valid) {
-                                        if (TrySift(v, specMoveW[i], siftCavity, siftNext, siftOuter, siftRing, siftCandidates)) {
+                                        if (TrySift(v, specMoveW[i], siftCavity, siftNext, siftOuter, siftRing, siftCandidates, serialWorker.Pocket)) {
                                             NoteSlotChanges();
                                             FlushChanges(-1);
                                             k.Dirty.Clear();
@@ -1955,36 +2029,255 @@ namespace g3
                 }
             }
 
-            bool TrySift(int v, int w, HashSet<int> cav, Dictionary<int, int> next, Dictionary<int, int> outerOf, List<int> ring, List<Vector2d> cands)
+            /// <summary>
+            /// Evaluates a pure fan from <paramref name="q"/> to the <paramref name="rn"/> cavity boundary vertices in <paramref name="s"/>.
+            /// Returns 1 if valid (setting <paramref name="minS2"/>), 2 if per-triangle bounds passed up to an inner fan edge failing
+            /// strict Delaunay (a general Delaunay pocket may rescue it), 3 if orientation or minimum angle failed (a placement push may
+            /// rescue it), or 0 if unusable, maximum angle, area, encroachment, or outside Delaunay failed.
+            /// </summary>
+            int EvalSiftFan(SiftPocketScratch s, int rn, Vector2d q, double? regionMaxArea, out double minS2)
             {
-                if (!EvaluateSift(v, w, cav, next, outerOf, ring, cands, out Vector2d best, out double? regionMaxArea)) return false;
+                minS2 = double.MaxValue;
+                if (!Usable(q)) return 0;
+                var pts = s.Pts; var outerH = s.OuterH; var outerSeg = s.OuterSeg;
+                // (orientation keeps q in the cavity's kernel and guarantees CCW (ppr, pa, q) for every InCircle call below;
+                // orientation and min-angle failures are candidates for the placement push)
+                for (int i = 0; i < rn; ++i)
+                    if (ExactPredicates.Orient2d(pts[i], pts[(i + 1) % rn], q) <= 0) return 3;
+                for (int i = 0; i < rn; ++i) {
+                    var pa = pts[i]; var pc = pts[(i + 1) % rn]; var ppr = pts[(i + rn - 1) % rn];
+                    double s2 = TriMinSin2(pa, pc, q);
+                    if (options.MinAngle > 0 && s2 < sin2Min) return 3;
+                    if (hasMax && maxRefine.AnyCornerAbove(pa, pc, q)) return 0;
+                    if (regionMaxArea != null && ExceedsScaledArea(pa, pc, q, regionMaxArea.Value)) return 0;
+                    // the fan's inner edge q-a between (pr, a, q) and (a, c, q), strictly Delaunay: a tie or failure may be rescued by a general pocket
+                    if (ExactPredicates.InCircle(ppr, pa, q, pc) >= 0) return 2;
+                    // the boundary edge a-c against the triangle outside it
+                    int oe = outerH[i], ot = oe / 3, segId = outerSeg[i];
+                    bool outsideIn = !k.IsGhost(ot) && ExactPredicates.InCircle(pa, pc, q, k.Point(k.V[Prev(oe)])) > 0;
+                    if (segId >= 0) {
+                        if (!LockedSeg(segId) && EncroachesOn(pa, pc, q)) return 0;
+                        if (options.Conforming && outsideIn) return 0;
+                    } else if (outsideIn) return 0;
+                    if (s2 < minS2) minS2 = s2;
+                }
+                return 1;
+            }
+
+            /// <summary>
+            /// Computes the exact constrained Delaunay triangulation of the <paramref name="rn"/>-gon cavity in <paramref name="s"/> with
+            /// interior vertex <paramref name="q"/> (ear-clipping, point location, Lawson flips), requires every interior edge to be
+            /// strictly Delaunay (so deletion + insertion reproduces the exact pocket), and checks every triangle against all active
+            /// bounds and boundary constraints. On success, the <paramref name="rn"/> pocket triangles are in <c>s.TV[0..3*rn-1]</c>
+            /// (local vertex index <paramref name="rn"/> denotes <paramref name="q"/>). Read-only on the kernel and on this object.
+            /// </summary>
+            bool EvalSiftPocket(SiftPocketScratch s, int rn, Vector2d q, double? regionMaxArea, out double minS2, out bool usedEdgeSplit)
+            {
+                minS2 = double.MaxValue; usedEdgeSplit = false;
+                if (!Usable(q) || rn < 4) return false;
+                var pts = s.Pts;
+                pts[rn] = q;
+                int m0 = rn - 2;
+                var baseV = s.BaseV; var baseH = s.BaseH;
+                var bNext = s.BNext; var bPrev = s.BPrev; var bEdge = s.BEdge;
+                for (int i = 0; i < rn; ++i) { bNext[i] = (i + 1) % rn; bPrev[i] = (i + rn - 1) % rn; bEdge[i] = -i - 1; }
+                int rem = rn, bCur = 0, bBuilt = 0, bStall = 0;
+                while (rem > 3) {
+                    int ip = bPrev[bCur], ic = bCur, inx = bNext[bCur];
+                    bool isEar = ExactPredicates.Orient2d(pts[ip], pts[ic], pts[inx]) > 0;
+                    if (isEar) {
+                        for (int scan = bNext[inx]; scan != ip; scan = bNext[scan]) {
+                            if (ExactPredicates.Orient2d(pts[ip], pts[ic], pts[scan]) >= 0
+                                && ExactPredicates.Orient2d(pts[ic], pts[inx], pts[scan]) >= 0
+                                && ExactPredicates.Orient2d(pts[inx], pts[ip], pts[scan]) >= 0) { isEar = false; break; }
+                        }
+                    }
+                    if (!isEar) {
+                        bCur = inx;
+                        if (++bStall > rem) return false;
+                        continue;
+                    }
+                    bStall = 0;
+                    int e0 = 3 * bBuilt;
+                    baseV[e0] = ip; baseV[e0 + 1] = ic; baseV[e0 + 2] = inx;
+                    int h0 = bEdge[ip], h1 = bEdge[ic];
+                    baseH[e0] = h0; if (h0 >= 0) baseH[h0] = e0;
+                    baseH[e0 + 1] = h1; if (h1 >= 0) baseH[h1] = e0 + 1;
+                    baseH[e0 + 2] = -1;
+                    bEdge[ip] = e0 + 2;
+                    bNext[ip] = inx; bPrev[inx] = ip;
+                    bCur = inx; --rem; ++bBuilt;
+                }
+                {
+                    int ip = bPrev[bCur], ic = bCur, inx = bNext[bCur];
+                    if (ExactPredicates.Orient2d(pts[ip], pts[ic], pts[inx]) <= 0) return false;
+                    int e0 = 3 * bBuilt;
+                    baseV[e0] = ip; baseV[e0 + 1] = ic; baseV[e0 + 2] = inx;
+                    int h0 = bEdge[ip], h1 = bEdge[ic], h2 = bEdge[inx];
+                    baseH[e0] = h0; if (h0 >= 0) baseH[h0] = e0;
+                    baseH[e0 + 1] = h1; if (h1 >= 0) baseH[h1] = e0 + 1;
+                    baseH[e0 + 2] = h2; if (h2 >= 0) baseH[h2] = e0 + 2;
+                }
+
+                // Locate q inside the base triangulation (strictly interior or on an interior diagonal; never on the boundary or a vertex)
+                int hit = -1, hitEdge = -1;
+                for (int t = 0; t < m0; ++t) {
+                    int a = baseV[3 * t], c = baseV[3 * t + 1], d = baseV[3 * t + 2];
+                    double o0 = ExactPredicates.Orient2d(pts[a], pts[c], q);
+                    if (o0 < 0) continue;
+                    double o1 = ExactPredicates.Orient2d(pts[c], pts[d], q);
+                    if (o1 < 0) continue;
+                    double o2 = ExactPredicates.Orient2d(pts[d], pts[a], q);
+                    if (o2 < 0) continue;
+                    if (o0 == 0 && baseH[3 * t] < 0) return false;
+                    if (o1 == 0 && baseH[3 * t + 1] < 0) return false;
+                    if (o2 == 0 && baseH[3 * t + 2] < 0) return false;
+                    if ((o0 == 0 ? 1 : 0) + (o1 == 0 ? 1 : 0) + (o2 == 0 ? 1 : 0) > 1) return false;
+                    hit = t;
+                    if (o0 == 0) hitEdge = 3 * t;
+                    else if (o1 == 0) hitEdge = 3 * t + 1;
+                    else if (o2 == 0) hitEdge = 3 * t + 2;
+                    break;
+                }
+                if (hit < 0) return false;
+
+                var tV = s.TV; var tH = s.TH;
+                Array.Copy(baseV, tV, 3 * m0);
+                Array.Copy(baseH, tH, 3 * m0);
+                if (hitEdge < 0) {
+                    int a = tV[3 * hit], c = tV[3 * hit + 1], d = tV[3 * hit + 2];
+                    int ha = tH[3 * hit], hc = tH[3 * hit + 1], hd = tH[3 * hit + 2];
+                    int t0 = hit, t1 = m0, t2 = m0 + 1;
+                    tV[3 * t0] = a; tV[3 * t0 + 1] = c; tV[3 * t0 + 2] = rn;
+                    tV[3 * t1] = c; tV[3 * t1 + 1] = d; tV[3 * t1 + 2] = rn;
+                    tV[3 * t2] = d; tV[3 * t2 + 1] = a; tV[3 * t2 + 2] = rn;
+                    tH[3 * t0] = ha; if (ha >= 0) tH[ha] = 3 * t0;
+                    tH[3 * t1] = hc; if (hc >= 0) tH[hc] = 3 * t1;
+                    tH[3 * t2] = hd; if (hd >= 0) tH[hd] = 3 * t2;
+                    tH[3 * t0 + 1] = 3 * t1 + 2; tH[3 * t1 + 2] = 3 * t0 + 1;
+                    tH[3 * t1 + 1] = 3 * t2 + 2; tH[3 * t2 + 2] = 3 * t1 + 1;
+                    tH[3 * t2 + 1] = 3 * t0 + 2; tH[3 * t0 + 2] = 3 * t2 + 1;
+                } else {
+                    int eA = hitEdge, eB = tH[eA];
+                    int tA = eA / 3, tB = eB / 3;
+                    int a = tV[eA], c = tV[Next(eA)], dA = tV[Prev(eA)], dB = tV[Prev(eB)];
+                    int hA1 = tH[Next(eA)], hA2 = tH[Prev(eA)], hB1 = tH[Next(eB)], hB2 = tH[Prev(eB)];
+                    int t0 = tA, t1 = tB, t2 = m0, t3 = m0 + 1;
+                    tV[3 * t0] = dA; tV[3 * t0 + 1] = a; tV[3 * t0 + 2] = rn;
+                    tV[3 * t1] = c;  tV[3 * t1 + 1] = dA; tV[3 * t1 + 2] = rn;
+                    tV[3 * t2] = dB; tV[3 * t2 + 1] = c; tV[3 * t2 + 2] = rn;
+                    tV[3 * t3] = a;  tV[3 * t3 + 1] = dB; tV[3 * t3 + 2] = rn;
+                    tH[3 * t0] = hA2; if (hA2 >= 0) tH[hA2] = 3 * t0;
+                    tH[3 * t1] = hA1; if (hA1 >= 0) tH[hA1] = 3 * t1;
+                    tH[3 * t2] = hB2; if (hB2 >= 0) tH[hB2] = 3 * t2;
+                    tH[3 * t3] = hB1; if (hB1 >= 0) tH[hB1] = 3 * t3;
+                    tH[3 * t0 + 1] = 3 * t3 + 2; tH[3 * t3 + 2] = 3 * t0 + 1;
+                    tH[3 * t3 + 1] = 3 * t2 + 2; tH[3 * t2 + 2] = 3 * t3 + 1;
+                    tH[3 * t2 + 1] = 3 * t1 + 2; tH[3 * t1 + 2] = 3 * t2 + 1;
+                    tH[3 * t1 + 1] = 3 * t0 + 2; tH[3 * t0 + 2] = 3 * t1 + 1;
+                }
+
+                // Lawson flips on interior edges until locally Delaunay
+                bool flipped; int guard = 0;
+                do {
+                    flipped = false;
+                    if (++guard > rn * rn) return false;
+                    for (int e = 0; e < 3 * rn; ++e) {
+                        int f = tH[e];
+                        if (f < 0 || e > f) continue;
+                        int en = Next(e), ep = Prev(e), fn = Next(f), fp = Prev(f);
+                        int a = tV[e], c = tV[en], p1 = tV[ep], p2 = tV[fp];
+                        if (ExactPredicates.InCircle(pts[a], pts[c], pts[p1], pts[p2]) <= 0) continue;
+                        int h_en = tH[en], h_ep = tH[ep], h_fn = tH[fn], h_fp = tH[fp];
+                        int ta = e / 3, tb = f / 3;
+                        tV[3 * ta] = p1; tV[3 * ta + 1] = a; tV[3 * ta + 2] = p2;
+                        tV[3 * tb] = p2; tV[3 * tb + 1] = c; tV[3 * tb + 2] = p1;
+                        tH[3 * ta] = h_ep; if (h_ep >= 0) tH[h_ep] = 3 * ta;
+                        tH[3 * ta + 1] = h_fn; if (h_fn >= 0) tH[h_fn] = 3 * ta + 1;
+                        tH[3 * ta + 2] = 3 * tb + 2;
+                        tH[3 * tb] = h_fp; if (h_fp >= 0) tH[h_fp] = 3 * tb;
+                        tH[3 * tb + 1] = h_en; if (h_en >= 0) tH[h_en] = 3 * tb + 1;
+                        tH[3 * tb + 2] = 3 * ta + 2;
+                        flipped = true;
+                    }
+                } while (flipped);
+
+                // Strictly Delaunay on every interior edge (no cocircular tie ambiguity when committed)
+                for (int e = 0; e < 3 * rn; ++e) {
+                    int f = tH[e];
+                    if (f < 0 || e > f) continue;
+                    if (ExactPredicates.InCircle(pts[tV[e]], pts[tV[Next(e)]], pts[tV[Prev(e)]], pts[tV[Prev(f)]]) >= 0) return false;
+                }
+
+                // Every pocket triangle must keep all active bounds and every boundary edge must stay Delaunay / unencroached
+                var outerH = s.OuterH; var outerSeg = s.OuterSeg;
+                for (int i = 0; i < rn; ++i) {
+                    var pa = pts[tV[3 * i]]; var pc = pts[tV[3 * i + 1]]; var pd = pts[tV[3 * i + 2]];
+                    if (!NewTriangleWithinBounds(pa, pc, pd, regionMaxArea, out double s2)) return false;
+                    if (s2 < minS2) minS2 = s2;
+                    for (int j = 0; j < 3; ++j) {
+                        int lh = tH[3 * i + j];
+                        if (lh >= 0) continue;
+                        int bi = -lh - 1;
+                        int oe = outerH[bi], ot = oe / 3, segId = outerSeg[bi];
+                        var pu = pts[tV[3 * i + j]]; var pw = pts[tV[3 * i + (j + 1) % 3]]; var pApex = pts[tV[3 * i + (j + 2) % 3]];
+                        bool outsideIn = !k.IsGhost(ot) && ExactPredicates.InCircle(pu, pw, pApex, k.Point(k.V[Prev(oe)])) > 0;
+                        if (segId >= 0) {
+                            if (!LockedSeg(segId) && EncroachesOn(pu, pw, pApex)) return false;
+                            if (options.Conforming && outsideIn) return false;
+                        } else if (outsideIn) return false;
+                    }
+                }
+                usedEdgeSplit = hitEdge >= 0;
+                return true;
+            }
+
+            bool TrySift(int v, int w, HashSet<int> cav, Dictionary<int, int> next, Dictionary<int, int> outerOf, List<int> ring, List<Vector2d> cands, SiftPocketScratch sp)
+            {
+                if (!EvaluateSift(v, w, cav, next, outerOf, ring, cands, sp, out Vector2d best, out double? regionMaxArea, out byte winKind)) return false;
                 if (specActive) { SpecMarkStar(v); SpecMarkStar(w); }
-                // (both are free: the deletions cannot refuse; the fan is the unique constrained Delaunay triangulation of the cavity with q)
-                // (both are free and inside the domain: the deletions are not expected to refuse; if one does, or the made fan is not the
+                if (winKind == 1) ++SiftPushWinsForTests;
+                else if (winKind >= 2) { ++SiftPocketWinsForTests; if (winKind == 3) ++SiftPocketEdgeSplitForTests; }
+                // (both are free and inside the domain: the deletions are not expected to refuse; if one does, or the made triangulation is not the
                 // checked one, the coarsening stops for this run with a diagnostic: never going on silently after a broken invariant)
                 if (!k.DeleteVertex(v)) { Abort("a free Steiner vertex could not be deleted"); return false; }
                 if (!k.DeleteVertex(w)) { Abort("the second vertex of a (2,1) move could not be deleted"); return true; }
                 { int fe = k.FindEdge(ring[0], ring[1]); if (fe >= 0) k.LocateHint(fe / 3); }
                 int qv = k.InsertPoint(best.x, best.y);
                 if (b.heights != null) b.SetHeightOnReference(qv);
-                int deg = 0;
-                foreach (int e in k.Star(qv)) {
-                    ++deg;
-                    // the made fan, checked again with every per-triangle bound (angles, maximum angle, area)
-                    if (!NewTriangleWithinBounds(k.Point(k.V[e]), k.Point(k.V[Next(e)]), k.Point(k.V[Prev(e)]), regionMaxArea, out _)) { Abort("a triangle of a (2,1) move broke a bound"); return true; }
+                int rn = ring.Count;
+                if (winKind < 2) {
+                    int deg = 0;
+                    foreach (int e in k.Star(qv)) {
+                        ++deg;
+                        // the made fan, checked again with every per-triangle bound (angles, maximum angle, area)
+                        if (!NewTriangleWithinBounds(k.Point(k.V[e]), k.Point(k.V[Next(e)]), k.Point(k.V[Prev(e)]), regionMaxArea, out _)) { Abort("a triangle of a (2,1) move broke a bound"); return true; }
+                    }
+                    if (deg != rn) { Abort("a (2,1) move made another fan than the checked one"); return true; }
+                } else {
+                    // verify every triangle of the checked general Delaunay pocket (including ear triangles not incident to qv)
+                    var tV = sp.TV;
+                    for (int i = 0; i < rn; ++i) {
+                        int a = tV[3 * i] == rn ? qv : ring[tV[3 * i]];
+                        int c = tV[3 * i + 1] == rn ? qv : ring[tV[3 * i + 1]];
+                        int d = tV[3 * i + 2] == rn ? qv : ring[tV[3 * i + 2]];
+                        int fe = k.FindEdge(a, c);
+                        if (fe < 0 || k.V[Prev(fe)] != d) { Abort("a (2,1) move made another triangulation than the checked one"); return true; }
+                        if (!NewTriangleWithinBounds(k.Point(a), k.Point(c), k.Point(d), regionMaxArea, out _)) { Abort("a triangle of a (2,1) move broke a bound"); return true; }
+                    }
                 }
-                if (deg != ring.Count) { Abort("a (2,1) move made another fan than the checked one"); return true; }
                 return true;
             }
 
             /// <summary>
             /// The evaluation of the (2,1) move of v and w: read-only on the kernel and on this object (it writes only the scratch
             /// collections it is given, so threads with their own scratch may run it at the same time on an unchanged mesh). True when a
-            /// candidate point <paramref name="best"/> meets every bound
+            /// candidate point <paramref name="best"/> meets every bound (<paramref name="winKind"/>: 0 fixed fan, 1 pushed fan,
+            /// 2 general pocket 3-way split, 3 general pocket 4-way interior edge split).
             /// </summary>
-            bool EvaluateSift(int v, int w, HashSet<int> cav, Dictionary<int, int> next, Dictionary<int, int> outerOf, List<int> ring, List<Vector2d> cands, out Vector2d best, out double? regionMaxArea)
+            bool EvaluateSift(int v, int w, HashSet<int> cav, Dictionary<int, int> next, Dictionary<int, int> outerOf, List<int> ring, List<Vector2d> cands, SiftPocketScratch sp, out Vector2d best, out double? regionMaxArea, out byte winKind)
             {
-                best = default; regionMaxArea = null;
+                best = default; regionMaxArea = null; winKind = 0;
                 cav.Clear(); next.Clear(); outerOf.Clear(); ring.Clear();
                 int tag = int.MinValue;
                 foreach (int e in k.Star(v)) { tag = k.Tag[e / 3]; break; }
@@ -2019,13 +2312,24 @@ namespace g3
                 regionMaxArea = options.MaxArea;
                 if (tag > 0) { var ra = b.input.Regions[tag - 1].MaxArea; if (ra != null) regionMaxArea = regionMaxArea == null ? ra : Math.Min(regionMaxArea.Value, ra.Value); }
                 // the candidates in the frame at v scaled by 2^-ex (ex: the cavity's largest offset)
+                int rn = ring.Count;
                 var pv = k.Point(v);
                 int ex = int.MinValue;
-                foreach (int a in ring) { var d = k.Point(a) - pv; ex = Math.Max(ex, ScaleOf(d.x, d.y, 0, 0)); }
+                for (int i = 0; i < rn; ++i) { var d = k.Point(ring[i]) - pv; ex = Math.Max(ex, ScaleOf(d.x, d.y, 0, 0)); }
                 Vector2d Loc(Vector2d p) => ScaleB(p - pv, -ex);
                 Vector2d cen = Vector2d.Zero;
-                foreach (int a in ring) cen += Loc(k.Point(a));
-                cen /= ring.Count;
+                for (int i = 0; i < rn; ++i) {
+                    int ri = ring[i];
+                    var pi = k.Point(ri);
+                    sp.Pts[i] = pi;
+                    var li = Loc(pi);
+                    sp.Loc[i] = li;
+                    cen += li;
+                    int oe0 = outerOf[ri];
+                    sp.OuterH[i] = k.H[oe0];
+                    sp.OuterSeg[i] = k.Seg[oe0];
+                }
+                cen /= rn;
                 var mid = Loc(k.Point(w)) * 0.5;
                 cands.Clear();
                 cands.Add(cen); cands.Add(mid);
@@ -2036,39 +2340,69 @@ namespace g3
                     double ar = Math.Abs((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x));
                     sa += ar; sc += (A + new Vector2d(cx, cy)) * ar;
                 }
+                // O(1) area pigeonhole reject: rn replacement triangles cannot all stay within regionMaxArea if the cavity's area exceeds rn * regionMaxArea
+                if (regionMaxArea != null && sa > 0) {
+                    double scaledArea = ExactPoint3.ScaleB(regionMaxArea.Value, -2 * ex);
+                    if (scaledArea > 0 && !double.IsInfinity(scaledArea) && sa > 2.0 * rn * scaledArea * 1.01) return false;
+                }
                 if (sa > 0) { var odt = sc / sa; cands.Add(odt); cands.Add((odt + cen) * 0.5); }
                 cands.Add((cen + mid) * 0.5);
+
+                // 1. Evaluate the 5 fixed candidates on the fast pure-fan path (best smallest fan angle wins, ties to earlier)
                 double bestS2 = -1;
+                Vector2d pocketCand = default; bool hasPocketCand = false;
+                bool sawAngleOrOrient = false, sawAreaOrBound = false;
                 for (int ci = 0; ci < cands.Count; ++ci) {
                     var q = new Vector2d(pv.x + ExactPoint3.ScaleB(cands[ci].x, ex), pv.y + ExactPoint3.ScaleB(cands[ci].y, ex));
-                    if (!Usable(q)) continue;
-                    double minS2 = double.MaxValue; bool good = true;
-                    for (int i = 0; i < ring.Count && good; ++i) {
-                        int a = ring[i], c = ring[(i + 1) % ring.Count], pr = ring[(i + ring.Count - 1) % ring.Count];
-                        var pa = k.Point(a); var pc = k.Point(c);
-                        // (the same test as for each new triangle of the O14 removal. Its orientation part keeps q in the cavity's kernel, the
-                        // condition for the fan to be a triangulation at all. Here it is measured, not proven, never to decide alone: of 7740
-                        // candidates it refused on the angles benchmark, and in 13.7 million random and 1.2 million collinear probes of the
-                        // review, every one also failed another test; kept. For the O14 removal it is provably redundant: the star's
-                        // retriangulation by ear clipping and Lawson flips is positively oriented by construction)
-                        if (!NewTriangleWithinBounds(pa, pc, q, regionMaxArea, out double s2)) { good = false; break; }
-                        // the fan's inner edge q-a between the fan triangles (pr, a, q) and (a, c, q), strictly Delaunay: with a tie
-                        // (cocircular) the cavity's triangulation after the deletions may keep the other diagonal, which insertion
-                        // does not flip (review of #1989: 134 mismatches in 216 runs with >)
-                        if (ExactPredicates.InCircle(k.Point(pr), pa, q, pc) >= 0) { good = false; break; }
-                        // the boundary edge a-c against the triangle outside it
-                        int oe = k.H[outerOf[a]], ot = oe / 3, segId = k.Seg[outerOf[a]];
-                        bool outsideIn = !k.IsGhost(ot) && ExactPredicates.InCircle(pa, pc, q, k.Point(k.V[Prev(oe)])) > 0;
-                        if (segId >= 0) {
-                            if (!LockedSeg(segId) && EncroachesOn(pa, pc, q)) { good = false; break; }
-                            // (across a subsegment, conforming mode: for an unlocked subsegment without lenses, when neither q nor the vertex o
-                            // opposite encroaches it, o lies outside the circle through its ends and q; but a locked subsegment skips q's
-                            // encroachment test, and there this test decides: review of #1989, locked random segments)
-                            if (options.Conforming && outsideIn) { good = false; break; }
-                        } else if (outsideIn) { good = false; break; }
-                        minS2 = Math.Min(minS2, s2);
+                    int fr = EvalSiftFan(sp, rn, q, regionMaxArea, out double ms);
+                    if (fr == 1) { if (ms > bestS2) { bestS2 = ms; best = q; } }
+                    else if (fr == 2) { if (!hasPocketCand) { pocketCand = q; hasPocketCand = true; } }
+                    else if (fr == 3) sawAngleOrOrient = true;
+                    else sawAreaOrBound = true;
+                }
+
+                // 2. If all 5 failed on angle or orientation (and none hit area/maxAngle/boundary), run a 5-step worst-triangle push in the 2^-ex frame
+                if (bestS2 < 0 && sawAngleOrOrient && !sawAreaOrBound && rn >= 4 && (options.MinAngle <= 0 || rn * options.MinAngle < 360.0)) {
+                    const double halfSqrt3 = 0.8660254037844386;
+                    var lr = sp.Loc;
+                    double ScoreWorst(Vector2d p, out int worstIdx)
+                    {
+                        double ms = double.MaxValue; worstIdx = 0;
+                        for (int i = 0; i < rn; ++i) {
+                            var A = lr[i]; var C = lr[(i + 1) % rn];
+                            double cr = (C.x - A.x) * (p.y - A.y) - (C.y - A.y) * (p.x - A.x);
+                            double s2 = cr <= 0 ? cr - 1.0 : TriMinSin2(A, C, p);
+                            if (s2 < ms) { ms = s2; worstIdx = i; }
+                        }
+                        return ms;
                     }
-                    if (good && minS2 > bestS2) { bestS2 = minS2; best = q; }
+                    Vector2d cur = cands[0]; double curS = ScoreWorst(cur, out int wi);
+                    double sMid = ScoreWorst(cands[1], out int wMid);
+                    if (sMid > curS) { curS = sMid; cur = cands[1]; wi = wMid; }
+                    double alpha = 0.25;
+                    for (int iter = 0; iter < 5; ++iter) {
+                        var A = lr[wi]; var C = lr[(wi + 1) % rn];
+                        double ex2 = C.x - A.x, ey2 = C.y - A.y;
+                        double tx = 0.5 * (A.x + C.x) - halfSqrt3 * ey2;
+                        double ty = 0.5 * (A.y + C.y) + halfSqrt3 * ex2;
+                        var np = new Vector2d(cur.x + alpha * (tx - cur.x), cur.y + alpha * (ty - cur.y));
+                        double ns = ScoreWorst(np, out int nwi);
+                        if (ns > curS) { curS = ns; cur = np; wi = nwi; }
+                        else alpha *= 0.5;
+                    }
+                    if (curS > 0 && (options.MinAngle <= 0 || curS >= sin2Min * 0.99)) {
+                        var pushed = new Vector2d(pv.x + ExactPoint3.ScaleB(cur.x, ex), pv.y + ExactPoint3.ScaleB(cur.y, ex));
+                        int fr = EvalSiftFan(sp, rn, pushed, regionMaxArea, out double ms);
+                        if (fr == 1) { bestS2 = ms; best = pushed; winKind = 1; }
+                        else if (fr == 2) { pocketCand = pushed; hasPocketCand = true; }
+                    }
+                }
+
+                // 3. General Delaunay pocket fallback when a candidate passed per-triangle bounds and failed an inner fan edge's Delaunay test
+                if (bestS2 < 0 && hasPocketCand && rn >= 4) {
+                    if (EvalSiftPocket(sp, rn, pocketCand, regionMaxArea, out double ms, out bool usedEdgeSplit)) {
+                        bestS2 = ms; best = pocketCand; winKind = usedEdgeSplit ? (byte)3 : (byte)2;
+                    }
                 }
                 return bestS2 >= 0;
             }
@@ -2797,11 +3131,14 @@ namespace g3
             static Vector2d Corner(int j, Vector2d q0, Vector2d r0) { j %= 3; return j == 0 ? Vector2d.Zero : j == 1 ? q0 : r0; }
 
             /// <summary> sin^2 of the smallest angle </summary>
-            double MinSin2(int t)
+            double MinSin2(int t) => MinSin2AndLocalArea(t, out _, out _);
+
+            /// <summary> sin^2 of the smallest angle along with the <see cref="Local"/> exponent and scaled signed 2*area </summary>
+            double MinSin2AndLocalArea(int t, out int ex, out double area2)
             {
                 double best = double.MaxValue;
-                Local(t, out var q0, out var r0, out _);
-                double area2 = 2 * LocalArea(q0, r0);
+                Local(t, out var q0, out var r0, out ex);
+                area2 = 2 * LocalArea(q0, r0);
                 for (int j = 0; j < 3; ++j) {
                     // (the corners 0, q0, r0 without an array: this runs for every triangle queued)
                     var p = Corner(j, q0, r0); var q = Corner(j + 1, q0, r0); var r = Corner(j + 2, q0, r0);
@@ -3705,13 +4042,15 @@ namespace g3
             /// angle bound only (a new triangle at a small input angle counts as bad although refinement would leave it): it skews the
             /// score, not the mesh. When the default point wins, nothing is chosen.
             ///
-            /// The floor: a candidate's insertion radius must be at least the default point's, so every point inserted is at least as far
-            /// from the mesh as the point refinement would insert without the choice, and the insertion radius argument of termination
-            /// (Ruppert 1995; Shewchuk 2002; Ungor 2004 for off-centres) holds as for the default point. When the default point itself
-            /// does not count (it is blocked, encroaches or lies in a constraint's pixel), nothing is chosen: refinement goes on as without
-            /// the choice (it splits the subsegment, or falls back to the circumcentre). Choosing among several points is the idea of
-            /// Erten and Ungor 2007 (locally optimal Steiner points, SGP 2007), with step 1's score instead of their farthest point
-            /// (MESHING2D_GRADING.md 4.3.1).
+            /// The floor: a candidate's insertion radius must be at least the default point's (capped off-centre under constrained
+            /// diametral lenses off the snap grid, uncapped everywhere else), so every point inserted is at least as far from the mesh
+            /// as the default point and the insertion-radius termination margin holds as for the default point: under constrained lenses
+            /// (<c>Conforming = false</c>, <c>MinAngle</c> at most 25.65°, <see cref="lenses"/> active) the 45-degree cap gives a
+            /// <c>1.3066 l</c> floor above the <c>2 / sqrt(3) l ~= 1.1547 l</c> diametral-lens margin; everywhere else (diametral circles
+            /// or snap grid) the uncapped off-centre stays active. When the default point itself does not count (it is blocked, encroaches
+            /// or lies in a constraint's pixel), nothing is chosen: refinement goes on as without the choice (it splits the subsegment, or
+            /// falls back to the circumcentre). Choosing among several points is the idea of Erten and Ungor 2007 (locally optimal Steiner
+            /// points, SGP 2007), with step 1's score instead of their farthest point (MESHING2D_GRADING.md 4.3.1).
             /// </summary>
             bool BestCandidate(int t, Vector2d cc, bool off, Vector2d oc, out Vector2d picked, out int bestAt, out bool verified)
             {
@@ -3791,7 +4130,11 @@ namespace g3
             const int PetalArcPoints = 3;
             /// <summary> at most this many triangles near t are searched for circumcentres in the petal </summary>
             const int PetalSearch = 64;
+            /// <summary> the arc points of the petal on each side of its far end when <see cref="expandedPetal"/> is active (<see cref="PetalCandidates"/>) </summary>
+            const int ExpandedPetalArcPoints = 5;
             readonly Queue<int> petalQueue = new Queue<int>();
+            readonly List<int> petalTris = new List<int>(PetalSearch);
+            readonly List<Vector2d> petalCentres = new List<Vector2d>(PetalSearch);
             int[] petalMark = new int[0];
             int petalGen;
 
@@ -3799,14 +4142,18 @@ namespace g3
             /// The candidates of the choice besides the default point (<see cref="BestCandidate"/>), in the petal of t's shortest edge pq
             /// (Erten and Ungor 2007): the disk through p and q from which pq is seen under the angle bound theta or more, on t's side of
             /// pq. It lies in t's circumdisk, and its far end on the bisector is the off-centre. Their point is the petal's point farthest
-            /// from every vertex, at a Voronoi vertex inside the petal or on its boundary; here the candidates are where it can lie, and
-            /// step 1's score decides among them (measured better than the farthest point: MESHING2D_GRADING.md 4.3.1):
+            /// from every vertex, at a Voronoi vertex inside the petal or on its boundary (where a Voronoi edge crosses the petal circle);
+            /// here the candidates are where it can lie, and step 1's score decides among them (measured better than the farthest point:
+            /// MESHING2D_GRADING.md 4.3.1, section 7):
             /// - the circumcentres (Voronoi vertices) of the triangles reached from t across unconstrained edges whose circumdisks meet the
             ///   petal, at most <see cref="PetalSearch"/> of them, that lie inside it;
-            /// - seven points of its boundary arc: the far end and three on each side, by the half-angle parameter s = tan(psi / 2) of
-            ///   the angle psi from the bisector at the petal's centre, s = cot(theta / 2) (i / 4) |i / 4| for i = -3 ... 3, spaced
-            ///   quadratically: 0 at the far end, and cot(theta / 2) = <see cref="HalfCot"/> would be p and q. Rational in s: no trigonometric function (whose last bit
-            ///   may differ by runtime); the quadratic spacing puts more points near the far end (measured better than linear).
+            /// - points of its boundary arc: the far end and <see cref="PetalArcPoints"/> (3) on each side, or <see cref="ExpandedPetalArcPoints"/> (5)
+            ///   when <see cref="expandedPetal"/> is active (opt-in <see cref="QualityMesh2.GradedMinAreaFirst"/> for pure angle-bound
+            ///   grading off the snap grid), by the half-angle parameter s = tan(psi / 2) of the angle psi from the bisector at the petal's
+            ///   centre, spaced quadratically (rational in s, no trig);
+            /// - when <see cref="expandedPetal"/> is active, the intersections of Voronoi edges incident to those reached triangles with the
+            ///   petal circle boundary (on t's side of pq), computed in normalized direction coordinates so distant circumcentres neither
+            ///   overflow nor lose <c>2^k</c> bit identity.
             /// In t's frame of <see cref="Local"/> (an input scaled by 2^k gives the candidates scaled by 2^k, bit for bit), returned in
             /// the mesh's coordinates
             /// </summary>
@@ -3818,7 +4165,7 @@ namespace g3
                 var centre = m + dir * (0.5 * len * cosT / sinT);
                 var normal = new Vector2d(-dir.y, dir.x);
                 Vector2d Out(Vector2d l) => new Vector2d(a0.x + ExactPoint3.ScaleB(l.x, ex), a0.y + ExactPoint3.ScaleB(l.y, ex));
-                const int arc = PetalArcPoints + 1;
+                int arc = (expandedPetal ? ExpandedPetalArcPoints : PetalArcPoints) + 1;
                 for (int i = -arc + 1; i < arc; ++i) {
                     double f = (double)i / arc, s = halfCot * f * Math.Abs(f), d = 1 + s * s;
                     candidates.Add(Out(centre + (dir * ((1 - s * s) / d) + normal * (2 * s / d)) * radius));
@@ -3827,6 +4174,8 @@ namespace g3
                 if (petalMark.Length < k.TriangleSlots) Array.Resize(ref petalMark, Math.Max(k.TriangleSlots, 2 * petalMark.Length));
                 int gen = NextGeneration(ref petalGen, petalMark);
                 var queue = petalQueue; queue.Clear();
+                var pTris = petalTris; pTris.Clear();
+                var pCentres = petalCentres; pCentres.Clear();
                 queue.Enqueue(t); petalMark[t] = gen;
                 int budget = PetalSearch;
                 while (queue.Count > 0 && budget-- > 0) {
@@ -3837,11 +4186,54 @@ namespace g3
                     double ru = (corner - lu).Length, dc = (lu - centre).Length;
                     if (u != t && !(dc < radius + ru)) continue;
                     if (dc <= radius && (lu - m).Dot(dir) > 0) candidates.Add(Out(lu));
+                    if (expandedPetal) { pTris.Add(u); pCentres.Add(lu); }
                     for (int e = 3 * u; e < 3 * u + 3; ++e) {
                         int w = k.H[e] / 3;
                         if (k.Seg[e] >= 0 || petalMark[w] == gen || k.IsGhost(w) || !InDomain(w)) continue;
                         petalMark[w] = gen;
                         queue.Enqueue(w);
+                    }
+                }
+                if (expandedPetal) {
+                    double r2 = radius * radius;
+                    for (int i = 0; i < pTris.Count; ++i) {
+                        int u = pTris[i]; var lu = pCentres[i];
+                        double cu2 = (lu - centre).LengthSquared;
+                        for (int e = 3 * u; e < 3 * u + 3; ++e) {
+                            int w = k.H[e] / 3;
+                            if (k.Seg[e] >= 0 || k.IsGhost(w) || !InDomain(w)) continue;
+                            int j = pTris.IndexOf(w);
+                            if (j >= 0 && j <= i) continue;
+                            Vector2d lw;
+                            if (j >= 0) lw = pCentres[j];
+                            else if (Circumcentre(w, out var cw)) lw = ScaleB(cw - a0, -ex);
+                            else continue;
+                            double cw2 = (lw - centre).LengthSquared;
+                            if (cu2 <= r2 && cw2 <= r2) continue;
+                            // Anchor the ray at the endpoint closer to the petal centre so a very distant circumcentre on the far end
+                            // cannot overflow ocu.LengthSquared when the nearer endpoint is inside or near the petal.
+                            Vector2d p0 = lu, p1 = lw;
+                            double c0 = cu2;
+                            if (cw2 < cu2) { p0 = lw; p1 = lu; c0 = cw2; }
+                            if (double.IsInfinity(c0)) continue;
+                            var seg = p1 - p0;
+                            int es = ScaleOf(seg.x, seg.y, 0, 0);
+                            var sv = ScaleB(seg, -es);
+                            double sl = sv.Length;
+                            if (!(sl > 0) || double.IsInfinity(sl)) continue;
+                            var d = sv / sl;
+                            double segLen = ExactPoint3.ScaleB(sl, es);
+                            double bDot = (p0 - centre).Dot(d);
+                            double disc = bDot * bDot - (c0 - r2);
+                            if (!(disc >= 0)) continue;
+                            double sd = Math.Sqrt(disc);
+                            double s1 = -bDot - sd, s2 = -bDot + sd;
+                            // Fast-path skip of the short petal arc on the non-t side of pq: any point on that arc sees pq under
+                            // pi - theta > 90°, so min(|ip - p|, |ip - q|) <= |pq| / (2 cos(theta / 2)) < |pq| / sqrt(2) < floor
+                            // (BestCandidate's floor is >= 1.3066 |pq| even under the 45° cap), so BestCandidate would reject it anyway.
+                            if (s1 > 0 && s1 < segLen) { var ip = p0 + d * s1; if ((ip - m).Dot(dir) > 0) candidates.Add(Out(ip)); }
+                            if (s2 > 0 && s2 < segLen) { var ip = p0 + d * s2; if ((ip - m).Dot(dir) > 0) candidates.Add(Out(ip)); }
+                        }
                     }
                 }
             }

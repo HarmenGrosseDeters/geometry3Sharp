@@ -1047,6 +1047,7 @@ namespace g3
         /// Evaluates the tolerance-band boolean operation. Safe to call repeatedly on the same instance.
         /// Returns <c>true</c> iff <see cref="Status"/> is <see cref="ToleranceBandStatus.Success"/>.
         /// </summary>
+        [LongKeyDefaultHash("packedCache keys are a packed material vector (a bit set per input), not pair keys of close ids")]
         public bool Compute()
         {
             var totalSw = Stopwatch.StartNew();
@@ -1673,7 +1674,7 @@ namespace g3
             for (int ni = 0; ni < nmEdgeUV.Count; ++ni) {
                 int nmU = nmEdgeUV[ni].a, nmV = nmEdgeUV[ni].b;
                 List<Index2i> nmPairs = nmEdgePairs[ni];
-                var byVertEdge = new Dictionary<long, List<Index2i>>();
+                var byVertEdge = new Dictionary<long, List<Index2i>>(EdgeKeyComparer.Instance);
                 var groups = new List<List<Index2i>>();
                 for (int pi = 0; pi < nmPairs.Count; ++pi) {
                     Index2i pair = nmPairs[pi];

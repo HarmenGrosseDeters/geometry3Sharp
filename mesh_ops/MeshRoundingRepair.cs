@@ -3658,7 +3658,7 @@ namespace g3
         // changes the stars of a vertex of the pair
         // (one set per round of the joint stage: the pairs of a round are other proposals than those of another)
         const int JointRounds = 3;
-        internal readonly HashSet<long>[] pairFailed = { new HashSet<long>(), new HashSet<long>(), new HashSet<long>(), new HashSet<long>(), new HashSet<long>(), new HashSet<long>() };
+        internal readonly HashSet<long>[] pairFailed = { new HashSet<long>(EdgeKeyComparer.Instance), new HashSet<long>(EdgeKeyComparer.Instance), new HashSet<long>(EdgeKeyComparer.Instance), new HashSet<long>(EdgeKeyComparer.Instance), new HashSet<long>(EdgeKeyComparer.Instance), new HashSet<long>(EdgeKeyComparer.Instance) };
 
         /// <summary>
         /// whether the joint stage goes on, where the free pairs with one level for both found no move, first with pairs that include a

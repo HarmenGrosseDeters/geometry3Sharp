@@ -1,0 +1,58 @@
+# Self-intersection join of vertex stars (#2230)
+
+`MeshRepairMetrics.SelfIntersections` and its relatives (`HasSelfIntersections`, `SelfIntersectionsAtMost`, `HasNewSelfIntersections`, and so `MeshRobustRepair.NotCleanReason` and the final check of `SolidBooleanPipeline`) find the intersecting triangle pairs of a mesh with a box-tree self-join and the exact pair test. A **vertex of high degree** made that join quadratic. This note is the design of the fix of the vertex-sharing pairs; long thin triangles in general are not in it (section 8).
+
+## 1. The problem
+
+All triangles of a vertex star contain the vertex, so their boxes overlap pairwise, in any tree, with any bounding volume that contains them: a join that reports all overlapping pairs enumerates the d (d - 1) / 2 pairs of each star of degree d. A fan cap of a cylinder with 32 000 slices has two stars of that degree: 80 % of the 1.28 billion candidate pairs of the 128k-triangle cylinder share a vertex, and the exact test on them took about 80 % of the 59.1 s of `HasSelfIntersections`.
+
+## 2. Measured (rotated fan-capped cylinder, 4 cores, Release)
+
+| triangles | before | after | candidate pairs before | work after |
+|---|---|---|---|---|
+| 32k | 3.4 s | 0.60 s | 80 M | 16 M |
+| 64k | 13.8 s | 2.4 s | 321 M | 65 M |
+| 128k | 59.1 s | 9.5 to 10.3 s (`NotCleanReason` 9.3 s) | 1284 M | 260 M |
+| fan disk, 8000 triangles | 962 ms | 9 ms | 32 M | 8000 |
+
+The rows of the benchmark (`benchmarks/SelfIntersectionBenchmark`, `metric`, [README](../../benchmarks/SelfIntersectionBenchmark/README.md)) are within noise of these. What is left is the pairs of the cap triangles with the wall triangles (boxes of long thin triangles that overlap: section 8), 20 % of the pairs of the cylinder.
+
+## 3. The join with hubs
+
+A **hub** is a raw vertex id with at least `HubDegree` (64) non-degenerate triangles. Every non-degenerate triangle goes to its smallest hub (or to none). Every pair of triangles is decided exactly once, by the test that decides it everywhere else:
+
+- both without a hub: the existing `SelfPairs` join over the tree of those triangles;
+- one without a hub, one with: a `Query` of the second's box into the tree of the first;
+- both with a hub and sharing a hub vertex: the star of the smallest hub they share (section 4);
+- both with a hub and sharing none: the `Query` of the smaller group's boxes into the tree of the other (only groups whose boxes touch: found by a self-join of the group boxes in a `TriangleBoxTree`, not by testing all pairs of groups, which would be nh^2 / 2 box tests where every vertex is a hub, as in a grid).
+
+A hub group is never joined with itself. Hubs are raw `DMesh3` vertex ids, as `IntersectsBeyondShared` compares ids: two triangles that meet at distinct vertices with the same position share no id, so they are never left to a star.
+
+## 4. The star test
+
+For a hub v with link vertices a_i, b_i of its triangles (v, a_i, b_i), two triangles that meet beyond v have a ray from v in common, so the azimuth ranges of their wedges overlap. `MeshStarIntersections.Candidates` computes the azimuth interval of each wedge around the area-weighted axis of the star, sorts the intervals and sweeps them: the pairs of overlapping intervals are the candidates, O(d log d) plus their number (about 2 d for a clean star: each triangle with its two neighbours). Every candidate gets the exact pair test the join uses everywhere (`Remesher.pair_intersects`, or the `pairOf` of `HasNewSelfIntersections`), so there is no false positive, and the result is the plain join's result provided there is **no false negative**.
+
+## 5. Why there is no false negative
+
+- **Projection.** e1 and e2 are fixed double vectors, used as the exact real vectors they are; P(q) = (q . e1, q . e2) is linear. A wedge maps to the planar cone spanned by P(a) and P(b), the sector between them (angle below pi) if they are not antiparallel and not zero. A direction in two wedges lies in both sectors, so its azimuth is in both ranges.
+- **Wide triangles.** If P(a) or P(b) is zero, or the two are antiparallel or nearly (the wedge may contain the axis, where the azimuth is undefined), or the direction of a link vertex is not determined (below), the triangle is **wide** and is paired with every other triangle of the star. More than 64 wide triangles, or more candidates than 64 per triangle: the star is **tested as all pairs**, as before the change.
+- **Error of an azimuth.** q = fl(p - v) has a relative error of at most u = 2^-53 per component. x = fl(q . e1) is a sum of three products: |x - x_true| <= gamma_4 Sx with gamma_4 = 4 u / (1 - 4 u) and Sx = sum |q_k e1_k| (the four roundings: q, the products, the sums), and the same for y. Let E = 1.001 gamma_4 (Sx + Sy), at least the 2-norm of the error of (x, y).
+- **From the error to an angle.** With r = E / hypot(x, y) at most 1/4, the angle between the computed and the true direction is at most arcsin(r) (the tangent from the origin to the disk of radius E around the computed vector), below 1.5 r. `atan2` adds at most 4e-15 rad (about 4 ulp at pi; libm are below 2 ulp). So the true azimuth of p is within delta_p = 1.5 E / hypot(x, y) + 4e-15 of the computed one. A link vertex with r above 1/4, with hypot 0, with a component that is not finite or outside [1e-100, 1e100], or with delta_p above 0.1 makes the triangle wide.
+- **The interval.** The wedge's true azimuth range is the arc of length below pi between the true azimuths of its two link vertices. The computed arc, widened at both ends by delta = the larger delta_p of its two link vertices, contains it; where its length is within 2 delta + 1e-12 of pi, the shorter arc is not determined: wide. The interval's ends are the computed azimuths of the two link vertices, widened by delta and, for the end that lies across the cut, shifted by 2 pi (two or three roundings of a value up to 2 pi + 0.1, about 1.8e-15 in the worst case); with a 2 ulp `atan2` that is about 2.7e-15, inside the `AtanError` slack of 4e-15 that is part of every delta_p. An interval that crosses the cut at +-pi is entered twice, shifted by 2 pi.
+- **Overlap.** Two intervals that overlap cyclically overlap as entered, in at least one of the shifted copies; the sweep reports every such pair (the keys are sorted and made unique).
+
+The constants (u, gamma_4, 1.001, 1.5, 4e-15, 1/4, 0.1, 1e-12, 64) are in the code with the same names; `Bound_FollowsTheDerivation` pins the bound to this derivation, the margin tests put wedges just inside and just outside it.
+
+## 6. Determinism
+
+The work items are in a fixed order (the tasks of the join of the triangles without a hub, then the cross queries by group and chunk, then the candidates of the stars by hub id), each into a list of its own, concatenated in that order; the pairs are sorted at the end as before. Whether the pair set has a member does not depend on threads. With `maxPairs` below int.MaxValue (`HasSelfIntersections`) only *which* pair is kept first depends on the threads, as before.
+
+## 7. Tests
+
+`MeshRepairMetricsStarTests`: the set of pairs equal to an all-pairs reference on random soups (shared and unwelded coincident vertices, duplicated and degenerate triangles) in every frame of `Similarity.All()`, on defective and rotated fans, cones, bowties, a UTM-like offset and an unwelded copy of the hub, for `HubDegree` 2, 3, 4, 6, 64 and off; the size series of the work on a fan (2 per doubling, 4 before); the order of the emission, parallel against serial; the exact frames; the prefilter by its margins, the cut at +-pi, wide triangles, the collinear rays, a random star property, and a star that falls back to all pairs.
+
+## 8. Not in this step
+
+- **Long thin triangles in general.** A cylinder with the caps in a zigzag (every vertex of degree at most 6) is as quadratic: 0.2 % of its 93 M box pairs share a vertex. Splitting each triangle in 16 slabs cuts the exact tests 16 times and keeps the traversal quadratic. A tighter volume or a second-level filter is the open question of #2230.
+- **The arrangement's join** (`ExactMeshArrangement.self_pairs`, `touch_only`) and the rounding's per-triangle `Query` (`MeshRoundingRepair`) enumerate the same pairs. They are exact code and need the grouping by deduplicated corner ids and their own review.
+- **An exact sweep** (Shamos and Hoey 1976, with exact predicates of degree 3 or 4 on the sphere around the hub) would certify a clean star without the double prefilter; it is only worth it if the prefilter's candidate count becomes the cost.

@@ -281,18 +281,20 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WindowLimit_EndsBeforeMemoryGrowsPastTheBound()
         {
-            // the bound of the class docs: at most 128 bytes x (MaxWindows + 2 x the largest valence) + 89 bytes per vertex (+ result arrays + 80 transient bytes/edge for precomputed side frames, released on return)
+            // the bound of the class docs: at most 128 bytes x (MaxWindows + 2 x the largest valence) + 97 bytes per vertex (+ result arrays + 80 transient bytes/edge for precomputed side frames, released on return)
             int n = 41; var m = Grid(1, n, (x, y) => 0); int c = (n / 2) * n + n / 2;
             long limit = 2000; var g = new PolyhedralGeodesicDistance(m) { MaxWindows = limit };
             int valence = m.VertexIndices().Max(v => m.GetVtxEdgeCount(v));
-            Run(m, c); GC.Collect();                                    // warm up (JIT, statics)
+            var full = Run(m, c); GC.Collect();                         // warm up (JIT, statics)
             long before = GC.GetAllocatedBytesForCurrentThread();
             var st = g.Compute(new[] { c });
             long used = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, st);
-            Assert.True(g.Distance.All(double.IsNaN) && g.NearestSource.All(x => x == -1));
+            // the values that are final at the stop are kept (GEODESICS.md A.11), the others NaN; the chord rule (#2208) keeps values at most
+            // cEps = 16 Eps above the straight distance, which the complete run can lower by a few ulps
+            foreach (int v in m.VertexIndices()) Assert.True(double.IsNaN(g.Distance[v]) ? g.NearestSource[v] == -1 : g.Distance[v] >= full.Distance[v] && g.Distance[v] - full.Distance[v] <= 16 * 1.1102230246251565E-16, $"vertex {v}");
             Assert.True(g.Windows <= limit + 2 * valence, $"windows {g.Windows}");
-            long bound = 128L * (limit + 2 * valence) + 89L * m.MaxVertexID + 40L * m.MaxVertexID + 96L * m.MaxEdgeID + (4L << 20);
+            long bound = 128L * (limit + 2 * valence) + 97L * m.MaxVertexID + 40L * m.MaxVertexID + 96L * m.MaxEdgeID + (4L << 20);
             Assert.True(used <= bound, $"allocated {used} bytes, bound {bound}");
         }
 
@@ -342,7 +344,8 @@ namespace geometry3Sharp.Tests
                 if (st != PolyhedralGeodesicStatus.Ok) ++limited;
                 int nan = m.VertexIndices().Count(v => double.IsNaN(g.Distance[v]));
                 if (st == PolyhedralGeodesicStatus.Ok) Assert.Equal(0, nan);
-                if (st == PolyhedralGeodesicStatus.WindowLimit) Assert.Equal(m.VertexCount, nan);
+                // (at WindowLimit the chord rule keeps the reached vertices at the straight distance, #2208: measured 50 NaN of 105; before, all NaN)
+                if (st == PolyhedralGeodesicStatus.WindowLimit) Assert.True(nan > 0 && nan < m.VertexCount, $"{nan} NaN");
                 foreach (int v in m.VertexIndices()) if (!double.IsNaN(g.Distance[v])) Assert.True(Math.Abs(g.Distance[v] - m.GetVertex(v).Distance(m.GetVertex(src))) <= 1e-12 * 2);
             }
             Assert.True(limited >= 1, "the strip no longer shows the limit: update the test and the class remarks (limit 2)");
@@ -547,7 +550,9 @@ namespace geometry3Sharp.Tests
                 g.MaxWindows = budget;
                 Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
                 Assert.True(g.Windows > budget);
-                Assert.All(g.Distance, d => Assert.True(double.IsNaN(d)));
+                // the chord rule (#2208) keeps reached vertices at the straight distance, the geodesic of this flat strip; the rest is NaN
+                foreach (int v in mesh.VertexIndices())
+                    if (!double.IsNaN(g.Distance[v])) Assert.True(Math.Abs(g.Distance[v] - mesh.GetVertex(v).Distance(mesh.GetVertex(0))) <= 1e-12, $"vertex {v}");
                 Assert.NotNull(counter);
                 return (long)counter.GetValue(g);
             }
@@ -840,15 +845,17 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [Trait("Category", "Nightly")]
-        [InlineData("plane centre")]
-        [InlineData("terrain")]
-        [InlineData("ridge 4")]
-        [InlineData("saddle")]
-        public void TenThousandVertices_AgreeWithTheCertifiedOracle(string f)
+        [InlineData("plane centre", 101)]
+        [InlineData("terrain", 101)]
+        [InlineData("ridge 4", 101)]
+        [InlineData("saddle", 81)]
+        public void LargeGrids_AgreeWithTheCertifiedOracle(string f, int n)
         {
-            // Nightly: the oracle needs 3-14 s at 101 x 101 vertices, more than the 5 s of a PR test, and its run is the check
-            var (m, src) = Family(f, 101);
-            // the saddle needs about 120 windows per vertex at 101 x 101 (the count grows with the grid width): above the default budget of 64
+            // Nightly: the oracle's run is the check, and it takes more than the 5 s of a PR test (measured 2026-12-06 on 4 cores, the oracle alone:
+            // plane centre about 3 s, terrain 1.5 s, ridge 4 3.8 s at 101 x 101, the saddle 6.9 s at 81 x 81). The saddle runs at 81 x 81 (6561 vertices):
+            // at 101 x 101 its oracle takes 13.3 s and the test 18 to 21 s; that size is GeodesicOracleBenchmark's mode agree (#2234)
+            var (m, src) = Family(f, n);
+            // the saddle needs about 67 windows per vertex at 81 x 81 (436 772; the count grows with the grid width): above the default budget of 64
             var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3_000_000 }; Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(src));
             var orc = new ExactMeshGeodesicDistance(m) { MaxWindows = 3_000_000 };
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, orc.Compute(src));

@@ -195,12 +195,18 @@ namespace g3
 
                     if ( do_smooth ) { 
                         Vector2d newpos = beta * curpos + alpha * smoothpos;
+                        // (halve the step until it is within max_dist; when the halving stalls, one ulp from curpos,
+                        // where (newpos + curpos) * 0.5 rounds back to newpos, keep curpos)
                         if (bPerVertexDistances) {
-                            while (origPoly[i].DistanceSquared(newpos) > max_dist_sqr) 
-                                newpos = (newpos + curpos) * 0.5;
+                            while (origPoly[i].DistanceSquared(newpos) > max_dist_sqr) {
+                                if (halve_step(ref newpos, curpos) == false)
+                                    break;
+                            }
                         } else {
-                            while ( origPoly.DistanceSquared(newpos) > max_dist_sqr ) 
-                                newpos = (newpos + curpos) * 0.5;
+                            while ( origPoly.DistanceSquared(newpos) > max_dist_sqr ) {
+                                if (halve_step(ref newpos, curpos) == false)
+                                    break;
+                            }
                         }
                         newV[i] = newpos;
                     } else {
@@ -214,6 +220,21 @@ namespace g3
         }
 
 
+
+
+        // one step of the halving in LaplacianSmoothConstrained. Each coordinate either moves strictly closer to curpos or
+        // stays; once no coordinate moves (the halving stalls), newpos is set to curpos and the result is false: the loop
+        // ends there
+        static bool halve_step(ref Vector2d newpos, Vector2d curpos)
+        {
+            Vector2d next = (newpos + curpos) * 0.5;
+            if (next == newpos) {
+                newpos = curpos;
+                return false;
+            }
+            newpos = next;
+            return true;
+        }
 
 
         public static void LaplacianSmoothConstrained(GeneralPolygon2d solid, double alpha, int iterations, double max_dist, bool bAllowShrink, bool bAllowGrow)
@@ -270,6 +291,10 @@ namespace g3
                     continue;
                 }
 
+                // (a length of +0 would ask for int.MaxValue points on this edge; the input is not changed. -0 gave int.MinValue
+                // steps, no split, and still does)
+                if (length == 0 && 1.0 / length > 0 && len > 0)
+                    throw new ArgumentException("CurveUtils2.SplitToTargetLength: length must not be 0", nameof(length));
                 int steps = MathUtil.ToIntSaturating(Math.Ceiling(len / length));
                 for (int k = 1; k < steps; ++k) {
                     double t = (double)(k) / (double)steps;

@@ -88,7 +88,7 @@ namespace geometry3Sharp.Tests
         delegate void Member(Input x, List<long> trace);
 
         static readonly Member[] Members = {
-            Orient, InCircle, ComparePoints, CompareAlong, TrianglePlanes, LPI, TPI, LPIExact, TPIExact,
+            Orient, OrientCentroid, InCircle, ComparePoints, CompareAlong, CompareCentroidAlong, TrianglePlanes, LPI, TPI, LPIExact, TPIExact,
             DoubleOrient2d, DoubleOrient3d, DoubleInCircle,
             LimbPreparedPlaneSide, LimbPlaneSide, LimbPlaneSide1, LimbDot, LimbDet4, LimbOrient2, LimbInCircle };
 
@@ -207,6 +207,9 @@ namespace geometry3Sharp.Tests
         static void Orient(Input x, List<long> t) { FixedPoint3[] f = x.F; t.Add(FixedArith.Orient(ref f[0], ref f[1], ref f[2], x.I, x.J)); }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
+        static void OrientCentroid(Input x, List<long> t) { FixedPoint3[] f = x.F; t.Add(FixedArith.OrientCentroid(ref f[0], ref f[1], ref f[2], ref f[3], ref f[4], x.I, x.J)); }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
         static void InCircle(Input x, List<long> t) { FixedPoint3[] f = x.F; t.Add(FixedArith.InCircle(ref f[0], ref f[1], ref f[2], ref f[3], x.I, x.J)); }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -222,6 +225,15 @@ namespace geometry3Sharp.Tests
             FixedPoint3[] f = x.F;
             fixed (ulong* l = x.Dir)
                 t.Add(FixedArith.CompareAlong(ref f[0], ref f[1], new FixedInt(l, x.DirLen[0], x.DirNeg[0]),
+                    new FixedInt(l + 8, x.DirLen[1], x.DirNeg[1]), new FixedInt(l + 16, x.DirLen[2], x.DirNeg[2])));
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void CompareCentroidAlong(Input x, List<long> t)
+        {
+            FixedPoint3[] f = x.F;
+            fixed (ulong* l = x.Dir)
+                t.Add(FixedArith.CompareCentroidAlong(ref f[0], ref f[1], ref f[2], ref f[3], new FixedInt(l, x.DirLen[0], x.DirNeg[0]),
                     new FixedInt(l + 8, x.DirLen[1], x.DirNeg[1]), new FixedInt(l + 16, x.DirLen[2], x.DirNeg[2])));
         }
 

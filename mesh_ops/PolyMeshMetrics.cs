@@ -43,8 +43,8 @@ namespace gs
         {
             var r = new PolyMeshMetrics();
             int nv = mesh.VertexCount;
-            var edgeFaces = new Dictionary<long, int>();       // undirected edge -> number of faces
-            var directed = new HashSet<long>();
+            var edgeFaces = new Dictionary<long, int>(EdgeKeyComparer.Instance);       // undirected edge -> number of faces
+            var directed = new HashSet<long>(EdgeKeyComparer.Instance);
             var corners = new List<double>(); var aspects = new List<double>();
             var used = new bool[nv];
             var vFaces = new List<int>[nv];

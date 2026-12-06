@@ -18,7 +18,7 @@ namespace geometry3Sharp.Tests
     public class PolyhedralGeodesicSliverTests
     {
         // an n x n grid on [0, 1]^2 (z = 0; the centre vertex raised by hc), the edges at the centre vertex split rho from it
-        static DMesh3 Fan(int n, double rho, double hc)
+        internal static DMesh3 Fan(int n, double rho, double hc)
         {
             var m = new DMesh3(); int[,] id = new int[n + 1, n + 1]; int c = n / 2;
             for (int j = 0; j <= n; j++)
@@ -41,6 +41,33 @@ namespace geometry3Sharp.Tests
         static DMesh3 Moved(DMesh3 m, Vector3d axis, double angle, double scale, Vector3d t)
         {
             var R = Matrix3d.AxisAngleD(axis, angle);
+            var r = new DMesh3(m);
+            foreach (int v in r.VertexIndices()) r.SetVertex(v, scale * (R * r.GetVertex(v)) + t);
+            return r;
+        }
+
+        // the rotations of the pinned far-translated planes, stored (#2093, review B1): Matrix3d.AxisAngleD's sin and cos may differ in the last bit
+        // between runtimes (windows-net10, net48), and one ulp of a rotation entry changes the window counts of these planes in 37 of 180 trials;
+        // the entries are AxisAngleD(axis, angle) of each plane's InlineData, as linux net10.0 computed them on 2026-12-06, written as round-trip
+        // literals, so every runtime builds the same mesh bit for bit (the rest of Moved, products and sums, is the same everywhere)
+        static readonly Dictionary<int, double[]> FarPlaneRotation = new Dictionary<int, double[]> {
+            [65] = new double[] { -0.04236738794148637, 0.12605703584897804, 0.9911178679410361, 0.9921173341204383, 0.1224038568521093, 0.026841966498052316, -0.1179330308979204, 0.9844424409485288, -0.13024930204240015 },
+            [22] = new double[] { 0.9087784961937776, 0.31160472541488426, -0.2775322322810284, -0.21045556796776166, 0.9165833328815325, 0.33997565765088056, 0.36031943989624404, -0.2505543633283932, 0.8985501723609876 },
+            [1000] = new double[] { 0.9798077009589239, 0.02186710094742661, 0.19874279619081323, 0.03337649353326726, 0.9621661256321031, -0.27041145753375867, -0.19713670084743692, 0.2715845661709499, 0.9420079323427829 },
+            [1002] = new double[] { 0.5300187750975265, -0.7837097053075354, 0.32385057642513704, 0.8411578733961352, 0.534266735725082, -0.08374059422619586, -0.1073942739060543, 0.3167935493415882, 0.9423949899207602 },
+            [1018] = new double[] { 0.8539551235521726, -0.3413530474206475, 0.3927324075953382, 0.367648155245266, 0.9299228213608108, 0.00885326251176663, -0.3682329166488873, 0.1368270562753825, 0.919610175980707 },
+            [1025] = new double[] { 0.9897978227723758, 0.1284907108519928, -0.06156628346598539, -0.12571707772726617, 0.9909521454689076, 0.047000656998443226, 0.06704838851740583, -0.03878121472205812, 0.9969957527401512 },
+            [1036] = new double[] { 0.4629739137215406, -0.722710713711984, 0.5131709067155642, 0.7904255497544997, 0.5986177671264418, 0.12993929034687704, -0.40110173959814277, 0.3454648942605716, 0.8483934236690405 },
+            [1038] = new double[] { -0.9802734251677057, -0.09160137571834208, 0.1751376597893265, 0.18741680155360918, -0.14942519945289479, 0.9708486247937305, -0.0627610898996329, 0.9845208467752065, 0.1636451889290984 },
+            [2064] = new double[] { 0.701819033056444, 0.38342262031115065, -0.6003641720434765, -0.12078836756395889, 0.8946358964285207, 0.4301590206920822, 0.7020400381039189, -0.22937677967760467, 0.674185492163529 }
+        };
+
+        // x moved by d ulps (d = -1, 0, 1) away from or towards zero along its sign; net48 has no Math.BitIncrement (the entries are nonzero)
+        static double Ulps(double x, int d) => d == 0 ? x : BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + (x > 0 ? d : -d));
+
+        static DMesh3 MovedStored(DMesh3 m, double[] rotation, double scale, Vector3d t)
+        {
+            var R = new Matrix3d(rotation);
             var r = new DMesh3(m);
             foreach (int v in r.VertexIndices()) r.SetVertex(v, scale * (R * r.GetVertex(v)) + t);
             return r;
@@ -80,17 +107,64 @@ namespace geometry3Sharp.Tests
         // whose openings, charged 2 errU, grew xi to the size of the mesh with a sound rule 4 (> 2000 and 780 windows per vertex); the charge of
         // the opening (GEODESICS.md A.7 (e)) keeps them at 15.6 and 18.0, below master's 21.7 and 27.2
         [Theory]
-        [InlineData(65, 19, 0.01132418515222342, 0.5626082961930673, 0.6515882700927421, 0.5088267203403154, 121.67540744025045, 0.23198727057016724, 112.32634197868829, 248.69789178284827, 466.07221684885513, 298)]
-        [InlineData(22, 18, 0.010189041001810246, 0.5823961720363715, 0.6290660237510265, 0.5148695335319952, 329.53691704642813, 0.031412663655304054, 26.108679643981052, 83.98935012422785, 77.27570644102416, 328)]
-        public void FarTranslatedPlane_StaysWithinMastersWindows(int seed, int n, double rho, double ax, double ay, double az, double angle, double scale, double tx, double ty, double tz, int src)
+        //
+        // These are also the planes on which rule 4' (GEODESICS.md A.7) collapses windows: their origins lie within xi, but beyond the
+        // position error, of an edge's line, next to a pseudo-source q that the window reaches. The window and merge counts are pinned, with
+        // MaxDistance infinite (4' allowed: 6318 / 1009 and 6778 / 798) and finite but above every distance (4' not allowed, the same distances:
+        // 6248 / 1000 and 6581 / 771), so that a change of any of 4''s conditions shows in the counts (the mutants of these conditions
+        // survived the shard geodesic-polyhedral-4 before, #1965 (c)); on seed 22 the condition on q is tried 22 times and holds 7 times
+        [InlineData(65, 19, 0.01132418515222342, 0.5626082961930673, 0.6515882700927421, 0.5088267203403154, 121.67540744025045, 0.23198727057016724, 112.32634197868829, 248.69789178284827, 466.07221684885513, 298, 6318, 1009, 6251, 1000)]      // #2228: was 6248 (finite MaxDistance: an emission carries the overshoot bound of its accepted values, 3 more windows)
+        [InlineData(22, 18, 0.010189041001810246, 0.5823961720363715, 0.6290660237510265, 0.5148695335319952, 329.53691704642813, 0.031412663655304054, 26.108679643981052, 83.98935012422785, 77.27570644102416, 328, 6778, 798, 6581, 771)]
+        // planes of a random far-translated sweep (#1965 (c): Random(4), the index first) on which rule 4' is tried most (32 to 95 times)
+        [InlineData(1000, 17, 1.132403023599177E-08, 0.8074104595411955, 0.5897409439312351, 0.017145520539531764, 19.611367685539353, 1.2438315515065717, 448.9154845703931, 472.4165547976347, 748.7088482588106, 78, 5954, 683, 5401, 631)]
+        [InlineData(1002, 16, 2.62995129610214E-05, 0.23176690564420696, 0.24953748922866725, 0.9402207947698039, 59.77876366105804, 0.9015758184271385, 302.54831272296065, 663.835540722979, 506.9544736793984, 267, 5310, 680, 4385, 580)]
+        [InlineData(1018, 15, 0.0022596446874074373, 0.12212217153981894, 0.7261700628713276, 0.6765820090778732, 31.59812725689175, 1.6070376815132899, 172.78770598247075, 575.2160817269311, 743.2284065257891, 215, 4512, 556, 4144, 543)]
+        [InlineData(1025, 16, 6.228916291193492E-07, 0.28831699647586617, 0.43228009817507584, 0.8544046033729465, 351.4447456558443, 0.26005559611664203, 173.03887762736477, 729.3458318940111, 236.82688746453584, 92, 3698, 459, 3536, 451)]
+        [InlineData(1036, 10, 2.245947943009429E-05, 0.12101446114646669, 0.5133506628702561, 0.8496037883178836, 62.93554497088098, 1.273566965394626, 351.5712741536886, 889.0751772043645, 894.8357458667996, 69, 1150, 135, 1036, 137)]
+        [InlineData(1038, 19, 1.4747908424742375E-08, 0.037261634979590716, 0.6483581370329685, 0.7604231037401389, 169.4284967004454, 3.136974782074103, 60.67030134642045, 761.8551411488351, 772.1469214987694, 116, 9403, 1118, 8977, 1056)]      // #2228: was 8976 (as above, 1 more window)
+        // a plane of a second sweep (Random(1965), index 64) on which a window collapses at the end q of the parent edge that is not P's: it kills
+        // the three ways of mapping q to its parameter wrongly (q == pv forced true, `left ? xc : L` forced to xc, == turned into !=), which change
+        // the counts to 541 / 60 (#1965 (c))
+        [InlineData(2064, 8, 5.717281996193409E-07, 0.4270228642436348, 0.843254264451406, 0.3264563047295618, 309.44373795271093, 1.2906886131294266, 947.8226848634996, 724.7508604660401, 521.3471048145309, 82, 542, 59, 496, 66)]
+        public void FarTranslatedPlane_StaysWithinMastersWindows(int seed, int n, double rho, double ax, double ay, double az, double angle, double scale, double tx, double ty, double tz, int src,
+            long windows, long merges, long windowsFinite, long mergesFinite)
         {
-            DMesh3 m = Moved(Fan(n, rho, 0), new Vector3d(ax, ay, az), angle, scale, new Vector3d(tx, ty, tz));
+            // (the rotation from its stored entries, FarPlaneRotation: the counts are exact only for one mesh; ax .. angle record where it came from)
+            DMesh3 m = MovedStored(Fan(n, rho, 0), FarPlaneRotation[seed], scale, new Vector3d(tx, ty, tz));
             var g = new PolyhedralGeodesicDistance(m);
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             double perVertex = (double)g.Windows / m.VertexCount;
             Assert.True(perVertex <= 24, $"seed {seed}: {perVertex} windows per vertex (measured 15.6 / 18.0, master 21.7 / 27.2)");
             // merged windows may move a distance by up to 2e-12 of the extent (class remarks): measured 1.8e-13 on such planes
             Assert.True(StraightError(m, g, src, out _) <= 1e-11, $"seed {seed}");
+            Assert.Equal((windows, merges), (g.Windows, g.Merges));
+            // a finite MaxDistance above every distance: rule 4' is off, the distances are the same
+            var f = new PolyhedralGeodesicDistance(m) { MaxDistance = 1e9 };
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, f.Compute(new[] { src }));
+            Assert.Equal((windowsFinite, mergesFinite), (f.Windows, f.Merges));
+            foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(f.Distance[v] - g.Distance[v]) <= 1e-11 * m.CachedBounds.MaxDim, $"seed {seed}: vertex {v}");
+        }
+
+        // the pins above hold for one mesh; one ulp of a rotation entry moves the counts (review of #2093: 37 of 180 trials). What must hold for
+        // every such mesh is the result: Ok and the straight distance within the class's bound. So each pinned plane is rebuilt with each of its
+        // nine stored rotation entries moved by -1, 0 or +1 ulp at random, three times, and checked against that bound, not against counts
+        [Fact]
+        public void FarTranslatedPlane_OneUlpOfTheRotation_KeepsTheDistances()
+        {
+            var planes = new (int seed, int n, double rho, double scale, Vector3d t, int src)[] {
+                (65, 19, 0.01132418515222342, 0.23198727057016724, new Vector3d(112.32634197868829, 248.69789178284827, 466.07221684885513), 298),
+                (1038, 19, 1.4747908424742375E-08, 3.136974782074103, new Vector3d(60.67030134642045, 761.8551411488351, 772.1469214987694), 116),
+                (2064, 8, 5.717281996193409E-07, 1.2906886131294266, new Vector3d(947.8226848634996, 724.7508604660401, 521.3471048145309), 82) };
+            var rnd = new Random(2093);
+            foreach (var (seed, n, rho, scale, t, src) in planes)
+                for (int trial = 0; trial < 3; ++trial) {
+                    double[] R = (double[])FarPlaneRotation[seed].Clone();
+                    for (int k = 0; k < 9; ++k) R[k] = Ulps(R[k], rnd.Next(3) - 1);
+                    DMesh3 m = MovedStored(Fan(n, rho, 0), R, scale, t);
+                    var g = new PolyhedralGeodesicDistance(m);
+                    Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
+                    Assert.True(StraightError(m, g, src, out _) <= 1e-11, $"seed {seed}, trial {trial}");
+                }
         }
 
         // a tilted pyramid fan: the source is the apex 3e-8 above a ring 1e-7 wide; master ran into WindowLimit at the default budget

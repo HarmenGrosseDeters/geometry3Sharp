@@ -185,8 +185,11 @@ namespace geometry3Sharp.Tests
                 }
                 finally { stop.Set(); noise.Join(); }
             }
-            // (bounded: twice the size in distinct angles; the slack of 64 is for the few keys another test's thread adds)
-            for (int i = 0; i < 2 * SlopeSpec.TanCacheSize; ++i) SlopeSpec.TanLowerBound(20 + i * 1e-4);
+            // (bounded: the size and 128 more in distinct angles, so a cache that is never cleared holds at least 64 keys more than the bound
+            // allows; the slack of 64 is for the few keys another test's thread adds. Angles of few mantissa bits, i / 8192 above 20, are cheaper
+            // to bound exactly than i * 1e-4 above it; twice the size of those took 2.5 s alone, #1928)
+            // (in parallel: the cache is a ConcurrentDictionary, and a clear that races an insert leaves at most a few keys more than the bound)
+            System.Threading.Tasks.Parallel.For(0, SlopeSpec.TanCacheSize + 128, i => { SlopeSpec.TanLowerBound(20 + i / 8192.0); });
             Assert.InRange(SlopeSpec.TanCacheCount, 1, SlopeSpec.TanCacheSize + 64);
             Assert.Equal(t30, SlopeSpec.TanLowerBound(30));
         }

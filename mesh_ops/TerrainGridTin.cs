@@ -232,7 +232,7 @@ namespace gs
                 ConstrainedTriangulation2Result r = new QualityMesh2 { MinAngle = 0, ResolveCrossings = true }.Compute(input);
                 if (r.Mesh == null) return Fail(TerrainGridTinStatus.MesherFailed, r.Status + " " + r.FailureDetail);
                 ConstrainedMesh2 m = r.Mesh;
-                var edgeSeg = new Dictionary<long, int>();
+                var edgeSeg = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 foreach (Mesh2Subsegment ss in m.Subsegments)
                     if (ss.Markers != null && ss.Markers.Length > 0) edgeSeg[Key(ss.A, ss.B)] = ss.Markers[0] - 1;      // (overlapping sources: any one is split)
                     else if (ss.Marker > 0) edgeSeg[Key(ss.A, ss.B)] = ss.Marker - 1;
@@ -412,7 +412,7 @@ namespace gs
                 if (!double.IsNaN(ptsZ[i]) && !posZ.ContainsKey((pts[i].x, pts[i].y))) posZ[(pts[i].x, pts[i].y)] = ptsZ[i];
             vz = new double[m.Vertices.Count];
             for (int v = 0; v < vz.Length; ++v) vz[v] = posZ.TryGetValue((m.Vertices[v].x, m.Vertices[v].y), out double z) ? z : double.NaN;
-            fixedEdges = new HashSet<long>();
+            fixedEdges = new HashSet<long>(EdgeKeyComparer.Instance);
             var best = new int[vz.Length];
             for (int v = 0; v < best.Length; ++v) best[v] = int.MaxValue;
             foreach (Mesh2Subsegment ss in m.Subsegments) {
@@ -599,7 +599,7 @@ namespace gs
             }
             double nm = 0, sm = 0;
             var locals = new List<double[]>();
-            var none = new Dictionary<long, int>(); var empty = new HashSet<int>(); var sel = new bool[(long)grid.NX * grid.NY];
+            var none = new Dictionary<long, int>(EdgeKeyComparer.Instance); var empty = new HashSet<int>(); var sel = new bool[(long)grid.NX * grid.NY];
             gParallel.ForRange(tris.Length, () => { var l = new double[2]; lock (locals) locals.Add(l); return l; }, (k, loc) => {
                 Index3i tv = tin.GetTriangle(tris[k]);
                 Vector3d p0 = tin.GetVertex(tv.a), p1 = tin.GetVertex(tv.b), p2 = tin.GetVertex(tv.c);

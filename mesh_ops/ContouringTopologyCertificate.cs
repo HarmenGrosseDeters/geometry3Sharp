@@ -817,7 +817,7 @@ namespace g3
                 if (inside) chi += kv.Value.Count;
             }
             // the pieces and their components
-            var piece = new Dictionary<long, int>();
+            var piece = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             int np = 0;
             long NT = triMark.Length;
             for (int i = 0; i < n; ++i) foreach (int t in Tc[i]) piece[i * NT + t] = np++;

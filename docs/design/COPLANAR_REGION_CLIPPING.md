@@ -1065,3 +1065,9 @@ fresh PR off `master` only after this `#2052` revision is re-checked and merged,
    - Update `docs/sources/` with Devillers–Pion–Teillaud 2002 (N2; Seidel 1991 and de Berg et al. Ch. 6 added in Commit 1 `#2065`).
    - Independent exact-code review (`docs/REVIEW_CHECKLIST.md`, `tools/review_triggers.py`), full local CI, and incremental mutation gate on
      `coplanar-plane`, `arrangement-1..4`, and `boolean-1..9`.
+
+**Commit 4 status (2026-12-05, owner approved default ON):**
+- Flipped `ExactMeshArrangement.LinearCoplanarPairs`, `ExactMeshBoolean.ArrangementLinearCoplanarPairs`, and `ExactMeshPartition.ArrangementLinearCoplanarPairs` to default `true` on top of `#2171` (parallel Stage 5 passes) and `#2175` (triangulation scratch pooling).
+- Audited legacy pair-count, prefilter, and bucket-overflow tests across `geometry3Sharp.Tests` and `g3cli.Tests`. Four legacy-assumption test files pin `false` explicitly: `ExactArrangementCoplanarOrderTests.cs`, `ExactCoplanarPreDecisionTests.cs`, `ExactMeshArrangementRegionTests.cs`, and `TriTriPrefilterTests.cs`.
+- Default-ON measurements on 2 cores are recorded in [benchmarks/Stage5CoplanarBenchmark/README.md](../../benchmarks/Stage5CoplanarBenchmark/README.md) (Case S ring 961: `15,056 -> 1,464 ms`, `x0.10`; Case R ring 961: `7,516 -> 813 ms`, `x0.11`; crossing spheres `n = 120`: `1,233 -> 1,249 ms`, `x1.01`; all 256-bit SHA-256 hashes identical).
+- Added the small-pair fallback (`ExactMeshArrangement.SmallProxyPairExpand = 512`, keyed on `PlaneMeshTriCount` so multi-component planes never half-expand/half-walk): non-coplanar Proxy×Proxy pairs with `PlaneMeshTriCount` product `<= 512` expand directly through leaf `handle_pair`, reducing `K = 22` touching-box `pairs` from `759 -> 491 ms` (overall `x1.24` on 2 cores, `x1.13` serial) while leaving ring cases untouched.

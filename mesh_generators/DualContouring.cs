@@ -2735,7 +2735,8 @@ namespace g3
             // the diagonal whose two triangles' normals agree best; a split with a degenerate triangle (eg three vertices on a
             // crease line, #800) loses against one without: its normal is rounding noise, and the triangle has no area. With both
             // splits degenerate (or neither) the agreement decides, as before
-            bool degA = degenerate(p0, p1, p2) || degenerate(p0, p2, p3), degB = degenerate(p1, p2, p3) || degenerate(p1, p3, p0);
+            bool degA = degenerate(p0, p1, p2) || degenerate(p0, p2, p3) || below_floor(p0, p1, p2) || below_floor(p0, p2, p3),
+                degB = degenerate(p1, p2, p3) || degenerate(p1, p3, p0) || below_floor(p1, p2, p3) || below_floor(p1, p3, p0);
             // (ExactHermite = false keeps MathUtil.Normal, whose edge vectors below 2.2e-16 are zero: its output from before 2026-11)
             double splitA = ExactHermite ? triangle_normal(p0, p1, p2).Dot(triangle_normal(p0, p2, p3)) : MathUtil.Normal(p0, p1, p2).Dot(MathUtil.Normal(p0, p2, p3));
             double splitB = ExactHermite ? triangle_normal(p1, p2, p3).Dot(triangle_normal(p1, p3, p0)) : MathUtil.Normal(p1, p2, p3).Dot(MathUtil.Normal(p1, p3, p0));
@@ -2750,6 +2751,18 @@ namespace g3
             NonManifoldTriangles += 2;
             return false;
         }
+        /// <summary>
+        /// (internal, default 0 = off: the output of every other caller is unchanged) an absolute area: a triangle of a quad split below it counts as
+        /// degenerate in the choice of the diagonal, like a split with three vertices on a line (the split without such a triangle is taken; with both
+        /// splits degenerate, or neither, the agreement of the normals decides as before). The test above is relative to the triangle's own longest
+        /// edge, so it takes a cell-sized sliver of aspect 1e-11 in a large box as fine, which a check relative to the box (MeshRobustRepair.NotCleanReason:
+        /// area below 1e-12 of the squared box diagonal) calls degenerate; MeshOffset sets it to that threshold of its grid (#2211).
+        /// </summary>
+        internal double AreaFloor;
+        bool below_floor(Vector3d a, Vector3d b, Vector3d c) { return BelowFloor(AreaFloor, a, b, c); }
+        /// <summary> (tests) the triangle's area (half the length of the cross product) is below floor; floor 0 is off </summary>
+        internal static bool BelowFloor(double floor, Vector3d a, Vector3d b, Vector3d c) { return floor > 0 && 0.5 * (b - a).Cross(c - a).Length < floor; }
+
         // area below 1e-12 times the squared longest edge (relative, so scale-free; the threshold of NotCleanReason, which is
         // relative to the bounding box, is coarser for every triangle smaller than the box)
         internal static bool degenerate(Vector3d a, Vector3d b, Vector3d c)

@@ -1344,6 +1344,9 @@ namespace g3
             return false;
         }
 
+        /// <summary> tests: false switches the box and half-plane prefilters of ear_clip off (the plain loop over all points) </summary>
+        internal bool EarPrefilter = true;
+
         /// <summary> orient() calls of ear_clip made because the floating-point filter left the sign open (for tests: the exact calls the filter saves) </summary>
         internal long EarExactOrients;
         /// <summary> points x that ear_clip tested against a triangle </summary>
@@ -1378,6 +1381,56 @@ namespace g3
             return true;
         }
 
+        // the box of a point in the coordinates (i, j): its approximation widened by its error and by a relative margin that covers the
+        // roundings of the widening (2^-50 of the largest magnitude involved). A coordinate that is not finite gives the whole line, so
+        // that the point is never skipped
+        [MethodImpl(JitHints.Optimize)]
+        void point_box(int x, int i, int j, out double loI, out double hiI, out double loJ, out double hiJ)
+        {
+            Vector3d a = arr.Approx(x);
+            double e = arr.ApproxError(x);
+            box_axis(a[i], e, out loI, out hiI);
+            box_axis(a[j], e, out loJ, out hiJ);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        internal static void box_axis(double v, double e, out double lo, out double hi)
+        {
+            double w = (v < 0 ? -v : v) + e;
+            double margin = w * 8.8817841970012523e-16 + 1e-300;     // 2^-50 w
+            if (!(w <= double.MaxValue / 4) || !(e >= 0)) {
+                lo = double.NegativeInfinity; hi = double.PositiveInfinity;
+                return;
+            }
+            lo = v - e - margin;
+            hi = v + e + margin;
+        }
+
+        // true if the floating-point filter shows that the point j lies strictly on the outer side of one of the edges (a, b), (b, c),
+        // (c, a) of the counter-clockwise ear triangle: the same decision as the first stage of in_closed_triangle (EdgeSign: the same
+        // orient2d_approx, the same bounds), from local copies of the approximations. sgn is the product of the group's sign and the
+        // plane's, so that a negative filtered sign (the point is outside) is a negative product. False where the filter does not decide
+        // or an error bound is not a number
+        [MethodImpl(JitHints.Optimize)]
+        internal static bool outside_by_filter(Vector3d[] ap, double[] er, int ia, int ib, int ic, int jx, int axI, int axJ, int sgn)
+        {
+            double ex = er[jx];
+            for (int edge = 0; edge < 3; ++edge) {
+                int u = edge == 0 ? ia : (edge == 1 ? ib : ic);
+                int w = edge == 0 ? ib : (edge == 1 ? ic : ia);
+                double e = er[u];
+                if (!(e >= 0) || !(er[w] >= 0) || !(ex >= 0))
+                    return false;
+                if (er[w] > e) e = er[w];
+                if (ex > e) e = ex;
+                double err;
+                double fdet = ExactMeshArrangement.orient2d_approx(ap[u], ap[w], ap[jx], axI, axJ, e, out err);
+                if (fdet > err) { if (sgn < 0) return true; }
+                else if (-fdet > err) { if (sgn > 0) return true; }
+            }
+            return false;
+        }
+
         // triangulates a simple counter-clockwise polygon (no repeated vertices) without new vertices
         [MethodImpl(JitHints.Optimize)]
         internal bool ear_clip(int g, List<int> poly, List<Index3i> add)
@@ -1389,18 +1442,50 @@ namespace g3
         bool ear_clip(int g, List<int> poly, List<Index3i> add, ref long earTests, ref long earExactOrients)
         {
             var p = new List<int>(poly);
+            // the boxes of the points (their approximations widened by their errors, in the projection of the group's plane): a point whose
+            // box is disjoint from the box of an ear's three corners lies outside the closed triangle, so the closed-triangle test would
+            // say false; it is not run for it. The ear chosen is the same, only the tests that cannot say true are saved (#2257: a
+            // polygon of m points cost m tests per ear, and the polygons grow with the size of the flat region)
+            double[] loI = null, hiI = null, loJ = null, hiJ = null;
+            Vector3d[] apx = null;
+            double[] apxErr = null;
+            int axI = 0, axJ = 0;
+            if (EarPrefilter && arr.DisableFilters == false && p.Count > 8) {
+                axI = (groupTri[g].Axis + 1) % 3; axJ = (groupTri[g].Axis + 2) % 3;
+                loI = new double[p.Count]; hiI = new double[p.Count]; loJ = new double[p.Count]; hiJ = new double[p.Count];
+                apx = new Vector3d[p.Count]; apxErr = new double[p.Count];
+                for (int k = 0; k < p.Count; ++k) {
+                    point_box(p[k], axI, axJ, out loI[k], out hiI[k], out loJ[k], out hiJ[k]);
+                    apx[k] = arr.Approx(p[k]); apxErr[k] = arr.ApproxError(p[k]);
+                }
+            }
             while (p.Count > 3) {
                 int n = p.Count;
                 bool found = false;
                 for (int i = 0; i < n && found == false; ++i) {
-                    int a = p[(i + n - 1) % n], b = p[i], c = p[(i + 1) % n];
+                    int ia = (i + n - 1) % n, ic = (i + 1) % n;
+                    int a = p[ia], b = p[i], c = p[ic];
                     if (orient(g, a, b, c) <= 0)
                         continue;
                     bool empty = true;
                     var filter = arr.BeginTriangleFilter(groupTri[g], a, b, c);
+                    double minI = 0, maxI = 0, minJ = 0, maxJ = 0;
+                    int sgn = groupSign[g] * groupTri[g].Sign;
+                    if (loI != null) {
+                        // (no NaN: the bounds are finite or infinite, see box_axis)
+                        minI = loI[ia]; if (loI[i] < minI) minI = loI[i]; if (loI[ic] < minI) minI = loI[ic];
+                        maxI = hiI[ia]; if (hiI[i] > maxI) maxI = hiI[i]; if (hiI[ic] > maxI) maxI = hiI[ic];
+                        minJ = loJ[ia]; if (loJ[i] < minJ) minJ = loJ[i]; if (loJ[ic] < minJ) minJ = loJ[ic];
+                        maxJ = hiJ[ia]; if (hiJ[i] > maxJ) maxJ = hiJ[i]; if (hiJ[ic] > maxJ) maxJ = hiJ[ic];
+                    }
                     for (int j = 0; j < n && empty; ++j) {
                         int x = p[j];
                         if (x == a || x == b || x == c)
+                            continue;
+                        // (the boxes are !(<) and !(>) tests: a NaN bound never skips a point)
+                        if (loI != null && (hiI[j] < minI || loI[j] > maxI || hiJ[j] < minJ || loJ[j] > maxJ))
+                            continue;
+                        if (loI != null && outside_by_filter(apx, apxErr, ia, i, ic, j, axI, axJ, sgn))
                             continue;
                         if (in_closed_triangle(g, a, b, c, x, ref filter, ref earTests, ref earExactOrients))
                             empty = false;
@@ -1409,6 +1494,12 @@ namespace g3
                         continue;
                     add.Add(new Index3i(a, b, c));
                     p.RemoveAt(i);
+                    if (loI != null) {
+                        // (the boxes follow the points)
+                        Array.Copy(loI, i + 1, loI, i, n - 1 - i); Array.Copy(hiI, i + 1, hiI, i, n - 1 - i);
+                        Array.Copy(loJ, i + 1, loJ, i, n - 1 - i); Array.Copy(hiJ, i + 1, hiJ, i, n - 1 - i);
+                        Array.Copy(apx, i + 1, apx, i, n - 1 - i); Array.Copy(apxErr, i + 1, apxErr, i, n - 1 - i);
+                    }
                     found = true;
                 }
                 if (found == false)
