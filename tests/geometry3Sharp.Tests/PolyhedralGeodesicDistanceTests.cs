@@ -281,7 +281,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WindowLimit_EndsBeforeMemoryGrowsPastTheBound()
         {
-            // the bound of the class docs: at most 128 bytes x (MaxWindows + 2 x the largest valence) + 89 bytes per vertex (+ result arrays + 80 transient bytes/edge for precomputed side frames, released on return)
+            // the bound of the class docs: at most 128 bytes x (MaxWindows + 2 x the largest valence) + 97 bytes per vertex (+ result arrays + 80 transient bytes/edge for precomputed side frames, released on return)
             int n = 41; var m = Grid(1, n, (x, y) => 0); int c = (n / 2) * n + n / 2;
             long limit = 2000; var g = new PolyhedralGeodesicDistance(m) { MaxWindows = limit };
             int valence = m.VertexIndices().Max(v => m.GetVtxEdgeCount(v));
@@ -293,7 +293,7 @@ namespace geometry3Sharp.Tests
             // the values that are final at the stop are kept (GEODESICS.md A.11), the others NaN
             foreach (int v in m.VertexIndices()) Assert.True(double.IsNaN(g.Distance[v]) ? g.NearestSource[v] == -1 : g.Distance[v] == full.Distance[v], $"vertex {v}");
             Assert.True(g.Windows <= limit + 2 * valence, $"windows {g.Windows}");
-            long bound = 128L * (limit + 2 * valence) + 89L * m.MaxVertexID + 40L * m.MaxVertexID + 96L * m.MaxEdgeID + (4L << 20);
+            long bound = 128L * (limit + 2 * valence) + 97L * m.MaxVertexID + 40L * m.MaxVertexID + 96L * m.MaxEdgeID + (4L << 20);
             Assert.True(used <= bound, $"allocated {used} bytes, bound {bound}");
         }
 

@@ -701,8 +701,8 @@ platform and 2^k scalings give the same bits away from overflow and the subnorma
   the queue is bounded by the windows); the heap's array may double (24-byte entries, up to twice the entries). The windows live
   in chunks of min(65536, `MaxWindows` + 2 x the largest valence) structs, so nothing is copied when the store grows and a
   small `MaxWindows` allocates a small chunk. The bound stated in the class docs: at most **128 bytes** (120 before #1792) x (`MaxWindows` + 2 x the
-  largest valence) (64 + 4 + 2 x 24) plus about **89 bytes per vertex** (33 for the per-vertex data: `Distance`, the estimate
-  U and the error xi_u of the vertex test, the kind, the root; 32 for the record of `TracePath` (A.8); and 24 for the heads of the edge side lists, an array by edge
+  largest valence) (64 + 4 + 2 x 24) plus about **97 bytes per vertex** (41 for the per-vertex data: `Distance`, the estimate
+  U and the error xi_u of the vertex test, the overshoot bound cov of #2228, the kind, the root; 32 for the record of `TracePath` (A.8); and 24 for the heads of the edge side lists, an array by edge
   id, no `Dictionary`), plus **80 transient bytes per edge** for precomputed side frames during `Compute` that are released before it returns (A.9). A window's state (pending, propagated, dead) is the sign bit of its side index. The test runs
   single-threaded: it allocates a mesh with a small `MaxWindows`, checks `WindowLimit` and NaN arrays,
   `Windows <= MaxWindows + 2 x max valence` (one step creates at most two children or one emission), and the allocated bytes
@@ -1192,8 +1192,10 @@ vertex; the sign bit of the side index is the pending, propagated, dead flag; th
 
 - **Coverage C:** for the shortest path gamma to a vertex v there is a window on gamma's chain whose outer interval contains gamma's
   crossing and whose function f_w(x) = sigma + |x - (sx, sy)| at the crossing is at most d(v) + xi_w.
-  **Known gap (#2228, 2026-12-06):** C does not hold as the code stands: `Emit` gives its windows the xi of the vertex's last accepted value,
-  which can be smaller than the covering one, so a window can overshoot d by more than its xi, also in an `Ok` run (A.11, "Known gap").
+  **The overshoot bound at a pseudo-source (#2228) and the gap left (#2244).** C's hand-off at a pseudo-source q needs q's emission to carry a bound
+  of dist[q] - d(q): the covering candidate's xi, not that of the value accepted last. #2228 tracks it along the accepted values (amendment below).
+  **Known gap (#2244):** a covering candidate that arrives after a lower, non-covering value was accepted, and is rejected, is not tracked, so C
+  does not hold in that case, also in an `Ok` run (A.11, "Known gap").
 - **Realisability R:** for every window w and every x in its outer interval, f_w(x) >= d(x) - xi_w, where d(x) is the polyhedral distance
   of the point x of the edge. `Distance[v]` is the minimum of f_w at v over the windows that reach v, so R is what keeps it from
   undercutting d, and C is what keeps it from overshooting. "Opening an interval only adds windows" is not enough here
@@ -1491,6 +1493,27 @@ the emission are realised; is the case "origin on the line of the edge, beyond t
 the path to the end vertex? (3) The cap on xi at a merge, set against the tested tolerance, and the dependence of delta on the
 measured distribution.
 
+**Amendment of 2026-12-06 (#2228): the overshoot bound of the accepted values.** C hands the cover on at a pseudo-source q through q's emission,
+whose windows start at Sigma = dist[q]. On gamma, f at the next crossing is dist[q] + |q x| (plus the placement charge pe), so C needs the emission's xi
+to bound dist[q] - d(q). Before #2228 it carried xiV[q], the xi of the value accepted last: R's bound of the undercut d(q) - dist[q], not of the
+overshoot.
+- *The bound.* If the covering candidate k (d_k <= d(q) + xi_k) was accepted and later values only lowered dist[q], then dist[q] - d(q) <= xi_k -
+  (d_k - dist[q]). `SetDist` keeps cov[q] with the accept rule cov = max(xi, cov - (distOld - d)), and cov = xi for the first value: each accepted value
+  either is the covering one (cov >= its xi) or lowers dist by distOld - d, which the covering bound loses. cov >= xiV holds throughout.
+- *Rounding (GX cross-review of #2228).* The update is computed with directed rounding: drop = Down(fl(distOld - d)), the next double below the
+  rounded difference, which lies at or below the exact difference since round-to-nearest errs by at most half the gap on its side; then
+  t = Up(fl(c - drop)) >= c - drop >= the exact c - (distOld - d). A bound rounded with a relative factor or a cEps term is not enough when the
+  values are more than 2x apart: GX's counter-examples (c = 3, distOld = 4, d = 1 + 2^-52; c = 999 and 999 - 2^-45, distOld = 1000, d = 1 + 2^-44)
+  are unit tests of `CoverAfterAccept`. The first value (distOld = +inf) gives cov = xi.
+- *Emit.* The emission carries xe = max(xiV[q], cov[q]): its windows have Xi = xe + pe + PinSlack cEps, and its edge steps xi = xe + cEps. R needs
+  xiV (the undercut), C needs cov (the overshoot), and one Xi serves both.
+- *Cost.* None measured: every pinned window and merge count is unchanged (the PR of #2228). An overwrite case (a lower, non-covering value after
+  the covering one) is rare.
+- *Not covered (#2244).* The covering candidate is rejected because a lower, non-covering value came first. Its xi - (d - dist) would bound the
+  overshoot too, but tracking it (the "reject rule", with re-emission when the bound rises after q emitted) costs about 45 % more windows on the
+  sliver families, and `WindowLimit` on one of them: near-tied rejected candidates with a large xi raise the bound though they do not cover. #2244
+  holds the measurements and the idea of a tighter cover test.
+
 ### A.8 Exact paths: `TracePath` (2026-11-19, issue #1; for review)
 
 **Claim.** From the run of A.7 the shortest path from the nearest source to a vertex, or to a point in a triangle, is a polyline on the surface whose
@@ -1722,13 +1745,15 @@ The status stays `WindowLimit`.
 bounds an `Ok` run gives v; v's value can still fall later, within them, so a kept value is not claimed to be the complete run's value. On the
 tested families it is, bit for bit (below).
 
-*Known gap: A.7's C does not hold yet (#2228).* The proof uses C as A.7 states it, and C currently has a gap, found by the Gemini cross-review of
-#2219: `Emit` gives its windows the xi of the vertex's last accepted value, which can be smaller than the covering one, so emitted windows can
-overshoot d by more than their Xi, and the overshoot grows along a chain of pseudo-sources (verified: a 220-stage chain off by 3.4 times the
-largest xi of the run). So until #2228 is fixed, the upper bound dist[v] <= d(v) + xi_c does not hold, neither for an `Ok` run nor for a kept
-value. What holds without C is R, the lower bound; the upper bound and the frontier argument (3, 4) both rest on C. The rest of this
-section proves the claim from C; it becomes a guarantee when #2228 restores C. Measured, every kept value on the tested families is the
-complete run's, bit for bit (below).
+*Known gap: A.7's C does not hold in one case yet (#2244).* The proof uses C as A.7 states it. #2228 made `Emit` carry the overshoot bound of
+the accepted values (A.7, amendment of 2026-12-06), which closes the case of the Gemini cross-review of #2219 where a lower, non-covering value
+replaces the covering one. It leaves open the case where the covering candidate arrives after a lower value and is rejected (#2244). There an
+emitted window can overshoot d by more than its Xi, and the overshoot can grow along a chain of pseudo-sources. So where that case occurs, the upper
+bound dist[v] <= d(v) + xi_c does not hold, neither for an `Ok` run nor for a kept value. What holds without C is R, the lower bound; the upper bound
+and the frontier argument (3, 4) both rest on C. Measured, every kept value on the tested families is the complete run's, bit for bit (below).
+X also takes the largest cov (#2228): (4) uses cov, the overshoot bound of the accepted values. cov exceeds the xi of the candidates and windows
+already in X only by its directed rounding, a few ulps after a tie, and a stop at `WindowLimit` always has windows whose xi dominate; no stop found
+separates the term, so its mutant survives, and `StopMaxXi_TakesEveryCov` checks the invariant X >= cov.
 
 *What the terms buy.* Without xiV[v] + X the test (dist[v] (1 + 8 Eps) < K) would still give dist[v] < d(v) + xi_F for the frontier item F, but
 xi_F can be any pending window's, eg a grazing window's of the size of the mesh. The terms prove the stronger statement that no frontier item is
