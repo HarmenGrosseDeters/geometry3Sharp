@@ -202,6 +202,12 @@ static class Program
         return 0;
     }
 
+    static double MinAngle(Vector3d a, Vector3d b, Vector3d c)
+    {
+        TriangleQualityStatistics.Measure(a, b, c, out double minA, out double maxA, out double _, out double _, out double _);
+        return minA;
+    }
+
     static bool SameVertex(DMesh3 input, DMesh3 m, int v) => input.IsVertex(v) && input.GetVertex(v) == m.GetVertex(v);
 
     static int Attribute(string[] a)
@@ -228,7 +234,8 @@ static class Program
         mins.Sort();
         // the triangles below 5 degrees that are left: how many touch a constrained edge or vertex (the boundary loops and the crease curves of
         // PreserveBoundaryAndFeatures: no flip, collapse or move of those), how many are triangles of the input itself
-        int sEdge = 0, sVertex = 0, sNone = 0, sOriginal = 0, cCap = 0, cCapLong = 0, cNeedle = 0, cNeedleLong = 0, cNeedleShort = 0;
+        int sEdge = 0, sVertex = 0, sNone = 0, sOriginal = 0, cCap = 0, cCapLong = 0, cNeedle = 0, cNeedleLong = 0, cNeedleShort = 0, hFix = 0, hImprove = 0, hNone = 0, hSplitDue = 0, hCollapseDue = 0;
+        double target = MeanEdge(input) * factor;
         MeshConstraints cons = r.Constraints;
         foreach (int t in m.TriangleIndices()) {
             Vector3d p = Vector3d.Zero, q = Vector3d.Zero, w = Vector3d.Zero;
@@ -247,6 +254,31 @@ static class Program
                 if (len > longL) { longL = len; longE = ed; }
                 if (len < shortL) { shortL = len; shortE = ed; }
             }
+            // headroom: would a flip of one of its unconstrained interior edges raise the smaller minimum angle of the pair (hImprove) or lift it to 5 degrees (hFix)?
+            // and is an edge of it longer than the split length (1.33 x target) or shorter than the collapse length (0.66 x target): an operation that is due
+            {
+                bool fix = false, improve = false;
+                foreach (int ed in new[] { te.a, te.b, te.c }) {
+                    if (cons != null && cons.HasEdgeConstraint(ed)) continue;
+                    Index2i et = m.GetEdgeT(ed);
+                    if (et.b == DMesh3.InvalidID) continue;
+                    Index2i ev = m.GetEdgeV(ed);
+                    int c1 = IndexUtil.find_tri_other_vtx(ev.a, ev.b, m.GetTriangle(et.a)), c2 = IndexUtil.find_tri_other_vtx(ev.a, ev.b, m.GetTriangle(et.b));
+                    Vector3d A = m.GetVertex(ev.a), B = m.GetVertex(ev.b), C1 = m.GetVertex(c1), C2 = m.GetVertex(c2);
+                    double before = Math.Min(MinAngle(A, B, C1), MinAngle(A, B, C2));
+                    Vector3d n1 = (B - A).Cross(C1 - A), n2 = (B - A).Cross(C2 - A);
+                    // the flipped pair (C1, C2, A) and (C1, C2, B): both must keep the side of the old normals (no inversion)
+                    Vector3d f1 = (C2 - C1).Cross(A - C1), f2 = (C2 - C1).Cross(B - C1);
+                    bool valid = (f1.Dot(n1) > 0 && f2.Dot(n1) < 0) || (f1.Dot(n1) < 0 && f2.Dot(n1) > 0);
+                    if (!valid) continue;
+                    double after = Math.Min(MinAngle(C1, C2, A), MinAngle(C1, C2, B));
+                    if (after > before) improve = true;
+                    if (after >= 5 && before < 5) fix = true;
+                }
+                if (fix) ++hFix; else if (improve) ++hImprove; else ++hNone;
+                if (longL > 1.33 * target) ++hSplitDue;
+                if (shortL < 0.66 * target) ++hCollapseDue;
+            }
             if (maxA > 170) { ++cCap; if (cons != null && cons.HasEdgeConstraint(longE)) ++cCapLong; }
             else { ++cNeedle; if (cons != null && cons.HasEdgeConstraint(longE)) ++cNeedleLong; if (cons != null && cons.HasEdgeConstraint(shortE)) ++cNeedleShort; }
             // inherited: the triangle is a triangle of the input (DMesh3 reuses freed ids, so an id below the input's range proves nothing: the vertices must
@@ -257,7 +289,7 @@ static class Program
         Console.WriteLine("{\"variant\":\"" + variant + "\",\"factor\":" + D(factor) + ",\"in_triangles\":" + input.TriangleCount + ",\"triangles\":" + m.TriangleCount
             + ",\"in_below5\":" + Below(input, 5) + ",\"ops\":" + L(r.AfterOps) + ",\"smooth\":" + L(r.AfterSmooth) + ",\"project\":" + L(r.AfterProject)
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
-            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort
+            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue
             + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + "}");
         return 0;
     }
