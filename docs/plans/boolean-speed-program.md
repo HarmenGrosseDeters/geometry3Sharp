@@ -168,3 +168,25 @@ Checked papers and public documentation only (no GPL code, no Triangle / Triangl
 1. **Track order (owner 2026-12-01):** **Phase 0 (including `102375` box-tree diagnosis) → Track 1 (`#1630` `4B-1`, after `#2017` merges) → Track 2 (`#1047` / HP 8, if Phase 0 shows `42327` still near/above 20 s) → Track 3 (Serial Tail as one combined ≥ 10 % lever, else dropped).**
 2. **Track 1 (`#1630` `4B-1`) output contract (owner 2026-12-01):** **Bit-identical to current `RegionClipping = true` by default.** Only if the 3+ layer conformity proof shows bit-identity forces `O(n²)` work again does a triangulation change return to the owner as a separate decision with measured numbers (gain vs changed pins/hashes), verified by exact bidirectional empty difference and the certifying checker.
 3. **`#1047` fallback policy (owner 2026-12-01):** **Keep as a documented tail with diagnosis first** if bit-identical levers do not bring `42327` safely below 20 s. Changing the RC4a rounding pair-test budget is **not** planned as a fallback in this track (any budget change would be a separate measurement of cleanliness vs cost and a separate owner decision).
+
+## 7. End-to-End Targets and General-Position Rounding (Owner 2026-12-06)
+
+The tracks above keep their local targets. On top of them the program now has end-to-end targets against the reference
+tools, measured by a fresh `thingi-pairs` run on GitHub-hosted runners (`.github/workflows/thingi-pairs.yml`, the 1000
+pairs, the size class, Manifold and the CGAL EPECK sample as black boxes) once Stage 5 has landed (#2188, #2185, #2202).
+The coordinator dispatches it; the same pairs also run rotated and translated to a UTM frame.
+
+| Measure | Target | Last run (2026-11-19, BooleanComparison README) |
+|---|---|---|
+| Clean or volume-consistent empty results | 100 % (no regression) | 100 % |
+| Median per operation, 1000 pairs | <= 2x Manifold | 121 ms against 34 ms (3.5x) |
+| Median per operation, CGAL sample | <= CGAL EPECK | about 2.9x |
+| Size class (100k-1M) | no operation above 20 s; p90 <= 2 s | p90 3.0 s, max 23.4 s |
+| Rotated / UTM-frame inputs | <= 2x the time of the same pairs untransformed | rounding 1-69 % of a boolean on 33 rotated operations, median 23 % (2026-11-12, after #327, before a further -32 %; [hotspots](../roadmap/hotspots.md)); a fresh rotated/UTM `thingi-pairs` baseline comes first |
+| Parallel scaling | >= 3x on 8 cores, bit-identical to serial | |
+
+The rounding cost in general position (rotated and UTM-frame inputs; [ROUNDING_COST_2026-11.md](../research/ROUNDING_COST_2026-11.md),
+[plan](repair-rounding-cost-levers.md)) is a track of its own, owned by lane D1 after its open PRs (#2145, #2203, #2205), with
+the same gates (upper bound >= 10 %, bit-identical output, exact-code review). It also serves Repair 2.0 (#2221), whose exact
+resolve meets the same cost.
+
