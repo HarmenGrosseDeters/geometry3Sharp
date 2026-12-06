@@ -12,7 +12,7 @@ design notes.
 |---|---|---|---|
 | Exact Boolean / Meshing: `PolyhedralCutCellMesher` & `PolyhedralMesh3` for conformal multi-material cut-cell meshing | PR #2139 open; work budget fixed, re-review asks for tests of the bit-length caps and weights | Tests, then exact-code merge (owner OK) | #2139 |
 | Exact Boolean: Stage 5 `LinearCoplanarPairs` on by default; lock-free indirect centroids | PRs #2188 and #2185 open (review fixes requested) | Fixes, then exact-code merge (owner OK) | #2188, #2185, #2193 |
-| Exact Boolean: nightly fuzzing of `ToleranceBandBoolean`, the cut-cell mesher and the coupled escalation (#2153 item 6) | Assigned 2026-12-06 | One PR after #2192; the cut-cell mesher once #2139 is merged | #2153 |
+| Exact Boolean: nightly fuzzing of `ToleranceBandBoolean`, the cut-cell mesher and the coupled escalation (#2153 item 6) | `ToleranceBandBoolean` and the coupled escalation: nightly sweeps and PR-tier smoke cases in `MetamorphicNewOpsTests` (2026-12-06) | The cut-cell mesher, once #2139 is merged | #2153 |
 | Offsets: `MeshMiteredOffset` seam-preserving coplanar cleanup (#2080 Option B) | PR #2178 open, under review | Review, merge | #2178, #2080 |
 | Offsets: `MeshMiteredOffset` refuses small offsets (`#2145`) | Diagnosis started 2026-12-06 | Which rounding step refuses, and whether the limit is fundamental; a fix after #2178 | #2145 |
 | Offsets: `MeshOffset` closing of a star prism (`#2127`) | PR #2192: the closing check allows the documented tip loss; guide section | Merge on green CI; adaptive refinement is #2191 | #2192, #2127, #2191 |

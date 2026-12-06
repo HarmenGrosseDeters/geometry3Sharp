@@ -1237,18 +1237,17 @@ next flat vertex is lost (the gate-2 failure on the aligned ridge: 9.75e-3). Rul
 Xi is a distance error that also holds the openings, not a position error. Four changes, each with its bound.
 
 *(P) The position error.* Each window carries P, a bound of |S - S*|: the stored unfolded origin S against the true one S*.
-- **Derived in A.10 (#1965); where this list and A.10 differ, A.10 holds.** The two premises below (a placed vertex within 4 Eps of its coordinates, hence
-  the direction within 4 Eps (|A| + |B|) / len) were not derived and the first is false (`Place` errs by up to 13.9 Eps |c - a|). A.10 gives delta_hop =
-  max(4 cEps, D_u |r| + 24 Eps (|S| + |A| + |B|)), the emission's P = max(cEps, 16 Eps |c|_1), and the collapse's P and Xi charge.
-- Emission: P = cEps (the rounding of `Place`).
-- Child: P_c = P + max(Sy, 0) + delta_hop. These are the clamp of Sy to 0 and the frame change.
-  - delta_hop = max(4 cEps, 8 Eps (|r| (|A| + |B|) / len + |S| + |A| + |B|)), with r = S - A, A and B the child edge's ends in the parent frame, and len its length.
+- **The bounds are derived in A.10 (#1965).** This list stated them from two premises that were not derived: a vertex placed in the parent's frame within
+  4 Eps of its coordinates, hence the direction within 4 Eps (|A| + |B|) / len, with a factor 8 for safety. The first is false (`Place` errs by up to 13.87 Eps
+  |c - a|), so the first version's delta_hop, 8 Eps (|r| (|A| + |B|) / len + |S| + |A| + |B|), and the emission's P = cEps were not proven.
+- Emission: P = max(cEps, 16 Eps (|Sx| + |Sy|)) (the placement of the third vertex, A.10 (5)); its Xi carries the same value.
+- Child: P_c = P + max(Sy, 0) + delta_hop. The clamp term is 0 in fact: every window has Sy <= 0 (A.10 (4)).
+  - delta_hop = max(4 cEps, D_u |r| + 24 Eps (|S| + |A| + |B|)) (A.10 (4)), with r = S - A, A and B the child edge's ends in the parent frame, len its length, and
+    D_u the error of the child's unit direction (A.10 (2)).
   - The code takes the norms as L1 norms (|x| + |y|). They are at least the Euclidean ones, so the bound only grows, and they need no square root.
-  - The unit direction (B - A) / len carries the rounding of A and B (their placement and the difference), up to 4 Eps (|A| + |B|) / len. That turns into an error of |r| times it in the child's coordinates of S.
-  - The differences and the dot and cross products add up to 4 Eps (|S| + |A| + |B|). The factor 8 doubles both.
   - Rule 2 (c) assumed 4 cEps, which is too small for a short child edge next to long ones (a sliver: 1e-7 against 1) and for an origin far beyond the extent (long unfoldings). That value stays the floor.
   - The same delta_hop replaces the 4 cEps of the angle term (delta_hop / Rp) and of the frame margin of the opening charge (8 delta_hop, see the rounding margins of (e)).
-- Along-the-edge child: P = cEps, because its origin is the vertex q, at 0 or len.
+- Along-the-edge child: P = max(cEps, 20 Eps (|A| + |B|)): its origin is the vertex q, at 0 (exact) or at len, which errs by the placement of the edge's ends (A.10 (6)).
 - Merge: P_b = max(P_b, P_w + dp), because b keeps its position and the merged rays come from an origin dp away.
 - The child's xi grows by the same max(Sy, 0) + delta_hop (plus cEps), so the realisability chain below holds through the stored origins.
 - The window grows from 64 to 72 bytes.
@@ -1588,16 +1587,20 @@ measured 4.05 Eps |c - a|, already above 4 Eps. The rest follows from that. The 
 
 **Setting.** u = Eps = 2^-53 and gamma_n = n u / (1 - n u). The standard model applies to `+ - * /` and `Math.Sqrt` (Higham 2002, 2.2):
 each operation is the exact result times (1 + theta), |theta| <= u.
-- The class works in unit scale (`Down`). There is no underflow or overflow: lengths are at least 2^-200 of the longest edge (`DisparityLimit`), so squares
-  and products of four lengths stay normal.
+- The class works in unit scale (`Down`). Nothing overflows, and underflow costs nothing that matters: lengths are at least 2^-200 of the longest edge
+  (`DisparityLimit`), so the squares and products of lengths stay normal. A single coordinate difference can be tiny or zero, and its products may underflow;
+  their absolute error, at most 2^-1074 each, is negligible against the bounds below, which are at least u |u| |w| >= 2^-453.
 - *The true frame of an edge side.* Edge e = (a, b), third vertex c on that side. The frame puts a* at (0, 0) and b* on +x at (L*, 0), with c* = (x*, y*) and y* > 0.
   Starred values are exact functions of the input doubles.
 - *The computed frame.* `elen[e]` = L~ and `Place` = c~ = (x~, y~). These are the only frame data the class has. A point of the edge at parameter t is (t, 0) in both frames.
 - *The claim P.* A window stored on a side carries P >= |S - S*|. S is its stored origin; S* is the true origin unfolded into the true frame of that side.
   The windows are consistent across hops because the true frames are: the child's true frame is the true frame of the child edge's target side, whatever
   computed lengths were used on the way.
-- *First-order constants.* Every relative error below is at most 40 u. The second-order terms are below 2^-46 of the first-order ones. Each bound in the code
-  rounds its first-order constant up by at least 6 %, which covers them. The one bound that is not first order, the direction near a degenerate edge, is
+- *First-order constants.* Every relative error below is at most 40 u, so the second-order terms are below 2^-46 of the first-order ones. They are absorbed
+  where a bound has room, not in every intermediate constant (several of those, such as 3 u, 3.5 u L, 4 u and 20 u, are taken at or near their first-order values):
+  the placement bound 16 u against the 13.87 u it needs; Delta' = 18 u against 17 u in (2) (which also covers the factor 1 - 2 u of len against |v~| and the
+  second-order part of the 3 u); the 24 u of delta_hop against the 20 u it needs in (4) (which also covers the factor 1 + u of the rounded r and the rounding of
+  the bound's own evaluation); and 20 u against 19 u for the collapse in (6). The one bound that is not first order, the direction near a degenerate edge, is
   taken exactly (Dunkl-Williams).
 
 **(1) The placement of a vertex.** `Len` and `Place` form u = b - a and w = c - a componentwise: each coordinate is u*_i (1 + alpha_i), |alpha_i| <= u.
@@ -1633,10 +1636,16 @@ u* = (B* - A*) / |B* - A*|.
 - The two products and the sum cost gamma_2 per component. As a 2-vector that is gamma_2 sqrt((|ux rx| + |uy ry|)^2 + (|ux ry| + |uy rx|)^2)
   <= sqrt(2) gamma_2 |u~| |r|, since the sum of the squares is |u|^2 |r|^2 + 4 |ux uy rx ry| <= 2 |u|^2 |r|^2.
 - Together this is at most 4 u |r| <= 4 u (|S|_1 + nA).
-- `csy = -|cross|` takes the side: the absolute value is 1-Lipschitz, and the true value is -|u* x (S* - A*)| as well.
+- `csy = -|cross|` takes the side: the absolute value is 1-Lipschitz, and the true value is -|u* x (S* - A*)| as well, **when S* lies on the side of the child's
+  line away from the face being entered**, as the origin of every true ray does. A child can also exist only through the opening of an end whose ray passes
+  through a vertex of the child's edge (the parent's interval reaches that vertex, and the origin lies beyond the child's line): then the stored origin is the
+  mirror image of the true one, and P does not bound |S - S*|. That window carries no true rays, its realisability runs through the pivot of its opening
+  charge, which the mirror does not move, and its h is large, so rule 4 / 4' does not collapse it; P is then a bound of the window's positions, not of a
+  true origin. This is a limit of the invariant P, not of realisability (review of #2026).
 
 **(4) The hop.** Let P' bound |S_used - S*|. S_used is the stored origin with Sy clamped to min(Sy, 0); since S*'s y is at most 0, the clamp moves S toward S*,
-so P' = P would do. The code keeps P' = P + max(Sy, 0), which only grows it.
+so P' = P would do. The code keeps P' = P + max(Sy, 0), which only grows it; in fact the term is 0, since every window has Sy <= 0 (an emission's is -cy,
+a child's is -|cross|, a collapsed window's is 0).
 - R~ and R* are the maps x -> (u . x, u_perp . x). Then ||R*|| = 1 and ||R~ - R*|| = |u~ - u*| as 2 x 2 matrices.
 - With r = S_used - A~ exactly, the difference splits as
 
@@ -1670,13 +1679,15 @@ So P_emission = max(cEps, 16 u (|Sx| + |Sy|)). Its Xi carries the same value ins
 - So the collapse window's Xi grows by max(8 cEps, 36 u (nA + nB) + 4 u |S q| + 2 u Sigma) + qex. Before, it grew by 8 cEps + qex. The relative terms
   4 u |S q| and u Sigma are not bounded by any multiple of the extent: an unfolding can be far longer than the mesh.
 
-**(e) revisited: the rounding margin 8 delta_hop of the opening charge.** The frame's error is one common motion of S and Xp: the translation delta(A)
-and the turn D_u about A. Seen from x, a point of the child's edge exact in the child's frame, it moves x by at most delta(A) + D_u len.
+**(e) revisited: the rounding margin 8 delta_hop of the opening charge.** The frame's error is one common map of S and Xp: the translation delta(A), the turn
+about A and, since |u~| = 1 +- 3 u, a scale. The turn and the scale together are at most D_u >= |u~ - u*| (a scale of the computed map is part of u~ - u*), so,
+seen from x, a point of the child's edge exact in the child's frame, the map moves x by at most delta(A) + D_u len. (The first version of this section called
+the map a rigid motion; the scale changes no constant, review of #2026.)
 - D_u len <= 3 u len + 2 Delta' <= 39 u (nA + nB) in both cases of (2): for Delta' < len, 2 Delta' len / (2 len - Delta') <= 2 Delta'.
 - So x moves by at most 55 u (nA + nB) <= 2.3 delta_hop, using the nB term of (4).
 - The coordinates of S round by at most 4 u (|S| + nA) <= delta_hop / 6. Those of Xp, with |Xp| <= L <= sqrt(3) extent, round by 4 u (|Xp| + nA)
   <= 17 u extent <= delta_hop / 3.
-- a = |S Xp| moves by at most delta_hop / 2, b = |Xp x| by 2.6 delta_hop, and c = |S x| by 2.5 delta_hop. So E moves by at most 5.6 delta_hop: the margin
+- a = |S Xp| moves by at most delta_hop / 2, b = |Xp x| by 2.3 + 1/3 = 2.63 delta_hop, and c = |S x| by 2.3 + 1/6 = 2.47 delta_hop. So E moves by at most 5.6 delta_hop: the margin
   8 delta_hop holds with the new delta_hop. With the old one it held only under the premise this section withdraws.
 
 **Measured against the old bound.**
