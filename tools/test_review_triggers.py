@@ -180,6 +180,9 @@ class RealChecklist(unittest.TestCase):
         self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "var q = new Queue<int>();")))
         self.assertNotIn("14", self.hits(diff("mesh_ops/A.cs", "int x = a + b;")))
 
+    def test_lower_case_budget_matches_global_work_budget_class(self):
+        self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "if (!consume_work(ref workBudget, 1)) return true;")))
+
     def test_rational_operands_match_global_work_budget_class(self):
         self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "var n = new BigInteger(x);")))
         self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "var p = RationalPlane.FromDouble(a, b);")))
