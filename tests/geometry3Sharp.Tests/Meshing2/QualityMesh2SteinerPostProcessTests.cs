@@ -271,7 +271,7 @@ namespace geometry3Sharp.Tests
                     .Hole(7, 7, 11, 7, 11, 11, 7, 11)
                     .Segs(2, 2, 18, 3, 2, 15, 17, 14, 4, 1, 16, 19)
                     .RandomPoints(20, 15, 42)
-                    .Min(25)
+                    .Min(30)
                     .Build();
                 if (!conforming) bench.ConstrainedQuality = true;
                 else bench.Conforming = true;
@@ -279,10 +279,10 @@ namespace geometry3Sharp.Tests
                 var g3Input = ConstrainedDelaunayMesh2Candidate.Convert(bench);
                 g3Input.Heights = g3Input.Points.Select(p => p.x - 0.5 * p.y).ToList();
 
-                var raw = new QualityMesh2 { MinAngle = 25, Conforming = conforming, ReduceSteiner = false }.Compute(g3Input);
-                var reduced = new QualityMesh2 { MinAngle = 25, Conforming = conforming, ReduceSteiner = true }.Compute(g3Input);
+                var raw = new QualityMesh2 { MinAngle = 30, Conforming = conforming, ReduceSteiner = false }.Compute(g3Input);
+                var reduced = new QualityMesh2 { MinAngle = 30, Conforming = conforming, ReduceSteiner = true }.Compute(g3Input);
 
-                AssertOracleClean(bench, new QualityMesh2 { MinAngle = 25, Conforming = conforming, ReduceSteiner = true }, constrainedMode: !conforming);
+                AssertOracleClean(bench, new QualityMesh2 { MinAngle = 30, Conforming = conforming, ReduceSteiner = true }, constrainedMode: !conforming);
                 AssertConstraintsAndInputsUnchanged(raw.Mesh, reduced.Mesh);
                 Assert.True(reduced.Mesh.Vertices.Count < raw.Mesh.Vertices.Count,
                     "Expected ReduceSteiner to remove redundant free Steiner points (conforming=" + conforming

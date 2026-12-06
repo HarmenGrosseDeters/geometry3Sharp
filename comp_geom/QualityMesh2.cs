@@ -528,7 +528,16 @@ namespace g3
             readonly double tanMin;
             /// <summary> encroachment by the diametral lens instead of the circle (Shewchuk 2002, section 6.4) </summary>
             readonly bool lenses;
-            /// <summary> cot(theta / 2) of the angle bound theta: an off-centre lies |pq| cot(theta / 2) / 2 from the midpoint of pq </summary>
+            /// <summary>
+            /// Upper cap on <see cref="halfCot"/> when <see cref="bestCandidate"/> is active off the snap grid (<c>grid == null</c>,
+            /// <c>cot(45° / 2) = 1 + sqrt(2)</c>): places the default off-centre at most <c>(1 + sqrt(2)) / 2 ~= 1.2071</c>
+            /// shortest-edge lengths along the bisector (apex angle >= 45°, insertion radius >= 1.3066 l > l, keeping the expansion
+            /// bound for termination while unlocking the full MinAngle petal in <see cref="BestCandidate"/>) and concentrates the
+            /// <see cref="PetalCandidates"/> arc samples on the upper cap of the MinAngle petal above that insertion-radius floor.
+            /// On a snap grid (<c>grid != null</c>) <see cref="halfCot"/> stays uncapped to preserve near-corridor grid refinement (F-65).
+            /// </summary>
+            internal static readonly double DefaultOffCentreHalfCotCap = 1.0 + Math.Sqrt(2.0);
+            /// <summary> effective cot(theta / 2) for <see cref="OffCentre(int, out Vector2d)"/> and the <see cref="PetalCandidates"/> arc spacing: min(HalfCot(sin2Min), cap) when <see cref="bestCandidate"/> is active and <c>grid == null</c> </summary>
             readonly double halfCot;
             /// <summary> bad triangles are split at off-centres (Ungor 2004) instead of circumcentres </summary>
             readonly bool offCentres;
@@ -545,6 +554,8 @@ namespace g3
 
             /// <summary> benchmarks only: off-centres on or off (null: the default, on) </summary>
             [ThreadStatic] internal static bool? OffCentresForBenchmarks;
+            /// <summary> tests and benchmarks only: override the half-cotangent cap (null: <see cref="DefaultOffCentreHalfCotCap"/>; double.PositiveInfinity: uncapped Ungor off-centre and petal spacing) </summary>
+            [ThreadStatic] internal static double? OffCentreCapForBenchmarks;
             /// <summary> tests only: the rule that keeps chains from coinciding (<see cref="ValidGridSplit"/>) on or off (null: the
             /// default, on); off gives the refinement of before the fix, whose outputs the oracle's tests of rule (ii') need </summary>
             [ThreadStatic] internal static bool? KeepChainsApartForTests;
@@ -669,7 +680,7 @@ namespace g3
                     areaFloor4 = 4 * JointAreaFloor(options.MinAngle, options.MaxAngle.Value);
                 }
                 tanMin = sin2Min > 0 ? Math.Sqrt(sin2Min / (1 - sin2Min)) : 0;
-                halfCot = HalfCot(sin2Min);
+                double rawHalfCot = HalfCot(sin2Min);
                 offCentres = OffCentresForBenchmarks ?? true;
                 keepChainsApart = KeepChainsApartForTests ?? true;
                 keepPinchFree = KeepPinchFreeForTests ?? keepChainsApart;
@@ -677,6 +688,9 @@ namespace g3
                 // (without an angle bound the order and the split point stay as before: size refinement takes circumcentres)
                 triangles = new TriangleQueue(this, WorstFirstForBenchmarks ?? options.MinAngle > 0);
                 bestCandidate = BestCandidateForBenchmarks ?? options.MinAngle > 0;
+                halfCot = bestCandidate && grid == null && !double.IsInfinity(rawHalfCot)
+                    ? Math.Min(rawHalfCot, OffCentreCapForBenchmarks ?? DefaultOffCentreHalfCotCap)
+                    : rawHalfCot;
                 petal = PetalForBenchmarks ?? true;
                 // lenses only for constrained Delaunay and up to the bound proven for them, arcsin(sqrt 3 / 4) = 25.65 degrees, ie
                 // sin^2 <= 3/16 (exact in doubles); above it the diametral circle (owner decision 2026-11-02, rule 3i)

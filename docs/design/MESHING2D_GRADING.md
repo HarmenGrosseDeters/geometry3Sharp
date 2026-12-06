@@ -545,3 +545,40 @@ Ratios to the reference:
 
 No combination of the order and the existing coarsening reaches 1.25× on all three; the best per case are 1.44, 1.28 and 1.40, and
 each order that helps f-11 hurts f-40. This confirms section 4.5: the lever is the placement, not the order or a post-pass.
+
+## 6. Capping `halfCot` at 45° (2026-12-05)
+
+With `BestCandidate` enabled (the default whenever `MinAngle > 0`), the refiner previously placed candidate 0 (`OffCentre`) at the
+far tip of the `MinAngle`-petal: `|pq| cot(θ / 2) / 2` along the perpendicular bisector of the shortest edge `pq` (`2.84 l` at 20°,
+`1.69 l` at 33°). Because that tip uniquely maximizes `min(|x - p|, |x - q|)` over the entire `θ`-petal, setting the score floor to
+`radius(oc)` disqualified every other petal candidate (the six arc samples and Voronoi vertices) whenever `p` or `q` was the nearest
+vertex to `oc`. Moreover, spacing the `PetalCandidates` arc samples with the uncapped `halfCot` placed outer arc samples near `p`
+and `q` below the 45° insertion-radius floor.
+
+`QualityMesh2.Refiner` now caps `halfCot` at `DefaultOffCentreHalfCotCap = 1 + sqrt(2) = cot(45° / 2)` when `bestCandidate` is
+active off the snap grid (`grid == null`, keeping `halfCot = rawHalfCot` when `MinAngle > 45°`, `MinAngle == 0`, `!bestCandidate`,
+or `grid != null` so near-corridor snap-grid refinement such as F-65 stays unchanged), while `PetalCandidates` keeps the full
+`MinAngle` petal disk (`radius = 0.5 * len / sinT`). This places candidate 0 at most `(1 + sqrt(2)) / 2 ~= 1.2071 l` from the
+midpoint of `pq` (apex angle >= 45°, insertion radius `sqrt(1 + sqrt(2) / 2) l ~= 1.3066 l > l`, preserving strict edge-length
+expansion for termination, related to the frontal-Delaunay target of Engwirda and Ivers, CAD 2016), unlocks the `MinAngle` petal
+search, and concentrates all seven petal arc samples on the upper cap above that radius floor.
+
+Measured before/after (`origin/master` `2405becd` vs 45° `halfCot` cap, `net10.0` Release; full log in
+`benchmarks/Meshing2Benchmark/perf/offcentre-cap-45-2026-12-05-net10.txt`):
+
+| suite | rows | before T / ms | after T / ms | delta T | delta ms |
+|---|---:|---:|---:|---:|---:|
+| `angles` (conforming, no coarsen) | 56/56 ok | 31 175 / 1 123 ms | 25 544 / 341 ms | −18.1 % | −69.6 % |
+| `angles --mode constrained` | 56/56 ok | 30 705 / 1 346 ms | 25 483 / 349 ms | −17.0 % | −74.1 % |
+| `corpus M3@20` (83 inputs) | 83/83 ok | 145 469 / 1 911 ms | 134 220 / 1 888 ms | −7.7 % | −1.2 % |
+| `corpus M3@30` (83 inputs) | 83/83 ok | 276 326 / 3 546 ms | 240 307 / 3 041 ms | −13.0 % | −14.2 % |
+| `--cases all --angles case,20,30` | 140/144 ok | 518 010 | 498 577 | −3.8 % | |
+| `MaxAngle = 95°` (8×4 matrix) | 32/32 ok | 130 041 | 117 651 / 2 099 ms | −9.5 % | |
+| `angles --coarsen 100` | 56/56 ok | 14 753 / 2 521 ms | 14 404 / 1 735 ms | −2.4 % | −31.2 % |
+| `p/area-130000` (20/30/33°, no coarsen) | 3/3 | 605 490 / 3 882 ms | 605 100 / 3 772 ms | −0.1 % | −2.8 % |
+
+Against the reference rows without coarsening (meeting the ≤ 1.25× target of section 5 on all three grading benchmarks): `f-11/a`
+20° drops from `215` to `128` (`1.99× → 1.19×`), `f-11/b` 20° from `363` to `216` (`1.77× → 1.05×`), and `f-40` 33.75° from `184`
+to `162` (`1.42× → 1.25×`); at 30°/33° `f-11/a` drops `697/1 673 → 615/1 294` and `f-11/b` `1 464/3 183 → 1 056/2 362`.
+
+

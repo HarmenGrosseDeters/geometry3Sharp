@@ -329,5 +329,127 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(first.BadTriangles, m.BadTriangles);
             }
         }
+
+        /// <summary>
+        /// The 45-degree off-centre cap equals cot(22.5°) = 1 + sqrt(2) (exact algebraic, zero runtime trig), places the apex at
+        /// 45° with insertion radius sqrt(1 + sqrt(2)/2) ~= 1.3066 > 1 times the shortest edge (keeping strict edge-length expansion),
+        /// and is bypassed for size-only refinement (MinAngle == 0).
+        /// </summary>
+        [Fact]
+        public void OffCentreCap_IsCot22_5_AndExpandsEdgeLength()
+        {
+            double cap = QualityMesh2.Refiner.DefaultOffCentreHalfCotCap;
+            Assert.Equal(1.0 + Math.Sqrt(2.0), cap);
+            double s45 = Math.Sin(45.0 * Math.PI / 180.0);
+            Assert.Equal(1.0, cap / QualityMesh2.Refiner.HalfCot(s45 * s45), 14);
+            Assert.True(QualityMesh2.Refiner.OffCentre(new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(0.5, 10), cap, out var p));
+            double r = p.Distance(new Vector2d(0, 0));
+            Assert.True(r > 1.306 && r < 1.307, "expected insertion radius ~= 1.3066, got " + r);
+
+            // Above 45° (where halfCot < DefaultOffCentreHalfCotCap), Math.Min keeps halfCot unchanged (kills Math.Max mutant).
+            var high = Fuzz(7250, 50, false);
+            high.SteinerLimit = 80;
+            var highCapped = Run(high);
+            Mesh2Output highUncapped;
+            QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
+            try { highUncapped = new QualityMesh2Candidate().Run(high); }
+            finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
+            Assert.True(Same(highCapped, highUncapped));
+        }
+
+        /// <summary>
+        /// Capping halfCot at cot(45° / 2) = 1 + sqrt(2) inside BestCandidate (both the default off-centre and the PetalCandidates
+        /// arc spacing on the full MinAngle petal disk) saves substantial triangles over uncapped Ungor off-centres on graded inputs
+        /// (fails on master before the cap: master gives 215/220 triangles on f-11/a at 20°, capped gives 128), unlocks non-default
+        /// petal candidates, and passes the oracle in both modes.
+        /// </summary>
+        [Fact]
+        public void OffCentreCap_SavesTrianglesOverUncapped_AndUnlocksPetal()
+        {
+            foreach (bool cq in new[] { false, true }) {
+                var input = QualityMesh2GradingTests.Cluster(cq);
+                int chosenOutside45 = 0;
+                var capped = Run(input, picked: (floor, radius, other, p) => {
+                    Assert.True(radius >= floor);
+                    if (other && radius > floor * 1.05) ++chosenOutside45;
+                });
+                Mesh2Output uncapped;
+                QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
+                try { uncapped = new QualityMesh2Candidate().Run(input); }
+                finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
+
+                Assert.Equal(Mesh2Status.Success, capped.Status);
+                Assert.True(Judge(input, capped).Ok);
+                Assert.True(capped.Triangles.Length < uncapped.Triangles.Length,
+                    $"cq={cq}: capped {capped.Triangles.Length} should beat uncapped {uncapped.Triangles.Length}");
+                int limit = cq ? 165 : 140;
+                Assert.True(capped.Triangles.Length <= limit,
+                    $"cq={cq}: expected <= {limit} triangles on f-11/a @20 (master was 215/220), got {capped.Triangles.Length}");
+                Assert.True(chosenOutside45 > 0, $"cq={cq}: expected petal picks beyond the 45° off-centre floor");
+            }
+
+            // Fuzz batch at 20 and 30 degrees in both modes: capped beats uncapped in total triangles and every mesh passes the oracle
+            foreach (var (angle, cq) in new[] { (20.0, false), (30.0, false), (25.0, true) }) {
+                long capTotal = 0, uncapTotal = 0;
+                for (int seed = 0; seed < 12; ++seed) {
+                    var input = Fuzz(7200 + seed, angle, cq);
+                    var c = Run(input);
+                    Mesh2Output u;
+                    QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
+                    try { u = new QualityMesh2Candidate().Run(input); }
+                    finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
+                    Assert.True(Judge(input, c).Ok, $"angle={angle} cq={cq} seed={seed}");
+                    capTotal += c.Triangles.Length;
+                    uncapTotal += u.Triangles.Length;
+                }
+                Assert.True(capTotal < uncapTotal, $"angle={angle} cq={cq}: capped {capTotal} vs uncapped {uncapTotal}");
+            }
+        }
+
+        /// <summary>
+        /// Invariance over Similarity.All2D(), bit-identical 2^-500 / 2^200 scaling, single-instance reuse, and parallel determinism
+        /// on the graded cluster with the 45-degree off-centre cap active.
+        /// </summary>
+        [Fact]
+        public void OffCentreCap_Invariance_Reuse_Determinism()
+        {
+            var baseInput = QualityMesh2GradingTests.Cluster(false);
+            var baseline = Run(baseInput);
+            Assert.True(Judge(baseInput, baseline).Ok);
+
+            foreach (var s in Similarity.All2D()) {
+                var moved = Scaled(baseInput, (x, y) => s.Apply2d(new Vector2d(x, y)), 0);
+                var res = Run(moved);
+                Assert.Equal(Mesh2Status.Success, res.Status);
+                Assert.True(Judge(moved, res).Ok, s.Name);
+                if (s.IsExact) {
+                    Assert.Equal(baseline.VX.Select(v => v * s.Scale), res.VX);
+                    Assert.Equal(baseline.VY.Select(v => v * s.Scale), res.VY);
+                    Assert.Equal(baseline.Triangles.SelectMany(t => t), res.Triangles.SelectMany(t => t));
+                }
+            }
+            foreach (int exp in new[] { -500, 200 }) {
+                double f = Math.Pow(2, exp);
+                var moved = Scaled(baseInput, (x, y) => new Vector2d(x * f, y * f), 0);
+                var res = Run(moved);
+                Assert.Equal(baseline.VX.Select(v => v * f), res.VX);
+                Assert.Equal(baseline.VY.Select(v => v * f), res.VY);
+                Assert.Equal(baseline.Triangles.SelectMany(t => t), res.Triangles.SelectMany(t => t));
+            }
+
+            var mesher = new QualityMesh2 { MinAngle = 20, Conforming = true };
+            var g3In = ConstrainedDelaunayMesh2Candidate.Convert(baseInput);
+            var first = mesher.Compute(g3In).Mesh;
+            var second = mesher.Compute(g3In).Mesh;
+            Assert.Equal(first.Vertices, second.Vertices);
+            Assert.Equal(first.Triangles, second.Triangles);
+
+            var par = new ConstrainedMesh2[8];
+            Parallel.For(0, par.Length, i => par[i] = new QualityMesh2 { MinAngle = 20, Conforming = true }.Compute(g3In).Mesh);
+            foreach (var m in par) {
+                Assert.Equal(first.Vertices, m.Vertices);
+                Assert.Equal(first.Triangles, m.Triangles);
+            }
+        }
     }
 }

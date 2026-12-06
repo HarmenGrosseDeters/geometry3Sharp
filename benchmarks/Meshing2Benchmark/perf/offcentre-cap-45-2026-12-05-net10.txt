@@ -1,0 +1,30 @@
+Date: 2026-12-05
+Baseline: origin/master 2405becd (net10.0, Release, Linux x64)
+After: feat/frontal-offcentre-cap (halfCot capped at DefaultOffCentreHalfCotCap = 1 + sqrt(2) = cot(22.5 deg) inside BestCandidate when grid == null)
+
+Commands:
+1. dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- angles
+2. dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- angles --mode constrained
+3. dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- corpus --milestone m3 --angles 20,30 --skip debug2
+4. dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- angles --cases all --angles case,20,30
+5. dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- angles --cases f-11/a,f-11/b,f-40/angle-33.75,f-23/angle-20,f-34,p/random-64,p/comb-8,p/slit-16 --angles 0,20,30,33 --max-angle 95
+6. dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- angles --coarsen 100
+7. dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- angles --no-oracle --repeats 1 --seconds 300 --angles 20,30,33 --cases p/area-130000
+
+Summary (before -> after):
+| suite | rows ok | before T | after T | delta T | before ms | after ms | delta ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| angles (conforming) | 56/56 -> 56/56 | 31175 | 25544 | -18.1% | 1123 | 341 | -69.6% |
+| angles --mode constrained | 56/56 -> 56/56 | 30705 | 25483 | -17.0% | 1346 | 349 | -74.1% |
+| corpus M3@20 (83 inputs, excl. debug2) | 83/83 -> 83/83 | 145469 | 134220 | -7.7% | 1911 | 1888 | -1.2% |
+| corpus M3@30 (83 inputs, excl. debug2) | 83/83 -> 83/83 | 276326 | 240307 | -13.0% | 3546 | 3041 | -14.2% |
+| --cases all --angles case,20,30 | 140/144 -> 140/144 | 518010 | 498577 | -3.8% | - | - | - |
+| MaxAngle = 95 (8x4 matrix) | 32/32 -> 32/32 | 130041 | 117651 | -9.5% | - | 2099 | - |
+| angles --coarsen 100 | 56/56 -> 56/56 | 14753 | 14404 | -2.4% | 2521 | 1735 | -31.2% |
+| p/area-130000 (20/30/33 deg, no coarsen) | 3/3 -> 3/3 | 605490 | 605100 | -0.1% | 3882 | 3772 | -2.8% |
+
+Key grading rows (angles, conforming, no coarsening; ref T in parentheses):
+- f-11/a 20 / 30 / 33 deg: 215 / 697 / 1673 -> 128 / 615 / 1294 (20 deg: 1.19x ref 108)
+- f-11/b 20 / 30 / 33 deg: 363 / 1464 / 3183 -> 216 / 1056 / 2362 (20 deg: 1.05x ref 205)
+- f-40/angle-33.75: 184 -> 162 (1.25x ref 130)
+- Corpus M3@30 win/loss vs master (83 inputs): 53 fewer triangles, 10 more, 20 tied.

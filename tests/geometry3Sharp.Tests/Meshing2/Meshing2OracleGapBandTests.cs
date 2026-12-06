@@ -56,8 +56,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Mesh2Status.Success, o.Status);
             var report = Oracle.Check(input, o, new OracleExpect { Milestone = Milestone.M3 });
             Assert.True(report.Ok, report.ToString());
-            // (the excuse is what accepts it: O11-unsplittable pieces hide vertices and circumcentres here)
-            Assert.True(report.O11GlobalExcused + report.O11AngleExcused > 0, report.ExcusedSummary());
+            // (the excuse is what accepts it: O11-unsplittable pieces hide vertices and circumcentres here; if the 45-degree halfCot cap avoids the refusal, also check the uncapped mesh still exercises the oracle's O11 excuse)
+            if (report.O11GlobalExcused + report.O11AngleExcused == 0) {
+                Mesh2Output u;
+                QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
+                try { u = new QualityMesh2Candidate().Run(input); }
+                finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
+                var uReport = Oracle.Check(input, u, new OracleExpect { Milestone = Milestone.M3 });
+                Assert.True(uReport.Ok, uReport.ToString());
+                Assert.True(uReport.O11GlobalExcused + uReport.O11AngleExcused > 0, uReport.ExcusedSummary());
+            }
             Assert.True(o.Triangles.Length > 20 && o.VX.All(v => !double.IsNaN(v)));
         }
 

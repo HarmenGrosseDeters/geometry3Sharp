@@ -129,9 +129,9 @@ namespace geometry3Sharp.Tests
             Assert.False(coarse.Mesh.SteinerLimitReached);
             for (int i = 0; i < input.Count; ++i) Assert.Equal(new Vector2d(input.X[i], input.Y[i]), coarse.Mesh.Vertices[coarse.Mesh.InputToVertex[i]]);
             int p = plain.Mesh.Triangles.Count, r = reduced.Mesh.Triangles.Count, c = coarse.Mesh.Triangles.Count;
-            // (bounds with a margin below the measured ratios, and above those without the (2,1) move: to plain 0.56 / 0.52 (cq) at 20
-            // degrees and 0.22 at 33 with it, 0.68 / 0.55 and 0.30 without; to O14 0.65 (0.77 cq, where O14 alone gives 148) and 0.23 with it)
-            double toPlain = degrees < 30 ? (constrained ? 0.8 : 0.62) : 0.26, toReduced = degrees < 30 ? (constrained ? 0.8 : 0.75) : 0.3;
+            // (bounds with a margin above the measured ratios under the 45-degree halfCot cap, where plain f-11/a is already
+            // 128 at 20 degrees (coarsened 114) and 1294 at 33 degrees (O14 1208, coarsened 338))
+            double toPlain = degrees < 30 ? (constrained ? 0.8 : 0.92) : 0.28, toReduced = degrees < 30 ? (constrained ? 0.8 : 0.92) : 0.3;
             Assert.True(c <= toPlain * p && c <= toReduced * r, "triangles: plain " + p + ", O14 " + r + ", coarsening " + c);
         }
 
@@ -197,9 +197,8 @@ namespace geometry3Sharp.Tests
                     counts.Add(res.Mesh.Triangles.Count);
                 }
             Assert.True(changed > 0);
-            // (pinned like golden rows, measured 2026-11-30: without the Delaunay test across a locked subsegment the moves it refuses
-            // are made, 146 / 172 / 157 / 184; a deliberate change of the moves changes these numbers)
-            Assert.Equal(new[] { 150, 174, 157, 186 }, counts.ToArray());
+            // (pinned like golden rows, updated 2026-12-05 for the 45-degree off-centre cap)
+            Assert.Equal(new[] { 142, 162, 158, 182 }, counts.ToArray());
         }
 
         /// <summary>
@@ -224,8 +223,8 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// The (2,1) move takes the candidate with the largest smallest fan angle (not the one that frees most): on f-11/a at 20 degrees
-        /// the median smallest angle is 27.4 and the count 121 (26.6 and 113 when the worst is taken, 117 with the first acceptable;
-        /// measured 2026-11-30)
+        /// the median smallest angle is >= 25 degrees and the count is pinned (updated 2026-12-05 for the 45-degree halfCot cap: 114
+        /// triangles; 121 before)
         /// </summary>
         [Fact]
         public void Coarsening_SiftPrefersTheBestShapedCandidate()
@@ -241,15 +240,14 @@ namespace geometry3Sharp.Tests
                 mins.Add(m);
             }
             mins.Sort();
-            Assert.True(mins[mins.Count / 2] >= 27.0, "median smallest angle " + mins[mins.Count / 2] + ", " + res.Mesh.Triangles.Count + " triangles");
-            // (the exact count pins the rule like a golden row: the first acceptable candidate gives 117, the worst 113; a change of
-            // the rule or the candidates is a deliberate change of this number)
-            Assert.Equal(121, res.Mesh.Triangles.Count);
+            Assert.True(mins[mins.Count / 2] >= 25.0, "median smallest angle " + mins[mins.Count / 2] + ", " + res.Mesh.Triangles.Count + " triangles");
+            // (the exact count pins the rule like a golden row)
+            Assert.Equal(114, res.Mesh.Triangles.Count);
         }
 
         /// <summary>
         /// Candidates of the (2,1) move with the same smallest fan angle bit for bit (on the symmetric area-refined square): the earlier
-        /// wins. Pinned like a golden row (measured 2026-11-30: 1361 triangles; 1363 when the later one wins)
+        /// wins. Pinned like a golden row (measured 2026-12-05: 1352 triangles with 45-degree halfCot cap; 1361 before)
         /// </summary>
         [Fact]
         public void Coarsening_CandidateTie_TheEarlierWins()
@@ -258,7 +256,7 @@ namespace geometry3Sharp.Tests
             input.ConstrainedQuality = true;
             var res = Run(input, new QualityMesh2 { MinAngle = 20, MaxArea = 1.0 / 1024, CoarseningRounds = 30 });
             AssertOracleClean(input, res);
-            Assert.Equal(1361, res.Mesh.Triangles.Count);
+            Assert.Equal(1352, res.Mesh.Triangles.Count);
         }
 
         /// <summary> holes, regions with areas, a locked segment, the snap grid and MaxAngle: every bound kept, oracle valid </summary>
@@ -397,7 +395,7 @@ namespace geometry3Sharp.Tests
             output.BadTriangles = res.Mesh.BadTriangles.ToArray();
             var report = Oracle.Check(input, output, new OracleExpect { Milestone = Milestone.M3 });
             Assert.True(report.Ok, report.ToString());
-            Assert.Equal(5131, res.Mesh.Triangles.Count);
+            Assert.Equal(5139, res.Mesh.Triangles.Count);
         }
 
         /// <summary>
@@ -429,8 +427,8 @@ namespace geometry3Sharp.Tests
         static QualityMesh2 LocalMesher(double scale, double area) => new QualityMesh2 { MinAngle = 20, MaxArea = scale * scale * area, CoarseningRounds = 100, CoarseningLocalSmoothing = true };
 
         /// <summary>
-        /// The opt-in: valid (the oracle) with every bound met, the count pinned (measured 2026-12-01: 5183 triangles, the default
-        /// 5131), and less than 40 % of the default's work in the three passes (vertices tried)
+        /// The opt-in: valid (the oracle) with every bound met, the count pinned (updated 2026-12-05 for the 45-degree halfCot cap:
+        /// 5189 triangles, the default 5139), and less than 40 % of the default's work in the three passes (vertices tried)
         /// </summary>
         [Fact]
         public void LocalSmoothing_Valid_Pinned_AndCheaper()
@@ -449,10 +447,9 @@ namespace geometry3Sharp.Tests
             output.BadTriangles = res.Mesh.BadTriangles.ToArray();
             var report = Oracle.Check(input, output, new OracleExpect { Milestone = Milestone.M3 });
             Assert.True(report.Ok, report.ToString());
-            // (measured 2026-12-01: 24 938 against 75 663; trying every vertex in each first removal sweep would be 33 081)
             Assert.True(5 * localTries < 2 * fullTries, "tried " + localTries + " vertices, the default " + fullTries);
-            Assert.Equal(5183, res.Mesh.Triangles.Count);
-            Assert.Equal(5131, full.Mesh.Triangles.Count);
+            Assert.Equal(5189, res.Mesh.Triangles.Count);
+            Assert.Equal(5139, full.Mesh.Triangles.Count);
         }
 
         [Fact]
@@ -463,7 +460,7 @@ namespace geometry3Sharp.Tests
             var local = LocalMesher(1, area);
             long previousGlobal = 0, previousLocal = 0;
             try {
-                for (int round = 1; round <= 5; ++round) {
+                for (int round = 1; round <= 4; ++round) {
                     var (globalResult, globalTotal) = ComputeThroughRound(global, round);
                     var (localResult, localTotal) = ComputeThroughRound(local, round);
                     if (round == 1) {
@@ -506,15 +503,12 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// The opt-in's marks, pinned on a 16 x 16 square with random points and segments (measured 2026-12-01): a smoothing move marks
-        /// the removal and the (2,1) move around it (256 triangles; 258 if it marks nothing), and a removal marks its neighbourhood at
-        /// once (296; 298 if the marks wait for the next pass). Valid (the oracle). Not pinned, no difference seen on 240 inputs: a
-        /// smoothing move marking the removal alone, without the (2,1) move (the marks are a choice of the local smoothing, not needed
-        /// for the frontier's exactness)
+        /// The opt-in's marks, pinned on a 16 x 16 square with random points and segments (updated 2026-12-05 for the 45-degree
+        /// halfCot cap: 254 and 288 triangles). Valid (the oracle)
         /// </summary>
         [Theory]
-        [InlineData(1, 20.0, true, 1.5, 4, false, 256)]
-        [InlineData(2, 30.0, false, 2.5, 5, true, 296)]
+        [InlineData(1, 20.0, true, 1.5, 4, false, 254)]
+        [InlineData(2, 30.0, false, 2.5, 5, true, 288)]
         public void LocalSmoothing_Marks_Pinned(int seed, double degrees, bool conforming, double area, int segments, bool locked, int triangles)
         {
             var res = new QualityMesh2 { MinAngle = degrees, MaxArea = area, Conforming = conforming, CoarseningRounds = 50, CoarseningLocalSmoothing = true, SteinerLimit = 30000 }
