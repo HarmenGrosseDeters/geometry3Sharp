@@ -457,7 +457,7 @@ the total wall-time scaling exponent drops from `O(V^1.25)` (`5.52×`) to `O(V^1
 
 ## Mode `curvature`: `CurvatureSizingFactor` (P3-B, 2026-12-06)
 
-`CurvatureProbe.cs` benchmarks `MeshTetrahedralization` with `CurvatureSizingFactor` off vs on (`0.25` and `0.15`, `RelativeAlpha = 12`, `RelativeOffset = 600`), plus the median-of-5 isolated cost of `MeshPrincipalCurvature.Compute(wrap, 1)` + `AlphaSizeField` construction (`curv_bvh_ms`).
+`CurvatureProbe.cs` benchmarks `MeshTetrahedralization` with `CurvatureSizingFactor` off vs on (`0.25` and `0.15`, `RelativeAlpha = 12`, `RelativeOffset = 600`; warmed up, alternating Off/On order, median of 5 runs), plus the median-of-5 isolated cost of `MeshPrincipalCurvature.Compute(wrap, 1)` + `AlphaSizeField` construction (`curv_bvh_ms`).
 
 ```
 dotnet run -c Release --project benchmarks/TetMeshBenchmark -- curvature 12 0.25
@@ -466,14 +466,11 @@ dotnet run -c Release --project benchmarks/TetMeshBenchmark -- curvature 12 0.15
 
 | Shape | Factor | Off tets | Off ms | Off min dih | On tets | On ms | On min dih | `curv_bvh_ms` | Wrap verts |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `sphere` | 0.25 | 3,122 | 1,967.4 | 10.10° | 3,213 | 686.7 | 10.49° | 11.13 | 779 |
-| `cylinder` | 0.25 | 3,733 | 577.9 | 10.02° | 5,944 | 879.0 | 10.03° | 24.45 | 786 |
-| `torus` | 0.25 | 5,014 | 1,211.2 | 8.93° | 10,841 | 1,367.0 | 10.01° | 7.30 | 928 |
-| `filleted_box` | 0.25 | 1,032 | 102.7 | 10.75° | 2,694 | 181.3 | 10.01° | 1.15 | 268 |
-| `sphere` | 0.15 | 3,122 | 2,412.3 | 10.10° | 5,267 | 1,502.3 | 10.03° | 10.20 | 779 |
-| `cylinder` | 0.15 | 3,733 | 921.2 | 10.02° | 9,349 | 1,314.5 | 10.00° | 39.46 | 786 |
-| `torus` | 0.15 | 5,014 | 1,567.8 | 8.93° | 14,255 | 873.7 | 10.01° | 7.54 | 928 |
-| `filleted_box` | 0.15 | 1,032 | 65.5 | 10.75° | 4,388 | 237.1 | 10.01° | 1.25 | 268 |
-
-
-
+| `sphere` | 0.25 | 3,122 | 161.0 | 10.10° | 3,213 | 217.9 | 10.49° | 3.06 | 779 |
+| `cylinder` | 0.25 | 3,733 | 117.3 | 10.02° | 5,944 | 169.8 | 10.03° | 2.73 | 786 |
+| `torus` | 0.25 | 5,014 | 265.2 | 8.93° | 10,841 | 340.8 | 10.01° | 3.76 | 928 |
+| `filleted_box` | 0.25 | 1,032 | 24.8 | 10.75° | 2,694 | 58.6 | 10.01° | 0.92 | 268 |
+| `sphere` | 0.15 | 3,122 | 142.7 | 10.10° | 5,267 | 249.8 | 10.03° | 2.31 | 779 |
+| `cylinder` | 0.15 | 3,733 | 96.0 | 10.02° | 9,349 | 217.7 | 10.00° | 2.73 | 786 |
+| `torus` | 0.15 | 5,014 | 256.0 | 8.93° | 14,255 | 388.1 | 10.01° | 2.49 | 928 |
+| `filleted_box` | 0.15 | 1,032 | 25.3 | 10.75° | 4,388 | 82.2 | 10.01° | 0.93 | 268 |

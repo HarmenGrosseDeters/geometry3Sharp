@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 // Mode "curvature": before/after benchmark for MeshTetrahedralization.CurvatureSizingFactor (P3-B)
 // plus the isolated cost of MeshPrincipalCurvature + AlphaSizeField construction on the wrap surface.
+// Uses warm-up, alternating Off/On order, and median of 5 runs for comparable timings.
 //
 //   dotnet run -c Release --project benchmarks/TetMeshBenchmark -- curvature [relativeAlpha] [factor]
 using System;
@@ -14,6 +15,7 @@ static class CurvatureProbe
 {
     static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
+    // Mirrors TetMeshSizeControlTests.FilletedBox for standalone benchmark execution.
     static DMesh3 FilletedBox(double r = 0.08, int arcSegs = 8)
     {
         var pts = new List<Vector2d> { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1, 1 - r) };
@@ -56,6 +58,35 @@ static class CurvatureProbe
         return times[2];
     }
 
+    static (double offMedianMs, double onMedianMs, MeshTetrahedralization lastOff, MeshTetrahedralization lastOn)
+        InterleavedMedian5(DMesh3 mesh, double ra, double cf)
+    {
+        MeshTetrahedralization RunOne(double factor)
+        {
+            var tm = new MeshTetrahedralization(mesh) { RelativeAlpha = ra, RelativeOffset = 600, CurvatureSizingFactor = factor };
+            tm.Compute();
+            return tm;
+        }
+        // Warm up both paths so neither column pays JIT compilation.
+        RunOne(0);
+        RunOne(cf);
+        var offTimes = new double[5];
+        var onTimes = new double[5];
+        MeshTetrahedralization lastOff = null, lastOn = null;
+        for (int i = 0; i < 5; ++i) {
+            if ((i & 1) == 0) {
+                var sw = Stopwatch.StartNew(); lastOff = RunOne(0); sw.Stop(); offTimes[i] = sw.Elapsed.TotalMilliseconds;
+                sw.Restart(); lastOn = RunOne(cf); sw.Stop(); onTimes[i] = sw.Elapsed.TotalMilliseconds;
+            } else {
+                var sw = Stopwatch.StartNew(); lastOn = RunOne(cf); sw.Stop(); onTimes[i] = sw.Elapsed.TotalMilliseconds;
+                sw.Restart(); lastOff = RunOne(0); sw.Stop(); offTimes[i] = sw.Elapsed.TotalMilliseconds;
+            }
+        }
+        Array.Sort(offTimes);
+        Array.Sort(onTimes);
+        return (offTimes[2], onTimes[2], lastOff, lastOn);
+    }
+
     static DMesh3 Torus(int major, int minor, double R, double r)
     {
         var m = new DMesh3();
@@ -85,18 +116,11 @@ static class CurvatureProbe
 
         Console.WriteLine("shape,factor,off_tets,off_ms,off_mindih,on_tets,on_ms,on_mindih,curv_bvh_ms,wrap_verts");
         foreach (var (name, mesh) in shapes) {
-            var off = new MeshTetrahedralization(mesh) { RelativeAlpha = ra, RelativeOffset = 600 };
-            var sw = Stopwatch.StartNew();
-            off.Compute();
-            double offMs = sw.Elapsed.TotalMilliseconds;
-
-            var on = new MeshTetrahedralization(mesh) { RelativeAlpha = ra, RelativeOffset = 600, CurvatureSizingFactor = cf };
-            sw.Restart();
-            on.Compute();
-            double onMs = sw.Elapsed.TotalMilliseconds;
+            var (offMs, onMs, off, on) = InterleavedMedian5(mesh, ra, cf);
 
             DMesh3 wrapSurf = on.Wrap.Result;
             double minSize = 0.25 * on.UsedAlpha;
+            // Mirrors MeshTetrahedralization.BuildSizeField (lines 695-714) to time the curvature + BVH phase alone.
             double curvBvhMs = Median5(() => {
                 MeshPrincipalCurvature pc = MeshPrincipalCurvature.Compute(wrapSurf, MeshTetrahedralization.CurvatureSmoothingRounds);
                 var posList = new List<Vector3d>(wrapSurf.VertexCount);
@@ -108,7 +132,7 @@ static class CurvatureProbe
                     double kmax = Math.Max(Math.Abs(k1), Math.Abs(k2));
                     if (!(kmax > 0)) continue;
                     double hv = cf / kmax;
-                    if (!(hv > 0) || double.IsInfinity(hv)) continue;
+                    if (double.IsNaN(hv) || double.IsInfinity(hv)) continue;
                     posList.Add(wrapSurf.GetVertex(v));
                     sizeList.Add(Math.Max(minSize, hv));
                 }

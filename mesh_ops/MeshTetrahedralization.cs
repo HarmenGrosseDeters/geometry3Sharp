@@ -111,8 +111,9 @@ namespace gs
         /// size control, automatic (docs/design/TET_MESHING.md 17.18, Persson 2006): targets edge length CurvatureSizingFactor / k_max(v)
         /// at each valid vertex v of the wrap's surface (k_max = max(|K1|, |K2|) from MeshPrincipalCurvature with 1 smoothing round),
         /// graded into the interior by a 3D Lipschitz field with slope GradingFactor (or 0.5 when GradingFactor &lt;= 0, NaN or infinite),
-        /// and clamped below by MinSizeFactor * UsedAlpha. Vertices with zero or non-finite curvature add no constraint. Combines with
-        /// TargetEdgeLength, SizeFunction and GradingFactor (the smallest size at a point wins). 0, a negative value, NaN or +infinity = off.
+        /// and clamped below by MinSizeFactor * UsedAlpha. Note that setting GradingFactor also enables surface-distance grading
+        /// (mean wrap edge + GradingFactor * d); when multiple size options are active, the smallest size at a point wins.
+        /// Vertices with zero or non-finite curvature add no constraint. 0, a negative value, NaN or +infinity = off.
         /// </summary>
         public double CurvatureSizingFactor = 0;
         internal const int CurvatureSmoothingRounds = 1;
@@ -705,7 +706,7 @@ namespace gs
                     double kmax = Math.Max(Math.Abs(k1), Math.Abs(k2));
                     if (!(kmax > 0)) continue;
                     double hv = cf / kmax;
-                    if (!(hv > 0) || double.IsInfinity(hv)) continue;
+                    if (double.IsNaN(hv) || double.IsInfinity(hv)) continue;
                     posList.Add(surface.GetVertex(v));
                     sizeList.Add(Math.Max(minSize, hv));
                 }

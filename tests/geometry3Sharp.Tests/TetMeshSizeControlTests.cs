@@ -404,6 +404,11 @@ namespace geometry3Sharp.Tests
                 Assert.True(Go(b));
                 Assert.Equal(f, TetRefinementWorkBoundTests.Fingerprint(b));
             }
+            // off value combined with an active TargetEdgeLength leaves TargetEdgeLength untouched bit for bit
+            double h = 0.5 * Diagonal(TetMeshingStage2Tests.Input("sphere")) / 12;
+            MeshTetrahedralization refTarget = Make("sphere"); refTarget.TargetEdgeLength = h; Assert.True(Go(refTarget));
+            MeshTetrahedralization withOff = Make("sphere"); withOff.TargetEdgeLength = h; withOff.CurvatureSizingFactor = double.NaN; Assert.True(Go(withOff));
+            Assert.Equal(TetRefinementWorkBoundTests.Fingerprint(refTarget), TetRefinementWorkBoundTests.Fingerprint(withOff));
         }
 
         [Fact]
@@ -461,13 +466,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CurvatureSizingFactor_NoisySphere_SmoothingKeepsCountBounded()
         {
-            MeshTetrahedralization clean = Make("sphere"); clean.CurvatureSizingFactor = 0.4;
+            MeshTetrahedralization clean = Make("sphere"); clean.CurvatureSizingFactor = 0.2;
             Assert.True(Go(clean)); AssertGood(clean);
 
-            MeshTetrahedralization noisy = new MeshTetrahedralization(NoisySphere()) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.4 };
+            MeshTetrahedralization noisy = new MeshTetrahedralization(NoisySphere()) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.2 };
             Assert.True(Go(noisy)); AssertGood(noisy);
             Assert.True(noisy.Targets.MinDihedralMet);
-            Assert.InRange((double)noisy.Result.Tets.Count, 0.5 * clean.Result.Tets.Count, 2.0 * clean.Result.Tets.Count);
+            // 1-round tensor smoothing keeps noisy count close to the clean sphere (measured 0.91x: 3385 vs 3724)
+            double ratio = (double)noisy.Result.Tets.Count / clean.Result.Tets.Count;
+            Assert.InRange(ratio, 0.75, 1.25);
         }
 
         [Fact]
@@ -507,6 +514,12 @@ namespace geometry3Sharp.Tests
             AssertGood(tm);
             Assert.True(tm.Targets.MinDihedralMet);
             Assert.False(tm.Counts.ContainsKey("work_limit_reached"));
+
+            // denormal factor whose cf / kmax underflows to 0 still clamps to MinSize (maximal refinement, not skipped)
+            MeshTetrahedralization denormal = Make("sphere", 6);
+            denormal.CurvatureSizingFactor = 1e-320;
+            Assert.True(Go(denormal)); AssertGood(denormal);
+            Assert.Equal(tm.Result.Tets, denormal.Result.Tets);
 
             MeshTetrahedralization coarserClamp = Make("sphere", 6);
             coarserClamp.CurvatureSizingFactor = 1e-4; coarserClamp.MinSizeFactor = 0.5;
@@ -557,11 +570,30 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(simName);
             DMesh3 input = TetMeshingStage2Tests.Input("sphere");
-            MeshTetrahedralization a = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.4 };
+            MeshTetrahedralization a = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.25 };
             Assert.True(Go(a)); AssertGood(a);
-            MeshTetrahedralization b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.4 };
+            MeshTetrahedralization b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.25 };
             Assert.True(Go(b)); AssertGood(b);
             Assert.True(b.Targets.MinDihedralMet);
+            if (s.IsExact) {
+                Assert.Equal(a.Result.Tets, b.Result.Tets);
+                for (int i = 0; i < a.Result.Vertices.Count; ++i) Assert.Equal(s.Scale * a.Result.Vertices[i], b.Result.Vertices[i]);
+                Assert.Equal(a.Counts, b.Counts);
+            } else {
+                Assert.InRange((double)b.Result.Tets.Count, 0.8 * a.Result.Tets.Count, 1.25 * a.Result.Tets.Count);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void CurvatureSizingFactor_Similarity_Torus_DimensionlessScalesWithInput(string simName)
+        {
+            Similarity s = Similarity.ByName(simName);
+            DMesh3 input = TetMeshingStage2Tests.Input("torus thin");
+            MeshTetrahedralization a = new MeshTetrahedralization(input) { RelativeAlpha = 16, RescuePasses = 0, CurvatureSizingFactor = 0.4 };
+            Assert.True(Go(a)); AssertGood(a);
+            MeshTetrahedralization b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 16, RescuePasses = 0, CurvatureSizingFactor = 0.4 };
+            Assert.True(Go(b)); AssertGood(b);
             if (s.IsExact) {
                 Assert.Equal(a.Result.Tets, b.Result.Tets);
                 for (int i = 0; i < a.Result.Vertices.Count; ++i) Assert.Equal(s.Scale * a.Result.Vertices[i], b.Result.Vertices[i]);
