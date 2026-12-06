@@ -15,20 +15,21 @@ namespace gs
     /// the fill and, at the loop edges, against the triangle of the mesh on the other side. Because the O(n^3) table stores
     /// one triangle per chord, this is exact for minimum area (and for planar loops) and a per-chord heuristic for 3D
     /// minimax dihedral angle (on non-planar loops it can miss the global minimax dihedral optimum and depend on the loop's
-    /// start vertex). Ties (angles within <see cref="AngleTolerance"/>, areas within a relative
-    /// <see cref="RelativeTolerance"/>) are decided by the worst triangle shape (largest squared longest edge over area),
+    /// start vertex). Ties (angles within <c>AngleTolerance</c> = 1e-9 rad, areas within a relative
+    /// <c>RelativeTolerance</c> = 1e-9) are decided by the worst triangle shape (largest squared longest edge over area),
     /// then by the first candidate in loop order, so that symmetric holes (a planar convex polygon, where every
     /// triangulation has the same area) get well-shaped triangles. Exact ties give the same triangulation under scalings
     /// by powers of two; a rotation or a large offset rounds the weights and may pick another of the tied triangulations
-    /// (with the same weights within the tolerances). Candidate triangles thinner than <see cref="ThinTolerance"/> (eg
+    /// (with the same weights within the tolerances). Candidate triangles thinner than <c>ThinTolerance</c> = 1e-8 (eg
     /// three collinear loop vertices) are skipped. A chord that is already an edge of the mesh is never used (the fill
     /// would make it non-manifold).
     ///
-    /// Cost: O(n^3) time and O(n^2) memory for a loop of n vertices; loops above <see cref="MaxLoopVertices"/> (or above
-    /// the internal int-indexing limit of 46340) are refused. With <see cref="CheckFill"/> (default) the fill is checked
-    /// exactly as SmoothedHoleFill's constrained mode does: no fill triangle intersects another triangle of the mesh and
-    /// none folds back over its neighbour across the loop. That check scans all triangles of the mesh per hole (O(M)). If
-    /// the check fails, the fill is removed again.
+    /// Cost: O(n^3) time and O(n^2) memory (~28 bytes per table entry) for a loop of n vertices; loops above
+    /// <see cref="MaxLoopVertices"/> (or above the internal int-indexing limit of 46340, which only prevents int
+    /// overflow — raising MaxLoopVertices near 46340 would allocate ~50 GB) are refused. With <see cref="CheckFill"/>
+    /// (default) the fill is checked exactly as SmoothedHoleFill's constrained mode does: no fill triangle intersects
+    /// another triangle of the mesh and none folds back over its neighbour across the loop. That check scans all
+    /// triangles of the mesh per hole (O(M)). If the check fails, the fill is removed again.
     ///
     /// The mesh is modified in place. A false Apply() leaves the mesh's existing triangles and vertices intact (metadata
     /// such as MaxTriangleID, MaxEdgeID, IsCompact, Timestamp, ShapeTimestamp, and an allocated triangle group id may
@@ -41,19 +42,20 @@ namespace gs
         /// <summary> the boundary loop to fill, oriented as from MeshBoundaryLoops </summary>
         public EdgeLoop FillLoop;
 
-        /// <summary> loops with more vertices are refused (the dynamic programme is cubic in the loop length) </summary>
+        /// <summary>
+        /// Loops with more vertices are refused (the DP is O(n^3) time and O(n^2) memory; raising this to
+        /// thousands of vertices allocates large tables, up to ~50 GB at the internal int-indexing cap of 46340).
+        /// </summary>
         public int MaxLoopVertices = 500;
         /// <summary> check the fill exactly for intersections with the mesh and folds over the loop; remove it if it fails </summary>
         public bool CheckFill = true;
 
-        /// <summary> dihedral angles (radians) closer than this count as equal </summary>
-        public const double AngleTolerance = 1e-9;
-        /// <summary> areas and shape measures closer than this fraction count as equal </summary>
-        public const double RelativeTolerance = 1e-9;
-        /// <summary> candidate triangles with twice the area below this fraction of the squared longest edge are skipped </summary>
-        public const double ThinTolerance = 1e-8;
+        internal const double AngleTolerance = 1e-9;
+        internal const double RelativeTolerance = 1e-9;
+        internal const double ThinTolerance = 1e-8;
 
-        const int HardMaxLoopVertices = 46340;      // floor(sqrt(int.MaxValue)): keeps n * n in int32
+        // floor(sqrt(int.MaxValue)): only prevents n * n int32 overflow (allocating at this cap would take ~50 GB)
+        const int HardMaxLoopVertices = 46340;
 
         /*
          *  Outputs
@@ -61,8 +63,6 @@ namespace gs
 
         /// <summary> the new triangles (ids in Mesh) after a successful Apply(), otherwise empty </summary>
         public int[] FillTriangles = new int[0];
-        /// <summary> new vertices: always empty (the fill uses the loop vertices only), for symmetry with the other fillers </summary>
-        public int[] FillVertices = new int[0];
         /// <summary> the largest dihedral angle of the chosen triangulation in radians, including the loop edges (NaN before Apply()) </summary>
         public double MaxDihedralAngle = double.NaN;
         /// <summary> why Apply() returned false, "" otherwise </summary>
@@ -84,7 +84,6 @@ namespace gs
         public bool Apply()
         {
             FillTriangles = new int[0];
-            FillVertices = new int[0];
             FailureReason = "";
             MaxDihedralAngle = double.NaN;
 
@@ -312,7 +311,6 @@ namespace gs
         {
             FailureReason = reason;
             FillTriangles = new int[0];
-            FillVertices = new int[0];
             MaxDihedralAngle = double.NaN;
             return false;
         }

@@ -181,7 +181,6 @@ namespace geometry3Sharp.Tests
                 var fill = new LiepaHoleFill(mr, EdgeLoop.FromVertices(mr, rotated, false));
                 Assert.True(fill.Apply(), fill.FailureReason);
                 Assert.Equal(n - 2, fill.FillTriangles.Length);
-                Assert.Empty(fill.FillVertices);
 
                 var mine = fill.FillTriangles.Select(t => mr.GetTriangle(t))
                     .Select(t => new Index3i(local[t.a], local[t.b], local[t.c])).ToList();
@@ -464,23 +463,118 @@ namespace geometry3Sharp.Tests
         [InlineData(8)]
         public void MeshAutoRepair_LiepaMode_FallsBackToMinimalWhenLiepaRefuses(int k)
         {
-            // annulus with a stray triangle poking through the hole: Liepa refuses (intersection), MeshAutoRepair falls back
+            // Annulus with a closed tetrahedron poking through the hole (survives remove_loners): Liepa refuses
+            // (intersection), and MeshAutoRepair must fall back to MinimalHoleFill (kills M19 for k=8, M20 for k=4),
+            // NOT SimpleHoleFiller (which adds an interior centroid vertex).
             DMesh3 m = Annulus(k);
-            m.AppendTriangle(
-                m.AppendVertex(new Vector3d(-0.3, -0.3, -0.5)),
-                m.AppendVertex(new Vector3d(0.3, 0.3, -0.5)),
-                m.AppendVertex(new Vector3d(0, 0, 1)));
+            int p0 = m.AppendVertex(new Vector3d(-0.2, -0.2, -0.5));
+            int p1 = m.AppendVertex(new Vector3d(0.2, -0.2, -0.5));
+            int p2 = m.AppendVertex(new Vector3d(0.0, 0.2, -0.5));
+            int p3 = m.AppendVertex(new Vector3d(0.0, 0.0, 1.0));
+            m.AppendTriangle(p0, p2, p1);
+            m.AppendTriangle(p0, p1, p3);
+            m.AppendTriangle(p1, p2, p3);
+            m.AppendTriangle(p2, p0, p3);
             EdgeLoop inner = InnerLoop(m);
             Assert.Equal(k, inner.VertexCount);
             Assert.False(new LiepaHoleFill(new DMesh3(m), InnerLoop(new DMesh3(m))).Apply());
+
+            // Reference MinimalHoleFill triangulation of the inner hole
+            DMesh3 minRef = new DMesh3(m);
+            var mf = new MinimalHoleFill(minRef, InnerLoop(minRef));
+            Assert.True(mf.Apply());
+            var expectedMinimal = new HashSet<string>(mf.FillTriangles.Select(t => PositionKey(minRef, t)));
+            Assert.Equal(k - 2, expectedMinimal.Count);
 
             var repair = new MeshAutoRepair(new DMesh3(m)) { HoleFillMode = MeshAutoRepair.HoleFillModes.Liepa, RemoveMode = MeshAutoRepair.RemoveModes.None };
             Assert.True(repair.Apply());
             DMesh3 r = repair.Mesh;
             Assert.True(r.CheckValidity(false, FailMode.ReturnOnly));
             Assert.True(Invariance.AllFinite(r));
-            // the inner hole was filled by the fallback (only the outer annulus rim + stray triangle border remain)
-            Assert.DoesNotContain(new MeshBoundaryLoops(r).Loops, l => l.VertexCount == k && l.Vertices.All(v => r.GetVertex(v).Length < 1.5));
+            // MinimalHoleFill adds no interior vertices (SimpleHoleFiller adds a center vertex per loop)
+            Assert.Equal(m.VertexCount, r.VertexCount);
+            var got = new HashSet<string>(r.TriangleIndices().Select(t => PositionKey(r, t)));
+            Assert.True(expectedMinimal.IsSubsetOf(got), "expected MinimalHoleFill fallback triangles for k=" + k);
+        }
+
+        [Fact]
+        public void TiltedRegularPolygon_PrefersWellShapedTriangulation()
+        {
+            // Kills M14 (AngleTolerance = 0):
+            // 1) In a tilted plane, coplanar triangles of a regular 12-gon still get a well-shaped fill.
+            // 2) On a nearly-planar elongated rhombus with a ~2e-10 rad crease (well below AngleTolerance = 1e-9),
+            //    the skinny long diagonal has a ~6e-12 rad smaller max dihedral than the well-shaped short diagonal;
+            //    AngleTolerance must treat them as tied so the shape tie-breaker picks the short diagonal.
+            double WorstShape(DMesh3 mesh, int[] tris) {
+                double worst = 0;
+                foreach (int t in tris) {
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                    mesh.GetTriVertices(t, ref a, ref b, ref c);
+                    double e2 = Math.Max(a.DistanceSquared(b), Math.Max(b.DistanceSquared(c), c.DistanceSquared(a)));
+                    double area = 0.5 * (b - a).Cross(c - a).Length;
+                    worst = Math.Max(worst, e2 / area);
+                }
+                return worst;
+            }
+            DMesh3 flat = Annulus(12);
+            var fFlat = new LiepaHoleFill(flat, InnerLoop(flat));
+            Assert.True(fFlat.Apply(), fFlat.FailureReason);
+            double flatShape = WorstShape(flat, fFlat.FillTriangles);
+
+            DMesh3 tilted = Annulus(12);
+            MeshTransforms.Rotate(tilted, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37.0));
+            var fTilted = new LiepaHoleFill(tilted, InnerLoop(tilted));
+            Assert.True(fTilted.Apply(), fTilted.FailureReason);
+            Assert.Equal(10, fTilted.FillTriangles.Length);
+            double tiltedShape = WorstShape(tilted, fTilted.FillTriangles);
+            Assert.True(tiltedShape <= flatShape * 1.001, $"tilted regular 12-gon picked worse shape: {tiltedShape:F3} vs flat {flatShape:F3}");
+
+            // Nearly-planar rhombus hole: CW inner loop v0=(-4,0,0), v1=(0,1,eps), v2=(4,0,0), v3=(0,-1,eps)
+            // with collar triangles tilted by ~2*eps so long diagonal has max dihedral 2*eps (shape 16.0)
+            // while short diagonal has max dihedral ~2.0616*eps (shape 4.25); diff ~6.16e-12 << AngleTolerance.
+            double eps = 1e-10;
+            var rh = new DMesh3();
+            int v0 = rh.AppendVertex(new Vector3d(-4, 0, 0));
+            int v1 = rh.AppendVertex(new Vector3d(0, 1, eps));
+            int v2 = rh.AppendVertex(new Vector3d(4, 0, 0));
+            int v3 = rh.AppendVertex(new Vector3d(0, -1, eps));
+            int c01 = rh.AppendVertex(new Vector3d(-4, 2, 4 * eps));
+            int c12 = rh.AppendVertex(new Vector3d(4, 2, 4 * eps));
+            int c23 = rh.AppendVertex(new Vector3d(4, -2, 4 * eps));
+            int c30 = rh.AppendVertex(new Vector3d(-4, -2, 4 * eps));
+            // collar triangles around the hole (outward +z normals, sharing no vertices between opposite sides)
+            rh.AppendTriangle(v0, v1, c01);
+            rh.AppendTriangle(v1, v2, c12);
+            rh.AppendTriangle(v2, v3, c23);
+            rh.AppendTriangle(v3, v0, c30);
+            rh.AppendTriangle(v1, c12, c01);
+            rh.AppendTriangle(v2, c23, c12);
+            rh.AppendTriangle(v3, c30, c23);
+            rh.AppendTriangle(v0, c01, c30);
+            EdgeLoop rhLoop = InnerLoop(rh);
+            Assert.Equal(4, rhLoop.VertexCount);
+            var fRh = new LiepaHoleFill(rh, rhLoop);
+            Assert.True(fRh.Apply(), fRh.FailureReason);
+            Assert.Equal(2, fRh.FillTriangles.Length);
+            double rhShape = WorstShape(rh, fRh.FillTriangles);
+            Assert.True(rhShape < 5.0, $"expected well-shaped short diagonal (~4.25), got worst shape {rhShape:F3}");
+        }
+
+        [Fact]
+        public void LargeLoopNearMaxLoopVertices_FillsWithinTimeBound()
+        {
+            // Class 10 performance bound near MaxLoopVertices (240 vertices -> 238 triangles)
+            DMesh3 m = Annulus(240);
+            EdgeLoop loop = InnerLoop(m);
+            Assert.Equal(240, loop.VertexCount);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var fill = new LiepaHoleFill(m, loop);
+            Assert.True(fill.Apply(), fill.FailureReason);
+            sw.Stop();
+            Assert.Equal(238, fill.FillTriangles.Length);
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(m));
+            Assert.True(sw.ElapsedMilliseconds < 10000, $"240-vertex loop took {sw.ElapsedMilliseconds} ms");
         }
 
         [Fact]
@@ -518,7 +612,6 @@ namespace geometry3Sharp.Tests
             Assert.False(reused.Apply());
             Assert.NotEqual("", reused.FailureReason);
             Assert.Empty(reused.FillTriangles);
-            Assert.Empty(reused.FillVertices);
             Assert.True(double.IsNaN(reused.MaxDihedralAngle));
 
             // second distinct mesh on the same instance matches a fresh run bit for bit

@@ -28,5 +28,18 @@ namespace g3.Examples
             }
             return failed;
         }
+
+        /// <summary> Fills every hole with LiepaHoleFill (no new vertices, dihedral-then-area DP with exact soundness check). </summary>
+        public static int RunLiepa(DMesh3 mesh)
+        {
+            List<EdgeLoop> holes = new MeshBoundaryLoops(mesh).Loops.ToList();
+            int failed = 0;
+            foreach (EdgeLoop loop in holes) {
+                var fill = new LiepaHoleFill(mesh, loop);
+                if (!fill.Apply())
+                    failed++;
+            }
+            return failed;
+        }
     }
 }

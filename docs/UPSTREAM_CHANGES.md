@@ -106,6 +106,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `MeshPlaneCut.Cut` | Absolute `1e-6` collapse tolerance and `MathUtil.Epsilon` plane test; overflowed past `1e154` | Scale-relative `RelativeDegenerateEdgeTol = 1e-6 * diag`, 16-ULP plane tolerance, overflow-safe up to `2^1020` |
 | `MeshICP.Solve` | Missing rotation on translation update (diverged at UTM); absolute `1e-5` tolerance; NaN hung SVD | `Translation = RotUpdate * Translation + TransUpdate`; default `RelativeConvergeTolerance = 5e-6 * diag`; skips non-finite source points |
 | `LaplacianMeshSmoother` & `SmoothedHoleFill` | Solved in absolute world coordinates (cm-scale errors at UTM) | Solved relative to bounds center (translation-invariant) |
+| `SmoothedHoleFill.FillIsSound` (constrained mode) | `GetTriNormal` zeroed out at scales ≤ `2^-60` (dihedral returned 90°), letting 180° folds pass and rejecting sharp wedges | Scale-safe power-of-two triangle normals detect seam folds and preserve sharp input wedges at extreme scales |
 
 ### Notes on Repair & Simplification Changes
 
