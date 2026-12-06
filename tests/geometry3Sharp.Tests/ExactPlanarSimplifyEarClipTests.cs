@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
     {
         // a flat fan around a hub (point 0 of the mesh, in the plane z = 0): triangles (hub, ring[i], ring[i + 1]), counter-clockwise
         // seen from +z, so the ring is the polygon to retriangulate when the hub is removed
-        sealed class Fan
+        internal sealed class Fan
         {
             public readonly ExactMeshArrangement Arr;
             public readonly ExactPlanarSimplify Simplify;
@@ -98,7 +98,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a long straight run of N collinear points on y = 0 (the rim of a big flat region), then the two corners above its ends
-        static List<Vector2d> ChainRing(int n)
+        internal static List<Vector2d> ChainRing(int n)
         {
             var r = new List<Vector2d>();
             for (int i = 0; i < n; ++i)
@@ -109,7 +109,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the lattice points on the boundary of an a x b rectangle, counter-clockwise: four straight runs and four corners
-        static List<Vector2d> RectangleRing(int a, int b)
+        internal static List<Vector2d> RectangleRing(int a, int b)
         {
             var r = new List<Vector2d>();
             for (int i = 0; i < a; ++i) r.Add(new Vector2d(i, 0));
@@ -373,6 +373,7 @@ namespace geometry3Sharp.Tests
             AssertSameEars(f, out zeros);
             Assert.True(zeros > (long)n * n / 8, $"plain test: {zeros} exact zeros");
             var s = new ExactPlanarSimplify(f.Arr, f.Tris, Enumerable.Range(0, f.Tris.Count).Select(i => f.Arr.MeshTriangles[0][i]).ToList(), f.Tris.Select(t => false).ToList());
+            s.EarPrefilter = false;     // (the stress of the filter's signs: every point is tested at every ear)
             var add = new List<Index3i>();
             Assert.True(s.ear_clip(s.group_of(0), f.Ring.ToList(), add));
             Assert.True(s.EarTests > (long)n * n / 4, $"{s.EarTests} points tested");
@@ -485,6 +486,186 @@ namespace geometry3Sharp.Tests
             Assert.True(boolean.Compute(), boolean.Error);
             Assert.Equal("", Invariance.Difference(first, boolean.Result));
             Assert.Equal(removed, boolean.RemovedVertices);
+        }
+
+        // ---- the box and half-plane prefilters of ear_clip (#2257) ----
+
+        // a lattice circle of m points (radius 1000 * m / 100, so that the lattice points are distinct), counter-clockwise: convex but for the
+        // rounding, with the odd collinear triple; radii alternate by `dent` units on every second point if dent > 0 (reflex points)
+        internal static List<Vector2d> CircleRing(int m, int dent)
+        {
+            var r = new List<Vector2d>();
+            double radius = 10.0 * m;
+            for (int i = 0; i < m; ++i) {
+                double a = 2 * Math.PI * i / m;
+                double rr = radius - (dent > 0 && i % 2 == 1 ? dent : 0);
+                r.Add(new Vector2d(Math.Round(rr * Math.Cos(a)), Math.Round(rr * Math.Sin(a))));
+            }
+            return r;
+        }
+
+        public static IEnumerable<object[]> LargeRingCases()
+        {
+            foreach (int rot in new[] { 0, 1, 17 }) {
+                foreach (int m in new[] { 40, 97 }) {
+                    yield return new object[] { "circle", m, 0, rot };
+                    yield return new object[] { "dented", m, 7, rot };
+                }
+                yield return new object[] { "rectangle", 20, 15, rot };
+                yield return new object[] { "chain", 60, 0, rot };
+            }
+        }
+
+        static List<Vector2d> LargeRing(string kind, int a, int b, int rot)
+        {
+            List<Vector2d> ring = kind == "circle" ? CircleRing(a, 0) : kind == "dented" ? CircleRing(a, b) : kind == "rectangle" ? RectangleRing(a, b) : ChainRing(a);
+            return Rotated(ring, rot);
+        }
+
+        // the polygons the prefilter works on (more than 8 points): the same ears as the plain exact reference, with the prefilter on and off
+        [Theory, MemberData(nameof(LargeRingCases))]
+        public void EarClip_Prefilter_ChoosesTheSameEars_OnLargeRings(string kind, int a, int b, int rot)
+        {
+            List<Vector2d> ring = LargeRing(kind, a, b, rot);
+            Vector2d hub = kind == "chain" ? new Vector2d(a / 2.0 + 0.5, a / 3.0) : kind == "rectangle" ? new Vector2d(a / 2.0 + 0.25, b / 2.0 - 0.25) : new Vector2d(0, 0);
+            var f = new Fan(hub, ring);
+            long zeros;
+            AssertSameEars(f, out zeros);
+            f.Simplify.EarPrefilter = false;
+            AssertSameEars(f, out zeros);
+        }
+
+        // the prefilters in front of the closed-triangle test change nothing in what it answers: every point that the boxes or the
+        // half-plane test skip is outside the closed triangle by the plain test, on a lattice of near-collinear and coincident cases
+        [Theory, InlineData(false), InlineData(true)]
+        public void Prefilters_SkipOnlyPointsOutsideTheClosedTriangle(bool nearCollinear)
+        {
+            ulong state = 99887766;
+            Func<int, int> next = (n) => {
+                state += 0x9E3779B97F4A7C15UL;
+                ulong z = state;
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+                z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+                return (int)((z ^ (z >> 31)) % (ulong)n);
+            };
+            double scale = nearCollinear ? 70368744177664.0 : 1.0;
+            // the points: a lattice of 7 x 7 in the plane (one mesh vertex each, in an arrangement of one mesh)
+            var m = new DMesh3();
+            var pts = new List<Vector2d>();
+            for (int i = 0; i < 7; ++i)
+                for (int j = 0; j < 7; ++j) {
+                    double dx = nearCollinear ? next(3) - 1 : 0, dy = nearCollinear ? next(3) - 1 : 0;
+                    pts.Add(new Vector2d(i * scale + dx, j * scale + dy));
+                    m.AppendVertex(new Vector3d(pts[pts.Count - 1].x, pts[pts.Count - 1].y, 0));
+                }
+            m.AppendTriangle(0, 1, 7);      // (a triangle: the arrangement needs one)
+            var arr = new ExactMeshArrangement(new List<DMesh3> { m });
+            arr.Compute();
+            var ids = new int[pts.Count];
+            for (int i = 0; i < ids.Length; ++i)
+                ids[i] = arr.Canonical(arr.VertexPoints[0][i]);
+            var source = new List<int> { arr.MeshTriangles[0][0] };
+            var tris = new List<Index3i> { new Index3i(ids[0], ids[1], ids[7]) };
+            var s = new ExactPlanarSimplify(arr, tris, source, new List<bool> { false });
+            int g = s.group_of(0);
+            int axI = (arr.Triangles[source[0]].Axis + 1) % 3, axJ = (arr.Triangles[source[0]].Axis + 2) % 3;
+            int skipped = 0, tested = 0;
+            for (int rep = 0; rep < 600; ++rep) {
+                int a = next(ids.Length), b = next(ids.Length), c = next(ids.Length), x = next(ids.Length);
+                if (a == b || b == c || a == c || s.orient(g, ids[a], ids[b], ids[c]) <= 0)
+                    continue;
+                var ap = new[] { arr.Approx(ids[a]), arr.Approx(ids[b]), arr.Approx(ids[c]), arr.Approx(ids[x]) };
+                var er = new[] { arr.ApproxError(ids[a]), arr.ApproxError(ids[b]), arr.ApproxError(ids[c]), arr.ApproxError(ids[x]) };
+                bool inside = x != a && x != b && x != c && s.in_closed_triangle(g, ids[a], ids[b], ids[c], ids[x]);
+                // (sgn: the sign of the projected determinant of a convex ear, as the product of the group's and the plane's sign is in ear_clip)
+                double e3 = Math.Max(er[0], Math.Max(er[1], er[2])), derr;
+                double det = ExactMeshArrangement.orient2d_approx(ap[0], ap[1], ap[2], axI, axJ, e3, out derr);
+                if (!(Math.Abs(det) > derr))
+                    continue;
+                bool skip = ExactPlanarSimplify.outside_by_filter(ap, er, 0, 1, 2, 3, axI, axJ, det > 0 ? 1 : -1);
+                double lo0, hi0, lo1, hi1;
+                // (the boxes of the corners and of x)
+                double[] bl = new double[8], bh = new double[8];
+                for (int k = 0; k < 4; ++k) {
+                    ExactPlanarSimplify.box_axis(ap[k][axI], er[k], out bl[2 * k], out bh[2 * k]);
+                    ExactPlanarSimplify.box_axis(ap[k][axJ], er[k], out bl[2 * k + 1], out bh[2 * k + 1]);
+                }
+                lo0 = Math.Min(bl[0], Math.Min(bl[2], bl[4])); hi0 = Math.Max(bh[0], Math.Max(bh[2], bh[4]));
+                lo1 = Math.Min(bl[1], Math.Min(bl[3], bl[5])); hi1 = Math.Max(bh[1], Math.Max(bh[3], bh[5]));
+                bool boxSkip = bh[6] < lo0 || bl[6] > hi0 || bh[7] < lo1 || bl[7] > hi1;
+                if (x != a && x != b && x != c) {
+                    tested++;
+                    if (skip || boxSkip) skipped++;
+                    if (skip) Assert.False(inside, $"half-plane filter skipped a point inside: {a} {b} {c} {x}");
+                    if (boxSkip) Assert.False(inside, $"box skipped a point inside: {a} {b} {c} {x}");
+                }
+            }
+            Assert.True(tested > 100 && skipped > 10, $"tested {tested}, skipped {skipped}");
+        }
+
+        [Fact]
+        public void BoxAxis_ContainsTheErrorInterval_AndIsInfiniteForBadInput()
+        {
+            double lo, hi;
+            ExactPlanarSimplify.box_axis(3.0, 0.25, out lo, out hi);
+            Assert.True(lo < 2.75 && hi > 3.25 && lo > 2.7 && hi < 3.3, $"{lo} {hi}");
+            ExactPlanarSimplify.box_axis(-1e300, 1e290, out lo, out hi);
+            Assert.True(lo < -1e300 - 1e290 && hi > -1e300 + 1e290);
+            foreach (var bad in new[] { (double.NaN, 0.0), (1.0, double.NaN), (1.0, -1.0), (double.PositiveInfinity, 0.0), (double.MaxValue, double.MaxValue) }) {
+                ExactPlanarSimplify.box_axis(bad.Item1, bad.Item2, out lo, out hi);
+                Assert.True(double.IsNegativeInfinity(lo) && double.IsPositiveInfinity(hi), $"{bad}: {lo} {hi}");
+            }
+        }
+
+        // a closed cylinder (radius 50, height 10) of n slices with a fan on each cap (4 n triangles, two hubs of degree n)
+        static DMesh3 FanCylinder(int n)
+        {
+            var m = new DMesh3();
+            int bc = m.AppendVertex(new Vector3d(0, 0, 0)), tc = m.AppendVertex(new Vector3d(0, 0, 10));
+            var lo = new int[n]; var hi = new int[n];
+            for (int i = 0; i < n; ++i) {
+                double a = 2 * Math.PI * i / n;
+                lo[i] = m.AppendVertex(new Vector3d(50 * Math.Cos(a), 50 * Math.Sin(a), 0));
+                hi[i] = m.AppendVertex(new Vector3d(50 * Math.Cos(a), 50 * Math.Sin(a), 10));
+            }
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(lo[i], hi[j], hi[i]); m.AppendTriangle(lo[i], lo[j], hi[j]);
+                m.AppendTriangle(tc, hi[i], hi[j]); m.AppendTriangle(bc, lo[j], lo[i]);
+            }
+            return m;
+        }
+
+        // the case of #2257: a sphere on the hub of a fan cap; the simplification removes the points of the arrangement on the cap and
+        // clips the polygons around them (long: the prefilters of ear_clip work on them). The result is closed, the same in every frame
+        // of Similarity.All() (bit for bit for the exact ones) and removes at least one point per slice
+        [Fact]
+        public void FanCapUnion_Simplified_IsClosedAndInvariant()
+        {
+            int n = 200;
+            DMesh3 cyl = FanCylinder(n);
+            DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(ball, new Vector3d(0, 0, 10));
+            var op0 = new ExactMeshBoolean(cyl, ball, Ops.Union);
+            Assert.True(op0.Compute(), op0.Error);
+            Assert.True(op0.RemovedVertices >= n, $"{op0.RemovedVertices} points removed");
+            DMesh3 first = new DMesh3(op0.Result);
+            ResultChecks.AssertClosed(first);
+            Assert.True(Invariance.AllFinite(first));
+            double baseVol = Invariance.Volume(first);
+            foreach (Similarity sim in Similarity.All()) {
+                var op = new ExactMeshBoolean(Invariance.Transformed(cyl, sim), Invariance.Transformed(ball, sim), Ops.Union);
+                Assert.True(op.Compute(), $"{sim.Name}: {op.Error}");
+                ResultChecks.AssertClosed(op.Result);
+                DMesh3 back = Invariance.MappedBack(op.Result, sim);
+                if (sim.IsExact)
+                    Assert.Equal("", Invariance.Difference(first, back));
+                else
+                    Assert.True(Math.Abs(baseVol - Invariance.Volume(back)) <= Math.Max(1e-9, 100 * sim.Resolution(60.0)) * Math.Max(1.0, baseVol), $"{sim.Name}: volume {Invariance.Volume(back)} vs {baseVol}");
+            }
+            // (computed again on the same instance: the same result)
+            Assert.True(op0.Compute(), op0.Error);
+            Assert.Equal("", Invariance.Difference(first, op0.Result));
         }
     }
 }

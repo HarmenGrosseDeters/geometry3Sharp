@@ -407,3 +407,22 @@ of the tree join, the hits of the cross queries and the candidates of the stars.
   triangles, the held second step of #2230. The zigzag control has no hub and takes the plain path in both columns, so its 1.2 is the noise
   of the machine (about 15 %); the sphere with two hubs of 256 is within it as well.
 - `HubDegree` 16, 64 and 256 gave the same time and result on all of these (the default is 64).
+
+## Fan caps (`fancap`, #2257)
+
+`ExactMeshBoolean` (serial) of a closed cylinder (radius 50, height 10, n slices, a fan on each cap: 4 n triangles, a hub of degree n per cap)
+with a sphere of radius 6 on the top hub: `fancap=1 runs=1 only=fancap`, 4 cores (the boolean itself runs serial), Release, net10.0. The
+planar simplification of the cap clips link polygons that grow with n (up to about n / 13 points); `ExactPlanarSimplify.ear_clip` tested every
+ear against all points of its polygon (about m^2 / 2 tests for m points, so O(n^3) in all). The box and half-plane prefilters in front of the
+closed-triangle test skip the points that cannot be inside the ear; the ears chosen, and so the result, are the same (the fingerprints are).
+
+| case | triangles | before, ms | after, ms | speed-up | fingerprint |
+|---|---:|---:|---:|---:|---|
+| fancap_union_hub_8k | 8000 | 1236 | 1341 | 0.9 (noise) | e1cc979537cb5871 |
+| fancap_union_hub_16k | 16000 | 1917 | 1142 | 1.7 | 91f6febaaa6760ce |
+| fancap_union_hub_32k | 32000 | 8868 | 2417 | 3.7 | a151b957020ba5da |
+| fancap_union_hub_64k | 64000 | 66716 | 11223 | 5.9 | 67eda1dfa447385d |
+
+The growth is still about 5x per doubling above 32k triangles (the polygons are still tested against every point by a cheap box test): 64k is
+under the 20 s rule, 128k would not be. A test that is sublinear per ear needs a spatial index over the polygon or the reflex-point test,
+which is not identical to the plain test for convex points on the diagonal (a spike touching it from outside); see #2257.
