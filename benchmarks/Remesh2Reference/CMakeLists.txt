@@ -1,0 +1,25 @@
+# Builds the two black-box drivers against the pinned releases the workflow checks out (WITH -DMESHOPT_DIR=<meshoptimizer checkout>
+# and -DPMP_DIR=<pmp-library checkout>); only used on the GitHub-hosted runner of remesh2-reference.
+cmake_minimum_required(VERSION 3.16)
+project(remesh2_reference_drivers CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
+if(MESHOPT_DIR)
+  file(GLOB MESHOPT_SOURCES ${MESHOPT_DIR}/src/*.cpp)
+  add_executable(meshopt_driver meshopt/meshopt_driver.cpp ${MESHOPT_SOURCES})
+  target_include_directories(meshopt_driver PRIVATE ${MESHOPT_DIR}/src)
+endif()
+
+if(PMP_DIR)
+  set(PMP_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(PMP_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(PMP_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+  set(PMP_BUILD_VIS OFF CACHE BOOL "" FORCE)
+  add_subdirectory(${PMP_DIR} pmp-build EXCLUDE_FROM_ALL)
+  add_executable(pmp_driver pmp/pmp_driver.cpp)
+  target_link_libraries(pmp_driver PRIVATE pmp)
+endif()
