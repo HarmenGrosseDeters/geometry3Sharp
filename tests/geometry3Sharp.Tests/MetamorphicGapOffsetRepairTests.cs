@@ -135,8 +135,7 @@ namespace geometry3Sharp.Tests
             AssertRoundOffset(closeOp, d1, $"{name} closing -{d1}");
             double slackClose = dilate.BandDeviation + closeOp.BandDeviation + 2e-3 * d1;
             Assert.True(slackClose < 0.65 * d1, $"{name}: closing slack {slackClose:G4} too wide vs d1={d1:G4}");
-            Assert.Equal("", H.CheckClosing(mesh, dilate.Result, closeOp.Result, d1, slackClose, $"{name} closing({d1})",
-                H.ClosingTipLoss(mesh, closeOp.UsedCellSize), closeOp.BandDeviation));
+            Assert.Equal("", H.CheckClosingOf(mesh, dilate, closeOp, d1, slackClose, $"{name} closing({d1})"));
         }
 
         // ------------------------------------------------------------------ R5: Repair idempotence & AlphaWrap of wrap
@@ -400,8 +399,7 @@ namespace geometry3Sharp.Tests
                         if (clSolid != "") failures.Add($"seed {seed} closing unclean: {clSolid}");
                         // Acute star tips amplify surface-to-surface corner offset by 1/sin(theta) > 1; cap well below d1
                         double slackCl = Math.Min(0.80 * d1, 1.5 * (r1.BandDeviation + cl.BandDeviation) + 2e-3 * d1);
-                        string cc = H.CheckClosing(mesh, r1.Result, cl.Result, d1, slackCl, $"seed {seed} closing",
-                            H.ClosingTipLoss(mesh, cl.UsedCellSize), cl.BandDeviation);
+                        string cc = H.CheckClosingOf(mesh, r1, cl, d1, slackCl, $"seed {seed} closing");
                         if (cc != "") failures.Add(cc);
                     }
                 }
