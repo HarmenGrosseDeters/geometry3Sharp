@@ -308,7 +308,7 @@ namespace G3Demos.Demos
                 res.ExportMesh = main.Result;
             }
 
-            bool repairedOrSheet = p.BIsSheet || (main.Pipeline != null && main.Pipeline.Report.RepairedInputs.Count > 0);
+            bool repairedOrSheet = (p.UsePipeline && p.BIsSheet) || (main.Pipeline != null && main.Pipeline.Report.RepairedInputs.Count > 0);
             if (p.CheckInclusionExclusion && p.Engine != "imprint" && main.Result != null && repairedOrSheet)
                 res.Groups.Add(new StatusGroup("Inclusion-exclusion").Add("skipped", "an input was repaired or is a sheet: the volumes of the inputs as given are not those the operation used"));
             else if (p.CheckInclusionExclusion && p.Engine != "imprint" && main.Result != null) {
