@@ -537,6 +537,13 @@ namespace g3
         /// </summary>
         public double RoundingMaxDisplacement = 1e-5;
         /// <summary>
+        /// SafeRounding's degenerate area (MeshRoundingRepair.DegenerateArea, default 1e-12 of the squared diagonal, as
+        /// MeshRobustRepair.NotCleanReason). Internal: MeshMiteredOffset lowers it for small offsets, whose arrangement keeps
+        /// d-sized pieces on flat faces that its coplanar cleanup removes afterwards (#2145); its final check keeps 1e-12.
+        /// It sets the repair's degenerate area only; whether an input is thin or tiny (KeepWhenEmptied) is judged at 1e-12.
+        /// </summary>
+        internal double RoundingDegenerateArea = 1e-12;
+        /// <summary>
         /// SafeRounding's effort budget (MeshRoundingRepair.MaxPairTests): no edit is evaluated once the exact triangle
         /// pair tests of its evaluations exceed it (grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
         /// defects left counted; it bounds the time on inputs it cannot repair. Default 5M
@@ -933,9 +940,39 @@ namespace g3
         internal bool RegionClipping = true;
 
         // the arrangement of Compute() with this instance's settings (also the one-mesh arrangement of nest_input)
+        /// <summary>
+        /// internal: per input mesh (null: none; set by SolidBooleanPipeline from SelfIntersectionCertificate before Compute) whether the
+        /// mesh is certified to have no self-intersections, so that the arrangement does not look for the pairs of its triangles with
+        /// each other (#2273). Only an input that reaches the arrangement as the given object is skipped (not a prepared copy)
+        /// </summary>
+        internal bool[] CertifiedInputs;
+
+        // the mesh the caller gave as input i (Meshes, or MeshA and MeshB)
+        DMesh3 given_input(int i)
+        {
+            if (Meshes != null)
+                return i < Meshes.Count ? Meshes[i] : null;
+            return i == 0 ? MeshA : (i == 1 ? MeshB : null);
+        }
+
+        bool[] skip_self_pairs_of(List<DMesh3> inputs)
+        {
+            if (CertifiedInputs == null)
+                return null;
+            bool[] skip = null;
+            for (int i = 0; i < inputs.Count && i < CertifiedInputs.Length; ++i)
+                if (CertifiedInputs[i] && (object)inputs[i] == (object)given_input(i)) {
+                    if (skip == null)
+                        skip = new bool[inputs.Count];
+                    skip[i] = true;
+                }
+            return skip;
+        }
+
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
-            return new ExactMeshArrangement(inputs) { SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
+            return new ExactMeshArrangement(inputs) {
+                SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs,
@@ -1126,6 +1163,7 @@ namespace g3
             foreach (var kv in arr.PhaseAllocatedBytes)
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
+            Counts["self_join_skipped"] = arr.SkippedSelfJoins;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
             Counts["intersecting_pairs"] = arr.IntersectingPairs;
@@ -1265,9 +1303,10 @@ namespace g3
                     // of them are exact triangles of the arrangement)
                     ExactVertexF = (v) => v < fixedV.Length && fixedV[v],
                     UlpFactor = StrictRounding ? 0 : RoundingUlpFactor, AbsoluteTolerance = StrictRounding ? 0 : RoundingAbsoluteTolerance,
-                    MaxDisplacement = RoundingMaxDisplacement, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                    MaxDisplacement = RoundingMaxDisplacement, DegenerateArea = RoundingDegenerateArea, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                     // (#985: where an exact input is itself thin or tiny, a result of thin pieces only is that input's
-                    // shape, not slivers of nearly coincident surfaces: it is kept, and counted)
+                    // shape, not slivers of nearly coincident surfaces: it is kept, and counted. Whether an input is tiny is
+                    // judged at the clean check's 1e-12, not at RoundingDegenerateArea (#2145): a property of the input)
                     KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, 1e-12))
                 };
                 Rounding.Apply();
