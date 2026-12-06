@@ -2759,7 +2759,9 @@ namespace g3
         /// area below 1e-12 of the squared box diagonal) calls degenerate; MeshOffset sets it to that threshold of its grid (#2211).
         /// </summary>
         internal double AreaFloor;
-        bool below_floor(Vector3d a, Vector3d b, Vector3d c) { return AreaFloor > 0 && 0.5 * (b - a).Cross(c - a).Length < AreaFloor; }
+        bool below_floor(Vector3d a, Vector3d b, Vector3d c) { return BelowFloor(AreaFloor, a, b, c); }
+        /// <summary> (tests) the triangle's area (half the length of the cross product) is below floor; floor 0 is off </summary>
+        internal static bool BelowFloor(double floor, Vector3d a, Vector3d b, Vector3d c) { return floor > 0 && 0.5 * (b - a).Cross(c - a).Length < floor; }
 
         // area below 1e-12 times the squared longest edge (relative, so scale-free; the threshold of NotCleanReason, which is
         // relative to the bounding box, is coarser for every triangle smaller than the box)

@@ -22,6 +22,8 @@ namespace geometry3Sharp.Tests
             ("box 1 58 | Offset 440799 | SolidBoolean 383464 | Offset 356943", 356943),
         };
 
+        const int PINNED_AVOIDED = 13;   // measured: the splits the floor changed on the wavy plane below (a floor of half the size changes another number)
+
         sealed class Fn : ImplicitFunction3d
         {
             public Func<Vector3d, double> F;
@@ -141,7 +143,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(with.Result));
         }
 
-        // DualContouring is an upstream class: AreaFloor = 0 (the default, the internal option MeshOffset sets) leaves the output as it was. An ordinary input (a sphere, a box with
+        // AreaFloor = 0 (the default; the internal option that only MeshOffset sets) leaves the output of DualContouring as it was. An ordinary input (a sphere, a box with
         // creases: quads of every kind) gives the same mesh, bit for bit, with the default and with a floor so small that it can only act on a triangle of exactly zero area
         [Theory]
         [InlineData(0)] [InlineData(1)]
@@ -189,6 +191,64 @@ namespace geometry3Sharp.Tests
             Assert.True(area < 1e-12 * diagSq0);
             Assert.True(MeshOffset.AreaFloorFor(diagSq0) >= area, "the floor of the grid is below an area that NotCleanReason calls degenerate");
             Assert.True(MeshOffset.AreaFloorFor(1.5 * diagSq0) >= area, "a larger box gives a larger floor");
+        }
+
+        // the compare of the floor itself: the area is half the cross product (a mutant that drops the 0.5 halves the floor)
+        [Fact]
+        public void DualContouring_BelowFloor_ComparesTheAreaNotTwiceTheArea()
+        {
+            Vector3d a = Vector3d.Zero, b = new Vector3d(1, 0, 0);
+            Vector3d Apex(double area) => new Vector3d(0.3, 2 * area, 0);   // the triangle a, b, apex has this area
+            Assert.True(DualContouring.BelowFloor(1.0, a, b, Apex(0.75)), "area 0.75 of the floor 1");
+            Assert.True(DualContouring.BelowFloor(1.0, a, b, Apex(0.99)));
+            Assert.False(DualContouring.BelowFloor(1.0, a, b, Apex(1.01)));
+            Assert.False(DualContouring.BelowFloor(1.0, a, b, Apex(1.5)));
+            Assert.False(DualContouring.BelowFloor(0.0, a, b, Apex(0.0)), "floor 0 is off");
+        }
+
+        // through Generate: on a wavy plane (quads of unequal triangles) the floor changes the diagonals, counted in DegenerateSplitsAvoided; the count depends on the floor
+        // itself (a floor of half the size, as a mutant that drops the 0.5 of the area gives, counts another number), and with floor 0 it is 0
+        [Fact]
+        public void DualContouring_AreaFloor_ChangesTheSplitsOfAWavyPlane_AndTheCountPinsTheFloor()
+        {
+            int Avoided(double floor, out int below)
+            {
+                var dc = new DualContouring() {
+                    Implicit = new Fn { F = p => p.z - 0.12 * PortableMath.Sin(7.1 * p.x + 1.3) * PortableMath.Cos(5.3 * p.y + 0.4) - 0.0137 }, InsideIsLess = true, IsoValue = 0,
+                    CellSize = 0.1, Simplify = false, ParallelCompute = false,
+                    Bounds = new AxisAlignedBox3d(new Vector3d(-1.0, -1.0, -0.6), new Vector3d(1.0, 1.0, 0.6))
+                };
+                dc.AreaFloor = floor;
+                dc.Generate();
+                below = dc.Mesh.TriangleIndices().Count(t => dc.Mesh.GetTriArea(t) < floor);
+                return dc.DegenerateSplitsAvoided;
+            }
+            int none = Avoided(0, out _);
+            double F = 0.004;   // cell 0.1: a triangle of a regular quad has an area of about 0.005
+            int full = Avoided(F, out int belowFull), half = Avoided(F / 2, out int belowHalf);
+            Assert.Equal(0, none);
+            Assert.True(full > 0, "the floor changed no diagonal");
+            Assert.NotEqual(full, half);
+            Assert.Equal(PINNED_AVOIDED, full);
+        }
+
+        public static IEnumerable<object[]> CasesAndThreeFrames() =>
+            Enumerable.Range(0, Cases.Length).SelectMany(c => new[] { "identity", "utm", "scale 1e3" }.Select(f => new object[] { c, f }));
+
+        // determinism: the parallel contouring equals the serial one (mesh bit for bit, flag, number of attempts) on the three inputs
+        [Theory]
+        [MemberData(nameof(CasesAndThreeFrames))]
+        public void Offset_ParallelEqualsSerial(int c, string frameName)
+        {
+            DMesh3 moved = Invariance.Transformed(fx.Meshes[c], Similarity.ByName(frameName));
+            double d = fx.DistanceOf(c, moved);
+            var parallel = new MeshOffset(new DMesh3(moved), d) { RelativeCellSize = 0.5, UseParallel = true };
+            var serial = new MeshOffset(new DMesh3(moved), d) { RelativeCellSize = 0.5, UseParallel = false };
+            parallel.Compute(); serial.Compute();
+            Assert.Equal(parallel.ResultStatus, serial.ResultStatus);
+            Assert.Equal(parallel.SelfIntersectionFree, serial.SelfIntersectionFree);
+            Assert.Equal(parallel.Attempts, serial.Attempts);
+            Assert.Equal("", Invariance.Difference(parallel.Result, serial.Result));
         }
     }
 }
