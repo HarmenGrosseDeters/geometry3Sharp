@@ -387,7 +387,7 @@ namespace geometry3Sharp.Tests
         {
             // pins the triangle counts: a max-only triangle takes the Voronoi-edge candidate (MaxAngleCandidate, else the circumcentre;
             // no best candidate), and the score of a candidate counts the triangles above the maximum angle as bad ones too. Counts
-            // recorded with `dotnet test` on this implementation (2026-12-01, updated 2026-12-05 for the 45-degree halfCot cap)
+            // recorded with `dotnet test` on this implementation (2026-12-01, updated 2026-12-06 for the constrained-lens 45-degree halfCot cap)
             int[] expected = { 53, 36, 60, 52, 47, 28, 56, 42, 59, 42, 64, 49, 69, 47, 67, 54, 59, 49, 71, 57, 78, 60, 105, 69 };
             var got = new List<int>();
             for (int seed = 1; seed <= 12; ++seed)
@@ -402,7 +402,7 @@ namespace geometry3Sharp.Tests
             // (min, max, seed, triangles): inputs on which a candidate's score that counts only the triangles below MinAngle picks
             // another point (kills: the score using BadByAngle instead of BadByAnyAngle). Recorded on this implementation
             var rows = new (double min, double max, int seed, int tris)[] {
-                (10, 100, 5, 41), (20, 100, 14, 36), (20, 100, 17, 73), (28, 100, 1, 54), (28, 100, 7, 73), (28, 100, 11, 66), (28, 100, 16, 129), (28, 100, 21, 70) };
+                (10, 100, 5, 41), (20, 100, 14, 36), (20, 100, 17, 73), (28, 100, 1, 55), (28, 100, 7, 82), (28, 100, 11, 68), (28, 100, 16, 113), (28, 100, 21, 110) };
             foreach (var (min, max, seed, tris) in rows) {
                 var p = Probe(new QualityMesh2 { MinAngle = min, MaxAngle = max, SteinerLimit = 3000 }, RandomSquare(seed, 4 + seed % 9));
                 Assert.True(tris == p.tris, "min " + min + " max " + max + " seed " + seed + ": " + p.tris + " triangles, recorded " + tris);

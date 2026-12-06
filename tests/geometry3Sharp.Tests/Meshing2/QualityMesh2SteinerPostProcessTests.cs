@@ -266,13 +266,15 @@ namespace geometry3Sharp.Tests
         public void ReduceSteiner_RemovesRedundantFreePointsAndStaysOracleValid()
         {
             foreach (bool conforming in new[] { false, true }) {
-                // (MinAngle 30: at 25° the 45-degree off-centre cap leaves zero redundant free Steiner vertices on this small square)
+                // Under the constrained-lens 45-degree halfCot cap, 15 random points on the 20x20 square at MinAngle = 25 produce
+                // zero redundant free Steiner points; use 25 random points in constrained mode so ReduceSteiner still exercises removal
+                // at MinAngle = 25 with the cap active (conforming stays unchanged at 15 points).
                 var bench = new B()
                     .Square(20)
                     .Hole(7, 7, 11, 7, 11, 11, 7, 11)
                     .Segs(2, 2, 18, 3, 2, 15, 17, 14, 4, 1, 16, 19)
-                    .RandomPoints(20, 15, 42)
-                    .Min(30)
+                    .RandomPoints(20, conforming ? 15 : 25, 42)
+                    .Min(25)
                     .Build();
                 if (!conforming) bench.ConstrainedQuality = true;
                 else bench.Conforming = true;
@@ -280,10 +282,10 @@ namespace geometry3Sharp.Tests
                 var g3Input = ConstrainedDelaunayMesh2Candidate.Convert(bench);
                 g3Input.Heights = g3Input.Points.Select(p => p.x - 0.5 * p.y).ToList();
 
-                var raw = new QualityMesh2 { MinAngle = 30, Conforming = conforming, ReduceSteiner = false }.Compute(g3Input);
-                var reduced = new QualityMesh2 { MinAngle = 30, Conforming = conforming, ReduceSteiner = true }.Compute(g3Input);
+                var raw = new QualityMesh2 { MinAngle = 25, Conforming = conforming, ReduceSteiner = false }.Compute(g3Input);
+                var reduced = new QualityMesh2 { MinAngle = 25, Conforming = conforming, ReduceSteiner = true }.Compute(g3Input);
 
-                AssertOracleClean(bench, new QualityMesh2 { MinAngle = 30, Conforming = conforming, ReduceSteiner = true }, constrainedMode: !conforming);
+                AssertOracleClean(bench, new QualityMesh2 { MinAngle = 25, Conforming = conforming, ReduceSteiner = true }, constrainedMode: !conforming);
                 AssertConstraintsAndInputsUnchanged(raw.Mesh, reduced.Mesh);
                 Assert.True(reduced.Mesh.Vertices.Count < raw.Mesh.Vertices.Count,
                     "Expected ReduceSteiner to remove redundant free Steiner points (conforming=" + conforming

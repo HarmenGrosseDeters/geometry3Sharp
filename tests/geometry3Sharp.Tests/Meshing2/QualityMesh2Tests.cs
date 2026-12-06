@@ -405,17 +405,6 @@ namespace geometry3Sharp.Tests
                 Assert.True(report.Ok, angle + ": " + report);
                 if (report.O11GlobalExcused > 0 && report.O11AngleExcused > 0) { ++reached; log.Add(angle.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
             }
-            if (reached == 0) {
-                // with the 45-degree halfCot cap every bound 20..34 avoids the O11 refusal; verify uncapped still exercises it
-                QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
-                try {
-                    for (double angle = 20; angle <= 34 && reached < 2; angle += 0.5) {
-                        var report = Judge(SpikeOf084Degrees(angle), out _);
-                        Assert.True(report.Ok, "uncapped " + angle + ": " + report);
-                        if (report.O11GlobalExcused > 0 && report.O11AngleExcused > 0) { ++reached; log.Add("uncapped@" + angle.ToString(System.Globalization.CultureInfo.InvariantCulture)); }
-                    }
-                } finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
-            }
             Assert.True(reached >= 2, "the piece is reached at " + reached + " bounds: " + string.Join(", ", log));
         }
 

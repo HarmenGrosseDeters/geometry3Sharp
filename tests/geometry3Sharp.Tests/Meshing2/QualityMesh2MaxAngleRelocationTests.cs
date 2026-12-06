@@ -93,7 +93,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(triangles, res.Mesh.Triangles.Count);
         }
 
-        const int PinA = 563, PinB = 502, PinC = 17328;
+        const int PinA = 558, PinB = 502, PinC = 15192;
 
         /// <summary> the pass cap: one pass and no pass give other meshes than the default (16, cut earlier when a pass moves nothing) </summary>
         [Fact]
@@ -359,24 +359,25 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// Pinned rows for the mutation shard quality-relocate (tests/mutation/README.md; measured 2026-12-01, updated 2026-12-05 for
-        /// the 45-degree off-centre cap): each row's count changes under the mutant named, which no other test kills: (a) a star of
-        /// exactly 3 triangles taken as too small; (b) the Voronoi walk crossing a constrained edge; (c) the circumcentres of the walk
-        /// not limited to 4 r^2; (d) the Voronoi candidate on the snap grid; (e) the candidate also for triangles below MinAngle; (f)
-        /// the relocation's smallest-angle bookkeeping of the old star. Valid results with the pinned bad lists
+        /// Pinned rows for the mutation shard quality-relocate (tests/mutation/README.md; measured 2026-12-01, constrained rows
+        /// a/b/c/f updated 2026-12-06 for the constrained-lens 45-degree halfCot cap): each row's count changes under the mutant
+        /// named, which no other test kills: (a) a star of exactly 3 triangles taken as too small (Conforming=true: 490/40 -> 494/41);
+        /// (b) the Voronoi walk crossing a constrained edge (123 -> 119); (c) the circumcentres of the walk not limited to 4 r^2;
+        /// (d) the Voronoi candidate on the snap grid; (e) the candidate also for triangles below MinAngle; (f) the relocation's
+        /// smallest-angle bookkeeping of the old star (5102 -> 5106). Valid results with the pinned bad lists
         /// </summary>
         [Theory]
-        [InlineData("a", 426, 41)]
+        [InlineData("a", 490, 40)]
         [InlineData("b", 123, 10)]
         [InlineData("c", 218, 0)]
         [InlineData("d", 373, 14)]
-        [InlineData("e", 133, 0)]
+        [InlineData("e", 250, 0)]
         [InlineData("f", 5102, 51)]
         public void MutationShard_PinnedRows(string row, int triangles, int bad)
         {
             ConstrainedMesh2Input input; QualityMesh2 m;
             switch (row) {
-                case "a": input = Square16(3, 4, true); m = new QualityMesh2 { MinAngle = 20, MaxAngle = 95, MaxArea = 2 }; break;
+                case "a": input = Square16(3, 4, true); m = new QualityMesh2 { MinAngle = 20, MaxAngle = 95, MaxArea = 2, Conforming = true }; break;
                 case "b": input = Square16(5, 4, false); m = new QualityMesh2 { MinAngle = 20, MaxAngle = 100 }; break;
                 case "c": input = ClusterInput(8); m = new QualityMesh2 { MinAngle = 20, MaxAngle = 95 }; break;
                 case "d": input = Square16(0, 4, false); m = new QualityMesh2 { MinAngle = 20, MaxAngle = 95, SnapTolerance = 0.25 }; break;
@@ -404,12 +405,12 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// A pinned row for the mutation shard quality-relocate (measured 2026-12-01, updated 2026-12-05 for the 45-degree halfCot
-        /// cap): on a hull with interior segments the Voronoi edges across a constraint give no candidate. Valid (the oracle), the
-        /// pinned bad lists
+        /// A pinned row for the mutation shard quality-relocate (measured 2026-12-01, constrained rows updated 2026-12-06 for the
+        /// constrained-lens 45-degree halfCot cap): on a hull with interior segments the Voronoi edges across a constraint give no
+        /// candidate. Valid (the oracle), the pinned bad lists
         /// </summary>
         [Theory]
-        [InlineData(3, 20.0, 95.0, true, 764, 4)]
+        [InlineData(3, 20.0, 95.0, true, 687, 4)]
         [InlineData(15, 20.0, 95.0, false, 178, 0)]
         [InlineData(25, 20.0, 95.0, false, 97, 0)]
         public void MutationShard_NoRing_Rows(int seed, double degrees, double maxAngle, bool conforming, int triangles, int bad)
@@ -446,14 +447,15 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// The degree cap's comparisons, pinned (updated 2026-12-05 for the 45-degree halfCot cap): caps of 5, 6 and 7 triangles
-        /// give distinct counts on the graded cluster (no degree-8 star remains under the 45-degree cap, so 8 matches 7). Valid (the oracle)
+        /// The degree cap's comparisons, pinned (measured 2026-12-01): a cap of 5, 6, 7 and 8 triangles give 532, 451, 532 and 558
+        /// triangles on the graded cluster (a star of exactly the cap moves; a star one above does not and is not cut short; the
+        /// `>=` of either comparison gives other counts). Valid (the oracle)
         /// </summary>
         [Theory]
-        [InlineData(5, 465, 12)]
-        [InlineData(6, 530, 34)]
-        [InlineData(7, 563, 40)]
-        [InlineData(8, 563, 40)]
+        [InlineData(5, 532, 27)]
+        [InlineData(6, 451, 59)]
+        [InlineData(7, 532, 66)]
+        [InlineData(8, 558, 70)]
         public void DegreeCap_FiveToEight_Pinned(int cap, int triangles, int relocated)
         {
             var input = ClusterInput(20);

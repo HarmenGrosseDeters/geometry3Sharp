@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary> pinned triangle counts of rule C (they change only with the rule, and with the pair threshold, which became 60 degrees on 2026-11-09: the ghost side counts as Delaunay, a tie of the in-circle test too) </summary>
         [Theory]
-        [InlineData("wedge", 2.6, 20, 19)]
+        [InlineData("wedge", 2.6, 20, 24)]
         [InlineData("wedge", 10.0, 20, 6)]
         [InlineData("wedge", 1.0, 30, 36)]
         [InlineData("pair", 1, 20, 17)]
@@ -288,11 +288,11 @@ namespace geometry3Sharp.Tests
         /// triangle and revocation counts
         /// </summary>
         [Theory]
-        [InlineData(1.0, -0.05, 268, 68)]
-        [InlineData(1.0, -0.2, 107, 26)]
-        [InlineData(1.0, -0.6, 69, 15)]
-        [InlineData(2.0, -0.6, 40, 8)]
-        [InlineData(6.0, -0.2, 52, 8)]
+        [InlineData(1.0, -0.05, 285, 72)]
+        [InlineData(1.0, -0.2, 137, 29)]
+        [InlineData(1.0, -0.6, 68, 13)]
+        [InlineData(2.0, -0.6, 55, 9)]
+        [InlineData(6.0, -0.2, 54, 8)]
         public void HoleTriangleAcrossTheExemptSubsegment_RevokesIt(double rx, double ry, int triangles, long revoked)
         {
             var r = Run(HoleBesideTheWedge(rx, ry));

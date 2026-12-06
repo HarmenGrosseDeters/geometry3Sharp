@@ -111,16 +111,7 @@ namespace geometry3Sharp.Tests
             Assert.True(o.Triangles.Length > 10 && o.VX.All(v => !double.IsNaN(v)) && o.VY.All(v => !double.IsNaN(v)));
             var report = Oracle.Check(input, o, new OracleExpect { Milestone = Milestone.M3 });
             Assert.True(report.Ok, report.ToString());
-            if (report.O11GlobalExcused + report.O11AngleExcused + report.O11LocalExcused == 0) {
-                // with the 45-degree halfCot cap the default mesh avoids the O11 refusal on 6e262d9a; also verify the uncapped mesh still exercises the oracle's O11 excuse
-                Mesh2Output u;
-                QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
-                try { u = new QualityMesh2Candidate().Run(input); }
-                finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
-                var uReport = Oracle.Check(input, u, new OracleExpect { Milestone = Milestone.M3 });
-                Assert.True(uReport.Ok, uReport.ToString());
-                Assert.True(uReport.O11GlobalExcused + uReport.O11AngleExcused + uReport.O11LocalExcused > 0, uReport.ExcusedSummary());
-            }
+            Assert.True(report.O11GlobalExcused + report.O11AngleExcused + report.O11LocalExcused > 0, report.ExcusedSummary());
         }
 
         /// <summary> under every similarity the mesher's result is accepted wherever the case survives the mapping; at the exact ones (2^k)

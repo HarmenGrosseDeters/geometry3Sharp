@@ -331,10 +331,10 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// The 45-degree off-centre cap equals cot(22.5°) = 1 + sqrt(2) (exact algebraic, zero runtime trig), places the apex at
-        /// 45° with insertion radius 1 / (2 sin 22.5°) ~= 1.3066 times the shortest edge (below the sqrt(2) diametral-circle margin;
-        /// see MESHING2D_GRADING.md section 6), and is bypassed for MinAngle > 45°, MinAngle == 0 (size-only), BestCandidate == false,
-        /// and snap-grid runs (grid != null).
+        /// The 45-degree half-cotangent cap is cot(22.5°) = 1 + sqrt(2) (insertion radius 1 / (2 sin 22.5°) ~= 1.3066 l,
+        /// strictly above the 2 / sqrt(3) l ~= 1.1547 l diametral-lens margin and below the sqrt(2) l diametral-circle margin).
+        /// It applies only under constrained diametral lenses off the snap grid (!Conforming, MinAngle <= 25.65°, lenses active,
+        /// bestCandidate active, grid == null) and is bypassed everywhere else.
         /// </summary>
         [Fact]
         public void OffCentreCap_IsCot22_5_AndExpandsEdgeLength()
@@ -346,30 +346,52 @@ namespace geometry3Sharp.Tests
             Assert.True(QualityMesh2.Refiner.OffCentre(new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(0.5, 10), cap, out var p));
             double r = p.Distance(new Vector2d(0, 0));
             Assert.True(r > 1.306 && r < 1.307, "expected insertion radius ~= 1.3066, got " + r);
+            Assert.True(r * Math.Sqrt(3.0) / 2.0 > 1.13, "diametral-lens expansion margin must hold");
+            Assert.True(r < Math.Sqrt(2.0), "below diametral-circle margin (so diametral circles must stay uncapped)");
 
-            Mesh2Output RunUncapped(Mesh2Input inp, bool? best = null)
+            Mesh2Output RunWith(Mesh2Input inp, bool? best = null, bool? lenses = null, double? capOverride = null)
             {
-                QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
+                QualityMesh2.Refiner.LensesForBenchmarks = lenses;
+                QualityMesh2.Refiner.OffCentreCapForBenchmarks = capOverride;
                 try { return Run(inp, best: best); }
-                finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
+                finally {
+                    QualityMesh2.Refiner.LensesForBenchmarks = null;
+                    QualityMesh2.Refiner.OffCentreCapForBenchmarks = null;
+                }
             }
+            Mesh2Output RunUncapped(Mesh2Input inp, bool? best = null, bool? lenses = null)
+                => RunWith(inp, best: best, lenses: lenses, capOverride: double.PositiveInfinity);
 
-            // Above 45° (where halfCot < DefaultOffCentreHalfCotCap), Math.Min keeps halfCot unchanged (kills Math.Max mutant).
-            var high = Fuzz(7250, 50, false);
-            high.SteinerLimit = 80;
-            Assert.True(Same(Run(high), RunUncapped(high)));
+            // Conforming mode (Conforming == true) stays uncapped, even if LensesForBenchmarks is forced true.
+            var confCluster = QualityMesh2GradingTests.Cluster(false);
+            Assert.True(Same(Run(confCluster), RunUncapped(confCluster)));
+            Assert.True(Same(RunWith(confCluster, lenses: true), RunUncapped(confCluster, lenses: true)));
+
+            // Constrained above 25.65° (sin^2 > 3/16, diametral circles) stays uncapped, including just above the threshold
+            // (25.66°) and even if LensesForBenchmarks is forced true.
+            var justAbove = Fuzz(7250, 25.66, true);
+            Assert.True(Same(Run(justAbove), RunUncapped(justAbove)));
+            Assert.True(Same(RunWith(justAbove, lenses: true), RunUncapped(justAbove, lenses: true)));
+            var above30 = Fuzz(7250, 30.0, true);
+            Assert.True(Same(Run(above30), RunUncapped(above30)));
+
+            // Diametral circles forced via LensesForBenchmarks = false stay uncapped on constrained 20° (kills dropping lenses guard).
+            var cqCluster = QualityMesh2GradingTests.Cluster(true);
+            Assert.True(Same(RunWith(cqCluster, lenses: false), RunUncapped(cqCluster, lenses: false)));
+
+            // Cap above rawHalfCot (cot(10°) ~= 5.67 < 10.0) keeps rawHalfCot unchanged (kills Math.Min -> Math.Max mutant).
+            Assert.True(Same(RunWith(cqCluster, capOverride: 10.0), RunUncapped(cqCluster)));
 
             // Size-only refinement (MinAngle == 0) is unaffected by the cap.
-            var sizeOnly = Fuzz(7251, 0, false);
+            var sizeOnly = Fuzz(7251, 0, true);
             sizeOnly.MaxArea = 1.0;
             Assert.True(Same(Run(sizeOnly), RunUncapped(sizeOnly)));
 
             // BestCandidate == false bypasses the cap (directly kills dropping the bestCandidate guard).
-            var cluster = QualityMesh2GradingTests.Cluster(false);
-            Assert.True(Same(Run(cluster, best: false), RunUncapped(cluster, best: false)));
+            Assert.True(Same(Run(cqCluster, best: false), RunUncapped(cqCluster, best: false)));
 
             // Snap-grid runs (grid != null) bypass the cap (directly kills dropping the grid == null guard).
-            var snapped = Fuzz(7252, 25, false);
+            var snapped = Fuzz(7252, 25, true);
             snapped.SnapTolerance = 1.0 / 64;
             var snapDefault = Run(snapped);
             Assert.True(Judge(snapped, snapDefault).Ok);
@@ -377,62 +399,60 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// Capping halfCot at cot(45° / 2) = 1 + sqrt(2) inside BestCandidate off the snap grid (both the default off-centre and
-        /// the PetalCandidates arc spacing on the full MinAngle petal disk) saves substantial triangles over uncapped Ungor
-        /// off-centres on graded inputs (fails on master before the cap: master gives 215/220 triangles on f-11/a at 20°, capped
-        /// gives 128), unlocks non-default petal candidates, and passes the oracle in both modes.
+        /// Under constrained diametral lenses off the snap grid (!Conforming, MinAngle <= 25.65°), capping halfCot at
+        /// cot(45° / 2) = 1 + sqrt(2) inside BestCandidate saves substantial triangles over uncapped Ungor off-centres on graded
+        /// inputs (fails on master before the cap: master gives 220 triangles on f-11/a @20 constrained, capped gives 159),
+        /// unlocks non-default petal candidates, stays active at the 25.65° lens boundary, and passes the oracle.
         /// </summary>
         [Fact]
         public void OffCentreCap_SavesTrianglesOverUncapped_AndUnlocksPetal()
         {
-            foreach (bool cq in new[] { false, true }) {
-                var input = QualityMesh2GradingTests.Cluster(cq);
-                int chosenOutside45 = 0;
-                var capped = Run(input, picked: (floor, radius, other, p) => {
-                    Assert.True(radius >= floor);
-                    if (other && radius > floor * 1.05) ++chosenOutside45;
-                });
-                Mesh2Output uncapped;
-                QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
-                try { uncapped = new QualityMesh2Candidate().Run(input); }
-                finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
+            var input = QualityMesh2GradingTests.Cluster(true);
+            int chosenOutside45 = 0;
+            var capped = Run(input, picked: (floor, radius, other, p) => {
+                Assert.True(radius >= floor);
+                if (other && radius > floor * 1.05) ++chosenOutside45;
+            });
+            Mesh2Output uncapped;
+            QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
+            try { uncapped = new QualityMesh2Candidate().Run(input); }
+            finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
 
-                Assert.Equal(Mesh2Status.Success, capped.Status);
-                Assert.True(Judge(input, capped).Ok);
-                Assert.True(capped.Triangles.Length < uncapped.Triangles.Length,
-                    $"cq={cq}: capped {capped.Triangles.Length} should beat uncapped {uncapped.Triangles.Length}");
-                int limit = cq ? 165 : 140;
-                Assert.True(capped.Triangles.Length <= limit,
-                    $"cq={cq}: expected <= {limit} triangles on f-11/a @20 (master was 215/220), got {capped.Triangles.Length}");
-                Assert.True(chosenOutside45 > 0, $"cq={cq}: expected petal picks beyond the 45° off-centre floor");
-            }
+            Assert.Equal(Mesh2Status.Success, capped.Status);
+            Assert.True(Judge(input, capped).Ok);
+            Assert.True(capped.Triangles.Length < uncapped.Triangles.Length,
+                $"constrained @20: capped {capped.Triangles.Length} should beat uncapped {uncapped.Triangles.Length}");
+            Assert.True(capped.Triangles.Length <= 165,
+                $"constrained @20: expected <= 165 triangles on f-11/a (master was 220), got {capped.Triangles.Length}");
+            Assert.True(chosenOutside45 > 0, "expected petal picks beyond the 45° off-centre floor");
 
-            // Fuzz batch at 20 and 30 degrees in both modes: capped beats uncapped in total triangles and every mesh passes the oracle
-            foreach (var (angle, cq) in new[] { (20.0, false), (30.0, false), (25.0, true) }) {
+            // Exact lens boundary (25.65°, sin^2 <= 3/16) is capped and beats uncapped in total triangles;
+            // 20° and 25° constrained fuzz batches also beat uncapped and pass the oracle.
+            foreach (double angle in new[] { 20.0, 25.0, 25.65 }) {
                 long capTotal = 0, uncapTotal = 0;
                 for (int seed = 0; seed < 12; ++seed) {
-                    var input = Fuzz(7200 + seed, angle, cq);
-                    var c = Run(input);
+                    var fuzz = Fuzz(7200 + seed, angle, true);
+                    var c = Run(fuzz);
                     Mesh2Output u;
                     QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
-                    try { u = new QualityMesh2Candidate().Run(input); }
+                    try { u = new QualityMesh2Candidate().Run(fuzz); }
                     finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
-                    Assert.True(Judge(input, c).Ok, $"angle={angle} cq={cq} seed={seed}");
+                    Assert.True(Judge(fuzz, c).Ok, $"angle={angle} seed={seed}");
                     capTotal += c.Triangles.Length;
                     uncapTotal += u.Triangles.Length;
                 }
-                Assert.True(capTotal < uncapTotal, $"angle={angle} cq={cq}: capped {capTotal} vs uncapped {uncapTotal}");
+                Assert.True(capTotal < uncapTotal, $"angle={angle} constrained: capped {capTotal} vs uncapped {uncapTotal}");
             }
         }
 
         /// <summary>
         /// Invariance over Similarity.All2D(), bit-identical 2^-500 / 2^200 scaling, single-instance reuse across distinct inputs,
-        /// and shared-instance parallel determinism on the graded cluster with the 45-degree halfCot cap active.
+        /// and shared-instance parallel determinism on the constrained graded cluster with the 45-degree halfCot cap active.
         /// </summary>
         [Fact]
         public void OffCentreCap_Invariance_Reuse_Determinism()
         {
-            var baseInput = QualityMesh2GradingTests.Cluster(false);
+            var baseInput = QualityMesh2GradingTests.Cluster(true);
             var baseline = Run(baseInput);
             Assert.True(Judge(baseInput, baseline).Ok);
 
@@ -457,12 +477,12 @@ namespace geometry3Sharp.Tests
             }
 
             // Reuse a single QualityMesh2 instance across distinct inputs A -> B and compare B against a fresh instance.
-            var mesher = new QualityMesh2 { MinAngle = 20, Conforming = true };
+            var mesher = new QualityMesh2 { MinAngle = 20, Conforming = false };
             var g3InA = ConstrainedDelaunayMesh2Candidate.Convert(baseInput);
-            var g3InB = ConstrainedDelaunayMesh2Candidate.Convert(Fuzz(7201, 20, false));
+            var g3InB = ConstrainedDelaunayMesh2Candidate.Convert(Fuzz(7201, 20, true));
             var firstA = mesher.Compute(g3InA).Mesh;
             var reusedB = mesher.Compute(g3InB).Mesh;
-            var freshB = new QualityMesh2 { MinAngle = 20, Conforming = true }.Compute(g3InB).Mesh;
+            var freshB = new QualityMesh2 { MinAngle = 20, Conforming = false }.Compute(g3InB).Mesh;
             Assert.Equal(freshB.Vertices, reusedB.Vertices);
             Assert.Equal(freshB.Triangles, reusedB.Triangles);
             Assert.Equal(freshB.BadTriangles, reusedB.BadTriangles);
