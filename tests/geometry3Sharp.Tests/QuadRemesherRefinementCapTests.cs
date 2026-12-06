@@ -10,7 +10,8 @@ namespace geometry3Sharp.Tests
     /// #2227: QuadRemesher's refined copy (the retry for a closed input, RefinedCopy) of a mesh with needle triangles, whose edges are left
     /// as they are, kept regenerating long edges: 130,000 triangles and 40 s for an input of 52 triangles in the frame "rotated, scale 1e-3,
     /// utm" (the estimate says 4,500), where the same mesh in other frames needed 1,858 splits. The copy is now given up once it has more than
-    /// 4 times the estimate plus 1000 triangles, as one over the size budget (the run keeps the first run's result).
+    /// 4 times the larger of two estimates (8 triangles per maxEdge^2 of area; the input's triangles plus 4 per maxEdge of edge length, for
+    /// meshes of needles) plus 1000 triangles, as one over the size budget (the run keeps the first run's result).
     /// </summary>
     public class QuadRemesherRefinementCapTests
     {
@@ -35,6 +36,7 @@ namespace geometry3Sharp.Tests
         public void RefinedCopy_OfTheNeedleChainInput_IsBoundedByTheEstimate_InEveryFrame()
         {
             DMesh3 input = ChainInput(out double edge);
+            int exactCount = int.MinValue;
             foreach (Similarity sim in Similarity.All()) {
                 DMesh3 m = Invariance.Transformed(input, sim);
                 double maxEdge = 0.5 * sim.ApplyLength(edge), area = m.TriangleIndices().Sum(t => m.GetTriArea(t));
@@ -43,6 +45,12 @@ namespace geometry3Sharp.Tests
                 bool done = Timed.Finishes(() => { fine = QuadRemesher.RefinedCopy(m, maxEdge, out int _); }, Budget);
                 Assert.True(done, sim.Name + ": the refinement did not finish");
                 Assert.True(fine == null || fine.TriangleCount <= 4 * estimate + 1000, sim.Name + ": " + fine?.TriangleCount + " triangles, estimate " + estimate);
+                // (the same outcome at every power of two scale: the cap is a ratio of the same bits)
+                if (sim.IsExact) {
+                    int count = fine == null ? -1 : fine.TriangleCount;
+                    if (exactCount == int.MinValue) exactCount = count;
+                    Assert.True(count == exactCount, sim.Name + ": " + count + " triangles, first " + exactCount);
+                }
             }
         }
 
@@ -97,12 +105,12 @@ namespace geometry3Sharp.Tests
             Assert.True(m.IsClosed());
             var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge };
             QuadRemeshStatus status = q.Compute();
-            if (status == QuadRemeshStatus.Success) {
-                QuadRemesher.Coverage(q.Result, m, out double total);
-                Assert.True(QuadRemesher.CoversEnough(total), "Success with a coverage of " + total);
-            } else {
-                Assert.Equal(QuadRemeshStatus.NoFaces, status);
-            }
+            // (the result is closed, over less than half of the input: the rule's message, with those faces in Result)
+            Assert.Equal(QuadRemeshStatus.NoFaces, status);
+            Assert.Contains("below MinOpenCoverage", q.Error);
+            Assert.NotNull(q.Result);
+            QuadRemesher.Coverage(q.Result, m, out double total);
+            Assert.False(QuadRemesher.CoversEnough(total));
         }
 
         [Fact]

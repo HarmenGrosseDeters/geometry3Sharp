@@ -513,7 +513,7 @@ namespace gs
         /// <summary>
         /// A copy of the mesh whose edges are at most maxEdge long, by midpoint splits (the longest edge first, ties by edge id), or null if
         /// no edge is longer than maxEdge or the copy would exceed its size budget (4 times the input's triangles plus 250000; checked before
-        /// the splits with an estimate of 8 triangles per maxEdge^2 of area, and during them, where 4 times the estimate plus 1000 is the limit too). Midpoints are exact under power of two scalings, and the order of the splits depends on the lengths and ids only,
+        /// the splits with an estimate of 8 triangles per maxEdge^2 of area, and during them, where the limit is 4 times the larger of that estimate and the input's triangles plus 4 per maxEdge of edge length, plus 1000: #2227). Midpoints are exact under power of two scalings, and the order of the splits depends on the lengths and ids only,
         /// so the copy is deterministic and the same at every 2^k scale up to the scaling. Vertex ids of the input are kept.
         /// </summary>
         internal static DMesh3 RefinedCopy(DMesh3 mesh, double maxEdge, out int splits)
