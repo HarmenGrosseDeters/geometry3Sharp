@@ -709,7 +709,7 @@ namespace gs
             }
         }
 
-        readonly Dictionary<long, int> containerOf = new Dictionary<long, int>();
+        readonly Dictionary<long, int> containerOf = new Dictionary<long, int>(EdgeKeyComparer.Instance);
 
         double terrain_z_at_a_vertex(long k)
         {

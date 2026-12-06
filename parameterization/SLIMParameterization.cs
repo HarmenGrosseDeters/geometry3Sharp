@@ -56,7 +56,7 @@ namespace g3
             }
             // uniform graph Laplacian over the edges; u and v share it (one factorization, the boundary values
             // are set before each solve)
-            var edges = new HashSet<long>();
+            var edges = new HashSet<long>(EdgeKeyComparer.Instance);
             double[] fixedValue = new double[N];
             ConstrainedQuadratic q = new ConstrainedQuadratic(N, isFixed, fixedValue);
             foreach (Index3i t in pm.Tris)

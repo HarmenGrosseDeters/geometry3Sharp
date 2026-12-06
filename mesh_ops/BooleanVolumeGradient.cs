@@ -762,7 +762,7 @@ namespace g3
             foreach (int[] order in permutations(sig.Length)) {
                 // per piece: the sheets kept in this order and their outward side (+1: the canonical normal), against the realized
                 var label = new System.Text.StringBuilder();
-                var delta = new Dictionary<long, IV3>();
+                var delta = new Dictionary<long, IV3>(EdgeKeyComparer.Instance);
                 var deltaOrder = new List<long>();
                 bool differs = false;
                 foreach (int i in regionPieces) {

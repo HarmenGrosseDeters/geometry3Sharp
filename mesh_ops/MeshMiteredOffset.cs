@@ -531,7 +531,7 @@ namespace gs
             }
 
             // Build undirected edge adjacency over valid triangles (deterministic ascending triangle order).
-            var edgeInc = new Dictionary<long, List<HalfEdgeInc>>();
+            var edgeInc = new Dictionary<long, List<HalfEdgeInc>>(EdgeKeyComparer.Instance);
             var vertTris = new List<int>[nv];
             for (int i = 0; i < nv; ++i) vertTris[i] = new List<int>();
             for (int t = 0; t < nt; ++t) {
@@ -588,7 +588,7 @@ namespace gs
 
             // Pre-build vertex umbrella links & boundary rim edges BEFORE emitting edge wedges so asymmetric convex
             // edge wedges can clip against adjacent endpoint faces (preventing protrusions on hip roofs / asymmetric vertices).
-            var vertTriAdj = new Dictionary<long, List<int>>();
+            var vertTriAdj = new Dictionary<long, List<int>>(EdgeKeyComparer.Instance);
             var vertBoundaryEdges = Mode == OffsetModes.DoubleSided ? new List<(int tri, int otherVert, int oppVert)>[nv] : null;
             var boundaryEdgeSegs = Mode == OffsetModes.DoubleSided ? new List<(Vector3d a, Vector3d b)>() : null;
             var nonManifoldSectors = new List<NonManifoldSector>();
@@ -616,7 +616,7 @@ namespace gs
 
             // Partition each vertex into edge-connected umbrellas and map (v, tri) -> umbrella index.
             var vertUmbrellas = new List<List<int>>[nv];
-            var vertTriToUmb = new Dictionary<long, int>();
+            var vertTriToUmb = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             for (int v = 0; v < nv; ++v) {
                 if (vertTris[v].Count == 0) continue;
                 var umbs = partition_vertex_umbrellas(v, vertTris[v], vertTriAdj);
@@ -1455,7 +1455,7 @@ namespace gs
             var posToIdx = new Dictionary<Vector3d, int>(input.VertexCount);
             var verts = new List<Vector3d>(input.VertexCount);
             var triVerts = new List<Index3i>(input.TriangleCount);
-            var edgeTris = new Dictionary<long, List<int>>();
+            var edgeTris = new Dictionary<long, List<int>>(EdgeKeyComparer.Instance);
             AxisAlignedBox3d dummy = AxisAlignedBox3d.Empty;
 
             foreach (int tid in input.TriangleIndices()) {
@@ -1817,7 +1817,7 @@ namespace gs
         static void orient_manifold_components_deterministically(List<Index3i> tris, bool[] faceValid, Vector3d[] faceNormal)
         {
             int nt = tris.Count;
-            var edgeInc = new Dictionary<long, List<(int tri, int u, int v)>>(nt * 2);
+            var edgeInc = new Dictionary<long, List<(int tri, int u, int v)>>(nt * 2, EdgeKeyComparer.Instance);
             for (int t = 0; t < nt; ++t) {
                 if (!faceValid[t]) continue;
                 Index3i f = tris[t];
@@ -2957,9 +2957,9 @@ namespace gs
                     return false;
                 }
 
-                var edgeSplit = new Dictionary<long, int>();
+                var edgeSplit = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 var nextFaces = new List<List<int>>(Faces.Count + 1);
-                var planeEdges = new HashSet<long>();
+                var planeEdges = new HashSet<long>(EdgeKeyComparer.Instance);
                 var planeEdgeList = new List<(int a, int b)>();
 
                 for (int fi = 0; fi < Faces.Count; ++fi) {
@@ -3104,7 +3104,7 @@ namespace gs
                 if (Faces.Count < 4)
                     return false;
 
-                var edgeBalance = new Dictionary<long, int>(Faces.Count * 4);
+                var edgeBalance = new Dictionary<long, int>(Faces.Count * 4, EdgeKeyComparer.Instance);
                 for (int fi = 0; fi < Faces.Count; ++fi) {
                     var face = Faces[fi];
                     for (int i = 0; i < face.Count; ++i) {
@@ -3251,6 +3251,7 @@ namespace gs
             return true;
         }
 
+        [LongKeyDefaultHash("fixed in the coplanar simplifier PR of G5 (#2114 thread), not in this PR")]
         internal sealed class CoplanarSimplifier
         {
             const int MaxVertexRechecks = 32;
