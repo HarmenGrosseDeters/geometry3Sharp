@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Remesh 2.0 step 1a (#2229): where do the triangles with small angles appear in a Remesher run, and which existing switch removes them?
+
+Per mesh and variant `Remesh2Reference.dll attribute` runs 20 passes of the Remesher (the settings of `ours remesh`) with a counting subclass
+and prints per pass the triangles below 5 degrees after the edge operations, the smoothing and the projection. This script aggregates over the
+meshes: per variant the medians of p01 / below 0.5 / below 5 degrees / time, the clean share, and the attribution: the triangles below 5 degrees
+CREATED and REMOVED by each phase, summed over the passes and meshes (a phase's change is its count minus the count before it: the previous
+phase of the pass, or the last phase of the previous pass; the input's count before pass 0). Measurement only.
+"""
+import argparse, csv, json, os, re, statistics, subprocess, sys
+
+VARIANTS = ["default", "safe", "si", "flips_off", "collapses_off", "splits_off", "smooth_off", "project_off", "cotan", "meanvalue",
+            "q0.2", "q0.3", "q0.4", "cotan+q0.2", "smooth0.25", "smooth1", "safe+cotan"]
+
+def run(cmd, timeout):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        for line in reversed(r.stdout.splitlines()):
+            if line.startswith("{"): return json.loads(line)
+        return None
+    except subprocess.TimeoutExpired:
+        return None
+
+def phases(j):
+    """created / removed per phase: ops, smooth, project (sums over the passes)"""
+    cr = {"ops": 0, "smooth": 0, "project": 0}; rm = {"ops": 0, "smooth": 0, "project": 0}
+    prev = j["in_below5"]
+    for k in range(len(j["ops"])):
+        for name in ("ops", "smooth", "project"):
+            cur = j[name][k]
+            d = cur - prev
+            if d > 0: cr[name] += d
+            else: rm[name] -= d
+            prev = cur
+    return cr, rm
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dll", required=True); ap.add_argument("--meshes", required=True); ap.add_argument("--selection", required=True)
+    ap.add_argument("--work", required=True); ap.add_argument("--out", required=True)
+    ap.add_argument("--only", default=""); ap.add_argument("--variants", default=",".join(VARIANTS)); ap.add_argument("--timeout", type=int, default=900)
+    a = ap.parse_args()
+    os.makedirs(a.work, exist_ok=True); os.makedirs(a.out, exist_ok=True)
+    dn = ["dotnet", a.dll]
+    files = {os.path.splitext(f)[0]: f for f in os.listdir(a.meshes)}
+    rows = []
+    out = open(os.path.join(a.out, "attribution.jsonl"), "w")
+    for r in csv.DictReader(open(a.selection)):
+        fid = r["file_id"]
+        if a.only and not re.search(a.only, fid): continue
+        src = files.get(fid) or next((f for k, f in files.items() if k.endswith(fid)), None)
+        if not src: continue
+        inp = os.path.join(a.work, fid + ".obj")
+        subprocess.run(dn + ["to-obj", os.path.join(a.meshes, src), inp], check=True, capture_output=True, timeout=a.timeout)
+        print("==", fid, flush=True)
+        for factor in ("1", "2"):
+            for v in a.variants.split(","):
+                j = run(dn + ["attribute", inp, v, factor], a.timeout)
+                if not j: j = {"variant": v, "factor": float(factor), "status": "failed"}
+                j["file"] = fid
+                out.write(json.dumps(j) + "\n"); out.flush()
+                if "ops" in j: rows.append(j)
+        os.remove(inp)
+    out.close()
+    analyse(rows, os.path.join(a.out, "attribution.md"))
+
+def med(x):
+    x = [v for v in x if v is not None]
+    return statistics.median(x) if x else float("nan")
+
+def analyse(rows, path):
+    L = ["# Remesh 2.0 step 1a: where the slivers appear", "",
+         "Per variant (20 passes, 20 Thingi10K meshes): medians over the meshes of p01 (degrees), triangles below 0.5 and below 5 degrees, time; clean = "
+         "`NotCleanReasons` empty; created / removed = triangles below 5 degrees created and removed by each phase of the passes (edge operations, smoothing, "
+         "projection), summed over the passes, median over the meshes; operations = splits / collapses / flips over the 20 passes, median.", ""]
+    for factor in (1.0, 2.0):
+        L += [f"## target edge length {factor:g} x the mean edge", "",
+              "| variant | n | clean | p01 | below 0.5 | below 5 | s | created ops / smooth / project | removed ops / smooth / project | splits / collapses / flips |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
+        for v in dict.fromkeys(r["variant"] for r in rows):
+            rs = [r for r in rows if r["variant"] == v and r["factor"] == factor]
+            if not rs: continue
+            ph = [phases(r) for r in rs]
+            cr = [med([p[0][n] for p in ph]) for n in ("ops", "smooth", "project")]
+            rm = [med([p[1][n] for p in ph]) for n in ("ops", "smooth", "project")]
+            ops = [med([sum(r[n]) for r in rs]) for n in ("splits", "collapses", "flips")]
+            L.append(f"| {v} | {len(rs)} | {sum(1 for r in rs if r['not_clean'] == '')} | {med([r['p01'] for r in rs]):.2f} | {med([r['below05'] for r in rs]):.0f} | "
+                     f"{med([r['below5'] for r in rs]):.0f} | {med([r['ms'] for r in rs]) / 1000:.2f} | {cr[0]:.0f} / {cr[1]:.0f} / {cr[2]:.0f} | {rm[0]:.0f} / {rm[1]:.0f} / {rm[2]:.0f} | "
+                     f"{ops[0]:.0f} / {ops[1]:.0f} / {ops[2]:.0f} |")
+        L.append("")
+    open(path, "w").write("\n".join(L) + "\n")
+    print("\n".join(L))
+
+if __name__ == "__main__":
+    main()
