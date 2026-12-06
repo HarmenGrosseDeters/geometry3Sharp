@@ -541,7 +541,20 @@ namespace g3
             readonly double tanMin;
             /// <summary> encroachment by the diametral lens instead of the circle (Shewchuk 2002, section 6.4) </summary>
             readonly bool lenses;
-            /// <summary> cot(theta / 2) of the angle bound theta: an off-centre lies |pq| cot(theta / 2) / 2 from the midpoint of pq </summary>
+            /// <summary>
+            /// Upper cap on <see cref="halfCot"/> when <see cref="bestCandidate"/> is active under diametral lenses off the snap grid
+            /// (<c>!Conforming</c>, <c>MinAngle</c> at most 25.65° / <c>sin^2 &lt;= 3/16</c>, <see cref="lenses"/> active, <c>grid == null</c>):
+            /// <c>cot(45° / 2) = 1 + sqrt(2)</c> places the default off-centre at most <c>(1 + sqrt(2)) / 2 ~= 1.2071</c> shortest-edge
+            /// lengths along the bisector (apex angle >= 45°, insertion radius >= <c>1 / (2 sin 22.5°) l ~= 1.3066 l</c>). Under diametral
+            /// lenses (120°, Shewchuk 2002 section 6.4) the expansion margin requires <c>&gt; 2 / sqrt(3) l ~= 1.1547 l</c>, so the cap keeps
+            /// a positive margin (<c>1.3066 * sqrt(3) / 2 ~= 1.1315 &gt; 1</c>), while unlocking the full MinAngle petal in
+            /// <see cref="BestCandidate"/> and pulling the <see cref="PetalCandidates"/> arc samples closer to the upper cap.
+            /// Everywhere else (<c>Conforming</c>, <c>MinAngle &gt; 25.65°</c>, diametral circles, or <c>grid != null</c>) <see cref="halfCot"/>
+            /// stays uncapped because diametral circles require <c>&gt;= sqrt(2) l ~= 1.4142 l</c> (<c>1.3066 / sqrt(2) ~= 0.924 &lt; 1</c>)
+            /// and snap-grid runs preserve near-corridor refinement (F-65).
+            /// </summary>
+            internal static readonly double DefaultOffCentreHalfCotCap = 1.0 + Math.Sqrt(2.0);
+            /// <summary> effective cot(theta / 2) for <see cref="OffCentre(int, out Vector2d)"/> and the <see cref="PetalCandidates"/> arc spacing: min(HalfCot(sin2Min), cap) when <see cref="bestCandidate"/> is active under constrained diametral lenses off the snap grid </summary>
             readonly double halfCot;
             /// <summary> bad triangles are split at off-centres (Ungor 2004) instead of circumcentres </summary>
             readonly bool offCentres;
@@ -560,6 +573,8 @@ namespace g3
 
             /// <summary> benchmarks only: off-centres on or off (null: the default, on) </summary>
             [ThreadStatic] internal static bool? OffCentresForBenchmarks;
+            /// <summary> tests and benchmarks only: override the half-cotangent cap (null: <see cref="DefaultOffCentreHalfCotCap"/>; double.PositiveInfinity: uncapped Ungor off-centre and petal spacing) </summary>
+            [ThreadStatic] internal static double? OffCentreCapForBenchmarks;
             /// <summary> tests only: the rule that keeps chains from coinciding (<see cref="ValidGridSplit"/>) on or off (null: the
             /// default, on); off gives the refinement of before the fix, whose outputs the oracle's tests of rule (ii') need </summary>
             [ThreadStatic] internal static bool? KeepChainsApartForTests;
@@ -684,7 +699,7 @@ namespace g3
                     areaFloor4 = 4 * JointAreaFloor(options.MinAngle, options.MaxAngle.Value);
                 }
                 tanMin = sin2Min > 0 ? Math.Sqrt(sin2Min / (1 - sin2Min)) : 0;
-                halfCot = HalfCot(sin2Min);
+                double rawHalfCot = HalfCot(sin2Min);
                 offCentres = OffCentresForBenchmarks ?? true;
                 keepChainsApart = KeepChainsApartForTests ?? true;
                 keepPinchFree = KeepPinchFreeForTests ?? keepChainsApart;
@@ -692,10 +707,14 @@ namespace g3
                 // (without an angle bound the order and the split point stay as before: size refinement takes circumcentres)
                 triangles = new TriangleQueue(this, WorstFirstForBenchmarks ?? options.MinAngle > 0);
                 bestCandidate = BestCandidateForBenchmarks ?? options.MinAngle > 0;
-                petal = PetalForBenchmarks ?? true;
                 // lenses only for constrained Delaunay and up to the bound proven for them, arcsin(sqrt 3 / 4) = 25.65 degrees, ie
                 // sin^2 <= 3/16 (exact in doubles); above it the diametral circle (owner decision 2026-11-02, rule 3i)
-                lenses = LensesForBenchmarks ?? (!options.Conforming && options.MinAngle > 0 && sin2Min <= 3.0 / 16);
+                bool lensProven = !options.Conforming && options.MinAngle > 0 && sin2Min <= 3.0 / 16;
+                lenses = LensesForBenchmarks ?? lensProven;
+                halfCot = bestCandidate && grid == null && lenses && lensProven
+                    ? Math.Min(rawHalfCot, OffCentreCapForBenchmarks ?? DefaultOffCentreHalfCotCap)
+                    : rawHalfCot;
+                petal = PetalForBenchmarks ?? true;
                 checkVertexSources = CheckVertexSourcesForTests;
             }
             readonly bool checkVertexSources;
@@ -3979,13 +3998,15 @@ namespace g3
             /// angle bound only (a new triangle at a small input angle counts as bad although refinement would leave it): it skews the
             /// score, not the mesh. When the default point wins, nothing is chosen.
             ///
-            /// The floor: a candidate's insertion radius must be at least the default point's, so every point inserted is at least as far
-            /// from the mesh as the point refinement would insert without the choice, and the insertion radius argument of termination
-            /// (Ruppert 1995; Shewchuk 2002; Ungor 2004 for off-centres) holds as for the default point. When the default point itself
-            /// does not count (it is blocked, encroaches or lies in a constraint's pixel), nothing is chosen: refinement goes on as without
-            /// the choice (it splits the subsegment, or falls back to the circumcentre). Choosing among several points is the idea of
-            /// Erten and Ungor 2007 (locally optimal Steiner points, SGP 2007), with step 1's score instead of their farthest point
-            /// (MESHING2D_GRADING.md 4.3.1).
+            /// The floor: a candidate's insertion radius must be at least the default point's (capped off-centre under constrained
+            /// diametral lenses off the snap grid, uncapped everywhere else), so every point inserted is at least as far from the mesh
+            /// as the default point and the insertion-radius termination margin holds as for the default point: under constrained lenses
+            /// (<c>Conforming = false</c>, <c>MinAngle</c> at most 25.65°, <see cref="lenses"/> active) the 45-degree cap gives a
+            /// <c>1.3066 l</c> floor above the <c>2 / sqrt(3) l ~= 1.1547 l</c> diametral-lens margin; everywhere else (diametral circles
+            /// or snap grid) the uncapped off-centre stays active. When the default point itself does not count (it is blocked, encroaches
+            /// or lies in a constraint's pixel), nothing is chosen: refinement goes on as without the choice (it splits the subsegment, or
+            /// falls back to the circumcentre). Choosing among several points is the idea of Erten and Ungor 2007 (locally optimal Steiner
+            /// points, SGP 2007), with step 1's score instead of their farthest point (MESHING2D_GRADING.md 4.3.1).
             /// </summary>
             bool BestCandidate(int t, Vector2d cc, bool off, Vector2d oc, out Vector2d picked, out int bestAt, out bool verified)
             {
@@ -4078,9 +4099,10 @@ namespace g3
             /// - the circumcentres (Voronoi vertices) of the triangles reached from t across unconstrained edges whose circumdisks meet the
             ///   petal, at most <see cref="PetalSearch"/> of them, that lie inside it;
             /// - seven points of its boundary arc: the far end and three on each side, by the half-angle parameter s = tan(psi / 2) of
-            ///   the angle psi from the bisector at the petal's centre, s = cot(theta / 2) (i / 4) |i / 4| for i = -3 ... 3, spaced
-            ///   quadratically: 0 at the far end, and cot(theta / 2) = <see cref="HalfCot"/> would be p and q. Rational in s: no trigonometric function (whose last bit
-            ///   may differ by runtime); the quadratic spacing puts more points near the far end (measured better than linear).
+            ///   the angle psi from the bisector at the petal's centre, s = halfCot * (i / 4) |i / 4| for i = -3 ... 3, spaced
+            ///   quadratically: 0 at the far end, and cot(theta / 2) = <see cref="HalfCot"/> would be p and q (when <see cref="halfCot"/>
+            ///   is capped at <see cref="DefaultOffCentreHalfCotCap"/> under constrained diametral lenses off the snap grid, the outer arc samples pull closer to the upper cap).
+            ///   Rational in s: no trigonometric function (whose last bit may differ by runtime); the quadratic spacing puts more points near the far end (measured better than linear).
             /// In t's frame of <see cref="Local"/> (an input scaled by 2^k gives the candidates scaled by 2^k, bit for bit), returned in
             /// the mesh's coordinates
             /// </summary>

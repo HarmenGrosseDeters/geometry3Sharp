@@ -1,0 +1,109 @@
+# Complex-Aware Coupled Rounding Escalation for `ExactMeshPartition`
+
+**Status:** Escalation implemented in `mesh_ops/ExactMeshPartitionCoupledRounding.cs` (enabled by default, with additive public opt-out `ExactMeshPartition.EnableCoupledEscalation`); Tier L design note, component ablation, blind verification, and soundness proofs.
+
+**Related documents:** [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) (Policy R2 & thin-cell absorption), [SAFE_ROUNDING.md](SAFE_ROUNDING.md), [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md), [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md), [DETERMINISM_PROOF.md](DETERMINISM_PROOF.md), [SNAP_ROUNDING_3D.md](SNAP_ROUNDING_3D.md).
+
+---
+
+## 1. Problem Statement & Escalation Architecture
+
+In [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md), baseline Policy R2 (`B0`) rounds an exact multi-material arrangement onto IEEE-754 `double` coordinates by:
+1. Running `MeshRoundingRepair` (Stage 1) independently on each 2-manifold interface sheet `(m_back, m_front)`,
+2. Auditing the assembled global complex (`audit_global` + `audit_rounded_orientations`),
+3. Attempting a bounded global rescue pass (`try_coupled_edge_collapse` and single-vertex nudges), and
+4. Optionally absorbing certified `<= 4 ulp` thin defect cells (`AbsorbThinCells = true`).
+
+On hard multi-material configurations—flat tetrahedron tips protruding through rotated faces (`B1`), thick lever-arm tips, sandwiched 3-material slices thicker than `4 ulp`, acute 3-material wedges, and near-coplanar curved overlaps—independent per-sheet Stage 1 collapses can create `shared = 3` double faces or invert an adjacent shell, while single-vertex nudges deadlock when opposing wall vertices must move together.
+
+**Escalation Wiring (`ExactMeshPartition.Compute`):**
+- Baseline `run_rounding_pipeline` (`B0`) and certified `<= 4 ulp` thin-cell absorption (`AbsorbThinCells`) run unchanged first. Every scene that already succeeded cleanly stays **bit-identical** with **zero** escalation overhead.
+- Only when `EnableCoupledEscalation && !isClean && !absorbedAny && SafeRounding && lastStage1FailureReason is null` does `Compute()` invoke `run_coupled_rounding_pipeline` once on the already-computed `ExactMeshArrangement` and simplified sheets (`RoundingSheetSnapshot`, zero re-arrangement and zero re-simplification).
+- On clean certification (`escClean == true`) and successful `build_complex_output`, the certified complex is adopted; on failure (including a `build_complex_output` failure such as a vertex valence limit), baseline outputs, witnesses, `ExactMaterialVolumes`, `OccupancyMaskOfMaterial`, status, and error are preserved intact while `partition_coupled_*` work counters and the `coupled_escalation` timer record the attempted run. Callers can set the public `EnableCoupledEscalation = false` property to disable escalation and reproduce the baseline-only output bit-for-bit.
+
+---
+
+## 2. Published Prior Art & LP Ablation Verdict
+
+### 2.1 Published Prior Art
+- **Milenkovic & Sacks (2019), *CAD* 108:** *Geometric rounding and feature separation in meshes*; exact-predicate polyhedral rounding and feature separation over non-inverting vertex positions, showing local feasibility is stronger than greedy 1-vertex moves on constrained thin cells while requiring careful handling of nonlinear edge-edge crossing constraints and multi-vertex coupling.
+- **Freitag & Plassmann (2000), *IJNME* 49:** *Local optimization-based simplicial mesh untangling and improvement*; local feasible-region vertex smoothing to untangle inverted tetrahedral/surface stars while keeping incident signed volumes positive.
+- **Devillers, Lazard & Lenhart (2020), *DCG* 64, and Valque & Lazard (2025), *CGF* 44(5):** Formal complexity and lower bounds for 3D snap-rounding; arbitrary 3D polyhedral complexes cannot be snap-rounded onto a fixed grid without worst-case exponential subdivision or topological simplification.
+- **Fortune (1999), *DCG*:** *Vertex-rounding a three-dimensional polyhedral subdivision*; polyhedral modeling with exact arithmetic and controlled rounding back to floating point.
+- **Gleixner, Steffy & Wolter (2016), *INFORMS JoC* 28:** *Iterative refinement for linear programming*; demonstrates that floating-point LP solutions must be certified with exact arithmetic/predicates rather than trusted directly.
+
+### 2.2 Why Discrete `1V + 2V + Collapses` Won Over LP and Cap Flips
+1. **No LP solver:** A pre-registered 4-way ablation on a 123-case hard corpus (`B0`, `B1` collapses+1V, `B2` `B1`+discrete `26×26` 2V, `B3` `B1`+exact-coefficient LP) showed `B2` beat `B3` by `+6` clean cases (`113/123` vs `107/123` zero-abs; `38/41` vs `34/41` unabsorbable) with `5.1×` lower median drift on shared solves.
+2. **Keep `2V`, drop cap flips:** Component ablation on the 46 `B0`-failing scenes of the 276-scene corpus (`AbsorbThinCells = true`) showed:
+   - Full (`Coll + Flip + 1V + 2V`): `40/46 (87.0%)`
+   - No cap flips (`Coll + 1V + 2V`): `39/46 (84.8%)` (`-1` scene, within noise; dropping cap flips removes ~125 lines of Tier-L code and guarantees the initial `D2`-padded `TriangleBoxTree` stays conservatively valid across chained collapses without auxiliary tree buffers)
+   - No `2V` (`Coll + Flip + 1V`): `33/46 (71.7%)` (`-7` scenes; keeping `2V` earns `+7` scenes for `+2.5 s`)
+   - No collapses (`Flip + 1V + 2V`): `29/46 (63.0%)` (`-11` scenes and `156×` worse median drift)
+   - `1V` only: `4/46 (8.7%)`
+
+---
+
+## 3. Core Invariants & Deterministic Design
+
+1. **`1e-12 * AreaDiag^2` Area Floor & Cavity Propagation:**
+   Every defect check enforces the `ExactMeshPartition` / `MeshRobustRepair.NotCleanReason` `1e-12 * diag^2` triangle area floor. `propagate_enclosing_cavity_diags` propagates the enclosing outer shell's diagonal onto `AreaDiag` of nested cavity shells of the same material so `ExtractMaterial(m)` passes strict `NotCleanReason`, while keeping `CompDiag` immutable for displacement bounds (`#2079` component isolation).
+2. **Exact Unrounded Shell Orientation Ground Truth (`ExpectedSign`):**
+   Each material shell's target volume sign (`+1` outer, `-1` cavity) is computed from the exact unrounded `ExactMeshArrangement` (`build_unrounded_ground_truth_shells` + `compute_unrounded_shell_volume_sign`) using exact `ExactPoint3` rational differences, sound `ExactInterval3` filtering, and exact `BigInteger` fallback.
+3. **Deterministic Sorting (`DeterministicApis.txt`):**
+   Instead of hand-rolled inline sorts, `RebuildSingleShellCache` uses `List<int>.Sort()` on distinct vertex IDs and `run_coupled_phase` uses `List<int>.Sort(Comparison<int>)` with strict total order `(VertShells[v].Count, v)` on distinct vertex IDs. Both call sites are registered as `P3` `site` entries in `DeterministicApis.txt` and audited by `G3D0001–G3D0009`.
+4. **Exact Dyadic $2^k$ Scaling:**
+   All search radii, step ladders, and bounds use exact power-of-two shifts (`ExactMeshBoolean.ldexp_exact`, `ilogb_pos`) with zero `float`, zero FMA, and zero parallel loops.
+
+---
+
+## 4. Formal Soundness, Drift, Anti-Tunneling & Termination Proofs (Tier L)
+
+Let $K = (V, T, S)$ be the multi-material triangle complex from `arr`, with initial rounded positions $p_0(v) \in \mathbb{F}^3$, immutable component diagonals $D_{\text{comp}}(v)$, and cavity-propagated area diagonals $D_{\text{area}}(v)$.
+
+### Theorem 1 (Non-Inversion & Exact Shell Orientation Preservation)
+*If `run_coupled_rounding_pipeline` returns `isClean == true`, then every closed shell $\sigma$ of every material $m$ has exact rounded signed volume sign equal to its exact unrounded arrangement orientation sign $s^*(\sigma) \in \{-1, +1\}$.*
+
+**Proof.**
+1. `build_unrounded_ground_truth_shells` partitions each material along manifold edges and exact `ExactMeshBoolean.radial_order` pairings at non-manifold edges, then evaluates $s^*(\sigma) = \operatorname{sign}(6 V_{\text{exact}}(\sigma))$ from exact rational `arr.Exact(pid)` coordinates.
+2. During search, each shell maintains an `ExactInterval` enclosure of $6 V(\sigma)$ (and a lazy `ExactDyadic` exact sum when the interval straddles zero) plus per-vertex star lists `VertToTris`, so every 1V/2V candidate move (`ShellVolumeSignAfterMove`) and edge collapse (`ShellCollapseKeepsVolume`) verifies the exact signed volume sign in $O(\deg)$ rather than $O(|\sigma|)$, requiring `InvShells` non-increasing under strict lexicographic decrease of `(InvShells, Shared3, Crossings, Degen)` and exact `== ExpectedSign` on every accepted collapse.
+3. The final certification gate never trusts the incremental cache: it runs both `audit_rounded_orientations` and `find_inverted_shells_fresh` (computing `ExactPredicates.VolumeSign` from scratch on every shell) and requires zero inverted or zero-volume shells. $\square$
+
+### Theorem 2 (Hard Displacement / Reference-Rule Drift Cap & Tree Soundness)
+*If `run_coupled_rounding_pipeline` returns `isClean == true`, then every active vertex $v$ and every vertex $u \in \text{MergedVerts}[v]$ collapsed into $v$ satisfies*
+$$\|p(v) - p_0(u)\|_2 \le D_2(u) := \max\bigl(\texttt{RoundingMaxDisplacement} \cdot D_{\text{comp}}(u),\; 256 \cdot \operatorname{ulp}(M_{\text{comp}}(u))\bigr).$$
+*Moreover, the initial `D2`-padded `TriangleBoxTree` remains conservatively valid across all moves and chained edge collapses without cap flips.*
+
+**Proof.**
+1. `CompDiag` is immutable and separate from `AreaDiag`. Every 1V move, 2V move, and edge collapse (`dropV -> keepV`) requires `within_orig_bounds` over $v$ and every $u \in \text{MergedVerts}[v]$, and `run_coupled_rounding_pipeline` re-audits `WithinBounds` over all active vertices before certifying `isClean == true`.
+2. Without cap flips, the only topological edit is edge collapse `dropV -> keepV`. Because `within_orig_bounds` requires $p(\text{keepV})$ to stay within $D_2(u)$ of $p_0(u)$ for every $u$ ever collapsed into `keepV` (transitivity of `MergedVerts`), every surviving triangle's active vertices remain inside the initial `D2`-padded AABB of that triangle in `Tree`; only tombstoned `TriDead` entries need filtering in `QueryTree`. $\square$
+
+### Theorem 3 (Two-Layer Anti-Tunneling & Completeness Under `id1 = keepV`)
+*If `run_coupled_rounding_pipeline` returns `isClean == true`, then:*
+1. *(Layer 1 — Swept-Tetrahedron Completeness Lemma): No 1V move, 2V move, or edge collapse `dropV -> keepV` sweeps any surviving incident triangle across any non-degenerate, crossing-free, non-exempt nearby triangle $T_B$ (or across the partner vertex's non-exempt fan in a 2V move), even though `swept_tet_clear` excludes $\{\text{id}_0, \text{id}_1, \text{id}_A, \text{id}_B\}$ from `point_in_closed_tet` when $\text{id}_1 = \text{keepV}$.*
+2. *(Layer 2 — Cross-Material Non-Overlap): No closed 2-manifold shell of any material $m_1$ lies strictly inside the closed boundary of any distinct material $m_2 \neq m_1$.*
+
+**Proof.**
+1. *Layer 1 (Swept-Tetrahedron Completeness):* Consider a surviving triangle $(v, a, b)$ moving linearly as $v(t) = (1 - t)p_0 + t p_1$, $t \in [0, 1]$, sweeping the closed tetrahedron $S = \operatorname{conv}(p_0, p_1, p_a, p_b)$ with vertex set $V(S) = \{\text{id}_0, \text{id}_1, \text{id}_A, \text{id}_B\}$ and four closed boundary faces $F_{\text{start}} = (p_0, p_a, p_b)$, $F_{\text{end}} = (p_1, p_a, p_b)$, $F_{\text{sideA}} = (p_0, p_1, p_a)$, and $F_{\text{sideB}} = (p_0, p_1, p_b)$. Let $T_B \in \text{nearby}$ be any non-degenerate, non-exempt nearby triangle (`precompute_nearby_tris` filters exact-degenerate $T_B$; on a non-inverted closed shell, any vertex/edge of a collinear triangle is still bounded by adjacent non-degenerate faces, and `audit_global` rejects any remaining exact-degenerate triangle before certification).
+   - *At least one vertex of $T_B$ lies outside $V(S)$:* Because `collect_nearby_for_verts` excludes triangles incident to $\text{id}_0$ ($v$ / `dropV`), $\text{id}_0 \notin V(T_B)$. For 1V/2V moves, $\text{id}_1 \in \{-1, -2\}$ matches no real vertex ID. For edge collapse ($\text{id}_0 = \text{dropV}$, $\text{id}_1 = \text{keepV}$), `try_complex_aware_edge_collapse` checks `shares_all_three` against all triangles in `combined` and `queryBuf` before calling `passes_swept_antitunnel_single`, ruling out $V(T_B) = \{\text{keepV}, a, b\}$. Hence $V(T_B) \setminus V(S) \neq \emptyset$, and the shared simplex $K = \operatorname{conv}(V(T_B) \cap V(S))$ is empty, a vertex of $F_{\text{end}}$, or an edge of $F_{\text{end}}$.
+   - *Suppose $T_B$ meets $S$ beyond $K$:* Pick any $q \in (T_B \cap S) \setminus K$.
+   - *Case 1 ($\operatorname{Orient3d}(p_0, p_1, p_a, p_b) \neq 0$):*
+     - If any $w \in V(T_B) \setminus V(S)$ satisfies $w \in S$, then $w \notin \{\text{id}_0, \text{id}_1, \text{id}_A, \text{id}_B\}$, so `point_in_closed_tet(pos[w], p0, p1, pa, pb, tetOrient)` tests $w$ and **rejects**.
+     - Otherwise every $w \in V(T_B) \setminus V(S)$ lies strictly outside $S$. Choose one such $w$ and consider $[q, w] \subset T_B$. Because $q \in S$, $w \notin S$, and $S$ is compact and convex, the last intersection point $r = (1-\lambda)q + \lambda w$ (maximal $\lambda \in [0, 1)$ with $r \in S$) lies on $\partial S = F_{\text{start}} \cup F_{\text{end}} \cup F_{\text{sideA}} \cup F_{\text{sideB}}$. Since $K$ is an extremal face of $T_B$ opposite $w$ and $q \notin K$, $q$ has strictly positive barycentric weight on $V(T_B) \setminus V(S)$, and moving toward $w$ with $\lambda \ge 0$ keeps that weight strictly positive; hence $r \notin K$. Therefore $r \in (T_B \cap F) \setminus K_F$ (where $K_F = \operatorname{conv}(V(T_B) \cap V(F)) \subseteq K$) for at least one face $F \in \{F_{\text{start}}, F_{\text{end}}, F_{\text{sideA}}, F_{\text{sideB}}\}$.
+     - If $F \in \{F_{\text{sideA}}, F_{\text{sideB}}\}$, `TriangleTriangleFilter.IntersectsBeyondShared` in `swept_tet_clear` **rejects**. If $F = F_{\text{end}}$, `IntersectsBeyondShared` in `try_complex_aware_edge_collapse` / `evaluate_local_defects` **rejects** (on 1V/2V moves, a newly exact-degenerate $F_{\text{end}}$ cannot certify clean because `audit_global` rejects all exact degeneracies and Layer 2 audits final nesting). If $F = F_{\text{start}}$, $T_B$ already intersected the pre-move triangle $F_{\text{start}}$ beyond shared vertices (impossible for any crossing-free pre-move triangle).
+   - *Case 2 ($\operatorname{Orient3d}(p_0, p_1, p_a, p_b) = 0$, coplanar/flat $S$):* A planar convex hull of 4 points is either a triangle (one of the 4 faces) or a convex quadrilateral whose two opposite-diagonal triangulations are two pairs of the four faces $\{F_{\text{start}}, F_{\text{end}}, F_{\text{sideA}}, F_{\text{sideB}}\}$ (in whichever cyclic order the 4 vertices appear), so $S = F_{\text{start}} \cup F_{\text{end}} \cup F_{\text{sideA}} \cup F_{\text{sideB}}$ holds in all cyclic orders (any collinear side face is a boundary edge contained in the remaining faces). Thus $q \in (T_B \cap F) \setminus K_F$ for a non-degenerate face $F$ and is caught by `IntersectsBeyondShared`.
+   - *2V moves & cross-fan protection:* For a 2V move $(u_0, v_0) \to (u_1, v_1)$, `passes_swept_antitunnel_pair` decomposes each shared triangle $(u, v, w)$ into the two-step homotopy $(u_0, v_0, w) \to (u_1, v_0, w) \to (u_1, v_1, w)$ across swept tetrahedra $S_1 = \operatorname{conv}(u_0, u_1, v_0, w)$ and $S_2 = \operatorname{conv}(v_0, v_1, u_1, w)$, and checks Step 1 (`u`-only and $S_1$) against both `near` and non-exempt `v`-only triangles at $v_0$, and Step 2 (`v`-only and $S_2$) against both `near` and non-exempt `u`-only triangles at $u_1$ (with `u` mapped to `-1` to match $u_1$). Any crossing of the shared intermediate face $F_{\text{mid}} = (u_1, v_0, w)$ by a triangle with vertices outside $S_1 \cup S_2$ must enter and exit the union $S_1 \cup S_2$ through its outer boundary faces (checked by `swept_tet_clear`, $F_{\text{start}}$, and $F_{\text{end}}$), while any vertex inside $S_1$ or $S_2$ is caught by `point_in_closed_tet`.
+   - Consequently, excluding $\text{id}_1 = \text{keepV}$ from `point_in_closed_tet` eliminates the false-rejection bug where every `keepV`-incident triangle trivially satisfied `point_in_closed_tet(pos[keepV]) == true` (which previously caused `0` collapses) while losing **zero** tunneling cases.
+2. *Layer 2 (Shell-Based Cross-Material Non-Overlap):* Initially crossing or inverted triangles are exempt from Layer 1 so valid untangling moves are not blocked. Once `audit_global` certifies zero crossings, zero `shared = 3`, zero degeneracies, and zero inverted shells, `audit_cross_material_nesting` partitions each material $m_1$ into closed 2-manifold shells via `ExactMeshEdgeGroups.GroupEdges` and `pair_nonmanifold_shell_edge` (never merging pinch-connected shells) and checks each shell against every distinct material $m_2 \neq m_1$ via exact ray parity (`try_exact_ray_parity`) on off-boundary vertices, falling back to exact `BigInteger` rational barycentres $(a + b + c) / 3$ with perturbed $+X$ ray parity (`try_exact_barycentre_ray_parity`, zero floating-point rounding) on non-`(m1, m2)` triangles when all shell vertices lie on $\partial m_2$, and conservatively refusing if off-boundary geometry cannot be certified outside $m_2$. $\square$
+
+### Theorem 4 (Deterministic Termination & Exact $2^k$ Scale Invariance)
+*`run_coupled_rounding_pipeline` always terminates deterministically, and scaling all input coordinates by $2^k$ (within Stage 1's supported exponent window $[2^{-200}, 2^{200}]$) yields bit-identical topology and $2^k$-scaled IEEE-754 vertex bit patterns.*
+
+**Proof.**
+1. *Termination:* Every loop has hard deterministic caps (`maxPasses <= 4` in Phase A, single Phase C residual pass with `maxPasses <= 3`, `<= 3` 2V rounds per phase, `<= 512` collapse edits per drain, `MaxTotalCollapseAttempts = 4096`, `MaxDiscreteCandidatesPerVertex = 512`, `MaxTotalSingleEvals = 32768`, `MaxJointProbesPerPair = 8192`, `MaxTotalJointProbes = 131072`, `MaxJointEvalsPerPair = 128`, `MaxTotalJointEvals = 2048`), every accepted 1V/2V move strictly decreases the non-negative lexicographic tuple `(InvShells, Shared3, Crossings, Degen)`, and every accepted collapse removes at least one triangle.
+2. *Determinism & $2^k$ Scaling:* `ExactMeshPartitionCoupledRounding.cs` is enrolled in `G3D0001–G3D0009` with `DeterministicApis.txt` coverage, zero `float`, zero FMA, and zero parallel loops. All thresholds and step ladders are exact degree-1 homogeneous under `ldexp_exact(..., k)` and all exact predicates are sign-invariant under positive scaling. $\square$
+
+---
+
+## 5. Measured In-Process Escalation Benchmark & Blind Verification
+
+Full in-process before/after measurements (`EnableCoupledEscalation = false` vs `true`) on both the 276-scene dev corpus and the 200-scene unseen blind corpus (`C3` seeds `6000+`, `C4` seeds `9100+`)—reporting strict `NotCleanReason(checkSelfIntersections: true) == ""`, `PinchSafeNC`, `RoundingClean`, and wall-clock timings—are recorded in [benchmarks/PartitionCoupledEscalationBenchmark/README.md](../../benchmarks/PartitionCoupledEscalationBenchmark/README.md).

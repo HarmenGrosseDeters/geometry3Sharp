@@ -1,0 +1,45 @@
+Date: 2026-12-06
+Baseline: origin/master 3e7ea1de (uncapped halfCot, net10.0, Release, Linux x64)
+After: feat/frontal-offcentre-cap (halfCot capped at DefaultOffCentreHalfCotCap = 1 + sqrt(2) = cot(22.5 deg) inside BestCandidate only under constrained diametral lenses off the snap grid: !Conforming && MinAngle <= 25.65 deg / sin^2 <= 3/16 && lenses && grid == null)
+
+Commands (run identically on uncapped baseline and gated cap binaries):
+1. Meshing2Benchmark angles --mode constrained --repeats 3
+2. Meshing2Benchmark angles --mode constrained --angles 20,25,25.65 --repeats 3
+3. Meshing2Benchmark corpus --mode constrained --angles 20,25  (83 inputs, excl. poly2tri/debug2)
+4. Meshing2Benchmark angles --mode constrained --coarsen 100 --repeats 1
+5. Meshing2Benchmark angles --mode constrained --angles 20,25 --coarsen 100 --repeats 1
+6. Meshing2Benchmark angles --mode constrained --cases f-11/a,f-11/b,f-23/angle-20,f-34,p/random-64,p/comb-8,p/slit-16 --angles 20,25 --max-angle 95 --repeats 1
+7. Meshing2Benchmark angles --mode constrained --no-oracle --repeats 1 --seconds 300 --angles 20,25 --cases p/area-130000
+8. Meshing2Benchmark angles --repeats 1  (conforming sanity check: 0 diffs)
+
+Summary (before -> after):
+| suite | rows ok | before T | after T | delta T | before ms | after ms | delta ms | better / worse / same |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| angles --mode constrained (default 56 rows) | 56/56 -> 56/56 | 30705 | 30154 | -1.8% | 477 | 522 | +9.4% | 8 / 1 / 47 |
+| angles --mode constrained --angles 20,25,25.65 | 51/51 -> 51/51 | 14894 | 12768 | -14.3% | 387 | 472 | +22.0% | 28 / 3 / 20 |
+| corpus --mode constrained M3@20 (83 inputs) | 83/83 -> 83/83 | 107991 | 98873 | -8.4% | 1691 | 1527 | -9.7% | 45 / 5 / 33 |
+| corpus --mode constrained M3@25 (83 inputs) | 83/83 -> 83/83 | 139288 | 124120 | -10.9% | 2185 | 1877 | -14.1% | 49 / 4 / 30 |
+| angles --mode constrained --coarsen 100 (56) | 56/56 -> 56/56 | 14447 | 14416 | -0.2% | 2494 | 2644 | +6.0% | 6 / 3 / 47 |
+| angles --mode constrained --angles 20,25 --coarsen 100 | 34/34 -> 34/34 | 6328 | 6283 | -0.7% | 1726 | 1606 | -7.0% | 11 / 8 / 15 |
+| MaxAngle = 95 constrained (20, 25 deg, 14 rows) | 14/14 -> 14/14 | 14375 | 14875 | +3.5% | 1343 | 1423 | +6.0% | 7 / 6 / 1 |
+| p/area-130000 constrained (20, 25 deg, no oracle) | 2/2 -> 2/2 | 402570 | 402784 | +0.1% | 2254 | 2401 | +6.5% | 0 / 2 / 0 |
+| angles (conforming, 56 rows, sanity check) | 56/56 -> 56/56 | 31175 | 31175 | 0.0% | 1165 | 1169 | +0.3% | 0 / 0 / 56 |
+
+Key constrained lens-range grading wins (no coarsening):
+- f-11/a: 20 deg 220 -> 159 (-27.7%), 25.65 deg 411 -> 282 (-31.4%)
+- f-11/b: 20 deg 386 -> 249 (-35.5%), 25 deg 603 -> 487 (-19.2%), 25.65 deg 735 -> 523 (-28.8%)
+- p/slit-16: 20 deg 327 -> 173 (-47.1%), 25 deg 468 -> 334 (-28.6%), 25.65 deg 537 -> 378 (-29.6%)
+- p/pair-24: 20 deg 252 -> 173 (-31.3%), 25 deg 472 -> 282 (-40.3%)
+- p/cluster-30: 20 deg 332 -> 257 (-22.6%), 25 deg 646 -> 474 (-26.6%), 25.65 deg 626 -> 483 (-22.8%)
+- Golden f-55/a,b,c (constrained 20 deg): 2626 -> 1606 (-38.8%), 3235 -> 1723 (-46.7%), 3088 -> 1701 (-44.9%)
+
+Every row that got worse (complete list):
+- m3-constrained.json triangles (4/63 grew, 20 shrank): f-6/b (336 -> 350, +14), f-24/b (2319 -> 2330, +11), f-33 (344 -> 355, +11), f-37 (99860 -> 99897, +37; Steiner-limit case, bad_triangles 69835 -> 69007).
+- m3-constrained.json bad_triangles (3/63 grew, 4 shrank): f-4/a (189 -> 191, +2), f-4/b (520 -> 537, +17), f-36 (10 -> 11, +1).
+- angles --mode constrained --angles 20,25,25.65 (3/51 grew): p/comb-8 @25.65 (182 -> 206, +24), f-34 @20 (1651 -> 1668, +17), f-34 @25 (1638 -> 1649, +11).
+- angles --mode constrained --angles 20,25 --coarsen 100 (8/34 grew): p/cluster-30 @20 (158 -> 173, +15), p/random-64 @20 (197 -> 203, +6), p/pair-24 @25 (180 -> 184, +4), p/slit-16 @25 (252 -> 256, +4), f-11/b @25 (259 -> 261, +2), f-11/a @20 (114 -> 115, +1), f-23/angle-20 @25 (267 -> 268, +1), p/comb-8 @25 (182 -> 183, +1).
+- corpus --mode constrained M3@20 (5/83 grew): poly2tri/custom (20 -> 24, +4), earcut/bad-hole (78 -> 81, +3), earcut/filtered-bridge-jhl (61 -> 62, +1), earcut/self-tangent-2 (43 -> 44, +1), earcut/touching-holes2 (19 -> 20, +1).
+- corpus --mode constrained M3@25 (4/83 grew): earcut/filtered-bridge-jhl (82 -> 93, +11), earcut/touching-holes2 (28 -> 30, +2), earcut/touching-holes3 (132 -> 134, +2), earcut/bad-diagonals (24 -> 25, +1).
+- MaxAngle = 95 constrained 20/25 deg (6/14 grew): p/slit-16 @25 (1526 -> 1854, +328), f-11/a @25 (1370 -> 1577, +207), p/slit-16 @20 (1035 -> 1213, +178), p/comb-8 @25 (313 -> 355, +42), f-34 @20 (1660 -> 1679, +19), f-34 @25 (1646 -> 1665, +19).
+- p/area-130000 constrained 20/25 deg (2/2 grew): @20 (201238 -> 201280, +42), @25 (201332 -> 201504, +172).
+- Constrained MaxAngle test pins that grew: PinB (385 -> 502), SizeFunction seeds 16/17 (4288/4367 -> 4319/4384), MutationShard_PinnedRows row f (5056/50 -> 5102/51), MutationShard_NoRing_Rows seeds 15/25 (159/84 -> 178/97).

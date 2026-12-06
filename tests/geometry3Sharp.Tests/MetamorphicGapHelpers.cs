@@ -358,7 +358,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>Checks that inner is contained in outer up to surface slack (exact winding + nearest-surface distance).</summary>
-        internal static string CheckContained(DMesh3 inner, DMesh3 outer, double slack, string label, int maxSamples = 2000)
+        internal static string CheckContained(DMesh3 inner, DMesh3 outer, double slack, string label, int maxSamples = 2000, Func<Vector3d, double> slackAt = null)
         {
             if (!IsFiniteDouble(slack) || slack < 0)
                 return $"{label}: invalid slack {slack:R}";
@@ -373,9 +373,9 @@ namespace geometry3Sharp.Tests
                 Vector3d p = inner.GetVertex(v);
                 if (tree.WindingNumber(p) > 0.5) continue;
                 tree.FindNearestTriangle(p, out double dsq);
-                double d = Math.Sqrt(dsq);
-                if (!(d <= slack))
-                    return $"{label}: inner vertex {v} outside outer by {d:G5} (slack {slack:G5})";
+                double d = Math.Sqrt(dsq), slackP = slackAt == null ? slack : Math.Max(slack, slackAt(p));
+                if (!(d <= slackP))
+                    return $"{label}: inner vertex {v} outside outer by {d:G5} (slack {slackP:G5})";
             }
             int stepT = Math.Max(1, inner.TriangleCount / maxSamples);
             idx = 0;
@@ -385,18 +385,119 @@ namespace geometry3Sharp.Tests
                 if (tree.WindingNumber(p) > 0.5) continue;
                 tree.FindNearestTriangle(p, out double dsq);
                 double d = Math.Sqrt(dsq);
-                if (!(d <= slack))
+                if (!(d <= (slackAt == null ? slack : Math.Max(slack, slackAt(p)))))
                     return $"{label}: inner tri {t} centroid outside outer by {d:G5} (slack {slack:G5})";
             }
             return "";
         }
 
-        /// <summary>Checks morphological closing C_d(A) = offset(offset(A, +d), -d): contains A, lies in dilated A, within d + slack of A.</summary>
-        internal static string CheckClosing(DMesh3 input, DMesh3 dilated, DMesh3 closed, double d, double slack, string label)
+        /// <summary>
+        /// The loss of a grid closing at convex edges that its documentation allows (#2127, docs/guides/contouring-and-offsets.md,
+        /// "Closing at acute convex edges"): the erosion has to give back a spike at a convex edge whose outward face normals differ
+        /// by the angle phi (tip half-angle theta = (pi - phi) / 2), and the spike is narrower than the cell for the first
+        /// cell / (2 tan theta) = cell tan(phi / 2) / 2 behind the tip, which a grid contouring cannot represent. The convex edges
+        /// of a mesh with their loss; the loss at a point is that of the convex edges within ClosingTipLossFactor times their loss of
+        /// it (the lost spike lies within its length of the edge), so one acute edge does not loosen anything far from it. Depends on
+        /// angles and the cell only, so it scales with them. Infinite for a knife edge.
+        /// </summary>
+        internal sealed class ClosingTips
+        {
+            readonly List<(Vector3d a, Vector3d b, double loss)> edges = new List<(Vector3d, Vector3d, double)>();
+            double constant;
+
+            /// <summary>the largest loss of any convex edge (0 without one)</summary>
+            public double Max { get; private set; }
+
+            /// <summary>the same loss at every point (tests of the per-clause and per-vertex behaviour)</summary>
+            public static ClosingTips Constant(double loss) => new ClosingTips { constant = loss, Max = loss };
+
+            /// <summary>a copy with every loss multiplied by f</summary>
+            public ClosingTips Scaled(double f)
+            {
+                var t = new ClosingTips { constant = constant * f, Max = Max * f };
+                foreach (var e in edges) t.edges.Add((e.a, e.b, e.loss * f));
+                return t;
+            }
+
+            public static ClosingTips Of(DMesh3 mesh, double cell)
+            {
+                var t = new ClosingTips();
+                foreach (int e in mesh.EdgeIndices()) {
+                    Index2i et = mesh.GetEdgeT(e);
+                    if (et.a < 0 || et.b < 0 || et.b == DMesh3.InvalidID) continue;
+                    Index2i ev = mesh.GetEdgeV(e);
+                    Vector3d a = mesh.GetVertex(ev.a), b = mesh.GetVertex(ev.b);
+                    Vector3d n1 = mesh.GetTriNormal(et.a), n2 = mesh.GetTriNormal(et.b);
+                    if (!(n1.LengthSquared > 0.5) || !(n2.LengthSquared > 0.5)) continue;
+                    // convex: the vertex of each triangle opposite the edge lies below the plane of the other one
+                    Vector3d o1 = OppositeVertex(mesh, et.a, ev), o2 = OppositeVertex(mesh, et.b, ev);
+                    double eps = 1e-12 * (b - a).Length;
+                    if (!(n1.Dot(o2 - a) < -eps && n2.Dot(o1 - a) < -eps)) continue;
+                    double phi = Math.Acos(Math.Max(-1.0, Math.Min(1.0, n1.Dot(n2))));
+                    double loss = phi >= Math.PI - 1e-9 ? double.PositiveInfinity : 0.5 * cell * Math.Tan(0.5 * phi);
+                    if (!(loss > 0)) continue;
+                    t.edges.Add((a, b, loss));
+                    if (loss > t.Max) t.Max = loss;
+                }
+                return t;
+            }
+
+            /// <summary>the largest loss of the convex edges that reach p (0 away from all of them)</summary>
+            public double At(Vector3d p)
+            {
+                double best = constant;
+                foreach (var e in edges) {
+                    if (!(e.loss > best)) continue;
+                    Vector3d ab = e.b - e.a;
+                    double len2 = ab.LengthSquared, u = len2 > 0 ? Math.Max(0.0, Math.Min(1.0, (p - e.a).Dot(ab) / len2)) : 0.0;
+                    if ((p - (e.a + u * ab)).Length <= ClosingTipLossFactor * e.loss) best = e.loss;
+                }
+                return best;
+            }
+        }
+
+        /// <summary>the largest loss of the convex edges of the mesh (ClosingTips.Max)</summary>
+        internal static double ClosingTipLoss(DMesh3 mesh, double cell) => ClosingTips.Of(mesh, cell).Max;
+
+        static Vector3d OppositeVertex(DMesh3 mesh, int tid, Index2i edgeVerts)
+        {
+            Index3i tv = mesh.GetTriangle(tid);
+            for (int k = 0; k < 3; ++k)
+                if (tv[k] != edgeVerts.a && tv[k] != edgeVerts.b) return mesh.GetVertex(tv[k]);
+            return mesh.GetVertex(tv.a);
+        }
+
+        /// <summary>
+        /// The bound for the proven BandDeviation of a closing (the inset of a dilation): where the band is certified it is 0.5 cell, otherwise
+        /// 0.93 to 0.98 cell at the coarsest cell RelativeCellSize 0.45 (maximum over 10 nightly bases, #2127), so max(0.40 d, 1.25 cell) (owner
+        /// decision): 1.25 keeps a margin above that maximum, so that new nightly seeds do not fail on it. It loosens the fixed 0.40 d only for
+        /// cells above 0.32 d (0.40 d alone is 0.89 cell at 0.45) and is unchanged below.
+        /// </summary>
+        internal static double ClosingBandLimit(double d, double cell) => Math.Max(0.40 * d, 1.25 * cell);
+
+        /// <summary>
+        /// the measured cut of a closing is up to 1.13 times the loss formula on the procedural 7-point stars (14 combinations: the
+        /// inner radii 0.2 and 0.4 times the dilation / erosion cell pairs 0.45/0.45, 0.10/0.45, 0.45/0.10, 0.10/0.10, 0.25/0.25, 0.10/0.25 and
+        /// 0.25/0.10; docs/guides/contouring-and-offsets.md): 1.25 keeps 10 % above the measured maximum
+        /// </summary>
+        internal const double ClosingTipLossFactor = 1.25;
+
+        /// <summary>
+        /// Checks morphological closing C_d(A) = offset(offset(A, +d), -d): contains A, lies in dilated A, within d + slack of A, and
+        /// every vertex of it lies at distance d from the dilated surface (the definition of the erosion), within band (the closing's
+        /// proven BandDeviation, capped by ClosingBandLimit(d, cell) so that a claimed band cannot make the clause vacuous; NaN: not
+        /// checked, else cell, the erosion's, is needed). A may poke out of the closing by max(slack, ClosingTipLossFactor * the loss of
+        /// tips at that point) (ClosingTips; null: only slack): the clause "A in closing" is the only one that uses tips.
+        /// </summary>
+        internal static string CheckClosing(DMesh3 input, DMesh3 dilated, DMesh3 closed, double d, double slack, string label,
+            ClosingTips tips = null, double band = double.NaN, double cell = double.NaN)
         {
             if (!IsFiniteDouble(d) || !(d > 0) || !IsFiniteDouble(slack) || slack < 0)
                 return $"{label}: invalid d={d:R} or slack={slack:R}";
-            string cA = CheckContained(input, closed, slack, label + " (A in closing)");
+            if (IsFiniteDouble(band) && !(IsFiniteDouble(cell) && cell > 0))
+                return $"{label}: the band check needs the cell of the erosion";
+            Func<Vector3d, double> slackAt = tips == null ? (Func<Vector3d, double>)null : p => ClosingTipLossFactor * tips.At(p);
+            string cA = CheckContained(input, closed, slack, label + " (A in closing)", slackAt: slackAt);
             if (cA != "") return cA;
             string cD = CheckContained(closed, dilated, slack, label + " (closing in dilated)");
             if (cD != "") return cD;
@@ -406,8 +507,26 @@ namespace geometry3Sharp.Tests
             double vIn = Volume(input), vCl = Volume(closed);
             if (!(vCl >= vIn - slack * Area(input)))
                 return $"{label}: V(closing)={vCl:G6} < V(A)={vIn:G6} - slack";
+            if (IsFiniteDouble(band)) {
+                band = Math.Min(band, ClosingBandLimit(d, cell));
+                // the closing is the erosion of the dilation: its vertices are at distance d inside the dilated surface
+                var tree = new DMeshAABBTree3(dilated, true);
+                int step = Math.Max(1, closed.VertexCount / 2000), idx = 0;
+                foreach (int v in closed.VertexIndices()) {
+                    if (closed.GetVtxEdgeCount(v) == 0 || idx++ % step != 0) continue;
+                    Vector3d p = closed.GetVertex(v);
+                    tree.FindNearestTriangle(p, out double dsq);
+                    double dist = Math.Sqrt(dsq);
+                    if (!(Math.Abs(dist - d) <= band + 1e-6 * d))
+                        return $"{label}: closing vertex {v} at {dist:G5} from the dilated surface, not d = {d:G5} within its band {band:G5}";
+                }
+            }
             return "";
         }
+
+        /// <summary>CheckClosing for the two offsets: the tips, the band and the cell are those of the erosion (closing), not of the dilation</summary>
+        internal static string CheckClosingOf(DMesh3 input, MeshOffset dilate, MeshOffset closing, double d, double slack, string label) =>
+            CheckClosing(input, dilate.Result, closing.Result, d, slack, label, ClosingTips.Of(input, closing.UsedCellSize), closing.BandDeviation, closing.UsedCellSize);
 
         /// <summary>Checks MeshWindingNumberGrid FullGrid vs NarrowBand vs exact WindingNumber(p) at every grid node.</summary>
         internal static string CheckWindingGridVsExact(MeshWindingNumberGrid full, MeshWindingNumberGrid narrow, DMeshAABBTree3 tree, string label)

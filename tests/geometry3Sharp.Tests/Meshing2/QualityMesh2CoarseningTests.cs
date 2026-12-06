@@ -139,9 +139,9 @@ namespace geometry3Sharp.Tests
             Assert.False(coarse.Mesh.SteinerLimitReached);
             for (int i = 0; i < input.Count; ++i) Assert.Equal(new Vector2d(input.X[i], input.Y[i]), coarse.Mesh.Vertices[coarse.Mesh.InputToVertex[i]]);
             int p = plain.Mesh.Triangles.Count, r = reduced.Mesh.Triangles.Count, c = coarse.Mesh.Triangles.Count;
-            // (bounds with a margin below the measured ratios, and above those without the (2,1) move: to plain 0.56 / 0.52 (cq) at 20
-            // degrees and 0.22 at 33 with it, 0.68 / 0.55 and 0.30 without; to O14 0.65 (0.77 cq, where O14 alone gives 148) and 0.23 with it)
-            double toPlain = degrees < 30 ? (constrained ? 0.8 : 0.62) : 0.26, toReduced = degrees < 30 ? (constrained ? 0.8 : 0.75) : 0.3;
+            // (bounds with a margin below the measured ratios, and above those without the (2,1) move: to plain 0.56 / 0.72 (cq) at 20
+            // degrees and 0.22 at 33 with it, 0.68 / 0.75 (cq: 119/159) and 0.30 without; to O14 0.65 / 0.76 (cq: 115/151 vs 119/151) and 0.23 with it)
+            double toPlain = degrees < 30 ? (constrained ? 0.74 : 0.62) : 0.26, toReduced = degrees < 30 ? (constrained ? 0.77 : 0.75) : 0.3;
             Assert.True(c <= toPlain * p && c <= toReduced * r, "triangles: plain " + p + ", O14 " + r + ", coarsening " + c);
         }
 
@@ -257,8 +257,8 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// Candidates of the (2,1) move with the same smallest fan angle bit for bit (on the symmetric area-refined square): the earlier
-        /// wins. Pinned like a golden row (updated 2026-12-06: 1347 triangles at area 1/1024, 20°; at area 1/128, 25° constrained the
-        /// exact mesh digest pins the strict <c>&gt;</c> tie-break, changing from 0x41d746a2dbf13a6a to 0x44555f3873bb225d under <c>&gt;=</c>).
+        /// wins. Pinned like a golden row (updated 2026-12-06 after merging #2187: 1342 triangles at area 1/1024, 20°; at area 1/128,
+        /// 25° constrained: 170 triangles and exact mesh digest 0x80053cc7d7410e70, pinning the strict <c>&gt;</c> tie-break).
         /// </summary>
         [Fact]
         public void Coarsening_CandidateTie_TheEarlierWins()
@@ -267,14 +267,14 @@ namespace geometry3Sharp.Tests
             input.ConstrainedQuality = true;
             var res = Run(input, new QualityMesh2 { MinAngle = 20, MaxArea = 1.0 / 1024, CoarseningRounds = 30 });
             AssertOracleClean(input, res);
-            Assert.Equal(1347, res.Mesh.Triangles.Count);
+            Assert.Equal(1342, res.Mesh.Triangles.Count);
 
             var tieInput = new B().Square(1).Area(1.0 / 128).Min(25).Build();
             tieInput.ConstrainedQuality = true;
             var tieRes = Run(tieInput, new QualityMesh2 { MinAngle = 25, MaxArea = 1.0 / 128, CoarseningRounds = 30 });
             AssertOracleClean(tieInput, tieRes);
-            Assert.Equal(166, tieRes.Mesh.Triangles.Count);
-            Assert.Equal(0x41d746a2dbf13a6aUL, MeshHash(tieRes.Mesh));
+            Assert.Equal(170, tieRes.Mesh.Triangles.Count);
+            Assert.Equal(0x80053cc7d7410e70UL, MeshHash(tieRes.Mesh));
         }
 
         /// <summary> holes, regions with areas, a locked segment, the snap grid and MaxAngle: every bound kept, oracle valid </summary>
@@ -398,8 +398,9 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// #1990: the rounds stop on small relative progress. The unit square refined to area 1/4000 at 20 degrees (about 2600 Steiner
-        /// vertices, so a round with one or two removals is idle): fewer rounds than the 100 allowed, the count pinned (measured
-        /// 2026-12-01: 5131 triangles; 5125 with the old rule, which counted only rounds without a removal), valid
+        /// vertices, so a round with one or two removals is idle): fewer rounds than the 100 allowed, the counts pinned (updated
+        /// 2026-12-06 after merging #2187: constrained 5085 triangles; conforming 4965 triangles in 5 rounds, dropping to 4957 in 11
+        /// rounds under the old <c>removed == 0</c> rule), valid
         /// </summary>
         [Fact]
         public void Coarsening_IdleRule_StopsOnSmallRelativeProgress()
@@ -413,7 +414,19 @@ namespace geometry3Sharp.Tests
             output.BadTriangles = res.Mesh.BadTriangles.ToArray();
             var report = Oracle.Check(input, output, new OracleExpect { Milestone = Milestone.M3 });
             Assert.True(report.Ok, report.ToString());
-            Assert.Equal(5115, res.Mesh.Triangles.Count);
+            Assert.Equal(5085, res.Mesh.Triangles.Count);
+
+            var confMesher = AreaMesher(1); confMesher.Conforming = true;
+            var confRes = confMesher.Compute(AreaSquare(1));
+            Assert.Equal(Triangulation2Status.Success, confRes.Status);
+            Assert.Empty(confRes.Mesh.BadTriangles);
+            Assert.True(QualityMesh2.Refiner.CoarseningRoundsRunForTests < 10, QualityMesh2.Refiner.CoarseningRoundsRunForTests + " rounds");
+            var confIn = new B().Square(1).Area(1.0 / 4000).Min(20).Build(); confIn.Conforming = true;
+            var confOut = ConstrainedDelaunayMesh2Candidate.Output(confRes);
+            confOut.BadTriangles = confRes.Mesh.BadTriangles.ToArray();
+            var confReport = Oracle.Check(confIn, confOut, new OracleExpect { Milestone = Milestone.M3 });
+            Assert.True(confReport.Ok, confReport.ToString());
+            Assert.Equal(4965, confRes.Mesh.Triangles.Count);
         }
 
         /// <summary>
@@ -445,8 +458,8 @@ namespace geometry3Sharp.Tests
         static QualityMesh2 LocalMesher(double scale, double area) => new QualityMesh2 { MinAngle = 20, MaxArea = scale * scale * area, CoarseningRounds = 100, CoarseningLocalSmoothing = true };
 
         /// <summary>
-        /// The opt-in: valid (the oracle) with every bound met, the count pinned (updated 2026-12-06: 5145 triangles, the default
-        /// 5115; previously 5183 / 5131), and less than 40 % of the default's work in the three passes (vertices tried)
+        /// The opt-in: valid (the oracle) with every bound met, the count pinned (updated 2026-12-06 after merging #2187: 5127 triangles,
+        /// the default 5085; master after #2187 was 5189 / 5139), and less than 40 % of the default's work in the three passes (vertices tried)
         /// </summary>
         [Fact]
         public void LocalSmoothing_Valid_Pinned_AndCheaper()
@@ -467,14 +480,15 @@ namespace geometry3Sharp.Tests
             Assert.True(report.Ok, report.ToString());
             // (measured 2026-12-01: 24 938 against 75 663; trying every vertex in each first removal sweep would be 33 081)
             Assert.True(5 * localTries < 2 * fullTries, "tried " + localTries + " vertices, the default " + fullTries);
-            Assert.Equal(5145, res.Mesh.Triangles.Count);
-            Assert.Equal(5115, full.Mesh.Triangles.Count);
+            Assert.Equal(5127, res.Mesh.Triangles.Count);
+            Assert.Equal(5085, full.Mesh.Triangles.Count);
         }
 
         [Fact]
         public void LocalSmoothing_TriesFewerVerticesInEachLaterRound()
         {
-            const double area = 1.0 / 2000;
+            // (area 1/3000 runs all 5 rounds under both global and local smoothing after #2187's constrained-lens cap, whereas 1/2000 now converges in 4)
+            const double area = 1.0 / 3000;
             var global = new QualityMesh2 { MinAngle = 20, MaxArea = area };
             var local = LocalMesher(1, area);
             long previousGlobal = 0, previousLocal = 0;
