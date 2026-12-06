@@ -8,7 +8,7 @@
     "mutate": [
       "**/mesh_ops/ExactMeshPartitionCoupledRounding.cs"
     ],
-    "test-case-filter": "FullyQualifiedName~ExactMeshPartitionCoupledRoundingTests",
+    "test-case-filter": "FullyQualifiedName~ExactMeshPartitionCoupledRoundingTests|FullyQualifiedName~ExactMeshPartitionRoundingPinchTests|FullyQualifiedName~ExactMeshPartitionRoundingPinchCriterionTests",
     "ignore-methods": [
       "*PredicateStats.*"
     ],
