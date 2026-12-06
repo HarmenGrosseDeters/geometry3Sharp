@@ -1001,14 +1001,14 @@ namespace g3
             return Math.Max(4 * cEps, DirectionError(nA, nB, len) * (Math.Abs(rx) + Math.Abs(ry)) + 24 * Eps * (Math.Abs(sx) + Math.Abs(sy) + nA + nB));
         }
 
-        // the error of the child's unit direction (B - A) / len against the true one (GEODESICS.md A.10 (2)): its own rounding 3 Eps, and the
-        // turn of the placed ends, Delta' = 18 Eps (|A|_1 + |B|_1), by Dunkl-Williams (exact, so also for an edge as short as its placement
-        // error: the direction is then unknown, an error of 2)
         // the parameter on the parent edge (0 .. L) of an end q of the child's edge, for rule 4' (GEODESICS.md A.7): the proof needs q's recorded
         // distance, so the window must reach q, and its clip is tested at q's parameter. The left child runs from va (the parent's 0, pv) to c (xc),
         // the right child from c (xc, pv) to vb (L). Mapping va to xc would let a window that reaches c but not va collapse at va (#2093 review)
         internal static double CollapseEndParameter(int q, int pv, bool left, double xc, double L) => (q == pv) ? (left ? 0 : xc) : (left ? xc : L);
 
+        // the error of the child's unit direction (B - A) / len against the true one (GEODESICS.md A.10 (2)): its own rounding 3 Eps, and the
+        // turn of the placed ends, Delta' = 18 Eps (|A|_1 + |B|_1), by Dunkl-Williams (exact, so also for an edge as short as its placement
+        // error: the direction is then unknown, an error of 2)
         internal static double DirectionError(double nA, double nB, double len)
         {
             double dl = 18 * Eps * (nA + nB);
