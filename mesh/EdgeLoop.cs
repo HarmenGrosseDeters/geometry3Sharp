@@ -181,14 +181,10 @@ namespace g3
         public void Reverse()
         {
             Array.Reverse(Vertices);
-<<<<<<< HEAD
-            Array.Reverse(Edges);
-=======
             if (Edges == null)
                 throw new ArgumentNullException(nameof(Edges));
             if (Edges.Length > 1)
                 Array.Reverse(Edges, 0, Edges.Length - 1);
->>>>>>> origin/master
         }
 
 

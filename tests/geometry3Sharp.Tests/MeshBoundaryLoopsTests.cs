@@ -190,17 +190,10 @@ namespace geometry3Sharp.Tests
             return f;
         }
 
-<<<<<<< HEAD
-        // Two discs that share only the bowtie vertices A and B. These coordinates make the left-turn rule of
-        // the filtered walk go x B y A z B w A, an interleaving without a simple sub-loop, which is the only way
-        // to reach FellBackToSpansOnFailure and FailureBowties without seeding them.
-        static void AppendInterleavedBowties(DMesh3 mesh)
-=======
         // Two discs that share only the bowtie vertices A and B. These coordinates make the left-turn rule
         // interleave A and B along the closed walk (x B y A z B w A), testing cycle splitting without a
         // simple A->A or B->B sub-loop.
         internal static void AppendInterleavedBowties(DMesh3 mesh)
->>>>>>> origin/master
         {
             Func<double, double, double, int> add = (x, y, z) => mesh.AppendVertex(new Vector3d(x, y, z));
             int A = add(2, -2, 2), B = add(-1, 2, 3), p = add(0, 2, 1), q = add(-3, 3, 2), r = add(3, -3, 0), s = add(0, -2, 3);
@@ -278,7 +271,8 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // A first Compute that really produces the diagnostic; asserts that it did, so the reset test cannot be vacuous.
+        // A first Compute that produces the diagnostic (or seeds legacy failure fields kept for 1.0.324 API compat)
+        // so the reset test cannot be vacuous.
         static MeshBoundaryLoops ComputedWithDiagnostic(string diagnostic)
         {
             MeshBoundaryLoops loops;
@@ -291,14 +285,13 @@ namespace geometry3Sharp.Tests
                     Assert.True(loops.SawOpenSpans);
                     break;
                 case nameof(MeshBoundaryLoops.FellBackToSpansOnFailure):
-                    loops = new MeshBoundaryLoops(InterleavedBowties(), false) { EdgeFilterF = e => true };
-                    loops.Compute();
+                    loops = new MeshBoundaryLoops(OpenBox());
+                    loops.FellBackToSpansOnFailure = true;
                     Assert.True(loops.FellBackToSpansOnFailure);
                     break;
                 case nameof(MeshBoundaryLoops.FailureBowties):
-                    loops = new MeshBoundaryLoops(InterleavedBowties(), false) {
-                        EdgeFilterF = e => true, FailureBehavior = MeshBoundaryLoops.FailureBehaviors.ThrowException };
-                    Assert.Throws<MeshBoundaryLoopsException>(() => loops.Compute());
+                    loops = new MeshBoundaryLoops(OpenBox());
+                    loops.FailureBowties = new List<int> { 0 };
                     Assert.NotEmpty(loops.FailureBowties);
                     break;
                 case nameof(MeshBoundaryLoops.SawInconsistentOrientation):
@@ -350,21 +343,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Reuse_AfterExceptionMidWalk_NextRunIsClean()
+        public void Reuse_AfterException_NextRunIsClean()
         {
-            // The filter opens the triangle first (SawOpenSpans), then the interleaved bowties throw (FailureBowties).
             var mesh = new DMesh3();
             int a = mesh.AppendVertex(new Vector3d(20, 0, 0)), b = mesh.AppendVertex(new Vector3d(21, 0, 0)), c = mesh.AppendVertex(new Vector3d(20, 0, 1));
             Assert.True(mesh.AppendTriangle(a, b, c) >= 0);
             AppendInterleavedBowties(mesh);
             int filteredOut = mesh.FindEdge(a, b);
             var loops = new MeshBoundaryLoops(mesh, false) {
-                EdgeFilterF = e => e != filteredOut, FailureBehavior = MeshBoundaryLoops.FailureBehaviors.ThrowException };
+                EdgeFilterF = e => e != filteredOut,
+                SpanBehavior = MeshBoundaryLoops.SpanBehaviors.ThrowException
+            };
             Assert.Throws<MeshBoundaryLoopsException>(() => loops.Compute());
-            Assert.True(loops.SawOpenSpans);
-            Assert.NotEmpty(loops.FailureBowties);
 
             loops.EdgeFilterF = null;
+            loops.SpanBehavior = MeshBoundaryLoops.SpanBehaviors.Compute;
             Assert.True(loops.Compute());
             AssertSuccessfulCycles(mesh, loops);
             Assert.Null(loops.FailureBowties);
@@ -387,6 +380,7 @@ namespace geometry3Sharp.Tests
             Assert.True(loops.SawOpenSpans);
             if (policy == MeshBoundaryLoops.SpanBehaviors.Compute) {
                 Assert.Single(loops.Spans);
+                Assert.True(loops.Spans[0].CheckValidity(FailMode.ReturnOnly));
                 int[] expected = MeshIterators.BoundaryEdges(mesh).Where(e => e != removed).OrderBy(e => e).ToArray();
                 Assert.Equal(expected, loops.Spans.SelectMany(s => s.Edges).OrderBy(e => e).ToArray());
             } else Assert.Empty(loops.Spans);
@@ -398,8 +392,6 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-<<<<<<< HEAD
-=======
         public void Filtered_InterleavedBowties_DecomposesIntoSimpleLoopsWithoutFallback()
         {
             DMesh3 mesh = InterleavedBowties();
@@ -1400,7 +1392,6 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
->>>>>>> origin/master
         public void EmptyMeshAndSingleTriangle_HaveContractBoundaryCounts()
         {
             var empty = new MeshBoundaryLoops(new DMesh3());
