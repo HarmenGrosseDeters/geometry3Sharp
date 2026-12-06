@@ -142,6 +142,21 @@ exact pieces (convex polygon minus convex polygon, repeated), no error bound and
 (13 edge vertices, union, idle-ish 4 cores: 1.2 s -> 4.6 s: 872 triangles decided by exact rationals instead of left to the splits, which fail
 and cost 4^3 sub-triangles each). The 4 Thingi10K operations are not checked here (no network in the PR tier): to run `certify thingi` on them.
 
+**Result of #1712 (2026-12-06): the union cover on Thingi10K, not complete.** Run 47680418445 of `certify-thingi.yml` (GitHub-hosted, library `ddc86863`, defaults: the contact variants ulp-shift, ulp-shift-few and mirror, the first 3 pairs each under 20000 triangles per model; 9 cases, 23 operations, 4 minutes):
+
+| class | operations | certified | uncovered | removed parts | rejected | error | timeout |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| contact-mirror | 5 | 1 | 1 | 1 | 0 | 2 | 0 |
+| contact-ulp-shift | 9 | 6 | 0 | 3 | 0 | 0 | 0 |
+| contact-ulp-shift-few | 9 | 6 | 0 | 3 | 0 | 0 | 0 |
+| all | 23 | 13 | 1 | 7 | 0 | 2 | 0 |
+
+- ulp-shift and ulp-shift-few: no `uncovered` operation any more (one each before the union cover); the six differences are "removed parts" (2.1).
+- **The union of the mirror contact of model 591248 (`contact-0001-mirror`) is still `uncovered` at the default depth.** Its intersection certifies, its difference is "removed parts" (488 parts). So the done-when of #1631 holds for 3 of the 4 sampled operations and not for this one; #1712 stays open for it.
+- **Two mirror cases stopped at `error: inexact transform: mirror not exact`** (models 509309 and 78976: no exact placement), so this run has 5 mirror operations, not the 9 of section 2. This note does not name its four uncovered operations, so which of them these were is not known.
+- No rejection and no timeout. Checker median 2.2 s for 0 to 5000 input triangles, 5.2 s for 10000 to 20000 (maximum 14.7 s), 16.2 s for 20000 to 40000 (maximum 17.8 s), 3.8 to 7.1 times the boolean at the median (the per-operation rows are in the artifact `certify-thingi` of the run).
+- Next, if the owner agrees: the single mirror case with `clauses` and a deeper `split=`, to see how many triangles stay uncovered and why.
+
 **Cost of the union cover (2026-11-27, profile and first part).** Sphere and mirror, union, 13 edge vertices: the union cover was 97 % of the
 coverage (3.4 to 4.3 s of 4.4 s; regions 1.8 s: per-candidate normal and chart 0.35 s, the three edge clips 0.87 s, of which 86 % of the 30 candidates per
 triangle are empty; the difference of the polygons 1.65 s). Done: the charts of the candidates are cached per (candidate, axis), and a candidate whose chart
