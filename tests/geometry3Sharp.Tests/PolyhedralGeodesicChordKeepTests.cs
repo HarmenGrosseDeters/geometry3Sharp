@@ -94,6 +94,29 @@ namespace geometry3Sharp.Tests
             Assert.True(kept >= 1000, $"{kept} kept (measured 1148, against 111 with the keep test alone)");
         }
 
+        // the slack is cEps, not more: a strip bent by a tiny 5e-8 x^2 (or 7e-8) ends in WindowLimit with the far column's values a few cEps above
+        // the chord (the geodesic over the folds is longer than the chord by about that much), so they stay NaN; a slack of 2 cEps or 8 cEps would
+        // keep them (exact review of #2265). Every kept value lies within its bounds around the exact geodesic of the unfolded strip
+        [Theory]
+        [InlineData(1e-7, 5e-8, 20)]
+        [InlineData(1e-7, 7e-8, 17)]
+        [InlineData(1e-8, 7e-8, 20)]
+        public void SlightlyBentStrip_ValuesAFewCEpsAboveTheChord_AreNotKept(double h, double bend, int expectedKept)
+        {
+            DMesh3 m = Strip(h, 5, 5, true, bend);
+            var g = new PolyhedralGeodesicDistance(m);
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
+            int kept = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (double.IsNaN(g.Distance[v])) continue;
+                ++kept;
+                double over = g.Distance[v] - Unfolded(m, 5, v, 0);
+                Assert.True(over >= -1e-9 && over <= 1e-14, $"vertex {v}: {over:G3} above the geodesic");
+            }
+            Assert.Equal(expectedKept, kept);
+            if (bend == 5e-8 && h == 1e-7) foreach (int v in new[] { 4, 9, 14, 19, 24 }) Assert.True(double.IsNaN(g.Distance[v]), $"vertex {v} kept: {g.Distance[v]:R}");
+        }
+
         // two sources: the stop comes after the first source's emission, which gave vertex v its straight distance 1 along an edge; the second
         // source, not yet emitted, lies 0.8 from v through the face pair a b. The rule takes the nearest source's chord, so v stays NaN (a rule
         // with the chord of v's own source would keep 1); the sources keep 0

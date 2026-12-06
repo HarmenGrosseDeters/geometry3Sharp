@@ -1819,7 +1819,9 @@ run has at most 64 sources (`ChordSourceLimit`); with more, the keep test alone 
 
 *Claim.* For a vertex kept by the chord rule, d(v) - xiV[v] <= dist[v] <= d(v) + cEps. This is the claim of the keep test with xi_c = cEps, and it
 does not use C, so it holds despite the gap #2244. A kept value is not claimed to be the complete run's value: the complete run can lower
-it within R (measured: by up to 2.8e-16 on the plane grid).
+it within R (measured: by up to 2.8e-16 on the plane grid). Nor is its `NearestSource` (root[v]) claimed to be the complete run's: with several sources at
+distances within cEps of each other, the complete run can end with the other one (exact review of #2265: `Strip(1e-7, 9, 5, alt)` with sources
+0 and 44, `MaxWindows` 576, vertex 22). This is the tie ambiguity of an `Ok` run, within the same bound.
 
 *Proof.*
 1. Any path on the surface is a curve in space, so it is at least as long as the segment between its ends: d(v) >= min_s |s v| >= L(v).
@@ -1828,7 +1830,8 @@ it within R (measured: by up to 2.8e-16 on the plane grid).
 *The rounding (directed, not round to nearest).*
 - `ChordLower` works on the unit-scale positions vx, vy, vz. These are the mesh's positions exactly: the frame origin is 0 or the midpoint of an
   axis whose coordinates are within a factor of two of it (Sterbenz), and the scale is a power of two. This assumes that no scaled coordinate is
-  subnormal, as the whole run does.
+  subnormal, as the whole run does. With isolated vertices the frame comes from the triangles' bounds, so an isolated source outside them
+  may get an inexact position; it reaches no other vertex, and any value it adds to the minimum can only lower L.
 - Each step is an `ExactInterval` operation whose bounds round outwards: the differences, their squares, the sum, and the root (`Sqrt` rounds
   the root of the lower end down). L is the interval's lower end, so L <= the exact chord.
 - The test is computed as d <= Lo(L + cEps), the sum rounded down, so the exact d is at most the exact L + cEps.
@@ -1845,7 +1848,10 @@ per source, once at the stop; hence the limit of 64.
 
 *Measured.*
 - Flat strips: on the 180 strips of `ThinStrips_AreExactOrWindowLimit_NeverAWrongAnswer` (62 limited runs, 2622 reached vertices), the keep test
-  keeps 27 and the chord rule keeps all 2622, each within cEps above the straight distance (and up to 1.1e-15 below it, within its xi).
+  keeps 27 and the chord rule keeps all 2622, each within cEps above the straight distance. Below it a value can lie only within its xi (R): up to 1.1e-15 in
+  the axis-aligned frame, and up to 2.75e-7 in a rotated and translated one (0.6 x - 0.8 y + 3e5, 0.8 x + 0.6 y + 4e5, z; exact review of #2265).
+  That is the propagation's own undercut, which the chord rule neither causes nor removes; `Distance` = max(dist, L) would remove it, but would
+  also change values the keep test keeps today, so the rule leaves the value as computed.
 - Bent strips: on the same strips with z = 0.3 x^2 (62 limited runs, 2507 reached), 1148 are kept against 111. The rest lie beyond a fold, where the
   geodesic is longer than the chord. Each kept value lies within its bounds around the exact distance of the unfolded strip.
 - Grids: on the plane it keeps every reached vertex (plus 48 to 121 per stop over the keep test); on the saddle it adds 2 vertices per

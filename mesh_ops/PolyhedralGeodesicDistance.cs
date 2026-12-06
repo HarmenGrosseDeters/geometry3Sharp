@@ -320,10 +320,13 @@ namespace g3
             if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); StopChordSlack = Up(cEps); ReachedAtStop = new double[n]; XiAtStop = new double[n]; CovAtStop = new double[n]; ChordAtStop = new double[n]; }
             for (int v = 0; v < n; ++v) {
                 bool reached = Mesh.IsVertex(v) && dist[v] < double.PositiveInfinity;
-                double L = reached && chord ? ChordLower(v) : double.NaN;
                 // (beyond MaxDistance C does not hold, and a piece of a window cut by the trims can enter the heap with a key above it)
+                bool candidate = reached && dist[v] <= maxDistU, keep = candidate && IsFinalAtStop(dist[v], xiV[v], X, K);
+                // (the chord bound only where the keep test fails, or for the recorded state)
+                double L = reached && chord && (RecordStopState || (candidate && !keep)) ? ChordLower(v) : double.NaN;
                 if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; ChordAtStop[v] = Up(L); }
-                if (reached && dist[v] <= maxDistU && (IsFinalAtStop(dist[v], xiV[v], X, K) || (chord && IsChordFinal(dist[v], L, cEps)))) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+                if (candidate && !keep && chord) keep = IsChordFinal(dist[v], L, cEps);
+                if (keep) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
             }
         }
 
