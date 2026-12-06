@@ -18,7 +18,7 @@ An early refusal reports `BudgetExceeded` and a separate `piece_lower_bound` cou
 
 The existing arrangement follows Zhou et al.'s split, triangulate and classify method. The guard moves one budget decision earlier within that arrangement. [Arrangement sources](../sources/exact-arithmetic-and-booleans.md) · [Z3 arithmetic obligations](../../tools/Z3Pilot/endpoint_budget.py)
 
-Run `python tools/Z3Pilot/endpoint_budget.py` to replay the local counting and geometry obligations. The models cover the strict budget comparison, the raw-reference filter (including ghost segments in pass 1), signed subtraction, the `RegionClipping` ghost-partition soundness and counterexample obligations, canonical corner removal, and the section and edge interval tests. They require retained canonical endpoints. A separate satisfiable check shows that counting discarded ghost or preparation candidates can reject a valid budget. [Solver results](../../tools/Z3Pilot/results/endpoint_budget_2026-11-27.json)
+Run `python tools/Z3Pilot/endpoint_budget.py` to replay the local counting and geometry obligations. The models cover the strict budget comparison, the raw-reference filter (including ghost segments in pass 1), signed subtraction, the `RegionClipping` ghost-partition soundness and counterexample obligations, canonical corner removal, and the section and edge interval tests. They require retained canonical endpoints. A separate satisfiable check shows that counting discarded ghost or preparation candidates can reject a valid budget. [2026-11-27 baseline solver results](../../tools/Z3Pilot/results/endpoint_budget_2026-11-27.json)
 
 ## Acceptance criteria
 

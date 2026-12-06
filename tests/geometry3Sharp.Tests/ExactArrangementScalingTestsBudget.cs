@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// #1775 tests for the sound early piece-budget lower bound L_rc under RegionClipping (both legacy
-    /// and Stage 5): coplanar_flush_10x10 counterexample across every cap in [1310, 1343], Similarity.All()
+    /// and Stage 5): coplanar_flush_10x10 counterexample across every cap in [1296, 1343], Similarity.All()
     /// invariance, serial/parallel determinism, reuse, and targeted killers for hand mutants.
     /// Class name matches the stryker-mesh-arrangement-1..4 filter (FullyQualifiedName~ExactArrangementScalingTests).
     /// </summary>
@@ -85,12 +85,12 @@ namespace geometry3Sharp.Tests
                     hi = mid;
             }
             long lRc = lo;
+            Assert.Equal(1258, lRc);
             Assert.True(lRc <= exact, $"L_rc={lRc} must be <= exact={exact}");
-            Assert.True(lRc > 1212, $"L_rc={lRc} must exceed base triangle count 1212");
 
-            // Every cap in [exact, exact + 45] (covering the full [exact, L_all - 1] unsound window of naive L_all)
+            // Every cap in [exact, exact + 47] = [1296, 1343] (covering the full [exact, L_all - 1] unsound window of naive L_all)
             // must NOT refuse, and must match baseline bit-for-bit.
-            for (long cap = exact; cap <= exact + 45; ++cap) {
+            for (long cap = exact; cap <= exact + 47; ++cap) {
                 var arr = new ExactMeshArrangement(new List<DMesh3> { boxA, boxB }) {
                     SelfIntersections = true,
                     RegionClipping = true,
@@ -106,8 +106,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(exact, arr.Output.Count);
             }
 
-            // End-to-end ExactMeshBoolean check across [exact, exact + 45] boundaries (exact result equality + cleanliness).
-            foreach (long cap in new[] { exact, exact + 22, exact + 45 }) {
+            // End-to-end ExactMeshBoolean check across [1296, 1343] boundaries (exact result equality + cleanliness).
+            foreach (long cap in new[] { exact, exact + 24, exact + 47 }) {
                 var op = new ExactMeshBoolean(boxA, boxB, Ops.Union) {
                     RegionClipping = true,
                     ArrangementLinearCoplanarPairs = linear,
@@ -267,6 +267,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(xAccept.Compute(), $"{sim.Name} linear={linear}: {xAccept.Error}");
                 ResultChecks.AssertClean(xAccept.Result);
                 Assert.False(xAccept.Counts.ContainsKey("piece_lower_bound"));
+                Assert.Equal("", Invariance.Difference(xFree.Result, xAccept.Result));
 
                 if (sim.IsExact) {
                     var baseFree = new ExactMeshBoolean(baseInputs, Ops.Union) {
@@ -305,6 +306,7 @@ namespace geometry3Sharp.Tests
                 EnableEarlyPieceBudgetCheck = false
             };
             Assert.True(ncBase.Compute(), ncBase.Error);
+            ResultChecks.AssertClean(ncBase.Result);
             long ncExact = ncBase.Counts["predicted_pieces"];
 
             // slab has 12 tris, cutter has 192 tris -> 204 source tris; transverse cut adds distinct non-coplanar endpoints on both meshes.
@@ -367,6 +369,115 @@ namespace geometry3Sharp.Tests
             Assert.Equal(dupExact, dupAtExact.Counts["predicted_pieces"]);
             Assert.False(dupAtExact.Counts.ContainsKey("piece_lower_bound"));
             Assert.Equal("", Invariance.Difference(dupBase.Result, dupAtExact.Result));
+
+            // (4) Pure t.Points (vertex-on-face touch with zero segments on the touched face):
+            //     Box corner (1, 1, 1) lies strictly inside the tetrahedron face x + y + z = 3 (12 + 4 = 16 source tris,
+            //     1 interior point in t.Points, 0 segments -> L_rc == 17). Kills mutating `if (t.Points.Count > 0)` to false.
+            var tet = new DMesh3();
+            int p0 = tet.AppendVertex(new Vector3d(3, 0, 0));
+            int p1 = tet.AppendVertex(new Vector3d(0, 3, 0));
+            int p2 = tet.AppendVertex(new Vector3d(0, 0, 3));
+            int p3 = tet.AppendVertex(new Vector3d(3, 3, 3));
+            tet.AppendTriangle(p0, p2, p1);
+            tet.AppendTriangle(p0, p1, p3);
+            tet.AppendTriangle(p1, p2, p3);
+            tet.AppendTriangle(p2, p0, p3);
+            var ptTouchArr = new ExactMeshArrangement(new List<DMesh3> { Box(0, 0, 0, 1, 1, 1), tet }) {
+                SelfIntersections = true,
+                RegionClipping = true,
+                EnableEarlyPieceBudgetCheck = true,
+                MaxPieces = 16
+            };
+            ptTouchArr.Compute();
+            Assert.Equal(ExactMeshArrangement.StopReason.Budget, ptTouchArr.Stopped);
+            Assert.Equal(17, ptTouchArr.PieceLowerBound);
+            Assert.False(ptTouchArr.HasPiecePrediction);
+            Assert.DoesNotContain("merge.crossings", ptTouchArr.PhaseMilliseconds.Keys);
+
+            // (5) Non-embedded region (regionClipped[RegionOf[ui]] == false, flatMask[ui] != 0):
+            //     Two overlapping subdivided boxes in mesh 0 on z = 0 make the flat-masked z = 0 regions non-embedded.
+            //     Mesh 1 is a single tetrahedron whose base on z = 0 is one triangle (no flat edges on mesh 1),
+            //     so every flat-edge clip onto mesh 1's base comes from a non-embedded region and MUST NOT be
+            //     treated as a ghost. Comparing RegionClipping=true against RegionClipping=false at the tight
+            //     lower-bound threshold kills dropping `&& regionClipped[RegionOf[ui]]` in is_ghost_segment.
+            DMesh3 sheetA = FineBox(0.1, 0.1, -1.0, 0.9, 0.9, 0.0, 4);
+            MeshEditor.Append(sheetA, FineBox(0.3, 0.3, -1.0, 0.7, 0.7, 0.0, 2)); // overlaps sheetA on z = 0 -> non-embedded!
+            var sheetB = new DMesh3();
+            int sb0 = sheetB.AppendVertex(new Vector3d(0.0, 0.0, 0.0));
+            int sb1 = sheetB.AppendVertex(new Vector3d(3.0, 0.0, 0.0));
+            int sb2 = sheetB.AppendVertex(new Vector3d(0.0, 3.0, 0.0));
+            int sb3 = sheetB.AppendVertex(new Vector3d(0.0, 0.0, 1.0));
+            sheetB.AppendTriangle(sb0, sb2, sb1); // single base triangle on z = 0 containing [0.1, 0.9]^2
+            sheetB.AppendTriangle(sb0, sb1, sb3);
+            sheetB.AppendTriangle(sb1, sb2, sb3);
+            sheetB.AppendTriangle(sb2, sb0, sb3);
+            var nonEmbInputs = new List<DMesh3> { sheetA, sheetB };
+            var neNoRc = new ExactMeshArrangement(nonEmbInputs) {
+                SelfIntersections = true,
+                RegionClipping = false,
+                LinearCoplanarPairs = false,
+                EnableEarlyPieceBudgetCheck = false
+            };
+            neNoRc.Compute();
+            var neBase = new ExactMeshArrangement(nonEmbInputs) {
+                SelfIntersections = true,
+                RegionClipping = true,
+                LinearCoplanarPairs = false,
+                EnableEarlyPieceBudgetCheck = false
+            };
+            neBase.Compute();
+            long neExact = neBase.PredictedPieces;
+            Assert.Equal(neNoRc.PredictedPieces, neExact);
+            Assert.Equal(neNoRc.Output.Count, neBase.Output.Count);
+
+            var neAtExact = new ExactMeshArrangement(nonEmbInputs) {
+                SelfIntersections = true,
+                RegionClipping = true,
+                LinearCoplanarPairs = false,
+                EnableEarlyPieceBudgetCheck = true,
+                MaxPieces = neExact
+            };
+            neAtExact.Compute();
+            Assert.Equal(ExactMeshArrangement.StopReason.None, neAtExact.Stopped);
+            Assert.Equal(neExact, neAtExact.PredictedPieces);
+            Assert.Equal(neBase.Output.Count, neAtExact.Output.Count);
+
+            // Binary-search L_noRc (all segments counted) on RegionClipping=false, then verify RegionClipping=true
+            // produces the exact same early refusal at MaxPieces = lNoRc - 1 (non-embedded flat edges are NOT ghosts).
+            long loNe = neNoRc.Triangles.Count, hiNe = neExact;
+            while (loNe < hiNe) {
+                long mid = loNe + (hiNe - loNe) / 2;
+                var probe = new ExactMeshArrangement(nonEmbInputs) {
+                    SelfIntersections = true,
+                    RegionClipping = false,
+                    LinearCoplanarPairs = false,
+                    EnableEarlyPieceBudgetCheck = true,
+                    MaxPieces = mid
+                };
+                probe.Compute();
+                bool early = probe.Stopped == ExactMeshArrangement.StopReason.Budget
+                    && !probe.HasPiecePrediction
+                    && !probe.PhaseMilliseconds.ContainsKey("merge.crossings");
+                if (early)
+                    loNe = mid + 1;
+                else
+                    hiNe = mid;
+            }
+            long lNoRc = loNe;
+            Assert.True(lNoRc > neNoRc.Triangles.Count + 20, $"expected interior flat-edge vertices in L_noRc={lNoRc}");
+
+            var neEarly = new ExactMeshArrangement(nonEmbInputs) {
+                SelfIntersections = true,
+                RegionClipping = true,
+                LinearCoplanarPairs = false,
+                EnableEarlyPieceBudgetCheck = true,
+                MaxPieces = lNoRc - 1
+            };
+            neEarly.Compute();
+            Assert.Equal(ExactMeshArrangement.StopReason.Budget, neEarly.Stopped);
+            Assert.Equal(lNoRc, neEarly.PieceLowerBound);
+            Assert.False(neEarly.HasPiecePrediction);
+            Assert.DoesNotContain("merge.crossings", neEarly.PhaseMilliseconds.Keys);
         }
     }
 }

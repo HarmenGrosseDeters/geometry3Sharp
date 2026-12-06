@@ -55,7 +55,7 @@ The measurable savings depend on how much work remains after the first merge and
 
 ## RegionClipping (default) measurements (#1775)
 
-Paired end-to-end `SolidBooleanAudit endpoint-budget` measurements under default `RegionClipping = true` and `ArrangementLinearCoplanarPairs = true` (`DOTNET_PROCESSOR_COUNT=2`, `DOTNET_TieredPGO=0`, .NET 10.0 Release, median of 3 order-balanced pairs, base `66a9f14f2` + `#1775`):
+Paired end-to-end `SolidBooleanAudit endpoint-budget` measurements under default `RegionClipping = true` and `ArrangementLinearCoplanarPairs = true` (`DOTNET_PROCESSOR_COUNT=2`, `DOTNET_TieredPGO=0`, .NET 10.0 Release, median of 3 order-balanced pairs, base `66a9f14f2` + `#1775`). Allocation columns (`Off MiB` / `On MiB`) report process-wide cumulative allocations across all threads (`GC.GetTotalAllocatedBytes(true)`).
 
 ```sh
 dotnet build benchmarks/SolidBooleanAudit -c Release
