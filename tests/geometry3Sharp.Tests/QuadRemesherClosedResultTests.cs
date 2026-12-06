@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// #2212: the result of QuadRemesher for a closed input is a closed polygon mesh, but DPolyMesh.ToDMesh3 ear-clipped each face on
+    /// its own: a cut (the diagonal of a quad) that is already an edge of other faces, or the cut of an earlier face, got three or four
+    /// triangles, DMesh3 refused one and the face was missing (2 faces per case, 4 to 8 boundary edges). ToDMesh3 now passes over such
+    /// a cut for another ear. The chains are those of the nightlies of 2026-12-02 to 12-06 (found by the pipeline fuzzer).
+    /// </summary>
+    public class QuadRemesherClosedResultTests
+    {
+        // the tetrahedron a, c, x, y with the faces (a,x,y) and (c,y,x) merged into the skew quad (a,x,c,y): the quad's diagonal a-c is
+        // an edge of the triangles (a,c,x) and (a,y,c). A closed, manifold, consistently oriented polygon mesh of three faces
+        static DPolyMesh QuadWithTheEdgeOfItsDiagonal(Func<Vector3d, Vector3d> map = null)
+        {
+            map = map ?? (p => p);
+            var m = new DPolyMesh();
+            foreach (Vector3d p in new[] { new Vector3d(1, 1, 1), new Vector3d(1, -1, -1), new Vector3d(-1, 1, -1), new Vector3d(-1, -1, 1) })
+                m.AppendVertex(map(p));       // a = 0, c = 1, x = 2, y = 3
+            m.AppendTriangle(0, 1, 2);
+            m.AppendTriangle(0, 3, 1);
+            m.AppendQuad(0, 2, 1, 3);
+            return m;
+        }
+
+        static DMesh3 Triangulate(DPolyMesh m, out List<int> skipped)
+        {
+            skipped = new List<int>();
+            return m.ToDMesh3(out int[] _, skipped);
+        }
+
+        [Fact]
+        public void ToDMesh3_QuadWhoseDiagonalIsAnEdge_UsesTheOtherDiagonal()
+        {
+            DPolyMesh m = QuadWithTheEdgeOfItsDiagonal();
+            DMesh3 t = Triangulate(m, out List<int> skipped);
+            Assert.Empty(skipped);
+            Assert.Equal(4, t.TriangleCount);
+            Assert.True(t.IsClosed());
+            Assert.True(t.CheckValidity(true, FailMode.ReturnOnly));
+            // the quad's own rule is unchanged where no mesh is given (the diagonal a-c)
+            var own = new List<Index3i>();
+            Assert.Equal(2, m.TriangulateFace(2, own));
+            Assert.True(own.All(tri => tri.a == 0 || tri.b == 0 || tri.c == 0) && own.All(tri => tri.a == 1 || tri.b == 1 || tri.c == 1));
+        }
+
+        [Fact]
+        public void ToDMesh3_QuadWhoseDiagonalIsAnEdge_SameTrianglesInEveryFrame()
+        {
+            // 2^k frames: the same triangles (they depend on comparisons of coordinate differences only); the others: the corners are far from degenerate
+            DMesh3 baseline = Triangulate(QuadWithTheEdgeOfItsDiagonal(), out List<int> _);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 t = Triangulate(QuadWithTheEdgeOfItsDiagonal(p => s.Apply(p)), out List<int> skipped);
+                Assert.True(skipped.Count == 0 && t.IsClosed(), s.Name);
+                Assert.Equal(baseline.TriangleIndices().Select(baseline.GetTriangle).OrderBy(x => x.a).ThenBy(x => x.b).ThenBy(x => x.c).ToArray(),
+                    t.TriangleIndices().Select(t.GetTriangle).OrderBy(x => x.a).ThenBy(x => x.b).ThenBy(x => x.c).ToArray());
+            }
+        }
+
+        [Fact]
+        public void ToDMesh3_TwoQuadsWithTheSameDiagonal_AvoidTheCutOfTheEarlierFace()
+        {
+            // two quads (a,p,c,q) and (a,r,c,s) on opposite sides of a-c, sharing no edge: both would cut a-c. A closed mesh: the
+            // quads are the two halves of an octahedron-like double pyramid with equator p,r? Simpler: the closed surface of the
+            // two quads glued along a-p-c ... here the mesh is the "double pillow": the quads (a,p,c,q) and (a,q,c,p), the same
+            // four vertices, opposite orientation (two faces on four edges: closed). The first takes the cut p-q, the second must
+            // not take a-c either (a-c is free) but p-q is used: it takes a-c
+            var m = new DPolyMesh();
+            foreach (Vector3d p in new[] { new Vector3d(1, 0, 0), new Vector3d(0, 1, 0.3), new Vector3d(-1, 0, 0), new Vector3d(0, -1, 0.3) })
+                m.AppendVertex(p);
+            m.AppendQuad(0, 1, 2, 3);
+            m.AppendQuad(0, 3, 2, 1);
+            DMesh3 t = Triangulate(m, out List<int> skipped);
+            Assert.Empty(skipped);
+            Assert.Equal(4, t.TriangleCount);
+            Assert.True(t.IsClosed());
+            // the first quad is cut as ever, from its vertex 0 (the diagonal 0-2); the second may not use it again: the diagonal 1-3
+            Assert.NotEqual(-1, t.FindEdge(0, 2));
+            Assert.NotEqual(-1, t.FindEdge(1, 3));
+        }
+
+        [Fact]
+        public void ToDMesh3_WithoutAConflict_IsTheTriangulationOfEveryFace()
+        {
+            // a grid of quads, some cut into triangles: no cut is an edge, so ToDMesh3 gives the triangles of TriangulateFace, in order
+            var m = new DPolyMesh();
+            int n = 6;
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i)
+                    m.AppendVertex(new Vector3d(i, j, 0.1 * ((i * j) % 3)));
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    int v00 = j * (n + 1) + i, v10 = v00 + 1, v01 = v00 + n + 1, v11 = v01 + 1;
+                    if ((i + j) % 4 == 0) { m.AppendTriangle(v00, v10, v11); m.AppendTriangle(v00, v11, v01); }
+                    else m.AppendQuad(v00, v10, v11, v01);
+                }
+            var expected = new List<Index3i>();
+            for (int f = 0; f < m.FaceCount; ++f) m.TriangulateFace(f, expected);
+            DMesh3 t = Triangulate(m, out List<int> skipped);
+            Assert.Empty(skipped);
+            Assert.Equal(expected.Select(x => (x.a, x.b, x.c)).ToArray(), t.TriangleIndices().Select(id => t.GetTriangle(id)).Select(x => (x.a, x.b, x.c)).ToArray());
+        }
+
+        // ---- the nightly chains ----
+
+        public static readonly string[] Chains = {
+            "profile 9 0 | ExactBoolean 8969 | Smooth 128613 | QuadRemesh 916967 | QuadRemesh 389563",
+            "torus 7 19 | SolidBoolean 131900 | Offset 623938 | QuadRemesh 211000",
+            "torus 6 0 | SolidBoolean 402474 | QuadRemesh 713528",
+        };
+
+        public static TheoryData<string> ChainData() { var d = new TheoryData<string>(); foreach (string c in Chains) d.Add(c); return d; }
+
+        [Theory]
+        [MemberData(nameof(ChainData))]
+        public void NightlyChain_StaysClosed(string chain)
+        {
+            PipelineFailure f = PipelineFuzzer.Run(PipelineChain.Parse(chain), new PipelineOptions { InvarianceRate = 0 });
+            Assert.True(f == null, f?.ToString());
+        }
+
+        [Fact]
+        public void NightlyChain_RotatedFrame_StaysClosed()
+        {
+            PipelineFailure f = PipelineFuzzer.Run(PipelineChain.Parse("torus 6 0 | QuadRemesh 26483"), new PipelineOptions { ForcedFrame = "rotated", ForcedStep = "QuadRemesh" });
+            Assert.True(f == null, f?.ToString());
+        }
+    }
+}

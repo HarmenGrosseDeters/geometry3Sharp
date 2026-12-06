@@ -456,6 +456,10 @@ namespace g3
     /// from its vertex 0. If no ear exists (self-intersecting or fully degenerate ring), corner 1 is cut anyway,
     /// and a face with a zero Newell normal, or with more than <see cref="MaxEarClipVertices"/> (256) vertices, is a fan from vertex 0. The rule uses only comparisons of sums of
     /// products of coordinate differences, so a power-of-two scale of the vertices gives the same triangles.
+    /// <see cref="ToDMesh3"/> adds a rule for the whole mesh: a cut whose new edge is already an edge of a face of the mesh, or the new
+    /// edge of a face triangulated before, would give that edge three or four triangles, which DMesh3 refuses (a face would be missing,
+    /// the result open): such an ear is passed over for the next one in the scan (if there is no other ear, the first is cut as before).
+    /// A mesh without such a conflict gets the triangles of the rule above, bit for bit.
     /// </summary>
     public class DPolyMesh
     {
@@ -675,6 +679,12 @@ namespace g3
         /// </summary>
         public int TriangulateFace(int f, List<Index3i> triangles)
         {
+            return TriangulateFace(f, triangles, null);
+        }
+
+        // as above; with avoid (the edges of the mesh and the cuts of earlier faces, as edge keys), an ear whose cut is in it is passed over
+        int TriangulateFace(int f, List<Index3i> triangles, HashSet<long> avoid)
+        {
             if (triangles == null) throw new ArgumentNullException("triangles");
             if (IsFaceValid(f) == false)
                 return 0;
@@ -691,13 +701,15 @@ namespace g3
             }
             List<int> ring = new List<int>(n);
             for (int k = 0; k < n; ++k) ring.Add(indices[start + k]);
-            return EarClip(ring, triangles);
+            return EarClip(ring, triangles, avoid);
         }
+
+        static long EdgeKey(int a, int b) { return a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a; }
 
         /// <summary> faces with more vertices than this are a fan from their vertex 0, not ear-clipped (bounds the work of a hostile face) </summary>
         public const int MaxEarClipVertices = 256;
 
-        int EarClip(List<int> ring, List<Index3i> triangles)
+        int EarClip(List<int> ring, List<Index3i> triangles, HashSet<long> avoid)
         {
             int added = 0;
             Vector3d p0 = GetVertex(ring[0]);
@@ -711,12 +723,18 @@ namespace g3
             }
 
             while (ring.Count > 3) {
-                int n = ring.Count, cut = -1;
+                int n = ring.Count, cut = -1, first = -1;
                 for (int s = 0; s < n && cut < 0; ++s) {
                     int i = (1 + s) % n;
-                    if (IsEar(ring, i, normal))
-                        cut = i;
+                    if (IsEar(ring, i, normal)) {
+                        // (the first ear, unless its cut is an edge already: then the next ear whose cut is not)
+                        if (first < 0) first = i;
+                        if (avoid == null || !avoid.Contains(EdgeKey(ring[(i + n - 1) % n], ring[(i + 1) % n])))
+                            cut = i;
+                    }
                 }
+                if (cut < 0)
+                    cut = first;
                 if (cut < 0)
                     cut = 1;        // no ear: cut corner 1 anyway
                 int c = ring.Count;
@@ -763,9 +781,23 @@ namespace g3
 
             List<int> map = new List<int>(FaceCount);
             List<Index3i> tris = new List<Index3i>();
+            // the edges of the faces, and then the cuts of the faces done: a cut on one of them is avoided (a mesh of triangles
+            // has no cut)
+            HashSet<long> avoid = null;
+            for (int f = 0; f < FaceCount && avoid == null; ++f)
+                if (offsets[f + 1] - offsets[f] > 3) {
+                    avoid = new HashSet<long>();
+                    for (int g = 0; g < FaceCount; ++g) {
+                        int ns = offsets[g], ne = offsets[g + 1];
+                        if (ne - ns < 3 || IsFaceValid(g) == false) continue;
+                        for (int k = ns; k < ne; ++k) avoid.Add(EdgeKey(indices[k], indices[k + 1 < ne ? k + 1 : ns]));
+                    }
+                }
             for (int f = 0; f < FaceCount; ++f) {
                 tris.Clear();
-                bool ok = TriangulateFace(f, tris) > 0;
+                bool ok = TriangulateFace(f, tris, avoid) > 0;
+                if (avoid != null && tris.Count > 1)
+                    foreach (Index3i t in tris) { avoid.Add(EdgeKey(t.a, t.b)); avoid.Add(EdgeKey(t.b, t.c)); avoid.Add(EdgeKey(t.c, t.a)); }
                 for (int k = 0; k < tris.Count; ++k) {
                     int tid = mesh.AppendTriangle(tris[k], groups[f]);
                     if (tid < 0) { ok = false; continue; }
