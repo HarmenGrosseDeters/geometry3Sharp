@@ -166,9 +166,9 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 400; ++i) {
                 Vector3d d0 = RandomUnit(rng);
                 if (p.planar) d0 = P(d0.x, d0.y, 0).Normalized;
-                // d1: d0 turned by an angle 10^-U(4.2 .. 9.5) about an axis perpendicular to it (the plane normal in 2D)
+                // d1: d0 turned by an angle 10^-U(4.2 .. 7.8) about an axis perpendicular to it (the plane normal in 2D)
                 Vector3d axis = p.planar ? P(0, 0, 1) : d0.Cross(RandomUnit(rng)).Normalized;
-                double ang = Math.Pow(10, -(4.2 + 5.3 * rng.NextDouble())) * (rng.Next(2) == 0 ? 1 : -1);
+                double ang = Math.Pow(10, -(4.2 + 3.6 * rng.NextDouble())) * (rng.Next(2) == 0 ? 1 : -1);
                 Vector3d d1 = (Math.Cos(ang) * d0 + Math.Sin(ang) * axis.Cross(d0)).Normalized;
                 // the lateral offset keeps the nearest approach of the infinite lines within about 4e6 of the origins (the oracle's range)
                 double lateral = Math.Min(10, Math.Abs(ang) * 3e6);
@@ -196,6 +196,52 @@ namespace geometry3Sharp.Tests
                 case "Line3Ray3": return new DistLine3Ray3(new Ray3d(b.C, b.Dir), new Line3d(a.C, a.Dir)).Get();
                 case "Segment2Segment2": return new DistSegment2Segment2(new Segment2d(p2(a.C), p2(a.Dir), a.Hi), new Segment2d(p2(b.C), p2(b.Dir), b.Hi)).Get();
                 default: return new DistLine2Line2(new Line2d(p2(a.C), p2(a.Dir)), new Line2d(p2(b.C), p2(b.Dir))).Get();
+            }
+        }
+
+        // ---- the gate: directions parallel to within the rounding of large coordinates keep the parallel result ----------
+
+        [Fact]
+        public void ParallelToRounding_KeepsTheParallelResult()
+        {
+            // lines 5 apart whose directions differ by 1e-11 or 1e-10 (normalised differences of UTM-size coordinates): not a crossing
+            foreach (double e in new[] { 1e-11, 1e-10 }) {
+                var l = new DistLine2Line2(new Line2d(new Vector2d(0, 0), new Vector2d(1, 0)), new Line2d(new Vector2d(0, 5), new Vector2d(1, e).Normalized)).Compute();
+                Assert.True(Math.Abs(Math.Sqrt(l.DistanceSquared) - 5) < 1e-9, $"Line2Line2 {e}: {Math.Sqrt(l.DistanceSquared)}");
+                Assert.True(Math.Abs(l.Line1Parameter) < 100, $"parameter {l.Line1Parameter}");
+                var s = new DistSegment2Segment2(new Segment2d(new Vector2d(0, 0), new Vector2d(10, 0)), new Segment2d(new Vector2d(0, 5), new Vector2d(10, 5 + 10 * e))).Compute();
+                Assert.True(Math.Abs(Math.Sqrt(s.DistanceSquared) - 5) < 1e-6, $"Segment2Segment2 {e}: {Math.Sqrt(s.DistanceSquared)}");
+                var lr = new DistLine3Ray3(new Ray3d(new Vector3d(0, 5, 0), new Vector3d(1, e, 0)), new Line3d(Vector3d.Zero, Vector3d.AxisX)).Compute();
+                Assert.True(Math.Abs(Math.Sqrt(lr.DistanceSquared) - 5) < 1e-6, $"Line3Ray3 {e}: {Math.Sqrt(lr.DistanceSquared)}");
+            }
+        }
+
+        // ---- the static ray-segment overload, and argument order ------------------------------------------------------
+
+        [Fact]
+        public void StaticRaySegment_NearlyParallel_MatchesTheInstance()
+        {
+            var ray = new Ray3d(P(0, 0, 0), P(1, 0, 0));
+            var seg = new Segment3d(P(0, -0.5, 0.25), P(1e5, 0.5, 0.25));
+            double sq = DistRay3Segment3.SquaredDistance(ref ray, ref seg, out double rt, out double st);
+            var inst = new DistRay3Segment3(ray, seg).Compute();
+            Assert.Equal(inst.DistanceSquared, sq);
+            Assert.Equal(inst.RayParameter, rt); Assert.Equal(inst.SegmentParameter, st);
+            Assert.Equal(0.25, Math.Sqrt(sq), 9);
+            Assert.Equal(0.25, DistRay3Segment3.MinDistance(ray, seg), 9);
+            var crossing = new Segment3d(P(0, -0.5, 0), P(1e5, 0.5, 0));
+            Assert.True(DistRay3Segment3.MinDistance(ray, crossing) < 1e-6);
+        }
+
+        [Fact]
+        public void Segment2Segment2_NearlyParallel_SwappedArguments_SameDistance()
+        {
+            var rng = new Random(5);
+            for (int i = 0; i < 100; ++i) {
+                double ang = Math.Pow(10, -(4.2 + 3.6 * rng.NextDouble()));
+                var a = new Segment2d(new Vector2d(rng.NextDouble(), rng.NextDouble()), new Vector2d(1, 0), 10 * rng.NextDouble() + 1);
+                var b = new Segment2d(new Vector2d(5 * rng.NextDouble(), 3 * rng.NextDouble()), new Vector2d(Math.Cos(ang), Math.Sin(ang)), 10 * rng.NextDouble() + 1);
+                Assert.True(Math.Abs(new DistSegment2Segment2(a, b).Get() - new DistSegment2Segment2(b, a).Get()) < 1e-9);
             }
         }
 

@@ -19,10 +19,12 @@ namespace g3
     internal static class NearParallelDistance
     {
         /// <summary>
-        /// Below this squared sine of the angle between the directions the objects count as parallel (the caller
-        /// keeps its parallel branch): the cross product is then dominated by the rounding of the directions.
+        /// Below this squared sine of the angle between the directions (an angle of 1e-8) the objects count as parallel
+        /// (the caller keeps its parallel branch): directions of lines meant to be parallel carry rounding of 1e-16 up to
+        /// about 1e-10 (normalised differences of large coordinates), so a crossing of such a pair is noise, and
+        /// the old branch is off by at most the length times the angle, below 1e-8 of the size.
         /// </summary>
-        internal const double MinSinSquared = 1e-24;
+        internal const double MinSinSquared = 1e-16;
 
         /// <summary>
         /// Distance of two objects with nearly parallel unit directions. Returns false (outputs undefined) when the
@@ -59,7 +61,8 @@ namespace g3
             if (!double.IsInfinity(hi0)) Candidate(c0, d0, hi0, c1, d1, lo1, hi1, false, ref s0, ref s1, ref sqrDist);
             if (!double.IsInfinity(lo1)) Candidate(c1, d1, lo1, c0, d0, lo0, hi0, true, ref s0, ref s1, ref sqrDist);
             if (!double.IsInfinity(hi1)) Candidate(c1, d1, hi1, c0, d0, lo0, hi0, true, ref s0, ref s1, ref sqrDist);
-            return true;
+            // no finite candidate (NaN or overflowing input): leave the case to the caller's old branch
+            return sqrDist < double.PositiveInfinity;
         }
 
         // a * b - c * d to about one rounding of the result (Dekker's product, no FMA: netstandard2.0)
