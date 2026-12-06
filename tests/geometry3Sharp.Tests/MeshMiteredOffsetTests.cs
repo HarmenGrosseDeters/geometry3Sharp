@@ -4122,5 +4122,164 @@ namespace geometry3Sharp.Tests
             Assert.Null(res);
             Assert.Equal(0, removed);
         }
+
+        [Fact]
+        public void CoplanarSimplify_SelfIntersectingCandidate_RevertsAndSucceeds_KillsC1()
+        {
+            // Kills C1 (`ok = true;` replacing `ok = reason == "" || is_pure_contacts_only(candidate, reason);`
+            // in try_simplify_coplanar_faces): centered box [-2,2]^3 (origin == 0) with a SimplifyResultHook that
+            // appends a tiny closed positively-oriented tetrahedron straddling the +Z offset face (z = 2.2).
+            // The candidate is closed, within volTol, and within the distance contract, so ONLY NotCleanReason's
+            // self-intersection check catches it and triggers a clean rollback (SimplifyReverted == true, Compute == true).
+            DMesh3 box = Box(new Vector3d(-2, -2, -2), new Vector3d(2, 2, 2));
+            var op = new MeshMiteredOffset {
+                Mesh = box,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.2,
+                SafeRounding = true,
+                SimplifyResultHook = cand => {
+                    var bad = new DMesh3(cand);
+                    AxisAlignedBox3d bb = bad.CachedBounds;
+                    double cx = bb.Center.x, cy = bb.Center.y, zTop = bb.Max.z;
+                    double eps = 5e-4 * bb.MaxDim;
+                    int v0 = bad.AppendVertex(new Vector3d(cx, cy, zTop - eps));
+                    int v1 = bad.AppendVertex(new Vector3d(cx + 2.0 * eps, cy, zTop - eps));
+                    int v2 = bad.AppendVertex(new Vector3d(cx, cy + 2.0 * eps, zTop - eps));
+                    int v3 = bad.AppendVertex(new Vector3d(cx, cy, zTop + eps));
+                    bad.AppendTriangle(v0, v2, v1); // -Z outward
+                    bad.AppendTriangle(v0, v1, v3); // -Y outward
+                    bad.AppendTriangle(v0, v3, v2); // -X outward
+                    bad.AppendTriangle(v1, v2, v3); // +X+Y+Z outward
+                    return bad;
+                }
+            };
+            Assert.True(op.Compute(), op.Error);
+            Assert.True(op.SimplifyReverted, "self-intersecting candidate must trigger rollback");
+            Assert.Equal(0, op.SimplifyVerticesRemoved);
+            AssertClean(op.Result, "reverted after self-intersecting candidate");
+        }
+
+        [Fact]
+        public void CoplanarSimplify_TouchingContactEdge_NotFlippedByLawson_KillsL1()
+        {
+            // Kills L1 (removing `if (locked[a] && locked[b]) return;` in enqueue_flip_edge):
+            // Diamond prism A (top z=2 with corners pA=(0.5,2,2), cA=(2,0.75,2), qA=(3.5,2,2), dA=(2,3.25,2)) has
+            // interior angles 79.6 deg at pA/qA (n0.n1 = -0.18 > -0.5, so NO foldback locks) and long interior diagonal
+            // (pA, qA) of length 3.0 vs (cA, dA) of length 2.5 (opposite angles sum to 200.8 deg > 180 deg, so
+            // InCircle(pA, qA, dA, cA) > 0 strongly favors flipping to (cA, dA)).
+            // A 90-deg box B sits above z=2 whose bottom-front corners (pB, qB) duplicate (pA, qA), so pA and qA are
+            // contact-locked (`locked[pA] && locked[qA]`) while interior edge (pA, qA) is NOT in lockedEdges.
+            // Removing interior vertex vRem=(2,1.5,2) creates (pA, cA, qA) and passes edge (pA, qA) to Lawson; with the
+            // guard, (pA, qA) stays; without it (L1), Lawson flips (pA, qA) to (cA, dA).
+            var m = new DMesh3();
+            // Diamond prism A (z in [0, 2])
+            int abP = m.AppendVertex(new Vector3d(0.5, 2.0, 0.0));
+            int abC = m.AppendVertex(new Vector3d(2.0, 0.75, 0.0));
+            int abQ = m.AppendVertex(new Vector3d(3.5, 2.0, 0.0));
+            int abD = m.AppendVertex(new Vector3d(2.0, 3.25, 0.0));
+            int pA = m.AppendVertex(new Vector3d(0.5, 2.0, 2.0));
+            int cA = m.AppendVertex(new Vector3d(2.0, 0.75, 2.0));
+            int qA = m.AppendVertex(new Vector3d(3.5, 2.0, 2.0));
+            int dA = m.AppendVertex(new Vector3d(2.0, 3.25, 2.0));
+            int vRem = m.AppendVertex(new Vector3d(2.0, 1.5, 2.0));
+            // Bottom (-Z)
+            m.AppendTriangle(abP, abQ, abC);
+            m.AppendTriangle(abP, abD, abQ);
+            // 4 side walls (outward CCW)
+            m.AppendTriangle(abP, abC, cA); m.AppendTriangle(abP, cA, pA);
+            m.AppendTriangle(abC, abQ, qA); m.AppendTriangle(abC, qA, cA);
+            m.AppendTriangle(abQ, abD, dA); m.AppendTriangle(abQ, dA, qA);
+            m.AppendTriangle(abD, abP, pA); m.AppendTriangle(abD, pA, dA);
+            // Top (+Z): lower triangle subdivided by vRem, upper triangle (pA, qA, dA) sharing interior edge (pA, qA)
+            m.AppendTriangle(pA, cA, vRem);
+            m.AppendTriangle(cA, qA, vRem);
+            m.AppendTriangle(qA, pA, vRem);
+            m.AppendTriangle(pA, qA, dA);
+
+            // Closed 90-deg box B ([0.5, 3.5] x [2.0, 3.0] x [2.0, 3.0]) whose bottom-front corners duplicate (pA, qA)
+            int pB = m.AppendVertex(new Vector3d(0.5, 2.0, 2.0));
+            int qB = m.AppendVertex(new Vector3d(3.5, 2.0, 2.0));
+            int b2 = m.AppendVertex(new Vector3d(3.5, 3.0, 2.0));
+            int b3 = m.AppendVertex(new Vector3d(0.5, 3.0, 2.0));
+            int t0 = m.AppendVertex(new Vector3d(0.5, 2.0, 3.0));
+            int t1 = m.AppendVertex(new Vector3d(3.5, 2.0, 3.0));
+            int t2 = m.AppendVertex(new Vector3d(3.5, 3.0, 3.0));
+            int t3 = m.AppendVertex(new Vector3d(0.5, 3.0, 3.0));
+            m.AppendTriangle(pB, b2, qB); m.AppendTriangle(pB, b3, b2); // -Z
+            m.AppendTriangle(t0, t1, t2); m.AppendTriangle(t0, t2, t3); // +Z
+            m.AppendTriangle(pB, qB, t1); m.AppendTriangle(pB, t1, t0); // -Y
+            m.AppendTriangle(b2, b3, t3); m.AppendTriangle(b2, t3, t2); // +Y
+            m.AppendTriangle(b3, pB, t0); m.AppendTriangle(b3, t0, t3); // -X
+            m.AppendTriangle(qB, b2, t2); m.AppendTriangle(qB, t2, t1); // +X
+
+            DMesh3 res = MeshMiteredOffset.CoplanarSimplifier.Run(m, 0.1, 5.0, 10000, CancellationToken.None, out _, out int removed);
+            Assert.NotNull(res);
+            Assert.Equal(1, removed);
+
+            // Verify the top-face triangle with cA=(2,0.75,2) still has edge (0.5,2,2)-(3.5,2,2) and did NOT flip to (cA,dA).
+            bool hasContactEdgeOnA = false;
+            bool hasFlippedDiag = false;
+            foreach (int tid in res.TriangleIndices()) {
+                Index3i f = res.GetTriangle(tid);
+                Vector3d va = res.GetVertex(f.a), vb = res.GetVertex(f.b), vc = res.GetVertex(f.c);
+                bool hasP = va.EpsilonEqual(new Vector3d(0.5, 2.0, 2.0), 1e-12)
+                         || vb.EpsilonEqual(new Vector3d(0.5, 2.0, 2.0), 1e-12)
+                         || vc.EpsilonEqual(new Vector3d(0.5, 2.0, 2.0), 1e-12);
+                bool hasQ = va.EpsilonEqual(new Vector3d(3.5, 2.0, 2.0), 1e-12)
+                         || vb.EpsilonEqual(new Vector3d(3.5, 2.0, 2.0), 1e-12)
+                         || vc.EpsilonEqual(new Vector3d(3.5, 2.0, 2.0), 1e-12);
+                bool hasC = va.EpsilonEqual(new Vector3d(2.0, 0.75, 2.0), 1e-12)
+                         || vb.EpsilonEqual(new Vector3d(2.0, 0.75, 2.0), 1e-12)
+                         || vc.EpsilonEqual(new Vector3d(2.0, 0.75, 2.0), 1e-12);
+                bool hasD = va.EpsilonEqual(new Vector3d(2.0, 3.25, 2.0), 1e-12)
+                         || vb.EpsilonEqual(new Vector3d(2.0, 3.25, 2.0), 1e-12)
+                         || vc.EpsilonEqual(new Vector3d(2.0, 3.25, 2.0), 1e-12);
+                if (hasP && hasQ && hasC) hasContactEdgeOnA = true;
+                if (hasC && hasD) hasFlippedDiag = true;
+            }
+            Assert.True(hasContactEdgeOnA, "contact-locked edge (pA, qA) must remain unflipped on prism A's top face");
+            Assert.False(hasFlippedDiag, "Lawson flip must not replace contact-locked edge (pA, qA) with (cA, dA)");
+        }
+
+        [Fact]
+        public void CoplanarSimplify_Acute75DegPrism_NotLockedByFoldback_KillsX2()
+        {
+            // Kills X2 (tightening foldback threshold from n0.n1 < -0.5 to < -0.05):
+            // Clean closed 4-sided kite prism with interior angles 75 deg at (0,0), 81.5 deg at (0,1.5), and
+            // 101.75 deg at the two side corners, so every edge dihedral has n0.n1 >= cos(105 deg) ≈ -0.259
+            // (strictly > -0.5, and < -0.05 at the 75-deg apex). An interior vertex on a wall touching the 75-deg
+            // edge must still be removed (removed == 1); under X2 (< -0.05) that wall is locked (removed == 0).
+            double halfAngle = 37.5 * (Math.PI / 180.0);
+            double xSide = Math.Sin(halfAngle);
+            double ySide = Math.Cos(halfAngle);
+            var m = new DMesh3();
+            int b0 = m.AppendVertex(new Vector3d(0.0, 0.0, 0.0));        // 75-deg apex (bottom)
+            int b1 = m.AppendVertex(new Vector3d(xSide, ySide, 0.0));
+            int b2 = m.AppendVertex(new Vector3d(0.0, 1.5, 0.0));        // 81.5-deg back apex
+            int b3 = m.AppendVertex(new Vector3d(-xSide, ySide, 0.0));
+            int t0 = m.AppendVertex(new Vector3d(0.0, 0.0, 2.0));        // 75-deg apex (top)
+            int t1 = m.AppendVertex(new Vector3d(xSide, ySide, 2.0));
+            int t2 = m.AppendVertex(new Vector3d(0.0, 1.5, 2.0));
+            int t3 = m.AppendVertex(new Vector3d(-xSide, ySide, 2.0));
+            int mid = m.AppendVertex(new Vector3d(0.5 * xSide, 0.5 * ySide, 1.0)); // interior of wall (b0,b1,t1,t0)
+            // Bottom (-Z) and Top (+Z)
+            m.AppendTriangle(b0, b2, b1); m.AppendTriangle(b0, b3, b2);
+            m.AppendTriangle(t0, t1, t2); m.AppendTriangle(t0, t2, t3);
+            // 3 unsubdivided side walls
+            m.AppendTriangle(b1, b2, t2); m.AppendTriangle(b1, t2, t1);
+            m.AppendTriangle(b2, b3, t3); m.AppendTriangle(b2, t3, t2);
+            m.AppendTriangle(b3, b0, t0); m.AppendTriangle(b3, t0, t3);
+            // Wall (b0, b1, t1, t0) subdivided around mid (touches the 75-deg edge (b0, t0))
+            m.AppendTriangle(b0, b1, mid);
+            m.AppendTriangle(b1, t1, mid);
+            m.AppendTriangle(t1, t0, mid);
+            m.AppendTriangle(t0, b0, mid);
+
+            AssertClean(m, "75-deg kite prism fixture");
+            DMesh3 res = MeshMiteredOffset.CoplanarSimplifier.Run(m, 0.1, 3.0, 10000, CancellationToken.None, out _, out int removed);
+            Assert.NotNull(res);
+            Assert.Equal(1, removed);
+            Assert.Equal(12, res.TriangleCount);
+        }
     }
 }

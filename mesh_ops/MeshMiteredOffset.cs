@@ -4291,8 +4291,6 @@ namespace gs
                     var (a, b) = flipQueue.Dequeue();
                     queued.Remove(edge_key(a, b));
 
-                    if ((locked[a] && locked[b]) || lockedEdges.Contains(edge_key(a, b)))
-                        continue;
                     if (!dirEdgeTri.TryGetValue(dir_edge_key(a, b), out int t0) || !aliveTri[t0])
                         continue;
                     if (!dirEdgeTri.TryGetValue(dir_edge_key(b, a), out int t1) || !aliveTri[t1])
