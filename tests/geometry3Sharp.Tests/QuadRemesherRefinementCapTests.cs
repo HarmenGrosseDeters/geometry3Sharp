@@ -77,6 +77,54 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(baseline.TriangleCount, fine.TriangleCount);
             }
         }
+
+        [Theory]
+        [InlineData("torus 6 0 | Remesh 478013 | QuadRemesh 4579")]
+        [InlineData("cylinder 19 31 | NearDegenerateSolidBoolean 564107 | NearDegenerateSolidBoolean 75665 | RemeshQuality 852361 | Smooth 479316 | RobustRepair 351073 | Smooth 411894 | QuadRemesh 251255")]
+        public void Compute_ClosedResultThatCoversALittle_IsNotASuccess(string chain)
+        {
+            // nightly chains whose closed result had 8 to 15 faces over 0.23 of the area of the closed input (parts or components of the
+            // input are missing)
+            var c = PipelineChain.Parse(chain);
+            int last = c.Steps.Count - 1;
+            DMesh3 m = PipelineFuzzer.BuildInput(c);
+            for (int i = 0; i < last; ++i) {
+                var spec = c.Steps[i];
+                var r = PipelineFuzzer.FindStep(spec.Name, PipelineFuzzer.AllSteps).Run(new DMesh3(m), new Random(spec.Seed));
+                if (r.Mesh != null) m = r.Mesh;
+            }
+            double edge = m.GetBounds().MaxDim * (0.06 + 0.08 * new Random(c.Steps[last].Seed).NextDouble());
+            Assert.True(m.IsClosed());
+            var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge };
+            QuadRemeshStatus status = q.Compute();
+            if (status == QuadRemeshStatus.Success) {
+                QuadRemesher.Coverage(q.Result, m, out double total);
+                Assert.True(QuadRemesher.CoversEnough(total), "Success with a coverage of " + total);
+            } else {
+                Assert.Equal(QuadRemeshStatus.NoFaces, status);
+            }
+        }
+
+        [Fact]
+        public void Compute_ClosedCoverageRule_GivesTheSameStatusAtEveryPowerOfTwoScale()
+        {
+            var c = PipelineChain.Parse("torus 6 0 | Remesh 478013 | QuadRemesh 4579");
+            DMesh3 m = PipelineFuzzer.BuildInput(c);
+            var spec = c.Steps[0];
+            var r = PipelineFuzzer.FindStep(spec.Name, PipelineFuzzer.AllSteps).Run(new DMesh3(m), new Random(spec.Seed));
+            if (r.Mesh != null) m = r.Mesh;
+            double edge = m.GetBounds().MaxDim * (0.06 + 0.08 * new Random(c.Steps[1].Seed).NextDouble());
+            QuadRemeshStatus baseline = QuadRemeshStatus.NotComputed;
+            int baselineFaces = -1;
+            foreach (Similarity s in Similarity.All()) {
+                if (!s.IsExact) continue;
+                var q = new QuadRemesher(Invariance.Transformed(m, s)) { TargetEdgeLength = s.ApplyLength(edge) };
+                QuadRemeshStatus st = q.Compute();
+                if (baselineFaces < 0) { baseline = st; baselineFaces = q.Result?.FaceCount ?? 0; }
+                Assert.True(st == baseline && (q.Result?.FaceCount ?? 0) == baselineFaces, s.Name + ": " + st + " " + q.Result?.FaceCount + " faces, first " + baseline + " " + baselineFaces);
+            }
+        }
+
         const int PINNED_SPLITS = 1530;     // (measured on master)
     }
 }

@@ -24,8 +24,8 @@ namespace gs
         /// <summary>
         /// the extraction found no face (the target edge length is far above or far below the size of the mesh edges), or the input is
         /// closed and the extracted faces do not close up (a face was dropped; Result is then the open mesh, for diagnosis, and Error says so), or
-        /// the input is open and the extracted faces cover less than QuadRemesher.MinOpenCoverage of its total area (#2063; Result is then those faces,
-        /// for diagnosis, and Error says so)
+        /// the extracted faces cover less than QuadRemesher.MinOpenCoverage of the input's total area (an open input, #2063; a closed one, #2227,
+        /// eg with whole components missing; Result is then those faces, for diagnosis, and Error says so)
         /// </summary>
         NoFaces = 4,
         /// <summary> Compute() has not run (the initial value; also left by a Compute() that threw) </summary>
@@ -76,7 +76,7 @@ namespace gs
     /// whose run gives no face or a result with a boundary (eg the long triangles of a cap fan or of a Boolean result) is run once more on a copy
     /// refined by midpoint splits to edges of at most half the target. A supplied Field or Frames belongs to the input mesh and prevents the retry.
     /// If that run reports NoFaces on a closed input, use a finer mesh or leave both Field and Frames null to allow the retry. A closed input
-    /// whose result still has a boundary reports NoFaces. So Success on a closed input means a closed result.
+    /// whose result still has a boundary reports NoFaces, and so does one whose closed result covers less than MinOpenCoverage of its area (#2227: a first run below it is run once more on the refined copy, the run that covers more is kept). So Success on a closed input means a closed result over at least half of it.
     /// An open input (#2063) whose run gives no face, or faces that cover less than 0.9 of a component of it, is run once more
     /// the same way (the run that covers more is kept); if the faces cover less than MinOpenCoverage of its total area, the status is NoFaces.
     /// So Success on an open input means faces over at least half of it (a small component may stay uncovered). An
@@ -355,8 +355,15 @@ namespace gs
             double firstLeast = 0, firstTotal = 0;
             if (guarded && !closed && Status == QuadRemeshStatus.Success) firstLeast = Coverage(Result, caller, out firstTotal);
             bool openShort = !closed && (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && !(firstLeast >= OpenRetryCoverage)));
+            // (#2227: a closed result that covers less than MinOpenCoverage of a closed input, eg with whole components of the input missing,
+            // is run once more the same way, and is NoFaces if it stays below)
+            bool closedShort = false;
+            if (guarded && closed && Status == QuadRemeshStatus.Success && !HasBoundary(Result)) {
+                Coverage(Result, caller, out firstTotal);
+                closedShort = !CoversEnough(firstTotal);
+            }
             double keptTotal = firstTotal;
-            if (guarded && (closed ? (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && HasBoundary(Result))) : openShort)) {
+            if (guarded && (closed ? (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && HasBoundary(Result)) || closedShort) : openShort)) {
                 // (a throw in the refinement or the second run leaves NotComputed and no Result, not the first run's status, #1786)
                 QuadRemeshStatus firstStatus = Status; DPolyMesh firstResult = Result;
                 Status = QuadRemeshStatus.NotComputed; Result = null;
@@ -376,8 +383,14 @@ namespace gs
                     // backstop judges it)
                     bool better;
                     double secondTotal = 0;
-                    if (closed) better = !HasBoundary(second.Result);
-                    else {
+                    if (closed) {
+                        better = !HasBoundary(second.Result);
+                        if (better && closedShort) {
+                            // (the first run's coverage is below the threshold: the second must cover more)
+                            Coverage(second.Result, caller, out secondTotal);
+                            better = secondTotal > firstTotal;
+                        }
+                    } else {
                         double secondLeast = second.Status == QuadRemeshStatus.Success ? Coverage(second.Result, caller, out secondTotal) : 0;
                         better = secondLeast > firstLeast || (secondLeast == firstLeast && secondTotal > firstTotal);
                     }
@@ -404,6 +417,13 @@ namespace gs
                     + "Use a finer mesh, or set Field and Frames to null so the remesher can refine a copy (#1797).";
             // and an open input whose faces cover less than MinOpenCoverage of its total area (#2063; not per component: a small component, eg
             // a scan's debris island or a narrow strip below the lattice size, may stay uncovered while the rest is remeshed)
+            if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed && !HasBoundary(Result)) {
+                double cover = guarded ? keptTotal : 0;
+                if (!guarded) Coverage(Result, caller, out cover);
+                if (!CoversEnough(cover))
+                    return Fail(QuadRemeshStatus.NoFaces, "the input is closed and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
+                        + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
+            }
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && !closed) {
                 // (the first run's total where it was measured and kept; with a given Field or Frames it was not)
                 double cover = guarded ? keptTotal : 0;
