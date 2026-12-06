@@ -347,7 +347,7 @@ namespace gs
                     for (int m = 0; m < kv.Value.Count; ++m) rank[kv.Value[m]] = m;
                 }
                 // twin dart: the reverse
-                var twinOf = new Dictionary<long, int>();
+                var twinOf = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 for (int dd = 0; dd < nd; ++dd) twinOf[(long)dFrom[dd] * P + dTo[dd]] = dd;
                 bool[] used = new bool[nd];
                 int outer = 0;

@@ -867,9 +867,9 @@ namespace g3
                 else m.ZeroOrNegativeVolumeCellCount++;
 
                 // Independent edge-matching closure and edge-manifoldness audit for this cell.
-                var dirEdges = new Dictionary<long, int>();
+                var dirEdges = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 var dirEdgeKeys = new List<long>();
-                var undirEdges = new Dictionary<long, int>();
+                var undirEdges = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 var undirEdgeKeys = new List<long>();
                 for (int fk = 0; fk < c.FaceIds.Length; ++fk) {
                     int fi = c.FaceIds[fk];

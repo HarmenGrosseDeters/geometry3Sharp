@@ -6,12 +6,15 @@ fingerprint of the result (FNV-1a over every vertex coordinate bit and every tri
 for bit-identical results.
 
 ```
-dotnet run -c Release --project benchmarks/SelfIntersectionBenchmark -- [reducer] [remesher] [boolean] [runs=3] [only=<regex>]
-    [thingi=<file>] [thingi_passes=5] [thingi_runs=1] [thingi_factor=1]
+dotnet run -c Release --project benchmarks/SelfIntersectionBenchmark -- [reducer] [remesher] [boolean] [metric] [runs=3] [only=<regex>]
+    [metric_runs=1] [thingi=<file>] [thingi_passes=5] [thingi_runs=1] [thingi_factor=1]
 ```
 
 `boolean`: three serial `ExactMeshBoolean` cases on procedural solids (two bumpy spheres, a box grid minus a sphere,
 two tilted slabs with coplanar faces), for the probe of section (f).
+
+`metric`: the self-intersection join of `MeshRepairMetrics` (`HasSelfIntersections`, `NotCleanReason`) on vertex stars (#2230), with
+`HubDegree` off (the plain box join) and at its default, see "Vertex stars" below.
 
 Build with `-p:G3PredicateStats=true` to also print the Orient2d / Orient3d calls and the share that reaches their
 exact stage (slower: the counters are interlocked).
@@ -380,3 +383,27 @@ the region, 20000 samples:
   the union entirely inside (2679 of 2679 union samples). The unoptimized cell classification took about 11 s, so the
   time trade-off is open. Not on the other meshes yet; parked.
 
+## Vertex stars (`metric`, #2230)
+
+`MeshRepairMetrics.SelfIntersectionPairs` on procedural meshes, rotated by 37 degrees about (1, 2, 3), 4 cores, Release, net10.0. "hubs off"
+is the plain box join (`HubDegree = int.MaxValue`: what the metric did before); the result is the same set of pairs in every row. Times are
+the minimum of 3 runs (`metric_runs=3`), except the 128k row (one run: the plain join takes about a minute). `work` counts the box pairs
+of the tree join, the hits of the cross queries and the candidates of the stars.
+
+| case | triangles | hubs off, ms | with hubs, ms | speed-up | work off | work with hubs |
+|---|---:|---:|---:|---:|---:|---:|
+| fan_disk_8000 | 8000 | 1176 | 8 | 147 | 31996000 | 8000 |
+| fan_disk_20000 | 20000 | 6070 | 13 | 467 | 199990000 | 20000 |
+| cylinder_fan_caps_32k | 32000 | 3501 | 697 | 5.0 | 80338148 | 16362148 |
+| cylinder_fan_caps_64k | 64000 | 16410 | 2520 | 6.5 | 321184988 | 65232988 |
+| cylinder_fan_caps_128k | 128000 | 65771 | 9781 | 6.7 | 1284381353 | 260477353 |
+| cylinder_zigzag_caps_32k (control: no hub) | 31996 | 3043 | 2585 | 1.2 | 93344325 | 93344325 |
+| uv_sphere_65k_poles_256 (ordinary, two hubs of 256) | 65024 | 24 | 28 | 0.9 | 530465 | 465697 |
+| bumpy_sphere_18k (ordinary, no hub) | 18252 | 7 | 7 | 1.0 | 114251 | 114251 |
+| grid_80k_every_vertex_hub (HubDegree 6, 39601 hubs) | 80000 | 55 | 310 | 0.2 | 476805 | 672816 |
+
+- The grid row is the worst case for the hub bookkeeping, not a use case: `HubDegree` 6 (the default is 64) makes every interior vertex of a flat grid a hub (39601 hubs, each with a star of 6 triangles and a group of its own). The join of the groups themselves is a tree self-join over their boxes (before, all pairs of groups: 2.5 s on a similar grid in the review); the remaining 310 ms against 55 ms is the per-hub work (stars, trees).
+- What is left in the cylinder rows is the pairs of the cap triangles with the wall (20 % of the pairs of the plain join): long thin
+  triangles, the held second step of #2230. The zigzag control has no hub and takes the plain path in both columns, so its 1.2 is the noise
+  of the machine (about 15 %); the sphere with two hubs of 256 is within it as well.
+- `HubDegree` 16, 64 and 256 gave the same time and result on all of these (the default is 64).

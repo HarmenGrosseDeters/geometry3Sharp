@@ -365,7 +365,7 @@ namespace g3
             }
 
             // edges and boundary half-edges
-            var edges = new Dictionary<long, int>();
+            var edges = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             for (int ti = 0; ti < Tris.Count; ++ti) {
                 Index3i t = Tris[ti];
                 for (int j = 0; j < 3; ++j) {

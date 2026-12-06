@@ -12,6 +12,8 @@ triangles, and `Remesher` on noisy_coarsen at 9.9-10.6 %). They are intrusive (a
 operation; the undo log also shared core code with hot-path writes), and their net gain is unmeasured. They are
 parked as options for the owner (section 4). Nothing in the library changes.
 
+**Update 2026-12-06 (decision of the owner):** neither option is built. Measured on the 20 Thingi10K meshes with the 20 passes of `g3cli remesh` (benchmarks/Remesh2Reference, `attribute.py --inv`, run 47680499808, no counters, guard on against off): the share of the guard in the time is **11.7 %** (8.8 to 17.4) at 1 x the mean edge and **18.5 %** (8.8 to 39.5) at 2 x for the default `Remesher`, and **0.6 %** (-3.1 to 6.3) and **1.0 %** (-5.1 to 5.3) for the safe preset (`ApplySafePreset`), whose cost (15 to 18 times the default) is the self-intersection guard. No option can save more than the share it replaces: about 1 % of the safe path, where it is not measurable, and at most 12 to 19 % (median) of the default path, with an exact-output requirement that the options below do not meet cheaply.
+
 ## 1. What the guard does
 
 `Remesher.RejectInvertingPasses` (default on, also `RemesherPro`; `mesh/Remesher.cs`):

@@ -118,6 +118,25 @@ namespace gs
 
         static Index3i mapped(Index3i t, int[] id) => new Index3i(id[t.a], id[t.b], id[t.c]);
 
+        // vertices of at least this many non-degenerate triangles are hubs of the self-intersection join (#2230): the triangles
+        // of a star (all with one vertex in common) have boxes that all overlap, so a box join enumerates d (d - 1) / 2 pairs of a
+        // star of degree d. Tests and benchmarks set it for the calling thread only (2: every vertex of a triangle pair is a hub), so a test
+        // class that lowers it cannot slow down the tests of other classes that run in parallel; 64 where it is not set
+        internal static int HubDegree {
+            get { return hubDegreeOverride > 0 ? hubDegreeOverride : DefaultHubDegree; }
+            set { hubDegreeOverride = value; }
+        }
+        internal const int DefaultHubDegree = 64;
+        [ThreadStatic] static int hubDegreeOverride;
+        // tests: the work of the last join on this thread: box pairs of the tree join, hits of the cross queries, pairs that the
+        // star test left as candidates (and, where it gave up, all the pairs of the star)
+        [ThreadStatic] internal static long LastJoinWork;
+        // tests: the hubs of the last join on this thread, and the stars that gave up (all pairs tested)
+        [ThreadStatic] internal static int LastJoinHubs, LastJoinStarsAllPairs;
+        // tests: keep the pairs in the order the work items gave them (before the final sort), to check that the order is fixed
+        [ThreadStatic] internal static bool RecordUnsorted;
+        [ThreadStatic] internal static List<Index2i> LastJoinUnsorted;
+
         // stop once maxPairs pairs are found (then at least maxPairs pairs are returned if there are as many).
         // The candidates are the pairs of overlapping (closed) boxes of the non-degenerate triangles, from the self-join of
         // a box tree (the one of the exact boolean): every intersecting pair has overlapping closed boxes, so none is
@@ -125,6 +144,14 @@ namespace gs
         // pairs are sorted at the end, so with maxPairs = int.MaxValue the result does not depend on the threads
         // (with a smaller maxPairs the pairs found first are kept, which thread timing decides).
         // (pairOf, if given, decides a candidate pair (ta < tb) in place of the exact test of the triangles of mesh)
+        // Hubs (#2230): a raw vertex id with at least HubDegree triangles. Every triangle gets the smallest hub among its corners
+        // (or none). The triangles without a hub are joined with each other as before; a group of a hub is never joined with itself:
+        // its pairs share the hub and are decided by the star of that hub (MeshStarIntersections: the candidates of the star, then
+        // the same exact test). A pair of two triangles in groups that share a hub vertex belongs to the star of the smallest hub
+        // they share; a pair that shares none is found by the box queries of the one group into the other (and into the triangles
+        // without a hub). So every pair of triangles is decided once, by the test that decides it everywhere else, and the set of
+        // pairs is the one of the plain join. Pairs that meet at distinct vertices with the same position share no vertex id, so
+        // they are never left to a star.
         static List<Index2i> self_intersection_pairs(DMesh3 mesh, int maxPairs, Func<int, int, bool> pairOf = null, System.Threading.CancellationToken cancel = default(System.Threading.CancellationToken))
         {
             var tids = new List<int>(mesh.TriangleCount);
@@ -136,38 +163,288 @@ namespace gs
                 tids.Add(t); boxes.Add(box);
             }
             var pairs = new List<Index2i>();
+            LastJoinWork = 0; LastJoinHubs = 0; LastJoinStarsAllPairs = 0;
             if (tids.Count < 2)
                 return pairs;
-            var tree = new TriangleBoxTree(boxes);
-            List<Index2i> tasks = tree.SelfPairTasks(256);
-            var found = new List<Index2i>[tasks.Count];
+            // the hubs: vertices with enough non-degenerate triangles, in ascending id
+            int hubDegree = Math.Max(2, HubDegree);
+            var degree = new int[mesh.MaxVertexID];
+            for (int i = 0; i < tids.Count; ++i) {
+                Index3i t = mesh.GetTriangle(tids[i]);
+                degree[t.a]++; degree[t.b]++; degree[t.c]++;
+            }
+            List<int> hubList = null;
+            for (int v = 0; v < degree.Length; ++v)
+                if (degree[v] >= hubDegree)
+                    (hubList ?? (hubList = new List<int>())).Add(v);
+            Func<int, int, bool> decide = (ta, tb) => {
+                if (pairOf != null)
+                    return pairOf(ta, tb);
+                Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
+                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
+            };
             int count = 0;
-            gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
-                if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
-                List<Index2i> local = null;
-                tree.SelfPairs(tasks[k], (i, j) => {
-                    if (cancel.IsCancellationRequested) return false;
-                    int ta = Math.Min(tids[i], tids[j]), tb = Math.Max(tids[i], tids[j]);
-                    bool hit;
-                    if (pairOf != null) {
-                        hit = pairOf(ta, tb);
-                    } else {
-                        Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
-                        hit = Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
-                    }
-                    if (hit) {
-                        (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
-                        // (stop this work item once the limit is reached anywhere)
-                        if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref count) >= maxPairs) return false;
-                    }
-                    return true;
+            long work = 0;
+            List<Index2i>[] found;
+            if (hubList == null) {
+                var tree = new TriangleBoxTree(boxes);
+                List<Index2i> tasks = tree.SelfPairTasks(256);
+                found = new List<Index2i>[tasks.Count];
+                gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
+                    if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
+                    List<Index2i> local = null;
+                    long w = 0;
+                    tree.SelfPairs(tasks[k], (i, j) => {
+                        if (cancel.IsCancellationRequested) return false;
+                        ++w;
+                        int ta = Math.Min(tids[i], tids[j]), tb = Math.Max(tids[i], tids[j]);
+                        if (decide(ta, tb)) {
+                            (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
+                            // (stop this work item once the limit is reached anywhere)
+                            if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref count) >= maxPairs) return false;
+                        }
+                        return true;
+                    });
+                    found[k] = local;
+                    System.Threading.Interlocked.Add(ref work, w);
                 });
-                found[k] = local;
-            });
+            } else {
+                found = hub_join(mesh, tids, boxes, hubList.ToArray(), maxPairs, decide, cancel, ref count, ref work);
+            }
+            LastJoinWork = work;
             foreach (var local in found)
                 if (local != null) pairs.AddRange(local);
+            if (RecordUnsorted)
+                LastJoinUnsorted = new List<Index2i>(pairs);
             pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
             return pairs;
+        }
+
+        // one unit of the work of the join with hubs, each into a list of its own (so the result does not depend on the threads)
+        struct JoinItem
+        {
+            public int Kind;        // 0 tree join task, 1 hub group against the triangles without hub, 2 hub group against another group, 3 candidates of a star, 4 rows of the all pairs of a star
+            public int A, B, From, To;
+        }
+
+        const int ChunkTriangles = 2048, ChunkKeys = 4096, ChunkPairs = 1 << 18;
+
+        static List<Index2i>[] hub_join(DMesh3 mesh, List<int> tids, List<AxisAlignedBox3d> boxes, int[] hubVertices, int maxPairs,
+            Func<int, int, bool> decide, System.Threading.CancellationToken cancel, ref int count, ref long work)
+        {
+            int n = tids.Count, nh = hubVertices.Length;
+            var hubIndex = new int[mesh.MaxVertexID];
+            for (int v = 0; v < hubIndex.Length; ++v)
+                hubIndex[v] = -1;
+            for (int h = 0; h < nh; ++h)
+                hubIndex[hubVertices[h]] = h;
+            var localOf = new int[mesh.MaxTriangleID];
+            for (int t = 0; t < localOf.Length; ++t)
+                localOf[t] = -1;
+            for (int i = 0; i < n; ++i)
+                localOf[tids[i]] = i;
+            // the groups: every triangle goes to its smallest hub (the members in ascending local index)
+            var members = new List<int>[nh];
+            var withoutHub = new List<int>();
+            for (int i = 0; i < n; ++i) {
+                Index3i t = mesh.GetTriangle(tids[i]);
+                int g = int.MaxValue;
+                for (int k = 0; k < 3; ++k) {
+                    int h = hubIndex[t[k]];
+                    if (h >= 0 && h < g) g = h;
+                }
+                if (g == int.MaxValue)
+                    withoutHub.Add(i);
+                else
+                    (members[g] ?? (members[g] = new List<int>())).Add(i);
+            }
+            TriangleBoxTree treeN = null;
+            if (withoutHub.Count > 0) {
+                var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
+                foreach (int i in withoutHub) nb.Add(boxes[i]);
+                treeN = new TriangleBoxTree(nb);
+            }
+            var treeG = new TriangleBoxTree[nh];
+            var boxG = new AxisAlignedBox3d[nh];
+            for (int g = 0; g < nh; ++g) {
+                if (members[g] == null) continue;
+                var gb = new List<AxisAlignedBox3d>(members[g].Count);
+                var u = AxisAlignedBox3d.Empty;
+                foreach (int i in members[g]) { gb.Add(boxes[i]); u.Contain(boxes[i]); }
+                treeG[g] = new TriangleBoxTree(gb);
+                boxG[g] = u;
+            }
+            // the stars: the triangles incident to the hub (also those of a smaller hub's group), their link vertices, and the candidates
+            var starTris = new int[nh][];
+            var starKeys = new long[nh][];
+            var starAll = new bool[nh];
+            gParallel.ForRange(nh, h => {
+                int hv = hubVertices[h];
+                var list = new List<int>();
+                foreach (int tid in mesh.VtxTrianglesItr(hv)) {
+                    int li = localOf[tid];
+                    if (li >= 0) list.Add(li);
+                }
+                list.Sort();
+                var a = new Vector3d[list.Count];
+                var b = new Vector3d[list.Count];
+                for (int k = 0; k < list.Count; ++k) {
+                    Index3i t = mesh.GetTriangle(tids[list[k]]);
+                    int first = -1;
+                    for (int c = 0; c < 3; ++c) {
+                        if (t[c] == hv) continue;
+                        if (first < 0) { a[k] = mesh.GetVertex(t[c]); first = c; }
+                        else b[k] = mesh.GetVertex(t[c]);
+                    }
+                }
+                starTris[h] = list.ToArray();
+                starKeys[h] = MeshStarIntersections.Candidates(mesh.GetVertex(hv), a, b, list.Count);
+                starAll[h] = starKeys[h] == null;
+            });
+            int allPairsStars = 0;
+            for (int h = 0; h < nh; ++h)
+                if (starAll[h]) allPairsStars++;
+            LastJoinHubs = nh; LastJoinStarsAllPairs = allPairsStars;
+            // the items, in a fixed order
+            var items = new List<JoinItem>();
+            TriangleBoxTree selfTree = treeN;
+            List<Index2i> tasksN = selfTree != null ? selfTree.SelfPairTasks(256) : null;
+            if (tasksN != null)
+                for (int k = 0; k < tasksN.Count; ++k)
+                    items.Add(new JoinItem { Kind = 0, A = k });
+            for (int g = 0; g < nh; ++g) {
+                if (members[g] == null) continue;
+                if (treeN != null)
+                    for (int from = 0; from < members[g].Count; from += ChunkTriangles)
+                        items.Add(new JoinItem { Kind = 1, A = g, From = from, To = Math.Min(members[g].Count, from + ChunkTriangles) });
+            }
+            // the groups whose boxes touch: a self-join of the group boxes (a tree: with many hubs, as in a grid where every vertex is one,
+            // all pairs of groups would be nh^2 / 2 box tests), in the order of ascending (g, g2)
+            var gids = new List<int>();
+            var gboxes = new List<AxisAlignedBox3d>();
+            for (int g = 0; g < nh; ++g)
+                if (members[g] != null) { gids.Add(g); gboxes.Add(boxG[g]); }
+            var touching = new List<Index2i>();
+            if (gids.Count > 1) {
+                var gTree = new TriangleBoxTree(gboxes);
+                var gPairs = new List<Index2i>();
+                foreach (Index2i task in gTree.SelfPairTasks(1))
+                    gTree.SelfPairs(task, gPairs);
+                foreach (Index2i pr in gPairs) {
+                    int x = gids[pr.a], y = gids[pr.b];
+                    touching.Add(x < y ? new Index2i(x, y) : new Index2i(y, x));
+                }
+                touching.Sort((u, v) => u.a != v.a ? u.a.CompareTo(v.a) : u.b.CompareTo(v.b));
+            }
+            foreach (Index2i pr in touching) {
+                int g = pr.a, g2 = pr.b;
+                // (the smaller group queries the tree of the larger one)
+                int q = members[g].Count <= members[g2].Count ? g : g2, t = q == g ? g2 : g;
+                for (int from = 0; from < members[q].Count; from += ChunkTriangles)
+                    items.Add(new JoinItem { Kind = 2, A = q, B = t, From = from, To = Math.Min(members[q].Count, from + ChunkTriangles) });
+            }
+            long starWork = 0;
+            for (int h = 0; h < nh; ++h) {
+                int d = starTris[h].Length;
+                if (d < 2) continue;
+                if (starAll[h]) {
+                    long rowPairs = Math.Max(1, ChunkPairs / d);
+                    for (long from = 0; from < d - 1; from += rowPairs)
+                        items.Add(new JoinItem { Kind = 4, A = h, From = (int)from, To = (int)Math.Min(d - 1, from + rowPairs) });
+                    starWork += (long)d * (d - 1) / 2;
+                } else {
+                    int nk = starKeys[h].Length;
+                    for (int from = 0; from < nk; from += ChunkKeys)
+                        items.Add(new JoinItem { Kind = 3, A = h, From = from, To = Math.Min(nk, from + ChunkKeys) });
+                    starWork += nk;
+                }
+            }
+            System.Threading.Interlocked.Add(ref work, starWork);
+            var found = new List<Index2i>[items.Count];
+            int cnt = count;
+            long wk = 0;
+            // the smallest hub that both triangles have as a corner (-1: none)
+            Func<int, int, int> sharedHub = (li, lj) => {
+                Index3i x = mesh.GetTriangle(tids[li]), y = mesh.GetTriangle(tids[lj]);
+                int best = int.MaxValue;
+                for (int k = 0; k < 3; ++k) {
+                    int h = hubIndex[x[k]];
+                    if (h < 0 || h >= best) continue;
+                    if (x[k] == y.a || x[k] == y.b || x[k] == y.c) best = h;
+                }
+                return best == int.MaxValue ? -1 : best;
+            };
+            gParallel.ForRange(items.Count, k => {
+                if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || cancel.IsCancellationRequested) return;
+                JoinItem it = items[k];
+                List<Index2i> local = null;
+                long w = 0;
+                bool stop = false;
+                Action<int, int> test = (li, lj) => {
+                    int ta = Math.Min(tids[li], tids[lj]), tb = Math.Max(tids[li], tids[lj]);
+                    if (decide(ta, tb)) {
+                        (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
+                        if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref cnt) >= maxPairs) stop = true;
+                    }
+                };
+                switch (it.Kind) {
+                    case 0:
+                        treeN.SelfPairs(tasksN[it.A], (i, j) => {
+                            if (cancel.IsCancellationRequested) return false;
+                            ++w;
+                            test(withoutHub[i], withoutHub[j]);
+                            return !stop;
+                        });
+                        break;
+                    case 1:
+                    case 2: {
+                        var hits = new List<int>();
+                        List<int> mine = members[it.A];
+                        for (int pos = it.From; pos < it.To && !stop; ++pos) {
+                            if (cancel.IsCancellationRequested) break;
+                            int li = mine[pos];
+                            hits.Clear();
+                            (it.Kind == 1 ? treeN : treeG[it.B]).Query(boxes[li], hits);
+                            w += hits.Count;
+                            foreach (int hit in hits) {
+                                int lj = it.Kind == 1 ? withoutHub[hit] : members[it.B][hit];
+                                // (two triangles that share a hub belong to the star of the smallest hub they share)
+                                if (it.Kind == 2 && sharedHub(li, lj) >= 0) continue;
+                                test(li, lj);
+                                if (stop) break;
+                            }
+                        }
+                        break;
+                    }
+                    case 3: {
+                        int[] star = starTris[it.A];
+                        long[] keys = starKeys[it.A];
+                        for (int q = it.From; q < it.To && !stop; ++q) {
+                            if (cancel.IsCancellationRequested) break;
+                            int li = star[(int)(keys[q] >> 32)], lj = star[(int)(uint)keys[q]];
+                            if (sharedHub(li, lj) != it.A) continue;
+                            test(li, lj);
+                        }
+                        break;
+                    }
+                    default: {
+                        int[] star = starTris[it.A];
+                        for (int i = it.From; i < it.To && !stop; ++i) {
+                            if (cancel.IsCancellationRequested) break;
+                            for (int j = i + 1; j < star.Length && !stop; ++j) {
+                                if (sharedHub(star[i], star[j]) != it.A) continue;
+                                test(star[i], star[j]);
+                            }
+                        }
+                        break;
+                    }
+                }
+                found[k] = local;
+                System.Threading.Interlocked.Add(ref wk, w);
+            });
+            count = Math.Max(count, cnt);
+            System.Threading.Interlocked.Add(ref work, wk);
+            return found;
         }
 
         /// <summary>

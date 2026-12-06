@@ -531,7 +531,7 @@ namespace gs
             }
 
             // Build undirected edge adjacency over valid triangles (deterministic ascending triangle order).
-            var edgeInc = new Dictionary<long, List<HalfEdgeInc>>();
+            var edgeInc = new Dictionary<long, List<HalfEdgeInc>>(PairKeys.Comparer);
             var vertTris = new List<int>[nv];
             for (int i = 0; i < nv; ++i) vertTris[i] = new List<int>();
             for (int t = 0; t < nt; ++t) {
@@ -588,7 +588,7 @@ namespace gs
 
             // Pre-build vertex umbrella links & boundary rim edges BEFORE emitting edge wedges so asymmetric convex
             // edge wedges can clip against adjacent endpoint faces (preventing protrusions on hip roofs / asymmetric vertices).
-            var vertTriAdj = new Dictionary<long, List<int>>();
+            var vertTriAdj = new Dictionary<long, List<int>>(PairKeys.Comparer);
             var vertBoundaryEdges = Mode == OffsetModes.DoubleSided ? new List<(int tri, int otherVert, int oppVert)>[nv] : null;
             var boundaryEdgeSegs = Mode == OffsetModes.DoubleSided ? new List<(Vector3d a, Vector3d b)>() : null;
             var nonManifoldSectors = new List<NonManifoldSector>();
@@ -616,7 +616,7 @@ namespace gs
 
             // Partition each vertex into edge-connected umbrellas and map (v, tri) -> umbrella index.
             var vertUmbrellas = new List<List<int>>[nv];
-            var vertTriToUmb = new Dictionary<long, int>();
+            var vertTriToUmb = new Dictionary<long, int>(PairKeys.Comparer);
             for (int v = 0; v < nv; ++v) {
                 if (vertTris[v].Count == 0) continue;
                 var umbs = partition_vertex_umbrellas(v, vertTris[v], vertTriAdj);
@@ -1455,7 +1455,7 @@ namespace gs
             var posToIdx = new Dictionary<Vector3d, int>(input.VertexCount);
             var verts = new List<Vector3d>(input.VertexCount);
             var triVerts = new List<Index3i>(input.TriangleCount);
-            var edgeTris = new Dictionary<long, List<int>>();
+            var edgeTris = new Dictionary<long, List<int>>(PairKeys.Comparer);
             AxisAlignedBox3d dummy = AxisAlignedBox3d.Empty;
 
             foreach (int tid in input.TriangleIndices()) {
@@ -1817,7 +1817,7 @@ namespace gs
         static void orient_manifold_components_deterministically(List<Index3i> tris, bool[] faceValid, Vector3d[] faceNormal)
         {
             int nt = tris.Count;
-            var edgeInc = new Dictionary<long, List<(int tri, int u, int v)>>(nt * 2);
+            var edgeInc = new Dictionary<long, List<(int tri, int u, int v)>>(nt * 2, PairKeys.Comparer);
             for (int t = 0; t < nt; ++t) {
                 if (!faceValid[t]) continue;
                 Index3i f = tris[t];
@@ -2957,9 +2957,9 @@ namespace gs
                     return false;
                 }
 
-                var edgeSplit = new Dictionary<long, int>();
+                var edgeSplit = new Dictionary<long, int>(PairKeys.Comparer);
                 var nextFaces = new List<List<int>>(Faces.Count + 1);
-                var planeEdges = new HashSet<long>();
+                var planeEdges = new HashSet<long>(PairKeys.Comparer);
                 var planeEdgeList = new List<(int a, int b)>();
 
                 for (int fi = 0; fi < Faces.Count; ++fi) {
@@ -3104,7 +3104,7 @@ namespace gs
                 if (Faces.Count < 4)
                     return false;
 
-                var edgeBalance = new Dictionary<long, int>(Faces.Count * 4);
+                var edgeBalance = new Dictionary<long, int>(Faces.Count * 4, PairKeys.Comparer);
                 for (int fi = 0; fi < Faces.Count; ++fi) {
                     var face = Faces[fi];
                     for (int i = 0; i < face.Count; ++i) {
@@ -3343,10 +3343,10 @@ namespace gs
                 tris = new List<Index3i>(nt + nv);
                 aliveTri = new List<bool>(nt + nv);
                 triPatch = new List<int>(nt + nv);
-                dirEdgeTri = new Dictionary<long, int>(nt * 3);
-                lockedEdges = new HashSet<long>();
-                var undirCount = new Dictionary<long, int>(nt * 2);
-                var badDirEdges = new HashSet<long>();
+                dirEdgeTri = new Dictionary<long, int>(nt * 3, PairKeys.Comparer);
+                lockedEdges = new HashSet<long>(PairKeys.Comparer);
+                var undirCount = new Dictionary<long, int>(nt * 2, PairKeys.Comparer);
+                var badDirEdges = new HashSet<long>(PairKeys.Comparer);
 
                 foreach (int tid in mesh.TriangleIndices()) {
                     Index3i f = mesh.GetTriangle(tid);
@@ -4121,7 +4121,7 @@ namespace gs
                 if (ExactPredicates.Orient2d(p2[(minIdx + m - 1) % m], minP, p2[(minIdx + 1) % m]) <= 0)
                     return false;
 
-                var addedDiags = new HashSet<long>();
+                var addedDiags = new HashSet<long>(PairKeys.Comparer);
                 int cursor = 0;
 
                 // Clip the first valid ear from a rolling cursor (O(n^2) on convex caps, O(n^3) worst-case,
@@ -4273,7 +4273,7 @@ namespace gs
             void lawson_flip_new_edges(int firstNewTri)
             {
                 var flipQueue = new Queue<(int a, int b)>();
-                var queued = new HashSet<long>();
+                var queued = new HashSet<long>(PairKeys.Comparer);
                 for (int t = firstNewTri; t < tris.Count; ++t) {
                     if (!aliveTri[t]) continue;
                     Index3i f = tris[t];

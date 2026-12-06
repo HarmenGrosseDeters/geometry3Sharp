@@ -214,8 +214,8 @@ namespace gs
             // the cached values were computed with the same rules (rounded or not, exact or fast)
             keepCache = keepCache && prop == propagate && WindingIso == cacheIso && PropagateMargin == cacheMargin && UseExactWinding == cacheExact;
             if (keepCache == false) {
-                cache = new ConcurrentDictionary<long, float>();
-                notCopyable = new ConcurrentDictionary<long, byte>();
+                cache = new ConcurrentDictionary<long, float>(EdgeKeyComparer.Instance);
+                notCopyable = new ConcurrentDictionary<long, byte>(EdgeKeyComparer.Instance);
                 anyNotCopyable = false;
                 evaluations = 0;
             }

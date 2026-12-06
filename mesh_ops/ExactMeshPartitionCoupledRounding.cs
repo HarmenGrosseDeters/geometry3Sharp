@@ -764,7 +764,7 @@ namespace g3
             audit_global(state.Pos, state.Tris, state.Sheets, sheetKeys, state.VComp, state.AreaDiag,
                 out degenTris, out crossingPairs, out sharedThreeHits);
             audit_rounded_orientations(state.Pos, state.Tris, state.Sheets, sheetKeys,
-                out lastInvertedMaterials, out lastInvertedShellBoxes);
+                out lastInvertedMaterials, out lastInvertedShellBoxes, out _, out _);
             List<int> finalInvShells = find_inverted_shells_fresh(state);
 
             bool crossNestOk = true;

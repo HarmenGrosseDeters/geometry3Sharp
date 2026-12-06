@@ -163,6 +163,21 @@ namespace g3
         /// </summary>
         public int CoarseningMaxThreads;
 
+        /// <summary>
+        /// Opt-in smallest-area-first refinement queue and expanded petal boundary search for pure angle-bound grading
+        /// (default <c>false</c>: off, keeping the default output bit-identical to worst-angle-first refinement).
+        /// Applies only when <see cref="MinAngle"/> &gt; 0 and no size bound (<see cref="MaxArea"/>, <see cref="SizeFunction"/>,
+        /// per-region or per-triangle area bound), <see cref="MaxAngle"/> (&lt; 180), or snap grid (<see cref="SnapTolerance"/>,
+        /// <see cref="OutputDecimalPlaces"/>) is active; ignored otherwise. When active, poor-angle triangles split smallest-area
+        /// first using a scale-invariant normalized exponent key, and <c>PetalCandidates</c> adds 5 arc points per side plus
+        /// Voronoi-edge/petal-circle intersections while strictly preserving the <c>BestCandidate</c> insertion-radius floor
+        /// (docs/design/MESHING2D_GRADING.md, section 7). Trade-off: cuts triangle counts on most graded inputs (−21 % on the
+        /// <c>angles</c> suite, −4.5 to −11.7 % across 83 corpus inputs), while a few inputs grow slightly (e.g., <c>f-37</c>
+        /// 100 001 → 100 005) and corpus median runtime increases 4–16 % outside <c>angles</c>. Deterministic and <c>2^k</c>
+        /// scale-invariant.
+        /// </summary>
+        public bool GradedMinAreaFirst;
+
         /// <exception cref="ArgumentException">An option or the input is invalid (an angle outside [0, 60), a non-positive area, an invalid WedgeTolerance, or conflicting SnapTolerance / OutputDecimalPlaces).</exception>
         /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>, or <see cref="SmoothingPasses"/>, <see cref="CoarseningRounds"/> or <see cref="CoarseningMaxThreads"/> is negative.</exception>
         public ConstrainedTriangulation2Result Compute(ConstrainedMesh2Input input, CancellationToken cancellationToken = default(CancellationToken))
@@ -588,9 +603,12 @@ namespace g3
             [ThreadStatic] internal static bool StallForTests;
             readonly Queue<long> segments = new Queue<long>();
             readonly TriangleQueue triangles;
-            /// <summary> benchmarks and tests only (per thread): bad triangles split worst first (smallest angle first) or in the order queued
-            /// (null: the default, worst first with an angle bound) </summary>
+            /// <summary> benchmarks and tests only (per thread): bad triangles split worst first (smallest area in pure angle grading off the snap grid, smallest angle otherwise) or in the order queued (null: the default, on with an angle bound) </summary>
             [ThreadStatic] internal static bool? WorstFirstForBenchmarks;
+            /// <summary> benchmarks and tests only (per thread): override smallest-area-first ordering of angle-bad triangles (null: default, active when bestCandidate &amp;&amp; !hasSizeBound &amp;&amp; !hasMax &amp;&amp; grid == null; false: smallest-angle MinSin2 ordering) </summary>
+            [ThreadStatic] internal static bool? SmallAreaFirstForBenchmarks;
+            /// <summary> benchmarks and tests only (per thread): override expanded petal candidates (5 arc points per side + Voronoi-edge/petal-circle intersections; null: default, active when bestCandidate &amp;&amp; !hasSizeBound &amp;&amp; !hasMax &amp;&amp; grid == null) </summary>
+            [ThreadStatic] internal static bool? ExpandedPetalForBenchmarks;
             /// <summary> benchmarks and tests only (per thread): the split point of a triangle bad by its angle chosen among candidates on the
             /// bisector of its shortest edge (<see cref="BestCandidate"/>) or always the off-centre or circumcentre (null: the default, chosen) </summary>
             [ThreadStatic] internal static bool? BestCandidateForBenchmarks;
@@ -610,38 +628,58 @@ namespace g3
             [ThreadStatic] internal static bool ScoreBoundOffForTests;
 
             /// <summary>
-            /// The queue of triangles to look at. Worst first: a binary heap keyed by the triangle's sin^2 of its smallest angle when queued
-            /// (<see cref="MinSin2"/>, scale-free), ties in the order queued, so the order is deterministic; only triangles below the angle bound, the others follow in the order queued. Splitting the worst triangle
-            /// first lets its new vertex remove the slightly bad triangles around it before they are split for themselves, which gives fewer
-            /// triangles (measured: MESHING2D_GRADING.md; the ordering is a known heuristic, see MESHING2D_PROVENANCE.md). An entry may
-            /// be stale (its slot refilled or freed); the main loop judges the triangle as it is when taken out.
+            /// The queue of triangles to look at. When an angle bound is active, triangles below the bound are ordered in a binary heap
+            /// (others follow in FIFO order): by smallest <see cref="MinSin2"/> first by default, or by smallest triangle area first
+            /// when opt-in <see cref="QualityMesh2.GradedMinAreaFirst"/> is enabled for pure angle-bound grading off the snap grid
+            /// (<see cref="smallAreaFirst"/>), using the scale-invariant normalized representation <c>(2 * ex + ea, ScaleB(a, -ea))</c>
+            /// so scaling by <c>2^k</c> (including <c>2^-500</c> and <c>2^200</c>) preserves the heap order bit for bit without
+            /// overflow or underflow. Ties break by queue sequence, so the order is deterministic. Processing smaller poor-angle
+            /// triangles first expands outward from fine input features before coarser outer triangles are split, reducing Steiner
+            /// points without altering any insertion-radius termination bound (MESHING2D_GRADING.md section 7). An entry may be stale;
+            /// the main loop judges the triangle as it is when dequeued.
             /// </summary>
             internal sealed class TriangleQueue
             {
                 readonly Refiner r;
                 readonly bool worstFirst;
                 readonly Queue<int> fifo = new Queue<int>();
-                readonly List<(double key, long seq, int t)> heap = new List<(double key, long seq, int t)>();
+                readonly List<(int exp, double key, long seq, int t)> heap = new List<(int exp, double key, long seq, int t)>();
                 long seq;
 
                 internal TriangleQueue(Refiner r, bool worstFirst) { this.r = r; this.worstFirst = worstFirst; }
 
                 internal int Count => heap.Count + fifo.Count;
 
-                static bool Less((double key, long seq, int t) a, (double key, long seq, int t) b) => a.key < b.key || (a.key == b.key && a.seq < b.seq);
+                static bool Less((int exp, double key, long seq, int t) a, (int exp, double key, long seq, int t) b)
+                    => a.exp != b.exp ? a.exp < b.exp : a.key != b.key ? a.key < b.key : a.seq < b.seq;
 
                 internal void Enqueue(int t)
                 {
                     if (!worstFirst) { fifo.Enqueue(t); return; }
                     // (a slot that is no real triangle now goes to the FIFO; the main loop drops it)
                     if (t >= r.k.TriangleSlots || r.k.IsGhost(t)) { fifo.Enqueue(t); return; }
-                    double key = r.MinSin2(t);
+                    double s2 = r.MinSin2AndLocalArea(t, out int ex, out double localArea2);
                     // (a needle whose squared edges underflow even in the scaled frame gives 0/0: the worst, and a NaN would break the order)
-                    if (double.IsNaN(key)) key = 0;
+                    if (double.IsNaN(s2)) s2 = 0;
                     // only triangles below the angle bound are ordered; the others (bad by size, or not bad: most of those queued) wait in
                     // the FIFO behind them, in the order queued as before (a heap of every triangle queued cost a quarter of the time)
-                    if (key >= r.sin2Min) { fifo.Enqueue(t); return; }
-                    var item = (key, seq++, t);
+                    if (s2 >= r.sin2Min) { fifo.Enqueue(t); return; }
+                    int keyExp; double keyVal;
+                    if (r.smallAreaFirst) {
+                        double a = Math.Abs(localArea2);
+                        if (a > 0) {
+                            int ea = Exponent(a);
+                            keyExp = 2 * ex + ea;
+                            keyVal = ExactPoint3.ScaleB(a, -ea);
+                        } else {
+                            keyExp = int.MinValue;
+                            keyVal = 0;
+                        }
+                    } else {
+                        keyExp = 0;
+                        keyVal = s2;
+                    }
+                    var item = (keyExp, keyVal, seq++, t);
                     heap.Add(item);
                     int i = heap.Count - 1;
                     while (i > 0) {
@@ -673,7 +711,7 @@ namespace g3
                 }
             }
             readonly HashSet<long> unsplittable = new HashSet<long>(PairKeys.Comparer);
-            readonly HashSet<long> exempt = new HashSet<long>();
+            readonly HashSet<long> exempt = new HashSet<long>(EdgeKeyComparer.Instance);
             long limit, inserted, splits;
             /// <summary> vertices below this id existed before refinement: input points and crossings, the apexes of input angles </summary>
             int firstSteiner;
@@ -718,7 +756,7 @@ namespace g3
                 checkVertexSources = CheckVertexSourcesForTests;
             }
             readonly bool checkVertexSources;
-            bool hasSizeBound, anyLocked;
+            bool hasSizeBound, anyLocked, smallAreaFirst, expandedPetal;
             /// <summary> MaxAngle is set (below 180); the bound refinement splits against, and the nominal one BadTriangles reports (MaxAngleBound) </summary>
             readonly bool hasMax;
             readonly MaxAngleBound maxRefine, maxReport;
@@ -869,6 +907,9 @@ namespace g3
                 anyLocked = false;
                 for (int si = 0; si < b.sources.Count; ++si) if (b.sources[si].Locked) { anyLocked = true; break; }
                 hasSizeBound = options.MaxArea != null || options.SizeFunction != null || triangleAreas != null || HasRegionArea();
+                bool gradedNoSize = options.GradedMinAreaFirst && bestCandidate && !hasSizeBound && !hasMax && grid == null;
+                smallAreaFirst = SmallAreaFirstForBenchmarks ?? gradedNoSize;
+                expandedPetal = ExpandedPetalForBenchmarks ?? gradedNoSize;
                 int segmentCount = (b.input.Segments?.Count ?? 0);
                 foreach (var r in b.input.Rings ?? new List<Mesh2Ring>()) segmentCount += r.Vertices.Length;
                 limit = options.SteinerLimit ?? 10L * (b.n + segmentCount) + 100000;
@@ -3090,11 +3131,14 @@ namespace g3
             static Vector2d Corner(int j, Vector2d q0, Vector2d r0) { j %= 3; return j == 0 ? Vector2d.Zero : j == 1 ? q0 : r0; }
 
             /// <summary> sin^2 of the smallest angle </summary>
-            double MinSin2(int t)
+            double MinSin2(int t) => MinSin2AndLocalArea(t, out _, out _);
+
+            /// <summary> sin^2 of the smallest angle along with the <see cref="Local"/> exponent and scaled signed 2*area </summary>
+            double MinSin2AndLocalArea(int t, out int ex, out double area2)
             {
                 double best = double.MaxValue;
-                Local(t, out var q0, out var r0, out _);
-                double area2 = 2 * LocalArea(q0, r0);
+                Local(t, out var q0, out var r0, out ex);
+                area2 = 2 * LocalArea(q0, r0);
                 for (int j = 0; j < 3; ++j) {
                     // (the corners 0, q0, r0 without an array: this runs for every triangle queued)
                     var p = Corner(j, q0, r0); var q = Corner(j + 1, q0, r0); var r = Corner(j + 2, q0, r0);
@@ -4086,7 +4130,11 @@ namespace g3
             const int PetalArcPoints = 3;
             /// <summary> at most this many triangles near t are searched for circumcentres in the petal </summary>
             const int PetalSearch = 64;
+            /// <summary> the arc points of the petal on each side of its far end when <see cref="expandedPetal"/> is active (<see cref="PetalCandidates"/>) </summary>
+            const int ExpandedPetalArcPoints = 5;
             readonly Queue<int> petalQueue = new Queue<int>();
+            readonly List<int> petalTris = new List<int>(PetalSearch);
+            readonly List<Vector2d> petalCentres = new List<Vector2d>(PetalSearch);
             int[] petalMark = new int[0];
             int petalGen;
 
@@ -4094,15 +4142,18 @@ namespace g3
             /// The candidates of the choice besides the default point (<see cref="BestCandidate"/>), in the petal of t's shortest edge pq
             /// (Erten and Ungor 2007): the disk through p and q from which pq is seen under the angle bound theta or more, on t's side of
             /// pq. It lies in t's circumdisk, and its far end on the bisector is the off-centre. Their point is the petal's point farthest
-            /// from every vertex, at a Voronoi vertex inside the petal or on its boundary; here the candidates are where it can lie, and
-            /// step 1's score decides among them (measured better than the farthest point: MESHING2D_GRADING.md 4.3.1):
+            /// from every vertex, at a Voronoi vertex inside the petal or on its boundary (where a Voronoi edge crosses the petal circle);
+            /// here the candidates are where it can lie, and step 1's score decides among them (measured better than the farthest point:
+            /// MESHING2D_GRADING.md 4.3.1, section 7):
             /// - the circumcentres (Voronoi vertices) of the triangles reached from t across unconstrained edges whose circumdisks meet the
             ///   petal, at most <see cref="PetalSearch"/> of them, that lie inside it;
-            /// - seven points of its boundary arc: the far end and three on each side, by the half-angle parameter s = tan(psi / 2) of
-            ///   the angle psi from the bisector at the petal's centre, s = halfCot * (i / 4) |i / 4| for i = -3 ... 3, spaced
-            ///   quadratically: 0 at the far end, and cot(theta / 2) = <see cref="HalfCot"/> would be p and q (when <see cref="halfCot"/>
-            ///   is capped at <see cref="DefaultOffCentreHalfCotCap"/> under constrained diametral lenses off the snap grid, the outer arc samples pull closer to the upper cap).
-            ///   Rational in s: no trigonometric function (whose last bit may differ by runtime); the quadratic spacing puts more points near the far end (measured better than linear).
+            /// - points of its boundary arc: the far end and <see cref="PetalArcPoints"/> (3) on each side, or <see cref="ExpandedPetalArcPoints"/> (5)
+            ///   when <see cref="expandedPetal"/> is active (opt-in <see cref="QualityMesh2.GradedMinAreaFirst"/> for pure angle-bound
+            ///   grading off the snap grid), by the half-angle parameter s = tan(psi / 2) of the angle psi from the bisector at the petal's
+            ///   centre, spaced quadratically (rational in s, no trig);
+            /// - when <see cref="expandedPetal"/> is active, the intersections of Voronoi edges incident to those reached triangles with the
+            ///   petal circle boundary (on t's side of pq), computed in normalized direction coordinates so distant circumcentres neither
+            ///   overflow nor lose <c>2^k</c> bit identity.
             /// In t's frame of <see cref="Local"/> (an input scaled by 2^k gives the candidates scaled by 2^k, bit for bit), returned in
             /// the mesh's coordinates
             /// </summary>
@@ -4114,7 +4165,7 @@ namespace g3
                 var centre = m + dir * (0.5 * len * cosT / sinT);
                 var normal = new Vector2d(-dir.y, dir.x);
                 Vector2d Out(Vector2d l) => new Vector2d(a0.x + ExactPoint3.ScaleB(l.x, ex), a0.y + ExactPoint3.ScaleB(l.y, ex));
-                const int arc = PetalArcPoints + 1;
+                int arc = (expandedPetal ? ExpandedPetalArcPoints : PetalArcPoints) + 1;
                 for (int i = -arc + 1; i < arc; ++i) {
                     double f = (double)i / arc, s = halfCot * f * Math.Abs(f), d = 1 + s * s;
                     candidates.Add(Out(centre + (dir * ((1 - s * s) / d) + normal * (2 * s / d)) * radius));
@@ -4123,6 +4174,8 @@ namespace g3
                 if (petalMark.Length < k.TriangleSlots) Array.Resize(ref petalMark, Math.Max(k.TriangleSlots, 2 * petalMark.Length));
                 int gen = NextGeneration(ref petalGen, petalMark);
                 var queue = petalQueue; queue.Clear();
+                var pTris = petalTris; pTris.Clear();
+                var pCentres = petalCentres; pCentres.Clear();
                 queue.Enqueue(t); petalMark[t] = gen;
                 int budget = PetalSearch;
                 while (queue.Count > 0 && budget-- > 0) {
@@ -4133,11 +4186,54 @@ namespace g3
                     double ru = (corner - lu).Length, dc = (lu - centre).Length;
                     if (u != t && !(dc < radius + ru)) continue;
                     if (dc <= radius && (lu - m).Dot(dir) > 0) candidates.Add(Out(lu));
+                    if (expandedPetal) { pTris.Add(u); pCentres.Add(lu); }
                     for (int e = 3 * u; e < 3 * u + 3; ++e) {
                         int w = k.H[e] / 3;
                         if (k.Seg[e] >= 0 || petalMark[w] == gen || k.IsGhost(w) || !InDomain(w)) continue;
                         petalMark[w] = gen;
                         queue.Enqueue(w);
+                    }
+                }
+                if (expandedPetal) {
+                    double r2 = radius * radius;
+                    for (int i = 0; i < pTris.Count; ++i) {
+                        int u = pTris[i]; var lu = pCentres[i];
+                        double cu2 = (lu - centre).LengthSquared;
+                        for (int e = 3 * u; e < 3 * u + 3; ++e) {
+                            int w = k.H[e] / 3;
+                            if (k.Seg[e] >= 0 || k.IsGhost(w) || !InDomain(w)) continue;
+                            int j = pTris.IndexOf(w);
+                            if (j >= 0 && j <= i) continue;
+                            Vector2d lw;
+                            if (j >= 0) lw = pCentres[j];
+                            else if (Circumcentre(w, out var cw)) lw = ScaleB(cw - a0, -ex);
+                            else continue;
+                            double cw2 = (lw - centre).LengthSquared;
+                            if (cu2 <= r2 && cw2 <= r2) continue;
+                            // Anchor the ray at the endpoint closer to the petal centre so a very distant circumcentre on the far end
+                            // cannot overflow ocu.LengthSquared when the nearer endpoint is inside or near the petal.
+                            Vector2d p0 = lu, p1 = lw;
+                            double c0 = cu2;
+                            if (cw2 < cu2) { p0 = lw; p1 = lu; c0 = cw2; }
+                            if (double.IsInfinity(c0)) continue;
+                            var seg = p1 - p0;
+                            int es = ScaleOf(seg.x, seg.y, 0, 0);
+                            var sv = ScaleB(seg, -es);
+                            double sl = sv.Length;
+                            if (!(sl > 0) || double.IsInfinity(sl)) continue;
+                            var d = sv / sl;
+                            double segLen = ExactPoint3.ScaleB(sl, es);
+                            double bDot = (p0 - centre).Dot(d);
+                            double disc = bDot * bDot - (c0 - r2);
+                            if (!(disc >= 0)) continue;
+                            double sd = Math.Sqrt(disc);
+                            double s1 = -bDot - sd, s2 = -bDot + sd;
+                            // Fast-path skip of the short petal arc on the non-t side of pq: any point on that arc sees pq under
+                            // pi - theta > 90°, so min(|ip - p|, |ip - q|) <= |pq| / (2 cos(theta / 2)) < |pq| / sqrt(2) < floor
+                            // (BestCandidate's floor is >= 1.3066 |pq| even under the 45° cap), so BestCandidate would reject it anyway.
+                            if (s1 > 0 && s1 < segLen) { var ip = p0 + d * s1; if ((ip - m).Dot(dir) > 0) candidates.Add(Out(ip)); }
+                            if (s2 > 0 && s2 < segLen) { var ip = p0 + d * s2; if ((ip - m).Dot(dir) > 0) candidates.Add(Out(ip)); }
+                        }
                     }
                 }
             }

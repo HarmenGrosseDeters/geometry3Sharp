@@ -182,7 +182,7 @@ namespace gs
                     for (long i = 0; i < memo.LongLength; ++i) memo[i] = UnknownNodeBits;
             }
             DenseNodeCache = memo != null;
-            var bandMemo = memo == null ? new System.Collections.Concurrent.ConcurrentDictionary<long, double>() : null;
+            var bandMemo = memo == null ? new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance) : null;
             RawFieldF rawField = null;
             Func<Vector3d, double> field = (p) => {
                 // (the root finder of marching cubes also asks for points between the nodes: those are not remembered)
