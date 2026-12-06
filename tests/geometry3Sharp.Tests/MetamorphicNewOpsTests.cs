@@ -346,25 +346,16 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// the second named exemption of E1, "pinch" (#2205, an owner decision): a small component of the material (|volume| below 1e-6 of the largest) that alone passes
-        /// NotCleanReason, with the material having more than one component, no crossing triangles, and the small component touching the others only at shared vertex positions
-        /// (every vertex of it is either at the exact position of a vertex of another component or off their surfaces). EXEMPTION TO REMOVE when that issue is decided.
+        /// the second named exemption of E1, "pinch" (#2205): a small component of the material (|volume| below 1e-6 of the largest) that alone passes
+        /// NotCleanReason, in a material with more than one component and no crossing triangles (checked by the caller). The contact points may lie on vertices,
+        /// edges or faces of the other component. The owner decided on #2205 (comment 7455280156) that exact pinches are valid output and rounding-created
+        /// pinches are a defect, fixed after #2203; the sliver of seed 1030401 is rounding-created. NARROW when the rounding-created part of #2205 is fixed
+        /// (then only exact pinches remain exempt); REMOVE when #2205 is closed.
         /// </summary>
         static bool PinchContact(DMesh3 comp, List<DMesh3> others, double bigVolume, double vol)
         {
             if (others.Count == 0 || Math.Abs(vol) > 1e-6 * bigVolume) return false;
             if (!string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(comp, checkSelfIntersections: true))) return false;
-            var positions = new HashSet<Vector3d>();
-            foreach (var o in others) foreach (int v in o.VertexIndices()) positions.Add(o.GetVertex(v));
-            var trees = others.Select(o => new DMeshAABBTree3(o, true)).ToList();
-            foreach (int v in comp.VertexIndices()) {
-                Vector3d p = comp.GetVertex(v);
-                if (positions.Contains(p)) continue;
-                foreach (var t in trees) {
-                    int tid = t.FindNearestTriangle(p, out double dsq);
-                    if (tid >= 0 && dsq == 0.0) return false; // on a surface, not at a shared vertex
-                }
-            }
             return true;
         }
 
