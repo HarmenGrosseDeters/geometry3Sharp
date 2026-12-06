@@ -2722,5 +2722,88 @@
    "Shape": "twisted-gear"
   },
   "expectedInputHash": "0ac74505edd79222"
+ },
+ {
+  "name": "bool/pipeline/open-box-refuse",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeA": "open-box"
+  },
+  "expectedInputHash": "fa0c56dfc7b739fd",
+  "expectContains": [
+   "Bad | Refused / failed: OpenInput",
+   "InputRepair is Refuse"
+  ]
+ },
+ {
+  "name": "bool/pipeline/open-box-autorepair",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeA": "open-box",
+   "InputRepair": "AutoRepair"
+  },
+  "expectedInputHash": "fa0c56dfc7b739fd",
+  "expectContains": [
+   "Good | Success, clean result"
+  ]
+ },
+ {
+  "name": "bool/pipeline/open-box-autorepairthenrobust",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeA": "open-box",
+   "InputRepair": "AutoRepairThenRobust"
+  },
+  "expectedInputHash": "fa0c56dfc7b739fd",
+  "expectContains": [
+   "Good | Success, clean result"
+  ]
+ },
+ {
+  "name": "bool/pipeline/sheet-difference-stated",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeB": "sheet",
+   "Operation": "Difference",
+   "BIsSheet": true
+  },
+  "expectedInputHash": "c88ec60224577d8b",
+  "expectContains": [
+   "Good | Success, clean result"
+  ]
+ },
+ {
+  "name": "bool/pipeline/sheet-union-stated-refused",
+  "demo": "boolean",
+  "p": {
+   "CheckInclusionExclusion": true,
+   "CheckScaleInvariance": true,
+   "ShowInputs": false,
+   "Engine": "pipeline",
+   "ShapeB": "sheet",
+   "Operation": "Union",
+   "BIsSheet": true
+  },
+  "expectedInputHash": "c88ec60224577d8b",
+  "expectContains": [
+   "Bad | Refused / failed: BooleanFailed",
+   "a sheet cannot be used in a Union"
+  ]
  }
 ]

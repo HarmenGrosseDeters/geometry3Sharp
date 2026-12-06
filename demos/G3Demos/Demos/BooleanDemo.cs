@@ -13,8 +13,8 @@ namespace G3Demos.Demos
         public ExactMeshBoolean.Operations Operation = ExactMeshBoolean.Operations.Union;
         public string Engine = "pipeline";   // pipeline | exact | imprint | chain
         public bool UsePipeline => Engine == "pipeline";
-        public string ShapeA = "box";        // box | flange | gear | l-bracket | trefoil | uploaded
-        public string ShapeB = "box";        // box | sphere | pocket | keyway | uploaded
+        public string ShapeA = "box";        // box | open-box | flange | gear | l-bracket | trefoil | uploaded
+        public string ShapeB = "box";        // box | sphere | pocket | keyway | sheet | uploaded
         public int Resolution = 6;           // edge vertices of the grid box / sphere
         public double Overlap = 0.3;         // coarse: how far B reaches into A along x (0 = touching)
         public int GapSign = 0;              // -1 overlap, 0 exact contact, +1 gap: added to Overlap as sign * 10^-GapExp
@@ -23,6 +23,8 @@ namespace G3Demos.Demos
         public int TiltExp = 0;              // 0 = no tilt; else tilt B about x by 10^-TiltExp rad (near-coplanar top faces)
         public int ScaleExp = 0;             // operands scaled by 2^ScaleExp
         public double TargetFraction = 0;    // pipeline reduction (0 = none)
+        public SolidBooleanPipeline.InputRepairModes InputRepair = SolidBooleanPipeline.InputRepairModes.Refuse;   // pipeline: what to do with an input that is not closed (library default Refuse)
+        public bool BIsSheet = false;        // pipeline: operand B is stated as an open cutting surface (InputRoles = Solid, Sheet; library default: no roles)
         public int ChainBores = 4;           // chain mode: number of through-bores in the plate
         public bool CheckInclusionExclusion = true;
         public bool CheckScaleInvariance = true;
@@ -35,6 +37,7 @@ namespace G3Demos.Demos
         {
             gap = -p.Overlap + p.GapSign * Math.Pow(10, -p.GapExp);
             a = p.ShapeA switch {
+                "open-box" => OpenBox(p.Resolution),
                 "flange" => ComplexShapes.Flange(Math.Max(12, p.Resolution * 3)),
                 "gear" => ComplexShapes.SpurGear(12),
                 "l-bracket" => ComplexShapes.LBracket(Math.Max(12, p.Resolution * 2)),
@@ -58,6 +61,8 @@ namespace G3Demos.Demos
                 MeshTransforms.Translate(b, new Vector3d(gap + 0.3, 0, 0));
             } else if (p.ShapeB == "keyway") {
                 b = Shapes.Box(new Vector3d(0.18 + gap + 0.3, 0, 0), new Vector3d(0.12, 0.06, 0.25), Math.Max(2, p.Resolution / 2));
+            } else if (p.ShapeB == "sheet") {
+                b = SheetX(0.5 + gap, p.Resolution);
             } else if (p.ShapeB == "sphere") {
                 b = Shapes.Sphere(new Vector3d(0.5 + gap + 0.4, 0.15, 0.1), 0.4, p.Resolution + 2);
             } else {
@@ -76,6 +81,38 @@ namespace G3Demos.Demos
                 Shapes.Transform(a, v => v * s);
                 Shapes.Transform(b, v => v * s);
             }
+        }
+
+        /// <summary> the box [-0.5, 0.5]^3 without its top face (z = 0.5): an open mesh, its boundary a square loop </summary>
+        public static DMesh3 OpenBox(int resolution)
+        {
+            DMesh3 m = Shapes.Box(Vector3d.Zero, new Vector3d(0.5, 0.5, 0.5), resolution);
+            var top = new List<int>();
+            foreach (int t in m.TriangleIndices()) {
+                Index3i tv = m.GetTriangle(t);
+                if (m.GetVertex(tv.a).z == 0.5 && m.GetVertex(tv.b).z == 0.5 && m.GetVertex(tv.c).z == 0.5)
+                    top.Add(t);
+            }
+            foreach (int t in top)
+                m.RemoveTriangle(t, true, false);
+            return new DMesh3(m, true);
+        }
+
+        /// <summary> a flat open sheet in the plane x = <paramref name="x"/>, y and z in [-0.7, 0.7] (wider than the box, so its rim lies outside it), oriented towards +x </summary>
+        public static DMesh3 SheetX(double x, int resolution)
+        {
+            int n = Math.Max(2, resolution);
+            var m = new DMesh3();
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i)
+                    m.AppendVertex(new Vector3d(x, -0.7 + 1.4 * i / (n - 1), -0.7 + 1.4 * j / (n - 1)));
+            for (int j = 0; j + 1 < n; ++j)
+                for (int i = 0; i + 1 < n; ++i) {
+                    int v00 = j * n + i, v10 = v00 + 1, v01 = v00 + n, v11 = v01 + 1;
+                    m.AppendTriangle(v00, v10, v01);   // y x z = +x
+                    m.AppendTriangle(v10, v11, v01);
+                }
+            return m;
         }
 
         sealed class Run
@@ -104,6 +141,9 @@ namespace G3Demos.Demos
                 var pipe = new SolidBooleanPipeline(a, b, op);
                 if (p.TargetFraction > 0)
                     pipe.TargetFraction = p.TargetFraction;
+                pipe.InputRepair = p.InputRepair;
+                if (p.BIsSheet)
+                    pipe.InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet };
                 r.Ok = pipe.Compute();
                 r.Result = pipe.Result;
                 r.Status = pipe.Status.ToString() + (pipe.BooleanStatus != ExactMeshBoolean.BooleanStatus.Success ? " / boolean " + pipe.BooleanStatus : "");
@@ -224,6 +264,15 @@ namespace G3Demos.Demos
             op.Add("time", $"{main.Ms} ms");
             if (main.Pipeline != null) {
                 SolidBooleanReport rep = main.Pipeline.Report;
+                op.Add("InputRepair / InputRoles", p.InputRepair + " / " + (p.BIsSheet ? "A Solid, B Sheet" : "none stated"));
+                op.Add("inputs closed (A, B)", string.Join(", ", rep.InputClosed.Select(c => c ? "closed" : "open")), rep.InputClosed.All(c => c) ? RowState.Good : RowState.Warn);
+                foreach (SolidBooleanInputRepair r in rep.RepairedInputs)
+                    op.Add($"repaired input {r.Index}", $"{r.Method}: {r.TrianglesBefore} -> {r.TrianglesAfter} triangles, {r.Milliseconds} ms" + (string.IsNullOrEmpty(r.ResultReason) ? "" : ", ResultReason " + r.ResultReason), string.IsNullOrEmpty(r.ResultReason) ? RowState.Info : RowState.Warn);
+                if (rep.RepairedInputs.Count > 0)
+                    op.Add("repair time (RepairMilliseconds)", $"{rep.RepairMilliseconds} ms");
+                foreach (SolidBooleanRouteStep st in rep.Route)
+                    op.Add($"route step {st.Name}" + (st.Input >= 0 ? $" (input {st.Input})" : ""), st.Reason + (string.IsNullOrEmpty(st.Change) ? "" : " => " + st.Change), st.Name == "Refused" ? RowState.Bad : RowState.Info);
+                op.Add("ResultKind", rep.ResultKind.ToString());
                 op.Add("Report.Clean / NotCleanReason", rep.Clean ? "true" : "false: " + rep.NotCleanReason, rep.Clean ? RowState.Good : RowState.Bad);
                 op.Add("boolean / result triangles", $"{rep.BooleanTriangles} / {rep.ResultTriangles}");
                 op.Add("contacts (boolean / result)", $"{rep.ContactsBoolean} / {rep.ContactsResult}");
@@ -259,7 +308,10 @@ namespace G3Demos.Demos
                 res.ExportMesh = main.Result;
             }
 
-            if (p.CheckInclusionExclusion && p.Engine != "imprint" && main.Result != null) {
+            bool repairedOrSheet = p.BIsSheet || (main.Pipeline != null && main.Pipeline.Report.RepairedInputs.Count > 0);
+            if (p.CheckInclusionExclusion && p.Engine != "imprint" && main.Result != null && repairedOrSheet)
+                res.Groups.Add(new StatusGroup("Inclusion-exclusion").Add("skipped", "an input was repaired or is a sheet: the volumes of the inputs as given are not those the operation used"));
+            else if (p.CheckInclusionExclusion && p.Engine != "imprint" && main.Result != null) {
                 var ie = new StatusGroup("Inclusion-exclusion (same engine, all three operations)");
                 double va = Shapes.Volume(a), vb = Shapes.Volume(b);
                 var vols = new Dictionary<ExactMeshBoolean.Operations, double>();
