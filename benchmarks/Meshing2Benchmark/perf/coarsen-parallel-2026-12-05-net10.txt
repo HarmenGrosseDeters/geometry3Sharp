@@ -1,0 +1,111 @@
+# Speculative parallel coarsening passes (net10.0, Release, nproc=2)
+# Commit base: 5baa98ea + working tree (SpecMinVertices=4000, SpecBlock=256)
+
+## 1. Focused large corpus cases (--angles 30 --coarsen 100 --gc)
+### water-huge3  threads=1
+earcut/water-huge3 M2: ok | 12864 points, 12864 vertices, 15500 triangles, 284 ms
+GC earcut/water-huge3 M3@30 coarsening: wall 2403.4 ms, allocated 11.0 MiB, gc 1/1/1, pause 16.0 ms (0.7 % of wall) | whole run (with oracle): wall 6316.4 ms, allocated 398.4 MiB, gc 14/9/4, pause 181.2 ms (2.9 % of wall); gc mode: workstation, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 3928 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### water-huge3  threads=2
+earcut/water-huge3 M2: ok | 12864 points, 12864 vertices, 15500 triangles, 280 ms
+GC earcut/water-huge3 M3@30 coarsening: wall 1712.8 ms, allocated 11.8 MiB, gc 1/1/1, pause 12.0 ms (0.7 % of wall) | whole run (with oracle): wall 5679.3 ms, allocated 399.1 MiB, gc 15/10/4, pause 236.6 ms (4.2 % of wall); gc mode: workstation, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 3201 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### water-huge3 --coarsen-local threads=1
+earcut/water-huge3 M2: ok | 12864 points, 12864 vertices, 15500 triangles, 273 ms
+GC earcut/water-huge3 M3@30 coarsening: wall 1750.9 ms, allocated 10.9 MiB, gc 1/1/1, pause 16.9 ms (1.0 % of wall) | whole run (with oracle): wall 5688.7 ms, allocated 399.0 MiB, gc 15/10/4, pause 248.5 ms (4.4 % of wall); gc mode: workstation, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 41009 vertices, 57801 triangles, 3265 ms, 429 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### water-huge3 --coarsen-local threads=2
+earcut/water-huge3 M2: ok | 12864 points, 12864 vertices, 15500 triangles, 285 ms
+GC earcut/water-huge3 M3@30 coarsening: wall 1511.2 ms, allocated 11.7 MiB, gc 1/1/1, pause 12.0 ms (0.8 % of wall) | whole run (with oracle): wall 5234.8 ms, allocated 400.1 MiB, gc 15/10/4, pause 207.0 ms (4.0 % of wall); gc mode: workstation, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 41009 vertices, 57801 triangles, 3007 ms, 429 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### issue44  threads=1
+delaunator/issue44 M1: ok | 2828 points, 2828 vertices, 5599 triangles, 44 ms
+GC delaunator/issue44 M3@30 coarsening: wall 1559.2 ms, allocated 6.5 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 3220.7 ms, allocated 117.8 MiB, gc 9/6/5, pause 56.6 ms (1.8 % of wall); gc mode: workstation, Interactive
+delaunator/issue44 M3@30: ok | 2828 points, 11423 vertices, 21338 triangles, 2418 ms
+### issue44  threads=2
+delaunator/issue44 M1: ok | 2828 points, 2828 vertices, 5599 triangles, 47 ms
+GC delaunator/issue44 M3@30 coarsening: wall 1333.7 ms, allocated 6.9 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 2991.4 ms, allocated 118.2 MiB, gc 8/5/4, pause 46.2 ms (1.5 % of wall); gc mode: workstation, Interactive
+delaunator/issue44 M3@30: ok | 2828 points, 11423 vertices, 21338 triangles, 2210 ms
+### issue44 --coarsen-local threads=1
+delaunator/issue44 M1: ok | 2828 points, 2828 vertices, 5599 triangles, 49 ms
+GC delaunator/issue44 M3@30 coarsening: wall 1316.4 ms, allocated 6.4 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 3200.7 ms, allocated 117.9 MiB, gc 7/4/3, pause 47.0 ms (1.5 % of wall); gc mode: workstation, Interactive
+delaunator/issue44 M3@30: ok | 2828 points, 11501 vertices, 21494 triangles, 2372 ms
+### issue44 --coarsen-local threads=2
+delaunator/issue44 M1: ok | 2828 points, 2828 vertices, 5599 triangles, 47 ms
+GC delaunator/issue44 M3@30 coarsening: wall 1185.6 ms, allocated 6.8 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 2916.8 ms, allocated 118.3 MiB, gc 8/5/4, pause 53.9 ms (1.8 % of wall); gc mode: workstation, Interactive
+delaunator/issue44 M3@30: ok | 2828 points, 11501 vertices, 21494 triangles, 2126 ms
+### touching-holes6  threads=1
+earcut/touching-holes6 M2: ok | 3001 points, 3001 vertices, 3110 triangles, 149 ms
+GC earcut/touching-holes6 M3@30 coarsening: wall 1016.8 ms, allocated 3.2 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 2704.8 ms, allocated 83.6 MiB, gc 5/4/3, pause 46.8 ms (1.7 % of wall); gc mode: workstation, Interactive
+earcut/touching-holes6 M3@30: ok | 3001 points, 8658 vertices, 11968 triangles, 1768 ms, 36 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### touching-holes6  threads=2
+earcut/touching-holes6 M2: ok | 3001 points, 3001 vertices, 3110 triangles, 152 ms
+GC earcut/touching-holes6 M3@30 coarsening: wall 1057.1 ms, allocated 3.5 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 2719.3 ms, allocated 83.9 MiB, gc 5/4/3, pause 46.6 ms (1.7 % of wall); gc mode: workstation, Interactive
+earcut/touching-holes6 M3@30: ok | 3001 points, 8658 vertices, 11968 triangles, 1780 ms, 36 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### touching-holes6 --coarsen-local threads=1
+earcut/touching-holes6 M2: ok | 3001 points, 3001 vertices, 3110 triangles, 156 ms
+GC earcut/touching-holes6 M3@30 coarsening: wall 1176.2 ms, allocated 3.2 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 2921.4 ms, allocated 83.8 MiB, gc 5/4/3, pause 46.3 ms (1.6 % of wall); gc mode: workstation, Interactive
+earcut/touching-holes6 M3@30: ok | 3001 points, 8714 vertices, 12080 triangles, 1983 ms, 36 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### touching-holes6 --coarsen-local threads=2
+earcut/touching-holes6 M2: ok | 3001 points, 3001 vertices, 3110 triangles, 161 ms
+GC earcut/touching-holes6 M3@30 coarsening: wall 1065.2 ms, allocated 3.4 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 2717.2 ms, allocated 84.1 MiB, gc 5/4/3, pause 59.9 ms (2.2 % of wall); gc mode: workstation, Interactive
+earcut/touching-holes6 M3@30: ok | 3001 points, 8714 vertices, 12080 triangles, 1840 ms, 36 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+
+## 2. GC environment modes on water-huge3 M3@30 (--coarsen 100 --gc)
+### default threads=1
+GC earcut/water-huge3 M3@30 coarsening: wall 2361.0 ms, allocated 11.0 MiB, gc 1/1/1, pause 15.3 ms (0.6 % of wall) | whole run (with oracle): wall 6140.4 ms, allocated 398.7 MiB, gc 15/10/4, pause 202.5 ms (3.3 % of wall); gc mode: workstation, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 3935 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### default threads=2
+GC earcut/water-huge3 M3@30 coarsening: wall 1759.9 ms, allocated 11.8 MiB, gc 1/1/1, pause 12.8 ms (0.7 % of wall) | whole run (with oracle): wall 5514.7 ms, allocated 399.1 MiB, gc 15/10/4, pause 214.3 ms (3.9 % of wall); gc mode: workstation, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 3279 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### gcServer=1 threads=1
+GC earcut/water-huge3 M3@30 coarsening: wall 2329.8 ms, allocated 11.0 MiB, gc 1/1/1, pause 1.0 ms (0.0 % of wall) | whole run (with oracle): wall 5935.3 ms, allocated 398.6 MiB, gc 19/14/11, pause 87.2 ms (1.5 % of wall); gc mode: server, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 3831 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### gcServer=1 threads=2
+GC earcut/water-huge3 M3@30 coarsening: wall 1755.6 ms, allocated 11.8 MiB, gc 1/1/1, pause 4.4 ms (0.3 % of wall) | whole run (with oracle): wall 5473.5 ms, allocated 399.4 MiB, gc 17/15/13, pause 152.0 ms (2.8 % of wall); gc mode: server, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 3348 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### gcConcurrent=0 threads=1
+GC earcut/water-huge3 M3@30 coarsening: wall 2330.3 ms, allocated 11.0 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 6106.4 ms, allocated 399.3 MiB, gc 9/6/6, pause 235.1 ms (3.8 % of wall); gc mode: workstation, Batch
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 3862 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### gcConcurrent=0 threads=2
+GC earcut/water-huge3 M3@30 coarsening: wall 1633.1 ms, allocated 11.8 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 5668.4 ms, allocated 398.4 MiB, gc 8/5/5, pause 194.6 ms (3.4 % of wall); gc mode: workstation, Batch
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 3192 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### gen0=64M threads=1
+GC earcut/water-huge3 M3@30 coarsening: wall 2415.5 ms, allocated 11.0 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 6041.7 ms, allocated 398.6 MiB, gc 7/6/4, pause 145.5 ms (2.4 % of wall); gc mode: workstation, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 4002 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+### gen0=64M threads=2
+GC earcut/water-huge3 M3@30 coarsening: wall 1688.5 ms, allocated 11.8 MiB, gc 0/0/0, pause 0.0 ms (0.0 % of wall) | whole run (with oracle): wall 5453.6 ms, allocated 399.6 MiB, gc 7/7/4, pause 168.5 ms (3.1 % of wall); gc mode: workstation, Interactive
+earcut/water-huge3 M3@30: ok | 12864 points, 40788 vertices, 57359 triangles, 3267 ms, 424 of the small-angle excuses are below the floor of Miller, Pav and Walkington
+
+## 3. 200k triangles p/area-130000 (--no-oracle --repeats 1 --seconds 300 --angles 20,30,33 --coarsen 100)
+### p/area-130000  threads=1
+| p/area-130000 | 20 | 163886 | 82480 |  |  | 20.0 | 49.8 | 120.1 | 0.0 | 0.1 | 1.5 | 0.0 | 0.0 |  | 13174 |  |
+| p/area-130000 | 30 | 168361 | 84745 |  |  | 30.0 | 50.6 | 113.8 | 0.0 | 0.0 | 1.2 | 0.0 | 0.0 |  | 13139 |  |
+| p/area-130000 | 33 | 169157 | 85158 |  |  | 33.0 | 50.8 | 109.7 | 0.0 | 0.0 | 1.1 | 0.0 | 0.0 |  | 13834 |  |
+### p/area-130000  threads=2
+| p/area-130000 | 20 | 163886 | 82480 |  |  | 20.0 | 49.8 | 120.1 | 0.0 | 0.1 | 1.5 | 0.0 | 0.0 |  | 9414 |  |
+| p/area-130000 | 30 | 168361 | 84745 |  |  | 30.0 | 50.6 | 113.8 | 0.0 | 0.0 | 1.2 | 0.0 | 0.0 |  | 9652 |  |
+| p/area-130000 | 33 | 169157 | 85158 |  |  | 33.0 | 50.8 | 109.7 | 0.0 | 0.0 | 1.1 | 0.0 | 0.0 |  | 10195 |  |
+### p/area-130000 --coarsen-local threads=1
+| p/area-130000 | 20 | 165226 | 83150 |  |  | 20.2 | 48.1 | 123.3 | 0.0 | 0.5 | 2.5 | 0.0 | 0.0 |  | 7394 |  |
+| p/area-130000 | 30 | 169571 | 85350 |  |  | 30.0 | 49.2 | 114.6 | 0.0 | 0.0 | 2.0 | 0.0 | 0.0 |  | 7699 |  |
+| p/area-130000 | 33 | 170291 | 85725 |  |  | 33.0 | 49.5 | 113.7 | 0.0 | 0.0 | 1.7 | 0.0 | 0.0 |  | 8551 |  |
+### p/area-130000 --coarsen-local threads=2
+| p/area-130000 | 20 | 165226 | 83150 |  |  | 20.2 | 48.1 | 123.3 | 0.0 | 0.5 | 2.5 | 0.0 | 0.0 |  | 6088 |  |
+| p/area-130000 | 30 | 169571 | 85350 |  |  | 30.0 | 49.2 | 114.6 | 0.0 | 0.0 | 2.0 | 0.0 | 0.0 |  | 6352 |  |
+| p/area-130000 | 33 | 170291 | 85725 |  |  | 33.0 | 49.5 | 113.7 | 0.0 | 0.0 | 1.7 | 0.0 | 0.0 |  | 7033 |  |
+
+## 4. Full corpus --angles 20,30 --coarsen 100 (serial vs 2 threads)
+common=166 mismatches=0 []
+serial:   T=959603 ms=28167
+parallel: T=959603 ms=25975
+  poly2tri/debug2 M3@30: T=309998->309998 ms=7332->7337 (1.00x)
+  poly2tri/debug2 M3@20: T=309998->309998 ms=6752->6887 (0.98x)
+  earcut/water-huge3 M3@30: T=57359->57359 ms=2942->2092 (1.41x)
+  delaunator/issue44 M3@30: T=21338->21338 ms=1576->1142 (1.38x)
+  earcut/water-huge M3@30: T=22415->22415 ms=971->746 (1.30x)
+  earcut/water-huge2 M3@30: T=23671->23671 ms=971->717 (1.35x)
+  earcut/water-huge3 M3@20: T=34666->34666 ms=809->664 (1.22x)
+  earcut/touching-holes6 M3@30: T=11968->11968 ms=685->540 (1.27x)
+  delaunator/issue44 M3@20: T=13357->13357 ms=623->444 (1.40x)
+  earcut/rain M3@30: T=7901->7901 ms=413->384 (1.08x)

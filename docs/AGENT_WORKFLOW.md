@@ -46,8 +46,8 @@ Every worker session gets a brief with these fields, and nothing open-ended:
 - **One PR per feature, not per sub-step** (owner, 2026-11-01): build a feature as several clean commits in one PR,
   each commit reviewable and green on its own. A design doc goes into the first code PR; its approval stays a separate
   step (a message or comment) before code is built on it. Keep a PR reviewable in one pass; when it grows beyond that,
-  split by feature, not by step. Stack a PR on another only when the base is ready and its mutation run has passed:
-  stacking on an unmerged base cost retargets, duplicate CI and a skipped mutation job on 2026-11-01.
+  split by feature, not by step. Stack a PR on another only when the base is merged: stacking on an unmerged base
+  cost retargets, duplicate CI and a skipped mutation job on 2026-11-01.
 
 - **Prior-art check at decision points** (owner, 2026-11-03): a short check of how others solve it (about 15 min,
   3-5 sources: papers, standards such as IFC / OGC, the approach of established libraries; for copyleft or clean-room
@@ -164,57 +164,48 @@ from secret tests, which a public repository cannot keep.
 
 ## 8. Cost controls
 
-- Mutation runs on ready PRs (owner 2026-11-23, runner load): only the incremental run (changed lines against the master
-  baseline) of the shards that mutate a changed exact-code file (the exact section of `.editorconfig`), or, with the label
-  `mutation`, of every shard of a changed file; drafts run none. The coordinator sets `mutation` (like `bugfix`) for a PR that
-  adds or changes an error bound outside the exact files, then re-runs the PR's latest mutation run (the labels are read live).
-  Everything else (full runs, changed tests only, non-exact code) runs on master, nightly / weekly or dispatched. Thresholds
-  only go up (a ratchet).
-- Full runs after the merge (owner 2026-11-09, 2026-11-23): a PR never makes a full shard run. A PR that would need one as its
-  gate (an exact change with no master baseline, a changed config or mutation tooling, an integration PR) merges on green CI and
-  review; the coordinator dispatches the full run of the same shards on master, which seeds the baselines and is the gate (below
-  a threshold: a follow-up PR with tests; a revert only for a real defect). Reason: a full rounding part takes up to 5 h, and the
-  PR run and the master baseline would test nearly the same tree twice.
+- Mutation runs at milestones only (owner 2026-12-03, from a 30-day analysis: 3,313 runner hours, 35 % of them cancelled,
+  153 failed jobs, 1 weak real defect, none of 40 sampled bugs found by a mutation run; [qa/mutation-and-coverage.md](qa/mutation-and-coverage.md) 2.2):
+  mutation runs gate no merge. Stryker runs in full on master only at milestones (a release candidate, the end of a feature or
+  speed track, a new exact file), dispatched by the coordinator (`workflow_dispatch` of `mutation.yml`); there is no scheduled
+  run. A PR runs it only under the label `mutation`, which the coordinator sets when a review asks for it. The review of a PR
+  that touches exact arithmetic, `mesh_ops/ExactMesh*` or an error bound lists the mutants it applied by hand, each with the
+  input that kills it; a survivor gets a test in the same PR. Before a milestone run, `tests/mutation/resplit.py apply`
+  brings the shard offsets up to date (not in every PR). A shard below its threshold gets a follow-up PR with tests, a
+  revert only for a real defect. Thresholds only go up (a ratchet).
 - Two-stage PR CI (owner 2026-11-23, [docs/qa/ci-and-gates.md](qa/ci-and-gates.md) 2.14): a push to a ready PR runs the quick
   stage (builds, net10.0 tests of the changed areas, about 5 min); the full matrix runs only while the PR has the label
   `full-ci`, which the coordinator sets when the PR is otherwise ready to merge (like `bugfix`). The merge rule: the status
-  `full-ci` green on the final head (it covers `tier-rule`, `new-tests-on-base` and `determinism`). A "GATE ON MASTER" warning
-  of the mutation workflow means: dispatch that shard's full run on master after the merge (the job is green, the threshold
-  unchecked). After setting `mutation`, re-run the PR's latest mutation run. Set `bugfix` before `full-ci` when known (setting
+  `full-ci` green on the final head (it covers `tier-rule`, `new-tests-on-base` and `determinism`). Set `bugfix` before `full-ci` when known (setting
   it later re-runs the full matrix; other labels start nothing), push fixes in one
-  push (each push of a `full-ci` PR is a full run). Master CI runs batched every 2 hours (skipped when only Markdown that no
+  push (each push of a `full-ci` PR is a full run). The coordinator sets `full-ci` only after `quick` is green and the
+  review is done (exception: the fix of a blocking flake). Before a merge, the coordinator (its merge script, outside the repository) compares the master the last
+  `full-ci` run was based on with current master: when master has gained library changes in the same `tools/ci_scope.py`
+  areas since, `full-ci` is run again (label removed and re-added) before the merge (owner 2026-12-03). Master CI runs batched every 2 hours (skipped when only Markdown that no
   test reads changed; tools-only batches skip the library suites); a red batch is narrowed down to one merge with
   `tools/master_bisect.py` (locally, no runner minutes) before anything is reverted.
-- Stryker runs locally once per shard, to set its threshold; after that the CI mutation run is the gate (on the PR for exact
-  code, on master otherwise). Since #230 a PR's run is incremental (only the mutants of the changed lines, the rest from the
-  baseline of the last full run, [tests/mutation/README.md](../tests/mutation/README.md)); a shard without a cached baseline
-  is not run on the PR (its gate is the dispatched full run on master), so merge master into a PR before marking it ready. A new push cancels a running mutation run: while one runs on your
-  PR, collect fixes and push once, and merge master only when needed (a conflict,
-  or once before ready), not after every merge on master. Hand mutants of generators and rules stay (fast and
-  targeted).
-- Gate-change label (owner 2026-11-17): a PR that the gate-change check flags (it changes a file of `tools/gate_files.txt`:
-  workflows, thresholds, allow lists, CI scripts, the rules) needs the label `gate-change` before the merge
-  ([QA.md](QA.md) 2.8a). Who sets it (owner 2026-11-17): the coordinator, after its own review of the gate-file diff,
-  for a change that keeps or tightens the checks (new tests in filters or projects, a `#pragma` for the obsolete warning
-  CS0618 in a tool or test, a new CI test, a threshold raised), logged with the PR and the gate file; the owner for a
-  change that loosens a check (a threshold lowered, a new allow-list, `SLOW_BACKLOG.txt` or suppression entry, any other
-  warning disabled, a CI job or test removed or disabled, a trigger narrowed) or changes the gate check itself
-  (`tools/gate_files.txt`, `tools/gate_check.py`, `gate-change.yml`) or the rules (`CLAUDE.md`, `AGENTS.md`, this file,
-  `docs/REVIEW_CHECKLIST.md`). In doubt: the owner. Workers never set it. A push after the coordinator's label gets a
-  fresh review of the gate-file diff before the merge; if it loosens a check, the coordinator removes the label and asks
-  the owner.
-- The coordinator's check-in interval follows the CI time (hours for mutation runs, not minutes). Workers report in
+- net48 and coverage (owner 2026-12-03, 30-day audit: the net48 jobs were 2,128 of 3,930 `ci.yml` runner hours a month for one
+  real defect; [qa/ci-and-gates.md](qa/ci-and-gates.md) 2.16): on a PR the full stage runs one net48 job, `netstandard`, with
+  the net48 build, the tests of the changed areas and a fixed platform set (`tools/ci_scope.py --net48 pr`); the full net48
+  suite runs on master (batched), manual runs and tags. A new test that may differ on .NET Framework (number formatting, an API
+  that net48 lacks, libm) runs on net48 on its own PR anyway (a changed test class is in the changed areas); a test of
+  platform behaviour that other PRs can break gets its class into `NET48_PLATFORM_PREFIXES`. A net48-only red batch is bisected
+  like any other. `coverage.yml` runs weekly (Mondays); its
+  uncovered lines are follow-up work for the area's next PR.
+- A new shard's thresholds come from its first milestone run on master (no local Stryker run per PR). A push to a PR with
+  the label `mutation` cancels its running mutation run: collect fixes and push once. Hand mutants of generators and rules
+  stay (fast and targeted).
+- Gate files (owner 2026-11-17, label retired 2026-12-05): a PR that changes a file of `tools/gate_files.txt` (workflows,
+  thresholds, allow lists, CI scripts, the rules) gets checklist class 13 in its review ([QA.md](QA.md) 2.8a). The review
+  says whether the change keeps, tightens or loosens a check. The coordinator merges a keep or a tightening (new tests in filters or
+  projects, a new CI test, a threshold raised); a loosening (a threshold lowered, a new allow-list, `SLOW_BACKLOG.txt` or
+  suppression entry, a warning disabled, a CI job or test removed or disabled, a trigger narrowed) and a change of the rules
+  (`CLAUDE.md`, `AGENTS.md`, this file, `docs/REVIEW_CHECKLIST.md`) go to the owner first. In doubt: the owner.
+- The coordinator's check-in interval follows the CI time (the length of the run it waits for, not minutes). Workers report in
   one line, and sessions are archived when their PRs are merged.
 - Messages (owner 2026-11-08): sessions write to the coordinator only for results, decisions needed or blockers, not
   for progress; several items go in one message. A session with nothing to do while its PRs wait pauses (no
   check-ins, no polling) until the coordinator messages it.
-- Merge queues behind the mutation gate (owner 2026-11-08): when several ready PRs touch the same shards, one
-  integration branch from master merges them all and gets one mutation run for the affected shards; if it is green,
-  one PR from the integration branch merges into master (owner 2026-11-08: so master gets exactly the tree the gate
-  tested, including any conflict resolutions; the queued PRs then show as merged). Survivors are attributed by line
-  to the PR that changed it. A gate
-  whose new thresholds come from a run on exactly the PR's code may be decided on that run without a rerun after a
-  thresholds-only commit (#403).
 - Near the usage limit, finish running work only and start nothing new.
 - Medium sessions on a mid-size model (Sonnet, owner 2026-11-08) take bounded, well-specified tasks (benchmark
   classes, gates, small fixes). They escalate hard or risky decisions (correctness arguments, error bounds, licences,
@@ -282,9 +273,6 @@ from secret tests, which a public repository cannot keep.
       reviews on the large model.
     - Reviews: the first review is a fresh agent on the full diff; re-reviews of fixes resume that reviewer with the
       delta only.
-    - Mutation gate: no push while a full mutation run is in flight on the PR (it cancels it); queued PRs on the same
-      shards share one combined gate; a thresholds-only commit is gated on the run that measured the same code
-      (see the merge-queue rule above).
     - Waiting is free, polling is not: sessions with nothing on the critical path pause until messaged; check-ins
       follow the length of the run they wait for; the coordinator ignores events about superseded PR heads.
     - Before building: an upper bound or a small probe decides whether the work is worth it ("not worth it now" is a

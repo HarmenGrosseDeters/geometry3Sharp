@@ -1100,6 +1100,23 @@ namespace geometry3Sharp.Tests
             for (int v = 0; v < qr.Result.VertexCount; ++v) Assert.True(qr.Result.GetVertex(v).IsFinite);
         }
 
+        // scenario S4 (#1786): union of two spheres -> CrossField -> QuadRemesher with the field given (edges well below the target)
+        [Fact]
+        public void QuadRemeshExample_CrossFieldThenQuads_IsAClosedQuadMesh()
+        {
+            QuadRemesher qr = QuadRemeshExample.CrossFieldThenQuads(out CrossField field);
+            Assert.NotNull(qr);
+            Assert.Equal(CrossFieldStatus.Success, field.Status);
+            Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(qr.Mesh));
+            Assert.Equal(QuadRemeshStatus.Success, qr.Status);
+            PolyMeshMetrics metrics = PolyMeshMetrics.Compute(qr.Result);
+            Assert.True(metrics.IsManifold);
+            Assert.Equal(0, metrics.BoundaryVertices);
+            Assert.Equal(2, metrics.EulerCharacteristic);
+            Assert.True(metrics.QuadFraction > 0.75);
+            for (int v = 0; v < qr.Result.VertexCount; ++v) Assert.True(qr.Result.GetVertex(v).IsFinite);
+        }
+
         [Fact]
         public void ProfileToSolidExample_MeshesExtrudesCutsAndImproves()
         {
@@ -1462,6 +1479,28 @@ namespace geometry3Sharp.Tests
             Assert.True(occ.RoundingClean);
             Assert.Equal(7, occ.MaterialIds.Length);
             Assert.Equal(7, occ.OccupancyMaskOfMaterial.Count);
+        }
+
+        [Fact]
+        public void ToleranceBandBooleanExample_ComputesCleanEnclosuresAndMeshes()
+        {
+            ToleranceBandBoolean explicitOp = ToleranceBandBooleanExample.EvaluateWithExplicitEnvelopes(0.1);
+            Assert.Equal(ToleranceBandStatus.Success, explicitOp.Status);
+            Assert.True(explicitOp.RoundingClean);
+            Assert.True(explicitOp.CertainMesh.IsClosed() && explicitOp.CertainMesh.TriangleCount > 0);
+            Assert.True(explicitOp.PossibleMesh.IsClosed() && explicitOp.PossibleMesh.TriangleCount > 0);
+            Assert.True(explicitOp.UncertainBandMesh.IsClosed() && explicitOp.UncertainBandMesh.TriangleCount > 0);
+            Assert.True(explicitOp.CertainVolume.Hi <= explicitOp.PossibleVolume.Lo);
+            Assert.Equal(explicitOp.CertainVolume.Lo, explicitOp.VolumeInterval.Lo);
+            Assert.Equal(explicitOp.PossibleVolume.Hi, explicitOp.VolumeInterval.Hi);
+
+            ToleranceBandBoolean nomOp = ToleranceBandBooleanExample.EvaluateDifferenceFromNominal(0.1);
+            Assert.Equal(ToleranceBandStatus.Success, nomOp.Status);
+            Assert.True(nomOp.RoundingClean);
+            Assert.True(nomOp.CertainMesh.IsClosed() && nomOp.CertainMesh.TriangleCount > 0);
+            Assert.True(nomOp.PossibleMesh.IsClosed() && nomOp.PossibleMesh.TriangleCount > 0);
+            // Nominal (8*8 - 4*4) * 6 = 288 must lie strictly inside VolumeInterval.
+            Assert.True(nomOp.VolumeInterval.Lo < 288.0 && nomOp.VolumeInterval.Hi > 288.0);
         }
     }
 }

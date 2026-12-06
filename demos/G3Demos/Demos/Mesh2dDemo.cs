@@ -10,7 +10,7 @@ namespace G3Demos.Demos
     /// </summary>
     public sealed class Mesh2dParams
     {
-        public string Mode = "quality-holes";   // quality-holes | quality-gear | quality-channel | clipper-ops
+        public string Mode = "quality-holes";   // quality-holes | quality-gear | quality-channel | quality-norway | clipper-ops
         public double MinAngle = 25;            // QualityMesh2 min angle (degrees)
         public double MaxArea = 0.25;           // QualityMesh2 max triangle area
         public double OffsetDistance = 0.12;    // clipper-ops: polygon offset setback
@@ -84,12 +84,14 @@ namespace G3Demos.Demos
             long qms = sw.ElapsedMilliseconds;
 
             double minAngleFound = double.NaN;
-            int tris = 0, verts = 0;
+            int tris = 0, verts = 0, inputAngleExempted = 0, unexplainedBelow = 0;
             DMesh3 m3 = null;
             if (qr.Status == Triangulation2Status.Success && qr.Mesh != null) {
                 m3 = qr.Mesh.ToDMesh3(labelsAsGroups: true);
                 tris = m3.TriangleCount;
                 verts = m3.VertexCount;
+                inputAngleExempted = qr.Mesh.InputAngleExemptedTriangles.Count;
+                unexplainedBelow = Math.Max(0, qr.Mesh.BadTriangles.Count - inputAngleExempted);
                 minAngleFound = 180;
                 foreach (int tid in m3.TriangleIndices()) {
                     Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
@@ -108,13 +110,19 @@ namespace G3Demos.Demos
             if (constraintSegs.Count > 0)
                 res.Meshes.Add(RenderMesh.Segments(constraintSegs, "#e11d48"));
 
+            RowState angleState = qr.Status != Triangulation2Status.Success ? RowState.Bad
+                : double.IsNaN(minAngleFound) || minAngleFound >= p.MinAngle - 0.5 ? RowState.Good
+                : qr.Mesh.SteinerLimitReached || unexplainedBelow > 0 ? RowState.Bad : RowState.Warn;
             res.Groups.Add(new StatusGroup($"QualityMesh2 ({desc})")
                 .Check("Status == Success", qr.Status == Triangulation2Status.Success, "Success", qr.Status.ToString())
                 .Add("triangles / vertices", $"{tris} / {verts}")
                 .Add("Steiner points inserted", Math.Max(0, verts - meshIn.Points.Count).ToString())
                 .Add("min triangle angle",
                     double.IsNaN(minAngleFound) ? "-" : $"{minAngleFound:F2} deg (target >= {p.MinAngle:F0})",
-                    double.IsNaN(minAngleFound) ? RowState.Bad : minAngleFound >= p.MinAngle - 0.5 ? RowState.Good : RowState.Warn)
+                    angleState)
+                .Add("below-target triangles",
+                    qr.Mesh == null ? "-" : $"{qr.Mesh.BadTriangles.Count} below; {inputAngleExempted} input-angle exempted",
+                    qr.Mesh == null ? RowState.Bad : qr.Mesh.BadTriangles.Count == inputAngleExempted && !qr.Mesh.SteinerLimitReached ? RowState.Good : RowState.Warn)
                 .Add("time", $"{qms} ms"));
 
             res.InputHash = $"m2d:{p.Mode}:{p.MinAngle:F1}:{p.MaxArea:F3}";
@@ -122,7 +130,7 @@ namespace G3Demos.Demos
             res.Headline = qr.Status == Triangulation2Status.Success
                 ? $"QualityMesh2: {tris} tris, {verts} verts, min angle {minAngleFound:F1} deg, {qms} ms"
                 : $"QualityMesh2 failed: {qr.Status}";
-            res.HeadlineState = qr.Status == Triangulation2Status.Success ? RowState.Good : RowState.Bad;
+            res.HeadlineState = qr.Status == Triangulation2Status.Success ? angleState : RowState.Bad;
             return res;
         }
 
@@ -130,6 +138,18 @@ namespace G3Demos.Demos
         {
             var inp = new ConstrainedMesh2Input();
             segs = new List<(Vector3d, Vector3d)>();
+            if (mode == "quality-norway") {
+                desc = "Natural Earth northern Norway island coastline";
+                Vector2d[] coast = NorwayCoast.Outline();
+                var ring = new List<int>(coast.Length);
+                foreach (Vector2d point in coast) {
+                    ring.Add(inp.Points.Count);
+                    inp.Points.Add(point);
+                }
+                inp.Rings.Add(new Mesh2Ring(ring.ToArray()));
+                AddRingSegments(inp.Points, ring, segs);
+                return inp;
+            }
             if (mode == "quality-gear") {
                 desc = "10-tooth gear profile with bore";
                 int teeth = 10;

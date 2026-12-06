@@ -155,8 +155,8 @@ rounds; on 200k (`p/area-130000`) at 20 / 30 / 33°: 163 886 / 168 361 / 169 157
 163 558 / 167 987 / 168 695 in 37 / 39 / 71 s before. On the 56 default cases of the `angles` benchmark nothing changes.
 Measured and not built (#1990): a frontier across rounds (only vertices whose neighbourhood changed are tried again) gives the same
 results but no gain, since the smoothing moves about 70 % of the vertices in every round. The idle rule is a stopping rule: each
-round still visits every vertex, and a run that keeps removing one in a thousand Steiner vertices per round can use all
-`CoarseningRounds`; scaled linearly, about 500k triangles would pass 20 s again.
+round still visits every vertex, so the theoretical cost remains linear in the mesh per round. A run stopped by the Steiner limit
+does not enter coarsening. A caller that raises that limit can still choose `CoarseningLocalSmoothing` for the lower-work frontier.
 
 **Opt-in `CoarseningLocalSmoothing` (2026-12-01, #1990).** After the first round the smoothing moves only vertices near the
 removals and (2,1) moves, and each pass tries only the vertices whose neighbourhood changed since it last tried them (one flag per
@@ -181,6 +181,50 @@ triangles; on small meshes 2 % more triangles and no gain in time.
 The default is unchanged. Not on the snap grid (its pixel checks reach beyond a vertex's neighbourhood; the option is ignored
 there). A default change would be an owner decision with corpus and Herne numbers.
 Refinement never runs again after a coarsening step, so termination is that of refinement plus a bounded number of passes.
+
+**Issue #1990 recheck (2026-12-05).** The original 200k regression no longer reproduces after the idle rule (#2019) and the
+local frontier (#2059, #2132). Current master, Release net10.0, one run:
+
+```text
+dotnet run --project benchmarks\Meshing2Benchmark -c Release -f net10.0 --no-restore -- angles --no-oracle --repeats 1 --seconds 300 --angles 20,30,33 --cases p/area-130000 --coarsen 100
+```
+
+The global path took 7,518 / 7,669 / 7,408 ms at 20 / 30 / 33 degrees and produced the same 163,886 / 168,361 / 169,157 triangles
+already pinned in the design note, so it is below the 20 s rule and preserves the output. Raw output:
+`benchmarks/Meshing2Benchmark/perf/angles-coarsen-recheck-2026-12-05-net10.txt`. #1990 therefore closes after its GitHub
+bookkeeping is updated; its remaining choices (local smoothing by default and a further work cap for caller-raised Steiner limits)
+are optional feature work, not defects in the current default path.
+
+**Default-path recheck (2026-12-05).** The complete non-slow catalogue through `angles --cases all` (252 pairs at
+20 / 25 / 30 / 33°) was compared with 10 coarsening rounds. Coarsening produced no row with more triangles and lowered
+1,077,184 triangles to 944,088 (0.876×), but total mesher time rose from 5,487 to 12,374 ms (2.255×). It therefore fails the
+repository's 10 % time rule for making an opt-in behaviour the default. Keep `CoarseningRounds = 0`; the public corpus and
+Herne decisions remain optional product work, not a reason to change the API default. Raw output and commands:
+`benchmarks/Meshing2Benchmark/perf/angles-coarsen-default-recheck-2026-12-05-net10.txt`.
+
+**Speculative parallel coarsening passes (2026-12-05, `CoarseningMaxThreads`).** Profiling on `water-huge3` and `issue44`
+showed the (2,1) move taking 60–65 % of coarsening time with a 2 % success rate; evaluation of all three passes (removal, (2,1)
+move, ODT smoothing) is read-only on the triangulation. From 4 000 Steiner vertices on (not on the snap grid), `SpecPass` evaluates
+blocks of 256 vertices in parallel on a `WorkerTeam` with per-worker scratch (`DelaunayKernel2.PrepareDeletion` / `CommitDeletion`,
+`EvaluateSift`, `OdtEvaluate`) and commits serially in the serial order. Every commit marks the vertices of its touched triangles
+and their edge-adjacent triangles (`SpecMarkNear`); any later try in the same block whose read set contains a marked vertex is
+re-evaluated serially, keeping the output bit-identical to serial for every thread count. Measured on a 2-core net10.0 VM (raw:
+`benchmarks/Meshing2Benchmark/perf/coarsen-parallel-2026-12-05-net10.txt`):
+
+| case | serial (1 thread) | parallel (2 threads) | speedup | triangles |
+|---|---:|---:|---:|---:|
+| `p/area-130000` (200k), 20 / 30 / 33° | 13 174 / 13 139 / 13 834 ms | 9 414 / 9 652 / 10 195 ms | 1.36–1.40× | 163 886 / 168 361 / 169 157 (identical) |
+| `p/area-130000` + `CoarseningLocalSmoothing` | 7 394 / 7 699 / 8 551 ms | 6 088 / 6 352 / 7 033 ms | 1.21–1.22× | 165 226 / 169 571 / 170 291 (identical) |
+| `earcut/water-huge3` M3@30 (full corpus run) | 2 942 ms | 2 092 ms | 1.41× | 57 359 (identical) |
+| `delaunator/issue44` M3@30 (full corpus run) | 1 576 ms | 1 142 ms | 1.38× | 21 338 (identical) |
+| `earcut/touching-holes6` M3@30 (full corpus run) | 685 ms | 540 ms | 1.27× | 11 968 (identical) |
+| full corpus M3@20,30 (166 common runs, 0 mismatches) | 28 167 ms | 25 975 ms | 1.08× (1.20× excl. `debug2`) | 959 603 (identical) |
+
+GC pause measurement (`corpus --gc` on `water-huge3` M3@30): coarsening allocates 11.0 MiB serial / 11.8 MiB parallel (0–1 GC
+collections, 0.0–16.0 ms pause, 0.0–0.7 % of coarsening wall time global; up to 16.9 ms / 1.0 % with `--coarsen-local`;
+0 collections / 0.0 ms on `issue44` and `touching-holes6`).
+Switching `DOTNET_gcServer=1`, `DOTNET_gcConcurrent=0`, or `DOTNET_GCgen0size=4000000` eliminates the single pause but changes
+wall time by less than measurement noise; GC is not a bottleneck. Many-core (4–8+ threads) scaling awaits owner-runner runs.
 
 **Results** (100 rounds; `benchmarks/Meshing2Benchmark/perf/angles-coarsen-2026-11-30-net10.txt`, every run judged ok, both modes):
 

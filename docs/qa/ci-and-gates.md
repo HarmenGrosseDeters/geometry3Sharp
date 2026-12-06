@@ -9,41 +9,23 @@ Back to [QA Hub](README.md) · [docs/QA.md](../QA.md)
 This is in place since #92: pack validates the public API against 1.0.324. Accepted breaks are listed in
 `CompatibilitySuppressions.xml`, and changed results in [UPSTREAM_CHANGES.md](../UPSTREAM_CHANGES.md).
 
-## 2.8a Gate-change check (owner 2026-11-17)
+## 2.8a Gate files (owner 2026-11-17; label and workflow retired 2026-12-05)
 
-A change must not modify the checks that judge it. `.github/workflows/gate-change.yml` (`pull_request_target`, so it runs
-from the base branch and never checks out or runs PR code; token `contents: read`, `pull-requests: read`) lists the PR's
-changed files through the REST API (`filename` and `previous_filename`, so a rename out of a gate path counts) and the live
-labels, reads the gate list `tools/gate_files.txt` from the base branch and applies it with `tools/gate_check.py` (unit tests:
-`tools/test_gate_check.py`, in the `linux` job and at the start of the workflow). A PR that changes a gate file fails
-unless it carries the label `gate-change` (in enforce mode, see below). The list holds globs with a reason each: the
-workflows, the analyzers and their lists (`BannedSymbols.txt`, `DeterministicApis.txt`, `core/ExactCodeAllowList.cs`,
-`.editorconfig`, `CompatibilitySuppressions.xml`), the time-rule inputs (`SLOW_BACKLOG.txt`, `tools/*.py`), the
-mutation configs, thresholds and test filters, the golden rows and ratchet limits of the 2D mesher, the design notes
-that tests check against generators, the rules (`CLAUDE.md`, `AGENTS.md`, `docs/AGENT_WORKFLOW.md`,
-`docs/REVIEW_CHECKLIST.md`) and the list and script themselves. A new gate input (a threshold, allow list or baseline
-file) is added to the list in the PR that introduces it.
+A change must not loosen the checks that judge it unnoticed. `tools/gate_files.txt` lists the gate files, one glob with a reason
+each: the workflows, the analyzers and their lists (`BannedSymbols.txt`, `DeterministicApis.txt`, `core/ExactCodeAllowList.cs`,
+`.editorconfig`, `CompatibilitySuppressions.xml`), the time-rule inputs (`SLOW_BACKLOG.txt`, `tools/*.py`), the mutation configs,
+thresholds and test filters, the golden rows and ratchet limits of the 2D mesher, the design notes that tests check against
+generators, the rules (`CLAUDE.md`, `AGENTS.md`, `docs/AGENT_WORKFLOW.md`, `docs/REVIEW_CHECKLIST.md`) and the list itself. A
+new gate input (a threshold, allow list or baseline file) is added to the list in the PR that introduces it.
 
-The check runs on `opened`, `synchronize`, `reopened` and `ready_for_review`, and on `labeled` / `unlabeled` only for the label
-`gate-change` (the only label its verdict reads); other label events skip the job without a runner and run in their own
-concurrency group, so they cannot cancel a judgement under way.
+The review applies it: `tools/review_triggers.py` names the checklist class 13 "Gate files" for a diff that changes one of
+them (glob rules and tests: `tools/gate_check.py`, `tools/test_gate_check.py`, run in the `linux` job). The review says whether
+the change keeps, tightens or loosens a check; a loosening, or a change of the rules, is the owner's decision before the merge.
 
-Who sets the label (owner 2026-11-17): the coordinator, after reviewing the gate-file diff, for a change that keeps or
-tightens the checks (tests added to filters or projects, a `#pragma` for the obsolete warning CS0618 in a tool or test, a new
-CI test, a threshold raised), and logs it with the PR and the gate file; the owner for a change that loosens a check (a
-threshold lowered, a new allow-list, `SLOW_BACKLOG.txt` or suppression entry, any other warning disabled, a job or test removed
-or disabled, a trigger narrowed) or changes the gate check itself (list, script, workflow) or the rules; in doubt, the owner.
-Workers never set it. A push after the coordinator's label gets a fresh review of the gate-file diff before the merge; if it
-loosens a check, the label is removed and the owner decides ([AGENT_WORKFLOW.md](../AGENT_WORKFLOW.md) section 8).
-
-Limits of the label (a social rule, not a technical one): it approves the PR, not a diff, so it is set after the last
-push (a later push keeps it, hence the fresh review above); and nothing checks who set it (branch protection and the repository's permissions do). A broken
-`gate_files.txt` or a failing `test_gate_check.py` fails the job (a broken list must not pass silently; the unit-test step only
-in enforce mode). A PR against another base branch is judged by that branch's workflow and list.
-
-Observe mode is the current state: the job reports (step summary, one warning annotation per file) and passes. The owner
-switches to enforce mode with the repository variable `GATE_CHANGE_ENFORCE=1`; no PR is needed. A PR with 3000 or more changed
-files (the REST list is cut there) counts as a gate change. The workflow itself takes effect only once it is on master.
+History: from 2026-11-17 a `pull_request_target` workflow (`gate-change.yml`, observe mode) flagged such PRs and asked for the
+label `gate-change`. GitHub blocks `pull_request_target` by default in public repositories since 2026-12-02, so the workflow
+failed at startup on every PR from then on. The owner retired the workflow and the label on 2026-12-05: in 140 labelled PRs
+it caught nothing the review did not, and the label cost a step and often a full-CI re-run per PR.
 
 ## 2.12 Scheduled runs: dispatch path and guard (2026-11-13)
 
@@ -51,12 +33,12 @@ GitHub's `schedule` event is unreliable here. Diagnosis from the Actions run lis
 not queued late (`created_at` = `run_started_at`; the runner wait was 3 s to 47 min): `nightly.yml` (cron 02:23 UTC) created
 09:36 and 09:57 (+7 h 13 / +7 h 34), `coverage.yml` (03:41) created 11:48 (+8 h 07) and none at all for 2026-11-11,
 `mutation.yml` (Monday 03:23) created 11:25 and 11:48 (+8 h). Runner priorities or other cron times do not help against that. So
-`nightly.yml` and `coverage.yml` have two starters and run once a day (`mutation.yml` has the cron lines only since 2026-11-16, see below):
+`nightly.yml` and `coverage.yml` have two starters and run once on their day (`coverage.yml` weekly since 2026-12-03, section 2.16; `mutation.yml` has the cron lines only since 2026-11-16, see below):
 
 | Workflow | Dispatch (UTC, by the coordinator's scheduled tasks) | Inputs | Cron line (fallback, GitHub runs it late) |
 |---|---|---|---|
 | `nightly.yml` | 02:30 | none | `23 2 * * *` |
-| `coverage.yml` | 03:45 (after the nightly) | none (a `ref` makes it a custom run) | `41 3 * * *` |
+| `coverage.yml` | Mondays 03:45 (the coordinator's scheduled task, weekly since 2026-12-03; it skips when the runner queue is busy) | none (a `ref` makes it a custom run) | `41 3 * * 1` (Mondays, weekly since 2026-12-03) |
 | `mutation.yml` | none since 2026-11-16 (the dispatch tasks were disabled when #958 moved the schedule into the cron lines) | `shards=all` (manual dispatches only) | `17 19 * * 1-6` (nightly group: `boolean-*`, `arrangement-*`, `rounding-*`) and `17 19 * * 0` (weekly group: the other shards), see tests/mutation/README.md "3.0 process" |
 
 The dispatch is a `workflow_dispatch` on `master` (`actions_run_trigger run_workflow` with `ref: master` and the inputs above, or
@@ -189,7 +171,8 @@ Tools, benchmarks and docs the tests do not read build only; the add-on and the 
 The quick stage is a signal; it can miss a test, the full stage cannot.
 
 **Full stage**: `linux` (all net10.0 tests, the CLI and Clipper2 suites, pack, smoke tests, the benchmark and tool steps),
-`netstandard` / `netstandard-b` (net48 against netstandard2.0), `isolated`, `time-rule`, `tier-rule` (a job of `ci.yml` on every
+`netstandard` (net48 against netstandard2.0; on a PR one leg with the build, the changed areas and a platform set, on master the
+full suite as `netstandard` / `netstandard-b`, section 2.16), `windows-net10` (2.15), `isolated`, `time-rule`, `tier-rule` (a job of `ci.yml` on every
 full run; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
 in the PR's context: `new-tests-on-base.yml` always, `determinism.yml` when the PR changes what it runs, `tools/ci_scope.py`
 `DETERMINISM_PATHS`; neither has a `pull_request` trigger of its own any more). On a PR it runs only while the PR has the label
@@ -202,7 +185,7 @@ runner capacity rather than for a difference needs a re-run of the failed jobs.
 - The coordinator sets `full-ci` (like `bugfix`) when the PR is ready to merge. The `labeled` event starts the full stage on the
   current head; every later push while the label is on runs it again on the new head, so no removing and re-adding is needed.
 - Setting `bugfix` re-runs it (so `new-tests-on-base` then requires a failing test). Any other label (`mutation`,
-  `gate-change`, ...) starts a run in a concurrency group of its own whose jobs are all skipped: it cancels nothing and posts no
+  `documentation`, ...) starts a run in a concurrency group of its own whose jobs are all skipped: it cancels nothing and posts no
   status (the gate is the status, not the job checks; its skipped job checks stand next to the real ones of the same head).
   Still, set `bugfix` before `full-ci` when it is known, to save a full run. Removing a label starts nothing.
 - When the full stage runs, `quick` is skipped (the full stage covers it).
@@ -222,7 +205,7 @@ Limits of the gate (review of #1469):
   that is not re-tested on the PR ("require branches to be up to date" would close this at the cost of a full run per merge);
   the batched master run catches the combination.
 - A same-repository PR could post `full-ci` itself from a changed workflow or `tools/ci_scope.py`: such a PR changes gate files,
-  so it needs the label `gate-change` and the owner's review of exactly that.
+  so its review names checklist class 13 and the owner decides on exactly that (a review rule, not enforced by CI).
 - `.md` is matched case-sensitively, like GitHub's path filter: a `README.MD` is not Markdown for either, so it runs CI.
 - GitHub disables scheduled workflows of a repository after 60 days without activity; then the batched master run stops until
   it is re-enabled (Actions tab).
@@ -232,7 +215,7 @@ ruleset): "Require status checks to pass before merging" with the single require
 any). Remove the old job names (`linux`, `netstandard`, `netstandard-b`, `isolated`, `time-rule`) if they are required now: they
 are skipped on every push without the label, and a skipped check counts as passed. Not `quick` (a docs-only PR has none, and the
 full stage covers it), not `tier-rule`, `new-tests-on-base`, `determinism` (all in `full-ci` now). "Require branches to be up to
-date" stays off (it would re-run the full stage after every merge to master). `gate-change` stays as it is.
+date" stays off (it would re-run the full stage after every merge to master).
 
 **Batched master CI**: no run per merge. `ci.yml` runs on master every 2 hours (`schedule`, `41 */2 * * *` UTC) and on
 `workflow_dispatch`; tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
@@ -255,10 +238,6 @@ builds and no runner minutes, and names the first bad merge. A failure that show
 reproduced locally: make a branch at the middle merge, `gh workflow run ci.yml --ref <branch>`, and halve by hand (each step
 one full run). The bad merge gets a fix PR (with `bugfix`), a revert only for a real defect that cannot wait.
 
-**gate-change** runs on every `synchronize` and label event of every PR; a run is one short job (about 15 s, billed as a
-minute). A `paths` filter would make the check disappear for PRs without gate files (a required check would then wait forever)
-and an early exit inside the job saves seconds, not billed minutes, so it stays as it is.
-
 ## 2.15 The Windows net10.0 leg (owner 2026-11-27)
 
 `QuadRemesherCrossingTests` gear/18 failed in a local Windows net10.0 run and passed in CI (#1713). The Windows jobs of CI
@@ -275,6 +254,53 @@ over the whole net10.0 suite on Windows: about 30-40 min wall time, 60-80 billed
   have no test class of their own: the Quad* classes and PureQuadTests test them.
 - `full-ci-status` needs it: the merge gate `full-ci` is green only with `windows-net10` passed.
 - Budget: 5-8 min wall time, 10-16 billed minutes (Windows minutes count twice). The measured run is in the PR that added the job.
+
+## 2.16 Cost audit: net48 on pull requests, weekly coverage (owner 2026-12-03)
+
+A 30-day audit of the runner hours (owner 2026-12-03, after the mutation decision of the same day,
+[mutation-and-coverage.md](mutation-and-coverage.md) 2.2):
+
+- The Windows net48 jobs (`netstandard` and `netstandard-b`, the whole net48 suite on every full-stage PR run) cost 2,128 of
+  3,930 runner hours a month, 54 % of `ci.yml`.
+- They had 187 failed jobs and found one real library defect, a parallel race (#882).
+- Their real catches were mostly platform differences in a PR's own new tests (net48 number formatting, APIs missing on .NET
+  Framework, libm), plus flaky timing tests.
+- `coverage.yml` was red on every scheduled day: it lists the uncovered lines of merged PRs, which nobody cleared.
+
+**net48 on a pull request** (job `netstandard` of `ci.yml`, full stage, label `full-ci`): one leg instead of the a/b pair, check
+name `netstandard`. It builds the net48 test project (the missing APIs fail there) and runs `tools/ci_scope.py --net48 pr`:
+
+- the net48 tests of the changed areas, the same `--quick` selection as the job `quick` (one scope logic);
+- a fixed platform set, `NET48_PLATFORM_PREFIXES` (class-name prefixes, about 270 test methods; a prefix also matches test methods of that name in other classes, eg `Determinism_*`): formatting and locale
+  (`LocaleIndependence*`, `WriterCulture*`, `WriterFixedFormat*`, `WriterNonFinite*`, `SimpleQuadMeshObjCulture*`,
+  `TextWriterRoundTrip*`, `STLReaderDouble*`), libm and CoreMath (`CoreMath*`, `QuadPipelineCoreMath*`,
+  `TerrainSlopePlatformLibm*`, `SolidAnglePlatformIndependence*`, `ExactMeshBooleanTestsAntipodalLibmPerturbation*`), casts and
+  bit patterns (`SaturatingCast*`, `ExactPoint3ShardBits*`, `KernelPortableBranch*`), and determinism (`Determinism*`,
+  `ParallelOrderDeterminism*`, `ExactBooleanDeterminism*`);
+- without `Nightly` (Slow included, as in the rest of the full tier); then the Clipper2 net48 suite and the benchmark steps of
+  the former shard a.
+
+The analyzer tests (`ExactCodeAnalyzerTests`, `DeterminismScopeAnalyzerTests`, `DeterminismStage1ObligationTests`) are net10.0
+only (the test csproj), so `linux` runs them. One job, not two: the selection is minutes of tests, and a second Windows job would
+pay its setup and build again. `test_ci_scope.py` checks that every prefix names a class that net48 compiles. A filter longer than `MAX_WINDOWS_FILTER_CHARS` (30,000; the Windows command line holds 32,767) replaces the changed classes
+with the smoke set, in this job and in `windows-net10`; the full suites on master cover the rest.
+
+**On master** (the batched runs), `workflow_dispatch` and tags: the full net48 suite as before, in the shards `netstandard` (a)
+and `netstandard-b` (b), which `tools/master_batch.py` requires of a tested master run. The shard filters moved from the matrix of
+`ci.yml` to `tools/ci_scope.py` (`NET48_SHARD_A`, `--net48 a|b`), unchanged; b is generated as the complement of a, and
+`test_ci_scope.py` still checks it. A net48-only failure (another PR's tests, a hidden platform difference) now shows first in a
+master batch: narrow it down as in 2.14 ("A red batch").
+
+**Expected saving.** A full-stage PR run took a median of 29 min (`netstandard`) plus 37 min (`netstandard-b`) of Windows job
+time (20 sampled runs, 2026-11-24 to 12-03); `windows-net10`, a build plus a filtered set of the same kind, takes a median of
+4 min. The PR leg is estimated at 6-10 min, so about 55-60 of 66 minutes per full PR run, roughly 85 % of the PR share of the
+2,128 hours. The master share (about two batches a day) is unchanged. To be confirmed on the first PRs.
+
+**`coverage.yml` weekly**: the cron is `41 3 * * 1` (Mondays 03:41 UTC, 04:41 Berlin in winter, 05:41 in summer; not on the
+hour). The gate is unchanged (report and fail on the uncovered changed lines) over a week of changes: the base is the last
+evaluated master run (its `gate-result`, kept 90 days, found among the last 60 master runs), else the master of 7 days ago (it
+was 24 hours, which assumed the daily run). [mutation-and-coverage.md](mutation-and-coverage.md) 2.6. A coordinator task that
+dispatches `coverage.yml` daily (2.12) must move to Mondays as well; the schedule guard keeps one run per day, not per week.
 
 ## 3.1 Micro benchmarks with regression detection
 

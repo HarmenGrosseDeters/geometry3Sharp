@@ -517,6 +517,10 @@ namespace g3
         internal bool TryExactDouble(int id, out Vector3d d) { return exact_double(id, exact_ref(id), out d); }
         /// <summary> for tests: the exact point is stored in fixed width </summary>
         internal bool IsExactFixed(int id) { return exact_ref(id) > 0; }
+        /// <summary> exact storage reference of id (&gt; 0: 1-based index into FixedPoint, -1: BigInteger exactPoints) </summary>
+        internal int ExactRef(int id) { return exact_ref(id); }
+        /// <summary> fixed-width exact point by positive reference r from ExactRef </summary>
+        internal ref FixedPoint3 FixedPoint(int r) { return ref fixedPoints[r - 1]; }
         internal double ApproxError(int id) { return approxErr[id]; }
         internal Vector3d Approx(int id) { return approx[id]; }
 
@@ -1319,7 +1323,7 @@ namespace g3
             nextPoint = 0;
             canonical = null;
             triangleCount = 0;
-            triMesh = null; triTid = null; triCorners = null; triDegenerate = null; triPlanes = null; triTouch = null; RegionOf = null; flatMask = null; regionClipped = null;
+            triMesh = null; triTid = null; triCorners = null; triDegenerate = null; triPlanes = null; triTouch = null; RegionOf = null; flatMask = null; regionClipped = null; activeCoplanar = null;
             touchedPoints = null;
             planeRep = null;
             Culled = null;
@@ -1388,9 +1392,9 @@ namespace g3
                 }
             }
             int before = PointCount;
-            gParallel.ForRange(Triangles.Count, (ti) => {
+            gParallel.ForRange(Triangles.Count, () => new PrepareScratch(this), (ti, scratch) => {
                 if (Cancellation.IsCancellationRequested == false)
-                    prepare_triangle(ti);
+                    prepare_triangle(ti, scratch);
             });
             clock.Lap("merge.crossings");
             if (cancelled())
@@ -1417,9 +1421,9 @@ namespace g3
             var constraints = new List<long>[Triangles.Count];
             edgeLines = RecordEdgeLines ? new Dictionary<long, int[]>[Triangles.Count] : null;
             // (a culled triangle has no pairs, so it is not split: it stays one piece, which the output leaves out)
-            gParallel.ForRange(Triangles.Count, (ti) => {
+            gParallel.ForRange(Triangles.Count, () => new TriangulateScratch(this), (ti, scratch) => {
                 if (Cancellation.IsCancellationRequested == false && triangulated(Triangles[ti]))
-                    triangulate(ti, out pieces[ti], out constraints[ti]);
+                    triangulate(ti, scratch, out pieces[ti], out constraints[ti]);
             });
             touchedPoints = null;
             if (cancelled())
@@ -1729,14 +1733,15 @@ namespace g3
         /// approximations' absolute errors exceed their distances. Each coordinate is the exact difference x - o,
         /// rounded once (ExactPoint3.ToDouble: to nearest since #1410, a 64-bit truncated quotient before), so its error
         /// is below 2^-52 of its magnitude; o cancels exactly in both determinants, which are polynomials in the
-        /// differences of the points. Computed when a point first needs it; one instance per triangle and thread.
+        /// differences of the points. Computed when a point first needs it; one instance per worker thread, reset per triangle.
         /// </summary>
         internal sealed class LocalPoints
         {
             readonly ExactMeshArrangement arr;
-            readonly InputTriangle t;
-            readonly int i, j;
+            InputTriangle t;
+            int i, j;
             ExactPoint3 o;
+            bool hasOrigin;
             // (created when a point first needs its local coordinates: most triangles never ask)
             Dictionary<int, int> index;
             List<Vector3d> points;
@@ -1809,21 +1814,44 @@ namespace g3
             public LocalPoints(ExactMeshArrangement arr, InputTriangle t)
             {
                 this.arr = arr;
+                Reset(t);
+            }
+
+            internal LocalPoints(ExactMeshArrangement arr)
+            {
+                this.arr = arr;
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            internal void Reset(InputTriangle t)
+            {
                 this.t = t;
                 i = (t.Axis + 1) % 3; j = (t.Axis + 2) % 3;
+                hasOrigin = false;
+                Decided = 0;
+                Zeros = 0;
+                if (points != null) {
+                    points.Clear();
+                    index.Clear();
+                }
+                if (cuts != null)
+                    cuts.Clear();
             }
 
             /// <summary> the local coordinates of p (x, y, and the bound of their errors as z), false if not usable </summary>
             public bool Get(int p, out Vector3d l)
             {
                 int k;
-                if (index == null) {
-                    index = new Dictionary<int, int>();
-                    points = new List<Vector3d>();
+                if (hasOrigin == false) {
+                    if (index == null) {
+                        index = new Dictionary<int, int>();
+                        points = new List<Vector3d>();
+                    }
                     o = arr.Exact(t.Corners[0]);
                     // (an input point: an integer grid point)
                     if (o.W.IsOne == false)
                         throw new InvalidOperationException("ExactMeshArrangement: the first corner of a triangle is not a grid point");
+                    hasOrigin = true;
                 }
                 if (index.TryGetValue(p, out k) == false) {
                     ExactPoint3 x = arr.Exact(p);
@@ -2186,10 +2214,21 @@ namespace g3
         /// <summary> per mesh: box tree of its triangles (in the order of MeshTriangles), after Compute() (ExactMeshBoolean releases them after its classification) </summary>
         public TriangleBoxTree[] Trees;
 
+        /// <summary>
+        /// Stage 5 (4B-1, docs/design/COPLANAR_REGION_CLIPPING.md section 10): Region-Proxy 3D BVH + exact 2D coplanar walks
+        /// for non-coplanar proxy pair discovery (Commit 2; default false until verified). Requires RegionClipping and
+        /// SelfIntersections; falls back to the legacy path otherwise or when no certified proxy component exists.
+        /// </summary>
+        internal bool LinearCoplanarPairs = false;
+        /// <summary>True if the last Compute() used the Stage 5 proxy-BVH pair path (diagnostic for tests).</summary>
+        internal bool UsedLinearCoplanarPairs;
+
         [MethodImpl(JitHints.Optimize)]
         void find_intersections(PhaseClock clock)
         {
             checkPrefilter = CheckPrefilterOnThisThread;
+            UsedLinearCoplanarPairs = false;
+            activeCoplanar = null;
             // boxes of the exact input coordinates
             var boxes = new List<AxisAlignedBox3d>[Meshes.Count];
             var trees = Trees = new TriangleBoxTree[Meshes.Count];
@@ -2202,70 +2241,82 @@ namespace g3
             clock.Lap("intersections.trees");
             cull(boxes, trees);
             clock.Lap("intersections.cull");
-            // the pairs of meshes to intersect (their boxes overlap; with many meshes most pairs are far apart),
-            // in the order (ma, mb), mb >= ma (> ma without self-intersections)
-            var meshBoxes = new List<AxisAlignedBox3d>();
-            for (int mi = 0; mi < Meshes.Count; ++mi) {
-                AxisAlignedBox3d mb = AxisAlignedBox3d.Empty;
-                foreach (AxisAlignedBox3d b in boxes[mi])
-                    mb.Contain(b);
-                meshBoxes.Add(mb);
-            }
-            var meshTree = new TriangleBoxTree(meshBoxes);
-            var meshPairs = new List<Index2i>();
-            var near = new List<int>();
-            for (int ma = 0; ma < Meshes.Count; ++ma) {
-                if (boxes[ma].Count == 0)
-                    continue;
-                near.Clear();
-                meshTree.Query(meshBoxes[ma], (mb) => {
-                    if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false))
-                        near.Add(mb);
-                });
-                near.Sort();
-                foreach (int mb in near)
-                    meshPairs.Add(new Index2i(ma, mb));
-            }
-            // candidate pairs (boxes overlap, not separated by a plane, not only touching), in parallel per
-            // triangle of the first mesh of each pair of meshes; in batches of consecutive pairs, so that the
-            // per-triangle lists stay bounded with many overlapping meshes (the order is that of the pairs)
             var pairs = new List<long>();
             int self = 0;
-            for (int p0 = 0, p1 = 0; p0 < meshPairs.Count; p0 = p1) {
-                long size = 0;
-                p1 = p0;
-                while (p1 < meshPairs.Count && (p1 == p0 || size + MeshTriangles[meshPairs[p1].a].Count <= CandidateBatchSize))
-                    size += MeshTriangles[meshPairs[p1++].a].Count;
-                var offsets = new int[p1 - p0 + 1];
-                for (int p = p0; p < p1; ++p)
-                    offsets[p - p0 + 1] = offsets[p - p0] + MeshTriangles[meshPairs[p].a].Count;
-                var found = new List<long>[offsets[p1 - p0]];
-                gParallel.ForRange(found.Length, () => new List<int>(), (j, hits) => {
-                    int p = Array.BinarySearch(offsets, j);
-                    if (p < 0)      // (the offsets increase strictly: every pair has triangles of its first mesh)
-                        p = ~p - 1;
-                    int ma = meshPairs[p0 + p].a, mb = meshPairs[p0 + p].b, ka = j - offsets[p];
-                    int s = candidates(ma, ka, mb, boxes[ma][ka], trees[mb], hits, ref found[j]);
-                    if (s > 0)
-                        System.Threading.Interlocked.Add(ref self, s);
-                });
-                foreach (var list in found)
-                    if (list != null)
-                        pairs.AddRange(list);
+            bool[] extraNeeded = null;
+            List<Index2i> extraPoints = null;
+            int extraIntersecting = 0;
+            LinearCoplanarState linearState = null;
+            bool usedLinear = LinearCoplanarPairs && RegionClipping && SelfIntersections
+                && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraIntersecting, out linearState);
+            UsedLinearCoplanarPairs = usedLinear;
+            if (usedLinear == false) {
+                // the pairs of meshes to intersect (their boxes overlap; with many meshes most pairs are far apart),
+                // in the order (ma, mb), mb >= ma (> ma without self-intersections)
+                var meshBoxes = new List<AxisAlignedBox3d>();
+                for (int mi = 0; mi < Meshes.Count; ++mi) {
+                    AxisAlignedBox3d mb = AxisAlignedBox3d.Empty;
+                    foreach (AxisAlignedBox3d b in boxes[mi])
+                        mb.Contain(b);
+                    meshBoxes.Add(mb);
+                }
+                var meshTree = new TriangleBoxTree(meshBoxes);
+                var meshPairs = new List<Index2i>();
+                var near = new List<int>();
+                for (int ma = 0; ma < Meshes.Count; ++ma) {
+                    if (boxes[ma].Count == 0)
+                        continue;
+                    near.Clear();
+                    meshTree.Query(meshBoxes[ma], (mb) => {
+                        if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false))
+                            near.Add(mb);
+                    });
+                    near.Sort();
+                    foreach (int mb in near)
+                        meshPairs.Add(new Index2i(ma, mb));
+                }
+                // candidate pairs (boxes overlap, not separated by a plane, not only touching), in parallel per
+                // triangle of the first mesh of each pair of meshes; in batches of consecutive pairs, so that the
+                // per-triangle lists stay bounded with many overlapping meshes (the order is that of the pairs)
+                for (int p0 = 0, p1 = 0; p0 < meshPairs.Count; p0 = p1) {
+                    long size = 0;
+                    p1 = p0;
+                    while (p1 < meshPairs.Count && (p1 == p0 || size + MeshTriangles[meshPairs[p1].a].Count <= CandidateBatchSize))
+                        size += MeshTriangles[meshPairs[p1++].a].Count;
+                    var offsets = new int[p1 - p0 + 1];
+                    for (int p = p0; p < p1; ++p)
+                        offsets[p - p0 + 1] = offsets[p - p0] + MeshTriangles[meshPairs[p].a].Count;
+                    var found = new List<long>[offsets[p1 - p0]];
+                    gParallel.ForRange(found.Length, () => new List<int>(), (j, hits) => {
+                        int p = Array.BinarySearch(offsets, j);
+                        if (p < 0)      // (the offsets increase strictly: every pair has triangles of its first mesh)
+                            p = ~p - 1;
+                        int ma = meshPairs[p0 + p].a, mb = meshPairs[p0 + p].b, ka = j - offsets[p];
+                        int s = candidates(ma, ka, mb, boxes[ma][ka], trees[mb], hits, ref found[j]);
+                        if (s > 0)
+                            System.Threading.Interlocked.Add(ref self, s);
+                    });
+                    foreach (var list in found)
+                        if (list != null)
+                            pairs.AddRange(list);
+                }
+                if (SelfIntersections && SelfJoin)
+                    self += self_pairs(boxes, trees, pairs);
             }
-            if (SelfIntersections && SelfJoin)
-                self += self_pairs(boxes, trees, pairs);
             SelfIntersectingPairs += self;
             clock.Lap("intersections.pairs");
             // (cancelled: Compute stops after this phase, with no intersections)
             if (Cancellation.IsCancellationRequested)
                 return;
             // planes of the triangles involved (computed once, before the parallel use)
-            var needed = new bool[Triangles.Count];
+            var needed = extraNeeded ?? new bool[Triangles.Count];
             foreach (long pr in pairs) {
                 needed[(int)(pr >> 32)] = true;
                 needed[(int)(pr & 0xFFFFFFFF)] = true;
             }
+            if (extraPoints != null)
+                foreach (Index2i ep in extraPoints)
+                    needed[ep.a] = true;
             // and the same plane for triangles in one plane: candidates by a key from the plane's double
             // approximation (normalized by its largest normal component, rounded), then compared exactly with at most
             // MaxPlaneCandidates planes of the bucket. Equal planes whose keys round apart, or that are not among those
@@ -2293,10 +2344,14 @@ namespace g3
                 else if (reps.Count < MaxPlaneCandidates)
                     reps.Add(ti);
             }
+            if (linearState != null)
+                apply_active_plane_reps(linearState, rep);
             planeRep = rep;
-            if (RegionClipping)
+            if (RegionClipping) {
                 build_regions(needed);
-            else if (BuildRegions)
+                if (linearState != null)
+                    apply_certified_regions(linearState);
+            } else if (BuildRegions)
                 build_regions();
             clock.Lap("intersections.planes");
             // (cancelled: the pairs left are skipped; Compute stops after this phase)
@@ -2304,6 +2359,15 @@ namespace g3
                 if (Cancellation.IsCancellationRequested == false)
                     intersect((int)(pairs[k] >> 32), (int)(pairs[k] & 0xFFFFFFFF));
             });
+            if (Cancellation.IsCancellationRequested == false) {
+                if (extraPoints != null)
+                    foreach (Index2i ep in extraPoints)
+                        Triangles[ep.a].AddPoint(ep.b);
+                if (extraIntersecting != 0)
+                    IntersectingPairs += extraIntersecting;
+                if (linearState != null)
+                    run_active_coplanar_passes(linearState);
+            }
             clock.Lap("intersections.intersect");
             CandidatePairs = pairs.Count;
             if (KeepCandidatePairs)
@@ -2885,9 +2949,85 @@ namespace g3
 
 
 
+        // per-worker reusable scratch for prepare_triangle / prepare_touched (one instance per parallel worker)
+        readonly struct SegmentKey
+        {
+            public readonly int Lo, Hi;
+            public readonly Segment Seg;
+            public SegmentKey(int lo, int hi, Segment seg) { Lo = lo; Hi = hi; Seg = seg; }
+        }
+
+        sealed class SegmentKeyComparer : IComparer<SegmentKey>
+        {
+            readonly ExactMeshArrangement arr;
+            public SegmentKeyComparer(ExactMeshArrangement arr) { this.arr = arr; }
+            [MethodImpl(JitHints.Optimize)]
+            public int Compare(SegmentKey x, SegmentKey y)
+            {
+                int c = arr.ComparePoints(x.Lo, y.Lo);
+                if (c == 0) c = arr.ComparePoints(x.Hi, y.Hi);
+                return (c != 0) ? c : x.Seg.Line.CompareTo(y.Seg.Line);
+            }
+        }
+
+        sealed class PrepareScratch
+        {
+            public readonly BoxGrid2 Grid = new BoxGrid2();
+            public readonly HashSet<long> Seen = new HashSet<long>(EdgeKeyComparer.Instance);
+            public readonly List<SegmentKey> SegKeys = new List<SegmentKey>(32);
+            public readonly SegmentKeyComparer SegComparer;
+            public PrepareScratch(ExactMeshArrangement arr) { SegComparer = new SegmentKeyComparer(arr); }
+            public void ResetForNext()
+            {
+                Seen.Clear();
+                SegKeys.Clear();
+            }
+        }
+
+        sealed class AlongComparer : IComparer<int>
+        {
+            readonly ExactMeshArrangement arr;
+            public Direction Dir;
+            public AlongComparer(ExactMeshArrangement arr) { this.arr = arr; }
+            [MethodImpl(JitHints.Optimize)]
+            public int Compare(int a, int b) { return arr.compare_along(Dir, a, b); }
+        }
+
+        // per-worker reusable scratch for triangulate / triangulate_touched (one instance per parallel worker)
+        sealed class TriangulateScratch
+        {
+            readonly ExactMeshArrangement arr;
+            public readonly LocalPoints Local;
+            public readonly ExactTriangulation2 Tri = new ExactTriangulation2();
+            public readonly BoxGrid2 Grid = new BoxGrid2();
+            public readonly List<int> Candidates = new List<int>(32);
+            public readonly List<int> On = new List<int>(16);
+            public readonly AlongComparer Along;
+            public readonly Func<int, int, int, int> OrientDel;
+            public readonly Func<int, int, int, int, int> InCircleDel;
+            InputTriangle curT;
+
+            public TriangulateScratch(ExactMeshArrangement arr)
+            {
+                this.arr = arr;
+                Local = arr.LocalFilters ? new LocalPoints(arr) : null;
+                Along = new AlongComparer(arr);
+                OrientDel = (a, b, c) => this.arr.Orient(curT, a, b, c, Local);
+                InCircleDel = (a, b, c, d) => this.arr.InCircle(curT, a, b, c, d, Local);
+            }
+
+            public void BeginTriangle(InputTriangle t)
+            {
+                curT = t;
+                if (Local != null)
+                    Local.Reset(t);
+                Tri.Reset(t.Corners[0], t.Corners[1], t.Corners[2], OrientDel, InCircleDel);
+            }
+        }
+
         // points where the segments of t cross (only happens with three or more meshes, or self-intersections)
         [MethodImpl(JitHints.Optimize)]
-        void prepare_triangle(int ti)
+        void prepare_triangle(int ti, PrepareScratch scratch)
         {
             InputTriangle t = Triangles[ti];
             // (the coplanar triangles that it meets only at shared vertices or edges are added by the pair loop, in the order the
@@ -2896,14 +3036,14 @@ namespace g3
             if (t.Coplanar.Count > 1) t.Coplanar.Sort();
             if (t.Degenerate || (t.Segments.Count == 0 && t.Points.Count == 0))
                 return;
-            prepare_touched(ti, t);
+            prepare_touched(ti, t, scratch);
         }
 
-        // (a method of its own: the lambdas' closure is created when the method is entered, here only for the
-        // triangles that need it)
+        // (kept out of prepare_triangle so the hot untouched-triangle fast path stays small)
         [MethodImpl(JitHints.Optimize)]
-        void prepare_touched(int ti, InputTriangle t)
+        void prepare_touched(int ti, InputTriangle t, PrepareScratch scratch)
         {
+            scratch.ResetForNext();
             // coincident points of different constructions are merged
             var points = new HashSet<int>();
             foreach (int p in t.Points)
@@ -2935,16 +3075,22 @@ namespace g3
             // deterministic order (the pairs were intersected in parallel)
             // (only lists with elements: Sort also changes the version of an empty list, and the empty ones are
             // shared by all untouched triangles, which other threads enumerate)
-            if (t.Segments.Count > 1) t.Segments.Sort((x, y) => {
-                int xa = (ComparePoints(x.P, x.Q) <= 0) ? x.P : x.Q, xb = (xa == x.P) ? x.Q : x.P;
-                int ya = (ComparePoints(y.P, y.Q) <= 0) ? y.P : y.Q, yb = (ya == y.P) ? y.Q : y.P;
-                int c = ComparePoints(xa, ya);
-                if (c == 0) c = ComparePoints(xb, yb);
-                return (c != 0) ? c : x.Line.CompareTo(y.Line);
-            });
+            int segCount = t.Segments.Count;
+            if (segCount > 1) {
+                List<SegmentKey> segKeys = scratch.SegKeys;
+                for (int k = 0; k < segCount; ++k) {
+                    Segment s = t.Segments[k];
+                    int xa = (ComparePoints(s.P, s.Q) <= 0) ? s.P : s.Q;
+                    int xb = (xa == s.P) ? s.Q : s.P;
+                    segKeys.Add(new SegmentKey(xa, xb, s));
+                }
+                segKeys.Sort(scratch.SegComparer);
+                for (int k = 0; k < segCount; ++k)
+                    t.Segments[k] = segKeys[k].Seg;
+            }
             if (t.Coplanar.Count > 1) t.Coplanar.Sort();
             var unique = new List<Segment>();
-            var seen = new HashSet<long>(EdgeKeyComparer.Instance);
+            HashSet<long> seen = scratch.Seen;
             // (#1630: the lines of the segments that are dropped as duplicates, for the edge planes of the output edges)
             Dictionary<long, List<int>> aliases = (RecordEdgeLines && t.Coplanar.Count >= EdgeLinesMinCoplanar) ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
             foreach (Segment s in t.Segments) {
@@ -2965,20 +3111,13 @@ namespace g3
                 t.Points.Add(s.Q);
             }
             // pairs of segments whose boxes overlap (a grid of the boxes: a triangle can have thousands of segments)
-            var grid = new BoxGrid2(this, t, unique.Count);
-            foreach (Segment s in unique)
+            BoxGrid2 grid = scratch.Grid;
+            grid.Reset(this, t, unique.Count);
+            for (int k = 0; k < unique.Count; ++k) {
+                Segment s = unique[k];
                 grid.Add(s.P, s.Q);
-            grid.ForEachPair((i, j) => {
-                Segment a = unique[i], b = unique[j];
-                if (a.P == b.P || a.P == b.Q || a.Q == b.P || a.Q == b.Q)
-                    return;
-                int o1 = Orient(t, a.P, a.Q, b.P), o2 = Orient(t, a.P, a.Q, b.Q);
-                if (o1 * o2 >= 0) return;
-                int o3 = Orient(t, b.P, b.Q, a.P), o4 = Orient(t, b.P, b.Q, a.Q);
-                if (o3 * o4 >= 0) return;
-                t.Points.Add(PlanesPointImplicit(4 * ti, a.Line, b.Line));
-                System.Threading.Interlocked.Increment(ref SegmentCrossings);
-            });
+            }
+            grid.ForEachCrossing(t, ti, unique);
             if (ghosts != null)
                 foreach (Segment g in ghosts)
                     ghost_points(t, ti, g, grid, unique);
@@ -2987,9 +3126,23 @@ namespace g3
                 t.Points.Remove(t.Corners[k]);
         }
 
+        [MethodImpl(JitHints.Optimize)]
+        void test_segment_crossing(InputTriangle t, int ti, List<Segment> unique, int i, int j)
+        {
+            Segment a = unique[i], b = unique[j];
+            if (a.P == b.P || a.P == b.Q || a.Q == b.P || a.Q == b.Q)
+                return;
+            int o1 = Orient(t, a.P, a.Q, b.P), o2 = Orient(t, a.P, a.Q, b.Q);
+            if (o1 * o2 >= 0) return;
+            int o3 = Orient(t, b.P, b.Q, a.P), o4 = Orient(t, b.P, b.Q, a.Q);
+            if (o3 * o4 >= 0) return;
+            t.Points.Add(PlanesPointImplicit(4 * ti, a.Line, b.Line));
+            System.Threading.Interlocked.Increment(ref SegmentCrossings);
+        }
+
 
         [MethodImpl(JitHints.Optimize)]
-        void triangulate(int ti, out List<OutputTriangle> output, out List<long> constraints)
+        void triangulate(int ti, TriangulateScratch scratch, out List<OutputTriangle> output, out List<long> constraints)
         {
             output = null;
             constraints = null;
@@ -2997,12 +3150,12 @@ namespace g3
             // (untouched triangles are output as they are, by the caller)
             if (t.Degenerate || (t.Points.Count == 0 && t.Segments.Count == 0))
                 return;
-            triangulate_touched(ti, t, out output, out constraints);
+            triangulate_touched(ti, t, scratch, out output, out constraints);
         }
 
-        // (a method of its own, as prepare_touched)
+        // (kept out of triangulate so the hot untouched-triangle fast path stays small)
         [MethodImpl(JitHints.Optimize)]
-        void triangulate_touched(int ti, InputTriangle t, out List<OutputTriangle> output, out List<long> constraints)
+        void triangulate_touched(int ti, InputTriangle t, TriangulateScratch scratch, out List<OutputTriangle> output, out List<long> constraints)
         {
             constraints = null;
             // (the points from predict_pieces, released here)
@@ -3011,43 +3164,53 @@ namespace g3
                 pts = touched_points(t);
             else
                 touchedPoints[ti] = null;
-            output = new List<OutputTriangle>();
+            output = new List<OutputTriangle>(Math.Max(1, 2 * pts.Length + 1));
             if (pts.Length == 0 && t.Segments.Count == 0) {
                 output.Add(new OutputTriangle() { Mesh = t.Mesh, Source = ti, A = t.Corners[0], B = t.Corners[1], C = t.Corners[2] });
                 return;
             }
             constraints = new List<long>();
 
-            var local = LocalFilters ? new LocalPoints(this, t) : null;
-            var tri = new ExactTriangulation2(t.Corners[0], t.Corners[1], t.Corners[2],
-                (a, b, c) => Orient(t, a, b, c, local), (a, b, c, d) => InCircle(t, a, b, c, d, local), pts.Length);
+            scratch.BeginTriangle(t);
+            LocalPoints local = scratch.Local;
+            ExactTriangulation2 tri = scratch.Tri;
             int[] ordered = pts;
-            foreach (int p in ordered)
-                tri.InsertPoint(p);
-            tri.MakeDelaunay();
+            for (int k = 0; k < ordered.Length; ++k)
+                tri.InsertPoint(ordered[k]);
+            tri.EnsureDelaunay();
 
             // segments split at the points on them (the points whose boxes overlap the segment's, from a grid)
-            var grid = new BoxGrid2(this, t, ordered.Length);
-            foreach (int p in ordered)
-                grid.Add(p, p);
-            var candidates = new List<int>();
+            BoxGrid2 grid = scratch.Grid;
+            grid.Reset(this, t, ordered.Length);
+            for (int k = 0; k < ordered.Length; ++k)
+                grid.Add(ordered[k], ordered[k]);
+            List<int> candidates = scratch.Candidates;
+            List<int> on = scratch.On;
+            AlongComparer along = scratch.Along;
             Dictionary<long, List<int>> aliasLines = t.Aliases;
             t.Aliases = null;       // (read once, here: released with the triangulation)
             Dictionary<long, List<int>> edgePlanes = (RecordEdgeLines && t.Coplanar.Count >= EdgeLinesMinCoplanar) ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
             List<long> edgeKeys = edgePlanes != null ? new List<long>() : null;
-            foreach (Segment s in t.Segments) {
+            for (int si = 0; si < t.Segments.Count; ++si) {
+                Segment s = t.Segments[si];
                 Direction d = line_direction(t, PlaneOf(s.Line));
                 int sp = Canonical(s.P), sq = Canonical(s.Q);
-                var on = new List<int>() { sp, sq };
+                on.Clear();
+                on.Add(sp);
+                on.Add(sq);
                 candidates.Clear();
-                grid.Query(sp, sq, (k) => candidates.Add(ordered[k]));
+                grid.QueryInto(sp, sq, ordered, candidates);
                 candidates.Add(t.Corners[0]); candidates.Add(t.Corners[1]); candidates.Add(t.Corners[2]);
-                foreach (int r in candidates) {
+                for (int ci = 0; ci < candidates.Count; ++ci) {
+                    int r = candidates[ci];
                     if (r == sp || r == sq) continue;
                     if (Orient(t, sp, sq, r, local) == 0 && between(d, sp, sq, r))
                         on.Add(r);
                 }
-                on.Sort((a, b) => compare_along(d, a, b));
+                if (on.Count > 2) {
+                    along.Dir = d;
+                    on.Sort(along);
+                }
                 // (from the smaller end, by ComparePoints: d is the direction of the segment's line, and of segments with the
                 // same ends from different lines, eg the common edge of two coplanar triangles of the other mesh, whose edge
                 // planes point opposite ways, the one of the lower triangle index is kept. So the direction followed the
@@ -3067,14 +3230,18 @@ namespace g3
             if (edgePlanes != null && edgeKeys.Count > 0)
                 edgeLines[ti] = edge_planes_to_triangles(edgePlanes, edgeKeys);
             System.Threading.Interlocked.Add(ref CandidateTests, grid.Examined);
-            tri.MakeDelaunay();
+            tri.EnsureDelaunay();
             if (local != null) {
                 System.Threading.Interlocked.Add(ref LocalFilterDecided, local.Decided);
                 System.Threading.Interlocked.Add(ref LocalFilterPoints, local.Count);
                 System.Threading.Interlocked.Add(ref ConstructionZeros, local.Zeros);
             }
-            foreach (Index3i f in tri.Triangles())
-                output.Add(new OutputTriangle() { Mesh = t.Mesh, Source = ti, A = f.a, B = f.b, C = f.c });
+            int slots = tri.TriangleSlotCount;
+            for (int slot = 0; slot < slots; ++slot) {
+                Index3i f;
+                if (tri.TryGetTriangle(slot, out f))
+                    output.Add(new OutputTriangle() { Mesh = t.Mesh, Source = ti, A = f.a, B = f.b, C = f.c });
+            }
         }
 
 
@@ -3131,13 +3298,18 @@ namespace g3
         /// </summary>
         sealed class BoxGrid2
         {
-            readonly ExactMeshArrangement arr;
-            readonly int i, j, n0;
-            readonly Box2 bounds;
+            ExactMeshArrangement arr;
+            int i, j, n0;
+            Box2 bounds;
             int n;
             double cx, cy;
-            readonly List<Box2> boxes = new List<Box2>();
-            List<int>[] cells;
+            readonly List<Box2> boxes = new List<Box2>(16);
+            bool built;
+            // flat CSR storage for multi-cell grids (n > 1); unused when n == 1
+            int[] cellCount;
+            int[] cellStart;
+            int[] cellItems;
+            int[] itemRange;
             // an axis-aligned box in the projection: min x, min y, max x, max y (as the elements 0-3 of the arrays before)
             struct Box2
             {
@@ -3153,8 +3325,16 @@ namespace g3
             /// <summary> pairs of items (or of the query and an item) whose boxes were compared </summary>
             public long Examined;
 
+            public BoxGrid2() { }
+
             [MethodImpl(JitHints.Optimize)]
             public BoxGrid2(ExactMeshArrangement arr, InputTriangle t, int count)
+            {
+                Reset(arr, t, count);
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            public void Reset(ExactMeshArrangement arr, InputTriangle t, int count)
             {
                 this.arr = arr;
                 i = (t.Axis + 1) % 3; j = (t.Axis + 2) % 3;
@@ -3166,6 +3346,10 @@ namespace g3
                 }
                 bounds = b;
                 n0 = (count < 16) ? 1 : Math.Min(1024, (int)Math.Ceiling(Math.Sqrt(count)));
+                built = false;
+                n = 1;
+                Examined = 0;
+                boxes.Clear();
             }
 
             [MethodImpl(JitHints.Optimize)]
@@ -3182,26 +3366,69 @@ namespace g3
             [MethodImpl(JitHints.Optimize)]
             void build()
             {
-                if (cells != null)
+                if (built)
                     return;
-                long limit = 8L * boxes.Count + 64;
+                built = true;
+                int m = boxes.Count;
+                if (n0 <= 1 || m == 0) {
+                    n = 1;
+                    return;
+                }
+                long limit = 8L * m + 64;
                 for (set_size(n0); n > 1; set_size(n / 2)) {
                     long entries = 0;
-                    foreach (Box2 b in boxes) {
+                    for (int k = 0; k < m; ++k) {
                         int ix0, iy0, ix1, iy1;
-                        range(b, out ix0, out iy0, out ix1, out iy1);
+                        range(boxes[k], out ix0, out iy0, out ix1, out iy1);
                         entries += (long)(ix1 - ix0 + 1) * (iy1 - iy0 + 1);
                     }
                     if (entries <= limit)
                         break;
                 }
-                cells = new List<int>[n * n];
-                for (int k = 0; k < boxes.Count; ++k) {
+                if (n == 1)
+                    return;
+                int nCells = n * n;
+                if (cellCount == null || cellCount.Length < nCells) {
+                    cellCount = new int[nCells];
+                    cellStart = new int[nCells + 1];
+                } else {
+                    Array.Clear(cellCount, 0, nCells);
+                }
+                int rNeed = m * 4;
+                if (itemRange == null || itemRange.Length < rNeed)
+                    itemRange = new int[rNeed];
+                int total = 0;
+                for (int k = 0; k < m; ++k) {
                     int ix0, iy0, ix1, iy1;
                     range(boxes[k], out ix0, out iy0, out ix1, out iy1);
-                    for (int x = ix0; x <= ix1; ++x)
+                    int rBase = 4 * k;
+                    itemRange[rBase] = ix0; itemRange[rBase + 1] = iy0; itemRange[rBase + 2] = ix1; itemRange[rBase + 3] = iy1;
+                    for (int x = ix0; x <= ix1; ++x) {
+                        int row = x * n;
+                        for (int y = iy0; y <= iy1; ++y) {
+                            cellCount[row + y]++;
+                            total++;
+                        }
+                    }
+                }
+                int sum = 0;
+                for (int c = 0; c < nCells; ++c) {
+                    cellStart[c] = sum;
+                    int cnt = cellCount[c];
+                    cellCount[c] = sum;
+                    sum += cnt;
+                }
+                cellStart[nCells] = sum;
+                if (cellItems == null || cellItems.Length < total)
+                    cellItems = new int[total];
+                for (int k = 0; k < m; ++k) {
+                    int rBase = 4 * k;
+                    int ix0 = itemRange[rBase], iy0 = itemRange[rBase + 1], ix1 = itemRange[rBase + 2], iy1 = itemRange[rBase + 3];
+                    for (int x = ix0; x <= ix1; ++x) {
+                        int row = x * n;
                         for (int y = iy0; y <= iy1; ++y)
-                            (cells[x * n + y] ?? (cells[x * n + y] = new List<int>())).Add(k);
+                            cellItems[cellCount[row + y]++] = k;
+                    }
                 }
             }
 
@@ -3243,7 +3470,7 @@ namespace g3
             [MethodImpl(JitHints.Optimize)]
             public void Add(int p, int q)
             {
-                if (cells != null)
+                if (built)
                     throw new InvalidOperationException("BoxGrid2: items added after a query");
                 boxes.Add(box(p, q));
             }
@@ -3254,44 +3481,103 @@ namespace g3
             {
                 build();
                 Box2 b = box(p, q);
+                if (n == 1) {
+                    int m = boxes.Count;
+                    for (int k = 0; k < m; ++k) {
+                        Examined++;
+                        if (overlap(b, boxes[k]))
+                            f(k);
+                    }
+                    return;
+                }
                 int ix0, iy0, ix1, iy1;
                 range(b, out ix0, out iy0, out ix1, out iy1);
-                for (int x = ix0; x <= ix1; ++x)
+                for (int x = ix0; x <= ix1; ++x) {
+                    int row = x * n;
                     for (int y = iy0; y <= iy1; ++y) {
-                        List<int> list = cells[x * n + y];
-                        if (list == null) continue;
-                        foreach (int k in list) {
+                        int c = row + y;
+                        int start = cellStart[c], end = cellStart[c + 1];
+                        for (int pos = start; pos < end; ++pos) {
+                            int k = cellItems[pos];
                             Examined++;
                             // (reported in the first cell of the query that has the item)
-                            int kx0, ky0, kx1, ky1;
-                            range(boxes[k], out kx0, out ky0, out kx1, out ky1);
-                            if (x == Math.Max(ix0, kx0) && y == Math.Max(iy0, ky0) && overlap(b, boxes[k]))
+                            int rBase = 4 * k;
+                            if (x == Math.Max(ix0, itemRange[rBase]) && y == Math.Max(iy0, itemRange[rBase + 1]) && overlap(b, boxes[k]))
                                 f(k);
                         }
                     }
+                }
             }
 
-            /// <summary> f(a, b), a &lt; b, once for every pair of items whose boxes overlap </summary>
+            /// <summary> appends ordered[k] into dst once for every item k whose box overlaps the box of segment p-q </summary>
             [MethodImpl(JitHints.Optimize)]
-            public void ForEachPair(Action<int, int> f)
+            public void QueryInto(int p, int q, int[] ordered, List<int> dst)
             {
                 build();
-                var r = new int[boxes.Count * 4];
-                for (int k = 0; k < boxes.Count; ++k)
-                    range(boxes[k], out r[4 * k], out r[4 * k + 1], out r[4 * k + 2], out r[4 * k + 3]);
-                for (int x = 0; x < n; ++x)
+                Box2 b = box(p, q);
+                if (n == 1) {
+                    int m = boxes.Count;
+                    for (int k = 0; k < m; ++k) {
+                        Examined++;
+                        if (overlap(b, boxes[k]))
+                            dst.Add(ordered[k]);
+                    }
+                    return;
+                }
+                int ix0, iy0, ix1, iy1;
+                range(b, out ix0, out iy0, out ix1, out iy1);
+                for (int x = ix0; x <= ix1; ++x) {
+                    int row = x * n;
+                    for (int y = iy0; y <= iy1; ++y) {
+                        int c = row + y;
+                        int start = cellStart[c], end = cellStart[c + 1];
+                        for (int pos = start; pos < end; ++pos) {
+                            int k = cellItems[pos];
+                            Examined++;
+                            int rBase = 4 * k;
+                            if (x == Math.Max(ix0, itemRange[rBase]) && y == Math.Max(iy0, itemRange[rBase + 1]) && overlap(b, boxes[k]))
+                                dst.Add(ordered[k]);
+                        }
+                    }
+                }
+            }
+
+            /// <summary> tests every overlapping pair of segments (a, b), a &lt; b, via test_segment_crossing without closure allocation </summary>
+            [MethodImpl(JitHints.Optimize)]
+            public void ForEachCrossing(InputTriangle t, int ti, List<Segment> unique)
+            {
+                build();
+                if (n == 1) {
+                    int m = boxes.Count;
+                    for (int a = 0; a < m; ++a) {
+                        Box2 ba = boxes[a];
+                        for (int b = a + 1; b < m; ++b) {
+                            Examined++;
+                            if (overlap(ba, boxes[b]))
+                                arr.test_segment_crossing(t, ti, unique, a, b);
+                        }
+                    }
+                    return;
+                }
+                for (int x = 0; x < n; ++x) {
+                    int row = x * n;
                     for (int y = 0; y < n; ++y) {
-                        List<int> list = cells[x * n + y];
-                        if (list == null) continue;
-                        for (int s = 0; s < list.Count; ++s)
-                            for (int u = s + 1; u < list.Count; ++u) {
-                                int a = list[s], b = list[u];
+                        int c = row + y;
+                        int start = cellStart[c], end = cellStart[c + 1];
+                        for (int s = start; s < end; ++s) {
+                            int a = cellItems[s];
+                            int ra0 = itemRange[4 * a], ra1 = itemRange[4 * a + 1];
+                            Box2 ba = boxes[a];
+                            for (int u = s + 1; u < end; ++u) {
+                                int b = cellItems[u];
                                 Examined++;
                                 // (reported in the first cell that has both)
-                                if (x == Math.Max(r[4 * a], r[4 * b]) && y == Math.Max(r[4 * a + 1], r[4 * b + 1]) && overlap(boxes[a], boxes[b]))
-                                    f(a, b);
+                                if (x == Math.Max(ra0, itemRange[4 * b]) && y == Math.Max(ra1, itemRange[4 * b + 1]) && overlap(ba, boxes[b]))
+                                    arr.test_segment_crossing(t, ti, unique, a, b);
                             }
+                        }
                     }
+                }
             }
         }
     }
@@ -3591,6 +3877,27 @@ namespace g3
             return true;
         }
 
+        // tests: same tree topology and leaf order (independent of coordinate scaling)
+        internal bool SameTopologyAndOrder(TriangleBoxTree o)
+        {
+            if (nodeCount != o.nodeCount || order.Length != o.order.Length)
+                return false;
+            for (int i = 0; i < nodeCount; ++i)
+                if (nodeStart[i] != o.nodeStart[i] || nodeSize[i] != o.nodeSize[i] || nodeLeft[i] != o.nodeLeft[i] || nodeRight[i] != o.nodeRight[i])
+                    return false;
+            for (int i = 0; i < order.Length; ++i)
+                if (order[i] != o.order[i])
+                    return false;
+            return true;
+        }
+
+        // tests: inspect node layout and box order
+        internal int[] OrderCopy() { return (int[])order.Clone(); }
+        internal void GetNode(int node, out int start, out int size, out int left, out int right)
+        {
+            start = nodeStart[node]; size = nodeSize[node]; left = nodeLeft[node]; right = nodeRight[node];
+        }
+
         [MethodImpl(JitHints.Optimize)]
         static void put(double[] a, int i, AxisAlignedBox3d b)
         {
@@ -3602,30 +3909,46 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         int build(Nodes nd, int start, int count)
         {
-            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-            for (int i = start; i < start + count; ++i)
-                box.Contain(boxes[order[i]]);
             int node = nd.Count++;
-            put(nd.Box, node, box);
             nd.Start[node] = start; nd.Size[node] = count; nd.Left[node] = -1; nd.Right[node] = -1;
-            if (count <= LeafSize)
+            if (count <= LeafSize) {
+                AxisAlignedBox3d leaf = AxisAlignedBox3d.Empty;
+                for (int i = start; i < start + count; ++i)
+                    leaf.Contain(boxes[order[i]]);
+                put(nd.Box, node, leaf);
                 return node;
+            }
             int half = count / 2;
             // Stryker disable all: the split only decides which boxes share a node (performance, not results)
             if (median) {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                for (int i = start; i < start + count; ++i)
+                    box.Contain(boxes[order[i]]);
+                put(nd.Box, node, box);
                 Vector3d d = box.Diagonal;
                 int axis = (d.x >= d.y && d.x >= d.z) ? 0 : (d.y >= d.z) ? 1 : 2;
                 for (int i = start; i < start + count; ++i)
                     keys[i] = boxes[order[i]].Min[axis] + boxes[order[i]].Max[axis];
                 select(start, start + count - 1, start + half);
+                int leftM = build(nd, start, half);
+                int rightM = build(nd, start + half, count - half);
+                nd.Left[node] = leftM;
+                nd.Right[node] = rightM;
+                return node;
             }
-            else
-                half = split(start, count);
+            half = split(start, count);
             // Stryker restore all
             int left = build(nd, start, half);
             int right = build(nd, start + half, count - half);
             nd.Left[node] = left;
             nd.Right[node] = right;
+            AxisAlignedBox3d merged = AxisAlignedBox3d.Empty;
+            for (int c = 0; c < 2; ++c) {
+                int ch = c == 0 ? left : right;
+                merged.Contain(new AxisAlignedBox3d(nd.Box[6 * ch], nd.Box[6 * ch + 1], nd.Box[6 * ch + 2],
+                    nd.Box[6 * ch + 3], nd.Box[6 * ch + 4], nd.Box[6 * ch + 5]));
+            }
+            put(nd.Box, node, merged);
             return node;
         }
 
@@ -3635,32 +3958,80 @@ namespace g3
             int half = count / 2;
             // Stryker disable all: the split only decides which boxes share a node (performance, not results)
             // the boxes are in Morton order: split where the highest bit in which the range's codes differ changes,
-            // so that the halves are octree cells and not the two ends of a jump of the curve; equal codes, or a
-            // split that leaves too little on a side: the middle
+            // so that the halves are octree cells and not the two ends of a jump of the curve; equal codes fall back
+            // to a spatial longest-axis median split over [start, start + count) so collapsed clusters do not split
+            // in input-index order (#2125); a split that leaves too little on a side falls back to the middle
             long a = sortedCodes[start], b = sortedCodes[start + count - 1];
-            if (a != b) {
-                long bit = highest_bit(a ^ b);
-                int lo = start, hi = start + count - 1;
-                // (the codes ascend and share the bits above: the first one with the bit set)
-                while (lo < hi) {
-                    int mid = (lo + hi) >> 1;
-                    if ((sortedCodes[mid] & bit) != 0) hi = mid; else lo = mid + 1;
-                }
-                // Stryker restore all
-                // (not performance only, the safety of the arrays: each side at least LeafSize / 2, so the leaves hold
-                // 4 or more and the nodes fit the capacity, at most n / 2 - 1; without it a crafted input peels single
-                // boxes off and overflows it, BoxTreeMortonTests. And an eighth, so the depth stays below
-                // log(n / 4) / log(8 / 7) + 1, 110 for 1e7 boxes, within the query stack of 256; the depth is also
-                // bounded without it, by the 63 bits of the codes (one highest-bit split each per path) plus the
-                // middle splits of equal codes, so the eighth is balance, and the tests do not see it)
-                int h = lo - start, least = Math.Max(count / 8, LeafSize / 2);
-                if (h >= least && count - h >= least)
-                    half = h;
-                // Stryker disable all
+            if (a == b) {
+                split_equal_codes(start, count, half);
+                return half;
+            }
+            long bit = highest_bit(a ^ b);
+            int lo = start, hi = start + count - 1;
+            // (the codes ascend and share the bits above: the first one with the bit set)
+            while (lo < hi) {
+                int mid = (lo + hi) >> 1;
+                if ((sortedCodes[mid] & bit) != 0) hi = mid; else lo = mid + 1;
             }
             // Stryker restore all
+            // (not performance only, the safety of the arrays: each side at least LeafSize / 2, so the leaves hold
+            // 4 or more and the nodes fit the capacity, at most n / 2 - 1; without it a crafted input peels single
+            // boxes off and overflows it, BoxTreeMortonTests. And an eighth, so the depth stays below
+            // log(n / 4) / log(8 / 7) + 1, 110 for 1e7 boxes, within the query stack of 256; the depth is also
+            // bounded without it, by the 63 bits of the codes (one highest-bit split each per path) plus the
+            // middle splits of equal codes, so the eighth is balance, and the tests do not see it)
+            int h = lo - start, least = Math.Max(count / 8, LeafSize / 2);
+            if (h >= least && count - h >= least)
+                half = h;
             return half;
         }
+
+        // Stryker disable all: ordering fallback for collapsed equal-code ranges (performance only, #2125)
+        void split_equal_codes(int start, int count, int half)
+        {
+            double minX = double.PositiveInfinity, maxX = double.NegativeInfinity;
+            double minY = double.PositiveInfinity, maxY = double.NegativeInfinity;
+            double minZ = double.PositiveInfinity, maxZ = double.NegativeInfinity;
+            int end = start + count;
+            for (int i = start; i < end; ++i) {
+                AxisAlignedBox3d b = boxes[order[i]];
+                double cx = 0.5 * b.Min.x + 0.5 * b.Max.x;
+                double cy = 0.5 * b.Min.y + 0.5 * b.Max.y;
+                double cz = 0.5 * b.Min.z + 0.5 * b.Max.z;
+                if (cx < minX) minX = cx; if (cx > maxX) maxX = cx;
+                if (cy < minY) minY = cy; if (cy > maxY) maxY = cy;
+                if (cz < minZ) minZ = cz; if (cz > maxZ) maxZ = cz;
+            }
+            double dx = maxX - minX, dy = maxY - minY, dz = maxZ - minZ;
+            int axis = (dx >= dy && dx >= dz) ? 0 : (dy >= dz) ? 1 : 2;
+            double span = axis == 0 ? dx : (axis == 1 ? dy : dz);
+            if (!(span > 0))
+                return;
+            var k = new double[count];
+            for (int i = 0; i < count; ++i) {
+                AxisAlignedBox3d b = boxes[order[start + i]];
+                double v = 0.5 * b.Min[axis] + 0.5 * b.Max[axis];
+                k[i] = double.IsNaN(v) ? double.NegativeInfinity : v;
+            }
+            int lo = 0, hi = count - 1;
+            while (lo < hi) {
+                double pivot = k[(lo + hi) >> 1];
+                int i = lo, j = hi;
+                while (i <= j) {
+                    while (k[i] < pivot) i++;
+                    while (k[j] > pivot) j--;
+                    if (i <= j) {
+                        double tk = k[i]; k[i] = k[j]; k[j] = tk;
+                        int to = order[start + i]; order[start + i] = order[start + j]; order[start + j] = to;
+                        i++; j--;
+                    }
+                }
+                if (half <= j) hi = j;
+                else if (half >= i) lo = i;
+                else return;
+            }
+        }
+        // Stryker restore all
 
         // tests: the nodes, their capacity, and the depth of the tree (the root at depth 1)
         internal int NodeCount { get { return nodeCount; } }
@@ -3799,10 +4170,12 @@ namespace g3
 
         // Stryker disable all: an ordering heuristic; any permutation gives the same queries and pairs (performance only,
         // measured in docs/perf/EXACT_BOOLEAN_PERFORMANCE.md; BoxTreeOrderTests check the results under random orders)
-        // sort order by the Morton code of the box centres: their coordinates over the box of all centres, 21 bits per
-        // axis; if that squeezes the boxes into few cells (one far box), the coordinates as ranks instead: per axis the
-        // centres in sorted order (as Array.Sort orders doubles: NaN first; equal values get equal ranks), the rank
-        // scaled to 21 bits, so a far box only takes the last rank. Ties of the code: the box index
+        // sort order by the Morton code of the box centres: their coordinates over the box of all centres using a
+        // uniform isotropic scale (the largest axis span, so thin/planar meshes keep 2D/1D Morton locality), 21 bits per
+        // axis; if that squeezes the boxes into few cells (fewer than n / 4 distinct codes), the coordinates as ranks
+        // instead (Array.Sort order: NaN first, equal values get equal ranks, scaled to 21 bits). Any remaining subrange
+        // whose boxes share one Morton code is split spatially at its exact median along the subrange's longest centre
+        // axis (split_equal_codes). Ties of the code: the box index
         [MethodImpl(JitHints.Optimize)]
         void morton_order(int n)
         {
@@ -3814,11 +4187,13 @@ namespace g3
                 all.Contain(boxes[i].Center);
             Vector3d lo = all.Min, ext = all.Max - all.Min;
             const double cells = 2097151;   // 2^21 - 1
-            double sx = ext.x > 0 ? cells / ext.x : 0, sy = ext.y > 0 ? cells / ext.y : 0, sz = ext.z > 0 ? cells / ext.z : 0;
+            // Isotropic scale from the longest extent so thin or noisy-planar axes are not stretched across all 21 bits (#2125).
+            double emax = MathUtil.MaxExact(ext.x, MathUtil.MaxExact(ext.y, ext.z));
+            double s = emax > 0 ? cells / emax : 0;
             Action<int, int> encode = (from, to) => {
                 for (int i = from; i < to; ++i) {
                     Vector3d c = boxes[i].Center;
-                    codes[i] = spread(quantize((c.x - lo.x) * sx)) << 2 | spread(quantize((c.y - lo.y) * sy)) << 1 | spread(quantize((c.z - lo.z) * sz));
+                    codes[i] = spread(quantize((c.x - lo.x) * s)) << 2 | spread(quantize((c.y - lo.y) * s)) << 1 | spread(quantize((c.z - lo.z) * s));
                 }
             };
             if (n >= ParallelBuildFrom)
