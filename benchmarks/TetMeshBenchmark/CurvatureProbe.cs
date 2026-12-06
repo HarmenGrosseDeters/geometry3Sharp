@@ -113,7 +113,7 @@ static class CurvatureProbe
                     sizeList.Add(Math.Max(minSize, hv));
                 }
                 if (posList.Count > 0)
-                    _ = new AlphaSizeField(posList.ToArray(), sizeList.ToArray(), double.PositiveInfinity, minSize, MeshTetrahedralization.DefaultCurvatureGrading);
+                    _ = new AlphaSizeField(posList.ToArray(), sizeList.ToArray(), 1048576.0 * on.UsedAlpha, minSize, MeshTetrahedralization.DefaultCurvatureGrading);
             });
 
             Console.WriteLine(string.Join(",",

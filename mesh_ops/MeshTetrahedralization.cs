@@ -710,7 +710,7 @@ namespace gs
                     sizeList.Add(Math.Max(minSize, hv));
                 }
                 if (posList.Count > 0)
-                    curvField = new AlphaSizeField(posList.ToArray(), sizeList.ToArray(), double.PositiveInfinity, minSize, curvSlope);
+                    curvField = new AlphaSizeField(posList.ToArray(), sizeList.ToArray(), 1048576.0 * wrap.UsedAlpha, minSize, curvSlope);
             }
             Func<Vector3d, double> f = SizeFunction;
             field = (Vector3d p, out bool invalid) => {
