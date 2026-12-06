@@ -209,5 +209,23 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        [Fact]
+        public void LinearCoplanarPairs_DefaultsTrue_AndActivatesOnCoplanarBoxes()
+        {
+            DMesh3 a = new GridBox3Generator() {
+                Box = new Box3d(new Vector3d(1.5, 1.5, 1), Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, new Vector3d(1.5, 1.5, 1)),
+                EdgeVertices = 4
+            }.Generate().MakeDMesh();
+            DMesh3 b = new GridBox3Generator() {
+                Box = new Box3d(new Vector3d(2.0, 2.0, 1), Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, new Vector3d(1.5, 1.5, 1)),
+                EdgeVertices = 4
+            }.Generate().MakeDMesh();
+            var arr = new ExactMeshArrangement(new List<DMesh3> { a, b }) { SelfIntersections = true, RegionClipping = true };
+            Assert.True(arr.LinearCoplanarPairs);
+            arr.Compute();
+            Assert.True(arr.UsedLinearCoplanarPairs);
+            Assert.True(arr.HasActiveCoplanarPlanes);
+        }
     }
 }

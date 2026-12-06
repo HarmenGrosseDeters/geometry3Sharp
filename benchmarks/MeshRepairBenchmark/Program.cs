@@ -1,6 +1,6 @@
 // Runs MeshAutoRepair on one mesh file and prints one JSON line with the result
 // (mesh statistics and quality metrics before and after the repair).
-// Usage: MeshRepairBenchmark <meshfile> [std|soup|manual] [none|meters|geo] [rel|tolerance factor]
+// Usage: MeshRepairBenchmark <meshfile> [std|soup|manual] [none|meters|geo|rot|rotgeo] [rel|tolerance factor]
 //   std    = StandardMeshReader defaults (STL vertex welding, DMesh3Builder)
 //   soup   = STL triangle soup, no vertex welding
 //   manual = weld by exact position ourselves and call DMesh3.AppendTriangle directly
@@ -14,6 +14,34 @@ using MeshRepairBenchmark;
 
 class Program
 {
+    // the fixed rotation of "rot" / "rotgeo": the unit quaternion of the axis normalize(1, 2, 3) and the angle 0.7 rad (half angle 0.35; its sine and cosine as constants, so
+    // that the rotation is the same bits on every machine and runtime), about the centre of the bounding box of the loaded mesh
+    internal static readonly Quaterniond FixedRotation = MakeFixedRotation();
+    static Quaterniond MakeFixedRotation()
+    {
+        double n = Math.Sqrt(14.0), s = 0.34289780745545134, c = 0.9393727128473789;   // sin(0.35), cos(0.35)
+        return new Quaterniond(s * 1.0 / n, s * 2.0 / n, s * 3.0 / n, c);
+    }
+    internal static readonly Vector3d GeoOffset = new Vector3d(500000, 5000000, 0);
+    internal static readonly Vector3d RotGeoOffset = new Vector3d(500000, 5712043.5, 0);
+
+    internal static readonly string[] Transforms = { "none", "meters", "geo", "rot", "rotgeo" };
+
+    internal static void ApplyTransform(DMesh3 mesh, string xform)
+    {
+        if (Array.IndexOf(Transforms, xform) < 0)
+            throw new ArgumentException("unknown transform '" + xform + "'");
+        if (xform == "meters")
+            MeshTransforms.Scale(mesh, 0.001);
+        else if (xform == "geo")
+            MeshTransforms.Translate(mesh, GeoOffset);
+        else if (xform == "rot" || xform == "rotgeo") {
+            MeshTransforms.Rotate(mesh, mesh.GetBounds().Center, FixedRotation);
+            if (xform == "rotgeo")
+                MeshTransforms.Translate(mesh, RotGeoOffset);
+        }
+    }
+
     // dotnet run -c Release -- --morton-sweep [samples]: the volume check with the samples in input order and in Morton order (MeshRepairMetrics.MortonMinTriangles), by mesh size
     // (procedural bumpy spheres and box grids; the result is the input shifted by 0.3 % of its size). "first round": minIoU 0.9, decided after samples / 32 points;
     // "full": minIoU just below the IoU, so that every round runs. Median of interleaved runs, ms
@@ -59,6 +87,11 @@ class Program
 
     static int Main(string[] args)
     {
+        // an unknown transform name (a typo) must not run untransformed under a wrong label: refuse before anything is read or printed
+        if (args.Length > 2 && Array.IndexOf(Transforms, args[2]) < 0) {
+            Console.Error.WriteLine("unknown transform '" + args[2] + "' (expected " + string.Join("|", Transforms) + ")");
+            return 2;
+        }
         if (args.Length > 0 && args[0] == "--morton-sweep")
             return MortonSweep(args.Skip(1).ToArray());
         var r = new System.Collections.Generic.Dictionary<string, object>();
@@ -82,13 +115,14 @@ class Program
                 MeshEditor.Append(mesh, builder.Meshes[i]);
             if (mode == "manual")
                 mesh = ManualBuild(mesh, r);
-            // optional transform: "meters" = scale 0.001, "geo" = translate far from origin
+            // optional transform (ApplyTransform): "meters" = scale 0.001, "geo" = translate far from the origin, "rot" = a fixed rotation about the
+            // bounding-box centre, "rotgeo" = "rot", then the translation of "geo" with the UTM offset (500000, 5712043.5, 0). The reference of the
+            // fidelity measures is a copy of the transformed mesh (below), so it is compared in the same frame
             string xform = args.Length > 2 ? args[2] : "none";
             r["xform"] = xform;
-            if (xform == "meters")
-                MeshTransforms.Scale(mesh, 0.001);
-            else if (xform == "geo")
-                MeshTransforms.Translate(mesh, new Vector3d(500000, 5000000, 0));
+            ApplyTransform(mesh, xform);
+            AxisAlignedBox3d xb = mesh.GetBounds();
+            r["xform_bbox"] = new[] { xb.Min.x, xb.Min.y, xb.Min.z, xb.Max.x, xb.Max.y, xb.Max.z };
             r["load_ms"] = sw.ElapsedMilliseconds;
             var swStats = Stopwatch.StartNew();
             bool volumeProbeOnly = Environment.GetEnvironmentVariable("BENCH_VOLUME_PROBE_ONLY") == "1";

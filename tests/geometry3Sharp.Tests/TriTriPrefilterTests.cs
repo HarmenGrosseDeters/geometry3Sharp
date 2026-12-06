@@ -140,7 +140,9 @@ namespace geometry3Sharp.Tests
         {
             ExactMeshArrangement.CheckPrefilterOnThisThread = check;
             try {
-                var boolean = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), op);
+                // Pin legacy pair discovery so touching/turned grid boxes still generate tri-tri candidates for the prefilter
+                // (Stage 5's region-proxy BVH eliminates those box-overlap candidates before the prefilter runs).
+                var boolean = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), op) { ArrangementLinearCoplanarPairs = false };
                 Assert.True(boolean.Compute(), boolean.Error);
                 return boolean;
             } finally {
