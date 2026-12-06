@@ -532,8 +532,9 @@ namespace g3
             /// Upper cap on <see cref="halfCot"/> when <see cref="bestCandidate"/> is active off the snap grid (<c>grid == null</c>,
             /// <c>cot(45° / 2) = 1 + sqrt(2)</c>): places the default off-centre at most <c>(1 + sqrt(2)) / 2 ~= 1.2071</c>
             /// shortest-edge lengths along the bisector (apex angle >= 45°, insertion radius >= 1.3066 l > l, keeping the expansion
-            /// bound for termination while unlocking the full MinAngle petal in <see cref="BestCandidate"/>) and concentrates the
-            /// <see cref="PetalCandidates"/> arc samples on the upper cap of the MinAngle petal above that insertion-radius floor.
+            /// bound for termination while unlocking the full MinAngle petal in <see cref="BestCandidate"/>) and pulls the
+            /// <see cref="PetalCandidates"/> arc samples closer to the upper cap of the MinAngle petal (while
+            /// <see cref="BestCandidate"/> still enforces <c>radius >= floor</c>).
             /// On a snap grid (<c>grid != null</c>) <see cref="halfCot"/> stays uncapped to preserve near-corridor grid refinement (F-65).
             /// </summary>
             internal static readonly double DefaultOffCentreHalfCotCap = 1.0 + Math.Sqrt(2.0);
@@ -3461,9 +3462,10 @@ namespace g3
             /// - the circumcentres (Voronoi vertices) of the triangles reached from t across unconstrained edges whose circumdisks meet the
             ///   petal, at most <see cref="PetalSearch"/> of them, that lie inside it;
             /// - seven points of its boundary arc: the far end and three on each side, by the half-angle parameter s = tan(psi / 2) of
-            ///   the angle psi from the bisector at the petal's centre, s = cot(theta / 2) (i / 4) |i / 4| for i = -3 ... 3, spaced
-            ///   quadratically: 0 at the far end, and cot(theta / 2) = <see cref="HalfCot"/> would be p and q. Rational in s: no trigonometric function (whose last bit
-            ///   may differ by runtime); the quadratic spacing puts more points near the far end (measured better than linear).
+            ///   the angle psi from the bisector at the petal's centre, s = halfCot * (i / 4) |i / 4| for i = -3 ... 3, spaced
+            ///   quadratically: 0 at the far end, and cot(theta / 2) = <see cref="HalfCot"/> would be p and q (with <see cref="halfCot"/>
+            ///   capped at <see cref="DefaultOffCentreHalfCotCap"/> off the snap grid, the outer arc samples pull closer to the upper cap).
+            ///   Rational in s: no trigonometric function (whose last bit may differ by runtime); the quadratic spacing puts more points near the far end (measured better than linear).
             /// In t's frame of <see cref="Local"/> (an input scaled by 2^k gives the candidates scaled by 2^k, bit for bit), returned in
             /// the mesh's coordinates
             /// </summary>

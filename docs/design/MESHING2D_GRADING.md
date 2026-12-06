@@ -561,7 +561,8 @@ or `grid != null` so near-corridor snap-grid refinement such as F-65 stays uncha
 `MinAngle` petal disk (`radius = 0.5 * len / sinT`). This places candidate 0 at most `(1 + sqrt(2)) / 2 ~= 1.2071 l` from the
 midpoint of `pq` (apex angle >= 45°, insertion radius `sqrt(1 + sqrt(2) / 2) l ~= 1.3066 l > l`, preserving strict edge-length
 expansion for termination, related to the frontal-Delaunay target of Engwirda and Ivers, CAD 2016), unlocks the `MinAngle` petal
-search, and concentrates all seven petal arc samples on the upper cap above that radius floor.
+search, and pulls the seven petal arc samples closer to the upper cap of the `MinAngle` petal (while `BestCandidate` still enforces
+`radius >= floor` on every candidate).
 
 Measured before/after (`origin/master` `2405becd` vs 45° `halfCot` cap, `net10.0` Release; full log in
 `benchmarks/Meshing2Benchmark/perf/offcentre-cap-45-2026-12-05-net10.txt`):

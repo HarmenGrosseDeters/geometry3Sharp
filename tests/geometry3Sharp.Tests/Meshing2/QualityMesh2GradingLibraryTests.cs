@@ -333,7 +333,7 @@ namespace geometry3Sharp.Tests
         /// <summary>
         /// The 45-degree off-centre cap equals cot(22.5°) = 1 + sqrt(2) (exact algebraic, zero runtime trig), places the apex at
         /// 45° with insertion radius sqrt(1 + sqrt(2)/2) ~= 1.3066 > 1 times the shortest edge (keeping strict edge-length expansion),
-        /// and is bypassed for size-only refinement (MinAngle == 0).
+        /// and is bypassed for MinAngle > 45°, MinAngle == 0 (size-only), BestCandidate == false, and snap-grid runs (grid != null).
         /// </summary>
         [Fact]
         public void OffCentreCap_IsCot22_5_AndExpandsEdgeLength()
@@ -346,22 +346,40 @@ namespace geometry3Sharp.Tests
             double r = p.Distance(new Vector2d(0, 0));
             Assert.True(r > 1.306 && r < 1.307, "expected insertion radius ~= 1.3066, got " + r);
 
+            Mesh2Output RunUncapped(Mesh2Input inp, bool? best = null)
+            {
+                QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
+                try { return Run(inp, best: best); }
+                finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
+            }
+
             // Above 45° (where halfCot < DefaultOffCentreHalfCotCap), Math.Min keeps halfCot unchanged (kills Math.Max mutant).
             var high = Fuzz(7250, 50, false);
             high.SteinerLimit = 80;
-            var highCapped = Run(high);
-            Mesh2Output highUncapped;
-            QualityMesh2.Refiner.OffCentreCapForBenchmarks = double.PositiveInfinity;
-            try { highUncapped = new QualityMesh2Candidate().Run(high); }
-            finally { QualityMesh2.Refiner.OffCentreCapForBenchmarks = null; }
-            Assert.True(Same(highCapped, highUncapped));
+            Assert.True(Same(Run(high), RunUncapped(high)));
+
+            // Size-only refinement (MinAngle == 0) is unaffected by the cap.
+            var sizeOnly = Fuzz(7251, 0, false);
+            sizeOnly.MaxArea = 1.0;
+            Assert.True(Same(Run(sizeOnly), RunUncapped(sizeOnly)));
+
+            // BestCandidate == false bypasses the cap (directly kills dropping the bestCandidate guard).
+            var cluster = QualityMesh2GradingTests.Cluster(false);
+            Assert.True(Same(Run(cluster, best: false), RunUncapped(cluster, best: false)));
+
+            // Snap-grid runs (grid != null) bypass the cap (directly kills dropping the grid == null guard).
+            var snapped = Fuzz(7252, 25, false);
+            snapped.SnapTolerance = 1.0 / 64;
+            var snapDefault = Run(snapped);
+            Assert.True(Judge(snapped, snapDefault).Ok);
+            Assert.True(Same(snapDefault, RunUncapped(snapped)));
         }
 
         /// <summary>
-        /// Capping halfCot at cot(45° / 2) = 1 + sqrt(2) inside BestCandidate (both the default off-centre and the PetalCandidates
-        /// arc spacing on the full MinAngle petal disk) saves substantial triangles over uncapped Ungor off-centres on graded inputs
-        /// (fails on master before the cap: master gives 215/220 triangles on f-11/a at 20°, capped gives 128), unlocks non-default
-        /// petal candidates, and passes the oracle in both modes.
+        /// Capping halfCot at cot(45° / 2) = 1 + sqrt(2) inside BestCandidate off the snap grid (both the default off-centre and
+        /// the PetalCandidates arc spacing on the full MinAngle petal disk) saves substantial triangles over uncapped Ungor
+        /// off-centres on graded inputs (fails on master before the cap: master gives 215/220 triangles on f-11/a at 20°, capped
+        /// gives 128), unlocks non-default petal candidates, and passes the oracle in both modes.
         /// </summary>
         [Fact]
         public void OffCentreCap_SavesTrianglesOverUncapped_AndUnlocksPetal()
@@ -407,8 +425,8 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// Invariance over Similarity.All2D(), bit-identical 2^-500 / 2^200 scaling, single-instance reuse, and parallel determinism
-        /// on the graded cluster with the 45-degree off-centre cap active.
+        /// Invariance over Similarity.All2D(), bit-identical 2^-500 / 2^200 scaling, single-instance reuse across distinct inputs,
+        /// and shared-instance parallel determinism on the graded cluster with the 45-degree halfCot cap active.
         /// </summary>
         [Fact]
         public void OffCentreCap_Invariance_Reuse_Determinism()
@@ -437,18 +455,23 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(baseline.Triangles.SelectMany(t => t), res.Triangles.SelectMany(t => t));
             }
 
+            // Reuse a single QualityMesh2 instance across distinct inputs A -> B and compare B against a fresh instance.
             var mesher = new QualityMesh2 { MinAngle = 20, Conforming = true };
-            var g3In = ConstrainedDelaunayMesh2Candidate.Convert(baseInput);
-            var first = mesher.Compute(g3In).Mesh;
-            var second = mesher.Compute(g3In).Mesh;
-            Assert.Equal(first.Vertices, second.Vertices);
-            Assert.Equal(first.Triangles, second.Triangles);
+            var g3InA = ConstrainedDelaunayMesh2Candidate.Convert(baseInput);
+            var g3InB = ConstrainedDelaunayMesh2Candidate.Convert(Fuzz(7201, 20, false));
+            var firstA = mesher.Compute(g3InA).Mesh;
+            var reusedB = mesher.Compute(g3InB).Mesh;
+            var freshB = new QualityMesh2 { MinAngle = 20, Conforming = true }.Compute(g3InB).Mesh;
+            Assert.Equal(freshB.Vertices, reusedB.Vertices);
+            Assert.Equal(freshB.Triangles, reusedB.Triangles);
+            Assert.Equal(freshB.BadTriangles, reusedB.BadTriangles);
 
             var par = new ConstrainedMesh2[8];
-            Parallel.For(0, par.Length, i => par[i] = new QualityMesh2 { MinAngle = 20, Conforming = true }.Compute(g3In).Mesh);
+            Parallel.For(0, par.Length, i => par[i] = mesher.Compute(g3InA).Mesh);
             foreach (var m in par) {
-                Assert.Equal(first.Vertices, m.Vertices);
-                Assert.Equal(first.Triangles, m.Triangles);
+                Assert.Equal(firstA.Vertices, m.Vertices);
+                Assert.Equal(firstA.Triangles, m.Triangles);
+                Assert.Equal(firstA.BadTriangles, m.BadTriangles);
             }
         }
     }

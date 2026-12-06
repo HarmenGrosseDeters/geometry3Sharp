@@ -460,6 +460,7 @@ namespace geometry3Sharp.Tests
             var local = LocalMesher(1, area);
             long previousGlobal = 0, previousLocal = 0;
             try {
+                // Under the 45-degree halfCot cap, coarsening converges and hits the idle stop rule after round 4.
                 for (int round = 1; round <= 4; ++round) {
                     var (globalResult, globalTotal) = ComputeThroughRound(global, round);
                     var (localResult, localTotal) = ComputeThroughRound(local, round);
