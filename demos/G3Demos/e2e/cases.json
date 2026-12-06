@@ -2805,5 +2805,55 @@
    "Bad | Refused / failed: BooleanFailed",
    "a sheet cannot be used in a Union"
   ]
+ },
+ {
+  "name": "geodesic/torus/windows-limit",
+  "demo": "geodesic",
+  "p": {
+   "Shape": "torus",
+   "Method": "exact",
+   "WindowsPerVertex": 1
+  },
+  "expectedInputHash": "701621c4108cbe89",
+  "expectContains": [
+   "Bad | Problem: WindowLimit",
+   "MaxWindows"
+  ]
+ },
+ {
+  "name": "geodesic/torus/windows-default",
+  "demo": "geodesic",
+  "p": {
+   "Shape": "torus",
+   "Method": "exact"
+  },
+  "expectedInputHash": "701621c4108cbe89",
+  "expectContains": [
+   "Good | Geodesic (exact)"
+  ]
+ },
+ {
+  "name": "tet/hollow-box/cavity-refused",
+  "demo": "tet",
+  "p": {
+   "Shape": "hollow-box"
+  },
+  "expectedInputHash": "9f0f493b28323d7d",
+  "expectContains": [
+   "Bad | Problem: CavityInput",
+   "FillEnclosedCavities"
+  ]
+ },
+ {
+  "name": "tet/hollow-box/fill-cavities",
+  "demo": "tet",
+  "p": {
+   "Shape": "hollow-box",
+   "FillEnclosedCavities": true
+  },
+  "expectedInputHash": "9f0f493b28323d7d",
+  "expectContains": [
+   "Good | Valid tet mesh"
+  ]
  }
 ]
