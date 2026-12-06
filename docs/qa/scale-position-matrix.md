@@ -242,7 +242,7 @@ classes (distance, curve, 2D graph utilities, parameterization helpers, I/O) and
 |---|---|---|---|---|---|---|
 | MeshBoundaryLoops | MeshBoundaryLoops, MeshRepairIssueCases, SmoothedHoleFillFold (+2) | bit | Y | Y | Y | none found |
 | MeshConnectedComponents | MeshRoundingRepairThinSolids | bit | Y | Y | Y | none found |
-| MeshRegionBoundaryLoops | MeshRegionBoundaryLoops | bit | Y | Y | Y | none found |
+| MeshRegionBoundaryLoops | - | - | - | - | - | no frame test |
 
 ### Fitting (`approximation/`)
 

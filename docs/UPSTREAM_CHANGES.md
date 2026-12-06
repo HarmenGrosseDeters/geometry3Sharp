@@ -55,9 +55,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `MeshMeasurements.MassProperties(..., bodyCoords)` | Ignored `bodyCoords` | Honors `bodyCoords` |
 | `MeshNormals.Compute` / `QuickCompute` | Absolute area cutoffs left short/zero normals on small meshes; parallel sum varied in last bits; NaN propagated | Scale-free unit normals (`2^k` bit-identical), deterministic triangle-ID summation order, `Zero` for degenerate or NaN one-rings |
 | `MeshUtil.ScaleMesh`, `MeshLoopClosure`, `MeshInsertProjectedPolygon` | Cast positions to `float` before `Frame3f` mapping (up to `0.25` error at UTM) | Maps positions in `double` (frames stay `Frame3f`) |
-| `MeshBoundaryLoops` | Bowtie/inconsistent boundaries fell back to spans; filtered path broke on flipped edges or interleaved bowties; 1-edge spans reversed; `float` casts picked wrong turns at extreme scales/cancelling normals; flags persisted | Keeps upstream filtered order, `BowtieVertices`, and open-span error vertex where upstream succeeds; per-component stack fallback on defects; orients 1-edge spans; double-precision turns; evaluates `EdgeFilterF` once; resets flags (see note below) |
-| `MeshRegionBoundaryLoops` | Hung (OOM) on flipped region triangles; threw on interleaved bowties; `float` casts picked wrong turns at extreme scales or cancelling normals | Keeps upstream walk order, start vertices, and `BowtieVertices` on consistent regions; closed-walk + stack fallback on inconsistent orientation or interleaved bowties (`SawInconsistentOrientation`/`IsConsistentlyOriented`); double-precision turns with incoming-triangle fallback |
-| `EdgeLoop.Reverse()` & `CorrectOrientation()` | Reversed `Edges` without keeping `Edges[N-1]` as the closing edge, misaligning `Edges[i]` from `(Vertices[i], Vertices[(i+1)%N])` | Reverses `Edges[0..N-2]` so `Edges` stays aligned with `Vertices` and passes `CheckValidity()` |
+| `MeshBoundaryLoops` | Bowtie/inconsistent boundaries often fell back to open spans; diagnostic flags persisted across calls | Decomposes bowties into closed loops cleanly; resets flags and `FailureBowties` on every `Compute()` |
 | Cylinder/cone/arrow generators (`OpenCylinder`, `CappedCylinder`, `Cone`, `VerticalGeneralizedCylinder`, `Radial3DArrow`) | Triangles faced inward (negative volume) with default `Clockwise = false` | Face outward like all other generators; remove compensating `ReverseOrientation()` / `Clockwise = true` |
 | `RoundRectGenerator.GetBorderLoop`, `RevolveGenerator` caps, `TrivialBox3Generator` normals | Incorrect border loop / normals | Corrected |
 | `VoxelSurfaceGenerator` (`MaxMeshElementCount`) | Could exceed limit by up to 17 vertices (off-by-one and fixed reservation) | Enforces hard `<=` bound per voxel (limits `< 24` vertices emit one voxel per mesh) |
@@ -72,11 +70,6 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | Mesh readers (OBJ, STL, OFF, PLY, 3MF, glTF/GLB, .g3mesh) on NaN/Inf vertices | Framework-dependent parsing or silent acceptance of NaN/Inf | Fails with `FileParsingError` by default across runtimes (checked after 3MF/glTF transforms); opt in with `ReadOptions.AllowNonFiniteCoordinates = true` |
 
 ---
-
-### Notes on Boundary Loops
-
-- **One-edge filtered spans:** upstream `EdgeSpan.FromEdges` oriented 1-edge spans by stored `GetEdgeV` order, which can point against the boundary orientation. One-edge filtered spans are now oriented via `GetOrientedBoundaryEdgeV`.
-- **`FailureBehavior.ThrowException` & `SpanBehavior.ThrowException`:** inputs that previously threw `BowtieFailure` or `RepeatedEdge` under `FailureBehavior.ThrowException` now succeed with valid simple loops/spans; open filtered bowtie cases under `SpanBehavior.ThrowException` now throw `UnclosedLoop` instead of `BowtieFailure` / `RepeatedEdge`.
 
 ### Notes on Writer Text (#1826)
 
