@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
             return inputs;
         }
 
-        static ExactMeshPartition Run(DMesh3[] inputs, bool absorb, bool strict, bool singleShard = false)
+        internal static ExactMeshPartition Run(DMesh3[] inputs, bool absorb, bool strict, bool singleShard = false)
         {
             var p = new ExactMeshPartition(inputs.Select(m => new DMesh3(m)).ToArray()) {
                 Rule = PartitionMaterialRule.HighestIndexWins, SafeRounding = true, AbsorbThinCells = absorb, StrictRounding = strict,
@@ -71,7 +71,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        static void AssertBitIdentical(ExactMeshPartition a, ExactMeshPartition b, string label, double scaleAtoB = 1.0)
+        internal static void AssertBitIdentical(ExactMeshPartition a, ExactMeshPartition b, string label, double scaleAtoB = 1.0)
         {
             Assert.Equal(a.Status, b.Status);
             Assert.Equal(a.RoundingClean, b.RoundingClean);
@@ -287,32 +287,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, p.Counts["partition_touching_cavities"]);
             Assert.Empty(p.AbsorbedCells);
             Assert.Equal(3, MeshConnectedComponents.Separate(p.ExtractMaterial(1)).Count());
-        }
-
-        // the fallback of decision (b): if the rounding pass after the absorption of a touching cavity is not clean (forced by a test hook),
-        // the clean result from before the absorption is returned: the result without absorption, bit for bit
-        [Fact]
-        public void TouchingCavityAbsorption_WhoseNextPassIsNotClean_FallsBackToTheCleanResult()
-        {
-            DMesh3[] inputs = GrazingTetScene(1001382);
-            ExactMeshPartition without = Run(inputs, absorb: false, strict: true);
-            Assert.True(without.RoundingClean);
-            var p = new ExactMeshPartition(inputs.Select(m => new DMesh3(m)).ToArray()) {
-                Rule = PartitionMaterialRule.HighestIndexWins, SafeRounding = true, AbsorbThinCells = true, StrictRounding = true,
-                ForceNotCleanAfterTouchingAbsorptionForTest = true
-            };
-            Assert.True(p.Compute(), p.Error);
-            Assert.Equal(1, p.Counts["partition_touching_absorption_fallbacks"]);
-            AssertBitIdentical(without, p, "fallback");
-            Assert.Empty(p.AbsorbedCells);
-            Assert.Equal(without.ExactMaterialVolumes.Keys.OrderBy(k => k), p.ExactMaterialVolumes.Keys.OrderBy(k => k));
-            foreach (var kv in without.ExactMaterialVolumes) {
-                Assert.Equal(kv.Value.Lo, p.ExactMaterialVolumes[kv.Key].Lo);
-                Assert.Equal(kv.Value.Hi, p.ExactMaterialVolumes[kv.Key].Hi);
-            }
-            Assert.Equal(without.UnroundedPieceBackMat, p.UnroundedPieceBackMat);
-            Assert.Equal(without.UnroundedPieceFrontMat, p.UnroundedPieceFrontMat);
-            // without the hook the same scene absorbs the void (GrazingTet_WithAbsorption_FillsTheVoid_AndEveryMaterialIsClean)
         }
 
         // GrazingTetScene(seed) plus one more input, given in the scene's frame before its rotation and shift and moved with the same
