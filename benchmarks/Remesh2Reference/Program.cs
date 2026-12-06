@@ -164,11 +164,13 @@ static class Program
             if (collapse_to == b) pos = vB; else if (collapse_to == a) { keep = a; pos = vA; } else pos = get_projected_collapse_position(keep, pos);
             var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
             object[] argsFlat = { a, b, pos, t0, t1 };
-            if ((bool)typeof(Remesher).GetMethod("collapse_creates_flat", flags).Invoke(this, argsFlat)) return "flat";
-            if (collapse_creates_flip_or_invalid(a, b, ref pos, t0, t1) || collapse_creates_flip_or_invalid(b, a, ref pos, t0, t1)) return "flip_or_invalid";
+            // (as in ProcessEdge: flat, flip or invalid and turn from the ring run only with PreventNormalFlips or MinTriangleQuality, the feature fold with MinTriangleQuality)
+            bool normalGuards = PreventNormalFlips || MinTriangleQuality > 0;
+            if (normalGuards && (bool)typeof(Remesher).GetMethod("collapse_creates_flat", flags).Invoke(this, argsFlat)) return "flat";
+            if (normalGuards && (collapse_creates_flip_or_invalid(a, b, ref pos, t0, t1) || collapse_creates_flip_or_invalid(b, a, ref pos, t0, t1))) return "flip_or_invalid";
             // the guards that are not visible to this assembly, by reflection (measurement only)
             object[] args = { a, b, pos, t0, t1 };
-            if ((bool)typeof(Remesher).GetMethod("collapse_turns_from_ring", flags).Invoke(this, args)) return "turns_from_ring";
+            if (normalGuards && (bool)typeof(Remesher).GetMethod("collapse_turns_from_ring", flags).Invoke(this, args)) return "turns_from_ring";
             object[] args2 = { a, b, keep, pos, t0, t1 };
             if (MinTriangleQuality > 0 && (bool)typeof(Remesher).GetMethod("collapse_creates_feature_fold", flags).Invoke(this, args2)) return "feature_fold";
             return "other";
