@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData("wedge", 2.6, 20, 24)]
         [InlineData("wedge", 10.0, 20, 6)]
-        [InlineData("wedge", 1.0, 30, 36)]
+        [InlineData("wedge", 1.0, 30, 34)]
         [InlineData("pair", 1, 20, 17)]
         [InlineData("pair", 3, 30, 27)]
         public void RuleC_PinnedCounts(string kind, double what, double angle, int triangles)
@@ -288,10 +288,10 @@ namespace geometry3Sharp.Tests
         /// triangle and revocation counts
         /// </summary>
         [Theory]
-        [InlineData(1.0, -0.05, 285, 72)]
-        [InlineData(1.0, -0.2, 137, 29)]
-        [InlineData(1.0, -0.6, 68, 13)]
-        [InlineData(2.0, -0.6, 55, 9)]
+        [InlineData(1.0, -0.05, 261, 66)]
+        [InlineData(1.0, -0.2, 124, 29)]
+        [InlineData(1.0, -0.6, 77, 12)]
+        [InlineData(2.0, -0.6, 53, 9)]
         [InlineData(6.0, -0.2, 54, 8)]
         public void HoleTriangleAcrossTheExemptSubsegment_RevokesIt(double rx, double ry, int triangles, long revoked)
         {

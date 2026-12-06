@@ -6,11 +6,11 @@
     ],
     "target-framework": "net10.0",
     "mutate": [
-      "**/comp_geom/QualityMesh2.cs{64676..65703}",
-      "**/comp_geom/QualityMesh2.cs{98803..105573}",
-      "**/comp_geom/QualityMesh2.cs{192434..192595}",
-      "**/comp_geom/QualityMesh2.cs{271029..271236}",
-      "**/comp_geom/QualityMesh2.cs{279706..284330}"
+      "**/comp_geom/QualityMesh2.cs{66817..67844}",
+      "**/comp_geom/QualityMesh2.cs{100944..107714}",
+      "**/comp_geom/QualityMesh2.cs{194821..194982}",
+      "**/comp_geom/QualityMesh2.cs{276444..276651}",
+      "**/comp_geom/QualityMesh2.cs{285121..289745}"
     ],
     "test-case-filter": "FullyQualifiedName~QualityMesh2MaxAngleTests|FullyQualifiedName~QualityMesh2MaxAngleCandidateTests|FullyQualifiedName~QualityMesh2MaxAngleRelocationTests",
     "coverage-analysis": "perTest",

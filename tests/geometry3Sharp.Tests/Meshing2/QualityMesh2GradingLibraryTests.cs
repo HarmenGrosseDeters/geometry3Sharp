@@ -495,5 +495,141 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(firstA.BadTriangles, m.BadTriangles);
             }
         }
+
+        /// <summary>
+        /// Smallest-area-first heap ordering and expanded petal boundary candidates (5 arc points per side + Voronoi-edge/petal-circle
+        /// intersections) are active only for pure angle-bound grading off the snap grid (bestCandidate &amp;&amp; !hasSizeBound &amp;&amp; !hasMax &amp;&amp; grid == null).
+        /// Verifies every bypass guard, confirms both levers reduce triangle counts while strictly preserving the BestCandidate insertion-radius
+        /// floor (radius >= floor), and verifies oracle validity in both modes.
+        /// </summary>
+        [Fact]
+        public void GradedMinAreaAndExpandedPetal_Guards_Savings_AndFloor()
+        {
+            Mesh2Output RunGraded(Mesh2Input inp, bool? best = null, bool? smallArea = null, bool? expanded = null, Action<double, double, bool, Vector2d> picked = null)
+            {
+                QualityMesh2.Refiner.SmallAreaFirstForBenchmarks = smallArea;
+                QualityMesh2.Refiner.ExpandedPetalForBenchmarks = expanded;
+                try { return Run(inp, best: best, picked: picked); }
+                finally {
+                    QualityMesh2.Refiner.SmallAreaFirstForBenchmarks = null;
+                    QualityMesh2.Refiner.ExpandedPetalForBenchmarks = null;
+                }
+            }
+
+            // 1. Guard checks: disabling both levers must be bit-identical when any of the 4 guard clauses is false.
+            var clusterConf = QualityMesh2GradingTests.Cluster(false);
+            Assert.True(Same(RunGraded(clusterConf, best: false), RunGraded(clusterConf, best: false, smallArea: false, expanded: false)));
+
+            var withArea = Fuzz(7301, 25, false);
+            withArea.MaxArea = 0.5;
+            Assert.True(Same(RunGraded(withArea), RunGraded(withArea, smallArea: false, expanded: false)));
+
+            var withMax = QualityMesh2GradingTests.Cluster(false);
+            withMax.MaxAngleDeg = 100;
+            Assert.True(Same(RunGraded(withMax), RunGraded(withMax, smallArea: false, expanded: false)));
+
+            var snapped = Fuzz(7302, 25, false);
+            snapped.SnapTolerance = 1.0 / 64;
+            var snapRes = RunGraded(snapped);
+            Assert.True(Judge(snapped, snapRes).Ok);
+            Assert.True(Same(snapRes, RunGraded(snapped, smallArea: false, expanded: false)));
+
+            // 2. Both levers active on pure angle-bound grading: beats disabling either lever alone and disabling both, keeps floor.
+            foreach (var (deg, cq, strictOverArea) in new[] { (20.0, false, true), (30.0, false, true), (30.0, true, true), (20.0, true, false) }) {
+                var input = QualityMesh2GradingTests.Cluster(cq);
+                input.MinAngleDeg = deg;
+                int floorChecks = 0, nonDefault = 0;
+                var both = RunGraded(input, picked: (floor, radius, other, p) => {
+                    Assert.True(floor > 0);
+                    Assert.True(radius >= floor, $"radius {radius} below floor {floor}");
+                    ++floorChecks;
+                    if (other) ++nonDefault;
+                });
+                var neither = RunGraded(input, smallArea: false, expanded: false);
+                var areaOnly = RunGraded(input, smallArea: true, expanded: false);
+                var petalOnly = RunGraded(input, smallArea: false, expanded: true);
+
+                Assert.Equal(Mesh2Status.Success, both.Status);
+                Assert.True(Judge(input, both).Ok, $"deg={deg} cq={cq}");
+                Assert.True(floorChecks > 0 && nonDefault > 0);
+                Assert.True(both.Triangles.Length < neither.Triangles.Length,
+                    $"deg={deg} cq={cq}: both {both.Triangles.Length} vs neither {neither.Triangles.Length}");
+                Assert.True(both.Triangles.Length < petalOnly.Triangles.Length,
+                    $"deg={deg} cq={cq}: both {both.Triangles.Length} vs petalOnly {petalOnly.Triangles.Length}");
+                if (strictOverArea) {
+                    Assert.True(both.Triangles.Length < areaOnly.Triangles.Length,
+                        $"deg={deg} cq={cq}: both {both.Triangles.Length} vs areaOnly {areaOnly.Triangles.Length}");
+                } else {
+                    Assert.False(Same(both, areaOnly), $"deg={deg} cq={cq}: expected expanded petal active");
+                }
+            }
+
+            // 3. Conforming 30-deg fuzz batch: both levers save triangles over baseline and pass the oracle on every seed.
+            long totalNew = 0, totalOld = 0;
+            for (int seed = 0; seed < 12; ++seed) {
+                var fuzz = Fuzz(7310 + seed, 30.0, false);
+                var cur = RunGraded(fuzz);
+                var old = RunGraded(fuzz, smallArea: false, expanded: false);
+                Assert.True(Judge(fuzz, cur).Ok, "seed " + seed);
+                totalNew += cur.Triangles.Length;
+                totalOld += old.Triangles.Length;
+            }
+            Assert.True(totalNew < totalOld, $"30-deg conforming fuzz: {totalNew} vs {totalOld}");
+        }
+
+        /// <summary>
+        /// Invariance over Similarity.All2D(), bit-identical 2^-500 / 2^200 scaling (verifying the normalized (2*ex+ea, ScaleB(a,-ea))
+        /// heap key and normalized Voronoi-edge/petal-circle ray intersection without overflow or underflow), single-instance reuse
+        /// across distinct inputs, and 8-thread parallel determinism in both conforming (30°) and constrained (20°) modes.
+        /// </summary>
+        [Theory]
+        [InlineData(30.0, false)]
+        [InlineData(20.0, true)]
+        public void GradedMinAreaAndExpandedPetal_Invariance_Reuse_Determinism(double degrees, bool constrained)
+        {
+            var baseInput = QualityMesh2GradingTests.Cluster(constrained);
+            baseInput.MinAngleDeg = degrees;
+            var baseline = Run(baseInput);
+            Assert.Equal(Mesh2Status.Success, baseline.Status);
+            Assert.True(Judge(baseInput, baseline).Ok);
+
+            foreach (var s in Similarity.All2D()) {
+                var moved = Scaled(baseInput, (x, y) => s.Apply2d(new Vector2d(x, y)), 0);
+                var res = Run(moved);
+                Assert.Equal(Mesh2Status.Success, res.Status);
+                Assert.True(Judge(moved, res).Ok, s.Name);
+                if (s.IsExact) {
+                    Assert.Equal(baseline.VX.Select(v => v * s.Scale), res.VX);
+                    Assert.Equal(baseline.VY.Select(v => v * s.Scale), res.VY);
+                    Assert.Equal(baseline.Triangles.SelectMany(t => t), res.Triangles.SelectMany(t => t));
+                }
+            }
+            foreach (int exp in new[] { -500, 200 }) {
+                double f = Math.Pow(2, exp);
+                var moved = Scaled(baseInput, (x, y) => new Vector2d(x * f, y * f), 0);
+                var res = Run(moved);
+                Assert.Equal(baseline.VX.Select(v => v * f), res.VX);
+                Assert.Equal(baseline.VY.Select(v => v * f), res.VY);
+                Assert.Equal(baseline.Triangles.SelectMany(t => t), res.Triangles.SelectMany(t => t));
+            }
+
+            var mesher = new QualityMesh2 { MinAngle = degrees, Conforming = !constrained };
+            var g3InA = ConstrainedDelaunayMesh2Candidate.Convert(baseInput);
+            var g3InB = ConstrainedDelaunayMesh2Candidate.Convert(Fuzz(7320, degrees, constrained));
+            var firstA = mesher.Compute(g3InA).Mesh;
+            var reusedB = mesher.Compute(g3InB).Mesh;
+            var freshB = new QualityMesh2 { MinAngle = degrees, Conforming = !constrained }.Compute(g3InB).Mesh;
+            Assert.Equal(freshB.Vertices, reusedB.Vertices);
+            Assert.Equal(freshB.Triangles, reusedB.Triangles);
+            Assert.Equal(freshB.BadTriangles, reusedB.BadTriangles);
+
+            var par = new ConstrainedMesh2[8];
+            Parallel.For(0, par.Length, i => par[i] = mesher.Compute(g3InA).Mesh);
+            foreach (var m in par) {
+                Assert.Equal(firstA.Vertices, m.Vertices);
+                Assert.Equal(firstA.Triangles, m.Triangles);
+                Assert.Equal(firstA.BadTriangles, m.BadTriangles);
+            }
+        }
     }
 }

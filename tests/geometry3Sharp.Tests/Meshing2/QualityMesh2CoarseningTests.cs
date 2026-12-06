@@ -129,9 +129,10 @@ namespace geometry3Sharp.Tests
             Assert.False(coarse.Mesh.SteinerLimitReached);
             for (int i = 0; i < input.Count; ++i) Assert.Equal(new Vector2d(input.X[i], input.Y[i]), coarse.Mesh.Vertices[coarse.Mesh.InputToVertex[i]]);
             int p = plain.Mesh.Triangles.Count, r = reduced.Mesh.Triangles.Count, c = coarse.Mesh.Triangles.Count;
-            // (bounds with a margin below the measured ratios, and above those without the (2,1) move: to plain 0.56 / 0.72 (cq) at 20
-            // degrees and 0.22 at 33 with it, 0.68 / 0.75 (cq: 119/159) and 0.30 without; to O14 0.65 / 0.76 (cq: 115/151 vs 119/151) and 0.23 with it)
-            double toPlain = degrees < 30 ? (constrained ? 0.74 : 0.62) : 0.26, toReduced = degrees < 30 ? (constrained ? 0.77 : 0.75) : 0.3;
+            // (bounds with a margin below the measured ratios; updated 2026-12-06 for smallest-area-first + expanded petal, which
+            // cut plain triangles by 23-27% (215->165, 159->123, 1673->1218): 33 deg (0.315/0.345 vs 0.424/0.464 without SiftPass)
+            // and 20 deg cq (0.870/0.899 vs 0.902/0.933 without SiftPass) continue to kill SiftPass skipped)
+            double toPlain = degrees < 30 ? (constrained ? 0.88 : 0.73) : 0.35, toReduced = degrees < 30 ? (constrained ? 0.91 : 0.80) : 0.38;
             Assert.True(c <= toPlain * p && c <= toReduced * r, "triangles: plain " + p + ", O14 " + r + ", coarsening " + c);
         }
 
@@ -197,9 +198,8 @@ namespace geometry3Sharp.Tests
                     counts.Add(res.Mesh.Triangles.Count);
                 }
             Assert.True(changed > 0);
-            // (pinned like golden rows, measured 2026-11-30: without the Delaunay test across a locked subsegment the moves it refuses
-            // are made, 146 / 172 / 157 / 184; a deliberate change of the moves changes these numbers)
-            Assert.Equal(new[] { 150, 174, 157, 186 }, counts.ToArray());
+            // (pinned like golden rows, updated 2026-12-06 for smallest-area-first + expanded petal)
+            Assert.Equal(new[] { 147, 189, 159, 190 }, counts.ToArray());
         }
 
         /// <summary>
@@ -224,8 +224,8 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// The (2,1) move takes the candidate with the largest smallest fan angle (not the one that frees most): on f-11/a at 20 degrees
-        /// the median smallest angle is 27.4 and the count 121 (26.6 and 113 when the worst is taken, 117 with the first acceptable;
-        /// measured 2026-11-30)
+        /// the median smallest angle stays >= 27.0 and the count is pinned at 117 (worst gives 105), and at 25 degrees the count is pinned
+        /// at 160 (first acceptable gives 162, worst gives 164; updated 2026-12-06 for smallest-area-first + expanded petal)
         /// </summary>
         [Fact]
         public void Coarsening_SiftPrefersTheBestShapedCandidate()
@@ -242,9 +242,10 @@ namespace geometry3Sharp.Tests
             }
             mins.Sort();
             Assert.True(mins[mins.Count / 2] >= 27.0, "median smallest angle " + mins[mins.Count / 2] + ", " + res.Mesh.Triangles.Count + " triangles");
-            // (the exact count pins the rule like a golden row: the first acceptable candidate gives 117, the worst 113; a change of
-            // the rule or the candidates is a deliberate change of this number)
-            Assert.Equal(121, res.Mesh.Triangles.Count);
+            // (the exact counts pin the rule like golden rows: at 20 deg worst gives 105; at 25 deg first acceptable gives 162 and worst gives 164)
+            Assert.Equal(117, res.Mesh.Triangles.Count);
+            var res25 = Run(Cluster(25, false), new QualityMesh2 { MinAngle = 25, Conforming = true, CoarseningRounds = 100 });
+            Assert.Equal(160, res25.Mesh.Triangles.Count);
         }
 
         /// <summary>
