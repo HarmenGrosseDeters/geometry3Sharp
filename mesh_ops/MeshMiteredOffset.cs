@@ -239,6 +239,8 @@ namespace gs
             // d-sized pieces) at d < 1e-4 of the input's diagonal, once more with the small-offset degenerate area (rounding_degenerate_area).
             // Every result the default run gives is unchanged; only those refusals change. (A refusal of the default run at the final check
             // is not a trigger: its boolean passed the same 1e-12, and the cleanup reverts a result its check rejects; none was found.)
+            // The d bound changes no result: from SmallOffsetLimit on, rounding_degenerate_area is the default 1e-12, so a second run
+            // would repeat the first and its refusal. It is kept because it saves that run.
             smallOffsetFallback = false;
             SmallOffsetFallbackRuns = 0;
             if (compute_once())
