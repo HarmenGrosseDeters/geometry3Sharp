@@ -145,7 +145,7 @@ static class CertifyThingi
         r["pieces"] = cert.PieceCorners?.Length ?? 0;
         r["uncovered"] = cert.Uncovered;
         if (dumpUncovered && cert.UncoveredTriangles.Count > 0) r["uncovered_triangles"] = cert.UncoveredTriangles.Select(t => new Dictionary<string, object> {
-            ["clause"] = t.Clause, ["index"] = t.Index, ["candidates"] = t.Candidates, ["area"] = double.IsFinite(t.Area) ? t.Area : (object)null, ["corners"] = t.Corners,
+            ["clause"] = t.Clause, ["index"] = t.Index, ["candidates"] = t.Candidates, ["area"] = !double.IsNaN(t.Area) && !double.IsInfinity(t.Area) ? t.Area : (object)null, ["corners"] = t.Corners,
             ["nearest"] = t.Nearest.Select(n => new Dictionary<string, object> { ["index"] = n.Index, ["corners"] = n.Corners, ["corner_distances"] = n.CornerDistances, ["centroid_distance"] = n.CentroidDistance }).ToList() }).ToList();      // (dump-uncovered: at most 20, with their nearest candidates; absent otherwise)
         string verdict;
         if (v.StartsWith("n/a")) verdict = "not applicable";

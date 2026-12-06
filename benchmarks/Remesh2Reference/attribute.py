@@ -109,6 +109,17 @@ def analyse(rows, path, inv_rows=()):
                 L.append(f"| {v} | {factor:g} x | {med([r['below5'] for r in rs]):.0f} | {med([r['s_edge'] for r in rs]):.0f} | {med([r['s_vertex'] for r in rs]):.0f} | "
                          f"{med([r['s_none'] for r in rs]):.0f} | {med([r['s_original'] for r in rs]):.0f} |")
     L.append("")
+    L += ["## Caps and needles among the survivors", "",
+          "Medians over the meshes of the triangles below 5 degrees that are left: caps (an angle above 170 degrees) and of them those whose longest edge is constrained; "
+          "needles (the other ones) and of them those whose longest edge, and those whose shortest edge, is constrained.", "",
+          "| variant | target | caps | cap, longest edge constrained | needles | needle, longest constrained | needle, shortest constrained |", "|---|---|---|---|---|---|---|"]
+    for v in dict.fromkeys(r["variant"] for r in rows):
+        for factor in (1.0, 2.0):
+            rs = [r for r in rows if r["variant"] == v and r["factor"] == factor and "c_cap" in r]
+            if rs:
+                L.append(f"| {v} | {factor:g} x | {med([r['c_cap'] for r in rs]):.0f} | {med([r['c_cap_long'] for r in rs]):.0f} | {med([r['c_needle'] for r in rs]):.0f} | "
+                         f"{med([r['c_needle_long'] for r in rs]):.0f} | {med([r['c_needle_short'] for r in rs]):.0f} |")
+    L.append("")
     if inv_rows:
         L += ["## Share of RejectInvertingPasses in the time of the 20 passes", "",
               "Time with the guard on against off (no counters; minimum of 3 runs, 1 for the safe path): share = 1 - off / on, per mesh; median over the meshes (min to max).", "",
