@@ -52,7 +52,8 @@ namespace geometry3Sharp.Tests
         {
             return WithOrder(order, () => {
                 (DMesh3 a, DMesh3 b) = TriangleAndFan(fan);
-                var r = new ExactMeshBoolean(a, b, Ops.Union) { AllowOpenMeshes = true };
+                // This test specifically exercises the legacy parallel pair loop populating arr.Triangles[t].Coplanar.
+                var r = new ExactMeshBoolean(a, b, Ops.Union) { AllowOpenMeshes = true, ArrangementLinearCoplanarPairs = false };
                 r.Compute();
                 ExactMeshArrangement arr = r.Arrangement;
                 Assert.NotNull(arr);

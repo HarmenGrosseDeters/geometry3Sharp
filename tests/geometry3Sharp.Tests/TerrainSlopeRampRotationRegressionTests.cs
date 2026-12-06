@@ -238,18 +238,29 @@ namespace geometry3Sharp.Tests
         public void Similarities(string name)
         {
             Similarity s = ZUp(Similarity.ByName(name));
-            var d = Make(127, s);
-            Assert.True(d.Compute(), d.Status + " " + d.Message);
-            // (TerrainSlopeRampTests' oracles are written for the unit frame: the reference's own are checked below, the others
-            // through the surface checks and, for 2^k, the bit for bit equality with the reference)
+            // (the identity frame's design is the shared reference: made once, #1928)
+            TerrainSlopeDesign d;
+            if (name == Similarity.Identity.Name) {
+                d = Reference.Value;
+            } else {
+                d = Make(127, s);
+                Assert.True(d.Compute(), d.Status + " " + d.Message);
+            }
+            // (TerrainSlopeRampTests' oracles are written for the unit frame: the reference's own are checked in
+            // Similarities_TheReferenceMeetsTheRampOracles, the others through the surface checks and, for 2^k, the bit for bit equality with the reference)
             TerrainSlopeDesignTests.AssertSurface(d);
             Assert.True(d.MaxSlopeRatio <= 1);
             Assert.Equal(MeshRobustRepair.Defects.NotClosed, MeshRobustRepair.FindDefects(d.SlopeSurface));
-            if (s.IsExact) {
-                var r = Reference.Value;
-                AssertGood(r);
-                Assert.Equal("", Invariance.Difference(r.SlopeSurface, Invariance.MappedBack(d.SlopeSurface, s)));
-            }
+            if (s.IsExact)
+                Assert.Equal("", Invariance.Difference(Reference.Value.SlopeSurface, Invariance.MappedBack(d.SlopeSurface, s)));
+        }
+
+        // the reference of the rows above (127 degrees, the identity frame) against the ramp's oracles: once, not in each 2^k row (#1928: the
+        // first such row made two designs and checked the oracles, 6.3 s in the full run)
+        [Fact]
+        public void Similarities_TheReferenceMeetsTheRampOracles()
+        {
+            AssertGood(Reference.Value);
         }
 
         // the strict realization with its sliver bound and strips (119 degrees): the 2^k frames give the identity's result, scaled, bit for bit

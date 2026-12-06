@@ -34,7 +34,7 @@ namespace g3
     ///
     /// Point ids: the geometry of the result (the set of exact points, the triangles and the constraint edges as
     /// geometry) is deterministic. The ids of the input vertices are deterministic too (build_points runs serially:
-    /// the same input gives the same ids). The ids of new points (intersections, centroids) are assigned in the parallel
+    /// the same input gives the same ids). The ids of new points (intersections) are assigned in the parallel
     /// phases and depend on the thread schedule, so they may differ between runs, even between fresh instances on the same
     /// input. An id is only a label within one run: <see cref="Output"/> and <see cref="ConstraintEdges"/>
     /// carry such ids (<see cref="VertexPoints"/> holds only the deterministic ids of input points). To compare, sort or store points, go through <see cref="Exact(int)"/>
@@ -571,8 +571,8 @@ namespace g3
         }
 
         /// <summary>
-        /// id of an exactly given point, a new one if it is not known yet (thread-safe). For use after Compute (the
-        /// boolean's classification adds centroids); the id is invalid after the next Compute. Not supported before the first
+        /// id of an exactly given point, a new one if it is not known yet (thread-safe). For use after Compute
+        /// (e.g. external queries and tests); the id is invalid after the next Compute. Not supported before the first
         /// Compute (see Compute).
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
@@ -2056,6 +2056,93 @@ namespace g3
             return ExactLimbSigns.Orient2(Exact(p), Exact(q), Exact(r), i, j) * t.Sign;
         }
 
+        /// <summary>
+        /// Lock-free indirect centroid (A + B + C) / 3 of a triangle piece, evaluated without inserting a point into
+        /// the arrangement. Holds the floating-point approximation and a rigorous per-coordinate error bound derived
+        /// from approx[A..C] and approxErr[A..C], and computes the unreduced exact rational ExactPoint3 (W &gt; 0) lazily
+        /// only when a floating-point filter is inconclusive.
+        /// </summary>
+        internal struct CentroidQuery
+        {
+            public readonly int A, B, C;
+            public readonly Vector3d Approx;
+            public readonly double ApproxErr;
+            ExactPoint3 exact;
+            bool hasExact;
+
+            [MethodImpl(JitHints.Optimize)]
+            public CentroidQuery(ExactMeshArrangement arr, int a, int b, int c)
+            {
+                A = a; B = b; C = c;
+                Vector3d fa = arr.approx[a], fb = arr.approx[b], fc = arr.approx[c];
+                double ea = arr.approxErr[a], eb = arr.approxErr[b], ec = arr.approxErr[c];
+                Vector3d cent = (fa + fb + fc) / 3.0;
+                double mx = Math.Abs(fa.x) + Math.Abs(fb.x) + Math.Abs(fc.x);
+                double my = Math.Abs(fa.y) + Math.Abs(fb.y) + Math.Abs(fc.y);
+                double mz = Math.Abs(fa.z) + Math.Abs(fb.z) + Math.Abs(fc.z);
+                double m = MathUtil.MaxExact(mx, MathUtil.MaxExact(my, mz));
+                // Per-coordinate error of fl((fl(fa + fb) + fc) / 3) vs exact (A + B + C) / 3:
+                // input approximation error <= (ea + eb + ec) / 3;
+                // rounding error of the two additions (IEEE-754 addition has exact subnormal underflow) and division by 3
+                // is at most u * (1 + u + u^2 / 3) * m + 2^-1075 (u = 2^-53); with U = 2u = 2^-52, 1.1 * U * m = 2.2 * u * m;
+                // 1.01 absorbs rounding of the bound expression itself and Tiny (1e-300) absorbs subnormal underflow.
+                // Note: err <= double.MaxValue implies m <= double.MaxValue and hence |cent.{x,y,z}| <= double.MaxValue / 3.
+                double err = 1.01 * ((ea + eb + ec) / 3.0 + 1.1 * U * m) + Tiny;
+                if (!(err <= double.MaxValue))
+                    err = double.PositiveInfinity;
+                Approx = cent;
+                ApproxErr = err;
+                exact = default(ExactPoint3);
+                hasExact = false;
+            }
+
+            /// <summary>
+            /// Unreduced exact rational centroid (W &gt; 0, no GCD): multiplying homogeneous coordinates by any positive
+            /// scalar preserves all 2D orientation and linear-direction comparison signs.
+            /// </summary>
+            [MethodImpl(JitHints.Optimize)]
+            public ExactPoint3 Exact(ExactMeshArrangement arr)
+            {
+                if (hasExact == false) {
+                    ExactPoint3 pa = arr.Exact(A), pb = arr.Exact(B), pc = arr.Exact(C);
+                    BigInteger wbc = pb.W * pc.W, wac = pa.W * pc.W, wab = pa.W * pb.W;
+                    exact = ExactPoint3.CreateUnreduced(
+                        pa.X * wbc + pb.X * wac + pc.X * wab,
+                        pa.Y * wbc + pb.Y * wac + pc.Y * wab,
+                        pa.Z * wbc + pb.Z * wac + pc.Z * wab,
+                        3 * pa.W * wbc);
+                    hasExact = true;
+                }
+                return exact;
+            }
+        }
+
+        /// <summary>
+        /// Exact 2D orientation of (p, q, c) in the projection of triangle t, where c is an indirect triangle centroid
+        /// evaluated without inserting a point into the arrangement. Matches Orient(t, p, q, AddPoint(centroid)) in sign.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal int OrientCentroid(InputTriangle t, int p, int q, ref CentroidQuery c)
+        {
+            if (p == q)
+                return 0;
+            PredicateStats.Call(PredicateStats.Kind.ArrOrient);
+            int i = (t.Axis + 1) % 3, j = (t.Axis + 2) % 3;
+            if (DisableFilters == false) {
+                double e = MathUtil.MaxExact(MathUtil.MaxExact(approxErr[p], approxErr[q]), c.ApproxErr);
+                double err;
+                double fdet = orient2d_approx(approx[p], approx[q], c.Approx, i, j, e, out err);
+                if (fdet > err) return t.Sign;
+                if (-fdet > err) return -t.Sign;
+            }
+            PredicateStats.ExactStage(PredicateStats.Kind.ArrOrient);
+            int rp = exact_ref(p), rq = exact_ref(q), ra = exact_ref(c.A), rb = exact_ref(c.B), rc = exact_ref(c.C);
+            if (rp > 0 && rq > 0 && ra > 0 && rb > 0 && rc > 0)
+                return FixedArith.OrientCentroid(ref fixedPoints[rp - 1], ref fixedPoints[rq - 1],
+                    ref fixedPoints[ra - 1], ref fixedPoints[rb - 1], ref fixedPoints[rc - 1], i, j) * t.Sign;
+            return ExactLimbSigns.Orient2(Exact(p), Exact(q), c.Exact(this), i, j) * t.Sign;
+        }
+
         /// <summary> InCircle decided from the approximations only (also with DisableFilters): 0 if they do not decide it </summary>
         [MethodImpl(JitHints.Optimize)]
         internal int InCircleFiltered(InputTriangle t, int p, int q, int r, int s)
@@ -2205,6 +2292,44 @@ namespace g3
             return ka.CompareTo(kb);
         }
 
+        [MethodImpl(JitHints.Optimize)]
+        internal int CompareCentroidAlong(in Direction d, ref CentroidQuery c, int q)
+        {
+            PredicateStats.Call(PredicateStats.Kind.ArrAlong);
+            if (DisableFilters == false) {
+                double bound;
+                double diff = along_approx(d.FX, d.FY, d.FZ, c.Approx, approx[q], MathUtil.MaxExact(c.ApproxErr, approxErr[q]), out bound);
+                if (diff > bound) return 1;
+                if (-diff > bound) return -1;
+            }
+            PredicateStats.ExactStage(PredicateStats.Kind.ArrAlong);
+            int rq = exact_ref(q), ra = exact_ref(c.A), rb = exact_ref(c.B), rc = exact_ref(c.C);
+            if (rq > 0 && ra > 0 && rb > 0 && rc > 0) {
+                int cmp;
+                if (compare_centroid_along_fixed(d, ref fixedPoints[ra - 1], ref fixedPoints[rb - 1], ref fixedPoints[rc - 1], ref fixedPoints[rq - 1], out cmp))
+                    return cmp;
+            }
+            ExactPoint3 a = c.Exact(this), b = Exact(q);
+            BigInteger ka = (d.X * a.X + d.Y * a.Y + d.Z * a.Z) * b.W;
+            BigInteger kb = (d.X * b.X + d.Y * b.Y + d.Z * b.Z) * a.W;
+            return ka.CompareTo(kb);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static unsafe bool compare_centroid_along_fixed(in Direction d, ref FixedPoint3 ca, ref FixedPoint3 cb, ref FixedPoint3 cc, ref FixedPoint3 q, out int c)
+        {
+            c = 0;
+            ulong* l = stackalloc ulong[24];
+            int nx, ny, nz;
+            bool sx, sy, sz;
+            if (FixedPoint3.LoadN(d.X, l, 8, out nx, out sx) == false || FixedPoint3.LoadN(d.Y, l + 8, 8, out ny, out sy) == false
+                || FixedPoint3.LoadN(d.Z, l + 16, 8, out nz, out sz) == false)
+                return false;
+            c = FixedArith.CompareCentroidAlong(ref ca, ref cb, ref cc, ref q,
+                new FixedInt(l, nx, sx), new FixedInt(l + 8, ny, sy), new FixedInt(l + 16, nz, sz));
+            return true;
+        }
+
         // compare_along on fixed-width points, false if a component of the direction has more than 8 limbs
         [MethodImpl(JitHints.Optimize)]
         static unsafe bool compare_along_fixed(in Direction d, ref FixedPoint3 a, ref FixedPoint3 b, out int c)
@@ -2277,10 +2402,10 @@ namespace g3
 
         /// <summary>
         /// Stage 5 (4B-1, docs/design/COPLANAR_REGION_CLIPPING.md section 10): Region-Proxy 3D BVH + exact 2D coplanar walks
-        /// for non-coplanar proxy pair discovery (Commit 2; default false until verified). Requires RegionClipping and
+        /// and Passes 2A-2C for linear coplanar pair discovery (Commit 4; default is true). Requires RegionClipping and
         /// SelfIntersections; falls back to the legacy path otherwise or when no certified proxy component exists.
         /// </summary>
-        internal bool LinearCoplanarPairs = false;
+        internal bool LinearCoplanarPairs = true;
         /// <summary>True if the last Compute() used the Stage 5 proxy-BVH pair path (diagnostic for tests).</summary>
         internal bool UsedLinearCoplanarPairs;
 

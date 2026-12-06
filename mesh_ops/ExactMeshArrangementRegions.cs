@@ -274,6 +274,7 @@ namespace g3
             public int Mesh;
             public int PlaneIdx;
             public int Root;
+            public int PlaneMeshTriCount;
             public List<int> Triangles;
             public AxisAlignedBox3d Box;
         }
@@ -592,6 +593,15 @@ namespace g3
 
         int stage5ParallelDispatches;
         internal int Stage5ParallelDispatches { get { return UsedLinearCoplanarPairs ? stage5ParallelDispatches : 0; } }
+        /// <summary>
+        /// Maximum product of plane-mesh triangle counts for non-coplanar Proxy-vs-Proxy pairs to expand directly
+        /// into leaf pairs via handle_pair instead of scheduling a WalkSegmentInto plane-plane walk (0 disables expansion).
+        /// </summary>
+        internal int SmallProxyPairExpand = 512;
+        int smallProxyPairsExpanded;
+        internal int SmallProxyPairsExpanded { get { return UsedLinearCoplanarPairs ? smallProxyPairsExpanded : 0; } }
+        /// <summary>Sorted non-coplanar cut-triangle lists per active plane (populated only when KeepCandidatePairs is true).</summary>
+        internal int[][] ActivePlaneCutLists;
 
         void certify_plane_entries_parallel(
             List<CertEntryJob> jobs,
@@ -1045,11 +1055,11 @@ namespace g3
             return d != null && d.TriActivePlane[ti] >= 0;
         }
 
-        void locate_certified_partner(ActivePlaneLookup pl, int ci, int srcMesh, int centroidPointId, List<int> partners)
+        void locate_certified_partner(ActivePlaneLookup pl, int ci, int srcMesh, ref CentroidQuery centroid, List<int> partners)
         {
             if (pl.CertifiedMeshes[ci] == srcMesh)
                 return;
-            TrapLocation loc = pl.CertifiedMaps[ci].Locate(this, centroidPointId);
+            TrapLocation loc = pl.CertifiedMaps[ci].Locate(this, ref centroid);
             switch (loc.Kind) {
                 case TrapLocationKind.Interior:
                     partners.Add(loc.Triangle);
@@ -1071,7 +1081,7 @@ namespace g3
         // partner triangle indices from other meshes on sourceTi's active Stage 5 plane (caller deduplicates & confirms).
         internal void QueryActiveCoplanarPartners(
             int sourceTi,
-            int centroidPointId,
+            ref CentroidQuery centroid,
             double gx0, double gy0, double gz0,
             double gx1, double gy1, double gz1,
             List<int> partners)
@@ -1100,23 +1110,23 @@ namespace g3
                         pl.CertifiedGridTree.Query(qbox, hits);
                         int[] cIdx = pl.CertifiedGridIndices;
                         for (int i = 0; i < hits.Count; ++i)
-                            locate_certified_partner(pl, cIdx[hits[i]], srcMesh, centroidPointId, partners);
+                            locate_certified_partner(pl, cIdx[hits[i]], srcMesh, ref centroid, partners);
                     } else if (pl.CertifiedGridIndices != null) {
                         int[] cIdx = pl.CertifiedGridIndices;
                         AxisAlignedBox3d[] cBoxes = pl.CertifiedGridBoxes;
                         for (int i = 0; i < cIdx.Length; ++i) {
                             if (boxes_overlap_3d(in cBoxes[i], in qbox))
-                                locate_certified_partner(pl, cIdx[i], srcMesh, centroidPointId, partners);
+                                locate_certified_partner(pl, cIdx[i], srcMesh, ref centroid, partners);
                         }
                     }
                     if (pl.CertifiedFallback != null) {
                         int[] cFb = pl.CertifiedFallback;
                         for (int i = 0; i < cFb.Length; ++i)
-                            locate_certified_partner(pl, cFb[i], srcMesh, centroidPointId, partners);
+                            locate_certified_partner(pl, cFb[i], srcMesh, ref centroid, partners);
                     }
                 } else {
                     for (int i = 0; i < cMeshes.Length; ++i)
-                        locate_certified_partner(pl, i, srcMesh, centroidPointId, partners);
+                        locate_certified_partner(pl, i, srcMesh, ref centroid, partners);
                 }
             }
 
@@ -1157,6 +1167,8 @@ namespace g3
             out LinearCoplanarState state)
         {
             stage5ParallelDispatches = 0;
+            smallProxyPairsExpanded = 0;
+            ActivePlaneCutLists = null;
             selfCount = 0;
             extraNeeded = null;
             extraPoints = null;
@@ -1426,6 +1438,7 @@ namespace g3
                         proxyByRoot[r] = pid;
                         proxies.Add(new ProxyComponent {
                             Mesh = m, PlaneIdx = p, Root = r,
+                            PlaneMeshTriCount = tris.Count,
                             Triangles = new List<int>(compSize[r]),
                             Box = AxisAlignedBox3d.Empty
                         });
@@ -1553,10 +1566,29 @@ namespace g3
                         planeActive[cA.PlaneIdx] = true;
                         return;
                     }
-                    // Non-coplanar Proxy vs Proxy: deduplicate per (ma, planeA, mb, planeB).
+                    // Non-coplanar Proxy vs Proxy: expand small plane-mesh pairs directly via leaf handle_pair
+                    // (keyed on PlaneMeshTriCount so all components on a (mesh, plane) pair agree and never mix
+                    // expansion with a PlanePlaneTask walk for the same PlanePlaneKey); otherwise deduplicate walk.
                     AxisAlignedBox3d inter = intersect_box(in cA.Box, in cB.Box);
                     if (box_nonempty(in inter) == false)
                         return;
+                    if ((long)cA.PlaneMeshTriCount * cB.PlaneMeshTriCount <= SmallProxyPairExpand) {
+                        smallProxyPairsExpanded++;
+                        List<int> ta = cA.Triangles, tb = cB.Triangles;
+                        for (int i = 0; i < ta.Count; ++i) {
+                            int ti = ta[i];
+                            AxisAlignedBox3d bt = boxes[ma][localIdx[ti]];
+                            if (boxes_overlap_3d(in bt, in inter) == false)
+                                continue;
+                            for (int j = 0; j < tb.Count; ++j) {
+                                int tj = tb[j];
+                                AxisAlignedBox3d bu = boxes[mb][localIdx[tj]];
+                                if (boxes_overlap_3d(in bt, in bu))
+                                    handle_pair(ma, ti, mb, tj);
+                            }
+                        }
+                        return;
+                    }
                     int rma = ma, rpa = cA.PlaneIdx, rmb = mb, rpb = cB.PlaneIdx;
                     if (sameMesh && rpa > rpb) {
                         int tmp = rpa; rpa = rpb; rpb = tmp;
@@ -2300,6 +2332,8 @@ namespace g3
             for (int ti = 0; ti < nT; ++ti) triActivePlane[ti] = -1;
             ActivePlaneState[] activePlanes = st.ActivePlanes;
             var lookups = new ActivePlaneLookup[activePlanes.Length];
+            if (KeepCandidatePairs)
+                ActivePlaneCutLists = new int[activePlanes.Length][];
 
             for (int apIdx = 0; apIdx < activePlanes.Length; ++apIdx) {
                 ActivePlaneState ps = activePlanes[apIdx];
@@ -2426,6 +2460,7 @@ namespace g3
                 if (cutList != null && cutList.Count > 0) {
                     if (cutList.Count > 1)
                         MergeSortInts(cutList, new int[cutList.Count], 0, cutList.Count);
+                    List<int> effectiveCuts = KeepCandidatePairs ? new List<int>(cutList.Count) : null;
                     InputTriangle refT = pr.RefTri;
                     Vector3d r0 = input_vertex(refT, 0), r1 = input_vertex(refT, 1), r2 = input_vertex(refT, 2);
                     for (int i = 0; i < cutList.Count; ++i) {
@@ -2444,6 +2479,8 @@ namespace g3
                         int pa = pts[0], pb = pts.Count > 1 ? pts[pts.Count - 1] : pa;
                         if (pr.LexCompare(this, pa, pb) == 0)
                             continue; // single-point non-coplanar touch already handled in Step 6
+                        if (effectiveCuts != null)
+                            effectiveCuts.Add(wi);
                         realSegs.Add(new RealCoplanarSeg {
                             P = pa, Q = pb,
                             Line = 4 * wi,
@@ -2452,6 +2489,8 @@ namespace g3
                             Box = st.Boxes[W.Mesh][st.LocalIdx[wi]]
                         });
                     }
+                    if (effectiveCuts != null && effectiveCuts.Count > 0)
+                        ActivePlaneCutLists[apIdx] = effectiveCuts.ToArray();
                 }
 
                 // Pass 2A + Pass 2B: walk each s in B(p) in parallel chunks, then commit segments/points serially in ascending order.
