@@ -34,6 +34,16 @@ The [procedural sphere-union study](../research/MOLECULAR_SURFACES_STUDY.md) use
 
 The [branching-tube study](../research/BRANCHING_TUBE_GENUS_STUDY.md) takes the skeleton-to-surface question from J. Bloomenthal and K. Shoemake, [Convolution Surfaces](https://www.bloomenthal.com/JBloom/pdf/CSurfFinal.pdf), SIGGRAPH 1991. It uses explicit tapered cylinders and a hard union to keep the geometric topology reference independent of blending. Paper text only.
 
+## Hole filling (`LiepaHoleFill`, `MeshAutoRepair.HoleFillModes.Liepa`)
+
+Implemented from the papers, no code read or taken over. CGAL's `triangulate_hole` (GPL) and MeshFix (GPL) were not opened.
+
+| Part | Source |
+|---|---|
+| Triangulation of a boundary loop by dynamic programming over the sub-polygons V[i..j], O(n^3) | G. Barequet, M. Sharir, *Filling Gaps in the Boundary of a Polyhedron*, Computer Aided Geometric Design 12(2), 1995 |
+| Weight: the largest dihedral angle (inside the fill and against the mesh across the loop edges) first, then the area | P. Liepa, *Filling Holes in Meshes*, Eurographics Symposium on Geometry Processing 2003, section 3. Its refinement and fairing steps are not implemented |
+| Tie break by the worst triangle shape, the relative thinness skip, the exact soundness check reused from `SmoothedHoleFill` | own choices, see the class comment |
+
 ## Alpha wrapping (`MeshAlphaWrap`, `Delaunay3`, `ExactPredicates.InSphere`)
 
 Implemented from the papers, no code taken over. CGAL's implementation (`Alpha_wrap_3`, GPL) was not used.
