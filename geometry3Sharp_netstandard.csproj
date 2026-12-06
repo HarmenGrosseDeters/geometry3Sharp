@@ -115,6 +115,8 @@
     <!-- CertifiedPointMeshDistance in the pin checks of the reference parts (benchmarks/ReferenceParts, tests/g3cli.Tests ReferencePartsCliTests) -->
     <InternalsVisibleTo Include="ReferenceParts" />
     <InternalsVisibleTo Include="g3cli.Tests" />
+    <!-- Exact-kernel cost table benchmark (#2153 item 7) -->
+    <InternalsVisibleTo Include="ExactKernelCostTable" />
   </ItemGroup>
 
   <!-- banned APIs and analyzers in the exact-arithmetic code (BannedSymbols.txt, G3E0001-3; scoped by .editorconfig;
