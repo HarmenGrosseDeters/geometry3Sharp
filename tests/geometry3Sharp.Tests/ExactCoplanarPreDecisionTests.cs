@@ -193,10 +193,20 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 a = FlatBox(s, 0, 0, 0, 1, 1, 1, 5);
             DMesh3 b = FlatBox(s, 0.5, 0.25, 1, 0.75, 0.5, 0.5, 4);
-            var first = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { ArrangementPreDecideCoplanar = preDecide };
+            // These tests specifically exercise the legacy intersect_coplanar PreDecideCoplanar path (Stage 5 handles active
+            // coplanar planes in Passes 2A-2C without calling intersect_coplanar; Stage 5 PreDecideCoplanar parity is tested
+            // in ExactMeshArrangementRegionTestsStage5Passes.NS7_PreserveTriangleGroupsSeam_AndWeldedCoincidentSides_BitIdentical).
+            var first = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) {
+                ArrangementPreDecideCoplanar = preDecide,
+                ArrangementLinearCoplanarPairs = false
+            };
             Assert.True(first.Compute());
             DMesh3 r = first.Result;
-            var step = new ExactMeshBoolean(r, a, op) { ArrangementPreDecideCoplanar = preDecide, ComputeExactVertices = true };
+            var step = new ExactMeshBoolean(r, a, op) {
+                ArrangementPreDecideCoplanar = preDecide,
+                ArrangementLinearCoplanarPairs = false,
+                ComputeExactVertices = true
+            };
             bool wasSerial = gParallel.SerialOnThisThread;
             gParallel.SerialOnThisThread = serial;
             try { Assert.True(step.Compute()); } finally { gParallel.SerialOnThisThread = wasSerial; }
@@ -263,9 +273,9 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 a = FlatBox(Similarity.Identity, 0, 0, 0, 1, 1, 1, 5);
             DMesh3 b = FlatBox(Similarity.Identity, 0.5, 0.25, 1, 0.75, 0.5, 0.5, 4);
-            var first = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+            var first = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { ArrangementLinearCoplanarPairs = false };
             Assert.True(first.Compute());
-            var step = new ExactMeshBoolean(first.Result, a, ExactMeshBoolean.Operations.Difference);
+            var step = new ExactMeshBoolean(first.Result, a, ExactMeshBoolean.Operations.Difference) { ArrangementLinearCoplanarPairs = false };
             Assert.True(step.Compute());
             string h1 = Hash(step.Result);
             int decided = step.ArrangementPreDecidedPairs;

@@ -519,8 +519,8 @@ namespace g3
         internal bool ArrangementSingleShard;
         /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.PreDecideCoplanar (default true; the result is the same either way) </summary>
         internal bool ArrangementPreDecideCoplanar = true;
-        /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearCoplanarPairs (Stage 5 Commit 2, default false; bit-identical result) </summary>
-        internal bool ArrangementLinearCoplanarPairs = false;
+        /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearCoplanarPairs (Stage 5 Commit 4, default = true; bit-identical result) </summary>
+        internal bool ArrangementLinearCoplanarPairs = true;
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
