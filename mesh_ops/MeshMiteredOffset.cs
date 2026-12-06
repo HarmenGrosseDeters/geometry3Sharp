@@ -156,6 +156,11 @@ namespace gs
         /// <summary> (tests) set after <see cref="Compute"/>: the exact boolean classified with the cell graph (<see cref="CellGraphMinMeshes"/>), and its number of patches. </summary>
         internal bool UsedCellGraph;
         internal int BooleanPatches;
+        /// <summary> (tests) set after <see cref="Compute"/>: arrangement pieces, coplanar tests, exact opposite-triangle pairs cancelled before the boolean, and whether the Outward workMesh pre-check fell back to the two-mesh path. </summary>
+        internal long BooleanPieces;
+        internal long BooleanCoplanarTests;
+        internal int CancelledTrianglePairs;
+        internal bool OutwardPreCheckFellBack;
         /// <summary> (tests) false: the convex fast path of <see cref="OffsetModes.Inward"/> (#1806) is not taken, the general path computes every input. </summary>
         internal bool ConvexInsetEnabled = true;
         /// <summary> (tests) the most face-by-vertex tests (faces times vertices) the convexity test of the fast path makes; a larger input takes the general path. </summary>
@@ -234,6 +239,10 @@ namespace gs
             UsedConvexInset = false;
             UsedCellGraph = false;
             BooleanPatches = 0;
+            BooleanPieces = 0;
+            BooleanCoplanarTests = 0;
+            CancelledTrianglePairs = 0;
+            OutwardPreCheckFellBack = false;
             ConvexInsetFellBack = false;
             SimplifyWorkCount = 0;
             SimplifyVerticesRemoved = 0;
@@ -789,22 +798,69 @@ namespace gs
             double diagWork = safe_diag(boolBounds);
             double roundingMaxDisp = Math.Min(1e-5, 0.05 * dWork / Math.Max(1.0, diagWork));
 
-            // 4. Exact arrangement + winding-number boolean via ExactMeshBoolean.
-            ExactMeshBoolean booleanOp;
+            // 4. Exact 2-chain shared-wall cancellation (#2114 Approach A) + exact arrangement/winding boolean.
+            //    Every emitted polyhedron P_i is a closed positively oriented solid (w(P_i) in {0, 1}). By linearity
+            //    of winding numbers on PWN 2-cycles (Jacobson et al. 2013; Zhou et al. 2016), removing pairs of triangles
+            //    with bit-identical exact vertex coordinates and opposite orientation leaves w(x) unchanged everywhere.
+            //    - Outward: x in M U (U P_i) iff w(M) + sum w(P_i) >= 1 holds iff w(M) in {0, 1} everywhere. Verify
+            //      workMesh alone first (skipping output assembly/rounding); if clean, cancel across workMesh + combined
+            //      into a single unwelded 2-cycle (keeping an empty second operand so nm = 2 keeps the cell graph active).
+            //      If the pre-check fails for any reason, fall back to the two-mesh Union(workMesh, combined) unchanged.
+            //    - Inward: keep workMesh as operand 0 of Difference(workMesh, cancelled) and cancel only within combined.
+            //    - DoubleSided: cancel within combined alone (shared walls and opposite +/-n prism bottoms).
+            bool usedSingleMeshOutward = false;
+            int cancelledPairs = 0;
+            ExactMeshBoolean booleanOp = null;
             if (Mode == OffsetModes.Outward) {
-                booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
-                    SafeRounding = SafeRounding,
-                    StrictRounding = SafeRounding,
-                    RoundingMaxDisplacement = roundingMaxDisp,
+                var pre = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                    SafeRounding = false,
                     AllowOpenMeshes = false,
                     CountInsideOutCells = true,
+                    RetainClassification = true,
+                    SkipMeshOutput = true,
                     MaxPieces = MaxPieces,
                     CellGraphMinMeshes = CellGraphMinMeshes,
                     CellGraphMinPatches = CellGraphMinPatches,
                     Cancellation = Cancellation
                 };
+                bool preOk = pre.Compute();
+                if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
+                    fail(OffsetStatus.Cancelled, "cancelled during input winding pre-check");
+                    return false;
+                }
+                bool workInsideOut = (pre.InsideOutCellsOfInput != null && pre.InsideOutCellsOfInput[0] > 0) || pre.InsideOutUndecided > 0;
+                bool workOutside01 = pre.WindingOutsideZeroOneOfInput != null && pre.WindingOutsideZeroOneOfInput[0];
+                if (preOk && !workInsideOut && !workOutside01) {
+                    DMesh3 cancelled = CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs);
+                    usedSingleMeshOutward = true;
+                    booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                        SafeRounding = SafeRounding,
+                        StrictRounding = SafeRounding,
+                        RoundingMaxDisplacement = roundingMaxDisp,
+                        AllowOpenMeshes = false,
+                        CountInsideOutCells = false,
+                        MaxPieces = MaxPieces,
+                        CellGraphMinMeshes = CellGraphMinMeshes,
+                        CellGraphMinPatches = CellGraphMinPatches,
+                        Cancellation = Cancellation
+                    };
+                } else {
+                    OutwardPreCheckFellBack = true;
+                    booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
+                        SafeRounding = SafeRounding,
+                        StrictRounding = SafeRounding,
+                        RoundingMaxDisplacement = roundingMaxDisp,
+                        AllowOpenMeshes = false,
+                        CountInsideOutCells = true,
+                        MaxPieces = MaxPieces,
+                        CellGraphMinMeshes = CellGraphMinMeshes,
+                        CellGraphMinPatches = CellGraphMinPatches,
+                        Cancellation = Cancellation
+                    };
+                }
             } else if (Mode == OffsetModes.Inward) {
-                booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Difference) {
+                DMesh3 cancelled = CancelExactOppositeTriangles(null, combined, out cancelledPairs);
+                booleanOp = new ExactMeshBoolean(workMesh, cancelled, ExactMeshBoolean.Operations.Difference) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     RoundingMaxDisplacement = roundingMaxDisp,
@@ -816,7 +872,8 @@ namespace gs
                     Cancellation = Cancellation
                 };
             } else {
-                booleanOp = new ExactMeshBoolean(combined, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                DMesh3 cancelled = CancelExactOppositeTriangles(null, combined, out cancelledPairs);
+                booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     RoundingMaxDisplacement = roundingMaxDisp,
@@ -828,9 +885,12 @@ namespace gs
                 };
             }
 
+            CancelledTrianglePairs = cancelledPairs;
             bool booleanOk = booleanOp.Compute();
             UsedCellGraph = booleanOp.UsedCellGraph;
             BooleanPatches = booleanOp.Patches;
+            BooleanPieces = booleanOp.Counts.TryGetValue("pieces", out long bp) ? bp : 0;
+            BooleanCoplanarTests = booleanOp.Counts.TryGetValue("coplanar_tests", out long bc) ? bc : 0;
             if (!booleanOk && booleanOp.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
                 fail(OffsetStatus.Cancelled, "cancelled during exact boolean");
                 return false;
@@ -842,7 +902,7 @@ namespace gs
                 return false;
             }
 
-            if ((Mode == OffsetModes.Outward || Mode == OffsetModes.Inward)
+            if ((Mode == OffsetModes.Outward || Mode == OffsetModes.Inward) && !usedSingleMeshOutward
                 && ((booleanOp.InsideOutCellsOfInput != null && booleanOp.InsideOutCellsOfInput[0] > 0)
                     || booleanOp.InsideOutUndecided > 0)) {
                 fail(OffsetStatus.InsideOut, "closed input mesh contains an inside-out shell");
@@ -854,7 +914,7 @@ namespace gs
             //      or two coincident reversed shells whose parity is even): always refuse as InsideOut.
             //   2) Otherwise all non-zero cells have winding >= 1 (overlapping or nested same-orientation shells):
             //      resolve once via exact self-union (cells with winding >= 1 become the solid) and re-offset.
-            if ((Mode == OffsetModes.Inward || Mode == OffsetModes.Outward)
+            if ((Mode == OffsetModes.Inward || Mode == OffsetModes.Outward) && !usedSingleMeshOutward
                 && booleanOp.WindingOutsideZeroOneOfInput != null
                 && booleanOp.WindingOutsideZeroOneOfInput[0]) {
                 if (resolvedSelfOverlap) {
@@ -932,6 +992,113 @@ namespace gs
                 }
             }
             return true;
+        }
+
+        readonly struct ExactPosKey : IEquatable<ExactPosKey>
+        {
+            public readonly long X, Y, Z;
+
+            public ExactPosKey(Vector3d v)
+            {
+                X = BitConverter.DoubleToInt64Bits(v.x == 0.0 ? 0.0 : v.x);
+                Y = BitConverter.DoubleToInt64Bits(v.y == 0.0 ? 0.0 : v.y);
+                Z = BitConverter.DoubleToInt64Bits(v.z == 0.0 ? 0.0 : v.z);
+            }
+
+            public bool Equals(ExactPosKey o) => X == o.X && Y == o.Y && Z == o.Z;
+            public override bool Equals(object obj) => obj is ExactPosKey o && Equals(o);
+
+            public override int GetHashCode()
+            {
+                ulong h = (ulong)X * 0x9E3779B97F4A7C15UL;
+                h = (h ^ (ulong)Y) * 0xBF58476D1CE4E5B9UL;
+                h = (h ^ (ulong)Z) * 0x94D049BB133111EBUL;
+                return (int)(h ^ (h >> 32));
+            }
+        }
+
+        readonly struct OrientedTriKey : IEquatable<OrientedTriKey>
+        {
+            public readonly int A, B, C;
+
+            public OrientedTriKey(int a, int b, int c) { A = a; B = b; C = c; }
+
+            public bool Equals(OrientedTriKey o) => A == o.A && B == o.B && C == o.C;
+            public override bool Equals(object obj) => obj is OrientedTriKey o && Equals(o);
+
+            public override int GetHashCode()
+            {
+                ulong h = ((ulong)(uint)A << 32) | (uint)B;
+                h *= 0x9E3779B97F4A7C15UL;
+                h = (h ^ (uint)C) * 0xBF58476D1CE4E5B9UL;
+                return (int)(h ^ (h >> 32));
+            }
+        }
+
+        // Exact algebraic 2-chain cancellation: welds vertex positions by bit-exact coordinates (-0 normalized to +0,
+        // never any tolerance) and cancels opposite-oriented triangle pairs ((a,b,c) against (a,c,b)) pairwise to zero.
+        // Same-orientation duplicates are never cancelled (their multiplicities add). Surviving triangles are emitted
+        // unwelded in deterministic original order so non-manifold edges keep balanced half-edge counts under
+        // ExactMeshBoolean (AllowOpenMeshes = false).
+        internal static DMesh3 CancelExactOppositeTriangles(DMesh3 meshA, DMesh3 meshB, out int cancelledPairs)
+        {
+            int estTris = (meshA != null ? meshA.TriangleCount : 0) + (meshB != null ? meshB.TriangleCount : 0);
+            var posMap = new Dictionary<ExactPosKey, int>(estTris);
+            int nextPosId = 0;
+            var entries = new List<(OrientedTriKey key, int sign, Vector3d va, Vector3d vb, Vector3d vc)>(estTris);
+            var balance = new Dictionary<OrientedTriKey, int>(estTris);
+
+            void Collect(DMesh3 m)
+            {
+                if (m == null) return;
+                foreach (int tid in m.TriangleIndices()) {
+                    Index3i t = m.GetTriangle(tid);
+                    Vector3d va = m.GetVertex(t.a), vb = m.GetVertex(t.b), vc = m.GetVertex(t.c);
+                    var ka = new ExactPosKey(va);
+                    if (!posMap.TryGetValue(ka, out int pa)) { pa = nextPosId++; posMap[ka] = pa; }
+                    var kb = new ExactPosKey(vb);
+                    if (!posMap.TryGetValue(kb, out int pb)) { pb = nextPosId++; posMap[kb] = pb; }
+                    var kc = new ExactPosKey(vc);
+                    if (!posMap.TryGetValue(kc, out int pc)) { pc = nextPosId++; posMap[kc] = pc; }
+                    if (pa == pb || pb == pc || pc == pa)
+                        continue;
+
+                    // Cyclic rotation so the smallest welded position id is first (preserves orientation).
+                    int x = pa, y = pb, z = pc;
+                    if (pb < pa && pb < pc) { x = pb; y = pc; z = pa; }
+                    else if (pc < pa && pc < pb) { x = pc; y = pa; z = pb; }
+
+                    int sign;
+                    OrientedTriKey key;
+                    if (y < z) { key = new OrientedTriKey(x, y, z); sign = +1; }
+                    else { key = new OrientedTriKey(x, z, y); sign = -1; }
+
+                    entries.Add((key, sign, va, vb, vc));
+                    balance.TryGetValue(key, out int cur);
+                    balance[key] = cur + sign;
+                }
+            }
+
+            Collect(meshA);
+            Collect(meshB);
+
+            var outMesh = new DMesh3();
+            int kept = 0;
+            for (int i = 0; i < entries.Count; ++i) {
+                var e = entries[i];
+                if (!balance.TryGetValue(e.key, out int bal) || bal == 0)
+                    continue;
+                if ((bal > 0 && e.sign > 0) || (bal < 0 && e.sign < 0)) {
+                    int ia = outMesh.AppendVertex(e.va);
+                    int ib = outMesh.AppendVertex(e.vb);
+                    int ic = outMesh.AppendVertex(e.vc);
+                    outMesh.AppendTriangle(ia, ib, ic);
+                    balance[e.key] = bal - e.sign;
+                    kept++;
+                }
+            }
+            cancelledPairs = (entries.Count - kept) / 2;
+            return outMesh;
         }
 
         // ---- The convex Inward inset (#1806) ----
