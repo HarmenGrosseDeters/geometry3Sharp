@@ -162,11 +162,26 @@ DOTNET_TieredPGO=0 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Re
 
 ### Many meshes on one plane (`K × K` touching `FineBox(n = 3)` + 1 slab, `Union`)
 
+**Upper-bound check before the small-pair fallback (`K = 22`, serial):** Stage 5 spent `687 ms` in `pairs` vs. legacy `174 ms`, of which `423 ms` (62 % of `pairs`, ~20 % of total) came from `31,360` small non-coplanar Proxy×Proxy `WalkSegmentInto` tasks (`8 × 8` triangle faces) — clearing the ≥ 10 % gate. Expanding non-coplanar Proxy×Proxy pairs with `(long)cA.PlaneMeshTriCount * cB.PlaneMeshTriCount <= SmallProxyPairExpand` (`512`) directly through leaf `handle_pair` removes those walks while leaving `#1630` rings (`>= 61 × 61 = 3,721`) untouched.
+
+Before small-pair fallback (2 cores, `bf0dac83`):
+
 | K | meshes | reps | linear | legacy ms | stage5 ms | ratio | pairs (leg -> s5) | intersect (leg -> s5) | stacks ms (leg -> s5) | sha256 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 4 | 17 | 3 | yes | 32 | 49 | x1.54 | 6 -> 21 | 16 -> 18 | 0.0 -> 2.1 | OK (7D182BF26820) |
 | 16 | 257 | 3 | yes | 652 | 948 | x1.45 | 107 -> 431 | 330 -> 353 | 76.0 -> 63.7 | OK (6A2A7061F725) |
 | 22 | 485 | 3 | yes | 1304 | 1728 | x1.33 | 244 -> 759 | 677 -> 662 | 93.2 -> 108.1 | OK (1633F925B85F) |
+
+With small-pair fallback (`SmallProxyPairExpand = 512`, idle machine, `DOTNET_TieredPGO=0 --grid-only --grid 4,16,22 --reps 3`, 2 cores and 1-core serial `taskset -c 0 DOTNET_PROCESSOR_COUNT=1`):
+
+| cores | K | meshes | reps | linear | legacy ms | stage5 ms | ratio | pairs (leg -> s5) | intersect (leg -> s5) | stacks ms (leg -> s5) | sha256 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 | 4 | 17 | 3 | yes | 62 | 82 | x1.33 | 12 -> 21 | 19 -> 43 | 3.4 -> 4.6 | OK (7D182BF26820) |
+| 2 | 16 | 257 | 3 | yes | 671 | 884 | x1.32 | 111 -> 260 | 335 -> 429 | 84.0 -> 59.6 | OK (6A2A7061F725) |
+| 2 | 22 | 485 | 3 | yes | 1320 | 1640 | x1.24 | 214 -> 491 | 701 -> 803 | 131.2 -> 120.0 | OK (1633F925B85F) |
+| 1 | 4 | 17 | 3 | yes | 68 | 103 | x1.52 | 14 -> 27 | 32 -> 55 | 5.7 -> 5.2 | OK (7D182BF26820) |
+| 1 | 16 | 257 | 3 | yes | 1097 | 1252 | x1.14 | 223 -> 339 | 599 -> 704 | 84.5 -> 66.1 | OK (6A2A7061F725) |
+| 1 | 22 | 485 | 3 | yes | 2114 | 2390 | x1.13 | 436 -> 645 | 1149 -> 1360 | 215.4 -> 162.7 | OK (1633F925B85F) |
 
 ### Disjoint sheets (serial, `SelfIntersections = true`, 0 candidate pairs)
 
@@ -188,5 +203,6 @@ DOTNET_TieredPGO=0 dotnet run --project benchmarks/BooleanComparison -c Release 
 | `grid:9` | 5298 | 5151 | -2.8% | 994.4 -> 996.5 | `C0ADA9D2515F8960` (match) |
 | `spheres:16` | 370 | 410 | +10.8% | 112.6 -> 115.6 | `3D8CE732FE2457F2` (match) |
 
-On `grid:5/7/9` (2-triangle box faces `< K_min = 4`) and `spheres:16` (0 coplanar regions), Stage 5 falls back after the Step 2 flat-edge scan (`UsedLinearCoplanarPairs = false`), leaving hashes bit-identical and adding ~3 MB / ~15 ms on `spheres:16` (`pairs` `48 -> 63 ms`). On coplanar-fan inputs (`#1630` Case S / R ring 961), the default-ON path cuts end-to-end time **10.3×** (`15,056 -> 1,464 ms`) and **9.2×** (`7,516 -> 813 ms`), and with `#2171` parallel Stage 5 passes the `K = 22` touching-box grid drops from `2,904 ms` (`x2.37`) to `1,728 ms` (`x1.33`).
+On `grid:5/7/9` (2-triangle box faces `< K_min = 4`) and `spheres:16` (0 coplanar regions), Stage 5 falls back after the Step 2 flat-edge scan (`UsedLinearCoplanarPairs = false`), leaving hashes bit-identical and adding ~3 MB / ~15 ms on `spheres:16` (`pairs` `48 -> 63 ms`). On coplanar-fan inputs (`#1630` Case S / R ring 961), the default-ON path cuts end-to-end time **10.3×** (`15,056 -> 1,464 ms`) and **9.2×** (`7,516 -> 813 ms`), and with `#2171` plus the small-pair fallback (`SmallProxyPairExpand = 512`), `K = 22` drops from `2,904 ms` (`x2.37`) to `1,640 ms` (`x1.24`, 2 cores; `x1.13` serial; `pairs` `759 -> 491 ms` on 2 cores).
+
 
