@@ -391,12 +391,61 @@ namespace geometry3Sharp.Tests
             return "";
         }
 
-        /// <summary>Checks morphological closing C_d(A) = offset(offset(A, +d), -d): contains A, lies in dilated A, within d + slack of A.</summary>
-        internal static string CheckClosing(DMesh3 input, DMesh3 dilated, DMesh3 closed, double d, double slack, string label)
+        /// <summary>
+        /// The loss of a grid closing at convex edges that its documentation allows (#2127, docs/guides/contouring-and-offsets.md,
+        /// "Closing at acute convex edges"): the erosion has to give back a spike at a convex edge whose outward face normals differ
+        /// by the angle phi (tip half-angle theta = (pi - phi) / 2), and the spike is narrower than the cell for the first
+        /// cell / (2 tan theta) = cell tan(phi / 2) / 2 behind the tip, which a grid contouring cannot represent. The maximum over the
+        /// convex edges of the mesh (0 without one; infinite for a knife edge). Depends on angles and the cell only, so it scales with them.
+        /// </summary>
+        internal static double ClosingTipLoss(DMesh3 mesh, double cell)
+        {
+            double loss = 0;
+            foreach (int e in mesh.EdgeIndices()) {
+                Index2i et = mesh.GetEdgeT(e);
+                if (et.a < 0 || et.b < 0 || et.b == DMesh3.InvalidID) continue;
+                Index2i ev = mesh.GetEdgeV(e);
+                Vector3d a = mesh.GetVertex(ev.a);
+                Vector3d n1 = mesh.GetTriNormal(et.a), n2 = mesh.GetTriNormal(et.b);
+                if (!(n1.LengthSquared > 0.5) || !(n2.LengthSquared > 0.5)) continue;
+                // convex: the vertex of each triangle opposite the edge lies below the plane of the other one
+                Vector3d o1 = OppositeVertex(mesh, et.a, ev), o2 = OppositeVertex(mesh, et.b, ev);
+                double scale = (mesh.GetVertex(ev.b) - a).Length;
+                double eps = 1e-12 * scale;
+                if (!(n1.Dot(o2 - a) < -eps && n2.Dot(o1 - a) < -eps)) continue;
+                double phi = Math.Acos(Math.Max(-1.0, Math.Min(1.0, n1.Dot(n2))));
+                double edgeLoss = phi >= Math.PI - 1e-9 ? double.PositiveInfinity : 0.5 * cell * Math.Tan(0.5 * phi);
+                if (edgeLoss > loss) loss = edgeLoss;
+            }
+            return loss;
+        }
+
+        static Vector3d OppositeVertex(DMesh3 mesh, int tid, Index2i edgeVerts)
+        {
+            Index3i tv = mesh.GetTriangle(tid);
+            for (int k = 0; k < 3; ++k)
+                if (tv[k] != edgeVerts.a && tv[k] != edgeVerts.b) return mesh.GetVertex(tv[k]);
+            return mesh.GetVertex(tv.a);
+        }
+
+        /// <summary>the measured cut of a closing is up to 1.13 times ClosingTipLoss on procedural stars (docs/guides/contouring-and-offsets.md); 25 % margin</summary>
+        internal const double ClosingTipLossFactor = 1.25;
+
+        /// <summary>
+        /// Checks morphological closing C_d(A) = offset(offset(A, +d), -d): contains A, lies in dilated A, within d + slack of A, and
+        /// every vertex of it lies at distance d from the dilated surface (the definition of the erosion), within band (the closing's
+        /// proven BandDeviation; NaN: not checked). A is allowed to poke out of the closing by max(slack, ClosingTipLossFactor *
+        /// tipLoss) (ClosingTipLoss; 0: only slack); no other clause uses tipLoss.
+        /// </summary>
+        internal static string CheckClosing(DMesh3 input, DMesh3 dilated, DMesh3 closed, double d, double slack, string label,
+            double tipLoss = 0, double band = double.NaN)
         {
             if (!IsFiniteDouble(d) || !(d > 0) || !IsFiniteDouble(slack) || slack < 0)
                 return $"{label}: invalid d={d:R} or slack={slack:R}";
-            string cA = CheckContained(input, closed, slack, label + " (A in closing)");
+            if (!(tipLoss >= 0))
+                return $"{label}: invalid tipLoss={tipLoss:R}";
+            double slackA = Math.Max(slack, ClosingTipLossFactor * tipLoss);
+            string cA = CheckContained(input, closed, slackA, label + " (A in closing)");
             if (cA != "") return cA;
             string cD = CheckContained(closed, dilated, slack, label + " (closing in dilated)");
             if (cD != "") return cD;
@@ -406,6 +455,19 @@ namespace geometry3Sharp.Tests
             double vIn = Volume(input), vCl = Volume(closed);
             if (!(vCl >= vIn - slack * Area(input)))
                 return $"{label}: V(closing)={vCl:G6} < V(A)={vIn:G6} - slack";
+            if (IsFiniteDouble(band)) {
+                // the closing is the erosion of the dilation: its vertices are at distance d inside the dilated surface
+                var tree = new DMeshAABBTree3(dilated, true);
+                int step = Math.Max(1, closed.VertexCount / 2000), idx = 0;
+                foreach (int v in closed.VertexIndices()) {
+                    if (closed.GetVtxEdgeCount(v) == 0 || idx++ % step != 0) continue;
+                    Vector3d p = closed.GetVertex(v);
+                    tree.FindNearestTriangle(p, out double dsq);
+                    double dist = Math.Sqrt(dsq);
+                    if (!(Math.Abs(dist - d) <= band + 1e-6 * d))
+                        return $"{label}: closing vertex {v} at {dist:G5} from the dilated surface, not d = {d:G5} within its band {band:G5}";
+                }
+            }
             return "";
         }
 

@@ -135,7 +135,8 @@ namespace geometry3Sharp.Tests
             AssertRoundOffset(closeOp, d1, $"{name} closing -{d1}");
             double slackClose = dilate.BandDeviation + closeOp.BandDeviation + 2e-3 * d1;
             Assert.True(slackClose < 0.65 * d1, $"{name}: closing slack {slackClose:G4} too wide vs d1={d1:G4}");
-            Assert.Equal("", H.CheckClosing(mesh, dilate.Result, closeOp.Result, d1, slackClose, $"{name} closing({d1})"));
+            Assert.Equal("", H.CheckClosing(mesh, dilate.Result, closeOp.Result, d1, slackClose, $"{name} closing({d1})",
+                H.ClosingTipLoss(mesh, closeOp.UsedCellSize), closeOp.BandDeviation));
         }
 
         // ------------------------------------------------------------------ R5: Repair idempotence & AlphaWrap of wrap
@@ -337,6 +338,7 @@ namespace geometry3Sharp.Tests
             var failures = new List<string>();
             var wall = Stopwatch.StartNew();
             int ran = 0, completedMiter = 0;
+            double maxClosingBandCells = 0;
 
             for (int i = 0; i < 24 && wall.Elapsed.TotalMinutes < 3.0; ++i, ++ran) {
                 int seed = baseSeed + 100 + i;
@@ -387,6 +389,7 @@ namespace geometry3Sharp.Tests
                     }
                     var cl = new MeshOffset(new DMesh3(r1.Result), -d1) { RelativeCellSize = 0.45 };
                     bool clOk = cl.Compute();
+                    if (clOk && H.IsFiniteDouble(cl.BandDeviation) && cl.UsedCellSize > 0) maxClosingBandCells = Math.Max(maxClosingBandCells, cl.BandDeviation / cl.UsedCellSize);
                     bool clValid = clOk && cl.ResultStatus == MeshOffset.Status.Success && cl.SelfIntersectionFree
                         && H.IsFiniteDouble(cl.BandDeviation) && cl.BandDeviation <= 0.40 * d1;
                     if (!clValid) {
@@ -396,7 +399,8 @@ namespace geometry3Sharp.Tests
                         if (clSolid != "") failures.Add($"seed {seed} closing unclean: {clSolid}");
                         // Acute star tips amplify surface-to-surface corner offset by 1/sin(theta) > 1; cap well below d1
                         double slackCl = Math.Min(0.80 * d1, 1.5 * (r1.BandDeviation + cl.BandDeviation) + 2e-3 * d1);
-                        string cc = H.CheckClosing(mesh, r1.Result, cl.Result, d1, slackCl, $"seed {seed} closing");
+                        string cc = H.CheckClosing(mesh, r1.Result, cl.Result, d1, slackCl, $"seed {seed} closing",
+                            H.ClosingTipLoss(mesh, cl.UsedCellSize), cl.BandDeviation);
                         if (cc != "") failures.Add(cc);
                     }
                 }
@@ -459,7 +463,7 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            output.WriteLine($"Ran {ran} R3/R5/R6 seeds in {wall.Elapsed} (miter={completedMiter})");
+            output.WriteLine($"Ran {ran} R3/R5/R6 seeds in {wall.Elapsed} (miter={completedMiter}, closing band at most {maxClosingBandCells:F2} cells)");
             Assert.True(failures.Count == 0, header + ":\n" + string.Join("\n", failures.Take(10)));
             Assert.True(ran >= 6, header + ": too few seeds ran (" + ran + ")");
             Assert.True(completedMiter >= ran / 3, header + ": too many mitered offset skips (" + completedMiter + "/" + ran + ")");
