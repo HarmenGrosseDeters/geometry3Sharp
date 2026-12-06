@@ -471,6 +471,14 @@ coarsening regression fixed by the idle rule #2019 and local frontier #2059/#213
 Decision rule (owner 2026-11-16, as for the boolean): build only what is measured, low risk and gives >= 10 %; everything
 else waits for a concrete use case or is closed with its measurement.
 
+Review of the parked items (owner 2026-12-06, study #2259, closed): closed are grading placement (done by the grading track), matched
+shells, Chew-2, the fast-oracle leftovers (item 1, superseded by #1319 and #1928), HP 6 options 3-5 and HP 7 options 1 (done) and 3. Still
+parked, each with its trigger: Terminator (a real workload with dense corners below 5 degrees where `SteinerLimit` is unacceptable, and an
+owner-approved region excuse in the spec); `stmlf` (an external campaign run on current master); the `.poly` crossings (a caller with
+non-PSLG `.poly` files whose outer boundary crosses itself); HP 6 option 2, an opt-in MPW mode (a finite-element caller who needs the proved
+floor and accepts 1.5-1.8x the triangles); HP 7 option 2, a certifying oracle core (oracle runs on 400k-triangle meshes become a CI or
+Nightly bottleneck). The details are in the item comments of #2259.
+
 1. Fast-oracle leftovers: 373600 q30 Delaunay remainder, corpus segments and conformity (no issue; parked while they do
    not run in PR CI; if they make PR CI noticeably slower, they become a CI item; [plan #1263](../plans/meshing2d-fast-oracle-leftovers-stmlf.md); certifying oracle study, plan #1283).
 2. Blocked on inputs: stmlf (no issue; [plan #1263](../plans/meshing2d-fast-oracle-leftovers-stmlf.md)).
