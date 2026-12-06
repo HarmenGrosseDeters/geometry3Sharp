@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
     {
         // a flat fan around a hub (point 0 of the mesh, in the plane z = 0): triangles (hub, ring[i], ring[i + 1]), counter-clockwise
         // seen from +z, so the ring is the polygon to retriangulate when the hub is removed
-        internal sealed class Fan
+        sealed class Fan
         {
             public readonly ExactMeshArrangement Arr;
             public readonly ExactPlanarSimplify Simplify;
@@ -98,7 +98,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a long straight run of N collinear points on y = 0 (the rim of a big flat region), then the two corners above its ends
-        internal static List<Vector2d> ChainRing(int n)
+        static List<Vector2d> ChainRing(int n)
         {
             var r = new List<Vector2d>();
             for (int i = 0; i < n; ++i)
@@ -109,7 +109,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the lattice points on the boundary of an a x b rectangle, counter-clockwise: four straight runs and four corners
-        internal static List<Vector2d> RectangleRing(int a, int b)
+        static List<Vector2d> RectangleRing(int a, int b)
         {
             var r = new List<Vector2d>();
             for (int i = 0; i < a; ++i) r.Add(new Vector2d(i, 0));
@@ -492,7 +492,7 @@ namespace geometry3Sharp.Tests
 
         // a lattice circle of m points (radius 1000 * m / 100, so that the lattice points are distinct), counter-clockwise: convex but for the
         // rounding, with the odd collinear triple; radii alternate by `dent` units on every second point if dent > 0 (reflex points)
-        internal static List<Vector2d> CircleRing(int m, int dent)
+        static List<Vector2d> CircleRing(int m, int dent)
         {
             var r = new List<Vector2d>();
             double radius = 10.0 * m;
