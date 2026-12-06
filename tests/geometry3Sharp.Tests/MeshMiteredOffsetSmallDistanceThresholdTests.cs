@@ -1,3 +1,4 @@
+// Copyright (c) geometry3Sharp contributors. Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1.0.txt
 using gs;
 using Xunit;
 

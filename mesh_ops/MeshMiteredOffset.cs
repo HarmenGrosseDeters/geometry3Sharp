@@ -100,11 +100,11 @@ namespace gs
         /// <remarks>
         /// The supported range is [1e-12, 1e6 / MiterLimit] of the mesh extent, and at least 1024 ulp of the world coordinates.
         /// With <see cref="SafeRounding"/>, small distances also have a lower limit that depends on the part (#2145).
-        /// - An axis-aligned or axis-rotated box is offset cleanly down to 1e-9 of its diagonal.
+        /// - An axis-aligned box, or one rotated about a coordinate axis, is offset cleanly down to 1e-9 of its diagonal.
         /// - An acute part, or a box in a general rotation, down to about 3e-6 to 2e-5 of its diagonal. Below that, its offset keeps slivers under the degenerate area
         ///   of <see cref="MeshRobustRepair.NotCleanReason"/> (1e-12 diagonal^2), and the result is refused with <see cref="OffsetStatus.Failed"/>;
         ///   <see cref="Error"/> names this cause.
-        /// The limits are relative to the diagonal, so they are the same at any scale and at UTM coordinates. <c>SafeRounding = false</c> returns the
+        /// The limits are measured with <see cref="SimplifyFlatRegions"/> = true (the default) and are relative to the diagonal, so they are the same at any scale and at UTM coordinates. <c>SafeRounding = false</c> returns the
         /// exact boolean without these checks.
         /// </remarks>
         public double Distance;
@@ -1427,7 +1427,7 @@ namespace gs
             return SolidBooleanPipeline.CrossingTrianglesOfAll(mesh).Count == 0;
         }
 
-        // d / diagonal of the last boolean (the work frame's, the same ratio as the world's), for the refusal message; NaN before it
+        // d / the input's diagonal in the work frame (the same ratio as in the world), set before the booleans, for the refusal message; NaN before it
         double offsetRatio = double.NaN;
 
         // The final check's reason, with the cause when the offset is small (#2145): below 1e-4 of the diagonal the rounding keeps triangles down to
@@ -1437,8 +1437,13 @@ namespace gs
         {
             if (reason != "degenerate triangles" || !(offsetRatio < 1e-4))
                 return reason;
-            return reason + " (the offset distance is " + offsetRatio.ToString("G3", System.Globalization.CultureInfo.InvariantCulture)
-                + " of the diagonal; at such a small distance the offset of an acute part, or of faces that are planar only up to rounding as in a rotated input, keeps slivers below the degenerate area of 1e-12 diagonal^2; see the limits in the offsets guide, #2145)";
+            string ratio = offsetRatio.ToString("G3", System.Globalization.CultureInfo.InvariantCulture);
+            if (!SimplifyFlatRegions)
+                return reason + " (the offset distance is " + ratio + " of the diagonal; with SimplifyFlatRegions = false a small offset keeps its strips of width d,"
+                    + " which can be below the degenerate area of 1e-12 diagonal^2; see the limits in the offsets guide, #2145)";
+            return reason + " (the offset distance is " + ratio + " of the diagonal; at such a small distance the likely cause is the offset of an acute part,"
+                + " or of faces that are planar only up to rounding as in a rotated input, which keeps slivers below the degenerate area of 1e-12 diagonal^2;"
+                + " see the limits in the offsets guide, #2145)";
         }
 
         /// <summary>
@@ -1450,11 +1455,15 @@ namespace gs
         /// repair's default 1e-12 diag^2, and the repair collapses them as degenerate. That destroys the offset geometry, so a box refused every d below
         /// about 1.8e-6 diag. Scaling the threshold with d^2 keeps every triangle with an area of at least c d^2 out of the repair: a d x d corner has
         /// d^2/2, four decades above it.
-        /// After the boolean, the coplanar cleanup (#2178) merges the strips into their neighbouring faces. The final check
+        /// After the boolean, the coplanar cleanup (<see cref="SimplifyFlatRegions"/>, #2080 and #2178) merges the strips into their neighbouring faces. The final check
         /// (<see cref="MeshRobustRepair.NotCleanReason"/>) keeps its 1e-12, so a result is never called clean with a triangle that check rejects. An
         /// acute part, whose offset has slivers of a width far below d that the cleanup cannot merge, is still refused there, with the cause in
         /// <see cref="Error"/>.
         /// The min() keeps the default for every d above 1e-4 diag (1e-4 (d/diag)^2 >= 1e-12), so those results are bit-identical to before.
+        /// Below it the repair's other area guards scale with the same value (MeshRoundingRepair: tiny components below 1e4 DegenerateArea diag^2 are
+        /// removed), so a small closed component of the exact result that the repair removed before is kept, and is then judged by the final check.
+        /// ExactMeshBoolean also uses it to decide whether an input is thin or tiny (KeepWhenEmptied); for the offset that cannot act, since the union
+        /// always contains the input.
         /// c = 1e-4 was measured on a box, a needle tet, a sliver tet, a five-pointed star prism and a thin one.
         /// With 1e-2 the repair still collapses the acute parts' corner triangles, so they keep the old limits: the star is refused in the boolean
         /// below 1.8e-5 of its diagonal, against 5.6e-6 with 1e-4. 1e-6 gives the same limits as 1e-4, except on the sliver tet (1e-6 against 1.8e-5).
