@@ -503,92 +503,6 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        static ulong HashConstrainedResult(ConstrainedTriangulation2Result res, Vector2d[] locateQueries = null)
-        {
-            const ulong Offset = 14695981039346656037UL;
-            const ulong Prime = 1099511628211UL;
-            ulong h = Offset;
-            void MixU64(ulong v) { h ^= v; h *= Prime; }
-            void MixInt(int v) => MixU64((ulong)(uint)v);
-            void MixDouble(double d) => MixU64((ulong)BitConverter.DoubleToInt64Bits(d));
-            void MixString(string s)
-            {
-                if (s == null) { MixInt(-1); return; }
-                MixInt(s.Length);
-                for (int i = 0; i < s.Length; ++i) MixU64(s[i]);
-            }
-
-            MixInt((int)res.Status);
-            MixInt((int)res.FailureKind);
-            MixString(res.FailureDetail);
-            MixInt(res.ProblemCoordinate.HasValue ? 1 : 0);
-            if (res.ProblemCoordinate.HasValue) {
-                MixDouble(res.ProblemCoordinate.Value.x);
-                MixDouble(res.ProblemCoordinate.Value.y);
-            }
-            MixInt(res.Diagnostics?.Count ?? -1);
-            if (res.Diagnostics != null)
-                for (int i = 0; i < res.Diagnostics.Count; ++i) MixString(res.Diagnostics[i]);
-
-            var m = res.Mesh;
-            if (m == null) { MixInt(-1); return h; }
-            MixInt(m.InputCount);
-            MixInt(m.Vertices.Count);
-            for (int i = 0; i < m.Vertices.Count; ++i) { MixDouble(m.Vertices[i].x); MixDouble(m.Vertices[i].y); }
-            MixInt(m.InputToVertex.Count);
-            for (int i = 0; i < m.InputToVertex.Count; ++i) MixInt(m.InputToVertex[i]);
-            MixInt(m.Triangles.Count);
-            for (int i = 0; i < m.Triangles.Count; ++i) { MixInt(m.Triangles[i].a); MixInt(m.Triangles[i].b); MixInt(m.Triangles[i].c); }
-            MixInt(m.Neighbours.Count);
-            for (int i = 0; i < m.Neighbours.Count; ++i) { MixInt(m.Neighbours[i].a); MixInt(m.Neighbours[i].b); MixInt(m.Neighbours[i].c); }
-            MixInt(m.TriangleLabels.Count);
-            for (int i = 0; i < m.TriangleLabels.Count; ++i) MixInt(m.TriangleLabels[i]);
-            MixInt(m.Subsegments.Count);
-            for (int i = 0; i < m.Subsegments.Count; ++i) {
-                var s = m.Subsegments[i];
-                MixInt(s.A); MixInt(s.B); MixInt(s.Marker); MixInt(s.Locked ? 1 : 0);
-                MixInt(s.Markers?.Length ?? -1);
-                if (s.Markers != null) for (int j = 0; j < s.Markers.Length; ++j) MixInt(s.Markers[j]);
-            }
-            MixInt(m.Heights?.Count ?? -1);
-            if (m.Heights != null) for (int i = 0; i < m.Heights.Count; ++i) MixDouble(m.Heights[i]);
-            MixInt(m.SubsegmentSources?.Length ?? -1);
-            if (m.SubsegmentSources != null) {
-                for (int i = 0; i < m.SubsegmentSources.Length; ++i) {
-                    var row = m.SubsegmentSources[i];
-                    MixInt(row.Length);
-                    for (int j = 0; j < row.Length; ++j) MixInt(row[j]);
-                }
-            }
-            MixInt(m.SubsegmentSourceIds?.Length ?? -1);
-            if (m.SubsegmentSourceIds != null) {
-                for (int i = 0; i < m.SubsegmentSourceIds.Length; ++i) {
-                    var row = m.SubsegmentSourceIds[i];
-                    MixInt(row.Length);
-                    for (int j = 0; j < row.Length; ++j) MixInt(row[j]);
-                }
-            }
-            MixInt(m.SavedSources?.Length ?? -1);
-            if (m.SavedSources != null) {
-                for (int i = 0; i < m.SavedSources.Length; ++i) {
-                    var q = m.SavedSources[i];
-                    MixInt(q.Ring); MixInt(q.Marker); MixInt(q.Locked ? 1 : 0); MixInt(q.Hull ? 1 : 0);
-                    MixDouble(q.AX); MixDouble(q.AY); MixDouble(q.BX); MixDouble(q.BY);
-                    MixInt(q.VA); MixInt(q.VB); MixInt(q.Input);
-                }
-            }
-            MixInt(m.ExistedBeforeRefinement?.Length ?? -1);
-            if (m.ExistedBeforeRefinement != null)
-                for (int i = 0; i < m.ExistedBeforeRefinement.Length; ++i) MixInt(m.ExistedBeforeRefinement[i] ? 1 : 0);
-            if (locateQueries != null) {
-                for (int i = 0; i < locateQueries.Length; ++i) {
-                    bool found = m.TryLocate(locateQueries[i], out int tid);
-                    MixInt(found ? 1 : 0); MixInt(tid);
-                }
-            }
-            return h;
-        }
-
         static ConstrainedMesh2Input MakePerfCoastline(int n)
         {
             var input = new ConstrainedMesh2Input();
@@ -688,44 +602,54 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MemoryCompaction_BitIdenticalHashes_MatchMaster()
         {
-            // All 6 inputs and options use purely dyadic/integer coordinates and parameters (no Math.Sin/Cos/Round)
+            // All 7 inputs and options use purely dyadic/integer coordinates and parameters (no Math.Sin/Cos/Round)
             // so the pinned 64-bit hashes are identical across Linux, Windows, macOS, net10.0 and net48.
             var coast = MakeDyadicCoastline(1024);
             var coastRes = new ConstrainedDelaunayMesh2().Compute(coast);
-            ulong hCoast = HashConstrainedResult(coastRes, new[] {
+            ulong hCoast = MemoryCompactionHash.Of(coastRes, new[] {
                 coast.Points[0], coast.Points[512], new Vector2d(500512, 5700512), new Vector2d(0, 0)
             });
 
             var parcels = MakePerfParcels(1013);
             var parcelsRes = new ConstrainedDelaunayMesh2().Compute(parcels);
-            ulong hParcels = HashConstrainedResult(parcelsRes, new[] {
+            ulong hParcels = MemoryCompactionHash.Of(parcelsRes, new[] {
                 parcels.Points[0], parcels.Points[50], new Vector2d(300010, 5600010), new Vector2d(300020, 5600010), new Vector2d(0, 0)
             });
 
             var crossings = MakePerfCrossings(200);
             var crossingsRes = new ConstrainedDelaunayMesh2().Compute(crossings);
-            ulong hCrossings = HashConstrainedResult(crossingsRes, new[] {
+            ulong hCrossings = MemoryCompactionHash.Of(crossingsRes, new[] {
                 crossings.Points[0], new Vector2d(0.5, 0.5), new Vector2d(-1, -1)
             });
 
             var rich = MakeRichMultiFeatureInput();
             var richRes = new ConstrainedDelaunayMesh2().Compute(rich);
-            ulong hRich = HashConstrainedResult(richRes, new[] {
+            ulong hRich = MemoryCompactionHash.Of(richRes, new[] {
                 new Vector2d(0, 0), new Vector2d(4, 4), new Vector2d(6, 4), new Vector2d(6, 6), new Vector2d(2, 2), new Vector2d(10, 10), new Vector2d(20, 20)
             });
 
             var snapRes = new ConstrainedDelaunayMesh2 { SnapTolerance = 0.0625 }.Compute(rich);
-            ulong hSnap = HashConstrainedResult(snapRes, new[] {
+            ulong hSnap = MemoryCompactionHash.Of(snapRes, new[] {
                 new Vector2d(0, 0), new Vector2d(2, 2), new Vector2d(6, 6), new Vector2d(10, 10)
             });
 
             var pass1 = new QualityMesh2 { MaxArea = 2.0 }.Compute(rich);
             var pass2 = new QualityMesh2 { MaxArea = 0.5 }.Refine(pass1.Mesh);
-            ulong hRefine = HashConstrainedResult(pass2, new[] {
+            ulong hRefine = MemoryCompactionHash.Of(pass2, new[] {
                 new Vector2d(0, 0), new Vector2d(4, 4), new Vector2d(2, 2), new Vector2d(10, 10)
             });
 
-            // All 6 hashes pinned bit-for-bit against origin/master (7289bbdf) across geometry, topology,
+            // 7th case (MemoryCompactionCase): a hull domain whose hull edges have no input segment (Hull sources), -0.0 coordinates, and a
+            // WithInputMapping that drops a vertex strictly inside the hole (detached SavedSources), through Refine as well.
+            var seventh = MemoryCompactionCase.Run();
+            Assert.Equal(11, seventh.Refined.SavedSources.Length);
+            Assert.Equal(4, seventh.Refined.SavedSources.Count(s => s.Hull));
+            Assert.Equal(0, seventh.Base.SavedSources.Count(s => s.Hull));
+            Assert.Contains(seventh.Compact.SavedSources, s => s.VB < 0 && s.Locked && s.BX == 8.0 && s.BY == 8.0);
+            Assert.Contains(seventh.RefinedCompact.SavedSources, s => s.VB < 0 && s.Locked && s.BX == 8.0 && s.BY == 8.0);
+            Assert.All(seventh.Base.Vertices, v => { Assert.NotEqual(long.MinValue, BitConverter.DoubleToInt64Bits(v.x)); Assert.NotEqual(long.MinValue, BitConverter.DoubleToInt64Bits(v.y)); });
+
+            // All 7 hashes pinned bit-for-bit against origin/master (7289bbdf) across geometry, topology,
             // subsegments, markers, heights, provenance metadata, SavedSources, and TryLocate queries.
             Assert.Equal(0x1EE046288D14710EUL, hCoast);
             Assert.Equal(0xE1B2594D8781843EUL, hParcels);
@@ -733,6 +657,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0xBE7AE4DFC11BBD6AUL, hRich);
             Assert.Equal(0x8B4C1CB54B7ADA9AUL, hSnap);
             Assert.Equal(0x0281FA073BFD8070UL, hRefine);
+            Assert.Equal(0xE8CA8F002E558523UL, seventh.Hash);
         }
 
         [Fact]
@@ -1031,6 +956,56 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        [Fact]
+        public void QualityMesh2_ComputeAndRefineTwiceOnOneInstance_SecondMeshDoesNotAliasTheFirst()
+        {
+            // The kernel's V/H/X/Y are handed to the mesh without a copy: a second Compute or Refine on the same instance must build
+            // fresh buffers, so that the first mesh (its triangles, TryLocate, saved sources) is unchanged afterwards.
+            var q = new[] { new Vector2d(0, 0), new Vector2d(4, 4), new Vector2d(6, 4), new Vector2d(2, 2), new Vector2d(10, 10), new Vector2d(20, 20) };
+            var mesher = new QualityMesh2 { MaxArea = 2.0 };
+            var first = mesher.Compute(MakeRichMultiFeatureInput());
+            ulong h1 = MemoryCompactionHash.Of(first, q);
+            var firstRefined = new QualityMesh2 { MaxArea = 0.5 }.Refine(first.Mesh);
+            ulong hr1 = MemoryCompactionHash.Of(firstRefined, q);
+
+            // a different input in between, then the same inputs again
+            var other = mesher.Compute(MakePerfParcels(300));
+            Assert.Equal(Triangulation2Status.Success, other.Status);
+            var second = mesher.Compute(MakeRichMultiFeatureInput());
+            Assert.Equal(h1, MemoryCompactionHash.Of(second, q));
+            Assert.Equal(h1, MemoryCompactionHash.Of(first, q)); // the first mesh is unchanged by the second computation
+            var refiner = new QualityMesh2 { MaxArea = 0.5 };
+            var secondRefined = refiner.Refine(second.Mesh);
+            var thirdRefined = refiner.Refine(second.Mesh);
+            Assert.Equal(hr1, MemoryCompactionHash.Of(secondRefined, q));
+            Assert.Equal(hr1, MemoryCompactionHash.Of(thirdRefined, q));
+            Assert.Equal(hr1, MemoryCompactionHash.Of(firstRefined, q));
+            Assert.Equal(h1, MemoryCompactionHash.Of(first, q));
+
+            Assert.NotSame(first.Mesh.Vertices, second.Mesh.Vertices);
+            Assert.NotSame(secondRefined.Mesh.Triangles, thirdRefined.Mesh.Triangles);
+        }
+
+        [Fact]
+        public void TryLocate_EveryVertex_ReadsOnlyUsedKernelSlots_NotTheSlackOfTheHandedOffV()
+        {
+            // The kernel's V is handed to the mesh without a copy, so it is longer than 3 * slots (growth slack, not -1 or the
+            // infinite vertex). EnsureLeaving must stop at 3 * fullSlots: looping to fullV.Length reads the slack and throws
+            // IndexOutOfRangeException (rich input; the slack holds ids outside [0, vertexCount)) or points a vertex at a bogus edge.
+            foreach (var input in new[] { MakeRichMultiFeatureInput(), MakePerfParcels(200), MakeDyadicCoastline(64) }) {
+                var mesh = new ConstrainedDelaunayMesh2().Compute(input).Mesh;
+                Assert.NotNull(mesh);
+                var used = new bool[mesh.Vertices.Count];
+                for (int t = 0; t < mesh.TriangleCount; ++t) { var tr = mesh.Triangles[t]; used[tr.a] = used[tr.b] = used[tr.c] = true; }
+                for (int v = 0; v < mesh.Vertices.Count; ++v) {
+                    if (!used[v]) continue; // (a vertex of no triangle: a hole point, a dropped point)
+                    Assert.True(mesh.TryLocate(mesh.Vertices[v], out int tid), $"vertex {v} not located");
+                    var tri = mesh.Triangles[tid];
+                    Assert.True(tri.a == v || tri.b == v || tri.c == v, $"vertex {v} located in triangle {tid} = ({tri.a}, {tri.b}, {tri.c})");
+                }
+            }
+        }
+
 #if NET8_0_OR_GREATER
         [Fact]
         public void MemoryCompaction_ValidateZeroAlloc_AndComputeAllocationsBelowCeiling()
@@ -1063,8 +1038,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Triangulation2Status.Success, rp.Status);
                 if (d1 < minParcels) minParcels = d1;
             }
-            Assert.True(minCoast < 7L * 1024 * 1024, $"coastline 10k allocated {minCoast / 1048576.0:F2} MiB (expected < 7.0 MiB)");
-            Assert.True(minParcels < 12L * 1024 * 1024, $"parcels 10k allocated {minParcels / 1048576.0:F2} MiB (expected < 12.0 MiB)");
+            Assert.True(minCoast < 5_400_000L, $"coastline 10k allocated {minCoast} B");
+            Assert.True(minParcels < 10_290_000L, $"parcels 10k allocated {minParcels} B");
         }
 #endif
     }
