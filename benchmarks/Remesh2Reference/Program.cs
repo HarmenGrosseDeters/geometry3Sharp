@@ -98,11 +98,11 @@ static class Program
             r.ReduceToTriangleCount(Math.Max(4, (int)Math.Round(input.TriangleCount * target)));
         } else {
             // the settings of `g3cli remesh` (as benchmarks/ReducerRemesherBaseline): 20 passes, smoothing 0.5, projection onto the input,
-            // boundary loops kept (creases of 30 degrees)
+            // boundary loops and 30 degree creases kept (corner angle at its default, the crease angle)
             var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = si };
             if (variant == "safe") r.ApplySafePreset();
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
-            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30, 0);
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);      // (corner angle: the default, the crease angle, as the baseline benchmark)
             r.SetTargetEdgeLength(MeanEdge(input) * target);
             for (int k = 0; k < 20; ++k) r.BasicRemeshPass();
         }
