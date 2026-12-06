@@ -183,6 +183,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(hash.ToString("X16"), Hash(op.Result).ToString("X16"));
         }
 
+        // a box with a separate tiny box (edge e of the diagonal, 2 units away): the default run succeeds, and its result is master's bit for bit
+        // (the small-offset rounding alone would fragment it: the cleanup reverted and gave 138 + 134 triangles instead of 12 + 12)
+        [Theory]
+        [InlineData(3e-6, 1e-5, 24, 0x6E3D885DDFF40231UL)]
+        [InlineData(3e-5, 3e-6, 24, 0x71CA72FE0387F391UL)]
+        public void BoxWithATinyBox_DefaultRunSucceeds_ResultIsMasters(double e, double relative, int triangles, ulong hash)
+        {
+            DMesh3 mesh = BoxWithTinyBox(e);
+            var op = Run(mesh, MeshMiteredOffset.OffsetModes.Outward, relative * mesh.CachedBounds.DiagonalLength);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, $"{op.Status} {op.Error}");
+            Assert.Equal(triangles, op.Result.TriangleCount);
+            Assert.Equal(hash.ToString("X16"), Hash(op.Result).ToString("X16"));
+        }
+
+        internal static DMesh3 BoxWithTinyBox(double e)
+        {
+            DMesh3 mesh = Box(6);
+            double s = e * Math.Sqrt(3) * 6;
+            var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(8 + s / 2, 3 + s / 2, 3 + s / 2), new Vector3d(s / 2, s / 2, s / 2)), NoSharedVertices = false };
+            g.Generate();
+            MeshEditor.Append(mesh, g.MakeDMesh());
+            return mesh;
+        }
+
         static ulong Hash(DMesh3 m)
         {
             ulong h = 14695981039346656037UL;

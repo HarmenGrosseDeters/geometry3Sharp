@@ -235,6 +235,33 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
+            // #2145: the default run first; only if one of the offset's three booleans refuses with RoundingNotClean (the rounding of its
+            // d-sized pieces) at d < 1e-4 of the input's diagonal, once more with the small-offset degenerate area (rounding_degenerate_area).
+            // Every result the default run gives is unchanged; only those refusals change. (A refusal of the default run at the final check
+            // is not a trigger: its boolean passed the same 1e-12, and the cleanup reverts a result its check rejects; none was found.)
+            smallOffsetFallback = false;
+            SmallOffsetFallbackRuns = 0;
+            if (compute_once())
+                return true;
+            if (Status == OffsetStatus.Cancelled || !SafeRounding || !refusedForDegenerate || !(offsetRatio < SmallOffsetLimit))
+                return false;
+            smallOffsetFallback = true;
+            SmallOffsetFallbackRuns = 1;
+            return compute_once();
+        }
+
+        // true in the second run of Compute (#2145): the offset's booleans use rounding_degenerate_area instead of 1e-12
+        bool smallOffsetFallback;
+        // set when an offset boolean refused with RoundingNotClean: the refusal that the small-offset run can change
+        bool refusedForDegenerate;
+        /// <summary> 1 when Compute ran the small-offset fallback (#2145), else 0. </summary>
+        internal int SmallOffsetFallbackRuns;
+        /// <summary> The fallback applies below this d / diagonal (#2145): from it on, rounding_degenerate_area is the default 1e-12 anyway. </summary>
+        internal const double SmallOffsetLimit = 1e-4;
+
+        bool compute_once()
+        {
+            refusedForDegenerate = false;
             Result = null;
             Status = OffsetStatus.Failed;
             Error = "";
@@ -802,7 +829,7 @@ namespace gs
             // relative to the input's diagonal (not the boolean's, which includes the offset polyhedra), so that "d >= 1e-4 of the diagonal keeps
             // the default" holds for the diagonal the user sees
             double diagInputWork = safe_diag(workMesh.CachedBounds);
-            double roundingDegArea = rounding_degenerate_area(dWork, diagInputWork);
+            double roundingDegArea = smallOffsetFallback ? rounding_degenerate_area(dWork, diagInputWork) : CleanDegenerateArea;
             offsetRatio = dWork / diagInputWork;
 
             // 4. Exact arrangement + winding-number boolean via ExactMeshBoolean.
@@ -933,6 +960,7 @@ namespace gs
             }
 
             if (!booleanOk) {
+                refusedForDegenerate = booleanOp.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean;
                 fail(OffsetStatus.Failed, "exact boolean failed (" + booleanOp.Status + "): " + booleanOp.Error);
                 return false;
             }
@@ -1435,7 +1463,7 @@ namespace gs
         // rotated input whose faces are planar only up to rounding.
         string with_small_offset_cause(string reason)
         {
-            if (reason != "degenerate triangles" || !(offsetRatio < 1e-4))
+            if (reason != "degenerate triangles" || !(offsetRatio < SmallOffsetLimit))
                 return reason;
             string ratio = offsetRatio.ToString("G3", System.Globalization.CultureInfo.InvariantCulture);
             if (!SimplifyFlatRegions)
@@ -1459,7 +1487,11 @@ namespace gs
         /// (<see cref="MeshRobustRepair.NotCleanReason"/>) keeps its 1e-12, so a result is never called clean with a triangle that check rejects. An
         /// acute part, whose offset has slivers of a width far below d that the cleanup cannot merge, is still refused there, with the cause in
         /// <see cref="Error"/>.
-        /// The min() keeps the default for every d above 1e-4 diag (1e-4 (d/diag)^2 >= 1e-12), so those results are bit-identical to before.
+        /// It is used only as a fallback (Compute): the booleans run with the default 1e-12 first, and only when one of them refuses with
+        /// RoundingNotClean at d below SmallOffsetLimit = 1e-4 of the input's diagonal, Compute runs once more with this value. So every result the default run gives is unchanged, bit for bit; only those refusals
+        /// change (the lowered value alone fragments some results that the default run gives cleanly, and the cleanup then reverts: a box with a
+        /// separate tiny box at d = 1e-5 diag gave 138 + 134 triangles instead of 12 + 12).
+        /// The min() keeps the default for every d above 1e-4 diag (1e-4 (d/diag)^2 >= 1e-12).
         /// Below it the repair's other area guards scale with the same value (MeshRoundingRepair: tiny components below 1e4 DegenerateArea diag^2 are
         /// removed), so a small closed component of the exact result that the repair removed before is kept, and is then judged by the final check.
         /// It does not change whether ExactMeshBoolean takes an input as thin or tiny (KeepWhenEmptied, judged at 1e-12).
