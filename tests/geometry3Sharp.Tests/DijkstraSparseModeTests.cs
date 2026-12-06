@@ -11,7 +11,8 @@ namespace geometry3Sharp.Tests
     /// GetDistance of a node that is not frozen is InvalidValue, GetPathToSeed does not create the node it asks for,
     /// ComputeToMaxDistance and ComputeToNode leave the node beyond the limit in the queue, so a resumed computation
     /// finishes it. Checked by running both modes through the same call sequences on random graphs and on a mesh
-    /// under every similarity (2^k scales bit for bit).
+    /// under every similarity (2^k scales bit for bit). The creation of a node by GetPathToSeed is not observable by the
+    /// public interface (GetDistance of a created, queued-less node is InvalidValue after the frozen check), so no test pins it.
     /// </summary>
     public class DijkstraSparseModeTests
     {
@@ -142,6 +143,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal(-1, dj.ComputeToNode(id => id == 3, 1.5f));
             Assert.Equal(3, dj.ComputeToNode(id => id == 3));
             Assert.Equal(3f, dj.GetDistance(3));
+        }
+
+        [Fact]
+        public void ComputeToNode_Int_LimitThenResume_Deterministic()
+        {
+            Func<int, IEnumerable<int>> nbrs = id => new[] { id - 1, id + 1 }.Where(x => x >= 0 && x < 4);
+            foreach (bool sparse in new[] { true, false }) {
+                var dj = new DijkstraGraphDistance(4, sparse, id => true, (a, b) => 1.0f, nbrs);
+                dj.AddSeed(0, 0);
+                dj.ComputeToNode(3, 1.5f);
+                Assert.Equal(Invalid, dj.GetDistance(2));
+                dj.ComputeToNode(3);
+                Assert.Equal(3f, dj.GetDistance(3));
+            }
+        }
+
+        [Fact]
+        public void LargeIdSpace_SparseStorageByDictionary_MatchesDense_WithSeedsOrderAndReset()
+        {
+            // ids spread over 0..99999 (the sparse list switches from an array to a dictionary above 1024)
+            int[] ids = Enumerable.Range(0, 30).Select(i => i * 3331 + 7).ToArray();
+            Func<int, IEnumerable<int>> nbrs = id => { int k = Array.IndexOf(ids, id); var r = new List<int>(); if (k > 0) r.Add(ids[k - 1]); if (k >= 0 && k < ids.Length - 1) r.Add(ids[k + 1]); return r; };
+            Func<int, int, float> dist = (a, b) => 1 + (Math.Abs(a - b) % 7) * 0.25f;
+            var sp = new DijkstraGraphDistance(100000, true, id => true, dist, nbrs) { TrackOrder = true };
+            var de = new DijkstraGraphDistance(100000, false, id => true, dist, nbrs) { TrackOrder = true };
+            foreach (var dj in new[] { sp, de }) { dj.AddSeed(ids[0], 0); dj.AddSeed(ids[20], 0.5f); }
+            sp.ComputeToMaxDistance(6); de.ComputeToMaxDistance(6);
+            Assert.Equal(de.GetOrder(), sp.GetOrder());
+            foreach (int id in ids) Assert.Equal(de.GetDistance(id), sp.GetDistance(id));
+            Assert.Equal(Invalid, sp.GetDistance(123));
+            Assert.False(sp.GetPathToSeed(123, new List<int>()));
+            sp.ComputeToMaxDistance(1000); de.ComputeToMaxDistance(1000);
+            foreach (int id in ids) Assert.Equal(de.GetDistance(id), sp.GetDistance(id));
+            Assert.True(ids.All(id => sp.GetDistance(id) != Invalid));
+            // Reset with nodes still queued, then reuse
+            foreach (var dj in new[] { sp, de }) { dj.Reset(); dj.AddSeed(ids[5], 0); dj.ComputeToMaxDistance(3); }
+            foreach (int id in ids) Assert.Equal(de.GetDistance(id), sp.GetDistance(id));
+            Assert.Equal(de.GetOrder(), sp.GetOrder());
         }
 
         // ---- a mesh under every similarity ----------------------------------------------------------------------------
