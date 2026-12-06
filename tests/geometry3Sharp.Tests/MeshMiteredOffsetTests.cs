@@ -3712,26 +3712,36 @@ namespace geometry3Sharp.Tests
         public void CoplanarSimplify_NonSimpleDoubleWindingFan_KeepsCenterVertex()
         {
             // Kills M1 (removing `if (m > 3 && !is_simple_2d_polygon(p2))` at its call site in try_ear_clip):
-            // 8-vertex, 12-triangle strictly 2-manifold double-winding bipyramid whose 6 top fan triangles around
-            // vTop=(5,5,2) wind twice (+120,+120,+125,+120,+120,+115 deg: inner triangle r=1, outer triangle r=5
-            // shifted +5 deg). Every top fan triangle has large +Z area so all 6 merge into one flat patch.
-            // Without is_simple_2d_polygon, ear-clipping peels the inner vertices and closes on the CCW outer triangle,
-            // removing vTop (removed == 1); with the guard, the self-crossing rim is rejected and vTop is kept.
+            // 12-vertex, 20-triangle strictly 2-manifold double-winding bipyramid whose 10 top fan triangles around
+            // vTop=(5,5,2) wind twice (two 5-gons at r=3 and r=4 shifted +10 deg) and whose apex vBot=(5,5,-20)
+            // keeps every edge dihedral well above n0.n1 = -0.5 so no triangle is locked by the foldback guard.
+            // Every top fan triangle has large +Z area so all 10 merge into one flat patch. Without is_simple_2d_polygon,
+            // ear-clipping peels the inner ring and removes vTop (removed == 1); with the guard, vTop is kept.
             var star = new DMesh3();
             int vTop = star.AppendVertex(new Vector3d(5.0, 5.0, 2.0));
-            int vBot = star.AppendVertex(new Vector3d(5.0, 5.0, 0.0));
-            double[] degs = { 0.0, 120.0, 240.0, 5.0, 125.0, 245.0 };
-            double[] radii = { 1.0, 1.0, 1.0, 5.0, 5.0, 5.0 };
-            var rim = new int[6];
-            for (int k = 0; k < 6; ++k) {
+            int vBot = star.AppendVertex(new Vector3d(5.0, 5.0, -20.0));
+            double[] degs = { 0.0, 72.0, 144.0, 216.0, 288.0, 10.0, 82.0, 154.0, 226.0, 298.0 };
+            double[] radii = { 3.0, 3.0, 3.0, 3.0, 3.0, 4.0, 4.0, 4.0, 4.0, 4.0 };
+            var rim = new int[10];
+            for (int k = 0; k < 10; ++k) {
                 double ang = degs[k] * (Math.PI / 180.0);
                 rim[k] = star.AppendVertex(new Vector3d(5.0 + radii[k] * Math.Cos(ang), 5.0 + radii[k] * Math.Sin(ang), 2.0));
             }
-            for (int k = 0; k < 6; ++k) {
-                int kn = (k + 1) % 6;
+            for (int k = 0; k < 10; ++k) {
+                int kn = (k + 1) % 10;
                 star.AppendTriangle(vTop, rim[k], rim[kn]); // +Z outward
-                star.AppendTriangle(vBot, rim[kn], rim[k]); // tilted bottom outward
+                star.AppendTriangle(vBot, rim[kn], rim[k]); // steep side walls outward
             }
+
+            // Guard against regression where foldback locking masks M1: verify every edge has n0.n1 > -0.4.
+            double minDot = 1.0;
+            foreach (int eid in star.EdgeIndices()) {
+                Index2i et = star.GetEdgeT(eid);
+                Assert.True(et.b != DMesh3.InvalidID);
+                double dot = star.GetTriNormal(et.a).Dot(star.GetTriNormal(et.b));
+                if (dot < minDot) minDot = dot;
+            }
+            Assert.True(minDot > -0.4, $"fixture must not trigger foldback lock (min n0.n1 = {minDot:F3})");
 
             DMesh3 res = MeshMiteredOffset.CoplanarSimplifier.Run(star, 0.1, 10.0, 10000, CancellationToken.None, out _, out int removed);
             Assert.Null(res);
@@ -3926,6 +3936,191 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, removed);
             Assert.Equal(12, res.TriangleCount);
             AssertClean(res, "nudged box simplified");
+        }
+
+        [Fact]
+        public void CoplanarSimplify_ToleranceBounds_KillG2aG3cG3dG4aG4b()
+        {
+            // 1. G3c (planTol 1e-8*diag -> 1e-7*diag) and G3d (1e-6*dWork cap dropped):
+            //    Closed box [0,4]^3 (refDiag = 6.928) whose top face z=4 is a 2-half pitched roof with a ridge along x=2
+            //    at height z = 4 + h (and an interior ridge vertex at (2, 2, 4 + h) so merging the two roof halves removes it).
+            //    Deviation of x=4 vertices from the left roof plane is 2*h (normal tilt theta = h / 2 << 1.4e-5 rad).
+            DMesh3 MakeRoofBox(double h)
+            {
+                var m = new DMesh3();
+                int b0 = m.AppendVertex(new Vector3d(0, 0, 0));
+                int b1 = m.AppendVertex(new Vector3d(4, 0, 0));
+                int b2 = m.AppendVertex(new Vector3d(4, 4, 0));
+                int b3 = m.AppendVertex(new Vector3d(0, 4, 0));
+                int t0 = m.AppendVertex(new Vector3d(0, 0, 4));
+                int t1 = m.AppendVertex(new Vector3d(4, 0, 4));
+                int t2 = m.AppendVertex(new Vector3d(4, 4, 4));
+                int t3 = m.AppendVertex(new Vector3d(0, 4, 4));
+                int r0 = m.AppendVertex(new Vector3d(2, 0, 4 + h));
+                int r1 = m.AppendVertex(new Vector3d(2, 4, 4 + h));
+                int rm = m.AppendVertex(new Vector3d(2, 2, 4 + h));
+                // Bottom, Left, Right
+                m.AppendTriangle(b0, b2, b1); m.AppendTriangle(b0, b3, b2);
+                m.AppendTriangle(b0, t0, t3); m.AppendTriangle(b0, t3, b3);
+                m.AppendTriangle(b1, b2, t2); m.AppendTriangle(b1, t2, t1);
+                // Front y=0 (pentagon with ridge vertex r0) & Back y=4 (pentagon with ridge vertex r1)
+                m.AppendTriangle(b0, b1, r0); m.AppendTriangle(b0, r0, t0); m.AppendTriangle(b1, t1, r0);
+                m.AppendTriangle(b2, b3, r1); m.AppendTriangle(b2, r1, t2); m.AppendTriangle(b3, t3, r1);
+                // Left roof [0,2]x[0,4] and Right roof [2,4]x[0,4] sharing ridge r0-rm-r1
+                m.AppendTriangle(t0, r0, rm); m.AppendTriangle(t0, rm, t3); m.AppendTriangle(t3, rm, r1);
+                m.AppendTriangle(r0, t1, rm); m.AppendTriangle(rm, t1, t2); m.AppendTriangle(rm, t2, r1);
+                return m;
+            }
+
+            // Note: rm lies on straight ridge (r0, r1) so crease removal always removes rm (1 vertex), whereas r0 and r1
+            // are ONLY removed if the two roof halves merge into a single patch (i.e. if 2*h <= planTol).
+            // G3c killer: dWork=1.0, refDiag=6.928 -> planTol=6.93e-8 (G3c: 6.93e-7). h=1e-7 -> dev=2e-7:
+            //   real code keeps r0 and r1 (removed == 1, only rm); G3c merges roof halves and removes r0, r1 (removed == 3).
+            DMesh3 roofG3c = MakeRoofBox(1e-7);
+            DMesh3 resG3c = MeshMiteredOffset.CoplanarSimplifier.Run(roofG3c, 1.0, 6.928, 10000, CancellationToken.None, out _, out int remG3c);
+            Assert.NotNull(resG3c);
+            Assert.Equal(1, remG3c);
+
+            // G3d killer: dWork=0.005, refDiag=6.928 -> planTol=5e-9 (G3d: 6.93e-8). h=1e-8 -> dev=2e-8:
+            //   real code keeps r0 and r1 (removed == 1); G3d merges roof halves and removes r0, r1 (removed == 3).
+            DMesh3 roofG3d = MakeRoofBox(1e-8);
+            DMesh3 resG3d = MeshMiteredOffset.CoplanarSimplifier.Run(roofG3d, 0.005, 6.928, 10000, CancellationToken.None, out _, out int remG3d);
+            Assert.NotNull(resG3d);
+            Assert.Equal(1, remG3d);
+
+            // 2. G4a (old lineTol = 16*planTol) and G4b (lineTol = planTol):
+            //    Closed box with a 5-degree roof crease along (0,0,1)-(1,0,1) separating z=1 (y in [0,1]) and
+            //    a 5-degree slanted front-top apron (y in [-1,0], z = 1 + y*tan(5 deg), normal dot = cos(5 deg) < CoplanarDotThreshold).
+            //    A crease vertex c = (0.5, dy, 1.0) lies exactly on z=1 (dist 0 <= planTol) and at distance dy*sin(5 deg)
+            //    from the slanted apron (<= planTol for dy <= 2.2e-7), with perpendicular distance dy from the crease line.
+            //    With dWork=1.0, refDiag=2.0: planTol = 2e-8, real lineTol = 8e-8, G4a = 3.2e-7, G4b = 2e-8.
+            DMesh3 MakeShallowCreaseSolid(double dy)
+            {
+                double tan5 = Math.Tan(5.0 * Math.PI / 180.0);
+                double zFront = 1.0 - tan5; // at y = -1
+                var m = new DMesh3();
+                int b0 = m.AppendVertex(new Vector3d(0, -1, 0));
+                int b1 = m.AppendVertex(new Vector3d(1, -1, 0));
+                int b2 = m.AppendVertex(new Vector3d(1, 1, 0));
+                int b3 = m.AppendVertex(new Vector3d(0, 1, 0));
+                int f0 = m.AppendVertex(new Vector3d(0, -1, zFront));
+                int f1 = m.AppendVertex(new Vector3d(1, -1, zFront));
+                int c0 = m.AppendVertex(new Vector3d(0, 0, 1));
+                int c1 = m.AppendVertex(new Vector3d(1, 0, 1));
+                int t2 = m.AppendVertex(new Vector3d(1, 1, 1));
+                int t3 = m.AppendVertex(new Vector3d(0, 1, 1));
+                int cm = m.AppendVertex(new Vector3d(0.5, dy, 1.0));
+                // Bottom z=0, Front y=-1, Back y=1
+                m.AppendTriangle(b0, b2, b1); m.AppendTriangle(b0, b3, b2);
+                m.AppendTriangle(b0, b1, f1); m.AppendTriangle(b0, f1, f0);
+                m.AppendTriangle(b2, b3, t3); m.AppendTriangle(b2, t3, t2);
+                // Left x=0 & Right x=1 (pentagons split cleanly)
+                m.AppendTriangle(b0, f0, c0); m.AppendTriangle(b0, c0, b3); m.AppendTriangle(b3, c0, t3);
+                m.AppendTriangle(b1, b2, c1); m.AppendTriangle(b1, c1, f1); m.AppendTriangle(b2, t2, c1);
+                // Slanted 5-degree apron (f0, f1, c1, cm, c0)
+                m.AppendTriangle(f0, f1, cm); m.AppendTriangle(f0, cm, c0); m.AppendTriangle(f1, c1, cm);
+                // Flat top z=1 (c0, cm, c1, t2, t3)
+                m.AppendTriangle(c0, cm, t3); m.AppendTriangle(cm, c1, t2); m.AppendTriangle(cm, t2, t3);
+                return m;
+            }
+
+            // G4a killer: dy = 1.6e-7 > real lineTol (8e-8), <= G4a (3.2e-7) -> cm must be kept (removed == 0).
+            DMesh3 creaseG4a = MakeShallowCreaseSolid(1.6e-7);
+            DMesh3 resG4a = MeshMiteredOffset.CoplanarSimplifier.Run(creaseG4a, 1.0, 2.0, 10000, CancellationToken.None, out _, out int remG4a);
+            Assert.Null(resG4a);
+            Assert.Equal(0, remG4a);
+
+            // G4b killer: dy = 5e-8 <= real lineTol (8e-8), > G4b (planTol = 2e-8) -> cm must be removed (removed == 1).
+            DMesh3 creaseG4b = MakeShallowCreaseSolid(5e-8);
+            DMesh3 resG4b = MeshMiteredOffset.CoplanarSimplifier.Run(creaseG4b, 1.0, 2.0, 10000, CancellationToken.None, out _, out int remG4b);
+            Assert.NotNull(resG4b);
+            Assert.Equal(1, remG4b);
+
+            // 3. G2a killer (sliverAltTol = 2e5 * planTol instead of 2e5 * baseRoundTol):
+            //    Unit box [0,1]^3 with a real narrow bevel strip of width w=4e-4 along x=1 tilted by 2e-5 rad
+            //    (z drops by 8e-9 <= planTol=1e-8; normal dot = cos(2e-5) = 1 - 2e-10 < CoplanarDotThreshold).
+            //    A bent vertex bm at (1 - 3e-4, 0.5, 1) on the crease between top and bevel has perp = 1e-4 >> lineTol.
+            //    At dWork=0.01, refDiag=1.732: real sliverAltTol = 3.46e-6 < alt (3e-4) -> bevel stays a separate patch
+            //    and bm cannot be removed (removed == 0). Under G2a, sliverAltTol = 2e-3 > 3e-4 -> bevel triangles are
+            //    misclassified as slivers, Phase B absorbs them into the top patch, and bm becomes removable (removed >= 1).
+            var bev = new DMesh3();
+            int bb0 = bev.AppendVertex(new Vector3d(0, 0, 0));
+            int bb1 = bev.AppendVertex(new Vector3d(1, 0, 0));
+            int bb2 = bev.AppendVertex(new Vector3d(1, 1, 0));
+            int bb3 = bev.AppendVertex(new Vector3d(0, 1, 0));
+            int bt0 = bev.AppendVertex(new Vector3d(0, 0, 1));
+            int bt3 = bev.AppendVertex(new Vector3d(0, 1, 1));
+            int bp0 = bev.AppendVertex(new Vector3d(1.0 - 4e-4, 0, 1));
+            int bp1 = bev.AppendVertex(new Vector3d(1.0 - 4e-4, 1, 1));
+            int bm = bev.AppendVertex(new Vector3d(1.0 - 3e-4, 0.5, 1.0 - 2e-9)); // on bevel plane, bent 1e-4 off (bp0,bp1)
+            int be0 = bev.AppendVertex(new Vector3d(1, 0, 1.0 - 8e-9));
+            int be1 = bev.AppendVertex(new Vector3d(1, 1, 1.0 - 8e-9));
+            // Bottom, Left, Right
+            bev.AppendTriangle(bb0, bb2, bb1); bev.AppendTriangle(bb0, bb3, bb2);
+            bev.AppendTriangle(bb0, bt0, bt3); bev.AppendTriangle(bb0, bt3, bb3);
+            bev.AppendTriangle(bb1, bb2, be1); bev.AppendTriangle(bb1, be1, be0);
+            // Front y=0 & Back y=1
+            bev.AppendTriangle(bb0, bb1, bp0); bev.AppendTriangle(bb0, bp0, bt0); bev.AppendTriangle(bb1, be0, bp0);
+            bev.AppendTriangle(bb2, bb3, bp1); bev.AppendTriangle(bb2, bp1, be1); bev.AppendTriangle(bb3, bt3, bp1);
+            // Top z=1 with indented crease vertex bm
+            bev.AppendTriangle(bt0, bp0, bm); bev.AppendTriangle(bt0, bm, bt3); bev.AppendTriangle(bt3, bm, bp1);
+            // Narrow bevel strip (alt ~ 3e-4..4e-4, tilted 2e-5 rad)
+            bev.AppendTriangle(bp0, be0, bm); bev.AppendTriangle(bm, be0, be1); bev.AppendTriangle(bm, be1, bp1);
+
+            DMesh3 resG2a = MeshMiteredOffset.CoplanarSimplifier.Run(bev, 0.01, 1.732, 10000, CancellationToken.None, out _, out int remG2a);
+            Assert.Null(resG2a);
+            Assert.Equal(0, remG2a);
+        }
+
+        [Fact]
+        public void CoplanarSimplify_FoldbackPleat_DirectLock_KillsG6()
+        {
+            // Direct unit test for G6 (locking non-sliver triangles touching sharp foldback edges n0.n1 < -0.5):
+            // Closed box [0,1]^3 whose top face has a thin non-sliver 180-degree folded flap (alt = 0.05 >> sliverAltTol,
+            // n_top . n_flap = -1.0 < -0.5) meeting the top face along a fold edge (f0, f1) with midpoint fm on the fold.
+            // With the foldback lock active, fm is locked (removed == 0); removing the foldback lock (G6) allows fm
+            // to be removed along the straight edge (f0, f1).
+            var m = new DMesh3();
+            int b0 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int b1 = m.AppendVertex(new Vector3d(1, 0, 0));
+            int b2 = m.AppendVertex(new Vector3d(1, 1, 0));
+            int b3 = m.AppendVertex(new Vector3d(0, 1, 0));
+            int t0 = m.AppendVertex(new Vector3d(0, 0, 1));
+            int t1 = m.AppendVertex(new Vector3d(1, 0, 1));
+            int t2 = m.AppendVertex(new Vector3d(1, 1, 1));
+            int t3 = m.AppendVertex(new Vector3d(0, 1, 1));
+            // Foldback ridge along y=0 (x in [0,1], z=1 + 0.05*y? No: make a sharp 175-degree fin on the front-top edge):
+            // Fin edge along x in [0,1], y = -0.05, z = 1.002 with midpoint fm = (0.5, -0.05, 1.002):
+            //   Upper fin faces (t0, f0, fm), (t0, fm, t1), (t1, fm, f1) have normal ~(0, +0.04, +0.999)
+            //   Lower fin faces (f0, t0, ...)? Simpler: fin protrudes to (x, -0.05, 1.002) with top face (normal +Z)
+            //   and underside face returning from y=-0.05 to (x, 0, 1.0) (normal ~ -Z, dot ~ -0.999 < -0.5)!
+            int f0 = m.AppendVertex(new Vector3d(0, -0.05, 1.002));
+            int fm = m.AppendVertex(new Vector3d(0.5, -0.05, 1.002));
+            int f1 = m.AppendVertex(new Vector3d(1, -0.05, 1.002));
+            int u0 = m.AppendVertex(new Vector3d(0, 0, 1.004));
+            int u1 = m.AppendVertex(new Vector3d(1, 0, 1.004));
+            // Bottom, Back, Left, Right
+            m.AppendTriangle(b0, b2, b1); m.AppendTriangle(b0, b3, b2);
+            m.AppendTriangle(b2, b3, t3); m.AppendTriangle(b2, t3, t2);
+            m.AppendTriangle(b0, t0, t3); m.AppendTriangle(b0, t3, b3);
+            m.AppendTriangle(b1, b2, t2); m.AppendTriangle(b1, t2, t1);
+            // Front wall below fin, vertical steps on Left/Right, and fin side-caps
+            m.AppendTriangle(b0, b1, t1); m.AppendTriangle(b0, t1, t0);
+            m.AppendTriangle(t0, u0, t3);
+            m.AppendTriangle(t1, t2, u1);
+            m.AppendTriangle(t0, f0, u0);
+            m.AppendTriangle(t1, u1, f1);
+            // Underside of fin (outward ~ -Z) and topside of fin (outward ~ +Z):
+            // edges (f0, fm) and (fm, f1) have n_under . n_top ~ -0.997 < -0.5 (sharp 180-deg foldback).
+            m.AppendTriangle(t0, t1, fm); m.AppendTriangle(t0, fm, f0); m.AppendTriangle(t1, f1, fm);
+            m.AppendTriangle(u0, f0, fm); m.AppendTriangle(u0, fm, u1); m.AppendTriangle(u1, fm, f1);
+            // Main top face (outward +Z)
+            m.AppendTriangle(u0, u1, t2); m.AppendTriangle(u0, t2, t3);
+
+            AssertClean(m, "foldback pleat fixture");
+            DMesh3 res = MeshMiteredOffset.CoplanarSimplifier.Run(m, 0.1, 1.732, 10000, CancellationToken.None, out _, out int removed);
+            Assert.Null(res);
+            Assert.Equal(0, removed);
         }
     }
 }
