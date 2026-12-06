@@ -427,6 +427,91 @@ namespace geometry3Sharp.Tests
             Assert.Equal(full.NearestSource, indexed.NearestSource);
         }
 
+        [Theory]
+        // Curved strips with dyadic heights (exact on every platform). Without the dominance check of the block skip,
+        // these scans skip a block that holds a dominated window and end with one window more or less.
+        [InlineData("parabola", 28, true, 1500, 44)]
+        [InlineData("cubic", 22, false, 6000, 0)]
+        public void CurvedStrip_IndexedScanMatchesFullScan(string shape, int exponent, bool alternating, long budget, int source)
+        {
+            double h = Math.Pow(2, -exponent);
+            Func<double, double, double> height = shape == "parabola" ? (x, y) => x * x / 1024 : (Func<double, double, double>)((x, y) => x * x * x / 512);
+            DMesh3 mesh = Grid(-1, -h, 1, h, 9, 5, height, alternating);
+            var indexed = new PolyhedralGeodesicDistance(mesh) { MaxWindows = budget };
+            var full = new PolyhedralGeodesicDistance(mesh) { MaxWindows = budget };
+            PropertyInfo useFull = typeof(PolyhedralGeodesicDistance).GetProperty("UseFullWindowScan", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(useFull);
+            useFull.SetValue(full, true);
+            Assert.Equal(full.Compute(new[] { source }), indexed.Compute(new[] { source }));
+            Assert.Equal(full.Windows, indexed.Windows);
+            Assert.Equal(full.Merges, indexed.Merges);
+            Assert.Equal(full.Distance.Select(BitConverter.DoubleToInt64Bits), indexed.Distance.Select(BitConverter.DoubleToInt64Bits));
+        }
+
+        [Theory]
+        // the 33-column strip merges into windows that are already grouped in a block (the small strips merge only into the newest)
+        [InlineData("parabola", 20, 33, true, 20000, 82)]
+        [InlineData("parabola", 20, 33, true, 20000, 164)]
+        [InlineData("cubic", 22, 9, false, 6000, 0)]
+        public void BlockBounds_EncloseTheirWindowsAfterMergesAndCuts(string shape, int exponent, int nx, bool alternating, long budget, int source)
+        {
+            // A merge widens a grouped window, a cut narrows it: the summary of its block must still enclose it, or a later
+            // range or dominance skip passes over a window it should have met.
+            double h = Math.Pow(2, -exponent);
+            Func<double, double, double> height = shape == "flat" ? (x, y) => 0
+                : shape == "parabola" ? (x, y) => x * x / 1024 : (Func<double, double, double>)((x, y) => x * x * x / 512);
+            DMesh3 mesh = Grid(-1, -h, 1, h, nx, 5, height, alternating);
+            var g = new PolyhedralGeodesicDistance(mesh) { MaxWindows = budget };
+            // Reflection keeps the test compiling against the pre-index library (New tests on base).
+            PropertyInfo check = typeof(PolyhedralGeodesicDistance).GetProperty("CheckBlockBoundsForTests", BindingFlags.Instance | BindingFlags.NonPublic);
+            PropertyInfo violations = typeof(PolyhedralGeodesicDistance).GetProperty("BlockBoundViolations", BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(check);
+            Assert.NotNull(violations);
+            check.SetValue(g, true);
+            g.Compute(new[] { source });
+            Assert.True(g.Merges > 0, "the strip must merge windows");
+            Assert.Equal(0, (int)violations.GetValue(g));
+        }
+
+        [Fact]
+        public void BlockSkip_NeitherDominates_ImpliesNoMemberCutsOrIsCut()
+        {
+            // The skip bound of a block (NeitherDominates) must imply, for every member window b, that neither the scanned
+            // window cuts b nor b cuts the window on their overlap (both Dominated calls of the full scan return nothing).
+            // Origins on both sides of the interval exercise both terms of the far corner.
+            // Reflection keeps the test compiling against the pre-index library (New tests on base).
+            MethodInfo skip = typeof(PolyhedralGeodesicDistance).GetMethod("NeitherDominatesForTests", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.NotNull(skip);
+            var rnd = new Random(2151);
+            int skips = 0;
+            for (int trial = 0; trial < 100000; ++trial) {
+                double R(double a, double b) => a + (b - a) * rnd.NextDouble();
+                // a skip needs near ties: every distance on [l, r] within the margins of a common value S, so the
+                // offsets, the interval and the margins share one small scale
+                double eps = Math.Pow(10, R(-7, -2)), S = R(1, 4);
+                double l = R(-1, 1), r = l + R(0.1, 20) * eps;
+                double Sigma(double ox, double oy) => S - Math.Sqrt((0.5 * (l + r) - ox) * (0.5 * (l + r) - ox) + oy * oy) + R(-2, 2) * eps;
+                int n = 1 + rnd.Next(6);
+                var members = new (double sx, double sy, double sigma, double xi, double b0, double b1)[n];
+                for (int k = 0; k < n; ++k) {
+                    double b0 = R(l - 5 * eps, r), b1 = b0 + R(0.1, 20) * eps;
+                    double ox = R(-1, 1) * 0.9 * S, oy = -R(0, 0.4) * S;
+                    members[k] = (ox, oy, Sigma(ox, oy), R(0, 1) * eps, b0, b1);
+                }
+                double sx = R(-1, 1) * 0.9 * S, sy = -R(0, 0.4) * S, sigma = Sigma(sx, sy), xi = R(0, 1) * eps, margin = R(0, 1) * eps;
+                double bl = Math.Max(l, members.Min(mb => mb.b0)), br = Math.Min(r, members.Max(mb => mb.b1));
+                if (!(br >= bl) || !(bool)skip.Invoke(null, new object[] { sx, sy, sigma, xi, members, l, r, margin })) continue;
+                ++skips;
+                foreach (var mb in members) {
+                    double ol = Math.Max(bl, mb.b0), or = Math.Min(br, mb.b1);
+                    double m = xi + mb.xi + margin;
+                    Assert.Empty(PolyhedralGeodesicDistance.DominatedPieces(sx, sy, sigma, mb.sx, mb.sy, mb.sigma, ol, or, m));
+                    Assert.Empty(PolyhedralGeodesicDistance.DominatedPieces(mb.sx, mb.sy, mb.sigma, sx, sy, sigma, ol, or, m));
+                }
+            }
+            Assert.True(skips > 1000, $"only {skips} skips");
+        }
+
         [Fact]
         public void ThinStrip_MergeGuardMatchesFullScan()
         {

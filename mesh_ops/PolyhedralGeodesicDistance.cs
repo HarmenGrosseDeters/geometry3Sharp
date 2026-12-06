@@ -69,7 +69,8 @@ namespace g3
         public int UnreachedVertices { get; private set; }
         /// <summary> Window and index-node visits during pruning in the last Compute (diagnostics). </summary>
         internal long WindowVisits { get; private set; }
-        // Test oracle: retain the original insertion-order full list scan.
+        // Test oracle: the insertion-order full list scan of every window of a side, without the block index. Like the indexed scan
+        // it leaves dead windows linked until the end of Compute (the list scan before the index unlinked them as it went), so the visit order matches.
         internal bool UseFullWindowScan { get; set; }
         /// <summary> merges of windows in the last Compute (diagnostics) </summary>
         internal long Merges { get; private set; }
@@ -263,6 +264,8 @@ namespace g3
                 int side = w.Side; w.Side = ~side;
                 Propagate(id, side);
             }
+            // (only after a complete run: the early returns above, WindowLimit and Cancelled, leave dead windows linked, which
+            // nothing reads, as those statuses give no distances and TracePath needs Ok)
             CompactWindowLists();
             for (int v = 0; v < n; ++v)
                 if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
@@ -473,6 +476,10 @@ namespace g3
                     if (segs.Count == 0) return;
                 }
             } else {
+                // (the check sees the state the previous scans of this side left, merges that emptied segs included)
+                if (CheckBlockBoundsForTests)
+                    for (int block = blockRoots[side]; block >= 0; block = blocks[block].Next)
+                        if (!BlockBoundsHold(block)) ++BlockBoundViolations;
                 int cur = head[side];
                 for (int i = 0; i < ungrouped[side]; ++i) {
                     ScanWindow(cur, in win, ref segs, margin);
@@ -632,6 +639,35 @@ namespace g3
             return changed;
         }
 
+        // for the tests: before each scan of an indexed side, check that every block summary still encloses its live windows
+        // (a merge widens a window, so a leaf whose member changed must be summarized again)
+        internal bool CheckBlockBoundsForTests { get; set; }
+        internal int BlockBoundViolations { get; private set; }
+
+        bool BlockBoundsHold(int id)
+        {
+            WindowBlock block = blocks[id];
+            if (block.First < 0) {
+                WindowBlock newer = blocks[block.Newer], older = blocks[block.Older];
+                return BlockBoundsHold(block.Newer) && BlockBoundsHold(block.Older) && Encloses(in block, in newer) && Encloses(in block, in older);
+            }
+            int cur = block.First;
+            for (int i = 0; i < WindowsPerBlock; ++i) {
+                ref Window w = ref W(cur);
+                if (w.B1 > w.B0 && !(block.L <= w.B0 && block.R >= w.B1 && block.SxMin <= w.Sx && block.SxMax >= w.Sx
+                    && block.AbsSyMin <= Math.Abs(w.Sy) && block.AbsSyMax >= Math.Abs(w.Sy)
+                    && block.SigmaMin <= w.Sigma && block.SigmaMax >= w.Sigma && block.MinXi <= w.Xi))
+                    return false;
+                cur = Next(cur);
+            }
+            return true;
+        }
+
+        static bool Encloses(in WindowBlock outer, in WindowBlock inner) =>
+            !(inner.R >= inner.L) || (outer.L <= inner.L && outer.R >= inner.R && outer.SxMin <= inner.SxMin && outer.SxMax >= inner.SxMax
+            && outer.AbsSyMin <= inner.AbsSyMin && outer.AbsSyMax >= inner.AbsSyMax && outer.SigmaMin <= inner.SigmaMin
+            && outer.SigmaMax >= inner.SigmaMax && outer.MinXi <= inner.MinXi);
+
         void RebuildLeaf(ref WindowBlock block)
         {
             block.ResetBounds();
@@ -668,6 +704,16 @@ namespace g3
             double high = block.SigmaMax + Hyp(far, block.AbsSyMax);
             double m = win.Xi + block.MinXi + margin;
             return FMax(in win, l, r) <= low + m && high <= FMin(in win, l, r) + m;
+        }
+
+        /// <summary> for the tests: whether the block skip of the windows <paramref name="members"/> (Sx, Sy, Sigma, Xi, B0, B1) against the window
+        /// (sx, sy, sigma, xi) on [l, r] holds (NeitherDominates); a skip is sound when no member and the window dominate each other anywhere </summary>
+        internal static bool NeitherDominatesForTests(double sx, double sy, double sigma, double xi, (double sx, double sy, double sigma, double xi, double b0, double b1)[] members, double l, double r, double margin)
+        {
+            var win = new Window { Sx = sx, Sy = sy, Sigma = sigma, Xi = xi };
+            var block = new WindowBlock(-1);
+            foreach (var mb in members) block.Include(new Window { Sx = mb.sx, Sy = mb.sy, Sigma = mb.sigma, Xi = mb.xi, B0 = mb.b0, B1 = mb.b1 });
+            return NeitherDominates(in win, in block, Math.Max(l, block.L), Math.Min(r, block.R), margin);
         }
 
         // a vertex with a known distance reaches every point of [l, r] more cheaply than w (by the margins: the errors of w and of the vertex)
