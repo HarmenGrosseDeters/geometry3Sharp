@@ -217,12 +217,10 @@ namespace g3
         }
 
 
-        // Filtered boundary edges can form open chains (vertices of odd filtered degree, or mesh bowties
-        // cut by EdgeFilterF with unequal filtered in/out degree) as well as closed cycles. Evaluate
-        // EdgeFilterF once per boundary edge, then scan filtered edges in ascending eid order (preserving
-        // upstream Loop/Span ordering across components): components without open endpoints walk closed
-        // directly; components with open endpoints extract their open trails (splitting at filter-cut
-        // bowties so oppositely oriented chains are never merged into one span) and remaining closed cycles.
+        // Evaluate EdgeFilterF once per boundary edge, then run upstream's filtered walk + extract_subloops
+        // fast path so loop/span order, BowtieVertices, and ThrowException vertex names match upstream
+        // wherever upstream succeeds cleanly. Fall back to compute_filtered_fallback on inconsistent
+        // orientation, repeated edges, bowtie failures, or unsplit/interleaved bowties.
         bool compute_filtered()
         {
             Loops = new List<EdgeLoop>();
@@ -233,15 +231,186 @@ namespace g3
             int NE = Mesh.MaxEdgeID;
             BitArray in_filter = new BitArray(NE);
             List<int> filtered_edges = new List<int>();
-            Dictionary<int, int> orig_deg = new Dictionary<int, int>();
-            Dictionary<int, int> rem_in = new Dictionary<int, int>();
-            Dictionary<int, int> rem_out = new Dictionary<int, int>();
-
             foreach (int eid in Mesh.BoundaryEdgeIndices()) {
                 if (EdgeFilterF(eid) == false)
                     continue;
                 in_filter[eid] = true;
                 filtered_edges.Add(eid);
+            }
+
+            if (filtered_edges.Count == 0)
+                return true;
+
+            BitArray used_edge = new BitArray(NE);
+            List<int> loop_edges = new List<int>();
+            List<int> loop_verts = new List<int>();
+            List<int> bowties = new List<int>();
+            int[] all_e = new int[16];
+            bool needFallback = false;
+
+            for (int fi = 0; fi < filtered_edges.Count; ++fi) {
+                int eid = filtered_edges[fi];
+                if (used_edge[eid])
+                    continue;
+
+                int eStart = eid;
+                used_edge[eStart] = true;
+                loop_edges.Add(eStart);
+                int eCur = eid;
+
+                bool bClosed = false;
+                bool bIsOpenSpan = false;
+                while (!bClosed) {
+                    Index2i ev = Mesh.GetOrientedBoundaryEdgeV(eCur);
+                    int cure_a = ev.a, cure_b = ev.b;
+                    if (bIsOpenSpan) {
+                        cure_a = ev.b; cure_b = ev.a;
+                    } else {
+                        loop_verts.Add(cure_a);
+                    }
+
+                    int e0 = -1, e1 = -1;
+                    int orig_bdry = Mesh.VtxBoundaryEdges(cure_b, ref e0, ref e1);
+                    int bdry_nbrs = orig_bdry;
+                    if (orig_bdry > 2) {
+                        if (orig_bdry >= all_e.Length)
+                            all_e = new int[2 * orig_bdry];
+                        int num_be = Mesh.VtxAllBoundaryEdges(cure_b, all_e);
+                        int kept = 0;
+                        for (int k = 0; k < num_be; ++k) {
+                            if (in_filter[all_e[k]])
+                                all_e[kept++] = all_e[k];
+                        }
+                        bdry_nbrs = kept;
+                        if (bdry_nbrs == 2) {
+                            e0 = all_e[0]; e1 = all_e[1];
+                        }
+                    } else {
+                        if (orig_bdry >= 1 && !in_filter[e0]) bdry_nbrs--;
+                        if (orig_bdry >= 2 && !in_filter[e1]) bdry_nbrs--;
+                    }
+
+                    if (bdry_nbrs < 2) {
+                        if (SpanBehavior == SpanBehaviors.ThrowException)
+                            throw new MeshBoundaryLoopsException("MeshBoundaryLoops.Compute: found open span at vertex " + cure_b) { UnclosedLoop = true };
+                        if (bIsOpenSpan) {
+                            bClosed = true;
+                            continue;
+                        } else {
+                            bIsOpenSpan = true;
+                            eCur = loop_edges[0];
+                            loop_edges.Reverse();
+                            continue;
+                        }
+                    }
+
+                    int eNext = -1;
+                    if (bdry_nbrs > 2) {
+                        if (!bIsOpenSpan && cure_b == loop_verts[0]) {
+                            eNext = -2;
+                        } else {
+                            eNext = find_left_turn_edge(eCur, cure_b, all_e, bdry_nbrs, used_edge);
+                            if (eNext == -1) {
+                                needFallback = true;
+                                break;
+                            }
+                        }
+
+                        if (!bowties.Contains(cure_b))
+                            bowties.Add(cure_b);
+                    } else {
+                        Debug.Assert(e0 == eCur || e1 == eCur);
+                        eNext = (e0 == eCur) ? e1 : e0;
+                        if (eNext != eStart) {
+                            Index2i next_ev = Mesh.GetOrientedBoundaryEdgeV(eNext);
+                            if (bIsOpenSpan ? (next_ev.b != cure_b) : (next_ev.a != cure_b)) {
+                                needFallback = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (eNext == -2 || eNext == eStart) {
+                        bClosed = true;
+                    } else if (used_edge[eNext]) {
+                        needFallback = true;
+                        break;
+                    } else {
+                        loop_edges.Add(eNext);
+                        used_edge[eNext] = true;
+                        eCur = eNext;
+                    }
+                }
+
+                if (needFallback)
+                    break;
+
+                if (bIsOpenSpan) {
+                    loop_edges.Reverse();
+                    if (bowties.Count > 0) {
+                        EdgeSpan checkSpan = EdgeSpan.FromEdges(Mesh, loop_edges);
+                        HashSet<int> seenV = new HashSet<int>();
+                        for (int vi = 0; vi < checkSpan.Vertices.Length; ++vi) {
+                            if (!seenV.Add(checkSpan.Vertices[vi])) {
+                                needFallback = true;
+                                break;
+                            }
+                        }
+                        if (needFallback)
+                            break;
+                        SawOpenSpans = true;
+                        if (SpanBehavior == SpanBehaviors.Compute)
+                            Spans.Add(checkSpan);
+                    } else {
+                        SawOpenSpans = true;
+                        if (SpanBehavior == SpanBehaviors.Compute)
+                            Spans.Add(EdgeSpan.FromEdges(Mesh, loop_edges));
+                    }
+                } else if (bowties.Count > 0) {
+                    List<EdgeLoop> subloops = extract_subloops(loop_verts, loop_edges, bowties);
+                    if (subloops == null) {
+                        needFallback = true;
+                        break;
+                    }
+                    for (int si = 0; si < subloops.Count; ++si)
+                        Loops.Add(subloops[si]);
+                } else {
+                    EdgeLoop loop = new EdgeLoop(Mesh);
+                    loop.Vertices = loop_verts.ToArray();
+                    loop.Edges = loop_edges.ToArray();
+                    Loops.Add(loop);
+                }
+
+                loop_edges.Clear();
+                loop_verts.Clear();
+                bowties.Clear();
+            }
+
+            if (needFallback)
+                return compute_filtered_fallback(in_filter, filtered_edges);
+
+            return true;
+        }
+
+
+        // Fallback for filtered boundaries where upstream's oriented walk fails (inconsistent
+        // orientation, repeated edges, bowtie failure, open walk swallowing a closed cycle, or
+        // interleaved bowties). Reuses the pre-evaluated in_filter and filtered_edges.
+        bool compute_filtered_fallback(BitArray in_filter, List<int> filtered_edges)
+        {
+            Loops = new List<EdgeLoop>();
+            Spans = new List<EdgeSpan>();
+            SawOpenSpans = false;
+            FellBackToSpansOnFailure = false;
+            SawInconsistentOrientation = false;
+
+            int NE = Mesh.MaxEdgeID;
+            Dictionary<int, int> orig_deg = new Dictionary<int, int>();
+            Dictionary<int, int> rem_in = new Dictionary<int, int>();
+            Dictionary<int, int> rem_out = new Dictionary<int, int>();
+
+            for (int i = 0; i < filtered_edges.Count; ++i) {
+                int eid = filtered_edges[i];
                 Index2i ev = Mesh.GetOrientedBoundaryEdgeV(eid);
                 orig_deg.TryGetValue(ev.a, out int da);
                 orig_deg[ev.a] = da + 1;
@@ -252,9 +421,6 @@ namespace g3
                 rem_in.TryGetValue(ev.b, out int ri);
                 rem_in[ev.b] = ri + 1;
             }
-
-            if (filtered_edges.Count == 0)
-                return true;
 
             HashSet<int> cut_bowties = null;
             int e0 = -1, e1 = -1;
@@ -307,7 +473,7 @@ namespace g3
                     continue;
                 }
 
-                // Discover the unused connected component containing eStart in O(component size).
+                // Discover the unused connected component containing eStart.
                 comp_edges.Clear();
                 comp_opens.Clear();
                 comp_open_set.Clear();
@@ -355,7 +521,8 @@ namespace g3
                         comp_opens.Add(ev.b);
                 }
 
-                // Trace open trails in this component, then any remaining closed cycles of this component.
+                // Trace open trails in this component; any remaining closed cycles have all-even
+                // balanced vertices and will be emitted at their own lowest eid by the outer scan.
                 for (int oi = 0; oi < comp_opens.Count; ++oi) {
                     int startV = comp_opens[oi];
                     while (is_open_endpoint(startV)) {
@@ -408,16 +575,14 @@ namespace g3
 
                         SplitWalkIntoSimpleLoops(walkV, walkE, curV,
                             (lv, le) => add_loop(lv, le, orig_deg),
-                            (sv, se) => add_span(sv, se, orig_deg));
+                            (sv, se) => add_span(sv, se));
                     }
                 }
 
-                for (int k = 0; k < comp_edges.Count; ++k) {
-                    int ce = comp_edges[k];
-                    if (used_edge[ce])
-                        continue;
-                    walk_closed_from(ce, in_filter, used_edge, orig_deg, ref all_e, walkV, walkE);
-                }
+                // If eStart itself belongs to a remaining closed cycle (not consumed by open trails),
+                // walk that cycle now at its lowest eid eStart.
+                if (!used_edge[eStart])
+                    walk_closed_from(eStart, in_filter, used_edge, orig_deg, ref all_e, walkV, walkE);
             }
 
             return true;
@@ -556,19 +721,22 @@ namespace g3
         }
 
 
-        static int[] collect_bowties(List<int> vertices, Dictionary<int, int> bowtie_deg, bool startAtSecond = false)
+        static int[] collect_bowties(List<int> vertices, Dictionary<int, int> bowtie_deg)
         {
             if (bowtie_deg == null)
                 return null;
             List<int> bowties = null;
+            HashSet<int> seen = null;
             int n = vertices.Count;
-            int offset = (startAtSecond && n > 1) ? 1 : 0;
+            int offset = (n > 1) ? 1 : 0;
             for (int i = 0; i < n; ++i) {
                 int v = vertices[(i + offset) % n];
                 if (bowtie_deg.TryGetValue(v, out int deg) && deg > 2) {
-                    if (bowties == null)
+                    if (bowties == null) {
                         bowties = new List<int>();
-                    if (!bowties.Contains(v))
+                        seen = new HashSet<int>();
+                    }
+                    if (seen.Add(v))
                         bowties.Add(v);
                 }
             }
@@ -579,13 +747,13 @@ namespace g3
         // loop edge j connects vertices j and j+1. Orient along the majority of its boundary edges.
         void add_loop(List<int> vertices, List<int> edges, Dictionary<int, int> bowtie_deg)
         {
-            int[] bowties = collect_bowties(vertices, bowtie_deg, startAtSecond: true);
+            int[] bowties = collect_bowties(vertices, bowtie_deg);
             Loops.Add(BuildOrientedLoop(Mesh, vertices, edges, Mesh.GetOrientedBoundaryEdgeV, ref SawInconsistentOrientation, bowties));
         }
 
 
         // Open span edge j connects vertices[j] and vertices[j+1]. Orient along the majority of its boundary edges.
-        void add_span(List<int> vertices, List<int> edges, Dictionary<int, int> bowtie_deg)
+        void add_span(List<int> vertices, List<int> edges)
         {
             int N = edges.Count;
             int nForward = 0;
@@ -604,9 +772,6 @@ namespace g3
                 EdgeSpan span = new EdgeSpan(Mesh);
                 span.Vertices = vertices.ToArray();
                 span.Edges = edges.ToArray();
-                int[] bowties = collect_bowties(vertices, bowtie_deg);
-                if (bowties != null)
-                    span.BowtieVertices = bowties;
                 Spans.Add(span);
             }
         }
@@ -743,9 +908,152 @@ namespace g3
             return (best_e != -1) ? best_e : fallback_e;
         }
 
+
+        // Upstream subloop extraction for filtered walks with bowties; returns null if bowties are
+        // interleaved so compute_filtered() falls back to compute_filtered_fallback().
+        List<EdgeLoop> extract_subloops(List<int> loopV, List<int> loopE, List<int> bowties)
+        {
+            List<EdgeLoop> subs = new List<EdgeLoop>();
+
+            List<int> dupes = new List<int>();
+            foreach (int bv in bowties) {
+                if (count_in_list(loopV, bv) > 1)
+                    dupes.Add(bv);
+            }
+
+            if (dupes.Count == 0) {
+                subs.Add(new EdgeLoop(Mesh) {
+                    Vertices = loopV.ToArray(), Edges = loopE.ToArray(), BowtieVertices = bowties.ToArray()
+                });
+                return subs;
+            }
+
+            while (dupes.Count > 0) {
+                int bi = 0, bv = 0;
+                int start_i = -1, end_i = -1;
+                int bv_shortest = -1;
+                int shortest = int.MaxValue;
+                for (; bi < dupes.Count; ++bi) {
+                    bv = dupes[bi];
+                    if (is_simple_bowtie_loop(loopV, dupes, bv, out start_i, out end_i)) {
+                        int len = count_span(loopV, start_i, end_i);
+                        if (len < shortest) {
+                            bv_shortest = bv;
+                            shortest = len;
+                        }
+                    }
+                }
+                if (bv_shortest == -1)
+                    return null;
+                if (bv != bv_shortest) {
+                    bv = bv_shortest;
+                    is_simple_bowtie_loop(loopV, dupes, bv, out start_i, out end_i);
+                }
+
+                Debug.Assert(loopV[start_i] == bv && loopV[end_i] == bv);
+
+                EdgeLoop loop = new EdgeLoop(Mesh);
+                loop.Vertices = extract_span(loopV, start_i, end_i, true);
+                loop.Edges = EdgeLoop.VertexLoopToEdgeLoop(Mesh, loop.Vertices);
+                loop.BowtieVertices = bowties.ToArray();
+                subs.Add(loop);
+
+                if (count_in_list(loopV, bv) < 2)
+                    dupes.Remove(bv);
+            }
+
+            int nLeft = 0;
+            for (int i = 0; i < loopV.Count; ++i) {
+                if (loopV[i] != -1)
+                    nLeft++;
+            }
+            if (nLeft > 0) {
+                EdgeLoop loop = new EdgeLoop(Mesh);
+                loop.Vertices = new int[nLeft];
+                int vi = 0;
+                for (int i = 0; i < loopV.Count; ++i) {
+                    if (loopV[i] != -1)
+                        loop.Vertices[vi++] = loopV[i];
+                }
+                loop.Edges = EdgeLoop.VertexLoopToEdgeLoop(Mesh, loop.Vertices);
+                loop.BowtieVertices = bowties.ToArray();
+                subs.Add(loop);
+            }
+
+            return subs;
+        }
+
+        bool is_simple_bowtie_loop(List<int> loopV, List<int> bowties, int bowtieV, out int start_i, out int end_i)
+        {
+            start_i = find_index(loopV, 0, bowtieV);
+            end_i = find_index(loopV, start_i + 1, bowtieV);
+
+            if (is_simple_path(loopV, bowties, bowtieV, start_i, end_i)) {
+                return true;
+            } else if (is_simple_path(loopV, bowties, bowtieV, end_i, start_i)) {
+                int tmp = start_i; start_i = end_i; end_i = tmp;
+                return true;
+            } else
+                return false;
+        }
+
+        bool is_simple_path(List<int> loopV, List<int> bowties, int bowtieV, int i1, int i2)
+        {
+            int N = loopV.Count;
+            for (int i = i1; i != i2; i = (i + 1) % N) {
+                int vi = loopV[i];
+                if (vi == -1)
+                    continue;
+                if (vi != bowtieV && bowties.Contains(vi))
+                    return false;
+            }
+            return true;
+        }
+
+        int[] extract_span(List<int> loop, int i0, int i1, bool bMarkInvalid)
+        {
+            int num = count_span(loop, i0, i1);
+            int[] a = new int[num];
+            int ai = 0;
+            int N = loop.Count;
+            for (int i = i0; i != i1; i = (i + 1) % N) {
+                if (loop[i] != -1) {
+                    a[ai++] = loop[i];
+                    if (bMarkInvalid)
+                        loop[i] = -1;
+                }
+            }
+            return a;
+        }
+
+        int count_span(List<int> l, int i0, int i1)
+        {
+            int c = 0;
+            int N = l.Count;
+            for (int i = i0; i != i1; i = (i + 1) % N) {
+                if (l[i] != -1)
+                    c++;
+            }
+            return c;
+        }
+
+        int find_index(List<int> loop, int start, int item)
+        {
+            for (int i = start; i < loop.Count; ++i)
+                if (loop[i] == item)
+                    return i;
+            return -1;
+        }
+
+        int count_in_list(List<int> loop, int item)
+        {
+            int c = 0;
+            for (int i = 0; i < loop.Count; ++i)
+                if (loop[i] == item)
+                    c++;
+            return c;
+        }
+
     }
-
-
-
 
 }

@@ -263,10 +263,6 @@ namespace g3
                     if (eNext == -2) {
                         bClosed = true;
                     } else if (eNext == eStart) {
-                        if (cure_b != loop_verts[0]) {
-                            needFallback = true;
-                            break;
-                        }
                         bClosed = true;
                     } else {
                         if (used_edge[eNext] || get_oriented_edgev(eNext).a != cure_b) {

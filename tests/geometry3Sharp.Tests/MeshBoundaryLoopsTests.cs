@@ -405,6 +405,16 @@ namespace geometry3Sharp.Tests
             AssertSuccessfulCycles(mesh, filtered);
             Assert.All(filtered.Loops, l => Assert.True(l.CheckValidity(FailMode.ReturnOnly)));
             Assert.Equal(PartitionKeys(mesh, unfiltered), PartitionKeys(mesh, filtered));
+            Assert.Contains(filtered.Loops, l => l.BowtieVertices != null && l.BowtieVertices.Length >= 2);
+            foreach (EdgeLoop loop in filtered.Loops) {
+                int n = loop.Vertices.Length;
+                int[] expectedBowties = Enumerable.Range(0, n)
+                    .Select(idx => loop.Vertices[(idx + 1) % n])
+                    .Where(v => mesh.IsBowtieVertex(v))
+                    .Distinct()
+                    .ToArray();
+                Assert.Equal(expectedBowties, loop.BowtieVertices);
+            }
         }
 
         [Fact]
@@ -638,8 +648,7 @@ namespace geometry3Sharp.Tests
                 Assert.NotNull(l.BowtieVertices);
                 Assert.Contains(center, l.BowtieVertices);
             });
-            Assert.NotNull(lollipop.Spans[0].BowtieVertices);
-            Assert.Contains(center, lollipop.Spans[0].BowtieVertices);
+            Assert.Null(lollipop.Spans[0].BowtieVertices);
 
             // Mixed components: Comp 0 = closed triangle, Comp 1 = lollipop (span + attached cycle),
             // Comp 2 = closed triangle, Comp 3 = open 2-edge span.
@@ -678,8 +687,100 @@ namespace geometry3Sharp.Tests
             Assert.Null(ordered.Loops[0].BowtieVertices);
             Assert.Contains(lolliCenter, ordered.Loops[1].BowtieVertices);
             Assert.Null(ordered.Loops[2].BowtieVertices);
-            Assert.Contains(lolliCenter, ordered.Spans[0].BowtieVertices);
+            Assert.Null(ordered.Spans[0].BowtieVertices);
             Assert.Null(ordered.Spans[1].BowtieVertices);
+        }
+
+        [Fact]
+        public void Filtered_UpstreamParity_LoopOrderBowtiesSpansAndThrowMessage()
+        {
+            // Case 1 & 3: 8x8 grid with 5 removed cells.
+            DMesh3 grid = new GriddedRectGenerator() { Width = 8, Height = 8, EdgeVertices = 9 }.Generate().MakeDMesh();
+            foreach (int tid in grid.TriangleIndices().ToArray()) {
+                Vector3d c = grid.GetTriCentroid(tid);
+                bool h1 = c.x > -1 && c.x < 0 && c.z > -1 && c.z < 0;
+                bool h2 = c.x > 0 && c.x < 1 && c.z > 0 && c.z < 1;
+                bool h3 = c.x > 1 && c.x < 2 && c.z > -1 && c.z < 0;
+                bool h4 = c.x > -3 && c.x < -2 && c.z > 2 && c.z < 3;
+                bool h5 = c.x > -2 && c.x < -1 && c.z > 3 && c.z < 4;
+                if (h1 || h2 || h3 || h4 || h5)
+                    grid.RemoveTriangle(tid, true, false);
+            }
+            Vector3d center = grid.CachedBounds.Center;
+
+            // Case 1: filter x < cx || z < cz (both Compute and Ignore) preserves master loop order L0, L1.
+            Func<int, bool> filterOr = eid => {
+                Index2i ev = grid.GetEdgeV(eid);
+                Vector3d mid = 0.5 * (grid.GetVertex(ev.a) + grid.GetVertex(ev.b));
+                return mid.x < center.x || mid.z < center.z;
+            };
+            foreach (var policy in new[] { MeshBoundaryLoops.SpanBehaviors.Compute, MeshBoundaryLoops.SpanBehaviors.Ignore }) {
+                var loops1 = new MeshBoundaryLoops(grid, false) { SpanBehavior = policy, EdgeFilterF = filterOr };
+                Assert.True(loops1.Compute());
+                Assert.False(loops1.SawInconsistentOrientation);
+                Assert.Equal(2, loops1.Count);
+                Assert.Equal(new[] { 30, 31, 40, 39 }, loops1[0].Vertices);
+                Assert.Equal(new[] { 55, 56, 65, 64 }, loops1[1].Vertices);
+                if (policy == MeshBoundaryLoops.SpanBehaviors.Compute)
+                    Assert.All(loops1.Spans, s => Assert.Null(s.BowtieVertices));
+            }
+
+            // Case 3: filter x < cx leaves Span.BowtieVertices null like master.
+            Func<int, bool> filterX = eid => {
+                Index2i ev = grid.GetEdgeV(eid);
+                return 0.5 * (grid.GetVertex(ev.a).x + grid.GetVertex(ev.b).x) < center.x;
+            };
+            var loops3 = new MeshBoundaryLoops(grid, false) { EdgeFilterF = filterX };
+            Assert.True(loops3.Compute());
+            Assert.False(loops3.SawInconsistentOrientation);
+            Assert.NotEmpty(loops3.Spans);
+            Assert.All(loops3.Spans, s => Assert.Null(s.BowtieVertices));
+
+            // Case 2: cut normalized-cube sphere with EdgeFilterF = e => true keeps full walk BowtieVertices in walk order.
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 8, Radius = 3 }.Generate().MakeDMesh();
+            foreach (int tid in sphere.TriangleIndices().ToArray()) {
+                Vector3d c = sphere.GetTriCentroid(tid);
+                if (c.x > 2.2 || c.y > 2.4 || (c.z < -2.0 && c.x > 0.0))
+                    sphere.RemoveTriangle(tid, true, false);
+            }
+            var loops2 = new MeshBoundaryLoops(sphere, false) { EdgeFilterF = e => true };
+            Assert.True(loops2.Compute());
+            Assert.False(loops2.SawInconsistentOrientation);
+            Assert.Equal(new[] { 22, 217, 23 }, loops2[0].Vertices);
+            Assert.Equal(new[] { 76, 22, 18 }, loops2[0].BowtieVertices);
+
+            // Case 4: open cylinder without bowties with e % 3 != 0 and ThrowException names master's endpoint vertex 22.
+            DMesh3 cyl = new OpenCylinderGenerator() { Slices = 24, BaseRadius = 2, TopRadius = 1.5f, Height = 3 }.Generate().MakeDMesh();
+            var loops4 = new MeshBoundaryLoops(cyl, false) {
+                EdgeFilterF = e => e % 3 != 0,
+                SpanBehavior = MeshBoundaryLoops.SpanBehaviors.ThrowException
+            };
+            var ex = Assert.Throws<MeshBoundaryLoopsException>(() => loops4.Compute());
+            Assert.Contains("vertex 22", ex.Message);
+        }
+
+        [Fact]
+        public void Filtered_InconsistentOrientationAtUncutBowtie_KeepsClosedLoopsWithoutThrowing()
+        {
+            // Two fans meeting at an uncut bowtie (EdgeFilterF accepts all boundary edges):
+            // flipping one triangle makes in_deg != out_deg at the bowtie, but kv.Value == totalBdry
+            // so it must NOT be treated as a filter-cut open endpoint (must not throw with ThrowException).
+            DMesh3 mesh = Fans(2).Mesh;
+            int center = mesh.VertexIndices().First(v => mesh.IsBowtieVertex(v));
+            int flipTri = mesh.VtxTrianglesItr(center).First();
+            mesh.ReverseTriOrientation(flipTri);
+
+            var loops = new MeshBoundaryLoops(mesh, false) {
+                EdgeFilterF = e => true,
+                SpanBehavior = MeshBoundaryLoops.SpanBehaviors.ThrowException,
+                FailureBehavior = MeshBoundaryLoops.FailureBehaviors.ThrowException
+            };
+            Assert.True(loops.Compute());
+            Assert.True(loops.SawInconsistentOrientation);
+            Assert.False(loops.SawOpenSpans);
+            Assert.Equal(2, loops.Count);
+            Assert.Empty(loops.Spans);
+            Assert.All(loops.Loops, l => Assert.True(l.CheckValidity(FailMode.ReturnOnly)));
         }
 
         [Fact]
@@ -704,6 +805,10 @@ namespace geometry3Sharp.Tests
             Assert.True(loop.CheckValidity(FailMode.ReturnOnly));
             Assert.Equal(origVerts, loop.Vertices);
             Assert.Equal(origEdges, loop.Edges);
+
+            // Upstream contract: Reverse() with null Edges throws ArgumentNullException.
+            var nullEdgesLoop = new EdgeLoop(mesh) { Vertices = new[] { 0, 1, 2 }, Edges = null };
+            Assert.Throws<ArgumentNullException>(() => nullEdgesLoop.Reverse());
         }
 
         [Theory]
@@ -757,22 +862,22 @@ namespace geometry3Sharp.Tests
                 Assert.Empty(loops.Spans);
             }
 
-            // Full filter (all boundary edges): BowtieVertices on closed loops follow upstream walk encounter order
-            // (starting at Vertices[1] wrapping to Vertices[0]).
+            // Full filter (all boundary edges): upstream fast path populates each sub-loop's BowtieVertices
+            // with all bowties encountered on its walk.
             var fullFiltered = new MeshBoundaryLoops(mesh, false) { EdgeFilterF = e => true };
             Assert.True(fullFiltered.Compute());
             Assert.False(fullFiltered.SawInconsistentOrientation);
             Assert.Contains(fullFiltered.Loops, l => l.BowtieVertices != null && l.BowtieVertices.Length > 1);
             foreach (EdgeLoop loop in fullFiltered.Loops) {
-                if (loop.BowtieVertices == null)
-                    continue;
-                int n = loop.Vertices.Length;
-                int[] expectedBowties = Enumerable.Range(0, n)
-                    .Select(idx => loop.Vertices[(idx + 1) % n])
-                    .Where(v => mesh.IsBowtieVertex(v))
-                    .Distinct()
-                    .ToArray();
-                Assert.Equal(expectedBowties, loop.BowtieVertices);
+                int[] loopBowties = loop.Vertices.Where(mesh.IsBowtieVertex).Distinct().ToArray();
+                if (loopBowties.Length == 0) {
+                    Assert.Null(loop.BowtieVertices);
+                } else {
+                    Assert.NotNull(loop.BowtieVertices);
+                    Assert.All(loop.BowtieVertices, bv => Assert.True(mesh.IsBowtieVertex(bv)));
+                    foreach (int bv in loopBowties)
+                        Assert.Contains(bv, loop.BowtieVertices);
+                }
             }
         }
 
