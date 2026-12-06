@@ -1,0 +1,318 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using g3;
+
+namespace gs
+{
+    /// <summary>
+    /// Fills a hole with the O(n^3) dynamic programme of P. Liepa (Filling Holes in Meshes, SGP 2003, section 3; the
+    /// sub-polygon DP of G. Barequet and M. Sharir, Filling Gaps in the Boundary of a Polyhedron, CAGD 12(2), 1995),
+    /// weighing each sub-triangulation by its largest dihedral angle first and its total area second. No vertex is added:
+    /// the fill uses the loop vertices only (Liepa's refinement and fairing steps are not part of this class).
+    ///
+    /// The dihedral angle of a candidate triangle is taken against the stored boundary triangle of each sub-polygon inside
+    /// the fill and, at the loop edges, against the triangle of the mesh on the other side. Because the O(n^3) table stores
+    /// one triangle per chord, this is exact for minimum area (and for planar loops) and a per-chord heuristic for 3D
+    /// minimax dihedral angle (on non-planar loops it can miss the global minimax dihedral optimum and depend on the loop's
+    /// start vertex). Ties (angles within <c>AngleTolerance</c> = 1e-9 rad, areas within a relative
+    /// <c>RelativeTolerance</c> = 1e-9) are decided by the worst triangle shape (largest squared longest edge over area),
+    /// then by the first candidate in loop order, so that symmetric holes (a planar convex polygon, where every
+    /// triangulation has the same area) get well-shaped triangles. Exact ties give the same triangulation under scalings
+    /// by powers of two; a rotation or a large offset rounds the weights and may pick another of the tied triangulations
+    /// (with the same weights within the tolerances). Candidate triangles thinner than <c>ThinTolerance</c> = 1e-8 (eg
+    /// three collinear loop vertices) are skipped. A chord that is already an edge of the mesh is never used (the fill
+    /// would make it non-manifold).
+    ///
+    /// Cost: O(n^3) time and O(n^2) memory (~28 bytes per table entry) for a loop of n vertices; loops above
+    /// <see cref="MaxLoopVertices"/> (or above the internal int-indexing limit of 46340, which only prevents int
+    /// overflow — raising MaxLoopVertices near 46340 would allocate ~50 GB) are refused. With <see cref="CheckFill"/>
+    /// (default) the fill is checked exactly as SmoothedHoleFill's constrained mode does: no fill triangle intersects
+    /// another triangle of the mesh and none folds back over its neighbour across the loop. That check scans all
+    /// triangles of the mesh per hole (O(M)). If the check fails, the fill is removed again.
+    ///
+    /// The mesh is modified in place. A false Apply() leaves the mesh's existing triangles and vertices intact (metadata
+    /// such as MaxTriangleID, MaxEdgeID, IsCompact, Timestamp, ShapeTimestamp, and an allocated triangle group id may
+    /// change if triangles were added and rolled back); <see cref="FailureReason"/> says why.
+    /// </summary>
+    public class LiepaHoleFill
+    {
+        /// <summary> the mesh to fill, modified in place </summary>
+        public DMesh3 Mesh;
+        /// <summary> the boundary loop to fill, oriented as from MeshBoundaryLoops </summary>
+        public EdgeLoop FillLoop;
+
+        /// <summary>
+        /// Loops with more vertices are refused (the DP is O(n^3) time and O(n^2) memory; raising this to
+        /// thousands of vertices allocates large tables, up to ~50 GB at the internal int-indexing cap of 46340).
+        /// </summary>
+        public int MaxLoopVertices = 500;
+        /// <summary> check the fill exactly for intersections with the mesh and folds over the loop; remove it if it fails </summary>
+        public bool CheckFill = true;
+
+        internal const double AngleTolerance = 1e-9;
+        internal const double RelativeTolerance = 1e-9;
+        internal const double ThinTolerance = 1e-8;
+
+        // floor(sqrt(int.MaxValue)): only prevents n * n int32 overflow (allocating at this cap would take ~50 GB)
+        const int HardMaxLoopVertices = 46340;
+
+        /*
+         *  Outputs
+         */
+
+        /// <summary> the new triangles (ids in Mesh) after a successful Apply(), otherwise empty </summary>
+        public int[] FillTriangles = new int[0];
+        /// <summary> the largest dihedral angle of the chosen triangulation in radians, including the loop edges (NaN before Apply()) </summary>
+        public double MaxDihedralAngle = double.NaN;
+        /// <summary> why Apply() returned false, "" otherwise </summary>
+        public string FailureReason = "";
+
+        /// <summary> fillLoop must be a boundary loop of mesh, oriented as from MeshBoundaryLoops </summary>
+        public LiepaHoleFill(DMesh3 mesh, EdgeLoop fillLoop)
+        {
+            Mesh = mesh;
+            FillLoop = fillLoop;
+        }
+
+        /// <summary>
+        /// Fill the hole. Afterwards the loop edges are interior edges and FillTriangles holds the new triangles.
+        /// </summary>
+        /// <returns>false if the loop is not a simple, boundary-oriented boundary loop, too long, has no valid
+        /// triangulation, the triangles could not be added, or the check failed (existing triangles and vertices are
+        /// then unchanged); true otherwise</returns>
+        public bool Apply()
+        {
+            FillTriangles = new int[0];
+            FailureReason = "";
+            MaxDihedralAngle = double.NaN;
+
+            if (Mesh == null)
+                return fail("mesh is null");
+            int[] V = FillLoop?.Vertices;
+            if (V == null || V.Length < 3)
+                return fail("loop has fewer than 3 vertices");
+            int n = V.Length;
+            if (n > MaxLoopVertices || n > HardMaxLoopVertices)
+                return fail("loop has more than MaxLoopVertices vertices");
+            HashSet<int> seen = new HashSet<int>();
+            foreach (int v in V)
+                if (Mesh.IsVertex(v) == false || seen.Add(v) == false)
+                    return fail("loop vertex is repeated or not a vertex");
+
+            Vector3d[] P = new Vector3d[n];
+            for (int i = 0; i < n; ++i) {
+                P[i] = Mesh.GetVertex(V[i]);
+                if (P[i].IsFinite == false)
+                    return fail("loop vertex is not finite");
+            }
+
+            // shift to P[0] and scale by an exact power of two so extreme scales (eg 2^+/-300) cannot overflow
+            // or underflow while power-of-two scalings keep the exact same bits
+            Vector3d origin = P[0];
+            double maxExtent = 0;
+            for (int i = 1; i < n; ++i) {
+                Vector3d d = P[i] - origin;
+                if (d.IsFinite == false)
+                    return fail("loop extent overflows");
+                double m = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
+                if (m > maxExtent) maxExtent = m;
+            }
+            if (maxExtent == 0)
+                return fail("degenerate loop");
+            double invScale = pow2_inv(maxExtent);
+            P[0] = Vector3d.Zero;
+            for (int i = 1; i < n; ++i)
+                P[i] = (P[i] - origin) * invScale;
+
+            // unit normal of the mesh triangle on the other side of loop edge k = (V[k], V[k+1]);
+            // check boundary orientation so reversed or inconsistent loops cannot produce inverted fills
+            Vector3d[] ext = new Vector3d[n];
+            for (int k = 0; k < n; ++k) {
+                int v0 = V[k], v1 = V[(k + 1) % n];
+                int eid = Mesh.FindEdge(v0, v1);
+                if (eid == DMesh3.InvalidID || Mesh.IsBoundaryEdge(eid) == false)
+                    return fail("loop edge is not a boundary edge");
+                Index2i ev = Mesh.GetOrientedBoundaryEdgeV(eid);
+                if (ev.a != v0 || ev.b != v1)
+                    return fail("loop edge is not in boundary orientation");
+                ext[k] = UnitTriNormal(Mesh, Mesh.GetEdgeT(eid).a);
+            }
+
+            // dp over the sub-polygons V[i..j] (i < j), closed by the chord (i, j)
+            int N = n * n;
+            double[] cAngle = new double[N], cArea = new double[N], cShape = new double[N];
+            int[] choice = new int[N];
+            Vector3d[] nrm = new Vector3d[N];
+            for (int k = 0; k < N; ++k) choice[k] = -1;
+
+            for (int d = 2; d < n; ++d) {
+                for (int i = 0; i + d < n; ++i) {
+                    int j = i + d;
+                    int ij = i * n + j;
+                    // a chord that is an edge of the mesh already (the closing chord (0, n-1) is the loop edge itself)
+                    if (d < n - 1 && Mesh.FindEdge(V[i], V[j]) != DMesh3.InvalidID)
+                        continue;
+                    bool found = false;
+                    double bA = 0, bR = 0, bS = 0;
+                    Vector3d bN = Vector3d.Zero;
+                    int bM = -1;
+                    for (int m = i + 1; m < j; ++m) {
+                        int im = i * n + m, mj = m * n + j;
+                        if (m - i > 1 && choice[im] < 0) continue;
+                        if (j - m > 1 && choice[mj] < 0) continue;
+                        // the triangle runs against the loop: (i, j, m); rescale its edges by a power of two so a
+                        // small feature on a large loop cannot underflow its cross product
+                        Vector3d ab = P[j] - P[i], ac = P[m] - P[i];
+                        double cmax = Math.Max(Math.Max(Math.Abs(ab.x), Math.Abs(ab.y)), Math.Max(Math.Abs(ab.z),
+                                      Math.Max(Math.Abs(ac.x), Math.Max(Math.Abs(ac.y), Math.Abs(ac.z)))));
+                        if (cmax == 0)
+                            continue;
+                        double ts = pow2_inv(cmax);
+                        Vector3d abS = ab * ts, acS = ac * ts;
+                        Vector3d tn = abS.Cross(acS);
+                        double len2 = tn.LengthSquared;
+                        double e0 = abS.LengthSquared, e1 = (acS - abS).LengthSquared, e2 = acS.LengthSquared;
+                        double emax = Math.Max(e0, Math.Max(e1, e2));
+                        // degenerate, overflowing or so thin (twice the area below ThinTolerance times the squared longest
+                        // edge) that rounding decides its normal: collinear loop vertices are skipped in every frame
+                        if (!(len2 > ThinTolerance * ThinTolerance * emax * emax) || double.IsInfinity(len2) || double.IsInfinity(emax))
+                            continue;
+                        double len = Math.Sqrt(len2);
+                        double areaScaled = 0.5 * len;
+                        double shape = emax / areaScaled;
+                        double area = (areaScaled / ts) / ts;
+                        Vector3d tUnit = tn / len;
+
+                        Vector3d nIM = (m - i == 1) ? ext[i] : nrm[im];
+                        Vector3d nMJ = (j - m == 1) ? ext[m] : nrm[mj];
+                        double ang = Math.Max(NormalAngleR(tUnit, nIM), NormalAngleR(tUnit, nMJ));
+                        double sumArea = area, maxShape = shape;
+                        if (m - i > 1) { ang = Math.Max(ang, cAngle[im]); sumArea += cArea[im]; maxShape = Math.Max(maxShape, cShape[im]); }
+                        if (j - m > 1) { ang = Math.Max(ang, cAngle[mj]); sumArea += cArea[mj]; maxShape = Math.Max(maxShape, cShape[mj]); }
+                        if (d == n - 1)     // the whole loop: the closing chord is the loop edge (V[n-1], V[0])
+                            ang = Math.Max(ang, NormalAngleR(tUnit, ext[n - 1]));
+
+                        if (found == false || better(ang, sumArea, maxShape, bA, bR, bS)) {
+                            found = true;
+                            bA = ang; bR = sumArea; bS = maxShape; bN = tUnit; bM = m;
+                        }
+                    }
+                    if (found) {
+                        cAngle[ij] = bA; cArea[ij] = bR; cShape[ij] = bS; nrm[ij] = bN; choice[ij] = bM;
+                    }
+                }
+            }
+
+            int top = 0 * n + (n - 1);
+            if (choice[top] < 0)
+                return fail("no valid triangulation of the loop");
+
+            // collect the triangles of the optimum
+            List<Index3i> tris = new List<Index3i>(n - 2);
+            Stack<Index2i> stack = new Stack<Index2i>();
+            stack.Push(new Index2i(0, n - 1));
+            while (stack.Count > 0) {
+                Index2i s = stack.Pop();
+                if (s.b - s.a < 2)
+                    continue;
+                int m = choice[s.a * n + s.b];
+                tris.Add(new Index3i(V[s.a], V[s.b], V[m]));
+                stack.Push(new Index2i(s.a, m));
+                stack.Push(new Index2i(m, s.b));
+            }
+
+            int gid = Mesh.AllocateTriangleGroup();
+            List<int> added = new List<int>(tris.Count);
+            foreach (Index3i t in tris) {
+                int tid = Mesh.AppendTriangle(t, gid);
+                if (tid < 0) {
+                    remove(added);
+                    return fail("a fill triangle could not be added (non-manifold edge or valence limit)");
+                }
+                added.Add(tid);
+            }
+
+            if (CheckFill && SmoothedHoleFill.FillIsSound(Mesh, added.ToArray()) == false) {
+                remove(added);
+                return fail("the fill intersects the mesh or folds over the loop");
+            }
+
+            MaxDihedralAngle = cAngle[top];
+            FillTriangles = added.ToArray();
+            return true;
+        }
+
+
+        // lexicographic: dihedral angle, area, shape; within the tolerances a later candidate does not replace an earlier one
+        static bool better(double ang, double area, double shape, double bAng, double bArea, double bShape)
+        {
+            if (ang < bAng - AngleTolerance) return true;
+            if (ang > bAng + AngleTolerance) return false;
+            if (area < bArea * (1 - RelativeTolerance)) return true;
+            if (area > bArea * (1 + RelativeTolerance)) return false;
+            return shape < bShape * (1 - RelativeTolerance);
+        }
+
+        // exact power of two 2^(-floor(log2(x))) for finite x > 0 (netstandard2.0 has no Math.ScaleB / Math.ILogB)
+        static double pow2_inv(double x)
+        {
+            int shift = 0;
+            if (x < 2.2250738585072014e-308) { x *= (1L << 54); shift = 54; }
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            int exp = (int)((bits >> 52) & 0x7FF) - 1023 - shift;
+            int target = -exp;
+            if (target < -1022) target = -1022;
+            if (target > 1023) target = 1023;
+            return BitConverter.Int64BitsToDouble((long)(target + 1023) << 52);
+        }
+
+        // angle in radians between two unit normals (0 for a zero normal: no information); CoreMath.Atan2 avoids libm drift
+        internal static double NormalAngleR(Vector3d a, Vector3d b)
+        {
+            double s = a.Cross(b).Length, c = a.Dot(b);
+            if (s == 0 && c == 0)
+                return 0;
+            return g3.CoreMathPort.CoreMath.Atan2(s, c);
+        }
+
+        // scale-safe unit normal of triangle tid; returns Zero if degenerate or non-finite
+        internal static Vector3d UnitTriNormal(DMesh3 mesh, int tid)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            mesh.GetTriVertices(tid, ref a, ref b, ref c);
+            Vector3d ab = b - a, ac = c - a;
+            if (ab.IsFinite == false || ac.IsFinite == false)
+                return Vector3d.Zero;
+            double m = Math.Max(Math.Max(Math.Abs(ab.x), Math.Abs(ab.y)), Math.Max(Math.Abs(ab.z),
+                       Math.Max(Math.Abs(ac.x), Math.Max(Math.Abs(ac.y), Math.Abs(ac.z)))));
+            if (m == 0)
+                return Vector3d.Zero;
+            double s = pow2_inv(m);
+            Vector3d nn = (ab * s).Cross(ac * s);
+            double nm = Math.Max(Math.Abs(nn.x), Math.Max(Math.Abs(nn.y), Math.Abs(nn.z)));
+            if (nm == 0 || double.IsInfinity(nm) || double.IsNaN(nm))
+                return Vector3d.Zero;
+            nn *= pow2_inv(nm);
+            double len = nn.Length;
+            if (len == 0 || double.IsInfinity(len) || double.IsNaN(len))
+                return Vector3d.Zero;
+            return nn / len;
+        }
+
+        void remove(List<int> added)
+        {
+            foreach (int tid in added)
+                if (Mesh.IsTriangle(tid))
+                    Mesh.RemoveTriangle(tid, false, false);
+        }
+
+        bool fail(string reason)
+        {
+            FailureReason = reason;
+            FillTriangles = new int[0];
+            MaxDihedralAngle = double.NaN;
+            return false;
+        }
+    }
+}

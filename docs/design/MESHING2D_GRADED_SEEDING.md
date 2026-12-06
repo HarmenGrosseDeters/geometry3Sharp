@@ -202,6 +202,30 @@ repository's 10 % time rule for making an opt-in behaviour the default. Keep `Co
 Herne decisions remain optional product work, not a reason to change the API default. Raw output and commands:
 `benchmarks/Meshing2Benchmark/perf/angles-coarsen-default-recheck-2026-12-05-net10.txt`.
 
+**Speculative parallel coarsening passes (2026-12-05, `CoarseningMaxThreads`).** Profiling on `water-huge3` and `issue44`
+showed the (2,1) move taking 60–65 % of coarsening time with a 2 % success rate; evaluation of all three passes (removal, (2,1)
+move, ODT smoothing) is read-only on the triangulation. From 4 000 Steiner vertices on (not on the snap grid), `SpecPass` evaluates
+blocks of 256 vertices in parallel on a `WorkerTeam` with per-worker scratch (`DelaunayKernel2.PrepareDeletion` / `CommitDeletion`,
+`EvaluateSift`, `OdtEvaluate`) and commits serially in the serial order. Every commit marks the vertices of its touched triangles
+and their edge-adjacent triangles (`SpecMarkNear`); any later try in the same block whose read set contains a marked vertex is
+re-evaluated serially, keeping the output bit-identical to serial for every thread count. Measured on a 2-core net10.0 VM (raw:
+`benchmarks/Meshing2Benchmark/perf/coarsen-parallel-2026-12-05-net10.txt`):
+
+| case | serial (1 thread) | parallel (2 threads) | speedup | triangles |
+|---|---:|---:|---:|---:|
+| `p/area-130000` (200k), 20 / 30 / 33° | 13 174 / 13 139 / 13 834 ms | 9 414 / 9 652 / 10 195 ms | 1.36–1.40× | 163 886 / 168 361 / 169 157 (identical) |
+| `p/area-130000` + `CoarseningLocalSmoothing` | 7 394 / 7 699 / 8 551 ms | 6 088 / 6 352 / 7 033 ms | 1.21–1.22× | 165 226 / 169 571 / 170 291 (identical) |
+| `earcut/water-huge3` M3@30 (full corpus run) | 2 942 ms | 2 092 ms | 1.41× | 57 359 (identical) |
+| `delaunator/issue44` M3@30 (full corpus run) | 1 576 ms | 1 142 ms | 1.38× | 21 338 (identical) |
+| `earcut/touching-holes6` M3@30 (full corpus run) | 685 ms | 540 ms | 1.27× | 11 968 (identical) |
+| full corpus M3@20,30 (166 common runs, 0 mismatches) | 28 167 ms | 25 975 ms | 1.08× (1.20× excl. `debug2`) | 959 603 (identical) |
+
+GC pause measurement (`corpus --gc` on `water-huge3` M3@30): coarsening allocates 11.0 MiB serial / 11.8 MiB parallel (0–1 GC
+collections, 0.0–16.0 ms pause, 0.0–0.7 % of coarsening wall time global; up to 16.9 ms / 1.0 % with `--coarsen-local`;
+0 collections / 0.0 ms on `issue44` and `touching-holes6`).
+Switching `DOTNET_gcServer=1`, `DOTNET_gcConcurrent=0`, or `DOTNET_GCgen0size=4000000` eliminates the single pause but changes
+wall time by less than measurement noise; GC is not a bottleneck. Many-core (4–8+ threads) scaling awaits owner-runner runs.
+
 **Results** (100 rounds; `benchmarks/Meshing2Benchmark/perf/angles-coarsen-2026-11-30-net10.txt`, every run judged ok, both modes):
 
 | case | master 20 / 30 / 33° | coarsened 20 / 30 / 33° | against the reference row |

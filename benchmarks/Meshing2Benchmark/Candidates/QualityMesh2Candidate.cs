@@ -16,6 +16,8 @@ namespace Meshing2Acceptance
         public static int CoarseningRoundsForBenchmarks;
         /// <summary> benchmarks only: <see cref="QualityMesh2.CoarseningLocalSmoothing"/> on every run </summary>
         public static bool CoarseningLocalForBenchmarks;
+        /// <summary> benchmarks only: <see cref="QualityMesh2.CoarseningMaxThreads"/> on every run (0: the default, 1: serial) </summary>
+        public static int CoarseningMaxThreadsForBenchmarks;
 
         public Mesh2Output Run(Mesh2Input input)
         {
@@ -23,7 +25,7 @@ namespace Meshing2Acceptance
                 MinAngle = input.MinAngleDeg ?? 0, MaxAngle = input.MaxAngleDeg, MaxArea = input.MaxArea, SteinerLimit = input.SteinerLimit,
                 // a minimum angle given as 0 still asks for quality, and quality is conforming (O2)
                 ResolveCrossings = input.ResolveCrossings, SnapTolerance = input.SnapTolerance, WedgeTolerance = input.WedgeTolerance,
-                ReduceSteiner = input.ReduceSteiner, SmoothingPasses = input.SmoothingPasses, CoarseningRounds = CoarseningRoundsForBenchmarks, CoarseningLocalSmoothing = CoarseningLocalForBenchmarks,
+                ReduceSteiner = input.ReduceSteiner, SmoothingPasses = input.SmoothingPasses, CoarseningRounds = CoarseningRoundsForBenchmarks, CoarseningLocalSmoothing = CoarseningLocalForBenchmarks, CoarseningMaxThreads = CoarseningMaxThreadsForBenchmarks,
                 Conforming = ConformingForBenchmarks ?? (!input.ConstrainedQuality && (input.Conforming || input.MinAngleDeg != null || input.MaxAngleDeg != null || input.MaxArea != null || input.SizeFunction != null || input.TriangleAreas.Count > 0))
             };
             if (input.SizeConstant != null) { double h = input.SizeConstant.Value; mesher.SizeFunction = (x, y) => h; }

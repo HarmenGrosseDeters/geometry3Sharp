@@ -75,6 +75,29 @@ Standard root modes (`SingleLerp`, `LerpSteps`, `Bisection`) pull a crossing wit
 - **Example:** [DualContouringAndOffsetExample.cs](../examples/DualContouringAndOffsetExample.cs); on a MarchingCubes contour, with curvature and geodesics: [PipelineGeodesicsExample.cs](../examples/PipelineGeodesicsExample.cs)
 - **Further reading:** [MESH_OFFSET.md](../design/MESH_OFFSET.md), [MeshOffsetBenchmark README](../../benchmarks/MeshOffsetBenchmark/README.md)
 
+### Closing at acute convex edges (`MeshOffset`, #2127)
+
+A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic. On a grid it does not at an **acute convex edge**: the dilation rounds the edge, and the erosion has to restore a spike of half-angle θ there. The spike is `2 s tan θ` wide at the distance `s` from its tip, so it is narrower than one cell `h = RelativeCellSize * d` for `s < h / (2 tan θ)` and the contouring drops it (the limit stated in the class remarks: features narrower than about a cell can be lost). With φ = π − 2θ the angle between the outward normals of the two faces:
+
+- **Loss at most about `h / (2 tan θ) = (h / 2) tan(φ / 2)`.** It depends on the cell of the **erosion** (the second `MeshOffset`) and on the angle, not on the cell of the dilation and not on `d`. A right-angled edge loses at most `h / 2`, a smooth surface almost nothing. The loss shrinks with the cell (a 4.5 times smaller erosion cell gave 7.7 times less: 0.139 against 0.018) but only a refinement that follows the edges removes it (issue #2191).
+- **`BandCertified` does not flag it reliably.** The band is one-sided: it proves that every point of the result is near the offset surface, not that the offset surface has no feature the result lacks (the "other side" is measured, not proven). A lost tip can come with `BandCertified = true` (row 5 below) and the same input can be uncertified at another cell.
+- **What the numbers are:** procedural 7-point star prisms, outer radius 0.9, height 0.6, `d` = 0.0309 of the bounding diagonal (0.078); "cut" is the largest distance of an input vertex outside the closing. Over 14 combinations (2 inner radii, 0.2 and 0.4, times 7 dilation / erosion cell pairs: 0.45/0.45, 0.10/0.45, 0.45/0.10, 0.10/0.10, 0.25/0.25, 0.10/0.25, 0.25/0.10) the cut was between 0.47 and 1.13 times the formula (0.31 at inner radius 0.6).
+
+| | Inner radius (θ) | Dilation / erosion `RelativeCellSize` | Cut | `h / (2 tan θ)` | Closing `BandCertified` |
+|---|---|---|---|---|---|
+| 1 | 0.2 (6.9°) | 0.45 / 0.45 | 0.139 (1.78 d) | 0.146 | false |
+| 2 | 0.2 | 0.10 / 0.45 | 0.144 (1.85 d) | 0.146 | false |
+| 3 | 0.2 | 0.45 / 0.10 | 0.018 (0.23 d) | 0.032 | false |
+| 4 | 0.4 (17.8°) | 0.45 / 0.45 | 0.062 (0.79 d) | 0.055 | false |
+| 5 | 0.4 | 0.10 / 0.45 | 0.056 (0.72 d) | 0.055 | true |
+| 6 | 0.4 | 0.25 / 0.25 (the default) | 0.019 (0.24 d) | 0.030 | false |
+| 7 | 0.6 (35.9°) | 0.45 / 0.45 | 0.008 (0.10 d) | 0.024 | true |
+
+- **In the test suite:** `MetamorphicGapOffsetRepairTests` allows exactly this loss. `MetamorphicGapHelpers.ClosingTipLoss` computes the formula from the input's convex edges, and `CheckClosing` lets the input poke out of the closing by 1.25 times it, per vertex: the allowance at a vertex is the largest loss of the convex edges at it or within that distance, so an acute edge does not loosen the check for vertices elsewhere (a star beside a box). Only the containment clause is loosened by it; the closing's band limit is loosened by the next bullet.
+- **Closing vertices at distance `d`:** `CheckClosing` also requires every vertex of the closing to lie at distance `d` from the dilated surface within the closing's `BandDeviation`, so a closing that skipped or shortened the erosion is caught.
+- **Band limit:** the proven band of a closing is 0.5 cell where certified and 0.93 to 0.98 cell otherwise at the coarsest cell 0.45 (10 nightly bases), so the suite bounds it by `max(0.40 d, 1.25 cell)` (`ClosingBandLimit`; the 1.25 keeps a margin above the measured 0.98 cell, so that new nightly seeds do not fail on it); the dilation stays at `0.40 d`.
+
+
 ---
 
 ## Feature-Preserving Mitered Offset (`MeshMiteredOffset`)

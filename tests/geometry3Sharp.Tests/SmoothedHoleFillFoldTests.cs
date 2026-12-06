@@ -164,5 +164,82 @@ namespace geometry3Sharp.Tests
             m.SetVertex(apex, new Vector3d(0.5, -1, 0.001));        // the same triangle continuing the neighbour
             Assert.True(SmoothedHoleFill.FillIsSound(m, new[] { fold }));
         }
+
+        // B1: flat-ish 6-triangle fan (apex z = 0.05) at extreme 2^k scales; on master GetTriNormal zeros out at <= 2^-60,
+        // AngleD returns 90 deg, and the folded 12-triangle fill passes. Kills M22.
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-60)]
+        [InlineData(-200)]
+        [InlineData(200)]
+        public void Fill_FlatFanFold_RejectedAtExtremeScales(int exponent)
+        {
+            double s = Math.Pow(2.0, exponent);
+            var m = new DMesh3();
+            int apex = m.AppendVertex(new Vector3d(0, 0, 0.05) * s);
+            int[] ring = new int[6];
+            for (int i = 0; i < 6; ++i) {
+                double a = 2.0 * Math.PI * i / 6.0;
+                ring[i] = m.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), 0) * s);
+            }
+            for (int i = 0; i < 6; ++i)
+                m.AppendTriangle(apex, ring[i], ring[(i + 1) % 6]);
+            EdgeLoop loop = new MeshBoundaryLoops(m).Loops[0];
+
+            var fill = new SmoothedHoleFill(m, loop) {
+                ConstrainToHoleInterior = true,
+                TargetEdgeLength = s
+            };
+            Assert.False(fill.Apply());
+            Assert.Equal(6, m.TriangleCount);
+        }
+
+        // B1: thin wedge sharper than 167 deg (177 deg knife edge) at extreme 2^k scales; reverting inputSharpest to
+        // GetTriNormal returns 90 deg at <= 2^-60 so the limit drops to 170 deg and rejects a valid fill. Kills M23.
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-60)]
+        [InlineData(-200)]
+        [InlineData(200)]
+        public void FillIsSound_KnifeEdge_AcceptedAtExtremeScales(int exponent)
+        {
+            double scale = Math.Pow(2.0, exponent);
+            // Build a 177-deg knife-edge wedge with a sound fill triangle continuing the top face along the sharp edge
+            double tn = Math.Tan(1.5 * Math.PI / 180.0);
+            var m = new DMesh3();
+            int v0 = m.AppendVertex(new Vector3d(0, 0, 0) * scale);
+            int v1 = m.AppendVertex(new Vector3d(1, 0, 0) * scale);
+            int v2 = m.AppendVertex(new Vector3d(2, 0, 0) * scale);
+            int a1 = m.AppendVertex(new Vector3d(1, 1, tn) * scale);
+            int b1 = m.AppendVertex(new Vector3d(1, 1, -tn) * scale);
+            // Input wedge: top face (v0, v1, a1) meets bottom face (v1, v0, b1) at 177 deg along (v0, v1).
+            // Fill triangle (v1, v2, a1) continues the top face across seam edge (v1, a1) (0 deg) and meets
+            // bottom face (v2, v1, b1) along seam edge (v1, v2) at 177 deg; inputSharpest on seam neighbour
+            // (v0, v1, a1) sees the 177 deg input edge (v0, v1), lifting limit to 178.5 deg.
+            m.AppendTriangle(v0, v1, a1);
+            m.AppendTriangle(v1, v0, b1);
+            m.AppendTriangle(v2, v1, b1);
+            int fillTri = m.AppendTriangle(v1, v2, a1);
+            Assert.True(SmoothedHoleFill.FillIsSound(m, new[] { fillTri }));
+
+            // Also verify SmoothedHoleFill.Apply() on the full KnifeEdge fixture at moderate/tiny scales
+            if (exponent == 0 || exponent == -60) {
+                DMesh3 ke = KnifeEdge();
+                foreach (int v in ke.VertexIndices())
+                    ke.SetVertex(v, ke.GetVertex(v) * scale);
+                EdgeLoop loop = new MeshBoundaryLoops(ke).Loops.OrderBy(l => l.VertexCount).First();
+                double sum = 0;
+                foreach (int e in loop.Edges) {
+                    Index2i ev = ke.GetEdgeV(e);
+                    sum += ke.GetVertex(ev.a).Distance(ke.GetVertex(ev.b));
+                }
+                var fill = new SmoothedHoleFill(ke, loop) {
+                    TargetEdgeLength = sum / loop.EdgeCount,
+                    SmoothAlpha = 1,
+                    ConstrainToHoleInterior = true
+                };
+                Assert.True(fill.Apply(), $"KnifeEdge fill failed at 2^{exponent}");
+            }
+        }
     }
 }

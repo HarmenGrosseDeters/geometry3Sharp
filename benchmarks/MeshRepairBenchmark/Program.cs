@@ -114,7 +114,7 @@ class Program
             stage = "repair";
             sw.Restart();
             // BENCH_REPAIR: default = MeshAutoRepair, cleanup = MeshAutoRepair with PostRepairCleanup,
-            // smoothfill = cleanup + HoleFillMode.Smoothed, interior = cleanup + RemoveMode.Interior (fast winding number),
+            // smoothfill = cleanup + HoleFillMode.Smoothed, liepafill = cleanup + HoleFillMode.Liepa, interior = cleanup + RemoveMode.Interior (fast winding number),
             // solidify_dc / solidify_dc_adaptive / solidify_mc = MeshWindingNumberSolidify (dual contouring on a grid /
             // on an adaptive octree / marching cubes) on the input,
             // hybrid = cleanup; if the result is not clean (MeshRobustRepair.NotCleanReason, including exact
@@ -406,6 +406,8 @@ class Program
                     repair.RemoveMode = MeshAutoRepair.RemoveModes.Interior;
                 if (repairMode == "smoothfill")
                     repair.HoleFillMode = MeshAutoRepair.HoleFillModes.Smoothed;
+                if (repairMode == "liepafill")
+                    repair.HoleFillMode = MeshAutoRepair.HoleFillModes.Liepa;
                 ok = repair.Apply();
                 result = repair.Mesh;
                 if (repairMode == "hybrid" || repairMode == "hybrid_topo") {
