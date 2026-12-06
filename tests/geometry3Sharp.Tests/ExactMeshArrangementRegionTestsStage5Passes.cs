@@ -1346,5 +1346,352 @@ namespace geometry3Sharp.Tests
                 beforePts = mapArr.PointCount;
             }
         }
+
+        [Fact]
+        public void Stage5Commit4_DefaultLinearCoplanarPairsOn_BooleanArrangementAndPartition()
+        {
+            DMesh3 a = FineBox(0, 0, 0, 3, 3, 2, 3);
+            DMesh3 b = FineBox(0.5, 0.5, 0, 3.5, 3.5, 2, 3);
+            var inputs = new List<DMesh3> { a, b };
+
+            // 1. ExactMeshArrangement defaults LinearCoplanarPairs to true, matches explicit false, and is reusable.
+            var arrDef = new ExactMeshArrangement(inputs) { SelfIntersections = true, RegionClipping = true };
+            Assert.True(arrDef.LinearCoplanarPairs);
+            arrDef.Compute();
+            Assert.True(arrDef.UsedLinearCoplanarPairs);
+            Assert.True(arrDef.HasActiveCoplanarPlanes);
+            string hArrDef = ArrangementHash(arrDef);
+
+            arrDef.Compute();
+            Assert.True(arrDef.UsedLinearCoplanarPairs);
+            Assert.Equal(hArrDef, ArrangementHash(arrDef));
+
+            var arrOff = new ExactMeshArrangement(inputs) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
+            arrOff.Compute();
+            Assert.False(arrOff.UsedLinearCoplanarPairs);
+            Assert.Equal(ArrangementHash(arrOff), hArrDef);
+
+            // 2. ExactMeshBoolean defaults ArrangementLinearCoplanarPairs to true, matches explicit false, is reusable,
+            //    and is deterministic across serial orders.
+            var boolDef = new ExactMeshBoolean(inputs, Ops.Union);
+            Assert.True(boolDef.ArrangementLinearCoplanarPairs);
+            Assert.True(boolDef.Compute(), boolDef.Error);
+            Assert.True(boolDef.Arrangement.UsedLinearCoplanarPairs);
+            Assert.True(boolDef.Arrangement.HasActiveCoplanarPlanes);
+            ResultChecks.AssertClean(boolDef.Result);
+            string hBoolDef = MeshHash(boolDef.Result);
+
+            Assert.True(boolDef.Compute(), boolDef.Error);
+            Assert.True(boolDef.Arrangement.UsedLinearCoplanarPairs);
+            Assert.Equal(hBoolDef, MeshHash(boolDef.Result));
+
+            var boolOff = new ExactMeshBoolean(inputs, Ops.Union) { ArrangementLinearCoplanarPairs = false };
+            Assert.True(boolOff.Compute(), boolOff.Error);
+            Assert.False(boolOff.Arrangement.UsedLinearCoplanarPairs);
+            Assert.Equal(MeshHash(boolOff.Result), hBoolDef);
+
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            try {
+                foreach (int order in new[] { 0, -1, 1 }) {
+                    gParallel.SerialOnThisThread = true;
+                    gParallel.SerialOrderOnThisThread = order;
+                    var ser = new ExactMeshBoolean(inputs, Ops.Union);
+                    Assert.True(ser.Compute(), $"serial({order}): {ser.Error}");
+                    Assert.True(ser.Arrangement.UsedLinearCoplanarPairs);
+                    Assert.Equal(hBoolDef, MeshHash(ser.Result));
+                }
+            } finally {
+                gParallel.SerialOrderOnThisThread = prevOrder;
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+
+            // Similarity invariance on default-configured ExactMeshBoolean (with bit-identical legacy parity).
+            string identityHash = null;
+            int exactScaledChecked = 0;
+            foreach (Similarity s in Similarity.All()) {
+                var simInputs = new List<DMesh3> { Invariance.Transformed(a, s), Invariance.Transformed(b, s) };
+                var simBool = new ExactMeshBoolean(simInputs, Ops.Union);
+                Assert.True(simBool.Compute(), $"{s.Name}: {simBool.Error}");
+                ResultChecks.AssertClean(simBool.Result);
+                if (!s.IsRotated)
+                    Assert.True(simBool.Arrangement.UsedLinearCoplanarPairs, $"{s.Name}: expected linear coplanar pairs");
+                string hSim = MeshHash(simBool.Result);
+
+                var simOff = new ExactMeshBoolean(simInputs, Ops.Union) { ArrangementLinearCoplanarPairs = false };
+                Assert.True(simOff.Compute(), $"{s.Name} legacy: {simOff.Error}");
+                Assert.False(simOff.Arrangement.UsedLinearCoplanarPairs);
+                Assert.Equal(MeshHash(simOff.Result), hSim);
+
+                if (s == Similarity.Identity) {
+                    identityHash = hSim;
+                } else if (s.IsExact) {
+                    Assert.Equal(identityHash, MeshHash(Invariance.MappedBack(simBool.Result, s)));
+                    exactScaledChecked++;
+                }
+            }
+            Assert.NotNull(identityHash);
+            Assert.True(exactScaledChecked >= 2);
+
+            // 3. ExactMeshPartition defaults ArrangementLinearCoplanarPairs to true, matches explicit false, and is reusable.
+            var partDef = new ExactMeshPartition(inputs);
+            Assert.True(partDef.ArrangementLinearCoplanarPairs);
+            Assert.True(partDef.Compute(), partDef.Error);
+            Assert.True(partDef.RoundingClean);
+            Assert.True(partDef.Arrangement.UsedLinearCoplanarPairs);
+            Assert.True(partDef.Arrangement.HasActiveCoplanarPlanes);
+            Assert.True(partDef.Complex.TriangleCount > 0);
+            Assert.True(partDef.MaterialIds.Length > 0);
+            string hPartDef = ComplexHash(partDef.Complex);
+
+            Assert.True(partDef.Compute(), partDef.Error);
+            Assert.True(partDef.Arrangement.UsedLinearCoplanarPairs);
+            Assert.Equal(hPartDef, ComplexHash(partDef.Complex));
+
+            var partOff = new ExactMeshPartition(inputs) { ArrangementLinearCoplanarPairs = false };
+            Assert.True(partOff.Compute(), partOff.Error);
+            Assert.False(partOff.Arrangement.UsedLinearCoplanarPairs);
+            Assert.Equal(partOff.Status, partDef.Status);
+            Assert.Equal(partOff.RoundingClean, partDef.RoundingClean);
+            Assert.Equal(partOff.MaterialIds, partDef.MaterialIds);
+            Assert.Equal(ComplexHash(partOff.Complex), hPartDef);
+        }
+
+        [Fact]
+        public void SmallProxyPairFallback_TouchingBoxesAndSelfIntersect_PairsCutsAndOutputBitsMatch()
+        {
+            // (1) Touching-box scene: 3x3 touching FineBox(n = 3, 8 tris/face) + covering slab on z = 1.
+            const int K = 3;
+            var touchInputs = new List<DMesh3>(K * K + 1);
+            for (int ix = 0; ix < K; ++ix)
+                for (int iy = 0; iy < K; ++iy)
+                    touchInputs.Add(FineBox(ix, iy, 0, ix + 1, iy + 1, 1, 3));
+            touchInputs.Add(FineBox(-0.5, -0.5, 1, K + 0.5, K + 0.5, 2, 3));
+
+            var arrLeg = new ExactMeshArrangement(touchInputs) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false, KeepCandidatePairs = true
+            };
+            arrLeg.Compute();
+
+            var arrOn = new ExactMeshArrangement(touchInputs) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, KeepCandidatePairs = true
+            };
+            arrOn.Compute();
+
+            var arrOff = new ExactMeshArrangement(touchInputs) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, SmallProxyPairExpand = 0, KeepCandidatePairs = true
+            };
+            arrOff.Compute();
+
+            var arrAll = new ExactMeshArrangement(touchInputs) {
+                SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, SmallProxyPairExpand = int.MaxValue, KeepCandidatePairs = true
+            };
+            arrAll.Compute();
+
+            // Kills "expansion off" mutant: default expansion must fire on small touching-box faces and stay 0 when disabled.
+            Assert.True(arrOn.UsedLinearCoplanarPairs);
+            Assert.True(arrOff.UsedLinearCoplanarPairs);
+            Assert.True(arrOn.SmallProxyPairsExpanded > 0, "expected small-pair expansion to fire on touching boxes");
+            Assert.Equal(0, arrOff.SmallProxyPairsExpanded);
+            Assert.True(arrAll.SmallProxyPairsExpanded >= arrOn.SmallProxyPairsExpanded);
+
+            // Kills M11 (dropping inner boxes_overlap_3d(bt, bu)) and M13 (swapping handle_pair(mb, tj, ma, ti)):
+            // every expanded candidate pair key (exact packed (ma_tri, mb_tri) long) must exist in legacy CandidatePairList.
+            Assert.NotNull(arrLeg.CandidatePairList);
+            Assert.NotNull(arrOn.CandidatePairList);
+            Assert.NotNull(arrAll.CandidatePairList);
+            var legPairs = new HashSet<long>(arrLeg.CandidatePairList);
+            for (int i = 0; i < arrOn.CandidatePairList.Count; ++i)
+                Assert.True(legPairs.Contains(arrOn.CandidatePairList[i]), $"arrOn pair {arrOn.CandidatePairList[i]} not in legacy CandidatePairList");
+            for (int i = 0; i < arrAll.CandidatePairList.Count; ++i)
+                Assert.True(legPairs.Contains(arrAll.CandidatePairList[i]), $"arrAll pair {arrAll.CandidatePairList[i]} not in legacy CandidatePairList");
+
+            // SelfIntersectingPairs, IntersectingPairs (Stage 5 ON vs OFF), cut-list order, and output bits match.
+            Assert.Equal(arrLeg.SelfIntersectingPairs, arrOn.SelfIntersectingPairs);
+            Assert.Equal(arrOff.SelfIntersectingPairs, arrOn.SelfIntersectingPairs);
+            Assert.Equal(arrOff.IntersectingPairs, arrOn.IntersectingPairs);
+            Assert.Equal(arrOff.IntersectingPairs, arrAll.IntersectingPairs);
+            string hLeg = ArrangementHash(arrLeg);
+            Assert.Equal(hLeg, ArrangementHash(arrOn));
+            Assert.Equal(hLeg, ArrangementHash(arrOff));
+            Assert.Equal(hLeg, ArrangementHash(arrAll));
+
+            // Cut-list order: both ON and OFF have identical active-plane count, strictly ascending deduplicated cut lists,
+            // and every OFF cut is present in ON (OFF <= ON). A leaf pair only goes through separated() (a plane-side test),
+            // so ON can record extra candidate segments; those extra segments lie outside every certified region on their
+            // plane, so Pass 2A cannot change the output with them. Serial-order adversary { 0, -1, 1 } must match bit-for-bit.
+            Assert.NotNull(arrOn.ActivePlaneCutLists);
+            Assert.NotNull(arrOff.ActivePlaneCutLists);
+            Assert.Equal(arrOff.ActivePlaneCutLists.Length, arrOn.ActivePlaneCutLists.Length);
+            int nonEmptyCuts = 0;
+            for (int ap = 0; ap < arrOn.ActivePlaneCutLists.Length; ++ap) {
+                int[] cOn = arrOn.ActivePlaneCutLists[ap];
+                int[] cOff = arrOff.ActivePlaneCutLists[ap];
+                if (cOn != null) {
+                    nonEmptyCuts++;
+                    for (int i = 1; i < cOn.Length; ++i)
+                        Assert.True(cOn[i - 1] < cOn[i], "ON cut list must be strictly ascending");
+                }
+                if (cOff != null) {
+                    Assert.NotNull(cOn);
+                    for (int i = 1; i < cOff.Length; ++i)
+                        Assert.True(cOff[i - 1] < cOff[i], "OFF cut list must be strictly ascending");
+                    var onSet = new HashSet<int>(cOn);
+                    for (int i = 0; i < cOff.Length; ++i)
+                        Assert.True(onSet.Contains(cOff[i]), $"OFF cut {cOff[i]} missing from ON cut list on plane {ap}");
+                }
+            }
+            Assert.True(nonEmptyCuts > 0, "expected non-empty active-plane cut lists on touching-box scene");
+
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            try {
+                foreach (int order in new[] { 0, -1, 1 }) {
+                    gParallel.SerialOnThisThread = true;
+                    gParallel.SerialOrderOnThisThread = order;
+                    var arrSer = new ExactMeshArrangement(touchInputs) {
+                        SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, KeepCandidatePairs = true
+                    };
+                    arrSer.Compute();
+                    Assert.Equal(arrOn.SmallProxyPairsExpanded, arrSer.SmallProxyPairsExpanded);
+                    Assert.Equal(arrOn.SelfIntersectingPairs, arrSer.SelfIntersectingPairs);
+                    Assert.Equal(arrOn.IntersectingPairs, arrSer.IntersectingPairs);
+                    Assert.Equal(hLeg, ArrangementHash(arrSer));
+                    Assert.Equal(arrOn.ActivePlaneCutLists.Length, arrSer.ActivePlaneCutLists.Length);
+                    for (int ap = 0; ap < arrOn.ActivePlaneCutLists.Length; ++ap)
+                        Assert.Equal(arrOn.ActivePlaneCutLists[ap], arrSer.ActivePlaneCutLists[ap]);
+                }
+            } finally {
+                gParallel.SerialOrderOnThisThread = prevOrder;
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+
+            // ExactMeshBoolean output bits, clean check, reuse, and 2^k scale invariance on touching boxes.
+            var boolLeg = new ExactMeshBoolean(touchInputs, Ops.Union) { ArrangementLinearCoplanarPairs = false };
+            Assert.True(boolLeg.Compute(), boolLeg.Error);
+            ResultChecks.AssertClean(boolLeg.Result);
+            string hBool = MeshHash(boolLeg.Result);
+
+            var boolOn = new ExactMeshBoolean(touchInputs, Ops.Union);
+            Assert.True(boolOn.Compute(), boolOn.Error);
+            ResultChecks.AssertClean(boolOn.Result);
+            Assert.True(boolOn.Arrangement.SmallProxyPairsExpanded > 0);
+            Assert.Equal(boolLeg.SelfIntersectingPairs, boolOn.SelfIntersectingPairs);
+            Assert.Equal(hBool, MeshHash(boolOn.Result));
+
+            // Reuse: second Compute() on arrOn keeps SmallProxyPairsExpanded and hash identical;
+            // running again with LinearCoplanarPairs = false resets SmallProxyPairsExpanded to 0 (kills M19);
+            // running again with KeepCandidatePairs = false clears ActivePlaneCutLists to null (kills M20);
+            // and switching SmallProxyPairExpand = 0 resets SmallProxyPairsExpanded to 0.
+            int expandedCount = arrOn.SmallProxyPairsExpanded;
+            arrOn.Compute();
+            Assert.Equal(expandedCount, arrOn.SmallProxyPairsExpanded);
+            Assert.NotNull(arrOn.ActivePlaneCutLists);
+            Assert.Equal(hLeg, ArrangementHash(arrOn));
+
+            arrOn.LinearCoplanarPairs = false;
+            arrOn.Compute();
+            Assert.False(arrOn.UsedLinearCoplanarPairs);
+            Assert.Equal(0, arrOn.SmallProxyPairsExpanded);
+            Assert.Equal(hLeg, ArrangementHash(arrOn));
+
+            arrOn.LinearCoplanarPairs = true;
+            arrOn.KeepCandidatePairs = false;
+            arrOn.Compute();
+            Assert.True(arrOn.UsedLinearCoplanarPairs);
+            Assert.Equal(expandedCount, arrOn.SmallProxyPairsExpanded);
+            Assert.Null(arrOn.ActivePlaneCutLists);
+            Assert.Equal(hLeg, ArrangementHash(arrOn));
+
+            arrOn.SmallProxyPairExpand = 0;
+            arrOn.Compute();
+            Assert.Equal(0, arrOn.SmallProxyPairsExpanded);
+            Assert.Equal(hLeg, ArrangementHash(arrOn));
+
+            // 2^k scale invariance: expansion count and mapped-back output bits are invariant under exact power-of-two scales.
+            foreach (Similarity s in Similarity.All()) {
+                if (!s.IsExact || s == Similarity.Identity)
+                    continue;
+                var scaledInputs = touchInputs.Select(m => Invariance.Transformed(m, s)).ToList();
+                var scaledBool = new ExactMeshBoolean(scaledInputs, Ops.Union);
+                Assert.True(scaledBool.Compute(), $"{s.Name}: {scaledBool.Error}");
+                Assert.Equal(expandedCount, scaledBool.Arrangement.SmallProxyPairsExpanded);
+                Assert.Equal(hBool, MeshHash(Invariance.MappedBack(scaledBool.Result, s)));
+            }
+
+            // (2) Self-intersecting touching-box mesh (two crossing FineBox(n = 3) appended into one mesh + slab):
+            //     verifies SelfIntersectingPairs > 0 and IntersectingPairs match across legacy, ON, and OFF.
+            DMesh3 selfMesh = FineBox(0, 0, 0, 2, 2, 1, 3);
+            MeshEditor.Append(selfMesh, FineBox(0.5, 0.5, 0.25, 2.5, 2.5, 1.25, 3));
+            var selfInputs = new List<DMesh3> { selfMesh, FineBox(-0.5, -0.5, 1, 3, 3, 2, 3) };
+            var sLeg = new ExactMeshArrangement(selfInputs) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
+            var sOn = new ExactMeshArrangement(selfInputs) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true };
+            var sOff = new ExactMeshArrangement(selfInputs) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, SmallProxyPairExpand = 0 };
+            sLeg.Compute();
+            sOn.Compute();
+            sOff.Compute();
+            Assert.True(sLeg.SelfIntersectingPairs > 0);
+            Assert.True(sOn.SmallProxyPairsExpanded > 0);
+            Assert.Equal(0, sOff.SmallProxyPairsExpanded);
+            Assert.Equal(sLeg.SelfIntersectingPairs, sOn.SelfIntersectingPairs);
+            Assert.Equal(sOff.SelfIntersectingPairs, sOn.SelfIntersectingPairs);
+            Assert.Equal(sOff.IntersectingPairs, sOn.IntersectingPairs);
+            Assert.Equal(ArrangementHash(sLeg), ArrangementHash(sOn));
+            Assert.Equal(ArrangementHash(sOff), ArrangementHash(sOn));
+
+            // (3) Exact threshold boundary (8 x 8 = 64): SmallProxyPairExpand = 64 expands, 63 does not (kills <= -> <).
+            var twoBoxes = new List<DMesh3> { FineBox(0, 0, 0, 1, 1, 1, 3), FineBox(1, 0, 0, 2, 1, 1, 3) };
+            var b64 = new ExactMeshArrangement(twoBoxes) { SelfIntersections = true, RegionClipping = true, SmallProxyPairExpand = 64 };
+            var b63 = new ExactMeshArrangement(twoBoxes) { SelfIntersections = true, RegionClipping = true, SmallProxyPairExpand = 63 };
+            b64.Compute();
+            b63.Compute();
+            Assert.True(b64.SmallProxyPairsExpanded > 0);
+            Assert.Equal(0, b63.SmallProxyPairsExpanded);
+            Assert.Equal(b63.SelfIntersectingPairs, b64.SelfIntersectingPairs);
+            Assert.Equal(b63.IntersectingPairs, b64.IntersectingPairs);
+            Assert.Equal(ArrangementHash(b63), ArrangementHash(b64));
+
+            // (4) Ring case (64-tri fan caps): small-pair fallback must NEVER trigger.
+            DMesh3 cylA = ZCappedCylinder(64, 0.5, 0.0, 1.0);
+            DMesh3 cylB = new DMesh3(cylA);
+            MeshTransforms.Translate(cylB, new Vector3d(0.25, 0, 0));
+            var cylArr = new ExactMeshArrangement(new List<DMesh3> { cylA, cylB }) { SelfIntersections = true, RegionClipping = true };
+            cylArr.Compute();
+            Assert.True(cylArr.UsedLinearCoplanarPairs);
+            Assert.Equal(0, cylArr.SmallProxyPairsExpanded);
+
+            // (5) Multi-component same-plane safety (kills using cA.Triangles.Count instead of cA.PlaneMeshTriCount):
+            //     Mesh A has a connected 154-tri U-shaped sheet on z = 0 spanning [0, 9] x [0, 9] with a bay at [3, 6] x [0, 2],
+            //     plus a disjoint 8-tri island on z = 0 inside the bay at [3.5, 5.5] x [0.25, 1.75].
+            //     Mesh B's perpendicular 8-tri face on y = 1 crosses both arms of the U AND the island (162 * 8 = 1296 > 512,
+            //     whereas island alone is 8 * 8 = 64 <= 512). Gating on PlaneMeshTriCount prevents half-expand / half-walk
+            //     duplicate pairs and double-counted IntersectingPairs.
+            DMesh3 multiA = new DMesh3();
+            int[,] gv = new int[10, 10];
+            for (int ix = 0; ix <= 9; ++ix)
+                for (int iy = 0; iy <= 9; ++iy)
+                    gv[ix, iy] = multiA.AppendVertex(new Vector3d(ix, iy, 0));
+            for (int ix = 0; ix < 9; ++ix)
+                for (int iy = 0; iy < 9; ++iy) {
+                    if (ix >= 3 && ix < 6 && iy < 2)
+                        continue; // bay for the disjoint small island
+                    multiA.AppendTriangle(gv[ix, iy], gv[ix + 1, iy], gv[ix + 1, iy + 1]);
+                    multiA.AppendTriangle(gv[ix, iy], gv[ix + 1, iy + 1], gv[ix, iy + 1]);
+                }
+            MeshEditor.Append(multiA, FineBox(3.5, 0.25, 0, 5.5, 1.75, 1, 3)); // 8-tri face on z = 0 inside the U's bay
+            DMesh3 crossB = FineBox(0.5, 1.0, -0.5, 8.5, 2.0, 0.5, 3); // y = 1 face (8 tris) crosses both U arms and the island
+            var mcInputs = new List<DMesh3> { multiA, crossB };
+            var mcLeg = new ExactMeshArrangement(mcInputs) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
+            var mcOn = new ExactMeshArrangement(mcInputs) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true };
+            var mcOff = new ExactMeshArrangement(mcInputs) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, SmallProxyPairExpand = 0 };
+            mcLeg.Compute();
+            mcOn.Compute();
+            mcOff.Compute();
+            Assert.Equal(mcLeg.SelfIntersectingPairs, mcOn.SelfIntersectingPairs);
+            Assert.Equal(mcOff.SelfIntersectingPairs, mcOn.SelfIntersectingPairs);
+            Assert.Equal(mcOff.IntersectingPairs, mcOn.IntersectingPairs);
+            Assert.Equal(ArrangementHash(mcLeg), ArrangementHash(mcOn));
+            Assert.Equal(ArrangementHash(mcOff), ArrangementHash(mcOn));
+        }
     }
 }

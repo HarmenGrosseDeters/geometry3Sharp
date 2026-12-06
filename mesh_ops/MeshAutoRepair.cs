@@ -196,9 +196,12 @@ namespace gs
         /// Minimal: MinimalHoleFill (falls back to SimpleHoleFiller).
         /// Smoothed: SmoothedHoleFill (fan fill, remesh to the average border edge length, laplacian
         /// smooth, boundary kept fixed) for holes with more than 4 vertices, falls back to Minimal.
+        /// Liepa: LiepaHoleFill (Liepa 2003 O(n^3) dihedral-and-area dynamic programme; checked exactly for
+        /// intersections and seam folds, O(M) scan per hole) for holes with 4 or more vertices, falls back to Minimal.
         /// </summary>
-        public enum HoleFillModes { Minimal = 0, Smoothed = 1 }
-        /// <summary> hole filling strategy for non-trivial holes (holes with 3 or 4 vertices always use the minimal fill) </summary>
+        public enum HoleFillModes { Minimal = 0, Smoothed = 1, Liepa = 2 }
+        /// <summary> hole filling strategy for non-trivial holes (holes with 3 vertices always get one triangle; holes with 4
+        /// vertices use the minimal fill unless the mode is Liepa) </summary>
         public HoleFillModes HoleFillMode = HoleFillModes.Minimal;
 
         bool fill_inconsistent_loops = false;
@@ -469,8 +472,12 @@ namespace gs
 					SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, loop);
 					filled = filler.Fill();
 				} else if ( loop.VertexCount == 4 ) {
-					MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop);
-					filled = filler.Apply();
+					if (HoleFillMode == HoleFillModes.Liepa)
+						filled = new LiepaHoleFill(Mesh, loop).Apply();
+					if (filled == false) {
+						MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop);
+						filled = filler.Apply();
+					}
 					if (filled == false) {
 						SimpleHoleFiller fallback = new SimpleHoleFiller(Mesh, loop);
 						filled = fallback.Fill();
@@ -505,6 +512,8 @@ namespace gs
                 bool filled = false;
                 if (HoleFillMode == HoleFillModes.Smoothed && loop.VertexCount > 4)
                     filled = smoothed_fill(loop);
+                else if (HoleFillMode == HoleFillModes.Liepa && loop.VertexCount >= 4)
+                    filled = new LiepaHoleFill(Mesh, loop).Apply();
                 if (filled == false) {
                     MinimalHoleFill filler = new MinimalHoleFill(Mesh, loop);
                     filled = filler.Apply();

@@ -85,13 +85,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")]     // a repair of 80 components (the scene must be above 64), about 2 s warm and 4 s cold alone (#1928)
         public void FarApartPlates_TheRepairDoesNotAcceptTheBlob()
         {
             // #1985's scene: MeshRobustRepair with the exact resolve off returned a wrap blob of volume about 83 (the plates about 4.3) with
             // Apply() true, and ResultVolumeIoU read 1. Since #1987 the wrap is judged by parts and refused (WrapPartNotKept): Apply() is false,
             // no wrap is returned, and no blob is accepted. (The volume IoU of such a blob against the plates, which ResultVolumeIoU would read,
             // is FarApartPlates_ABlobOfTenTimesTheVolume_IsNotOneAnyMore: below 0.2.)
-            var rr = new MeshRobustRepair(PlateScene(32)) { ExactResolve = false, SolidifyResolution = 16, MeasureResultVolumeIoU = true };
+            // (20 parts, 80 components: above MaxFarParts (64) as the 32 of #1985, where the guard of far-apart parts does not run and the per-part
+            // guard decides; a third cheaper, #1928. Without the per-part guard of the wrap the blob is taken here as with 32)
+            DMesh3 scene = PlateScene(20);
+            Assert.True(MeshConnectedComponents.Separate(scene).Length > MeshRepairMetrics.MaxSampledComponents);
+            var rr = new MeshRobustRepair(scene) { ExactResolve = false, SolidifyResolution = 16, MeasureResultVolumeIoU = true };
             Assert.False(rr.Apply());
             Assert.Equal(MeshRobustRepair.WrapPartNotKept, rr.WrapReason);
             Assert.False(rr.UsedAlphaWrap);
@@ -100,12 +105,28 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(rr.ResultVolumeIoU), "ResultVolumeIoU " + rr.ResultVolumeIoU);
         }
 
-        [Fact]
-        public void FarApartPlates_ThePlatesThemselves_ReadOne_AndHasSolid()
+        // the plates against themselves, 17 parts (68 components, above MaxSampledComponents: the whole box is sampled, mostly empty). Two facts
+        // (#1928: the estimate and the early-out test each take about half; with 32 parts the two took 5 to 6 s in the full run)
+        static DMesh3 SeventeenPlates()
         {
-            DMesh3 scene = PlateScene(32);
+            DMesh3 scene = PlateScene(17);
+            Assert.True(MeshConnectedComponents.Separate(scene).Length > MeshRepairMetrics.MaxSampledComponents);
+            return scene;
+        }
+
+        [Fact]
+        public void FarApartPlates_ThePlatesThemselves_ReadOne()
+        {
+            DMesh3 scene = SeventeenPlates();
             Assert.Equal(1.0, MeshRepairMetrics.VolumeIoU(scene, new DMesh3(scene), out double missing, out double extra));
             Assert.Equal(0.0, missing);
+        }
+
+        // has_solid finds the plates by the strata's core (without it, the whole box's samples miss them: false)
+        [Fact]
+        public void FarApartPlates_ThePlatesThemselves_AtLeastOne_AndHasSolid()
+        {
+            DMesh3 scene = SeventeenPlates();
             Assert.True(MeshRepairMetrics.VolumeIoUAtLeast(scene, new DMesh3(scene), 0.99, out double iou));
             Assert.Equal(1.0, iou);
             var reference = new MeshRepairMetrics.SolidReference(scene);
