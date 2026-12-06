@@ -502,5 +502,570 @@ namespace geometry3Sharp.Tests
                     parallel[i].Subsegments.Select(s => (s.A, s.B, s.Marker, s.Locked, string.Join(",", s.Markers))));
             }
         }
+
+        static ulong HashConstrainedResult(ConstrainedTriangulation2Result res, Vector2d[] locateQueries = null)
+        {
+            const ulong Offset = 14695981039346656037UL;
+            const ulong Prime = 1099511628211UL;
+            ulong h = Offset;
+            void MixU64(ulong v) { h ^= v; h *= Prime; }
+            void MixInt(int v) => MixU64((ulong)(uint)v);
+            void MixDouble(double d) => MixU64((ulong)BitConverter.DoubleToInt64Bits(d));
+            void MixString(string s)
+            {
+                if (s == null) { MixInt(-1); return; }
+                MixInt(s.Length);
+                for (int i = 0; i < s.Length; ++i) MixU64(s[i]);
+            }
+
+            MixInt((int)res.Status);
+            MixInt((int)res.FailureKind);
+            MixString(res.FailureDetail);
+            MixInt(res.ProblemCoordinate.HasValue ? 1 : 0);
+            if (res.ProblemCoordinate.HasValue) {
+                MixDouble(res.ProblemCoordinate.Value.x);
+                MixDouble(res.ProblemCoordinate.Value.y);
+            }
+            MixInt(res.Diagnostics?.Count ?? -1);
+            if (res.Diagnostics != null)
+                for (int i = 0; i < res.Diagnostics.Count; ++i) MixString(res.Diagnostics[i]);
+
+            var m = res.Mesh;
+            if (m == null) { MixInt(-1); return h; }
+            MixInt(m.InputCount);
+            MixInt(m.Vertices.Count);
+            for (int i = 0; i < m.Vertices.Count; ++i) { MixDouble(m.Vertices[i].x); MixDouble(m.Vertices[i].y); }
+            MixInt(m.InputToVertex.Count);
+            for (int i = 0; i < m.InputToVertex.Count; ++i) MixInt(m.InputToVertex[i]);
+            MixInt(m.Triangles.Count);
+            for (int i = 0; i < m.Triangles.Count; ++i) { MixInt(m.Triangles[i].a); MixInt(m.Triangles[i].b); MixInt(m.Triangles[i].c); }
+            MixInt(m.Neighbours.Count);
+            for (int i = 0; i < m.Neighbours.Count; ++i) { MixInt(m.Neighbours[i].a); MixInt(m.Neighbours[i].b); MixInt(m.Neighbours[i].c); }
+            MixInt(m.TriangleLabels.Count);
+            for (int i = 0; i < m.TriangleLabels.Count; ++i) MixInt(m.TriangleLabels[i]);
+            MixInt(m.Subsegments.Count);
+            for (int i = 0; i < m.Subsegments.Count; ++i) {
+                var s = m.Subsegments[i];
+                MixInt(s.A); MixInt(s.B); MixInt(s.Marker); MixInt(s.Locked ? 1 : 0);
+                MixInt(s.Markers?.Length ?? -1);
+                if (s.Markers != null) for (int j = 0; j < s.Markers.Length; ++j) MixInt(s.Markers[j]);
+            }
+            MixInt(m.Heights?.Count ?? -1);
+            if (m.Heights != null) for (int i = 0; i < m.Heights.Count; ++i) MixDouble(m.Heights[i]);
+            MixInt(m.SubsegmentSources?.Length ?? -1);
+            if (m.SubsegmentSources != null) {
+                for (int i = 0; i < m.SubsegmentSources.Length; ++i) {
+                    var row = m.SubsegmentSources[i];
+                    MixInt(row.Length);
+                    for (int j = 0; j < row.Length; ++j) MixInt(row[j]);
+                }
+            }
+            MixInt(m.SubsegmentSourceIds?.Length ?? -1);
+            if (m.SubsegmentSourceIds != null) {
+                for (int i = 0; i < m.SubsegmentSourceIds.Length; ++i) {
+                    var row = m.SubsegmentSourceIds[i];
+                    MixInt(row.Length);
+                    for (int j = 0; j < row.Length; ++j) MixInt(row[j]);
+                }
+            }
+            MixInt(m.SavedSources?.Length ?? -1);
+            if (m.SavedSources != null) {
+                for (int i = 0; i < m.SavedSources.Length; ++i) {
+                    var q = m.SavedSources[i];
+                    MixInt(q.Ring); MixInt(q.Marker); MixInt(q.Locked ? 1 : 0); MixInt(q.Hull ? 1 : 0);
+                    MixDouble(q.AX); MixDouble(q.AY); MixDouble(q.BX); MixDouble(q.BY);
+                    MixInt(q.VA); MixInt(q.VB); MixInt(q.Input);
+                }
+            }
+            MixInt(m.ExistedBeforeRefinement?.Length ?? -1);
+            if (m.ExistedBeforeRefinement != null)
+                for (int i = 0; i < m.ExistedBeforeRefinement.Length; ++i) MixInt(m.ExistedBeforeRefinement[i] ? 1 : 0);
+            if (locateQueries != null) {
+                for (int i = 0; i < locateQueries.Length; ++i) {
+                    bool found = m.TryLocate(locateQueries[i], out int tid);
+                    MixInt(found ? 1 : 0); MixInt(tid);
+                }
+            }
+            return h;
+        }
+
+        static ConstrainedMesh2Input MakePerfCoastline(int n)
+        {
+            var input = new ConstrainedMesh2Input();
+            ulong s = 0x9E3779B97F4A7C15UL ^ (ulong)n;
+            double Next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (s >> 11) * (1.0 / (1UL << 53)); }
+            var ring = new int[n];
+            for (int i = 0; i < n; ++i) {
+                double a = 2 * Math.PI * i / n, r = 10000 * (1 + 0.01 * (Next() - 0.5));
+                input.Points.Add(new Vector2d(Math.Round(500000 + r * Math.Cos(a), 2), Math.Round(5700000 + r * Math.Sin(a), 2)));
+                ring[i] = i;
+            }
+            input.Rings.Add(new Mesh2Ring(ring));
+            return input;
+        }
+
+        static ConstrainedMesh2Input MakePerfParcels(int n)
+        {
+            var input = new ConstrainedMesh2Input();
+            ulong s = 0x9E3779B97F4A7C15UL ^ (ulong)n;
+            double Next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (s >> 11) * (1.0 / (1UL << 53)); }
+            int side = Math.Max(1, (int)Math.Sqrt(n / 2.0));
+            for (int j = 0; j <= side; ++j)
+                for (int i = 0; i <= side; ++i) input.Points.Add(new Vector2d(300000 + 20 * i, 5600000 + 20 * j));
+            for (int j = 0; j < side; ++j)
+                for (int i = 0; i < side; ++i) {
+                    int a = j * (side + 1) + i;
+                    input.Rings.Add(new Mesh2Ring(new[] { a, a + 1, a + side + 2, a + side + 1 }, false, j * side + i));
+                    input.Points.Add(new Vector2d(300000 + 20 * i + 20 * Next(), 5600000 + 20 * j + 20 * Next()));
+                }
+            return input;
+        }
+
+        static ConstrainedMesh2Input MakePerfCrossings(int n)
+        {
+            var input = new ConstrainedMesh2Input();
+            ulong s = 0x9E3779B97F4A7C15UL ^ (ulong)n;
+            double Next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (s >> 11) * (1.0 / (1UL << 53)); }
+            for (int i = 0; i < n / 2; ++i) {
+                input.Points.Add(new Vector2d(Next(), Next()));
+                input.Points.Add(new Vector2d(Next(), Next()));
+                input.Segments.Add(new Mesh2Segment(2 * i, 2 * i + 1, i % 7));
+            }
+            return input;
+        }
+
+        static ConstrainedMesh2Input MakeRichMultiFeatureInput()
+        {
+            var input = ConstrainedDelaunayMesh2Candidate.Convert(RichInput());
+            // Add a 3-way overlapping segment chain (exercises 1 -> 2 -> 3+ source promotion),
+            // a locked segment, a hole seed, a region seed, and per-vertex heights.
+            int p0 = input.Points.Count;
+            input.Points.Add(new Vector2d(0.0, 4.0));
+            input.Points.Add(new Vector2d(12.0, 4.0));
+            input.Points.Add(new Vector2d(4.0, 4.0));
+            input.Points.Add(new Vector2d(8.0, 4.0));
+            input.Segments.Add(new Mesh2Segment(p0, p0 + 1, marker: 301, locked: true));
+            input.Segments.Add(new Mesh2Segment(p0 + 2, p0 + 3, marker: 302));
+            input.Segments.Add(new Mesh2Segment(p0, p0 + 3, marker: 303));
+            input.HoleSeeds.Add(new Vector2d(6.0, 6.0));
+            input.Regions.Add(new Mesh2Region { Seed = new Vector2d(10.0, 10.0), Label = 88 });
+            input.Heights = new List<double>(input.Points.Count);
+            for (int i = 0; i < input.Points.Count; ++i)
+                input.Heights.Add(0.5 * input.Points[i].x + 0.25 * input.Points[i].y);
+            return input;
+        }
+
+        static ConstrainedMesh2Input MakeDyadicCoastline(int n)
+        {
+            // Pure dyadic/integer star-shaped boundary around a 1024x1024 box (no trig or Math.Round, cross-platform bit-identical).
+            int perSide = n / 4;
+            int total = perSide * 4;
+            var input = new ConstrainedMesh2Input();
+            ulong s = 0x9E3779B97F4A7C15UL ^ (ulong)total;
+            double Jitter() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return ((int)(s & 63) - 32) * 0.125; }
+            var ring = new int[total];
+            int idx = 0;
+            for (int side = 0; side < 4; ++side) {
+                for (int i = 0; i < perSide; ++i) {
+                    double t = i * (1024.0 / perSide);
+                    double j = Jitter();
+                    double px, py;
+                    switch (side) {
+                        case 0: px = 500000.0 + t; py = 5700000.0 + j; break;
+                        case 1: px = 501024.0 + j; py = 5700000.0 + t; break;
+                        case 2: px = 501024.0 - t; py = 5701024.0 + j; break;
+                        default: px = 500000.0 + j; py = 5701024.0 - t; break;
+                    }
+                    input.Points.Add(new Vector2d(px, py));
+                    ring[idx] = idx;
+                    ++idx;
+                }
+            }
+            input.Rings.Add(new Mesh2Ring(ring));
+            return input;
+        }
+
+        [Fact]
+        public void MemoryCompaction_BitIdenticalHashes_MatchMaster()
+        {
+            // All 6 inputs and options use purely dyadic/integer coordinates and parameters (no Math.Sin/Cos/Round)
+            // so the pinned 64-bit hashes are identical across Linux, Windows, macOS, net10.0 and net48.
+            var coast = MakeDyadicCoastline(1024);
+            var coastRes = new ConstrainedDelaunayMesh2().Compute(coast);
+            ulong hCoast = HashConstrainedResult(coastRes, new[] {
+                coast.Points[0], coast.Points[512], new Vector2d(500512, 5700512), new Vector2d(0, 0)
+            });
+
+            var parcels = MakePerfParcels(1013);
+            var parcelsRes = new ConstrainedDelaunayMesh2().Compute(parcels);
+            ulong hParcels = HashConstrainedResult(parcelsRes, new[] {
+                parcels.Points[0], parcels.Points[50], new Vector2d(300010, 5600010), new Vector2d(300020, 5600010), new Vector2d(0, 0)
+            });
+
+            var crossings = MakePerfCrossings(200);
+            var crossingsRes = new ConstrainedDelaunayMesh2().Compute(crossings);
+            ulong hCrossings = HashConstrainedResult(crossingsRes, new[] {
+                crossings.Points[0], new Vector2d(0.5, 0.5), new Vector2d(-1, -1)
+            });
+
+            var rich = MakeRichMultiFeatureInput();
+            var richRes = new ConstrainedDelaunayMesh2().Compute(rich);
+            ulong hRich = HashConstrainedResult(richRes, new[] {
+                new Vector2d(0, 0), new Vector2d(4, 4), new Vector2d(6, 4), new Vector2d(6, 6), new Vector2d(2, 2), new Vector2d(10, 10), new Vector2d(20, 20)
+            });
+
+            var snapRes = new ConstrainedDelaunayMesh2 { SnapTolerance = 0.0625 }.Compute(rich);
+            ulong hSnap = HashConstrainedResult(snapRes, new[] {
+                new Vector2d(0, 0), new Vector2d(2, 2), new Vector2d(6, 6), new Vector2d(10, 10)
+            });
+
+            var pass1 = new QualityMesh2 { MaxArea = 2.0 }.Compute(rich);
+            var pass2 = new QualityMesh2 { MaxArea = 0.5 }.Refine(pass1.Mesh);
+            ulong hRefine = HashConstrainedResult(pass2, new[] {
+                new Vector2d(0, 0), new Vector2d(4, 4), new Vector2d(2, 2), new Vector2d(10, 10)
+            });
+
+            // All 6 hashes pinned bit-for-bit against origin/master (7289bbdf) across geometry, topology,
+            // subsegments, markers, heights, provenance metadata, SavedSources, and TryLocate queries.
+            Assert.Equal(0x1EE046288D14710EUL, hCoast);
+            Assert.Equal(0xE1B2594D8781843EUL, hParcels);
+            Assert.Equal(0x6CA33D29EE192A16UL, hCrossings);
+            Assert.Equal(0xBE7AE4DFC11BBD6AUL, hRich);
+            Assert.Equal(0x8B4C1CB54B7ADA9AUL, hSnap);
+            Assert.Equal(0x0281FA073BFD8070UL, hRefine);
+        }
+
+        [Fact]
+        public void Validate_AllErrorPaths_MatchExactExceptionTypeAndMessage()
+        {
+            var mesher = new ConstrainedDelaunayMesh2();
+
+            // input.Points is null
+            var nullPts = new ConstrainedMesh2Input { Points = null };
+            Assert.Equal("input.Points is null", Assert.Throws<ArgumentException>(() => mesher.Compute(nullPts)).Message);
+
+            // points[i] invalid x / y (NaN, Infinity, > 1e70)
+            var badPtX = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(double.NaN, 1) } };
+            Assert.Equal("points[1] has an invalid x coordinate (NaN): it must be finite and at most 1e70 in absolute value.",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badPtX)).Message);
+
+            var badPtXHuge = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(2e70, 1) } };
+            Assert.Equal("points[1] has an invalid x coordinate (2E+70): it must be finite and at most 1e70 in absolute value.",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badPtXHuge)).Message);
+
+            var badPtY = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(1, -2e70) } };
+            Assert.Equal("points[1] has an invalid y coordinate (-2E+70): it must be finite and at most 1e70 in absolute value.",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badPtY)).Message);
+
+            var badPtYNaN = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(1, double.NaN) } };
+            Assert.Equal("points[1] has an invalid y coordinate (NaN): it must be finite and at most 1e70 in absolute value.",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badPtYNaN)).Message);
+
+            // segments[i] null / A / B out of range (including ptCount == 0 and int.MinValue)
+            var nullSeg = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(1, 0) }, Segments = { null } };
+            Assert.Equal("segments[0] is null", Assert.Throws<ArgumentException>(() => mesher.Compute(nullSeg)).Message);
+
+            var badSegA = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(1, 0) }, Segments = { new Mesh2Segment(-1, 1) } };
+            Assert.Equal("segments[0].A refers to point -1, which does not exist (2 points)",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badSegA)).Message);
+
+            var badSegAMin = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(1, 0) }, Segments = { new Mesh2Segment(int.MinValue, 1) } };
+            Assert.Equal("segments[0].A refers to point -2147483648, which does not exist (2 points)",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badSegAMin)).Message);
+
+            var badSegB = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(1, 0) }, Segments = { new Mesh2Segment(0, 2) } };
+            Assert.Equal("segments[0].B refers to point 2, which does not exist (2 points)",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badSegB)).Message);
+
+            var badSegEmpty = new ConstrainedMesh2Input { Segments = { new Mesh2Segment(0, 0) } };
+            Assert.Equal("segments[0].A refers to point 0, which does not exist (0 points)",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badSegEmpty)).Message);
+
+            // rings[i] null / null Vertices / out of range vertex
+            var nullRing = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0) }, Rings = { null } };
+            Assert.Equal("rings[0] is null", Assert.Throws<ArgumentException>(() => mesher.Compute(nullRing)).Message);
+
+            var noVertsRing = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0) }, Rings = { new Mesh2Ring(null) } };
+            Assert.Equal("rings[0] has no vertices", Assert.Throws<ArgumentException>(() => mesher.Compute(noVertsRing)).Message);
+
+            var badRingV = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(1, 0) }, Rings = { new Mesh2Ring(new[] { 0, 5 }) } };
+            Assert.Equal("rings[0] refers to point 5, which does not exist (2 points)",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badRingV)).Message);
+
+            // holeSeeds[i] invalid x AND invalid y
+            var badHoleX = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0) }, HoleSeeds = { new Vector2d(double.PositiveInfinity, 0) } };
+            Assert.Equal("holeSeeds[0] has an invalid x coordinate (Infinity): it must be finite and at most 1e70 in absolute value.",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badHoleX)).Message);
+
+            var badHoleY = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0) }, HoleSeeds = { new Vector2d(0, double.NaN) } };
+            Assert.Equal("holeSeeds[0] has an invalid y coordinate (NaN): it must be finite and at most 1e70 in absolute value.",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badHoleY)).Message);
+
+            // regions[i] null / out of range Ring / invalid Seed x AND y
+            var nullReg = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0) }, Regions = { null } };
+            Assert.Equal("regions[0] is null", Assert.Throws<ArgumentException>(() => mesher.Compute(nullReg)).Message);
+
+            var badRegRing = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0) }, Regions = { new Mesh2Region { Ring = new[] { -2 } } } };
+            Assert.Equal("regions[0] refers to point -2, which does not exist (1 points)",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badRegRing)).Message);
+
+            var badRegSeedX = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0) }, Regions = { new Mesh2Region { Seed = new Vector2d(2e70, 0) } } };
+            Assert.Equal("regions[0].Seed has an invalid x coordinate (2E+70): it must be finite and at most 1e70 in absolute value.",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badRegSeedX)).Message);
+
+            var badRegSeedY = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0) }, Regions = { new Mesh2Region { Seed = new Vector2d(0, double.NegativeInfinity) } } };
+            Assert.Equal("regions[0].Seed has an invalid y coordinate (-Infinity): it must be finite and at most 1e70 in absolute value.",
+                Assert.Throws<ArgumentException>(() => mesher.Compute(badRegSeedY)).Message);
+
+            // heights count mismatch / non-finite
+            var badHCount = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(1, 0) }, Heights = new List<double> { 1.0 } };
+            Assert.Equal("heights: one per point is needed", Assert.Throws<ArgumentException>(() => mesher.Compute(badHCount)).Message);
+
+            var badHVal = new ConstrainedMesh2Input { Points = { new Vector2d(0, 0), new Vector2d(1, 0) }, Heights = new List<double> { 1.0, double.NaN } };
+            Assert.Equal("heights[1] is not finite", Assert.Throws<ArgumentException>(() => mesher.Compute(badHVal)).Message);
+        }
+
+        [Fact]
+        public void ConstraintSourceTable_HandlesZeroOneTwoThreePlus_CopyIsolation_AndSliceApi()
+        {
+            // default(ConstraintSourceSlice) must be genuinely empty (not { 0, 0 }).
+            var emptyDefault = default(DelaunayKernel2.ConstraintSourceSlice);
+            Assert.Equal(0, emptyDefault.Count);
+            Assert.False(emptyDefault.Contains(0));
+            Assert.False(emptyDefault.Contains(-1));
+            Assert.Empty(emptyDefault.ToList());
+            Assert.False(emptyDefault.Any(_ => true));
+            Assert.Throws<ArgumentOutOfRangeException>(() => { int _ = emptyDefault[0]; });
+
+            // UnconstrainSlice on an unconstrained kernel edge must return an empty slice.
+            {
+                double[] kx = { 0, 4, 4, 0 }, ky = { 0, 0, 4, 4 };
+                int[] kinp = { 0, 1, 2, 3 };
+                var k = new DelaunayKernel2(kx, ky, kinp);
+                Assert.True(k.Build(default));
+                k.BeginConstraints();
+                int e0 = k.FindEdge(0, 1);
+                Assert.True(e0 >= 0);
+                var uncons = k.UnconstrainSlice(e0);
+                Assert.Equal(0, uncons.Count);
+                Assert.False(uncons.Contains(0));
+                Assert.Empty(uncons.ToList());
+            }
+
+            var table = new DelaunayKernel2.ConstraintSourceTable();
+            int id0 = table.AddList(new List<int>());
+            int id1 = table.AddSingle(7);
+            int id2 = table.AddList(new List<int> { 10, 20 });
+            int id3 = table.AddList(new List<int> { 1, 2, 3 });
+
+            Assert.Equal(4, table.Count);
+            Assert.Equal(0, table[id0].Count);
+            Assert.False(table[id0].Contains(-1));
+            Assert.False(table[id0].Contains(0));
+
+            // Defensive range and negative-source checks
+            Assert.Throws<ArgumentOutOfRangeException>(() => { var _ = table[-1]; });
+            Assert.Throws<ArgumentOutOfRangeException>(() => { var _ = table[4]; });
+            Assert.Throws<ArgumentOutOfRangeException>(() => table.AddSingle(-1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => table.AddList(new List<int> { 0, -2 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => table.AddSourceIfMissing(id1, -1));
+            Assert.Throws<ArgumentOutOfRangeException>(() => table.AddSourceIfMissing(4, 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => table.Copy(4));
+
+            // 0 -> 1 -> 2 -> 3 -> 4 promotion with duplicate suppression and order preservation
+            table.AddSourceIfMissing(id0, 5);
+            Assert.Equal(new[] { 5 }, table[id0].ToList());
+            table.AddSourceIfMissing(id0, 5);
+            Assert.Equal(new[] { 5 }, table[id0].ToList());
+            table.AddSourceIfMissing(id0, 9);
+            Assert.Equal(new[] { 5, 9 }, table[id0].ToList());
+            table.AddSourceIfMissing(id0, 5);
+            table.AddSourceIfMissing(id0, 9);
+            Assert.Equal(new[] { 5, 9 }, table[id0].ToList());
+            table.AddSourceIfMissing(id0, 12);
+            Assert.Equal(new[] { 5, 9, 12 }, table[id0].ToList());
+            table.AddSourceIfMissing(id0, 9);
+            table.AddSourceIfMissing(id0, 15);
+            Assert.Equal(new[] { 5, 9, 12, 15 }, table[id0].ToList());
+            Assert.False(table[id0].Contains(-1));
+            Assert.True(table[id0].Contains(12));
+            Assert.True(table[id0].Any(v => v == 15));
+            Assert.False(table[id0].Any(v => v == 99));
+
+            // Struct foreach enumeration matches indexing
+            var seen = new List<int>();
+            foreach (int s in table[id0]) seen.Add(s);
+            Assert.Equal(new[] { 5, 9, 12, 15 }, seen);
+
+            // Copy isolation across 1, 2, and 3+ sources
+            int c1 = table.Copy(id1);
+            int c2 = table.Copy(id2);
+            int c3 = table.Copy(id3);
+            table.AddSourceIfMissing(c1, 8);
+            table.AddSourceIfMissing(c2, 30);
+            table.AddSourceIfMissing(c3, 4);
+
+            Assert.Equal(new[] { 7 }, table[id1].ToList());
+            Assert.Equal(new[] { 7, 8 }, table[c1].ToList());
+            Assert.Equal(new[] { 10, 20 }, table[id2].ToList());
+            Assert.Equal(new[] { 10, 20, 30 }, table[c2].ToList());
+            Assert.Equal(new[] { 1, 2, 3 }, table[id3].ToList());
+            Assert.Equal(new[] { 1, 2, 3, 4 }, table[c3].ToList());
+
+            // Detached ToList does not alias internal overflow list
+            var detached = table[id3].ToList();
+            detached.Add(999);
+            Assert.Equal(new[] { 1, 2, 3 }, table[id3].ToList());
+        }
+
+        [Fact]
+        public void ConstrainedMesh2_LazyLeavingAndMetadata_ThreadSafeAndPreservesDetachedCoords()
+        {
+            var rich = MakeRichMultiFeatureInput();
+            var res = new ConstrainedDelaunayMesh2().Compute(rich);
+            Assert.Equal(Triangulation2Status.Success, res.Status);
+            var mesh = res.Mesh;
+
+            // Concurrent TryLocate (hitting vertices, edges, interiors, holes, exterior) + concurrent lazy metadata reads
+            var queries = new[] {
+                new Vector2d(0, 0), new Vector2d(4, 4), new Vector2d(8, 4), new Vector2d(6, 4),
+                new Vector2d(2, 2), new Vector2d(6, 6), new Vector2d(10, 10), new Vector2d(20, 20)
+            };
+            var results = new (bool found, int tid)[8][];
+            var srcCounts = new int[8];
+            var savedCounts = new int[8];
+            Parallel.For(0, 8, w => {
+                var row = new (bool, int)[queries.Length];
+                for (int i = 0; i < queries.Length; ++i) {
+                    bool ok = mesh.TryLocate(queries[i], out int tid);
+                    row[i] = (ok, tid);
+                }
+                results[w] = row;
+                srcCounts[w] = mesh.SubsegmentSources.Length;
+                savedCounts[w] = mesh.SavedSources.Length;
+            });
+            for (int w = 1; w < 8; ++w) {
+                Assert.Equal(results[0], results[w]);
+                Assert.Equal(srcCounts[0], srcCounts[w]);
+                Assert.Equal(savedCounts[0], savedCounts[w]);
+            }
+
+            // Explicit detached-SavedSources test:
+            // Outer square [0,10]^2 (0..3), hole [3,7]^2 (4..7), and a segment from (1,5) (id 8, in domain)
+            // to (5,5) (id 9, strictly inside the hole so it belongs to no domain triangle).
+            var holeSegInput = new ConstrainedMesh2Input {
+                Points = {
+                    new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10), new Vector2d(0, 10),
+                    new Vector2d(3, 3), new Vector2d(7, 3), new Vector2d(7, 7), new Vector2d(3, 7),
+                    new Vector2d(1, 5), new Vector2d(5, 5)
+                }
+            };
+            holeSegInput.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false, 1));
+            holeSegInput.Rings.Add(new Mesh2Ring(new[] { 4, 5, 6, 7 }, true, 2));
+            holeSegInput.Segments.Add(new Mesh2Segment(8, 9, marker: 42, locked: true));
+            var baseMesh = new ConstrainedDelaunayMesh2().Compute(holeSegInput).Mesh;
+            Assert.NotNull(baseMesh);
+
+            // Step 1: Compact with reducedInputCount = 9 so vertex 9 ((5,5), unused in any domain triangle) is dropped!
+            // The active SavedSource for segment 8->9 loses VB (becomes -1) and must preserve (5, 5) via detachedSavedCoords.
+            var map9 = new int[9];
+            for (int i = 0; i < 9; ++i) map9[i] = baseMesh.InputToVertex[i];
+            var compacted1 = baseMesh.WithInputMapping(9, map9, keepMetadata: true);
+            Assert.Equal(baseMesh.Vertices.Count - 1, compacted1.Vertices.Count);
+            Assert.NotNull(compacted1.detachedSavedCoords);
+            var segSrc1 = compacted1.SavedSources.Single(s => s.Marker == 42);
+            Assert.Equal(-1, segSrc1.VB);
+            Assert.Equal(1.0, segSrc1.AX);
+            Assert.Equal(5.0, segSrc1.AY);
+            Assert.Equal(5.0, segSrc1.BX);
+            Assert.Equal(5.0, segSrc1.BY);
+            Assert.True(segSrc1.Locked);
+
+            // Step 2: Drop vertex 10 first (detaching marker 42's VB), then drop unused vertex 9
+            // (exercising the already-detached (s.Flags & 4) != 0 copy branch in WithInputMapping).
+            var holeSegInput3 = new ConstrainedMesh2Input {
+                Points = {
+                    new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10), new Vector2d(0, 10),
+                    new Vector2d(3, 3), new Vector2d(7, 3), new Vector2d(7, 7), new Vector2d(3, 7),
+                    new Vector2d(1, 5), new Vector2d(5, 6), new Vector2d(5, 5)
+                }
+            };
+            holeSegInput3.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false, 1));
+            holeSegInput3.Rings.Add(new Mesh2Ring(new[] { 4, 5, 6, 7 }, true, 2));
+            holeSegInput3.Segments.Add(new Mesh2Segment(8, 10, marker: 42, locked: true));
+            var m3 = new ConstrainedDelaunayMesh2().Compute(holeSegInput3).Mesh;
+            var map10 = new int[10];
+            for (int i = 0; i < 10; ++i) map10[i] = m3.InputToVertex[i];
+            var det1 = m3.WithInputMapping(10, map10, keepMetadata: true); // drops id 10 -> detaches marker 42
+            Assert.NotNull(det1.detachedSavedCoords);
+            var map9b = new int[9];
+            for (int i = 0; i < 9; ++i) map9b[i] = det1.InputToVertex[i];
+            var det2 = det1.WithInputMapping(9, map9b, keepMetadata: true); // drops id 9 -> exercises (s.Flags & 4) != 0 copy!
+            Assert.NotNull(det2.detachedSavedCoords);
+            var segSrc2 = det2.SavedSources.Single(s => s.Marker == 42);
+            Assert.Equal(-1, segSrc2.VB);
+            Assert.Equal(5.0, segSrc2.BX);
+            Assert.Equal(5.0, segSrc2.BY);
+
+            // Step 3: Feed compacted1 (with detached VB == -1) into QualityMesh2.Refine -> exercises Builder.Build detached branch!
+            var refined = new QualityMesh2 { MaxArea = 4.0 }.Refine(compacted1);
+            Assert.Equal(Triangulation2Status.Success, refined.Status);
+            Assert.NotNull(refined.Mesh.detachedSavedCoords);
+            var segSrc3 = refined.Mesh.SavedSources.Single(s => s.Marker == 42);
+            Assert.Equal(-1, segSrc3.VB);
+            Assert.Equal(1.0, segSrc3.AX);
+            Assert.Equal(5.0, segSrc3.AY);
+            Assert.Equal(5.0, segSrc3.BX);
+            Assert.Equal(5.0, segSrc3.BY);
+
+            // Step 4: Verify EnsureLeaving bounds by 3 * fullSlots (not fullV.Length) on a mesh with slack in fullV
+            // (small 4-point ring has V capacity >= 2*N = 8 slots while real+ghost slots = 2*N - 2 = 6, leaving trailing 0s in fullV!).
+            var sq = new ConstrainedMesh2Input {
+                Points = { new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10), new Vector2d(0, 10) }
+            };
+            sq.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+            var sqMesh = new ConstrainedDelaunayMesh2().Compute(sq).Mesh;
+            for (int i = 0; i < sqMesh.Vertices.Count; ++i) {
+                Assert.True(sqMesh.TryLocate(sqMesh.Vertices[i], out int tid), $"TryLocate failed on vertex {i}");
+                Assert.InRange(tid, 0, sqMesh.TriangleCount - 1);
+            }
+        }
+
+#if NET8_0_OR_GREATER
+        [Fact]
+        public void MemoryCompaction_ValidateZeroAlloc_AndComputeAllocationsBelowCeiling()
+        {
+            var coast = MakePerfCoastline(10000);
+            var parcels = MakePerfParcels(9941);
+
+            // Validate() must allocate 0 bytes on valid inputs (on master before PR 1, parcels 10k allocated ~2.3 MiB of strings).
+            var builder = new ConstrainedDelaunayMesh2.Builder(parcels, true, default);
+            long validateBytes = Allocations.Least(3, () => builder.Validate());
+            Assert.Equal(0L, validateBytes);
+
+            // Compute() allocation ceilings (on master before PR 1: coastline 10k = 11.6 MiB, parcels 9941 = 17.6 MiB).
+            var mesher = new ConstrainedDelaunayMesh2();
+            mesher.Compute(coast);
+            mesher.Compute(parcels);
+
+            long minCoast = long.MaxValue;
+            long minParcels = long.MaxValue;
+            for (int i = 0; i < 3; ++i) {
+                long b0 = GC.GetAllocatedBytesForCurrentThread();
+                var rc = mesher.Compute(coast);
+                long d0 = GC.GetAllocatedBytesForCurrentThread() - b0;
+                Assert.Equal(Triangulation2Status.Success, rc.Status);
+                if (d0 < minCoast) minCoast = d0;
+
+                long b1 = GC.GetAllocatedBytesForCurrentThread();
+                var rp = mesher.Compute(parcels);
+                long d1 = GC.GetAllocatedBytesForCurrentThread() - b1;
+                Assert.Equal(Triangulation2Status.Success, rp.Status);
+                if (d1 < minParcels) minParcels = d1;
+            }
+            Assert.True(minCoast < 7L * 1024 * 1024, $"coastline 10k allocated {minCoast / 1048576.0:F2} MiB (expected < 7.0 MiB)");
+            Assert.True(minParcels < 12L * 1024 * 1024, $"parcels 10k allocated {minParcels / 1048576.0:F2} MiB (expected < 12.0 MiB)");
+        }
+#endif
     }
 }

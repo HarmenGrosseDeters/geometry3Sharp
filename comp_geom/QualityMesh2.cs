@@ -4727,7 +4727,7 @@ namespace g3
                 Vector2d p;
                 var s = b.sources[src[0]];
                 if (grid != null) {
-                    if (!GridSplitPoint(e, pu, pw, src, fraction, out p)) { unsplittable.Add(Key(u, w)); ++GridUnsplittable; return null; }
+                    if (!GridSplitPoint(e, pu, pw, src.ToList(), fraction, out p)) { unsplittable.Add(Key(u, w)); ++GridUnsplittable; return null; }
                 }
                 else {
                     var A = new Vector2d(s.AX, s.AY); var B = new Vector2d(s.BX, s.BY);
