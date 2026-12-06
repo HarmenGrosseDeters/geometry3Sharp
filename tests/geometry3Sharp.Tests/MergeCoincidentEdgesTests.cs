@@ -108,28 +108,149 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void DistantDegreeOneEdge_DoesNotStealCloserPair()
         {
-            // e0 at z=0, e1 at z=0.1*r (distance 0.1*r), e2 at z=0.9*r (only sees e0, degree 1),
-            // e3 at z=-0.8*r (only sees e0 and e1). Pair ranking must weld (e0, e1) first so e2 cannot steal e0.
+            // e2 at z=+0.9*r (lowest edge ID, only sees e0 at distance 0.9*r -> true degree 1, since |e2-e1|=1.1*r > r),
+            // e0 at z=0.0 (sees both e2 and e1 -> degree 2), e1 at z=-0.2*r (only sees e0 at distance 0.2*r -> degree 1).
+            // Because e0 is ambiguous, neither (e2, e0) nor (e1, e0) is a unique mutual pair; pair ranking must weld
+            // the closer pair (e0, e1) rather than letting the lowest-ID degree-1 edge e2 steal e0, and OnlyUniquePairs
+            // must leave all three unwelded.
             const double r = 0.01;
-            var m = new DMesh3();
-            int Add(double z, double y, bool flip) {
-                int v0 = m.AppendVertex(new Vector3d(0, 0, z));
-                int v1 = m.AppendVertex(new Vector3d(1, 0, z));
-                int v2 = m.AppendVertex(new Vector3d(0.5, y, z));
-                return flip ? m.AppendTriangle(v1, v0, v2) : m.AppendTriangle(v0, v1, v2);
+            DMesh3 Build(out int t0, out int t1, out int t2) {
+                var m = new DMesh3();
+                int Add(double z, double y, bool flip) {
+                    int v0 = m.AppendVertex(new Vector3d(0, 0, z));
+                    int v1 = m.AppendVertex(new Vector3d(1, 0, z));
+                    int v2 = m.AppendVertex(new Vector3d(0.5, y, z));
+                    return flip ? m.AppendTriangle(v1, v0, v2) : m.AppendTriangle(v0, v1, v2);
+                }
+                // put e2 FIRST so it gets the lowest edge ID
+                t2 = Add(0.9 * r, 1, true);
+                t0 = Add(0.0, -1, false);
+                t1 = Add(-0.2 * r, 1, true);
+                return m;
             }
-            // put e2 FIRST so it gets the lowest edge ID
-            int t2 = Add(0.9 * r, 1, true);
-            int t3 = Add(-0.8 * r, 1, true);
-            int t0 = Add(0.0, -1, false);
-            int t1 = Add(0.1 * r, 1, true);
 
-            var merge = new MergeCoincidentEdges(m) { MergeDistance = r };
+            DMesh3 mAll = Build(out int t0, out int t1, out int t2);
+            var merge = new MergeCoincidentEdges(mAll) { MergeDistance = r };
+            Assert.True(merge.Apply());
+            Assert.True(mAll.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(ShareEdge(mAll, t0, t1), "closest pair (0.2*r) must weld before distant degree-1 candidate (0.9*r)");
+            Assert.False(ShareEdge(mAll, t0, t2));
+            Assert.Equal(2, merge.LastRankedPairs);
+
+            DMesh3 mUnique = Build(out int u0, out int u1, out int u2);
+            var uniqueOnly = new MergeCoincidentEdges(mUnique) { MergeDistance = r, OnlyUniquePairs = true };
+            Assert.True(uniqueOnly.Apply());
+            Assert.False(ShareEdge(mUnique, u0, u1));
+            Assert.False(ShareEdge(mUnique, u0, u2));
+        }
+
+        [Fact]
+        public void UniqueMutualPair_KeepsMasterEdgeAndVertexPositions()
+        {
+            // Master enqueues both edges of a unique mutual pair at priority 1 into DynamicPriorityQueue, which
+            // swaps equal-priority children upward (so the second enqueued edge e1 is dequeued first and passed as
+            // eKeep to MergeEdges(e1, e0)). Pinning this keeps master's exact keep/discard choice and vertex positions.
+            var m = new DMesh3();
+            int a0 = m.AppendVertex(new Vector3d(0, 0, 0.0));
+            int a1 = m.AppendVertex(new Vector3d(1, 0, 0.0));
+            int a2 = m.AppendVertex(new Vector3d(0.5, -1, 0.0));
+            int t0 = m.AppendTriangle(a0, a1, a2);
+            int e0 = m.FindEdge(a0, a1);
+
+            int b0 = m.AppendVertex(new Vector3d(1, 0, 0.001));
+            int b1 = m.AppendVertex(new Vector3d(0, 0, 0.001));
+            int b2 = m.AppendVertex(new Vector3d(0.5, 1, 0.001));
+            int t1 = m.AppendTriangle(b0, b1, b2);
+            int e1 = m.FindEdge(b0, b1);
+
+            var merge = new MergeCoincidentEdges(m) { MergeDistance = 0.01 };
             Assert.True(merge.Apply());
             Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
-            Assert.True(ShareEdge(m, t0, t1), "closest pair (0.1*r) must weld before distant degree-1 candidate (0.9*r)");
-            Assert.False(ShareEdge(m, t0, t2));
-            Assert.False(ShareEdge(m, t0, t3));
+            Assert.True(ShareEdge(m, t0, t1));
+            Assert.True(m.IsEdge(e1), "expected master's dequeued edge e1 to be kept");
+            Assert.False(m.IsEdge(e0), "expected partner edge e0 to be discarded");
+            Index2i keptV = m.GetEdgeV(e1);
+            Assert.Equal(0.001, m.GetVertex(keptV.a).z, 12);
+            Assert.Equal(0.001, m.GetVertex(keptV.b).z, 12);
+        }
+
+        [Fact]
+        public void DegenerateTriangleCandidate_RankedBehindWellFormedTriangle()
+        {
+            // Three coincident edges at z=0: a collinear degenerate triangle (lowest ID), a well-formed base
+            // triangle, and a well-formed tilted neighbor (~11 deg dihedral). The degenerate triangle must receive
+            // worst dihedral rank (pi) so the two well-formed triangles weld instead of welding onto the sliver.
+            var m = new DMesh3();
+            // tDeg FIRST (lowest edge ID): collinear apex on the segment -> zero normal
+            int d0 = m.AppendVertex(new Vector3d(1, 0, 0));
+            int d1 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int d2 = m.AppendVertex(new Vector3d(0.5, 0, 0));
+            int tDeg = m.AppendTriangle(d0, d1, d2);
+
+            int a0 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int a1 = m.AppendVertex(new Vector3d(1, 0, 0));
+            int a2 = m.AppendVertex(new Vector3d(0.5, -1, 0));
+            int tA = m.AppendTriangle(a0, a1, a2);
+
+            int b0 = m.AppendVertex(new Vector3d(1, 0, 0));
+            int b1 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int b2 = m.AppendVertex(new Vector3d(0.5, 1, 0.2));
+            int tB = m.AppendTriangle(b0, b1, b2);
+
+            var merge = new MergeCoincidentEdges(m) { MergeDistance = 1e-4 };
+            Assert.True(merge.Apply());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(ShareEdge(m, tA, tB), "well-formed tilted neighbor must beat degenerate collinear triangle");
+            Assert.False(ShareEdge(m, tA, tDeg));
+        }
+
+        [Fact]
+        public void OversizedAmbiguousClusters_BoundRankedWorkAndFallBackCleanly()
+        {
+            // 1) Per-edge candidate cap: a single cluster with > MaxRankedCandidatesPerEdge coincident edges
+            //    (distinct apices so only the shared edge is coincident) routes straight to master's queue
+            //    fallback with zero ranked pairs built.
+            var bigCluster = new DMesh3();
+            int stackCount = MergeCoincidentEdges.MaxRankedCandidatesPerEdge + 10;
+            for (int i = 0; i < stackCount; ++i) {
+                int v0 = bigCluster.AppendVertex(new Vector3d(0, 0, 0));
+                int v1 = bigCluster.AppendVertex(new Vector3d(1, 0, 0));
+                int v2 = bigCluster.AppendVertex(new Vector3d(0.5, (i % 2 == 0) ? -(1.0 + i) : (1.0 + i), 0));
+                if (i % 2 == 0)
+                    bigCluster.AppendTriangle(v0, v1, v2);
+                else
+                    bigCluster.AppendTriangle(v1, v0, v2);
+            }
+            var mergeBig = new MergeCoincidentEdges(bigCluster) { MergeDistance = 1e-4 };
+            Assert.True(mergeBig.Apply());
+            Assert.Equal(0, mergeBig.LastRankedPairs);
+            Assert.True(bigCluster.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(stackCount * 3 - stackCount / 2, bigCluster.EdgeCount);
+
+            // 2) Global pair cap: many medium clusters (each <= MaxRankedCandidatesPerEdge, 20 edges/cluster ->
+            //    190 pairs/cluster; 400 clusters = 76 000 > MaxRankedPairs) cap ranked pairs at MaxRankedPairs and
+            //    finish remaining clusters cleanly via the fallback queue.
+            var manyClusters = new DMesh3();
+            const int perCluster = 20;
+            const int clusters = 400;
+            for (int c = 0; c < clusters; ++c) {
+                double x0 = c * 10.0;
+                for (int i = 0; i < perCluster; ++i) {
+                    int v0 = manyClusters.AppendVertex(new Vector3d(x0, 0, 0));
+                    int v1 = manyClusters.AppendVertex(new Vector3d(x0 + 1, 0, 0));
+                    int v2 = manyClusters.AppendVertex(new Vector3d(x0 + 0.5, (i % 2 == 0) ? -(1.0 + 0.1 * i) : (1.0 + 0.1 * i), 0));
+                    if (i % 2 == 0)
+                        manyClusters.AppendTriangle(v0, v1, v2);
+                    else
+                        manyClusters.AppendTriangle(v1, v0, v2);
+                }
+            }
+            var mergeMany = new MergeCoincidentEdges(manyClusters) { MergeDistance = 1e-4 };
+            Assert.True(mergeMany.Apply());
+            Assert.Equal(MergeCoincidentEdges.MaxRankedPairs, mergeMany.LastRankedPairs);
+            Assert.True(manyClusters.CheckValidity(false, FailMode.ReturnOnly));
+            // every cluster of 20 opposite-facing triangles along the shared edge welds into 10 interior edges
+            Assert.Equal(clusters * perCluster * 3 - clusters * (perCluster / 2), manyClusters.EdgeCount);
         }
 
         [Fact]

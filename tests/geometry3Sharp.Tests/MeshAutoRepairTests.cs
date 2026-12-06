@@ -129,6 +129,50 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Erosion_NonEmptyOpenResult_DoesNotRollBack()
+        {
+            // A 1-row Mobius strip (24 triangles) with a sawtooth ear triangle glued onto each of its 24 boundary
+            // edges (48 triangles total): the ears do not connect around the boundary, so the orientation seam still
+            // hits the boundary (inconsistent loop). With ErosionIterations = 1, one erosion pass strips only the
+            // 24 ear triangles, leaving the 24-triangle Mobius core open and non-empty when erosion finishes.
+            // Line 387 must NOT roll back because triangles remain; fill_inconsistent_loops closes the eroded core.
+            DMesh3 m = MobiusStrip(12, 1);
+            int coreTris = m.TriangleCount;
+            Assert.Equal(24, coreTris);
+            foreach (int eid in m.BoundaryEdgeIndices().ToList()) {
+                Index2i ev = m.GetOrientedBoundaryEdgeV(eid);
+                Vector3d a = m.GetVertex(ev.a), b = m.GetVertex(ev.b);
+                int tid = m.GetEdgeT(eid).a;
+                Vector3d mid = 0.5 * (a + b);
+                Vector3d outDir = (mid - m.GetTriCentroid(tid)).Normalized;
+                int tip = m.AppendVertex(mid + 0.15 * outDir);
+                m.AppendTriangle(ev.b, ev.a, tip);
+            }
+            int origTris = m.TriangleCount;
+            Assert.Equal(48, origTris);
+
+            var stages = new List<string>();
+            int trisAfterErosion = -1;
+            var repair = new MeshAutoRepair(m) {
+                CutOrientationSeams = false,
+                ErosionIterations = 1,
+                OnStage = (s, cur) => {
+                    stages.Add(s);
+                    if (s == "erosion")
+                        trisAfterErosion = cur.TriangleCount;
+                }
+            };
+            Assert.True(repair.Apply());
+            Assert.Equal(1, stages.Count(s => s == "erosion"));
+            Assert.Equal(coreTris, trisAfterErosion);
+            Assert.DoesNotContain("erosion_rollback", stages);
+            Assert.Contains("fill_inconsistent_loops", stages);
+            Assert.True(repair.Mesh.IsClosed());
+            Assert.True(repair.Mesh.TriangleCount < origTris, $"expected eroded core (< {origTris} tris), got {repair.Mesh.TriangleCount}");
+            Assert.True(Invariance.AllFinite(repair.Mesh));
+        }
+
+        [Fact]
         public void Erosion_RemoveLonersEmptyingMesh_RollsBackBeforeFillInconsistentLoops()
         {
             // Construct a 1-row Mobius strip where quad 0 is split into 4 triangles around a quad center p.

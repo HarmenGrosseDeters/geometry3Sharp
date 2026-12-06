@@ -43,6 +43,10 @@ namespace gs
 			Mesh = mesh;
 		}
 
+		internal const int MaxRankedCandidatesPerEdge = 64;
+		internal const int MaxRankedPairs = 65536;
+		internal long LastRankedPairs { get; private set; }
+
 		double merge_r2;
 
 		const double DistanceTieFraction = 1e-9;
@@ -58,6 +62,7 @@ namespace gs
 
 		/// <summary> merge the coincident boundary edges; returns false if Mesh is null, otherwise true (check Mesh.IsClosed() for the result) </summary>
 		public virtual bool Apply() {
+			LastRankedPairs = 0;
 			if (Mesh == null) {
 				EffectiveMergeDistance = double.NaN;
 				return false;
@@ -155,9 +160,12 @@ namespace gs
 
 			// Unambiguous unique mutual pairs keep master's exact merge order and keep/discard choice.
 			// Ambiguous clusters (any edge with >1 candidate, or whose sole candidate has >1) are ranked
-			// deterministically by endpoint distance, then attached-triangle dihedral angle, then edge ID.
+			// deterministically by endpoint distance, then attached-triangle dihedral angle, then edge ID,
+			// up to MaxRankedCandidatesPerEdge per edge and MaxRankedPairs total; oversized clusters fall
+			// back to master's priority-queue pass so worst-case degenerate stacks stay linear in candidates.
 			DynamicPriorityQueue<DuplicateEdge> Q = new DynamicPriorityQueue<DuplicateEdge>();
-			List<int> ambiguous = OnlyUniquePairs ? null : new List<int>();
+			List<int> ranked = OnlyUniquePairs ? null : new List<int>();
+			List<int> fallback = OnlyUniquePairs ? null : new List<int>();
 			foreach ( int i in remaining ) {
 				if (EquivSets[i].Count == 1) {
 					int j = EquivSets[i][0];
@@ -166,8 +174,12 @@ namespace gs
 						continue;
 					}
 				}
-				if (OnlyUniquePairs == false)
-					ambiguous.Add(i);
+				if (OnlyUniquePairs == false) {
+					if (EquivSets[i].Count <= MaxRankedCandidatesPerEdge)
+						ranked.Add(i);
+					else
+						fallback.Add(i);
+				}
 			}
 
 			while ( Q.Count > 0 ) {
@@ -189,17 +201,20 @@ namespace gs
 				remaining.Remove(e.eid);
 			}
 
-			if (ambiguous != null && ambiguous.Count > 0)
-				merge_ambiguous_ranked(ambiguous, EquivSets, absDist);
+			if (ranked != null && ranked.Count > 0)
+				merge_ambiguous_ranked(ranked, EquivSets, remaining, absDist, fallback);
+
+			if (fallback != null && fallback.Count > 0)
+				merge_ambiguous_queue(fallback, EquivSets, remaining);
 
 			return true;
 		}
 
-		void merge_ambiguous_ranked(List<int> ambiguous, List<int>[] equivSets, double absDist)
+		void merge_ambiguous_ranked(List<int> ranked, List<int>[] equivSets, HashSet<int> remaining, double absDist, List<int> fallback)
 		{
-			Dictionary<int, Vector3d> normals = new Dictionary<int, Vector3d>(ambiguous.Count);
-			for (int i = 0; i < ambiguous.Count; ++i) {
-				int eid = ambiguous[i];
+			Dictionary<int, Vector3d> normals = new Dictionary<int, Vector3d>(ranked.Count);
+			for (int i = 0; i < ranked.Count; ++i) {
+				int eid = ranked[i];
 				normals[eid] = unit_tri_normal(Mesh, Mesh.GetEdgeT(eid).a);
 			}
 
@@ -208,25 +223,33 @@ namespace gs
 			List<EdgePair> pairs = new List<EdgePair>();
 			Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
 			Vector3d c = Vector3d.Zero, d = Vector3d.Zero;
-			for (int i = 0; i < ambiguous.Count; ++i) {
-				int ea = ambiguous[i];
+			for (int i = 0; i < ranked.Count; ++i) {
+				int ea = ranked[i];
 				List<int> equiv = equivSets[ea];
 				if (equiv == null)
 					continue;
+				if (pairs.Count >= MaxRankedPairs) {
+					fallback.Add(ea);
+					continue;
+				}
 				Mesh.GetEdgeV(ea, ref a, ref b);
 				Vector3d na = normals[ea];
 				for (int k = 0; k < equiv.Count; ++k) {
 					int eb = equiv[k];
+					if (equivSets[eb] == null || equivSets[eb].Count > MaxRankedCandidatesPerEdge)
+						continue;
 					int lo = (ea < eb) ? ea : eb;
 					int hi = (ea < eb) ? eb : ea;
 					long pairKey = ((long)lo << 32) | (uint)hi;
 					if (seen.Add(pairKey) == false)
 						continue;
+					if (pairs.Count >= MaxRankedPairs) {
+						fallback.Add(ea);
+						break;
+					}
 					Mesh.GetEdgeV(eb, ref c, ref d);
 					double pairDist = matched_endpoint_distance(ref a, ref b, ref c, ref d);
-					Vector3d nb;
-					if (normals.TryGetValue(eb, out nb) == false)
-						nb = unit_tri_normal(Mesh, Mesh.GetEdgeT(eb).a);
+					Vector3d nb = normals[eb];
 					double dihedral = normal_angle(na, nb);
 					long distKey = 0;
 					if (distQuantum > 0 && pairDist > 0) {
@@ -242,6 +265,8 @@ namespace gs
 					});
 				}
 			}
+
+			LastRankedPairs = pairs.Count;
 
 			// strict weak ordering: closest endpoints first, then smoothest dihedral, then deterministic edge IDs
 			pairs.Sort((p, q) => {
@@ -261,7 +286,51 @@ namespace gs
 				if (Mesh.IsEdge(eb) == false || Mesh.IsBoundaryEdge(eb) == false)
 					continue;
 				DMesh3.MergeEdgesInfo info;
-				Mesh.MergeEdges(ea, eb, out info);
+				if (Mesh.MergeEdges(ea, eb, out info) == MeshResult.Ok) {
+					equivSets[ea] = null;
+					equivSets[eb] = null;
+					remaining.Remove(ea);
+					remaining.Remove(eb);
+				}
+			}
+		}
+
+		void merge_ambiguous_queue(List<int> edges, List<int>[] equivSets, HashSet<int> remaining)
+		{
+			DynamicPriorityQueue<DuplicateEdge> Q = new DynamicPriorityQueue<DuplicateEdge>();
+			for (int i = 0; i < edges.Count; ++i) {
+				int eid = edges[i];
+				if (equivSets[eid] != null && remaining.Contains(eid))
+					Q.Enqueue(new DuplicateEdge() { eid = eid }, equivSets[eid].Count);
+			}
+
+			while (Q.Count > 0) {
+				DuplicateEdge e = Q.Dequeue();
+				if (Mesh.IsEdge(e.eid) == false || equivSets[e.eid] == null || remaining.Contains(e.eid) == false)
+					continue;
+				if (Mesh.IsBoundaryEdge(e.eid) == false)
+					continue;
+
+				List<int> equiv = equivSets[e.eid];
+				for (int i = 0; i < equiv.Count; ++i) {
+					int other_eid = equiv[i];
+					if (Mesh.IsEdge(other_eid) == false || Mesh.IsBoundaryEdge(other_eid) == false)
+						continue;
+
+					DMesh3.MergeEdgesInfo info;
+					if (Mesh.MergeEdges(e.eid, other_eid, out info) != MeshResult.Ok) {
+						equiv.RemoveAt(i);
+						i--;
+						if (equivSets[other_eid] != null)
+							equivSets[other_eid].Remove(e.eid);
+					} else {
+						equivSets[other_eid] = null;
+						remaining.Remove(other_eid);
+						break;
+					}
+				}
+				equivSets[e.eid] = null;
+				remaining.Remove(e.eid);
 			}
 		}
 

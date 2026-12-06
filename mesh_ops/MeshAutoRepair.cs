@@ -379,8 +379,7 @@ namespace gs
                 foreach (int eid in MeshIterators.BoundaryEdges(Mesh))
                     bdry_faces.SelectEdgeTris(eid);
                 MeshEditor.RemoveTriangles(Mesh, bdry_faces, true); stage("erosion");
-                if (Mesh.TriangleCount > 0)
-                    goto repeat_all;
+                goto repeat_all;
             }
 
             // if erosion emptied the mesh, restore the pre-erosion mesh before the last-resort fill
@@ -588,8 +587,7 @@ namespace gs
 				Index2i ev = Mesh.GetEdgeV(eid);
 				Vector3d a = Mesh.GetVertex(ev.a), b = Mesh.GetVertex(ev.b);
 				if (a.Distance(b) < minLength) {
-					bool aBdry = Mesh.IsBoundaryVertex(ev.a), bBdry = Mesh.IsBoundaryVertex(ev.b);
-					int keep = aBdry ? ev.a : ev.b;
+					int keep = Mesh.IsBoundaryVertex(ev.a) ? ev.a : ev.b;
 					int discard = (keep == ev.a) ? ev.b : ev.a;
 					Vector3d keepPos = (keep == ev.a) ? a : b;
 					Vector3d discardPos = (keep == ev.a) ? b : a;
@@ -597,10 +595,10 @@ namespace gs
 					Vector3d target = moveToMid ? (a + b) * 0.5 : keepPos;
 					bool setTarget = moveToMid;
 					if (collapse_creates_flip(eid, target)) {
-						if (moveToMid && collapse_creates_flip(eid, keepPos) == false) {
+						if (collapse_creates_flip(eid, keepPos) == false) {
 							target = keepPos;
 							setTarget = false;
-						} else if ((is_boundary_edge || (!aBdry && !bBdry)) && collapse_creates_flip(eid, discardPos) == false) {
+						} else if (collapse_creates_flip(eid, discardPos) == false) {
 							int tmp = keep; keep = discard; discard = tmp;
 							target = discardPos;
 							setTarget = false;
@@ -637,12 +635,10 @@ namespace gs
 					Vector3d vb = Mesh.GetVertex(curt.b);
 					Vector3d vc = Mesh.GetVertex(curt.c);
 					Vector3d ncur = MergeCoincidentEdges.SafeUnitNormal(va, vb, vc);
-					if (ncur == Vector3d.Zero)
-						continue;   // already degenerate: no orientation to flip
 					Vector3d nnew = (curt.a == vid) ? MergeCoincidentEdges.SafeUnitNormal(newv, vb, vc)
 						: (curt.b == vid) ? MergeCoincidentEdges.SafeUnitNormal(va, newv, vc)
 						: MergeCoincidentEdges.SafeUnitNormal(va, vb, newv);
-					if (nnew == Vector3d.Zero || ncur.Dot(nnew) <= 0.0)
+					if (ncur.Dot(nnew) < 0.0)
 						return true;
 				}
 			}
