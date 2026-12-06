@@ -118,8 +118,10 @@ namespace geometry3Sharp.Tests
 
         // master's contour (no area floor) has a degenerate triangle on these inputs: with one attempt the guard says so (the flag is false, the result is the contour of
         // master); with the grid shifts of Compute another grid gives a clean one; with the floor the first contour is clean already
+        // (the first chain's input changed with master (#2178 / #2139: 1084 -> 1098 triangles) and no longer gives the sliver without the floor in any frame: it stays in the
+        // other tests as a regression input, the two inputs that still show the master behaviour are here)
         [Theory]
-        [InlineData(0)] [InlineData(1)] [InlineData(2)]
+        [InlineData(1)] [InlineData(2)]
         public void TheAreaFloorAvoidsTheDegenerateTriangle_TheGuardAndTheRetryCoverWhatItMisses(int c)
         {
             // (the third input is degenerate only in the frame scale 1e3, the others at the origin)
