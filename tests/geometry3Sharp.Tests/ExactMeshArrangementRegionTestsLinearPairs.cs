@@ -131,7 +131,7 @@ namespace geometry3Sharp.Tests
             var lin = new ExactMeshArrangement(meshes) {
                 SelfIntersections = selfIntersections,
                 RegionClipping = true,
-                LinearCoplanarPairs = true,
+                LinearCoplanarPairs = true, LinearProxyHubDegree = 0,
                 SelfJoin = selfJoin
             };
             leg.Compute();
@@ -237,7 +237,7 @@ namespace geometry3Sharp.Tests
             bMesh.AppendTriangle(b0, b2, b3);
 
             var leg = new ExactMeshArrangement(new List<DMesh3> { cap, bMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
-            var lin = new ExactMeshArrangement(new List<DMesh3> { cap, bMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true };
+            var lin = new ExactMeshArrangement(new List<DMesh3> { cap, bMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, LinearProxyHubDegree = 0 };
             leg.Compute();
             lin.Compute();
             Assert.True(lin.UsedLinearCoplanarPairs);
@@ -257,7 +257,7 @@ namespace geometry3Sharp.Tests
             rimMesh.AppendTriangle(g[0, 0], s0, s1);
             rimMesh.AppendTriangle(g[0, 0], s1, g[1, 0]);
             var legRim = new ExactMeshArrangement(new List<DMesh3> { rimMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
-            var linRim = new ExactMeshArrangement(new List<DMesh3> { rimMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true };
+            var linRim = new ExactMeshArrangement(new List<DMesh3> { rimMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, LinearProxyHubDegree = 0 };
             legRim.Compute();
             linRim.Compute();
             Assert.True(linRim.UsedLinearCoplanarPairs);

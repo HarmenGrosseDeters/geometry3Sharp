@@ -190,6 +190,24 @@ namespace g3
 
         const int LinearProxyMinSize = 4;
 
+        // ---- Hub gate of the proxy path (B2 lever 1, #2293) ----
+        // The proxy path pays for its exact certification (E1 embedding, region index) per large coplanar component, and saves the
+        // self-pairs inside a component, which the legacy join finds as box pairs. Those are many only around a vertex of high degree
+        // (a fan hub: n triangles whose boxes all hold the hub, O(n^2) box pairs); a component whose vertices all have a small degree
+        // (a grid, a strip, a CAD face) has O(n) such pairs, and its certification costs more than it saves (a 170k grid box with a
+        // blob: pairs 0.14 s legacy, 0.9-1.2 s certified). So a component is certified only if one of its corners has degree
+        // LinearProxyHubDegree or more among the active triangles; the others are left out of the proxies, as small components are,
+        // and keep the legacy pair path. Which path finds a pair changes no result (the path's own contract: bit-identical Result,
+        // SelfIntersectingPairs and IntersectingPairs, with any component certified or not), only the cost.
+        internal const int DefaultLinearProxyHubDegree = 64;
+        /// <summary> the degree a corner of a coplanar component needs for the component to be certified (0: every large component, as before the gate) </summary>
+        internal int LinearProxyHubDegree = DefaultLinearProxyHubDegree;
+        /// <summary> the last Compute(): the proxy path left out because no vertex reached LinearProxyHubDegree (diagnostic for tests) </summary>
+        internal bool HubGateEarlyExit;
+        /// <summary> the last Compute(): large coplanar components the hub gate left on the legacy path, and their triangles </summary>
+        internal int HubGateSkippedComponents, HubGateSkippedTriangles;
+
+
         readonly struct NormalizedPlaneKey : IEquatable<NormalizedPlaneKey>
         {
             public readonly BigInteger A, B, C, D;
@@ -1247,6 +1265,28 @@ namespace g3
             int nM = Meshes.Count;
             if (nT < LinearProxyMinSize)
                 return false;
+            // (the hub gate: the degree of every input point among the active triangles; nothing to certify without a hub)
+            HubGateEarlyExit = false;
+            HubGateSkippedComponents = HubGateSkippedTriangles = 0;
+            int hubDegree = LinearProxyHubDegree;
+            int[] pointDegree = null;
+            if (hubDegree > 0) {
+                pointDegree = new int[inputCoords.Count];
+                int maxDegree = 0;
+                for (int ti = 0; ti < nT; ++ti) {
+                    if (triDegenerate[ti] || Culled[ti])
+                        continue;
+                    Index3i c = triCorners[ti];
+                    int da = ++pointDegree[c.a], db = ++pointDegree[c.b], dc = ++pointDegree[c.c];
+                    if (da > maxDegree) maxDegree = da;
+                    if (db > maxDegree) maxDegree = db;
+                    if (dc > maxDegree) maxDegree = dc;
+                }
+                if (maxDegree < hubDegree) {
+                    HubGateEarlyExit = true;
+                    return false;
+                }
+            }
 
             // Broad-phase per-mesh neighbor detection before Step 2:
             // in a multi-mesh scene, an isolated mesh (meshHasNeighbor[m] == false) with <= SmallIsolatedMeshMaxTris
@@ -1393,6 +1433,36 @@ namespace g3
             }
             if (anyLarge == false)
                 return false;
+            if (pointDegree != null) {
+                // (per exact plane: the large components of a plane on which no large component, of any mesh, has a corner of degree
+                // hubDegree are left out, as small ones are (compSize 0); a plane with one keeps all its components, so that its
+                // certification sees every triangle of every mesh on it, as before the gate)
+                var hasHub = new bool[nT];
+                for (int ti = 0; ti < nT; ++ti) {
+                    if (triDegenerate[ti] || Culled[ti])
+                        continue;
+                    Index3i c = triCorners[ti];
+                    if (pointDegree[c.a] >= hubDegree || pointDegree[c.b] >= hubDegree || pointDegree[c.c] >= hubDegree)
+                        hasHub[compParent[ti]] = true;
+                }
+                var hubPlanes = new HashSet<NormalizedPlaneKey>();
+                for (int r = 0; r < nT; ++r)
+                    if (compSize[r] >= LinearProxyMinSize && hasHub[r])
+                        hubPlanes.Add(NormalizedPlaneKey.FromPlane(Triangles[r].P));
+                anyLarge = false;
+                for (int r = 0; r < nT; ++r) {
+                    if (compSize[r] < LinearProxyMinSize)
+                        continue;
+                    if (hasHub[r] == false && hubPlanes.Contains(NormalizedPlaneKey.FromPlane(Triangles[r].P)) == false) {
+                        HubGateSkippedComponents++;
+                        HubGateSkippedTriangles += compSize[r];
+                        compSize[r] = 0;
+                    } else
+                        anyLarge = true;
+                }
+                if (anyLarge == false)
+                    return false;
+            }
 
             // Step 3: exact plane grouping for every plane carrying at least one component with |R| >= LinearProxyMinSize.
             var planeByKey = new Dictionary<NormalizedPlaneKey, int>();
