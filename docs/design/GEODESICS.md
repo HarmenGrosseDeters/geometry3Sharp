@@ -1192,6 +1192,8 @@ vertex; the sign bit of the side index is the pending, propagated, dead flag; th
 
 - **Coverage C:** for the shortest path gamma to a vertex v there is a window on gamma's chain whose outer interval contains gamma's
   crossing and whose function f_w(x) = sigma + |x - (sx, sy)| at the crossing is at most d(v) + xi_w.
+  **Known gap (#2228, 2026-12-06):** C does not hold as the code stands: `Emit` gives its windows the xi of the vertex's last accepted value,
+  which can be smaller than the covering one, so a window can overshoot d by more than its xi, also in an `Ok` run (A.11, "Known gap").
 - **Realisability R:** for every window w and every x in its outer interval, f_w(x) >= d(x) - xi_w, where d(x) is the polyhedral distance
   of the point x of the edge. `Distance[v]` is the minimum of f_w at v over the windows that reach v, so R is what keeps it from
   undercutting d, and C is what keeps it from overshooting. "Opening an interval only adds windows" is not enough here
@@ -1237,18 +1239,17 @@ next flat vertex is lost (the gate-2 failure on the aligned ridge: 9.75e-3). Rul
 Xi is a distance error that also holds the openings, not a position error. Four changes, each with its bound.
 
 *(P) The position error.* Each window carries P, a bound of |S - S*|: the stored unfolded origin S against the true one S*.
-- **Derived in A.10 (#1965); where this list and A.10 differ, A.10 holds.** The two premises below (a placed vertex within 4 Eps of its coordinates, hence
-  the direction within 4 Eps (|A| + |B|) / len) were not derived and the first is false (`Place` errs by up to 13.9 Eps |c - a|). A.10 gives delta_hop =
-  max(4 cEps, D_u |r| + 24 Eps (|S| + |A| + |B|)), the emission's P = max(cEps, 16 Eps |c|_1), and the collapse's P and Xi charge.
-- Emission: P = cEps (the rounding of `Place`).
-- Child: P_c = P + max(Sy, 0) + delta_hop. These are the clamp of Sy to 0 and the frame change.
-  - delta_hop = max(4 cEps, 8 Eps (|r| (|A| + |B|) / len + |S| + |A| + |B|)), with r = S - A, A and B the child edge's ends in the parent frame, and len its length.
+- **The bounds are derived in A.10 (#1965).** This list stated them from two premises that were not derived: a vertex placed in the parent's frame within
+  4 Eps of its coordinates, hence the direction within 4 Eps (|A| + |B|) / len, with a factor 8 for safety. The first is false (`Place` errs by up to 13.87 Eps
+  |c - a|), so the first version's delta_hop, 8 Eps (|r| (|A| + |B|) / len + |S| + |A| + |B|), and the emission's P = cEps were not proven.
+- Emission: P = max(cEps, 16 Eps (|Sx| + |Sy|)) (the placement of the third vertex, A.10 (5)); its Xi carries the same value.
+- Child: P_c = P + max(Sy, 0) + delta_hop. The clamp term is 0 in fact: every window has Sy <= 0 (A.10 (4)).
+  - delta_hop = max(4 cEps, D_u |r| + 24 Eps (|S| + |A| + |B|)) (A.10 (4)), with r = S - A, A and B the child edge's ends in the parent frame, len its length, and
+    D_u the error of the child's unit direction (A.10 (2)).
   - The code takes the norms as L1 norms (|x| + |y|). They are at least the Euclidean ones, so the bound only grows, and they need no square root.
-  - The unit direction (B - A) / len carries the rounding of A and B (their placement and the difference), up to 4 Eps (|A| + |B|) / len. That turns into an error of |r| times it in the child's coordinates of S.
-  - The differences and the dot and cross products add up to 4 Eps (|S| + |A| + |B|). The factor 8 doubles both.
   - Rule 2 (c) assumed 4 cEps, which is too small for a short child edge next to long ones (a sliver: 1e-7 against 1) and for an origin far beyond the extent (long unfoldings). That value stays the floor.
   - The same delta_hop replaces the 4 cEps of the angle term (delta_hop / Rp) and of the frame margin of the opening charge (8 delta_hop, see the rounding margins of (e)).
-- Along-the-edge child: P = cEps, because its origin is the vertex q, at 0 or len.
+- Along-the-edge child: P = max(cEps, 20 Eps (|A| + |B|)): its origin is the vertex q, at 0 (exact) or at len, which errs by the placement of the edge's ends (A.10 (6)).
 - Merge: P_b = max(P_b, P_w + dp), because b keeps its position and the merged rays come from an origin dp away.
 - The child's xi grows by the same max(Sy, 0) + delta_hop (plus cEps), so the realisability chain below holds through the stored origins.
 - The window grows from 64 to 72 bytes.
@@ -1588,16 +1589,20 @@ measured 4.05 Eps |c - a|, already above 4 Eps. The rest follows from that. The 
 
 **Setting.** u = Eps = 2^-53 and gamma_n = n u / (1 - n u). The standard model applies to `+ - * /` and `Math.Sqrt` (Higham 2002, 2.2):
 each operation is the exact result times (1 + theta), |theta| <= u.
-- The class works in unit scale (`Down`). There is no underflow or overflow: lengths are at least 2^-200 of the longest edge (`DisparityLimit`), so squares
-  and products of four lengths stay normal.
+- The class works in unit scale (`Down`). Nothing overflows, and underflow costs nothing that matters: lengths are at least 2^-200 of the longest edge
+  (`DisparityLimit`), so the squares and products of lengths stay normal. A single coordinate difference can be tiny or zero, and its products may underflow;
+  their absolute error, at most 2^-1074 each, is negligible against the bounds below, which are at least u |u| |w| >= 2^-453.
 - *The true frame of an edge side.* Edge e = (a, b), third vertex c on that side. The frame puts a* at (0, 0) and b* on +x at (L*, 0), with c* = (x*, y*) and y* > 0.
   Starred values are exact functions of the input doubles.
 - *The computed frame.* `elen[e]` = L~ and `Place` = c~ = (x~, y~). These are the only frame data the class has. A point of the edge at parameter t is (t, 0) in both frames.
 - *The claim P.* A window stored on a side carries P >= |S - S*|. S is its stored origin; S* is the true origin unfolded into the true frame of that side.
   The windows are consistent across hops because the true frames are: the child's true frame is the true frame of the child edge's target side, whatever
   computed lengths were used on the way.
-- *First-order constants.* Every relative error below is at most 40 u. The second-order terms are below 2^-46 of the first-order ones. Each bound in the code
-  rounds its first-order constant up by at least 6 %, which covers them. The one bound that is not first order, the direction near a degenerate edge, is
+- *First-order constants.* Every relative error below is at most 40 u, so the second-order terms are below 2^-46 of the first-order ones. They are absorbed
+  where a bound has room, not in every intermediate constant (several of those, such as 3 u, 3.5 u L, 4 u and 20 u, are taken at or near their first-order values):
+  the placement bound 16 u against the 13.87 u it needs; Delta' = 18 u against 17 u in (2) (which also covers the factor 1 - 2 u of len against |v~| and the
+  second-order part of the 3 u); the 24 u of delta_hop against the 20 u it needs in (4) (which also covers the factor 1 + u of the rounded r and the rounding of
+  the bound's own evaluation); and 20 u against 19 u for the collapse in (6). The one bound that is not first order, the direction near a degenerate edge, is
   taken exactly (Dunkl-Williams).
 
 **(1) The placement of a vertex.** `Len` and `Place` form u = b - a and w = c - a componentwise: each coordinate is u*_i (1 + alpha_i), |alpha_i| <= u.
@@ -1633,10 +1638,16 @@ u* = (B* - A*) / |B* - A*|.
 - The two products and the sum cost gamma_2 per component. As a 2-vector that is gamma_2 sqrt((|ux rx| + |uy ry|)^2 + (|ux ry| + |uy rx|)^2)
   <= sqrt(2) gamma_2 |u~| |r|, since the sum of the squares is |u|^2 |r|^2 + 4 |ux uy rx ry| <= 2 |u|^2 |r|^2.
 - Together this is at most 4 u |r| <= 4 u (|S|_1 + nA).
-- `csy = -|cross|` takes the side: the absolute value is 1-Lipschitz, and the true value is -|u* x (S* - A*)| as well.
+- `csy = -|cross|` takes the side: the absolute value is 1-Lipschitz, and the true value is -|u* x (S* - A*)| as well, **when S* lies on the side of the child's
+  line away from the face being entered**, as the origin of every true ray does. A child can also exist only through the opening of an end whose ray passes
+  through a vertex of the child's edge (the parent's interval reaches that vertex, and the origin lies beyond the child's line): then the stored origin is the
+  mirror image of the true one, and P does not bound |S - S*|. That window carries no true rays, its realisability runs through the pivot of its opening
+  charge, which the mirror does not move, and its h is large, so rule 4 / 4' does not collapse it; P is then a bound of the window's positions, not of a
+  true origin. This is a limit of the invariant P, not of realisability (review of #2026).
 
 **(4) The hop.** Let P' bound |S_used - S*|. S_used is the stored origin with Sy clamped to min(Sy, 0); since S*'s y is at most 0, the clamp moves S toward S*,
-so P' = P would do. The code keeps P' = P + max(Sy, 0), which only grows it.
+so P' = P would do. The code keeps P' = P + max(Sy, 0), which only grows it; in fact the term is 0, since every window has Sy <= 0 (an emission's is -cy,
+a child's is -|cross|, a collapsed window's is 0).
 - R~ and R* are the maps x -> (u . x, u_perp . x). Then ||R*|| = 1 and ||R~ - R*|| = |u~ - u*| as 2 x 2 matrices.
 - With r = S_used - A~ exactly, the difference splits as
 
@@ -1670,13 +1681,15 @@ So P_emission = max(cEps, 16 u (|Sx| + |Sy|)). Its Xi carries the same value ins
 - So the collapse window's Xi grows by max(8 cEps, 36 u (nA + nB) + 4 u |S q| + 2 u Sigma) + qex. Before, it grew by 8 cEps + qex. The relative terms
   4 u |S q| and u Sigma are not bounded by any multiple of the extent: an unfolding can be far longer than the mesh.
 
-**(e) revisited: the rounding margin 8 delta_hop of the opening charge.** The frame's error is one common motion of S and Xp: the translation delta(A)
-and the turn D_u about A. Seen from x, a point of the child's edge exact in the child's frame, it moves x by at most delta(A) + D_u len.
+**(e) revisited: the rounding margin 8 delta_hop of the opening charge.** The frame's error is one common map of S and Xp: the translation delta(A), the turn
+about A and, since |u~| = 1 +- 3 u, a scale. The turn and the scale together are at most D_u >= |u~ - u*| (a scale of the computed map is part of u~ - u*), so,
+seen from x, a point of the child's edge exact in the child's frame, the map moves x by at most delta(A) + D_u len. (The first version of this section called
+the map a rigid motion; the scale changes no constant, review of #2026.)
 - D_u len <= 3 u len + 2 Delta' <= 39 u (nA + nB) in both cases of (2): for Delta' < len, 2 Delta' len / (2 len - Delta') <= 2 Delta'.
 - So x moves by at most 55 u (nA + nB) <= 2.3 delta_hop, using the nB term of (4).
 - The coordinates of S round by at most 4 u (|S| + nA) <= delta_hop / 6. Those of Xp, with |Xp| <= L <= sqrt(3) extent, round by 4 u (|Xp| + nA)
   <= 17 u extent <= delta_hop / 3.
-- a = |S Xp| moves by at most delta_hop / 2, b = |Xp x| by 2.6 delta_hop, and c = |S x| by 2.5 delta_hop. So E moves by at most 5.6 delta_hop: the margin
+- a = |S Xp| moves by at most delta_hop / 2, b = |Xp x| by 2.3 + 1/3 = 2.63 delta_hop, and c = |S x| by 2.3 + 1/6 = 2.47 delta_hop. So E moves by at most 5.6 delta_hop: the margin
   8 delta_hop holds with the new delta_hop. With the old one it held only under the premise this section withdraws.
 
 **Measured against the old bound.**
@@ -1689,3 +1702,91 @@ and the turn D_u about A. Seen from x, a point of the child's edge exact in the 
   - `Place_ErrsByAtMostItsBound_AgainstExactArithmetic` covers random faces, slivers and adversarial ulp walks, and the length.
   - `HopError_BoundsTheTrueHop_OfRealFaces` uses real faces, as in the probe, at 2^k scales.
   - The emission and collapse bounds have their own cases.
+
+### A.11 Final distances at WindowLimit (#1966, 2026-12-06; for review)
+
+When a run passes `MaxWindows` it stops between two steps of the queue. Before #1966 it returned NaN everywhere. It now keeps a vertex's value where
+that value carries the same two-sided guarantee as in an `Ok` run: R below and C above (A.7). The rule is applied once, at the stop, and costs one pass
+over the windows and the vertices.
+
+**The rule.** At the stop, take:
+- K, the smallest key in the heap. The heap is not empty there, since the loop runs while it is.
+- X, the largest xi of any window created (`Xi`, which only grows: a merge takes the larger) and of any candidate `SetDist` was offered that can
+  cover its vertex, accepted or not (a running maximum: a lower value with a smaller xi can replace the covering one, and a covering candidate can
+  arrive after a lower one; by R a candidate covers v only if d - xi <= d(v) <= dist[v] + xiV[v], which filters the others out).
+
+Keep v (its `Distance` and `NearestSource`) exactly where the computed test (dist[v] + xiV[v] + X) (1 + 8 Eps) < K holds. Every other vertex is NaN.
+The status stays `WindowLimit`.
+
+**Claim.** For a kept v, d(v) - xiV[v] <= dist[v] <= d(v) + xi_c, with xi_c the xi of a window or candidate of the run (C's bound). These are the
+bounds an `Ok` run gives v; v's value can still fall later, within them, so a kept value is not claimed to be the complete run's value. On the
+tested families it is, bit for bit (below).
+
+*Known gap: A.7's C does not hold yet (#2228).* The proof uses C as A.7 states it, and C currently has a gap, found by the Gemini cross-review of
+#2219: `Emit` gives its windows the xi of the vertex's last accepted value, which can be smaller than the covering one, so emitted windows can
+overshoot d by more than their Xi, and the overshoot grows along a chain of pseudo-sources (verified: a 220-stage chain off by 3.4 times the
+largest xi of the run). So until #2228 is fixed, the upper bound dist[v] <= d(v) + xi_c does not hold, neither for an `Ok` run nor for a kept
+value. What holds without C is R, the lower bound; the upper bound and the frontier argument (3, 4) both rest on C. The rest of this
+section proves the claim from C; it becomes a guarantee when #2228 restores C. Measured, every kept value on the tested families is the
+complete run's, bit for bit (below).
+
+*What the terms buy.* Without xiV[v] + X the test (dist[v] (1 + 8 Eps) < K) would still give dist[v] < d(v) + xi_F for the frontier item F, but
+xi_F can be any pending window's, eg a grazing window's of the size of the mesh. The terms prove the stronger statement that no frontier item is
+left on gamma, so xi_c comes from the chain that reached v (Gemini cross-review of #2219, 2.3).
+
+**Proof.**
+1. *R holds at any moment.* Realisability is a property of each window (f_w(x) >= d(x) - xi_w on its interval), and `SetDist` records f_w at v with
+   xi_w and the excesses it adds. So dist[v] >= d(v) - xiV[v] at the stop, which gives the lower bound and also d(v) <= dist[v] + xiV[v].
+2. *C up to a frontier.* C's argument walks along a shortest path gamma to v, crossing by crossing. A window w that covers crossing i with
+   f_w <= d(crossing_i) + xi_w hands the cover on in one of these ways, each at the pop of w or of an item that exists then:
+   - it is propagated, and its child covers crossing i + 1 (A.7 rules 1 to 3), or a window b already on that side covers it (a merge, or the
+     domination drop, whose margins xi_w + xi_b leave the cover to b with f_b <= f_w);
+   - gamma passes a pseudo-source q (a saddle, boundary vertex or source): q's value is bounded by C, and q's emission, popped as q's vertex event,
+     covers gamma's next crossing; rule 4' and the vertex pins of A.7 rule 2 (d) hand the cover to q or the pin p in the same way (A.7, proof of
+     coverage and (d): the wedge behind p lies beyond p, so d(p) <= d(x) <= d(v), and dist[p] <= sigma + |S p| is recorded by w).
+   The vertex test drops no crossing of gamma: it drops a piece of w only where min f_w - xi_w > U(u) + xiV[u] + |u x| + margin, while by C at the
+   crossing f_w - xi_w <= d(crossing) <= d(u) + |u x| <= U(u) + xiV[u] + |u x| (R at u). So it needs no vertex event, and u may be of any kind.
+   So at the stop, either C has reached v (dist[v] <= d(v) + xi_c), or some crossing j, or a pseudo-source q on gamma, is covered by an item that is
+   still in the heap: the frontier.
+3. *A frontier window is excluded.*
+   - Its key is at least K, since it is in the heap. A stale key (of a window cut since its push) is lower than its window's current minimum,
+     which is on the safe side.
+   - Its key is the computed minimum of f over its interval, at most 4 Eps above the exact minimum m (point 5), and m <= f(crossing_j) <=
+     d(crossing_j) + xi_frontier <= d(v) + X, since crossing_j lies on gamma before v.
+   - With (1): K <= (d(v) + X) (1 + 4 Eps) <= (dist[v] + xiV[v] + X) (1 + 4 Eps), which the keep test rules out.
+4. *A frontier vertex event is excluded.* Its key is dist[q] exactly (`Push` with the value, decreased as it falls). C has reached q, so
+   dist[q] <= d(q) + xi_c <= d(v) + X, with d(q) <= d(v) on gamma. Again K <= dist[v] + xiV[v] + X.
+5. *The rounding of the keys (the factor).* A key is fl(sigma + Hyp(fl(x* - sx), sy)) with x* the clamp of sx into the interval, exact. The
+   difference rounds by Eps (the unit roundoff 2^-53), so its square by 2 Eps, the square itself by Eps, the sum by Eps; the root halves the
+   relative error of the radicand (4 Eps) and rounds by Eps: `Hyp` is within (1 + 3 Eps + O(Eps^2)) of the exact length. The sum with sigma >= 0
+   rounds by Eps more. So the key is at most (1 + Eps)^4 m = (1 + 4 Eps + 6 Eps^2 + ...) m (Gemini cross-review: not 3 Eps^2).
+6. *The rounding of the test.* The computed s = fl(fl(dist + xiV) + X) of non-negative terms is at least (1 - 2 Eps) times the exact sum, and
+   the product with 1 + 8 Eps (exactly 1 + 2^-50) rounds by Eps more. So the computed test passes only if the exact sum times
+   (1 - Eps)^3 (1 + 8 Eps) >= 1 + 4.9 Eps is below K, which (3) and (4) need with (1 + Eps)^4. In unit scale X >= 64 cEps >= 2^-44 once a
+   window exists and distances stay below 2^31, so no subnormal or overflow enters.
+7. *Why both xi sets enter X.* The frontier window's own xi bounds (3). In (4) the candidate that covered q is a window, a terminal window on a
+   boundary edge (which no window list holds), or the step along an edge from a pseudo-source (`Emit`'s edges, xi = xiV of the emitter + cEps);
+   it may have been rejected (a lower value was there first) or replaced in `xiV[q]` since, while dist[q] is bounded only by it. So X takes every
+   window's xi and the running maximum over every candidate that can cover (review of #1966 and Gemini 2.2). Neither term dominates the other: next
+   to a sliver ring of 1e-3 around the source (12 x 12 fan) the running maximum exceeds every window's xi at early stops, and on grids the windows'
+   xi is the larger. The vertex's own xi decides too: with a ring of 1e-7, the stop at 89 windows has reached vertices with dist + X < K <= dist +
+   xi + X. Minimal inputs for each term are in `PolyhedralGeodesicWindowLimitTests` (from the Gemini cross-review).
+   The filter rounds: `SetDist` skips a candidate only if d - xi > (dist + xiV)(1 + 4 Eps), so the two computed sums cannot drop a covering one
+   (coordinator review). Its xiV term (a covering candidate needs d - xi <= d(v), and d(v) can lie up to xiV above dist, by R) has no killing
+   input: one needs a vertex whose current value undercuts its true distance, a rejected candidate within that undercut, and that candidate's xi
+   above every window's and every other candidate's (an `Emit` edge step from a pseudo-source that emits no window, or a window end whose excess
+   no child carries). None occurred in about 24,000 stops (grids, jittered grids, sliver fans, one to three sources) nor in the coordinator's
+   145,000, and none was constructed; the term stays because R allows that undercut. The factor 1 + 4 Eps survives its mutant for the same
+   reason, a fortiori: it matters only within the rounding of the two sums at such a candidate.
+   Both are killed at the unit level: the filter is `MayCover`, and `MayCover_EveryTermDecidesACase` gives each term a deciding case.
+
+**MaxDistance.** C holds within MaxDistance as in A.7 (rule 4' is off with a finite one), not beyond. `Add` tests the whole window's key against
+MaxDistance before the trims, so a piece can enter the heap with a key above it, and K can exceed it: three sources 0.94 apart, MaxDistance 0.95,
+the vertex test trims the emission windows so that every pending key is at least 1.33, while a vertex has reached 0.98 (Gemini cross-review). So a
+kept vertex also needs dist[v] <= MaxDistance, as in an `Ok` run.
+
+**Where it helps, where not (measured).** On 41 x 41 grids (plane, saddle 0.3 (x^2 - y^2), terrain), with `MaxWindows` at 10 to 90 % of the
+complete run's windows, the rule keeps 75 to 96 % of the reached vertices, each the complete run's value and source bit for bit. The reached
+vertices it drops include values up to 6e-3 above the final ones, so keeping every reached value would be wrong. X is below 2e-8 there. On thin strips
+(aspect 1e5 and beyond) X grows to the strip's length, since the grazing windows' xi grows by their openings (A.7 (e)): 27 of 3278 vertices kept in
+1 of 60 limited runs (#2208).

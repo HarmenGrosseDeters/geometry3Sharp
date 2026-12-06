@@ -180,6 +180,23 @@ class RealChecklist(unittest.TestCase):
         self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "var q = new Queue<int>();")))
         self.assertNotIn("14", self.hits(diff("mesh_ops/A.cs", "int x = a + b;")))
 
+    def test_lower_case_budget_matches_global_work_budget_class(self):
+        self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "if (!consume_work(ref workBudget, 1)) return true;")))
+
+    def test_rational_operands_match_global_work_budget_class(self):
+        self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "var n = new BigInteger(x);")))
+        self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "var p = RationalPlane.FromDouble(a, b);")))
+
+    def test_cap_test_hook_matches_limits_class(self):
+        self.assertIn("6", self.hits(diff("mesh_ops/A.cs", "internal static int MaxVisitsForTest;")))
+
+    def test_cancellation_matches_reuse_class(self):
+        self.assertIn("7", self.hits(diff("mesh_ops/A.cs", "if (Cancelled()) return false;")))
+
+    def test_libm_call_matches_ordering_class(self):
+        self.assertIn("9", self.hits(diff("mesh_ops/A.cs", "double s = Math.Sin(a);")))
+        self.assertNotIn("9", self.hits(diff("mesh_ops/A.cs", "double s = Math.Sqrt(a);")))
+
 
 class Console(unittest.TestCase):
     def test_non_ascii_paths_and_invalid_bytes_do_not_stop_the_run_on_a_legacy_code_page(self):

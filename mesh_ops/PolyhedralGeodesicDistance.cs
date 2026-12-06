@@ -34,13 +34,17 @@ namespace g3
         /// parallel to the strip neither merge nor prune); with PartiallyReached the reached values are kept and <see cref="UnreachedVertices"/> counts the
         /// others. (3) Next to slivers (vertices closer than about 1e-5 of the extent, eg the grid-corner slivers of MarchingCubes, #1599) the windows can
         /// grow quickly where the pinned vertices are flat (a flat source ring of 1e-7: over 20 s at 32 x 32, #1825), and the run ends with WindowLimit at
-        /// the default budget. Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
+        /// the default budget. At WindowLimit, Distance keeps a reached value where the keep test of GEODESICS.md A.11 holds (measured: 75 to 96 % of
+        /// the reached vertices at 10 to 90 % of the budget a grid needs, each the complete run's value bit for bit), NaN elsewhere; its upper bound is
+        /// pending #2228, as for an Ok run. On the thin strips of limit (2) almost none is kept (their windows' error bounds grow to the strip's length, #2208). Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
         /// (measured: 0.4 % at a vertex two 1e-7 edges from the source of a MarchingCubes torus, #1850). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
     /// <para>Memory: a window is a 72-byte struct; a run holds at most about 128 bytes x (MaxWindows + 2 x the largest vertex
     /// valence) plus about 89 bytes per vertex (see the design note; 32 of them are the record of how a vertex's distance arose, for <see cref="TracePath(int)"/>)
-    /// plus 80 transient bytes per edge for precomputed side frames that are released before <see cref="Compute"/> returns. Serial (one Compute at a time per instance) and deterministic: every operation is IEEE
+    /// plus transient storage for precomputed side frames (80 bytes per edge) and the edge-side window index
+    /// (10 bytes per edge, fewer than two 96-byte records per 16 windows, plus capacity slack).
+    /// Serial (one Compute at a time per instance) and deterministic: every operation is IEEE
     /// double without FMA, and 2^k scalings of the input give the same bits (away from overflow and the subnormal range).</para>
     /// </summary>
     public sealed partial class PolyhedralGeodesicDistance
@@ -52,12 +56,12 @@ namespace g3
         public DMesh3 Mesh { get; private set; }
         /// <summary> no window is created beyond this distance; vertices farther away stay NaN. NaN or negative throws in Compute; 0 computes the sources only </summary>
         public double MaxDistance = double.PositiveInfinity;
-        /// <summary> the limit on the windows created; 0 means 64 x the vertex count. Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit and NaN arrays </summary>
+        /// <summary> the limit on the windows created; 0 means 64 x the vertex count. Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps a reached value where the keep test of GEODESICS.md A.11 holds (its upper bound pending #2228), NaN elsewhere </summary>
         public long MaxWindows = 0;
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
-        /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, and every vertex unless Status is Ok or PartiallyReached </summary>
+        /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
         /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN </summary>
         public int[] NearestSource { get; private set; }
@@ -65,6 +69,11 @@ namespace g3
         public long Windows { get; private set; }
         /// <summary> with MaxDistance infinite: the vertices of the sources' connected components that got no distance (0 unless Status is PartiallyReached) </summary>
         public int UnreachedVertices { get; private set; }
+        /// <summary> Window and index-node visits during pruning in the last Compute (diagnostics). </summary>
+        internal long WindowVisits { get; private set; }
+        // Test oracle: the insertion-order full list scan of every window of a side, without the block index. Like the indexed scan
+        // it leaves dead windows linked until the end of Compute (the list scan before the index unlinked them as it went), so the visit order matches.
+        internal bool UseFullWindowScan { get; set; }
         /// <summary> merges of windows in the last Compute (diagnostics) </summary>
         internal long Merges { get; private set; }
         /// <summary> vertices classified on the fast double angle-sum path in the last Compute (diagnostics/tests) </summary>
@@ -97,6 +106,10 @@ namespace g3
         ref Window W(int i) => ref wchunks[i >> ChunkBits][i & (ChunkSize - 1)];
 
         int[] head;                     // per edge side: first window
+        const int WindowsPerBlock = 16;
+        byte[] ungrouped;
+        int[] blockRoots;
+        List<WindowBlock> blocks;
         int[] edgeA, edgeB;             // per edge: canonical endpoints ev.a, ev.b
         int[] sideOpp, sideLeftE, sideRightE, sideLeftS, sideRightS;    // per edge side: opposite vertex, child edges & target sides
         double[] sideCx, sideCy;        // per edge side: opposite vertex in the edge's local 2D frame
@@ -108,15 +121,27 @@ namespace g3
         double[] vx, vy, vz;
         double[] elen;
         double extent, cEps, delta, xiCap;
-        // Unit scale (#1377, MAGNITUDE_ROBUSTNESS_2026-11.md option (a)): the positions vx, vy, vz, the lengths and the windows are
+        // Unit scale (#1377, MAGNITUDE_ROBUSTNESS_2026-11.md option (a)): the centered positions vx, vy, vz, the lengths and the windows are
         // in lengths times 2^-scaleExp (the exponent of the longest edge), so that a mesh scaled by 2^j runs bit for bit the same at every
         // scale and the products of four lengths in Place stay in the double range. Distance, the paths and MaxDistance are in the
         // units of the mesh; maxDistU is MaxDistance in unit scale.
         int scaleExp;
+        Vector3d frameOrigin;
         double maxDistU;
         double Down(double x) => scaleExp == 0 ? x : ExactPoint3.ScaleB(x, -scaleExp);
         double Up(double x) => scaleExp == 0 ? x : ExactPoint3.ScaleB(x, scaleExp);
         Vector3d Down(Vector3d v) => scaleExp == 0 ? v : new Vector3d(Down(v.x), Down(v.y), Down(v.z));
+        Vector3d InFrame(Vector3d p) => Down(p - frameOrigin);
+
+        static double FrameOrigin(double min, double max)
+        {
+            // Sterbenz's lemma makes the subtraction exact when the coordinates and the center
+            // have the same sign and are within a factor of two. Leave a wider axis at zero.
+            if (min == max) return min;
+            if ((min > 0 && min >= 0.5 * max) || (max < 0 && max <= 0.5 * min))
+                return 0.5 * min + 0.5 * max;
+            return 0;
+        }
         const double DisparityLimit = 6.223015277861142e-61;      // 2^-200 of the longest edge, see IntrinsicTriangulation.HasLengthDisparity
         long maxWindows;
         int maxValence;
@@ -137,12 +162,14 @@ namespace g3
             Status = PolyhedralGeodesicStatus.NotComputed;
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
-            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0;
+            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0;
+            StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = double.NaN; ReachedAtStop = XiAtStop = null;
             try {
                 Status = Run(sourceVertices);
             } finally {
                 edgeA = edgeB = sideOpp = sideLeftE = sideRightE = sideLeftS = sideRightS = null;
                 sideCx = sideCy = null;
+                ungrouped = null; blockRoots = null; blocks = null;
             }
             return Status;
         }
@@ -153,30 +180,35 @@ namespace g3
             var src = new List<int>();
             if (sourceVertices != null) foreach (int s in sourceVertices) if (s >= 0 && s < n && Mesh.IsVertex(s) && !src.Contains(s)) src.Add(s);
             if (src.Count == 0) return PolyhedralGeodesicStatus.NoSource;
-            foreach (int v in Mesh.VertexIndices()) if (Mesh.IsBowtieVertex(v)) return PolyhedralGeodesicStatus.NonManifoldInput;
+            bool hasIsolatedVertices = false;
+            foreach (int v in Mesh.VertexIndices()) {
+                if (Mesh.IsBowtieVertex(v)) return PolyhedralGeodesicStatus.NonManifoldInput;
+                hasIsolatedVertices |= Mesh.GetVtxEdgeCount(v) == 0;
+            }
             scaleExp = gs.IntrinsicTriangulation.EdgeExponent(Mesh);
             maxDistU = Down(MaxDistance);
+            AxisAlignedBox3d bounds = hasIsolatedVertices && Mesh.TriangleCount > 0 ? gs.MeshRepairMetrics.TriangleBounds(Mesh) : Mesh.CachedBounds;
+            frameOrigin = new Vector3d(FrameOrigin(bounds.Min.x, bounds.Max.x), FrameOrigin(bounds.Min.y, bounds.Max.y), FrameOrigin(bounds.Min.z, bounds.Max.z));
             foreach (int t in Mesh.TriangleIndices()) {
                 Index3i tri = Mesh.GetTriangle(t);
-                Vector3d a = Down(Mesh.GetVertex(tri.a)), b = Down(Mesh.GetVertex(tri.b)), c = Down(Mesh.GetVertex(tri.c));       // (unit scale: the squares of the cross products stay in the double range)
+                Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
                 ExactInterval ux = ExactInterval.Of(b.x) - ExactInterval.Of(a.x), uy = ExactInterval.Of(b.y) - ExactInterval.Of(a.y), uz = ExactInterval.Of(b.z) - ExactInterval.Of(a.z);
                 ExactInterval wx = ExactInterval.Of(c.x) - ExactInterval.Of(a.x), wy = ExactInterval.Of(c.y) - ExactInterval.Of(a.y), wz = ExactInterval.Of(c.z) - ExactInterval.Of(a.z);
                 ExactInterval area2 = ExactInterval.Square(uy * wz - uz * wy) + ExactInterval.Square(uz * wx - ux * wz) + ExactInterval.Square(ux * wy - uy * wx);
                 if (!(area2.Lo > 0)) return PolyhedralGeodesicStatus.DegenerateTriangles;
             }
-            AxisAlignedBox3d bounds = Mesh.CachedBounds;
             extent = Down(Math.Max(bounds.Max.x - bounds.Min.x, Math.Max(bounds.Max.y - bounds.Min.y, bounds.Max.z - bounds.Min.z)));
             cEps = 16 * Eps * extent; delta = 1e-12 * extent; xiCap = 1e-6 * extent;
             maxWindows = Math.Min(MaxWindows > 0 ? MaxWindows : 64L * Mesh.VertexCount, 1L << 30);   // window ids and the heap are int
             maxValence = 0;
             vx = new double[n]; vy = new double[n]; vz = new double[n];
-            foreach (int v in Mesh.VertexIndices()) { Vector3d p = Mesh.GetVertex(v); vx[v] = Down(p.x); vy[v] = Down(p.y); vz[v] = Down(p.z); maxValence = Math.Max(maxValence, Mesh.GetVtxEdgeCount(v)); }
+            foreach (int v in Mesh.VertexIndices()) { Vector3d p = InFrame(Mesh.GetVertex(v)); vx[v] = p.x; vy[v] = p.y; vz[v] = p.z; maxValence = Math.Max(maxValence, Mesh.GetVtxEdgeCount(v)); }
             int me = Mesh.MaxEdgeID;
             elen = new double[me];
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); elen[e] = Len(ev.a, ev.b); }
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); bool vanished = elen[e] == 0 && (vx[ev.a] != vx[ev.b] || vy[ev.a] != vy[ev.b] || vz[ev.a] != vz[ev.b]); if (vanished || (elen[e] > 0 && elen[e] < DisparityLimit)) return PolyhedralGeodesicStatus.DegenerateTriangles; }     // edge lengths more than 2^200 apart
             vrec = new VRec[n];
-            dist = new double[n]; xiV = new double[n]; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
+            dist = new double[n]; xiV = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
             for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
             var oracle = new ExactMeshGeodesicDistance(Mesh);
             flat = new bool[n];
@@ -193,6 +225,10 @@ namespace g3
                 }
             }
             head = new int[2 * me]; for (int i = 0; i < head.Length; ++i) head[i] = -1;
+            ungrouped = new byte[head.Length];
+            blockRoots = new int[head.Length];
+            for (int i = 0; i < blockRoots.Length; ++i) blockRoots[i] = -1;
+            blocks = new List<WindowBlock>();
             edgeA = new int[me]; edgeB = new int[me];
             sideOpp = new int[2 * me]; sideLeftE = new int[2 * me]; sideRightE = new int[2 * me];
             sideLeftS = new int[2 * me]; sideRightS = new int[2 * me];
@@ -222,7 +258,7 @@ namespace g3
             foreach (int s in src) { kind[s] = 1; root[s] = s; dist[s] = 0; vrec[s].Kind = 1; Push(~s, 0); }
             long pops = 0;
             while (hn > 0) {
-                if (Windows > maxWindows) return PolyhedralGeodesicStatus.WindowLimit;
+                if (Windows > maxWindows) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
                 if ((++pops & 1023) == 0 && CancelRequested != null && CancelRequested()) return PolyhedralGeodesicStatus.Cancelled;
                 int id = PopMin();
                 if (id < 0) { int v = ~id; if (dist[v] < emitted[v]) Emit(v); continue; }
@@ -231,6 +267,9 @@ namespace g3
                 int side = w.Side; w.Side = ~side;
                 Propagate(id, side);
             }
+            // (only after a complete run: the early returns above, WindowLimit and Cancelled, leave dead windows linked, which
+            // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
+            CompactWindowLists();
             for (int v = 0; v < n; ++v)
                 if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
             if (double.IsPositiveInfinity(MaxDistance)) {
@@ -247,6 +286,45 @@ namespace g3
             }
             return PolyhedralGeodesicStatus.Ok;
         }
+
+        // whether a candidate d with error xi can cover a vertex whose value is distV with error xiVv (A.11 point 7): by R the true distance is at most
+        // distV + xiVv, and a covering candidate has d - xi <= d(v); the factor keeps a covering one within the rounding of the two sums
+        internal static bool MayCover(double d, double xi, double distV, double xiVv) => !(d - xi > (distV + xiVv) * (1 + 4 * Eps));
+
+        // the largest xi any vertex was given in this run (A.11: a vertex's covering xi stays a bound of its distance after a lower value with a smaller xi replaces it)
+        double xiSeen;
+
+        // At WindowLimit: keep the distances that pass the keep test (GEODESICS.md A.11). K is the smallest key in the heap (a stale key of a cut or dead
+        // window is lower than its window's, which only keeps fewer), X the largest xi of a window or ever given to a vertex. A vertex whose
+        // dist + xiV + X lies below K, by the rounding factor of the keys, has the bounds of an Ok run: R bounds it from below, and coverage C
+        // has reached it, since the pending item where C would stop has a key of at most d(v) + X (+ its rounding) < K (C has a known gap, #2228).
+        void KeepFinalAtStop(int n)
+        {
+            double K = hkey[0], X = 0;      // (the heap is not empty: the run stops between steps of the loop while (hn > 0))
+            for (int i = 0; i < wcount; ++i) X = Math.Max(X, W(i).Xi);
+            if (RecordStopState) { StopWindowsXi = Up(X); StopXiSeen = Up(xiSeen); }
+            X = Math.Max(X, xiSeen);
+            if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); ReachedAtStop = new double[n]; XiAtStop = new double[n]; }
+            for (int v = 0; v < n; ++v) {
+                bool reached = Mesh.IsVertex(v) && dist[v] < double.PositiveInfinity;
+                // (beyond MaxDistance C does not hold, and a piece of a window cut by the trims can enter the heap with a key above it)
+                if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; }
+                if (reached && dist[v] <= maxDistU && IsFinalAtStop(dist[v], xiV[v], X, K)) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+            }
+        }
+        /// <summary> for the tests, with RecordStopState after WindowLimit (else NaN or null): the stop's K and X and every reached vertex's distance and xi, final or not (all scaled back like Distance) </summary>
+        internal bool RecordStopState { get; set; }
+        internal double StopKey { get; private set; }
+        internal double StopMaxXi { get; private set; }
+        internal double StopWindowsXi { get; private set; }
+        internal double StopXiSeen { get; private set; }
+        internal double[] ReachedAtStop { get; private set; }
+        internal double[] XiAtStop { get; private set; }
+
+        // the keep test of A.11: (d + xi + X) (1 + 8 Eps) < K. A key is the computed minimum of sigma + |x - S|, at most 4 Eps above the exact one
+        // (sigma, the length >= 0), and the computed sum d + xi + X is at most 2 Eps below the exact one; the factor's product rounds by 1 Eps
+        internal static bool IsFinalAtStop(double d, double xi, double X, double K) => (d + xi + X) * KeepFactor < K;
+        internal const double KeepFactor = 1 + 8 * Eps;
 
         // ------------------------------------------------------------------ geometry
 
@@ -335,6 +413,9 @@ namespace g3
 
         void SetDist(int v, double d, int rootSource, double xi, byte how = 0, int e = -1, int side = -1, int origin = -1, double ox = 0, double oy = 0)
         {
+            // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R;
+            // the factor keeps a covering candidate within the rounding of the two sums)
+            if (xi > xiSeen && MayCover(d, xi, dist[v], xiV[v])) xiSeen = xi;
             if (d < dist[v] || (d == dist[v] && rootSource >= 0 && rootSource < root[v])) {
                 bool lower = d < dist[v];
                 dist[v] = d; root[v] = rootSource; xiV[v] = xi;
@@ -434,54 +515,250 @@ namespace g3
                 TrimByVertex(in win, segs, sideCx[side], sideCy[side], sideOpp[side], margin);
                 segs.RemoveAll(t => !(t.r > t.l)); if (segs.Count == 0) return;
             }
-            int prev = -1, cur = head[side];
-            while (cur >= 0) {
-                int nx = Next(cur);
-                ref Window b = ref W(cur);
-                if (!(b.B1 > b.B0)) { if (prev < 0) head[side] = nx; else SetNext(prev, nx); cur = nx; continue; }   // unlink the dead
-                double segL = segs[0].l, segR = segs[segs.Count - 1].r;
-                if (b.B1 < segL || b.B0 > segR) { prev = cur; cur = nx; continue; }
-                // merging (A.7): one origin, nearly the same position and sigma, pending partner, touching intervals
-                if (b.Origin == win.Origin && b.Side >= 0) {
-                    double dp = Hyp(b.Sx - win.Sx, b.Sy - win.Sy), ds = Math.Abs(b.Sigma - win.Sigma);
-                    double nxi = Math.Max(b.Xi, win.Xi + dp + ds);
-                    if (dp <= delta && ds <= delta && nxi <= xiCap) {
-                        var keep = segB; keep.Clear(); bool merged = false;
-                        foreach (var sg in segs) {
-                            if (sg.l <= b.B1 && sg.r >= b.B0) { b.B0 = Math.Min(b.B0, sg.l); b.B1 = Math.Max(b.B1, sg.r); merged = true; }
-                            else keep.Add(sg);
-                        }
-                        if (merged) {
-                            ++Merges; b.Xi = nxi; b.E = Math.Max(b.E, win.E) + dp / Math.Max(Math.Abs(b.Sy), cEps); b.P = Math.Max(b.P, win.P + dp);
-                            Push(cur, LowerKey(b));
-                            RecordEnds(ref b, e, side);
-                        }
-                        segB = segs; segA = keep; segs = keep; if (segs.Count == 0) return;
-                        prev = cur; cur = nx; continue;
-                    }
+            if (UseFullWindowScan) {
+                for (int cur = head[side]; cur >= 0; cur = Next(cur)) {
+                    ScanWindow(cur, in win, ref segs, margin);
+                    if (segs.Count == 0) return;
                 }
-                // w certainly worse than b over a piece: drop it (the margins make a near tie stay)
-                {
-                    var rem = remM; rem.Clear();
-                    foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in win, in b, l, r, rem, xiM + b.Xi + margin); }
-                    if (rem.Count > 0) { var res = segB; Minus(segs, rem, res); segB = segs; segA = res; segs = res; if (segs.Count == 0) return; }
+            } else {
+                // (the check sees the state the previous scans of this side left, merges that emptied segs included)
+                if (CheckBlockBoundsForTests)
+                    for (int block = blockRoots[side]; block >= 0; block = blocks[block].Next)
+                        if (!BlockBoundsHold(block)) ++BlockBoundViolations;
+                int cur = head[side];
+                for (int i = 0; i < ungrouped[side]; ++i) {
+                    ScanWindow(cur, in win, ref segs, margin);
+                    if (segs.Count == 0) return;
+                    cur = Next(cur);
                 }
-                // b certainly worse than w over a piece: cut b's ends (a piece in the middle of b stays: splitting b makes more windows than it saves)
-                {
-                    var rb = remM; rb.Clear();
-                    foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in b, in win, l, r, rb, xiM + b.Xi + margin); }
-                    if (rb.Count > 0) { CutEnds(rb, b.B0, b.B1, out double lo, out double hi); b.B0 = lo; b.B1 = hi; }
+                for (int block = blockRoots[side]; block >= 0; block = blocks[block].Next) {
+                    ScanBlock(block, in win, ref segs, margin);
+                    if (segs.Count == 0) return;
                 }
-                prev = cur; cur = nx;
             }
             for (int si = 0; si < segs.Count; ++si) {
                 var sg = segs[si];
                 var c = win; c.B0 = sg.l; c.B1 = sg.r;
                 int id = NewWindow(c);
                 SetNext(id, head[side]); head[side] = id;
+                if (++ungrouped[side] == WindowsPerBlock) AddBlock(side);
                 RecordEnds(ref W(id), e, side);
                 Push(id, LowerKey(W(id)));
             }
+        }
+
+        // Returns whether the stored interval or its error changed.
+        bool ScanWindow(int cur, in Window win, ref List<(double l, double r)> segs, double margin)
+        {
+            ++WindowVisits;
+            int side = win.Side, e = side >> 1;
+            double xiM = win.Xi;
+            ref Window b = ref W(cur);
+            if (!(b.B1 > b.B0)) return false;
+            double segL = segs[0].l, segR = segs[segs.Count - 1].r;
+            if (b.B1 < segL || b.B0 > segR) return false;
+            // merging (A.7): one origin, nearly the same position and sigma, pending partner, touching intervals
+            if (b.Origin == win.Origin && b.Side >= 0) {
+                double dp = Hyp(b.Sx - win.Sx, b.Sy - win.Sy), ds = Math.Abs(b.Sigma - win.Sigma);
+                double nxi = Math.Max(b.Xi, win.Xi + dp + ds);
+                if (dp <= delta && ds <= delta && nxi <= xiCap) {
+                    var keep = segB; keep.Clear(); bool merged = false;
+                    foreach (var sg in segs) {
+                        if (sg.l <= b.B1 && sg.r >= b.B0) { b.B0 = Math.Min(b.B0, sg.l); b.B1 = Math.Max(b.B1, sg.r); merged = true; }
+                        else keep.Add(sg);
+                    }
+                    if (merged) {
+                        ++Merges; b.Xi = nxi; b.E = Math.Max(b.E, win.E) + dp / Math.Max(Math.Abs(b.Sy), cEps); b.P = Math.Max(b.P, win.P + dp);
+                        Push(cur, LowerKey(b));
+                        RecordEnds(ref b, e, side);
+                    }
+                    segB = segs; segA = keep; segs = keep;
+                    return merged;
+                }
+            }
+            // w certainly worse than b over a piece: drop it (the margins make a near tie stay)
+            {
+                var rem = remM; rem.Clear();
+                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in win, in b, l, r, rem, xiM + b.Xi + margin); }
+                if (rem.Count > 0) { var res = segB; Minus(segs, rem, res); segB = segs; segA = res; segs = res; if (segs.Count == 0) return false; }
+            }
+            // b certainly worse than w over a piece: cut b's ends (a piece in the middle of b stays: splitting b makes more windows than it saves)
+            {
+                var rb = remM; rb.Clear();
+                foreach (var sg in segs) { double l = Math.Max(sg.l, b.B0), r = Math.Min(sg.r, b.B1); if (r > l) Dominated(in b, in win, l, r, rb, xiM + b.Xi + margin); }
+                if (rb.Count > 0) {
+                    CutEnds(rb, b.B0, b.B1, out double lo, out double hi);
+                    if (lo == b.B0 && hi == b.B1) return false;
+                    b.B0 = lo; b.B1 = hi;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // A forest of complete trees over successive groups of windows. Visit newer groups and children first
+        // to retain the insertion order of the edge-side list. Only the partial group needs a direct scan.
+        // Keep links stable while computing. A changed leaf is summarized again using its live windows.
+        struct WindowBlock
+        {
+            public int First, Newer, Older, Next, Size;
+            public double L, R, SxMin, SxMax, AbsSyMin, AbsSyMax, SigmaMin, SigmaMax, MinXi;
+
+            public WindowBlock(int first)
+            {
+                this = default;
+                First = first; Newer = Older = Next = -1; Size = 1;
+                ResetBounds();
+            }
+
+            public void ResetBounds()
+            {
+                L = SxMin = AbsSyMin = SigmaMin = MinXi = double.PositiveInfinity;
+                R = SxMax = AbsSyMax = SigmaMax = double.NegativeInfinity;
+            }
+
+            public void Include(in Window window)
+            {
+                L = Math.Min(L, window.B0); R = Math.Max(R, window.B1);
+                SxMin = Math.Min(SxMin, window.Sx); SxMax = Math.Max(SxMax, window.Sx);
+                double y = Math.Abs(window.Sy);
+                AbsSyMin = Math.Min(AbsSyMin, y); AbsSyMax = Math.Max(AbsSyMax, y);
+                SigmaMin = Math.Min(SigmaMin, window.Sigma); SigmaMax = Math.Max(SigmaMax, window.Sigma);
+                MinXi = Math.Min(MinXi, window.Xi);
+            }
+
+            public void Include(in WindowBlock block)
+            {
+                L = Math.Min(L, block.L); R = Math.Max(R, block.R);
+                SxMin = Math.Min(SxMin, block.SxMin); SxMax = Math.Max(SxMax, block.SxMax);
+                AbsSyMin = Math.Min(AbsSyMin, block.AbsSyMin); AbsSyMax = Math.Max(AbsSyMax, block.AbsSyMax);
+                SigmaMin = Math.Min(SigmaMin, block.SigmaMin); SigmaMax = Math.Max(SigmaMax, block.SigmaMax);
+                MinXi = Math.Min(MinXi, block.MinXi);
+            }
+        }
+
+        void AddBlock(int side)
+        {
+            ungrouped[side] = 0;
+            var block = new WindowBlock(head[side]) { Next = blockRoots[side] };
+            RebuildLeaf(ref block);
+            while (block.Next >= 0 && blocks[block.Next].Size == block.Size) {
+                int newer = blocks.Count, older = block.Next;
+                blocks.Add(block);
+                WindowBlock old = blocks[older];
+                block.First = -1; block.Newer = newer; block.Older = older; block.Next = old.Next;
+                block.Size *= 2;
+                block.Include(in old);
+            }
+            blockRoots[side] = blocks.Count;
+            blocks.Add(block);
+        }
+
+        bool ScanBlock(int id, in Window win, ref List<(double l, double r)> segs, double margin)
+        {
+            ++WindowVisits;
+            WindowBlock block = blocks[id];
+            double l = Math.Max(block.L, segs[0].l), r = Math.Min(block.R, segs[segs.Count - 1].r);
+            if (r < l) return false;
+            // Merge requires both Xi values to be at most xiCap. Dominance has its own check below.
+            if (Math.Max(win.Xi, block.MinXi) > xiCap && NeitherDominates(in win, in block, l, r, margin))
+                return false;
+            bool changed = false;
+            if (block.First >= 0) {
+                int cur = block.First;
+                for (int i = 0; i < WindowsPerBlock && segs.Count > 0; ++i) {
+                    changed |= ScanWindow(cur, in win, ref segs, margin);
+                    cur = Next(cur);
+                }
+                if (changed) RebuildLeaf(ref block);
+            } else {
+                changed = ScanBlock(block.Newer, in win, ref segs, margin);
+                if (segs.Count > 0) changed |= ScanBlock(block.Older, in win, ref segs, margin);
+                if (changed) {
+                    block.ResetBounds();
+                    block.Include(blocks[block.Newer]);
+                    block.Include(blocks[block.Older]);
+                }
+            }
+            if (changed) blocks[id] = block;
+            return changed;
+        }
+
+        // for the tests: before each scan of an indexed side, check that every block summary still encloses its live windows
+        // (a merge widens a window, so a leaf whose member changed must be summarized again)
+        internal bool CheckBlockBoundsForTests { get; set; }
+        internal int BlockBoundViolations { get; private set; }
+
+        bool BlockBoundsHold(int id)
+        {
+            WindowBlock block = blocks[id];
+            if (block.First < 0) {
+                WindowBlock newer = blocks[block.Newer], older = blocks[block.Older];
+                return BlockBoundsHold(block.Newer) && BlockBoundsHold(block.Older) && Encloses(in block, in newer) && Encloses(in block, in older);
+            }
+            int cur = block.First;
+            for (int i = 0; i < WindowsPerBlock; ++i) {
+                ref Window w = ref W(cur);
+                if (w.B1 > w.B0 && !(block.L <= w.B0 && block.R >= w.B1 && block.SxMin <= w.Sx && block.SxMax >= w.Sx
+                    && block.AbsSyMin <= Math.Abs(w.Sy) && block.AbsSyMax >= Math.Abs(w.Sy)
+                    && block.SigmaMin <= w.Sigma && block.SigmaMax >= w.Sigma && block.MinXi <= w.Xi))
+                    return false;
+                cur = Next(cur);
+            }
+            return true;
+        }
+
+        static bool Encloses(in WindowBlock outer, in WindowBlock inner) =>
+            !(inner.R >= inner.L) || (outer.L <= inner.L && outer.R >= inner.R && outer.SxMin <= inner.SxMin && outer.SxMax >= inner.SxMax
+            && outer.AbsSyMin <= inner.AbsSyMin && outer.AbsSyMax >= inner.AbsSyMax && outer.SigmaMin <= inner.SigmaMin
+            && outer.SigmaMax >= inner.SigmaMax && outer.MinXi <= inner.MinXi);
+
+        void RebuildLeaf(ref WindowBlock block)
+        {
+            block.ResetBounds();
+            int cur = block.First;
+            for (int i = 0; i < WindowsPerBlock; ++i) {
+                ref Window w = ref W(cur);
+                if (w.B1 > w.B0) block.Include(in w);
+                cur = Next(cur);
+            }
+        }
+
+        // Point tracing uses these same lists after a successful Compute.
+        void CompactWindowLists()
+        {
+            for (int side = 0; side < head.Length; ++side) {
+                int prev = -1;
+                for (int cur = head[side]; cur >= 0; cur = Next(cur)) {
+                    ref Window w = ref W(cur);
+                    if (w.B1 > w.B0) { prev = cur; continue; }
+                    if (prev < 0) head[side] = Next(cur);
+                    else SetNext(prev, Next(cur));
+                }
+            }
+        }
+
+        static bool NeitherDominates(in Window win, in WindowBlock block, double l, double r, double margin)
+        {
+            // These are FMin/FMax bounds for every member on its overlap with [l, r]. The same
+            // rounded operations as FMin/FMax are monotone in absolute offsets, sigma and the margin.
+            // When both inequalities hold, each of the original Dominated calls would exit at its first check.
+            double near = Math.Max(0, Math.Max(l - block.SxMax, block.SxMin - r));
+            double far = Math.Max(Math.Abs(l - block.SxMax), Math.Abs(r - block.SxMin));
+            double low = block.SigmaMin + Hyp(near, block.AbsSyMin);
+            double high = block.SigmaMax + Hyp(far, block.AbsSyMax);
+            double m = win.Xi + block.MinXi + margin;
+            return FMax(in win, l, r) <= low + m && high <= FMin(in win, l, r) + m;
+        }
+
+        /// <summary> for the tests: whether the block skip of the windows <paramref name="members"/> (Sx, Sy, Sigma, Xi, B0, B1) against the window
+        /// (sx, sy, sigma, xi) on [l, r] holds (NeitherDominates); a skip is sound when no member and the window dominate each other anywhere </summary>
+        internal static bool NeitherDominatesForTests(double sx, double sy, double sigma, double xi, (double sx, double sy, double sigma, double xi, double b0, double b1)[] members, double l, double r, double margin)
+        {
+            var win = new Window { Sx = sx, Sy = sy, Sigma = sigma, Xi = xi };
+            var block = new WindowBlock(-1);
+            foreach (var mb in members) block.Include(new Window { Sx = mb.sx, Sy = mb.sy, Sigma = mb.sigma, Xi = mb.xi, B0 = mb.b0, B1 = mb.b1 });
+            return NeitherDominates(in win, in block, Math.Max(l, block.L), Math.Min(r, block.R), margin);
         }
 
         // a vertex with a known distance reaches every point of [l, r] more cheaply than w (by the margins: the errors of w and of the vertex)
@@ -653,7 +930,7 @@ namespace g3
             if (!collapse && h <= w.Xi + 8 * cEps && h + 2 * Pc <= PinSlack * cEps && double.IsPositiveInfinity(maxDistU)) {
                 int q = csx <= 0 ? edgeA[e2] : (csx >= len ? edgeB[e2] : -1);
                 // (and w reaches q: the proof needs q's recorded distance sigma + |Sq|, which a q outside w's clip does not have from w)
-                double tq = (q == pv) ? (left ? 0 : xc) : (left ? xc : L), Etq = EP(w, tq, L);
+                double tq = CollapseEndParameter(q, pv, left, xc, L), Etq = EP(w, tq, L);
                 collapse = q >= 0 && kind[q] == 1 && tq >= t0 - Etq && tq <= t1 + Etq;
             }
             double u0, u1, errU;
@@ -768,6 +1045,11 @@ namespace g3
             double nA = Math.Abs(Ax) + Math.Abs(Ay), nB = Math.Abs(Bx) + Math.Abs(By);
             return Math.Max(4 * cEps, DirectionError(nA, nB, len) * (Math.Abs(rx) + Math.Abs(ry)) + 24 * Eps * (Math.Abs(sx) + Math.Abs(sy) + nA + nB));
         }
+
+        // the parameter on the parent edge (0 .. L) of an end q of the child's edge, for rule 4' (GEODESICS.md A.7): the proof needs q's recorded
+        // distance, so the window must reach q, and its clip is tested at q's parameter. The left child runs from va (the parent's 0, pv) to c (xc),
+        // the right child from c (xc, pv) to vb (L). Mapping va to xc would let a window that reaches c but not va collapse at va (#2093 review)
+        internal static double CollapseEndParameter(int q, int pv, bool left, double xc, double L) => (q == pv) ? (left ? 0 : xc) : (left ? xc : L);
 
         // the error of the child's unit direction (B - A) / len against the true one (GEODESICS.md A.10 (2)): its own rounding 3 Eps, and the
         // turn of the placed ends, Delta' = 18 Eps (|A|_1 + |B|_1), by Dunkl-Williams (exact, so also for an edge as short as its placement

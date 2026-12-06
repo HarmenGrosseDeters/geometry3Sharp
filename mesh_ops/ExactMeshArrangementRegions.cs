@@ -273,6 +273,7 @@ namespace g3
             public int Mesh;
             public int PlaneIdx;
             public int Root;
+            public int PlaneMeshTriCount;
             public List<int> Triangles;
             public AxisAlignedBox3d Box;
         }
@@ -535,6 +536,473 @@ namespace g3
             public AxisAlignedBox3d Box;
         }
 
+        static PlaneMeshEntry find_plane_mesh(List<PlaneMeshEntry> entries, int mesh)
+        {
+            int lo = 0, hi = entries.Count - 1;
+            while (lo <= hi) {
+                int mid = lo + ((hi - lo) >> 1);
+                int cm = entries[mid].Mesh;
+                if (cm == mesh) return entries[mid];
+                if (cm < mesh) lo = mid + 1;
+                else hi = mid - 1;
+            }
+            return null;
+        }
+
+        readonly struct CertEntryJob
+        {
+            public readonly int Plane;
+            public readonly PlaneMeshEntry Entry;
+            public readonly bool SingleOnPlane;
+
+            public CertEntryJob(int plane, PlaneMeshEntry entry, bool singleOnPlane)
+            {
+                Plane = plane;
+                Entry = entry;
+                SingleOnPlane = singleOnPlane;
+            }
+        }
+
+        struct CertEntryResult
+        {
+            public bool Embedded;
+            public bool Isolated;
+            public CoplanarRegionIndex Index;
+        }
+
+        sealed class WalkChunkResult
+        {
+            public List<long> Pairs;
+            public List<Index2i> Cuts;
+            public List<Index2i> ExtraPts;
+            public int Self;
+            public int ExtraInter;
+        }
+
+        sealed class PlanePlaneWorkerScratch
+        {
+            public readonly CoplanarWalkScratch WalkA = new CoplanarWalkScratch();
+            public readonly CoplanarWalkScratch WalkB = new CoplanarWalkScratch();
+            public readonly List<int> ActiveA = new List<int>(8);
+            public readonly List<int> ActiveB = new List<int>(8);
+            public readonly List<LineSweepEvent> EvList = new List<LineSweepEvent>(32);
+            public LineSweepEvent[] EvArr;
+            public LineSweepEvent[] EvBuf;
+        }
+
+        int stage5ParallelDispatches;
+        internal int Stage5ParallelDispatches { get { return UsedLinearCoplanarPairs ? stage5ParallelDispatches : 0; } }
+        /// <summary>
+        /// Maximum product of plane-mesh triangle counts for non-coplanar Proxy-vs-Proxy pairs to expand directly
+        /// into leaf pairs via handle_pair instead of scheduling a WalkSegmentInto plane-plane walk (0 disables expansion).
+        /// </summary>
+        internal int SmallProxyPairExpand = 512;
+        int smallProxyPairsExpanded;
+        internal int SmallProxyPairsExpanded { get { return UsedLinearCoplanarPairs ? smallProxyPairsExpanded : 0; } }
+        /// <summary>Sorted non-coplanar cut-triangle lists per active plane (populated only when KeepCandidatePairs is true).</summary>
+        internal int[][] ActivePlaneCutLists;
+
+        void certify_plane_entries_parallel(
+            List<CertEntryJob> jobs,
+            CertEntryResult[] results,
+            CoplanarPlaneRef[] planeRefs,
+            List<AxisAlignedBox3d>[] boxes,
+            int[] localIdx,
+            bool[] meshHasNeighbor,
+            int[] meshActiveTris,
+            int[] compParent,
+            int[] compSize,
+            bool[] isProxied)
+        {
+            void run_one(int j)
+            {
+                CertEntryJob job = jobs[j];
+                PlaneMeshEntry entry = job.Entry;
+                int m = entry.Mesh;
+                List<int> tris = entry.Tris;
+                AxisAlignedBox3d pbox = AxisAlignedBox3d.Empty;
+                for (int i = 0; i < tris.Count; ++i)
+                    pbox.Contain(boxes[m][localIdx[tris[i]]]);
+                entry.Box = pbox;
+
+                CoplanarEmbeddingResult emb = ExactMeshCoplanarPlane.CertifyEmbedding(this, planeRefs[job.Plane], tris, PreserveTriangleGroups);
+                if (emb.IsEmbedded == false)
+                    return;
+
+                // An isolated single-plane mesh alone on plane p with a certified planar embedding has zero
+                // self-intersections (Theorem E1), zero triangles off plane p, zero overlapping other meshes,
+                // and plane p can never become active -> no 2D index or proxy needed.
+                if (job.SingleOnPlane && meshHasNeighbor[m] == false && tris.Count == meshActiveTris[m]) {
+                    results[j] = new CertEntryResult { Embedded = true, Isolated = true };
+                    return;
+                }
+
+                for (int i = 0; i < tris.Count; ++i) {
+                    int ti = tris[i];
+                    if (compSize[compParent[ti]] >= LinearProxyMinSize)
+                        isProxied[ti] = true;
+                }
+                CoplanarRegionIndex idx = CoplanarRegionIndex.TryBuild(this, emb, isProxied);
+                // Defensive fallback: TryBuild returns null only if all CoplanarTrapMap.DefaultMaxSeedAttempts (4) randomized Seidel DAG attempts exceed the depth cap.
+                if (idx == null) {
+                    for (int i = 0; i < tris.Count; ++i)
+                        isProxied[tris[i]] = false;
+                    return;
+                }
+                results[j] = new CertEntryResult { Embedded = true, Isolated = false, Index = idx };
+            }
+
+            if (jobs.Count >= 4) {
+                stage5ParallelDispatches++;
+                gParallel.ForRange(jobs.Count, run_one);
+            } else {
+                for (int j = 0; j < jobs.Count; ++j)
+                    run_one(j);
+            }
+        }
+
+        WalkChunkResult[] run_tri_plane_walks_parallel(
+            List<TriPlaneKey> walkTriPlane,
+            CoplanarPlaneRef[] planeRefs,
+            List<PlaneMeshEntry>[] planeEntries,
+            List<AxisAlignedBox3d>[] boxes,
+            int[] localIdx,
+            int[] triPlane,
+            bool[] isProxied)
+        {
+            const int ChunkSize = 16;
+            int n = walkTriPlane.Count;
+            int nChunks = (n + ChunkSize - 1) / ChunkSize;
+            var chunkResults = new WalkChunkResult[nChunks];
+
+            void run_chunk(int c, CoplanarWalkScratch walkScratch)
+            {
+                int start = c * ChunkSize;
+                int end = start + ChunkSize;
+                if (end > n) end = n;
+                List<long> localPairs = null;
+                List<Index2i> localCuts = null;
+                List<Index2i> localExtraPts = null;
+                int localSelf = 0, localExtraInter = 0;
+
+                for (int i = start; i < end; ++i) {
+                    TriPlaneKey k = walkTriPlane[i];
+                    int wi = k.Tri, ma = k.Mesh, pIdx = k.Plane;
+                    InputTriangle W = Triangles[wi];
+                    bool sameMesh = W.Mesh == ma;
+                    CoplanarPlaneRef pr = planeRefs[pIdx];
+                    InputTriangle refT = pr.RefTri;
+                    Vector3d r0 = input_vertex(refT, 0), r1 = input_vertex(refT, 1), r2 = input_vertex(refT, 2);
+                    int[] sW = {
+                        ExactPredicates.Orient3d(r0, r1, r2, input_vertex(W, 0)),
+                        ExactPredicates.Orient3d(r0, r1, r2, input_vertex(W, 1)),
+                        ExactPredicates.Orient3d(r0, r1, r2, input_vertex(W, 2))
+                    };
+                    if ((sW[0] > 0 && sW[1] > 0 && sW[2] > 0) || (sW[0] < 0 && sW[1] < 0 && sW[2] < 0))
+                        continue;
+                    List<int> pts = plane_points(W, sW, 4 * pr.RefTriIndex);
+                    int pa = pts[0], pb = pts.Count > 1 ? pts[pts.Count - 1] : pa;
+                    AxisAlignedBox3d boxW = boxes[W.Mesh][localIdx[wi]];
+                    find_plane_mesh(planeEntries[pIdx], ma).Index.WalkSegmentInto(pa, pb, in boxW, walkScratch, needVertexEvents: true);
+
+                    int wPlane = triPlane[wi];
+                    bool anyHitOnPlane = false;
+                    List<int> vis = walkScratch.VisitedList;
+                    for (int j = 0; j < vis.Count; ++j) {
+                        int ti = vis[j];
+                        if (isProxied[ti] == false)
+                            continue;
+                        if (sameMesh) {
+                            if (touch_only(Triangles[ti], W))
+                                continue;
+                            int lo = ti < wi ? ti : wi, hi = ti < wi ? wi : ti;
+                            (localPairs ?? (localPairs = new List<long>())).Add(((long)lo << 32) | (uint)hi);
+                            localSelf++;
+                            anyHitOnPlane = true;
+                            if (wPlane >= 0) (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(wPlane, ti));
+                        } else {
+                            (localPairs ?? (localPairs = new List<long>())).Add(ma < W.Mesh ? (((long)ti << 32) | (uint)wi) : (((long)wi << 32) | (uint)ti));
+                            anyHitOnPlane = true;
+                            if (wPlane >= 0) (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(wPlane, ti));
+                        }
+                    }
+                    if (anyHitOnPlane)
+                        (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pIdx, wi));
+
+                    List<CoplanarWalkVertexEvent> vevs = walkScratch.Events;
+                    for (int j = 0; j < vevs.Count; ++j) {
+                        CoplanarWalkVertexEvent ev = vevs[j];
+                        int nCornerOnly = ev.DegreeProxied - ev.VisitedProxied;
+                        if (nCornerOnly <= 0)
+                            continue;
+                        int v = ev.Vertex;
+                        bool isCornerOfW = has_corner(W, v);
+                        if (sameMesh) {
+                            if (isCornerOfW == false) {
+                                localSelf += nCornerOnly;
+                                localExtraInter += nCornerOnly;
+                                (localExtraPts ?? (localExtraPts = new List<Index2i>())).Add(new Index2i(wi, v));
+                                (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pIdx, wi));
+                            }
+                        } else {
+                            localExtraInter += nCornerOnly;
+                            if (isCornerOfW == false)
+                                (localExtraPts ?? (localExtraPts = new List<Index2i>())).Add(new Index2i(wi, v));
+                            (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pIdx, wi));
+                        }
+                    }
+                }
+                // Allocation-only elision: an empty chunk merges as a no-op (localSelf and localExtraInter imply Pairs or Cuts).
+                // Stryker disable once Statement
+                if (localPairs != null || localCuts != null || localExtraPts != null) {
+                    chunkResults[c] = new WalkChunkResult {
+                        Pairs = localPairs,
+                        Cuts = localCuts,
+                        ExtraPts = localExtraPts,
+                        Self = localSelf,
+                        ExtraInter = localExtraInter
+                    };
+                }
+            }
+
+            if (nChunks > 1) {
+                stage5ParallelDispatches++;
+                gParallel.ForRange(nChunks, () => new CoplanarWalkScratch(), run_chunk);
+            } else {
+                run_chunk(0, new CoplanarWalkScratch());
+            }
+            return chunkResults;
+        }
+
+        WalkChunkResult[] run_plane_plane_walks_parallel(
+            List<PlanePlaneTask> walkPlanePlane,
+            CoplanarPlaneRef[] planeRefs,
+            List<PlaneMeshEntry>[] planeEntries,
+            bool[] isProxied)
+        {
+            const int ChunkSize = 16;
+            int n = walkPlanePlane.Count;
+            int nChunks = (n + ChunkSize - 1) / ChunkSize;
+            var chunkResults = new WalkChunkResult[nChunks];
+
+            void run_chunk(int c, PlanePlaneWorkerScratch ws)
+            {
+                int start = c * ChunkSize;
+                int end = start + ChunkSize;
+                if (end > n) end = n;
+                List<long> localPairs = null;
+                List<Index2i> localCuts = null;
+                List<Index2i> localExtraPts = null;
+                int localSelf = 0, localExtraInter = 0;
+                List<int> activeA = ws.ActiveA, activeB = ws.ActiveB;
+                List<LineSweepEvent> evList = ws.EvList;
+
+                for (int i = start; i < end; ++i) {
+                    PlanePlaneTask task = walkPlanePlane[i];
+                    int ma = task.Key.MeshA, pAIdx = task.Key.PlaneA, mb = task.Key.MeshB, pBIdx = task.Key.PlaneB;
+                    bool sameMesh = ma == mb;
+                    CoplanarPlaneRef prA = planeRefs[pAIdx], prB = planeRefs[pBIdx];
+                    Plane pA = prA.RefTri.P, pB = prB.RefTri.P;
+                    var d = new Direction(pA.B * pB.C - pA.C * pB.B, pA.C * pB.A - pA.A * pB.C, pA.A * pB.B - pA.B * pB.A);
+                    if (d.X.IsZero && d.Y.IsZero && d.Z.IsZero)
+                        continue;
+                    int segA, segB;
+                    if (clip_line_to_box(in pA, in pB, in d, in task.QueryBox, out segA, out segB) == false)
+                        continue;
+
+                    find_plane_mesh(planeEntries[pAIdx], ma).Index.WalkSegmentInto(segA, segB, in task.QueryBox, ws.WalkA, needVertexEvents: true);
+                    find_plane_mesh(planeEntries[pBIdx], mb).Index.WalkSegmentInto(segA, segB, in task.QueryBox, ws.WalkB, needVertexEvents: true);
+                    List<int> visA = ws.WalkA.VisitedList, visB = ws.WalkB.VisitedList;
+                    List<CoplanarWalkVertexEvent> evA = ws.WalkA.Events, evB = ws.WalkB.Events;
+                    if ((visA.Count == 0 && evA.Count == 0)
+                        || (visB.Count == 0 && evB.Count == 0))
+                        continue;
+
+                    evList.Clear();
+                    InputTriangle refA = prA.RefTri, refB = prB.RefTri;
+                    Vector3d a0 = input_vertex(refA, 0), a1 = input_vertex(refA, 1), a2 = input_vertex(refA, 2);
+                    Vector3d b0 = input_vertex(refB, 0), b1 = input_vertex(refB, 1), b2 = input_vertex(refB, 2);
+
+                    for (int j = 0; j < visA.Count; ++j) {
+                        int ti = visA[j];
+                        if (isProxied[ti] == false)
+                            continue;
+                        InputTriangle T = Triangles[ti];
+                        int[] sT = {
+                            ExactPredicates.Orient3d(b0, b1, b2, input_vertex(T, 0)),
+                            ExactPredicates.Orient3d(b0, b1, b2, input_vertex(T, 1)),
+                            ExactPredicates.Orient3d(b0, b1, b2, input_vertex(T, 2))
+                        };
+                        List<int> pts = plane_points(T, sT, 4 * prB.RefTriIndex);
+                        int lo, hi;
+                        min_max(pts, in d, out lo, out hi);
+                        evList.Add(new LineSweepEvent { PointId = lo, Kind = 0, Index = ti });
+                        evList.Add(new LineSweepEvent { PointId = hi, Kind = 4, Index = ti });
+                    }
+                    for (int j = 0; j < visB.Count; ++j) {
+                        int ui = visB[j];
+                        if (isProxied[ui] == false)
+                            continue;
+                        InputTriangle U = Triangles[ui];
+                        int[] sU = {
+                            ExactPredicates.Orient3d(a0, a1, a2, input_vertex(U, 0)),
+                            ExactPredicates.Orient3d(a0, a1, a2, input_vertex(U, 1)),
+                            ExactPredicates.Orient3d(a0, a1, a2, input_vertex(U, 2))
+                        };
+                        List<int> pts = plane_points(U, sU, 4 * prA.RefTriIndex);
+                        int lo, hi;
+                        min_max(pts, in d, out lo, out hi);
+                        evList.Add(new LineSweepEvent { PointId = lo, Kind = 1, Index = ui });
+                        evList.Add(new LineSweepEvent { PointId = hi, Kind = 5, Index = ui });
+                    }
+                    for (int j = 0; j < evA.Count; ++j) {
+                        CoplanarWalkVertexEvent ev = evA[j];
+                        int cA = ev.DegreeProxied - ev.VisitedProxied;
+                        if (cA > 0)
+                            evList.Add(new LineSweepEvent { PointId = ev.Vertex, Kind = 2, Index = cA });
+                    }
+                    for (int j = 0; j < evB.Count; ++j) {
+                        CoplanarWalkVertexEvent ev = evB[j];
+                        int cB = ev.DegreeProxied - ev.VisitedProxied;
+                        if (cB > 0)
+                            evList.Add(new LineSweepEvent { PointId = ev.Vertex, Kind = 3, Index = cB });
+                    }
+
+                    int evCount = evList.Count;
+                    if (evCount < 2)
+                        continue;
+                    if (ws.EvArr == null || ws.EvArr.Length < evCount) {
+                        int cap = Math.Max(evCount, ws.EvArr == null ? 32 : ws.EvArr.Length * 2);
+                        ws.EvArr = new LineSweepEvent[cap];
+                        ws.EvBuf = new LineSweepEvent[cap];
+                    }
+                    LineSweepEvent[] evArr = ws.EvArr;
+                    for (int j = 0; j < evCount; ++j)
+                        evArr[j] = evList[j];
+                    merge_sort_line_events(evArr, ws.EvBuf, 0, evCount, in d);
+
+                    activeA.Clear();
+                    activeB.Clear();
+                    int lastPointA = -1, lastCountA = 0;
+
+                    for (int j = 0; j < evCount; ++j) {
+                        LineSweepEvent ev = evArr[j];
+                        switch (ev.Kind) {
+                            case 0: {
+                                int ti = ev.Index;
+                                for (int b = 0; b < activeB.Count; ++b) {
+                                    int ui = activeB[b];
+                                    if (sameMesh) {
+                                        if (touch_only(Triangles[ti], Triangles[ui]))
+                                            continue;
+                                        int lo = ti < ui ? ti : ui, hi = ti < ui ? ui : ti;
+                                        (localPairs ?? (localPairs = new List<long>())).Add(((long)lo << 32) | (uint)hi);
+                                        localSelf++;
+                                    } else {
+                                        (localPairs ?? (localPairs = new List<long>())).Add(((long)ti << 32) | (uint)ui);
+                                    }
+                                    (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pAIdx, ui));
+                                    localCuts.Add(new Index2i(pBIdx, ti));
+                                }
+                                activeA.Add(ti);
+                                break;
+                            }
+                            case 1: {
+                                int ui = ev.Index;
+                                for (int a = 0; a < activeA.Count; ++a) {
+                                    int ti = activeA[a];
+                                    if (sameMesh) {
+                                        if (touch_only(Triangles[ti], Triangles[ui]))
+                                            continue;
+                                        int lo = ti < ui ? ti : ui, hi = ti < ui ? ui : ti;
+                                        (localPairs ?? (localPairs = new List<long>())).Add(((long)lo << 32) | (uint)hi);
+                                        localSelf++;
+                                    } else {
+                                        (localPairs ?? (localPairs = new List<long>())).Add(((long)ti << 32) | (uint)ui);
+                                    }
+                                    (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pAIdx, ui));
+                                    localCuts.Add(new Index2i(pBIdx, ti));
+                                }
+                                activeB.Add(ui);
+                                break;
+                            }
+                            case 2: {
+                                int vA = ev.PointId, cA = ev.Index;
+                                lastPointA = vA;
+                                lastCountA = cA;
+                                for (int b = 0; b < activeB.Count; ++b) {
+                                    int ui = activeB[b];
+                                    bool isCornerOfU = has_corner(Triangles[ui], vA);
+                                    if (sameMesh) {
+                                        if (isCornerOfU == false) {
+                                            localSelf += cA;
+                                            localExtraInter += cA;
+                                            (localExtraPts ?? (localExtraPts = new List<Index2i>())).Add(new Index2i(ui, vA));
+                                            (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pAIdx, ui));
+                                        }
+                                    } else {
+                                        localExtraInter += cA;
+                                        if (isCornerOfU == false)
+                                            (localExtraPts ?? (localExtraPts = new List<Index2i>())).Add(new Index2i(ui, vA));
+                                        (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pAIdx, ui));
+                                    }
+                                }
+                                break;
+                            }
+                            case 3: {
+                                int vB = ev.PointId, cB = ev.Index;
+                                for (int a = 0; a < activeA.Count; ++a) {
+                                    int ti = activeA[a];
+                                    bool isCornerOfT = has_corner(Triangles[ti], vB);
+                                    if (sameMesh) {
+                                        if (isCornerOfT == false) {
+                                            localSelf += cB;
+                                            localExtraInter += cB;
+                                            (localExtraPts ?? (localExtraPts = new List<Index2i>())).Add(new Index2i(ti, vB));
+                                            (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pBIdx, ti));
+                                        }
+                                    } else {
+                                        localExtraInter += cB;
+                                        if (isCornerOfT == false)
+                                            (localExtraPts ?? (localExtraPts = new List<Index2i>())).Add(new Index2i(ti, vB));
+                                        (localCuts ?? (localCuts = new List<Index2i>())).Add(new Index2i(pBIdx, ti));
+                                    }
+                                }
+                                if (lastCountA > 0 && compare_along(in d, lastPointA, vB) == 0 && sameMesh == false)
+                                    localExtraInter += lastCountA * cB;
+                                break;
+                            }
+                            case 4:
+                                activeA.Remove(ev.Index);
+                                break;
+                            case 5:
+                                activeB.Remove(ev.Index);
+                                break;
+                        }
+                    }
+                }
+                // Allocation-only elision: an empty chunk merges as a no-op (localSelf implies Pairs or Cuts; localExtraInter can be non-zero alone on vertex-vertex touches).
+                // Stryker disable once Statement
+                if (localPairs != null || localCuts != null || localExtraPts != null || localExtraInter != 0) {
+                    chunkResults[c] = new WalkChunkResult {
+                        Pairs = localPairs,
+                        Cuts = localCuts,
+                        ExtraPts = localExtraPts,
+                        Self = localSelf,
+                        ExtraInter = localExtraInter
+                    };
+                }
+            }
+
+            if (nChunks > 1) {
+                stage5ParallelDispatches++;
+                gParallel.ForRange(nChunks, () => new PlanePlaneWorkerScratch(), run_chunk);
+            } else {
+                run_chunk(0, new PlanePlaneWorkerScratch());
+            }
+            return chunkResults;
+        }
+
         sealed class ActivePlaneState
         {
             public int LowestTri;
@@ -586,11 +1054,11 @@ namespace g3
             return d != null && d.TriActivePlane[ti] >= 0;
         }
 
-        void locate_certified_partner(ActivePlaneLookup pl, int ci, int srcMesh, int centroidPointId, List<int> partners)
+        void locate_certified_partner(ActivePlaneLookup pl, int ci, int srcMesh, ref CentroidQuery centroid, List<int> partners)
         {
             if (pl.CertifiedMeshes[ci] == srcMesh)
                 return;
-            TrapLocation loc = pl.CertifiedMaps[ci].Locate(this, centroidPointId);
+            TrapLocation loc = pl.CertifiedMaps[ci].Locate(this, ref centroid);
             switch (loc.Kind) {
                 case TrapLocationKind.Interior:
                     partners.Add(loc.Triangle);
@@ -612,7 +1080,7 @@ namespace g3
         // partner triangle indices from other meshes on sourceTi's active Stage 5 plane (caller deduplicates & confirms).
         internal void QueryActiveCoplanarPartners(
             int sourceTi,
-            int centroidPointId,
+            ref CentroidQuery centroid,
             double gx0, double gy0, double gz0,
             double gx1, double gy1, double gz1,
             List<int> partners)
@@ -641,23 +1109,23 @@ namespace g3
                         pl.CertifiedGridTree.Query(qbox, hits);
                         int[] cIdx = pl.CertifiedGridIndices;
                         for (int i = 0; i < hits.Count; ++i)
-                            locate_certified_partner(pl, cIdx[hits[i]], srcMesh, centroidPointId, partners);
+                            locate_certified_partner(pl, cIdx[hits[i]], srcMesh, ref centroid, partners);
                     } else if (pl.CertifiedGridIndices != null) {
                         int[] cIdx = pl.CertifiedGridIndices;
                         AxisAlignedBox3d[] cBoxes = pl.CertifiedGridBoxes;
                         for (int i = 0; i < cIdx.Length; ++i) {
                             if (boxes_overlap_3d(in cBoxes[i], in qbox))
-                                locate_certified_partner(pl, cIdx[i], srcMesh, centroidPointId, partners);
+                                locate_certified_partner(pl, cIdx[i], srcMesh, ref centroid, partners);
                         }
                     }
                     if (pl.CertifiedFallback != null) {
                         int[] cFb = pl.CertifiedFallback;
                         for (int i = 0; i < cFb.Length; ++i)
-                            locate_certified_partner(pl, cFb[i], srcMesh, centroidPointId, partners);
+                            locate_certified_partner(pl, cFb[i], srcMesh, ref centroid, partners);
                     }
                 } else {
                     for (int i = 0; i < cMeshes.Length; ++i)
-                        locate_certified_partner(pl, i, srcMesh, centroidPointId, partners);
+                        locate_certified_partner(pl, i, srcMesh, ref centroid, partners);
                 }
             }
 
@@ -697,6 +1165,9 @@ namespace g3
             out int extraIntersecting,
             out LinearCoplanarState state)
         {
+            stage5ParallelDispatches = 0;
+            smallProxyPairsExpanded = 0;
+            ActivePlaneCutLists = null;
             selfCount = 0;
             extraNeeded = null;
             extraPoints = null;
@@ -847,19 +1318,6 @@ namespace g3
                 }
             }
 
-            static PlaneMeshEntry find_plane_mesh(List<PlaneMeshEntry> entries, int mesh)
-            {
-                int lo = 0, hi = entries.Count - 1;
-                while (lo <= hi) {
-                    int mid = lo + ((hi - lo) >> 1);
-                    int cm = entries[mid].Mesh;
-                    if (cm == mesh) return entries[mid];
-                    if (cm < mesh) lo = mid + 1;
-                    else hi = mid - 1;
-                }
-                return null;
-            }
-
             var triPlane = new int[nT];
             var planeEntries = new List<PlaneMeshEntry>[nP];
             var planeLowestTri = new int[nP];
@@ -935,77 +1393,62 @@ namespace g3
             var proxies = new List<ProxyComponent>();
             var meshProxies = new List<int>[nM];
 
+            var certJobs = new List<CertEntryJob>();
             for (int p = 0; p < nP; ++p) {
                 List<PlaneMeshEntry> entries = planeEntries[p];
                 if (entries == null)
                     continue;
-                for (int ei = 0; ei < entries.Count; ++ei) {
-                    PlaneMeshEntry entry = entries[ei];
-                    int m = entry.Mesh;
-                    List<int> tris = entry.Tris;
-                    AxisAlignedBox3d pbox = AxisAlignedBox3d.Empty;
-                    for (int i = 0; i < tris.Count; ++i)
-                        pbox.Contain(boxes[m][localIdx[tris[i]]]);
-                    entry.Box = pbox;
+                bool singleOnPlane = entries.Count == 1;
+                for (int ei = 0; ei < entries.Count; ++ei)
+                    certJobs.Add(new CertEntryJob(p, entries[ei], singleOnPlane));
+            }
+            var certResults = new CertEntryResult[certJobs.Count];
+            certify_plane_entries_parallel(certJobs, certResults, planeRefs, boxes, localIdx, meshHasNeighbor, meshActiveTris, compParent, compSize, isProxied);
 
-                    CoplanarEmbeddingResult emb = ExactMeshCoplanarPlane.CertifyEmbedding(this, planeRefs[p], tris, PreserveTriangleGroups);
-                    if (emb.IsEmbedded == false)
+            for (int j = 0; j < certJobs.Count; ++j) {
+                CertEntryResult res = certResults[j];
+                if (res.Embedded == false)
+                    continue;
+                CertEntryJob job = certJobs[j];
+                PlaneMeshEntry entry = job.Entry;
+                int p = job.Plane;
+                int m = entry.Mesh;
+                List<int> tris = entry.Tris;
+                entry.Embedded = true;
+                anyCertified = true;
+                for (int i = 0; i < tris.Count; ++i)
+                    triCertified[tris[i]] = true;
+                if (res.Isolated) {
+                    meshIsolatedCertified[m] = true;
+                    continue;
+                }
+                entry.Index = res.Index;
+
+                // Create one ProxyComponent per large component (|R| >= LinearProxyMinSize) in ascending root order.
+                var proxyByRoot = new Dictionary<int, int>();
+                for (int i = 0; i < tris.Count; ++i) {
+                    int ti = tris[i];
+                    if (isProxied[ti] == false)
                         continue;
-
-                    // An isolated single-plane mesh alone on plane p with a certified planar embedding has zero
-                    // self-intersections (Theorem E1), zero triangles off plane p, zero overlapping other meshes,
-                    // and plane p can never become active -> no 2D index or proxy needed.
-                    if (entries.Count == 1 && meshHasNeighbor[m] == false && tris.Count == meshActiveTris[m]) {
-                        entry.Embedded = true;
-                        for (int i = 0; i < tris.Count; ++i)
-                            triCertified[tris[i]] = true;
-                        meshIsolatedCertified[m] = true;
-                        anyCertified = true;
-                        continue;
+                    int r = compParent[ti];
+                    int pid;
+                    if (proxyByRoot.TryGetValue(r, out pid) == false) {
+                        pid = proxies.Count;
+                        proxyByRoot[r] = pid;
+                        proxies.Add(new ProxyComponent {
+                            Mesh = m, PlaneIdx = p, Root = r,
+                            PlaneMeshTriCount = tris.Count,
+                            Triangles = new List<int>(compSize[r]),
+                            Box = AxisAlignedBox3d.Empty
+                        });
+                        if (meshProxies[m] == null)
+                            meshProxies[m] = new List<int>(4);
+                        meshProxies[m].Add(pid);
                     }
-
-                    for (int i = 0; i < tris.Count; ++i) {
-                        int ti = tris[i];
-                        if (compSize[compParent[ti]] >= LinearProxyMinSize)
-                            isProxied[ti] = true;
-                    }
-                    CoplanarRegionIndex idx = CoplanarRegionIndex.TryBuild(this, emb, isProxied);
-                    if (idx == null) {
-                        for (int i = 0; i < tris.Count; ++i)
-                            isProxied[tris[i]] = false;
-                        continue;
-                    }
-                    entry.Embedded = true;
-                    entry.Index = idx;
-                    anyCertified = true;
-                    for (int i = 0; i < tris.Count; ++i)
-                        triCertified[tris[i]] = true;
-
-                    // Create one ProxyComponent per large component (|R| >= LinearProxyMinSize) in ascending root order.
-                    var proxyByRoot = new Dictionary<int, int>();
-                    for (int i = 0; i < tris.Count; ++i) {
-                        int ti = tris[i];
-                        if (isProxied[ti] == false)
-                            continue;
-                        int r = compParent[ti];
-                        int pid;
-                        if (proxyByRoot.TryGetValue(r, out pid) == false) {
-                            pid = proxies.Count;
-                            proxyByRoot[r] = pid;
-                            proxies.Add(new ProxyComponent {
-                                Mesh = m, PlaneIdx = p, Root = r,
-                                Triangles = new List<int>(compSize[r]),
-                                Box = AxisAlignedBox3d.Empty
-                            });
-                            if (meshProxies[m] == null)
-                                meshProxies[m] = new List<int>(4);
-                            meshProxies[m].Add(pid);
-                        }
-                        ProxyComponent pc = proxies[pid];
-                        pc.Triangles.Add(ti);
-                        pc.Box.Contain(boxes[m][localIdx[ti]]);
-                        proxyOfTri[ti] = pid;
-                    }
+                    ProxyComponent pc = proxies[pid];
+                    pc.Triangles.Add(ti);
+                    pc.Box.Contain(boxes[m][localIdx[ti]]);
+                    proxyOfTri[ti] = pid;
                 }
             }
 
@@ -1122,10 +1565,29 @@ namespace g3
                         planeActive[cA.PlaneIdx] = true;
                         return;
                     }
-                    // Non-coplanar Proxy vs Proxy: deduplicate per (ma, planeA, mb, planeB).
+                    // Non-coplanar Proxy vs Proxy: expand small plane-mesh pairs directly via leaf handle_pair
+                    // (keyed on PlaneMeshTriCount so all components on a (mesh, plane) pair agree and never mix
+                    // expansion with a PlanePlaneTask walk for the same PlanePlaneKey); otherwise deduplicate walk.
                     AxisAlignedBox3d inter = intersect_box(in cA.Box, in cB.Box);
                     if (box_nonempty(in inter) == false)
                         return;
+                    if ((long)cA.PlaneMeshTriCount * cB.PlaneMeshTriCount <= SmallProxyPairExpand) {
+                        smallProxyPairsExpanded++;
+                        List<int> ta = cA.Triangles, tb = cB.Triangles;
+                        for (int i = 0; i < ta.Count; ++i) {
+                            int ti = ta[i];
+                            AxisAlignedBox3d bt = boxes[ma][localIdx[ti]];
+                            if (boxes_overlap_3d(in bt, in inter) == false)
+                                continue;
+                            for (int j = 0; j < tb.Count; ++j) {
+                                int tj = tb[j];
+                                AxisAlignedBox3d bu = boxes[mb][localIdx[tj]];
+                                if (boxes_overlap_3d(in bt, in bu))
+                                    handle_pair(ma, ti, mb, tj);
+                            }
+                        }
+                        return;
+                    }
                     int rma = ma, rpa = cA.PlaneIdx, rmb = mb, rpb = cB.PlaneIdx;
                     if (sameMesh && rpa > rpb) {
                         int tmp = rpa; rpa = rpb; rpb = tmp;
@@ -1234,258 +1696,35 @@ namespace g3
                 }
             }
 
-            // Execute deduplicated non-coplanar walks: (W, ma, planeIdx)
+            // Execute deduplicated non-coplanar walks in parallel chunks and merge serially in ascending task order.
             var extraPts = new List<Index2i>();
             int extraInter = 0;
-            var walkScratchA = new CoplanarWalkScratch();
-            var walkScratchB = new CoplanarWalkScratch();
-            for (int i = 0; i < walkTriPlane.Count; ++i) {
-                TriPlaneKey k = walkTriPlane[i];
-                int wi = k.Tri, ma = k.Mesh, pIdx = k.Plane;
-                InputTriangle W = Triangles[wi];
-                bool sameMesh = W.Mesh == ma;
-                CoplanarPlaneRef pr = planeRefs[pIdx];
-                InputTriangle refT = pr.RefTri;
-                Vector3d r0 = input_vertex(refT, 0), r1 = input_vertex(refT, 1), r2 = input_vertex(refT, 2);
-                int[] sW = {
-                    ExactPredicates.Orient3d(r0, r1, r2, input_vertex(W, 0)),
-                    ExactPredicates.Orient3d(r0, r1, r2, input_vertex(W, 1)),
-                    ExactPredicates.Orient3d(r0, r1, r2, input_vertex(W, 2))
-                };
-                if ((sW[0] > 0 && sW[1] > 0 && sW[2] > 0) || (sW[0] < 0 && sW[1] < 0 && sW[2] < 0))
-                    continue;
-                List<int> pts = plane_points(W, sW, 4 * pr.RefTriIndex);
-                int pa = pts[0], pb = pts.Count > 1 ? pts[pts.Count - 1] : pa;
-                AxisAlignedBox3d boxW = boxes[W.Mesh][localIdx[wi]];
-                find_plane_mesh(planeEntries[pIdx], ma).Index.WalkSegmentInto(pa, pb, in boxW, walkScratchA, needVertexEvents: true);
-
-                int wPlane = triPlane[wi];
-                bool anyHitOnPlane = false;
-                List<int> vis = walkScratchA.VisitedList;
-                for (int j = 0; j < vis.Count; ++j) {
-                    int ti = vis[j];
-                    if (isProxied[ti] == false)
+            void merge_walk_chunks(WalkChunkResult[] chunks)
+            {
+                for (int c = 0; c < chunks.Length; ++c) {
+                    WalkChunkResult cr = chunks[c];
+                    if (cr == null)
                         continue;
-                    if (sameMesh) {
-                        if (touch_only(Triangles[ti], W))
-                            continue;
-                        int lo = ti < wi ? ti : wi, hi = ti < wi ? wi : ti;
-                        pairs.Add(((long)lo << 32) | (uint)hi);
-                        self++;
-                        anyHitOnPlane = true;
-                        if (wPlane >= 0) record_cut(wPlane, ti);
-                    } else {
-                        pairs.Add(ma < W.Mesh ? (((long)ti << 32) | (uint)wi) : (((long)wi << 32) | (uint)ti));
-                        anyHitOnPlane = true;
-                        if (wPlane >= 0) record_cut(wPlane, ti);
+                    if (cr.Pairs != null) {
+                        for (int j = 0; j < cr.Pairs.Count; ++j)
+                            pairs.Add(cr.Pairs[j]);
                     }
-                }
-                if (anyHitOnPlane)
-                    record_cut(pIdx, wi);
-
-                List<CoplanarWalkVertexEvent> vevs = walkScratchA.Events;
-                for (int j = 0; j < vevs.Count; ++j) {
-                    CoplanarWalkVertexEvent ev = vevs[j];
-                    int nCornerOnly = ev.DegreeProxied - ev.VisitedProxied;
-                    if (nCornerOnly <= 0)
-                        continue;
-                    int v = ev.Vertex;
-                    bool isCornerOfW = has_corner(W, v);
-                    if (sameMesh) {
-                        if (isCornerOfW == false) {
-                            self += nCornerOnly;
-                            extraInter += nCornerOnly;
-                            extraPts.Add(new Index2i(wi, v));
-                            record_cut(pIdx, wi);
-                        }
-                    } else {
-                        extraInter += nCornerOnly;
-                        if (isCornerOfW == false)
-                            extraPts.Add(new Index2i(wi, v));
-                        record_cut(pIdx, wi);
+                    if (cr.Cuts != null) {
+                        for (int j = 0; j < cr.Cuts.Count; ++j)
+                            record_cut(cr.Cuts[j].a, cr.Cuts[j].b);
                     }
+                    if (cr.ExtraPts != null) {
+                        for (int j = 0; j < cr.ExtraPts.Count; ++j)
+                            extraPts.Add(cr.ExtraPts[j]);
+                    }
+                    self += cr.Self;
+                    extraInter += cr.ExtraInter;
                 }
             }
-
-            // Execute deduplicated non-coplanar proxy-proxy walks: (ma, planeA, mb, planeB)
-            var activeA = new List<int>(8);
-            var activeB = new List<int>(8);
-            for (int i = 0; i < walkPlanePlane.Count; ++i) {
-                PlanePlaneTask task = walkPlanePlane[i];
-                int ma = task.Key.MeshA, pAIdx = task.Key.PlaneA, mb = task.Key.MeshB, pBIdx = task.Key.PlaneB;
-                bool sameMesh = ma == mb;
-                CoplanarPlaneRef prA = planeRefs[pAIdx], prB = planeRefs[pBIdx];
-                Plane pA = prA.RefTri.P, pB = prB.RefTri.P;
-                var d = new Direction(pA.B * pB.C - pA.C * pB.B, pA.C * pB.A - pA.A * pB.C, pA.A * pB.B - pA.B * pB.A);
-                if (d.X.IsZero && d.Y.IsZero && d.Z.IsZero)
-                    continue;
-                int segA, segB;
-                if (clip_line_to_box(in pA, in pB, in d, in task.QueryBox, out segA, out segB) == false)
-                    continue;
-
-                find_plane_mesh(planeEntries[pAIdx], ma).Index.WalkSegmentInto(segA, segB, in task.QueryBox, walkScratchA, needVertexEvents: true);
-                find_plane_mesh(planeEntries[pBIdx], mb).Index.WalkSegmentInto(segA, segB, in task.QueryBox, walkScratchB, needVertexEvents: true);
-                List<int> visA = walkScratchA.VisitedList, visB = walkScratchB.VisitedList;
-                List<CoplanarWalkVertexEvent> evA = walkScratchA.Events, evB = walkScratchB.Events;
-                if ((visA.Count == 0 && evA.Count == 0)
-                    || (visB.Count == 0 && evB.Count == 0))
-                    continue;
-
-                var evList = new List<LineSweepEvent>(visA.Count * 2 + visB.Count * 2 + evA.Count + evB.Count);
-                InputTriangle refA = prA.RefTri, refB = prB.RefTri;
-                Vector3d a0 = input_vertex(refA, 0), a1 = input_vertex(refA, 1), a2 = input_vertex(refA, 2);
-                Vector3d b0 = input_vertex(refB, 0), b1 = input_vertex(refB, 1), b2 = input_vertex(refB, 2);
-
-                for (int j = 0; j < visA.Count; ++j) {
-                    int ti = visA[j];
-                    if (isProxied[ti] == false)
-                        continue;
-                    InputTriangle T = Triangles[ti];
-                    int[] sT = {
-                        ExactPredicates.Orient3d(b0, b1, b2, input_vertex(T, 0)),
-                        ExactPredicates.Orient3d(b0, b1, b2, input_vertex(T, 1)),
-                        ExactPredicates.Orient3d(b0, b1, b2, input_vertex(T, 2))
-                    };
-                    List<int> pts = plane_points(T, sT, 4 * prB.RefTriIndex);
-                    int lo, hi;
-                    min_max(pts, in d, out lo, out hi);
-                    evList.Add(new LineSweepEvent { PointId = lo, Kind = 0, Index = ti });
-                    evList.Add(new LineSweepEvent { PointId = hi, Kind = 4, Index = ti });
-                }
-                for (int j = 0; j < visB.Count; ++j) {
-                    int ui = visB[j];
-                    if (isProxied[ui] == false)
-                        continue;
-                    InputTriangle U = Triangles[ui];
-                    int[] sU = {
-                        ExactPredicates.Orient3d(a0, a1, a2, input_vertex(U, 0)),
-                        ExactPredicates.Orient3d(a0, a1, a2, input_vertex(U, 1)),
-                        ExactPredicates.Orient3d(a0, a1, a2, input_vertex(U, 2))
-                    };
-                    List<int> pts = plane_points(U, sU, 4 * prA.RefTriIndex);
-                    int lo, hi;
-                    min_max(pts, in d, out lo, out hi);
-                    evList.Add(new LineSweepEvent { PointId = lo, Kind = 1, Index = ui });
-                    evList.Add(new LineSweepEvent { PointId = hi, Kind = 5, Index = ui });
-                }
-                for (int j = 0; j < evA.Count; ++j) {
-                    CoplanarWalkVertexEvent ev = evA[j];
-                    int cA = ev.DegreeProxied - ev.VisitedProxied;
-                    if (cA > 0)
-                        evList.Add(new LineSweepEvent { PointId = ev.Vertex, Kind = 2, Index = cA });
-                }
-                for (int j = 0; j < evB.Count; ++j) {
-                    CoplanarWalkVertexEvent ev = evB[j];
-                    int cB = ev.DegreeProxied - ev.VisitedProxied;
-                    if (cB > 0)
-                        evList.Add(new LineSweepEvent { PointId = ev.Vertex, Kind = 3, Index = cB });
-                }
-
-                if (evList.Count < 2)
-                    continue;
-                LineSweepEvent[] evArr = evList.ToArray();
-                merge_sort_line_events(evArr, new LineSweepEvent[evArr.Length], 0, evArr.Length, in d);
-
-                activeA.Clear();
-                activeB.Clear();
-                int lastPointA = -1, lastCountA = 0;
-
-                for (int j = 0; j < evArr.Length; ++j) {
-                    LineSweepEvent ev = evArr[j];
-                    switch (ev.Kind) {
-                        case 0: {
-                            int ti = ev.Index;
-                            for (int b = 0; b < activeB.Count; ++b) {
-                                int ui = activeB[b];
-                                if (sameMesh) {
-                                    if (touch_only(Triangles[ti], Triangles[ui]))
-                                        continue;
-                                    int lo = ti < ui ? ti : ui, hi = ti < ui ? ui : ti;
-                                    pairs.Add(((long)lo << 32) | (uint)hi);
-                                    self++;
-                                } else {
-                                    pairs.Add(((long)ti << 32) | (uint)ui);
-                                }
-                                record_cut(pAIdx, ui);
-                                record_cut(pBIdx, ti);
-                            }
-                            activeA.Add(ti);
-                            break;
-                        }
-                        case 1: {
-                            int ui = ev.Index;
-                            for (int a = 0; a < activeA.Count; ++a) {
-                                int ti = activeA[a];
-                                if (sameMesh) {
-                                    if (touch_only(Triangles[ti], Triangles[ui]))
-                                        continue;
-                                    int lo = ti < ui ? ti : ui, hi = ti < ui ? ui : ti;
-                                    pairs.Add(((long)lo << 32) | (uint)hi);
-                                    self++;
-                                } else {
-                                    pairs.Add(((long)ti << 32) | (uint)ui);
-                                }
-                                record_cut(pAIdx, ui);
-                                record_cut(pBIdx, ti);
-                            }
-                            activeB.Add(ui);
-                            break;
-                        }
-                        case 2: {
-                            int vA = ev.PointId, cA = ev.Index;
-                            lastPointA = vA;
-                            lastCountA = cA;
-                            for (int b = 0; b < activeB.Count; ++b) {
-                                int ui = activeB[b];
-                                bool isCornerOfU = has_corner(Triangles[ui], vA);
-                                if (sameMesh) {
-                                    if (isCornerOfU == false) {
-                                        self += cA;
-                                        extraInter += cA;
-                                        extraPts.Add(new Index2i(ui, vA));
-                                        record_cut(pAIdx, ui);
-                                    }
-                                } else {
-                                    extraInter += cA;
-                                    if (isCornerOfU == false)
-                                        extraPts.Add(new Index2i(ui, vA));
-                                    record_cut(pAIdx, ui);
-                                }
-                            }
-                            break;
-                        }
-                        case 3: {
-                            int vB = ev.PointId, cB = ev.Index;
-                            for (int a = 0; a < activeA.Count; ++a) {
-                                int ti = activeA[a];
-                                bool isCornerOfT = has_corner(Triangles[ti], vB);
-                                if (sameMesh) {
-                                    if (isCornerOfT == false) {
-                                        self += cB;
-                                        extraInter += cB;
-                                        extraPts.Add(new Index2i(ti, vB));
-                                        record_cut(pBIdx, ti);
-                                    }
-                                } else {
-                                    extraInter += cB;
-                                    if (isCornerOfT == false)
-                                        extraPts.Add(new Index2i(ti, vB));
-                                    record_cut(pBIdx, ti);
-                                }
-                            }
-                            if (lastCountA > 0 && compare_along(in d, lastPointA, vB) == 0 && sameMesh == false)
-                                extraInter += lastCountA * cB;
-                            break;
-                        }
-                        case 4:
-                            activeA.Remove(ev.Index);
-                            break;
-                        case 5:
-                            activeB.Remove(ev.Index);
-                            break;
-                    }
-                }
-            }
+            if (walkTriPlane.Count > 0)
+                merge_walk_chunks(run_tri_plane_walks_parallel(walkTriPlane, planeRefs, planeEntries, boxes, localIdx, triPlane, isProxied));
+            if (walkPlanePlane.Count > 0)
+                merge_walk_chunks(run_plane_plane_walks_parallel(walkPlanePlane, planeRefs, planeEntries, isProxied));
 
             int activePlaneCount = 0;
             for (int p = 0; p < nP; ++p)
@@ -1716,6 +1955,375 @@ namespace g3
             return axis_bounds_finite(x0, x1) && axis_bounds_finite(y0, y1) && axis_bounds_finite(z0, z1);
         }
 
+        readonly struct TriSegWrite
+        {
+            public readonly int Tri;
+            public readonly Segment Seg;
+
+            public TriSegWrite(int tri, Segment seg)
+            {
+                Tri = tri;
+                Seg = seg;
+            }
+        }
+
+        sealed class PassChunkResult
+        {
+            public List<TriSegWrite> Segs;
+            public List<Index2i> Pts;
+        }
+
+        sealed class PassWorkerScratch
+        {
+            public readonly CoplanarWalkScratch Walk = new CoplanarWalkScratch();
+            public readonly List<int> SplitPts = new List<int>(16);
+            public readonly List<SegCarrier> Carriers = new List<SegCarrier>(16);
+            public readonly List<int> CertHits = new List<int>(16);
+            public int[] CertHitsBuf;
+            public readonly List<int> TmpHits = new List<int>(16);
+            public int[] SpArr;
+            public int[] SpBuf;
+        }
+
+        readonly struct Pass2CTask
+        {
+            public readonly int Vertex;
+            public readonly int MeshB;
+            public readonly bool CheckNonEmb;
+
+            public Pass2CTask(int vertex, int meshB, bool checkNonEmb)
+            {
+                Vertex = vertex;
+                MeshB = meshB;
+                CheckNonEmb = checkNonEmb;
+            }
+        }
+
+        sealed class Pass2CWorkerScratch
+        {
+            public readonly List<int> CertHits = new List<int>(16);
+            public int[] CertHitsBuf;
+            public readonly List<int> TmpHits = new List<int>(16);
+        }
+
+        PassChunkResult[] run_pass2ab_parallel(
+            List<RealCoplanarSeg> realSegs,
+            List<PlaneMeshEntry> certEntries,
+            TriangleBoxTree certInputTree,
+            TriangleBoxTree nonEmbInputTree,
+            List<int> nonEmbTris,
+            bool[] triCertified)
+        {
+            const int ChunkSize = 16;
+            int n = realSegs.Count;
+            int nChunks = (n + ChunkSize - 1) / ChunkSize;
+            var chunkResults = new PassChunkResult[nChunks];
+
+            void run_chunk(int c, PassWorkerScratch ws)
+            {
+                int start = c * ChunkSize;
+                int end = start + ChunkSize;
+                if (end > n) end = n;
+                List<TriSegWrite> localSegs = null;
+                List<Index2i> localPts = null;
+                List<int> splitPts = ws.SplitPts;
+                List<SegCarrier> carriers = ws.Carriers;
+                List<int> certHits = ws.CertHits;
+                List<int> tmpHits = ws.TmpHits;
+
+                void walk_cert_entry(in RealCoplanarSeg seg, int ci)
+                {
+                    PlaneMeshEntry entry = certEntries[ci];
+                    int m = entry.Mesh;
+                    if (seg.IsNonCoplanar == false && m == seg.OwnerMesh)
+                        return;
+                    entry.Index.WalkSegmentInto(seg.P, seg.Q, in seg.Box, ws.Walk, needVertexEvents: false);
+                    List<int> vis = ws.Walk.VisitedList;
+                    for (int j = 0; j < vis.Count; ++j) {
+                        int ti = vis[j];
+                        InputTriangle T = Triangles[ti];
+                        if (seg.IsNonCoplanar == false) {
+                            if (PreDecideCoplanar && meets_only_at_shared(T, Triangles[seg.OwnerTri]))
+                                continue;
+                            int lo, hi; bool isSeg;
+                            if (clip_segment_to_tri(T, seg.P, seg.Q, seg.Line, false, out lo, out hi, out isSeg) == false)
+                                continue;
+                            splitPts.Add(lo);
+                            if (isSeg) {
+                                splitPts.Add(hi);
+                                (localSegs ?? (localSegs = new List<TriSegWrite>())).Add(new TriSegWrite(ti, new Segment(lo, hi, seg.Line)));
+                                carriers.Add(new SegCarrier { Tri = ti, P = lo, Q = hi });
+                            } else {
+                                (localPts ?? (localPts = new List<Index2i>())).Add(new Index2i(ti, lo));
+                            }
+                        } else {
+                            bool sameMesh = m == seg.OwnerMesh;
+                            if (sameMesh && touch_only(T, Triangles[seg.OwnerTri]))
+                                continue;
+                            int lo, hi; bool isSeg;
+                            if (clip_segment_to_tri(T, seg.P, seg.Q, seg.Line, true, out lo, out hi, out isSeg) == false)
+                                continue;
+                            splitPts.Add(lo);
+                            if (isSeg) {
+                                splitPts.Add(hi);
+                                carriers.Add(new SegCarrier { Tri = ti, P = lo, Q = hi });
+                            }
+                        }
+                    }
+                }
+
+                for (int si = start; si < end; ++si) {
+                    RealCoplanarSeg s = realSegs[si];
+                    splitPts.Clear();
+                    carriers.Clear();
+
+                    // N-S3: register owner coplanar triangle as carrier so it receives split points from other layers' flat edges.
+                    if (s.IsNonCoplanar == false)
+                        carriers.Add(new SegCarrier { Tri = s.OwnerTri, P = s.P, Q = s.Q });
+
+                    // Walk s across every certified E(m, p) whose box meets s.Box (including m == OwnerMesh for non-coplanar cuts, B4).
+                    if (certInputTree != null) {
+                        certHits.Clear();
+                        certInputTree.Query(s.Box, certHits);
+                        if (certHits.Count > 1) {
+                            if (ws.CertHitsBuf == null || ws.CertHitsBuf.Length < certHits.Count)
+                                ws.CertHitsBuf = new int[Math.Max(certHits.Count, ws.CertHitsBuf == null ? 16 : ws.CertHitsBuf.Length * 2)];
+                            MergeSortInts(certHits, ws.CertHitsBuf, 0, certHits.Count);
+                        }
+                        for (int h = 0; h < certHits.Count; ++h)
+                            walk_cert_entry(in s, certHits[h]);
+                    } else {
+                        for (int ci = 0; ci < certEntries.Count; ++ci) {
+                            if (boxes_overlap_3d(in certEntries[ci].Box, in s.Box))
+                                walk_cert_entry(in s, ci);
+                        }
+                    }
+
+                    // Against S_nonemb(p): clip coplanar sides from certified meshes into S_nonemb(p), and collect carriers/splitPts.
+                    if (nonEmbInputTree != null) {
+                        tmpHits.Clear();
+                        nonEmbInputTree.Query(s.Box, tmpHits);
+                        bool ownerCertified = s.IsNonCoplanar == false && triCertified[s.OwnerTri];
+                        for (int j = 0; j < tmpHits.Count; ++j) {
+                            int ui = nonEmbTris[tmpHits[j]];
+                            if (ui == s.OwnerTri)
+                                continue;
+                            InputTriangle U = Triangles[ui];
+                            if (s.IsNonCoplanar == false) {
+                                if (triMesh[ui] == s.OwnerMesh) {
+                                    if (touch_only(U, Triangles[s.OwnerTri]))
+                                        continue;
+                                } else if (PreDecideCoplanar && meets_only_at_shared(U, Triangles[s.OwnerTri])) {
+                                    continue;
+                                }
+                                int lo, hi; bool isSeg;
+                                if (clip_segment_to_tri(U, s.P, s.Q, s.Line, false, out lo, out hi, out isSeg) == false)
+                                    continue;
+                                splitPts.Add(lo);
+                                if (isSeg) {
+                                    splitPts.Add(hi);
+                                    if (ownerCertified)
+                                        (localSegs ?? (localSegs = new List<TriSegWrite>())).Add(new TriSegWrite(ui, new Segment(lo, hi, s.Line)));
+                                    carriers.Add(new SegCarrier { Tri = ui, P = lo, Q = hi });
+                                } else if (ownerCertified) {
+                                    (localPts ?? (localPts = new List<Index2i>())).Add(new Index2i(ui, lo));
+                                }
+                            } else {
+                                if (triMesh[ui] == s.OwnerMesh && touch_only(U, Triangles[s.OwnerTri]))
+                                    continue;
+                                int lo, hi; bool isSeg;
+                                if (clip_segment_to_tri(U, s.P, s.Q, s.Line, true, out lo, out hi, out isSeg) == false)
+                                    continue;
+                                splitPts.Add(lo);
+                                if (isSeg) {
+                                    splitPts.Add(hi);
+                                    carriers.Add(new SegCarrier { Tri = ui, P = lo, Q = hi });
+                                }
+                            }
+                        }
+                    }
+
+                    // Pass 2B: sort & deduplicate splitPts along s's direction d, and distribute to all carriers of s.
+                    if (splitPts.Count == 0 || carriers.Count == 0)
+                        continue;
+                    ExactPoint3 ep = Exact(s.P), eq = Exact(s.Q);
+                    var ds = new Direction(
+                        eq.X * ep.W - ep.X * eq.W,
+                        eq.Y * ep.W - ep.Y * eq.W,
+                        eq.Z * ep.W - ep.Z * eq.W);
+                    int nSp = splitPts.Count;
+                    if (ws.SpArr == null || ws.SpArr.Length < nSp) {
+                        int cap = Math.Max(nSp, ws.SpArr == null ? 16 : ws.SpArr.Length * 2);
+                        ws.SpArr = new int[cap];
+                        ws.SpBuf = new int[cap];
+                    }
+                    int[] spArr = ws.SpArr;
+                    for (int j = 0; j < nSp; ++j) spArr[j] = splitPts[j];
+                    if (nSp > 1)
+                        merge_sort_points_along(spArr, ws.SpBuf, 0, nSp, in ds);
+                    int uCount = 1;
+                    for (int j = 1; j < nSp; ++j) {
+                        if (compare_along(in ds, spArr[uCount - 1], spArr[j]) != 0)
+                            spArr[uCount++] = spArr[j];
+                    }
+                    for (int j = 0; j < carriers.Count; ++j) {
+                        SegCarrier cr = carriers[j];
+                        int cLo = cr.P, cHi = cr.Q;
+                        if (compare_along(in ds, cLo, cHi) > 0) {
+                            int tmp = cLo; cLo = cHi; cHi = tmp;
+                        }
+                        int loIdx = 0, hiIdx = uCount;
+                        while (loIdx < hiIdx) {
+                            int mid = loIdx + ((hiIdx - loIdx) >> 1);
+                            if (compare_along(in ds, spArr[mid], cLo) < 0)
+                                loIdx = mid + 1;
+                            else
+                                hiIdx = mid;
+                        }
+                        while (loIdx < uCount && compare_along(in ds, spArr[loIdx], cHi) <= 0) {
+                            (localPts ?? (localPts = new List<Index2i>())).Add(new Index2i(cr.Tri, spArr[loIdx]));
+                            loIdx++;
+                        }
+                    }
+                }
+
+                // Allocation-only elision: an empty chunk merges as a no-op.
+                // Stryker disable once Statement
+                if (localSegs != null || localPts != null) {
+                    chunkResults[c] = new PassChunkResult {
+                        Segs = localSegs,
+                        Pts = localPts
+                    };
+                }
+            }
+
+            if (nChunks > 1) {
+                stage5ParallelDispatches++;
+                gParallel.ForRange(nChunks, () => new PassWorkerScratch(), run_chunk);
+            } else {
+                run_chunk(0, new PassWorkerScratch());
+            }
+            return chunkResults;
+        }
+
+        List<Index2i>[] run_pass2c_parallel(
+            List<Pass2CTask> tasks,
+            List<PlaneMeshEntry> certEntries,
+            List<int> certMeshes,
+            List<CoplanarTrapMap> certMaps,
+            TriangleBoxTree certInputTree,
+            TriangleBoxTree nonEmbInputTree,
+            List<int> nonEmbTris)
+        {
+            const int ChunkSize = 32;
+            int n = tasks.Count;
+            int nChunks = (n + ChunkSize - 1) / ChunkSize;
+            var chunkPts = new List<Index2i>[nChunks];
+
+            bool is_shared_flat_edge(int ta, int tb)
+            {
+                byte fma = flatMask[ta];
+                if (fma == 0)
+                    return false;
+                Index3i ca = triCorners[ta];
+                Index3i cb = triCorners[tb];
+                for (int k = 0; k < 3; ++k) {
+                    if ((fma & (1 << k)) == 0)
+                        continue;
+                    int ea = ca[k], eb = ca[(k + 1) % 3];
+                    bool hasA = ea == cb.a || ea == cb.b || ea == cb.c;
+                    bool hasB = eb == cb.a || eb == cb.b || eb == cb.c;
+                    if (hasA && hasB)
+                        return true;
+                }
+                return false;
+            }
+
+            void run_chunk(int c, Pass2CWorkerScratch ws)
+            {
+                int start = c * ChunkSize;
+                int end = start + ChunkSize;
+                if (end > n) end = n;
+                List<Index2i> localPts = null;
+                List<int> certHits = ws.CertHits;
+                List<int> tmpHits = ws.TmpHits;
+
+                for (int i = start; i < end; ++i) {
+                    Pass2CTask t = tasks[i];
+                    int v = t.Vertex, mB = t.MeshB;
+                    Vector3d vp = inputCoords[v];
+                    var vBox = new AxisAlignedBox3d(vp, vp);
+
+                    if (certInputTree != null) {
+                        certHits.Clear();
+                        certInputTree.Query(vBox, certHits);
+                        if (certHits.Count > 1) {
+                            if (ws.CertHitsBuf == null || ws.CertHitsBuf.Length < certHits.Count)
+                                ws.CertHitsBuf = new int[Math.Max(certHits.Count, ws.CertHitsBuf == null ? 16 : ws.CertHitsBuf.Length * 2)];
+                            MergeSortInts(certHits, ws.CertHitsBuf, 0, certHits.Count);
+                        }
+                        for (int h = 0; h < certHits.Count; ++h) {
+                            int ca = certHits[h];
+                            if (certMeshes[ca] == mB)
+                                continue;
+                            TrapLocation loc = certMaps[ca].Locate(this, v);
+                            if (loc.Kind == TrapLocationKind.Edge && loc.TriA >= 0 && loc.TriB >= 0 && is_shared_flat_edge(loc.TriA, loc.TriB)) {
+                                (localPts ?? (localPts = new List<Index2i>())).Add(new Index2i(loc.TriA, v));
+                                localPts.Add(new Index2i(loc.TriB, v));
+                            }
+                        }
+                    } else {
+                        for (int ca = 0; ca < certEntries.Count; ++ca) {
+                            if (certMeshes[ca] == mB)
+                                continue;
+                            if (boxes_overlap_3d(in certEntries[ca].Box, in vBox) == false)
+                                continue;
+                            TrapLocation loc = certMaps[ca].Locate(this, v);
+                            if (loc.Kind == TrapLocationKind.Edge && loc.TriA >= 0 && loc.TriB >= 0 && is_shared_flat_edge(loc.TriA, loc.TriB)) {
+                                (localPts ?? (localPts = new List<Index2i>())).Add(new Index2i(loc.TriA, v));
+                                localPts.Add(new Index2i(loc.TriB, v));
+                            }
+                        }
+                    }
+
+                    if (t.CheckNonEmb && nonEmbInputTree != null) {
+                        tmpHits.Clear();
+                        nonEmbInputTree.Query(vBox, tmpHits);
+                        for (int j = 0; j < tmpHits.Count; ++j) {
+                            int ui = nonEmbTris[tmpHits[j]];
+                            if (triMesh[ui] == mB || regionClipped[RegionOf[ui]] == false)
+                                continue;
+                            byte fm = flatMask[ui];
+                            if (fm == 0)
+                                continue;
+                            InputTriangle U = Triangles[ui];
+                            Index3i uc = U.Corners;
+                            for (int k = 0; k < 3; ++k) {
+                                if ((fm & (1 << k)) == 0)
+                                    continue;
+                                int a = uc[k], b = uc[(k + 1) % 3];
+                                if (v != a && v != b && Orient(U, a, b, v) == 0) {
+                                    Direction de = line_direction(U, PlaneOf(4 * ui + 1 + k));
+                                    if (between(in de, a, b, v))
+                                        (localPts ?? (localPts = new List<Index2i>())).Add(new Index2i(ui, v));
+                                }
+                            }
+                        }
+                    }
+                }
+
+                chunkPts[c] = localPts;
+            }
+
+            if (nChunks > 1) {
+                stage5ParallelDispatches++;
+                gParallel.ForRange(nChunks, () => new Pass2CWorkerScratch(), run_chunk);
+            } else {
+                run_chunk(0, new Pass2CWorkerScratch());
+            }
+            return chunkPts;
+        }
+
         void run_active_coplanar_passes(LinearCoplanarState st)
         {
             int nT = Triangles.Count;
@@ -1723,9 +2331,8 @@ namespace g3
             for (int ti = 0; ti < nT; ++ti) triActivePlane[ti] = -1;
             ActivePlaneState[] activePlanes = st.ActivePlanes;
             var lookups = new ActivePlaneLookup[activePlanes.Length];
-            var tmpHits = new List<int>();
-            var certHits = new List<int>();
-            int[] certHitsBuf = null;
+            if (KeepCandidatePairs)
+                ActivePlaneCutLists = new int[activePlanes.Length][];
 
             for (int apIdx = 0; apIdx < activePlanes.Length; ++apIdx) {
                 ActivePlaneState ps = activePlanes[apIdx];
@@ -1852,6 +2459,7 @@ namespace g3
                 if (cutList != null && cutList.Count > 0) {
                     if (cutList.Count > 1)
                         MergeSortInts(cutList, new int[cutList.Count], 0, cutList.Count);
+                    List<int> effectiveCuts = KeepCandidatePairs ? new List<int>(cutList.Count) : null;
                     InputTriangle refT = pr.RefTri;
                     Vector3d r0 = input_vertex(refT, 0), r1 = input_vertex(refT, 1), r2 = input_vertex(refT, 2);
                     for (int i = 0; i < cutList.Count; ++i) {
@@ -1870,6 +2478,8 @@ namespace g3
                         int pa = pts[0], pb = pts.Count > 1 ? pts[pts.Count - 1] : pa;
                         if (pr.LexCompare(this, pa, pb) == 0)
                             continue; // single-point non-coplanar touch already handled in Step 6
+                        if (effectiveCuts != null)
+                            effectiveCuts.Add(wi);
                         realSegs.Add(new RealCoplanarSeg {
                             P = pa, Q = pb,
                             Line = 4 * wi,
@@ -1878,222 +2488,32 @@ namespace g3
                             Box = st.Boxes[W.Mesh][st.LocalIdx[wi]]
                         });
                     }
+                    if (effectiveCuts != null && effectiveCuts.Count > 0)
+                        ActivePlaneCutLists[apIdx] = effectiveCuts.ToArray();
                 }
 
-                // Pass 2A + Pass 2B: walk each s in B(p), clip into other layers, collect splitPoints[s], distribute to all carriers.
-                var splitPts = new List<int>(16);
-                var carriers = new List<SegCarrier>(16);
-                var passWalkScratch = new CoplanarWalkScratch();
-
-                void walk_cert_entry(in RealCoplanarSeg seg, int ci)
-                {
-                    PlaneMeshEntry entry = certEntries[ci];
-                    int m = entry.Mesh;
-                    if (seg.IsNonCoplanar == false && m == seg.OwnerMesh)
-                        return;
-                    entry.Index.WalkSegmentInto(seg.P, seg.Q, in seg.Box, passWalkScratch, needVertexEvents: false);
-                    List<int> vis = passWalkScratch.VisitedList;
-                    for (int j = 0; j < vis.Count; ++j) {
-                        int ti = vis[j];
-                        InputTriangle T = Triangles[ti];
-                        if (seg.IsNonCoplanar == false) {
-                            if (PreDecideCoplanar && meets_only_at_shared(T, Triangles[seg.OwnerTri]))
-                                continue;
-                            int lo, hi; bool isSeg;
-                            if (clip_segment_to_tri(T, seg.P, seg.Q, seg.Line, false, out lo, out hi, out isSeg) == false)
-                                continue;
-                            splitPts.Add(lo);
-                            if (isSeg) {
-                                splitPts.Add(hi);
-                                T.AddSegment(new Segment(lo, hi, seg.Line));
-                                carriers.Add(new SegCarrier { Tri = ti, P = lo, Q = hi });
-                            } else {
-                                T.AddPoint(lo);
-                            }
-                        } else {
-                            bool sameMesh = m == seg.OwnerMesh;
-                            if (sameMesh && touch_only(T, Triangles[seg.OwnerTri]))
-                                continue;
-                            int lo, hi; bool isSeg;
-                            if (clip_segment_to_tri(T, seg.P, seg.Q, seg.Line, true, out lo, out hi, out isSeg) == false)
-                                continue;
-                            splitPts.Add(lo);
-                            if (isSeg) {
-                                splitPts.Add(hi);
-                                carriers.Add(new SegCarrier { Tri = ti, P = lo, Q = hi });
-                            }
+                // Pass 2A + Pass 2B: walk each s in B(p) in parallel chunks, then commit segments/points serially in ascending order.
+                if (realSegs.Count > 0) {
+                    PassChunkResult[] passChunks = run_pass2ab_parallel(
+                        realSegs, certEntries, certInputTree, nonEmbInputTree, nonEmbTris, st.TriCertified);
+                    for (int c = 0; c < passChunks.Length; ++c) {
+                        PassChunkResult cr = passChunks[c];
+                        if (cr == null)
+                            continue;
+                        if (cr.Segs != null) {
+                            for (int j = 0; j < cr.Segs.Count; ++j)
+                                Triangles[cr.Segs[j].Tri].AddSegment(cr.Segs[j].Seg);
                         }
-                    }
-                }
-
-                for (int si = 0; si < realSegs.Count; ++si) {
-                    RealCoplanarSeg s = realSegs[si];
-                    splitPts.Clear();
-                    carriers.Clear();
-
-                    // N-S3: register owner coplanar triangle as carrier so it receives split points from other layers' flat edges.
-                    if (s.IsNonCoplanar == false)
-                        carriers.Add(new SegCarrier { Tri = s.OwnerTri, P = s.P, Q = s.Q });
-
-                    // Walk s across every certified E(m, p) whose box meets s.Box (including m == OwnerMesh for non-coplanar cuts, B4).
-                    if (certInputTree != null) {
-                        certHits.Clear();
-                        certInputTree.Query(s.Box, certHits);
-                        if (certHits.Count > 1) {
-                            if (certHitsBuf == null || certHitsBuf.Length < certHits.Count)
-                                certHitsBuf = new int[certHits.Count];
-                            MergeSortInts(certHits, certHitsBuf, 0, certHits.Count);
-                        }
-                        for (int h = 0; h < certHits.Count; ++h)
-                            walk_cert_entry(in s, certHits[h]);
-                    } else {
-                        for (int ci = 0; ci < certEntries.Count; ++ci) {
-                            if (boxes_overlap_3d(in certEntries[ci].Box, in s.Box))
-                                walk_cert_entry(in s, ci);
-                        }
-                    }
-
-                    // Against S_nonemb(p): clip coplanar sides from certified meshes into S_nonemb(p), and collect carriers/splitPts.
-                    if (nonEmbInputTree != null) {
-                        tmpHits.Clear();
-                        nonEmbInputTree.Query(s.Box, tmpHits);
-                        bool ownerCertified = s.IsNonCoplanar == false && st.TriCertified[s.OwnerTri];
-                        for (int j = 0; j < tmpHits.Count; ++j) {
-                            int ui = nonEmbTris[tmpHits[j]];
-                            if (ui == s.OwnerTri)
-                                continue;
-                            InputTriangle U = Triangles[ui];
-                            if (s.IsNonCoplanar == false) {
-                                if (triMesh[ui] == s.OwnerMesh) {
-                                    if (touch_only(U, Triangles[s.OwnerTri]))
-                                        continue;
-                                } else if (PreDecideCoplanar && meets_only_at_shared(U, Triangles[s.OwnerTri])) {
-                                    continue;
-                                }
-                                int lo, hi; bool isSeg;
-                                if (clip_segment_to_tri(U, s.P, s.Q, s.Line, false, out lo, out hi, out isSeg) == false)
-                                    continue;
-                                splitPts.Add(lo);
-                                if (isSeg) {
-                                    splitPts.Add(hi);
-                                    if (ownerCertified)
-                                        U.AddSegment(new Segment(lo, hi, s.Line));
-                                    carriers.Add(new SegCarrier { Tri = ui, P = lo, Q = hi });
-                                } else if (ownerCertified) {
-                                    U.AddPoint(lo);
-                                }
-                            } else {
-                                if (triMesh[ui] == s.OwnerMesh && touch_only(U, Triangles[s.OwnerTri]))
-                                    continue;
-                                int lo, hi; bool isSeg;
-                                if (clip_segment_to_tri(U, s.P, s.Q, s.Line, true, out lo, out hi, out isSeg) == false)
-                                    continue;
-                                splitPts.Add(lo);
-                                if (isSeg) {
-                                    splitPts.Add(hi);
-                                    carriers.Add(new SegCarrier { Tri = ui, P = lo, Q = hi });
-                                }
-                            }
-                        }
-                    }
-
-                    // Pass 2B: sort & deduplicate splitPts along s's direction d, and distribute to all carriers of s.
-                    if (splitPts.Count == 0 || carriers.Count == 0)
-                        continue;
-                    ExactPoint3 ep = Exact(s.P), eq = Exact(s.Q);
-                    var ds = new Direction(
-                        eq.X * ep.W - ep.X * eq.W,
-                        eq.Y * ep.W - ep.Y * eq.W,
-                        eq.Z * ep.W - ep.Z * eq.W);
-                    int nSp = splitPts.Count;
-                    var spArr = new int[nSp];
-                    for (int j = 0; j < nSp; ++j) spArr[j] = splitPts[j];
-                    if (nSp > 1)
-                        merge_sort_points_along(spArr, new int[nSp], 0, nSp, in ds);
-                    int uCount = 1;
-                    for (int j = 1; j < nSp; ++j) {
-                        if (compare_along(in ds, spArr[uCount - 1], spArr[j]) != 0)
-                            spArr[uCount++] = spArr[j];
-                    }
-                    for (int j = 0; j < carriers.Count; ++j) {
-                        SegCarrier c = carriers[j];
-                        int cLo = c.P, cHi = c.Q;
-                        if (compare_along(in ds, cLo, cHi) > 0) {
-                            int tmp = cLo; cLo = cHi; cHi = tmp;
-                        }
-                        int loIdx = 0, hiIdx = uCount;
-                        while (loIdx < hiIdx) {
-                            int mid = loIdx + ((hiIdx - loIdx) >> 1);
-                            if (compare_along(in ds, spArr[mid], cLo) < 0)
-                                loIdx = mid + 1;
-                            else
-                                hiIdx = mid;
-                        }
-                        InputTriangle ct = Triangles[c.Tri];
-                        while (loIdx < uCount && compare_along(in ds, spArr[loIdx], cHi) <= 0) {
-                            ct.AddPoint(spArr[loIdx]);
-                            loIdx++;
+                        if (cr.Pts != null) {
+                            for (int j = 0; j < cr.Pts.Count; ++j)
+                                Triangles[cr.Pts[j].a].AddPoint(cr.Pts[j].b);
                         }
                     }
                 }
 
                 // Pass 2C: interior-vertex flat-edge touch pass (exact match to clip_into line 2899).
-                // For every interior vertex v of an embedded mesh/sub-region on p, locate v in every other certified
-                // TrapMap and every embedded S_nonemb sub-region; if v lies in the open interior of a flat edge, add v.
-                bool is_shared_flat_edge(int ta, int tb)
-                {
-                    byte fma = flatMask[ta];
-                    if (fma == 0)
-                        return false;
-                    Index3i ca = triCorners[ta];
-                    Index3i cb = triCorners[tb];
-                    for (int k = 0; k < 3; ++k) {
-                        if ((fma & (1 << k)) == 0)
-                            continue;
-                        int ea = ca[k], eb = ca[(k + 1) % 3];
-                        bool hasA = ea == cb.a || ea == cb.b || ea == cb.c;
-                        bool hasB = eb == cb.a || eb == cb.b || eb == cb.c;
-                        if (hasA && hasB)
-                            return true;
-                    }
-                    return false;
-                }
-
-                void locate_vertex_in_cert(int v, int mB, in AxisAlignedBox3d vBox)
-                {
-                    if (certInputTree != null) {
-                        certHits.Clear();
-                        certInputTree.Query(vBox, certHits);
-                        if (certHits.Count > 1) {
-                            if (certHitsBuf == null || certHitsBuf.Length < certHits.Count)
-                                certHitsBuf = new int[certHits.Count];
-                            MergeSortInts(certHits, certHitsBuf, 0, certHits.Count);
-                        }
-                        for (int h = 0; h < certHits.Count; ++h) {
-                            int ca = certHits[h];
-                            if (certMeshes[ca] == mB)
-                                continue;
-                            TrapLocation loc = certMaps[ca].Locate(this, v);
-                            if (loc.Kind == TrapLocationKind.Edge && loc.TriA >= 0 && loc.TriB >= 0 && is_shared_flat_edge(loc.TriA, loc.TriB)) {
-                                Triangles[loc.TriA].AddPoint(v);
-                                Triangles[loc.TriB].AddPoint(v);
-                            }
-                        }
-                    } else {
-                        for (int ca = 0; ca < certEntries.Count; ++ca) {
-                            if (certMeshes[ca] == mB)
-                                continue;
-                            if (boxes_overlap_3d(in certEntries[ca].Box, in vBox) == false)
-                                continue;
-                            TrapLocation loc = certMaps[ca].Locate(this, v);
-                            if (loc.Kind == TrapLocationKind.Edge && loc.TriA >= 0 && loc.TriB >= 0 && is_shared_flat_edge(loc.TriA, loc.TriB)) {
-                                Triangles[loc.TriA].AddPoint(v);
-                                Triangles[loc.TriB].AddPoint(v);
-                            }
-                        }
-                    }
-                }
-
+                // Collect interior vertices serially, locate in parallel chunks, and commit AddPoint serially in ascending order.
+                var pass2cTasks = new List<Pass2CTask>();
                 var vertList = new List<int>();
                 for (int ci = 0; ci < certEntries.Count; ++ci) {
                     int mB = certMeshes[ci];
@@ -2114,33 +2534,7 @@ namespace g3
                         int v = vertList[vi];
                         if (nonFlatVerts.Contains(v))
                             continue; // boundary/non-flat vertex is already an endpoint of a segment in B(p)
-                        Vector3d vp = inputCoords[v];
-                        var vBox = new AxisAlignedBox3d(vp, vp);
-                        locate_vertex_in_cert(v, mB, in vBox);
-                        if (nonEmbInputTree != null) {
-                            tmpHits.Clear();
-                            nonEmbInputTree.Query(vBox, tmpHits);
-                            for (int j = 0; j < tmpHits.Count; ++j) {
-                                int ui = nonEmbTris[tmpHits[j]];
-                                if (triMesh[ui] == mB || regionClipped[RegionOf[ui]] == false)
-                                    continue;
-                                byte fm = flatMask[ui];
-                                if (fm == 0)
-                                    continue;
-                                InputTriangle U = Triangles[ui];
-                                Index3i uc = U.Corners;
-                                for (int k = 0; k < 3; ++k) {
-                                    if ((fm & (1 << k)) == 0)
-                                        continue;
-                                    int a = uc[k], b = uc[(k + 1) % 3];
-                                    if (v != a && v != b && Orient(U, a, b, v) == 0) {
-                                        Direction de = line_direction(U, PlaneOf(4 * ui + 1 + k));
-                                        if (between(in de, a, b, v))
-                                            U.AddPoint(v);
-                                    }
-                                }
-                            }
-                        }
+                        pass2cTasks.Add(new Pass2CTask(v, mB, true));
                     }
                 }
 
@@ -2178,10 +2572,20 @@ namespace g3
                             int v = vertList[vi];
                             if (nonFlatVerts.Contains(v))
                                 continue;
-                            Vector3d vp = inputCoords[v];
-                            var vBox = new AxisAlignedBox3d(vp, vp);
-                            locate_vertex_in_cert(v, mB, in vBox);
+                            pass2cTasks.Add(new Pass2CTask(v, mB, false));
                         }
+                    }
+                }
+
+                if (pass2cTasks.Count > 0) {
+                    List<Index2i>[] pass2cChunks = run_pass2c_parallel(
+                        pass2cTasks, certEntries, certMeshes, certMaps, certInputTree, nonEmbInputTree, nonEmbTris);
+                    for (int c = 0; c < pass2cChunks.Length; ++c) {
+                        List<Index2i> pts = pass2cChunks[c];
+                        if (pts == null)
+                            continue;
+                        for (int j = 0; j < pts.Count; ++j)
+                            Triangles[pts[j].a].AddPoint(pts[j].b);
                     }
                 }
             }

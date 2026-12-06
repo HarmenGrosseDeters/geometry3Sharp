@@ -75,6 +75,11 @@ namespace g3
             return arr.Orient(RefTri, p, q, r) * Sign;
         }
 
+        public int CanonicalOrient(ExactMeshArrangement arr, int p, int q, ref ExactMeshArrangement.CentroidQuery c)
+        {
+            return arr.OrientCentroid(RefTri, p, q, ref c) * Sign;
+        }
+
         /// <summary>
         /// Exact symbolic-shear lexicographic order &lt;_lex in (u, v): compares along DirU, breaking ties
         /// along DirV, using the existing ExactMeshArrangement.compare_along predicate (no new error bound).
@@ -87,6 +92,14 @@ namespace g3
             if (cu != 0)
                 return cu;
             return arr.compare_along(in DirV, p, q);
+        }
+
+        public int LexCompare(ExactMeshArrangement arr, ref ExactMeshArrangement.CentroidQuery c, int q)
+        {
+            int cu = arr.CompareCentroidAlong(in DirU, ref c, q);
+            if (cu != 0)
+                return cu;
+            return arr.CompareCentroidAlong(in DirV, ref c, q);
         }
 
         /// <summary>
@@ -1336,6 +1349,49 @@ namespace g3
         }
 
         /// <summary>
+        /// Exact point location for an indirect triangle centroid without inserting a point into arr.
+        /// Produces the identical TrapLocation as Locate(arr, arr.AddPoint(centroid)).
+        /// </summary>
+        internal TrapLocation Locate(ExactMeshArrangement arr, ref ExactMeshArrangement.CentroidQuery centroid)
+        {
+            if (BuildSucceeded == false)
+                throw new InvalidOperationException("Cannot query a CoplanarTrapMap whose build exceeded the depth cap.");
+            if (arr == null)
+                throw new ArgumentNullException(nameof(arr));
+
+            int nodeIdx = 0;
+            while (true) {
+                DagNode n = nodes[nodeIdx];
+                if (n.Kind == KindLeaf) {
+                    int tri = traps[n.Ref].TriangleId;
+                    return tri >= 0 ? TrapLocation.Interior(tri) : TrapLocation.Outside();
+                }
+                if (n.Kind == KindX) {
+                    int c = PlaneRef.LexCompare(arr, ref centroid, n.Ref);
+                    if (c == 0)
+                        return TrapLocation.Vertex(n.Ref);
+                    nodeIdx = c < 0 ? n.Left : n.Right;
+                } else {
+                    CoplanarEdge e = edges[n.Ref];
+                    int o = PlaneRef.CanonicalOrient(arr, e.P, e.Q, ref centroid);
+                    if (o > 0)
+                        nodeIdx = n.Left;
+                    else if (o < 0)
+                        nodeIdx = n.Right;
+                    else {
+                        if (PlaneRef.LexCompare(arr, ref centroid, e.P) == 0)
+                            return TrapLocation.Vertex(e.P);
+                        // Defensive parity with Locate(arr, int): X-nodes route queries at e.Q into the right slab before
+                        // reaching e's Y-node, so this check is normally unreachable for a valid slab DAG.
+                        if (PlaneRef.LexCompare(arr, ref centroid, e.Q) == 0)
+                            return TrapLocation.Vertex(e.Q);
+                        return TrapLocation.Edge(n.Ref, e.AboveTri, e.BelowTri);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
         /// Verifies internal topological and DAG-depth invariants of the built trapezoidal map (used by tests).
         /// </summary>
         internal bool VerifyIntegrity(ExactMeshArrangement arr, out string error)
@@ -2171,6 +2227,8 @@ namespace g3
     /// </summary>
     internal sealed class CoplanarWalkScratch
     {
+        // Internal (rather than private) so tests can exercise Stamp wraparound; production callers treat the stamp
+        // arrays as opaque, read walk results from VisitedList / Events, and own one instance per thread.
         internal int[] TriStamp = new int[0];
         internal int[] EdgeStamp = new int[0];
         internal int[] VertStamp = new int[0];
@@ -2231,8 +2289,9 @@ namespace g3
     /// Closed-set walks of a segment, a point or a line through one certified (m, Pi) (spec: COPLANAR_REGION_CLIPPING.md 10.4,
     /// "Commit 2a addendum"): trapezoidal-map location of the endpoints, boundary-tree seeds, triangle steps across 2-triangle
     /// edges (each edge classified at most once per walk) and O(log deg(v)) vertex steps through the sorted angular fans.
-    /// Read-only after construction (walks keep their state local, so concurrent walks are safe). Uses only CanonicalOrient
-    /// and LexCompare (no new predicate, no error bound).
+    /// Read-only after construction: concurrent walks are safe when each thread uses its own <see cref="CoplanarWalkScratch"/>
+    /// instance (the convenience overloads allocate one per call). Uses only CanonicalOrient and LexCompare (no new predicate,
+    /// no error bound).
     /// </summary>
     internal sealed class CoplanarRegionIndex
     {
@@ -2406,6 +2465,7 @@ namespace g3
         /// <summary>
         /// Walk of the closed segment [a, b] into caller-owned <paramref name="scratch"/> (results in
         /// <c>scratch.VisitedList</c> and, when <paramref name="needVertexEvents"/> is true, <c>scratch.Events</c>).
+        /// Safe for concurrent calls when each thread supplies its own <see cref="CoplanarWalkScratch"/> instance.
         /// </summary>
         public void WalkSegmentInto(int a, int b, in AxisAlignedBox3d queryBox, CoplanarWalkScratch scratch, bool needVertexEvents)
         {

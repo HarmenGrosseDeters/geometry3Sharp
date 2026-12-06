@@ -28,7 +28,7 @@ python3 analyze_wrap.py results/wrap.jsonl results/cgalwrap.jsonl   # guarantees
 
 `run_all.sh <mode> [loader] [transform] [tolerance factor]` takes these options:
 - **loader:** `std` (StandardMeshReader, STL welding), `soup` (no welding) or `manual` (own exact weld + `AppendTriangle`)
-- **transform:** `meters` (scale ×0.001) or `geo` (translate by 500000, 5000000, 0)
+- **transform:** `meters` (scale ×0.001), `geo` (translate by 500000, 5000000, 0), `rot` (a fixed rotation about the centre of the bounding box: axis normalize(1, 2, 3), angle 0.7 rad, the same on every run) or `rotgeo` (`rot`, then a translation by the synthetic UTM offset 500000, 5712043.5, 0). The input is transformed after loading and before the repair; the reference of the fidelity measures is the transformed input, so everything is compared in the same frame. The result line has `xform_bbox` (the box of the transformed input)
 - **tolerance factor:** `rel` (default): the library default, `MeshAutoRepair` tolerances relative to the size of
   the mesh; a number: absolute tolerances, the 1.0.324 defaults (`RepairTolerance` 1e-6, `MinEdgeLengthTol` 1e-4)
   times the factor (`1` reproduces the earlier absolute runs)

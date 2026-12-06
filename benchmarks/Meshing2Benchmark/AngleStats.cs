@@ -135,6 +135,7 @@ namespace Meshing2Acceptance
             double? maxAngle = maxArg == null ? (double?)null : double.Parse(maxArg, CultureInfo.InvariantCulture);
             QualityMesh2Candidate.CoarseningRoundsForBenchmarks = int.Parse(arg(args, "--coarsen") ?? "0", CultureInfo.InvariantCulture);
             QualityMesh2Candidate.CoarseningLocalForBenchmarks = args.Contains("--coarsen-local");
+            QualityMesh2Candidate.CoarseningMaxThreadsForBenchmarks = int.Parse(arg(args, "--coarsen-threads") ?? "0", CultureInfo.InvariantCulture);
             if (mode != null && mode != "constrained") { Console.Error.WriteLine("--mode: only \"constrained\" is known"); return 2; }
             string F(double x, string f = "F1") => double.IsNaN(x) ? "" : x.ToString(f, CultureInfo.InvariantCulture);
             string Pct(int k, int n) => n == 0 ? "" : (100.0 * k / n).ToString("F1", CultureInfo.InvariantCulture);

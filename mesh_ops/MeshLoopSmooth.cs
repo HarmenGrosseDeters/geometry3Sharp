@@ -20,7 +20,7 @@ namespace g3
         public MeshLoopSmooth(DMesh3 mesh, EdgeLoop loop)
         {
             Mesh = mesh;
-            Loop = loop;
+            Loop = loop ?? throw new ArgumentNullException(nameof(loop));
 
             SmoothedPostions = new Vector3d[Loop.Vertices.Length];
 
@@ -37,10 +37,22 @@ namespace g3
 
         public virtual bool Smooth()
         {
+            if (Mesh == null)
+                throw new ArgumentNullException(nameof(Mesh));
+            if (Loop == null || Loop.Vertices == null)
+                throw new ArgumentNullException(nameof(Loop));
+            if (!MathUtil.IsFinite(Alpha))
+                return false;
+
             int NV = Loop.Vertices.Length;
+            if (NV == 0)
+                return true;
+
+            if (SmoothedPostions == null || SmoothedPostions.Length < NV)
+                SmoothedPostions = new Vector3d[NV];
 
             double a = MathUtil.Clamp(Alpha, 0, 1);
-            double num_rounds = MathUtil.Clamp(Rounds, 0, 10000);
+            int num_rounds = MathUtil.Clamp(Rounds, 0, 10000);
 
             for (int round = 0; round < num_rounds; ++round) {
 
@@ -51,8 +63,21 @@ namespace g3
                     Vector3d cur = Mesh.GetVertex(vid);
                     Vector3d next = Mesh.GetVertex(Loop.Vertices[(i + 2) % NV]);
 
+                    if (!cur.IsFinite || !prev.IsFinite || !next.IsFinite) {
+                        SmoothedPostions[i] = cur;
+                        return;
+                    }
+
                     Vector3d centroid = (prev + next) * 0.5;
-                    SmoothedPostions[i] = (1 - a) * cur + (a) * centroid;
+                    Vector3d res = (1 - a) * cur + (a) * centroid;
+                    if (!res.IsFinite) {
+                        Vector3d halfCur = 0.5 * cur;
+                        Vector3d dp = (0.5 * prev) - halfCur;
+                        Vector3d dn = (0.5 * next) - halfCur;
+                        Vector3d halfNew = halfCur + a * (0.5 * dp + 0.5 * dn);
+                        res = 2.0 * halfNew;
+                    }
+                    SmoothedPostions[i] = res.IsFinite ? res : cur;
                 });
 
                 // bake
