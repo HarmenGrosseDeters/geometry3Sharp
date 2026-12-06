@@ -58,6 +58,19 @@ namespace geometry3Sharp.Tests
                 var r = new DistRay3Ray3(new Ray3d(V(s, P(-1, 0, 0)), D(s, P(1, 0, 0))), new Ray3d(V(s, P(-1e4, -0.1, 0)), D(s, P(1, 1e-5, 0)))).Compute();
                 return (Math.Sqrt(r.DistanceSquared) / s.Scale, new[] { s.Inverse(r.Ray1Closest), s.Inverse(r.Ray2Closest) });
             }, 0, false);
+            // crossing far outside the parameter ranges (nearest approach at the endpoints): one per class
+            yield return ("Segment2Segment2 clamped", s => {
+                var r = new DistSegment2Segment2(new Segment2d(V2(s, 0, 0), V2(s, 10, 0)), new Segment2d(V2(s, 0, 1), V2(s, 10, 1 + 1e-4))).Compute();
+                return (Math.Sqrt(r.DistanceSquared) / s.Scale, new[] { B(s, r.Segment1Closest), B(s, r.Segment2Closest) });
+            }, 1, true);
+            yield return ("Ray3Segment3 clamped", s => {
+                var r = new DistRay3Segment3(new Ray3d(V(s, P(0, 0, 0)), D(s, P(1, 0, 0))), new Segment3d(V(s, P(0, 1, 0)), V(s, P(1e3, 1 + 1e-2, 0)))).Compute();
+                return (Math.Sqrt(r.DistanceSquared) / s.Scale, new[] { s.Inverse(r.RayClosest), s.Inverse(r.SegmentClosest) });
+            }, 1, false);
+            yield return ("Line3Ray3 clamped", s => {
+                var r = new DistLine3Ray3(new Ray3d(V(s, P(0, 1, 0)), D(s, P(1, 1e-5, 0))), new Line3d(V(s, P(0, 0, 0)), D(s, P(1, 0, 0)))).Compute();
+                return (Math.Sqrt(r.DistanceSquared) / s.Scale, new[] { s.Inverse(r.LineClosest), s.Inverse(r.RayClosest) });
+            }, 1, false);
             yield return ("Line3Ray3 crossing", s => {
                 var r = new DistLine3Ray3(new Ray3d(V(s, P(-1e4, -0.5, 0)), D(s, P(1, 0.5e-4, 0))), new Line3d(V(s, P(0, 0, 0)), D(s, P(1, 0, 0)))).Compute();
                 return (Math.Sqrt(r.DistanceSquared) / s.Scale, new[] { s.Inverse(r.LineClosest), s.Inverse(r.RayClosest) });
@@ -95,12 +108,12 @@ namespace geometry3Sharp.Tests
             var c = Cases().First(x => x.name == query);
             var reference = c.q(Similarity.Identity);
             var result = c.q(s);
-            Assert.Equal(0.0, reference.dist);
+            Assert.True(Math.Abs(reference.dist - c.expected) <= 1e-9, $"{query}: identity frame {reference.dist}, expected {c.expected}");
             if (s.IsExact) {
                 Assert.Equal(reference.dist, result.dist);
                 Assert.Equal(reference.points, result.points);
             } else {
-                Assert.True(Math.Abs(result.dist) <= Tolerance(s, 1e5), $"{query} {s.Name}: {result.dist}");
+                Assert.True(Math.Abs(result.dist - c.expected) <= Tolerance(s, 1e5), $"{query} {s.Name}: {result.dist}");
             }
         }
 
@@ -187,16 +200,107 @@ namespace geometry3Sharp.Tests
             Assert.True(nearParallel > 300);
         }
 
-        static double Distance(string pair, Obj a, Obj b)
+        static double Distance(string pair, Obj a, Obj b) => Detail(pair, a, b).dist;
+
+        // distance, closest points and parameters (of a and b)
+        static (double dist, Vector3d p0, Vector3d p1, double s0, double s1) Detail(string pair, Obj a, Obj b)
         {
             Vector2d p2(Vector3d v) => new Vector2d(v.x, v.y);
+            Vector3d q3(Vector2d v) => new Vector3d(v.x, v.y, 0);
             switch (pair) {
-                case "Ray3Segment3": return new DistRay3Segment3(new Ray3d(a.C, a.Dir), new Segment3d(b.C, b.Dir, b.Hi)).Get();
-                case "Ray3Ray3": return new DistRay3Ray3(new Ray3d(a.C, a.Dir), new Ray3d(b.C, b.Dir)).Get();
-                case "Line3Ray3": return new DistLine3Ray3(new Ray3d(b.C, b.Dir), new Line3d(a.C, a.Dir)).Get();
-                case "Segment2Segment2": return new DistSegment2Segment2(new Segment2d(p2(a.C), p2(a.Dir), a.Hi), new Segment2d(p2(b.C), p2(b.Dir), b.Hi)).Get();
-                default: return new DistLine2Line2(new Line2d(p2(a.C), p2(a.Dir)), new Line2d(p2(b.C), p2(b.Dir))).Get();
+                case "Ray3Segment3": { var q = new DistRay3Segment3(new Ray3d(a.C, a.Dir), new Segment3d(b.C, b.Dir, b.Hi)).Compute(); return (Math.Sqrt(q.DistanceSquared), q.RayClosest, q.SegmentClosest, q.RayParameter, q.SegmentParameter); }
+                case "Ray3Ray3": { var q = new DistRay3Ray3(new Ray3d(a.C, a.Dir), new Ray3d(b.C, b.Dir)).Compute(); return (Math.Sqrt(q.DistanceSquared), q.Ray1Closest, q.Ray2Closest, q.Ray1Parameter, q.Ray2Parameter); }
+                case "Line3Ray3": { var q = new DistLine3Ray3(new Ray3d(b.C, b.Dir), new Line3d(a.C, a.Dir)).Compute(); return (Math.Sqrt(q.DistanceSquared), q.LineClosest, q.RayClosest, q.LineParameter, q.RayParameter); }
+                case "Segment2Segment2": { var q = new DistSegment2Segment2(new Segment2d(p2(a.C), p2(a.Dir), a.Hi), new Segment2d(p2(b.C), p2(b.Dir), b.Hi)).Compute(); return (Math.Sqrt(q.DistanceSquared), q3(q.Segment1Closest), q3(q.Segment2Closest), q.Segment1Parameter, q.Segment2Parameter); }
+                default: { var q = new DistLine2Line2(new Line2d(p2(a.C), p2(a.Dir)), new Line2d(p2(b.C), p2(b.Dir))).Compute(); return (Math.Sqrt(q.DistanceSquared), q3(q.Line1Closest), q3(q.Line2Closest), q.Line1Parameter, q.Line2Parameter); }
             }
+        }
+
+        // ---- parameters in range, closest points consistent with the distance, near misses ------------------------------
+
+        static void AssertConsistent(string pair, Obj a, Obj b, string what)
+        {
+            var d = Detail(pair, a, b);
+            Assert.True(d.s0 >= a.Lo && d.s0 <= a.Hi, $"{what}: parameter {d.s0} of the first object outside [{a.Lo}, {a.Hi}]");
+            Assert.True(d.s1 >= b.Lo && d.s1 <= b.Hi, $"{what}: parameter {d.s1} of the second object outside [{b.Lo}, {b.Hi}]");
+            double sin = a.Dir.Cross(b.Dir).Length, w = (b.C - a.C).Length;
+            // the crossing parameters are good to about eps |w| / sin, the points to the same (docs of NearParallelDistance)
+            double bound = 16 * 2.3e-16 * (w + 1) / Math.Max(sin, 1e-12) + 1e-9 * (1 + d.dist);
+            double between = d.p0.Distance(d.p1);
+            Assert.True(Math.Abs(between - d.dist) <= bound, $"{what}: closest points {between} apart, distance {d.dist} (bound {bound})");
+        }
+
+        [Theory]
+        [MemberData(nameof(PairNames))]
+        public void NearlyParallel_RandomConfigurations_ParametersInRange_ClosestPointsMatchDistance(string pair)
+        {
+            var p = Pairs().First(x => x.name == pair);
+            var rng = new Random(65);
+            for (int i = 0; i < 300; ++i) {
+                Vector3d d0 = p.planar ? P(1, 0, 0) : RandomUnit(rng);
+                Vector3d axis = p.planar ? P(0, 0, 1) : d0.Cross(RandomUnit(rng)).Normalized;
+                double ang = Math.Pow(10, -(4.2 + 3.6 * rng.NextDouble())) * (rng.Next(2) == 0 ? 1 : -1);
+                Vector3d d1 = (Math.Cos(ang) * d0 + Math.Sin(ang) * axis.Cross(d0)).Normalized;
+                double e0 = Math.Pow(10, rng.NextDouble() * 4), e1 = Math.Pow(10, rng.NextDouble() * 4);
+                Vector3d c0 = 1e3 * P(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, p.planar ? 0 : rng.NextDouble() - 0.5);
+                // c1 on the first object's range (a crossing inside both ranges is common)
+                double along = (rng.NextDouble() * 2 - 1) * e0;
+                Vector3d c1 = c0 + along * d0 + Math.Min(10, Math.Abs(ang) * 3e6) * (p.planar ? P(0, rng.NextDouble() - 0.5, 0) : P(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5));
+                AssertConsistent(pair, MakeObj(p.kindA, c0, d0, e0), MakeObj(p.kindB, c1, d1, e1), $"{pair} #{i} angle {ang}");
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(PairNames))]
+        public void NearlyParallel_CrossingJustOutsideAnEnd_StaysInRange_AndMatchesOracle(string pair)
+        {
+            var p = Pairs().First(x => x.name == pair);
+            foreach (double miss in new[] { 0.005, 0.0001 }) {
+                foreach (double ang in new[] { 3e-5, -3e-5, 4e-7 }) {
+                    Vector3d d0 = P(1, 0, 0), d1 = P(Math.Cos(ang), Math.Sin(ang), 0);
+                    // (1) the crossing is just beyond the first object's end (a segment's +Extent, a ray's origin), inside the second
+                    if (p.kindA != 2) {
+                        double x = p.kindA == 0 ? 10 + miss : -miss;
+                        Obj a = MakeObj(p.kindA, P(0, 0, 0), d0, 10), b = MakeObj(p.kindB, P(x, 0, 0) - 2 * d1, d1, 10);
+                        Check(pair, a, b, $"first end, miss {miss}, angle {ang}");
+                    }
+                    // (2) just before the second object's origin / beyond its end, inside the first
+                    if (p.kindB != 2) {
+                        double t = p.kindB == 0 ? 10 + miss : -miss;
+                        Obj a = MakeObj(p.kindA, P(0, 0, 0), d0, 10), b = MakeObj(p.kindB, P(3, 0, 0) - t * d1, d1, 10);
+                        Check(pair, a, b, $"second end, miss {miss}, angle {ang}");
+                    }
+                }
+            }
+        }
+
+        static void Check(string pair, Obj a, Obj b, string what)
+        {
+            AssertConsistent(pair, a, b, what);
+            double expected = Oracle(a, b);
+            double got = Distance(pair, a, b);
+            Assert.True(Math.Abs(got - expected) <= 1e-9 * (1 + expected) + 1e-12, $"{pair} {what}: {got}, oracle {expected}");
+        }
+
+        // ---- non-finite input keeps the old branch ----------------------------------------------------------------------
+
+        [Fact]
+        public void NonFiniteOrOverflowingInput_KeepsTheOldBranchResult()
+        {
+            // nearly parallel directions with an origin offset that overflows every candidate distance: the old parallel
+            // branch decides (here: c - b0^2 = infinity - infinity = NaN); not +Infinity from the new candidates
+            foreach (double off in new[] { 1e300, double.PositiveInfinity }) {
+                var line = new Line3d(Vector3d.Zero, Vector3d.AxisX);
+                var ray = new Ray3d(new Vector3d(off, off, 0), new Vector3d(1, 1e-6, 0));
+                var q = new DistLine3Ray3(ray, line).Compute();
+                Vector3d diff = line.Origin - ray.Origin;
+                double b0 = diff.Dot(line.Direction), c = diff.LengthSquared;
+                double old = b0 * -b0 + c; if (old < 0) old = 0;
+                Assert.True(double.IsNaN(old) ? double.IsNaN(q.DistanceSquared) : q.DistanceSquared == old, $"offset {off}: {q.DistanceSquared}, old branch {old}");
+            }
+            // NaN input: no exception, NaN stays NaN
+            var nan = new DistRay3Ray3(new Ray3d(Vector3d.Zero, Vector3d.AxisX), new Ray3d(new Vector3d(double.NaN, 1, 0), new Vector3d(1, 1e-6, 0))).Compute();
+            Assert.True(double.IsNaN(nan.DistanceSquared) || nan.DistanceSquared >= 0);
         }
 
         // ---- the gate: directions parallel to within the rounding of large coordinates keep the parallel result ----------

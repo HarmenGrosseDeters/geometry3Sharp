@@ -40,14 +40,15 @@ namespace g3
             s0 = s1 = sqrDist = 0;
             // the cross product of nearly parallel unit vectors cancels (its components are about 1e-5 to 1e-12 and the
             // products 1): compensated differences of products keep its relative accuracy
-            Vector3d n = new Vector3d(DiffProd(d0.y, d1.z, d0.z, d1.y), DiffProd(d0.z, d1.x, d0.x, d1.z), DiffProd(d0.x, d1.y, d0.y, d1.x));
+            Vector3d n = Cross(d0, d1);
             double n2 = n.LengthSquared;
             if (!(n2 >= MinSinSquared))
                 return false;
 
             Vector3d w = c1 - c0;
-            double t0 = w.Cross(d1).Dot(n) / n2;
-            double t1 = w.Cross(d0).Dot(n) / n2;
+            // the same for w x d: its components are about |w|, the crossing parameters (w x d).n / n2 are small
+            double t0 = Cross(w, d1).Dot(n) / n2;
+            double t1 = Cross(w, d0).Dot(n) / n2;
             if (t0 >= lo0 && t0 <= hi0 && t1 >= lo1 && t1 <= hi1) {
                 s0 = t0; s1 = t1;
                 // the distance of the two lines is the offset along the common normal, w.n / |n|
@@ -63,6 +64,11 @@ namespace g3
             if (!double.IsInfinity(hi1)) Candidate(c1, d1, hi1, c0, d0, lo0, hi0, true, ref s0, ref s1, ref sqrDist);
             // no finite candidate (NaN or overflowing input): leave the case to the caller's old branch
             return sqrDist < double.PositiveInfinity;
+        }
+
+        static Vector3d Cross(Vector3d a, Vector3d b)
+        {
+            return new Vector3d(DiffProd(a.y, b.z, a.z, b.y), DiffProd(a.z, b.x, a.x, b.z), DiffProd(a.x, b.y, a.y, b.x));
         }
 
         // a * b - c * d to about one rounding of the result (Dekker's product, no FMA: netstandard2.0)
