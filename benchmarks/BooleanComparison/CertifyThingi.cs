@@ -8,7 +8,7 @@
 //   certify thingi self <mesh>                                   A op A (a copy), as read
 //   certify thingi pair <meshA> <meshB> qx qy qz qw tx ty tz     as thingi-pair (ThingiPairs.cs: unit box, B rotated and moved)
 //   certify thingi contact <meshA> <meshB> variant axis sign p   as thingi-contact (ContactTransforms.cs, exact placements)
-//   optional last arguments: ops=union,intersection,difference  split=N (BooleanCertificate.SplitDepth, default 3)  nocheck
+//   optional last arguments: ops=union,intersection,difference  split=N (BooleanCertificate.SplitDepth, default 3)  dump-uncovered (#1712: the row gets uncovered_triangles)  nocheck
 //   (the boolean only: its time and status, to tell a slow boolean from a slow checker)  clauses (the time of each clause, on stderr)
 //   compare=region  (E' stage 4, #1630) instead of the certificate: each operation with and without ExactMeshBoolean.RegionClipping, the rows of
 //   RegionClippingCompare (status, reason, exact difference of the results, the certificate with the switch on, times); `region-compare thingi ...` is this
@@ -48,8 +48,8 @@ static class CertifyThingi
         int split = -1;
         var splitArg = args.FirstOrDefault(s => s.StartsWith("split="));
         if (splitArg != null) { split = int.Parse(splitArg.Substring(6), ci); args = args.Where(s => s != splitArg).ToArray(); }
-        bool noCheck = args.Contains("nocheck"), clauses = args.Contains("clauses"), region = args.Contains("compare=region");
-        args = args.Where(s => s != "nocheck" && s != "clauses" && s != "compare=region").ToArray();
+        bool noCheck = args.Contains("nocheck"), clauses = args.Contains("clauses"), region = args.Contains("compare=region"), dumpUncovered = args.Contains("dump-uncovered");
+        args = args.Where(s => s != "nocheck" && s != "clauses" && s != "compare=region" && s != "dump-uncovered").ToArray();
         string kind = args[0];
         DMesh3 a = Program.Load(args[1]), b = kind == "self" ? null : Program.Load(args[2]);
         var row = new Dictionary<string, object> { ["kind"] = kind, ["a"] = Path.GetFileNameWithoutExtension(args[1]),
@@ -80,7 +80,7 @@ static class CertifyThingi
                 return 1;
         }
         foreach (Ops op in ops) {
-            Dictionary<string, object> r = region ? RegionClippingCompare.Row(new List<DMesh3> { a, b }, op) : CertifyRow(a, b, op, split, noCheck, clauses);
+            Dictionary<string, object> r = region ? RegionClippingCompare.Row(new List<DMesh3> { a, b }, op) : CertifyRow(a, b, op, split, noCheck, clauses, dumpUncovered);
             foreach (var kv in row) r[kv.Key] = kv.Value;
             Console.WriteLine(JsonSerializer.Serialize(r));
             Console.Out.Flush();
@@ -94,9 +94,9 @@ static class CertifyThingi
     /// t_bool_ms, status, result_tris, t_check_ms, pieces, uncovered, verdict (certified | uncovered | removed parts | rejected |
     /// not applicable | boolean failed | boolean exception | checker exception | boolean only), clause (C0, C1, C2, C3/C4 or C5,
     /// only for rejected), message (Check's text, at most 400 characters). split: SplitDepth (negative: the default 3); noCheck:
-    /// the boolean only; clauses: each clause timed on stderr as well. The meshes are not changed and nothing is written.
+    /// the boolean only; clauses: each clause timed on stderr as well; dumpUncovered: the row gets uncovered_triangles (at most 20 triangles that stayed uncovered, with corners, area and the nearest candidates). The meshes are not changed and nothing is written.
     /// </summary>
-    public static Dictionary<string, object> CertifyRow(DMesh3 a, DMesh3 b, Ops op, int split = -1, bool noCheck = false, bool clauses = false)
+    public static Dictionary<string, object> CertifyRow(DMesh3 a, DMesh3 b, Ops op, int split = -1, bool noCheck = false, bool clauses = false, bool dumpUncovered = false)
     {
         var r = new Dictionary<string, object> { ["op"] = op.ToString().ToLowerInvariant() };
         if (split >= 0) r["split"] = split;
@@ -137,12 +137,16 @@ static class CertifyThingi
                 if (split >= 0) cert.SplitDepth = split;
                 sw.Restart();
             }
+            cert.RecordUncovered = dumpUncovered;
             v = cert.Check();
         }
         catch (Exception e) { r["t_check_ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1); return Verdict(r, "checker exception", e.GetType().Name + ": " + e.Message); }
         r["t_check_ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
         r["pieces"] = cert.PieceCorners?.Length ?? 0;
         r["uncovered"] = cert.Uncovered;
+        if (dumpUncovered && cert.UncoveredTriangles.Count > 0) r["uncovered_triangles"] = cert.UncoveredTriangles.Select(t => new Dictionary<string, object> {
+            ["clause"] = t.Clause, ["index"] = t.Index, ["candidates"] = t.Candidates, ["area"] = double.IsFinite(t.Area) ? t.Area : (object)null, ["corners"] = t.Corners,
+            ["nearest"] = t.Nearest.Select(n => new Dictionary<string, object> { ["index"] = n.Index, ["corners"] = n.Corners, ["corner_distances"] = n.CornerDistances, ["centroid_distance"] = n.CentroidDistance }).ToList() }).ToList();      // (dump-uncovered: at most 20, with their nearest candidates; absent otherwise)
         string verdict;
         if (v.StartsWith("n/a")) verdict = "not applicable";
         else if (v.StartsWith("not clean")) verdict = "removed parts";

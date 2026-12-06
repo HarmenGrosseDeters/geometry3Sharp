@@ -189,4 +189,24 @@ class OnlyCaseAndExtraArgs(unittest.TestCase):
     def test_extra_arguments_are_appended_after_the_case_arguments(self):
         cmd, text = self.fake_run(extra="ops=union clauses split=5".split())
         self.assertEqual(cmd[-3:], ["ops=union", "clauses", "split=5"])
-        self.assertIn("[uncovered 12, pieces 3, checker 99.5 ms]", text)       # the counts of the row are in the log (the artifact cannot be read from every environment)
+        self.assertIn("[uncovered 12, pieces 3, checker 99.5 ms]", text)
+
+    def test_the_uncovered_triangles_of_a_row_are_printed_one_per_line(self):
+        tri = {"clause": "C5 (result against result before rounding)", "index": 7, "area": 1.5e-9, "corners": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "nearest": []}
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "meshes")); open(os.path.join(d, "meshes", "7.stl"), "w").close()
+        cases = os.path.join(d, "cases.jsonl")
+        with open(cases, "w") as f:
+            f.write(json.dumps({"case": "c", "args": ["contact", "7", "7", "mirror", "0", "1", "0"], "ids": ["7"]}) + "\n")
+        def fake(cmd, **kw):
+            row = {"verdict": "uncovered", "op": "union", "uncovered": 2, "pieces": 3, "t_check_ms": 1.0, "uncovered_triangles": [tri, dict(tri, index=8)]}
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr="")
+        real = subprocess.run; subprocess.run = fake; out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                ct.run(cases, d, os.path.join(d, "rows.jsonl"), 10, "tool.dll", extra=["dump-uncovered"])
+        finally:
+            subprocess.run = real
+        lines = [l for l in out.getvalue().splitlines() if l.strip().startswith("uncovered|")]
+        self.assertEqual(len(lines), 2)
+        self.assertEqual(json.loads(lines[1].split("uncovered| ", 1)[1])["index"], 8)       # the counts of the row are in the log (the artifact cannot be read from every environment)
