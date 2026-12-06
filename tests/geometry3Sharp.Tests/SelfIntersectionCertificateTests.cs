@@ -11,7 +11,7 @@ namespace geometry3Sharp.Tests
     // EMBER lever 2 (#2273): the certificate that a pipeline result has no self-intersections lets the next boolean skip the self-pairs of
     // that operand. The tests: the stamp, the chain with and without certificates (the same results, bit for bit), the edited mesh, the
     // dirty result, the operand without a certificate, frames, determinism and reuse.
-    // (the switch SelfIntersectionCertificate.Enabled is global: the tests of the class run one after the other)
+    // (the switch SelfIntersectionCertificate.Enabled is per thread ([ThreadStatic]); the class's tests are in one collection, so they run one after the other)
     [Collection("SelfIntersectionCertificate")]
     public class SelfIntersectionCertificateTests
     {
@@ -220,6 +220,21 @@ namespace geometry3Sharp.Tests
             var plain = new ExactMeshBoolean(Cube(), Cube(5, 15), Ops.Union);
             Assert.True(plain.Compute());
             Assert.False(SelfIntersectionCertificate.IsValid(plain.Result));
+        }
+
+        // the condition of the certificate is Report.Clean (M1: "ContactsResult == 0" instead): a result that is unclean with no contacts (a crossing,
+        // an open edge) gets none
+        [Theory]
+        [InlineData("", 0, 12, true)]
+        [InlineData("self-intersections", 0, 12, false)]
+        [InlineData("not closed", 0, 12, false)]
+        [InlineData("self-intersections", 3, 12, false)]
+        [InlineData("", 0, 0, false)]
+        public void Certifiable_FollowsTheCleanReport_NotTheContacts(string reason, int contacts, int triangles, bool expected)
+        {
+            var report = new SolidBooleanReport { NotCleanReason = reason, ContactsResult = contacts };
+            DMesh3 mesh = triangles > 0 ? Cube() : new DMesh3();
+            Assert.Equal(expected, SolidBooleanPipeline.Certifiable(report, mesh));
         }
 
         // the chain: with and without certificates the same result at every step, bit for bit; with them the self-join of the previous result is skipped

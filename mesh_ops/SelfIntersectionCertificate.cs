@@ -47,8 +47,11 @@ namespace g3
             if (mesh == null)
                 return;
             Stamp s = stamp_of(mesh);
-            table.Remove(mesh);
-            table.Add(mesh, s);
+            // (Remove then Add is not atomic: two issuers on one mesh would make Add throw; AddOrUpdate is missing on netstandard2.0)
+            lock (table) {
+                table.Remove(mesh);
+                table.Add(mesh, s);
+            }
         }
 
         /// <summary> per mesh of the list: IsValid; null if none is </summary>

@@ -2403,7 +2403,7 @@ namespace g3
         /// </summary>
         internal bool[] SkipSelfPairs;
         internal bool skip_self_pairs(int mesh) { return SkipSelfPairs != null && mesh < SkipSelfPairs.Length && SkipSelfPairs[mesh]; }
-        /// <summary> the number of times a certified mesh's self-join was skipped (for tests; a mesh counts once in each pair-finding path that asks) </summary>
+        /// <summary> the number of times a certified mesh's self-join was skipped (for tests; a mesh counts once in each pair-finding path that asks: self_pairs and the same-mesh proxy loop of the regions. The candidates() path with SelfJoin == false also skips the mesh's own pairs, but does not count: it runs in the pair search's parallel part, and the count would have to be summed there) </summary>
         internal int SkippedSelfJoins;
         /// <summary> per mesh: box tree of its triangles (in the order of MeshTriangles), after Compute() (ExactMeshBoolean releases them after its classification) </summary>
         public TriangleBoxTree[] Trees;

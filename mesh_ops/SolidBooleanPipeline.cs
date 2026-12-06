@@ -2604,7 +2604,7 @@ namespace gs
             Status = PipelineStatus.Success;
             // (the result passed the final check without any defect, and nothing changes it from here: its certificate lets a boolean
             // that takes it as an input skip its self-pairs, #2273; a result with contacts or a crossing has none)
-            if (Report.Clean && result.TriangleCount > 0)
+            if (Certifiable(Report, result))
                 SelfIntersectionCertificate.Issue(result);
             Report.TotalMilliseconds = total.ElapsedMilliseconds;
             return true;
@@ -3580,6 +3580,16 @@ namespace gs
                 parts.Add(nesting);
             }
             return string.Join("; ", parts) + " or set AllowInsideOutInputs";
+        }
+
+        /// <summary>
+        /// whether the result of a successful run gets a self-intersection certificate (#2273): only a result that passed the final check without
+        /// any defect (Report.Clean: no self-intersection, contact, open edge), and not an empty one. Contacts alone do not decide it (a result
+        /// can be unclean with no contacts: a crossing, an open edge)
+        /// </summary>
+        internal static bool Certifiable(SolidBooleanReport report, DMesh3 result)
+        {
+            return report != null && result != null && report.Clean && result.TriangleCount > 0;
         }
 
         ExactMeshBoolean runBoolean(List<DMesh3> meshes, List<int> active, bool batchLeaf = false)
