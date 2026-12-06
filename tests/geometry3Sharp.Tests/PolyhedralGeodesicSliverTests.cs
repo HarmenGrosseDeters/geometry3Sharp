@@ -95,6 +95,10 @@ namespace geometry3Sharp.Tests
         [InlineData(1025, 16, 6.228916291193492E-07, 0.28831699647586617, 0.43228009817507584, 0.8544046033729465, 351.4447456558443, 0.26005559611664203, 173.03887762736477, 729.3458318940111, 236.82688746453584, 92, 3698, 459, 3536, 451)]
         [InlineData(1036, 10, 2.245947943009429E-05, 0.12101446114646669, 0.5133506628702561, 0.8496037883178836, 62.93554497088098, 1.273566965394626, 351.5712741536886, 889.0751772043645, 894.8357458667996, 69, 1150, 135, 1036, 137)]
         [InlineData(1038, 19, 1.4747908424742375E-08, 0.037261634979590716, 0.6483581370329685, 0.7604231037401389, 169.4284967004454, 3.136974782074103, 60.67030134642045, 761.8551411488351, 772.1469214987694, 116, 9403, 1118, 8976, 1056)]
+        // a plane of a second sweep (Random(1965), index 64) on which a window collapses at the end q of the parent edge that is not P's: it kills
+        // the three ways of mapping q to its parameter wrongly (q == pv forced true, `left ? xc : L` forced to xc, == turned into !=), which change
+        // the counts to 541 / 60 (#1965 (c))
+        [InlineData(2064, 8, 5.717281996193409E-07, 0.4270228642436348, 0.843254264451406, 0.3264563047295618, 309.44373795271093, 1.2906886131294266, 947.8226848634996, 724.7508604660401, 521.3471048145309, 82, 542, 59, 496, 66)]
         public void FarTranslatedPlane_StaysWithinMastersWindows(int seed, int n, double rho, double ax, double ay, double az, double angle, double scale, double tx, double ty, double tz, int src,
             long windows, long merges, long windowsFinite, long mergesFinite)
         {
