@@ -86,7 +86,7 @@ namespace geometry3Sharp.Tests
             ("(A&B)^C", 3, a => ToleranceBooleanExpr.SymmetricDifference(ToleranceBooleanExpr.Intersection(a[0], a[1]), a[2]), null),
         };
 
-        static Scene MakeToleranceScene(int seed)
+        static Scene MakeToleranceScene(int seed, bool farAndScaled = false)
         {
             var rng = new Random(seed * 6271 + 5);
             var (ename, n, build, positive) = Expressions[seed % Expressions.Length];
@@ -100,15 +100,25 @@ namespace geometry3Sharp.Tests
                 Vector3d axis = new Vector3d(rng.NextDouble() + 0.1, rng.NextDouble() + 0.1, rng.NextDouble() + 0.1);
                 double deg = rng.NextDouble() * 60.0;
                 Vector3d shift = new Vector3d(0.7 * (rng.NextDouble() - 0.5), 0.7 * (rng.NextDouble() - 0.5), 0.5 * (rng.NextDouble() - 0.5)) + new Vector3d(0.35 * i, 0, 0);
-                DMesh3 inner = H.Shifted(RotateAbout(ScaledAbout(shape, c, 1.0 - e), axis, deg), shift);
-                DMesh3 nominal = H.Shifted(RotateAbout(shape, axis, deg), shift);
-                DMesh3 outer = H.Shifted(RotateAbout(ScaledAbout(shape, c, 1.0 + e), axis, deg), shift);
+                DMesh3 inner = Frame(H.Shifted(RotateAbout(ScaledAbout(shape, c, 1.0 - e), axis, deg), shift), farAndScaled);
+                DMesh3 nominal = Frame(H.Shifted(RotateAbout(shape, axis, deg), shift), farAndScaled);
+                DMesh3 outer = Frame(H.Shifted(RotateAbout(ScaledAbout(shape, c, 1.0 + e), axis, deg), shift), farAndScaled);
                 s.Inner[i] = inner; s.Nominal[i] = nominal; s.Outer[i] = outer;
                 s.Solids[i] = new ToleranceSolid(inner, outer);
                 inputs[i] = ToleranceBooleanExpr.Input(i);
             }
             s.Expr = build(inputs);
             return s;
+        }
+
+        /// <summary>the UTM-like frame of the Similarity set: scaled by 1000 about the origin and shifted far away (the same for every mesh of a scene, so the nesting of the envelopes stays)</summary>
+        static DMesh3 Frame(DMesh3 m, bool farAndScaled)
+        {
+            if (!farAndScaled) return m;
+            var r = new DMesh3(m);
+            Vector3d utm = new Vector3d(632117.25, 5712043.5, 113.75);
+            foreach (int v in r.VertexIndices()) r.SetVertex(v, 1000.0 * r.GetVertex(v) + utm);
+            return r;
         }
 
         static DMesh3 RotateAbout(DMesh3 m, Vector3d axis, double deg) => H.Rotated(m, axis, deg, Vector3d.Zero);
@@ -119,21 +129,24 @@ namespace geometry3Sharp.Tests
             var part = new ExactMeshPartition(meshes) {
                 Rule = PartitionMaterialRule.Custom,
                 MaterialOf = w => expr.EvalConcrete(w.Select(x => x > 0).ToArray()) ? 1 : 0,
-                StrictRounding = false
+                StrictRounding = false,
+                AbsorbThinCells = false // the exact volumes stay those of the unrounded arrangement, as the operation's (its AbsorbThinCells is false)
             };
+            var sw = Stopwatch.StartNew();
             bool ok = part.Compute();
-            error = ok ? "" : $"plain boolean failed: {part.Status} {part.Error}";
+            if (sw.Elapsed.TotalSeconds > H.SingleOpLimitSeconds) { error = $"ORACLE problem: the plain partition took {sw.Elapsed.TotalSeconds:F1} s"; return new MaterialVolumeInterval(double.NaN, double.NaN); }
+            error = ok ? "" : $"ORACLE problem (the plain exact partition of a realization refused, not the operation under test): {part.Status} {part.Error}";
             if (!ok) return new MaterialVolumeInterval(double.NaN, double.NaN);
             return part.ExactMaterialVolumes.TryGetValue(1, out var v) ? v : new MaterialVolumeInterval(0.0, 0.0);
         }
 
         /// <summary>checks the properties T1-T4 of one scene; "" when all hold; sets ran when the operation produced a result</summary>
-        internal static string CheckToleranceScene(int seed, out bool ran)
+        internal static string CheckToleranceScene(int seed, out bool ran, bool farAndScaled = false)
         {
             ran = false;
-            Scene sc = MakeToleranceScene(seed);
+            Scene sc = MakeToleranceScene(seed, farAndScaled);
             int n = sc.Solids.Length;
-            string label = $"tolerance seed {seed} {sc.ExprName}";
+            string label = $"tolerance seed {seed} {sc.ExprName}{(farAndScaled ? " (scaled 1000, UTM shift)" : "")}";
             var sw = Stopwatch.StartNew();
             var op = new ToleranceBandBoolean(sc.Solids, sc.Expr) { StrictRounding = seed % 2 == 0 };
             bool ok = op.Compute();
@@ -149,7 +162,11 @@ namespace geometry3Sharp.Tests
 
             double diag = Math.Max(1e-9, H.TriBounds(op.PossibleMesh.TriangleCount > 0 ? op.PossibleMesh : sc.Outer[0]).DiagonalLength);
             double slack = op.MaxRoundingBound + 1e-9 * diag;
-            double volTol = 1e-5 * diag * diag * diag;
+            // Volume comparisons use no tolerance. CertainVolume, PossibleVolume and the volume intervals of the plain partitions are all outward-rounded
+            // enclosures of volumes of exact unrounded regions (not of the rounded meshes, so MaxRoundingBound does not enter), and the regions are
+            // nested exactly: Certain <= realization <= Possible, and Certain = F(worst envelopes), Possible = F(best envelopes) as sets. Two enclosures
+            // of nested volumes may therefore not be separated (T3: realization.Hi >= Certain.Lo and realization.Lo <= Possible.Hi), and two enclosures of
+            // the same volume must overlap (T4).
 
             // T2 meshes
             if (op.RoundingClean) {
@@ -174,7 +191,7 @@ namespace geometry3Sharp.Tests
                 MaterialVolumeInterval v = PlainVolume(meshes, sc.Expr, out string perr);
                 if (perr != "") return $"{label}: {perr}";
                 // exact enclosures of the same family: a realization can not lie entirely below Certain or above Possible
-                if (v.Hi < op.CertainVolume.Lo - volTol || v.Lo > op.PossibleVolume.Hi + volTol)
+                if (v.Hi < op.CertainVolume.Lo || v.Lo > op.PossibleVolume.Hi)
                     return $"{label}: realization [{string.Join("", pick)}] volume [{v.Lo:R}, {v.Hi:R}] outside [{op.CertainVolume.Lo:R}, {op.PossibleVolume.Hi:R}] (T3)";
             }
 
@@ -185,26 +202,32 @@ namespace geometry3Sharp.Tests
                 MaterialVolumeInterval vin = PlainVolume(worst, sc.Expr, out string e1);
                 MaterialVolumeInterval vout = PlainVolume(best, sc.Expr, out string e2);
                 if (e1 + e2 != "") return $"{label}: {e1}{e2}";
-                if (op.CertainVolume.Hi < vin.Lo - volTol || op.CertainVolume.Lo > vin.Hi + volTol)
+                if (op.CertainVolume.Hi < vin.Lo || op.CertainVolume.Lo > vin.Hi)
                     return $"{label}: certain volume [{op.CertainVolume.Lo:R}, {op.CertainVolume.Hi:R}] differs from the plain boolean of the inner envelopes [{vin.Lo:R}, {vin.Hi:R}] (T4)";
-                if (op.PossibleVolume.Hi < vout.Lo - volTol || op.PossibleVolume.Lo > vout.Hi + volTol)
+                if (op.PossibleVolume.Hi < vout.Lo || op.PossibleVolume.Lo > vout.Hi)
                     return $"{label}: possible volume [{op.PossibleVolume.Lo:R}, {op.PossibleVolume.Hi:R}] differs from the plain boolean of the outer envelopes [{vout.Lo:R}, {vout.Hi:R}] (T4)";
-                if (Math.Abs(op.CertainVolume.Mid - vin.Mid) > volTol || Math.Abs(op.PossibleVolume.Mid - vout.Mid) > volTol)
-                    return $"{label}: volumes {op.CertainVolume.Mid:R} / {op.PossibleVolume.Mid:R} differ from the plain booleans {vin.Mid:R} / {vout.Mid:R} (T4)";
             }
             return "";
         }
 
+        // seeds: 0 union, 2 difference, 3 xor, 6 difference of a union (T4 with a negative polarity), 5 intersection of a union
         [Theory]
-        [InlineData(0)] [InlineData(5)] [InlineData(7)]
-        public void ToleranceBand_Smoke_PropertiesHoldOnASeededScene(int seed)
+        [InlineData(0, false)] [InlineData(2, false)] [InlineData(3, false)] [InlineData(6, false)] [InlineData(5, false)] [InlineData(2, true)] [InlineData(6, true)]
+        public void ToleranceBand_Smoke_PropertiesHoldOnASeededScene(int seed, bool farAndScaled)
         {
-            string r = CheckToleranceScene(seed, out bool ran);
-            Assert.Equal("", r);
+            string r = CheckToleranceScene(seed, out bool ran, farAndScaled);
+            Assert.True(r == "", r);
             Assert.True(ran, "the operation did not produce a result");
         }
 
         // ------------------------------------------------------------------ coupled escalation of the partition
+
+        /// <summary>a rotation of the unit axis by degrees from the portable sin / cos (Math.Sin / Math.Cos may differ in the last bit between net48 and net10.0, which would move the pinned escalation outcomes of the smoke cases)</summary>
+        static Quaterniond PortableRotation(Vector3d axis, double degrees)
+        {
+            double half = 0.5 * degrees * Math.PI / 180.0, sn = PortableMath.Sin(half);
+            return new Quaterniond(axis.x * sn, axis.y * sn, axis.z * sn, PortableMath.Cos(half));
+        }
 
         static double UlpOf(double x)
         {
@@ -241,7 +264,8 @@ namespace geometry3Sharp.Tests
 
         static DMesh3 MakeWedge(double angleDeg, double x0, double x1, double z0, double z1)
         {
-            double dy = (x1 - x0) * Math.Tan(angleDeg * Math.PI / 180.0);
+            double a = angleDeg * Math.PI / 180.0;
+            double dy = (x1 - x0) * (PortableMath.Sin(a) / PortableMath.Cos(a));
             var m = new DMesh3();
             int v0 = m.AppendVertex(new Vector3d(x0, 0, z0)), v1 = m.AppendVertex(new Vector3d(x1, 0, z0)), v2 = m.AppendVertex(new Vector3d(x1, dy, z0));
             int v3 = m.AppendVertex(new Vector3d(x0, 0, z1)), v4 = m.AppendVertex(new Vector3d(x1, 0, z1)), v5 = m.AppendVertex(new Vector3d(x1, dy, z1));
@@ -256,7 +280,7 @@ namespace geometry3Sharp.Tests
             var rng = new Random(seed * 4813 + 29);
             int kind = seed % 4;
             Vector3d axis = new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() + 0.2).Normalized;
-            Quaterniond q = Quaterniond.AxisAngleD(axis, 10.0 + 70.0 * rng.NextDouble());
+            Quaterniond q = PortableRotation(axis, 10.0 + 70.0 * rng.NextDouble());
             Vector3d shift = (seed % 3 == 0)
                 ? new Vector3d(632117.25, 5712043.5, 113.75)
                 : new Vector3d(0.2 * rng.NextDouble(), -0.2 * rng.NextDouble(), 0.3 * rng.NextDouble());
@@ -281,8 +305,8 @@ namespace geometry3Sharp.Tests
                     Vector3d u = nTop.Cross(Vector3d.AxisX).Normalized;
                     double gap = (2 + rng.Next(20)) * UlpOf(3.0) * (Math.Abs(shift.x) > 1000 ? 1.0e3 : 1.0);
                     var bot = MakeRotatedBox(shift - nTop, new Vector3d(3, 3, 1), q);
-                    var top = MakeRotatedBox(shift + nTop * (1.0 + gap), new Vector3d(3, 3, 1), Quaterniond.AxisAngleD(u, 2e-12) * q);
-                    var mid = MakeRotatedBox(shift, new Vector3d(0.6, 0.6, 0.6), Quaterniond.AxisAngleD(new Vector3d(0.41, 0.82, -0.39).Normalized, 67.0));
+                    var top = MakeRotatedBox(shift + nTop * (1.0 + gap), new Vector3d(3, 3, 1), PortableRotation(u, 2e-12) * q);
+                    var mid = MakeRotatedBox(shift, new Vector3d(0.6, 0.6, 0.6), PortableRotation(new Vector3d(0.41, 0.82, -0.39).Normalized, 67.0));
                     return new[] { mid, bot, top };
                 }
                 case 2: {
@@ -302,7 +326,7 @@ namespace geometry3Sharp.Tests
                     name = "acute wedge";
                     var b0 = MakeBox(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1));
                     var b1 = MakeBox(new Vector3d(-0.2, -1.2, -0.8), new Vector3d(1.2, 2e-15 * (1 + rng.Next(5)), 0.8));
-                    var w = MakeWedge(Math.Pow(10.0, -6.0 - 2.0 * rng.NextDouble()), -0.2, 1.4, -0.9, 0.9);
+                    var w = MakeWedge(new[] { 1e-6, 3e-7, 1e-7, 3e-8, 1e-8 }[rng.Next(5)], -0.2, 1.4, -0.9, 0.9);
                     var inputs = new[] { b0, b1, w };
                     foreach (var m in inputs) { MeshTransforms.Rotate(m, Vector3d.Zero, q); MeshTransforms.Translate(m, shift); }
                     return inputs;
@@ -341,16 +365,26 @@ namespace geometry3Sharp.Tests
                     // NotCleanReason can not call such a cavity nested, because its surface meets the outer one: EXEMPTION TO REMOVE when #2203 is fixed.
                     var comps = MeshConnectedComponents.Separate(mat).ToList();
                     double big = comps.Max(c => H.Volume(c));
-                    AxisAlignedBox3d bigBox = H.TriBounds(comps.First(c => H.Volume(c) == big));
+                    DMesh3 bigComp = comps.First(c => H.Volume(c) == big);
+                    var bigTree = new DMeshAABBTree3(bigComp, true);
                     foreach (var comp in comps) {
                         double vol = H.Volume(comp);
                         string cr = MeshRobustRepair.NotCleanReason(comp, checkSelfIntersections: true);
-                        if (vol < 0 && -vol <= 1e-6 * big && bigBox.Contains(new AxisAlignedBox3d(H.TriBounds(comp).Min - 1e-9 * bigBox.DiagonalLength * Vector3d.One, H.TriBounds(comp).Max + 1e-9 * bigBox.DiagonalLength * Vector3d.One))) {
-                            // a closed, valid sliver cavity: the part that NotCleanReason can not judge is only its nesting
-                            cr = comp.IsClosed() && comp.CheckValidity(false, FailMode.ReturnOnly) ? "" : "cavity not closed or invalid";
+                        if (vol < 0 && -vol <= 1e-6 * big) {
+                            // a closed, valid, self-intersection free sliver cavity that lies in the largest component: the winding number of that component is at least 0.4 at
+                            // EVERY vertex of the cavity (inside or on its boundary: the sliver touches the surface, so its vertices sit on it up to rounding; a sliver of a
+                            // gap outside the component, which a box test would pass, has winding 0), The part NotCleanReason can not judge is only the nesting.
+                            double minWind = double.MaxValue;
+                            foreach (int v in comp.VertexIndices()) minWind = Math.Min(minWind, bigTree.WindingNumber(comp.GetVertex(v)));
+                            bool inside = minWind >= 0.4;
+                            bool valid = comp.IsClosed() && comp.CheckValidity(false, FailMode.ReturnOnly) && !MeshRepairMetrics.HasSelfIntersections(comp);
+                            cr = inside && valid ? "" : $"cavity {(inside ? "" : $"not in the largest component (min winding {minWind:F2}), ")}{(valid ? "" : "not closed, invalid or self-intersecting")}";
                         }
                         if (!string.IsNullOrEmpty(cr)) return $"{label} material {m}: NotCleanReason=\"{reason}\", component \"{cr}\" (E1)";
                     }
+                    // the components must not cross each other (touching is the exempted contact), as H.CheckSolidMesh checks
+                    int crossings = SolidBooleanPipeline.CrossingTrianglesOfAll(mat).Count;
+                    if (crossings > 0) return $"{label} material {m}: NotCleanReason=\"{reason}\", {crossings} crossing triangles (E1)";
                     contactsOut++;
                 }
             }
@@ -375,6 +409,7 @@ namespace geometry3Sharp.Tests
                 if (!honest) return $"{label}: status {esc.Status}, error \"{esc.Error}\" (E2)";
             }
             var baseline = RunPartition(inputs, rule, absorb, false, out double t0);
+            if (t0 > H.SingleOpLimitSeconds) return $"{label}: the baseline run took {t0:F1} s";
             if (baseline.Status == PartitionStatus.Success && esc.Status != PartitionStatus.Success)
                 return $"{label}: the baseline succeeds, the escalation enabled gives {esc.Status} (E3)";
             return "";
@@ -386,13 +421,15 @@ namespace geometry3Sharp.Tests
         [InlineData(0, true, false)] [InlineData(21, true, false)] [InlineData(30, false, true)] [InlineData(24, false, false)]
         public void CoupledEscalation_Smoke_PropertiesHoldOnASeededScene(int seed, bool expectEscalation, bool expectRefusal)
         {
-            Assert.Equal("", CheckPartitionScene(seed, out bool escalated, out bool refused, out _));
+            string r = CheckPartitionScene(seed, out bool escalated, out bool refused, out _);
+            Assert.True(r == "", r);
             Assert.Equal(expectEscalation, escalated);
             Assert.Equal(expectRefusal, refused);
         }
 
         // ------------------------------------------------------------------ nightly
 
+        // Nightly: the run is the check (rotating seeds, 400 scenes of 7 plain exact partitions each, about 25 s, above the 10 s of the PR tier)
         [Fact, Trait("Category", "Nightly")]
         public void Nightly_ToleranceBandBoolean_SeedsOfTheDay()
         {
@@ -402,7 +439,7 @@ namespace geometry3Sharp.Tests
             var wall = Stopwatch.StartNew();
             int total = 0, produced = 0;
             for (int i = 0; i < 400 && wall.Elapsed.TotalMinutes < 6.0; ++i, ++total) {
-                string r = CheckToleranceScene(baseSeed + 200 + i, out bool ran);
+                string r = CheckToleranceScene(baseSeed + 200 + i, out bool ran, farAndScaled: i % 4 == 3);
                 if (ran) produced++;
                 if (r != "") failures.Add(r);
             }
@@ -411,6 +448,7 @@ namespace geometry3Sharp.Tests
             Assert.True(produced * 2 >= total, $"only {produced} of {total} scenes produced a result");
         }
 
+        // Nightly: the run is the check (rotating seeds, 600 stress scenes with a baseline run each, about 30 s, above the 10 s of the PR tier)
         [Fact, Trait("Category", "Nightly")]
         public void Nightly_CoupledEscalation_SeedsOfTheDay()
         {
