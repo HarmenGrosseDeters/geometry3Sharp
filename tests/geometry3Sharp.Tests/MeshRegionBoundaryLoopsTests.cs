@@ -377,5 +377,58 @@ namespace geometry3Sharp.Tests
                 Assert.Contains(B, l.BowtieVertices);
             });
         }
+
+        [Fact]
+        public void ConsistentBowtieRegions_PreserveUpstreamLoopOrderStartVerticesAndBowtieVertices()
+        {
+            // Two corner-touching 2x2 blocks inside a 6x6 grid sharing one internal bowtie vertex.
+            DMesh3 grid = Grid(6);
+            int center = grid.VertexIndices().First(v => grid.GetVertex(v).Length < 1e-9);
+            int[] touchingBlocks = grid.TriangleIndices().Where(t => {
+                Vector3d c = grid.GetTriCentroid(t);
+                bool b1 = c.x > -2 && c.x < 0 && c.z > -2 && c.z < 0;
+                bool b2 = c.x > 0 && c.x < 2 && c.z > 0 && c.z < 2;
+                return b1 || b2;
+            }).ToArray();
+
+            var blockLoops = new MeshRegionBoundaryLoops(grid, touchingBlocks);
+            Assert.Equal(2, blockLoops.Count);
+            Assert.False(blockLoops.SawInconsistentOrientation);
+            Validate(grid, touchingBlocks, blockLoops, true);
+            Assert.All(blockLoops.Loops, l => {
+                Assert.NotNull(l.BowtieVertices);
+                Assert.Equal(new[] { center }, l.BowtieVertices);
+            });
+
+            // Checkerboard region on a 4x4 grid: multiple bowties in a single walk.
+            // Upstream fast path preserves exact walk order, start vertices, and full walk BowtieVertices.
+            DMesh3 checker = Grid(4);
+            int[] checkerRegion = checker.TriangleIndices().Where(t => {
+                Vector3d c = checker.GetTriCentroid(t);
+                int ix = (int)Math.Floor(c.x + 2.0);
+                int iz = (int)Math.Floor(c.z + 2.0);
+                return ((ix + iz) & 1) == 0;
+            }).ToArray();
+
+            var checkerLoops = new MeshRegionBoundaryLoops(checker, checkerRegion);
+            Assert.Equal(5, checkerLoops.Count);
+            Assert.False(checkerLoops.SawInconsistentOrientation);
+            Validate(checker, checkerRegion, checkerLoops, true);
+            Assert.Equal(new[] { 6, 1, 0, 5 }, checkerLoops[0].Vertices);
+            Assert.Equal(new[] { 6 }, checkerLoops[0].BowtieVertices);
+            Assert.Equal(new[] { 18, 23, 24, 19 }, checkerLoops[1].Vertices);
+            Assert.Equal(new[] { 7, 6, 11, 16 }, checkerLoops[1].BowtieVertices.Take(4).ToArray());
+            Assert.All(checkerLoops.Loops, l => {
+                Assert.NotNull(l.BowtieVertices);
+                Assert.NotEmpty(l.BowtieVertices);
+            });
+            // Deterministic on reuse.
+            var checkerLoops2 = new MeshRegionBoundaryLoops(checker, checkerRegion);
+            for (int i = 0; i < checkerLoops.Count; ++i) {
+                Assert.Equal(checkerLoops[i].Vertices, checkerLoops2[i].Vertices);
+                Assert.Equal(checkerLoops[i].Edges, checkerLoops2[i].Edges);
+                Assert.Equal(checkerLoops[i].BowtieVertices, checkerLoops2[i].BowtieVertices);
+            }
+        }
     }
 }

@@ -53,6 +53,16 @@ namespace geometry3Sharp.Tests
             Assert.False(MeshBoundaryLoops.TryProjectedTurnScore(n, inPlane, n, out _));
             Assert.False(MeshBoundaryLoops.TryProjectedTurnScore(inPlane, -n, n, out _));
 
+            // Cardinal and antiparallel turn scores: antiparallel must score +2.0 (worst turn, > straight 0.0).
+            Assert.True(MeshBoundaryLoops.TryProjectedTurnScore(Vector3d.AxisX, Vector3d.AxisX, Vector3d.AxisZ, out double para));
+            Assert.Equal(0.0, para, 12);
+            Assert.True(MeshBoundaryLoops.TryProjectedTurnScore(Vector3d.AxisX, -Vector3d.AxisX, Vector3d.AxisZ, out double anti));
+            Assert.Equal(2.0, anti, 12);
+            Assert.True(MeshBoundaryLoops.TryProjectedTurnScore(Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, out double ccw));
+            Assert.Equal(1.0, ccw, 12);
+            Assert.True(MeshBoundaryLoops.TryProjectedTurnScore(Vector3d.AxisX, -Vector3d.AxisY, Vector3d.AxisZ, out double cw));
+            Assert.Equal(-1.0, cw, 12);
+
             // Rotated collinear triangle: 1-ulp rounding noise must not amplify into a bogus unit normal.
             var mesh = new DMesh3();
             Vector3d dir = new Vector3d(1, 2, 3).Normalized;

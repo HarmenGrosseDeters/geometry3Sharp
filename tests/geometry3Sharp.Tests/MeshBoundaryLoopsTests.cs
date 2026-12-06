@@ -523,7 +523,7 @@ namespace geometry3Sharp.Tests
                 .OrderBy(k => k, StringComparer.Ordinal).ToArray();
             string[] expected = edgeIds(baseline);
 
-            foreach (double scale in new[] { Math.Pow(2.0, -200), Math.Pow(2.0, 200) }) {
+            foreach (double scale in new[] { Math.Pow(2.0, -200), Math.Pow(2.0, 200), Math.Pow(2.0, 1022) }) {
                 var mesh = new DMesh3(src);
                 foreach (int vid in mesh.VertexIndices())
                     mesh.SetVertex(vid, mesh.GetVertex(vid) * scale);
@@ -704,6 +704,182 @@ namespace geometry3Sharp.Tests
             Assert.True(loop.CheckValidity(FailMode.ReturnOnly));
             Assert.Equal(origVerts, loop.Vertices);
             Assert.Equal(origEdges, loop.Edges);
+        }
+
+        [Theory]
+        [InlineData(MeshBoundaryLoops.SpanBehaviors.Compute)]
+        [InlineData(MeshBoundaryLoops.SpanBehaviors.Ignore)]
+        public void Filtered_DiagonalStripGridWithBowties_NeverFlagsFalseInconsistentOrientation(MeshBoundaryLoops.SpanBehaviors policy)
+        {
+            // 10x10 grid with a diagonal strip of quads removed (creating bowties along the cut),
+            // filtered to edges with midpoint x < centre. Consistently oriented mesh must never set
+            // SawInconsistentOrientation and every loop/span must follow boundary orientation.
+            DMesh3 mesh = new GriddedRectGenerator() { Width = 10, Height = 10, EdgeVertices = 11 }.Generate().MakeDMesh();
+            foreach (int tid in mesh.TriangleIndices().ToArray()) {
+                Vector3d c = mesh.GetTriCentroid(tid);
+                int i = (int)Math.Floor(c.x + 5.0);
+                int j = (int)Math.Floor(c.z + 5.0);
+                if ((i + j) % 5 == 2 && i >= 3)
+                    mesh.RemoveTriangle(tid, true, false);
+            }
+            Assert.True(mesh.VertexIndices().Any(mesh.IsBowtieVertex));
+
+            double centerX = mesh.CachedBounds.Center.x;
+            Func<int, bool> filter = eid => {
+                Index2i ev = mesh.GetEdgeV(eid);
+                return 0.5 * (mesh.GetVertex(ev.a).x + mesh.GetVertex(ev.b).x) < centerX;
+            };
+
+            var loops = new MeshBoundaryLoops(mesh, false) {
+                SpanBehavior = policy,
+                EdgeFilterF = filter
+            };
+            Assert.True(loops.Compute());
+            Assert.False(loops.SawInconsistentOrientation);
+            Assert.False(loops.FellBackToSpansOnFailure);
+            Assert.True(loops.SawOpenSpans);
+
+            foreach (EdgeLoop loop in loops.Loops) {
+                Assert.True(loop.CheckValidity(FailMode.ReturnOnly));
+                Assert.True(loops.IsConsistentlyOriented(loop));
+            }
+            if (policy == MeshBoundaryLoops.SpanBehaviors.Compute) {
+                Assert.NotEmpty(loops.Spans);
+                foreach (EdgeSpan span in loops.Spans) {
+                    Assert.True(span.CheckValidity(FailMode.ReturnOnly));
+                    for (int k = 0; k < span.EdgeCount; ++k)
+                        Assert.Equal(span.Vertices[k], mesh.GetOrientedBoundaryEdgeV(span.Edges[k]).a);
+                }
+                int[] expected = MeshIterators.BoundaryEdges(mesh).Where(filter).OrderBy(e => e).ToArray();
+                int[] actual = loops.Loops.SelectMany(l => l.Edges).Concat(loops.Spans.SelectMany(s => s.Edges)).OrderBy(e => e).ToArray();
+                Assert.Equal(expected, actual);
+            } else {
+                Assert.Empty(loops.Spans);
+            }
+
+            // Full filter (all boundary edges): BowtieVertices on closed loops follow upstream walk encounter order
+            // (starting at Vertices[1] wrapping to Vertices[0]).
+            var fullFiltered = new MeshBoundaryLoops(mesh, false) { EdgeFilterF = e => true };
+            Assert.True(fullFiltered.Compute());
+            Assert.False(fullFiltered.SawInconsistentOrientation);
+            Assert.Contains(fullFiltered.Loops, l => l.BowtieVertices != null && l.BowtieVertices.Length > 1);
+            foreach (EdgeLoop loop in fullFiltered.Loops) {
+                if (loop.BowtieVertices == null)
+                    continue;
+                int n = loop.Vertices.Length;
+                int[] expectedBowties = Enumerable.Range(0, n)
+                    .Select(idx => loop.Vertices[(idx + 1) % n])
+                    .Where(v => mesh.IsBowtieVertex(v))
+                    .Distinct()
+                    .ToArray();
+                Assert.Equal(expectedBowties, loop.BowtieVertices);
+            }
+        }
+
+        [Fact]
+        public void Filtered_BackwardsWalkedSpan_ReversesToBoundaryOrientation_AndSortsComponentEndpoints()
+        {
+            // Single triangle (0, 1, 2): drop edge (1, 2), keeping e01 (eid 0) and e20 (eid 2).
+            // The smallest-eid odd endpoint is vertex 1 (end of oriented chain 2->0->1), so the raw open trail
+            // walks backwards 1->0->2 and add_span must reverse it to 2->0->1.
+            var tri = new DMesh3();
+            int a = tri.AppendVertex(new Vector3d(0, 0, 0));
+            int b = tri.AppendVertex(new Vector3d(1, 0, 0));
+            int c = tri.AppendVertex(new Vector3d(0, 1, 0));
+            tri.AppendTriangle(a, b, c);
+            int drop = tri.FindEdge(b, c);
+            var triLoops = new MeshBoundaryLoops(tri, false) { EdgeFilterF = e => e != drop };
+            Assert.True(triLoops.Compute());
+            Assert.False(triLoops.SawInconsistentOrientation);
+            Assert.Empty(triLoops.Loops);
+            Assert.Single(triLoops.Spans);
+            EdgeSpan span = triLoops.Spans[0];
+            Assert.True(span.CheckValidity(FailMode.ReturnOnly));
+            Assert.Equal(new[] { c, a, b }, span.Vertices);
+            for (int k = 0; k < span.EdgeCount; ++k)
+                Assert.Equal(span.Vertices[k], tri.GetOrientedBoundaryEdgeV(span.Edges[k]).a);
+
+            // Minimal filter-cut bowtie: two fans meeting at center (4 boundary edges: 2 in, 2 out).
+            // Keeping only the two incoming edges leaves center with even filtered degree 2 (in=2, out=0).
+            // Open trails must split at center (two 1-edge consistently oriented spans) rather than merging
+            // them across center and falsely setting SawInconsistentOrientation.
+            var cutBowtie = new DMesh3();
+            int cbA = cutBowtie.AppendVertex(new Vector3d(1, 0, 0));
+            int cbCenter = cutBowtie.AppendVertex(Vector3d.Zero);
+            int cbB = cutBowtie.AppendVertex(new Vector3d(0, 1, 0));
+            int cbC = cutBowtie.AppendVertex(new Vector3d(-1, 0, 0));
+            int cbD = cutBowtie.AppendVertex(new Vector3d(0, -1, 0));
+            cutBowtie.AppendTriangle(cbA, cbCenter, cbB);   // oriented edge cbA -> cbCenter is eid 0
+            cutBowtie.AppendTriangle(cbC, cbCenter, cbD);   // oriented edge cbC -> cbCenter
+            int eIn1 = cutBowtie.FindEdge(cbA, cbCenter);
+            int eIn2 = cutBowtie.FindEdge(cbC, cbCenter);
+            var cbLoops = new MeshBoundaryLoops(cutBowtie, false) {
+                EdgeFilterF = e => e == eIn1 || e == eIn2
+            };
+            Assert.True(cbLoops.Compute());
+            Assert.False(cbLoops.SawInconsistentOrientation);
+            Assert.Empty(cbLoops.Loops);
+            Assert.Equal(2, cbLoops.SpanCount);
+            Assert.All(cbLoops.Spans, s => {
+                Assert.True(s.CheckValidity(FailMode.ReturnOnly));
+                Assert.Equal(1, s.EdgeCount);
+                Assert.Equal(s.Vertices[0], cutBowtie.GetOrientedBoundaryEdgeV(s.Edges[0]).a);
+            });
+
+            // Single component with closed T0 + 2-edge chains (lower eids, depth 2 from center) + 1-edge chains
+            // (higher eids, depth 1 from center) meeting at a balanced even-degree center (in=3, out=3):
+            // BFS discovers the depth-1 higher-eid endpoints before the depth-2 lower-eid endpoints, so
+            // sorting comp_edges is required to order Spans by ascending edge ID.
+            var mesh = new DMesh3();
+            int center = mesh.AppendVertex(Vector3d.Zero);
+            int v0 = mesh.AppendVertex(new Vector3d(1, 0, 0)), v1 = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int c1 = mesh.AppendVertex(new Vector3d(-1, 1, 0)), c2 = mesh.AppendVertex(new Vector3d(-2, 1, 0));
+            int d1 = mesh.AppendVertex(new Vector3d(-1, -1, 0)), d2 = mesh.AppendVertex(new Vector3d(-2, -1, 0));
+            int a1 = mesh.AppendVertex(new Vector3d(1, -1, 0)), a2 = mesh.AppendVertex(new Vector3d(2, -1, 0));
+            int b1 = mesh.AppendVertex(new Vector3d(1, 1, 0)), b2 = mesh.AppendVertex(new Vector3d(2, 1, 0));
+            mesh.AppendTriangle(v0, v1, center);  // T0 (intact): e0=(v0,v1), e1=(v1,center), e2=(center,v0)
+            mesh.AppendTriangle(c2, c1, center);  // Chain C (in): keep c2->c1 and c1->center, drop center->c2
+            mesh.AppendTriangle(center, d1, d2);  // Chain D (out): keep center->d1 and d1->d2, drop d2->center
+            mesh.AppendTriangle(a1, center, a2);  // Chain A (in): keep only a1->center (depth 1, higher eid)
+            mesh.AppendTriangle(center, b1, b2);  // Chain B (out): keep only center->b1 (depth 1, higher eid)
+            var kept = new HashSet<int> {
+                mesh.FindEdge(v0, v1), mesh.FindEdge(v1, center), mesh.FindEdge(center, v0),
+                mesh.FindEdge(c2, c1), mesh.FindEdge(c1, center),
+                mesh.FindEdge(center, d1), mesh.FindEdge(d1, d2),
+                mesh.FindEdge(a1, center), mesh.FindEdge(center, b1)
+            };
+            var comp = new MeshBoundaryLoops(mesh, false) { EdgeFilterF = kept.Contains };
+            Assert.True(comp.Compute());
+            Assert.False(comp.SawInconsistentOrientation);
+            Assert.Single(comp.Loops);
+            Assert.Equal(2, comp.SpanCount);
+            Assert.True(comp.Spans[0].Edges.Min() < comp.Spans[1].Edges.Min(),
+                $"Expected Spans[0] min eid ({comp.Spans[0].Edges.Min()}) < Spans[1] min eid ({comp.Spans[1].Edges.Min()})");
+        }
+
+        [Fact]
+        public void InconsistentOrientation_FlippedLowestEdge_FollowsMajorityOrientation()
+        {
+            // Flip only the triangle owning the lowest-ID boundary edge of OpenBox (4 boundary edges).
+            // The closed walk starts forward along that flipped edge (1 of 4 edges forward, 3 backwards),
+            // so BuildOrientedLoop must reverse the loop so 3 of 4 edges follow boundary orientation.
+            DMesh3 mesh = OpenBox();
+            int lowestBdryEdge = MeshIterators.BoundaryEdges(mesh).Min();
+            int flippedTri = mesh.GetEdgeT(lowestBdryEdge).a;
+            mesh.ReverseTriOrientation(flippedTri);
+
+            var loops = new MeshBoundaryLoops(mesh);
+            Assert.True(loops.SawInconsistentOrientation);
+            Assert.Single(loops.Loops);
+            EdgeLoop loop = loops[0];
+            Assert.Equal(4, loop.VertexCount);
+            Assert.True(loop.CheckValidity(FailMode.ReturnOnly));
+            int forwardCount = 0;
+            for (int i = 0; i < loop.VertexCount; ++i) {
+                if (mesh.GetOrientedBoundaryEdgeV(loop.Edges[i]).a == loop.Vertices[i])
+                    forwardCount++;
+            }
+            Assert.Equal(3, forwardCount);
         }
 
         [Fact]
