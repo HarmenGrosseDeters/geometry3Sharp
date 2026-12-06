@@ -86,6 +86,51 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ToDMesh3_ChordIsAnEdgeOfAFaceThatTraversesItTheOtherWayRound_IsAvoided()
+        {
+            // the quad (p,a,q,b)'s first ear cuts the chord p-q, from prev = p to next = q; the triangle (q,p,r) has that edge
+            // as q -> p, so a key that depends on the order of the two vertices misses it, and the chord would get three triangles
+            // (an open mesh: the triangle on the other side of p-q is not part of this test, the count of triangles on the edge is)
+            var m = new DPolyMesh();
+            foreach (Vector3d v in new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0), new Vector3d(-1, -1, 0.5) })
+                m.AppendVertex(v);          // p = 0, a = 1, q = 2, b = 3, r = 4
+            m.AppendFace(new[] { 0, 1, 2, 3 });
+            m.AppendTriangle(2, 0, 4);
+            DMesh3 t = Triangulate(m, out List<int> skipped);
+            Assert.Empty(skipped);
+            Assert.Equal(3, t.TriangleCount);
+            Assert.NotEqual(-1, t.FindEdge(1, 3));     // the other diagonal
+            // and with the vertex ids the other way round (the chord from the larger id to the smaller)
+            var m2 = new DPolyMesh();
+            foreach (Vector3d v in new[] { new Vector3d(-1, -1, 0.5), new Vector3d(0, 1, 0), new Vector3d(1, 1, 0), new Vector3d(1, 0, 0), new Vector3d(0, 0, 0) })
+                m2.AppendVertex(v);         // r = 0, b = 1, q = 2, a = 3, p = 4
+            m2.AppendFace(new[] { 4, 3, 2, 1 });
+            m2.AppendTriangle(2, 4, 0);
+            DMesh3 t2 = Triangulate(m2, out skipped);
+            Assert.Empty(skipped);
+            Assert.Equal(3, t2.TriangleCount);
+            Assert.NotEqual(-1, t2.FindEdge(3, 1));
+        }
+
+        [Fact]
+        public void ToDMesh3_TwoQuadsThatTraverseTheChordInOppositeDirections_AvoidTheCutOfTheEarlierFace()
+        {
+            // the same four vertices as two faces of opposite orientation, the second starting so that its first ear is the chord of the
+            // first face traversed the other way round (2 -> 0, the first face cut 0 -> 2)
+            var m = new DPolyMesh();
+            foreach (Vector3d v in new[] { new Vector3d(1, 0, 0), new Vector3d(0, 1, 0.3), new Vector3d(-1, 0, 0), new Vector3d(0, -1, 0.3) })
+                m.AppendVertex(v);
+            m.AppendQuad(0, 1, 2, 3);
+            m.AppendQuad(2, 3, 0, 1);
+            DMesh3 t = Triangulate(m, out List<int> skipped);
+            Assert.Empty(skipped);
+            Assert.Equal(4, t.TriangleCount);
+            Assert.NotEqual(-1, t.FindEdge(0, 2));
+            Assert.NotEqual(-1, t.FindEdge(1, 3));
+            Assert.True(t.IsClosed());
+        }
+
+        [Fact]
         public void ToDMesh3_WithoutAConflict_IsTheTriangulationOfEveryFace()
         {
             // a grid of quads, some cut into triangles: no cut is an edge, so ToDMesh3 gives the triangles of TriangulateFace, in order

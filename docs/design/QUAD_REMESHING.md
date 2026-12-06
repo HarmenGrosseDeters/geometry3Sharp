@@ -268,7 +268,7 @@ The types live in `mesh/SimpleQuadMesh.cs` and `io/MeshIOUtil.cs`, so that no pr
   triangulated before, is passed over for the next ear in the scan (that edge would get three or four triangles, `DMesh3` refuses one,
   the face goes to `skippedFaces` and the result is open although the polygon mesh is closed; with no other ear the first is cut as
   before). A mesh without such a conflict gets the triangles above bit for bit (pinned by a hash of the old output). The cost is a hash
-  set of the mesh's edges: 0.077 s for 90,000 quads (0.074 s before), 1.05 s for 1,000,000 (0.52 s), none for a mesh of triangles.
+  set of the mesh's edges: about 4 % for 90,000 quads and about 2x for 1,000,000 (the set holds about two entries per quad), none for a mesh of triangles.
 - **Writers** (`PolyMeshIO.WriteOBJ`, `WritePLY` ascii and binary little endian, `WriteFile`): doubles as shortest round-trip text
   (PLY `float` with `doublePrecision: false`), faces whole, `g mmGroup<id>` lines / a `face_group` property only if some group is
   not 0, PLY list count `uchar` or `int` for faces above 255 vertices.
