@@ -373,27 +373,16 @@ namespace geometry3Sharp.Tests
                 if (!mat.IsClosed()) return $"{label} material {m}: not closed (E1)";
                 string reason = MeshRobustRepair.NotCleanReason(mat);
                 if (!string.IsNullOrEmpty(reason)) {
-                    // Two exact contacts are accepted, as in family D of ExactMeshPartitionCoupledRoundingTests: pinch contacts (every component alone is clean),
-                    // and a cavity of a few ulps (a tet that pokes into a box through the plane it lies on) whose surface touches the material's: the cavity is
-                    // a closed valid component of negative volume within the box of the largest component and below 1e-6 of its volume.
-                    // NotCleanReason can not call such a cavity nested, because its surface meets the outer one: EXEMPTION TO REMOVE when #2203 is fixed.
+                    // One exact contact is accepted, as in family D of ExactMeshPartitionCoupledRoundingTests: pinch contacts (every component alone is clean).
+                    // Cavities get no exemption any more: since #2203 the partition absorbs a sliver cavity whose surface touches the material's, or refuses
+                    // it (RoundingNotClean under StrictRounding), so a Success with such a cavity is a defect.
                     var comps = MeshConnectedComponents.Separate(mat).ToList();
                     double big = comps.Max(c => H.Volume(c));
-                    DMesh3 bigComp = comps.First(c => H.Volume(c) == big);
-                    var bigTree = new DMeshAABBTree3(bigComp, true);
                     foreach (var comp in comps) {
                         double vol = H.Volume(comp);
                         string cr = MeshRobustRepair.NotCleanReason(comp, checkSelfIntersections: true);
-                        if (vol < 0 && -vol <= 1e-6 * big) {
-                            // a closed, valid, self-intersection free sliver cavity that lies in the largest component: the winding number of that component is at least 0.4 at
-                            // EVERY vertex of the cavity (inside or on its boundary: the sliver touches the surface, so its vertices sit on it up to rounding; a sliver of a
-                            // gap outside the component, which a box test would pass, has winding 0), The part NotCleanReason can not judge is only the nesting.
-                            double minWind = double.MaxValue;
-                            foreach (int v in comp.VertexIndices()) minWind = Math.Min(minWind, bigTree.WindingNumber(comp.GetVertex(v)));
-                            bool inside = minWind >= 0.4;
-                            bool valid = comp.IsClosed() && comp.CheckValidity(false, FailMode.ReturnOnly) && !MeshRepairMetrics.HasSelfIntersections(comp);
-                            cr = inside && valid ? "" : (PinchContact(comp, comps.Where(c => !ReferenceEquals(c, comp)).ToList(), big, vol) ? "" : $"cavity {(inside ? "" : $"not in the largest component (min winding {minWind:F2}), ")}{(valid ? "" : "not closed, invalid or self-intersecting")}");
-                        }
+                        if (vol < 0 && -vol <= 1e-6 * big)
+                            cr = PinchContact(comp, comps.Where(c => !ReferenceEquals(c, comp)).ToList(), big, vol) ? "" : (string.IsNullOrEmpty(cr) ? "small negative component that is no pinch" : cr);
                         if (!string.IsNullOrEmpty(cr)) return $"{label} material {m}: NotCleanReason=\"{reason}\", component \"{cr}\" (E1)";
                     }
                     // the components must not cross each other (touching is the exempted contact), as H.CheckSolidMesh checks
