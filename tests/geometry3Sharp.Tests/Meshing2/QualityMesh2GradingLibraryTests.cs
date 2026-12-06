@@ -399,10 +399,10 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// Under constrained diametral lenses off the snap grid (!Conforming, MinAngle <= 25.65°), capping halfCot at
+        /// Under constrained diametral lenses off the snap grid (!Conforming, MinAngle <= arcsin(sqrt(3)/4) ~= 25.659°), capping halfCot at
         /// cot(45° / 2) = 1 + sqrt(2) inside BestCandidate saves substantial triangles over uncapped Ungor off-centres on graded
         /// inputs (fails on master before the cap: master gives 220 triangles on f-11/a @20 constrained, capped gives 159),
-        /// unlocks non-default petal candidates, stays active at the 25.65° lens boundary, and passes the oracle.
+        /// unlocks non-default petal candidates, stays active just below the 25.659° lens boundary (25.65°), and passes the oracle.
         /// </summary>
         [Fact]
         public void OffCentreCap_SavesTrianglesOverUncapped_AndUnlocksPetal()
@@ -426,8 +426,8 @@ namespace geometry3Sharp.Tests
                 $"constrained @20: expected <= 165 triangles on f-11/a (master was 220), got {capped.Triangles.Length}");
             Assert.True(chosenOutside45 > 0, "expected petal picks beyond the 45° off-centre floor");
 
-            // Exact lens boundary (25.65°, sin^2 <= 3/16) is capped and beats uncapped in total triangles;
-            // 20° and 25° constrained fuzz batches also beat uncapped and pass the oracle.
+            // Just below the lens boundary (25.65° < arcsin(sqrt(3)/4) ~= 25.659°, sin^2 <= 3/16) is capped and beats uncapped in
+            // total triangles; 20° and 25° constrained fuzz batches also beat uncapped and pass the oracle.
             foreach (double angle in new[] { 20.0, 25.0, 25.65 }) {
                 long capTotal = 0, uncapTotal = 0;
                 for (int seed = 0; seed < 12; ++seed) {

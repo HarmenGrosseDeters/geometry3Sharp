@@ -330,8 +330,8 @@ namespace geometry3Sharp.Tests
         /// <summary>
         /// A triangle too big and too obtuse keeps the circumcentre, also in the second phase (review of PR 2: with a size function the
         /// fan triangles of a second-phase insertion can be both). A step size function (0.4 left of x = 8, 2 right of it) at 95
-        /// degrees, pinned (measured 2026-12-01; 4290 and 4365 triangles when such triangles take the Voronoi candidate): every
-        /// triangle within the bounds
+        /// degrees, pinned (updated 2026-12-06 for the constrained-lens 45-degree cap: 4319 and 4384; seed 16 drops to 4313 when
+        /// size-bad obtuse triangles take the Voronoi candidate): every triangle within the bounds
         /// </summary>
         [Theory]
         [InlineData(16, 4319)]
@@ -360,9 +360,10 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// Pinned rows for the mutation shard quality-relocate (tests/mutation/README.md; measured 2026-12-01, constrained rows
-        /// a/b/c/f updated 2026-12-06 for the constrained-lens 45-degree halfCot cap): each row's count changes under the mutant
-        /// named, which no other test kills: (a) a star of exactly 3 triangles taken as too small (Conforming=true: 490/40 -> 494/41);
-        /// (b) the Voronoi walk crossing a constrained edge (123 -> 119); (c) the circumcentres of the walk not limited to 4 r^2;
+        /// a/b/c/f updated 2026-12-06 for the constrained-lens 45-degree halfCot cap): each mutant named is killed by these rows
+        /// (no other test kills them): (a) a star of exactly 3 triangles taken as too small (Conforming=true: 490/40 -> 494/41);
+        /// (b) the Voronoi walk crossing a constrained edge (123 -> 119); (c) pinned constrained cluster row (under the 45-degree
+        /// cap row c no longer changes when the 4 r^2 walk limit is removed, while rows b and f keep that kill, e.g. 5102 -> 5078);
         /// (d) the Voronoi candidate on the snap grid; (e) the candidate also for triangles below MinAngle; (f) the relocation's
         /// smallest-angle bookkeeping of the old star (5102 -> 5106). Valid results with the pinned bad lists
         /// </summary>
