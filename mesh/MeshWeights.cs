@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 
 namespace g3 
 {
@@ -369,6 +369,29 @@ namespace g3
 		}
 
 
+		// Scale-relative normalization matching Vector3d.Normalized's exact arithmetic
+		// while scaling the zero-flush threshold by the local 1-ring max edge length.
+		static Vector3d NormalizeRelative(Vector3d d, double normTol)
+		{
+			double length = d.Length;
+			if (length > normTol) {
+				double invLength = 1.0 / length;
+				return new Vector3d(d.x * invLength, d.y * invLength, d.z * invLength);
+			}
+			return Vector3d.Zero;
+		}
+
+		// Returns (s * 2^e) / (maxS * 2^maxE) without overflow or underflow; maxS > 0.
+		static double ScaledRatio(double s, int e, double maxS, int maxE)
+		{
+			int diff = e - maxE;
+			if (diff < -1000)
+				return 0.0;
+			if (diff > 1000)
+				return double.PositiveInfinity;
+			return ScaleByPow2(s / maxS, diff);
+		}
+
 		// http://128.148.32.110/courses/cs224/papers/mean_value.pdf
 		public static Vector3d MeanValueCentroid(DMesh3 mesh, int v_i)
 		{
@@ -376,12 +399,46 @@ namespace g3
 			if (!Vi.IsFinite)
 				return Vi;
 
-			Vector3d vSum = Vector3d.Zero;
-			double wSum = 0;
+			// Pass 1: find the longest incident edge L_max in the 1-ring so every
+			// degeneracy, normalization, and weight-sum cutoff scales homogeneously with 2^k.
+			double maxLen = 0;
 			bool hasNonCoincident = false;
-
 			int v_j = DMesh3.InvalidID, opp_v1 = DMesh3.InvalidID, opp_v2 = DMesh3.InvalidID;
 			int t1 = DMesh3.InvalidID, t2 = DMesh3.InvalidID;
+			foreach ( int eid in mesh.VtxEdgesItr(v_i) ) {
+				opp_v1 = DMesh3.InvalidID;
+				opp_v2 = DMesh3.InvalidID;
+				mesh.GetVtxNbrhood(eid, v_i, ref v_j, ref opp_v1, ref opp_v2, ref t1, ref t2);
+				if (opp_v1 == DMesh3.InvalidID)
+					return Vi;
+				Vector3d Vj = mesh.GetVertex(v_j);
+				if (!Vj.IsFinite)
+					return Vi;
+				Vector3d dVj = Vj - Vi;
+				if (!dVj.IsFinite)
+					return MeanValueCentroidScaled(mesh, v_i, Vi);
+				double maxAbs = dVj.MaxAbs;
+				if (maxAbs == 0)
+					continue;
+				hasNonCoincident = true;
+				if (maxAbs > 1e150)
+					return MeanValueCentroidScaled(mesh, v_i, Vi);
+				double len = dVj.Length;
+				if (!MathUtil.IsFinite(len))
+					return MeanValueCentroidScaled(mesh, v_i, Vi);
+				if (len > maxLen)
+					maxLen = len;
+			}
+			if (!hasNonCoincident)
+				return Vi;
+			if (maxLen < 1e-130 || maxLen > 1e150)
+				return MeanValueCentroidScaled(mesh, v_i, Vi);
+
+			double edgeTol = MathUtil.ZeroTolerance * maxLen;
+			double normTol = MathUtil.Epsilon * maxLen;
+
+			Vector3d vSum = Vector3d.Zero;
+			double wSum = 0;
 			foreach ( int eid in mesh.VtxEdgesItr(v_i) ) {
 				opp_v1 = DMesh3.InvalidID;
 				opp_v2 = DMesh3.InvalidID;
@@ -396,19 +453,18 @@ namespace g3
 				Vector3d dVj = Vj - Vi;
 				if (dVj == Vector3d.Zero)
 					continue; // skip coincident edge, matching upstream
-				hasNonCoincident = true;
 
 				Vector3d vVj = dVj;
-				double len_vVj = vVj.Normalize();
-				if (!dVj.IsFinite || !MathUtil.IsFinite(len_vVj))
+				double len_vVj = vVj.Normalize(0.0);
+				if (!MathUtil.IsFinite(len_vVj))
 					return MeanValueCentroidScaled(mesh, v_i, Vi);
-				if (len_vVj < MathUtil.ZeroTolerance)
-					continue; // skip near-duplicate edge, matching upstream; all-tiny rings fall back below via wSum < ZeroTolerance
+				if (len_vVj < edgeTol)
+					continue; // skip near-duplicate edge relative to L_max
 
 				Vector3d dDelta = Vo1 - Vi;
 				if (!dDelta.IsFinite || dDelta.MaxAbs > 1e150)
 					return MeanValueCentroidScaled(mesh, v_i, Vi);
-				Vector3d vVdelta = dDelta.Normalized;
+				Vector3d vVdelta = NormalizeRelative(dDelta, normTol);
 				double w_ij = VectorTanHalfAngle(vVj, vVdelta);
 
 				if ( opp_v2 != DMesh3.InvalidID ) {
@@ -418,28 +474,39 @@ namespace g3
 					Vector3d dGamma = Vo2 - Vi;
 					if (!dGamma.IsFinite || dGamma.MaxAbs > 1e150)
 						return MeanValueCentroidScaled(mesh, v_i, Vi);
-					Vector3d vVgamma = dGamma.Normalized;
+					Vector3d vVgamma = NormalizeRelative(dGamma, normTol);
 					w_ij += VectorTanHalfAngle(vVj, vVgamma);
 				}
 
 				w_ij /= len_vVj;
 
-				vSum += w_ij * Vj;
+				Vector3d term = w_ij * Vj;
+				if (w_ij > 0 && ((Vj.x != 0 && Math.Abs(term.x) < 1e-300) ||
+				                 (Vj.y != 0 && Math.Abs(term.y) < 1e-300) ||
+				                 (Vj.z != 0 && Math.Abs(term.z) < 1e-300)))
+					return MeanValueCentroidScaled(mesh, v_i, Vi);
+
+				vSum += term;
 				wSum += w_ij;
 			}
-			if (!hasNonCoincident)
-				return Vi;
-			// Only leave the upstream path when wSum hits upstream's absolute 1e-8 abort (large scale) or overflows.
-			if (!MathUtil.IsFinite(wSum) || wSum < MathUtil.ZeroTolerance || !vSum.IsFinite)
+			// Keep MeanValueCentroidScaled strictly for non-finite, overflow, and underflow;
+			// return Vi directly when the finite dimensionless weight sum wSum * L_max < 1e-8.
+			if (!MathUtil.IsFinite(wSum) || !vSum.IsFinite)
 				return MeanValueCentroidScaled(mesh, v_i, Vi);
+			double dimlessWSum = wSum * maxLen;
+			if (!MathUtil.IsFinite(dimlessWSum))
+				return MeanValueCentroidScaled(mesh, v_i, Vi);
+			if (dimlessWSum < MathUtil.ZeroTolerance)
+				return Vi;
 			Vector3d res = vSum / wSum;
 			return res.IsFinite ? res : MeanValueCentroidScaled(mesh, v_i, Vi);
 		}
 
 		static Vector3d MeanValueCentroidScaled(DMesh3 mesh, int v_i, Vector3d Vi)
 		{
-			// Pass 1: find exact power-of-two scale of the shortest non-coincident incident edge.
-			int minExp = int.MaxValue;
+			// Pass 1: find the longest non-coincident incident edge (maxScaledLen * 2^maxExp).
+			double maxScaledLen = 0;
+			int maxExp = int.MinValue;
 			int edgeCount = 0;
 			int v_j = DMesh3.InvalidID, opp_v1 = DMesh3.InvalidID, opp_v2 = DMesh3.InvalidID;
 			int t1 = DMesh3.InvalidID, t2 = DMesh3.InvalidID;
@@ -452,17 +519,19 @@ namespace g3
 				Vector3d Vj = mesh.GetVertex(v_j);
 				if (!Vj.IsFinite)
 					return Vi;
-				if (!TryUnitDelta(Vj, Vi, out _, out _, out int exp2))
+				if (!TryUnitDelta(Vj, Vi, out _, out double scaledLen, out int exp2))
 					continue; // skip coincident edge, matching upstream
-				if (exp2 < minExp)
-					minExp = exp2;
+				if (edgeCount == 0 || ScaledRatio(scaledLen, exp2, maxScaledLen, maxExp) > 1.0) {
+					maxScaledLen = scaledLen;
+					maxExp = exp2;
+				}
 				edgeCount++;
 			}
 			if (edgeCount == 0)
 				return Vi;
 
 			// Pass 2: accumulate dimensionless numerator sum(tau_ij * u_j) and dimensionless denominator
-			// sum(tau_ij / (len_j / 2^minExp)), then restore scale 2^minExp once.
+			// sum(tau_ij / (len_j / 2^maxExp)), then restore scale 2^maxExp once.
 			Vector3d dSum = Vector3d.Zero;
 			double wSum = 0;
 			foreach ( int eid in mesh.VtxEdgesItr(v_i) ) {
@@ -473,12 +542,15 @@ namespace g3
 				Vector3d Vj = mesh.GetVertex(v_j);
 				if (!TryUnitDelta(Vj, Vi, out Vector3d vVj, out double scaledLen, out int exp2))
 					continue;
+				if (ScaledRatio(scaledLen, exp2, maxScaledLen, maxExp) < MathUtil.ZeroTolerance)
+					continue;
 
 				double tau_ij;
 				Vector3d Vo1 = mesh.GetVertex(opp_v1);
 				if (!Vo1.IsFinite)
 					return Vi;
-				if (TryUnitDelta(Vo1, Vi, out Vector3d vVdelta, out _, out _)) {
+				if (TryUnitDelta(Vo1, Vi, out Vector3d vVdelta, out double oppS1, out int oppE1) &&
+				    ScaledRatio(oppS1, oppE1, maxScaledLen, maxExp) > MathUtil.Epsilon) {
 					if (!TryTanHalfAngle(vVj, vVdelta, out double tan1))
 						return Vi;
 					tau_ij = tan1;
@@ -490,7 +562,8 @@ namespace g3
 					Vector3d Vo2 = mesh.GetVertex(opp_v2);
 					if (!Vo2.IsFinite)
 						return Vi;
-					if (TryUnitDelta(Vo2, Vi, out Vector3d vVgamma, out _, out _)) {
+					if (TryUnitDelta(Vo2, Vi, out Vector3d vVgamma, out double oppS2, out int oppE2) &&
+					    ScaledRatio(oppS2, oppE2, maxScaledLen, maxExp) > MathUtil.Epsilon) {
 						if (!TryTanHalfAngle(vVj, vVgamma, out double tan2))
 							return Vi;
 						tau_ij += tan2;
@@ -499,13 +572,13 @@ namespace g3
 					}
 				}
 
-				int deltaExp = exp2 - minExp;
-				double invRelLen = (deltaExp > 1022) ? 0.0 : (1.0 / (scaledLen * Pow2(deltaExp)));
+				int deltaExp = exp2 - maxExp;
+				double invRelLen = 1.0 / (scaledLen * Pow2(deltaExp));
 
 				dSum += tau_ij * vVj;
 				wSum += tau_ij * invRelLen;
 			}
-			if (!(wSum > 0) || !MathUtil.IsFinite(wSum) || !dSum.IsFinite)
+			if (!MathUtil.IsFinite(wSum) || !dSum.IsFinite || wSum * maxScaledLen < MathUtil.ZeroTolerance)
 				return Vi;
 
 			Vector3d ratio = dSum / wSum;
@@ -513,18 +586,18 @@ namespace g3
 				return Vi;
 
 			Vector3d res;
-			if (Vi.MaxAbs > 1e300 || minExp > 1000) {
+			if (Vi.MaxAbs > 1e300 || maxExp > 1000) {
 				double down = Pow2(-4);
 				Vector3d scaled = (Vi * down) + new Vector3d(
-					ScaleByPow2(ratio.x, minExp - 4),
-					ScaleByPow2(ratio.y, minExp - 4),
-					ScaleByPow2(ratio.z, minExp - 4));
+					ScaleByPow2(ratio.x, maxExp - 4),
+					ScaleByPow2(ratio.y, maxExp - 4),
+					ScaleByPow2(ratio.z, maxExp - 4));
 				res = scaled * Pow2(4);
 			} else {
 				res = Vi + new Vector3d(
-					ScaleByPow2(ratio.x, minExp),
-					ScaleByPow2(ratio.y, minExp),
-					ScaleByPow2(ratio.z, minExp));
+					ScaleByPow2(ratio.x, maxExp),
+					ScaleByPow2(ratio.y, maxExp),
+					ScaleByPow2(ratio.z, maxExp));
 			}
 			return res.IsFinite ? res : Vi;
 		}
