@@ -18,6 +18,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 |---|---|
 | [BooleanCellGraph](BooleanCellGraph/README.md) | `ExactMeshBoolean` Stage 3A (`4A-1` patch cell-graph DFS, chain dedup, filtered degree-4 `Orient3d`) vs. per-patch ray casting across `dense104` `12..192` balls with bit-exact hash checks |
 | [PartitionPolicyR2Benchmark](PartitionPolicyR2Benchmark/README.md) | `ExactMeshPartition` Stage 2 Policy R2 (#2078): rounding phase breakdown (`stage1`, `audit`, `policy_r2`, `absorption`), candidate count, single-query + `TriangleTriangleFilter` + exact `shared=3` floor, and `MaxRoundingCandidatesPerVertex` cap |
+| [PartitionCoupledEscalationBenchmark](PartitionCoupledEscalationBenchmark/README.md) | `ExactMeshPartition` internal complex-aware coupled rounding escalation: in-process before (`B0`) vs after (`InProc Esc`) on 276 dev + 200 unseen blind multi-material scenes with strict `NotCleanReason == ""`, `PinchSafeNC`, `RoundingClean`, escalation phase ms, and bit-identity checks |
 | [ToleranceBandBooleanBenchmark](ToleranceBandBooleanBenchmark/README.md) | `ToleranceBandBoolean`: dual timing baseline comparing caller-supplied envelopes vs. end-to-end `MeshMiteredOffset` (`FromNominal`, pre-`#2080`) vs. 200x exact Monte Carlo |
 | [MeshMiteredOffsetCellGraph](MeshMiteredOffsetCellGraph/README.md) | `MeshMiteredOffset` (#2040): the exact boolean's patch cell-graph classification on from 2 meshes, off vs. on on a box and the cube sphere (8 to 16 edge vertices), bit-identical results |
 | [BooleanComparison](BooleanComparison/README.md) | `ExactMeshBoolean` vs. external boolean engines (CGAL, Geogram, Manifold) across Thingi10K & ABC pairs |
@@ -56,6 +57,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [AlphaWrapFixStarBenchmark](AlphaWrapFixStarBenchmark/README.md) | Alpha-wrap manifold step (`fix_star`) at large box-corner stars, `MaxSteinerPoints` sweep (issue #1607) |
 | [SmallInputWrapBenchmark](SmallInputWrapBenchmark/README.md) | Alpha-wrap fallback sizing on very small inputs (`SmallInputWrapTriangles`) |
 | [LostAreaBenchmark](LostAreaBenchmark/README.md) | Cost of the `MeshRobustRepair.MeasureLostArea` report against the repair on procedural inputs |
+| [HoleFillBenchmark](HoleFillBenchmark/README.md) | Hole fillers (`SimpleHoleFiller`, `MinimalHoleFill`, `SmoothedHoleFill`, `LiepaHoleFill`) on 35 procedural holes: folds, angles, deviation from the removed surface, time |
 | [CertifiedMedialAxisProbe](CertifiedMedialAxisProbe/README.md) | Why a certified lower bound on local feature size cannot replace SafeRounding's thin-solid criteria (crease witnesses, thin slabs) |
 | [SharpFeatureProbe](SharpFeatureProbe/README.md) | Measure-first probe for sharp-feature recovery in `MeshAlphaWrap` |
 | [SolidifyBenchmark](SolidifyBenchmark/README.md) | Time and result hashes for `MeshWindingNumberSolidify` |

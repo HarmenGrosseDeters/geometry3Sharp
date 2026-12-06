@@ -99,7 +99,7 @@ namespace g3
             if (b0 == 1 && b1 == 0 && b2 == 0) return TracePath(tri.a);
             if (b1 == 1 && b0 == 0 && b2 == 0) return TracePath(tri.b);
             if (b2 == 1 && b0 == 0 && b1 == 0) return TracePath(tri.c);
-            Vector3d pa = Mesh.GetVertex(tri.a), pb = Mesh.GetVertex(tri.b), pc = Mesh.GetVertex(tri.c);
+            Vector3d pa = Mesh.GetVertex(tri.a) - frameOrigin, pb = Mesh.GetVertex(tri.b) - frameOrigin, pc = Mesh.GetVertex(tri.c) - frameOrigin;
             double wsum = Math.Max(b0, 0) + Math.Max(b1, 0) + Math.Max(b2, 0);   // normalised: a sum within 1e-9 of 1 is accepted
             Vector3d p = (Math.Max(b0, 0) * pa + Math.Max(b1, 0) * pb + Math.Max(b2, 0) * pc) / wsum;
             // candidates: the corners (straight segment inside the triangle) and the windows on the three edge sides that enter the triangle
@@ -108,15 +108,16 @@ namespace g3
                 int v = tri[k];
                 double dv = (dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) ? dist[v] : double.NaN;                        // NaN beyond MaxDistance (dist[] holds tentative values there)
                 if (!(dv < double.PositiveInfinity)) continue;
-                double c = dv + Down(p - Mesh.GetVertex(v)).Length;
+                double c = dv + Down(p - (Mesh.GetVertex(v) - frameOrigin)).Length;
                 if (c < best) { best = c; bestCorner = v; bestE = -1; }
             }
             Index3i te = Mesh.GetTriEdges(triangle);
             double tol = 64 * cEps;
+            Vector3d pUnit = Down(p);
             for (int k = 0; k < 3; ++k) {
                 int e = te[k]; int side = SideOf(e, triangle);
                 Index2i ev = Mesh.GetEdgeV(e); double L = elen[e];
-                PlacePoint(ev.a, ev.b, Down(p), L, out double px, out double py);
+                PlacePoint(ev.a, ev.b, pUnit, L, out double px, out double py);
                 for (int c = head[side]; c >= 0; c = Next(c)) {
                     ref Window w = ref W(c);
                     if (!(w.B1 > w.B0)) continue;
@@ -127,9 +128,9 @@ namespace g3
                     if (cand < best) { best = cand; bestCorner = -1; bestE = e; bestSide = side; bestOrigin = w.Origin; bestSx = w.Sx; bestSy = w.Sy; bestPx = px; bestPy = py; }
                 }
             }
-            if (!(best <= maxDistU)) { res.Status = PolyhedralGeodesicPathStatus.Unreached; return res; }
+            if (!(best <= maxDistU && best < double.PositiveInfinity)) { res.Status = PolyhedralGeodesicPathStatus.Unreached; return res; }
             res.Distance = Up(best);
-            var target = new SurfacePathPoint { Position = p, Vertex = -1, Edge = -1, T = 0, Face = triangle };
+            var target = new SurfacePathPoint { Position = p + frameOrigin, Vertex = -1, Edge = -1, T = 0, Face = triangle };
             var pts = new List<SurfacePathPoint> { target }; var fcs = new List<int>();
             int steps = 0; bool ok; int via;
             if (bestE < 0) {
