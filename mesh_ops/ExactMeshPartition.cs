@@ -2237,6 +2237,7 @@ namespace g3
                         invertedShellBoxes.Add(shellBoxes[0]);
                     }
                 } else {
+                    List<(int Shell, List<int> Enclosers)> cavities = null;
                     for (int s = 0; s < nShells; ++s) {
                         if (shellSigns[s] == 0) {
                             matHasDefect = true;
@@ -2257,14 +2258,20 @@ namespace g3
                         if (expectedPositive ? (shellSigns[s] < 0) : (shellSigns[s] > 0)) {
                             matHasDefect = true;
                             invertedShellBoxes.Add(shellBoxes[s]);
-                        } else if (!expectedPositive && cavity_not_clean_after_extraction(pos, shellList, s, enclosers)) {
-                            // #2203: a correctly nested cavity that the material's extraction cannot represent cleanly.
-                            // The materials that fill it are flagged too: thin-cell absorption takes its candidates from
-                            // the flagged materials, and the cell to absorb is the one inside the cavity.
+                        } else if (!expectedPositive) {
+                            (cavities ?? (cavities = new List<(int, List<int>)>())).Add((s, enclosers));
+                        }
+                    }
+                    // #2203: correctly nested cavities that the material's extraction cannot give cleanly
+                    if (cavities != null && !matHasDefect) {
+                        List<int> unclean = cavities_not_clean_after_extraction(pos, shellList, cavities);
+                        foreach (int s in unclean) {
+                            // the materials that fill the cavity are flagged too (void included): thin-cell absorption takes its
+                            // candidates from the flagged materials, and the cell to absorb is the one inside the cavity
                             matHasDefect = true;
                             invertedShellBoxes.Add(shellBoxes[s]);
                             foreach (int inside in shellOther[s])
-                                if (inside > 0)
+                                if (inside >= 0)
                                     add_sorted_unique(invertedMaterials, inside);
                         }
                     }
@@ -2283,42 +2290,67 @@ namespace g3
         }
 
         /// <summary>
-        /// #2203: whether a cavity shell (nested in an odd number of shells of its material, of the expected negative exact
-        /// volume) would fail MeshRobustRepair.NotCleanReason in ExtractMaterial although the exact partition is valid:
-        /// (1) it touches an encloser: it shares a vertex of the complex with a shell that contains it, which the extraction
-        /// splits into two vertices at one position (a contact, "self-intersections"; FindInvertedComponents does not
-        /// nest a touching cavity), decided on the vertex ids, so exactly; or (2) the floating-point nesting test of
-        /// NotCleanReason (MeshPostRepairCleanup.FindInvertedComponents: interior samples and winding numbers) cannot see
-        /// it nested, as for a cavity thinner than the ulp of its coordinates ("inside-out components"). (2) asks that
-        /// test itself (FindDefects on the cavity with its enclosers, as ExtractMaterial would give them), so the partition
-        /// and the clean check cannot disagree, and no tolerance of its own enters.
+        /// #2203: the cavity shells of one material (nested in an odd number of its shells, of the expected negative exact volume)
+        /// that MeshRobustRepair.NotCleanReason would reject in ExtractMaterial although the exact partition is valid:
+        /// (1) a cavity that touches an encloser: it shares a vertex of the complex with a shell that contains it, which the
+        /// extraction splits into two vertices at one position (a contact, "self-intersections"; FindInvertedComponents does
+        /// not nest a touching cavity, so (2) does not find these). Decided on the vertex ids, so exactly.
+        /// (2) the cavities that the floating-point nesting test of NotCleanReason (MeshPostRepairCleanup.FindInvertedComponents:
+        /// interior samples and winding numbers) cannot see nested, as one thinner than the ulp of its coordinates ("inside-out
+        /// components"). It runs that test itself, once per material, on all its shells as separate components (as
+        /// ExtractMaterial gives them; the extraction's numbering differs, so the test's sample depths can differ in the last
+        /// bits), so no tolerance of its own enters. The test answers for the material, not per shell: when it fires, every
+        /// remaining cavity of the material is returned. A shell that is not 2-manifold on its own (a pinch inside one shell)
+        /// cannot be built for the test: then the remaining cavities are returned too (refused rather than called clean).
+        /// Known gap: a cavity that touches its encloser along an edge is joined to it by the radial pairing, so it is not a
+        /// separate shell here and is not found (#2205).
         /// </summary>
-        static bool cavity_not_clean_after_extraction(Vector3d[] pos, List<List<Index3i>> shells, int s, List<int> enclosers)
+        static List<int> cavities_not_clean_after_extraction(Vector3d[] pos, List<List<Index3i>> shells, List<(int Shell, List<int> Enclosers)> cavities)
         {
-            if (enclosers == null || enclosers.Count == 0)
-                return false;
-            var cavityVerts = new HashSet<int>();
-            foreach (Index3i t in shells[s]) {
-                cavityVerts.Add(t.a); cavityVerts.Add(t.b); cavityVerts.Add(t.c);
+            var touching = new bool[cavities.Count];
+            int remaining = 0;
+            for (int ci = 0; ci < cavities.Count; ++ci) {
+                var cav = cavities[ci];
+                var cavityVerts = new HashSet<int>();
+                foreach (Index3i t in shells[cav.Shell]) {
+                    cavityVerts.Add(t.a); cavityVerts.Add(t.b); cavityVerts.Add(t.c);
+                }
+                bool touches = false;
+                foreach (int o in cav.Enclosers) {
+                    foreach (Index3i t in shells[o])
+                        if (cavityVerts.Contains(t.a) || cavityVerts.Contains(t.b) || cavityVerts.Contains(t.c)) {
+                            touches = true;
+                            break;
+                        }
+                    if (touches) break;
+                }
+                touching[ci] = touches;
+                if (!touches)
+                    remaining++;
             }
-            foreach (int o in enclosers)
-                foreach (Index3i t in shells[o])
-                    if (cavityVerts.Contains(t.a) || cavityVerts.Contains(t.b) || cavityVerts.Contains(t.c))
-                        return true;
-            // the cavity and its enclosers as separate shells (no shared vertex, by the test above), in the order of the
-            // shell list (deterministic: enclosers is ascending)
-            var mesh = new DMesh3();
-            for (int k = 0; k < shells.Count; ++k) {
-                if (k != s && !enclosers.Contains(k))
-                    continue;
+            bool fires = false;
+            if (remaining > 0) {
+            // all shells of the material as separate components, in the order of the shell list (deterministic)
+                var mesh = new DMesh3();
+            bool built = true;
+            for (int k = 0; k < shells.Count && built; ++k) {
                 var map = new Dictionary<int, int>();
                 foreach (Index3i t in shells[k]) {
                     int a = map_shell_vertex(mesh, map, pos, t.a), b = map_shell_vertex(mesh, map, pos, t.b), c = map_shell_vertex(mesh, map, pos, t.c);
-                    if (mesh.AppendTriangle(a, b, c) < 0)
-                        return false;       // not a 2-manifold shell: the other audits judge it
+                    if (mesh.AppendTriangle(a, b, c) < 0) {
+                        built = false;
+                        break;
+                    }
                 }
             }
-            return (gs.MeshRobustRepair.FindDefects(mesh, false) & gs.MeshRobustRepair.Defects.InsideOutComponents) != 0;
+                fires = !built || (gs.MeshRobustRepair.FindDefects(mesh, false) & gs.MeshRobustRepair.Defects.InsideOutComponents) != 0;
+            }
+            // in the order of cavities (ascending shell index)
+            var result = new List<int>();
+            for (int ci = 0; ci < cavities.Count; ++ci)
+                if (touching[ci] || fires)
+                    result.Add(cavities[ci].Shell);
+            return result;
         }
 
         static int map_shell_vertex(DMesh3 mesh, Dictionary<int, int> map, Vector3d[] pos, int v)

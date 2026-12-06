@@ -136,6 +136,31 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void GrazingTet_AsAVoid_IsAbsorbedIntoTheBox()
+        {
+            // the same scene with the tet as void (Custom rule): the sub-ulp cavity of material 1 is empty, and absorption fills
+            // it with material 1 (the void's cell is a candidate too)
+            DMesh3[] inputs = GrazingTetScene(1001886);
+            Func<int[], int> rule = w => w[1] > 0 ? 0 : w[2] > 0 ? 3 : w[0] > 0 ? 1 : 0;
+            foreach (bool absorb in new[] { false, true }) {
+                var p = new ExactMeshPartition(inputs.Select(m => new DMesh3(m)).ToArray()) {
+                    Rule = PartitionMaterialRule.Custom, MaterialOf = rule, SafeRounding = true, AbsorbThinCells = absorb, StrictRounding = true
+                };
+                p.Compute();
+                if (!absorb) {
+                    Assert.Equal(PartitionStatus.RoundingNotClean, p.Status);
+                    continue;
+                }
+                Assert.Equal(PartitionStatus.Success, p.Status);
+                Assert.True(p.RoundingClean);
+                Assert.Single(p.AbsorbedCells);
+                Assert.Equal(new[] { 1, 3 }, p.MaterialIds);
+                Assert.Single(MeshConnectedComponents.Separate(p.ExtractMaterial(1)));
+                AssertEveryMaterialClean(p, "void tet");
+            }
+        }
+
+        [Fact]
         public void ThickCavity_IsNotTouched()
         {
             // a box with a box-shaped hole well inside it, and the hole's filler: a cavity the clean check nests, so no absorption,
@@ -199,10 +224,15 @@ namespace geometry3Sharp.Tests
             foreach (int seed in new[] { 1001886, 1001382 }) {
                 DMesh3[] inputs = GrazingTetScene(seed).Select(m => Invariance.Transformed(m, s)).ToArray();
                 ExactMeshPartition p = Run(inputs, absorb: true, strict: true);
-                if (p.Status == PartitionStatus.RoundingNotClean) {
+                // the frames that keep the rounded input (identity, 2^k) give the absorbed result; the others round the input
+                // anew, so any outcome but a silent defect is allowed
+                bool keepsTheInput = s == Similarity.Identity || s == Similarity.Pow2Small || s == Similarity.Pow2Large;
+                if (!keepsTheInput && p.Status == PartitionStatus.RoundingNotClean) {
                     Assert.False(string.IsNullOrEmpty(p.Error));
                     continue;
                 }
+                if (keepsTheInput)
+                    Assert.Single(p.AbsorbedCells);
                 Assert.Equal(PartitionStatus.Success, p.Status);
                 Assert.True(p.RoundingClean);
                 AssertEveryMaterialClean(p, $"seed {seed}, {name}");
