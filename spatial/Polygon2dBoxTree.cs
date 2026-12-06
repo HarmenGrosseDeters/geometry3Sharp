@@ -201,9 +201,9 @@ namespace g3
                 bi += layer_boxes;
                 layers++;
             }
-            // (a polygon of one vertex has one degenerate segment, so one box; an empty one has none, and the queries
-            // find nothing)
-            if (layers == 0) {
+            // (an empty polygon has no box, and the queries find nothing; a polygon of one vertex has one degenerate segment and no
+            // layer: as before, the first layer below indexes past the boxes and throws)
+            if (layers == 0 && NV == 0) {
                 layers = 1;
                 boxCount = NV;
                 layer_counts.Add(NV);

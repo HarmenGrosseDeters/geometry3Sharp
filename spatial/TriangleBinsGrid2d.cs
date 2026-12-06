@@ -157,6 +157,7 @@ namespace g3
                 AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
                 Vector2i imin = indexer.ToGrid(bounds.Min);
                 Vector2i imax = indexer.ToGrid(bounds.Max);
+
                 foreach (int bin_i in bin_indices(imin, imax)) {
                     // check if triangle overlaps this grid cell...
                     bins_list.Insert(bin_i, triangle_id);
@@ -187,24 +188,20 @@ namespace g3
             }
         }
 
-        /// <summary>
-        /// the bins yi * bins_x + xi of the cells imin to imax that exist: as before for a triangle inside the bounds (and
-        /// for one partly beside them, whose columns wrap into the neighbouring row, as they always did); the indices before
-        /// the first bin or past the last one, which threw or (the first one past, inside the storage's first block) went
-        /// into the list of bin 0 where a query found them, are left out. In long, and
-        /// the rows and columns limited to those that can give an existing bin, so that a far triangle costs nothing.
-        /// </summary>
+        // The bins yi * bins_x + xi of the cells imin..imax, as master computes them. A range whose first or last bin
+        // lies outside the storage of bins_list throws before anything is changed (master threw midway, leaving
+        // part of the triangle inserted; a range of 2^31 rows also looped for minutes).
         IEnumerable<int> bin_indices(Vector2i imin, Vector2i imax)
         {
-            long nbins = (long)bins_x * bins_y;
-            long y0 = Math.Max(imin.y, FloorDiv(-(long)imax.x, bins_x)), y1 = Math.Min(imax.y, FloorDiv(nbins - 1 - imin.x, bins_x));
-            for (long yi = y0; yi <= y1; ++yi) {
-                long x0 = Math.Max(imin.x, -yi * bins_x), x1 = Math.Min(imax.x, nbins - 1 - yi * bins_x);
-                for (long xi = x0; xi <= x1; ++xi)
-                    yield return (int)(yi * bins_x + xi);
-            }
+            if (imin.y > imax.y || imin.x > imax.x)
+                yield break;
+            long first = (long)imin.y * bins_x + imin.x, last = (long)imax.y * bins_x + imax.x;
+            long storage = (1L + bins_list.Size / 2048) * 2048;
+            if (first < 0 || last >= storage)
+                throw new ArgumentOutOfRangeException("triangle", "TriangleBinsGrid2d: the triangle reaches bins outside the grid");
+            for (int yi = imin.y; yi <= imax.y; ++yi)
+                for (int xi = imin.x; xi <= imax.x; ++xi)
+                    yield return yi * bins_x + xi;
         }
-
-        static long FloorDiv(long a, long b) => (a >= 0) ? a / b : -((-a + b - 1) / b);
     }
 }

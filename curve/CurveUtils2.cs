@@ -114,8 +114,6 @@ namespace g3
         public static void LaplacianSmooth(IList<Vector2d> vertices, double alpha, int iterations, bool is_loop, bool in_place = false)
         {
             int N = vertices.Count;
-            if (N == 0)
-                return;
             Vector2d[] temp = null;
             if (in_place == false)
                 temp = new Vector2d[N];
@@ -283,8 +281,6 @@ namespace g3
         public static Polygon2d SplitToTargetLength(Polygon2d poly, double length)
         {
             Polygon2d result = new Polygon2d();
-            if (poly.VertexCount == 0)
-                return result;
             result.AppendVertex(poly[0]);
             for (int j = 0; j < poly.VertexCount; ++j) {
                 int next = (j + 1) % poly.VertexCount;

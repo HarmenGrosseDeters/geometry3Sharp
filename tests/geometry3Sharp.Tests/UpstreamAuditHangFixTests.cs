@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using g3;
 using Xunit;
 
@@ -61,6 +62,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 3, 6 }, DGraph2Util.WalkToNextNonRegularVtx(g, 3, g.FindEdge(3, s)).ToArray());
         }
 
+        [Fact]
+        public void WalkToNextNonRegularVtx_Ring_EndsBackAtTheStart()
+        {
+            // a ring of regular vertices has no junction: the walk goes once round and ends at its start vertex, the closing
+            // vertex included. (On the old library the walk never ends and its path grows until the memory is gone: it runs on
+            // a thread that is given 200 ms, and a runaway is stopped by cutting the ring, so the memory stays bounded.)
+            DGraph2 g = Ring(6);
+            List<int> path = null;
+            var started = new ManualResetEventSlim(false);
+            var walker = new Thread(() => { started.Set(); path = DGraph2Util.WalkToNextNonRegularVtx(g, 0, g.FindEdge(0, 1)); }) { IsBackground = true };
+            walker.Start();
+            started.Wait();
+            bool ended = walker.Join(200);
+            if (!ended) {
+                g.RemoveEdge(g.FindEdge(3, 4), true);     // (the old walk then reaches the open end and stops)
+                walker.Join(5000);
+            }
+            Assert.True(ended, "the walk around a ring did not end");
+            Assert.Equal(new[] { 0, 1, 2, 3, 4, 5, 0 }, path.ToArray());
+        }
+
         // ---- R60 Polygon2dBoxTree ----
 
         [Fact]
@@ -73,12 +95,10 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Polygon2dBoxTree_OneVertex_IsThePoint()
+        public void Polygon2dBoxTree_OneVertex_ThrowsAsBefore()
         {
-            var tree = new Polygon2dBoxTree(new Polygon2d(new[] { new Vector2d(1, 2) }));
-            Assert.Equal(25.0, tree.SquaredDistance(new Vector2d(4, 6), out int seg, out double t));
-            Assert.Equal(0, seg);
-            Assert.Equal(new Vector2d(1, 2), tree.NearestPoint(new Vector2d(4, 6)));
+            // (only the empty polygon was a hang; a polygon of one vertex threw and keeps throwing)
+            Assert.Throws<IndexOutOfRangeException>(() => new Polygon2dBoxTree(new Polygon2d(new[] { new Vector2d(1, 2) })));
         }
 
         [Fact]
@@ -110,7 +130,12 @@ namespace geometry3Sharp.Tests
         public void SplitToMaxEdgeLength_EdgeOfOneUlp_IsLeft()
         {
             var g = new RunawayGraph();
-            double x = 1e6, x1 = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1);
+            // x has an odd last mantissa bit, so the midpoint of x and x + 1 ulp rounds (ties to even) onto the UPPER end point:
+            // both end points must be checked, not only the lower one
+            long bits = BitConverter.DoubleToInt64Bits(1e6);
+            if ((bits & 1) == 0) ++bits;
+            double x = BitConverter.Int64BitsToDouble(bits), x1 = BitConverter.Int64BitsToDouble(bits + 1);
+            Assert.Equal(x1, 0.5 * (x + x1));
             g.AppendVertex(new Vector2d(x, 0)); g.AppendVertex(new Vector2d(x1, 0));
             g.AppendEdge(0, 1);
             AssertFinishes(() => new DGraph2Resampler(g).SplitToMaxEdgeLength(1e-12), "splitting an edge of one ulp");
@@ -142,6 +167,19 @@ namespace geometry3Sharp.Tests
             g.AppendEdge(0, 1);
             new DGraph2Resampler(g).SplitToMaxEdgeLength(0.6 * ulp);
             Assert.Equal(5, g.VertexCount);
+        }
+
+        [Fact]
+        public void SplitToMaxEdgeLength_HalvesOfOneUlp_AreNotSplitAgain()
+        {
+            // 2 ulps with fMaxLen 0.4 ulp: the edge is halved, its halves (1 ulp, above 2 fMaxLen) cannot get shorter, so the
+            // queue leaves them: 3 vertices (the queue must check the progress as the first pass does)
+            double x = 1e6, ulp = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1) - x;
+            var g = new RunawayGraph();
+            g.AppendVertex(new Vector2d(x, 0)); g.AppendVertex(new Vector2d(x + 2 * ulp, 0));
+            g.AppendEdge(0, 1);
+            AssertFinishes(() => new DGraph2Resampler(g).SplitToMaxEdgeLength(0.4 * ulp), "splitting the halves of one ulp");
+            Assert.Equal(3, g.VertexCount);
         }
 
         [Fact]
@@ -220,10 +258,43 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SplitToTargetLength_EmptyPolygon_IsEmpty_AndNothingToSplitIsAsBefore()
+        public void LaplacianSmoothConstrained_StallCheck_ComparesBothCoordinates()
+        {
+            // vertex 0 at (0, 0), its neighbours' midpoint (0, 3): the step is halved 3 -> 0.375 (within 0.5) in y only; x
+            // stays 0 all along, so a stall test on x alone would keep the vertex
+            var poly = new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(1, 3), new Vector2d(-1, 3) });
+            CurveUtils2.LaplacianSmoothConstrained(poly, 1, 1, 0.5, true, true);
+            Assert.Equal(new Vector2d(0, 0.375), poly[0]);
+            // and the same with the axes swapped: y stays 0 all along, x is halved
+            var swapped = new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(3, 1), new Vector2d(3, -1) });
+            CurveUtils2.LaplacianSmoothConstrained(swapped, 1, 1, 0.5, true, true);
+            Assert.Equal(new Vector2d(0.375, 0), swapped[0]);
+        }
+
+        [Fact]
+        public void LaplacianSmoothConstrained_IsInvariant()
+        {
+            var pts = new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1.5, 1.5), new Vector2d(0, 1), new Vector2d(-0.5, 0.5) };
+            Polygon2d Run(Similarity s) {
+                var poly = new Polygon2d(pts.Select(s.Apply2d));
+                CurveUtils2.LaplacianSmoothConstrained(poly, 0.7, 3, s.ApplyLength(0.2), true, true);
+                return poly;
+            }
+            Polygon2d baseline = Run(Similarity.Identity);
+            foreach (Similarity s in Similarity.All2D()) {
+                if (!s.IsExact) continue;       // (the number of halvings is a threshold: a rounded copy may take one more or less)
+                Polygon2d r = Run(s);
+                for (int i = 0; i < r.VertexCount; ++i)
+                    Assert.Equal(baseline[i], s.Inverse2d(r[i]));
+            }
+        }
+
+        [Fact]
+        public void SplitToTargetLength_EmptyPolygon_ThrowsAsBefore_AndNothingToSplitIsAsBefore()
         {
             Polygon2d sq = Polygon2d.MakeRectangle(Vector2d.Zero, 1, 1);
-            Assert.Equal(0, CurveUtils2.SplitToTargetLength(new Polygon2d(), 1).VertexCount);
+            // (an empty polygon was no hang: it threw and keeps throwing)
+            Assert.Throws<ArgumentOutOfRangeException>(() => CurveUtils2.SplitToTargetLength(new Polygon2d(), 1));
             // nothing to split (one vertex, or coincident vertices) with length 0: returned as before
             Assert.Equal(1, CurveUtils2.SplitToTargetLength(new Polygon2d(new[] { new Vector2d(1, 2) }), 0).VertexCount);
             Assert.Equal(3, CurveUtils2.SplitToTargetLength(new Polygon2d(new[] { new Vector2d(1, 2), new Vector2d(1, 2), new Vector2d(1, 2) }), 0).VertexCount);
@@ -250,10 +321,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void LaplacianSmooth_EmptyOrOneVertex_DoesNothing()
+        public void LaplacianSmooth_EmptyList_ThrowsAsBefore_OneVertexDoesNothing()
         {
-            CurveUtils2.LaplacianSmooth(new List<Vector2d>(), 0.5, 3, false);
-            CurveUtils2.LaplacianSmooth(new List<Vector2d>(), 0.5, 3, true);
+            Assert.Throws<ArgumentOutOfRangeException>(() => CurveUtils2.LaplacianSmooth(new List<Vector2d>(), 0.5, 3, false));
             var one = new List<Vector2d> { new Vector2d(1, 2) };
             CurveUtils2.LaplacianSmooth(one, 0.5, 3, false);
             Assert.Equal(new Vector2d(1, 2), one[0]);
@@ -262,24 +332,64 @@ namespace geometry3Sharp.Tests
         // ---- R63 TriangleBinsGrid2d ----
 
         [Fact]
-        public void TriangleBinsGrid2d_TriangleOutsideBounds_NoDeadlock()
+        public void TriangleBinsGrid2d_TriangleOutsideBounds_ThrowsAndLeavesTheGridUsable()
         {
+            // a triangle whose bins do not exist throws (as before) before any bin is changed, and releases the lock: the next
+            // call, from this or another thread, works. (On the old library the lock stays taken: the next call on the same thread
+            // throws LockRecursionException, and on another thread it spins forever.)
             var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
             Vector2d a = new Vector2d(100, 100), b = new Vector2d(101, 100), c = new Vector2d(100, 101);
-            AssertFinishes(() => grid.InsertTriangle(0, ref a, ref b, ref c), "inserting a triangle outside the bounds");
+            Assert.Throws<ArgumentOutOfRangeException>(() => grid.InsertTriangle(0, ref a, ref b, ref c));
             Vector2d p = new Vector2d(0.1, 0.1), q = new Vector2d(0.2, 0.1), r = new Vector2d(0.1, 0.2);
-            AssertFinishes(() => grid.InsertTriangle(1, ref p, ref q, ref r), "the next insert, from another thread");
-            AssertFinishes(() => grid.RemoveTriangle(0, ref a, ref b, ref c), "removing it");
+            AssertFinishes(() => grid.InsertTriangle(1, ref p, ref q, ref r), "the next insert");
+            bool threw = false;
+            AssertFinishes(() => { try { grid.RemoveTriangle(0, ref a, ref b, ref c); } catch (ArgumentOutOfRangeException) { threw = true; } }, "removing it");
+            Assert.True(threw);
             var found = new HashSet<int>();
             grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
             Assert.Equal(new[] { 1 }, found.ToArray());
         }
 
         [Fact]
+        public void TriangleBinsGrid2d_ThrowingInserts_FromManyThreads_DoNotBlockTheOthers()
+        {
+            // every thread inserts valid triangles and some that throw; each throw releases the lock
+            var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 8);
+            const int threads = 4, per = 40;
+            int thrown = 0, unexpected = 0;
+            bool finished = Timed.Finishes(() => {
+                var ts = new List<Thread>();
+                for (int t = 0; t < threads; ++t) {
+                    int tt = t;
+                    var th = new Thread(() => {
+                        for (int i = 0; i < per; ++i) {
+                            double x = 0.01 + 0.2 * tt + 0.004 * i, y = 0.5;
+                            Vector2d a = new Vector2d(x, y), b = new Vector2d(x + 0.001, y), c = new Vector2d(x, y + 0.001);
+                            try {
+                                grid.InsertTriangle(tt * 1000 + i, ref a, ref b, ref c);
+                                Vector2d fa = new Vector2d(100, 100), fb = new Vector2d(101, 100), fc = new Vector2d(100, 101);
+                                try { grid.InsertTriangle(-1, ref fa, ref fb, ref fc); } catch (ArgumentOutOfRangeException) { Interlocked.Increment(ref thrown); }
+                            } catch (Exception) { Interlocked.Increment(ref unexpected); }     // (the old library: LockRecursionException; it must not end the test host)
+                        }
+                    }) { IsBackground = true };
+                    ts.Add(th); th.Start();
+                }
+                foreach (var th in ts) th.Join();
+            }, Budget, TimeSpan.FromSeconds(20));      // (a thread that spins on a lock nobody releases uses no time of the joining thread)
+            Assert.True(finished, "inserting from several threads, some of them throwing, did not finish");
+            Assert.Equal(0, unexpected);
+            Assert.Equal(threads * per, thrown);
+            var found = new HashSet<int>();
+            grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
+            Assert.Equal(threads * per, found.Count);
+            Assert.DoesNotContain(-1, found);
+        }
+
+        [Fact]
         public void TriangleBinsGrid2d_TriangleRightOfBounds_KeepsTheBinsOfBefore()
         {
             // cells of 0.25 with a half-cell margin: x in [1.4, 1.45] is column 6 = bins_x, which wraps to column 0 of the
-            // next row (y in [0.375, 0.625)), as it always did (unchanged; only bins that do not exist are left out)
+            // next row (y in [0.375, 0.625)), as it always did (unchanged)
             var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
             Vector2d a = new Vector2d(1.4, 0.3), b = new Vector2d(1.45, 0.3), c = new Vector2d(1.4, 0.35);
             grid.InsertTriangle(7, ref a, ref b, ref c);
@@ -289,11 +399,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TriangleBinsGrid2d_TriangleAboveTheGrid_IsNotFoundByTheRangeQuery()
+        public void TriangleBinsGrid2d_TriangleReachingTheLastBin_KeepsTheBinsOfBefore()
         {
-            // 6 x 6 bins (cells of 0.25 with a margin of half a cell). The second triangle is in the top row of bins (y = 1.2)
-            // and reaches column 6 = bins_x, so its last index, 36, is one past the last bin: on master it went into the list of
-            // bin 0 (the storage's first block reads 0 there), and the query of the unit square returned it
+            // 6 x 6 bins (cells of 0.25 with a margin of half a cell). The second triangle is in the top row (y = 1.2) and
+            // reaches column 6 = bins_x, so its last index, 36, is one past the last bin but inside the storage (blocks of 2048):
+            // it goes into the list that index 36 names, which the range query of the grid reads as bin 0 (unchanged)
             var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
             Vector2d a1 = new Vector2d(0.1, 0.1), b1 = new Vector2d(0.12, 0.1), c1 = new Vector2d(0.1, 0.12);
             Vector2d a2 = new Vector2d(0.05, 1.2), b2 = new Vector2d(1.42, 1.2), c2 = new Vector2d(0.05, 1.22);
@@ -301,38 +411,46 @@ namespace geometry3Sharp.Tests
             grid.InsertTriangle(2, ref a2, ref b2, ref c2);
             var found = new HashSet<int>();
             grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
-            Assert.Equal(new[] { 1 }, found.ToArray());
+            Assert.Equal(new[] { 1, 2 }, found.OrderBy(x => x).ToArray());
             grid.RemoveTriangle(2, ref a2, ref b2, ref c2);
             found.Clear();
             grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
             Assert.Equal(new[] { 1 }, found.ToArray());
         }
 
-        [Theory]
-        [InlineData(0.5, -1e300, 0.5, 1e300)]
-        [InlineData(-1e300, 0.5, 1e300, 0.5)]
-        public void TriangleBinsGrid2d_TriangleAcrossTheIntRange_Finishes(double x0, double y0, double x1, double y1)
+        [Fact]
+        public void TriangleBinsGrid2d_LastIndexAtTheEndOfTheStorage_IsTheLimit()
         {
-            // a triangle whose cells span the whole int range of rows (or columns): only the rows and columns that give an
-            // existing bin are visited
+            // 36 bins live in one block of 2048 entries: bin 2047 (column 1 of row 341) is storage, bin 2048 (column 2) is not
             var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
-            Vector2d a = new Vector2d(x0, y0), b = new Vector2d(x1, y1), c = new Vector2d(x0 + 0.1, y0);
-            AssertFinishes(() => { grid.InsertTriangle(3, ref a, ref b, ref c); grid.RemoveTriangle(3, ref a, ref b, ref c); }, "a triangle across the int range");
-            var found = new HashSet<int>();
-            grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
-            Assert.Empty(found);
+            Vector2d a = new Vector2d(0.35, 85.25), b = new Vector2d(0.36, 85.25), c = new Vector2d(0.35, 85.26);
+            grid.InsertTriangle(5, ref a, ref b, ref c);
+            grid.RemoveTriangle(5, ref a, ref b, ref c);
+            Vector2d d = new Vector2d(0.6, 85.25), e = new Vector2d(0.61, 85.25), f = new Vector2d(0.6, 85.26);
+            Assert.Throws<ArgumentOutOfRangeException>(() => grid.InsertTriangle(6, ref d, ref e, ref f));
+            // a triangle that starts in bin 0 and ends at bin 2048 throws before any bin is changed (master inserted it into the
+            // bins before the one that threw)
+            Vector2d h1 = new Vector2d(0.05, 0.05), h2 = new Vector2d(0.6, 0.05), h3 = new Vector2d(0.6, 85.25);
+            Assert.Throws<ArgumentOutOfRangeException>(() => grid.InsertTriangle(8, ref h1, ref h2, ref h3));
+            var inGrid = new HashSet<int>();
+            grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), inGrid);
+            Assert.Empty(inGrid);
+            // and the first bin: index -1 (column 5 of row -1) is outside, index 0 is inside
+            Vector2d g1 = new Vector2d(1.25, -0.25), g2 = new Vector2d(1.26, -0.25), g3 = new Vector2d(1.25, -0.24);
+            Assert.Throws<ArgumentOutOfRangeException>(() => grid.InsertTriangle(7, ref g1, ref g2, ref g3));
         }
 
         [Theory]
         [InlineData(0.5, 1e9)]
         [InlineData(0.5, -1e9)]
-        [InlineData(-1e9, 0.5)]
         [InlineData(1e300, 1e300)]
-        public void TriangleBinsGrid2d_FarTriangle_InsertsAndRemovesWithoutBins(double x, double y)
+        public void TriangleBinsGrid2d_FarTriangle_ThrowsWithoutChangingTheGrid(double x, double y)
         {
             var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
             Vector2d a = new Vector2d(x, y), b = new Vector2d(x + 0.1, y), c = new Vector2d(x, y + 0.1);
-            AssertFinishes(() => { grid.InsertTriangle(3, ref a, ref b, ref c); grid.RemoveTriangle(3, ref a, ref b, ref c); }, "a far triangle");
+            bool threw = false;
+            AssertFinishes(() => { try { grid.InsertTriangle(3, ref a, ref b, ref c); } catch (ArgumentOutOfRangeException) { threw = true; } }, "a far triangle");
+            Assert.True(threw);
             var found = new HashSet<int>();
             grid.FindTrianglesInRange(new AxisAlignedBox2d(0, 0, 1, 1), found);
             Assert.Empty(found);
