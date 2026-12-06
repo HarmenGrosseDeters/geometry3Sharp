@@ -2216,10 +2216,10 @@ namespace g3
 
         /// <summary>
         /// Stage 5 (4B-1, docs/design/COPLANAR_REGION_CLIPPING.md section 10): Region-Proxy 3D BVH + exact 2D coplanar walks
-        /// for non-coplanar proxy pair discovery (Commit 2; default false until verified). Requires RegionClipping and
+        /// and Passes 2A-2C for linear coplanar pair discovery (Commit 4; default is true). Requires RegionClipping and
         /// SelfIntersections; falls back to the legacy path otherwise or when no certified proxy component exists.
         /// </summary>
-        internal bool LinearCoplanarPairs = false;
+        internal bool LinearCoplanarPairs = true;
         /// <summary>True if the last Compute() used the Stage 5 proxy-BVH pair path (diagnostic for tests).</summary>
         internal bool UsedLinearCoplanarPairs;
 
