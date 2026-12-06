@@ -3271,6 +3271,9 @@ namespace gs
             readonly List<int> patchProjAxis = new List<int>();
             readonly List<bool> patchProjFlip = new List<bool>();
 
+            readonly List<int> foldTris = new List<int>();
+            readonly List<AxisAlignedBox3d> foldBoxes = new List<AxisAlignedBox3d>();
+
             readonly double planTol;
             readonly double lineTol;
             readonly double sliverAltTol;
@@ -3296,12 +3299,16 @@ namespace gs
                 this.cancellation = cancellation;
 
                 double refDiag = Math.Max(1.0, diagWork);
-                planTol = Math.Min(1e-6 * dWork, Math.Max(1e-9 * dWork, 1e-11 * refDiag));
-                lineTol = Math.Min(1e-5 * dWork, Math.Max(16.0 * planTol, 1e-9 * refDiag));
-                // A triangle of altitude alt whose vertices scatter by planTol has normal uncertainty ~2*planTol/alt.
-                // Triangles narrower than 2e5 * planTol can tilt past CoplanarDotThreshold (1.4e-5 rad) from planTol
-                // rounding alone, so only wider triangles seed new patches; narrower ones bridge into adjacent patches.
-                sliverAltTol = 2e5 * planTol;
+                // Keep planTol tight enough to preserve curved facets and the offset distance contract (<= 1e-6 * dWork,
+                // <= 1e-8 * refDiag), while giving SafeRounding vertex nudges (~1e-9..1e-8 * refDiag) margin so 1-ulp
+                // platform differences in input trig coordinates do not split flat offset faces.
+                planTol = Math.Min(1e-6 * dWork, 1e-8 * refDiag);
+                lineTol = Math.Min(1e-5 * dWork, Math.Max(4.0 * planTol, 1e-8 * refDiag));
+                // Keep sliverAltTol tied to a tight rounding floor (not 2e5 * planTol) so real narrow bevel strips are
+                // never misclassified as slivers, while micro-slivers whose normal can tilt past CoplanarDotThreshold
+                // from rounding noise still bridge into adjacent patches.
+                double baseRoundTol = Math.Min(1e-6 * dWork, Math.Max(1e-9 * dWork, 1e-11 * refDiag));
+                sliverAltTol = 2e5 * baseRoundTol;
                 if (requireNonDegenerate) {
                     double meshDiag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
                     double dRef = (meshDiag > 0.0 && MathUtil.IsFinite(meshDiag)) ? meshDiag : diagWork;
@@ -3366,15 +3373,67 @@ namespace gs
                     bool touchBad = is_bad_initial_edge(f.a, f.b, undirCount, badDirEdges)
                         || is_bad_initial_edge(f.b, f.c, undirCount, badDirEdges)
                         || is_bad_initial_edge(f.c, f.a, undirCount, badDirEdges);
-                    if (touchBad) {
-                        locked[f.a] = true;
-                        locked[f.b] = true;
-                        locked[f.c] = true;
-                        lockedEdges.Add(edge_key(f.a, f.b));
-                        lockedEdges.Add(edge_key(f.b, f.c));
-                        lockedEdges.Add(edge_key(f.c, f.a));
+                    if (touchBad)
+                        lock_initial_tri(t);
+                }
+
+                // Lock non-sliver triangles touching sharp foldback edges (dihedral > 120 deg, n0 . n1 < -0.5, e.g.
+                // microscopic 180-degree pleats produced on rotated offsets) and track them so ear clipping and Lawson
+                // flips never sweep new triangles across a folded overhang and introduce self-intersections.
+                // Micro-slivers (alt <= sliverAltTol) are excluded so Phase B can still flatten 1-ulp crease slivers.
+                var initNorm = new Vector3d[initialTris];
+                var initValid = new bool[initialTris];
+                for (int t = 0; t < initialTris; ++t) {
+                    Index3i f = tris[t];
+                    Vector3d a = verts[f.a], b = verts[f.b], c = verts[f.c];
+                    Vector3d cr = (b - a).Cross(c - a);
+                    double len = cr.Length;
+                    double maxE = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length));
+                    double alt = maxE > 0.0 ? len / maxE : 0.0;
+                    if (len > 0.0 && MathUtil.IsFinite(len) && alt > sliverAltTol) {
+                        initNorm[t] = cr / len;
+                        initValid[t] = true;
                     }
                 }
+                var inFoldTris = new bool[initialTris];
+                for (int t = 0; t < initialTris; ++t) {
+                    if (!initValid[t]) continue;
+                    Index3i f = tris[t];
+                    for (int ek = 0; ek < 3; ++ek) {
+                        int u = f[ek], v = f[(ek + 1) % 3];
+                        if (!dirEdgeTri.TryGetValue(dir_edge_key(v, u), out int nb)) continue;
+                        if (nb <= t || !initValid[nb]) continue;
+                        if (initNorm[t].Dot(initNorm[nb]) < -0.5) {
+                            record_fold_tri(t, inFoldTris);
+                            record_fold_tri(nb, inFoldTris);
+                        }
+                    }
+                }
+            }
+
+            void lock_initial_tri(int t)
+            {
+                Index3i f = tris[t];
+                locked[f.a] = true;
+                locked[f.b] = true;
+                locked[f.c] = true;
+                lockedEdges.Add(edge_key(f.a, f.b));
+                lockedEdges.Add(edge_key(f.b, f.c));
+                lockedEdges.Add(edge_key(f.c, f.a));
+            }
+
+            void record_fold_tri(int t, bool[] inFoldTris)
+            {
+                if (inFoldTris[t])
+                    return;
+                inFoldTris[t] = true;
+                lock_initial_tri(t);
+                Index3i f = tris[t];
+                var box = new AxisAlignedBox3d(verts[f.a]);
+                box.Contain(verts[f.b]);
+                box.Contain(verts[f.c]);
+                foldTris.Add(t);
+                foldBoxes.Add(box);
             }
 
             void record_initial_edge(int u, int v, int tri, Dictionary<long, int> undirCount, HashSet<long> badDirEdges)
@@ -3930,6 +3989,8 @@ namespace gs
                         if (outsideOppForSliver0 >= 0 && contains_closing_tri_with_third(newTris1, rA, rB, outsideOppForSliver0))
                             return false;
                     }
+                    if (newTris0.Count > 0 && newTris1.Count > 0 && any_pair_intersects(newTris0, newTris1))
+                        return false;
 
                     commit_removal(v, fanTris, newTris0, p0, newTris1, p1);
                     return true;
@@ -4129,6 +4190,13 @@ namespace gs
                         if (blocked)
                             continue;
 
+                        var earTri = new Index3i(vPrev, vCurr, vNext);
+                        if (foldTris.Count > 0 && intersects_fold_tris(earTri)) {
+                            if (workCount >= workBudget)
+                                return false;
+                            continue;
+                        }
+
                         chosenIdx = i;
                         break;
                     }
@@ -4151,8 +4219,65 @@ namespace gs
                 Vector3d f0 = verts[ring[0]], f1 = verts[ring[1]], f2 = verts[ring[2]];
                 if (!(((f1 - f0).Cross(f2 - f0)).Dot(patchN) > minTriArea2))
                     return false;
-                outTris.Add(new Index3i(ring[0], ring[1], ring[2]));
+                var finalTri = new Index3i(ring[0], ring[1], ring[2]);
+                if (foldTris.Count > 0 && intersects_fold_tris(finalTri))
+                    return false;
+                outTris.Add(finalTri);
                 return true;
+            }
+
+            bool intersects_fold_tris(Index3i f)
+            {
+                Vector3d a = verts[f.a], b = verts[f.b], c = verts[f.c];
+                var box = new AxisAlignedBox3d(a);
+                box.Contain(b);
+                box.Contain(c);
+                var triF = new Triangle3d(a, b, c);
+                for (int k = 0; k < foldTris.Count; ++k) {
+                    if (!consume_work())
+                        return true;
+                    if (!box.Intersects(foldBoxes[k]))
+                        continue;
+                    Index3i ft = tris[foldTris[k]];
+                    var triFt = new Triangle3d(verts[ft.a], verts[ft.b], verts[ft.c]);
+                    if (Remesher.pair_intersects(f, ref triF, ft, ref triFt))
+                        return true;
+                }
+                return false;
+            }
+
+            bool any_pair_intersects(List<Index3i> list0, List<Index3i> list1)
+            {
+                for (int i = 0; i < list0.Count; ++i) {
+                    Index3i f0 = list0[i];
+                    Vector3d a0 = verts[f0.a], b0 = verts[f0.b], c0 = verts[f0.c];
+                    var box0 = new AxisAlignedBox3d(a0);
+                    box0.Contain(b0);
+                    box0.Contain(c0);
+                    var tri0 = new Triangle3d(a0, b0, c0);
+                    for (int j = 0; j < list1.Count; ++j) {
+                        if (!consume_work())
+                            return true;
+                        Index3i f1 = list1[j];
+                        Vector3d a1 = verts[f1.a], b1 = verts[f1.b], c1 = verts[f1.c];
+                        var box1 = new AxisAlignedBox3d(a1);
+                        box1.Contain(b1);
+                        box1.Contain(c1);
+                        if (!box0.Intersects(box1))
+                            continue;
+                        var tri1 = new Triangle3d(a1, b1, c1);
+                        if (Remesher.pair_intersects(f0, ref tri0, f1, ref tri1))
+                            return true;
+                    }
+                }
+                return false;
+            }
+
+            bool tri_pair_intersects(Index3i f0, Index3i f1)
+            {
+                var tri0 = new Triangle3d(verts[f0.a], verts[f0.b], verts[f0.c]);
+                var tri1 = new Triangle3d(verts[f1.a], verts[f1.b], verts[f1.c]);
+                return Remesher.pair_intersects(f0, ref tri0, f1, ref tri1);
             }
 
             void commit_removal(int v, List<int> fanTris, List<Index3i> newTris0, int p0, List<Index3i> newTris1, int p1)
@@ -4286,10 +4411,20 @@ namespace gs
                         || !(((verts[c] - verts[b]).Cross(verts[d] - verts[b])).Dot(patchN) > minTriArea2))
                         continue;
 
+                    var nf0 = new Index3i(a, d, c);
+                    var nf1 = new Index3i(b, c, d);
+                    if (tri_pair_intersects(nf0, nf1))
+                        continue;
+                    if (foldTris.Count > 0 && (intersects_fold_tris(nf0) || intersects_fold_tris(nf1))) {
+                        if (workCount >= workBudget)
+                            return;
+                        continue;
+                    }
+
                     remove_tri_edges_only(t0);
                     remove_tri_edges_only(t1);
-                    add_tri_edges_only(new Index3i(a, d, c), pid);
-                    add_tri_edges_only(new Index3i(b, c, d), pid);
+                    add_tri_edges_only(nf0, pid);
+                    add_tri_edges_only(nf1, pid);
 
                     enqueue_flip_edge(a, d, flipQueue, queued);
                     enqueue_flip_edge(d, b, flipQueue, queued);

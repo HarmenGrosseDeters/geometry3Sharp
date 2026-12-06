@@ -3636,14 +3636,66 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static DMesh3 MakeExactDyadicPrismZ(double cx, double cy, double z0, double z1, double apothem, int slices)
+        {
+            // Platform-independent regular prism with exact binary-fraction (k/4096) rim coordinates built solely from
+            // IEEE-754 arithmetic and Math.Sqrt bisection (no Math.Sin/Math.Cos), so vertex bits are identical across
+            // Linux and Windows runtimes. Supports slices = 4*2^k and 6*2^k (e.g. 8, 12, 16, 24, 32).
+            List<Vector2d> dirs;
+            if (slices % 3 == 0) {
+                double h = 0.5, s3 = 0.5 * Math.Sqrt(3.0);
+                dirs = new List<Vector2d> {
+                    new Vector2d(1, 0), new Vector2d(h, s3), new Vector2d(-h, s3),
+                    new Vector2d(-1, 0), new Vector2d(-h, -s3), new Vector2d(h, -s3)
+                };
+            } else {
+                dirs = new List<Vector2d> {
+                    new Vector2d(1, 0), new Vector2d(0, 1), new Vector2d(-1, 0), new Vector2d(0, -1)
+                };
+            }
+            while (dirs.Count < slices) {
+                var next = new List<Vector2d>(dirs.Count * 2);
+                for (int i = 0; i < dirs.Count; ++i) {
+                    Vector2d a = dirs[i], b = dirs[(i + 1) % dirs.Count];
+                    next.Add(a);
+                    Vector2d mid = a + b;
+                    double len = Math.Sqrt(mid.x * mid.x + mid.y * mid.y);
+                    next.Add(new Vector2d(mid.x / len, mid.y / len));
+                }
+                dirs = next;
+            }
+            Vector2d m01 = 0.5 * (dirs[0] + dirs[1]);
+            double radius = apothem / Math.Sqrt(m01.x * m01.x + m01.y * m01.y);
+            var m = new DMesh3();
+            int[] bot = new int[slices];
+            int[] top = new int[slices];
+            for (int i = 0; i < slices; ++i) {
+                double x = Math.Round((cx + radius * dirs[i].x) * 4096.0) / 4096.0;
+                double y = Math.Round((cy + radius * dirs[i].y) * 4096.0) / 4096.0;
+                bot[i] = m.AppendVertex(new Vector3d(x, y, z0));
+                top[i] = m.AppendVertex(new Vector3d(x, y, z1));
+            }
+            int vBot = m.AppendVertex(new Vector3d(cx, cy, z0));
+            int vTop = m.AppendVertex(new Vector3d(cx, cy, z1));
+            for (int i = 0; i < slices; ++i) {
+                int j = (i + 1) % slices;
+                m.AppendTriangle(bot[i], bot[j], top[j]);
+                m.AppendTriangle(bot[i], top[j], top[i]);
+                m.AppendTriangle(vBot, bot[j], bot[i]);
+                m.AppendTriangle(vTop, top[i], top[j]);
+            }
+            return m;
+        }
+
         [Fact]
         public void CoplanarSimplify_WorkScaling_LinearAcrossCylinderResolutions()
         {
-            // Class 13 size-series work-count scaling across growing cylinder resolutions (8, 12, 16, 24 slices).
+            // Class 13 size-series work-count scaling across growing cylinder resolutions (8, 12, 16, 24 slices),
+            // built from platform-independent exact dyadic coordinates (no Math.Sin/Math.Cos).
             int[] sliceSeries = { 8, 12, 16, 24 };
             double maxWorkPerRawTri = 0.0;
             foreach (int slices in sliceSeries) {
-                DMesh3 cyl = MakeCylinderZ(0, 0, 0, 10, 5.0, slices);
+                DMesh3 cyl = MakeExactDyadicPrismZ(0, 0, 0, 10, 5.0, slices);
                 var simp = new MeshMiteredOffset { Mesh = cyl, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1 };
                 Assert.True(simp.Compute(), $"slices={slices} simp: {simp.Error}");
                 AssertClean(simp.Result, $"slices={slices}");
@@ -3691,8 +3743,8 @@ namespace geometry3Sharp.Tests
         {
             // Kills M4 (replacing `(!anyDistinctPlanes || bestProj >= 0.0)` with `true` in Phase B):
             // Closed 9-vertex, 14-triangle 2-manifold unit box with crease sliver t=(t1, t0, c) along top-front crease
-            // where c = (0.5, +5e-11, 1 + 5e-11) lies within planTol (1e-10 for dWork=0.1, diagWork=2.0) of BOTH the top
-            // plane (+Z) and front plane (-Y), with cr.Dot(pn) = -5e-11 < 0 against BOTH compatible neighbor planes.
+            // where c = (0.5, +5e-11, 1 + 5e-11) lies within planTol of BOTH the top plane (+Z) and front plane (-Y),
+            // with cr.Dot(pn) = -5e-11 < 0 against BOTH compatible neighbor planes.
             // Phase B must refuse to assign t (anyDistinctPlanes == true && bestProj < 0), keeping vertex c unremoved;
             // replacing the admission rule with `true` assigns t and removes c (removed == 1).
             var m = new DMesh3();
@@ -3774,7 +3826,7 @@ namespace geometry3Sharp.Tests
             AssertClean(op.Result, $"cyl32 {frameName}");
             Assert.False(op.SimplifyReverted, $"{frameName}: unexpected rollback");
             Assert.True(op.SimplifyVerticesRemoved > 0, $"{frameName}: expected redundant vertices removed");
-            int maxTris = sim == Similarity.RotatedUtmMillimetre ? 1600 : (sim.IsRotated ? 250 : 148);
+            int maxTris = sim == Similarity.RotatedUtmMillimetre ? 400 : (sim.IsRotated ? 250 : 148);
             Assert.True(op.Result.TriangleCount >= 124 && op.Result.TriangleCount <= maxTris,
                 $"{frameName}: expected 124..{maxTris} tris, got {op.Result.TriangleCount}");
 
@@ -3785,6 +3837,95 @@ namespace geometry3Sharp.Tests
 
             if (sim == Similarity.Pow2Small || sim == Similarity.Pow2Large)
                 Assert.Equal("", Invariance.Difference(baseline, back));
+        }
+
+        [Fact]
+        public void CoplanarSimplify_RotatedCylinder32_UlpPerturbed_NoFoldbackRollback()
+        {
+            // Regression test for the windows-net10 rotated-cylinder rollback (1-ulp trig difference exposed a
+            // microscopic 180-degree foldback pleat on the rotated cap that ear-clipping previously swept across,
+            // causing self-intersections and a full rollback). Perturbing MakeCylinderZ by +-1 ULP reproduces the
+            // exact foldback-self-intersection trigger deterministically on Linux as well.
+            double PerturbUlp(double v, int ulps)
+            {
+                if (ulps == 0 || v == 0.0) return v;
+                return BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(v) + ulps);
+            }
+
+            double radius = 5.0 / Math.Cos(Math.PI / 32);
+            var cyl = new DMesh3();
+            int[] bot = new int[32];
+            int[] top = new int[32];
+            var rng = new Random(4);
+            for (int i = 0; i < 32; ++i) {
+                double ang = (2.0 * Math.PI * i) / 32;
+                double x = PerturbUlp(radius * Math.Cos(ang), rng.Next(-1, 2));
+                double y = PerturbUlp(radius * Math.Sin(ang), rng.Next(-1, 2));
+                bot[i] = cyl.AppendVertex(new Vector3d(x, y, -2));
+                top[i] = cyl.AppendVertex(new Vector3d(x, y, 14));
+            }
+            int vBot = cyl.AppendVertex(new Vector3d(0, 0, -2));
+            int vTop = cyl.AppendVertex(new Vector3d(0, 0, 14));
+            for (int i = 0; i < 32; ++i) {
+                int j = (i + 1) % 32;
+                cyl.AppendTriangle(bot[i], bot[j], top[j]);
+                cyl.AppendTriangle(bot[i], top[j], top[i]);
+                cyl.AppendTriangle(vBot, bot[j], bot[i]);
+                cyl.AppendTriangle(vTop, top[i], top[j]);
+            }
+
+            DMesh3 rotCyl = Invariance.Transformed(cyl, Similarity.Rotated);
+            var op = new MeshMiteredOffset {
+                Mesh = rotCyl,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.10
+            };
+            Assert.True(op.Compute(), op.Error);
+            AssertClean(op.Result, "rotated cyl32 ulp-perturbed");
+            Assert.False(op.SimplifyReverted, "foldback pleat must be locked instead of causing a self-intersection rollback");
+            Assert.True(op.Result.TriangleCount >= 124 && op.Result.TriangleCount <= 250,
+                $"expected 124..250 tris, got {op.Result.TriangleCount}");
+        }
+
+        [Fact]
+        public void CoplanarSimplify_SafeRoundingNudge_WithinPlanTol_StillSimplifies()
+        {
+            // Regression test for the windows-net10 Cyl(12) 58-vs-44 failure: a SafeRounding vertex nudge of ~5e-9
+            // (well within 1e-6 * dWork and 1e-8 * refDiag, tilting incident normals by ~1e-8 rad << CoplanarDotThreshold)
+            // previously split the flat face when planTol was capped at 1e-11 * refDiag.
+            var box = new DMesh3();
+            int b0 = box.AppendVertex(new Vector3d(0, 0, 0));
+            int b1 = box.AppendVertex(new Vector3d(1, 0, 0));
+            int b2 = box.AppendVertex(new Vector3d(1, 1, 0));
+            int b3 = box.AppendVertex(new Vector3d(0, 1, 0));
+            int t0 = box.AppendVertex(new Vector3d(0, 0, 1));
+            int t1 = box.AppendVertex(new Vector3d(1, 0, 1));
+            int t2 = box.AppendVertex(new Vector3d(1, 1, 1));
+            int t3 = box.AppendVertex(new Vector3d(0, 1, 1));
+            int tm = box.AppendVertex(new Vector3d(0.5, 0.5, 1.0 + 5e-9)); // nudged 5e-9 off z=1 plane
+
+            box.AppendTriangle(b0, b2, b1);
+            box.AppendTriangle(b0, b3, b2);
+            box.AppendTriangle(b0, b1, t1);
+            box.AppendTriangle(b0, t1, t0);
+            box.AppendTriangle(b1, b2, t2);
+            box.AppendTriangle(b1, t2, t1);
+            box.AppendTriangle(b2, b3, t3);
+            box.AppendTriangle(b2, t3, t2);
+            box.AppendTriangle(b3, b0, t0);
+            box.AppendTriangle(b3, t0, t3);
+            // Subdivided top face around tm (normal tilt ~1e-8 rad << 1.4e-5 rad)
+            box.AppendTriangle(t0, t1, tm);
+            box.AppendTriangle(t1, t2, tm);
+            box.AppendTriangle(t2, t3, tm);
+            box.AppendTriangle(t3, t0, tm);
+
+            DMesh3 res = MeshMiteredOffset.CoplanarSimplifier.Run(box, 0.01, 1.732, 10000, CancellationToken.None, out _, out int removed,
+                requireNonDegenerate: true);
+            Assert.NotNull(res);
+            Assert.Equal(1, removed);
+            Assert.Equal(12, res.TriangleCount);
+            AssertClean(res, "nudged box simplified");
         }
     }
 }
