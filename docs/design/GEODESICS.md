@@ -1778,6 +1778,7 @@ left on gamma, so xi_c comes from the chain that reached v (Gemini cross-review 
    no child carries). None occurred in about 24,000 stops (grids, jittered grids, sliver fans, one to three sources) nor in the coordinator's
    145,000, and none was constructed; the term stays because R allows that undercut. The factor 1 + 4 Eps survives its mutant for the same
    reason, a fortiori: it matters only within the rounding of the two sums at such a candidate.
+   Both are killed at the unit level: the filter is `MayCover`, and `MayCover_EveryTermDecidesACase` gives each term a deciding case.
 
 **MaxDistance.** C holds within MaxDistance as in A.7 (rule 4' is off with a finite one), not beyond. `Add` tests the whole window's key against
 MaxDistance before the trims, so a piece can enter the heap with a key above it, and K can exceed it: three sources 0.94 apart, MaxDistance 0.95,

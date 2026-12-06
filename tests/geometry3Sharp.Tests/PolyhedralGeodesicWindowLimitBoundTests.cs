@@ -26,6 +26,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1 + 8 * Eps, PolyhedralGeodesicDistance.KeepFactor);
         }
 
+        // SetDist's covering filter (A.11 point 7): each term decides a case (the xiV term between distV and distV + xiVv, the factor within 4 Eps)
+        [Fact]
+        public void MayCover_EveryTermDecidesACase()
+        {
+            Assert.True(PolyhedralGeodesicDistance.MayCover(2, 0.75, 1, 0.5));                      // d - xi = 1.25 in (distV, distV + xiVv]: without xiVv, false
+            Assert.True(PolyhedralGeodesicDistance.MayCover(1 + 2 * Eps, 0, 1, 0));                  // d - xi = 1 + 2 Eps, within the factor: without it, false
+            Assert.False(PolyhedralGeodesicDistance.MayCover(1 + 8 * Eps, 0, 1, 0));                 // beyond the factor
+            Assert.False(PolyhedralGeodesicDistance.MayCover(3, 0.5, 1, 0.5));                       // clearly outside
+            Assert.True(PolyhedralGeodesicDistance.MayCover(5, 0, double.PositiveInfinity, 0));     // an unreached vertex: every candidate may cover
+        }
+
         // the test hooks agree with Distance: a vertex is kept exactly where the keep test holds on the stop's state
         [Fact]
         public void KeptSet_IsTheKeepTestOnTheStopsState()

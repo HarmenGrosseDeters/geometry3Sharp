@@ -287,6 +287,10 @@ namespace g3
             return PolyhedralGeodesicStatus.Ok;
         }
 
+        // whether a candidate d with error xi can cover a vertex whose value is distV with error xiVv (A.11 point 7): by R the true distance is at most
+        // distV + xiVv, and a covering candidate has d - xi <= d(v); the factor keeps a covering one within the rounding of the two sums
+        internal static bool MayCover(double d, double xi, double distV, double xiVv) => !(d - xi > (distV + xiVv) * (1 + 4 * Eps));
+
         // the largest xi any vertex was given in this run (A.11: a vertex's covering xi stays a bound of its distance after a lower value with a smaller xi replaces it)
         double xiSeen;
 
@@ -411,7 +415,7 @@ namespace g3
         {
             // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R;
             // the factor keeps a covering candidate within the rounding of the two sums)
-            if (xi > xiSeen && !(d - xi > (dist[v] + xiV[v]) * (1 + 4 * Eps))) xiSeen = xi;
+            if (xi > xiSeen && MayCover(d, xi, dist[v], xiV[v])) xiSeen = xi;
             if (d < dist[v] || (d == dist[v] && rootSource >= 0 && rootSource < root[v])) {
                 bool lower = d < dist[v];
                 dist[v] = d; root[v] = rootSource; xiV[v] = xi;
