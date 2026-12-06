@@ -182,8 +182,8 @@ namespace g3
         {
             Array.Reverse(Vertices);
             if (Edges == null)
-                Array.Reverse(Edges);
-            else if (Edges.Length > 1)
+                throw new ArgumentNullException(nameof(Edges));
+            if (Edges.Length > 1)
                 Array.Reverse(Edges, 0, Edges.Length - 1);
         }
 

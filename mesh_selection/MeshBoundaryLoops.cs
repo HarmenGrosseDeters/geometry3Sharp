@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -53,7 +53,7 @@ namespace g3
         // What should we do if we encounter an unrecoverable failure while walking a loop
         public enum FailureBehaviors
         {
-            ThrowException,       // die, and you clean up
+            ThrowException,       // throw on unrecoverable failure (bowties and inconsistent edges are resolved by fallback)
             ConvertToOpenSpan     // keep un-closed loop as a span
         }
         public FailureBehaviors FailureBehavior = FailureBehaviors.ConvertToOpenSpan;
@@ -159,12 +159,15 @@ namespace g3
 		/// info (if possible); with the default behaviors the problem chains become Spans instead.
 		/// Diagnostic flags and FailureBowties are reset before each computation. Always returns true.
 		/// </summary>
+        internal int FallbackWorkCount;
+
 		public bool Compute()
         {
             SawOpenSpans = false;
             FellBackToSpansOnFailure = false;
             FailureBowties = null;
             SawInconsistentOrientation = false;
+            FallbackWorkCount = 0;
             if (EdgeFilterF == null)
                 return compute_closed_walks();
             return compute_filtered();
@@ -245,7 +248,10 @@ namespace g3
             BitArray used_edge = new BitArray(NE);
             BitArray comp_in_fallback = null;
             Dictionary<int, int> fallback_orig_deg = null;
-            List<int> ignored_span_first_edges = (SpanBehavior == SpanBehaviors.Ignore) ? new List<int>() : null;
+            Dictionary<int, int> fast_loop_idx = null;
+            Dictionary<int, int> fast_span_idx = null;
+            HashSet<int> ignored_span_edges = (SpanBehavior == SpanBehaviors.Ignore) ? new HashSet<int>() : null;
+            int null_loop_count = 0, null_span_count = 0;
             List<int> loop_edges = new List<int>();
             List<int> loop_verts = new List<int>();
             List<int> bowties = new List<int>();
@@ -325,6 +331,16 @@ namespace g3
                                     bClosed = true;
                                     continue;
                                 }
+                                if (FailureBehavior == FailureBehaviors.ConvertToOpenSpan
+                                    && SpanBehavior != SpanBehaviors.ThrowException
+                                    && loop_edges.Count == 1
+                                    && (bdry_nbrs < orig_bdry || SawOpenSpans)) {
+                                    // Master converts a 1-edge closed-walk -1 into a valid oriented span without
+                                    // unwinding the component; multi-edge walks reverse in master, so those fall back.
+                                    bIsOpenSpan = true;
+                                    bClosed = true;
+                                    continue;
+                                }
                                 needComponentFallback = true;
                                 break;
                             }
@@ -375,17 +391,24 @@ namespace g3
                             if (!needComponentFallback) {
                                 SawOpenSpans = true;
                                 if (SpanBehavior == SpanBehaviors.Compute) {
+                                    if (fast_span_idx == null)
+                                        fast_span_idx = new Dictionary<int, int>();
+                                    fast_span_idx[checkSpan.Edges[0]] = Spans.Count;
                                     Spans.Add(checkSpan);
-                                } else if (ignored_span_first_edges != null) {
-                                    ignored_span_first_edges.Add(eStart);
+                                } else if (ignored_span_edges != null) {
+                                    ignored_span_edges.Add(eStart);
                                 }
                             }
                         } else {
                             SawOpenSpans = true;
                             if (SpanBehavior == SpanBehaviors.Compute) {
-                                Spans.Add(build_fast_span(loop_edges));
-                            } else if (ignored_span_first_edges != null) {
-                                ignored_span_first_edges.Add(eStart);
+                                EdgeSpan span = build_fast_span(loop_edges);
+                                if (fast_span_idx == null)
+                                    fast_span_idx = new Dictionary<int, int>();
+                                fast_span_idx[span.Edges[0]] = Spans.Count;
+                                Spans.Add(span);
+                            } else if (ignored_span_edges != null) {
+                                ignored_span_edges.Add(eStart);
                             }
                         }
                     } else if (bowties.Count > 0) {
@@ -393,13 +416,21 @@ namespace g3
                         if (subloops == null) {
                             needComponentFallback = true;
                         } else {
-                            for (int si = 0; si < subloops.Count; ++si)
-                                Loops.Add(subloops[si]);
+                            if (fast_loop_idx == null)
+                                fast_loop_idx = new Dictionary<int, int>();
+                            for (int si = 0; si < subloops.Count; ++si) {
+                                EdgeLoop sl = subloops[si];
+                                fast_loop_idx[sl.Edges[0]] = Loops.Count;
+                                Loops.Add(sl);
+                            }
                         }
                     } else {
                         EdgeLoop loop = new EdgeLoop(Mesh);
                         loop.Vertices = loop_verts.ToArray();
                         loop.Edges = loop_edges.ToArray();
+                        if (fast_loop_idx == null)
+                            fast_loop_idx = new Dictionary<int, int>();
+                        fast_loop_idx[loop.Edges[0]] = Loops.Count;
                         Loops.Add(loop);
                     }
                 }
@@ -416,8 +447,18 @@ namespace g3
                         walkE = new List<int>();
                     }
                     run_component_fallback(eStart, in_filter, used_edge, comp_in_fallback, fallback_orig_deg,
-                        ignored_span_first_edges, ref all_e, walkV, walkE);
+                        fast_loop_idx, fast_span_idx, ignored_span_edges,
+                        ref null_loop_count, ref null_span_count, ref all_e, walkV, walkE);
                 }
+            }
+
+            if (null_loop_count > 0) {
+                FallbackWorkCount += Loops.Count;
+                Loops.RemoveAll(l => l == null);
+            }
+            if (null_span_count > 0) {
+                FallbackWorkCount += Spans.Count;
+                Spans.RemoveAll(s => s == null);
             }
 
             return true;
@@ -441,10 +482,14 @@ namespace g3
 
         // Per-component fallback for filtered boundaries where upstream's oriented walk fails
         // (inconsistent orientation, repeated edges, bowtie failure, open walk swallowing a closed
-        // cycle, or interleaved bowties). Unwinds and re-extracts only eStart's connected component.
+        // cycle, or interleaved bowties). Unwinds only eStart's connected component in O(|comp|)
+        // by null-marking removed fast-path outputs for a single end-of-run compaction.
         void run_component_fallback(
             int eStart, BitArray in_filter, BitArray used_edge, BitArray comp_in_fallback,
-            Dictionary<int, int> fallback_orig_deg, List<int> ignored_span_first_edges,
+            Dictionary<int, int> fallback_orig_deg,
+            Dictionary<int, int> fast_loop_idx, Dictionary<int, int> fast_span_idx,
+            HashSet<int> ignored_span_edges,
+            ref int null_loop_count, ref int null_span_count,
             ref int[] all_e, List<int> walkV, List<int> walkE)
         {
             // Discover the full filtered connected component containing eStart.
@@ -479,20 +524,28 @@ namespace g3
             }
 
             comp_edges.Sort();
-
-            // Unwind any prior fast-path loops/spans belonging to this component only.
-            Loops.RemoveAll(l => l.Edges != null && l.Edges.Length > 0 && comp_edge_set.Contains(l.Edges[0]));
-            Spans.RemoveAll(s => s.Edges != null && s.Edges.Length > 0 && comp_edge_set.Contains(s.Edges[0]));
-            if (ignored_span_first_edges != null)
-                ignored_span_first_edges.RemoveAll(comp_edge_set.Contains);
-            SawOpenSpans = Spans.Count > 0 || (ignored_span_first_edges != null && ignored_span_first_edges.Count > 0);
+            FallbackWorkCount += comp_edges.Count;
 
             Dictionary<int, int> comp_orig_deg = new Dictionary<int, int>();
             Dictionary<int, int> rem_in = new Dictionary<int, int>();
             Dictionary<int, int> rem_out = new Dictionary<int, int>();
 
+            // Unwind any prior fast-path loops/spans belonging to this component in O(|comp_edges|).
             for (int k = 0; k < comp_edges.Count; ++k) {
                 int ce = comp_edges[k];
+                if (fast_loop_idx != null && fast_loop_idx.TryGetValue(ce, out int li)) {
+                    Loops[li] = null;
+                    fast_loop_idx.Remove(ce);
+                    null_loop_count++;
+                }
+                if (fast_span_idx != null && fast_span_idx.TryGetValue(ce, out int si)) {
+                    Spans[si] = null;
+                    fast_span_idx.Remove(ce);
+                    null_span_count++;
+                }
+                if (ignored_span_edges != null)
+                    ignored_span_edges.Remove(ce);
+
                 used_edge[ce] = false;
                 comp_in_fallback[ce] = true;
                 Index2i ev = Mesh.GetOrientedBoundaryEdgeV(ce);
@@ -505,6 +558,7 @@ namespace g3
                 rem_in.TryGetValue(ev.b, out int ri);
                 rem_in[ev.b] = ri + 1;
             }
+            SawOpenSpans = (Spans.Count > null_span_count) || (ignored_span_edges != null && ignored_span_edges.Count > 0);
 
             HashSet<int> cut_bowties = null;
             int e0 = -1, e1 = -1;
@@ -538,8 +592,13 @@ namespace g3
                     comp_opens.Add(ev.b);
             }
 
-            if (comp_opens.Count > 0 && SpanBehavior == SpanBehaviors.ThrowException)
+            if (comp_opens.Count > 0 && SpanBehavior == SpanBehaviors.ThrowException) {
+                if (null_loop_count > 0)
+                    Loops.RemoveAll(l => l == null);
+                if (null_span_count > 0)
+                    Spans.RemoveAll(s => s == null);
                 throw new MeshBoundaryLoopsException("MeshBoundaryLoops.Compute: found open span at vertex " + comp_opens[0]) { UnclosedLoop = true };
+            }
 
             // Trace open trails in this component.
             for (int oi = 0; oi < comp_opens.Count; ++oi) {
@@ -596,8 +655,8 @@ namespace g3
                         (lv, le) => add_loop(lv, le, fallback_orig_deg),
                         (sv, se) => {
                             add_span(sv, se);
-                            if (ignored_span_first_edges != null)
-                                ignored_span_first_edges.Add(se[0]);
+                            if (ignored_span_edges != null)
+                                ignored_span_edges.Add(se[0]);
                         });
                 }
             }

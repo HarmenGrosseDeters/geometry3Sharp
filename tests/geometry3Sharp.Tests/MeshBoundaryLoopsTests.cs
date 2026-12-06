@@ -691,184 +691,411 @@ namespace geometry3Sharp.Tests
             Assert.Null(ordered.Spans[1].BowtieVertices);
         }
 
-        [Fact]
-        public void Filtered_UpstreamParity_LoopOrderBowtiesSpansAndThrowMessage()
+        static uint LowBias32(uint x)
         {
-            // Case 1 & 3: 8x8 grid with 5 removed cells.
-            DMesh3 grid = new GriddedRectGenerator() { Width = 8, Height = 8, EdgeVertices = 9 }.Generate().MakeDMesh();
-            foreach (int tid in grid.TriangleIndices().ToArray()) {
-                Vector3d c = grid.GetTriCentroid(tid);
-                bool h1 = c.x > -1 && c.x < 0 && c.z > -1 && c.z < 0;
-                bool h2 = c.x > 0 && c.x < 1 && c.z > 0 && c.z < 1;
-                bool h3 = c.x > 1 && c.x < 2 && c.z > -1 && c.z < 0;
-                bool h4 = c.x > -3 && c.x < -2 && c.z > 2 && c.z < 3;
-                bool h5 = c.x > -2 && c.x < -1 && c.z > 3 && c.z < 4;
-                if (h1 || h2 || h3 || h4 || h5)
-                    grid.RemoveTriangle(tid, true, false);
-            }
-            Vector3d center = grid.CachedBounds.Center;
+            x ^= x >> 16;
+            x *= 0x7feb352du;
+            x ^= x >> 15;
+            x *= 0x846ca68bu;
+            x ^= x >> 16;
+            return x;
+        }
 
-            // Case 1: filter x < cx || z < cz (both Compute and Ignore) preserves master loop order L0, L1.
-            Func<int, bool> filterOr = eid => {
-                Index2i ev = grid.GetEdgeV(eid);
-                Vector3d mid = 0.5 * (grid.GetVertex(ev.a) + grid.GetVertex(ev.b));
-                return mid.x < center.x || mid.z < center.z;
-            };
-            foreach (var policy in new[] { MeshBoundaryLoops.SpanBehaviors.Compute, MeshBoundaryLoops.SpanBehaviors.Ignore }) {
-                var loops1 = new MeshBoundaryLoops(grid, false) { SpanBehavior = policy, EdgeFilterF = filterOr };
-                Assert.True(loops1.Compute());
-                Assert.False(loops1.SawInconsistentOrientation);
-                Assert.Equal(2, loops1.Count);
-                Assert.Equal(new[] { 30, 31, 40, 39 }, loops1[0].Vertices);
-                Assert.Equal(new[] { 55, 56, 65, 64 }, loops1[1].Vertices);
-                if (policy == MeshBoundaryLoops.SpanBehaviors.Compute)
-                    Assert.All(loops1.Spans, s => Assert.Null(s.BowtieVertices));
-            }
+        static DMesh3 MakeXYRandGrid(int seed)
+        {
+            var m = new DMesh3();
+            for (int j = 0; j < 10; ++j)
+                for (int i = 0; i < 10; ++i)
+                    m.AppendVertex(new Vector3d(i, j, 0));
+            for (int j = 0; j < 9; ++j)
+                for (int i = 0; i < 9; ++i) {
+                    if (LowBias32(unchecked((uint)(i * 31 + j * 977 + seed * 7919 + 1))) % 100 < 30)
+                        continue;
+                    int v00 = j * 10 + i, v10 = v00 + 1, v01 = v00 + 10, v11 = v01 + 1;
+                    m.AppendTriangle(v00, v10, v11);
+                    m.AppendTriangle(v00, v11, v01);
+                }
+            return m;
+        }
 
-            // Case 3: filter x < cx leaves Span.BowtieVertices null like master.
-            Func<int, bool> filterX = eid => {
-                Index2i ev = grid.GetEdgeV(eid);
-                return 0.5 * (grid.GetVertex(ev.a).x + grid.GetVertex(ev.b).x) < center.x;
-            };
-            var loops3 = new MeshBoundaryLoops(grid, false) { EdgeFilterF = filterX };
-            Assert.True(loops3.Compute());
-            Assert.False(loops3.SawInconsistentOrientation);
-            Assert.NotEmpty(loops3.Spans);
-            Assert.All(loops3.Spans, s => Assert.Null(s.BowtieVertices));
-
-            // Case 2: cut normalized-cube sphere with EdgeFilterF = e => true keeps full walk BowtieVertices in walk order.
+        static DMesh3 MakeCutNormalizedCubeSphere()
+        {
             DMesh3 sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 8, Radius = 3 }.Generate().MakeDMesh();
             foreach (int tid in sphere.TriangleIndices().ToArray()) {
                 Vector3d c = sphere.GetTriCentroid(tid);
                 if (c.x > 2.2 || c.y > 2.4 || (c.z < -2.0 && c.x > 0.0))
                     sphere.RemoveTriangle(tid, true, false);
             }
-            var loops2 = new MeshBoundaryLoops(sphere, false) { EdgeFilterF = e => true };
-            Assert.True(loops2.Compute());
-            Assert.False(loops2.SawInconsistentOrientation);
-            Assert.Equal(new[] { 22, 217, 23 }, loops2[0].Vertices);
-            Assert.Equal(new[] { 76, 22, 18 }, loops2[0].BowtieVertices);
+            return sphere;
+        }
 
-            // Case 4: open cylinder without bowties with e % 3 != 0 and ThrowException names master's endpoint vertex 22.
-            DMesh3 cyl = new OpenCylinderGenerator() { Slices = 24, BaseRadius = 2, TopRadius = 1.5f, Height = 3 }.Generate().MakeDMesh();
-            var loops4 = new MeshBoundaryLoops(cyl, false) {
-                EdgeFilterF = e => e % 3 != 0,
-                SpanBehavior = MeshBoundaryLoops.SpanBehaviors.ThrowException
-            };
-            var ex = Assert.Throws<MeshBoundaryLoopsException>(() => loops4.Compute());
-            Assert.Contains("vertex 22", ex.Message);
-
-            // Finding 2 (master defect): 1-edge filtered spans on cut sphere (x < 0) must follow boundary orientation.
-            var sphereCutX = new MeshBoundaryLoops(sphere, false) {
-                EdgeFilterF = eid => {
-                    Index2i ev = sphere.GetEdgeV(eid);
-                    return 0.5 * (sphere.GetVertex(ev.a).x + sphere.GetVertex(ev.b).x) < 0.0;
+        [Theory]
+        [InlineData("loop_order_and_span_bowties_grid")]
+        [InlineData("cut_sphere_walk_bowties")]
+        [InlineData("open_span_throw_vertex")]
+        [InlineData("cut_sphere_one_edge_span")]
+        [InlineData("rand3_open_span_end_at_bowtie")]
+        [InlineData("rand0_r95_8_closed_walk_one_edge_span")]
+        [InlineData("deferred_component_order_and_n1")]
+        [InlineData("petal_open_span_repeated_vertex")]
+        public void Filtered_UpstreamParity_LoopOrderBowtiesSpansAndThrowMessage(string scenario)
+        {
+            if (scenario == "loop_order_and_span_bowties_grid") {
+                DMesh3 grid = new GriddedRectGenerator() { Width = 8, Height = 8, EdgeVertices = 9 }.Generate().MakeDMesh();
+                foreach (int tid in grid.TriangleIndices().ToArray()) {
+                    Vector3d c = grid.GetTriCentroid(tid);
+                    bool h1 = c.x > -1 && c.x < 0 && c.z > -1 && c.z < 0;
+                    bool h2 = c.x > 0 && c.x < 1 && c.z > 0 && c.z < 1;
+                    bool h3 = c.x > 1 && c.x < 2 && c.z > -1 && c.z < 0;
+                    bool h4 = c.x > -3 && c.x < -2 && c.z > 2 && c.z < 3;
+                    bool h5 = c.x > -2 && c.x < -1 && c.z > 3 && c.z < 4;
+                    if (h1 || h2 || h3 || h4 || h5)
+                        grid.RemoveTriangle(tid, true, false);
                 }
-            };
-            Assert.True(sphereCutX.Compute());
-            Assert.False(sphereCutX.SawInconsistentOrientation);
-            EdgeSpan oneEdgeSpan = sphereCutX.Spans.FirstOrDefault(s => s.EdgeCount == 1 && s.Vertices.Contains(3) && s.Vertices.Contains(83));
-            Assert.NotNull(oneEdgeSpan);
-            Assert.Equal(new[] { 83, 3 }, oneEdgeSpan.Vertices);
-            foreach (EdgeSpan s in sphereCutX.Spans) {
-                Assert.True(s.CheckValidity(FailMode.ReturnOnly));
-                for (int k = 0; k < s.EdgeCount; ++k)
-                    Assert.Equal(s.Vertices[k], sphere.GetOrientedBoundaryEdgeV(s.Edges[k]).a);
-            }
+                Vector3d center = grid.CachedBounds.Center;
 
-            // Finding 1 (kills M1): rand3 9x9 grid where an open span ends normally at a filter-cut bowtie.
-            // Must close the span as master does and preserve master's exact loop [56, 57, 67, 66].
-            uint LowBias32(uint x)
+                Func<int, bool> filterOr = eid => {
+                    Index2i ev = grid.GetEdgeV(eid);
+                    Vector3d mid = 0.5 * (grid.GetVertex(ev.a) + grid.GetVertex(ev.b));
+                    return mid.x < center.x || mid.z < center.z;
+                };
+                foreach (var policy in new[] { MeshBoundaryLoops.SpanBehaviors.Compute, MeshBoundaryLoops.SpanBehaviors.Ignore }) {
+                    var loops1 = new MeshBoundaryLoops(grid, false) { SpanBehavior = policy, EdgeFilterF = filterOr };
+                    Assert.True(loops1.Compute());
+                    Assert.False(loops1.SawInconsistentOrientation);
+                    Assert.Equal(2, loops1.Count);
+                    Assert.Equal(new[] { 30, 31, 40, 39 }, loops1[0].Vertices);
+                    Assert.Equal(new[] { 55, 56, 65, 64 }, loops1[1].Vertices);
+                    if (policy == MeshBoundaryLoops.SpanBehaviors.Compute)
+                        Assert.All(loops1.Spans, s => Assert.Null(s.BowtieVertices));
+                }
+
+                Func<int, bool> filterX = eid => {
+                    Index2i ev = grid.GetEdgeV(eid);
+                    return 0.5 * (grid.GetVertex(ev.a).x + grid.GetVertex(ev.b).x) < center.x;
+                };
+                var loops3 = new MeshBoundaryLoops(grid, false) { EdgeFilterF = filterX };
+                Assert.True(loops3.Compute());
+                Assert.False(loops3.SawInconsistentOrientation);
+                Assert.NotEmpty(loops3.Spans);
+                Assert.All(loops3.Spans, s => Assert.Null(s.BowtieVertices));
+            } else if (scenario == "cut_sphere_walk_bowties") {
+                DMesh3 sphere = MakeCutNormalizedCubeSphere();
+                var loops2 = new MeshBoundaryLoops(sphere, false) { EdgeFilterF = e => true };
+                Assert.True(loops2.Compute());
+                Assert.False(loops2.SawInconsistentOrientation);
+                Assert.Equal(new[] { 22, 217, 23 }, loops2[0].Vertices);
+                Assert.Equal(new[] { 76, 22, 18 }, loops2[0].BowtieVertices);
+            } else if (scenario == "open_span_throw_vertex") {
+                DMesh3 cyl = new OpenCylinderGenerator() { Slices = 24, BaseRadius = 2, TopRadius = 1.5f, Height = 3 }.Generate().MakeDMesh();
+                var loops4 = new MeshBoundaryLoops(cyl, false) {
+                    EdgeFilterF = e => e % 3 != 0,
+                    SpanBehavior = MeshBoundaryLoops.SpanBehaviors.ThrowException
+                };
+                var ex = Assert.Throws<MeshBoundaryLoopsException>(() => loops4.Compute());
+                Assert.Contains("vertex 22", ex.Message);
+            } else if (scenario == "cut_sphere_one_edge_span") {
+                // 1-edge filtered spans on cut sphere (x < 0) must follow boundary orientation (kills F2).
+                DMesh3 sphere = MakeCutNormalizedCubeSphere();
+                var sphereCutX = new MeshBoundaryLoops(sphere, false) {
+                    EdgeFilterF = eid => {
+                        Index2i ev = sphere.GetEdgeV(eid);
+                        return 0.5 * (sphere.GetVertex(ev.a).x + sphere.GetVertex(ev.b).x) < 0.0;
+                    }
+                };
+                Assert.True(sphereCutX.Compute());
+                Assert.False(sphereCutX.SawInconsistentOrientation);
+                EdgeSpan oneEdgeSpan = sphereCutX.Spans.FirstOrDefault(s => s.EdgeCount == 1 && s.Vertices.Contains(3) && s.Vertices.Contains(83));
+                Assert.NotNull(oneEdgeSpan);
+                Assert.Equal(new[] { 83, 3 }, oneEdgeSpan.Vertices);
+                foreach (EdgeSpan s in sphereCutX.Spans) {
+                    Assert.True(s.CheckValidity(FailMode.ReturnOnly));
+                    for (int k = 0; k < s.EdgeCount; ++k)
+                        Assert.Equal(s.Vertices[k], sphere.GetOrientedBoundaryEdgeV(s.Edges[k]).a);
+                }
+            } else if (scenario == "rand3_open_span_end_at_bowtie") {
+                // Open span ending normally at a filter-cut bowtie closes as master does (kills M1).
+                DMesh3 rand3 = new GriddedRectGenerator() { Width = 9, Height = 9, EdgeVertices = 10 }.Generate().MakeDMesh();
+                foreach (int tid in rand3.TriangleIndices().ToArray()) {
+                    Vector3d c = rand3.GetTriCentroid(tid);
+                    int i = (int)Math.Floor(c.x + 4.5);
+                    int j = (int)Math.Floor(c.z + 4.5);
+                    if (LowBias32(unchecked((uint)(i * 31 + j * 977 + 3 * 7919 + 1))) % 100 < 30)
+                        rand3.RemoveTriangle(tid, true, false);
+                }
+                Func<int, bool> rand3Filter = e => LowBias32(unchecked((uint)e * 2654435761u + 7u * 97u + 95u)) % 100 < 95;
+                var rand3Loops = new MeshBoundaryLoops(rand3, false) { EdgeFilterF = rand3Filter };
+                Assert.True(rand3Loops.Compute());
+                Assert.False(rand3Loops.SawInconsistentOrientation);
+                Assert.Contains(rand3Loops.Loops, l => l.Vertices.SequenceEqual(new[] { 56, 57, 67, 66 }));
+                int[] rand3Expected = MeshIterators.BoundaryEdges(rand3).Where(rand3Filter).OrderBy(e => e).ToArray();
+                int[] rand3Actual = rand3Loops.Loops.SelectMany(l => l.Edges).Concat(rand3Loops.Spans.SelectMany(s => s.Edges)).OrderBy(e => e).ToArray();
+                Assert.Equal(rand3Expected, rand3Actual);
+            } else if (scenario == "rand0_r95_8_closed_walk_one_edge_span") {
+                // Finding 1 (7457753536): closed-walk -1 on 1-edge span keeps master's valid convert-to-span output.
+                DMesh3 rand0 = MakeXYRandGrid(0);
+                Func<int, bool> r95_8 = e => LowBias32(unchecked((uint)e * 2654435761u + 8u * 97u + 95u)) % 100 < 95;
+                var bl = new MeshBoundaryLoops(rand0, false) { EdgeFilterF = r95_8 };
+                Assert.True(bl.Compute());
+                Assert.False(bl.SawInconsistentOrientation);
+                Assert.Equal(2, bl.Count);
+                Assert.Equal(4, bl.SpanCount);
+                Assert.Equal(new[] { 37, 36, 46, 47 }, bl.Loops[0].Vertices);
+                Assert.Equal(new[] { 56, 55, 65, 66, 67, 57 }, bl.Loops[1].Vertices);
+                Assert.Equal(new[] { 65 }, bl.Loops[1].BowtieVertices);
+                Assert.Equal(new[] { 43, 44, 45, 35, 34 }, bl.Spans[2].Vertices);
+                Assert.Equal(new[] { 33, 43 }, bl.Spans[3].Vertices);
+                int[] expected = MeshIterators.BoundaryEdges(rand0).Where(r95_8).OrderBy(e => e).ToArray();
+                int[] actual = bl.Loops.SelectMany(l => l.Edges).Concat(bl.Spans.SelectMany(s => s.Edges)).OrderBy(e => e).ToArray();
+                Assert.Equal(expected, actual);
+            } else if (scenario == "deferred_component_order_and_n1") {
+                // Per-component fallback & M6/M6b/N1 killer: Comp A has T_low (eids < eStart, attached at dc2),
+                // flipped 2-triangle open fan (eStart), and flipped 2-triangle closed quad T_high (eids > eStart,
+                // bridging dc and dc2), while clean Comp B has mid-high eids.
+                // Fallback must re-emit T_low (ce <= eStart, kills M6b), defer T_high (ce > eStart, kills M6),
+                // and then walk T_high directly via comp_in_fallback[eid] without re-entering fallback (kills N1).
+                var deferred = new DMesh3();
+                int dc = deferred.AppendVertex(Vector3d.Zero);
+                int dc2 = deferred.AppendVertex(new Vector3d(-2, 0, 0));
+                int dl1 = deferred.AppendVertex(new Vector3d(-3, 0, 0));
+                int dl2 = deferred.AppendVertex(new Vector3d(-2, -1, 0));
+                int tLowA = deferred.AppendTriangle(dc2, dl1, dl2);    // Comp A intact cycle (lowest eids < eStart)
+                int da1 = deferred.AppendVertex(new Vector3d(1, 0, 0));
+                int dp = deferred.AppendVertex(new Vector3d(1, 1, 0));
+                int da2 = deferred.AppendVertex(new Vector3d(0, 1, 0));
+                deferred.AppendTriangle(dc, da1, dp);                  // Comp A open fan tri 1 (eStart)
+                deferred.AppendTriangle(dc, da2, dp);                  // Comp A open fan tri 2 (flipped -> fallback)
+                int db0 = deferred.AppendVertex(new Vector3d(10, 0, 0));
+                int db1 = deferred.AppendVertex(new Vector3d(11, 0, 0));
+                int db2 = deferred.AppendVertex(new Vector3d(10, 1, 0));
+                int tCleanB = deferred.AppendTriangle(db0, db1, db2);  // Comp B clean cycle (mid-high eids)
+                int dh1 = deferred.AppendVertex(new Vector3d(-1, -1, 0));
+                int dh2 = deferred.AppendVertex(new Vector3d(-1, -2, 0));
+                int tHighA = deferred.AppendTriangle(dc, dh1, dc2);    // Comp A closed quad tri 1 (eids > eStart)
+                deferred.AppendTriangle(dh1, dc2, dh2);                // Comp A closed quad tri 2 (flipped -> kills N1)
+                int dropBack = deferred.FindEdge(dc, da2);
+                var defLoops = new MeshBoundaryLoops(deferred, false) { EdgeFilterF = e => e != dropBack };
+                Assert.True(defLoops.Compute());
+                Assert.True(defLoops.SawInconsistentOrientation);
+                Assert.Equal(3, defLoops.Count);
+                Assert.Single(defLoops.Spans);
+                Assert.Equal(deferred.GetTriEdges(tLowA).a, defLoops.Loops[0].Edges.Min());
+                Assert.Equal(deferred.GetTriEdges(tCleanB).a, defLoops.Loops[1].Edges.Min());
+                Assert.Equal(deferred.GetTriEdges(tHighA).a, defLoops.Loops[2].Edges.Min());
+                Assert.Contains(dc2, defLoops.Loops[0].BowtieVertices);
+                Assert.Null(defLoops.Loops[1].BowtieVertices);
+                Assert.Contains(dc, defLoops.Loops[2].BowtieVertices);
+            } else if (scenario == "petal_open_span_repeated_vertex") {
+                // M3 killer: open span whose forward walk turns into a closed bowtie petal (visiting B twice).
+                var petalSpan = new DMesh3();
+                int psIn = petalSpan.AppendVertex(new Vector3d(-1, 0, 0));
+                int psB = petalSpan.AppendVertex(Vector3d.Zero);
+                int psInDrop = petalSpan.AppendVertex(new Vector3d(-1, 1, 0));
+                int psP1 = petalSpan.AppendVertex(new Vector3d(0, -1, 0));
+                int psP2 = petalSpan.AppendVertex(new Vector3d(1, -1, 0));
+                int psOut = petalSpan.AppendVertex(new Vector3d(1, 1, 0));
+                int psOutDrop = petalSpan.AppendVertex(new Vector3d(0, 1, 0));
+                petalSpan.AppendTriangle(psIn, psB, psInDrop);
+                petalSpan.AppendTriangle(psB, psP1, psP2);
+                petalSpan.AppendTriangle(psB, psOut, psOutDrop);
+                var psKept = new HashSet<int> {
+                    petalSpan.FindEdge(psIn, psB),
+                    petalSpan.FindEdge(psB, psP1),
+                    petalSpan.FindEdge(psP1, psP2),
+                    petalSpan.FindEdge(psP2, psB),
+                    petalSpan.FindEdge(psB, psOut)
+                };
+                var psLoops = new MeshBoundaryLoops(petalSpan, false) { EdgeFilterF = psKept.Contains };
+                Assert.True(psLoops.Compute());
+                Assert.False(psLoops.SawInconsistentOrientation);
+                Assert.Single(psLoops.Loops);
+                Assert.Single(psLoops.Spans);
+                Assert.Equal(3, psLoops.Loops[0].EdgeCount);
+                Assert.Equal(2, psLoops.Spans[0].EdgeCount);
+                Assert.Equal(psLoops.Spans[0].Vertices.Length, psLoops.Spans[0].Vertices.Distinct().Count());
+                Assert.Equal(new[] { psIn, psB, psOut }, psLoops.Spans[0].Vertices);
+            } else {
+                Assert.Fail("Unknown scenario: " + scenario);
+            }
+        }
+
+        [Fact]
+        public void Filtered_PerComponentFallback_LinearWorkAcrossSizes()
+        {
+            // Finding 2 (7457753536): K flipped-fan components (each preceded by a clean loop on the same
+            // bowtie so fast-path loops must be unwound) must do O(K) total fallback work, not O(K^2).
+            int MeasureWork(int K)
             {
-                x ^= x >> 16;
-                x *= 0x7feb352du;
-                x ^= x >> 15;
-                x *= 0x846ca68bu;
-                x ^= x >> 16;
-                return x;
+                var mesh = new DMesh3();
+                for (int c = 0; c < K; ++c) {
+                    double x = c * 5.0;
+                    int b = mesh.AppendVertex(new Vector3d(x, 0, 0));
+                    int l1 = mesh.AppendVertex(new Vector3d(x - 1, 0, 0));
+                    int l2 = mesh.AppendVertex(new Vector3d(x, -1, 0));
+                    mesh.AppendTriangle(b, l1, l2); // clean fast-path loop unwound when flipped fan falls back
+                    int v1 = mesh.AppendVertex(new Vector3d(x + 1, 0, 0));
+                    int v2 = mesh.AppendVertex(new Vector3d(x + 1, 1, 0));
+                    int v3 = mesh.AppendVertex(new Vector3d(x, 1, 0));
+                    mesh.AppendTriangle(b, v1, v2);
+                    mesh.AppendTriangle(b, v3, v2); // flipped
+                }
+                var bl = new MeshBoundaryLoops(mesh, false) { EdgeFilterF = e => true };
+                Assert.True(bl.Compute());
+                Assert.Equal(2 * K, bl.Count);
+                Assert.Empty(bl.Spans);
+                return bl.FallbackWorkCount;
             }
-            DMesh3 rand3 = new GriddedRectGenerator() { Width = 9, Height = 9, EdgeVertices = 10 }.Generate().MakeDMesh();
-            foreach (int tid in rand3.TriangleIndices().ToArray()) {
-                Vector3d c = rand3.GetTriCentroid(tid);
-                int i = (int)Math.Floor(c.x + 4.5);
-                int j = (int)Math.Floor(c.z + 4.5);
-                if (LowBias32(unchecked((uint)(i * 31 + j * 977 + 3 * 7919 + 1))) % 100 < 30)
-                    rand3.RemoveTriangle(tid, true, false);
+
+            int w64 = MeasureWork(64);
+            int w256 = MeasureWork(256);
+            int w1024 = MeasureWork(1024);
+            Assert.True(w64 > 0);
+            Assert.True(w256 < 5 * w64, $"Expected linear work growth: w64={w64}, w256={w256}");
+            Assert.True(w1024 < 5 * w256, $"Expected linear work growth: w256={w256}, w1024={w1024}");
+        }
+
+        [Theory]
+        [InlineData("N2_ce_gt_eStart_interleaved_order")]
+        [InlineData("N4_N5_saw_open_spans_preserved")]
+        [InlineData("N12_even_degree_cut_bowties_imbalanced")]
+        [InlineData("N13_open_trail_uncut_bowtie_no_matching_orientation")]
+        [InlineData("N18_fallback_span_behavior_throw_exception")]
+        [InlineData("N19_bowtie_closes_at_loop_verts_0")]
+        public void Filtered_FallbackAndFastPathMutantGuards(string scenario)
+        {
+            if (scenario == "N2_ce_gt_eStart_interleaved_order") {
+                DMesh3 mesh = InterleavedBowties();
+                var bl = new MeshBoundaryLoops(mesh, false) { EdgeFilterF = e => true };
+                Assert.True(bl.Compute());
+                Assert.Equal(2, bl.Count);
+                Assert.Empty(bl.Spans);
+                Assert.Equal(new[] { 1, 3, 0, 4 }, bl.Loops[0].Vertices);
+                Assert.Equal(new[] { 2, 1, 5, 0 }, bl.Loops[1].Vertices);
+                Assert.False(bl.FellBackToSpansOnFailure);
+            } else if (scenario == "N4_N5_saw_open_spans_preserved") {
+                // Lower-eid triangle with one edge filtered out + higher-eid interleaved component.
+                var mesh = new DMesh3();
+                int a = mesh.AppendVertex(new Vector3d(-10, 0, 0));
+                int b = mesh.AppendVertex(new Vector3d(-9, 0, 0));
+                int c = mesh.AppendVertex(new Vector3d(-10, 1, 0));
+                mesh.AppendTriangle(a, b, c);
+                int drop = mesh.FindEdge(b, c);
+                AppendInterleavedBowties(mesh);
+
+                foreach (var policy in new[] { MeshBoundaryLoops.SpanBehaviors.Compute, MeshBoundaryLoops.SpanBehaviors.Ignore }) {
+                    var bl = new MeshBoundaryLoops(mesh, false) { SpanBehavior = policy, EdgeFilterF = e => e != drop };
+                    Assert.True(bl.Compute());
+                    Assert.True(bl.SawOpenSpans, $"SawOpenSpans lost under {policy} after later component fallback");
+                    Assert.Equal(2, bl.Count);
+                    if (policy == MeshBoundaryLoops.SpanBehaviors.Compute)
+                        Assert.Single(bl.Spans);
+                    else
+                        Assert.Empty(bl.Spans);
+                }
+            } else if (scenario == "N12_even_degree_cut_bowties_imbalanced") {
+                // Two filter-cut bowties w (out=2, in=0) and v (in=2, out=0) connected by two oriented chains;
+                // every vertex in the filtered component has EVEN degree 2 (no odd-degree endpoints).
+                // Must split into 2 consistently oriented spans via cut_bowties && ri != ro (kills N12).
+                var mesh = new DMesh3();
+                int w = mesh.AppendVertex(new Vector3d(0, 0, 0));
+                int v = mesh.AppendVertex(new Vector3d(2, 0, 0));
+                int m1 = mesh.AppendVertex(new Vector3d(1, 1, 0));
+                int m2 = mesh.AppendVertex(new Vector3d(1, -1, 0));
+                int wDrop1 = mesh.AppendVertex(new Vector3d(0, 2, 0));
+                int wDrop2 = mesh.AppendVertex(new Vector3d(0, -2, 0));
+                int vDrop1 = mesh.AppendVertex(new Vector3d(2, 2, 0));
+                int vDrop2 = mesh.AppendVertex(new Vector3d(2, -2, 0));
+                // Upper chain w -> m1 -> v (from two triangles sharing w and v as bowties)
+                mesh.AppendTriangle(w, m1, wDrop1);
+                mesh.AppendTriangle(m1, v, vDrop1);
+                // Lower chain w -> m2 -> v
+                mesh.AppendTriangle(w, m2, wDrop2);
+                mesh.AppendTriangle(m2, v, vDrop2);
+                var kept = new HashSet<int> {
+                    mesh.FindEdge(w, m1), mesh.FindEdge(m1, v),
+                    mesh.FindEdge(w, m2), mesh.FindEdge(m2, v)
+                };
+                var bl = new MeshBoundaryLoops(mesh, false) { EdgeFilterF = kept.Contains };
+                Assert.True(bl.Compute());
+                Assert.False(bl.SawInconsistentOrientation);
+                Assert.Empty(bl.Loops);
+                Assert.Equal(2, bl.SpanCount);
+                Assert.All(bl.Spans, s => {
+                    Assert.True(s.CheckValidity(FailMode.ReturnOnly));
+                    for (int k = 0; k < s.EdgeCount; ++k)
+                        Assert.Equal(s.Vertices[k], mesh.GetOrientedBoundaryEdgeV(s.Edges[k]).a);
+                });
+            } else if (scenario == "N13_open_trail_uncut_bowtie_no_matching_orientation") {
+                // Uncut bowtie B with two flipped 2-triangle fans (all 4 boundary edges at B are outgoing: out=4, in=0).
+                // Dropping one outer edge of Fan 1 starts a backwards trail into B with nextCount == 3 and
+                // find_left_turn_edge == -1, exercising the uncut-bowtie fallback eNext = all_e[0] (kills N13).
+                var mesh = new DMesh3();
+                int B = mesh.AppendVertex(Vector3d.Zero);
+                int c = mesh.AppendVertex(new Vector3d(1, 0, 0));
+                int p1 = mesh.AppendVertex(new Vector3d(1, 1, 0));
+                int d = mesh.AppendVertex(new Vector3d(0, 1, 0));
+                mesh.AppendTriangle(B, c, p1);
+                mesh.AppendTriangle(B, d, p1); // flipped -> B->c and B->d both outgoing
+                int e = mesh.AppendVertex(new Vector3d(-1, 0, 0));
+                int p2 = mesh.AppendVertex(new Vector3d(-1, -1, 0));
+                int f = mesh.AppendVertex(new Vector3d(0, -1, 0));
+                mesh.AppendTriangle(B, e, p2);
+                mesh.AppendTriangle(B, f, p2); // flipped -> B->e and B->f both outgoing
+                int drop = mesh.FindEdge(c, p1);
+                var bl = new MeshBoundaryLoops(mesh, false) { EdgeFilterF = eid => eid != drop };
+                Assert.True(bl.Compute());
+                Assert.True(bl.SawInconsistentOrientation);
+                int[] expected = MeshIterators.BoundaryEdges(mesh).Where(eid => eid != drop).OrderBy(x => x).ToArray();
+                int[] actual = bl.Loops.SelectMany(l => l.Edges).Concat(bl.Spans.SelectMany(s => s.Edges)).OrderBy(x => x).ToArray();
+                Assert.Equal(expected, actual);
+                Assert.Single(bl.Spans);
+                Assert.Single(bl.Loops);
+            } else if (scenario == "N18_fallback_span_behavior_throw_exception") {
+                // Two incoming edges meeting at filter-cut bowtie cbCenter (filtered degree 2): fast path hits
+                // orientation mismatch at cbCenter before seeing any degree-1 vertex, entering fallback which
+                // must throw UnclosedLoop under SpanBehavior.ThrowException (kills N18).
+                var mesh = new DMesh3();
+                int a = mesh.AppendVertex(new Vector3d(1, 0, 0));
+                int center = mesh.AppendVertex(Vector3d.Zero);
+                int b = mesh.AppendVertex(new Vector3d(0, 1, 0));
+                int c = mesh.AppendVertex(new Vector3d(-1, 0, 0));
+                int d = mesh.AppendVertex(new Vector3d(0, -1, 0));
+                mesh.AppendTriangle(a, center, b);
+                mesh.AppendTriangle(c, center, d);
+                int e1 = mesh.FindEdge(a, center), e2 = mesh.FindEdge(c, center);
+                var bl = new MeshBoundaryLoops(mesh, false) {
+                    EdgeFilterF = e => e == e1 || e == e2,
+                    SpanBehavior = MeshBoundaryLoops.SpanBehaviors.ThrowException
+                };
+                var ex = Assert.Throws<MeshBoundaryLoopsException>(() => bl.Compute());
+                Assert.True(ex.UnclosedLoop);
+            } else if (scenario == "N19_bowtie_closes_at_loop_verts_0") {
+                // T1=(B,v1,v2), T2=(B,v3,v4), T3=(v4,v5,v6) with EdgeFilterF = e => true:
+                // T1 starts at B and returns to B == loop_verts[0], closing immediately via eNext = -2
+                // so Loops[0] is T1 with BowtieVertices == [B] (does not walk into T2/T3, kills N19).
+                var mesh = new DMesh3();
+                int B = mesh.AppendVertex(Vector3d.Zero);
+                int v1 = mesh.AppendVertex(new Vector3d(1, 0, 0));
+                int v2 = mesh.AppendVertex(new Vector3d(0, 1, 0));
+                int v3 = mesh.AppendVertex(new Vector3d(-1, 0, 0));
+                int v4 = mesh.AppendVertex(new Vector3d(0, -1, 0));
+                int v5 = mesh.AppendVertex(new Vector3d(-1, -2, 0));
+                int v6 = mesh.AppendVertex(new Vector3d(1, -2, 0));
+                mesh.AppendTriangle(B, v1, v2);
+                mesh.AppendTriangle(B, v3, v4);
+                mesh.AppendTriangle(v4, v5, v6);
+                var bl = new MeshBoundaryLoops(mesh, false) { EdgeFilterF = e => true };
+                Assert.True(bl.Compute());
+                Assert.Equal(3, bl.Count);
+                Assert.Equal(new[] { B, v1, v2 }, bl.Loops[0].Vertices);
+                Assert.Equal(new[] { B }, bl.Loops[0].BowtieVertices);
+                Assert.Equal(new[] { v4, v5, v6 }, bl.Loops[1].Vertices);
+                Assert.Equal(new[] { v4, B }, bl.Loops[1].BowtieVertices);
+                Assert.Equal(new[] { B, v3, v4 }, bl.Loops[2].Vertices);
+                Assert.Equal(new[] { v4, B }, bl.Loops[2].BowtieVertices);
+            } else {
+                Assert.Fail("Unknown scenario: " + scenario);
             }
-            Func<int, bool> rand3Filter = e => LowBias32(unchecked((uint)e * 2654435761u + 7u * 97u + 95u)) % 100 < 95;
-            var rand3Loops = new MeshBoundaryLoops(rand3, false) { EdgeFilterF = rand3Filter };
-            Assert.True(rand3Loops.Compute());
-            Assert.False(rand3Loops.SawInconsistentOrientation);
-            Assert.Contains(rand3Loops.Loops, l => l.Vertices.SequenceEqual(new[] { 56, 57, 67, 66 }));
-            int[] rand3Expected = MeshIterators.BoundaryEdges(rand3).Where(rand3Filter).OrderBy(e => e).ToArray();
-            int[] rand3Actual = rand3Loops.Loops.SelectMany(l => l.Edges).Concat(rand3Loops.Spans.SelectMany(s => s.Edges)).OrderBy(e => e).ToArray();
-            Assert.Equal(rand3Expected, rand3Actual);
-
-            // Per-component fallback & M6/M6b killer: Comp A has intact cycle T_low (lowest eids, attached at dc2
-            // away from the open fan), flipped 2-triangle open fan (mid-low eids, triggering fallback at eStart),
-            // and intact cycle T_high (highest eids, bridging dc and dc2), while clean Comp B has mid-high eids.
-            // Comp A's open trail walks dc->da1->dp->da2 without touching T_low or T_high, so fallback must
-            // re-emit T_low (ce <= eStart, kills M6b) and defer T_high (ce > eStart, kills M6) until after Comp B.
-            var deferred = new DMesh3();
-            int dc = deferred.AppendVertex(Vector3d.Zero);
-            int dc2 = deferred.AppendVertex(new Vector3d(-2, 0, 0));
-            int dl1 = deferred.AppendVertex(new Vector3d(-3, 0, 0));
-            int dl2 = deferred.AppendVertex(new Vector3d(-2, -1, 0));
-            int tLowA = deferred.AppendTriangle(dc2, dl1, dl2);    // Comp A intact cycle (lowest eids < eStart)
-            int da1 = deferred.AppendVertex(new Vector3d(1, 0, 0));
-            int dp = deferred.AppendVertex(new Vector3d(1, 1, 0));
-            int da2 = deferred.AppendVertex(new Vector3d(0, 1, 0));
-            deferred.AppendTriangle(dc, da1, dp);                  // Comp A open fan tri 1 (eStart)
-            deferred.AppendTriangle(dc, da2, dp);                  // Comp A open fan tri 2 (flipped -> fallback)
-            int db0 = deferred.AppendVertex(new Vector3d(10, 0, 0));
-            int db1 = deferred.AppendVertex(new Vector3d(11, 0, 0));
-            int db2 = deferred.AppendVertex(new Vector3d(10, 1, 0));
-            int tCleanB = deferred.AppendTriangle(db0, db1, db2);  // Comp B clean cycle (mid-high eids)
-            int dh1 = deferred.AppendVertex(new Vector3d(-1, -1, 0));
-            int tHighA = deferred.AppendTriangle(dc, dh1, dc2);    // Comp A intact cycle (highest eids > eStart)
-            int dropBack = deferred.FindEdge(dc, da2);
-            var defLoops = new MeshBoundaryLoops(deferred, false) { EdgeFilterF = e => e != dropBack };
-            Assert.True(defLoops.Compute());
-            Assert.True(defLoops.SawInconsistentOrientation);
-            Assert.Equal(3, defLoops.Count);
-            Assert.Single(defLoops.Spans);
-            Assert.Equal(deferred.GetTriEdges(tLowA).a, defLoops.Loops[0].Edges.Min());
-            Assert.Equal(deferred.GetTriEdges(tCleanB).a, defLoops.Loops[1].Edges.Min());
-            Assert.Equal(deferred.GetTriEdges(tHighA).a, defLoops.Loops[2].Edges.Min());
-            Assert.Contains(dc2, defLoops.Loops[0].BowtieVertices);
-            Assert.Null(defLoops.Loops[1].BowtieVertices);
-            Assert.Contains(dc, defLoops.Loops[2].BowtieVertices);
-
-            // M3 killer: open span whose forward walk turns into a closed bowtie petal (visiting B twice)
-            // before hitting open ends on both sides. The repeated-vertex check on checkSpan must detect B
-            // and trigger component fallback so the petal is split out as a closed loop and the span stays simple.
-            var petalSpan = new DMesh3();
-            int psIn = petalSpan.AppendVertex(new Vector3d(-1, 0, 0));
-            int psB = petalSpan.AppendVertex(Vector3d.Zero);
-            int psInDrop = petalSpan.AppendVertex(new Vector3d(-1, 1, 0));
-            int psP1 = petalSpan.AppendVertex(new Vector3d(0, -1, 0));
-            int psP2 = petalSpan.AppendVertex(new Vector3d(1, -1, 0));
-            int psOut = petalSpan.AppendVertex(new Vector3d(1, 1, 0));
-            int psOutDrop = petalSpan.AppendVertex(new Vector3d(0, 1, 0));
-            petalSpan.AppendTriangle(psIn, psB, psInDrop);         // lowest eid: psIn -> psB
-            petalSpan.AppendTriangle(psB, psP1, psP2);             // closed petal (sharpest turn from psIn->psB)
-            petalSpan.AppendTriangle(psB, psOut, psOutDrop);       // outgoing tail: psB -> psOut
-            var psKept = new HashSet<int> {
-                petalSpan.FindEdge(psIn, psB),
-                petalSpan.FindEdge(psB, psP1),
-                petalSpan.FindEdge(psP1, psP2),
-                petalSpan.FindEdge(psP2, psB),
-                petalSpan.FindEdge(psB, psOut)
-            };
-            var psLoops = new MeshBoundaryLoops(petalSpan, false) { EdgeFilterF = psKept.Contains };
-            Assert.True(psLoops.Compute());
-            Assert.False(psLoops.SawInconsistentOrientation);
-            Assert.Single(psLoops.Loops);
-            Assert.Single(psLoops.Spans);
-            Assert.Equal(3, psLoops.Loops[0].EdgeCount);
-            Assert.Equal(2, psLoops.Spans[0].EdgeCount);
-            Assert.Equal(psLoops.Spans[0].Vertices.Length, psLoops.Spans[0].Vertices.Distinct().Count());
-            Assert.Equal(new[] { psIn, psB, psOut }, psLoops.Spans[0].Vertices);
         }
 
         [Fact]
