@@ -256,6 +256,34 @@ namespace geometry3Sharp.Tests
             log.WriteLine($"{before} triangles uncovered without the union cover, {c.UnionCovered} decided by it");
         }
 
+        // #1712: the diagnosis of the triangles that stay uncovered: off by default, at most 20, with corners, area and nearest candidates
+        [Fact]
+        public void RecordUncovered_ListsTheUncoveredTriangles_OnlyWhenAsked()
+        {
+            BooleanCertificate c = SphereAndMirror(7);
+            c.UnionCover = false;       // (the repro is uncovered without the union cover)
+            Assert.Equal("", c.CheckCoverageOnly());
+            Assert.True(c.Uncovered > BooleanCertificate.UncoveredRecordMax, "the repro must have more uncovered triangles than the cap");
+            Assert.Empty(c.UncoveredTriangles);
+
+            c.RecordUncovered = true;
+            Assert.Equal("", c.CheckCoverageOnly());
+            Assert.Equal(BooleanCertificate.UncoveredRecordMax, c.UncoveredTriangles.Count);
+            foreach (var t in c.UncoveredTriangles) {
+                Assert.StartsWith("C5 (", t.Clause);
+                Assert.Equal(3, t.Corners.Length);
+                Assert.All(t.Corners, p => Assert.All(p, v => Assert.True(double.IsFinite(v))));
+                Assert.True(t.Area > 0);
+                Assert.True(t.Candidates > 0 && t.Nearest.Count > 0 && t.Nearest.Count <= BooleanCertificate.UncoveredNearestMax);
+                Assert.True(t.Nearest.Zip(t.Nearest.Skip(1), (a, b) => a.CentroidDistance <= b.CentroidDistance).All(x => x), "nearest first");
+                Assert.All(t.Nearest, n => { Assert.Equal(3, n.CornerDistances.Length); Assert.Equal(3, n.Corners.Length); });
+            }
+            // a second test clears the list, and with the union cover on nothing is left to record
+            c.UnionCover = true;
+            Assert.Equal("", c.CheckCoverageOnly());
+            Assert.Empty(c.UncoveredTriangles);
+        }
+
         // ---------------------------------------------------------------- the cost work of the union cover (#1631): the cache of the charts and the box prefilter
 
         static (BooleanCertificate fast, BooleanCertificate slow, string rf, string rs) CoverBothPaths(DMesh3 a, DMesh3 b, Ops op)
