@@ -10,6 +10,9 @@ and procedural chains; stage 1: the lazy `ExactMesh`, built) and on
 measurements on the 65-step S2 chain in the rotated frame (stage 0 stopped at 8 steps), predicate cost on materialized
 vertices, the FromNominal split, and the literature items stage 0 did not cover (Nef polyhedra, the 2025 mesh-kernel paper).
 
+**Decision (owner 2026-12-06):** no-go for options C and D (a materialized exact-mesh form); the topic is parked. Reopen it when
+a caller needs exact intermediates without knowing its next operation.
+
 ## Summary and recommendation
 
 1. **Root causes.** Only one of the four defects comes from rounding between chained steps, #1805. Its cause is not rounding to
@@ -216,8 +219,8 @@ All of these are exact code with new error bounds (stage 0, stages 2-3: 3-5 week
 
   | candidate | what it fixes | bound | state |
   |---|---|---|---|
-  | #1805 owner item 2: an input whose snapped copy has new contacts is used unsnapped | the only defect in this set caused by inter-step rounding | the rotated S2 grid chain: 8 non-solid steps and a failure at step 15 of 65, all from the snap | decided, a PR of its own |
-  | #1804 study: a repair rule for a false contact between two distinct exact points (as `SharedPositionsTouch = false`) | the main regression of exact chaining; 6 of 90 rotations of the case | 6.7 % of that case. A corpus bound is the first step of the study | owner decision 2026-11-30: study first |
+  | #1805 owner item 2: an input whose snapped copy has new contacts is used unsnapped | the only defect in this set caused by inter-step rounding | the rotated S2 grid chain: 8 non-solid steps and a failure at step 15 of 65, all from the snap | decided; being implemented (items 2 and 3, 2026-12-06) |
+  | #1804 study: a repair rule for a false contact between two distinct exact points (as `SharedPositionsTouch = false`) | the main regression of exact chaining; 6 of 90 rotations of the case | 6.7 % of that case. A corpus bound is the first step of the study | #1804 closed 2026-11-30 as a documented limit (guide caveat: #1910); the owner decided a study of the rule first, with the rule only after the owner's OK on it. The study is not started: there is no issue, OPEN_TOPICS row or roadmap entry for it |
   | #2145 diagnosis | single-operation limit (offset construction vs d) | unknown until diagnosed; may be a documented limit (square roots) | open issue |
   | stage 1c, the cull by the expression | the lazy chain's tail (iud k = 2 up to 68×) | stage 0 section 8 | parked |
 
