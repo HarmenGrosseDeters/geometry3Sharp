@@ -683,7 +683,7 @@ namespace g3
         }
 
         // as above; with avoid (the edges of the mesh and the cuts of earlier faces, as edge keys), an ear whose cut is in it is passed over
-        int TriangulateFace(int f, List<Index3i> triangles, HashSet<long> avoid)
+        internal int TriangulateFace(int f, List<Index3i> triangles, HashSet<long> avoid)
         {
             if (triangles == null) throw new ArgumentNullException("triangles");
             if (IsFaceValid(f) == false)
@@ -704,7 +704,14 @@ namespace g3
             return EarClip(ring, triangles, avoid);
         }
 
-        static long EdgeKey(int a, int b) { return a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a; }
+        internal static long EdgeKey(int a, int b) { return a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a; }
+
+        // (the hash of a long is its low half xor its high half, which collides on the keys of a grid of vertices: a mixed one)
+        sealed class EdgeKeyComparer : IEqualityComparer<long>
+        {
+            public bool Equals(long x, long y) { return x == y; }
+            public int GetHashCode(long k) { ulong h = (ulong)k * 0x9E3779B97F4A7C15UL; return (int)(h >> 32); }
+        }
 
         /// <summary> faces with more vertices than this are a fan from their vertex 0, not ear-clipped (bounds the work of a hostile face) </summary>
         public const int MaxEarClipVertices = 256;
@@ -786,7 +793,7 @@ namespace g3
             HashSet<long> avoid = null;
             for (int f = 0; f < FaceCount && avoid == null; ++f)
                 if (offsets[f + 1] - offsets[f] > 3) {
-                    avoid = new HashSet<long>();
+                    avoid = new HashSet<long>(new EdgeKeyComparer());
                     for (int g = 0; g < FaceCount; ++g) {
                         int ns = offsets[g], ne = offsets[g + 1];
                         if (ne - ns < 3 || IsFaceValid(g) == false) continue;

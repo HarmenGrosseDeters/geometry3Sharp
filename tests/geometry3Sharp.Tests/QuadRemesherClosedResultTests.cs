@@ -107,6 +107,76 @@ namespace geometry3Sharp.Tests
             Assert.Equal(expected.Select(x => (x.a, x.b, x.c)).ToArray(), t.TriangleIndices().Select(id => t.GetTriangle(id)).Select(x => (x.a, x.b, x.c)).ToArray());
         }
 
+        [Fact]
+        public void TriangulateFace_EveryEarBlocked_CutsTheFirstEarAsBefore()
+        {
+            // a dart (a quad with a reflex corner 3): its only diagonal is 1-3, so every ear cuts it, and corner 1 is not an ear (it
+            // contains vertex 3). With 1-3 avoided there is no free ear: the first ear (corner 2, the triangle 1,2,3) is cut as ever,
+            // never corner 1 (the triangle 0,1,2 that contains vertex 3)
+            var m = new DPolyMesh();
+            foreach (Vector3d p in new[] { new Vector3d(0, 0, 0), new Vector3d(1, 2, 0), new Vector3d(2, 0, 0), new Vector3d(1, 0.5, 0) }) m.AppendVertex(p);
+            m.AppendFace(new[] { 0, 1, 2, 3 });
+            var plain = new List<Index3i>(); m.TriangulateFace(0, plain);
+            var blocked = new List<Index3i>(); m.TriangulateFace(0, blocked, new HashSet<long> { DPolyMesh.EdgeKey(1, 3) });
+            Assert.Equal(plain.Select(t => (t.a, t.b, t.c)).ToArray(), blocked.Select(t => (t.a, t.b, t.c)).ToArray());
+            Assert.DoesNotContain(blocked, t => t.a == 0 && t.b == 1 && t.c == 2);
+            Assert.Contains(blocked, t => t.a == 1 && t.b == 2 && t.c == 3);
+        }
+
+        // a mesh without a conflict: 9 x 9 cells with jittered corners (skew and some concave quads, a quarter of the cells as two triangles)
+        // and a pentagon and a hexagon of their own
+        static DPolyMesh MixedMeshWithoutAConflict(Func<Vector3d, Vector3d> map = null)
+        {
+            map = map ?? (p => p);
+            var m = new DPolyMesh();
+            const int n = 9;
+            Func<int, int, int, double> jit = (i, j, k) => ((((i * 73856093) ^ (j * 19349663) ^ (k * 83492791)) & 1023) / 1023.0 - 0.5);
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i)
+                    m.AppendVertex(map(new Vector3d(i + 0.9 * jit(i, j, 1), j + 0.9 * jit(i, j, 2), 0.7 * jit(i, j, 3))));
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    int v00 = j * (n + 1) + i, v10 = v00 + 1, v01 = v00 + n + 1, v11 = v01 + 1;
+                    if ((i * 7 + j * 3) % 4 == 1) { m.AppendTriangle(v00, v10, v11); m.AppendTriangle(v00, v11, v01); }
+                    else m.AppendQuad(v00, v10, v11, v01);
+                }
+            foreach (int k in new[] { 5, 6 }) {
+                int b = m.VertexCount;
+                for (int a = 0; a < k; ++a) {
+                    double r = 1 + 0.35 * (a % 2 == 0 ? 1 : -1);
+                    m.AppendVertex(map(new Vector3d(20 + k * 3 + r * Math.Cos(2 * Math.PI * a / k), r * Math.Sin(2 * Math.PI * a / k), 0.1 * a)));
+                }
+                m.AppendFace(Enumerable.Range(b, k).ToArray());
+            }
+            return m;
+        }
+
+        static ulong Hash(IEnumerable<Index3i> triangles)
+        {
+            ulong h = 14695981039346656037UL;
+            foreach (Index3i t in triangles)
+                foreach (int v in new[] { t.a, t.b, t.c }) { h ^= (uint)v; h *= 1099511628211UL; }
+            return h;
+        }
+
+        [Fact]
+        public void ToDMesh3_WithoutAConflict_IsBitIdenticalToTheOldTriangulation()
+        {
+            // the hash of the triangles (in order) as master's ToDMesh3 gave them (real DLL of master, 103 faces, 169 triangles)
+            const ulong OnMaster = 6800408475257111255UL;
+            DMesh3 t = Triangulate(MixedMeshWithoutAConflict(), out List<int> skipped);
+            Assert.Empty(skipped);
+            Assert.Equal(169, t.TriangleCount);
+            Assert.Equal(OnMaster, Hash(t.TriangleIndices().Select(t.GetTriangle)));
+            // and for the 2^k frames and the others: the same triangles (the rule compares coordinate differences)
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 ts = Triangulate(MixedMeshWithoutAConflict(p => s.Apply(p)), out List<int> sk);
+                Assert.Empty(sk);
+                if (s.IsExact) Assert.Equal(OnMaster, Hash(ts.TriangleIndices().Select(ts.GetTriangle)));
+                else Assert.Equal(169, ts.TriangleCount);
+            }
+        }
+
         // ---- the nightly chains ----
 
         public static readonly string[] Chains = {
