@@ -38,6 +38,8 @@ needs checking only when that condition holds for the diff; a bullet without it 
   test meshes are procedural.
 - Do the docs a changed behaviour touches (class comment, [OPERATIONS.md](OPERATIONS.md), roadmap item) say what the
   code now does? (More in class 11 when it triggers.)
+- A probe, reproducer or reference computation, in the review or in a test, calls the built library, not a hand copy
+  of its formulas: a copy keeps passing when the library is wrong (#2186).
 
 ## 1. Silent success (#60, #61, #75, #79, #84, #108, #109, #110, #111, #112)
 
@@ -145,12 +147,15 @@ needs checking only when that condition holds for the diff; a bullet without it 
 
 ## 6. Integer overflow, sizes and hard limits (#68, #75, #81, #104)
 
-**Trigger:** a new grid, cell or index product (`nx * ny`, `i * n + j`), a fixed cap or maximum (iterations, components), a count read from input, a hard cap removed or added (`Count > 500`), a hash-grid key range, or a call into another library with scaled values (Clipper2 integer grid).
-<!-- trigger: path=addons/* spatial/*Grid* mesh_ops/*Arrangement*; add=\bCount\s*[<>]=?\s*\d{2,}|new (int|long)\[|\bBatch|\bnx\b|\bMax[A-Z]\w*\s*=|const int; del=\bCount\s*[<>]=?\s*\d{2,}|\bMax[A-Z]\w*\s*=|\bny\b|\bnz\b|\bconst\s+int\b|\bint\.MaxValue|\bCount\s*\*|Clipper|\bIntPoint|\bPoint64 -->
+**Trigger:** a new grid, cell or index product (`nx * ny`, `i * n + j`), a fixed cap or maximum (iterations, components) or a test hook that changes one (`...ForTest`), a count read from input, a hard cap removed or added (`Count > 500`), a hash-grid key range, or a call into another library with scaled values (Clipper2 integer grid).
+<!-- trigger: path=addons/* spatial/*Grid* mesh_ops/*Arrangement*; add=\bCount\s*[<>]=?\s*\d{2,}|new (int|long)\[|\bBatch|\bnx\b|\bMax[A-Z]\w*\s*=|const int|ForTest\b; del=\bCount\s*[<>]=?\s*\d{2,}|\bMax[A-Z]\w*\s*=|\bny\b|\bnz\b|\bconst\s+int\b|\bint\.MaxValue|\bCount\s*\*|Clipper|\bIntPoint|\bPoint64 -->
 
 - *(when: an `int` product of grid dimensions or indices)* `int` products of grid dimensions or indices (`nx * ny * nz`, `i * n + j`), cell counts over large
   extents; is there a limit, and is it reported?
 - *(when: a fixed cap or maximum)* Fixed caps (eg 500 components, max iterations): what happens beyond them?
+- *(when: a cap or limit, or a test hook that lowers one)* Is the shipped default tested, not only a value a test hook
+  (`...ForTest`) sets? One test pins the default; one runs at the cap and one just past it, so `>` against `>=` and an
+  off-by-one are killed (#2139: every budget test lowered the cap, the 2,000,000 default and the boundary went untested).
 
 - *(when: a call into another library with scaled values)* Calls into another library with scaled values (eg Clipper2 on an integer grid): its internal limits (an `int`
   cast of a distance, a fallback when a parameter is out of its range, such as an arc tolerance above the offset)
@@ -159,14 +164,17 @@ needs checking only when that condition holds for the diff; a bullet without it 
 
 ## 7. Stale state and reuse (#66, #76, #102, #104, #107)
 
-**Trigger:** a `Compute()` or a public mutable-state class, a cache, counter or option-derived field, an instance reused across calls, a swap or reversal of inputs, or per-element tags or labels (CDT, constraints, dirty lists).
-<!-- trigger: add=\bCompute\(|\bCache|\bcache|\bReset\(|\bClear\(|\bDirty|\bTimestamp|\bswap|\bReverse -->
+**Trigger:** a `Compute()` or a public mutable-state class, a cache, counter or option-derived field, an instance reused across calls, cancellation, a swap or reversal of inputs, or per-element tags or labels (CDT, constraints, dirty lists).
+<!-- trigger: add=\bCompute\(|\bCache|\bcache|\bReset\(|\bClear\(|\bDirty|\bTimestamp|\bswap|\bReverse|\bCancel -->
 
 - Is every cache, counter, status and option derived value reset at the start of `Compute()`?
 - Is a cached value keyed on everything it depends on (mesh timestamp, options)?
 - Does an exception leave the instance in a state that a second call would misread?
 - Tests: compute A, then B on the same instance, and compare with a fresh instance (eg
   `InvarianceTests.ExactBoolean_ReusedInstance_EqualsFreshInstance`).
+- *(when: cancellation or a progress callback)* Is cancellation tested while `Compute()` runs (cancel from a progress
+  callback or after the first phase), not only before it starts? A token cancelled up front never reaches the checks in
+  the loops, so removing them goes unnoticed (#2139). The instance is then usable again (a second call is correct).
 - *(when: a tag or label survives a lifted invariant (a constraint removed and re-inserted))* Is per-element state (a tag, a label) kept right while an invariant is lifted for a moment, eg a constraint removed
   and re-inserted around a split? Test with an enclosed hole or region of a single triangle next to the operation
   (meshing M3 review: the flips around a lifted constraint filled a hole).
@@ -191,11 +199,18 @@ needs checking only when that condition holds for the diff; a bullet without it 
 
 ## 9. Ordering, determinism and exactness (#67, #77; and the findings of the determinism tests, see QA.md)
 
-**Trigger:** a `Parallel.For` / `gParallel` / `Task` / thread or lock, an entry in `core/ExactCodeAllowList.cs`, a sort or `Array.Sort`, a tie break, a hash-set / dictionary iteration that feeds output, an angle (`atan2`, `Math.Atan2`, a wrap at 2 pi, signposts), a bulk builder of a data structure, or an incremental step that relies on an invariant (CDT, Delaunay).
-<!-- trigger: path=core/ExactCodeAllowList* core/gParallel* *Determinism*; add=Parallel\.|gParallel|\bTask\.|\bThread\b|\block\s*\(|Interlocked|ConcurrentBag|Concurrent\w+|Array\.Sort|\.Sort\(|\bOrderBy|Atan2|\bwrap\(|Math\.PI|TwoPI|\bHashSet|\bDictionary|FromEdgeStructure|ForBlocks -->
+**Trigger:** a parallel loop, task, thread or lock, an entry in `core/ExactCodeAllowList.cs`, a sort or tie break, a hash-set / dictionary iteration that feeds output, an angle (`Math.Atan2`, a wrap at 2 pi), a libm call (`Math.Sin`, `Exp`, `Pow`, ...), a bulk builder of a data structure, or an incremental step that relies on an invariant (CDT, Delaunay).
+<!-- trigger: path=core/ExactCodeAllowList* core/gParallel* *Determinism*; add=Parallel\.|gParallel|\bTask\.|\bThread\b|\block\s*\(|Interlocked|ConcurrentBag|Concurrent\w+|Array\.Sort|\.Sort\(|\bOrderBy|Atan2|\bwrap\(|Math\.PI|TwoPI|\bHashSet|\bDictionary|FromEdgeStructure|ForBlocks|Math\.(Sin|Cos|Tan|Asin|Acos|Atan|Exp|Log\w*|Pow|Cbrt)\( -->
 
 - Is an exact decision made with an inexact tool (`atan2`, angle sums, float sort keys)?
 - Angle wraps at 2 pi, boundary fans with angle sums above 2 pi.
+- *(when: trig or another libm function feeds a decision or a test input)* `Math.Sin`, `Cos`, `Exp`, `Pow` and the other
+  transcendental functions may differ in the last bit between runtimes (glibc and the Windows CRT; `Pow` of a power of two
+  with an integer exponent is exact). Re-run a decision on rotated or curved inputs with the input moved
+  by one ulp either way; protect edits that a flip can turn into a foldback with an exact check; keep an absolute tolerance
+  well above the library's own rounding nudges (#2178: two Windows-only failures from 1-ulp `Sin`/`Cos` differences).
+- *(when: a test pins an exact count or bit pattern)* Build that input from dyadic coordinates without trig, so the pin holds
+  on every platform; keep trig-built inputs for property checks (closed, manifold, bounds) (#2178).
 - *(when: a parallel loop)* Parallel loops: no shared mutable state (`BitArray`, `List.Add`, caches) without a lock; results must not
   depend on the thread schedule or on hash-set iteration order. Ties (equal distances, equal costs) are broken
   by id, not by which thread came first; a value cached in lower precision is returned as cached, also the
@@ -327,9 +342,13 @@ mutation configs, golden rows, the rules.
 
 ## 14. Global work budget for search loops (#2138, #2139, #2148, #2153)
 
-**Trigger:** a new or changed loop that searches, probes, escalates, retries, or drains a worklist (`Queue<`, `Stack<`, `worklist`, `Retry`, `Escalat`, `Probe`, `MaxPasses`, `MaxIter`, `MaxRetries`, `MaxCandidates`, `MaxProbes`, or `Budget`).
-<!-- trigger: add=\b(Queue|Stack)<|\bworklist\b|\bRetry|\bRetries\b|\bEscalat|\bProbes?\b|\bMaxPasses\b|\bMaxIter|\bMaxRetries\b|\bMaxCandidates|\bMaxProbes|\bBudget\b -->
+**Trigger:** a new or changed loop that searches, probes, escalates, retries, or drains a worklist (`Queue<`, `Stack<`, `worklist`, `Retry`, `Escalat`, `Probe`, `MaxPasses`, `MaxIter`, `MaxRetries`, `MaxCandidates`, `MaxProbes`, or `Budget`), or exact rational arithmetic (`BigInteger`, `Rational...`).
+<!-- trigger: add=\b(Queue|Stack)<|\bworklist\b|\bRetry|\bRetries\b|\bEscalat|\bProbes?\b|\bMaxPasses\b|\bMaxIter|\bMaxRetries\b|\bMaxCandidates|\bMaxProbes|\bBudget\b|\bBigInteger\b|\bBigRational|\bRational[A-Z]\w* -->
 
 - **Global cap, not only per-step:** A per-vertex, per-pair, or per-pass cap still lets a large input with many candidates run past 20 s (`#2138`, `#2139`, `#2148`). Require a deterministic global work cap (total probes, evaluations, node visits, or attempts) across the whole operation, and verify the status or fallback when the cap is hit (never silent success; see class 1).
 - **Failed attempts count toward the budget:** Retries, rejected probes, and rejected edits must increment the global work counter, not only accepted edits (a loop that caps only accepted edits can run unboundedly when every attempt is rejected).
+- **Exact arithmetic: bound the operand size too:** The cost of an exact or rational operation grows with the bit length of
+  its operands, so a cap on counts alone does not bound the time. Where caller input reaches exact code, cap the bit length
+  or weight the budget by it, and test with a few huge operands, not only with many small ones (#2139: 36 planes of about
+  1,000 bits took 62 s within the count cap).
 - **Size-series work-count test:** Add a deterministic test over a growing size series (3 sizes where practical) that asserts on a **work counter** (probes, evaluations, edge visits, or visited elements — not wall-clock time) showing growth is not super-linear, and verifies the global cap is enforced.
