@@ -78,3 +78,8 @@ default path, 1 for the safe path) and reports the share of the guard in the tim
   `MaxDeviation` are not replayed: they are in "other").
 - `s_acute` / `s_acute_due`: survivors with a corner below 5 degrees inside a sector of less than 5 degrees between two constrained or boundary edges at one vertex (the
   sum of the fan's corners), and of them those with a collapse due. Unavoidable without relaxing the constraints.
+
+Step 1b, the second round (the coordinator's go, 2026-12-06): `pin_ends` (attribute) counts, for each survivor whose short edge is refused by the vertex constraints, the kinds of the two ends
+(bowtie, curve_end, junction, no_curve, corner_real, corner_noise for a pinned end; slide, slide+same, free otherwise; `attribute.md` section "Kinds of the pins that block the due collapses").
+Variant part `trace` (run for the mesh 1053376 at 2 x with and without `scale_off`, `TRACE_MESHES` in `attribute.py`): logs the first triangles below the area limit of
+`MeshRobustRepair.NotCleanReason` (1e-12 x diagonal^2) with the operation that made them, the pass, and the constraint state of the vertices.

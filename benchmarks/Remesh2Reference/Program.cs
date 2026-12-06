@@ -156,12 +156,99 @@ static class Program
         public List<int> AfterOps = new List<int>(), AfterSmooth = new List<int>(), AfterProject = new List<int>(), Splits = new List<int>(), Collapses = new List<int>(), Flips = new List<int>();
         int splits, collapses, flips;
         public CountingRemesher(DMesh3 m) : base(m) { }
-        protected override void begin_pass() { base.begin_pass(); splits = collapses = flips = 0; }
+        int passNo = -1;
+        protected override void begin_pass() { base.begin_pass(); splits = collapses = flips = 0; ++passNo; }
+
+        // Step 1b trace (variant part "trace"): the first triangles with an area below the "degenerate" threshold of MeshRobustRepair.NotCleanReason
+        // (1e-12 x diagonal^2): which operation made them, in which pass, with the constraint state of their vertices and of the edge before the operation
+        public bool Trace; public double TraceArea; public List<string> TraceLog = new List<string>();
+        string vinfo(int v)
+        {
+            if (!Mesh.IsVertex(v)) return v + ":gone";
+            VertexConstraint vc = Constraints.GetVertexConstraint(v);
+            return v + ":" + (vc.Fixed ? "pinned" : vc.Target != null ? "slide" : "free") + "/val" + Mesh.GetVtxEdgeCount(v);
+        }
+        void trace_ring(string what, int[] verts, string before)
+        {
+            foreach (int v in verts) {
+                if (!Mesh.IsVertex(v)) continue;
+                foreach (int t in Mesh.VtxTrianglesItr(v)) {
+                    if (TraceLog.Count >= 12) return;
+                    if (Mesh.GetTriArea(t) >= TraceArea) continue;
+                    Index3i tv = Mesh.GetTriangle(t);
+                    string ev = "";
+                    foreach (int e in Mesh.GetTriEdges(t).array) { Index2i x = Mesh.GetEdgeV(e); ev += Mesh.GetVertex(x.a).Distance(Mesh.GetVertex(x.b)).ToString("R", Inv) + (Constraints.HasEdgeConstraint(e) ? "c" : "") + ","; }
+                    TraceLog.Add("pass " + passNo + " " + what + " tri " + t + " area " + Mesh.GetTriArea(t).ToString("R", Inv) + " verts " + vinfo(tv.a) + " " + vinfo(tv.b) + " " + vinfo(tv.c) + " edges " + ev + " before " + before);
+                    return;
+                }
+            }
+        }
         protected override ProcessResult ProcessEdge(int edgeID)
         {
+            int[] ring = null; string before = "";
+            if (Trace && Mesh.IsEdge(edgeID)) {
+                Index2i ev0 = Mesh.GetEdgeV(edgeID), ov0 = Mesh.GetEdgeOpposingV(edgeID);
+                ring = new[] { ev0.a, ev0.b, ov0.a, ov0.b };
+                before = "edge " + edgeID + " [" + vinfo(ev0.a) + " " + vinfo(ev0.b) + " opp " + vinfo(ov0.a) + " " + (ov0.b >= 0 ? vinfo(ov0.b) : "-") + "] len " + Mesh.GetVertex(ev0.a).Distance(Mesh.GetVertex(ev0.b)).ToString("R", Inv)
+                    + " cons " + (Constraints.HasEdgeConstraint(edgeID) ? "yes" : "no");
+            }
             ProcessResult r = base.ProcessEdge(edgeID);
             if (r == ProcessResult.Ok_Split) ++splits; else if (r == ProcessResult.Ok_Collapsed) ++collapses; else if (r == ProcessResult.Ok_Flipped) ++flips;
+            if (ring != null && (r == ProcessResult.Ok_Split || r == ProcessResult.Ok_Collapsed || r == ProcessResult.Ok_Flipped)) trace_ring(r.ToString(), ring, before);
             return r;
+        }
+
+        // the kind of a pinned vertex (step 1b): bowtie, curve_end (one curve edge), junction (three or more), no_curve (pinned for another reason: a caller's pin,
+        // PinSharpVertices), or a vertex of exactly two curve edges: corner_real (the curve turns by more than 30 degrees between the points one target length
+        // away on both sides, as ScaleAwareCorners judges it) or corner_noise (30 degrees or less there, it would be released by ScaleAwareCorners)
+        public string PinKind(int v)
+        {
+            if (Mesh.IsBowtieVertex(v)) return "bowtie";
+            var nb = new List<int>();
+            foreach (int e in Mesh.VtxEdgesItr(v))
+                if (Constraints.GetEdgeConstraint(e).Target != null) { Index2i ev = Mesh.GetEdgeV(e); nb.Add(ev.a == v ? ev.b : ev.a); }
+            if (nb.Count == 0) return "no_curve";
+            if (nb.Count == 1) return "curve_end";
+            if (nb.Count > 2) return "junction";
+            double len = 0.5 * (MinEdgeLength + MaxEdgeLength);
+            Vector3d p = Mesh.GetVertex(v);
+            Vector3d d0 = along(v, nb[0], len) - p, d1 = along(v, nb[1], len) - p;
+            if (d0.LengthSquared == 0 || d1.LengthSquared == 0) return "corner_noise";
+            return 180 - Vector3d.AngleD(d0.Normalized, d1.Normalized) > 30 ? "corner_real" : "corner_noise";
+        }
+        Vector3d along(int v, int u, double len)
+        {
+            int prev = v, cur = u; double acc = 0;
+            for (int g = 0; g < 1000000; ++g) {
+                Vector3d p0 = Mesh.GetVertex(prev), p1 = Mesh.GetVertex(cur);
+                double seg = p0.Distance(p1);
+                if (acc + seg >= len) return seg > 0 ? Vector3d.Lerp(p0, p1, (len - acc) / seg) : p1;
+                acc += seg;
+                var nx = new List<int>();
+                foreach (int e in Mesh.VtxEdgesItr(cur))
+                    if (Constraints.GetEdgeConstraint(e).Target != null) { Index2i ev = Mesh.GetEdgeV(e); nx.Add(ev.a == cur ? ev.b : ev.a); }
+                if (nx.Count != 2) return p1;
+                int next = nx[0] == prev ? nx[1] : nx[0];
+                if (next == v) return p1;
+                prev = cur; cur = next;
+            }
+            return Mesh.GetVertex(cur);
+        }
+        // the label of the two ends of an edge for the table of blocking pins: "kind|kind" of the pinned ends, "slide" (sliding curve vertex, "+same" if its curve
+        // is the edge's curve) or "free" for the others, sorted
+        public string EndsOf(int eid)
+        {
+            Index2i ev = Mesh.GetEdgeV(eid);
+            IProjectionTarget et = Constraints.GetEdgeConstraint(eid).Target;
+            string lab(int v)
+            {
+                VertexConstraint vc = Constraints.GetVertexConstraint(v);
+                if (vc.Fixed) return PinKind(v);
+                if (vc.Target != null) return et != null && ReferenceEquals(vc.Target, et) ? "slide+same" : "slide";
+                return "free";
+            }
+            string x = lab(ev.a), y = lab(ev.b);
+            return string.CompareOrdinal(x, y) <= 0 ? x + "|" + y : y + "|" + x;
         }
         // why is the collapse of this short edge refused? The decision of ProcessEdge replayed up to the first refusal (the intersection test of
         // PreventSelfIntersections is not replayed: "other" includes it, the link condition of the mesh, and a collapse that would succeed)
@@ -204,9 +291,17 @@ static class Program
             if (MinTriangleQuality > 0 && (bool)typeof(Remesher).GetMethod("collapse_creates_feature_fold", flags).Invoke(this, args2)) return "feature_fold";
             return "other";
         }
-        protected override void end_ops() { base.end_ops(); AfterOps.Add(Below(Mesh, 5)); Splits.Add(splits); Collapses.Add(collapses); Flips.Add(flips); }
-        protected override void end_smooth() { base.end_smooth(); AfterSmooth.Add(Below(Mesh, 5)); }
-        protected override void end_project() { base.end_project(); AfterProject.Add(Below(Mesh, 5)); }
+        protected override void end_ops() { base.end_ops(); AfterOps.Add(Below(Mesh, 5)); Splits.Add(splits); Collapses.Add(collapses); Flips.Add(flips); trace_phase("edge operations"); }
+        int lastDegenerate;
+        void trace_phase(string phase)
+        {
+            if (!Trace || TraceLog.Count >= 12) return;
+            int n = 0; foreach (int t in Mesh.TriangleIndices()) if (Mesh.GetTriArea(t) < TraceArea) ++n;
+            if (n != lastDegenerate) TraceLog.Add("pass " + passNo + " after " + phase + ": " + n + " triangles below the degenerate area (was " + lastDegenerate + ")");
+            lastDegenerate = n;
+        }
+        protected override void end_smooth() { base.end_smooth(); AfterSmooth.Add(Below(Mesh, 5)); trace_phase("smoothing"); }
+        protected override void end_project() { base.end_project(); AfterProject.Add(Below(Mesh, 5)); trace_phase("projection"); }
     }
 
     // the option switches of a variant (parts joined by '+'); see attribute
@@ -217,6 +312,7 @@ static class Program
                 case "default": break;
                 case "safe": r.ApplySafePreset(); break;
                 case "scale_off": r.ScaleAwareCorners = false; break;      // (after safe: the safe preset without the scale-aware corners, as on master)
+                case "trace": break;      // (the degenerate-triangle trace of attribute)
                 case "qp": case "qp_free": break;      // (the post-pass of step 1b, run by PostPass after the passes)
                 case "si": r.PreventSelfIntersections = true; break;
                 case "flips_off": r.EnableFlips = false; break;
@@ -277,6 +373,7 @@ static class Program
         double factor = double.Parse(a[3], Inv);
         var m = new DMesh3(input);
         var r = new CountingRemesher(m) { SmoothSpeedT = 0.5 };
+        r.Trace = variant.Split('+').Contains("trace"); r.TraceArea = 1e-12 * input.GetBounds().Diagonal.LengthSquared;
         ApplyVariant(r, variant);
         if (!variant.Contains("project_off")) r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
         MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
@@ -302,6 +399,7 @@ static class Program
         int sEdge = 0, sVertex = 0, sNone = 0, sOriginal = 0, cCap = 0, cCapLong = 0, cNeedle = 0, cNeedleLong = 0, cNeedleShort = 0, hFix = 0, hImprove = 0, hNone = 0, hSplitDue = 0, hCollapseDue = 0;
         double target = MeanEdge(input) * factor;
         var blockers = new SortedDictionary<string, int>();
+        var pinEnds = new SortedDictionary<string, int>();      // step 1b: the ends of the blocked short edges (vertex refusals): kind of the pinned end(s)
         MeshConstraints cons = r.Constraints;
         int sAcute = 0, sAcuteDue = 0;
         foreach (int t in post != null ? Enumerable.Empty<int>() : m.TriangleIndices()) {
@@ -347,6 +445,10 @@ static class Program
                 if (fix) ++hFix; else if (improve) ++hImprove; else ++hNone;
                 if (shortL < 0.66 * target) {
                     string bl = r.BlockerOf(shortE);
+                    if (bl.StartsWith("vertex_") && cons != null) {
+                        string ends = r.EndsOf(shortE);
+                        pinEnds[ends] = pinEnds.TryGetValue(ends, out int pe) ? pe + 1 : 1;
+                    }
                     if (acute) ++sAcuteDue;
                     blockers[bl] = blockers.TryGetValue(bl, out int bc) ? bc + 1 : 1;
                 }
@@ -363,7 +465,8 @@ static class Program
         Console.WriteLine("{\"variant\":\"" + variant + "\",\"factor\":" + D(factor) + ",\"in_triangles\":" + input.TriangleCount + ",\"triangles\":" + m.TriangleCount
             + ",\"in_below5\":" + Below(input, 5) + ",\"ops\":" + L(r.AfterOps) + ",\"smooth\":" + L(r.AfterSmooth) + ",\"project\":" + L(r.AfterProject)
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
-            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"s_acute\":" + sAcute + ",\"s_acute_due\":" + sAcuteDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
+            + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"s_acute\":" + sAcute + ",\"s_acute_due\":" + sAcuteDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "},\"pin_ends\":{" + string.Join(",", pinEnds.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
+            + ",\"trace\":[" + string.Join(",", r.TraceLog.Select(x => "\"" + x.Replace("\"", "'") + "\"")) + "]"
             + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + ",\"post_ms\":" + D(postMs) + ",\"corners_released\":" + r.CornersReleased
             + (post != null ? ",\"post\":\"" + post.Status + "\",\"post_flips\":" + post.Flips + ",\"post_collapses\":" + post.Collapses + ",\"post_splits\":" + post.Splits + ",\"post_relocations\":" + post.Relocations : "") + "}");
         return 0;

@@ -27,6 +27,20 @@ class PhasesTest(unittest.TestCase):
         self.assertIn("| safe+qp | 1 x | 1 | 0.50 | 1 / 2 / 3 / 4 |", text)
         self.assertIn("vertex_both_pinned", text)
 
+    def test_analyse_pin_ends_and_traces(self):
+        import os, tempfile
+        base = {"variant": "safe", "factor": 1.0, "in_below5": 2, "ops": [3], "smooth": [3], "project": [3], "splits": [1], "collapses": [1], "flips": [1],
+                "p01": 5.0, "below05": 4, "below5": 50, "not_clean": "", "ms": 1000.0, "blockers": {}, "h_collapse_due": 9,
+                "pin_ends": {"junction|slide": 3, "corner_real|slide+same": 2}}
+        other = dict(base, file="b", pin_ends={"junction|slide": 1})
+        tr = {"file": "m", "variant": "safe+trace", "factor": 2.0, "not_clean": "degenerate triangles", "p01": 0.0, "trace": ["pass 3 Ok_Collapsed tri 7 area 1e-20"]}
+        with tempfile.TemporaryDirectory() as d:
+            attribute.analyse([base, other], os.path.join(d, "a.md"), (), [tr])
+            text = open(os.path.join(d, "a.md")).read()
+        self.assertIn("| junction|slide | 4 | 2 |", text)
+        self.assertIn("| corner_real|slide+same | 2 | 1 |", text)
+        self.assertIn("pass 3 Ok_Collapsed tri 7 area 1e-20", text)
+
 
 if __name__ == "__main__":
     unittest.main()
