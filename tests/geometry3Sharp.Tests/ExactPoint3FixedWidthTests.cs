@@ -889,8 +889,8 @@ namespace geometry3Sharp.Tests
             var rand = new Random(2176);
             int[] signs = new int[3]; // -, 0, +
 
-            // Peak-growth 4-limb (255-bit) operands: same-sign maxA/maxB/maxC drive add_mag (not sub_mag), and
-            // opposite-sign maxP/maxQ drive Det3Sign Sub -> add_mag, exercising true peak OrientCentroidScratch.
+            // Peak-growth 4-limb (255-bit) operands: sweep all 16 sign patterns of (px, py, qx, qy) against same-sign
+            // maxA/maxB/maxC plus the exact 420-limb peak sign pattern (+,+,+,-,-,+,-,+,-,-) at magnitude Limit = 2^255 - 1.
             ExactPoint3 maxA = ExactPoint3.CreateUnreduced(Limit, Limit - 1, Limit - 2, Limit);
             ExactPoint3 maxB = ExactPoint3.CreateUnreduced(Limit - 3, Limit - 4, Limit - 5, Limit - 2);
             ExactPoint3 maxC = ExactPoint3.CreateUnreduced(Limit - 6, Limit - 7, Limit - 8, Limit - 4);
@@ -904,6 +904,29 @@ namespace geometry3Sharp.Tests
                     int expected = ExactPoint3.Det3(maxP[i], maxP[j], maxP.W, maxQ[i], maxQ[j], maxQ.W, maxCent[i], maxCent[j], maxCent.W).Sign;
                     Assert.Equal(expected, FixedArith.OrientCentroid(ref fMaxP, ref fMaxQ, ref fMaxA, ref fMaxB, ref fMaxC, i, j));
                 }
+            // Explicit 420-limb peak patterns at exact magnitude Limit (both pair-wise and coord-grouped (+,+,+,-,-,+,-,+,-,-)).
+            BigInteger L = Limit;
+            var peakOrientCases = new[] {
+                (ExactPoint3.CreateUnreduced(L, L, L, L), ExactPoint3.CreateUnreduced(L, -L, -L, L),
+                 ExactPoint3.CreateUnreduced(-L, L, -L, L), ExactPoint3.CreateUnreduced(-L, L, -L, L), ExactPoint3.CreateUnreduced(-L, -L, -L, L)),
+                (ExactPoint3.CreateUnreduced(L, L, L, L), ExactPoint3.CreateUnreduced(L, -L, L, L),
+                 ExactPoint3.CreateUnreduced(L, L, L, L), ExactPoint3.CreateUnreduced(-L, -L, L, L), ExactPoint3.CreateUnreduced(-L, -L, L, L)),
+            };
+            foreach (var pc in peakOrientCases) {
+                FixedPoint3 fp0 = Fixed(pc.Item1), fq0 = Fixed(pc.Item2), fa0 = Fixed(pc.Item3), fb0 = Fixed(pc.Item4), fc0 = Fixed(pc.Item5);
+                ExactPoint3 cent0 = ExactCentroidUnreduced(pc.Item3, pc.Item4, pc.Item5);
+                int expected = ExactPoint3.Det3(pc.Item1[0], pc.Item1[1], pc.Item1.W, pc.Item2[0], pc.Item2[1], pc.Item2.W, cent0[0], cent0[1], cent0.W).Sign;
+                Assert.Equal(expected, FixedArith.OrientCentroid(ref fp0, ref fq0, ref fa0, ref fb0, ref fc0, 0, 1));
+            }
+            for (int mask = 0; mask < 16; ++mask) {
+                ExactPoint3 sp = ExactPoint3.CreateUnreduced(((mask & 1) != 0 ? -L : L), ((mask & 2) != 0 ? -L : L), L, L);
+                ExactPoint3 sq = ExactPoint3.CreateUnreduced(((mask & 4) != 0 ? -L : L), ((mask & 8) != 0 ? -L : L), L, L);
+                ExactPoint3 sa = ExactPoint3.CreateUnreduced(L, L, L, L);
+                FixedPoint3 fsp = Fixed(sp), fsq = Fixed(sq), fsa = Fixed(sa), fsb = Fixed(sa), fsc = Fixed(sa);
+                ExactPoint3 sc = ExactCentroidUnreduced(sa, sa, sa);
+                int expected = ExactPoint3.Det3(sp[0], sp[1], sp.W, sq[0], sq[1], sq.W, sc[0], sc[1], sc.W).Sign;
+                Assert.Equal(expected, FixedArith.OrientCentroid(ref fsp, ref fsq, ref fsa, ref fsb, ref fsc, 0, 1));
+            }
 
             // Test W=1 fast path, each single W>1 mix (kills && -> || mutants), exact collinearity (0) for W=1 and W>1, and random bit lengths.
             for (int k = 0; k < 500; ++k) {
@@ -951,7 +974,8 @@ namespace geometry3Sharp.Tests
             int[] signs = new int[3];
             BigInteger maxDir = (BigInteger.One << 511) - 1;
 
-            // Peak-growth 4-limb same-sign points + 8-limb same-sign direction: exercises true peak CentroidAlongScratch.
+            // Peak-growth 4-limb (255-bit) points + 8-limb (511-bit) direction at exact Limit across all 8 direction sign
+            // patterns (exercising the true 420-limb peak of CentroidAlongScratch).
             ExactPoint3 maxA = ExactPoint3.CreateUnreduced(Limit, Limit - 1, Limit - 2, Limit);
             ExactPoint3 maxB = ExactPoint3.CreateUnreduced(Limit - 3, Limit - 4, Limit - 5, Limit - 2);
             ExactPoint3 maxC = ExactPoint3.CreateUnreduced(Limit - 6, Limit - 7, Limit - 8, Limit - 4);
@@ -967,6 +991,23 @@ namespace geometry3Sharp.Tests
             BigInteger kbMax = (maxDir * maxQ.X + (maxDir - 5) * maxQ.Y + (maxDir - 17) * maxQ.Z) * maxCent.W;
             Assert.Equal(kaMax.CompareTo(kbMax), FixedArith.CompareCentroidAlong(ref fMaxA, ref fMaxB, ref fMaxC, ref fMaxQ,
                 new FixedInt(dl, nx, sx), new FixedInt(dl + 8, ny, sy), new FixedInt(dl + 16, nz, sz)));
+
+            ExactPoint3 exactL = ExactPoint3.CreateUnreduced(Limit, Limit, Limit, Limit);
+            ExactPoint3 exactNegL = ExactPoint3.CreateUnreduced(-Limit, -Limit, -Limit, Limit);
+            FixedPoint3 fL = Fixed(exactL), fNegL = Fixed(exactNegL);
+            ExactPoint3 centL = ExactCentroidUnreduced(exactL, exactL, exactL);
+            for (int mask = 0; mask < 8; ++mask) {
+                BigInteger pdx = ((mask & 1) != 0 ? -maxDir : maxDir);
+                BigInteger pdy = ((mask & 2) != 0 ? -maxDir : maxDir);
+                BigInteger pdz = ((mask & 4) != 0 ? -maxDir : maxDir);
+                Assert.True(FixedPoint3.LoadN(pdx, dl, 8, out nx, out sx));
+                Assert.True(FixedPoint3.LoadN(pdy, dl + 8, 8, out ny, out sy));
+                Assert.True(FixedPoint3.LoadN(pdz, dl + 16, 8, out nz, out sz));
+                BigInteger ka = (pdx * centL.X + pdy * centL.Y + pdz * centL.Z) * exactNegL.W;
+                BigInteger kb = (pdx * exactNegL.X + pdy * exactNegL.Y + pdz * exactNegL.Z) * centL.W;
+                Assert.Equal(ka.CompareTo(kb), FixedArith.CompareCentroidAlong(ref fL, ref fL, ref fL, ref fNegL,
+                    new FixedInt(dl, nx, sx), new FixedInt(dl + 8, ny, sy), new FixedInt(dl + 16, nz, sz)));
+            }
 
             for (int k = 0; k < 500; ++k) {
                 int bits = new[] { 4, 32, 64, 128, 255 }[k % 5];
@@ -1244,6 +1285,83 @@ namespace geometry3Sharp.Tests
                 var cq = new ExactMeshArrangement.CentroidQuery(npArr, triple.Item1, triple.Item2, triple.Item3);
                 AssertCentroidApproxWithinExactBound(npArr, ref cq);
             }
+
+            // (5) M9 killer: CompareCentroidAlong when the exact centroid equals an input vertex q (approxErr[q] == 0)
+            // while double rounding of (a + b + c) / 3 shifts c.Approx away from q. Dropping c.ApproxErr from
+            // MaxExact(c.ApproxErr, approxErr[q]) makes the filter decide +/-1 instead of falling back to exact 0.
+            // (5a) Catastrophic cancellation: exact centroid of (1e16, 0, 0), (3, 1, 0), (-1e16, -1, 0) is (1, 0, 0) == q,
+            //      whereas IEEE-754 double evaluates (1e16 + 3.0 - 1e16) / 3.0 == 4.0 / 3.0 != 1.0.
+            var m9Mesh = new DMesh3();
+            int m9a = m9Mesh.AppendVertex(new Vector3d(1e16, 0, 0));
+            int m9b = m9Mesh.AppendVertex(new Vector3d(3.0, 1.0, 0));
+            int m9c = m9Mesh.AppendVertex(new Vector3d(-1e16, -1.0, 0));
+            int m9q = m9Mesh.AppendVertex(new Vector3d(1.0, 0, 0));
+            int m9e1 = m9Mesh.AppendVertex(new Vector3d(1.0, 2.0, 0));
+            int m9e2 = m9Mesh.AppendVertex(new Vector3d(2.0, 0, 0));
+            m9Mesh.AppendTriangle(m9a, m9b, m9c);
+            m9Mesh.AppendTriangle(m9q, m9e2, m9e1);
+            var m9Arr = new ExactMeshArrangement(new List<DMesh3> { m9Mesh });
+            m9Arr.Compute();
+            int m9CountBefore = m9Arr.PointCount;
+            int pa = m9Arr.VertexPoints[0][m9a], pb = m9Arr.VertexPoints[0][m9b], pc = m9Arr.VertexPoints[0][m9c], pq = m9Arr.VertexPoints[0][m9q];
+            var m9DirX = new ExactMeshArrangement.Direction(BigInteger.One, BigInteger.Zero, BigInteger.Zero);
+            var m9Cq = new ExactMeshArrangement.CentroidQuery(m9Arr, pa, pb, pc);
+            Assert.NotEqual(m9Arr.Approx(pq).x, m9Cq.Approx.x);
+            int m9Cmp = m9Arr.CompareCentroidAlong(in m9DirX, ref m9Cq, pq);
+            Assert.Equal(m9CountBefore, m9Arr.PointCount);
+            ExactPoint3 m9Exact = m9Cq.Exact(m9Arr);
+            int m9Added = m9Arr.AddPoint(ExactPoint3.Create(m9Exact.X, m9Exact.Y, m9Exact.Z, m9Exact.W));
+            int m9Expected = m9Arr.compare_along(in m9DirX, m9Added, pq);
+            Assert.Equal(0, m9Expected);
+            Assert.Equal(m9Expected, m9Cmp);
+
+            // (5b) Implicit intersection points symmetric about an input vertex q:
+            //      plane z = 0 crossed by slanted triangles producing exact implicit points at x = 2/3, 4/3, and 1
+            //      (exact centroid x = 1 == q, approxErr[q] == 0, c.ApproxErr > 0).
+            var symPlane = new DMesh3();
+            int sp0 = symPlane.AppendVertex(new Vector3d(-1, -2, 0));
+            int sp1 = symPlane.AppendVertex(new Vector3d(4, -2, 0));
+            int sp2 = symPlane.AppendVertex(new Vector3d(4, 2, 0));
+            int sp3 = symPlane.AppendVertex(new Vector3d(-1, 2, 0));
+            int spQ = symPlane.AppendVertex(new Vector3d(1, 0, 0));
+            symPlane.AppendTriangle(sp0, sp1, spQ);
+            symPlane.AppendTriangle(sp1, sp2, spQ);
+            symPlane.AppendTriangle(sp2, sp3, spQ);
+            symPlane.AppendTriangle(sp3, sp0, spQ);
+
+            var symCut = new DMesh3();
+            // Edge (0, 0, -1) -> (2, 0, 2) pierces z = 0 at (2/3, 0, 0); edge (2, 0, -1) -> (0, 0, 2) pierces at (4/3, 0, 0).
+            int sc0 = symCut.AppendVertex(new Vector3d(0, 0, -1));
+            int sc1 = symCut.AppendVertex(new Vector3d(2, 0, 2));
+            int sc2 = symCut.AppendVertex(new Vector3d(2, 1, -1));
+            int sc3 = symCut.AppendVertex(new Vector3d(2, 0, -1));
+            int sc4 = symCut.AppendVertex(new Vector3d(0, 0, 2));
+            int sc5 = symCut.AppendVertex(new Vector3d(0, 1, -1));
+            symCut.AppendTriangle(sc0, sc1, sc2);
+            symCut.AppendTriangle(sc3, sc4, sc5);
+
+            var symArr = new ExactMeshArrangement(new List<DMesh3> { symPlane, symCut });
+            symArr.Compute();
+            int symQ = symArr.VertexPoints[0][spQ];
+            ExactPoint3 symEq = symArr.Exact(symQ);
+            int imp23 = -1, imp43 = -1;
+            for (int pid = 0; pid < symArr.PointCount; ++pid) {
+                ExactPoint3 ep = symArr.Exact(pid);
+                if (ep.Z.IsZero && ep.Y.IsZero) {
+                    if (3 * ep.X * symEq.W == 2 * ep.W * symEq.X) imp23 = pid;
+                    else if (3 * ep.X * symEq.W == 4 * ep.W * symEq.X) imp43 = pid;
+                }
+            }
+            Assert.True(imp23 >= 0 && imp43 >= 0, "expected implicit intersection points at x = 2/3 and x = 4/3");
+            int symBefore = symArr.PointCount;
+            var symCq = new ExactMeshArrangement.CentroidQuery(symArr, imp23, imp43, symQ);
+            int symCmp = symArr.CompareCentroidAlong(in m9DirX, ref symCq, symQ);
+            Assert.Equal(symBefore, symArr.PointCount);
+            ExactPoint3 symExact = symCq.Exact(symArr);
+            int symAdded = symArr.AddPoint(ExactPoint3.Create(symExact.X, symExact.Y, symExact.Z, symExact.W));
+            int symExpected = symArr.compare_along(in m9DirX, symAdded, symQ);
+            Assert.Equal(0, symExpected);
+            Assert.Equal(symExpected, symCmp);
         }
     }
 }

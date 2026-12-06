@@ -1381,6 +1381,8 @@ namespace g3
                     else {
                         if (PlaneRef.LexCompare(arr, ref centroid, e.P) == 0)
                             return TrapLocation.Vertex(e.P);
+                        // Defensive parity with Locate(arr, int): X-nodes route queries at e.Q into the right slab before
+                        // reaching e's Y-node, so this check is normally unreachable for a valid slab DAG.
                         if (PlaneRef.LexCompare(arr, ref centroid, e.Q) == 0)
                             return TrapLocation.Vertex(e.Q);
                         return TrapLocation.Edge(n.Ref, e.AboveTri, e.BelowTri);
