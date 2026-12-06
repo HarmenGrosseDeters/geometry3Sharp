@@ -566,15 +566,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(exactArr.IntersectingPairs, arr.IntersectingPairs);
             Assert.Equal(exactArr.SegmentCrossings, arr.SegmentCrossings);
             Assert.True(arr.Triangles[0].Segments.Count >= 6);
-            // Triangle #9 contributes boundary segment (0,0,0)-(2,0,0) on edge 0 of mA; M6 (oc >= 0) drops it.
-            bool hasEdge0Seg02 = false;
+            // Triangle #9 contributes boundary segment (0,0,0)-(2,0,0) on edge 0 of mA (kills M6 oc >= 0);
+            // triangles #3 and #4 contribute (1,3,0)-(3,1,0) on edge 1 and (0,1,0)-(0,3,0) on edge 2 (kill M4 opk <= 0 && oqk <= 0 on all three edges).
+            bool hasEdge0Seg02 = false, hasEdge1Seg13 = false, hasEdge2Seg01 = false;
             foreach (var s in arr.Triangles[0].Segments) {
                 Assert.True(arr.ComparePoints(s.P, s.Q) < 0);
                 Vector3d sp = arr.PointToVector(s.P), sq = arr.PointToVector(s.Q);
                 if (sp.x == 0.0 && sp.y == 0.0 && sq.x == 2.0 && sq.y == 0.0)
                     hasEdge0Seg02 = true;
+                if (sp.x == 1.0 && sp.y == 3.0 && sq.x == 3.0 && sq.y == 1.0)
+                    hasEdge1Seg13 = true;
+                if (sp.x == 0.0 && sp.y == 1.0 && sq.x == 0.0 && sq.y == 3.0)
+                    hasEdge2Seg01 = true;
             }
             Assert.True(hasEdge0Seg02, "expected boundary overlap segment (0,0,0)-(2,0,0) on edge 0 of mA");
+            Assert.True(hasEdge1Seg13, "expected boundary overlap segment (1,3,0)-(3,1,0) on edge 1 of mA");
+            Assert.True(hasEdge2Seg01, "expected boundary overlap segment (0,1,0)-(0,3,0) on edge 2 of mA");
 
             // Reuse on the same arrangement instance.
             int baseOut = arr.Output.Count;
@@ -732,19 +739,36 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(foundO1Point, "expected o1 == 0 branch in test_ghost_against_real to add ghost g.P = (1,2,1)");
 
-            // Symmetric o2-only ghost endpoint check: mirror o1Box by (x, y) -> (4 - x, 4 - y), so interior vertex (3, 2, 1)
-            // connects to (4, 2) [shared with Pin's real segment (2.5, 2)-(4, 2)] and to (0, 4), (0, 2), (0, 0), (4, 0)
-            // whose order_keys are all strictly less than (3, 2, 1)'s (4.51), so EVERY non-skipped ghost has g.Q == (3, 2, 1).
-            var o2Box = new DMesh3(o1Box);
-            foreach (int vid in o2Box.VertexIndices().ToArray()) {
-                Vector3d v = o2Box.GetVertex(vid);
-                o2Box.SetVertex(vid, new Vector3d(4.0 - v.x, 4.0 - v.y, v.z));
-            }
+            // Symmetric o2-only ghost endpoint check: build a closed box on [0,4]x[0,4]x[0,1] whose top face z = 1
+            // has interior vertex (3, 2, 1) (Alpha.p = 5.08) connected only to (4, 2, 1) [skipped via a.Q == g.Q against
+            // Pin's real segment (2.5, 2)-(4, 2)] and to (0, 4, 1), (0, 2, 1), (0, 0, 1) whose Alpha.p keys are all < 5.08,
+            // so EVERY non-skipped ghost touching (3, 2, 1) has g.Q == (3, 2, 1) and NONE has g.P == (3, 2, 1) (kills dropping o2 == 0).
+            var o2Box = new DMesh3();
+            int ob00 = o2Box.AppendVertex(new Vector3d(0, 0, 0)), ob40 = o2Box.AppendVertex(new Vector3d(4, 0, 0));
+            int ob44 = o2Box.AppendVertex(new Vector3d(4, 4, 0)), ob04 = o2Box.AppendVertex(new Vector3d(0, 4, 0));
+            int ot00 = o2Box.AppendVertex(new Vector3d(0, 0, 1)), ot40 = o2Box.AppendVertex(new Vector3d(4, 0, 1));
+            int ot42 = o2Box.AppendVertex(new Vector3d(4, 2, 1)), ot44 = o2Box.AppendVertex(new Vector3d(4, 4, 1));
+            int ot04 = o2Box.AppendVertex(new Vector3d(0, 4, 1)), ot02 = o2Box.AppendVertex(new Vector3d(0, 2, 1));
+            int otv = o2Box.AppendVertex(new Vector3d(3, 2, 1));
+            // Bottom (z = 0, normal -Z)
+            o2Box.AppendTriangle(ob00, ob04, ob44); o2Box.AppendTriangle(ob00, ob44, ob40);
+            // Top (z = 1, normal +Z)
+            o2Box.AppendTriangle(ot44, ot04, ot42);
+            o2Box.AppendTriangle(ot04, otv, ot42);
+            o2Box.AppendTriangle(ot04, ot02, otv);
+            o2Box.AppendTriangle(ot02, ot00, otv);
+            o2Box.AppendTriangle(ot00, ot42, otv);
+            o2Box.AppendTriangle(ot00, ot40, ot42);
+            // Four side walls (watertight matching split edges at ot02 and ot42)
+            o2Box.AppendTriangle(ob00, ob40, ot40); o2Box.AppendTriangle(ob00, ot40, ot00);
+            o2Box.AppendTriangle(ob40, ob44, ot42); o2Box.AppendTriangle(ob44, ot44, ot42); o2Box.AppendTriangle(ob40, ot42, ot40);
+            o2Box.AppendTriangle(ob44, ob04, ot04); o2Box.AppendTriangle(ob44, ot04, ot44);
+            o2Box.AppendTriangle(ob04, ob00, ot02); o2Box.AppendTriangle(ob00, ot00, ot02); o2Box.AppendTriangle(ob04, ot02, ot04);
             ResultChecks.AssertClean(o2Box);
             var o2Op = new ExactMeshBoolean(new List<DMesh3> {
                 Box(0, 0, 0, 4, 4, 1),
                 o2Box,
-                Box(2.0, 2.0, 0.25, 4.0, 2.5, 1.25)  // south wall diagonal crosses z=1 at x=2.5: real segment (2.5,2)-(4,2) shares (4,2) with ghost (3,2)-(4,2)
+                Box(2.0, 2.0, 0.75, 4.0, 2.5, 1.75)  // south wall diagonal crosses z=1 at x=2.5: real segment (2.5,2)-(4,2) shares (4,2) with ghost (3,2)-(4,2)
             }, Ops.Union) { ArrangementLinearCoplanarPairs = false };
             Assert.True(o2Op.Compute(), o2Op.Error);
             ResultChecks.AssertClean(o2Op.Result);
