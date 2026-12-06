@@ -1192,6 +1192,8 @@ vertex; the sign bit of the side index is the pending, propagated, dead flag; th
 
 - **Coverage C:** for the shortest path gamma to a vertex v there is a window on gamma's chain whose outer interval contains gamma's
   crossing and whose function f_w(x) = sigma + |x - (sx, sy)| at the crossing is at most d(v) + xi_w.
+  **Known gap (#2228, 2026-12-06):** C does not hold as the code stands: `Emit` gives its windows the xi of the vertex's last accepted value,
+  which can be smaller than the covering one, so a window can overshoot d by more than its xi, also in an `Ok` run (A.11, "Known gap").
 - **Realisability R:** for every window w and every x in its outer interval, f_w(x) >= d(x) - xi_w, where d(x) is the polyhedral distance
   of the point x of the edge. `Distance[v]` is the minimum of f_w at v over the windows that reach v, so R is what keeps it from
   undercutting d, and C is what keeps it from overshooting. "Opening an interval only adds windows" is not enough here
@@ -1769,6 +1771,13 @@ left on gamma, so xi_c comes from the chain that reached v (Gemini cross-review 
    to a sliver ring of 1e-3 around the source (12 x 12 fan) the running maximum exceeds every window's xi at early stops, and on grids the windows'
    xi is the larger. The vertex's own xi decides too: with a ring of 1e-7, the stop at 89 windows has reached vertices with dist + X < K <= dist +
    xi + X. Minimal inputs for each term are in `PolyhedralGeodesicWindowLimitTests` (from the Gemini cross-review).
+   The filter rounds: `SetDist` skips a candidate only if d - xi > (dist + xiV)(1 + 4 Eps), so the two computed sums cannot drop a covering one
+   (coordinator review). Its xiV term (a covering candidate needs d - xi <= d(v), and d(v) can lie up to xiV above dist, by R) has no killing
+   input: one needs a vertex whose current value undercuts its true distance, a rejected candidate within that undercut, and that candidate's xi
+   above every window's and every other candidate's (an `Emit` edge step from a pseudo-source that emits no window, or a window end whose excess
+   no child carries). None occurred in about 24,000 stops (grids, jittered grids, sliver fans, one to three sources) nor in the coordinator's
+   145,000, and none was constructed; the term stays because R allows that undercut. The factor 1 + 4 Eps survives its mutant for the same
+   reason, a fortiori: it matters only within the rounding of the two sums at such a candidate.
 
 **MaxDistance.** C holds within MaxDistance as in A.7 (rule 4' is off with a finite one), not beyond. `Add` tests the whole window's key against
 MaxDistance before the trims, so a piece can enter the heap with a key above it, and K can exceed it: three sources 0.94 apart, MaxDistance 0.95,

@@ -34,9 +34,9 @@ namespace g3
         /// parallel to the strip neither merge nor prune); with PartiallyReached the reached values are kept and <see cref="UnreachedVertices"/> counts the
         /// others. (3) Next to slivers (vertices closer than about 1e-5 of the extent, eg the grid-corner slivers of MarchingCubes, #1599) the windows can
         /// grow quickly where the pinned vertices are flat (a flat source ring of 1e-7: over 20 s at 32 x 32, #1825), and the run ends with WindowLimit at
-        /// the default budget. At WindowLimit, Distance keeps the values that are already final, with the guarantee of an Ok run (GEODESICS.md A.11;
-        /// measured: 75 to 96 % of the reached vertices at 10 to 90 % of the budget a grid needs), NaN elsewhere; on the thin strips of limit (2) almost
-        /// none (their windows' error bounds grow to the strip's length, #2208). Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
+        /// the default budget. At WindowLimit, Distance keeps a reached value where the keep test of GEODESICS.md A.11 holds (measured: 75 to 96 % of
+        /// the reached vertices at 10 to 90 % of the budget a grid needs, each the complete run's value bit for bit), NaN elsewhere; its upper bound is
+        /// pending #2228, as for an Ok run. On the thin strips of limit (2) almost none is kept (their windows' error bounds grow to the strip's length, #2208). Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
         /// (measured: 0.4 % at a vertex two 1e-7 edges from the source of a MarchingCubes torus, #1850). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
@@ -56,12 +56,12 @@ namespace g3
         public DMesh3 Mesh { get; private set; }
         /// <summary> no window is created beyond this distance; vertices farther away stay NaN. NaN or negative throws in Compute; 0 computes the sources only </summary>
         public double MaxDistance = double.PositiveInfinity;
-        /// <summary> the limit on the windows created; 0 means 64 x the vertex count. Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps the values that are final (GEODESICS.md A.11), NaN elsewhere </summary>
+        /// <summary> the limit on the windows created; 0 means 64 x the vertex count. Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps a reached value where the keep test of GEODESICS.md A.11 holds (its upper bound pending #2228), NaN elsewhere </summary>
         public long MaxWindows = 0;
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
-        /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex whose value is not yet final (GEODESICS.md A.11) </summary>
+        /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
         /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN </summary>
         public int[] NearestSource { get; private set; }
@@ -290,10 +290,10 @@ namespace g3
         // the largest xi any vertex was given in this run (A.11: a vertex's covering xi stays a bound of its distance after a lower value with a smaller xi replaces it)
         double xiSeen;
 
-        // At WindowLimit: keep the distances that are final (GEODESICS.md A.11). K is the smallest key in the heap (a stale key of a cut or dead
+        // At WindowLimit: keep the distances that pass the keep test (GEODESICS.md A.11). K is the smallest key in the heap (a stale key of a cut or dead
         // window is lower than its window's, which only keeps fewer), X the largest xi of a window or ever given to a vertex. A vertex whose
-        // dist + xiV + X lies below K, by the rounding factor of the keys, has the two-sided guarantee of an Ok run: R bounds it from below,
-        // and coverage C has reached it, since the pending item where C would stop has a key of at most d(v) + X (+ its rounding) < K.
+        // dist + xiV + X lies below K, by the rounding factor of the keys, has the bounds of an Ok run: R bounds it from below, and coverage C
+        // has reached it, since the pending item where C would stop has a key of at most d(v) + X (+ its rounding) < K (C has a known gap, #2228).
         void KeepFinalAtStop(int n)
         {
             double K = hkey[0], X = 0;      // (the heap is not empty: the run stops between steps of the loop while (hn > 0))
@@ -409,8 +409,9 @@ namespace g3
 
         void SetDist(int v, double d, int rootSource, double xi, byte how = 0, int e = -1, int side = -1, int origin = -1, double ox = 0, double oy = 0)
         {
-            // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R)
-            if (xi > xiSeen && !(d - xi > dist[v] + xiV[v])) xiSeen = xi;
+            // (A.11: X must bound the xi of whichever candidate covers v, accepted or not; a candidate can cover only if d - xi <= d(v) <= dist + xiV, by R;
+            // the factor keeps a covering candidate within the rounding of the two sums)
+            if (xi > xiSeen && !(d - xi > (dist[v] + xiV[v]) * (1 + 4 * Eps))) xiSeen = xi;
             if (d < dist[v] || (d == dist[v] && rootSource >= 0 && rootSource < root[v])) {
                 bool lower = d < dist[v];
                 dist[v] = d; root[v] = rootSource; xiV[v] = xi;
