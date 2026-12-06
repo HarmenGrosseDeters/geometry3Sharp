@@ -20,7 +20,7 @@ namespace geometry3Sharp.Tests
     ///     the step's ids follow a thread schedule), and a run with the library's loops serial equals the parallel one,
     ///   - Similarity.All() invariance on a sampled subset of the steps: the step on the transformed input, with the same relative parameters,
     ///     keeps the contract in that frame, and for scaling by a power of two gives the same mesh bit for bit,
-    ///   - a time budget per step (a library operation above 20 s on one input is a potential defect, CLAUDE.md "Test time").
+    ///   - a CPU-time budget per step (with a wall-clock safety ceiling; a library operation above 20 s on one input is a potential defect, CLAUDE.md "Test time").
     /// A failing chain is shrunk to a minimal chain and input (PipelineFuzzer.Shrink) and printed as a ready-to-paste regression test
     /// (PipelineFuzzer.RegressionTest).
     ///
@@ -79,8 +79,16 @@ namespace geometry3Sharp.Tests
 
     public sealed class PipelineOptions
     {
-        /// <summary> per step; a step above it is a failure of kind "time" </summary>
+        /// <summary>
+        /// Per-step CPU-time budget (in seconds) when thread CPU time is readable (Windows, Linux), else wall-clock seconds (#2158);
+        /// a step above it is a failure of kind "time".
+        /// </summary>
         public double StepSeconds = 20;
+        /// <summary>
+        /// Wall-clock safety ceiling (in seconds) for a step that uses almost no CPU (eg a stall or deadlock that eventually returns);
+        /// null uses Math.Max(120, 20 * StepSeconds), matching Timed.Finishes.
+        /// </summary>
+        public double? StepWallCeilingSeconds;
         /// <summary>
         /// a step is skipped on a mesh with more triangles (default 30000): a chain cannot be stopped inside a step, and one step on a huge input
         /// (MeshOffset of a small distance makes 70000 triangles, a Reducer with PreventSelfIntersections took 12 minutes on them) would stall the whole run;
@@ -288,14 +296,50 @@ namespace geometry3Sharp.Tests
             return serial ? ScenarioParts.Serial(() => step.Run(copy, new Random(seed))) : step.Run(copy, new Random(seed));
         }
 
+        // Measure a step's thread CPU time (falling back to wall clock when thread CPU time is unreadable) so runner
+        // contention on a loaded CI host does not trigger false "time" failures while real CPU-heavy steps still fail (#2158).
+        static FuzzStepResult MeasureStep(PipelineStep step, DMesh3 input, int seed, bool serial,
+            out double workSeconds, out double wallSeconds, out bool isCpu)
+        {
+            int tid = ThreadCpu.CurrentOsThreadId();
+            TimeSpan cpuBefore = default;
+            bool haveCpu = tid > 0 && ThreadCpu.TryGetCurrent(tid, out cpuBefore);
+            var timer = Stopwatch.StartNew();
+            FuzzStepResult r = RunStep(step, input, seed, serial);
+            wallSeconds = timer.Elapsed.TotalSeconds;
+            if (haveCpu && ThreadCpu.TryGetCurrent(tid, out TimeSpan cpuAfter) && cpuAfter >= cpuBefore) {
+                workSeconds = (cpuAfter - cpuBefore).TotalSeconds;
+                isCpu = true;
+            } else {
+                workSeconds = wallSeconds;
+                isCpu = false;
+            }
+            return r;
+        }
+
+        internal static string StepBudgetError(double workSeconds, double wallSeconds, bool isCpu, int triangles, bool skipped, PipelineOptions options)
+        {
+            string suffix = skipped ? " (refused)" : "";
+            if (isCpu) {
+                if (workSeconds > options.StepSeconds)
+                    return FormattableString.Invariant($"{workSeconds:F1} s CPU (wall {wallSeconds:F1} s) on {triangles} triangles (budget {options.StepSeconds:G} s){suffix}");
+                double wallCeiling = options.StepWallCeilingSeconds ?? Math.Max(120.0, 20.0 * options.StepSeconds);
+                if (wallSeconds > wallCeiling)
+                    return FormattableString.Invariant($"{wallSeconds:F1} s wall (CPU {workSeconds:F1} s) on {triangles} triangles (wall ceiling {wallCeiling:G} s){suffix}");
+                return null;
+            }
+            if (wallSeconds > options.StepSeconds)
+                return FormattableString.Invariant($"{wallSeconds:F1} s on {triangles} triangles (budget {options.StepSeconds:G} s){suffix}");
+            return null;
+        }
+
         static PipelineFailure CheckStep(PipelineChain chain, int i, PipelineStep step, PipelineStepSpec spec, ref DMesh3 mesh, PipelineOptions options, string[] frameNames)
         {
             if (mesh.TriangleCount > options.MaxTriangles) return null;
-            var timer = Stopwatch.StartNew();
-            FuzzStepResult r = RunStep(step, mesh, spec.Seed, false);
-            double seconds = timer.Elapsed.TotalSeconds;
+            FuzzStepResult r = MeasureStep(step, mesh, spec.Seed, false, out double workSeconds, out double wallSeconds, out bool isCpu);
             if (r.Error != null) return Fail("status", i, step, r.Error);
-            if (seconds > options.StepSeconds) return Fail("time", i, step, seconds.ToString("F1") + " s on " + mesh.TriangleCount + " triangles (budget " + options.StepSeconds + " s)" + (r.Skipped ? " (refused)" : ""));
+            string timeError = StepBudgetError(workSeconds, wallSeconds, isCpu, mesh.TriangleCount, r.Skipped, options);
+            if (timeError != null) return Fail("time", i, step, timeError);
             if (r.Skipped) return null;
             ++options.StepsRun;
             options.StepNamesRun.Add(step.Name);
@@ -321,11 +365,10 @@ namespace geometry3Sharp.Tests
                 FuzzStepResult rf;
                 try {
                     DMesh3 moved = Invariance.Transformed(mesh, s);
-                    var ftimer = Stopwatch.StartNew();
-                    rf = RunStep(step, moved, spec.Seed, false);
-                    double fseconds = ftimer.Elapsed.TotalSeconds;
+                    rf = MeasureStep(step, moved, spec.Seed, false, out double fworkSeconds, out double fwallSeconds, out bool fisCpu);
                     if (rf.Error != null) return Fail("invariance", i, step, "status: " + rf.Error, s.Name);
-                    if (fseconds > options.StepSeconds) return Fail("time", i, step, fseconds.ToString("F1") + " s on " + moved.TriangleCount + " triangles (budget " + options.StepSeconds + " s)" + (rf.Skipped ? " (refused)" : ""), s.Name);
+                    string ftimeError = StepBudgetError(fworkSeconds, fwallSeconds, fisCpu, moved.TriangleCount, rf.Skipped, options);
+                    if (ftimeError != null) return Fail("time", i, step, ftimeError, s.Name);
                     // (a refusal that depends on the numbers of the frame, eg a status that a rounding of the coordinates changes, is a no-op there;
                     // at a power of two the frame changes no bit, so there it is a failure)
                     if (rf.Skipped && s.IsExact) return Fail("invariance", i, step, "refused in this frame, not in the input's", s.Name);
@@ -362,7 +405,7 @@ namespace geometry3Sharp.Tests
             Func<PipelineChain, bool> fails = c => {
                 if (runs >= maxRuns || clock.Elapsed.TotalSeconds > maxSeconds) return false;
                 ++runs;
-                PipelineFailure f = Run(c, new PipelineOptions { StepSeconds = options.StepSeconds, InvarianceRate = forcedFrame != null ? 0 : options.InvarianceRate, Determinism = options.Determinism, Steps = options.Steps, MaxTriangles = options.MaxTriangles, ForcedFrame = forcedFrame, ForcedStep = forcedStep });
+                PipelineFailure f = Run(c, new PipelineOptions { StepSeconds = options.StepSeconds, StepWallCeilingSeconds = options.StepWallCeilingSeconds, InvarianceRate = forcedFrame != null ? 0 : options.InvarianceRate, Determinism = options.Determinism, Steps = options.Steps, MaxTriangles = options.MaxTriangles, ForcedFrame = forcedFrame, ForcedStep = forcedStep });
                 return f != null && f.Kind == failure.Kind && f.StepName == failure.StepName;
             };
             PipelineChain best = new PipelineChain(chain.Input, chain.Size, chain.Variant, chain.Steps.Take(failure.StepIndex + 1));
