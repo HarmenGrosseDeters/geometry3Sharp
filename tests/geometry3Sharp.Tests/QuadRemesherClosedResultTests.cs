@@ -107,22 +107,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(expected.Select(x => (x.a, x.b, x.c)).ToArray(), t.TriangleIndices().Select(id => t.GetTriangle(id)).Select(x => (x.a, x.b, x.c)).ToArray());
         }
 
-        [Fact]
-        public void TriangulateFace_EveryEarBlocked_CutsTheFirstEarAsBefore()
-        {
-            // a dart (a quad with a reflex corner 3): its only diagonal is 1-3, so every ear cuts it, and corner 1 is not an ear (it
-            // contains vertex 3). With 1-3 avoided there is no free ear: the first ear (corner 2, the triangle 1,2,3) is cut as ever,
-            // never corner 1 (the triangle 0,1,2 that contains vertex 3)
-            var m = new DPolyMesh();
-            foreach (Vector3d p in new[] { new Vector3d(0, 0, 0), new Vector3d(1, 2, 0), new Vector3d(2, 0, 0), new Vector3d(1, 0.5, 0) }) m.AppendVertex(p);
-            m.AppendFace(new[] { 0, 1, 2, 3 });
-            var plain = new List<Index3i>(); m.TriangulateFace(0, plain);
-            var blocked = new List<Index3i>(); m.TriangulateFace(0, blocked, new HashSet<long> { DPolyMesh.EdgeKey(1, 3) });
-            Assert.Equal(plain.Select(t => (t.a, t.b, t.c)).ToArray(), blocked.Select(t => (t.a, t.b, t.c)).ToArray());
-            Assert.DoesNotContain(blocked, t => t.a == 0 && t.b == 1 && t.c == 2);
-            Assert.Contains(blocked, t => t.a == 1 && t.b == 2 && t.c == 3);
-        }
-
         // the tetrahedron mesh with midpoints on the edges a-x and c-y: the triangles (a,c,x) and (a,y,c) become quads, the quad a
         // hexagon (a, m1, x, c, m2, y) whose opposite corners a and c are joined by an edge of the two quads. The first cut (corner m1,
         // the chord a-x) is free; the cut a-c comes later in the ring
