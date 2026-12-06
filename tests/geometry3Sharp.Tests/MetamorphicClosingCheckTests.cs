@@ -120,8 +120,11 @@ namespace geometry3Sharp.Tests
                 // ... and half of the allowance is not enough
                 Assert.Contains("A in closing", H.CheckClosing(mesh, dil.Result, cl.Result, d1, slack, $"seed {seed}", 0.5 * tip, cl.BandDeviation));
             } else {
-                // seed 1001113 needed the cell-relative band limit: its proven band 0.0527 is above 0.40 d1 = 0.0503
-                Assert.True(cl.BandDeviation > 0.40 * d1);
+                // seed 1001113 needed the cell-relative band limit (grid band error of the coarsest allowed cell: its proven band is 0.0527
+                // = 0.93 cell, the worst sampled error 0.62 cell): above 0.40 d1 = 0.0503, within 1.0 cell = 0.0566, and the limit is not slack:
+                // 0.9 times it would reject this closing
+                double limit = H.ClosingBandLimit(d1, cl.UsedCellSize);
+                Assert.True(cl.BandDeviation > 0.40 * d1 && cl.BandDeviation <= limit && cl.BandDeviation > 0.9 * limit);
             }
         }
 

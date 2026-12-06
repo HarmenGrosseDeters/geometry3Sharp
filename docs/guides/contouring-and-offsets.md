@@ -93,7 +93,7 @@ A closing, `MeshOffset(MeshOffset(A, +d), -d)`, contains `A` in exact arithmetic
 | 6 | 0.4 | 0.25 / 0.25 (the default) | 0.019 (0.24 d) | 0.030 | false |
 | 7 | 0.6 (35.9°) | 0.45 / 0.45 | 0.008 (0.10 d) | 0.024 | true |
 
-The metamorphic suite (`MetamorphicGapOffsetRepairTests`) allows exactly this loss: `MetamorphicGapHelpers.ClosingTipLoss` computes the formula from the input's convex edges, `CheckClosing` lets the input poke out of the closing by 1.25 times it (and no other clause is loosened), and it checks that every vertex of the closing lies at distance `d` from the dilated surface within the closing's `BandDeviation`, so a closing that skipped or shortened the erosion is caught. The proven band of a closing is 0.5 cell where certified and 0.93 to 0.98 cell otherwise at the coarsest cell 0.45 (10 nightly bases), which `ClosingBandLimit` allows.
+The metamorphic suite (`MetamorphicGapOffsetRepairTests`) allows exactly this loss: `MetamorphicGapHelpers.ClosingTipLoss` computes the formula from the input's convex edges, `CheckClosing` lets the input poke out of the closing by 1.25 times it (and no other clause is loosened), and it checks that every vertex of the closing lies at distance `d` from the dilated surface within the closing's `BandDeviation`, so a closing that skipped or shortened the erosion is caught. The proven band of a closing is 0.5 cell where certified and 0.93 to 0.98 cell otherwise at the coarsest cell 0.45 (10 nightly bases), so the suite bounds it by `max(0.40 d, 1.0 cell)` (`ClosingBandLimit`); the dilation stays at `0.40 d`.
 
 
 ---
