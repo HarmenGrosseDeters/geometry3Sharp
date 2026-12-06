@@ -16,6 +16,8 @@
 //       20 passes, one JSON line: per pass the triangles below 5 degrees after the edge operations, after the smoothing and after the
 //       projection, the operations (splits, collapses, flips) of the pass, and the result's p01, below 0.5 / 5 degrees, not clean, time. Measurement
 //       only: a subclass counts through the profiling hooks, the Remesher itself is not changed
+//   dotnet Remesh2Reference.dll timeit in.obj <variant> <factor> <reps>
+//       the time of the 20 passes of a variant without the counters (min and median of reps runs after a warm-up run)
 //   dotnet Remesh2Reference.dll evaluate in.obj out.obj <tool> <op> <variant> <target> <ms> [hd_tol=0.001]
 //       one JSON line with the metrics of out.obj against in.obj: triangles, not_clean, self pairs (input / output), angles, certified Hausdorff
 //       bounds both ways (relative to the box diagonal), F-scores
@@ -41,6 +43,7 @@ static class Program
             if (args.Length >= 6 && args[0] == "ours") return Ours(args);
             if (args.Length >= 8 && args[0] == "evaluate") return Evaluate(args);
             if (args.Length >= 4 && args[0] == "attribute") return Attribute(args);
+            if (args.Length >= 5 && args[0] == "timeit") return TimeIt(args);
         } catch (Exception e) {
             Console.Error.WriteLine(e);
             return 2;
@@ -148,13 +151,9 @@ static class Program
         protected override void end_project() { base.end_project(); AfterProject.Add(Below(Mesh, 5)); }
     }
 
-    static int Attribute(string[] a)
+    // the option switches of a variant (parts joined by '+'); see attribute
+    static void ApplyVariant(Remesher r, string variant)
     {
-        DMesh3 input = Load(a[1]);
-        string variant = a[2];
-        double factor = double.Parse(a[3], Inv);
-        var m = new DMesh3(input);
-        var r = new CountingRemesher(m) { SmoothSpeedT = 0.5 };
         foreach (string part in variant.Split('+')) {
             switch (part) {
                 case "default": break;
@@ -164,17 +163,53 @@ static class Program
                 case "collapses_off": r.EnableCollapses = false; break;
                 case "splits_off": r.EnableSplits = false; break;
                 case "smooth_off": r.EnableSmoothing = false; break;
-                case "project_off": break;      // (below: no projection target)
+                case "project_off": break;      // (no projection target: see the callers)
                 case "cotan": r.SmoothType = Remesher.SmoothTypes.Cotan; break;
                 case "meanvalue": r.SmoothType = Remesher.SmoothTypes.MeanValue; break;
                 case "q0.2": r.MinTriangleQuality = 0.2; break;
                 case "q0.3": r.MinTriangleQuality = 0.3; break;
                 case "q0.4": r.MinTriangleQuality = 0.4; break;
+                case "inv_off": r.RejectInvertingPasses = false; break;      // (the snapshot and the sign counts of RejectInvertingPasses, docs/design/INVERSION_GUARD_SNAPSHOT.md)
                 case "smooth0.25": r.SmoothSpeedT = 0.25; break;
                 case "smooth1": r.SmoothSpeedT = 1.0; break;
                 default: throw new ArgumentException("unknown variant part " + part);
             }
         }
+    }
+
+    // timeit in.obj variant factor reps: the time of the 20 passes of a variant without the counters, the minimum and the median of reps runs
+    static int TimeIt(string[] a)
+    {
+        DMesh3 input = Load(a[1]);
+        string variant = a[2];
+        double factor = double.Parse(a[3], Inv);
+        int reps = int.Parse(a[4], Inv);
+        var times = new List<double>();
+        for (int i = 0; i < reps + 1; ++i) {
+            var m = new DMesh3(input);
+            var r = new Remesher(m) { SmoothSpeedT = 0.5 };
+            ApplyVariant(r, variant);
+            if (!variant.Contains("project_off")) r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+            r.SetTargetEdgeLength(MeanEdge(input) * factor);
+            GC.Collect();
+            var sw = Stopwatch.StartNew();
+            for (int k = 0; k < 20; ++k) r.BasicRemeshPass();
+            if (i > 0) times.Add(sw.Elapsed.TotalMilliseconds);       // (the first run warms up)
+        }
+        times.Sort();
+        Console.WriteLine("{\"variant\":\"" + variant + "\",\"factor\":" + D(factor) + ",\"min_ms\":" + D(times[0]) + ",\"median_ms\":" + D(times[times.Count / 2]) + ",\"reps\":" + reps + "}");
+        return 0;
+    }
+
+    static int Attribute(string[] a)
+    {
+        DMesh3 input = Load(a[1]);
+        string variant = a[2];
+        double factor = double.Parse(a[3], Inv);
+        var m = new DMesh3(input);
+        var r = new CountingRemesher(m) { SmoothSpeedT = 0.5 };
+        ApplyVariant(r, variant);
         if (!variant.Contains("project_off")) r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
         MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
         r.SetTargetEdgeLength(MeanEdge(input) * factor);
