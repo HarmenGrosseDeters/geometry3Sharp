@@ -73,6 +73,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(1e-6, MeshMiteredOffset.OffsetModes.Outward)]
         [InlineData(1e-8, MeshMiteredOffset.OffsetModes.Outward)]
+        [InlineData(1e-9, MeshMiteredOffset.OffsetModes.Outward)]
         [InlineData(1e-6, MeshMiteredOffset.OffsetModes.Inward)]
         public void Box_AtASmallDistance_IsOffsetCleanly(double relative, MeshMiteredOffset.OffsetModes mode)
         {
@@ -82,28 +83,84 @@ namespace geometry3Sharp.Tests
         }
 
         // a star prism with acute tips: 1e-5 of the diagonal now succeeds (it was refused in the boolean below about 1.8e-5 before, and also with a factor
-        // c = 1e-2 instead of 1e-4); 1e-6 is below its limit (about 5.6e-6) and is refused at the final check, naming the cause
+        // c = 1e-2 instead of 1e-4)
         [Fact]
-        public void AcuteStar_AboveItsLimit_Succeeds_BelowIt_IsRefusedWithTheCause()
+        public void AcuteStar_AboveItsLimit_Succeeds()
         {
             DMesh3 star = Star(5, 0.6, 3, 6);
-            double diag = star.CachedBounds.DiagonalLength;
-
-            var ok = Run(star, MeshMiteredOffset.OffsetModes.Outward, 1e-5 * diag);
+            var ok = Run(star, MeshMiteredOffset.OffsetModes.Outward, 1e-5 * star.CachedBounds.DiagonalLength);
             Assert.True(ok.Status == MeshMiteredOffset.OffsetStatus.Success, $"{ok.Status} {ok.Error}");
             Assert.True(ok.RoundingClean);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(ok.Result, checkSelfIntersections: true));
             Assert.True(ok.Result.IsClosed());
+        }
 
-            var refused = Run(star, MeshMiteredOffset.OffsetModes.Outward, 1e-6 * diag);
+        // the same star at 1e-6 of the diagonal, below its limit (about 5.6e-6): refused at the final check (not in the boolean), naming the cause
+        [Fact]
+        public void AcuteStar_BelowItsLimit_IsRefusedWithTheCause()
+        {
+            DMesh3 star = Star(5, 0.6, 3, 6);
+            var refused = Run(star, MeshMiteredOffset.OffsetModes.Outward, 1e-6 * star.CachedBounds.DiagonalLength);
             output.WriteLine(refused.Error);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, refused.Status);
             Assert.Null(refused.Result);
-            // refused at the final check (not in the boolean as RoundingNotClean), with the cause
             Assert.Contains("cleanliness verification: degenerate triangles", refused.Error);
-            Assert.Contains("of the diagonal", refused.Error);
+            Assert.Contains("likely cause is the offset of an acute part", refused.Error);
             Assert.Contains("#2145", refused.Error);
             Assert.DoesNotContain("RoundingNotClean", refused.Error);
+        }
+
+        // without the coplanar cleanup a small offset keeps its strips of width d: below about 1.4e-6 of the diagonal they are under 1e-12 diag^2, and the
+        // refusal names SimplifyFlatRegions as the cause (before #2145 it was RoundingNotClean in the boolean)
+        [Fact]
+        public void Box_WithoutTheCoplanarCleanup_AtASmallDistance_IsRefusedNamingIt()
+        {
+            DMesh3 box = Box(6);
+            var op = new MeshMiteredOffset { Mesh = box, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 1e-6 * box.CachedBounds.DiagonalLength, SimplifyFlatRegions = false };
+            op.Compute();
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
+            Assert.Contains("with SimplifyFlatRegions = false a small offset keeps its strips", op.Error);
+        }
+
+        // a box rotated about z (its faces stay planar in rounding: the rotation keeps z, the side faces are vertical) at 1e-6 and 1e-9 of the diagonal
+        [Theory]
+        [InlineData(1e-6)]
+        [InlineData(1e-9)]
+        public void BoxRotatedAboutZ_AtASmallDistance_IsOffsetCleanly(double relative)
+        {
+            DMesh3 box = Invariance.Transformed(Box(6), Similarity.RotatedZ);
+            var op = Run(box, MeshMiteredOffset.OffsetModes.Outward, relative * box.CachedBounds.DiagonalLength);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, $"{op.Status} {op.Error}");
+            Assert.True(op.RoundingClean);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            Assert.True(op.Result.IsClosed());
+        }
+
+        // DoubleSided: an open L-shaped sheet (two squares meeting at a right-angled crease) thickened by 1e-6 and 1e-8 of its diagonal (before #2145:
+        // RoundingNotClean from 1e-6)
+        [Theory]
+        [InlineData(1e-6)]
+        [InlineData(1e-8)]
+        public void OpenSheet_DoubleSided_AtASmallDistance_IsThickenedCleanly(double relative)
+        {
+            DMesh3 sheet = LSheet();
+            double d = relative * sheet.CachedBounds.DiagonalLength;
+            var op = Run(sheet, MeshMiteredOffset.OffsetModes.DoubleSided, d);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, $"{op.Status} {op.Error}");
+            Assert.True(op.RoundingClean);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            Assert.True(op.Result.IsClosed());
+            AxisAlignedBox3d b = op.Result.CachedBounds;
+            Assert.True(Math.Abs(b.Min.z - (-d)) <= 0.05 * d, $"min z {b.Min.z:R}, expected {-d:R}");
+        }
+
+        static DMesh3 LSheet()
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(4, 0, 0)), c = m.AppendVertex(new Vector3d(4, 4, 0));
+            int d = m.AppendVertex(new Vector3d(0, 4, 0)), e = m.AppendVertex(new Vector3d(4, 0, 4)), f = m.AppendVertex(new Vector3d(4, 4, 4));
+            m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); m.AppendTriangle(b, e, f); m.AppendTriangle(b, f, c);
+            return m;
         }
 
         // the results from d = 1e-4 of the diagonal up are those of master before #2145, bit for bit (FNV-1a hashes of the vertex ids, coordinate bits
@@ -115,9 +172,11 @@ namespace geometry3Sharp.Tests
         [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0xE1AEE686008228E1UL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x17D690A2365FD00DUL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0x447965BCF99F00ADUL)]
+        [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-4, 20, 0xDAD635259728A415UL)]
+        [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-3, 20, 0x529B5CEDFC91E649UL)]
         public void FromATenThousandthOfTheDiagonal_ResultsAreUnchanged(string shape, MeshMiteredOffset.OffsetModes mode, double relative, int triangles, ulong hash)
         {
-            DMesh3 m = shape == "star" ? Star(5, 0.6, 3, 6) : Box(6);
+            DMesh3 m = shape == "star" ? Star(5, 0.6, 3, 6) : shape == "sheet" ? LSheet() : Box(6);
             var op = Run(m, mode, relative * m.CachedBounds.DiagonalLength);
             Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, $"{op.Status} {op.Error}");
             Assert.Equal(triangles, op.Result.TriangleCount);
