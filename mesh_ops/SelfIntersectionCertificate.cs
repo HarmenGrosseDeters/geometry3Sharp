@@ -27,8 +27,13 @@ namespace g3
 
         static readonly ConditionalWeakTable<DMesh3, Stamp> table = new ConditionalWeakTable<DMesh3, Stamp>();
 
-        /// <summary> tests: false switches the use of certificates off (a mesh is then never taken as certified), to compare the two paths </summary>
-        internal static volatile bool Enabled = true;
+        /// <summary>
+        /// tests and benchmarks: false switches the use of certificates off on the calling thread (a mesh is then never taken as certified there),
+        /// to compare the two paths; the setting is per thread, so a test that switches it does not change what another test running at the same
+        /// time does
+        /// </summary>
+        internal static bool Enabled { get { return !disabled; } set { disabled = !value; } }
+        [ThreadStatic] static bool disabled;
 
         /// <summary> the number of valid certificates found by IsValid and of those that were found invalid, for tests </summary>
         internal static long Hits, Misses;

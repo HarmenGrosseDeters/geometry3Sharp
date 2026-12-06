@@ -10,6 +10,7 @@ namespace geometry3Sharp.Tests
     // EMBER lever 2 (#2273), through the public API only: in a chain of SolidBooleanPipeline steps, each taking the previous clean result as its
     // first operand, the boolean does not join that operand with itself (the counter self_join_skipped of ExactMeshBoolean.Counts), and the
     // results are the same as ever (the counters of the cross pairs, the volume and the contract of every step)
+    [Collection("SelfIntersectionCertificate")]      // (the certificates are switched off by other tests of that collection)
     public class PipelineChainSelfJoinTests
     {
         [Fact]
