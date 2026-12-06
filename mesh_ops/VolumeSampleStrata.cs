@@ -159,7 +159,7 @@ namespace gs
         HashSet<long> sparse_core(List<AxisAlignedBox3d> parts, int gx, int gy, int gz)
         {
             double sx = box.Width / gx, sy = box.Height / gy, sz = box.Depth / gz;
-            var set = new HashSet<long>();
+            var set = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (var b in parts) {
                 int x0 = index(b.Min.x, box.Min.x, sx, gx), x1 = index(b.Max.x, box.Min.x, sx, gx);
                 int y0 = index(b.Min.y, box.Min.y, sy, gy), y1 = index(b.Max.y, box.Min.y, sy, gy);

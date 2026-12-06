@@ -6,6 +6,7 @@
 #   G3E0002  parallel loops outside the allow-list core/ExactCodeAllowList.cs
 #   G3E0003  fused multiply-add
 #   G3E0004  platform libm (Math.Sin, Cos, Atan2, Exp, Log, ...) in code that promises cross-platform bit identity
+#   G3E0005  Dictionary / HashSet / ConcurrentDictionary of long keys without a comparer (library code, #2237)
 #   G3D0001-9 the closed world of a determinism proof scope (DeterministicApis.txt, docs/design/DETERMINISM_PROOF.md)
 # off in general ...
 [*.cs]
@@ -14,6 +15,7 @@ dotnet_diagnostic.G3E0001.severity = none
 dotnet_diagnostic.G3E0002.severity = none
 dotnet_diagnostic.G3E0003.severity = none
 dotnet_diagnostic.G3E0004.severity = none
+dotnet_diagnostic.G3E0005.severity = none
 dotnet_diagnostic.G3D0001.severity = none
 dotnet_diagnostic.G3D0002.severity = none
 dotnet_diagnostic.G3D0005.severity = none
@@ -69,3 +71,8 @@ dotnet_diagnostic.G3D0009.severity = error
 [{addons/geometry3Sharp.Clipper2/*.cs,comp_geom/ConstrainedDelaunayMesh2.cs,comp_geom/DelaunayKernel2*.cs,comp_geom/DelaunayMesh2.cs,comp_geom/PairKeys.cs,comp_geom/QualityMesh2.cs,comp_geom/SnapRounding2.cs,comp_geom/Triangulation2Result.cs,comp_geom/TriangulationMesh2.cs,io/ExactDecimal.cs,io/GLTFReader.cs,io/GLTFWriter.cs,io/HeightGridWriter.cs,io/MeshIOUtil.cs,io/MiniJson.cs,io/OFFReader.cs,io/PLYReader.cs,io/ShortestDecimal.cs,io/StandardMeshWriter.cs,io/ThreeMFReader.cs,io/ThreeMFWriter.cs,mesh_ops/AlphaSizeField.cs,mesh_ops/AlphaWrapEstimate.cs,mesh_ops/AlphaWrapFeaturePass.cs,mesh_ops/AlphaWrapOracle.cs,mesh_ops/AlphaWrapQualityPass.cs,mesh_ops/AutoHoleFill.cs,mesh_ops/ContouringTopologyCertificate.cs,mesh_ops/ExactMeshEdgeGroups.cs,mesh_ops/ExactMeshGeodesicDistance.cs,mesh_ops/ExactMeshPartition.cs,mesh_ops/ExactMeshResultBuilder.cs,mesh_ops/ExactPlanarSimplify.cs,mesh_ops/ExactTriangulation2.cs,mesh_ops/LazyExactMesh.cs,mesh_ops/MeshBoolean.cs,mesh_ops/MeshCurvature.cs,mesh_ops/MeshGeodesicDistance.cs,mesh_ops/MeshHausdorffDistance.cs,mesh_ops/MeshPostRepairCleanup.cs,mesh_ops/MeshPrincipalCurvature.cs,mesh_ops/MeshRobustRepairLostParts.cs,mesh_ops/MeshRobustRepairPassThrough.cs,mesh_ops/MeshScaleTolerance.cs,mesh_ops/MinimalHoleFill.cs,mesh_ops/PartitionedReducer.cs,mesh_ops/PartitionedReduction.cs,mesh_ops/PolyhedralEnvelope.cs,mesh_ops/QuadFlowRepair.cs,mesh_ops/RemeshSizing.cs,mesh_ops/TerrainInputRange.cs,mesh_ops/TerrainSlopeCatchLineBound.cs,mesh_ops/TerrainSlopeComposite.cs,mesh_ops/TerrainSlopeMap.cs,mesh_ops/TerrainSlopeRamps.cs,mesh_ops/TetFeatureSurface.cs,mesh_ops/TetMeshImprover.cs,mesh_ops/VolumeSampleCells.cs,mesh_ops/WindingContouring.cs}]
 dotnet_diagnostic.CS1591.severity = warning
 
+
+# G3E0005: hashed collections of long keys need a comparer (g3.EdgeKeyComparer.Instance / g3.PairKeys.Comparer) or a
+# [LongKeyDefaultHash("reason")] mark. On in the library; tests, benchmarks, tools and demos are not covered.
+[{approximation,color,comp_geom,containment,core,curve,distance,implicit,intersection,io,math,mesh,mesh_generators,mesh_ops,mesh_selection,parameterization,queries,shapes3,solvers,spatial}/**.cs]
+dotnet_diagnostic.G3E0005.severity = error

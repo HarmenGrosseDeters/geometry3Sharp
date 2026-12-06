@@ -355,7 +355,7 @@ namespace gs
             internal EdgeFactors(List<int[]> tri)
             {
                 slotEdge = new int[3 * tri.Count];
-                var index = new Dictionary<long, int>();
+                var index = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 var a = new List<int>(); var b = new List<int>();
                 for (int t = 0; t < tri.Count; ++t)
                     for (int e = 0; e < 3; ++e) {

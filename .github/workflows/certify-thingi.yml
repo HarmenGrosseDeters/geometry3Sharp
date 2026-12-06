@@ -1,0 +1,98 @@
+name: Certify Thingi10K operations
+
+# The certifying checker (tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs) on real Thingi10K models, `BooleanComparison certify thingi` through
+# the driver benchmarks/BooleanComparison/data/certify_thingi.py (docs/research/CERTIFICATE_HARDENING_2026-11.md, section 2; #1712, the open item of #1631:
+# the four operations that ended `uncovered` before the union cover of C5). Per case, all three operations: ExactMeshBoolean with the certificate recorded,
+# then BooleanCertificate.Check; one JSON row per operation (ids, sizes, status, verdict, failing clause, times). Manual only (workflow_dispatch, no schedule):
+# the models are fetched from huggingface at run time, which a PR-tier test never does. No model is committed and no mesh is uploaded: the artifact holds the rows,
+# the report and the library sha only. GitHub-hosted runners only. The library and the tool come from library_ref (it must contain the certify command of
+# BooleanComparison and the union cover), the scripts from the ref the workflow runs on.
+#
+# The default inputs reproduce the sample of the note in which the four operations were found: the first 3 pairs per contact variant under 20000 triangles per model,
+# restricted to the variants where they were (ulp-shift, ulp-shift-few, mirror): 9 cases (9 models), 24 operations of the note plus the one that timed out (900 s).
+# self_count / pairs_count add the self-unions and the thingi-pairs pairs of the note's sample (20 each) for the complete table.
+on:
+  workflow_dispatch:
+    inputs:
+      library_ref:
+        description: 'Ref of the library and benchmark tool (must contain the union cover of C5 and the certify command of BooleanComparison)'
+        default: 'master'
+      contact_variants:
+        description: 'Contact variants (comma list of face-contact, partial-overlap, ulp-shift, ulp-shift-few, mirror; empty: all five)'
+        default: 'ulp-shift,ulp-shift-few,mirror'
+      contact_count:
+        description: 'Pairs per contact variant (a prefix of thingi-pairs/contact_pairs.csv under max_tris)'
+        default: '3'
+      self_count:
+        description: 'Thingi10K self-unions (the first N models of clean_models.csv in the seeded order; 0: none)'
+        default: '0'
+      pairs_count:
+        description: 'Thingi10K pairs (a prefix of thingi-pairs/pairs.csv; 0: none)'
+        default: '0'
+      max_tris:
+        description: 'Only models with at most this many triangles'
+        default: '20000'
+      timeout_s:
+        description: 'Timeout per case in seconds (all three operations and the certificate)'
+        default: '900'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  certify:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.library_ref }}
+          path: lib
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark tool
+        run: |
+          dotnet build lib/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release
+          cp -r lib/benchmarks/BooleanComparison/bin/Release/net10.0 frozen
+          git -C lib rev-parse HEAD > lib_sha.txt
+          nproc >> lib_sha.txt
+      - name: Cases and models (fetched from huggingface, outside the repository, never committed)
+        env:
+          SELF: ${{ inputs.self_count }}
+          PAIRS: ${{ inputs.pairs_count }}
+          CONTACT: ${{ inputs.contact_count }}
+          VARIANTS: ${{ inputs.contact_variants }}
+          MAX_TRIS: ${{ inputs.max_tris }}
+        run: |
+          S=scripts/benchmarks/BooleanComparison/data/certify_thingi.py
+          python3 $S plan cases.jsonl --self "$SELF" --pairs "$PAIRS" --contact "$CONTACT" --max-tris "$MAX_TRIS" --variants "$VARIANTS"
+          python3 $S fetch data cases.jsonl
+      - name: Certify each case (union, intersection, difference)
+        env:
+          TIMEOUT: ${{ inputs.timeout_s }}
+        run: |
+          python3 scripts/benchmarks/BooleanComparison/data/certify_thingi.py run cases.jsonl data rows.jsonl --timeout "$TIMEOUT" --tool frozen/BooleanComparison.dll
+      - name: Report
+        if: always()
+        run: |
+          set -o pipefail
+          python3 scripts/benchmarks/BooleanComparison/data/certify_thingi.py summary rows.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: certify-thingi
+          path: |
+            rows.jsonl
+            report.md
+            lib_sha.txt

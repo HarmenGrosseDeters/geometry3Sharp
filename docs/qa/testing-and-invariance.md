@@ -288,6 +288,16 @@ not depend on the implementer's own tests. Order of priority:
    and allow-list target names an existing symbol, the severities by Roslyn's own reading of `.editorconfig`, and
    that the library project runs the analyzers. Not covered: `Task` / `Thread`, and a new loop inside an allowed
    member.
+
+   Also a machine check, in the whole library and not only the exact files: G3E0005 (#2237,
+   `LongKeyHashAnalyzer`) reports a `Dictionary`, `HashSet` or `ConcurrentDictionary` with a `long` / `ulong` key and no
+   `IEqualityComparer` (also the capacity and copy constructors, and initializers). The default hash of a long is `lo ^ hi`,
+   so pair keys `(u << 32) | v` of close ids fall into a few buckets (the 2D mesher spent 20 of 22 s in such chains, #2178).
+   The fix is `EdgeKeyComparer.Instance` (`PairKeys.Comparer` in the 2D mesher), which does not change any output: the
+   enumeration order of a Dictionary or HashSet does not depend on the hash. A key that is not a pair key (a counter, a bit
+   set, the bits of a double) carries `[LongKeyDefaultHash("reason")]` on the member or type; the reason is required.
+   `.editorconfig` sets the rule to error for the library directories (a test checks the list); tests, benchmarks and tools
+   are not covered. LINQ (`ToHashSet`, `ToDictionary`, `GroupBy`, `Distinct`) is not covered.
 4. **Acceptance against references**: for spec-driven work, an oracle by definition, a differential against other libraries, and a golden
    master of accepted results ([strategy](../design/ACCEPTANCE_STRATEGY.md)).
 5. **Quality ratchet in CI**: a small fixed benchmark subset with stored metrics (JSON: clean results, max

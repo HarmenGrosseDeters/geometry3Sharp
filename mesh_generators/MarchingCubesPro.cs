@@ -107,8 +107,8 @@ namespace gs
             GridBounds = new AxisAlignedBox3i(Vector3i.Zero, CellDimensions);
 
             corner_values_grid = new DenseGrid3f(nx+1, ny+1, nz+1, float.MaxValue);
-            edge_vertices = new Dictionary<long, int>();
-            corner_values = new Dictionary<long, double>();
+            edge_vertices = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+            corner_values = new Dictionary<long, double>(EdgeKeyComparer.Instance);
 
             if (ParallelCompute) {
                 generate_parallel();
@@ -141,8 +141,8 @@ namespace gs
             if (LastGridBounds != GridBounds || corner_values_grid == null ||
                 corner_values_grid.ni != nx + 2 || corner_values_grid.nj != ny + 2 || corner_values_grid.nk != nz + 2) {
                 corner_values_grid = new DenseGrid3f(nx + 2, ny + 2, nz + 2, float.MaxValue);
-                edge_vertices = new Dictionary<long, int>();
-                corner_values = new Dictionary<long, double>();
+                edge_vertices = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+                corner_values = new Dictionary<long, double>(EdgeKeyComparer.Instance);
                 done_cells = new DenseGrid3i(nx + 1, ny + 1, nz + 1, 0);
             } else {
                 edge_vertices.Clear();
@@ -282,7 +282,7 @@ namespace gs
         // Hash table for edge vertices
         //
 
-        Dictionary<long, int> edge_vertices = new Dictionary<long, int>();
+        Dictionary<long, int> edge_vertices = new Dictionary<long, int>(EdgeKeyComparer.Instance);
         SpinLock edge_vertices_lock = new SpinLock();
 
         int edge_vertex_id(ref Vector3i idx1, ref Vector3i idx2, double f1, double f2, SlabLog log = null)
@@ -353,7 +353,7 @@ namespace gs
         // vertex, else three indices of a triangle
         sealed class SlabLog
         {
-            public readonly Dictionary<long, int> Local = new Dictionary<long, int>();
+            public readonly Dictionary<long, int> Local = new Dictionary<long, int>(EdgeKeyComparer.Instance);
             public readonly List<long> Hashes = new List<long>();
             public readonly List<Vector3d> Positions = new List<Vector3d>();
             public readonly List<int> Ops = new List<int>();
@@ -393,7 +393,7 @@ namespace gs
         // sense if we are evaluating entire grid, way too slow.
         //
 
-        Dictionary<long, double> corner_values = new Dictionary<long, double>();
+        Dictionary<long, double> corner_values = new Dictionary<long, double>(EdgeKeyComparer.Instance);
         SpinLock corner_values_lock = new SpinLock();
 
         double corner_value(ref Vector3i idx)

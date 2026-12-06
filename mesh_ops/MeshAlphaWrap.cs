@@ -1904,7 +1904,7 @@ namespace gs
             outCells.Clear(); outFacets.Clear();
             // (a facet is reached from its inside and its outside cell, and a cell can be in the list twice: each facet
             // once, in the order first reached)
-            var seen = new HashSet<long>();
+            var seen = new HashSet<long>(EdgeKeyComparer.Instance);
             Action<int, int> add = (m, i) => {
                 if (seen.Add(4L * m + i) && poor_facet(m, i, sinMin)) { outCells.Add(m); outFacets.Add(i); }
             };

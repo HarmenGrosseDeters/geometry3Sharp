@@ -359,6 +359,33 @@ namespace geometry3Sharp.Tests
             return true;
         }
 
+        /// <summary>
+        /// The touching-cavity exemption of E1 (#2205): a closed, valid, self-intersection free component of negative volume that shares a
+        /// vertex position with its encloser (the largest component, as the partition's gate decides on the shells around a cavity) and lies
+        /// in it (its winding number at least 0.4 at every vertex: inside or on the boundary, which it touches). The extraction gives the
+        /// shared vertex as a contact; the exact partition is valid there. A position shared only with another cavity is not this contact.
+        /// REMOVE when #2205 decides otherwise.
+        /// </summary>
+        internal static bool TouchingCavity(DMesh3 comp, List<DMesh3> comps)
+        {
+            if (H.Volume(comp) >= 0) return false;
+            DMesh3 encloser = null;
+            double big = double.MinValue;
+            foreach (var c in comps) {
+                double v = H.Volume(c);
+                if (v > big) { big = v; encloser = c; }
+            }
+            if (encloser == null || ReferenceEquals(encloser, comp)) return false;
+            var positions = new HashSet<Vector3d>();
+            foreach (int v in encloser.VertexIndices())
+                positions.Add(encloser.GetVertex(v));
+            if (!comp.VertexIndices().Any(v => positions.Contains(comp.GetVertex(v)))) return false;
+            var tree = new DMeshAABBTree3(encloser, true);
+            foreach (int v in comp.VertexIndices())
+                if (tree.WindingNumber(comp.GetVertex(v)) < 0.4) return false;
+            return comp.IsClosed() && comp.CheckValidity(false, FailMode.ReturnOnly) && !MeshRepairMetrics.HasSelfIntersections(comp);
+        }
+
         static string CheckPartitionClean(ExactMeshPartition part, string label, ref int contactsOut)
         {
             if (part.Status != PartitionStatus.Success) return $"{label}: Compute() true with status {part.Status} (E1)";
@@ -373,26 +400,21 @@ namespace geometry3Sharp.Tests
                 if (!mat.IsClosed()) return $"{label} material {m}: not closed (E1)";
                 string reason = MeshRobustRepair.NotCleanReason(mat);
                 if (!string.IsNullOrEmpty(reason)) {
-                    // Two exact contacts are accepted, as in family D of ExactMeshPartitionCoupledRoundingTests: pinch contacts (every component alone is clean),
-                    // and a cavity of a few ulps (a tet that pokes into a box through the plane it lies on) whose surface touches the material's: the cavity is
-                    // a closed valid component of negative volume within the box of the largest component and below 1e-6 of its volume.
-                    // NotCleanReason can not call such a cavity nested, because its surface meets the outer one: EXEMPTION TO REMOVE when #2203 is fixed.
+                    // Two exact contacts are accepted (#2205, the owner's decision: exact contacts are valid output): pinch contacts, as in family D of
+                    // ExactMeshPartitionCoupledRoundingTests (every component alone is clean), and a cavity that touches its encloser at a vertex: a
+                    // closed, valid component of negative volume inside the largest component that shares a vertex position with another component.
+                    // A cavity that touches nothing gets no exemption: since #2203 the partition absorbs a sub-ulp one or refuses it.
                     var comps = MeshConnectedComponents.Separate(mat).ToList();
                     double big = comps.Max(c => H.Volume(c));
-                    DMesh3 bigComp = comps.First(c => H.Volume(c) == big);
-                    var bigTree = new DMeshAABBTree3(bigComp, true);
                     foreach (var comp in comps) {
                         double vol = H.Volume(comp);
                         string cr = MeshRobustRepair.NotCleanReason(comp, checkSelfIntersections: true);
                         if (vol < 0 && -vol <= 1e-6 * big) {
-                            // a closed, valid, self-intersection free sliver cavity that lies in the largest component: the winding number of that component is at least 0.4 at
-                            // EVERY vertex of the cavity (inside or on its boundary: the sliver touches the surface, so its vertices sit on it up to rounding; a sliver of a
-                            // gap outside the component, which a box test would pass, has winding 0), The part NotCleanReason can not judge is only the nesting.
-                            double minWind = double.MaxValue;
-                            foreach (int v in comp.VertexIndices()) minWind = Math.Min(minWind, bigTree.WindingNumber(comp.GetVertex(v)));
-                            bool inside = minWind >= 0.4;
-                            bool valid = comp.IsClosed() && comp.CheckValidity(false, FailMode.ReturnOnly) && !MeshRepairMetrics.HasSelfIntersections(comp);
-                            cr = inside && valid ? "" : (PinchContact(comp, comps.Where(c => !ReferenceEquals(c, comp)).ToList(), big, vol) ? "" : $"cavity {(inside ? "" : $"not in the largest component (min winding {minWind:F2}), ")}{(valid ? "" : "not closed, invalid or self-intersecting")}");
+                            var others = comps.Where(c => !ReferenceEquals(c, comp)).ToList();
+                            if (TouchingCavity(comp, comps))
+                                cr = "";
+                            else
+                                cr = PinchContact(comp, others, big, vol) ? "" : (string.IsNullOrEmpty(cr) ? "small negative component that is no pinch" : cr);
                         }
                         if (!string.IsNullOrEmpty(cr)) return $"{label} material {m}: NotCleanReason=\"{reason}\", component \"{cr}\" (E1)";
                     }
@@ -443,6 +465,39 @@ namespace geometry3Sharp.Tests
 
         // ------------------------------------------------------------------ nightly
 
+        // the touching-cavity exemption of the escalation fuzz on its own (PR tier): a box (the encloser, the largest component) with four
+        // negative tets inside it. Exempt only the one that shares a position with the box; not the one that shares none, nor the two that
+        // share a position only with each other
+        [Fact]
+        public void TouchingCavityExemption_OnlyForAContactWithTheEncloser()
+        {
+            // (three vertices per edge: the centre (3, 3, 6) of the top face is a vertex of the box)
+            DMesh3 box = new GridBox3Generator { Box = new Box3d(new Vector3d(3, 3, 3), new Vector3d(3, 3, 3)), EdgeVertices = 3 }.Generate().MakeDMesh();
+            DMesh3 Cavity(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+            {
+                var m = new DMesh3();
+                int ia = m.AppendVertex(a), ib = m.AppendVertex(b), ic = m.AppendVertex(c), id = m.AppendVertex(d);
+                m.AppendTriangle(ia, ic, ib); m.AppendTriangle(ia, ib, id); m.AppendTriangle(ib, ic, id); m.AppendTriangle(ic, ia, id);
+                if (H.Volume(m) > 0) m.ReverseOrientation();
+                return m;
+            }
+            DMesh3 atFace = Cavity(new Vector3d(3, 3, 6), new Vector3d(2.5, 2.5, 5), new Vector3d(3.5, 2.5, 5), new Vector3d(3, 3.5, 5));
+            Vector3d shared = new Vector3d(3, 3, 3);
+            DMesh3 first = Cavity(new Vector3d(2, 2, 2), shared, new Vector3d(2, 3, 2), new Vector3d(2, 2, 3));
+            DMesh3 second = Cavity(shared, new Vector3d(4, 3, 3), new Vector3d(3, 4, 3), new Vector3d(3, 3, 4));
+            DMesh3 free = Cavity(new Vector3d(4, 1, 1), new Vector3d(5, 1, 1), new Vector3d(4, 2, 1), new Vector3d(4, 1, 2));
+            Assert.Contains(box.VertexIndices(), v => box.GetVertex(v) == new Vector3d(3, 3, 6));
+            var comps = new List<DMesh3> { box, atFace, first, second, free };
+            Assert.True(TouchingCavity(atFace, comps), "a cavity whose apex is a vertex of the box's top face");
+            Assert.False(TouchingCavity(first, comps), "a cavity that touches only another cavity");
+            Assert.False(TouchingCavity(second, comps), "a cavity that touches only another cavity");
+            Assert.False(TouchingCavity(free, comps), "a cavity that touches nothing");
+            Assert.False(TouchingCavity(box, comps), "the encloser itself");
+            // a negative tet outside the box that shares the vertex (3, 3, 6) with it: not in the encloser
+            DMesh3 outside = Cavity(new Vector3d(3, 3, 6), new Vector3d(2.5, 2.5, 7), new Vector3d(3.5, 2.5, 7), new Vector3d(3, 3.5, 7));
+            Assert.False(TouchingCavity(outside, new List<DMesh3> { box, outside }), "a negative tet outside the box that touches it");
+        }
+
         // Nightly: the run is the check (rotating seeds, 400 scenes of 7 plain exact partitions each, about 25 s, above the 10 s of the PR tier)
         [Fact, Trait("Category", "Nightly")]
         public void Nightly_ToleranceBandBoolean_SeedsOfTheDay()
@@ -478,7 +533,7 @@ namespace geometry3Sharp.Tests
                 if (refused) refusedCount++;
                 if (r != "") failures.Add(r);
             }
-            output.WriteLine($"{total} scenes, {escalatedCount} escalated, {refusedCount} honest refusals, {contactCount} with a cavity or pinch contact, {wall.Elapsed.TotalSeconds:F0} s");
+            output.WriteLine($"{total} scenes, {escalatedCount} escalated, {refusedCount} honest refusals, {contactCount} with a pinch or touching-cavity contact, {wall.Elapsed.TotalSeconds:F0} s");
             Assert.True(failures.Count == 0, $"coupled escalation nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(10)));
         }
     }
