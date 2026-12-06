@@ -383,6 +383,12 @@ P:System.Collections.Generic.Queue`1.Enumerator.Current ; FIFO / LIFO container:
 P:System.Collections.Generic.Stack`1.Count ; FIFO / LIFO container: the order is that of the (sequential) calls
 
 // ---- stage 1: members of geometry3Sharp declared outside the scope (pinned declarations) ----
+F:g3.AxisAlignedBox2d.Min ; [body:5350c6700deedde2] a field: storage (ExactPlanarSimplify.ear_clip_indexed: the boxes of the polygon's points)
+F:g3.AxisAlignedBox2d.Max ; [body:0e5d766fe6fa4578] a field: storage
+M:g3.AxisAlignedBox2d.#ctor(g3.Vector2d,g3.Vector2d) ; [body:8e677dae6cca5f03] stores the two corners as given
+M:g3.LooseQuadtree2d.#ctor(System.Collections.Generic.IReadOnlyList{g3.AxisAlignedBox2d},System.Boolean) ; [assumed] an index of the points' boxes for ear_clip_indexed, built serially (parallelBuild false); its shape (cells from the boxes' extent) decides only which points a query visits, never which ear is chosen
+M:g3.LooseQuadtree2d.Remove(System.Int32) ; [assumed] unlinks one entry (a clipped point): later queries no longer visit it
+M:g3.LooseQuadtree2d.Traverse``1(``0@) ; [assumed] visits every box stored in a node whose bounds the visitor accepts (the bounds hold all boxes stored below it, also after removals), and stops at the first true: a superset of the boxes that meet the ear's box; the answer of ear_clip_indexed (is any point in the closed ear) does not depend on the order (the superset property is what ExactPlanarSimplifyEarClip*Tests check against the plain loop)
 F:g3.AxisAlignedBox3d.Min ; [body:f138936301d45395] a field: storage
 F:g3.AxisAlignedBox3d.Max ; [body:acbf4b62db4724ff] a field: storage
 F:g3.AxisAlignedBox3d.Empty ; [body:58ad66c5058a84e1] constant: the inverted box (Min = double.MaxValue, Max = double.MinValue), which Contain turns into the union
