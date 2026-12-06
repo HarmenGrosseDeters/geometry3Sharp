@@ -285,12 +285,13 @@ namespace geometry3Sharp.Tests
             int n = 41; var m = Grid(1, n, (x, y) => 0); int c = (n / 2) * n + n / 2;
             long limit = 2000; var g = new PolyhedralGeodesicDistance(m) { MaxWindows = limit };
             int valence = m.VertexIndices().Max(v => m.GetVtxEdgeCount(v));
-            Run(m, c); GC.Collect();                                    // warm up (JIT, statics)
+            var full = Run(m, c); GC.Collect();                         // warm up (JIT, statics)
             long before = GC.GetAllocatedBytesForCurrentThread();
             var st = g.Compute(new[] { c });
             long used = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, st);
-            Assert.True(g.Distance.All(double.IsNaN) && g.NearestSource.All(x => x == -1));
+            // the values that are final at the stop are kept (GEODESICS.md A.11), the others NaN
+            foreach (int v in m.VertexIndices()) Assert.True(double.IsNaN(g.Distance[v]) ? g.NearestSource[v] == -1 : g.Distance[v] == full.Distance[v], $"vertex {v}");
             Assert.True(g.Windows <= limit + 2 * valence, $"windows {g.Windows}");
             long bound = 128L * (limit + 2 * valence) + 89L * m.MaxVertexID + 40L * m.MaxVertexID + 96L * m.MaxEdgeID + (4L << 20);
             Assert.True(used <= bound, $"allocated {used} bytes, bound {bound}");

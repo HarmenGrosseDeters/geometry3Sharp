@@ -34,7 +34,9 @@ namespace g3
         /// parallel to the strip neither merge nor prune); with PartiallyReached the reached values are kept and <see cref="UnreachedVertices"/> counts the
         /// others. (3) Next to slivers (vertices closer than about 1e-5 of the extent, eg the grid-corner slivers of MarchingCubes, #1599) the windows can
         /// grow quickly where the pinned vertices are flat (a flat source ring of 1e-7: over 20 s at 32 x 32, #1825), and the run ends with WindowLimit at
-        /// the default budget. Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
+        /// the default budget. At WindowLimit, Distance keeps the values that are already final, with the guarantee of an Ok run (GEODESICS.md A.11;
+        /// measured: 75 to 96 % of the reached vertices at 10 to 90 % of the budget a grid needs), NaN elsewhere; on the thin strips of limit (2) almost
+        /// none (their windows' error bounds grow to the strip's length, #2208). Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
         /// (measured: 0.4 % at a vertex two 1e-7 edges from the source of a MarchingCubes torus, #1850). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
@@ -54,12 +56,12 @@ namespace g3
         public DMesh3 Mesh { get; private set; }
         /// <summary> no window is created beyond this distance; vertices farther away stay NaN. NaN or negative throws in Compute; 0 computes the sources only </summary>
         public double MaxDistance = double.PositiveInfinity;
-        /// <summary> the limit on the windows created; 0 means 64 x the vertex count. Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit and NaN arrays </summary>
+        /// <summary> the limit on the windows created; 0 means 64 x the vertex count. Checked between steps, so Windows can end up above it by the windows of one step. Passing it ends Compute with WindowLimit; Distance then keeps the values that are final (GEODESICS.md A.11), NaN elsewhere </summary>
         public long MaxWindows = 0;
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
-        /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, and every vertex unless Status is Ok or PartiallyReached </summary>
+        /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex whose value is not yet final (GEODESICS.md A.11) </summary>
         public double[] Distance { get; private set; }
         /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN </summary>
         public int[] NearestSource { get; private set; }
@@ -161,6 +163,7 @@ namespace g3
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0;
+            StopKey = StopMaxXi = double.NaN; ReachedAtStop = XiAtStop = null;
             try {
                 Status = Run(sourceVertices);
             } finally {
@@ -205,7 +208,7 @@ namespace g3
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); elen[e] = Len(ev.a, ev.b); }
             foreach (int e in Mesh.EdgeIndices()) { Index2i ev = Mesh.GetEdgeV(e); bool vanished = elen[e] == 0 && (vx[ev.a] != vx[ev.b] || vy[ev.a] != vy[ev.b] || vz[ev.a] != vz[ev.b]); if (vanished || (elen[e] > 0 && elen[e] < DisparityLimit)) return PolyhedralGeodesicStatus.DegenerateTriangles; }     // edge lengths more than 2^200 apart
             vrec = new VRec[n];
-            dist = new double[n]; xiV = new double[n]; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
+            dist = new double[n]; xiV = new double[n]; xiSeen = 0; emitted = new double[n]; root = new int[n]; kind = new byte[n]; vpos = new int[n];
             for (int v = 0; v < n; ++v) { dist[v] = emitted[v] = double.PositiveInfinity; root[v] = -1; vpos[v] = -1; }
             var oracle = new ExactMeshGeodesicDistance(Mesh);
             flat = new bool[n];
@@ -255,7 +258,7 @@ namespace g3
             foreach (int s in src) { kind[s] = 1; root[s] = s; dist[s] = 0; vrec[s].Kind = 1; Push(~s, 0); }
             long pops = 0;
             while (hn > 0) {
-                if (Windows > maxWindows) return PolyhedralGeodesicStatus.WindowLimit;
+                if (Windows > maxWindows) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
                 if ((++pops & 1023) == 0 && CancelRequested != null && CancelRequested()) return PolyhedralGeodesicStatus.Cancelled;
                 int id = PopMin();
                 if (id < 0) { int v = ~id; if (dist[v] < emitted[v]) Emit(v); continue; }
@@ -265,7 +268,7 @@ namespace g3
                 Propagate(id, side);
             }
             // (only after a complete run: the early returns above, WindowLimit and Cancelled, leave dead windows linked, which
-            // nothing reads, as those statuses give no distances and TracePath needs Ok)
+            // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
             for (int v = 0; v < n; ++v)
                 if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
@@ -283,6 +286,38 @@ namespace g3
             }
             return PolyhedralGeodesicStatus.Ok;
         }
+
+        // the largest xi any vertex was given in this run (A.11: a vertex's covering xi stays a bound of its distance after a lower value with a smaller xi replaces it)
+        double xiSeen;
+
+        // At WindowLimit: keep the distances that are final (GEODESICS.md A.11). K is the smallest key in the heap (a stale key of a cut or dead
+        // window is lower than its window's, which only keeps fewer), X the largest xi of a window or ever given to a vertex. A vertex whose
+        // dist + xiV + X lies below K, by the rounding factor of the keys, has the two-sided guarantee of an Ok run: R bounds it from below,
+        // and coverage C has reached it, since the pending item where C would stop has a key of at most d(v) + X (+ its rounding) < K.
+        void KeepFinalAtStop(int n)
+        {
+            double K = hkey[0], X = 0;      // (the heap is not empty: the run stops between steps of the loop while (hn > 0))
+            for (int i = 0; i < wcount; ++i) X = Math.Max(X, W(i).Xi);
+            X = Math.Max(X, xiSeen);
+            if (RecordStopState) { StopKey = Up(K); StopMaxXi = Up(X); ReachedAtStop = new double[n]; XiAtStop = new double[n]; }
+            for (int v = 0; v < n; ++v) {
+                bool reached = Mesh.IsVertex(v) && dist[v] < double.PositiveInfinity;
+                // (beyond MaxDistance C does not hold, and a piece of a window cut by the trims can enter the heap with a key above it)
+                if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; }
+                if (reached && dist[v] <= maxDistU && IsFinalAtStop(dist[v], xiV[v], X, K)) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+            }
+        }
+        /// <summary> for the tests, with RecordStopState after WindowLimit (else NaN or null): the stop's K and X and every reached vertex's distance and xi, final or not (all scaled back like Distance) </summary>
+        internal bool RecordStopState { get; set; }
+        internal double StopKey { get; private set; }
+        internal double StopMaxXi { get; private set; }
+        internal double[] ReachedAtStop { get; private set; }
+        internal double[] XiAtStop { get; private set; }
+
+        // the keep test of A.11: (d + xi + X) (1 + 8 Eps) < K. A key is the computed minimum of sigma + |x - S|, at most 4 Eps above the exact one
+        // (sigma, the length >= 0), and the computed sum d + xi + X is at most 2 Eps below the exact one; the factor's product rounds by 1 Eps
+        internal static bool IsFinalAtStop(double d, double xi, double X, double K) => (d + xi + X) * KeepFactor < K;
+        internal const double KeepFactor = 1 + 8 * Eps;
 
         // ------------------------------------------------------------------ geometry
 
@@ -373,7 +408,7 @@ namespace g3
         {
             if (d < dist[v] || (d == dist[v] && rootSource >= 0 && rootSource < root[v])) {
                 bool lower = d < dist[v];
-                dist[v] = d; root[v] = rootSource; xiV[v] = xi;
+                dist[v] = d; root[v] = rootSource; xiV[v] = xi; if (xi > xiSeen) xiSeen = xi;
                 ref VRec vr = ref vrec[v]; vr.Kind = how; vr.E = e; vr.Side = side; vr.Org = origin; vr.X = ox; vr.Y = oy;
                 if (lower && kind[v] == 1 && d <= maxDistU) Push(~v, d);
             }
