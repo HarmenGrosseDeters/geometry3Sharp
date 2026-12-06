@@ -106,8 +106,8 @@ namespace geometry3Sharp.Tests
             var top = new int[n];
             for (int i = 0; i < n; i++) {
                 double a = Math.PI * i / k, r = (i % 2 == 0) ? 3 : 0.6;
-                bot[i] = m.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), 0));
-                top[i] = m.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), 6));
+                bot[i] = m.AppendVertex(new Vector3d(r * g3.CoreMathPort.CoreMath.Cos(a), r * g3.CoreMathPort.CoreMath.Sin(a), 0));
+                top[i] = m.AppendVertex(new Vector3d(r * g3.CoreMathPort.CoreMath.Cos(a), r * g3.CoreMathPort.CoreMath.Sin(a), 6));
             }
             int cb = m.AppendVertex(new Vector3d(0, 0, 0)), ct = m.AppendVertex(new Vector3d(0, 0, 6));
             for (int i = 0; i < n; i++) {

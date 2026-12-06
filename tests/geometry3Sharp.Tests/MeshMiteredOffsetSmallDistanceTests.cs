@@ -25,7 +25,8 @@ namespace geometry3Sharp.Tests
             return g.MakeDMesh();
         }
 
-        // a k-pointed star prism: rOut the tips, rIn the notches, h the height (the tips' edges are acute)
+        // a k-pointed star prism: rOut the tips, rIn the notches, h the height (the tips' edges are acute). CoreMath (correctly rounded) instead of
+        // Math.Cos / Sin, whose last bit differs between the libm of Linux, Windows and .NET Framework: the pinned hashes need the same input everywhere
         static DMesh3 Star(int k, double rIn, double rOut, double h)
         {
             var m = new DMesh3();
@@ -34,8 +35,8 @@ namespace geometry3Sharp.Tests
             var top = new int[n];
             for (int i = 0; i < n; i++) {
                 double a = Math.PI * i / k, r = (i % 2 == 0) ? rOut : rIn;
-                bot[i] = m.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), 0));
-                top[i] = m.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), h));
+                bot[i] = m.AppendVertex(new Vector3d(r * g3.CoreMathPort.CoreMath.Cos(a), r * g3.CoreMathPort.CoreMath.Sin(a), 0));
+                top[i] = m.AppendVertex(new Vector3d(r * g3.CoreMathPort.CoreMath.Cos(a), r * g3.CoreMathPort.CoreMath.Sin(a), h));
             }
             int cb = m.AppendVertex(new Vector3d(0, 0, 0)), ct = m.AppendVertex(new Vector3d(0, 0, h));
             for (int i = 0; i < n; i++) {
