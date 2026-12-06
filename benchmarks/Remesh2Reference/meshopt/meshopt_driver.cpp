@@ -4,6 +4,8 @@
 // is copied here. Positions are float (the library's input type): the double coordinates of the input are rounded to float first.
 //
 // Usage: meshopt_driver in.obj out.obj <simplify|sloppy> <fraction of the input's triangles>
+//        meshopt_driver in.obj out.obj error <absolute error>   meshopt_simplify with no count target: as far as the error allows
+//        (the error limit of the library is relative to the mesh extent, meshopt_simplifyScale; the absolute value is divided by it)
 // Prints one JSON line: tool, mode, ms (the call alone), triangles, error (the library's result_error, relative to the mesh extent).
 #include "meshoptimizer.h"
 
@@ -56,6 +58,13 @@ int main(int argc, char** argv) {
     size_t vertexCount = pos.size() / 3;
     size_t target = (size_t)(fraction * (double)idx.size() / 3.0 + 0.5) * 3;
     if (target < 12) target = 12;
+    float targetError = 1.0f;
+    if (mode == "error") {
+        // the error-bounded mode: fraction is the absolute error; the library's limit is relative to the extent of the mesh
+        float scale = meshopt_simplifyScale(pos.data(), vertexCount, sizeof(float) * 3);
+        targetError = scale > 0 ? (float)(fraction / (double)scale) : 1.0f;
+        target = 0;
+    }
     std::vector<unsigned int> out(idx.size());
     float resultError = 0;
     auto t0 = std::chrono::steady_clock::now();
@@ -63,7 +72,7 @@ int main(int argc, char** argv) {
     if (mode == "sloppy")
         n = meshopt_simplifySloppy(out.data(), idx.data(), idx.size(), pos.data(), vertexCount, sizeof(float) * 3, target, 1.0f, &resultError);
     else
-        n = meshopt_simplify(out.data(), idx.data(), idx.size(), pos.data(), vertexCount, sizeof(float) * 3, target, 1.0f, 0, &resultError);
+        n = meshopt_simplify(out.data(), idx.data(), idx.size(), pos.data(), vertexCount, sizeof(float) * 3, target, targetError, 0, &resultError);
     auto t1 = std::chrono::steady_clock::now();
     double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
     out.resize(n);

@@ -22,10 +22,15 @@ Per mesh, one process at a time (time is a result):
   smoothing 0.5, projection onto the input, boundary loops and 30 degree creases kept), PMP `uniform_remeshing` (10 iterations, projection on, no feature
   preservation: a difference of the settings, not of the oracle).
 
+Matched modes (second run): meshoptimizer `simplify_error` (no count target; the error limit is the larger of the two certified Hausdorff bounds of our
+default result at that share, times the box diagonal, divided by `meshopt_simplifyScale`), so the table compares triangle counts at about the same
+distance; PMP `uniform_matched` (the edge length that gives the input's triangle count at 1 x and the triangle count of our default result at 2 x, from
+the surface area, equilateral triangles).
+
 Every output is evaluated by `Remesh2Reference.dll evaluate` against the input: triangles (and relative to the target), `MeshRobustRepair.NotCleanReasons`
 (clean), self-intersecting pairs (input / output), minimum angle and p01, triangles below 0.5 or above 170 degrees, certified one-sided Hausdorff upper
 bounds both ways (`MeshHausdorffDistance`, tolerance 0.001 of the box diagonal), F-scores at 0.1 % and 0.5 %, genus. Times: ours in process (median of
-two runs after a warm-up run; one run for `si` and `safe`), the references the call alone (no I/O).
+two runs after a warm-up run; one run for `si` and `safe`; tiered JIT off, because every call is a fresh process: with it the same operation was 2 to 5 x slower than in the baseline benchmark, which runs 100 cases in one process), the references the call alone (no I/O).
 
 Notes: meshoptimizer takes `float` positions (the input is rounded to `float` for it, an advantage and a source of error that is its own); PMP needs a
 manifold triangle mesh (the 20 meshes are closed and manifold). The `si` and `safe` variants are not a fair speed comparison with tools that do not check
