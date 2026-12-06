@@ -93,45 +93,76 @@ namespace g3
         }
 
         /// <summary>
-        /// Computes the exact Delaunay retriangulation of the star polygon of made vertex <paramref name="p"/> without
-        /// modifying the triangulation, passes the <c>m = deg - 2</c> replacement triangles to <paramref name="accept"/>,
-        /// and commits the deletion only if <paramref name="accept"/> returns <c>true</c>.
-        /// <para>Arguments passed to <paramref name="accept"/>:
-        /// <c>tV</c> (<c>3*m</c> CCW vertex ids), <c>tH</c> (<c>3*m</c> local twin half-edges; <c>&lt; 0</c> encodes
-        /// polygon boundary edge <c>b = -tH[e] - 1</c>), <c>outer</c> (outside half-edge per boundary edge),
-        /// <c>outerSeg</c> (constraint id per boundary edge), <c>m</c> (triangle count), <c>tag</c> (star tag).</para>
+        /// The buffers of <see cref="PrepareDeletion"/> and <see cref="CommitDeletion"/> (one per thread: the preparation writes only
+        /// these). After a preparation: <see cref="M"/> replacement triangles in <see cref="TV"/> / <see cref="TH"/> (3 * M entries
+        /// each), <see cref="Degree"/> = M + 2 boundary edges in <see cref="Outer"/> / <see cref="OuterSeg"/> / <see cref="Ring"/>
         /// </summary>
-        internal bool DeleteVertexIf(int p, Func<int[], int[], int[], int[], int, int, bool> accept, int maxDegree = int.MaxValue)
+        internal sealed class DeletionScratch
+        {
+            internal readonly List<int> Tris = new List<int>(16), Ring = new List<int>(16);
+            internal int[] Outer = new int[16], OuterSeg = new int[16], TV = new int[48], TH = new int[48];
+            internal int[] Next = new int[16], Prev = new int[16], EdgeRef = new int[16];
+            /// <summary> the replacement triangles </summary>
+            internal int M;
+            /// <summary> the star's triangle count (the polygon's boundary edges) </summary>
+            internal int Degree => M + 2;
+            /// <summary> the tag of the star's triangles </summary>
+            internal int Tag;
+
+            /// <summary> room for n boundary edges (keeps the entries) </summary>
+            internal void Edges(int n)
+            {
+                if (Outer.Length >= n) return;
+                int c = Math.Max(n, 2 * Outer.Length);
+                Array.Resize(ref Outer, c); Array.Resize(ref OuterSeg, c); Array.Resize(ref Next, c); Array.Resize(ref Prev, c); Array.Resize(ref EdgeRef, c);
+            }
+
+            /// <summary> room for the replacement triangles of a star of deg triangles </summary>
+            internal void Triangles(int deg)
+            {
+                if (TV.Length >= 3 * (deg - 2)) return;
+                int c = Math.Max(3 * (deg - 2), 2 * TV.Length);
+                TV = new int[c]; TH = new int[c];
+            }
+        }
+
+        readonly DeletionScratch ownDeletionScratch = new DeletionScratch();
+
+        /// <summary>
+        /// Computes the exact Delaunay retriangulation of the star polygon of made vertex <paramref name="p"/> without
+        /// modifying the triangulation or any field of this kernel (so threads with their own <paramref name="s"/> may prepare at the
+        /// same time on an unchanged triangulation); false when the vertex cannot be deleted (a constraint at it, a ghost
+        /// triangle, mixed tags, degree below 3 or above <paramref name="maxDegree"/>, or no ear).
+        /// </summary>
+        internal bool PrepareDeletion(int p, int maxDegree, DeletionScratch s)
         {
             if (leaving == null || p == N || p < 0 || p >= VertexCount || leaving[p] < 0) return false;
             if (p < N) return false;
-            var tris = new List<int>(16);
-            var ring = new List<int>(16);
-            var outerList = new List<int>(16);
-            var outerSegList = new List<int>(16);
+            var tris = s.Tris; tris.Clear();
+            var ring = s.Ring; ring.Clear();
             int tag = Tag[leaving[p] / 3];
+            s.Tag = tag;
+            int deg = 0;
             foreach (int e in Star(p)) {
                 int t = e / 3;
                 if (Seg[e] >= 0 || Seg[Prev(e)] >= 0 || IsGhost(t) || Tag[t] != tag) return false;
+                if (deg + 1 > maxDegree) return false;
+                s.Edges(deg + 1);
                 tris.Add(t);
                 ring.Add(V[Next(e)]);
-                outerList.Add(H[Next(e)]);
-                outerSegList.Add(Seg[Next(e)]);
-                if (ring.Count > maxDegree) return false;
+                s.Outer[deg] = H[Next(e)];
+                s.OuterSeg[deg] = Seg[Next(e)];
+                ++deg;
             }
-            int deg = ring.Count;
             if (deg < 3) return false;
 
             int m = deg - 2;
-            var tV = new int[3 * m];
-            var tH = new int[3 * m];
-            var outer = outerList.ToArray();
-            var outerSeg = outerSegList.ToArray();
+            s.M = m;
+            s.Triangles(deg);
+            var tV = s.TV; var tH = s.TH;
+            var next = s.Next; var prev = s.Prev; var edgeRef = s.EdgeRef;
 
             // Ear-clip ring[0..deg-1] into m local triangles (exact orientations, deterministic from start of Star(p))
-            var next = new int[deg];
-            var prev = new int[deg];
-            var edgeRef = new int[deg];
             for (int i = 0; i < deg; ++i) {
                 next[i] = (i + 1) % deg;
                 prev[i] = (i + deg - 1) % deg;
@@ -194,9 +225,17 @@ namespace g3
                     flipped = true;
                 }
             } while (flipped);
+            return true;
+        }
 
-            if (!accept(tV, tH, outer, outerSeg, m, tag)) return false;
-
+        /// <summary>
+        /// Writes the pocket <see cref="PrepareDeletion"/> computed for <paramref name="p"/> into the star's triangle slots and
+        /// releases the two that are left over (the triangulation must be unchanged since the preparation)
+        /// </summary>
+        internal void CommitDeletion(int p, DeletionScratch s)
+        {
+            var tris = s.Tris; var tV = s.TV; var tH = s.TH; var outer = s.Outer; var outerSeg = s.OuterSeg;
+            int m = s.M, deg = m + 2, tag = s.Tag;
             // Commit the verified pocket directly into tris[0..m-1] and release tris[m..m+1]
             for (int i = 0; i < m; ++i)
                 MakeTriangle(tris[i], tV[3 * i], tV[3 * i + 1], tV[3 * i + 2], tag);
@@ -224,6 +263,24 @@ namespace g3
             int f1s = tris[deg - 2], f2s = tris[deg - 1];
             ReleaseSlot(Math.Max(f1s, f2s));
             ReleaseSlot(Math.Min(f1s, f2s));
+        }
+
+        /// <summary>
+        /// Computes the exact Delaunay retriangulation of the star polygon of made vertex <paramref name="p"/> without
+        /// modifying the triangulation, passes the replacement triangles to <paramref name="accept"/>,
+        /// and commits the deletion only if <paramref name="accept"/> returns <c>true</c>.
+        /// <para>Arguments passed to <paramref name="accept"/>:
+        /// <c>tV</c> (<c>3*m</c> CCW vertex ids), <c>tH</c> (<c>3*m</c> local twin half-edges; <c>&lt; 0</c> encodes
+        /// polygon boundary edge <c>b = -tH[e] - 1</c>), <c>outer</c> (outside half-edge per boundary edge, <c>m + 2</c> entries
+        /// of an array that may be longer), <c>outerSeg</c> (constraint id per boundary edge), <c>m</c> (triangle count), <c>tag</c>
+        /// (star tag). The arrays are buffers of the kernel: valid only during the call.</para>
+        /// </summary>
+        internal bool DeleteVertexIf(int p, Func<int[], int[], int[], int[], int, int, bool> accept, int maxDegree = int.MaxValue)
+        {
+            var s = ownDeletionScratch;
+            if (!PrepareDeletion(p, maxDegree, s)) return false;
+            if (!accept(s.TV, s.TH, s.Outer, s.OuterSeg, s.M, s.Tag)) return false;
+            CommitDeletion(p, s);
             return true;
         }
 
