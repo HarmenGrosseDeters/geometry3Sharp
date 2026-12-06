@@ -208,9 +208,9 @@ namespace geometry3Sharp.Tests
             Assert.True(lin.IntersectingPairs >= 0, $"{label}: IntersectingPairs negative ({lin.IntersectingPairs})");
             Assert.True(lin.IntersectingPairs <= leg.IntersectingPairs,
                 $"{label}: linear IntersectingPairs={lin.IntersectingPairs} > legacy={leg.IntersectingPairs}");
+            Assert.Equal(MeshHash(leg.Result), MeshHash(lin.Result));
             if (expectActive && lin.Arrangement != null)
                 Assert.True(lin.Arrangement.HasActiveCoplanarPlanes, $"{label}: expected active Stage 5 coplanar plane");
-            Assert.Equal(MeshHash(leg.Result), MeshHash(lin.Result));
 
             if (okLin && lin.Result != null && !allowOpen && lin.Result.TriangleCount > 0) {
                 string reasonLeg = MeshRobustRepair.NotCleanReason(leg.Result) ?? "";

@@ -475,6 +475,10 @@ static class Program
                 anyMismatch = true;
         }
 
-        return anyMismatch ? 1 : 0;
+        if (anyMismatch) {
+            Console.Error.WriteLine("Error: hash mismatch detected between legacy and Stage 5.");
+            return 1;
+        }
+        return 0;
     }
 }

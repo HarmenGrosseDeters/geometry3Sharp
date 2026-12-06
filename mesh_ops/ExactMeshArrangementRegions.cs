@@ -616,14 +616,40 @@ namespace g3
         int smallProxyPairsExpanded;
         internal int SmallProxyPairsExpanded { get { return UsedLinearCoplanarPairs ? smallProxyPairsExpanded : 0; } }
         int stage5EntriesCertified;
+        /// <summary>
+        /// Number of (mesh, plane) entries submitted to Theorem E1 certification in Step 4a.
+        /// Intentionally stays set after a <c>return false</c> legacy fallback (cleared only on the next
+        /// <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
         internal int Stage5EntriesCertified { get { return stage5EntriesCertified; } }
         int stage5IndicesBuilt;
+        /// <summary>
+        /// Number of certified entries for which Step 4b lazily built a <see cref="CoplanarRegionIndex"/>.
+        /// Intentionally stays set after a <c>return false</c> legacy fallback (cleared only on the next
+        /// <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
         internal int Stage5IndicesBuilt { get { return stage5IndicesBuilt; } }
         int stage5MeshesSkippedIsolated;
+        /// <summary>
+        /// Number of small isolated meshes skipped in Step 2 by the multi-mesh broad-phase pre-filter.
+        /// Intentionally stays set after a <c>return false</c> legacy fallback (for example,
+        /// <c>DisjointSheets1024</c> relies on observing this counter when every mesh skips and Stage 5
+        /// falls back to legacy; cleared only on the next <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
         internal int Stage5MeshesSkippedIsolated { get { return stage5MeshesSkippedIsolated; } }
         int stage5SingleMeshPlanesSkipped;
+        /// <summary>
+        /// Number of single-mesh candidate planes skipped in Step 4a (large non-fan planes or small outer
+        /// faces whose bounding box hits no other mesh). Intentionally stays set after a <c>return false</c>
+        /// legacy fallback (cleared only on the next <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
         internal int Stage5SingleMeshPlanesSkipped { get { return stage5SingleMeshPlanesSkipped; } }
         int stage5LocalizedPlanesSkipped;
+        /// <summary>
+        /// Number of 2-mesh candidate planes skipped in Step 4a by the localized non-fan overlap heuristic.
+        /// Intentionally stays set after a <c>return false</c> legacy fallback (cleared only on the next
+        /// <c>Compute()</c> via <c>reset_stage5_diagnostics()</c>).
+        /// </summary>
         internal int Stage5LocalizedPlanesSkipped { get { return stage5LocalizedPlanesSkipped; } }
         /// <summary>Test hook: forces the first lazy CoplanarRegionIndex.TryBuild to fail (return null), exercising the legacy fallback.</summary>
         internal bool ForceLazyIndexFailureForTests;
