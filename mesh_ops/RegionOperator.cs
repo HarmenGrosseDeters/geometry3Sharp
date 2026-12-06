@@ -95,36 +95,58 @@ namespace g3
         // internal edge in the submesh (which presumably we were remeshing anyway, so changes are ok).
         public void RepairPossibleNonManifoldEdges()
         {
+            RepairPossibleNonManifoldEdges(Region, cur_base_tris);
+        }
+
+        internal static void RepairPossibleNonManifoldEdges(DSubmesh3 region, int[] curBaseTris)
+        {
             // [TODO] do we need to repeat this more than once? I don't think so...
 
-            // repair submesh
-            int NE = Region.SubMesh.MaxEdgeID;
+            // repair submesh: an internal edge between two boundary vertices of SubMesh can only
+            // collide with BaseMesh during ReinsertSubmesh if both endpoints weld to BaseBorderV
+            // vertices and the base edge has at least one incident triangle outside curBaseTris
+            // (edges belonging solely to curBaseTris are removed before reinsertion).
+            DMesh3 sub = region.SubMesh;
+            DMesh3 baseMesh = region.BaseMesh;
+            IndexHashSet borderV = region.BaseBorderV;
+            int NE = sub.MaxEdgeID;
             List<int> split_edges = new List<int>();
+            HashSet<int> cur_region_tris = null;
             for (int eid = 0; eid < NE; ++eid) {
-                if (Region.SubMesh.IsEdge(eid) == false)
+                if (sub.IsEdge(eid) == false)
                     continue;
-                if (Region.SubMesh.IsBoundaryEdge(eid))
+                if (sub.IsBoundaryEdge(eid))
                     continue;
-                Index2i edgev = Region.SubMesh.GetEdgeV(eid);
-                if (Region.SubMesh.IsBoundaryVertex(edgev.a) && Region.SubMesh.IsBoundaryVertex(edgev.b)) {
+                Index2i edgev = sub.GetEdgeV(eid);
+                if (sub.IsBoundaryVertex(edgev.a) && sub.IsBoundaryVertex(edgev.b)) {
                     // ok, we have an internal edge where both verts are on the boundary
-                    // now check if it is an edge in the base mesh
-                    int base_a = Region.MapVertexToBaseMesh(edgev.a);
-                    int base_b = Region.MapVertexToBaseMesh(edgev.b);
+                    // now check if it would collide with an edge that remains in the base mesh
+                    int base_a = region.MapVertexToBaseMesh(edgev.a);
+                    int base_b = region.MapVertexToBaseMesh(edgev.b);
                     if (base_a != DMesh3.InvalidID && base_b != DMesh3.InvalidID) {
-                        // both vertices in base mesh...right?
-                        Debug.Assert(Region.BaseMesh.IsVertex(base_a) && Region.BaseMesh.IsVertex(base_b));
-                        int base_eid = Region.BaseMesh.FindEdge(base_a, base_b);
-                        if (base_eid != DMesh3.InvalidID)
-                            split_edges.Add(eid);
+                        if (borderV != null && (!borderV[base_a] || !borderV[base_b]))
+                            continue;
+                        if (!baseMesh.IsVertex(base_a) || !baseMesh.IsVertex(base_b))
+                            continue;
+                        int base_eid = baseMesh.FindEdge(base_a, base_b);
+                        if (base_eid != DMesh3.InvalidID) {
+                            if (cur_region_tris == null && curBaseTris != null && curBaseTris.Length > 0)
+                                cur_region_tris = new HashSet<int>(curBaseTris);
+                            Index2i et = baseMesh.GetEdgeT(base_eid);
+                            bool has_external_tri =
+                                (et.a != DMesh3.InvalidID && (cur_region_tris == null || !cur_region_tris.Contains(et.a))) ||
+                                (et.b != DMesh3.InvalidID && (cur_region_tris == null || !cur_region_tris.Contains(et.b)));
+                            if (has_external_tri)
+                                split_edges.Add(eid);
+                        }
                     }
                 }
             }
 
-            // split any problem edges we found and repeat this loop
+            // split any problem edges we found
             for (int i = 0; i < split_edges.Count; ++i) {
                 DMesh3.EdgeSplitInfo split_info;
-                Region.SubMesh.SplitEdge(split_edges[i], out split_info);
+                sub.SplitEdge(split_edges[i], out split_info);
             }
         }
 
