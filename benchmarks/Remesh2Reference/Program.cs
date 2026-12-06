@@ -1,0 +1,186 @@
+// Remesh 2.0 step 0 (#2229): the judge of the comparison with meshoptimizer and the PMP library. The reference tools are black
+// boxes (their drivers are meshopt/meshopt_driver.cpp and pmp/pmp_driver.cpp, built on the runner by the workflow
+// remesh2-reference); this program runs our Reducer / Remesher and evaluates the output of every tool with the same oracle.
+//
+//   dotnet Remesh2Reference.dll to-obj in.mesh out.obj
+//       the input as OBJ (vertices in id order, faces in triangle id order): the input of the drivers and the reference of evaluate
+//   dotnet Remesh2Reference.dll info in.obj
+//       one JSON line: triangles, vertices, mean edge length, box diagonal, surface area
+//   dotnet Remesh2Reference.dll ours in.obj out.obj <reduce|remesh> <variant> <target>
+//       reduce: target = the fraction of the input's triangles (0.1); remesh: target = the factor of the mean edge length (1, 2);
+//       variant: default | si (PreventSelfIntersections) | safe (Remesher.ApplySafePreset, remesh only). One JSON line with the time
+//       (ms, median of 2 runs after a warm-up run; one run for si and safe, which take 6 to 12 times longer)
+//   dotnet Remesh2Reference.dll evaluate in.obj out.obj <tool> <op> <variant> <target> <ms> [hd_tol=0.001]
+//       one JSON line with the metrics of out.obj against in.obj: triangles, not_clean, self pairs (input / output), angles, certified Hausdorff
+//       bounds both ways (relative to the box diagonal), F-scores
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using g3;
+using gs;
+
+static class Program
+{
+    static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    static int Main(string[] args)
+    {
+        try {
+            if (args.Length >= 3 && args[0] == "to-obj") return ToObj(args);
+            if (args.Length >= 2 && args[0] == "info") return Info(args);
+            if (args.Length >= 6 && args[0] == "ours") return Ours(args);
+            if (args.Length >= 8 && args[0] == "evaluate") return Evaluate(args);
+        } catch (Exception e) {
+            Console.Error.WriteLine(e);
+            return 2;
+        }
+        Console.Error.WriteLine("usage: to-obj in out.obj | info in.obj | ours in.obj out.obj op variant target | evaluate in.obj out.obj tool op variant target ms [hd_tol=f]");
+        return 1;
+    }
+
+    static DMesh3 Load(string path)
+    {
+        var builder = new DMesh3Builder();
+        IOReadResult rr = StandardMeshReader.ReadFile(path, new ReadOptions(), builder);
+        if (rr.code != IOCode.Ok || builder.Meshes.Count == 0) throw new Exception("load failed: " + path + ": " + rr.message);
+        DMesh3 m = builder.Meshes[0];
+        for (int i = 1; i < builder.Meshes.Count; ++i) MeshEditor.Append(m, builder.Meshes[i]);
+        return m;
+    }
+
+    static void WriteObj(string path, DMesh3 m)
+    {
+        var map = new Dictionary<int, int>();
+        var sb = new StringBuilder();
+        int k = 0;
+        foreach (int v in m.VertexIndices()) {
+            Vector3d p = m.GetVertex(v);
+            map[v] = ++k;
+            sb.Append("v ").Append(p.x.ToString("R", Inv)).Append(' ').Append(p.y.ToString("R", Inv)).Append(' ').Append(p.z.ToString("R", Inv)).Append('\n');
+        }
+        foreach (int t in m.TriangleIndices()) {
+            Index3i tr = m.GetTriangle(t);
+            sb.Append("f ").Append(map[tr.a]).Append(' ').Append(map[tr.b]).Append(' ').Append(map[tr.c]).Append('\n');
+        }
+        File.WriteAllText(path, sb.ToString());
+    }
+
+    static double MeanEdge(DMesh3 m)
+    {
+        double s = 0; int n = 0;
+        foreach (int e in m.EdgeIndices()) { Index2i ev = m.GetEdgeV(e); s += m.GetVertex(ev.a).Distance(m.GetVertex(ev.b)); ++n; }
+        return n > 0 ? s / n : 0;
+    }
+
+    static string D(double x) => double.IsNaN(x) || double.IsInfinity(x) ? "null" : x.ToString("R", Inv);
+
+    static int ToObj(string[] a) { WriteObj(a[2], Load(a[1])); return 0; }
+
+    static int Info(string[] a)
+    {
+        DMesh3 m = Load(a[1]);
+        double area = 0;
+        foreach (int t in m.TriangleIndices()) area += m.GetTriArea(t);
+        Console.WriteLine("{\"triangles\":" + m.TriangleCount + ",\"vertices\":" + m.VertexCount + ",\"mean_edge\":" + D(MeanEdge(m)) + ",\"diagonal\":" + D(m.GetBounds().Diagonal.Length) + ",\"area\":" + D(area) + "}");
+        return 0;
+    }
+
+    static DMesh3 RunOurs(DMesh3 input, string op, string variant, double target)
+    {
+        var m = new DMesh3(input);
+        bool si = variant == "si";
+        if (op == "reduce") {
+            var r = new Reducer(m) { PreventSelfIntersections = si };
+            r.ReduceToTriangleCount(Math.Max(4, (int)Math.Round(input.TriangleCount * target)));
+        } else {
+            // the settings of `g3cli remesh` (as benchmarks/ReducerRemesherBaseline): 20 passes, smoothing 0.5, projection onto the input,
+            // boundary loops kept (creases of 30 degrees)
+            var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = si };
+            if (variant == "safe") r.ApplySafePreset();
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30, 0);
+            r.SetTargetEdgeLength(MeanEdge(input) * target);
+            for (int k = 0; k < 20; ++k) r.BasicRemeshPass();
+        }
+        return m;
+    }
+
+    static int Ours(string[] a)
+    {
+        DMesh3 input = Load(a[1]);
+        string op = a[3], variant = a[4];
+        double target = double.Parse(a[5], Inv);
+        bool slow = variant != "default";
+        var times = new List<double>();
+        DMesh3 result = null;
+        if (!slow) RunOurs(input, op, variant, target);      // warm-up (JIT)
+        for (int i = 0; i < (slow ? 1 : 2); ++i) {
+            GC.Collect();
+            var sw = Stopwatch.StartNew();
+            result = RunOurs(input, op, variant, target);
+            times.Add(sw.Elapsed.TotalMilliseconds);
+        }
+        times.Sort();
+        double ms = times[times.Count / 2];
+        WriteObj(a[2], result);
+        // (the cleanliness of the result in memory, to tell a difference of the OBJ round trip from one of the operation: the baseline benchmark judges in memory)
+        string mem = MeshRobustRepair.NotCleanReasons(result, false).Replace("\"", "'");
+        Console.WriteLine("{\"tool\":\"ours\",\"op\":\"" + op + "\",\"variant\":\"" + variant + "\",\"target\":" + D(target) + ",\"ms\":" + D(ms) + ",\"runs\":" + times.Count + ",\"not_clean_mem\":\"" + mem + "\",\"triangles_mem\":" + result.TriangleCount + "}");
+        return 0;
+    }
+
+    static int Evaluate(string[] a)
+    {
+        DMesh3 input = Load(a[1]);
+        string tool = a[3], op = a[4], variant = a[5];
+        double target = double.Parse(a[6], Inv), ms = double.Parse(a[7], Inv), hdTol = 0.001;
+        foreach (string s in a.Skip(8)) if (s.StartsWith("hd_tol=")) hdTol = double.Parse(s.Substring(7), Inv);
+        var F = new SortedDictionary<string, string>();
+        F["file"] = "\"" + Path.GetFileName(a[1]) + "\"";
+        F["tool"] = "\"" + tool + "\""; F["op"] = "\"" + op + "\""; F["variant"] = "\"" + variant + "\"";
+        F["target"] = D(target); F["ms"] = D(ms);
+        double diag = input.GetBounds().Diagonal.Length;
+        F["in_triangles"] = input.TriangleCount.ToString();
+        if (!File.Exists(a[2]) || new FileInfo(a[2]).Length == 0) {
+            F["status"] = "\"no_output\"";
+            Console.WriteLine(Json(F));
+            return 0;
+        }
+        DMesh3 result = Load(a[2]);
+        if (result.TriangleCount == 0) { F["status"] = "\"empty\""; Console.WriteLine(Json(F)); return 0; }
+        F["status"] = "\"ok\"";
+        F["triangles"] = result.TriangleCount.ToString();
+        F["triangle_ratio"] = D((double)result.TriangleCount / (op == "reduce" ? Math.Max(1, input.TriangleCount * target) : input.TriangleCount));
+        F["closed_out"] = result.IsClosed() ? "true" : "false";
+        F["not_clean"] = "\"" + MeshRobustRepair.NotCleanReasons(result, false).Replace("\"", "'") + "\"";
+        F["self_pairs_in"] = MeshRepairMetrics.SelfIntersections(input).ToString();
+        F["self_pairs_out"] = MeshRepairMetrics.SelfIntersections(result).ToString();
+        var mins = new List<double>(); int below = 0, above = 0;
+        foreach (int t in result.TriangleIndices()) {
+            Vector3d p = Vector3d.Zero, q = Vector3d.Zero, r = Vector3d.Zero;
+            result.GetTriVertices(t, ref p, ref q, ref r);
+            TriangleQualityStatistics.Measure(p, q, r, out double minA, out double maxA, out double _, out double _, out double _);
+            mins.Add(minA); if (minA < 0.5) ++below; if (maxA > 170) ++above;
+        }
+        mins.Sort();
+        F["min_angle"] = D(mins[0]);
+        F["p01"] = D(mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))]);
+        F["below05"] = below.ToString(); F["above170"] = above.ToString();
+        foreach (bool forward in new[] { true, false }) {
+            var hd = new MeshHausdorffDistance(forward ? input : result, forward ? result : input) { Symmetric = false, Tolerance = hdTol * diag, MaxSubdivisions = 2000000 };
+            hd.Compute();
+            F[forward ? "hd_in_to_out" : "hd_out_to_in"] = D(hd.UpperBound / diag);
+            F[forward ? "hd_in_to_out_conv" : "hd_out_to_in_conv"] = hd.Converged ? "true" : "false";
+        }
+        var fm = new MeshFidelityMetrics(input, result) { SurfaceSamples = 20000, VolumeSamples = 0, Curvature = false, OuterSurface = false, RelativeThresholds = new[] { 0.001, 0.005 } };
+        if (fm.Compute()) { F["f_0001"] = D(fm.FScore[0]); F["f_0005"] = D(fm.FScore[1]); F["genus_in"] = fm.ReferenceTopology.Genus.ToString(); F["genus_out"] = fm.MeshTopology.Genus.ToString(); }
+        Console.WriteLine(Json(F));
+        return 0;
+    }
+
+    static string Json(SortedDictionary<string, string> f) => "{" + string.Join(",", f.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}";
+}

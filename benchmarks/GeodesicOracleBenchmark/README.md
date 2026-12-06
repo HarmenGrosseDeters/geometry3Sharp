@@ -8,6 +8,7 @@ No mesh files: procedural grids with the alternating diagonals of the tests.
 dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- reach    # the reach meshes of GEODESICS.md 6b
 dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- sweep    # domes and saddles over a curvature sweep
 dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- poly 101,201,317   # the public PolyhedralGeodesicDistance, no oracle
+dotnet run -c Release --project benchmarks/GeodesicOracleBenchmark -- agree 81,101     # the saddle against the oracle (the Nightly test's check)
 ```
 
 Each row is one `Compute` from one source: its status, wall seconds, windows created and the largest
@@ -180,3 +181,27 @@ DOTNET_TieredPGO=0 dotnet run -c Release --project benchmarks/GeodesicOracleBenc
 On an Intel Xeon Platinum 8573C, .NET SDK 10.0.404, one serial run took 15.09 s on master `d7e39f73` and
 1.68 s on the indexed implementation. Both produced 474 `Ok`, 66 `WindowLimit`, and digest `F37D1C5121BF8535`
 (over distance bits, nearest sources and window counts). These are whole-family times, not times for a single mesh.
+
+## Mode `agree`: the saddle against the oracle (#2234)
+
+The check of `PolyhedralGeodesicDistanceTests.LargeGrids_AgreeWithTheCertifiedOracle` on the saddle 0.3 (x^2 - y^2), with the source at the
+centre: every `Distance` must lie in the oracle's [Lower, Upper], with the tests' tolerance of 5e-15 d + 5e-16 extent. The exit code is the
+number of sizes that fail.
+
+The Nightly test runs the saddle at 81 x 81. At 101 x 101 the oracle alone took 13.3 s, and the test 18 to 21 s, above the 20 s rule, so that size
+lives here.
+
+Measured on 2026-12-06 (a cloud container with 4 cores, .NET 10, single runs):
+
+| saddle | vertices | run: seconds, windows | oracle: seconds, windows | outside the enclosure |
+|---|---|---|---|---|
+| 81 x 81 | 6561 | Ok: 0.84, 436772 | Ok: 6.65, 451864 | 0 |
+| 101 x 101 | 10201 | Ok: 1.10, 855296 | Ok: 13.27, 882032 | 0 |
+
+**Power of 81 against 101.** Hand-applied mutants of `PolyhedralGeodesicDistance` were run on the saddle case alone, at 81 x 81 (the test) and
+101 x 101 (this mode), and each gave the same verdict at both sizes:
+- **Killed at both:** the domination margin dropped (`Dominated` with -1e-9 extent instead of xi_w + xi_b + 4 cEps), and the vertex test's margin
+  4 cEps replaced by -1e-9 extent.
+- **Survive at both:** the merge delta 1e-12 to 1e-9 extent, `PinSlack` 64 to 0, rule 4' collapsing beyond its slack, and the merge ignoring sigma.
+- **The 13 mutants of #2219's WindowLimit keep rule survive at both.** That code runs only when a run stops at `WindowLimit`, and these runs end
+  `Ok`.

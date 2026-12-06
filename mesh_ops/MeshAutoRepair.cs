@@ -20,9 +20,10 @@ namespace gs
     ///
     /// Behaviour: the input mesh is modified in place, and at the end <see cref="Mesh"/> is replaced by a new,
     /// compacted copy with vertex normals, so always read the result from <see cref="Mesh"/>.
-    /// Apply() returns false only if cancelled (see Progress); it returns true even if the mesh could not be
-    /// closed, so check eg Mesh.IsClosed(). Self-intersections are not removed, and erosion can delete parts
-    /// of the input. Tolerances are relative to the size of the mesh by default (see ToleranceMode).
+    /// Apply() returns false if Mesh is null or cancelled (see Progress); it returns true even if the mesh could
+    /// not be closed, so check eg Mesh.IsClosed(). Self-intersections are not removed, and erosion can delete
+    /// parts of the input (if erosion empties the mesh, the pre-erosion mesh is restored). Tolerances are
+    /// relative to the size of the mesh by default (see ToleranceMode).
     ///
     /// Use MeshRobustRepair to get a clean solid in all cases (it runs this class first and falls back to
     /// MeshWindingNumberSolidify, which remeshes); use MeshWindingNumberSolidify directly to rebuild any input
@@ -151,7 +152,8 @@ namespace gs
 
         /// <summary>
         /// If the mesh is still open after the first two rounds, up to this many times all triangles touching
-        /// the boundary are deleted and the repair is repeated. This removes input geometry.
+        /// the boundary are deleted and the repair is repeated. If erosion empties the mesh, the pre-erosion
+        /// mesh is restored before the last-resort fill.
         /// </summary>
         public int ErosionIterations = 5;
 
@@ -248,9 +250,14 @@ namespace gs
         /// <summary>
         /// Run the repair pipeline (see class comment).
         /// </summary>
-        /// <returns>false if cancelled, otherwise true, also if the mesh could not be closed (check Mesh.IsClosed())</returns>
+        /// <returns>false if cancelled, otherwise true, also if the mesh could not be closed (check Mesh.IsClosed()); throws ArgumentNullException if Mesh is null</returns>
 		public bool Apply()
 		{
+            EffectiveRepairTolerance = 0;
+            EffectiveMinEdgeLength = 0;
+            if (Mesh == null)
+                throw new ArgumentNullException(nameof(Mesh));
+
 			bool do_checks = false;
 
 			if ( do_checks ) Mesh.CheckValidity();
@@ -268,6 +275,7 @@ namespace gs
 
             int repeat_count = 0;
             fill_inconsistent_loops = false;
+            DMesh3 preErosion = null;
             repeat_all:
 
             /*
@@ -366,13 +374,21 @@ namespace gs
              * closed, we will try deleting boundary triangles and repeating.
              * Repeat this N times.
              */
-            if ( repeat_count <= ErosionIterations && Mesh.IsClosed() == false) {
+            if ( repeat_count <= ErosionIterations && Mesh.IsClosed() == false && Mesh.TriangleCount > 0 ) {
+                if (preErosion == null)
+                    preErosion = new DMesh3(Mesh);
                 repeat_count++;
                 MeshFaceSelection bdry_faces = new MeshFaceSelection(Mesh);
                 foreach (int eid in MeshIterators.BoundaryEdges(Mesh))
                     bdry_faces.SelectEdgeTris(eid);
                 MeshEditor.RemoveTriangles(Mesh, bdry_faces, true); stage("erosion");
                 goto repeat_all;
+            }
+
+            // if erosion emptied the mesh, restore the pre-erosion mesh before the last-resort fill
+            if (preErosion != null && Mesh.TriangleCount == 0) {
+                Mesh.Copy(preErosion);
+                stage("erosion_rollback");
             }
 
             /*
@@ -564,23 +580,6 @@ namespace gs
 
 
 
-		bool remove_duplicate_faces(double vtxTolerance, out int nRemoved)
-		{
-			nRemoved = 0;
-			try {
-				RemoveDuplicateTriangles dupe = new RemoveDuplicateTriangles(Mesh);
-				dupe.VertexTolerance = vtxTolerance;
-				bool bOK = dupe.Apply();
-				nRemoved = dupe.Removed;
-				return bOK;
-
-			} catch (Exception/*e*/) {
-				return false;
-			}
-		}
-
-
-
 		bool collapse_degenerate_edges(
 			double minLength, bool bBoundaryOnly, 
 			out int collapseCount)
@@ -599,16 +598,60 @@ namespace gs
 				if (a.Distance(b) < minLength) {
 					int keep = Mesh.IsBoundaryVertex(ev.a) ? ev.a : ev.b;
 					int discard = (keep == ev.a) ? ev.b : ev.a;
+					Vector3d keepPos = (keep == ev.a) ? a : b;
+					Vector3d discardPos = (keep == ev.a) ? b : a;
+					bool moveToMid = (Mesh.IsBoundaryVertex(keep) == false || is_boundary_edge);
+					Vector3d target = moveToMid ? (a + b) * 0.5 : keepPos;
+					bool setTarget = moveToMid;
+					if (collapse_creates_flip(eid, target)) {
+						if (collapse_creates_flip(eid, keepPos) == false) {
+							target = keepPos;
+							setTarget = false;
+						} else if (collapse_creates_flip(eid, discardPos) == false) {
+							int tmp = keep; keep = discard; discard = tmp;
+							target = discardPos;
+							setTarget = false;
+						} else {
+							continue;
+						}
+					}
 					DMesh3.EdgeCollapseInfo collapseInfo;
 					MeshResult result = Mesh.CollapseEdge(keep, discard, out collapseInfo);
 					if (result == MeshResult.Ok) {
 						++collapseCount;
-						if (Mesh.IsBoundaryVertex(keep) == false || is_boundary_edge)
-							Mesh.SetVertex(keep, (a + b) * 0.5);
+						if (setTarget)
+							Mesh.SetVertex(keep, target);
 					}
 				}
 			}
 			return true;
+		}
+
+		// check whether collapsing edgeID to newv inverts any non-degenerate incident triangle
+		bool collapse_creates_flip(int edgeID, Vector3d newv)
+		{
+			if (newv.IsFinite == false)
+				return true;
+			Index4i edge_info = Mesh.GetEdge(edgeID);
+			int tc = edge_info.c, td = edge_info.d;
+			for (int j = 0; j < 2; ++j) {
+				int vid = edge_info[j];
+				foreach (int tid in Mesh.VtxTrianglesItr(vid)) {
+					if (tid == tc || tid == td)
+						continue;
+					Index3i curt = Mesh.GetTriangle(tid);
+					Vector3d va = Mesh.GetVertex(curt.a);
+					Vector3d vb = Mesh.GetVertex(curt.b);
+					Vector3d vc = Mesh.GetVertex(curt.c);
+					Vector3d ncur = MergeCoincidentEdges.SafeUnitNormal(va, vb, vc);
+					Vector3d nnew = (curt.a == vid) ? MergeCoincidentEdges.SafeUnitNormal(newv, vb, vc)
+						: (curt.b == vid) ? MergeCoincidentEdges.SafeUnitNormal(va, newv, vc)
+						: MergeCoincidentEdges.SafeUnitNormal(va, vb, newv);
+					if (ncur.Dot(nnew) < 0.0)
+						return true;
+				}
+			}
+			return false;
 		}
 		bool collapse_all_degenerate_edges(double minLength, bool bBoundaryOnly)
 		{

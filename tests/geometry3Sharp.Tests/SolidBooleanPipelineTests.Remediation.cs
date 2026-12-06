@@ -1159,7 +1159,9 @@ namespace geometry3Sharp.Tests
         {
             double grid = ExactPoint3.ScaleB(1.0, -7); // 1/128 = 0.0078125 (power of two)
 
-            // Case A: a thin box (thickness 1e-4) that snaps flat (thickness 0 < MinThickness) on InputGrid = 2^-7.
+            // Case A: a thin box (thickness 1e-4) that snaps flat on InputGrid = 2^-7: its top and bottom faces would touch, which the
+            // input as given does not, so both Diagnose() and Compute() use the inputs as given (#1805; before it the flat copy was refused
+            // as ThinInput) and say so; the box is above MinThickness as given
             DMesh3 box = RemBox(new Vector3d(0, 0, 0), new Vector3d(1.0, 1.0, 1e-4));
             DMesh3 solid = RemBox(new Vector3d(2, 0, 0), new Vector3d(3, 1, 1));
             Vector3d[] snapBefore = box.VertexIndices().Select(v => box.GetVertex(v)).ToArray();
@@ -1169,9 +1171,9 @@ namespace geometry3Sharp.Tests
                 MinThickness = 5e-5,
                 ThinInputs = SolidBooleanPipeline.ThinInputModes.Refuse
             };
-            Assert.False(pThinDiag.Diagnose());
-            Assert.Equal(SolidBooleanPipeline.PipelineStatus.ThinInput, pThinDiag.Status);
-            Assert.True(pThinDiag.Report.InputSnappedVertices > 0);
+            Assert.True(pThinDiag.Diagnose(), pThinDiag.Status + ": " + pThinDiag.Error);
+            Assert.Equal(new[] { 0, 1 }, pThinDiag.Report.InputsUsedUnsnapped);
+            Assert.Equal(0, pThinDiag.Report.InputSnappedVertices);
             Assert.Equal(snapBefore, box.VertexIndices().Select(v => box.GetVertex(v)).ToArray());
 
             var pThinComp = new SolidBooleanPipeline(box, solid, U) {
@@ -1179,8 +1181,9 @@ namespace geometry3Sharp.Tests
                 MinThickness = 5e-5,
                 ThinInputs = SolidBooleanPipeline.ThinInputModes.Refuse
             };
-            Assert.False(pThinComp.Compute());
-            Assert.Equal(SolidBooleanPipeline.PipelineStatus.ThinInput, pThinComp.Status);
+            Assert.True(pThinComp.Compute(), pThinComp.Status + ": " + pThinComp.Error);
+            Assert.Equal(new[] { 0, 1 }, pThinComp.Report.InputsUsedUnsnapped);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(pThinComp.Result));
 
             // Case B: unwelded box with a 1e-4 vertex crack that snaps closed on InputGrid = 2^-7 -> both Diagnose() and Compute() accept.
             DMesh3 cracked = new DMesh3();
@@ -1201,11 +1204,13 @@ namespace geometry3Sharp.Tests
             Assert.True(pClosedDiag.Diagnose(), pClosedDiag.Status + ": " + pClosedDiag.Error);
             Assert.True(pClosedDiag.Report.InputClosed[0]);
             Assert.True(pClosedDiag.Report.InputSnappedVertices > 0);
+            Assert.Empty(pClosedDiag.Report.InputsUsedUnsnapped);       // (the snap welds the crack: no new contact, the snapped copy is used)
 
             var pClosedComp = new SolidBooleanPipeline(cracked, solid, U) { InputGrid = grid };
             Assert.True(pClosedComp.Compute(), pClosedComp.Status + ": " + pClosedComp.Error);
             Assert.NotNull(pClosedComp.Result);
             Assert.True(pClosedComp.Result.IsClosed());
+            Assert.Empty(pClosedComp.Report.InputsUsedUnsnapped);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(pClosedComp.Result));
         }
 

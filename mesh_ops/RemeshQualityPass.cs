@@ -168,7 +168,7 @@ namespace gs
         bool keepBounds;
         AxisAlignedBox3d startBounds;
         int maxTriangles, growthBase = -1;
-        readonly HashSet<long> creases = new HashSet<long>();
+        readonly HashSet<long> creases = new HashSet<long>(EdgeKeyComparer.Instance);
         readonly HashSet<int> fixedVertices = new HashSet<int>();
         List<bool> certified;
         // reference crease segments, by grid cells

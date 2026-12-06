@@ -10,15 +10,15 @@ ANCHORS = [
     ('long endpoint_budget_lower_bound()', 'int[] touched_points(InputTriangle t)',
      '357a198f3c9cc97bcff81e548901fc764e3de38341f6615babceaf0495369b32'),
     ('int[] touched_points(InputTriangle t)', 'int predicted_pieces(int ti)',
-     'effe7ed92ae242a0e162574a12f9a6ae2f93418b327d1af4b37172ddf8cf2ede'),
+     'f8db47c2a83bd6da6f21c1e65ca8f2d6642881eea730a38b1d7990cfb781c6e4'),
     ('int predicted_pieces(int ti)', 'void build_points()',
-     '333ebbbba5662a9eff6161293d543edb46b9cd0b88af754c7713e03ddf60fc75'),
+     '445f53f6220b65efe32cc42b50be54b02869e2b4aaabd24a27fcf7053ac56462'),
     ('void prepare_triangle(int ti, PrepareScratch scratch)', 'void triangulate(int ti',
      '8c23b19abf5f7075655e69665baa7bc2695ff45822a9f2d2b80711ff887e172e'),
     ('void intersect(int ti, int ui)', '// Devillers and Guigue (2002), the proper case',
-     '7f3547c4212cb5ca354d0c2e4b45d4c0f58f9d529a6bdf6c44e5e44fa476588a'),
+     '7bf4bc8a880da6f0a83693b1e9f60866fd69b36a51f216a76e04b552b828c3c3'),
     ('bool clip_into(InputTriangle t, int p, int q, int line)', '// r (on the line p-q)',
-     'a1414c0fd2dddd6af5a03e7f16b6034071c3e2464748912b12445178ca4c621c'),
+     '89fe0c25f6ba3a34ce1b9b82c0c240a57fa7e71b4b00dbaa94575f177d61f8f8'),
 ]
 
 

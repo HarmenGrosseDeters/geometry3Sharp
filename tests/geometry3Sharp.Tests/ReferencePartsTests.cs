@@ -260,44 +260,58 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Flange_WithDuplicatedFaces_PinnedFailure_TheRepairNarrowsTheBore()
+        public void Flange_WithDuplicatedFaces_BothChains_KeepTheBore()
         {
-            // Today's result (not a wanted one): a soup with every 17th triangle twice (the other defects off) goes through MeshRobustRepair on the
-            // ExactResolve path and the bore comes out about 0.45 mm too narrow for the pin (clearance 7.45 for 7.76 needed; the construction has
-            // 7.93), and every later step keeps it. SolidBooleanPipeline with AutoRepairThenRobust shows the same at its first step. The cross
-            // bore and the volume pass. If the repair or the pipeline is fixed, this test fails: pin the new result then.
+            // A soup with every 17th triangle duplicated (other defects off): MergeCoincidentEdges' ambiguous-cluster
+            // ranking welds the smooth continuation instead of folding onto the duplicate, so both MeshRobustRepair
+            // and SolidBooleanPipeline preserve the constructed bore clearance (~7.795 mm, previously narrowed to ~7.45 mm)
+            // and produce a closed, manifold, clean mesh through every step.
             ReferencePart part = Parts.Flange(24, new DefectSet() { DuplicateEvery = 17 }, PartFrame.Identity);
             ChainResult lib = Chains.RunLibraryChain(part);
-            Assert.Equal("repair", lib.FirstFailingName());
-            Assert.Equal("repair", lib.FirstFailingName("pinMain"));
-            Assert.Equal("-", lib.FirstFailingName("pinCross"));
-            Assert.Equal("-", lib.FirstFailingName("volume"));
-            Assert.InRange(lib.FirstFailingStep("pinMain").Check("pinMain").Value, 7.40, 7.50);
-            Assert.Equal("repair", lib.FirstFailingName("pinMain"));
+            Assert.Null(lib.FirstFailingStep());
+            Assert.Equal("-", lib.FirstFailingName());
+            StepResult libRepair = lib.Steps.First(s => s.Name == "repair");
+            Assert.True(libRepair.Passes);
+            Assert.True(libRepair.Check("clean").Pass);
+            Assert.InRange(libRepair.Check("pinMain").Value, 7.78, 7.81);
+            Assert.True(libRepair.Check("pinCross").Pass);
+            Assert.True(libRepair.Check("volume").Pass);
             Assert.Equal("obj", lib.Steps.Last().Name);
-            Assert.False(Last(lib, "pinMain").Pass);
+            Assert.True(Last(lib, "pinMain").Pass);
 
             ChainResult pipe = Chains.RunPipelineChain(part);
-            Assert.Equal("pipeline", pipe.FirstFailingName());
-            Assert.Equal("pipeline", pipe.FirstFailingName("pinMain"));
-            Assert.InRange(pipe.FirstFailingStep("pinMain").Check("pinMain").Value, 7.40, 7.50);
+            Assert.Null(pipe.FirstFailingStep());
+            Assert.Equal("-", pipe.FirstFailingName());
+            Assert.True(pipe.Steps[1].Passes);
+            Assert.True(pipe.Steps[1].Check("clean").Pass);
+            Assert.InRange(pipe.Steps[1].Check("pinMain").Value, 7.78, 7.81);
             Assert.True(pipe.Steps[1].Check("pinCross").Pass);
         }
 
         [Fact]
-        public void Flange_WithTheFaultySoup_Pipeline_PinnedFailure_VolumeAndBoreAreOff()
+        public void Flange_WithTheFaultySoup_BothChains_KeepVolumeAndBore()
         {
-            // Today's result: flipped and duplicated faces together (unwelded): the pipeline's result misses the volume (about 0.9 % less) and
-            // the main bore's clearance (7.70 for 7.76 needed). The cross bore passes.
+            // Flipped (every 13th) and duplicated (every 17th) faces together (unwelded): previously the pipeline
+            // lost ~0.9 % volume and narrowed pinMain to 7.70 mm. With MergeCoincidentEdges' deterministic
+            // ambiguous-cluster ranking, both LibraryChain and PipelineChain preserve exact volume (~0 rel. error),
+            // main bore clearance (~7.795 mm), cross bore, and clean status through every step.
             ReferencePart part = Parts.Flange(24, DefectSet.Faulty(), PartFrame.Identity);
+            ChainResult lib = Chains.RunLibraryChain(part);
+            Assert.Null(lib.FirstFailingStep());
+            StepResult libRepair = lib.Steps.First(s => s.Name == "repair");
+            Assert.True(libRepair.Passes);
+            Assert.True(libRepair.Check("clean").Pass);
+            Assert.True(libRepair.Check("volume").Pass);
+            Assert.InRange(libRepair.Check("pinMain").Value, 7.78, 7.81);
+            Assert.True(libRepair.Check("pinCross").Pass);
+
             ChainResult pipe = Chains.RunPipelineChain(part);
-            StepResult first = pipe.FirstFailingStep();
-            Assert.Equal("pipeline", first.Name);
-            Assert.False(first.Check("volume").Pass);
-            Assert.InRange(first.Check("volume").Value, -0.02, -0.005);
-            Assert.False(first.Check("pinMain").Pass);
-            Assert.InRange(first.Check("pinMain").Value, 7.6, 7.74);
-            Assert.True(first.Check("pinCross").Pass);
+            Assert.Null(pipe.FirstFailingStep());
+            Assert.True(pipe.Steps[1].Passes);
+            Assert.True(pipe.Steps[1].Check("clean").Pass);
+            Assert.True(pipe.Steps[1].Check("volume").Pass);
+            Assert.InRange(pipe.Steps[1].Check("pinMain").Value, 7.78, 7.81);
+            Assert.True(pipe.Steps[1].Check("pinCross").Pass);
         }
 
         [Fact]
