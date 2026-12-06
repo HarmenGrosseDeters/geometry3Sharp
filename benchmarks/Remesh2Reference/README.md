@@ -1,0 +1,46 @@
+# Remesh2Reference
+
+Step 0 of Remesh 2.0 ([#2229](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2229), measurement only, no library change): `Reducer` and `Remesher`
+against two reference tools, **judged by one oracle**.
+
+| Reference | Role | Licence | Call |
+|---|---|---|---|
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) (release tag pinned in the workflow) | simplification (`meshopt_simplify`, `meshopt_simplifySloppy`) | MIT | `meshopt/meshopt_driver.cpp`, public API only |
+| [pmp-library](https://github.com/pmp-library/pmp-library) (release tag pinned in the workflow) | isotropic remeshing (`uniform_remeshing`), decimation (`decimate`) | MIT | `pmp/pmp_driver.cpp`, public API only |
+
+Both are black boxes: built on a GitHub-hosted runner from their releases by the workflow `remesh2-reference`; their source is not copied or
+ported into this repository and is not read for its algorithms. Thingi10K meshes (the 20 of `RemeshBenchmark/fetch_data.py`) are fetched at run time
+and never committed; only metrics are published.
+
+## What is measured
+
+Per mesh, one process at a time (time is a result):
+
+- **reduce** to 10 % and 1 % of the input's triangles: ours `default` and `si` (`PreventSelfIntersections`, up to 60,000 triangles), meshoptimizer `simplify`
+  and `sloppy` (error limit 1, so the triangle count is the target), PMP `decimate` to the same share of the vertices;
+- **remesh** to 1 x and 2 x the mean edge length of the input: ours `default` and `safe` (`ApplySafePreset()`), the settings of `g3cli remesh` (20 passes,
+  smoothing 0.5, projection onto the input, boundary loops and 30 degree creases kept), PMP `uniform_remeshing` (10 iterations, projection on, no feature
+  preservation: a difference of the settings, not of the oracle).
+
+Every output is evaluated by `Remesh2Reference.dll evaluate` against the input: triangles (and relative to the target), `MeshRobustRepair.NotCleanReasons`
+(clean), self-intersecting pairs (input / output), minimum angle and p01, triangles below 0.5 or above 170 degrees, certified one-sided Hausdorff upper
+bounds both ways (`MeshHausdorffDistance`, tolerance 0.001 of the box diagonal), F-scores at 0.1 % and 0.5 %, genus. Times: ours in process (median of
+two runs after a warm-up run; one run for `si` and `safe`), the references the call alone (no I/O).
+
+Notes: meshoptimizer takes `float` positions (the input is rounded to `float` for it, an advantage and a source of error that is its own); PMP needs a
+manifold triangle mesh (the 20 meshes are closed and manifold). The `si` and `safe` variants are not a fair speed comparison with tools that do not check
+self-intersections; the columns say which tool does.
+
+## Usage (on a runner; the references are not built locally)
+
+```
+python3 benchmarks/RemeshBenchmark/fetch_data.py
+dotnet build benchmarks/Remesh2Reference -c Release
+python3 benchmarks/Remesh2Reference/compare.py --dll benchmarks/Remesh2Reference/bin/Release/net10.0/Remesh2Reference.dll \
+  [--meshopt <meshopt_driver>] [--pmp <pmp_driver>] --selection benchmarks/RemeshBenchmark/data/selection.csv \
+  --meshes benchmarks/RemeshBenchmark/data/meshes --work <dir> --out results [--only <regex>]
+```
+
+Without `--meshopt` / `--pmp` only our rows are produced (the oracle alone works anywhere). The workflow `.github/workflows/remesh2-reference.yml`
+(manual dispatch) also runs the fresh baseline of `benchmarks/ReducerRemesherBaseline` on the same meshes (job `baseline`). Results: the artifacts
+`remesh2-reference-results` (`reference.jsonl`, `analysis.md`) and `remesh2-baseline-results`, and the issue.
