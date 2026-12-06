@@ -18,7 +18,7 @@ namespace geometry3Sharp.Tests
     public class PolyhedralGeodesicSliverTests
     {
         // an n x n grid on [0, 1]^2 (z = 0; the centre vertex raised by hc), the edges at the centre vertex split rho from it
-        static DMesh3 Fan(int n, double rho, double hc)
+        internal static DMesh3 Fan(int n, double rho, double hc)
         {
             var m = new DMesh3(); int[,] id = new int[n + 1, n + 1]; int c = n / 2;
             for (int j = 0; j <= n; j++)
