@@ -97,6 +97,16 @@ namespace gs
         /// <summary> Offset mode (default <see cref="OffsetModes.Outward"/>). </summary>
         public OffsetModes Mode = OffsetModes.Outward;
         /// <summary> Positive offset distance (half-thickness in <see cref="OffsetModes.DoubleSided"/> mode). </summary>
+        /// <remarks>
+        /// The supported range is [1e-12, 1e6 / MiterLimit] of the mesh extent, and at least 1024 ulp of the world coordinates.
+        /// With <see cref="SafeRounding"/>, small distances also have a lower limit that depends on the part (#2145).
+        /// - An axis-aligned or axis-rotated box is offset cleanly down to 1e-9 of its diagonal.
+        /// - An acute part, or a box in a general rotation, down to about 3e-6 to 2e-5 of its diagonal. Below that, its offset keeps slivers under the degenerate area
+        ///   of <see cref="MeshRobustRepair.NotCleanReason"/> (1e-12 diagonal^2), and the result is refused with <see cref="OffsetStatus.Failed"/>;
+        ///   <see cref="Error"/> names this cause.
+        /// The limits are relative to the diagonal, so they are the same at any scale and at UTM coordinates. <c>SafeRounding = false</c> returns the
+        /// exact boolean without these checks.
+        /// </remarks>
         public double Distance;
         /// <summary>
         /// Maximum miter extrusion ratio relative to <see cref="Distance"/> (must be in [1, 1e4], default 4.0).
@@ -231,6 +241,7 @@ namespace gs
             PolyhedraCount = 0;
             Contacts = 0;
             RoundingClean = false;
+            offsetRatio = double.NaN;
             UsedConvexInset = false;
             UsedCellGraph = false;
             BooleanPatches = 0;
@@ -353,7 +364,7 @@ namespace gs
                     string reason = MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
                     bool pureContacts = is_pure_contacts_only(res, reason);
                     if (reason != "" && !pureContacts) {
-                        fail(OffsetStatus.Failed, "output failed cleanliness verification: " + reason);
+                        fail(OffsetStatus.Failed, "output failed cleanliness verification: " + with_small_offset_cause(reason));
                         return false;
                     }
                     Contacts = count_contacts(res);
@@ -436,7 +447,7 @@ namespace gs
                         return false;
                     }
                     if (!worldRepairOk || (reason != "" && !pureContacts)) {
-                        fail(OffsetStatus.Failed, "output failed world-coordinate cleanliness verification: " + (reason != "" ? reason : "rounding repair left defects"));
+                        fail(OffsetStatus.Failed, "output failed world-coordinate cleanliness verification: " + (reason != "" ? with_small_offset_cause(reason) : "rounding repair left defects"));
                         return false;
                     }
                     if (didWorldRepair) {
@@ -788,6 +799,11 @@ namespace gs
                 boolBounds.Contain(workMesh.CachedBounds);
             double diagWork = safe_diag(boolBounds);
             double roundingMaxDisp = Math.Min(1e-5, 0.05 * dWork / Math.Max(1.0, diagWork));
+            // relative to the input's diagonal (not the boolean's, which includes the offset polyhedra), so that "d >= 1e-4 of the diagonal keeps
+            // the default" holds for the diagonal the user sees
+            double diagInputWork = safe_diag(workMesh.CachedBounds);
+            double roundingDegArea = rounding_degenerate_area(dWork, diagInputWork);
+            offsetRatio = dWork / diagInputWork;
 
             // 4. Exact arrangement + winding-number boolean via ExactMeshBoolean.
             ExactMeshBoolean booleanOp;
@@ -796,6 +812,7 @@ namespace gs
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     RoundingMaxDisplacement = roundingMaxDisp,
+                    RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     CountInsideOutCells = true,
                     MaxPieces = MaxPieces,
@@ -808,6 +825,7 @@ namespace gs
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     RoundingMaxDisplacement = roundingMaxDisp,
+                    RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     CountInsideOutCells = true,
                     MaxPieces = MaxPieces,
@@ -820,6 +838,7 @@ namespace gs
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     RoundingMaxDisplacement = roundingMaxDisp,
+                    RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     MaxPieces = MaxPieces,
                     CellGraphMinMeshes = CellGraphMinMeshes,
@@ -1407,6 +1426,57 @@ namespace gs
                 return false;
             return SolidBooleanPipeline.CrossingTrianglesOfAll(mesh).Count == 0;
         }
+
+        // d / diagonal of the last boolean (the work frame's, the same ratio as the world's), for the refusal message; NaN before it
+        double offsetRatio = double.NaN;
+
+        // The final check's reason, with the cause when the offset is small (#2145): below 1e-4 of the diagonal the rounding keeps triangles down to
+        // c d^2 (rounding_degenerate_area), and what the coplanar cleanup cannot merge is refused here: the slivers of an acute part's offset, or of a
+        // rotated input whose faces are planar only up to rounding.
+        string with_small_offset_cause(string reason)
+        {
+            if (reason != "degenerate triangles" || !(offsetRatio < 1e-4))
+                return reason;
+            return reason + " (the offset distance is " + offsetRatio.ToString("G3", System.Globalization.CultureInfo.InvariantCulture)
+                + " of the diagonal; at such a small distance the offset of an acute part, or of faces that are planar only up to rounding as in a rotated input, keeps slivers below the degenerate area of 1e-12 diagonal^2; see the limits in the offsets guide, #2145)";
+        }
+
+        /// <summary>
+        /// The area below which the rounding repair of the offset's exact booleans calls a triangle degenerate, relative to the squared diagonal
+        /// (<see cref="ExactMeshBoolean.RoundingDegenerateArea"/>): min(1e-12, c (d/diag)^2) with c = <see cref="SmallOffsetDegenerateAreaFactor"/> (#2145).
+        /// </summary>
+        /// <remarks>
+        /// The exact union of a small offset holds strips of width d and corner triangles of size d x d. Below d of about 1.4e-6 diag their area falls under the
+        /// repair's default 1e-12 diag^2, and the repair collapses them as degenerate. That destroys the offset geometry, so a box refused every d below
+        /// about 1.8e-6 diag. Scaling the threshold with d^2 keeps every triangle with an area of at least c d^2 out of the repair: a d x d corner has
+        /// d^2/2, four decades above it.
+        /// After the boolean, the coplanar cleanup (#2178) merges the strips into their neighbouring faces. The final check
+        /// (<see cref="MeshRobustRepair.NotCleanReason"/>) keeps its 1e-12, so a result is never called clean with a triangle that check rejects. An
+        /// acute part, whose offset has slivers of a width far below d that the cleanup cannot merge, is still refused there, with the cause in
+        /// <see cref="Error"/>.
+        /// The min() keeps the default for every d above 1e-4 diag (1e-4 (d/diag)^2 >= 1e-12), so those results are bit-identical to before.
+        /// c = 1e-4 was measured on a box, a needle tet, a sliver tet, a five-pointed star prism and a thin one.
+        /// With 1e-2 the repair still collapses the acute parts' corner triangles, so they keep the old limits: the star is refused in the boolean
+        /// below 1.8e-5 of its diagonal, against 5.6e-6 with 1e-4. 1e-6 gives the same limits as 1e-4, except on the sliver tet (1e-6 against 1.8e-5).
+        /// Limits with 1e-4, in d / diagonal, the same at the origin and at UTM coordinates:
+        /// - box: 1e-9, or the world floor of 1024 ulp;
+        /// - needle: 3.2e-6;
+        /// - star: 5.6e-6;
+        /// - thin star: 1.8e-5 (1e-5 at UTM).
+        /// </remarks>
+        internal static double rounding_degenerate_area(double dWork, double diagWork)
+        {
+            if (!(diagWork > 0) || !MathUtil.IsFinite(diagWork))
+                return CleanDegenerateArea;
+            double r = dWork / diagWork;
+            return Math.Min(CleanDegenerateArea, SmallOffsetDegenerateAreaFactor * r * r);
+        }
+
+        /// <summary> The degenerate area of <see cref="MeshRobustRepair.NotCleanReason"/> and the default of <see cref="MeshRoundingRepair.DegenerateArea"/>. </summary>
+        const double CleanDegenerateArea = 1e-12;
+
+        /// <summary> The factor c of <see cref="rounding_degenerate_area"/> (#2145). </summary>
+        internal const double SmallOffsetDegenerateAreaFactor = 1e-4;
 
         static double safe_diag(AxisAlignedBox3d b)
         {
