@@ -23,6 +23,11 @@ on:
       only:
         description: 'Regex on the Thingi10K file ids (empty: all 20)'
         default: ''
+      jobs:
+        description: 'Which jobs to run: both, reference (the comparison only) or baseline (ReducerRemesherBaseline only)'
+        type: choice
+        options: [both, reference, baseline]
+        default: 'both'
 
 env:
   DOTNET_NOLOGO: true
@@ -37,7 +42,7 @@ permissions:
 
 jobs:
   reference:
-    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    if: github.repository == 'harmengrossedeters/geometry3Sharp' && inputs.jobs != 'baseline'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 240
     steps:
@@ -76,14 +81,19 @@ jobs:
           echo "pmp=$(git -C "$RUNNER_TEMP/pmp-library" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           cmake -S benchmarks/Remesh2Reference -B "$RUNNER_TEMP/drivers" -DCMAKE_BUILD_TYPE=Release \
             -DMESHOPT_DIR="$RUNNER_TEMP/meshoptimizer" -DPMP_DIR="$RUNNER_TEMP/pmp-library"
-          cmake --build "$RUNNER_TEMP/drivers" --target meshopt_driver pmp_driver -j 4
+          # (one tool failing to build must not take the other's rows with it: the run goes on with what was built)
+          cmake --build "$RUNNER_TEMP/drivers" --target meshopt_driver -j 4 || echo "::warning::meshopt_driver did not build"
+          cmake --build "$RUNNER_TEMP/drivers" --target pmp_driver -j 4 || echo "::warning::pmp_driver did not build"
       - name: Run all tools on every mesh and evaluate every output
         env:
           ONLY: ${{ inputs.only }}
         run: |
+          TOOLS=()
+          [ -x "$RUNNER_TEMP/drivers/meshopt_driver" ] && TOOLS+=(--meshopt "$RUNNER_TEMP/drivers/meshopt_driver")
+          [ -x "$RUNNER_TEMP/drivers/pmp_driver" ] && TOOLS+=(--pmp "$RUNNER_TEMP/drivers/pmp_driver")
           python3 benchmarks/Remesh2Reference/compare.py \
             --dll "$GITHUB_WORKSPACE/benchmarks/Remesh2Reference/bin/Release/net10.0/Remesh2Reference.dll" \
-            --meshopt "$RUNNER_TEMP/drivers/meshopt_driver" --pmp "$RUNNER_TEMP/drivers/pmp_driver" \
+            "${TOOLS[@]}" \
             --selection benchmarks/RemeshBenchmark/data/selection.csv --meshes benchmarks/RemeshBenchmark/data/meshes \
             --work "$RUNNER_TEMP/r2work" --out results --only "$ONLY" --timeout 900
       - name: Summary
@@ -104,7 +114,7 @@ jobs:
           if-no-files-found: error
 
   baseline:
-    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    if: github.repository == 'harmengrossedeters/geometry3Sharp' && inputs.jobs != 'reference'
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
