@@ -667,5 +667,163 @@ namespace geometry3Sharp.Tests
             Assert.True(op0.Compute(), op0.Error);
             Assert.Equal("", Invariance.Difference(first, op0.Result));
         }
+
+        // ---- review of #2269: points with an error bound, planes of sign -1, DisableFilters ----
+
+        // the old loop and the prefilters on and off give the same ears for the polygon (ids of the points of the arrangement of f)
+        static void AssertSameEarsOf(ExactPlanarSimplify s, int g, List<int> poly, string what)
+        {
+            var expected = new List<Index3i>();
+            bool okRef = ReferenceEarClip(s, g, poly, expected, new long[1]);
+            foreach (bool prefilter in new[] { true, false }) {
+                s.EarPrefilter = prefilter;
+                var actual = new List<Index3i>();
+                bool ok = s.ear_clip(g, new List<int>(poly), actual);
+                Assert.True(okRef == ok, $"{what}: prefilter {prefilter}: {ok} instead of {okRef}");
+                Assert.True(expected.Count == actual.Count, $"{what}: prefilter {prefilter}: {actual.Count} ears instead of {expected.Count}");
+                for (int i = 0; i < expected.Count; ++i)
+                    Assert.True(expected[i].Equals(actual[i]), $"{what}: prefilter {prefilter}: ear {i}: {actual[i]} instead of {expected[i]}");
+            }
+            s.EarPrefilter = true;
+        }
+
+        public static IEnumerable<object[]> FinSeeds()
+        {
+            for (int seed = 0; seed < 40; ++seed)
+                yield return new object[] { seed };
+        }
+
+        // The points of the polygon are points of an arrangement with an error bound above 0 (edge-plane points of slanted fins that cross a big
+        // triangle at z = 0), some of them exactly on the line y = 0 with the others off it, ordered by angle around their centre (with the
+        // order along the line for the points that are on it): the ears of the old loop, with the prefilters on and off. The coordinates are not
+        // integers, so orient2d_approx is not exact for them and the error bounds decide what the filters may skip.
+        [Theory, MemberData(nameof(FinSeeds))]
+        public void EarClip_PointsWithAnErrorBound_ChooseTheSameEars(int seed)
+        {
+            ulong state = (ulong)seed * 0x9E3779B97F4A7C15UL + 777;
+            Func<int, int> next = (n) => {
+                state += 0x9E3779B97F4A7C15UL;
+                ulong z = state;
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+                z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+                return (int)((z ^ (z >> 31)) % (ulong)n);
+            };
+            var big = new DMesh3();
+            big.AppendVertex(new Vector3d(-100, -100, 0)); big.AppendVertex(new Vector3d(100, -100, 0)); big.AppendVertex(new Vector3d(0, 150, 0));
+            big.AppendTriangle(0, 1, 2);
+            var fins = new DMesh3();
+            int nFins = 8 + next(5);
+            for (int k = 0; k < nFins; ++k) {
+                // (the edge P-Q crosses z = 0 on the line y = x, at a point whose coordinates are not doubles: in exact arithmetic these points are
+                // collinear, but their approximations are not exactly on the line; R is off the line, above the plane. Every second fin lies on the
+                // line y = 0 instead, where the y of the approximation is exact)
+                bool diagonal = k % 2 == 0;
+                double a = -60 + 0.37 * next(300) + 0.001 * next(97), b = a + 3.7 + 0.13 * next(60);
+                double c = -50 + 0.41 * next(250), d = (next(2) == 0 ? 1 : -1) * (5 + 0.7 * next(60));
+                int p = fins.AppendVertex(new Vector3d(a, diagonal ? a : 0, -1.3 - 0.01 * next(30)));
+                int q = fins.AppendVertex(new Vector3d(b, diagonal ? b : 0, 0.7 + 0.01 * next(30)));
+                int r = fins.AppendVertex(new Vector3d(c, diagonal ? c + d : d, 0.9 + 0.01 * next(30)));
+                if (d > 0) fins.AppendTriangle(p, q, r); else fins.AppendTriangle(p, r, q);
+            }
+            var arr = new ExactMeshArrangement(new List<DMesh3> { big, fins });
+            arr.Compute();
+            // the points of the arrangement in the plane of the big triangle that are not input points (error bound above 0); the arrangement works in
+            // scaled coordinates, so the plane is found from the approximations of its corners
+            int c0 = arr.Canonical(arr.VertexPoints[0][0]), c1 = arr.Canonical(arr.VertexPoints[0][1]), c2 = arr.Canonical(arr.VertexPoints[0][2]);
+            double zPlane = arr.Approx(c0).z, zTol = 4 * (arr.ApproxError(c0) + 1);
+            double xLo = Math.Min(arr.Approx(c0).x, arr.Approx(c1).x), xHi = Math.Max(arr.Approx(c0).x, arr.Approx(c1).x);
+            double yLo = arr.Approx(c0).y, yHi = arr.Approx(c2).y;
+            var pts = new List<int>();
+            for (int id = 0; id < arr.PointCount; ++id) {
+                if (arr.Canonical(id) != id || arr.ApproxError(id) <= 0 || id == c0 || id == c1 || id == c2)
+                    continue;
+                Vector3d ap = arr.Approx(id);
+                if (Math.Abs(ap.z - zPlane) <= zTol + 4 * arr.ApproxError(id) && ap.x > xLo && ap.x < xHi && ap.y > yLo && ap.y < yHi)
+                    pts.Add(id);
+            }
+            Assert.True(pts.Count >= 9, $"{pts.Count} points with an error bound in the plane");
+            Vector3d centre = Vector3d.Zero;
+            foreach (int id in pts) centre += arr.Approx(id);
+            centre /= pts.Count;
+            pts.Sort((u, v) => {
+                Vector3d pu = arr.Approx(u) - centre, pv = arr.Approx(v) - centre;
+                int c = Math.Atan2(pu.y, pu.x).CompareTo(Math.Atan2(pv.y, pv.x));
+                return c != 0 ? c : (pu.x * pu.x + pu.y * pu.y).CompareTo(pv.x * pv.x + pv.y * pv.y);
+            });
+            var tri = new List<Index3i> { new Index3i(arr.Canonical(arr.VertexPoints[0][0]), arr.Canonical(arr.VertexPoints[0][1]), arr.Canonical(arr.VertexPoints[0][2])) };
+            var s = new ExactPlanarSimplify(arr, tri, new List<int> { arr.MeshTriangles[0][0] }, new List<bool> { false });
+            int g = s.group_of(0);
+            // (also the polygon in the other direction, and rotated: the ear search starts at the first point)
+            var ring = pts.ToList();
+            AssertSameEarsOf(s, g, ring, $"seed {seed}");
+            ring.Reverse();
+            AssertSameEarsOf(s, g, ring, $"seed {seed} reversed");
+            int rot = next(ring.Count);
+            AssertSameEarsOf(s, g, ring.Skip(rot).Concat(ring.Take(rot)).ToList(), $"seed {seed} rotated {rot}");
+        }
+
+        // a plane whose sign is -1 (the fan is wound clockwise seen from +z, the normal is -z): the ring in the group's orientation, with reflex
+        // points and more than 8 points, so that the half-plane prefilter runs with a negative product of signs
+        [Theory]
+        [InlineData(40, 7), InlineData(97, 7), InlineData(60, 0), InlineData(61, 13)]
+        public void EarClip_OnAPlaneOfSignMinusOne_ChoosesTheSameEars(int m, int dent)
+        {
+            List<Vector2d> ring = CircleRing(m, dent);
+            ring.Reverse();
+            var f = new Fan(new Vector2d(0, 0), ring);
+            // (the fan triangle is clockwise seen from +z: the plane's sign is -1)
+            Assert.Equal(-1, f.Arr.Triangles[f.Arr.MeshTriangles[0][0]].Sign);
+            long zeros;
+            AssertSameEars(f, out zeros);
+            AssertSameEarsOf(f.Simplify, f.Group, f.Ring.ToList(), "sign -1");
+        }
+
+        // DisableFilters: the prefilters are not used (the plain exact path of the test), so the number of points tested is the same with the
+        // switch on and off
+        [Fact]
+        public void EarClip_WithoutFilters_TestsTheSamePointsWithAndWithoutThePrefilter()
+        {
+            long[] tests = new long[2];
+            for (int k = 0; k < 2; ++k) {
+                var f = new Fan(new Vector2d(0, 0), CircleRing(60, 7), disableFilters: true);
+                f.Simplify.EarPrefilter = k == 0;
+                var add = new List<Index3i>();
+                Assert.True(f.Simplify.ear_clip(f.Group, f.Ring.ToList(), add));
+                tests[k] = f.Simplify.EarTests;
+            }
+            Assert.True(tests[0] > 60 * 60 / 8, $"{tests[0]} points tested");
+            Assert.Equal(tests[1], tests[0]);
+        }
+
+        // the half-plane test with constructed error bounds: a point just outside an edge (by 1e-6 on a triangle of size 10) is outside when the
+        // approximations are exact, and not decided when the error bound of either end of the edge or of the point is 0.01; the error bound of the
+        // corner that is not on the edge does not matter
+        [Theory]
+        [InlineData(0), InlineData(1), InlineData(2)]
+        public void OutsideByFilter_UsesTheErrorBoundsOfTheEdgeAndThePoint(int edge)
+        {
+            // the counter-clockwise triangle A, B, C and a point just outside the edge (A,B), (B,C) or (C,A)
+            var ap = new[] { new Vector3d(0, 0, 0), new Vector3d(10, 0, 0), new Vector3d(0, 10, 0), Vector3d.Zero };
+            Vector3d[] outside = { new Vector3d(5, -1e-6, 0), new Vector3d(5 + 0.5e-6, 5 + 0.5e-6, 0), new Vector3d(-1e-6, 5, 0) };
+            ap[3] = outside[edge];
+            double[] none = { 0, 0, 0, 0 };
+            Assert.True(ExactPlanarSimplify.outside_by_filter(ap, none, 0, 1, 2, 3, 0, 1, 1), "exact approximations: outside");
+            int u = edge, w = (edge + 1) % 3, third = (edge + 2) % 3;
+            foreach (int bad in new[] { u, w, 3 }) {
+                double[] er = { 0, 0, 0, 0 };
+                er[bad] = 0.01;
+                Assert.False(ExactPlanarSimplify.outside_by_filter(ap, er, 0, 1, 2, 3, 0, 1, 1), $"edge {edge}: the error bound of point {bad} decides");
+            }
+            double[] erThird = { 0, 0, 0, 0 };
+            erThird[third] = 0.01;
+            Assert.True(ExactPlanarSimplify.outside_by_filter(ap, erThird, 0, 1, 2, 3, 0, 1, 1), $"edge {edge}: the error bound of the opposite corner does not matter");
+            // a point inside the triangle is never outside
+            ap[3] = new Vector3d(2, 2, 0);
+            Assert.False(ExactPlanarSimplify.outside_by_filter(ap, none, 0, 1, 2, 3, 0, 1, 1));
+            // an error bound that is not a number: not decided
+            double[] nan = { 0, 0, 0, double.NaN };
+            ap[3] = outside[edge];
+            Assert.False(ExactPlanarSimplify.outside_by_filter(ap, nan, 0, 1, 2, 3, 0, 1, 1));
+        }
     }
 }
