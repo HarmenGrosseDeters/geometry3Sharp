@@ -129,9 +129,10 @@ namespace geometry3Sharp.Tests
             Assert.False(coarse.Mesh.SteinerLimitReached);
             for (int i = 0; i < input.Count; ++i) Assert.Equal(new Vector2d(input.X[i], input.Y[i]), coarse.Mesh.Vertices[coarse.Mesh.InputToVertex[i]]);
             int p = plain.Mesh.Triangles.Count, r = reduced.Mesh.Triangles.Count, c = coarse.Mesh.Triangles.Count;
-            // (bounds with a margin above the measured ratios under the 45-degree halfCot cap, where plain f-11/a is already
-            // 128 at 20 degrees (coarsened 114) and 1294 at 33 degrees (O14 1208, coarsened 338))
-            double toPlain = degrees < 30 ? (constrained ? 0.8 : 0.92) : 0.28, toReduced = degrees < 30 ? (constrained ? 0.8 : 0.92) : 0.3;
+            // (bounds with a margin above the measured ratios under the 45-degree halfCot cap: at 20° constrained plain=159, O14=151,
+            // coarse=115 (0.723 / 0.762; without SiftPass 119 = 0.748 / 0.788, killed by 0.74 / 0.77); at 20° conforming plain=128 is
+            // already so close to optimal that O14+ODT reaches 114 (0.891) without a (2,1) move; at 33° plain=1294, O14=1208, coarse=338)
+            double toPlain = degrees < 30 ? (constrained ? 0.74 : 0.90) : 0.28, toReduced = degrees < 30 ? (constrained ? 0.77 : 0.90) : 0.3;
             Assert.True(c <= toPlain * p && c <= toReduced * r, "triangles: plain " + p + ", O14 " + r + ", coarsening " + c);
         }
 
@@ -223,7 +224,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// The (2,1) move takes the candidate with the largest smallest fan angle (not the one that frees most): on f-11/a at 20 degrees
-        /// the median smallest angle is >= 25 degrees and the count is pinned (updated 2026-12-05 for the 45-degree halfCot cap: 114
+        /// the median smallest angle is 27.1 degrees and the count is pinned (updated 2026-12-05 for the 45-degree halfCot cap: 114
         /// triangles; 121 before)
         /// </summary>
         [Fact]
@@ -240,7 +241,7 @@ namespace geometry3Sharp.Tests
                 mins.Add(m);
             }
             mins.Sort();
-            Assert.True(mins[mins.Count / 2] >= 25.0, "median smallest angle " + mins[mins.Count / 2] + ", " + res.Mesh.Triangles.Count + " triangles");
+            Assert.True(mins[mins.Count / 2] >= 27.0, "median smallest angle " + mins[mins.Count / 2] + ", " + res.Mesh.Triangles.Count + " triangles");
             // (the exact count pins the rule like a golden row)
             Assert.Equal(114, res.Mesh.Triangles.Count);
         }

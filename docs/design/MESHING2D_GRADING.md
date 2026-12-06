@@ -559,10 +559,16 @@ and `q` below the 45° insertion-radius floor.
 active off the snap grid (`grid == null`, keeping `halfCot = rawHalfCot` when `MinAngle > 45°`, `MinAngle == 0`, `!bestCandidate`,
 or `grid != null` so near-corridor snap-grid refinement such as F-65 stays unchanged), while `PetalCandidates` keeps the full
 `MinAngle` petal disk (`radius = 0.5 * len / sinT`). This places candidate 0 at most `(1 + sqrt(2)) / 2 ~= 1.2071 l` from the
-midpoint of `pq` (apex angle >= 45°, insertion radius `sqrt(1 + sqrt(2) / 2) l ~= 1.3066 l > l`, preserving strict edge-length
-expansion for termination, related to the frontal-Delaunay target of Engwirda and Ivers, CAD 2016), unlocks the `MinAngle` petal
-search, and pulls the seven petal arc samples closer to the upper cap of the `MinAngle` petal (while `BestCandidate` still enforces
-`radius >= floor` on every candidate).
+midpoint of `pq` (apex angle >= 45°, insertion radius `1 / (2 sin 22.5°) l ~= 1.3066 l`, related to the frontal-Delaunay target of
+Engwirda and Ivers, CAD 2016), unlocks the `MinAngle` petal search, and pulls the seven petal arc samples closer to the upper cap of
+the `MinAngle` petal (while `BestCandidate` still enforces `radius >= floor` on every candidate).
+
+**Termination note:** Under diametral-circle encroachment (`Conforming = true` or `MinAngle > 25.65°`), the classical
+Ruppert/Shewchuk expansion argument needs a triangle-split ratio of at least `sqrt(2) ~= 1.414` so that a midpoint segment split
+(`1 / sqrt(2)`) still leaves a product `>= 1`. Uncapped off-centres met `>= sqrt(2) l` for every `θ <= 41°`; with the 45° cap,
+`1.3066 / sqrt(2) ~= 0.924 < 1`, so the classical diametral-circle expansion margin does not hold (for constrained diametral lenses
+at `MinAngle <= 25.65°`, the margin still holds). As already noted on `QualityMesh2`, termination of petal/off-centre refinement is
+measured rather than proven and bounded by `SteinerLimit`.
 
 Measured before/after (`origin/master` `2405becd` vs 45° `halfCot` cap, `net10.0` Release; full log in
 `benchmarks/Meshing2Benchmark/perf/offcentre-cap-45-2026-12-05-net10.txt`):
@@ -582,4 +588,8 @@ Against the reference rows without coarsening (meeting the ≤ 1.25× target of 
 20° drops from `215` to `128` (`1.99× → 1.19×`), `f-11/b` 20° from `363` to `216` (`1.77× → 1.05×`), and `f-40` 33.75° from `184`
 to `162` (`1.42× → 1.25×`); at 30°/33° `f-11/a` drops `697/1 673 → 615/1 294` and `f-11/b` `1 464/3 183 → 1 056/2 362`.
 
-
+**Regressions on individual cases:** while aggregate totals drop across every suite above, individual cases can gain triangles or
+residual bad triangles near high angle bounds or sharp features: on `m3.json` 8/63 rows grew (21 shrank; largest `f-40/angle-34.5`
+`185 → 206`), on `m3-constrained.json` 6/63 grew (23 shrank), residual bad triangles grew on `f-4/b`, `f-38/d`, `f-42` (`771 → 790`)
+and constrained `f-4/a`, `f-36` (while decreasing on 8 / 5 rows respectively), and several `MaxAngle = 95°` relocation/candidate pins
+grew by 11–30 % (e.g. `f-40` 33°/95° `165 → 190`, `PinB` `385 → 502`, `PinC` `15 192 → 17 328`).

@@ -447,7 +447,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// The degree cap's comparisons, pinned (updated 2026-12-05 for the 45-degree halfCot cap): caps of 5, 6 and 7 triangles
-        /// give distinct counts on the graded cluster (8 matches 7). Valid (the oracle)
+        /// give distinct counts on the graded cluster (no degree-8 star remains under the 45-degree cap, so 8 matches 7). Valid (the oracle)
         /// </summary>
         [Theory]
         [InlineData(5, 465, 12)]

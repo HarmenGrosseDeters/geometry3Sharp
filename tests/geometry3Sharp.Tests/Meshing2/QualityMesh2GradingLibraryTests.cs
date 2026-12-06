@@ -332,8 +332,9 @@ namespace geometry3Sharp.Tests
 
         /// <summary>
         /// The 45-degree off-centre cap equals cot(22.5°) = 1 + sqrt(2) (exact algebraic, zero runtime trig), places the apex at
-        /// 45° with insertion radius sqrt(1 + sqrt(2)/2) ~= 1.3066 > 1 times the shortest edge (keeping strict edge-length expansion),
-        /// and is bypassed for MinAngle > 45°, MinAngle == 0 (size-only), BestCandidate == false, and snap-grid runs (grid != null).
+        /// 45° with insertion radius 1 / (2 sin 22.5°) ~= 1.3066 times the shortest edge (below the sqrt(2) diametral-circle margin;
+        /// see MESHING2D_GRADING.md section 6), and is bypassed for MinAngle > 45°, MinAngle == 0 (size-only), BestCandidate == false,
+        /// and snap-grid runs (grid != null).
         /// </summary>
         [Fact]
         public void OffCentreCap_IsCot22_5_AndExpandsEdgeLength()

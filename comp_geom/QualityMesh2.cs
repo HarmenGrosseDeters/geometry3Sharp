@@ -544,10 +544,11 @@ namespace g3
             /// <summary>
             /// Upper cap on <see cref="halfCot"/> when <see cref="bestCandidate"/> is active off the snap grid (<c>grid == null</c>,
             /// <c>cot(45° / 2) = 1 + sqrt(2)</c>): places the default off-centre at most <c>(1 + sqrt(2)) / 2 ~= 1.2071</c>
-            /// shortest-edge lengths along the bisector (apex angle >= 45°, insertion radius >= 1.3066 l > l, keeping the expansion
-            /// bound for termination while unlocking the full MinAngle petal in <see cref="BestCandidate"/>) and pulls the
-            /// <see cref="PetalCandidates"/> arc samples closer to the upper cap of the MinAngle petal (while
-            /// <see cref="BestCandidate"/> still enforces <c>radius >= floor</c>).
+            /// shortest-edge lengths along the bisector (apex angle >= 45°, insertion radius >= 1.3066 l — below the sqrt(2) l
+            /// diametral-circle expansion margin, so termination under diametral circles is measured rather than proven and bounded
+            /// by <see cref="QualityMesh2.SteinerLimit"/>; for constrained lenses at MinAngle at most 25.65° the margin still holds),
+            /// unlocking the full MinAngle petal in <see cref="BestCandidate"/> and pulling the <see cref="PetalCandidates"/> arc
+            /// samples closer to the upper cap of the MinAngle petal (while <see cref="BestCandidate"/> enforces <c>radius >= floor</c>).
             /// On a snap grid (<c>grid != null</c>) <see cref="halfCot"/> stays uncapped to preserve near-corridor grid refinement (F-65).
             /// </summary>
             internal static readonly double DefaultOffCentreHalfCotCap = 1.0 + Math.Sqrt(2.0);
@@ -3720,13 +3721,14 @@ namespace g3
             /// angle bound only (a new triangle at a small input angle counts as bad although refinement would leave it): it skews the
             /// score, not the mesh. When the default point wins, nothing is chosen.
             ///
-            /// The floor: a candidate's insertion radius must be at least the default point's, so every point inserted is at least as far
-            /// from the mesh as the point refinement would insert without the choice, and the insertion radius argument of termination
-            /// (Ruppert 1995; Shewchuk 2002; Ungor 2004 for off-centres) holds as for the default point. When the default point itself
-            /// does not count (it is blocked, encroaches or lies in a constraint's pixel), nothing is chosen: refinement goes on as without
-            /// the choice (it splits the subsegment, or falls back to the circumcentre). Choosing among several points is the idea of
-            /// Erten and Ungor 2007 (locally optimal Steiner points, SGP 2007), with step 1's score instead of their farthest point
-            /// (MESHING2D_GRADING.md 4.3.1).
+            /// The floor: a candidate's insertion radius must be at least the default point's (capped off-centre off the snap grid,
+            /// uncapped on the snap grid), so every point inserted is at least as far from the mesh as the default point; off the snap
+            /// grid the 45-degree cap gives a 1.3066 l floor (below the sqrt(2) l diametral-circle proof margin; termination is measured
+            /// rather than proven and bounded by SteinerLimit, while constrained lenses at MinAngle at most 25.65° keep their margin). When
+            /// the default point itself does not count (it is blocked, encroaches or lies in a constraint's pixel), nothing is chosen:
+            /// refinement goes on as without the choice (it splits the subsegment, or falls back to the circumcentre). Choosing among
+            /// several points is the idea of Erten and Ungor 2007 (locally optimal Steiner points, SGP 2007), with step 1's score
+            /// instead of their farthest point (MESHING2D_GRADING.md 4.3.1).
             /// </summary>
             bool BestCandidate(int t, Vector2d cc, bool off, Vector2d oc, out Vector2d picked, out int bestAt, out bool verified)
             {

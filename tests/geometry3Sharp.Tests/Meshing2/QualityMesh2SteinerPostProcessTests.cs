@@ -266,6 +266,7 @@ namespace geometry3Sharp.Tests
         public void ReduceSteiner_RemovesRedundantFreePointsAndStaysOracleValid()
         {
             foreach (bool conforming in new[] { false, true }) {
+                // (MinAngle 30: at 25° the 45-degree off-centre cap leaves zero redundant free Steiner vertices on this small square)
                 var bench = new B()
                     .Square(20)
                     .Hole(7, 7, 11, 7, 11, 11, 7, 11)
