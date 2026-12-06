@@ -101,6 +101,8 @@ on:
       - 'intersection/TriangleTriangleFilter.cs'
       - 'intersection/ContinuousCollision.cs'
       - 'mesh_ops/ContouringTopologyCertificate.cs'
+      - 'mesh_ops/PolyhedralCutCellMesher.cs'
+      - 'mesh_ops/PolyhedralMesh3.cs'
       - 'mesh_ops/ToleranceBandBoolean.cs'
       - 'tests/mutation/*'
       - 'tests/mutation/local-results/**'
