@@ -447,8 +447,7 @@ namespace g3
         {
             double sl = dist[v]; emitted[v] = sl;
             // the bound the emission carries: R's undercut xiV and C's overshoot cov (#2228)
-            double xe = Math.Max(xiV[v], cov[v]), xEdge = xe + cEps, xWin = xe + PinSlack * cEps;
-            EmissionLog?.Add((v, Up(sl), Up(xe), Up(xiV[v]), Up(xEdge - cEps), Up(xWin - PinSlack * cEps)));
+            double xe = Math.Max(xiV[v], cov[v]), xEdge = xe + cEps, winCarried = double.PositiveInfinity;
             foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], xEdge, 2, -1, -1, v);
             foreach (int t in Mesh.VtxTrianglesItr(v)) {
                 Index3i tri = Mesh.GetTriangle(t);
@@ -459,9 +458,11 @@ namespace g3
                 double L = elen[e];
                 // (the origin is the placed third vertex: its position error, GEODESICS.md A.10 (5), is also the error of f = sigma + |x - S|)
                 double pe = EmissionError(sideCx[sIn], sideCy[sIn], cEps);
-                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xWin + pe, E = 8 * Eps, P = pe };
+                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xe + pe + PinSlack * cEps, E = 8 * Eps, P = pe };
+                if (EmissionLog != null) winCarried = Math.Min(winCarried, w.Xi - pe - PinSlack * cEps);
                 Add(ref w);
             }
+            EmissionLog?.Add((v, Up(sl), Up(xe), Up(xiV[v]), Up(xEdge - cEps), Up(winCarried)));
         }
 
         // ---- the indexed heap

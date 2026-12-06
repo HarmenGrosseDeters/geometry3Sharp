@@ -1507,8 +1507,10 @@ overshoot.
   are unit tests of `CoverAfterAccept`. The first value (distOld = +inf) gives cov = xi.
 - *Emit.* The emission carries xe = max(xiV[q], cov[q]): its windows have Xi = xe + pe + PinSlack cEps, and its edge steps xi = xe + cEps. R needs
   xiV (the undercut), C needs cov (the overshoot), and one Xi serves both.
-- *Cost.* None measured: every pinned window and merge count is unchanged (the PR of #2228). An overwrite case (a lower, non-covering value after
-  the covering one) is rare.
+- *Cost.* Every pinned window and merge count is unchanged except two: the far-translated planes 65 and 1038 at a finite MaxDistance (1e9, rule 4'
+  off) gain 3 and 1 windows (6248 -> 6251, 8976 -> 8977). There the accept rule carries the larger bound at a few emissions where master's xiV was
+  not below the true overshoot (measured against the straight distance), so the extra windows are the price of the conservative bound, not a fixed
+  violation. The distances stay the same bit for bit. An overwrite case (a lower, non-covering value after the covering one) is rare.
 - *Not covered (#2244).* The covering candidate is rejected because a lower, non-covering value came first. Its xi - (d - dist) would bound the
   overshoot too, but tracking it (the "reject rule", with re-emission when the bound rises after q emitted) costs about 45 % more windows on the
   sliver families, and `WindowLimit` on one of them: near-tied rejected candidates with a large xi raise the bound though they do not cover. #2244

@@ -82,10 +82,28 @@ namespace geometry3Sharp.Tests
             Assert.Contains(log, e => e.Sigma - upper0 > e.Xi);
         }
 
+        // the tie path (review of #2250, F1): on a flat strip of width 1 the boundary vertex p at 0 is 3 - 1 ulp from both sources (ids 0 and 5)
+        // by windows; source 5's value comes first with the larger xi, source 0's equal value later with a smaller one and wins the tie (lower id).
+        // The emission must still carry the first one's bound: cov above the tie's xiV
+        [Fact]
+        public void Tie_KeepsTheCoveringBound()
+        {
+            double[] xs = { -3, -1, 0, 2, 2.5, 3 };
+            var m = new DMesh3();
+            foreach (double x in xs) m.AppendVertex(new Vector3d(x, 0, 0));
+            foreach (double x in xs) m.AppendVertex(new Vector3d(x, 1, 0));
+            for (int i = 0; i + 1 < xs.Length; ++i) { int a = i, b = i + 1, c = i + 6, d = i + 7; Assert.True(m.AppendTriangle(a, b, d) >= 0); Assert.True(m.AppendTriangle(a, d, c) >= 0); }
+            var log = Emissions(m, new[] { 0, 5 }, out var g).Where(e => e.Vertex == 2).ToList();
+            Assert.Equal(0, g.NearestSource[2]);
+            Assert.Contains(log, e => e.Xi > e.XiV);
+        }
+
         // the accept rule at the unit level: each of its parts decides a case
         [Fact]
         public void CoverAfterAccept_EveryPartDecidesACase()
         {
+            // a tie (the same value from a lower source id, accepted without lowering dist): the covering bound stays (review of #2250, F1)
+            Assert.True(PolyhedralGeodesicDistance.CoverAfterAccept(1e-12, 1.0, 1.0, 1e-15) >= 1e-12);
             // the first value: its own xi
             Assert.Equal(2e-13, PolyhedralGeodesicDistance.CoverAfterAccept(5e-13, double.PositiveInfinity, 1.0, 2e-13));
             // the rule: the covering bound 1e-12 less the drop 2e-13 is larger than the new xi 1e-15 (dropping the rule gives 1e-15)
