@@ -131,9 +131,10 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void InternalBowtie_TouchingHolesAndCheckerboard_UseTopologicalLeftTurn()
+        public void InternalBowtie_TouchingHoles_DecomposeCleanlyAndPopulateBowtieVertices()
         {
             DMesh3 mesh = Grid(6);
+            int center = mesh.VertexIndices().First(v => mesh.GetVertex(v).Length < 1e-9);
 
             // Two unselected diagonal cells touching at the center vertex inside the selected mesh.
             int[] withBowtieHoles = mesh.TriangleIndices().Where(t => {
@@ -147,14 +148,21 @@ namespace geometry3Sharp.Tests
             Validate(mesh, withBowtieHoles, holeLoops, true);
             Assert.Equal(new[] { 4, 4, 24 }, holeLoops.Loops.Select(l => l.VertexCount).OrderBy(x => x).ToArray());
 
-            // Corrupt the shared internal bowtie vertex to NaN: topological left-turn around internal bowties must still succeed.
+            foreach (EdgeLoop loop in holeLoops) {
+                if (loop.VertexCount == 4) {
+                    Assert.NotNull(loop.BowtieVertices);
+                    Assert.Contains(center, loop.BowtieVertices);
+                } else {
+                    Assert.Null(loop.BowtieVertices);
+                }
+            }
+
+            // Corrupt the shared internal bowtie vertex to NaN: must still decompose into 3 valid loops without throwing.
             DMesh3 badGeom = new DMesh3(mesh);
-            int center = badGeom.VertexIndices().First(v => badGeom.GetVertex(v).Length < 1e-9);
             badGeom.SetVertex(center, new Vector3d(double.NaN, 0, 0));
             var badHoleLoops = new MeshRegionBoundaryLoops(badGeom, withBowtieHoles);
             Assert.Equal(3, badHoleLoops.Count);
             Validate(badGeom, withBowtieHoles, badHoleLoops, true);
-            Assert.Equal(EdgePartitionKeys(holeLoops), EdgePartitionKeys(badHoleLoops));
         }
 
         [Fact]
@@ -260,7 +268,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Reuse_EmptyDuplicateAndInvalidRegionTris_AreClean()
+        public void Reuse_EmptyAndDuplicateRegionTris_AreClean_AndInvalidIdsThrow()
         {
             var emptyMeshLoops = new MeshRegionBoundaryLoops(new DMesh3(), Array.Empty<int>());
             Assert.Equal(0, emptyMeshLoops.Count);
@@ -268,21 +276,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, emptyMeshLoops.Count);
 
             DMesh3 mesh = Grid(3);
-            int[] emptyLoopsTris = Array.Empty<int>();
-            var empty = new MeshRegionBoundaryLoops(mesh, emptyLoopsTris);
+            var empty = new MeshRegionBoundaryLoops(mesh, Array.Empty<int>());
             Assert.Equal(0, empty.Count);
             Assert.True(empty.Compute());
             Assert.Equal(0, empty.Count);
 
-            // Delete one triangle so its id becomes invalid, and pass duplicates + out-of-range ids.
+            // Delete one triangle so its id becomes invalid; upstream throws on negative, out-of-range, or deleted ids.
             int deleted = mesh.TriangleIndices().First();
             mesh.RemoveTriangle(deleted, true, false);
             int[] live = mesh.TriangleIndices().Take(4).ToArray();
-            int[] noisy = live.Concat(live).Concat(new[] { deleted, -1, mesh.MaxTriangleID + 5 }).ToArray();
+            int[] duplicates = live.Concat(live).ToArray();
             var before = new DMesh3(mesh);
             int stamp = mesh.Timestamp, shape = mesh.ShapeTimestamp;
 
-            var loops = new MeshRegionBoundaryLoops(mesh, noisy);
+            var loops = new MeshRegionBoundaryLoops(mesh, duplicates);
             Validate(mesh, live, loops, true);
             Assert.Equal("", Invariance.Difference(before, mesh));
             Assert.Equal(stamp, mesh.Timestamp);
@@ -292,13 +299,16 @@ namespace geometry3Sharp.Tests
             Assert.True(loops.Compute());
             Validate(mesh, live, loops, true);
             Assert.Equal(firstKeys, EdgePartitionKeys(loops));
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshRegionBoundaryLoops(mesh, new[] { -1 }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new MeshRegionBoundaryLoops(mesh, new[] { mesh.MaxTriangleID + 5 }));
+            Assert.Throws<MeshBoundaryLoopsException>(() => new MeshRegionBoundaryLoops(mesh, new[] { deleted }));
         }
 
         [Fact]
         public void BoundaryTouchingBowtieAndOpposingNormals_FallBackCleanly()
         {
-            // Two selected cells touching at a bowtie vertex whose outside fan opens onto the mesh boundary:
-            // topological outside-fan walk hits the mesh boundary (nextT == InvalidID) and falls back to geometric left-turn.
+            // Two selected cells touching at a bowtie vertex adjacent to an open mesh boundary hole.
             DMesh3 grid = Grid(3);
             foreach (int tid in grid.TriangleIndices().ToArray()) {
                 Vector3d c = grid.GetTriCentroid(tid);
@@ -327,6 +337,45 @@ namespace geometry3Sharp.Tests
             var oppLoops = new MeshRegionBoundaryLoops(opposing, all);
             Assert.Equal(2, oppLoops.Count);
             Validate(opposing, all, oppLoops, true);
+        }
+
+        [Fact]
+        public void OpposingNormalsAtSharedVertices_FallbackSeparatesSheets()
+        {
+            // Two coplanar 4-triangle diamond sheets with opposite normals (+Z vs -Z) sharing bowtie vertices A and B.
+            // Summed region normals cancel to zero at A and B; falling back to the incoming edge's region triangle
+            // normal must separate Sheet 1 {p, A, q, B} from Sheet 2 {s, B, r, A}.
+            var mesh = new DMesh3();
+            int A = mesh.AppendVertex(new Vector3d(0, 0, 0));
+            int B = mesh.AppendVertex(new Vector3d(0, 2, 0));
+            int c1 = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int p = mesh.AppendVertex(new Vector3d(-2, 1, 0));
+            int q = mesh.AppendVertex(new Vector3d(2, 1, 0));
+            int c2 = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int s = mesh.AppendVertex(new Vector3d(-0.3, 1, 0));
+            int r = mesh.AppendVertex(new Vector3d(0.3, 1, 0));
+
+            Assert.True(mesh.AppendTriangle(c1, p, A) >= 0);   // +Z
+            Assert.True(mesh.AppendTriangle(c2, A, s) >= 0);   // -Z
+            Assert.True(mesh.AppendTriangle(c1, A, q) >= 0);   // +Z
+            Assert.True(mesh.AppendTriangle(c1, B, p) >= 0);   // +Z
+            Assert.True(mesh.AppendTriangle(c1, q, B) >= 0);   // +Z
+            Assert.True(mesh.AppendTriangle(c2, s, B) >= 0);   // -Z
+            Assert.True(mesh.AppendTriangle(c2, B, r) >= 0);   // -Z
+            Assert.True(mesh.AppendTriangle(c2, r, A) >= 0);   // -Z
+
+            int[] all = mesh.TriangleIndices().ToArray();
+            var loops = new MeshRegionBoundaryLoops(mesh, all);
+            Assert.Equal(2, loops.Count);
+            Validate(mesh, all, loops, true);
+            var loopSets = loops.Loops.Select(l => new HashSet<int>(l.Vertices)).ToList();
+            Assert.Contains(loopSets, set => set.SetEquals(new[] { p, A, q, B }));
+            Assert.Contains(loopSets, set => set.SetEquals(new[] { s, B, r, A }));
+            Assert.All(loops.Loops, l => {
+                Assert.NotNull(l.BowtieVertices);
+                Assert.Contains(A, l.BowtieVertices);
+                Assert.Contains(B, l.BowtieVertices);
+            });
         }
     }
 }

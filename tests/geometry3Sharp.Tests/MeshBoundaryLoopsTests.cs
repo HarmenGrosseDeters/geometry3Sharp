@@ -536,7 +536,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Bowties_NonFiniteVerticesAndOpposingNormals_DoNotThrowAndDecomposeCleanly()
         {
-            // Non-finite vertex at bowtie and neighbor must not throw ArithmeticException in Math.Sign(NaN).
+            // Non-finite vertex at bowtie must still decompose cleanly without throwing or hanging.
             foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity }) {
                 DMesh3 mesh = GridWithBowtieHoles();
                 int bowtie = mesh.VertexIndices().First(v => mesh.IsBowtieVertex(v));
@@ -570,6 +570,116 @@ namespace geometry3Sharp.Tests
             AssertSuccessfulCycles(mixed, mixedLoops);
             Assert.Equal(2, mixedLoops.Count);
             Assert.All(mixedLoops.Loops, l => Assert.True(l.CheckValidity(FailMode.ReturnOnly)));
+        }
+
+        [Fact]
+        public void Bowties_OpposingNormalsAtSharedVertices_FallbackSeparatesSheets()
+        {
+            // Two coplanar 4-triangle diamond sheets with opposite normals (+Z vs -Z) sharing bowtie vertices A and B.
+            // Summed vertex normals cancel to zero at both A and B; falling back to the incoming edge's triangle normal
+            // must pick the sharper left turn that separates Sheet 1 {p, A, q, B} from Sheet 2 {s, B, r, A},
+            // whereas a zero normal falls back to edge-insertion order and mixes the two sheets.
+            var mesh = new DMesh3();
+            int A = mesh.AppendVertex(new Vector3d(0, 0, 0));
+            int B = mesh.AppendVertex(new Vector3d(0, 2, 0));
+            int c1 = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int p = mesh.AppendVertex(new Vector3d(-2, 1, 0));
+            int q = mesh.AppendVertex(new Vector3d(2, 1, 0));
+            int c2 = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int s = mesh.AppendVertex(new Vector3d(-0.3, 1, 0));
+            int r = mesh.AppendVertex(new Vector3d(0.3, 1, 0));
+
+            // Append order puts e(A,s) before e(A,q) and e(B,p) before e(B,r) so the fallback-without-normal
+            // path mixes sheets into {p, A, s, B} and {r, A, q, B}.
+            Assert.True(mesh.AppendTriangle(c1, p, A) >= 0);   // +Z
+            Assert.True(mesh.AppendTriangle(c2, A, s) >= 0);   // -Z
+            Assert.True(mesh.AppendTriangle(c1, A, q) >= 0);   // +Z
+            Assert.True(mesh.AppendTriangle(c1, B, p) >= 0);   // +Z
+            Assert.True(mesh.AppendTriangle(c1, q, B) >= 0);   // +Z
+            Assert.True(mesh.AppendTriangle(c2, s, B) >= 0);   // -Z
+            Assert.True(mesh.AppendTriangle(c2, B, r) >= 0);   // -Z
+            Assert.True(mesh.AppendTriangle(c2, r, A) >= 0);   // -Z
+
+            var loops = new MeshBoundaryLoops(mesh);
+            AssertSuccessfulCycles(mesh, loops);
+            Assert.Equal(2, loops.Count);
+            var loopSets = loops.Loops.Select(l => new HashSet<int>(l.Vertices)).ToList();
+            Assert.Contains(loopSets, set => set.SetEquals(new[] { p, A, q, B }));
+            Assert.Contains(loopSets, set => set.SetEquals(new[] { s, B, r, A }));
+        }
+
+        [Fact]
+        public void Filtered_PopulatesBowtieVertices_AndPreservesAscendingComponentOrder()
+        {
+            // Filtered closed loop without bowties leaves BowtieVertices null.
+            DMesh3 box = OpenBox();
+            var cleanFiltered = new MeshBoundaryLoops(box, false) { EdgeFilterF = e => true };
+            Assert.True(cleanFiltered.Compute());
+            Assert.Single(cleanFiltered.Loops);
+            Assert.Null(cleanFiltered[0].BowtieVertices);
+
+            // Filtered bowtie mesh populates BowtieVertices on loops and spans that touch a filtered bowtie.
+            DMesh3 fans = Fans(3).Mesh;
+            int center = fans.VertexIndices().First(v => fans.IsBowtieVertex(v));
+            var allBowtie = new MeshBoundaryLoops(fans, false) { EdgeFilterF = e => true };
+            Assert.True(allBowtie.Compute());
+            Assert.Equal(3, allBowtie.Count);
+            Assert.All(allBowtie.Loops, l => {
+                Assert.NotNull(l.BowtieVertices);
+                Assert.Contains(center, l.BowtieVertices);
+            });
+
+            int dropEdge = MeshIterators.BoundaryEdges(fans).First(e => fans.edge_has_v(e, center));
+            var lollipop = new MeshBoundaryLoops(fans, false) { EdgeFilterF = e => e != dropEdge };
+            Assert.True(lollipop.Compute());
+            Assert.Equal(2, lollipop.Count);
+            Assert.Single(lollipop.Spans);
+            Assert.All(lollipop.Loops, l => {
+                Assert.NotNull(l.BowtieVertices);
+                Assert.Contains(center, l.BowtieVertices);
+            });
+            Assert.NotNull(lollipop.Spans[0].BowtieVertices);
+            Assert.Contains(center, lollipop.Spans[0].BowtieVertices);
+
+            // Mixed components: Comp 0 = closed triangle, Comp 1 = lollipop (span + attached cycle),
+            // Comp 2 = closed triangle, Comp 3 = open 2-edge span.
+            // Loops and Spans must follow ascending minimum-edge-ID component order (matching upstream).
+            var mixed = new DMesh3();
+            Func<double, int> addTri = x => {
+                int v0 = mixed.AppendVertex(new Vector3d(x, 0, 0));
+                int v1 = mixed.AppendVertex(new Vector3d(x + 1, 0, 0));
+                int v2 = mixed.AppendVertex(new Vector3d(x, 1, 0));
+                return mixed.AppendTriangle(v0, v1, v2);
+            };
+            int t0 = addTri(0);                                          // Comp 0: closed loop L0
+            int lolliCenter = mixed.AppendVertex(new Vector3d(10, 0, 0));
+            int l1a = mixed.AppendVertex(new Vector3d(11, 0, 0)), l1b = mixed.AppendVertex(new Vector3d(10, 1, 0));
+            int l2a = mixed.AppendVertex(new Vector3d(9, 0, 0)), l2b = mixed.AppendVertex(new Vector3d(10, -1, 0));
+            int t1a = mixed.AppendTriangle(lolliCenter, l1a, l1b);       // Comp 1: cycle L1
+            int t1b = mixed.AppendTriangle(lolliCenter, l2a, l2b);       // Comp 1: 1 edge dropped -> span S0
+            int t2 = addTri(20);                                         // Comp 2: closed loop L2
+            int t3 = addTri(30);                                         // Comp 3: 1 edge dropped -> span S1
+
+            int drop1 = mixed.FindEdge(lolliCenter, l2a);
+            int drop3 = mixed.GetTriEdges(t3).a;
+            var ordered = new MeshBoundaryLoops(mixed, false) { EdgeFilterF = e => e != drop1 && e != drop3 };
+            Assert.True(ordered.Compute());
+            Assert.Equal(3, ordered.Count);
+            Assert.Equal(2, ordered.SpanCount);
+
+            int[] loopMinEdges = ordered.Loops.Select(l => l.Edges.Min()).ToArray();
+            Assert.True(loopMinEdges[0] < loopMinEdges[1] && loopMinEdges[1] < loopMinEdges[2],
+                $"Expected Loops in ascending component edge-ID order, got [{string.Join(", ", loopMinEdges)}]");
+            int[] spanMinEdges = ordered.Spans.Select(s => s.Edges.Min()).ToArray();
+            Assert.True(spanMinEdges[0] < spanMinEdges[1],
+                $"Expected Spans in ascending component edge-ID order, got [{string.Join(", ", spanMinEdges)}]");
+            Assert.Equal(mixed.GetTriEdges(t0).a, loopMinEdges[0]);
+            Assert.Equal(mixed.GetTriEdges(t2).a, loopMinEdges[2]);
+            Assert.Null(ordered.Loops[0].BowtieVertices);
+            Assert.Contains(lolliCenter, ordered.Loops[1].BowtieVertices);
+            Assert.Null(ordered.Loops[2].BowtieVertices);
+            Assert.Contains(lolliCenter, ordered.Spans[0].BowtieVertices);
+            Assert.Null(ordered.Spans[1].BowtieVertices);
         }
 
         [Fact]

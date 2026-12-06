@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -35,20 +35,15 @@ namespace g3
         {
             this.Mesh = mesh;
 
-            // make flag set for included triangles (ignore invalid/deleted ids)
+            // make flag set for included triangles (matches upstream: invalid ids throw)
             triangles = new IndexFlagSet(mesh.MaxTriangleID, RegionTris.Length);
-            for (int i = 0; i < RegionTris.Length; ++i) {
-                int tid = RegionTris[i];
-                if (mesh.IsTriangle(tid))
-                    triangles[tid] = true;
-            }
+            for (int i = 0; i < RegionTris.Length; ++i)
+                triangles[RegionTris[i]] = true;
 
             // make flag set for region boundary edges
             edges = new IndexFlagSet(mesh.MaxEdgeID, RegionTris.Length);
             for (int i = 0; i < RegionTris.Length; ++i) {
                 int tid = RegionTris[i];
-                if (!mesh.IsTriangle(tid))
-                    continue;
                 Index3i te = Mesh.GetTriEdges(tid);
                 for (int j = 0; j < 3; ++j) {
                     int eid = te[j];
@@ -235,7 +230,7 @@ namespace g3
                     curE = eNext;
                 }
 
-                split_into_simple_loops(walkV, walkE);
+                MeshBoundaryLoops.SplitWalkIntoSimpleLoops(walkV, walkE, walkV[0], add_loop);
             }
 
             return true;
@@ -264,101 +259,29 @@ namespace g3
         {
             if (count == 1)
                 return unused_edges[0];
-            int eNext = find_topological_left_turn_edge(curE, curV, used_edge);
-            if (eNext != -1)
-                return eNext;
-            eNext = find_left_turn_edge(curE, curV, unused_edges, count, used_edge);
+            int eNext = find_left_turn_edge(curE, curV, unused_edges, count, used_edge);
             if (eNext != -1)
                 return eNext;
             return unused_edges[0];
         }
 
 
-        // For an internal region boundary edge arriving at bowtie_v, walk purely topologically across
-        // the outside-region triangle fan around bowtie_v to the adjacent outgoing region boundary edge.
-        int find_topological_left_turn_edge(int incoming_e, int bowtie_v, IndexFlagSet used_edges)
-        {
-            int tid_in = DMesh3.InvalidID, tid_out = DMesh3.InvalidID;
-            if (!edge_is_boundary(incoming_e, ref tid_in, ref tid_out) || tid_out == DMesh3.InvalidID)
-                return -1;
-            if (get_oriented_edgev(incoming_e, tid_in, tid_out).b != bowtie_v)
-                return -1;
-
-            int maxSteps = Mesh.GetVtxEdgeCount(bowtie_v);
-            int prevE = incoming_e;
-            int curT = tid_out;
-            for (int step = 0; step < maxSteps; ++step) {
-                Index3i te = Mesh.GetTriEdges(curT);
-                int nextE = DMesh3.InvalidID;
-                for (int k = 0; k < 3; ++k) {
-                    int ek = te[k];
-                    if (ek != prevE && Mesh.edge_has_v(ek, bowtie_v)) {
-                        nextE = ek;
-                        break;
-                    }
-                }
-                if (nextE == DMesh3.InvalidID || nextE == incoming_e)
-                    return -1;
-                if (edge_is_boundary(nextE)) {
-                    if (!used_edges[nextE] && get_oriented_edgev(nextE).a == bowtie_v)
-                        return nextE;
-                    return -1;
-                }
-                Index2i et = Mesh.GetEdgeT(nextE);
-                int nextT = (et.a == curT) ? et.b : et.a;
-                if (nextT == DMesh3.InvalidID || triangles[nextT])
-                    return -1;
-                prevE = nextE;
-                curT = nextT;
-            }
-            return -1;
-        }
-
-
-        // walk is v0 -e0-> v1 -e1-> ... -> v0. Cut out a loop whenever a vertex repeats.
-        void split_into_simple_loops(List<int> walkV, List<int> walkE)
-        {
-            int N = walkE.Count;
-            List<int> stackV = new List<int>(), stackE = new List<int>();
-            Dictionary<int, int> stackPos = new Dictionary<int, int>();
-            for (int i = 0; i <= N; ++i) {
-                int v = (i < N) ? walkV[i] : walkV[0];
-                if (stackPos.TryGetValue(v, out int k)) {
-                    add_loop(stackV.GetRange(k, stackV.Count - k), stackE.GetRange(k, stackE.Count - k));
-                    for (int j = k; j < stackV.Count; ++j)
-                        stackPos.Remove(stackV[j]);
-                    stackV.RemoveRange(k, stackV.Count - k);
-                    stackE.RemoveRange(k, stackE.Count - k);
-                }
-                if (i < N) {
-                    stackPos[v] = stackV.Count;
-                    stackV.Add(v);
-                    stackE.Add(walkE[i]);
-                }
-            }
-        }
-
-
         // loop edge j connects vertices j and j+1. Orient along the majority of its region boundary edges.
         void add_loop(List<int> vertices, List<int> edges_in_loop)
         {
-            int N = vertices.Count;
-            int nForward = 0;
-            for (int j = 0; j < N; ++j) {
-                if (get_oriented_edgev(edges_in_loop[j]).a == vertices[j])
-                    nForward++;
+            List<int> bowties = null;
+            int e0 = -1, e1 = -1;
+            for (int i = 0; i < vertices.Count; ++i) {
+                int v = vertices[i];
+                if (vertex_boundary_edges(v, ref e0, ref e1) > 2) {
+                    if (bowties == null)
+                        bowties = new List<int>();
+                    if (!bowties.Contains(v))
+                        bowties.Add(v);
+                }
             }
-            if (nForward != 0 && nForward != N)
-                SawInconsistentOrientation = true;
-            if (2 * nForward < N) {
-                vertices.Reverse();
-                if (N > 1)
-                    edges_in_loop.Reverse(0, N - 1);
-            }
-            EdgeLoop loop = new EdgeLoop(Mesh);
-            loop.Vertices = vertices.ToArray();
-            loop.Edges = edges_in_loop.ToArray();
-            Loops.Add(loop);
+            int[] bowtieArr = (bowties != null) ? bowties.ToArray() : null;
+            Loops.Add(MeshBoundaryLoops.BuildOrientedLoop(Mesh, vertices, edges_in_loop, get_oriented_edgev, ref SawInconsistentOrientation, bowtieArr));
         }
 
 
