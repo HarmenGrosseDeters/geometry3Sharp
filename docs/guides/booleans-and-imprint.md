@@ -841,4 +841,11 @@ Large exact booleans allocate heavily during classification. Workstation GC (the
 - `runtimeconfig.json`: `"System.GC.Server": true`
 - Environment variable: `DOTNET_gcServer=1`
 
-Note that Server GC increases peak memory usage and can be slightly slower on small inputs. See [EXTREME_RUNTIME_BOOLEANS.md](../perf/EXTREME_RUNTIME_BOOLEANS.md) for measured trade-offs.
+Measured on a dense multi-body union (#2189: 96 overlapping balls, about 423 MB allocated per run, 4 cores, median of 7 runs):
+
+- The default GC pause stays at about 150 ms per run whatever the thread count, so its share of the wall time grows as the rest gets faster: 9 % at 1 thread, 15 % at 2, 20 % at 4.
+- Server GC cuts the pause to about 40 ms and the wall time by 9 % at 2 threads and 17 % at 4 threads (791 to 655 ms). At 1 thread it has no effect.
+- A larger gen0 budget (`DOTNET_GCgen0size`) gives no gain.
+- The result is bit-identical under every GC setting and thread count.
+
+So callers that run large booleans on several threads gain most from Server GC. Note that Server GC increases peak memory usage and can be slightly slower on small inputs. See [EXTREME_RUNTIME_BOOLEANS.md](../perf/EXTREME_RUNTIME_BOOLEANS.md) for measured trade-offs.
