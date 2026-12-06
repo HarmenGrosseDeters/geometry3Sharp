@@ -108,6 +108,17 @@ namespace gs
         /// </summary>
         public double GradingFactor = 0;
         /// <summary>
+        /// size control, automatic (docs/design/TET_MESHING.md 17.18, Persson 2006): targets edge length CurvatureSizingFactor / k_max(v)
+        /// at each valid vertex v of the wrap's surface (k_max = max(|K1|, |K2|) from MeshPrincipalCurvature with 1 smoothing round),
+        /// graded into the interior by a 3D Lipschitz field with slope GradingFactor (or 0.5 when GradingFactor &lt;= 0, NaN or infinite),
+        /// and clamped below by MinSizeFactor * UsedAlpha. Note that setting GradingFactor also enables surface-distance grading
+        /// (mean wrap edge + GradingFactor * d); when multiple size options are active, the smallest size at a point wins.
+        /// Vertices with zero or non-finite curvature add no constraint. 0, a negative value, NaN or +infinity = off.
+        /// </summary>
+        public double CurvatureSizingFactor = 0;
+        internal const int CurvatureSmoothingRounds = 1;
+        internal const double DefaultCurvatureGrading = 0.5;
+        /// <summary>
         /// size control, opt-in (docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md, option B): the wrap's surface follows the size options
         /// TargetEdgeLength and SizeFunction, so that the fixed boundary is not coarser than the wanted interior size next to it. The surface is
         /// never split by the refinement, so a boundary coarser than the size leaves tets above MaxRadiusEdgeRatio at it (unrefined_bad_tets;
@@ -669,7 +680,8 @@ namespace gs
             bool uniform = h > 0 && !double.IsInfinity(h);
             bool user = SizeFunction != null;
             bool graded = GradingFactor > 0 && !double.IsInfinity(GradingFactor);
-            if (!uniform && !user && !graded) return false;
+            bool curv = CurvatureSizingFactor > 0 && !double.IsInfinity(CurvatureSizingFactor);
+            if (!uniform && !user && !graded && !curv) return false;
             DMesh3 surface = wrap.Result;
             DMeshAABBTree3 tree = null;
             double h0 = 0, g = GradingFactor;
@@ -678,6 +690,28 @@ namespace gs
                 foreach (int e in surface.EdgeIndices()) { Index2i v = surface.GetEdgeV(e); sum += surface.GetVertex(v.a).Distance(surface.GetVertex(v.b)); n++; }
                 h0 = n > 0 ? sum / n : wrap.UsedAlpha;
                 tree = new DMeshAABBTree3(surface, true);
+            }
+            AlphaSizeField curvField = null;
+            if (curv && surface.VertexCount > 0) {
+                MeshPrincipalCurvature pc = MeshPrincipalCurvature.Compute(surface, CurvatureSmoothingRounds);
+                double minSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * wrap.UsedAlpha;
+                double curvSlope = graded ? g : DefaultCurvatureGrading;
+                double cf = CurvatureSizingFactor;
+                var posList = new List<Vector3d>(surface.VertexCount);
+                var sizeList = new List<double>(surface.VertexCount);
+                foreach (int v in surface.VertexIndices()) {
+                    if (!pc.Valid[v]) continue;
+                    double k1 = pc.K1[v], k2 = pc.K2[v];
+                    if (double.IsNaN(k1) || double.IsInfinity(k1) || double.IsNaN(k2) || double.IsInfinity(k2)) continue;
+                    double kmax = Math.Max(Math.Abs(k1), Math.Abs(k2));
+                    if (!(kmax > 0)) continue;
+                    double hv = cf / kmax;
+                    if (double.IsNaN(hv) || double.IsInfinity(hv)) continue;
+                    posList.Add(surface.GetVertex(v));
+                    sizeList.Add(Math.Max(minSize, hv));
+                }
+                if (posList.Count > 0)
+                    curvField = new AlphaSizeField(posList.ToArray(), sizeList.ToArray(), 1048576.0 * wrap.UsedAlpha, minSize, curvSlope);
             }
             Func<Vector3d, double> f = SizeFunction;
             field = (Vector3d p, out bool invalid) => {
@@ -689,6 +723,8 @@ namespace gs
                     double d = tid < 0 ? 0 : Math.Sqrt(MeshQueries.TriDistanceSqr(surface, tid, p));
                     s = Math.Min(s, h0 + g * d);
                 }
+                if (curvField != null)
+                    s = Math.Min(s, curvField.At(p));
                 if (user) {
                     double u = f(p);
                     if (double.IsNaN(u) || u <= 0 || double.IsInfinity(u)) invalid = true;     // no size from the function here; the other sources stay
