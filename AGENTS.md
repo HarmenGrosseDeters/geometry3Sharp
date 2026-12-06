@@ -46,3 +46,18 @@ Read both before you change anything. If anything below conflicts with them, the
   `incremental.py` or `baseline.py` runs the `fixed` shard in full (tests/mutation/README.md). If a test cannot
   match, extending a filter or `paths` is allowed; say so and why in the PR. Other changes to the workflow or the
   scripts go through the coordinator, as the milestone runs depend on them.
+
+## Pull requests and reviews
+
+- **Upstream classes** (those that exist in upstream 1.0.324) change their behaviour or output only where a test shows a
+  defect on `master`. Errors that threw keep throwing, and ordinary inputs keep their last bits and their order.
+- **One PR per feature, never stacked on another PR.** Bring `origin/master` in with a merge commit; never rebase,
+  amend or force-push a pushed branch.
+- **Benchmarks** compare against current `origin/master`, on the same machine, with the runs interleaved.
+- **Reply to a review in one PR comment per push**, with the numbers of the review's findings:
+  - the head SHA;
+  - per finding: `fixed` with the test that shows it, `not fixed` with the reason, or a question;
+  - the hand-applied mutants, each with the input or test that kills it;
+  - the local checks that ran.
+- **Never put raw logs, private data or local paths** (eg `/home/<user>/...`, scratch files) into PR bodies, comments,
+  commits or docs.

@@ -6,7 +6,7 @@
     ],
     "target-framework": "net10.0",
     "mutate": [
-      "**/mesh_ops/PolyhedralGeodesicDistance.cs{65966..1000000}"
+      "**/mesh_ops/PolyhedralGeodesicDistance.cs{65961..1000000}"
     ],
     "test-case-filter": "FullyQualifiedName~PolyhedralGeodesicDistanceTests|FullyQualifiedName~PolyhedralGeodesicBoundTests|FullyQualifiedName~PolyhedralGeodesicPathTests|FullyQualifiedName~PolyhedralGeodesicSliverTests|FullyQualifiedName~CoverageGate2DPolyhedralGeodesicTests|FullyQualifiedName~CoverageGate3PolyhedralGeodesicTests|FullyQualifiedName~CoverageGate3PolyhedralGeodesicGrowthTests",
     "coverage-analysis": "perTest",

@@ -545,3 +545,67 @@ Ratios to the reference:
 
 No combination of the order and the existing coarsening reaches 1.25× on all three; the best per case are 1.44, 1.28 and 1.40, and
 each order that helps f-11 hurts f-40. This confirms section 4.5: the lever is the placement, not the order or a post-pass.
+
+## 6. Capping `halfCot` at 45° (2026-12-05)
+
+With `BestCandidate` enabled (the default whenever `MinAngle > 0`), the refiner previously placed candidate 0 (`OffCentre`) at the
+far tip of the `MinAngle`-petal: `|pq| cot(θ / 2) / 2` along the perpendicular bisector of the shortest edge `pq` (`2.84 l` at 20°,
+`1.69 l` at 33°). Because that tip uniquely maximizes `min(|x - p|, |x - q|)` over the entire `θ`-petal, setting the score floor to
+`radius(oc)` disqualified every other petal candidate (the six arc samples and Voronoi vertices) whenever `p` or `q` was the nearest
+vertex to `oc`. Moreover, spacing the `PetalCandidates` arc samples with the uncapped `halfCot` placed outer arc samples near `p`
+and `q` below the 45° insertion-radius floor.
+
+`QualityMesh2.Refiner` now caps `halfCot` at `DefaultOffCentreHalfCotCap = 1 + sqrt(2) = cot(45° / 2)` **only where the
+insertion-radius termination margin holds**: constrained Delaunay refinement under diametral lenses off the snap grid
+(`!Conforming`, `MinAngle <= 25.65°` / `sin^2 <= 3/16`, `lenses` active, `bestCandidate` active, `grid == null`), while
+`PetalCandidates` keeps the full `MinAngle` petal disk (`radius = 0.5 * len / sinT`). This places candidate 0 at most
+`(1 + sqrt(2)) / 2 ~= 1.2071 l` from the midpoint of `pq` (apex angle `>= 45°`, insertion radius `1 / (2 sin 22.5°) l ~= 1.3066 l`,
+related to the frontal-Delaunay target of Engwirda and Ivers, CAD 2016), unlocks the `MinAngle` petal search, and pulls the seven
+petal arc samples closer to the upper cap of the `MinAngle` petal (while `BestCandidate` still enforces `radius >= floor` on every
+candidate).
+
+**Termination margin and scope:** Under Shewchuk's 120° diametral lenses (`Conforming = false`, `MinAngle <= 25.65°`, Shewchuk
+2002 §6.4), a midpoint split of an encroached subsegment of length `s` shrinks the insertion radius by at most `sqrt(3) / 2`, so the
+expansion argument requires a triangle-split ratio `> 2 / sqrt(3) ~= 1.1547`; the 45° cap gives `1.3066 l`, keeping a positive
+margin (`1.3066 * sqrt(3) / 2 ~= 1.1315 > 1`). Everywhere else — `Conforming = true`, `MinAngle > 25.65°`, diametral lenses
+disabled, or snap-grid runs (`grid != null`, preserving F-65 corridor refinement) — `halfCot` stays uncapped (`HalfCot(sin2Min)`), because
+diametral-circle encroachment requires `>= sqrt(2) l ~= 1.4142 l` and `1.3066 / sqrt(2) ~= 0.924 < 1`.
+
+Measured before/after (uncapped `origin/master` `3e7ea1de` vs constrained-lens 45° `halfCot` cap, `net10.0` Release; full log and
+commands in `benchmarks/Meshing2Benchmark/perf/offcentre-cap-45-2026-12-05-net10.txt`):
+
+| suite | rows | before T / ms | after T / ms | delta T | delta ms |
+|---|---:|---:|---:|---:|---:|
+| `angles --mode constrained --angles 20,25,25.65` | 51/51 ok | 14 894 / 387 ms | 12 768 / 472 ms | −14.3 % | +22.0 % |
+| `angles --mode constrained` (default 56 rows) | 56/56 ok | 30 705 / 477 ms | 30 154 / 522 ms | −1.8 % | +9.4 % |
+| `corpus --mode constrained M3@20` (83 inputs) | 83/83 ok | 107 991 / 1 691 ms | 98 873 / 1 527 ms | −8.4 % | −9.7 % |
+| `corpus --mode constrained M3@25` (83 inputs) | 83/83 ok | 139 288 / 2 185 ms | 124 120 / 1 877 ms | −10.9 % | −14.1 % |
+| `angles --mode constrained --angles 20,25 --coarsen 100` | 34/34 ok | 6 328 / 1 726 ms | 6 283 / 1 606 ms | −0.7 % | −7.0 % |
+| `angles --mode constrained --coarsen 100` (56 rows) | 56/56 ok | 14 447 / 2 494 ms | 14 416 / 2 644 ms | −0.2 % | +6.0 % |
+| `MaxAngle = 95°` constrained (`20, 25°`, 14 rows) | 14/14 ok | 14 375 / 1 343 ms | 14 875 / 1 423 ms | +3.5 % | +6.0 % |
+| `p/area-130000` constrained (`20, 25°`, no oracle) | 2/2 | 402 570 / 2 254 ms | 402 784 / 2 401 ms | +0.1 % | +6.5 % |
+| `angles` (conforming, 56 rows, sanity check) | 56/56 ok | 31 175 / 1 165 ms | 31 175 / 1 169 ms | 0.0 % | +0.3 % |
+
+Key constrained lens-range grading wins (no coarsening): `f-11/a` `20° / 25.65°` drops `220 → 159` (−27.7 %) and `411 → 282`
+(−31.4 %), `f-11/b` `20° / 25° / 25.65°` drops `386 → 249` (−35.5 %), `603 → 487` (−19.2 %), `735 → 523` (−28.8 %), `p/slit-16`
+`20°` drops `327 → 173` (−47.1 %), `p/pair-24` `25°` drops `472 → 282` (−40.3 %), and golden `f-55/a,b,c` drop `2 626 → 1 606`,
+`3 235 → 1 723`, and `3 088 → 1 701` (−38.8 % to −46.7 %).
+
+**Every row that got worse:**
+- `m3-constrained.json` triangles (4/63 grew, 20 shrank): `f-6/b` (`336 → 350`), `f-24/b` (`2 319 → 2 330`), `f-33` (`344 → 355`),
+  `f-37` (`99 860 → 99 897`, Steiner-limit case where `bad_triangles` drops `69 835 → 69 007`). `m3.json` (conforming) has 0 diffs.
+- `m3-constrained.json` residual `bad_triangles` (3/63 grew, 4 shrank): `f-4/a` (`189 → 191`), `f-4/b` (`520 → 537`), `f-36` (`10 → 11`).
+- `angles --mode constrained --angles 20,25,25.65` (3/51 grew, 28 shrank): `p/comb-8 @25.65` (`182 → 206`), `f-34 @20` (`1 651 → 1 668`),
+  `f-34 @25` (`1 638 → 1 649`).
+- `corpus --mode constrained`: at `M3@20` 5/83 grew (45 shrank: `poly2tri/custom` `20 → 24`, `earcut/bad-hole` `78 → 81`,
+  `earcut/filtered-bridge-jhl` `61 → 62`, `earcut/self-tangent-2` `43 → 44`, `earcut/touching-holes2` `19 → 20`); at `M3@25` 4/83 grew
+  (49 shrank: `earcut/filtered-bridge-jhl` `82 → 93`, `earcut/touching-holes2` `28 → 30`, `earcut/touching-holes3` `132 → 134`,
+  `earcut/bad-diagonals` `24 → 25`).
+- `angles --mode constrained --angles 20,25 --coarsen 100` (8/34 grew, 11 shrank): `p/cluster-30 @20` (`158 → 173`), `p/random-64 @20`
+  (`197 → 203`), `p/pair-24 @25` (`180 → 184`), `p/slit-16 @25` (`252 → 256`), `f-11/b @25` (`259 → 261`), `f-11/a @20` (`114 → 115`),
+  `f-23/angle-20 @25` (`267 → 268`), `p/comb-8 @25` (`182 → 183`).
+- `MaxAngle = 95°` constrained `20°/25°` (6/14 grew, 7 shrank, net +3.5 %): `p/slit-16 @25` (`1 526 → 1 854`), `f-11/a @25`
+  (`1 370 → 1 577`), `p/slit-16 @20` (`1 035 → 1 213`), `p/comb-8 @25` (`313 → 355`), `f-34 @20` (`1 660 → 1 679`), `f-34 @25`
+  (`1 646 → 1 665`); constrained `MaxAngle` test pins `PinB` (`385 → 502`), `SizeFunction` (`4 288/4 367 → 4 319/4 384`),
+  `MutationShard_PinnedRows` row `f` (`5 056/50 → 5 102/51`), and `MutationShard_NoRing_Rows` seeds 15/25 (`159/84 → 178/97`).
+- `p/area-130000` constrained (`20°/25°`): `201 238 → 201 280` (+42) and `201 332 → 201 504` (+172).

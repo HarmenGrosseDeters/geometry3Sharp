@@ -125,8 +125,8 @@ namespace g3
         /// <summary>Internal toggle matching <see cref="ExactMeshBoolean.RegionClipping"/>.</summary>
         internal bool RegionClipping { get; set; } = true;
 
-        /// <summary>Internal toggle matching <see cref="ExactMeshBoolean.ArrangementLinearCoplanarPairs"/>.</summary>
-        internal bool ArrangementLinearCoplanarPairs { get; set; } = false;
+        /// <summary>Internal setting matching <see cref="ExactMeshBoolean.ArrangementLinearCoplanarPairs"/>.</summary>
+        internal bool ArrangementLinearCoplanarPairs { get; set; } = true;
 
         /// <summary>
         /// When true (default), applies Sheet-Decomposed Coupled Rounding (Policy R2) to eliminate rounding degeneracies and crossings.
