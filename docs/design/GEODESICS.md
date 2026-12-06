@@ -1720,10 +1720,13 @@ The status stays `WindowLimit`.
 bounds an `Ok` run gives v; v's value can still fall later, within them, so a kept value is not claimed to be the complete run's value. On the
 tested families it is, bit for bit (below).
 
-*Condition: A.7's C.* The proof uses C as A.7 states it. The Gemini cross-review of #2219 found a gap in C itself (#2228): `Emit` gives its windows
-the xi of the vertex's last accepted value, which can be smaller than the covering one, so emitted windows can overshoot d by more than their Xi,
-and the overshoot can grow along a chain of pseudo-sources. That affects `Ok` runs alike. Until #2228 is fixed, a kept value has the guarantee of an
-`Ok` run as far as C holds, and no more.
+*Known gap: A.7's C does not hold yet (#2228).* The proof uses C as A.7 states it, and C currently has a gap, found by the Gemini cross-review of
+#2219: `Emit` gives its windows the xi of the vertex's last accepted value, which can be smaller than the covering one, so emitted windows can
+overshoot d by more than their Xi, and the overshoot grows along a chain of pseudo-sources (verified: a 220-stage chain off by 3.4 times the
+largest xi of the run). So until #2228 is fixed, the upper bound dist[v] <= d(v) + xi_c does not hold, neither for an `Ok` run nor for a kept
+value. What holds without C is R, the lower bound; the upper bound and the frontier argument (3, 4) both rest on C. The rest of this
+section proves the claim from C; it becomes a guarantee when #2228 restores C. Measured, every kept value on the tested families is the
+complete run's, bit for bit (below).
 
 *What the terms buy.* Without xiV[v] + X the test (dist[v] (1 + 8 Eps) < K) would still give dist[v] < d(v) + xi_F for the frontier item F, but
 xi_F can be any pending window's, eg a grazing window's of the size of the mesh. The terms prove the stronger statement that no frontier item is
