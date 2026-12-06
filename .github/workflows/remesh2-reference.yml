@@ -178,7 +178,7 @@ jobs:
           python3 benchmarks/Remesh2Reference/attribute.py \
             --dll "$GITHUB_WORKSPACE/benchmarks/Remesh2Reference/bin/Release/net10.0/Remesh2Reference.dll" \
             --selection benchmarks/RemeshBenchmark/data/selection.csv --meshes benchmarks/RemeshBenchmark/data/meshes \
-            --work "$RUNNER_TEMP/attr" --out results --only "$ONLY"
+            --work "$RUNNER_TEMP/attr" --out results --only "$ONLY" --inv
       - name: Print the results into the job log
         if: always()
         run: |

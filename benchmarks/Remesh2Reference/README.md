@@ -59,3 +59,7 @@ projection, and the numbers of splits, collapses and flips. `attribute.py` runs 
 combinations joined by `+`) over the meshes at 1 x and 2 x the mean edge and writes `attribution.md`: per variant the medians of p01, triangles below 0.5 and
 5 degrees, time, the clean share, and the triangles below 5 degrees created and removed by each phase. Dispatch: `remesh2-reference.yml` with `jobs=attribution`
 (the job prints the table into its log). Unit test of the aggregation: `python3 -m unittest test_attribute` in this directory.
+
+`attribute.py --inv` (the workflow passes it) also times the 20 passes with `RejectInvertingPasses` on and off (`timeit`, no counters, minimum of 3 runs for the
+default path, 1 for the safe path) and reports the share of the guard in the time: the study parked in
+[INVERSION_GUARD_SNAPSHOT.md](../../docs/design/INVERSION_GUARD_SNAPSHOT.md), measured on the safe preset.
