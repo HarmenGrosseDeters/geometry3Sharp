@@ -537,6 +537,12 @@ namespace g3
         /// </summary>
         public double RoundingMaxDisplacement = 1e-5;
         /// <summary>
+        /// SafeRounding's degenerate area (MeshRoundingRepair.DegenerateArea, default 1e-12 of the squared diagonal, as
+        /// MeshRobustRepair.NotCleanReason). Internal: MeshMiteredOffset lowers it for small offsets, whose arrangement keeps
+        /// d-sized pieces on flat faces that its coplanar cleanup removes afterwards (#2145); its final check keeps 1e-12.
+        /// </summary>
+        internal double RoundingDegenerateArea = 1e-12;
+        /// <summary>
         /// SafeRounding's effort budget (MeshRoundingRepair.MaxPairTests): no edit is evaluated once the exact triangle
         /// pair tests of its evaluations exceed it (grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
         /// defects left counted; it bounds the time on inputs it cannot repair. Default 5M
@@ -1265,10 +1271,10 @@ namespace g3
                     // of them are exact triangles of the arrangement)
                     ExactVertexF = (v) => v < fixedV.Length && fixedV[v],
                     UlpFactor = StrictRounding ? 0 : RoundingUlpFactor, AbsoluteTolerance = StrictRounding ? 0 : RoundingAbsoluteTolerance,
-                    MaxDisplacement = RoundingMaxDisplacement, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                    MaxDisplacement = RoundingMaxDisplacement, DegenerateArea = RoundingDegenerateArea, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                     // (#985: where an exact input is itself thin or tiny, a result of thin pieces only is that input's
                     // shape, not slivers of nearly coincident surfaces: it is kept, and counted)
-                    KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, 1e-12))
+                    KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, RoundingDegenerateArea))
                 };
                 Rounding.Apply();
                 clock.Lap("rounding");
