@@ -14,7 +14,9 @@ class EndpointBudgetTests(TestCase):
         original = (ROOT / SOURCE).read_text(encoding='utf-8-sig')
         for before, after in (
             ('if (lowerBound > MaxPieces)', 'if (lowerBound >= MaxPieces)'),
-            ('MaxPieces > 0 && !RegionClipping)', 'MaxPieces > 0)'),
+            ('if (is_ghost_segment(s))\n                            continue;', 'if (false)\n                            continue;'),
+            ('return kk >= 0 && (flatMask[ui] & (1 << kk)) != 0 && regionClipped[RegionOf[ui]];',
+             'return kk > 0 && (flatMask[ui] & (1 << kk)) != 0 && regionClipped[RegionOf[ui]];'),
             ('if (oc0 * oc1 < 0 && op0 * oq0 < 0)', 'if (oc0 * oc1 < 0 && op0 * oq0 <= 0)'),
         ):
             with self.subTest(before=before), TemporaryDirectory() as directory:
