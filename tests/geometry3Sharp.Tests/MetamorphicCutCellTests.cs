@@ -131,13 +131,6 @@ namespace geometry3Sharp.Tests
         // ------------------------------------------------------------------ the checks
 
         /// <summary>
-        /// The tolerance of C3, derived. ExactMaterialVolumes encloses the volume of the UNROUNDED exact arrangement; the cells are cut from the rounded complex (vertices at
-        /// double coordinates, each within MaxRoundingBound of its exact position, so every point of a boundary triangle moves by at most that), and a boundary that moves by at most
-        /// e everywhere changes the volume by at most e times the area it sweeps: e * (A_before + A_after) = at most 2 e A of the material's boundary A (the areas differ by a few
-        /// e / edge, absorbed by the factor 2 against 1 + 1). Plus one correct rounding of the exact sum to double (2^-52 relative). With no rounding (e = 0: dyadic scenes) the
-        /// tolerance is that last rounding only.
-        /// </summary>
-        /// <summary>
         /// The exact volume of a closed mesh of double coordinates, as the correctly rounded double of the exact rational (no summation error: BigInteger arithmetic on the
         /// coordinates as integers times one common power of two, signed tetrahedra against the first vertex). The cells of every mode are cut from the rounded complex of the
         /// partition, so the exact sum of their volumes is this same rational, and both doubles are its correct rounding: they must be equal bit for bit (C3 a).
@@ -186,25 +179,6 @@ namespace geometry3Sharp.Tests
         /// e / edge, absorbed by the factor 2 against 1 + 1). Plus one correct rounding of the exact sum to double (2^-52 relative). With no rounding (e = 0: dyadic scenes) the
         /// tolerance is that last rounding only.
         /// </summary>
-        /// <summary>
-        /// The volume of a closed material mesh of the partition by the signed tetrahedra against its first vertex, and the rounding bound of that double sum:
-        /// every term has a relative error of a few 2^-53 (three differences, a determinant) and a sum of N terms adds at most N 2^-53 of the sum of the absolute terms,
-        /// so (N + 16) 2^-52 of that sum covers it. The cells of every mode are cut from this same rounded complex, so their exact volume sum must equal this volume within the bound.
-        /// </summary>
-        static double ReferenceVolume(DMesh3 mat, out double bound)
-        {
-            Vector3d c = mat.GetVertex(mat.VertexIndices().First());
-            double sum = 0, abs = 0;
-            foreach (int t in mat.TriangleIndices()) {
-                Index3i tri = mat.GetTriangle(t);
-                Vector3d a = mat.GetVertex(tri.a) - c, b = mat.GetVertex(tri.b) - c, d = mat.GetVertex(tri.c) - c;
-                double term = a.Dot(b.Cross(d)) / 6.0;
-                sum += term; abs += Math.Abs(term);
-            }
-            bound = (mat.TriangleCount + 16) * Math.Pow(2.0, -52) * abs;
-            return sum;
-        }
-
         static double CellVolumeTolerance(ExactMeshPartition part, int material, double volume)
         {
             DMesh3 mat = part.ExtractMaterial(material);
@@ -248,21 +222,27 @@ namespace geometry3Sharp.Tests
         /// </summary>
         static string CheckNoCellCrossesAPlane(PolyhedralCutCellMesher mesher, int mode, AxisAlignedBox3d box, string label)
         {
-            var planes = new List<(int axis, double pos, double tol)>();
+            var planes = new List<(int axis, double pos, double tol, bool surfaceCellsOnly)>();
             double tolRational = 1e-9 * box.DiagonalLength;
             if (mode == 2) {
                 foreach (RationalPlane rp in mesher.CustomPlanes) {
                     double pos = rp.ToDouble();
-                    if (pos > box.Min[rp.Axis] && pos < box.Max[rp.Axis]) planes.Add((rp.Axis, pos, 0.0));
+                    if (pos > box.Min[rp.Axis] && pos < box.Max[rp.Axis]) planes.Add((rp.Axis, pos, 0.0, false));
                 }
             } else if (mode == 0) {
                 Index3i n = mesher.GridResolution;
                 for (int axis = 0; axis < 3; ++axis)
                     for (int k = 1; k < n[axis]; ++k)
-                        planes.Add((axis, box.Min[axis] + k * (box.Max[axis] - box.Min[axis]) / n[axis], tolRational));
+                        planes.Add((axis, box.Min[axis] + k * (box.Max[axis] - box.Min[axis]) / n[axis], tolRational, false));
             } else if (mode == 3) {
-                for (int axis = 0; axis < 3; ++axis)
-                    planes.Add((axis, 0.5 * (box.Min[axis] + box.Max[axis]), tolRational));
+                // the centre planes (OctreeMinDepth = 1 refines every cell once) cut every cell; the refinement goes on at the cells that touch the boundary or an interface of the
+                // materials, down to OctreeMaxDepth, so these cells must not cross any plane of the dyadic grid of that depth (a refinement level that is skipped leaves them across)
+                for (int axis = 0; axis < 3; ++axis) {
+                    planes.Add((axis, 0.5 * (box.Min[axis] + box.Max[axis]), tolRational, false));
+                    int div = 1 << mesher.OctreeMaxDepth;
+                    for (int k = 1; k < div; ++k)
+                        planes.Add((axis, box.Min[axis] + k * (box.Max[axis] - box.Min[axis]) / div, tolRational, true));
+                }
             }
             if (planes.Count == 0) return "";
             PolyhedralMesh3 mesh = mesher.Result;
@@ -273,8 +253,9 @@ namespace geometry3Sharp.Tests
                         Vector3d v = mesh.Vertices[vid];
                         for (int a = 0; a < 3; ++a) { if (v[a] < lo[a]) lo[a] = v[a]; if (v[a] > hi[a]) hi[a] = v[a]; }
                     }
+                bool onSurface = cell.FaceIds.Any(fid => mesh.Faces[fid].IsBoundary || mesh.IsMaterialInterface(fid));
                 foreach (var pl in planes)
-                    if (lo[pl.axis] < pl.pos - pl.tol && hi[pl.axis] > pl.pos + pl.tol)
+                    if ((!pl.surfaceCellsOnly || onSurface) && lo[pl.axis] < pl.pos - pl.tol && hi[pl.axis] > pl.pos + pl.tol)
                         return $"{label}: cell {cell.CellId} spans [{lo[pl.axis]:R}, {hi[pl.axis]:R}] along axis {pl.axis} across the plane {pl.pos:R} (C7)";
             }
             return "";
@@ -366,7 +347,7 @@ namespace geometry3Sharp.Tests
             Assert.True(meshed > 0, "no mode produced a complex");
         }
 
-        // Nightly: the run is the check (rotating seeds, up to 3 cuts of every scene, about 40 s, above the 10 s of the PR tier)
+        // Nightly: the run is the check (rotating seeds, up to 3 cuts of every scene, about 50 s measured (48-58 s over 9 bases), above the 10 s of the PR tier)
         [Fact, Trait("Category", "Nightly")]
         public void Nightly_PolyhedralCutCellMesher_SeedsOfTheDay()
         {
