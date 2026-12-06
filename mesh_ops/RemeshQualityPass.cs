@@ -156,6 +156,8 @@ namespace gs
         TriangleHashGrid grid;
         RemeshQualityCoverage coverage;
         double cosTurn, cosCorner;
+        // the length the degenerate-area guard measures against (0: no guard), see degenerate_scale
+        double degenerateLength;
         int maxTriangles, growthBase = -1;
         readonly HashSet<long> creases = new HashSet<long>();
         readonly HashSet<int> fixedVertices = new HashSet<int>();
@@ -250,6 +252,7 @@ namespace gs
             if (res == null) res = new RemeshQualityResult() { CertifiedBand = MaxDeviation };
             cosTurn = Math.Cos(MaxNormalTurnDegrees * MathUtil.Deg2Rad);
             cosCorner = Math.Cos(CornerAngleDegrees * MathUtil.Deg2Rad);
+            degenerateLength = degenerate_scale();
             // (the growth is counted from the first Compute: repeated Computes do not grow the mesh further)
             if (growthBase < 0) growthBase = Mesh.TriangleCount;
             maxTriangles = MathUtil.FloorToIntSaturating(growthBase * (1 + MaxTriangleGrowth));
@@ -548,6 +551,10 @@ namespace gs
 
         internal bool accept(List<Index3i> ids, List<Triangle3d> tris, HashSet<int> removed, List<KeyValuePair<Vector3d, Vector3d>> creaseChords)
         {
+            // (no new triangle below the degenerate area of MeshRobustRepair.NotCleanReason, #2210: a split halves a sliver's
+            // area without lowering its smallest angle, so the angle guards alone let a clean solid become "degenerate")
+            foreach (Triangle3d t in tris)
+                if (is_degenerate(t)) { res.RejectedByAngle++; return false; }
             foreach (var ch in creaseChords)
                 if (!chord_on_feature(ch.Key, ch.Value)) { res.RejectedByCrease++; res.RejectedByBand++; return false; }
             foreach (Triangle3d t in tris)
@@ -578,6 +585,33 @@ namespace gs
             }
             if (coverage != null && !coverage.Check(Mesh, removed, tris)) { res.RejectedByCoverage++; res.RejectedByBand++; return false; }
             return true;
+        }
+
+        // The length L of the degenerate-area guard: a new triangle is degenerate if its area is below 1e-12 L^2, the threshold
+        // of MeshRobustRepair.NotCleanReason with the diagonal of the triangles' bounds. L is that diagonal at the start, plus the
+        // 2 sqrt(3) MaxDeviation by which the pass can grow it (every new triangle stays within MaxDeviation of the reference),
+        // and a relative 1e-9 for rounding: at least NotCleanReason's diagonal of the result. 0 (no guard) where the extent
+        // is not a finite positive double. The diagonal from the extent divided by its largest component: no overflow below
+        // double.MaxValue, and exact under power-of-two scales (as the test in is_degenerate)
+        double degenerate_scale()
+        {
+            if (!DegenerateGuard) return 0;
+            AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(Mesh);
+            Vector3d d = box.Max - box.Min;
+            if (!(d.x >= 0 && d.y >= 0 && d.z >= 0)) return 0;       // (an empty box)
+            double m = d.MaxAbs;
+            if (!(m > 0 && m <= double.MaxValue)) return 0;
+            double diag = m * (d / m).Length;
+            double len = diag * (1 + 1e-9) + 2 * Math.Sqrt(3) * MaxDeviation;
+            return len > 0 && len <= double.MaxValue ? len : 0;
+        }
+
+        // the area of t below 1e-12 L^2, measured on the edges divided by L (no overflow or underflow of the square)
+        bool is_degenerate(Triangle3d t)
+        {
+            if (degenerateLength == 0) return false;
+            Vector3d e0 = (t.V1 - t.V0) / degenerateLength, e1 = (t.V2 - t.V0) / degenerateLength;
+            return 0.5 * e0.Cross(e1).Length < 1e-12;
         }
 
         // after an accepted operation: the grid, the coverage and the certified flags of the new triangles
@@ -760,6 +794,9 @@ namespace gs
 
         /// <summary> split a crease edge only, or every edge, for a needle that the collapses left (false: caps only) </summary>
         internal bool SplitNeedles = true;
+
+        /// <summary> (tests) false: no degenerate-area guard (#2210), the pass as it was before it </summary>
+        internal bool DegenerateGuard = true;
 
         // the triangles below the target, by increasing smallest angle (ties by id)
         List<int> worst_triangles()
