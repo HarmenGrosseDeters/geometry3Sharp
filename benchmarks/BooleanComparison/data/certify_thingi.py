@@ -5,9 +5,11 @@
 #   python3 data/certify_thingi.py plan <cases.jsonl> [--self N] [--pairs N] [--contact N] [--max-tris T]
 #           the cases: self-unions of the first N models of clean_models.csv in a SplitMix64 order (seed 20261125), the
 #           first N pairs of pairs.csv and N per variant of contact_pairs.csv; only models with at most T triangles
+#           --variants v1,v2 only these contact variants; --only-case name1,name2 only these cases (an unknown name is an error)
 #   python3 data/certify_thingi.py fetch <dir> <cases.jsonl>     the models of the cases -> <dir>/meshes (huggingface)
 #   python3 data/certify_thingi.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool BooleanComparison.dll]
 #           one process per case (all three operations), a timeout per case; resumes (cases in out.jsonl are skipped)
+#           --extra 'ops=union clauses split=5': arguments of the tool added to every case (default none: the three operations at the default depth)
 #   python3 data/certify_thingi.py summary <out.jsonl>...        the counts by verdict and clause, the cost against the size
 #   run ... --command region-compare   the gate of E' stage 4 (#1630): each operation with and without RegionClipping (RegionClippingCompare.cs); summary then
 #           counts "same" and the differences and gives the time with and without (python3 data/certify_thingi.py summary --region <out.jsonl>...)
@@ -24,7 +26,7 @@ def rows(name):
     with open(os.path.join(LISTS, name)) as f:
         return list(csv.DictReader(l for l in f if not l.startswith("#")))
 
-def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None):
+def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None):
     tris = {k: n for k, n in tp.read_clean()}
     ok = lambda *ids: all(tris.get(i, 1 << 62) <= max_tris for i in ids)
     cases = []
@@ -43,6 +45,11 @@ def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None):
             continue
         for r in [r for r in contact if r["variant"] == v and ok(r["a"], r["b"])][:n_contact]:
             cases.append({"case": f"contact-{r['pair']}-{v}", "args": ["contact", r["a"], r["b"], v, r["axis"], r["sign"], r["param"]], "ids": [r["a"], r["b"]]})
+    if only:                                 # (--only-case: just these cases, eg contact-0001-mirror; a name that matches none is an error, not an empty plan)
+        missing = [n for n in only if n not in {c["case"] for c in cases}]
+        if missing:
+            sys.exit(f"plan: no such case {missing} among {[c['case'] for c in cases]}")
+        cases = [c for c in cases if c["case"] in only]
     with open(out, "w") as f:
         f.write("".join(json.dumps(c) + "\n" for c in cases))
     print(len(cases), "cases,", len({i for c in cases for i in c["ids"]}), "models, at most", max_tris, "triangles per model")
@@ -83,7 +90,7 @@ def stderr_tail(text):
     if isinstance(text, bytes): text = text.decode("utf-8", "replace")
     return "\n".join(text.splitlines()[-STDERR_LINES:])
 
-def run(cases, d, out, timeout, tool, command="certify"):
+def run(cases, d, out, timeout, tool, command="certify", extra=()):
     done = set()
     if os.path.exists(out):
         for r in load_rows([out]):
@@ -97,7 +104,7 @@ def run(cases, d, out, timeout, tool, command="certify"):
             args[i] = mesh_path(d, args[i])
         t0 = time.time()
         try:
-            p = subprocess.run(["dotnet", tool] + (["region-compare", "thingi"] if command == "region-compare" else ["certify", "thingi"]) + args, capture_output=True, text=True, timeout=timeout)
+            p = subprocess.run(["dotnet", tool] + (["region-compare", "thingi"] if command == "region-compare" else ["certify", "thingi"]) + args + list(extra), capture_output=True, text=True, timeout=timeout)
             lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
             got = [json.loads(l) for l in lines]
             tail = stderr_tail(p.stderr)
@@ -117,7 +124,8 @@ def run(cases, d, out, timeout, tool, command="certify"):
         print(c["case"], " ".join(f"{r.get('op', '-')}:{r['verdict']}" for r in got), flush=True)
         for r in got:
             if r["verdict"] not in OK_VERDICTS:
-                print(f"    {r.get('op', '-')} {r['verdict']}: {r.get('message', '')[:300]}" + (f" [exact {r['exact']}]" if "exact" in r else ""), flush=True)
+                print(f"    {r.get('op', '-')} {r['verdict']}: {r.get('message', '')[:300]}" + (f" [exact {r['exact']}]" if "exact" in r else "")
+                      + (f" [uncovered {r['uncovered']}, pieces {r['pieces']}, checker {r['t_check_ms']} ms]" if "uncovered" in r and "pieces" in r and "t_check_ms" in r else ""), flush=True)
                 for l in r.get("stderr_tail", "").splitlines():
                     print("      stderr| " + l, flush=True)
     # the gate of the region comparison: any row that is not "same" (a difference, a timeout, an error) makes the run, and so the job, fail
@@ -213,14 +221,16 @@ def main():
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--self", type=int, default=20); p.add_argument("--pairs", type=int, default=20)
     p.add_argument("--contact", type=int, default=3); p.add_argument("--max-tris", type=int, default=20000)
     p.add_argument("--variants", default="", help="comma list: only these contact variants (default all)")
+    p.add_argument("--only-case", default="", help="comma list of case names, eg contact-0001-mirror: only these cases (default all)")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=600); p.add_argument("--command", choices=["certify", "region-compare"], default="certify")
+    p.add_argument("--extra", default="", help="extra arguments of the tool for every case, one string split at spaces, eg 'ops=union clauses split=5' (default none)")
     p.add_argument("--tool", default=os.path.join(os.path.dirname(HERE), "bin", "Release", "net10.0", "BooleanComparison.dll"))
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+"); p.add_argument("--region", action="store_true")
     a = ap.parse_args()
-    if a.cmd == "plan": plan(a.out, a.self, a.pairs, a.contact, a.max_tris, [v for v in a.variants.split(',') if v])
+    if a.cmd == "plan": plan(a.out, a.self, a.pairs, a.contact, a.max_tris, [v for v in a.variants.split(',') if v], [c for c in a.only_case.split(',') if c])
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
-    elif a.cmd == "run": sys.exit(run(a.cases, a.dir, a.out, a.timeout, a.tool, a.command))
+    elif a.cmd == "run": sys.exit(run(a.cases, a.dir, a.out, a.timeout, a.tool, a.command, a.extra.split()))
     elif a.region: sys.exit(summary_region(a.paths))
     else: summary(a.paths)
 

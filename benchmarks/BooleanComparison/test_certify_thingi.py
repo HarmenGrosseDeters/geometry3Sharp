@@ -135,3 +135,58 @@ class TailTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OnlyCaseAndExtraArgs(unittest.TestCase):
+    """--only-case of plan and --extra of run (#1712, the follow-up dispatch of the mirror union): the defaults keep today's behaviour"""
+
+    def plan_cases(self, **kw):
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "cases.jsonl")
+        with contextlib.redirect_stdout(io.StringIO()):
+            ct.plan(out, 0, 0, 3, 20000, ["mirror", "ulp-shift"], **kw)
+        return [c["case"] for c in ct.load_cases(out)]
+
+    def test_without_only_case_all_cases_are_planned(self):
+        self.assertEqual(len(self.plan_cases()), 6)
+
+    def test_only_case_keeps_exactly_those(self):
+        self.assertEqual(self.plan_cases(only=["contact-0001-mirror"]), ["contact-0001-mirror"])
+        self.assertEqual(sorted(self.plan_cases(only=["contact-0001-mirror", "contact-0000-ulp-shift"])), ["contact-0000-ulp-shift", "contact-0001-mirror"])
+
+    def test_an_unknown_case_is_an_error_not_an_empty_plan(self):
+        with self.assertRaises(SystemExit):
+            self.plan_cases(only=["contact-0001-mirrr"])
+
+    def fake_run(self, extra=None):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "meshes"))
+        open(os.path.join(d, "meshes", "7.stl"), "w").close()
+        cases = os.path.join(d, "cases.jsonl")
+        with open(cases, "w") as f:
+            f.write(json.dumps({"case": "contact-0001-mirror", "args": ["contact", "7", "7", "mirror", "0", "1", "0"], "ids": ["7"]}) + "\n")
+        seen = []
+        def fake(cmd, **kw):
+            seen.append(cmd)
+            row = {"verdict": "uncovered", "op": "union", "uncovered": 12, "pieces": 3, "t_check_ms": 99.5}
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr="union C5: 5 ms")
+        real = subprocess.run
+        subprocess.run = fake
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                if extra is None: ct.run(cases, d, os.path.join(d, "rows.jsonl"), 10, "tool.dll")
+                else: ct.run(cases, d, os.path.join(d, "rows.jsonl"), 10, "tool.dll", extra=extra)
+        finally:
+            subprocess.run = real
+        return seen[0], out.getvalue()
+
+    def test_run_without_extra_passes_nothing_more(self):
+        cmd, _ = self.fake_run()
+        self.assertEqual(cmd[-1], "0")                       # the last argument of the case: nothing appended
+        self.assertEqual(cmd[2:5], ["certify", "thingi", "contact"])
+
+    def test_extra_arguments_are_appended_after_the_case_arguments(self):
+        cmd, text = self.fake_run(extra="ops=union clauses split=5".split())
+        self.assertEqual(cmd[-3:], ["ops=union", "clauses", "split=5"])
+        self.assertIn("[uncovered 12, pieces 3, checker 99.5 ms]", text)       # the counts of the row are in the log (the artifact cannot be read from every environment)
