@@ -272,7 +272,7 @@ namespace geometry3Sharp.Tests
             foreach (var t in c.UncoveredTriangles) {
                 Assert.StartsWith("C5 (", t.Clause);
                 Assert.Equal(3, t.Corners.Length);
-                Assert.All(t.Corners, p => Assert.All(p, v => Assert.True(double.IsFinite(v))));
+                Assert.All(t.Corners, p => Assert.All(p, v => Assert.True(!double.IsNaN(v) && !double.IsInfinity(v))));
                 Assert.True(t.Area > 0);
                 Assert.True(t.Candidates > 0 && t.Nearest.Count > 0 && t.Nearest.Count <= BooleanCertificate.UncoveredNearestMax);
                 Assert.True(t.Nearest.Zip(t.Nearest.Skip(1), (a, b) => a.CentroidDistance <= b.CentroidDistance).All(x => x), "nearest first");
