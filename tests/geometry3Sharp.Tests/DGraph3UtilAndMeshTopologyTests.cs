@@ -242,15 +242,47 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MeshTopology_RotatedCappedCylinder_MatchesUpstreamCreaseEdgesExactly()
+        public void MeshTopology_RotatedExactPrism_MatchesUpstreamCreaseEdgesExactly()
         {
-            DMesh3 cyl = new CappedCylinderGenerator() { Slices = 8, Height = 2 }.Generate().MakeDMesh();
-            Quaterniond rot = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37.0);
-            MeshTransforms.Rotate(cyl, Vector3d.Zero, rot);
+            // Build an exact-coordinate capped octagonal prism (Pythagorean ring, zero Sin/Cos) and rotate by
+            // exact rational unit quaternion (2,2,3,8)/9 (4+4+9+64 = 81 = 9^2) so vertex bits are identical on
+            // Windows and Linux. Every edge dot is >= 5e-18 (> 1e14 ULPs) from cos(90 deg), while skipping
+            // GetTriNormal for the scaled path flips crease decisions (kills T1).
+            double[,] ring = {
+                { 1.0, 0.0 }, { 0.6, 0.8 }, { 0.0, 1.0 }, { -0.6, 0.8 },
+                { -1.0, 0.0 }, { -0.6, -0.8 }, { 0.0, -1.0 }, { 0.6, -0.8 }
+            };
+            var prism = new DMesh3();
+            int botCenter = prism.AppendVertex(new Vector3d(0, 0, 0));
+            int topCenter = prism.AppendVertex(new Vector3d(0, 2, 0));
+            int[] bot = new int[8], top = new int[8];
+            for (int i = 0; i < 8; ++i) {
+                bot[i] = prism.AppendVertex(new Vector3d(ring[i, 0], 0.0, ring[i, 1]));
+                top[i] = prism.AppendVertex(new Vector3d(ring[i, 0], 2.0, ring[i, 1]));
+            }
+            for (int i = 0; i < 8; ++i) {
+                int j = (i + 1) % 8;
+                prism.AppendTriangle(botCenter, bot[i], bot[j]);
+                prism.AppendTriangle(topCenter, top[j], top[i]);
+                prism.AppendTriangle(bot[j], bot[i], top[i]);
+                prism.AppendTriangle(bot[j], top[i], top[j]);
+            }
 
-            var topo = new MeshTopology(cyl) { CreaseAngle = 90 };
+            Quaterniond rot = new Quaterniond(2.0 / 9.0, 2.0 / 9.0, 3.0 / 9.0, 8.0 / 9.0);
+            MeshTransforms.Rotate(prism, Vector3d.Zero, rot);
+
+            // Compute exact upstream crease edges (GetTriNormal + Math.Cos(90 deg)) and verify exact match.
+            double dotTol = Math.Cos(90.0 * MathUtil.Deg2Rad);
+            int[] upstreamExpected = prism.EdgeIndices().Where(eid => {
+                Index2i et = prism.GetEdgeT(eid);
+                return et.b != DMesh3.InvalidID
+                    && prism.GetTriNormal(et.a).Dot(prism.GetTriNormal(et.b)) < dotTol;
+            }).OrderBy(e => e).ToArray();
+
+            var topo = new MeshTopology(prism) { CreaseAngle = 90 };
             topo.Compute();
-            Assert.Equal(new[] { 2, 7, 12, 15, 16, 19, 20, 23, 27, 28, 31 }, topo.CreaseEdges.OrderBy(e => e).ToArray());
+            Assert.NotEmpty(upstreamExpected);
+            Assert.Equal(upstreamExpected, topo.CreaseEdges.OrderBy(e => e).ToArray());
         }
 
         [Theory]
