@@ -247,13 +247,13 @@ namespace gs
         /// <summary>
         /// Run the repair pipeline (see class comment).
         /// </summary>
-        /// <returns>false if Mesh is null or cancelled, otherwise true, also if the mesh could not be closed (check Mesh.IsClosed())</returns>
+        /// <returns>false if cancelled, otherwise true, also if the mesh could not be closed (check Mesh.IsClosed()); throws ArgumentNullException if Mesh is null</returns>
 		public bool Apply()
 		{
             EffectiveRepairTolerance = 0;
             EffectiveMinEdgeLength = 0;
             if (Mesh == null)
-                return false;
+                throw new ArgumentNullException(nameof(Mesh));
 
 			bool do_checks = false;
 

@@ -8,12 +8,16 @@ namespace gs
 {
 	/// <summary>
 	/// Close cracks by merging coincident boundary edges, in place: pairs of boundary edges whose endpoints
-	/// lie within MergeDistance of each other (inclusive; 0 merges exact coincident edges) are welded
-	/// (DMesh3.MergeEdges), so the mesh becomes connected across the crack. Only boundary edges are considered;
-	/// merges that DMesh3.MergeEdges rejects (eg because they would create non-manifold topology) are skipped.
-	/// Unambiguous unique mutual pairs are welded in edge order; within ambiguous clusters (edges with multiple
-	/// candidates), pairs are tried in deterministic order: closest total endpoint distance first, then smallest
-	/// dihedral angle between the attached triangles (preferring smooth continuation over folds), then edge ID.
+	/// lie within MergeDistance of each other (strict &lt; for MergeDistance &gt; 0; 0 merges exact coincident
+	/// edges inclusively; negative values are a no-op) are welded (DMesh3.MergeEdges), so the mesh becomes
+	/// connected across the crack. Only boundary edges are considered; merges that DMesh3.MergeEdges rejects
+	/// (eg because they would create non-manifold topology) are skipped.
+	/// Unambiguous unique mutual pairs keep 1.0.324's exact priority-queue order. Within ambiguous clusters
+	/// (3 or more mutually coincident edges, or edges with multiple candidates), pairs are tried in deterministic
+	/// order: closest total endpoint distance first, then smallest dihedral angle between the attached triangles
+	/// (preferring smooth continuation over folds), then edge ID; ambiguous clusters may therefore weld
+	/// differently from 1.0.324 in general. Oversized clusters (&gt; 64 candidates per edge or &gt; 65 536 ranked
+	/// pairs) fall back to 1.0.324's priority queue (matching 1.0.324 bit for bit when no ranked edges exist).
 	/// Does not fill gaps wider than MergeDistance (use a hole filler) and does not merge isolated vertices.
 	/// Used by MeshAutoRepair.
 	/// </summary>
@@ -22,10 +26,11 @@ namespace gs
 		public DMesh3 Mesh;
 
 		/// <summary>
-		/// maximum distance between corresponding endpoints of edges to merge (inclusive; 0 merges exact
-		/// coincident edges). A finite value is an absolute distance (negative values act as |MergeDistance|).
-		/// NaN (default): relative to the mesh, MathUtil.ZeroTolerancef times the diagonal of the bounds of its
-		/// triangles (the 1.0.324 value 1e-6 for a mesh of diagonal 1); see EffectiveMergeDistance
+		/// maximum distance between corresponding endpoints of edges to merge (strict &lt; for positive values;
+		/// 0 merges exact coincident edges; negative values weld nothing). A finite positive value is an
+		/// absolute distance. NaN (default): relative to the mesh, MathUtil.ZeroTolerancef times the diagonal
+		/// of the bounds of its triangles (the 1.0.324 value 1e-6 for a mesh of diagonal 1); see
+		/// EffectiveMergeDistance
 		/// </summary>
 		public double MergeDistance = double.NaN;
 
@@ -60,18 +65,19 @@ namespace gs
 			public long AngleKey;
 		}
 
-		/// <summary> merge the coincident boundary edges; returns false if Mesh is null, otherwise true (check Mesh.IsClosed() for the result) </summary>
+		/// <summary> merge the coincident boundary edges; throws ArgumentNullException if Mesh is null, otherwise returns true (check Mesh.IsClosed() for the result) </summary>
 		public virtual bool Apply() {
 			LastRankedPairs = 0;
 			if (Mesh == null) {
 				EffectiveMergeDistance = double.NaN;
-				return false;
+				throw new ArgumentNullException(nameof(Mesh));
 			}
 
 			double MergeDistance = double.IsNaN(this.MergeDistance)
 				? MeshScaleTolerance.Relative(Mesh, MathUtil.ZeroTolerancef) : this.MergeDistance;
 			EffectiveMergeDistance = MergeDistance;
-			double absDist = Math.Abs(MergeDistance);
+			if (MergeDistance < 0)
+				return true;
 			merge_r2 = MergeDistance * MergeDistance;
 
 			Vector3d a = Vector3d.Zero, b = Vector3d.Zero;
@@ -82,12 +88,13 @@ namespace gs
 			List<int>[] EquivSets = new List<int>[Mesh.MaxEdgeID];
 			HashSet<int> remaining = new HashSet<int>();
 
-			if (absDist == 0) {
+			if (MergeDistance == 0) {
 				var exactMidpoints = new Dictionary<Vector3d, List<int>>();
 				foreach (int eid in Mesh.BoundaryEdgeIndices()) {
 					Vector3d midpt = Mesh.GetEdgePoint(eid, 0.5);
 					if (midpt.IsFinite == false)
 						continue;
+					midpt = normalize_zero(midpt);
 					List<int> bucket;
 					if (exactMidpoints.TryGetValue(midpt, out bucket) == false) {
 						bucket = new List<int>(2);
@@ -97,8 +104,10 @@ namespace gs
 				}
 				foreach (int eid in Mesh.BoundaryEdgeIndices()) {
 					Vector3d midpt = Mesh.GetEdgePoint(eid, 0.5);
+					if (midpt.IsFinite == false)
+						continue;
 					List<int> bucket;
-					if (midpt.IsFinite == false || exactMidpoints.TryGetValue(midpt, out bucket) == false || bucket.Count <= 1)
+					if (exactMidpoints.TryGetValue(normalize_zero(midpt), out bucket) == false || bucket.Count <= 1)
 						continue;
 					Mesh.GetEdgeV(eid, ref a, ref b);
 					List<int> equiv = new List<int>(bucket.Count - 1);
@@ -106,7 +115,7 @@ namespace gs
 						int other = bucket[i];
 						if (other != eid) {
 							Mesh.GetEdgeV(other, ref c, ref d);
-							if (is_same_edge(ref a, ref b, ref c, ref d))
+							if ((a == c && b == d) || (a == d && b == c))
 								equiv.Add(other);
 						}
 					}
@@ -126,14 +135,14 @@ namespace gs
 				// midpoints span far less than hashN * MergeDistance
 				AxisAlignedBox3d bounds = BoundsUtil.Bounds(pointset);
 				double cellSize = bounds.MaxDim / hashN;
-				if (absDist > cellSize) cellSize = absDist;
+				if (MergeDistance > cellSize) cellSize = MergeDistance;
 				hash.Build(cellSize, bounds.Min);
 
 				int[] buffer = new int[1024];
 				foreach ( int eid in Mesh.BoundaryEdgeIndices() ) {
 					Vector3d midpt = Mesh.GetEdgePoint(eid, 0.5);
 					int N;
-					while (hash.FindInBall(midpt, absDist, buffer, out N) == false)
+					while (hash.FindInBall(midpt, MergeDistance, buffer, out N) == false)
 						buffer = new int[2 * buffer.Length];        // too many points for the buffer: grow it
 					if (N == 1 && buffer[0] != eid)
 						throw new Exception("MergeCoincidentEdges.Apply: how could this happen?!");
@@ -158,23 +167,25 @@ namespace gs
 				}
 			}
 
-			// Unambiguous unique mutual pairs keep master's exact merge order and keep/discard choice.
-			// Ambiguous clusters (any edge with >1 candidate, or whose sole candidate has >1) are ranked
-			// deterministically by endpoint distance, then attached-triangle dihedral angle, then edge ID,
-			// up to MaxRankedCandidatesPerEdge per edge and MaxRankedPairs total; oversized clusters fall
-			// back to master's priority-queue pass so worst-case degenerate stacks stay linear in candidates.
-			List<int> uniquePairs = new List<int>();
+			// Enqueue all remaining edges in master's exact order and priority (except OnlyUniquePairs,
+			// which matches master's filtered queue). The unstable heap therefore dequeues unique mutual
+			// pairs in master's exact order even when ambiguous clusters exist elsewhere in the mesh.
+			bool[] isUniqueMutual = new bool[Mesh.MaxEdgeID];
 			List<int> ranked = OnlyUniquePairs ? null : new List<int>();
 			List<int> fallback = OnlyUniquePairs ? null : new List<int>();
+			DynamicPriorityQueue<DuplicateEdge> Q = new DynamicPriorityQueue<DuplicateEdge>();
 			foreach ( int i in remaining ) {
+				bool mutual = false;
 				if (EquivSets[i].Count == 1) {
 					int j = EquivSets[i][0];
-					if (EquivSets[j] != null && EquivSets[j].Count == 1 && EquivSets[j][0] == i) {
-						uniquePairs.Add(i);
-						continue;
-					}
+					if (EquivSets[j] != null && EquivSets[j].Count == 1 && EquivSets[j][0] == i)
+						mutual = true;
 				}
-				if (OnlyUniquePairs == false) {
+				if (mutual) {
+					isUniqueMutual[i] = true;
+					Q.Enqueue(new DuplicateEdge() { eid = i }, 1);
+				} else if (OnlyUniquePairs == false) {
+					Q.Enqueue(new DuplicateEdge() { eid = i }, EquivSets[i].Count);
 					if (EquivSets[i].Count <= MaxRankedCandidatesPerEdge)
 						ranked.Add(i);
 					else
@@ -182,18 +193,14 @@ namespace gs
 				}
 			}
 
-			// When nothing is ranked and at least one oversized cluster falls back, run master's single
-			// queue over all remaining edges in remaining-iteration order so heap tie-breaking matches master.
-			if (ranked != null && ranked.Count == 0 && fallback.Count > 0) {
-				merge_ambiguous_queue(remaining, EquivSets, remaining);
+			// When nothing is ranked and an oversized cluster falls back, master's single queue runs to completion.
+			bool runAllInMasterQueue = (ranked != null && ranked.Count == 0 && fallback.Count > 0);
+			drain_queue(Q, EquivSets, remaining, runAllInMasterQueue ? null : isUniqueMutual);
+			if (runAllInMasterQueue)
 				return true;
-			}
-
-			if (uniquePairs.Count > 0)
-				merge_ambiguous_queue(uniquePairs, EquivSets, remaining);
 
 			if (ranked != null && ranked.Count > 0)
-				merge_ambiguous_ranked(ranked, EquivSets, remaining, absDist, fallback);
+				merge_ambiguous_ranked(ranked, EquivSets, remaining, MergeDistance, fallback);
 
 			if (fallback != null && fallback.Count > 0)
 				merge_ambiguous_queue(fallback, EquivSets, remaining);
@@ -293,9 +300,15 @@ namespace gs
 				if (equivSets[eid] != null && remaining.Contains(eid))
 					Q.Enqueue(new DuplicateEdge() { eid = eid }, equivSets[eid].Count);
 			}
+			drain_queue(Q, equivSets, remaining, null);
+		}
 
+		void drain_queue(DynamicPriorityQueue<DuplicateEdge> Q, List<int>[] equivSets, HashSet<int> remaining, bool[] onlyProcess)
+		{
 			while (Q.Count > 0) {
 				DuplicateEdge e = Q.Dequeue();
+				if (onlyProcess != null && onlyProcess[e.eid] == false)
+					continue;
 				if (Mesh.IsEdge(e.eid) == false || equivSets[e.eid] == null || remaining.Contains(e.eid) == false)
 					continue;
 				if (Mesh.IsBoundaryEdge(e.eid) == false)
@@ -322,6 +335,11 @@ namespace gs
 				equivSets[e.eid] = null;
 				remaining.Remove(e.eid);
 			}
+		}
+
+		static Vector3d normalize_zero(Vector3d v)
+		{
+			return new Vector3d(v.x + 0.0, v.y + 0.0, v.z + 0.0);
 		}
 
 		double matched_endpoint_distance(ref Vector3d a, ref Vector3d b, ref Vector3d c, ref Vector3d d)
@@ -371,8 +389,8 @@ namespace gs
 		}
 
 		bool is_same_edge(ref Vector3d a, ref Vector3d b, ref Vector3d c, ref Vector3d d) {
-			return (a.DistanceSquared(c) <= merge_r2 && b.DistanceSquared(d) <= merge_r2) ||
-				(a.DistanceSquared(d) <= merge_r2 && b.DistanceSquared(c) <= merge_r2);
+			return (a.DistanceSquared(c) < merge_r2 && b.DistanceSquared(d) < merge_r2) ||
+				(a.DistanceSquared(d) < merge_r2 && b.DistanceSquared(c) < merge_r2);
 		}
 
 		class DuplicateEdge : DynamicPriorityQueueNode {

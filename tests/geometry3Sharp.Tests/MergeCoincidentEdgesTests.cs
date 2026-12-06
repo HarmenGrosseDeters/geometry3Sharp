@@ -458,27 +458,218 @@ namespace geometry3Sharp.Tests
             Assert.True(exact.IsClosed());
             Assert.True(exact.CheckValidity(false, FailMode.ReturnOnly));
 
+            // Signed-zero midpoint (-0.0 vs +0.0): on net48 (-0.0).GetHashCode() != (0.0).GetHashCode(), so
+            // exactMidpoints must normalize -0.0 before lookup so coincident edges still weld.
+            var signedZero = new DMesh3();
+            double negZero = BitConverter.Int64BitsToDouble(unchecked((long)0x8000000000000000L));
+            int s0 = signedZero.AppendVertex(new Vector3d(negZero, -1.0, negZero));
+            int s1 = signedZero.AppendVertex(new Vector3d(negZero, 1.0, negZero));
+            int s2 = signedZero.AppendVertex(new Vector3d(-1.0, 0.0, 0.0));
+            int ts0 = signedZero.AppendTriangle(s0, s1, s2);
+            int p0 = signedZero.AppendVertex(new Vector3d(0.0, 1.0, 0.0));
+            int p1 = signedZero.AppendVertex(new Vector3d(0.0, -1.0, 0.0));
+            int p2 = signedZero.AppendVertex(new Vector3d(1.0, 0.0, 0.0));
+            int ts1 = signedZero.AppendTriangle(p0, p1, p2);
+            Assert.True(new MergeCoincidentEdges(signedZero) { MergeDistance = 0.0 }.Apply());
+            Assert.True(ShareEdge(signedZero, ts0, ts1), "edges with -0.0 and +0.0 midpoints must weld at MergeDistance = 0");
+
             // A real non-zero gap (1e-12) must NOT be closed when MergeDistance == 0
             DMesh3 gapped = MeshTestUtil.CubeWithShortCrack(0.01, 1e-12);
             Assert.False(gapped.IsClosed());
             Assert.True(new MergeCoincidentEdges(gapped) { MergeDistance = 0.0 }.Apply());
             Assert.False(gapped.IsClosed());
+
+            // Positive MergeDistance uses strict < in both FindInBall and is_same_edge (midpoint gap 0.125 < 0.25,
+            // endpoint gap 0.25 == MergeDistance must NOT merge)
+            var exactBound = new DMesh3();
+            int b0 = exactBound.AppendVertex(new Vector3d(0, 0, 0)), b1 = exactBound.AppendVertex(new Vector3d(1, 0, 0)), b2 = exactBound.AppendVertex(new Vector3d(0.5, -1, 0));
+            int tb0 = exactBound.AppendTriangle(b0, b1, b2);
+            int c0 = exactBound.AppendVertex(new Vector3d(1, 0.25, 0)), c1 = exactBound.AppendVertex(new Vector3d(0, 0, 0)), c2 = exactBound.AppendVertex(new Vector3d(0.5, 1.25, 0));
+            int tb1 = exactBound.AppendTriangle(c0, c1, c2);
+            Assert.True(new MergeCoincidentEdges(exactBound) { MergeDistance = 0.25 }.Apply());
+            Assert.False(ShareEdge(exactBound, tb0, tb1));
+        }
+
+        [Theory]
+        [InlineData(6, "3B224E59B3F3F513EDF1DDDBF6FF0DF72D99F6F354FD9019C287E1503419812B")]
+        [InlineData(10, "57BA831BDB46ADD4B054BD5AF2827BE75CED4DCC4B8BBA465682E98F98D486E7")]
+        public void SphereSoupPlusThreeEdgeCluster_SphereMatchesMasterHashBitForBit(int edgeVerts, string expectedMasterSphereHash)
+        {
+            // When an ambiguous 3-edge cluster exists elsewhere in the mesh, enqueuing all of remaining into
+            // master's single heap before draining unique mutual pairs keeps the sphere soup's own vertex IDs
+            // and coordinates bit-identical to master.
+            var gen = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = edgeVerts, NoSharedVertices = true };
+            gen.Generate();
+            DMesh3 m = gen.MakeDMesh();
+            int sphereTris = m.TriangleCount;
+
+            int a0 = m.AppendVertex(new Vector3d(5, 0, 0)), a1 = m.AppendVertex(new Vector3d(6, 0, 0)), a2 = m.AppendVertex(new Vector3d(5.5, -1, 0));
+            int tLeft = m.AppendTriangle(a0, a1, a2);
+            int b0 = m.AppendVertex(new Vector3d(6, 0, 0)), b1 = m.AppendVertex(new Vector3d(5, 0, 0)), b2 = m.AppendVertex(new Vector3d(5.5, 1, 0));
+            int tRight = m.AppendTriangle(b0, b1, b2);
+            int c0 = m.AppendVertex(new Vector3d(6, 0, 0)), c1 = m.AppendVertex(new Vector3d(5, 0, 0)), c2 = m.AppendVertex(new Vector3d(5.5, 0, 1));
+            int tFin = m.AppendTriangle(c0, c1, c2);
+
+            var merge = new MergeCoincidentEdges(m) { MergeDistance = 1e-6 };
+            Assert.True(merge.Apply());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(ShareEdge(m, tLeft, tRight));
+            Assert.False(ShareEdge(m, tLeft, tFin));
+
+            using (var ms = new MemoryStream())
+            using (var bw = new BinaryWriter(ms)) {
+                for (int t = 0; t < sphereTris; ++t) {
+                    Index3i tv = m.GetTriangle(t);
+                    bw.Write(tv.a);
+                    bw.Write(tv.b);
+                    bw.Write(tv.c);
+                    foreach (int v in new[] { tv.a, tv.b, tv.c }) {
+                        Vector3d p = m.GetVertex(v);
+                        bw.Write(BitConverter.DoubleToInt64Bits(p.x));
+                        bw.Write(BitConverter.DoubleToInt64Bits(p.y));
+                        bw.Write(BitConverter.DoubleToInt64Bits(p.z));
+                    }
+                }
+                using (var sha = SHA256.Create())
+                    Assert.Equal(expectedMasterSphereHash, BitConverter.ToString(sha.ComputeHash(ms.ToArray())).Replace("-", ""));
+            }
+        }
+
+        [Fact]
+        public void UniquePairRunsBeforeAmbiguousRanking_SharedVertexMovedFirst()
+        {
+            // Unique mutual pair (tU0 at z=2e-4, tU1 at z=0) shares vertex v0 with tHub in a 3-edge cluster.
+            // Draining unique mutual pairs first welds v0 onto z=0, making tNearAfter closer than tNearBefore;
+            // running ambiguous ranking before unique pairs would see v0 still at z=2e-4 and weld tNearBefore.
+            var m = new DMesh3();
+            int v0 = m.AppendVertex(new Vector3d(0, 0, 2e-4)), v1 = m.AppendVertex(new Vector3d(0, 1, 2e-4)), v2 = m.AppendVertex(new Vector3d(-1, 0.5, 2e-4));
+            int tU0 = m.AppendTriangle(v0, v1, v2);
+            int v3 = m.AppendVertex(new Vector3d(0, 1, 0)), v4 = m.AppendVertex(new Vector3d(0, 0, 0)), v5 = m.AppendVertex(new Vector3d(1, 0.5, 0));
+            int tU1 = m.AppendTriangle(v3, v4, v5);
+
+            int v6 = m.AppendVertex(new Vector3d(0, -1, 2e-4));
+            int tHub = m.AppendTriangle(v6, v0, v2);
+
+            int a0 = m.AppendVertex(new Vector3d(0, 0, 2e-4)), a1 = m.AppendVertex(new Vector3d(0, -1, 2e-4)), a2 = m.AppendVertex(new Vector3d(1, -0.5, 2e-4));
+            int tNearBefore = m.AppendTriangle(a0, a1, a2);
+
+            int b0 = m.AppendVertex(new Vector3d(0, 0, 0.2e-4)), b1 = m.AppendVertex(new Vector3d(0, -1, 1.5e-4)), b2 = m.AppendVertex(new Vector3d(2, -0.5, 1e-4));
+            int tNearAfter = m.AppendTriangle(b0, b1, b2);
+
+            var merge = new MergeCoincidentEdges(m) { MergeDistance = 5e-4 };
+            Assert.True(merge.Apply());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(ShareEdge(m, tU0, tU1));
+            Assert.True(ShareEdge(m, tHub, tNearAfter), "unique pair weld must happen before ambiguous ranking");
+            Assert.False(ShareEdge(m, tHub, tNearBefore));
+        }
+
+        [Fact]
+        public void CandidateLimitBoundary_65EdgesRanked_66EdgesFallback()
+        {
+            // 65 coincident edges -> each edge has exactly 64 (= MaxRankedCandidatesPerEdge) candidates -> ranked:
+            // C(65, 2) = 2080 ranked pairs. 66 coincident edges -> 65 (> 64) candidates -> fallback (0 ranked pairs).
+            DMesh3 BuildStack(int count) {
+                var m = new DMesh3();
+                for (int i = 0; i < count; ++i) {
+                    int v0 = m.AppendVertex(new Vector3d(0, 0, 0));
+                    int v1 = m.AppendVertex(new Vector3d(1, 0, 0));
+                    int v2 = m.AppendVertex(new Vector3d(0.5, (i % 2 == 0) ? -(1.0 + i) : (1.0 + i), 0));
+                    if (i % 2 == 0) m.AppendTriangle(v0, v1, v2);
+                    else m.AppendTriangle(v1, v0, v2);
+                }
+                return m;
+            }
+
+            DMesh3 m65 = BuildStack(65);
+            var f65 = new MergeCoincidentEdges(m65) { MergeDistance = 1e-4 };
+            Assert.True(f65.Apply());
+            Assert.Equal(2080, f65.LastRankedPairs);
+            Assert.True(m65.CheckValidity(false, FailMode.ReturnOnly));
+
+            DMesh3 m66 = BuildStack(66);
+            var f66 = new MergeCoincidentEdges(m66) { MergeDistance = 1e-4 };
+            Assert.True(f66.Apply());
+            Assert.Equal(0, f66.LastRankedPairs);
+            Assert.True(m66.CheckValidity(false, FailMode.ReturnOnly));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void CoplanarEquidistantCandidates_TieBreakByLowestEdgeId(bool firstCandidateLowerId)
+        {
+            // Three coplanar triangles sharing exact edge (0,0,0)-(1,0,0) with identical distance (0) and
+            // identical dihedral angle (0 deg): the final tie-break must weld base with the lower-ID candidate.
+            var m = new DMesh3();
+            int AddBase() {
+                int v0 = m.AppendVertex(new Vector3d(0, 0, 0));
+                int v1 = m.AppendVertex(new Vector3d(1, 0, 0));
+                int v2 = m.AppendVertex(new Vector3d(0.5, -1, 0));
+                return m.AppendTriangle(v0, v1, v2);
+            }
+            int AddCand(double yApex) {
+                int v0 = m.AppendVertex(new Vector3d(1, 0, 0));
+                int v1 = m.AppendVertex(new Vector3d(0, 0, 0));
+                int v2 = m.AppendVertex(new Vector3d(0.5, yApex, 0));
+                return m.AppendTriangle(v0, v1, v2);
+            }
+
+            int tBase = AddBase();
+            int tLow, tHigh;
+            if (firstCandidateLowerId) {
+                tLow = AddCand(1.0);
+                tHigh = AddCand(2.0);
+            } else {
+                tLow = AddCand(2.0);
+                tHigh = AddCand(1.0);
+            }
+
+            var merge = new MergeCoincidentEdges(m) { MergeDistance = 1e-4 };
+            Assert.True(merge.Apply());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(ShareEdge(m, tBase, tLow), "equidistant coplanar tie must weld lowest edge ID (EidB)");
+            Assert.False(ShareEdge(m, tBase, tHigh));
+
+            // Base between the two candidates: competing mergeable pairs (eLow, eBase) vs (eBase, eHigh) differ in EidA.
+            var m2 = new DMesh3();
+            int AddCand2(double yApex) {
+                int v0 = m2.AppendVertex(new Vector3d(1, 0, 0));
+                int v1 = m2.AppendVertex(new Vector3d(0, 0, 0));
+                int v2 = m2.AppendVertex(new Vector3d(0.5, yApex, 0));
+                return m2.AppendTriangle(v0, v1, v2);
+            }
+            int AddBase2() {
+                int v0 = m2.AppendVertex(new Vector3d(0, 0, 0));
+                int v1 = m2.AppendVertex(new Vector3d(1, 0, 0));
+                int v2 = m2.AppendVertex(new Vector3d(0.5, -1, 0));
+                return m2.AppendTriangle(v0, v1, v2);
+            }
+            int tLow2 = AddCand2(firstCandidateLowerId ? 1.0 : 2.0);
+            int tBase2 = AddBase2();
+            int tHigh2 = AddCand2(firstCandidateLowerId ? 2.0 : 1.0);
+            Assert.True(new MergeCoincidentEdges(m2) { MergeDistance = 1e-4 }.Apply());
+            Assert.True(m2.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(ShareEdge(m2, tBase2, tLow2), "equidistant coplanar tie must weld lowest edge ID (EidA)");
+            Assert.False(ShareEdge(m2, tBase2, tHigh2));
         }
 
         [Fact]
         public void NullMeshAndNegativeDistance_FollowContract()
         {
             var mNull = new MergeCoincidentEdges(null);
-            Assert.False(mNull.Apply());
+            Assert.Throws<ArgumentNullException>(() => mNull.Apply());
             Assert.True(double.IsNaN(mNull.EffectiveMergeDistance));
 
-            // F1: negative MergeDistance preserves master's contract (acts as |r|, returns true)
-            DMesh3 m = MeshTestUtil.CubeWithShortCrack(0.01, 1e-4);
+            // Negative MergeDistance is a no-op (welds nothing, returns true), matching master.
+            DMesh3 m = MeshTestUtil.CubeWithShortCrack(0.01, 5e-4);
+            int vBefore = m.VertexCount, eBefore = m.EdgeCount;
             var neg = new MergeCoincidentEdges(m) { MergeDistance = -1e-3 };
             Assert.True(neg.Apply());
             Assert.Equal(-1e-3, neg.EffectiveMergeDistance);
-            Assert.True(m.IsClosed());
-            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.False(m.IsClosed());
+            Assert.Equal(vBefore, m.VertexCount);
+            Assert.Equal(eBefore, m.EdgeCount);
         }
 
         [Fact]
@@ -496,13 +687,13 @@ namespace geometry3Sharp.Tests
             var fRef2 = new MergeCoincidentEdges(ref2) { MergeDistance = 1e-3 * 100.0 };
             Assert.True(fRef2.Apply());
 
-            // ambiguous (LastRankedPairs > 0) -> fail (null, resets to 0) -> unambiguous m1 (0) -> m2 (0)
+            // ambiguous (LastRankedPairs > 0) -> null (throws, resets to 0) -> unambiguous m1 (0) -> m2 (0)
             var reused = new MergeCoincidentEdges(TJunction(new[] { 0, 1, 2 }, out _, out _, out _)) { MergeDistance = 1e-4 };
             Assert.True(reused.Apply());
             Assert.True(reused.LastRankedPairs > 0);
 
             reused.Mesh = null;
-            Assert.False(reused.Apply());
+            Assert.Throws<ArgumentNullException>(() => reused.Apply());
             Assert.Equal(0, reused.LastRankedPairs);
 
             reused.Mesh = m1;

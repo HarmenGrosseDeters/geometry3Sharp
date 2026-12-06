@@ -324,7 +324,7 @@ namespace geometry3Sharp.Tests
         public void NullEmptyAndCancelledInputs_HandledCleanly()
         {
             var rNull = new MeshAutoRepair(null);
-            Assert.False(rNull.Apply());
+            Assert.Throws<ArgumentNullException>(() => rNull.Apply());
             Assert.Equal(0, rNull.EffectiveRepairTolerance);
             Assert.Equal(0, rNull.EffectiveMinEdgeLength);
 
@@ -474,7 +474,7 @@ namespace geometry3Sharp.Tests
             Assert.True(ref2.Apply());
 
             var reused = new MeshAutoRepair(null);
-            Assert.False(reused.Apply());
+            Assert.Throws<ArgumentNullException>(() => reused.Apply());
 
             reused.Mesh = m1;
             Assert.True(reused.Apply());
