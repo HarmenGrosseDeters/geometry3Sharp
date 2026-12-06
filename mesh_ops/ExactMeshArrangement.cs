@@ -34,7 +34,7 @@ namespace g3
     ///
     /// Point ids: the geometry of the result (the set of exact points, the triangles and the constraint edges as
     /// geometry) is deterministic. The ids of the input vertices are deterministic too (build_points runs serially:
-    /// the same input gives the same ids). The ids of new points (intersections, centroids) are assigned in the parallel
+    /// the same input gives the same ids). The ids of new points (intersections) are assigned in the parallel
     /// phases and depend on the thread schedule, so they may differ between runs, even between fresh instances on the same
     /// input. An id is only a label within one run: <see cref="Output"/> and <see cref="ConstraintEdges"/>
     /// carry such ids (<see cref="VertexPoints"/> holds only the deterministic ids of input points). To compare, sort or store points, go through <see cref="Exact(int)"/>
@@ -309,7 +309,7 @@ namespace g3
         internal long LocalFilterDecided;
         /// <summary> points converted to local coordinates for that filter (LocalPoints) </summary>
         internal long LocalFilterPoints;
-        /// <summary> Orient calls of the triangulation decided 0 by the points' constructions (LocalPoints.CollinearByConstruction) </summary>
+        /// <summary> Orient calls of the triangulation decided 0 by the points' constructions (collinear_on_input_edge or LocalPoints.CollinearByConstruction) </summary>
         internal long ConstructionZeros;
         /// <summary> for tests: the local filter of the triangulation (LocalPoints) on; off gives the same results </summary>
         internal bool LocalFilters = true;
@@ -519,6 +519,14 @@ namespace g3
         internal bool IsExactFixed(int id) { return exact_ref(id) > 0; }
         /// <summary> exact storage reference of id (&gt; 0: 1-based index into FixedPoint, -1: BigInteger exactPoints) </summary>
         internal int ExactRef(int id) { return exact_ref(id); }
+        /// <summary> for tests (after Compute): whether the exact point of id was materialized without triggering computation </summary>
+        internal bool HasExact(int id) { return exactRef[id] != 0; }
+        /// <summary> for tests (after Compute): whether triangle ti materialized its exact EdgePlanes without triggering computation </summary>
+        internal bool HasEdgePlanes(int ti)
+        {
+            InputTriangle.PlaneData d = triPlanes[ti];
+            return d != null && d.EdgePlanes != null;
+        }
         /// <summary> fixed-width exact point by positive reference r from ExactRef </summary>
         internal ref FixedPoint3 FixedPoint(int r) { return ref fixedPoints[r - 1]; }
         internal double ApproxError(int id) { return approxErr[id]; }
@@ -563,8 +571,8 @@ namespace g3
         }
 
         /// <summary>
-        /// id of an exactly given point, a new one if it is not known yet (thread-safe). For use after Compute (the
-        /// boolean's classification adds centroids); the id is invalid after the next Compute. Not supported before the first
+        /// id of an exactly given point, a new one if it is not known yet (thread-safe). For use after Compute
+        /// (e.g. external queries and tests); the id is invalid after the next Compute. Not supported before the first
         /// Compute (see Compute).
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
@@ -1548,6 +1556,49 @@ namespace g3
             return sum;
         }
 
+        [MethodImpl(JitHints.Optimize)]
+        bool point_on_input_edge(int x, int a, int b, long e)
+        {
+            int cx = Canonical(x);
+            if (cx == a || cx == b)
+                return true;
+            PointKey key = keys[cx];
+            return (key.Kind == PointKind.EdgePlane && key.A == e)
+                || (key.Kind == PointKind.Segments && (key.A == e || key.B == e));
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        bool all_on_edge(long e, int x, int y)
+        {
+            int a = (int)(e >> 32), b = (int)(e & 0xFFFFFFFF);
+            return point_on_input_edge(x, a, b, e) && point_on_input_edge(y, a, b, e);
+        }
+
+        // three points that all lie on the same input edge by their constructions (exact: Orient is 0 without exact_ref)
+        [MethodImpl(JitHints.Optimize)]
+        bool collinear_on_input_edge(int p, int q, int r)
+        {
+            PointKey kp = keys[Canonical(p)];
+            if (kp.Kind == PointKind.EdgePlane) {
+                if (all_on_edge(kp.A, q, r)) return true;
+            } else if (kp.Kind == PointKind.Segments) {
+                if (all_on_edge(kp.A, q, r) || all_on_edge(kp.B, q, r)) return true;
+            }
+            PointKey kq = keys[Canonical(q)];
+            if (kq.Kind == PointKind.EdgePlane) {
+                if (all_on_edge(kq.A, p, r)) return true;
+            } else if (kq.Kind == PointKind.Segments) {
+                if (all_on_edge(kq.A, p, r) || all_on_edge(kq.B, p, r)) return true;
+            }
+            PointKey kr = keys[Canonical(r)];
+            if (kr.Kind == PointKind.EdgePlane) {
+                if (all_on_edge(kr.A, p, q)) return true;
+            } else if (kr.Kind == PointKind.Segments) {
+                if (all_on_edge(kr.A, p, q) || all_on_edge(kr.B, p, q)) return true;
+            }
+            return false;
+        }
+
         // the pieces of input triangle ti: those of triangulate (its points as triangulate_touched takes them, the corners
         // left out; a point on an edge has orientation 0 to it, in the projection that the triangulation uses)
         [MethodImpl(JitHints.Optimize)]
@@ -1560,11 +1611,16 @@ namespace g3
                 return 1;
             int[] pts = touched_points(t);
             touchedPoints[ti] = pts;
+            Index3i tc = t.Corners;
+            int c0 = tc.a, c1 = tc.b, c2 = tc.c;
+            long e0 = EdgeKey(c0, c1), e1 = EdgeKey(c1, c2), e2 = EdgeKey(c2, c0);
             int inner = 0, onEdge = 0;
             foreach (int p in pts) {
-                bool edge = false;
-                for (int k = 0; k < 3 && edge == false; ++k)
-                    edge = Orient(t, t.Corners[k], t.Corners[(k + 1) % 3], p) == 0;
+                if (point_on_input_edge(p, c0, c1, e0) || point_on_input_edge(p, c1, c2, e1) || point_on_input_edge(p, c2, c0, e2)) {
+                    onEdge++;
+                    continue;
+                }
+                bool edge = Orient(t, c0, c1, p) == 0 || Orient(t, c1, c2, p) == 0 || Orient(t, c2, c0, p) == 0;
                 if (edge) onEdge++; else inner++;
             }
             return 2 * inner + onEdge + 1;
@@ -1749,7 +1805,7 @@ namespace g3
             public long Decided;
             /// <summary> points converted </summary>
             public int Count { get { return points == null ? 0 : points.Count; } }
-            /// <summary> Orient calls that CollinearByConstruction decided (0) </summary>
+            /// <summary> Orient calls decided 0 by point constructions (collinear_on_input_edge or CollinearByConstruction) </summary>
             public long Zeros;
             // (per plane key: whether that plane meets the triangle's plane in a line, exactly)
             Dictionary<int, bool> cuts;
@@ -1970,6 +2026,11 @@ namespace g3
                 if (-fdet > err) return -t.Sign;
             }
             PredicateStats.ExactStage(PredicateStats.Kind.ArrOrient);
+            if (collinear_on_input_edge(p, q, r)) {
+                if (local != null)
+                    local.Zeros++;
+                return 0;
+            }
             int ra = exact_ref(p), rb = exact_ref(q), rc = exact_ref(r);
             Vector3d da, db, dc;
             if (exact_double(p, ra, out da) && exact_double(q, rb, out db) && exact_double(r, rc, out dc)) {
@@ -1993,6 +2054,93 @@ namespace g3
                 if (-fdet > err) { local.Decided++; return -t.Sign; }
             }
             return ExactLimbSigns.Orient2(Exact(p), Exact(q), Exact(r), i, j) * t.Sign;
+        }
+
+        /// <summary>
+        /// Lock-free indirect centroid (A + B + C) / 3 of a triangle piece, evaluated without inserting a point into
+        /// the arrangement. Holds the floating-point approximation and a rigorous per-coordinate error bound derived
+        /// from approx[A..C] and approxErr[A..C], and computes the unreduced exact rational ExactPoint3 (W &gt; 0) lazily
+        /// only when a floating-point filter is inconclusive.
+        /// </summary>
+        internal struct CentroidQuery
+        {
+            public readonly int A, B, C;
+            public readonly Vector3d Approx;
+            public readonly double ApproxErr;
+            ExactPoint3 exact;
+            bool hasExact;
+
+            [MethodImpl(JitHints.Optimize)]
+            public CentroidQuery(ExactMeshArrangement arr, int a, int b, int c)
+            {
+                A = a; B = b; C = c;
+                Vector3d fa = arr.approx[a], fb = arr.approx[b], fc = arr.approx[c];
+                double ea = arr.approxErr[a], eb = arr.approxErr[b], ec = arr.approxErr[c];
+                Vector3d cent = (fa + fb + fc) / 3.0;
+                double mx = Math.Abs(fa.x) + Math.Abs(fb.x) + Math.Abs(fc.x);
+                double my = Math.Abs(fa.y) + Math.Abs(fb.y) + Math.Abs(fc.y);
+                double mz = Math.Abs(fa.z) + Math.Abs(fb.z) + Math.Abs(fc.z);
+                double m = MathUtil.MaxExact(mx, MathUtil.MaxExact(my, mz));
+                // Per-coordinate error of fl((fl(fa + fb) + fc) / 3) vs exact (A + B + C) / 3:
+                // input approximation error <= (ea + eb + ec) / 3;
+                // rounding error of the two additions (IEEE-754 addition has exact subnormal underflow) and division by 3
+                // is at most u * (1 + u + u^2 / 3) * m + 2^-1075 (u = 2^-53); with U = 2u = 2^-52, 1.1 * U * m = 2.2 * u * m;
+                // 1.01 absorbs rounding of the bound expression itself and Tiny (1e-300) absorbs subnormal underflow.
+                // Note: err <= double.MaxValue implies m <= double.MaxValue and hence |cent.{x,y,z}| <= double.MaxValue / 3.
+                double err = 1.01 * ((ea + eb + ec) / 3.0 + 1.1 * U * m) + Tiny;
+                if (!(err <= double.MaxValue))
+                    err = double.PositiveInfinity;
+                Approx = cent;
+                ApproxErr = err;
+                exact = default(ExactPoint3);
+                hasExact = false;
+            }
+
+            /// <summary>
+            /// Unreduced exact rational centroid (W &gt; 0, no GCD): multiplying homogeneous coordinates by any positive
+            /// scalar preserves all 2D orientation and linear-direction comparison signs.
+            /// </summary>
+            [MethodImpl(JitHints.Optimize)]
+            public ExactPoint3 Exact(ExactMeshArrangement arr)
+            {
+                if (hasExact == false) {
+                    ExactPoint3 pa = arr.Exact(A), pb = arr.Exact(B), pc = arr.Exact(C);
+                    BigInteger wbc = pb.W * pc.W, wac = pa.W * pc.W, wab = pa.W * pb.W;
+                    exact = ExactPoint3.CreateUnreduced(
+                        pa.X * wbc + pb.X * wac + pc.X * wab,
+                        pa.Y * wbc + pb.Y * wac + pc.Y * wab,
+                        pa.Z * wbc + pb.Z * wac + pc.Z * wab,
+                        3 * pa.W * wbc);
+                    hasExact = true;
+                }
+                return exact;
+            }
+        }
+
+        /// <summary>
+        /// Exact 2D orientation of (p, q, c) in the projection of triangle t, where c is an indirect triangle centroid
+        /// evaluated without inserting a point into the arrangement. Matches Orient(t, p, q, AddPoint(centroid)) in sign.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal int OrientCentroid(InputTriangle t, int p, int q, ref CentroidQuery c)
+        {
+            if (p == q)
+                return 0;
+            PredicateStats.Call(PredicateStats.Kind.ArrOrient);
+            int i = (t.Axis + 1) % 3, j = (t.Axis + 2) % 3;
+            if (DisableFilters == false) {
+                double e = MathUtil.MaxExact(MathUtil.MaxExact(approxErr[p], approxErr[q]), c.ApproxErr);
+                double err;
+                double fdet = orient2d_approx(approx[p], approx[q], c.Approx, i, j, e, out err);
+                if (fdet > err) return t.Sign;
+                if (-fdet > err) return -t.Sign;
+            }
+            PredicateStats.ExactStage(PredicateStats.Kind.ArrOrient);
+            int rp = exact_ref(p), rq = exact_ref(q), ra = exact_ref(c.A), rb = exact_ref(c.B), rc = exact_ref(c.C);
+            if (rp > 0 && rq > 0 && ra > 0 && rb > 0 && rc > 0)
+                return FixedArith.OrientCentroid(ref fixedPoints[rp - 1], ref fixedPoints[rq - 1],
+                    ref fixedPoints[ra - 1], ref fixedPoints[rb - 1], ref fixedPoints[rc - 1], i, j) * t.Sign;
+            return ExactLimbSigns.Orient2(Exact(p), Exact(q), c.Exact(this), i, j) * t.Sign;
         }
 
         /// <summary> InCircle decided from the approximations only (also with DisableFilters): 0 if they do not decide it </summary>
@@ -2144,6 +2292,44 @@ namespace g3
             return ka.CompareTo(kb);
         }
 
+        [MethodImpl(JitHints.Optimize)]
+        internal int CompareCentroidAlong(in Direction d, ref CentroidQuery c, int q)
+        {
+            PredicateStats.Call(PredicateStats.Kind.ArrAlong);
+            if (DisableFilters == false) {
+                double bound;
+                double diff = along_approx(d.FX, d.FY, d.FZ, c.Approx, approx[q], MathUtil.MaxExact(c.ApproxErr, approxErr[q]), out bound);
+                if (diff > bound) return 1;
+                if (-diff > bound) return -1;
+            }
+            PredicateStats.ExactStage(PredicateStats.Kind.ArrAlong);
+            int rq = exact_ref(q), ra = exact_ref(c.A), rb = exact_ref(c.B), rc = exact_ref(c.C);
+            if (rq > 0 && ra > 0 && rb > 0 && rc > 0) {
+                int cmp;
+                if (compare_centroid_along_fixed(d, ref fixedPoints[ra - 1], ref fixedPoints[rb - 1], ref fixedPoints[rc - 1], ref fixedPoints[rq - 1], out cmp))
+                    return cmp;
+            }
+            ExactPoint3 a = c.Exact(this), b = Exact(q);
+            BigInteger ka = (d.X * a.X + d.Y * a.Y + d.Z * a.Z) * b.W;
+            BigInteger kb = (d.X * b.X + d.Y * b.Y + d.Z * b.Z) * a.W;
+            return ka.CompareTo(kb);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static unsafe bool compare_centroid_along_fixed(in Direction d, ref FixedPoint3 ca, ref FixedPoint3 cb, ref FixedPoint3 cc, ref FixedPoint3 q, out int c)
+        {
+            c = 0;
+            ulong* l = stackalloc ulong[24];
+            int nx, ny, nz;
+            bool sx, sy, sz;
+            if (FixedPoint3.LoadN(d.X, l, 8, out nx, out sx) == false || FixedPoint3.LoadN(d.Y, l + 8, 8, out ny, out sy) == false
+                || FixedPoint3.LoadN(d.Z, l + 16, 8, out nz, out sz) == false)
+                return false;
+            c = FixedArith.CompareCentroidAlong(ref ca, ref cb, ref cc, ref q,
+                new FixedInt(l, nx, sx), new FixedInt(l + 8, ny, sy), new FixedInt(l + 16, nz, sz));
+            return true;
+        }
+
         // compare_along on fixed-width points, false if a component of the direction has more than 8 limbs
         [MethodImpl(JitHints.Optimize)]
         static unsafe bool compare_along_fixed(in Direction d, ref FixedPoint3 a, ref FixedPoint3 b, out int c)
@@ -2216,10 +2402,10 @@ namespace g3
 
         /// <summary>
         /// Stage 5 (4B-1, docs/design/COPLANAR_REGION_CLIPPING.md section 10): Region-Proxy 3D BVH + exact 2D coplanar walks
-        /// for non-coplanar proxy pair discovery (Commit 2; default false until verified). Requires RegionClipping and
+        /// and Passes 2A-2C for linear coplanar pair discovery (Commit 4; default is true). Requires RegionClipping and
         /// SelfIntersections; falls back to the legacy path otherwise or when no certified proxy component exists.
         /// </summary>
-        internal bool LinearCoplanarPairs = false;
+        internal bool LinearCoplanarPairs = true;
         /// <summary>True if the last Compute() used the Stage 5 proxy-BVH pair path (diagnostic for tests).</summary>
         internal bool UsedLinearCoplanarPairs;
 
@@ -2717,21 +2903,25 @@ namespace g3
             Vector3d t0 = input_vertex(T, 0), t1 = input_vertex(T, 1), t2 = input_vertex(T, 2);
             Vector3d u0 = input_vertex(U, 0), u1 = input_vertex(U, 1), u2 = input_vertex(U, 2);
             // sides with the exact double predicates (same sign as N . (v - a) on the integer grid)
-            int[] sT = { ExactPredicates.Orient3d(u0, u1, u2, t0), ExactPredicates.Orient3d(u0, u1, u2, t1), ExactPredicates.Orient3d(u0, u1, u2, t2) };
-            if ((sT[0] > 0 && sT[1] > 0 && sT[2] > 0) || (sT[0] < 0 && sT[1] < 0 && sT[2] < 0))
+            int sT0 = ExactPredicates.Orient3d(u0, u1, u2, t0);
+            int sT1 = ExactPredicates.Orient3d(u0, u1, u2, t1);
+            int sT2 = ExactPredicates.Orient3d(u0, u1, u2, t2);
+            if ((sT0 > 0 && sT1 > 0 && sT2 > 0) || (sT0 < 0 && sT1 < 0 && sT2 < 0))
                 return;
-            int[] sU = { ExactPredicates.Orient3d(t0, t1, t2, u0), ExactPredicates.Orient3d(t0, t1, t2, u1), ExactPredicates.Orient3d(t0, t1, t2, u2) };
-            if ((sU[0] > 0 && sU[1] > 0 && sU[2] > 0) || (sU[0] < 0 && sU[1] < 0 && sU[2] < 0))
+            int sU0 = ExactPredicates.Orient3d(t0, t1, t2, u0);
+            int sU1 = ExactPredicates.Orient3d(t0, t1, t2, u1);
+            int sU2 = ExactPredicates.Orient3d(t0, t1, t2, u2);
+            if ((sU0 > 0 && sU1 > 0 && sU2 > 0) || (sU0 < 0 && sU1 < 0 && sU2 < 0))
                 return;
 
-            if (sT[0] == 0 && sT[1] == 0 && sT[2] == 0) {
+            if (sT0 == 0 && sT1 == 0 && sT2 == 0) {
                 intersect_coplanar(ti, ui);
                 return;
             }
             // the proper case (no vertex in the other plane): decided by the signs alone, without the points
             // (docs/design/TRITRI_PREFILTER.md); other cases, and pairs that meet, take the construction below
-            bool proper = sT[0] != 0 && sT[1] != 0 && sT[2] != 0 && sU[0] != 0 && sU[1] != 0 && sU[2] != 0;
-            bool apart = proper && apart_on_the_line(t0, t1, t2, sT, u0, u1, u2, sU);
+            bool proper = sT0 != 0 && sT1 != 0 && sT2 != 0 && sU0 != 0 && sU1 != 0 && sU2 != 0;
+            bool apart = proper && apart_on_the_line(t0, t1, t2, sT0, sT1, sT2, u0, u1, u2, sU0, sU1, sU2);
             if (apart) {
                 // Stryker disable once all: without the early return the construction below decides the same (slower)
                 if (checkPrefilter == false)
@@ -2740,14 +2930,15 @@ namespace g3
                 System.Threading.Interlocked.Increment(ref PrefilterRejected);
             }
 
-            List<int> pT = plane_points(T, sT, 4 * ui), pU = plane_points(U, sU, 4 * ti);
-            var d = new Direction(T.NY * U.NZ - T.NZ * U.NY, T.NZ * U.NX - T.NX * U.NZ, T.NX * U.NY - T.NY * U.NX);
+            // All points where T and U meet the intersection line L = Plane(T) ∩ Plane(U) are collinear on L.
+            // ComparePoints is a strict linear-lexicographic order (Alpha.p, x, y, z), hence strictly monotonic
+            // along every line in Q^3 — ordering the two intervals along L needs no cross-product Direction.
             int loT, hiT, loU, hiU;
-            min_max(pT, d, out loT, out hiT);
-            min_max(pU, d, out loU, out hiU);
-            int lo = (compare_along(d, loT, loU) >= 0) ? loT : loU;
-            int hi = (compare_along(d, hiT, hiU) <= 0) ? hiT : hiU;
-            int c = compare_along(d, lo, hi);
+            plane_points_min_max(T, sT0, sT1, sT2, 4 * ui, out loT, out hiT);
+            plane_points_min_max(U, sU0, sU1, sU2, 4 * ti, out loU, out hiU);
+            int lo = (ComparePoints(loT, loU) >= 0) ? loT : loU;
+            int hi = (ComparePoints(hiT, hiU) <= 0) ? hiT : hiU;
+            int c = ComparePoints(lo, hi);
             if (checkPrefilter && proper)
                 System.Threading.Interlocked.Increment(ref PrefilterChecked);
             if (checkPrefilter && proper && apart != (c > 0))
@@ -2774,13 +2965,25 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         internal static bool apart_on_the_line(Vector3d t0, Vector3d t1, Vector3d t2, int[] sT, Vector3d u0, Vector3d u1, Vector3d u2, int[] sU)
         {
-            int i = (sT[0] != sT[1] && sT[0] != sT[2]) ? 0 : (sT[1] != sT[0] && sT[1] != sT[2]) ? 1 : 2;
-            int j = (sU[0] != sU[1] && sU[0] != sU[2]) ? 0 : (sU[1] != sU[0] && sU[1] != sU[2]) ? 1 : 2;
+            return apart_on_the_line(t0, t1, t2, sT[0], sT[1], sT[2], u0, u1, u2, sU[0], sU[1], sU[2]);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static bool apart_on_the_line(Vector3d t0, Vector3d t1, Vector3d t2, int sT0, int sT1, int sT2, Vector3d u0, Vector3d u1, Vector3d u2, int sU0, int sU1, int sU2)
+        {
+            int i, sTi;
+            if (sT0 != sT1 && sT0 != sT2) { i = 0; sTi = sT0; }
+            else if (sT1 != sT0 && sT1 != sT2) { i = 1; sTi = sT1; }
+            else { i = 2; sTi = sT2; }
+            int j, sUj;
+            if (sU0 != sU1 && sU0 != sU2) { j = 0; sUj = sU0; }
+            else if (sU1 != sU0 && sU1 != sU2) { j = 1; sUj = sU1; }
+            else { j = 2; sUj = sU2; }
             Vector3d p1 = pick(t0, t1, t2, i), q1 = pick(t0, t1, t2, i + 1), r1 = pick(t0, t1, t2, i + 2);
             Vector3d p2 = pick(u0, u1, u2, j), q2 = pick(u0, u1, u2, j + 1), r2 = pick(u0, u1, u2, j + 2);
             // (a cyclic order keeps the plane's orientation: the sign of p1 to (p2, q2, r2) is sT[i], of p2 to (p1, q1, r1) sU[j])
-            if (sT[i] < 0) { Vector3d w = q2; q2 = r2; r2 = w; }
-            if (sU[j] < 0) { Vector3d w = q1; q1 = r1; r1 = w; }
+            if (sTi < 0) { Vector3d w = q2; q2 = r2; r2 = w; }
+            if (sUj < 0) { Vector3d w = q1; q1 = r1; r1 = w; }
             return ExactPredicates.Orient3d(p1, q1, p2, q2) > 0 || ExactPredicates.Orient3d(p1, r1, r2, p2) > 0;
         }
 
@@ -2812,6 +3015,27 @@ namespace g3
             for (int k = 1; k < pts.Count; ++k) {
                 if (compare_along(d, pts[k], lo) < 0) lo = pts[k];
                 if (compare_along(d, pts[k], hi) > 0) hi = pts[k];
+            }
+        }
+
+        // extremes (by ComparePoints) of the points where the boundary of t meets the plane (key; t is not in the plane)
+        // A non-coplanar triangle meeting a plane has 1 or 2 boundary intersection points (never 3).
+        [MethodImpl(JitHints.Optimize)]
+        void plane_points_min_max(InputTriangle t, int s0, int s1, int s2, int plane, out int lo, out int hi)
+        {
+            Index3i tc = t.Corners;
+            int c0 = tc.a, c1 = tc.b, c2 = tc.c;
+            int p0 = 0, p1 = 0, n = 0;
+            if (s0 == 0) { p0 = c0; n = 1; }
+            if (s0 * s1 < 0) { int x = EdgePlanePointImplicit(c0, c1, plane); if (n == 0) p0 = x; else p1 = x; n++; }
+            if (s1 == 0) { if (n == 0) p0 = c1; else p1 = c1; n++; }
+            if (s1 * s2 < 0) { int x = EdgePlanePointImplicit(c1, c2, plane); if (n == 0) p0 = x; else p1 = x; n++; }
+            if (s2 == 0) { if (n == 0) p0 = c2; else p1 = c2; n++; }
+            if (s2 * s0 < 0) { int x = EdgePlanePointImplicit(c2, c0, plane); if (n == 0) p0 = x; else p1 = x; n++; }
+            if (n > 1 && ComparePoints(p0, p1) > 0) {
+                lo = p1; hi = p0;
+            } else {
+                lo = p0; hi = (n > 1) ? p1 : p0;
             }
         }
 
@@ -2911,32 +3135,76 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool clip_into(InputTriangle t, int p, int q, int line)
         {
-            var cands = new List<int>();
-            if (inside(t, p)) cands.Add(p);
-            if (inside(t, q)) cands.Add(q);
-            Direction d = line_direction(t, PlaneOf(line));
-            for (int k = 0; k < 3; ++k) {
-                int ci = t.Corners[k], cj = t.Corners[(k + 1) % 3];
-                int o1 = Orient(t, p, q, ci), o2 = Orient(t, p, q, cj);
-                if (o1 == 0 && between(d, p, q, ci))
-                    cands.Add(ci);
-                if (o1 * o2 < 0) {
-                    int o3 = Orient(t, ci, cj, p), o4 = Orient(t, ci, cj, q);
-                    if (o3 * o4 < 0)
-                        cands.Add(SegmentsPointImplicit(p, q, ci, cj, t.Axis));
-                }
-            }
-            if (cands.Count == 0)
+            Index3i tc = t.Corners;
+            int c0 = tc.a, c1 = tc.b, c2 = tc.c;
+            int op0 = Orient(t, c0, c1, p), oq0 = Orient(t, c0, c1, q);
+            if (op0 < 0 && oq0 < 0)
                 return false;
-            int lo, hi;
-            min_max(cands, d, out lo, out hi);
+            int op1 = Orient(t, c1, c2, p), oq1 = Orient(t, c1, c2, q);
+            if (op1 < 0 && oq1 < 0)
+                return false;
+            int op2 = Orient(t, c2, c0, p), oq2 = Orient(t, c2, c0, q);
+            if (op2 < 0 && oq2 < 0)
+                return false;
+
+            bool pIn = op0 >= 0 && op1 >= 0 && op2 >= 0;
+            bool qIn = oq0 >= 0 && oq1 >= 0 && oq2 >= 0;
+            if (pIn && qIn) {
+                int cmp = ComparePoints(p, q);
+                lock (t.Lock) {
+                    if (cmp == 0)
+                        t.AddPoint(p);
+                    else
+                        t.AddSegment(cmp < 0 ? new Segment(p, q, line) : new Segment(q, p, line));
+                }
+                return true;
+            }
+
+            int oc0 = Orient(t, p, q, c0);
+            int oc1 = Orient(t, p, q, c1);
+            int oc2 = Orient(t, p, q, c2);
+            if ((oc0 > 0 && oc1 > 0 && oc2 > 0) || (oc0 < 0 && oc1 < 0 && oc2 < 0))
+                return false;
+
+            int lo = 0, hi = 0, n = 0;
+            if (pIn) { lo = hi = p; n = 1; }
+            if (qIn) add_clip_cand(q, ref lo, ref hi, ref n);
+            if (oc0 == 0 && strictly_between_points(p, q, c0))
+                add_clip_cand(c0, ref lo, ref hi, ref n);
+            if (oc0 * oc1 < 0 && op0 * oq0 < 0)
+                add_clip_cand(SegmentsPointImplicit(p, q, c0, c1, t.Axis), ref lo, ref hi, ref n);
+            if (oc1 == 0 && strictly_between_points(p, q, c1))
+                add_clip_cand(c1, ref lo, ref hi, ref n);
+            if (oc1 * oc2 < 0 && op1 * oq1 < 0)
+                add_clip_cand(SegmentsPointImplicit(p, q, c1, c2, t.Axis), ref lo, ref hi, ref n);
+            if (oc2 == 0 && strictly_between_points(p, q, c2))
+                add_clip_cand(c2, ref lo, ref hi, ref n);
+            if (oc2 * oc0 < 0 && op2 * oq2 < 0)
+                add_clip_cand(SegmentsPointImplicit(p, q, c2, c0, t.Axis), ref lo, ref hi, ref n);
+
+            if (n == 0)
+                return false;
+            bool isPt = lo == hi || ComparePoints(lo, hi) == 0;
             lock (t.Lock) {
-                if (compare_along(d, lo, hi) == 0)
+                if (isPt)
                     t.AddPoint(lo);
                 else
                     t.AddSegment(new Segment(lo, hi, line));
             }
             return true;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void add_clip_cand(int x, ref int lo, ref int hi, ref int n)
+        {
+            if (n == 0) {
+                lo = hi = x;
+                n = 1;
+            } else {
+                if (ComparePoints(x, lo) < 0) lo = x;
+                else if (ComparePoints(x, hi) > 0) hi = x;
+                n++;
+            }
         }
 
         // r (on the line p-q) is in the closed segment p-q
@@ -2945,6 +3213,16 @@ namespace g3
         {
             int a = compare_along(d, p, r), b = compare_along(d, r, q);
             return (a <= 0 && b <= 0) || (a >= 0 && b >= 0);
+        }
+
+        // r (on the line p-q, p != q) is strictly between p and q (ComparePoints is strictly monotonic along any line)
+        [MethodImpl(JitHints.Optimize)]
+        bool strictly_between_points(int p, int q, int r)
+        {
+            int a = ComparePoints(p, r);
+            if (a == 0) return false;
+            int b = ComparePoints(r, q);
+            return (a < 0) ? (b < 0) : (b > 0);
         }
 
 
@@ -2984,13 +3262,12 @@ namespace g3
             }
         }
 
-        sealed class AlongComparer : IComparer<int>
+        sealed class PointOrderComparer : IComparer<int>
         {
             readonly ExactMeshArrangement arr;
-            public Direction Dir;
-            public AlongComparer(ExactMeshArrangement arr) { this.arr = arr; }
+            public PointOrderComparer(ExactMeshArrangement arr) { this.arr = arr; }
             [MethodImpl(JitHints.Optimize)]
-            public int Compare(int a, int b) { return arr.compare_along(Dir, a, b); }
+            public int Compare(int a, int b) { return arr.ComparePoints(a, b); }
         }
 
         // per-worker reusable scratch for triangulate / triangulate_touched (one instance per parallel worker)
@@ -3002,7 +3279,7 @@ namespace g3
             public readonly BoxGrid2 Grid = new BoxGrid2();
             public readonly List<int> Candidates = new List<int>(32);
             public readonly List<int> On = new List<int>(16);
-            public readonly AlongComparer Along;
+            public readonly PointOrderComparer PointOrder;
             public readonly Func<int, int, int, int> OrientDel;
             public readonly Func<int, int, int, int, int> InCircleDel;
             InputTriangle curT;
@@ -3011,7 +3288,7 @@ namespace g3
             {
                 this.arr = arr;
                 Local = arr.LocalFilters ? new LocalPoints(arr) : null;
-                Along = new AlongComparer(arr);
+                PointOrder = new PointOrderComparer(arr);
                 OrientDel = (a, b, c) => this.arr.Orient(curT, a, b, c, Local);
                 InCircleDel = (a, b, c, d) => this.arr.InCircle(curT, a, b, c, d, Local);
             }
@@ -3186,14 +3463,13 @@ namespace g3
                 grid.Add(ordered[k], ordered[k]);
             List<int> candidates = scratch.Candidates;
             List<int> on = scratch.On;
-            AlongComparer along = scratch.Along;
+            PointOrderComparer pointOrder = scratch.PointOrder;
             Dictionary<long, List<int>> aliasLines = t.Aliases;
             t.Aliases = null;       // (read once, here: released with the triangulation)
             Dictionary<long, List<int>> edgePlanes = (RecordEdgeLines && t.Coplanar.Count >= EdgeLinesMinCoplanar) ? new Dictionary<long, List<int>>(EdgeKeyComparer.Instance) : null;
             List<long> edgeKeys = edgePlanes != null ? new List<long>() : null;
             for (int si = 0; si < t.Segments.Count; ++si) {
                 Segment s = t.Segments[si];
-                Direction d = line_direction(t, PlaneOf(s.Line));
                 int sp = Canonical(s.P), sq = Canonical(s.Q);
                 on.Clear();
                 on.Add(sp);
@@ -3204,19 +3480,14 @@ namespace g3
                 for (int ci = 0; ci < candidates.Count; ++ci) {
                     int r = candidates[ci];
                     if (r == sp || r == sq) continue;
-                    if (Orient(t, sp, sq, r, local) == 0 && between(d, sp, sq, r))
+                    if (Orient(t, sp, sq, r, local) == 0 && strictly_between_points(sp, sq, r))
                         on.Add(r);
                 }
                 if (on.Count > 2) {
-                    along.Dir = d;
-                    on.Sort(along);
+                    on.Sort(pointOrder);
+                } else if (ComparePoints(on[0], on[1]) > 0) {
+                    int w = on[0]; on[0] = on[1]; on[1] = w;
                 }
-                // (from the smaller end, by ComparePoints: d is the direction of the segment's line, and of segments with the
-                // same ends from different lines, eg the common edge of two coplanar triangles of the other mesh, whose edge
-                // planes point opposite ways, the one of the lower triangle index is kept. So the direction followed the
-                // order of the input triangles, and with points on a common circle the triangulation followed it too, #1464)
-                if (ComparePoints(on[0], on[on.Count - 1]) > 0)
-                    on.Reverse();
                 List<int> extra = null;
                 if (edgePlanes != null && aliasLines != null)
                     aliasLines.TryGetValue(EdgeKey(sp, sq), out extra);
@@ -3575,6 +3846,39 @@ namespace g3
                                 if (x == Math.Max(ra0, itemRange[4 * b]) && y == Math.Max(ra1, itemRange[4 * b + 1]) && overlap(ba, boxes[b]))
                                     arr.test_segment_crossing(t, ti, unique, a, b);
                             }
+                        }
+                    }
+                }
+            }
+
+            /// <summary> tests ghost segment g against every real segment whose box overlaps g's box without closure allocation </summary>
+            [MethodImpl(JitHints.Optimize)]
+            public void ForEachGhost(InputTriangle t, int ti, Segment g, List<Segment> real)
+            {
+                build();
+                Box2 b = box(g.P, g.Q);
+                if (n == 1) {
+                    int m = boxes.Count;
+                    for (int k = 0; k < m; ++k) {
+                        Examined++;
+                        if (overlap(b, boxes[k]))
+                            arr.test_ghost_against_real(t, ti, g, real[k]);
+                    }
+                    return;
+                }
+                int ix0, iy0, ix1, iy1;
+                range(b, out ix0, out iy0, out ix1, out iy1);
+                for (int x = ix0; x <= ix1; ++x) {
+                    int row = x * n;
+                    for (int y = iy0; y <= iy1; ++y) {
+                        int c = row + y;
+                        int start = cellStart[c], end = cellStart[c + 1];
+                        for (int pos = start; pos < end; ++pos) {
+                            int k = cellItems[pos];
+                            Examined++;
+                            int rBase = 4 * k;
+                            if (x == Math.Max(ix0, itemRange[rBase]) && y == Math.Max(iy0, itemRange[rBase + 1]) && overlap(b, boxes[k]))
+                                arr.test_ghost_against_real(t, ti, g, real[k]);
                         }
                     }
                 }

@@ -318,12 +318,6 @@ namespace geometry3Sharp.Tests
             { "MarchingCubesPro.SingleLerp|extreme scale 1E+160", "R31" },
             { "MarchingCubesPro.SingleLerp|extreme scale 1E+300", "R31" },
             // 2026-12 audit of untouched upstream classes (RobustnessSweepTests.Audit.cs)
-            { "DGraph2Util.WalkToNextNonRegularVtx|audit: ring of valence-2 vertices", "hang R59" },
-            { "Polygon2dBoxTree|audit: empty polygon", "hang R60" },
-            { "DGraph2Resampler.SplitToMaxEdgeLength|audit: max length below the coordinate resolution", "hang R61" },
-            { "CurveUtils2.LaplacianSmoothConstrained|audit: max_dist 0, the halving stalls", "hang R62" },
-            { "CurveUtils2.SplitToTargetLength|audit: length 0", "hang R62" },
-            { "TriangleBinsGrid2d.InsertTriangle|audit: after a triangle outside the bounds", "hang R63" },
             { "QuadraticFit2.FitCircle2|audit: circle at UTM coordinates", "R37" },
             { "DistSegment2Segment2|audit: crossing nearly parallel segments", "R38" },
             { "DistLine2Line2|audit: crossing nearly parallel lines", "R38" },

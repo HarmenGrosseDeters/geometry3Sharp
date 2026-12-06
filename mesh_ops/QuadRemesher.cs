@@ -24,8 +24,8 @@ namespace gs
         /// <summary>
         /// the extraction found no face (the target edge length is far above or far below the size of the mesh edges), or the input is
         /// closed and the extracted faces do not close up (a face was dropped; Result is then the open mesh, for diagnosis, and Error says so), or
-        /// the input is open and the extracted faces cover less than QuadRemesher.MinOpenCoverage of its total area (#2063; Result is then those faces,
-        /// for diagnosis, and Error says so)
+        /// the extracted faces cover less than QuadRemesher.MinOpenCoverage of the input's total area (an open input, #2063; a closed one, #2227,
+        /// eg with whole components missing; Result is then those faces, for diagnosis, and Error says so)
         /// </summary>
         NoFaces = 4,
         /// <summary> Compute() has not run (the initial value; also left by a Compute() that threw) </summary>
@@ -76,7 +76,7 @@ namespace gs
     /// whose run gives no face or a result with a boundary (eg the long triangles of a cap fan or of a Boolean result) is run once more on a copy
     /// refined by midpoint splits to edges of at most half the target. A supplied Field or Frames belongs to the input mesh and prevents the retry.
     /// If that run reports NoFaces on a closed input, use a finer mesh or leave both Field and Frames null to allow the retry. A closed input
-    /// whose result still has a boundary reports NoFaces. So Success on a closed input means a closed result.
+    /// whose result still has a boundary reports NoFaces, and so does one whose closed result covers less than MinOpenCoverage of its area (#2227). So Success on a closed input means a closed result over at least half of it.
     /// An open input (#2063) whose run gives no face, or faces that cover less than 0.9 of a component of it, is run once more
     /// the same way (the run that covers more is kept); if the faces cover less than MinOpenCoverage of its total area, the status is NoFaces.
     /// So Success on an open input means faces over at least half of it (a small component may stay uncovered). An
@@ -404,6 +404,14 @@ namespace gs
                     + "Use a finer mesh, or set Field and Frames to null so the remesher can refine a copy (#1797).";
             // and an open input whose faces cover less than MinOpenCoverage of its total area (#2063; not per component: a small component, eg
             // a scan's debris island or a narrow strip below the lattice size, may stay uncovered while the rest is remeshed)
+            // (#2227: and a closed input whose closed result covers less than MinOpenCoverage of its area, eg with whole components or parts of
+            // the input missing)
+            if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed && !HasBoundary(Result)) {
+                Coverage(Result, caller, out double cover);
+                if (!CoversEnough(cover))
+                    return Fail(QuadRemeshStatus.NoFaces, "the input is closed and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
+                        + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
+            }
             if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && !closed) {
                 // (the first run's total where it was measured and kept; with a given Field or Frames it was not)
                 double cover = guarded ? keptTotal : 0;
@@ -505,7 +513,7 @@ namespace gs
         /// <summary>
         /// A copy of the mesh whose edges are at most maxEdge long, by midpoint splits (the longest edge first, ties by edge id), or null if
         /// no edge is longer than maxEdge or the copy would exceed its size budget (4 times the input's triangles plus 250000; checked before
-        /// the splits with an estimate of 8 triangles per maxEdge^2 of area, and during them). Midpoints are exact under power of two scalings, and the order of the splits depends on the lengths and ids only,
+        /// the splits with an estimate of 8 triangles per maxEdge^2 of area, and during them, where the limit is 4 times the larger of that estimate and the input's triangles plus 4 per maxEdge of edge length, plus 1000: #2227). Midpoints are exact under power of two scalings, and the order of the splits depends on the lengths and ids only,
         /// so the copy is deterministic and the same at every 2^k scale up to the scaling. Vertex ids of the input are kept.
         /// </summary>
         internal static DMesh3 RefinedCopy(DMesh3 mesh, double maxEdge, out int splits)
@@ -523,7 +531,15 @@ namespace gs
             double area = 0;
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
             double budget = 4.0 * mesh.TriangleCount + 250000;
-            if (!(mesh.TriangleCount + 8 * (area / max2) <= budget)) return null;
+            double estimate = mesh.TriangleCount + 8 * (area / max2);
+            if (!(estimate <= budget)) return null;
+            // (#2227: the copy of a mesh with needle triangles, whose edges stay as they are, can keep regenerating long edges: 130000
+            // triangles and 40 s for an input of 52 triangles where the estimate says 4500. The copies of 113 closed inputs had up to 2.45 times
+            // the estimate; at 4 times and 1000 triangles the copy is given up, as one over the budget. The estimate of needle triangles
+            // (a strip of 1 x 1e-9: area 0) is the other one, 4 triangles per bound along their edges)
+            double edgeSum = 0;
+            foreach (int e in mesh.EdgeIndices()) edgeSum += Math.Sqrt(EdgeLengthSquared(mesh, e)) / maxEdge;
+            double cap = Math.Min(budget, 4 * Math.Max(estimate, mesh.TriangleCount + 4 * edgeSum) + 1000);
             var m = new DMesh3(mesh);
             var failed = new HashSet<int>();
             var longEdges = new List<KeyValuePair<double, int>>();
@@ -545,7 +561,7 @@ namespace gs
                     DMesh3.EdgeSplitInfo info;
                     if (m.SplitEdge(e, out info) != MeshResult.Ok) { failed.Add(e); continue; }
                     ++splits;
-                    if (m.TriangleCount > budget) { splits = 0; return null; }
+                    if (m.TriangleCount > cap) { splits = 0; return null; }
                 }
             }
             return m;

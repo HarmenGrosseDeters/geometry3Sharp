@@ -15,7 +15,7 @@ class EndpointBudgetTests(TestCase):
         for before, after in (
             ('if (lowerBound > MaxPieces)', 'if (lowerBound >= MaxPieces)'),
             ('MaxPieces > 0 && !RegionClipping)', 'MaxPieces > 0)'),
-            ('if (o3 * o4 < 0)\n                        cands.Add', 'if (o3 * o4 <= 0)\n                        cands.Add'),
+            ('if (oc0 * oc1 < 0 && op0 * oq0 < 0)', 'if (oc0 * oc1 < 0 && op0 * oq0 <= 0)'),
         ):
             with self.subTest(before=before), TemporaryDirectory() as directory:
                 root = Path(directory)

@@ -206,7 +206,9 @@ namespace geometry3Sharp.Tests
             a.AppendTriangle(fa, fb, fc);
             DMesh3 b = StackedGrids(layers, gridN, 1.0, dz, 0.5, 0.5);
 
-            var arrFwd = new ExactMeshArrangement(new List<DMesh3> { a, b }) { SelfIntersections = true, RegionClipping = true };
+            // Pin LinearCoplanarPairs = false: this test specifically checks legacy canonical_planes bucket overflow
+            // (Stage 5 unifies exact planes directly via CoplanarPlaneRef without relying on PlaneApprox buckets).
+            var arrFwd = new ExactMeshArrangement(new List<DMesh3> { a, b }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
             arrFwd.Compute();
             // Confirm bucket overflow actually happened on the last layer (CanonicalPlane did not unify its triangles).
             int lastStart = (layers - 1) * trisPerLayer;
@@ -217,7 +219,7 @@ namespace geometry3Sharp.Tests
 
             // Reversing triangle order must still form 1 region per plane (same 11 regions).
             DMesh3 aRev = ReversedTriangles(a);
-            var arrRev = new ExactMeshArrangement(new List<DMesh3> { aRev, b }) { SelfIntersections = true, RegionClipping = true };
+            var arrRev = new ExactMeshArrangement(new List<DMesh3> { aRev, b }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
             arrRev.Compute();
             // First triangle of aRev is the far z=-1 triangle; the remaining layers*trisPerLayer triangles are the 11 grids.
             Assert.Equal(layers, Count(arrRev.RegionOf, 1, 1 + layers * trisPerLayer));
@@ -284,7 +286,8 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Scale(b, big);
             MeshTransforms.Translate(b, new Vector3d(0.5 * big, 0.5 * big, big));
 
-            var arr = new ExactMeshArrangement(new List<DMesh3> { a, b }) { SelfIntersections = true, RegionClipping = true };
+            // Pin LinearCoplanarPairs = false: specifically tests legacy non-finite PlaneApprox bucket skip.
+            var arr = new ExactMeshArrangement(new List<DMesh3> { a, b }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
             arr.Compute();
             Assert.NotEqual(arr.CanonicalPlane(0), arr.CanonicalPlane(4)); // confirms non-finite PlaneApprox skipped bucketing
             Assert.Equal(1, Count(arr.RegionOf, 0, 8));

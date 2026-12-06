@@ -285,12 +285,13 @@ namespace geometry3Sharp.Tests
             int n = 41; var m = Grid(1, n, (x, y) => 0); int c = (n / 2) * n + n / 2;
             long limit = 2000; var g = new PolyhedralGeodesicDistance(m) { MaxWindows = limit };
             int valence = m.VertexIndices().Max(v => m.GetVtxEdgeCount(v));
-            Run(m, c); GC.Collect();                                    // warm up (JIT, statics)
+            var full = Run(m, c); GC.Collect();                         // warm up (JIT, statics)
             long before = GC.GetAllocatedBytesForCurrentThread();
             var st = g.Compute(new[] { c });
             long used = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, st);
-            Assert.True(g.Distance.All(double.IsNaN) && g.NearestSource.All(x => x == -1));
+            // the values that are final at the stop are kept (GEODESICS.md A.11), the others NaN
+            foreach (int v in m.VertexIndices()) Assert.True(double.IsNaN(g.Distance[v]) ? g.NearestSource[v] == -1 : g.Distance[v] == full.Distance[v], $"vertex {v}");
             Assert.True(g.Windows <= limit + 2 * valence, $"windows {g.Windows}");
             long bound = 128L * (limit + 2 * valence) + 89L * m.MaxVertexID + 40L * m.MaxVertexID + 96L * m.MaxEdgeID + (4L << 20);
             Assert.True(used <= bound, $"allocated {used} bytes, bound {bound}");
@@ -840,15 +841,17 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [Trait("Category", "Nightly")]
-        [InlineData("plane centre")]
-        [InlineData("terrain")]
-        [InlineData("ridge 4")]
-        [InlineData("saddle")]
-        public void TenThousandVertices_AgreeWithTheCertifiedOracle(string f)
+        [InlineData("plane centre", 101)]
+        [InlineData("terrain", 101)]
+        [InlineData("ridge 4", 101)]
+        [InlineData("saddle", 81)]
+        public void LargeGrids_AgreeWithTheCertifiedOracle(string f, int n)
         {
-            // Nightly: the oracle needs 3-14 s at 101 x 101 vertices, more than the 5 s of a PR test, and its run is the check
-            var (m, src) = Family(f, 101);
-            // the saddle needs about 120 windows per vertex at 101 x 101 (the count grows with the grid width): above the default budget of 64
+            // Nightly: the oracle's run is the check, and it takes more than the 5 s of a PR test (measured 2026-12-06 on 4 cores, the oracle alone:
+            // plane centre about 3 s, terrain 1.5 s, ridge 4 3.8 s at 101 x 101, the saddle 6.9 s at 81 x 81). The saddle runs at 81 x 81 (6561 vertices):
+            // at 101 x 101 its oracle takes 13.3 s and the test 18 to 21 s; that size is GeodesicOracleBenchmark's mode agree (#2234)
+            var (m, src) = Family(f, n);
+            // the saddle needs about 67 windows per vertex at 81 x 81 (436 772; the count grows with the grid width): above the default budget of 64
             var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3_000_000 }; Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(src));
             var orc = new ExactMeshGeodesicDistance(m) { MaxWindows = 3_000_000 };
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, orc.Compute(src));
