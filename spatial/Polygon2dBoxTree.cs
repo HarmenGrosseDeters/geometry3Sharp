@@ -125,6 +125,8 @@ namespace g3
             double min_dist = (max_dist < double.MaxValue) ? max_dist * max_dist : double.MaxValue;
             iNearSeg = -1;
             fNearSegT = 0;
+            if (boxes.Length == 0)
+                return double.MaxValue;
 
             find_min_distance(ref pt, ref min_dist, ref iNearSeg, ref fNearSegT, 0, iRoot, iLayer);
             if (iNearSeg == -1)
@@ -199,6 +201,13 @@ namespace g3
                 bi += layer_boxes;
                 layers++;
             }
+            // (a polygon of one vertex has one degenerate segment, so one box; an empty one has none, and the queries
+            // find nothing)
+            if (layers == 0) {
+                layers = 1;
+                boxCount = NV;
+                layer_counts.Add(NV);
+            }
 
 
             boxes = new Box2d[boxCount];
@@ -218,8 +227,9 @@ namespace g3
             }
 
             // repeatedly build layers until we hit a single box
+            // (N == 0 for an empty polygon: the loop below would never reach a single box)
             N = bi;
-            if (N == 1)
+            if (N <= 1)
                 return;
             int prev_layer_start = 0;
             bool done = false;

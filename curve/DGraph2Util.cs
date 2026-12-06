@@ -454,8 +454,13 @@ namespace g3
                     }
                 } else {
                     path.Add(next_vtx);
-                    cur_vid = next_vtx;
-                    cur_eid = next_eid;
+                    // a ring of regular vertices: the walk is back at its start (the path ends with fromVtx again)
+                    if (next_vtx == fromVtx) {
+                        bContinue = false;
+                    } else {
+                        cur_vid = next_vtx;
+                        cur_eid = next_eid;
+                    }
                 }
             }
             return path;

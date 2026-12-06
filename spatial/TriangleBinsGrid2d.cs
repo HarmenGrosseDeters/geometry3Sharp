@@ -153,22 +153,25 @@ namespace g3
             // [TODO] actually want to conservatively rasterize triangles here, not just
             // store in every cell in bbox!
 
-            AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
-            Vector2i imin = indexer.ToGrid(bounds.Min);
-            Vector2i imax = indexer.ToGrid(bounds.Max);
+            try {
+                AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
+                Vector2i imin = clamp_to_grid(indexer.ToGrid(bounds.Min));
+                Vector2i imax = clamp_to_grid(indexer.ToGrid(bounds.Max));
 
-            for ( int yi = imin.y; yi <= imax.y; ++yi ) {
-                for (int xi = imin.x; xi <= imax.x; ++xi) {
+                for ( int yi = imin.y; yi <= imax.y; ++yi ) {
+                    for (int xi = imin.x; xi <= imax.x; ++xi) {
 
-                    // check if triangle overlaps this grid cell...
+                        // check if triangle overlaps this grid cell...
 
-                    int bin_i = yi * bins_x + xi;
-                    bins_list.Insert(bin_i, triangle_id);
+                        int bin_i = yi * bins_x + xi;
+                        bins_list.Insert(bin_i, triangle_id);
+                    }
                 }
+            } finally {
+                // (an exception must not leave the lock taken: the next call would spin forever)
+                if (lockTaken)
+                    spinlock.Exit();
             }
-
-            if (lockTaken)
-                spinlock.Exit();
         }
 
 
@@ -178,18 +181,30 @@ namespace g3
             while (threadsafe == true && lockTaken == false)
                 spinlock.Enter(ref lockTaken);
 
-            AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
-            Vector2i imin = indexer.ToGrid(bounds.Min);
-            Vector2i imax = indexer.ToGrid(bounds.Max);
-            for (int yi = imin.y; yi <= imax.y; ++yi) {
-                for (int xi = imin.x; xi <= imax.x; ++xi) {
-                    int bin_i = yi * bins_x + xi;
-                    bins_list.Remove(bin_i, triangle_id);
+            try {
+                AxisAlignedBox2d bounds = BoundsUtil.Bounds(ref a, ref b, ref c);
+                Vector2i imin = clamp_to_grid(indexer.ToGrid(bounds.Min));
+                Vector2i imax = clamp_to_grid(indexer.ToGrid(bounds.Max));
+                for (int yi = imin.y; yi <= imax.y; ++yi) {
+                    for (int xi = imin.x; xi <= imax.x; ++xi) {
+                        int bin_i = yi * bins_x + xi;
+                        bins_list.Remove(bin_i, triangle_id);
+                    }
                 }
+            } finally {
+                if (lockTaken)
+                    spinlock.Exit();
             }
+        }
 
-            if (lockTaken)
-                spinlock.Exit();
+        /// <summary>
+        /// a grid index clamped to the bins: a triangle (partly) outside the bounds goes into the border bins instead of
+        /// an index that wraps into the next row or runs past the last bin (the queries look only at bins inside the
+        /// bounds, and their callers test each candidate)
+        /// </summary>
+        Vector2i clamp_to_grid(Vector2i idx)
+        {
+            return new Vector2i(MathUtil.Clamp(idx.x, 0, bins_x - 1), MathUtil.Clamp(idx.y, 0, bins_y - 1));
         }
     }
 }

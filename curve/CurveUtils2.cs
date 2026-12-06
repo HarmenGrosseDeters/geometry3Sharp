@@ -114,6 +114,8 @@ namespace g3
         public static void LaplacianSmooth(IList<Vector2d> vertices, double alpha, int iterations, bool is_loop, bool in_place = false)
         {
             int N = vertices.Count;
+            if (N == 0)
+                return;
             Vector2d[] temp = null;
             if (in_place == false)
                 temp = new Vector2d[N];
@@ -195,12 +197,18 @@ namespace g3
 
                     if ( do_smooth ) { 
                         Vector2d newpos = beta * curpos + alpha * smoothpos;
+                        // (halve the step until it is within max_dist; when the halving stalls, one ulp from curpos,
+                        // where (newpos + curpos) * 0.5 rounds back to newpos, keep curpos)
                         if (bPerVertexDistances) {
-                            while (origPoly[i].DistanceSquared(newpos) > max_dist_sqr) 
-                                newpos = (newpos + curpos) * 0.5;
+                            while (origPoly[i].DistanceSquared(newpos) > max_dist_sqr) {
+                                if (halve_step(ref newpos, curpos) == false)
+                                    break;
+                            }
                         } else {
-                            while ( origPoly.DistanceSquared(newpos) > max_dist_sqr ) 
-                                newpos = (newpos + curpos) * 0.5;
+                            while ( origPoly.DistanceSquared(newpos) > max_dist_sqr ) {
+                                if (halve_step(ref newpos, curpos) == false)
+                                    break;
+                            }
                         }
                         newV[i] = newpos;
                     } else {
@@ -214,6 +222,21 @@ namespace g3
         }
 
 
+
+
+        // one step of the halving in LaplacianSmoothConstrained. Each coordinate either moves strictly closer to curpos or
+        // stays; once no coordinate moves (the halving stalls), newpos is set to curpos and the result is false: the loop
+        // ends there
+        static bool halve_step(ref Vector2d newpos, Vector2d curpos)
+        {
+            Vector2d next = (newpos + curpos) * 0.5;
+            if (next == newpos) {
+                newpos = curpos;
+                return false;
+            }
+            newpos = next;
+            return true;
+        }
 
 
         public static void LaplacianSmoothConstrained(GeneralPolygon2d solid, double alpha, int iterations, double max_dist, bool bAllowShrink, bool bAllowGrow)
@@ -259,7 +282,11 @@ namespace g3
 
         public static Polygon2d SplitToTargetLength(Polygon2d poly, double length)
         {
+            if (length == 0)
+                throw new ArgumentException("CurveUtils2.SplitToTargetLength: length must not be 0", nameof(length));
             Polygon2d result = new Polygon2d();
+            if (poly.VertexCount == 0)
+                return result;
             result.AppendVertex(poly[0]);
             for (int j = 0; j < poly.VertexCount; ++j) {
                 int next = (j + 1) % poly.VertexCount;
