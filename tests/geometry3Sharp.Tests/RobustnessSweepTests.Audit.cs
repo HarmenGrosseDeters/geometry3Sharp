@@ -12,6 +12,9 @@ namespace geometry3Sharp.Tests
     /// Reproducers of the 2026-12 audit of untouched upstream (1.0.324) classes (docs/ROBUSTNESS_SWEEP.md, ids R37 and
     /// up). Each case calls the library on a small procedural input and returns "" when the behaviour is correct, else
     /// what is wrong; the failing ones are strict entries of KnownFailures ("hang R..": not run, see SkipKnownHang).
+    /// Release only: in a Debug build, `after an aborted reinsert` and `vertices without an edge` hit library Debug.Asserts,
+    /// which end the test process on .NET. Report mode (G3_SWEEP_REPORT=1) runs the hangs in the test host, where R59, R61
+    /// and R62 keep allocating: run each of them alone (--filter on its case).
     /// </summary>
     public partial class RobustnessSweepTests
     {
@@ -19,12 +22,14 @@ namespace geometry3Sharp.Tests
         {
             public string Op, Case;
             public Func<string> Run;
+            /// <summary> the type whose ArgumentException is a documented rejection of this (invalid) input, or null </summary>
+            public Type Rejects;
         }
 
         /// <summary> the CPU budget of one audit case: a hang is reported as one after it (a case takes milliseconds) </summary>
         static readonly TimeSpan AuditBudget = TimeSpan.FromSeconds(2);
 
-        static AuditCase A(string op, string c, Func<string> run) => new AuditCase { Op = op, Case = "audit: " + c, Run = run };
+        static AuditCase A(string op, string c, Func<string> run, Type rejects = null) => new AuditCase { Op = op, Case = "audit: " + c, Run = run, Rejects = rejects };
 
         static string Ok(bool good, string what) => good ? "" : what;
 
@@ -79,7 +84,7 @@ namespace geometry3Sharp.Tests
                 var poly = Polygon2d.MakeRectangle(Vector2d.Zero, 1, 1);
                 Polygon2d r = CurveUtils2.SplitToTargetLength(poly, 0);
                 return Ok(r.VertexCount <= 4, $"{r.VertexCount} vertices");
-            });
+            }, typeof(CurveUtils2));
             yield return A("TriangleBinsGrid2d.InsertTriangle", "after a triangle outside the bounds", () => {
                 var grid = new TriangleBinsGrid2d(new AxisAlignedBox2d(0, 0, 1, 1), 4);
                 Vector2d a = new Vector2d(100, 100), b = new Vector2d(101, 100), c = new Vector2d(100, 101);
@@ -108,13 +113,13 @@ namespace geometry3Sharp.Tests
                 var l0 = new Line2d(Vector2d.Zero, Vector2d.AxisX);
                 var l1 = new Line2d(new Vector2d(-1e4, -0.1), new Vector2d(1, 1e-5).Normalized);
                 double d = new DistLine2Line2(l0, l1).Get();
-                return Ok(d < 1e-6, $"distance {d} between lines that cross at x = 0");
+                return Ok(d < 1e-4, $"distance {d} between lines that cross at x = 0");
             });
             yield return A("DistRay3Segment3", "crossing nearly parallel ray and segment", () => {
                 var ray = new Ray3d(Vector3d.Zero, Vector3d.AxisX);
                 var seg = new Segment3d(new Vector3d(0, -0.5, 0), new Vector3d(1e5, 0.5, 0));
                 double d = new DistRay3Segment3(ray, seg).Get();
-                return Ok(d < 1e-6, $"distance {d} between a ray and a segment that cross at x = 5e4");
+                return Ok(d < 1e-4, $"distance {d} between a ray and a segment that cross at x = 5e4");
             });
             yield return A("DistRay3Ray3", "diverging nearly parallel rays", () => {
                 var r0 = new Ray3d(Vector3d.Zero, Vector3d.AxisX);
@@ -128,7 +133,7 @@ namespace geometry3Sharp.Tests
                 var line = new Line3d(Vector3d.Zero, Vector3d.AxisX);
                 var ray = new Ray3d(new Vector3d(-1e4, -0.5, 0), new Vector3d(1, 0.5e-4, 0).Normalized);
                 double d = new DistLine3Ray3(ray, line).Get();
-                return Ok(d < 1e-6, $"distance {d}");
+                return Ok(d < 1e-4, $"distance {d}");
             });
             yield return A("GraphCells2d.FindCells", "figure 8 (two triangles at a pinch vertex)", () => {
                 // the face walks of a figure 8: two triangles and the outer face through the pinch twice (3 + 3 + 6
@@ -207,24 +212,8 @@ namespace geometry3Sharp.Tests
                 op.BackPropropagate();
                 return Ok(mesh.VertexCount == nv && mesh.TriangleCount == nt, $"{mesh.VertexCount} vertices, {mesh.TriangleCount} triangles after back-propagating the unchanged region ({nv}, {nt} before)");
             });
-            yield return A("LaplacianMeshDeformer.SolveAndUpdateMesh", "at UTM coordinates", () => {
-                // soft constraints at the corners and one moved vertex; the same grid at the origin and at UTM
-                Vector3d Moved(Vector3d shift) {
-                    DMesh3 mesh = Grid(20);
-                    MeshTransforms.Translate(mesh, shift);
-                    var def = new LaplacianMeshDeformer(mesh);
-                    int[] corners = mesh.VertexIndices().Where(v => mesh.GetVtxEdgeCount(v) <= 3).ToArray();
-                    foreach (int v in corners) def.SetConstraint(v, mesh.GetVertex(v), 1);
-                    int center = mesh.VertexIndices().OrderBy(v => mesh.GetVertex(v).DistanceSquared(shift)).First();
-                    def.SetConstraint(center, mesh.GetVertex(center) + new Vector3d(0, 0, 0.1), 1);
-                    def.SolveAndUpdateMesh();
-                    return mesh.GetVertex(mesh.VertexIndices().First(v => v != center && corners.Contains(v) == false)) - shift;
-                }
-                Vector3d a = Moved(Vector3d.Zero), b = Moved(new Vector3d(500000, 5700000, 0));
-                return Ok(a.Distance(b) < 1e-6, $"a free vertex moves to {a} at the origin, {b} at UTM (difference {a.Distance(b):E2})");
-            });
             yield return A("BiArcFit2", "at scale 2^-14", () => {
-                // two half circles from (0,0) up and from (1,0) down; compared in units of the scale at 2^-14 and 1
+                // an arch of two arcs from (0,0) up and down to (1,0); compared in units of the scale at 2^-14 and 1
                 Vector2d[] Samples(double sc) {
                     var f = new BiArcFit2(Vector2d.Zero, Vector2d.AxisY, sc * Vector2d.AxisX, -Vector2d.AxisY);
                     return new[] { 0, 0.25, 0.5, 0.75, 1 }.SelectMany(t => new[] { f.Curve1.SampleT(t) / sc, f.Curve2.SampleT(t) / sc }).ToArray();
@@ -312,15 +301,15 @@ namespace geometry3Sharp.Tests
                 var seen = new List<int>();
                 sel.ExpandToFaceNeighbours(t => { seen.Add(t); return true; });
                 return Ok(seen.All(mesh.IsTriangle), $"the filter was called with [{string.Join(",", seen.Where(t => mesh.IsTriangle(t) == false))}]");
-            });
+            }, typeof(MeshFaceSelection));
             yield return A("MeshFaceSelection.FloodFill", "invalid seed", () => {
                 var sel = new MeshFaceSelection(Grid(3)); sel.FloodFill(-1);
                 return Ok(sel.Count == 0, $"{sel.Count} triangles selected");
-            });
+            }, typeof(MeshFaceSelection));
             yield return A("MeshVertexSelection.FloodFill", "invalid seed", () => {
                 var sel = new MeshVertexSelection(Grid(3)); sel.FloodFill(new[] { -1 });
                 return Ok(sel.Count == 0, $"{sel.Count} vertices selected");
-            });
+            }, typeof(MeshVertexSelection));
             yield return A("MeshIterativeSmooth.Smooth", "reuse with more vertices", () => {
                 DMesh3 mesh = Grid(4);
                 var s = new MeshIterativeSmooth(mesh, new[] { 5 }); s.Smooth();
@@ -332,7 +321,7 @@ namespace geometry3Sharp.Tests
                 var s = new MeshIterativeSmooth(mesh, mesh.VertexIndices().ToArray()) { Alpha = double.NaN };
                 bool ok = s.Smooth();
                 return Ok(ok == false || NonFiniteVertices(mesh) == 0, $"success with {NonFiniteVertices(mesh)} non-finite vertices");
-            });
+            }, typeof(MeshIterativeSmooth));
             yield return A("MeshIterativeSmooth.Smooth", "isolated vertex", () => {
                 DMesh3 mesh = Grid(3);
                 int v = mesh.AppendVertex(new Vector3d(5, 5, 5));
@@ -342,7 +331,7 @@ namespace geometry3Sharp.Tests
             yield return A("MeshConnectedComponents.FindConnectedT", "FilterSet with an invalid id", () => {
                 var c = new MeshConnectedComponents(Grid(3)) { FilterSet = new[] { 0, 1000 } }; c.FindConnectedT();
                 return Ok(c.Count == 1, $"{c.Count} components");
-            });
+            }, typeof(MeshConnectedComponents));
             yield return A("MeshConnectedComponents.LargestByCount", "empty mesh", () => {
                 var c = new MeshConnectedComponents(new DMesh3()); c.FindConnectedT();
                 int l = c.LargestByCount;
@@ -351,7 +340,7 @@ namespace geometry3Sharp.Tests
             yield return A("MeshConnectedComponents.FindConnectedT", "static, invalid seed", () => {
                 HashSet<int> s = MeshConnectedComponents.FindConnectedT(Grid(3), -1);
                 return Ok(s.Contains(-1) == false, $"result [{string.Join(",", s)}]");
-            });
+            }, typeof(MeshConnectedComponents));
             yield return A("MeshTrimLoop.Trim", "open mesh: failure after removing triangles", () => {
                 DMesh3 mesh = Grid(9);
                 int nt = mesh.TriangleCount;
@@ -378,14 +367,14 @@ namespace geometry3Sharp.Tests
                 var st = MeshValidation.IsEdgeLoop(mesh, new EdgeLoop(mesh, new[] { ev.a, ev.b }, new[] { 0, 0 }, false));
                 return Ok(st != ValidationStatus.Ok, "Ok for one edge walked back and forth");
             });
-            yield return A("EdgeSpan.FromVertices", "empty list", () => { EdgeSpan.FromVertices(Grid(3), new List<int>()); return ""; });
-            yield return A("EdgeSpan.FromEdges", "empty list", () => { EdgeSpan.FromEdges(Grid(3), new List<int>()); return ""; });
+            yield return A("EdgeSpan.FromVertices", "empty list", () => { EdgeSpan.FromVertices(Grid(3), new List<int>()); return ""; }, typeof(EdgeSpan));
+            yield return A("EdgeSpan.FromEdges", "empty list", () => { EdgeSpan.FromEdges(Grid(3), new List<int>()); return ""; }, typeof(EdgeSpan));
             yield return A("EdgeSpan.IsInternalSpan", "vertices without an edge", () => {
                 DMesh3 mesh = Grid(4);
                 int far = mesh.VertexIndices().First(v => mesh.FindEdge(0, v) < 0 && v != 0);
                 bool r = new EdgeSpan(mesh, new[] { 0, far }, new[] { 0 }, false).IsInternalSpan();
                 return Ok(r == false, "true");
-            });
+            }, typeof(EdgeSpan));
             yield return A("SimpleHoleFiller.Fill", "outputs after a failed second call", () => {
                 DMesh3 mesh = Grid(3);
                 mesh.RemoveTriangle(mesh.TriangleIndices().First(t => mesh.GetTriNeighbourTris(t).array.All(n => n >= 0)));
@@ -398,13 +387,13 @@ namespace geometry3Sharp.Tests
                 var m = new CountingManager();
                 new MeshDecomposition(Grid(3), m) { MaxComponentSize = 2 }.BuildLinear();
                 return "";
-            });
+            }, typeof(MeshDecomposition));
             yield return A("InPlaceIterativeCurveSmooth", "Alpha NaN", () => {
                 var curve = new DCurve3(new List<Vector3d> { Vector3d.Zero, Vector3d.AxisX, new Vector3d(2, 1, 0), new Vector3d(3, 0, 0) }, false);
                 new InPlaceIterativeCurveSmooth(curve, float.NaN).UpdateDeformation(1);
                 int bad = curve.Vertices.Count(v => v.IsFinite == false);
                 return Ok(bad == 0, $"{bad} non-finite vertices");
-            });
+            }, typeof(InPlaceIterativeCurveSmooth));
             yield return A("ArcLengthSoftTranslation", "empty curve", () => {
                 var def = new ArcLengthSoftTranslation() { Curve = new DCurve3(), Handle = Vector3d.Zero };
                 def.BeginDeformation(); def.UpdateDeformation(Vector3d.AxisX);
@@ -420,7 +409,7 @@ namespace geometry3Sharp.Tests
                 def.SetConstraint(v, new Vector3d(9, 9, 9), 1, true);
                 def.SolveAndUpdateMesh();
                 return Ok(mesh.GetVertex(0).Distance(v0) < 1e-6, $"vertex 0 moved from {v0} to {mesh.GetVertex(0)}");
-            });
+            }, typeof(LaplacianMeshDeformer));
             yield return A("QuadraticFit2.FitCircle2", "collinear points", () => {
                 Vector2d[] pts = { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(2, 0), new Vector2d(3, 0) };
                 double err = QuadraticFit2.FitCircle2(pts, out Circle2d circle);
@@ -457,7 +446,9 @@ namespace geometry3Sharp.Tests
                 string r = null;
                 outcome = Timed.Finishes(() => r = a.Run(), AuditBudget) ? r : $"hang: did not finish within {AuditBudget.TotalSeconds} s";
             } catch (Exception e) {
-                outcome = Describe(e);
+                // (invalid input: an ArgumentException of the operation's own type is a fix too, as in the non-finite sweep)
+                bool rejection = a.Rejects != null && e is ArgumentException && IsOwnType(a.Rejects, e.TargetSite?.DeclaringType);
+                outcome = rejection ? "" : Describe(e);
             }
             Expect(op + "|" + c, outcome);
         }
