@@ -35,6 +35,9 @@ Every worker session gets a brief with these fields, and nothing open-ended:
 - **Goal**: one sentence, and the user-visible result.
 - **Scope**: the files or classes it may change.
 - **Non-goals**: what it must not change, for example the API (compatible with upstream 1.0.324).
+- **Default output**: "default output changes: yes / no". A yes (a changed result of an existing call with default
+  options) goes to the coordinator before code is written, since it is an owner or coordinator decision; an opt-in
+  option is the usual alternative (#2201 found it only at review and cost a rework round).
 - **Interface**: signatures, status / result types, and allocation rules (eg zero allocation per query).
 - **Acceptance**: the tests and metrics with numbers. Examples: "spec §2.3 example holds exactly"; "height query
   ≤ 2.5 µs on the §4.2 data"; "no regression in BooleanComparison clean counts".
@@ -102,6 +105,10 @@ Every worker session gets a brief with these fields, and nothing open-ended:
     "does not compile", none as failing: keep the tests that show the defect through the existing API in their own file,
     the tests of new members in another, and check with `python3 tools/new_tests_on_base.py --base origin/master`
     before the push (#2231, #2183);
+  - the cheap gate tests run before every push, whatever the local filter selects: `python3 tests/mutation/resplit.py check`
+    after a change to a test file that a mutation shard lists (#2247, #2248), `XmlDocumentationTests` after a change to
+    `///` comments (#2245) and `new_tests_on_base.py` for a `bugfix` PR. Each of them failed a full-ci run on
+    2026-12-06 that a two-minute local check would have caught;
   - package validation against 1.0.324 (enforced in `dotnet pack`);
   - banned APIs in exact code (enforced at build time: FMA, `float`, parallel loops outside the allow-list).
 
