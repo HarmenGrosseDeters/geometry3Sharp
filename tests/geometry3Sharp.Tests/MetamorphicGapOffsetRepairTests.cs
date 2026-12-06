@@ -390,8 +390,9 @@ namespace geometry3Sharp.Tests
                     var cl = new MeshOffset(new DMesh3(r1.Result), -d1) { RelativeCellSize = 0.45 };
                     bool clOk = cl.Compute();
                     if (clOk && H.IsFiniteDouble(cl.BandDeviation) && cl.UsedCellSize > 0) maxClosingBandCells = Math.Max(maxClosingBandCells, cl.BandDeviation / cl.UsedCellSize);
+                    // (the closing's band limit is relative to the cell, see H.ClosingBandLimit, #2127)
                     bool clValid = clOk && cl.ResultStatus == MeshOffset.Status.Success && cl.SelfIntersectionFree
-                        && H.IsFiniteDouble(cl.BandDeviation) && cl.BandDeviation <= 0.40 * d1;
+                        && H.IsFiniteDouble(cl.BandDeviation) && cl.BandDeviation <= H.ClosingBandLimit(d1, cl.UsedCellSize);
                     if (!clValid) {
                         failures.Add($"seed {seed}: closing MeshOffset failed: status={cl.ResultStatus} siFree={cl.SelfIntersectionFree} bandCert={cl.BandCertified} dev={cl.BandDeviation:G4}");
                     } else {
