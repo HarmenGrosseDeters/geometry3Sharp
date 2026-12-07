@@ -325,7 +325,6 @@ namespace geometry3Sharp.Tests
             { "MeshAssembly.Decompose|audit: one closed solid keeps its face groups", "R45" },
             { "GraphCells2d.ContainedCells|audit: cells of 2^-24", "R46" },
             { "ContMinBox2|audit: points at scale 2^-56", "R47" },
-            { "DistSegment2Segment2|audit: disjoint zero-length segments", "R49" },
             { "MeshIterativeSmooth.Smooth|audit: Alpha NaN", "R50" },
             { "MeshIterativeSmooth.Smooth|audit: isolated vertex", "R50" },
             { "InPlaceIterativeCurveSmooth|audit: Alpha NaN", "R51" },

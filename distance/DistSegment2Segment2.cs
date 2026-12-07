@@ -60,6 +60,33 @@ namespace g3
 			if (DistanceSquared >= 0)
 				return DistanceSquared;
 
+			bool deg0 = (segment0.Extent == 0 || segment0.Direction.LengthSquared == 0);
+			bool deg1 = (segment1.Extent == 0 || segment1.Direction.LengthSquared == 0);
+			if (deg0 || deg1) {
+				if (deg0 && deg1) {
+					Segment1Parameter = 0;
+					Segment2Parameter = 0;
+					Segment1Closest = segment0.Center;
+					Segment2Closest = segment1.Center;
+					DistanceSquared = segment0.Center.DistanceSquared(segment1.Center);
+				} else if (deg0) {
+					double t1;
+					DistanceSquared = segment1.DistanceSquared(segment0.Center, out t1);
+					Segment1Parameter = 0;
+					Segment1Closest = segment0.Center;
+					Segment2Parameter = t1;
+					Segment2Closest = segment1.PointAt(t1);
+				} else {
+					double t0;
+					DistanceSquared = segment0.DistanceSquared(segment1.Center, out t0);
+					Segment1Parameter = t0;
+					Segment1Closest = segment0.PointAt(t0);
+					Segment2Parameter = 0;
+					Segment2Closest = segment1.Center;
+				}
+				return DistanceSquared;
+			}
+
             Vector2d diff = segment0.Center - segment1.Center;
             double a01 = -segment0.Direction.Dot(segment1.Direction);
             double b0 = diff.Dot(segment0.Direction);
