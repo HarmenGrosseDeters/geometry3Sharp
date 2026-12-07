@@ -1258,6 +1258,8 @@ namespace geometry3Sharp.Tests
             Assert.True(r.UsedSolidify);
             Assert.False(r.UsedAlphaWrap);
             Assert.StartsWith("InvalidParameters", r.WrapReason);
+            // (the premise: the finished solidify is not clean, as the unrepaired contour leaves it)
+            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(r.Mesh));
             // an unclean result is allowed here, but it must be reported as such
             Assert.Equal(MeshRobustRepair.NotCleanReason(r.Mesh), r.ResultReason);
             Assert.True(r.Mesh.IsClosed());

@@ -124,6 +124,9 @@ namespace geometry3Sharp.Tests
             Assert.True(ok || nesting, $"{name}: Apply failed ({r.ResultReason})");
             Assert.True(nesting == (name == "nested and tiny"), $"{name}: nesting ambiguous: {nesting}");
             AssertValid(r.Mesh, name);
+            // ("flat" is the row that is repaired by the wrap: the comment above is about this path)
+            if (name == "flat")
+                Assert.True(r.UsedAlphaWrap, "flat: the wrap path");
             // ResultReason "" claims a clean result: check it independently
             if (r.ResultReason == "")
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
