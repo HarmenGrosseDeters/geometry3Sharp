@@ -166,11 +166,12 @@ namespace geometry3Sharp.Tests
 
         // Pinned FNV-1a hashes of vertex IDs, coordinate bits, and triangles from d = 1e-4 of the diagonal up:
         // box and sheet retain their pre-#2145 master (21670bb1) hashes; star (asymmetric non-dyadic X range)
-        // was re-pinned under #2214 exact per-axis work-frame origin (clean, closed, same triangle counts and bounds).
+        // was re-pinned under #2214 exact per-axis work-frame origin, and star Outward 1e-2 re-pinned under #2355
+        // (zip_strip keeps unsplit outer triangle IDs; clean, closed, same 152 triangles and bounds).
         [Theory]
         [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xEF026375DDD4E9FCUL)]
         [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x4082B83CDBDBDC42UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 152, 0x325F41A5D67AF285UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 152, 0x1D71607E0086AF05UL)]
         [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0xF4F339D19BDEAD93UL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x17D690A2365FD00DUL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0x447965BCF99F00ADUL)]

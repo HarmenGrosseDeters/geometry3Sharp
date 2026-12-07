@@ -2873,7 +2873,12 @@ namespace g3
             var rank = new Dictionary<int, int>();
             for (int i = 0; i < merged.Count; ++i)
                 rank[merged[i]] = i;
-            // the edit: the strip and the outer triangles removed, the outer triangles split along the merged chain
+            // the edit: the strip and the split outer triangles removed, those outer triangles split along the merged
+            // chain. An outer triangle with |rank[r] - rank[p]| == 1 is not split at all (removing and re-adding it
+            // identically would stamp the strip's full editDrift onto an untouched triangle, #2355). Because chainA
+            // and chainB are strictly monotone, disjoint except at {e0, e1}, and loop.Count >= 3, every segment
+            // (merged[i], merged[i+1]) has at least one incident outer triangle with |ir - ip| >= 2 that is split
+            // into added and carries editDrift; thus Hausdorff(R, A) <= 2 w still holds without unsplit outer triangles.
             begin_edit();
             removed.AddRange(strip);
             var outerSet = new HashSet<int>();
@@ -2882,9 +2887,11 @@ namespace g3
                 int x = IndexUtil.find_tri_other_vtx(p, r, Mesh.GetTriangle(o).array);
                 if (x < 0 || verts.Contains(x) || outerSet.Add(o) == false)
                     return false;
+                int ip = rank[p], ir = rank[r], step = (ir > ip) ? 1 : -1;
+                if (ir == ip + step)
+                    continue;
                 removed.Add(o);
                 int from = removed.Count - 1;
-                int ip = rank[p], ir = rank[r], step = (ir > ip) ? 1 : -1;
                 for (int i = ip; i != ir; i += step) {
                     added.Add(new Index3i(merged[i + step], merged[i], x));
                     addedFrom.Add(from);
