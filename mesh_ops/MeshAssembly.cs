@@ -90,6 +90,7 @@ namespace gs
                 return;
             if ( solidComps.Count == 1 ) {
                 ClosedSolids = new List<DMesh3>() { solidComps[0] };
+                return;
             }
 
 
