@@ -473,8 +473,23 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(solParallel.GetVertex(v), solSerial.GetVertex(v));
 
             // 3. MeshRobustRepair: succeeds cleanly via Solidify (not AlphaWrap/ThinShellWrap).
+            int rrDcCalls = 0;
+            prev = DualContouring.GenerateFinished;
+            DualContouring.GenerateFinished = dc => {
+                rrDcCalls++;
+                Assert.Equal(0, dc.SelfIntersectionsLeft);
+                Assert.True(dc.SelfIntersectionFree);
+            };
             var rr = new MeshRobustRepair(new DMesh3(bowl)) { SolidifyResolution = 80 };
-            Assert.True(rr.Apply(), rr.ResultReason);
+            try {
+                Assert.True(rr.Apply(), rr.ResultReason);
+            } finally {
+                DualContouring.GenerateFinished = prev;
+            }
+            Assert.True(rrDcCalls > 0, "expected Solidify / DualContouring to run in MeshRobustRepair");
+            Assert.True(rr.UsedSolidify);
+            Assert.NotNull(rr.Solidify);
+            Assert.NotNull(rr.Solidify.Result);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, rr.ResultPath);
             Assert.Equal("", rr.SolidifyReason);
             Assert.Equal("", rr.ResultReason);
@@ -493,6 +508,9 @@ namespace geometry3Sharp.Tests
             DMesh3 bowl = RobustRepairHollowWrapTests.Bowl(8, -0.2);
             var rrRef = new MeshRobustRepair(new DMesh3(bowl)) { SolidifyResolution = 80 };
             Assert.True(rrRef.Apply(), rrRef.ResultReason);
+            Assert.True(rrRef.UsedSolidify);
+            Assert.NotNull(rrRef.Solidify);
+            Assert.NotNull(rrRef.Solidify.Result);
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, rrRef.ResultPath);
             double refVol = RepairSoups.Volume(rrRef.Mesh);
             Assert.InRange(refVol, 0.09, 0.12);
@@ -500,6 +518,9 @@ namespace geometry3Sharp.Tests
             foreach (Similarity sim in Similarity.All()) {
                 var rr = new MeshRobustRepair(Invariance.Transformed(bowl, sim)) { SolidifyResolution = 80 };
                 Assert.True(rr.Apply(), $"{sim.Name}: {rr.ResultReason}");
+                Assert.True(rr.UsedSolidify, sim.Name);
+                Assert.NotNull(rr.Solidify);
+                Assert.NotNull(rr.Solidify.Result);
                 Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, rr.ResultPath);
                 Assert.Equal("", rr.SolidifyReason);
                 Assert.Equal("", rr.ResultReason);

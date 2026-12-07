@@ -30,10 +30,10 @@ namespace geometry3Sharp.Tests
         static DMesh3 GoodBowl() { return RobustRepairHollowWrapTests.Bowl(8, 0.1); }
 
         // the settings of RobustRepairHollowWrapTests (a coarse grid and wrap: a test takes a second, not ten).
-        // CheapWrap skips Stage 1 (SolidifyResolution = -1) so ShellBowl reaches AlphaWrap -> ThinShellWrap deliberately
-        // in every frame (Solidify succeeds on ShellBowl since #2135, even at resolution 4); GoodBowl keeps SolidifyResolution = 80.
+        // CheapWrap skips Stage 1 (SkipSolidifyForTests) so ShellBowl reaches AlphaWrap -> ThinShellWrap deliberately
+        // in every frame (Solidify succeeds on ShellBowl since #2135, even at resolution 4); GoodBowl keeps Cheap (Solidify runs).
         static void Cheap(MeshRobustRepair r) { r.SolidifyResolution = 80; r.SimplifyAlphaWrap = false; r.WrapRelativeAlpha = 50; r.WrapRelativeOffset = 500; }
-        static void CheapWrap(MeshRobustRepair r) { r.SolidifyResolution = -1; r.SimplifyAlphaWrap = false; r.WrapRelativeAlpha = 50; r.WrapRelativeOffset = 500; }
+        static void CheapWrap(MeshRobustRepair r) { Cheap(r); r.SkipSolidifyForTests = true; }
 
         static SolidBooleanPipeline Pipeline(DMesh3 open, DMesh3 other = null, Action<MeshRobustRepair> setup = null)
         {
@@ -129,9 +129,17 @@ namespace geometry3Sharp.Tests
             var robust = new MeshRobustRepair(new DMesh3(bowl));
             Cheap(robust);
             Assert.True(robust.Apply());
+            Assert.True(robust.UsedSolidify);
+            Assert.NotNull(robust.Solidify);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, robust.ResultPath);
             Assert.Equal("", robust.ResultReason);
-            SolidBooleanPipeline p = Pipeline(bowl, setup: Cheap);
+            MeshRobustRepair pipelineRepair = null;
+            SolidBooleanPipeline p = Pipeline(bowl, setup: r => { Cheap(r); pipelineRepair = r; });
             Assert.True(p.Compute(), p.Error);
+            Assert.NotNull(pipelineRepair);
+            Assert.True(pipelineRepair.UsedSolidify);
+            Assert.NotNull(pipelineRepair.Solidify);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, pipelineRepair.ResultPath);
             SolidBooleanInputRepair rep = Assert.Single(p.Report.RepairedInputs);
             Assert.Equal("MeshRobustRepair", rep.Method);
             Assert.Equal(robust.Mesh.TriangleCount, rep.TrianglesAfter);
@@ -150,7 +158,7 @@ namespace geometry3Sharp.Tests
 
         // (without RotatedUtmMillimetre: its design is near the frame's MinFeatureSize, three builds by design, 2-3 times the cost, and it is not
         // an additional case for the decision: the repair's own invariance tests leave it out too)
-        // With CheapWrap (SolidifyResolution = -1), ShellBowl reaches AlphaWrap -> ThinShellWrap in every similarity frame (previously utm/rotated
+        // With CheapWrap (SkipSolidifyForTests = true), ShellBowl reaches AlphaWrap -> ThinShellWrap in every similarity frame (previously utm/rotated
         // succeeded in Solidify because the grid differed; now every frame exercises the ThinShellWrap refusal consistently).
         static readonly HashSet<string> Succeeding = new HashSet<string>();
 
