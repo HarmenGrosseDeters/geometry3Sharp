@@ -274,13 +274,294 @@ namespace gs
                 finally { ActiveSet = false; }
                 Counts["rescue_passes"] = (Counts.TryGetValue("rescue_passes", out long rp) ? rp : 0) + Counts["passes"] - p;
             }
+            if (RescueCompoundPasses > 0 && !CancelF() && !stalled && !visitCapSpent && any_bad()) {
+                ActiveSet = true;
+                try { run_compound_rescue(); }
+                finally { ActiveSet = false; }
+            }
         }
 
         /// <summary> passes of the rescue phase (active-set smoothing) after the main passes, if tets below the target are left </summary>
         internal int RescuePasses = 0;
+        /// <summary>
+        /// opt-in rescue-only transactional compound passes after standard rescue (Klingner and Shewchuk 2007, sec. 4.2-4.3):
+        /// if tets below TargetDegrees remain after main and rescue passes, each pass tries a seed edge split (interior or in-plane
+        /// boundary) or interior edge contraction that may dip quality temporarily, followed by bounded local hill climbing, and
+        /// commits only if the modified region's worst quality strictly rises without degrading any tet below it (exact full rollback otherwise). 0 = off.
+        /// </summary>
+        internal int RescueCompoundPasses = 0;
+        /// <summary> maximum local hill-climb passes per compound rescue candidate </summary>
+        internal int RescueCompoundLocalPasses = 8;
+        bool allowQualityDip;
         /// <summary> smoothing of interior vertices also along the active-set direction (Freitag, Jones, Plassmann 1995) </summary>
         internal bool ActiveSet = false;
         bool any_bad() { for (int id = 0; id < tets.Count; ++id) if (alive[id] && scan_quality(id) < TargetDegrees) return true; return false; }
+
+        // ---- rescue-only transactional compound pass (Klingner & Shewchuk 2007, sec. 4.2-4.3) ----
+
+        sealed class ImproverSnapshot
+        {
+            public List<Vector3d> pos, orig;
+            public List<Index4i> tets;
+            public List<bool> alive, boundaryVertex;
+            public List<List<int>> vtets, vfaces;
+            public HashSet<(int, int, int)> boundaryFaces;
+            public List<Index3i> bfaces;
+            public int[] freeArr;
+            public List<int> ver;
+            public List<double> slideMargin;
+            public Dictionary<Index4i, long> splitFailed;
+            public Dictionary<string, long> counts;
+            public long guardTrips;
+            public double cell;
+            public Dictionary<(long, long, long), List<int>> grid;
+            public List<int> bigFaces;
+        }
+
+        ImproverSnapshot take_snapshot()
+        {
+            while (ver.Count < pos.Count) ver.Add(0);
+            var vt = new List<List<int>>(vtets.Count);
+            foreach (var l in vtets) vt.Add(new List<int>(l));
+            var vf = new List<List<int>>(vfaces.Count);
+            foreach (var l in vfaces) vf.Add(new List<int>(l));
+            Dictionary<(long, long, long), List<int>> g = null;
+            List<int> bf = null;
+            if (cell != 0) {
+                g = new Dictionary<(long, long, long), List<int>>(grid.Count);
+                foreach (var kv in grid) g[kv.Key] = new List<int>(kv.Value);
+                bf = new List<int>(bigFaces);
+            }
+            return new ImproverSnapshot {
+                pos = new List<Vector3d>(pos),
+                orig = new List<Vector3d>(orig),
+                tets = new List<Index4i>(tets),
+                alive = new List<bool>(alive),
+                boundaryVertex = new List<bool>(boundaryVertex),
+                vtets = vt,
+                vfaces = vf,
+                boundaryFaces = new HashSet<(int, int, int)>(boundaryFaces),
+                bfaces = new List<Index3i>(bfaces),
+                freeArr = free.ToArray(),
+                ver = new List<int>(ver),
+                slideMargin = new List<double>(slideMargin),
+                splitFailed = new Dictionary<Index4i, long>(splitFailed),
+                counts = new Dictionary<string, long>(Counts),
+                guardTrips = guardTrips,
+                cell = cell,
+                grid = g,
+                bigFaces = bf
+            };
+        }
+
+        void restore_snapshot(ImproverSnapshot s)
+        {
+            pos.Clear(); pos.AddRange(s.pos);
+            orig.Clear(); orig.AddRange(s.orig);
+            tets.Clear(); tets.AddRange(s.tets);
+            alive.Clear(); alive.AddRange(s.alive);
+            boundaryVertex.Clear(); boundaryVertex.AddRange(s.boundaryVertex);
+            vtets.Clear(); foreach (var l in s.vtets) vtets.Add(new List<int>(l));
+            vfaces.Clear(); foreach (var l in s.vfaces) vfaces.Add(new List<int>(l));
+            boundaryFaces.Clear(); foreach (var k in s.boundaryFaces) boundaryFaces.Add(k);
+            bfaces.Clear(); bfaces.AddRange(s.bfaces);
+            free.Clear(); for (int i = s.freeArr.Length - 1; i >= 0; --i) free.Push(s.freeArr[i]);
+            ver.Clear(); ver.AddRange(s.ver);
+            slideMargin.Clear(); slideMargin.AddRange(s.slideMargin);
+            splitFailed.Clear(); foreach (var kv in s.splitFailed) splitFailed[kv.Key] = kv.Value;
+            Counts.Clear(); foreach (var kv in s.counts) Counts[kv.Key] = kv.Value;
+            if (visitCapSpent) Counts["work_cap_reached"] = 1;
+            guardTrips = s.guardTrips;
+            cell = s.cell;
+            grid.Clear();
+            bigFaces.Clear();
+            if (s.cell != 0) {
+                foreach (var kv in s.grid) grid[kv.Key] = new List<int>(kv.Value);
+                bigFaces.AddRange(s.bigFaces);
+            }
+            if (qualityCache.Length > 0) Array.Clear(qualityCache, 0, qualityCache.Length);
+        }
+
+        void restore_meta_on_noop(ImproverSnapshot s)
+        {
+            if (ver.Count != s.ver.Count) { ver.Clear(); ver.AddRange(s.ver); }
+            if (slideMargin.Count != s.slideMargin.Count) { slideMargin.Clear(); slideMargin.AddRange(s.slideMargin); }
+            Counts.Clear(); foreach (var kv in s.counts) Counts[kv.Key] = kv.Value;
+            if (visitCapSpent) Counts["work_cap_reached"] = 1;
+            guardTrips = s.guardTrips;
+            if (s.cell == 0 && cell != 0) { cell = 0; grid.Clear(); bigFaces.Clear(); }
+        }
+
+        long total_ops()
+        {
+            return Counts["edge_removals"] + Counts["face_removals"] + Counts["smooth_moves"] + Counts["boundary_moves"] + ins_count();
+        }
+
+        double quality_at(Vector3d a, Vector3d b, Vector3d c, Vector3d d)
+        {
+            if (!objective_on()) return Quality(a, b, c, d);
+            if (!dihedral_range(a, b, c, d, out double mn, out double mx)) return InvalidObjective;
+            return Math.Min(mn, TargetDegrees + (MaxDihedralDegrees - mx));
+        }
+
+        void local_hill_climb(HashSet<int> localVerts, int maxPasses)
+        {
+            for (int pass = 0; pass < maxPasses && !CancelF() && !visitCapSpent; ++pass) {
+                var seen = new HashSet<int>();
+                var bad = new List<(double q, int id)>();
+                foreach (int v in localVerts) {
+                    if (v >= vtets.Count) continue;
+                    foreach (int tid in vtets[v]) {
+                        if (!alive[tid] || !seen.Add(tid)) continue;
+                        double q = scan_quality(tid);
+                        if (q < TargetDegrees) bad.Add((q, tid));
+                    }
+                }
+                if (bad.Count == 0) break;
+                bad.Sort();
+                long before = total_ops();
+                foreach (var (_, tid) in bad) {
+                    if (CancelF()) break;
+                    if (!alive[tid] || quality(tid) >= TargetDegrees) continue;
+                    if (MaxVisits > 0 && visits >= MaxVisits) { Counts["work_cap_reached"] = 1; visitCapSpent = true; break; }
+                    visits++;
+                    Index4i cur = tets[tid];
+                    int v0 = pos.Count;
+                    long op0 = total_ops();
+                    improve(tid);
+                    if (total_ops() > op0) {
+                        for (int i = 0; i < 4; ++i) {
+                            int u = cur[i];
+                            localVerts.Add(u);
+                            foreach (int nt in vtets[u]) { Index4i qt = tets[nt]; for (int k = 0; k < 4; ++k) localVerts.Add(qt[k]); }
+                        }
+                        for (int nv = v0; nv < pos.Count; ++nv) {
+                            localVerts.Add(nv);
+                            foreach (int nt in vtets[nv]) { Index4i qt = tets[nt]; for (int k = 0; k < 4; ++k) localVerts.Add(qt[k]); }
+                        }
+                    }
+                }
+                if (visitCapSpent || total_ops() == before) break;
+            }
+        }
+
+        bool compound_improved(ImproverSnapshot snap, Index4i seedTet)
+        {
+            var changedVerts = new HashSet<int> { seedTet.a, seedTet.b, seedTet.c, seedTet.d };
+            for (int v = 0; v < pos.Count; ++v)
+                if (v >= snap.pos.Count || ver_of(v) != snap.ver[v])
+                    changedVerts.Add(v);
+
+            var touched = new HashSet<int>();
+            foreach (int v in changedVerts) {
+                if (v < snap.vtets.Count) foreach (int tid in snap.vtets[v]) touched.Add(tid);
+                if (v < vtets.Count) foreach (int tid in vtets[v]) touched.Add(tid);
+            }
+
+            bool guardOn = objective_on() && MaxDihedralGuard;
+            double beforeWorst = 180, afterWorst = 180;
+            double beforeMinDih = TargetDegrees, afterMinDih = 180;
+            bool hasBefore = false, hasAfter = false;
+
+            foreach (int tid in touched) {
+                bool inBefore = tid < snap.alive.Count && snap.alive[tid];
+                bool inAfter = tid < alive.Count && alive[tid];
+                if (inBefore && inAfter && tets[tid] == snap.tets[tid]) {
+                    Index4i ct = tets[tid];
+                    if (pos[ct.a] == snap.pos[ct.a] && pos[ct.b] == snap.pos[ct.b] && pos[ct.c] == snap.pos[ct.c] && pos[ct.d] == snap.pos[ct.d])
+                        continue;
+                }
+                if (inBefore) {
+                    hasBefore = true;
+                    Index4i bt = snap.tets[tid];
+                    double bq = quality_at(snap.pos[bt.a], snap.pos[bt.b], snap.pos[bt.c], snap.pos[bt.d]);
+                    beforeWorst = Math.Min(beforeWorst, bq);
+                    if (guardOn) beforeMinDih = Math.Min(beforeMinDih, Quality(snap.pos[bt.a], snap.pos[bt.b], snap.pos[bt.c], snap.pos[bt.d]));
+                }
+                if (inAfter) {
+                    hasAfter = true;
+                    Index4i at = tets[tid];
+                    double aq = quality_at(pos[at.a], pos[at.b], pos[at.c], pos[at.d]);
+                    if (invalid_q(aq)) return false;
+                    afterWorst = Math.Min(afterWorst, aq);
+                    if (guardOn) afterMinDih = Math.Min(afterMinDih, Quality(pos[at.a], pos[at.b], pos[at.c], pos[at.d]));
+                }
+            }
+            if (!hasBefore || !hasAfter) return false;
+            if (guardOn && afterMinDih < beforeMinDih) return false;
+            return afterWorst > beforeWorst;
+        }
+
+        bool try_compound_tet(int id, ref long attempts)
+        {
+            Index4i t = tets[id];
+            // deterministic, scale-free seed list: edge splits longest-first, then interior edge contractions shortest-first
+            var seeds = new List<(bool isSplit, int a, int b)>();
+            if (Insertion) {
+                var e = new List<(double, int, int)>(6);
+                for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) e.Add((-pos[t[i]].DistanceSquared(pos[t[j]]), t[i], t[j]));
+                e.Sort();
+                foreach (var (_, a, b) in e) seeds.Add((true, a, b));
+            }
+            if (Contraction) {
+                var e = new List<(double, int, int)>(6);
+                for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j) e.Add((pos[t[i]].DistanceSquared(pos[t[j]]), t[i], t[j]));
+                e.Sort();
+                foreach (var (_, a, b) in e) {
+                    if (!boundaryVertex[a]) seeds.Add((false, a, b));
+                    if (!boundaryVertex[b]) seeds.Add((false, b, a));
+                }
+            }
+            if (seeds.Count == 0) return false;
+
+            ImproverSnapshot snap = take_snapshot();
+            foreach (var (isSplit, a, b) in seeds) {
+                if (CancelF() || visitCapSpent) break;
+                if (MaxVisits > 0 && visits >= MaxVisits) { Counts["work_cap_reached"] = 1; visitCapSpent = true; break; }
+                visits++;
+                bool seeded;
+                allowQualityDip = true;
+                try { seeded = isSplit ? try_split(a, b) : try_contract(a, b); }
+                finally { allowQualityDip = false; }
+                if (!seeded) { restore_meta_on_noop(snap); continue; }
+
+                attempts++;
+                var localVerts = new HashSet<int> { t.a, t.b, t.c, t.d };
+                for (int v = 0; v < pos.Count; ++v)
+                    if (v >= snap.pos.Count || ver_of(v) != snap.ver[v])
+                        localVerts.Add(v);
+                splitFailed.Clear();
+                local_hill_climb(localVerts, RescueCompoundLocalPasses);
+                if (!CancelF() && compound_improved(snap, t)) return true;
+                restore_snapshot(snap);
+            }
+            restore_meta_on_noop(snap);
+            return false;
+        }
+
+        void run_compound_rescue()
+        {
+            long passes = 0, attempts = 0, accepted = 0;
+            for (int pass = 0; pass < RescueCompoundPasses && !CancelF() && !visitCapSpent; ++pass) {
+                var bad = new List<(double q, int id)>();
+                for (int id = 0; id < tets.Count; ++id)
+                    if (alive[id]) { double q = scan_quality(id); if (q < TargetDegrees) bad.Add((q, id)); }
+                if (bad.Count == 0) break;
+                bad.Sort();
+                passes++;
+                long acceptedBefore = accepted;
+                foreach (var (_, id) in bad) {
+                    if (CancelF() || visitCapSpent) break;
+                    if (!alive[id] || quality(id) >= TargetDegrees) continue;
+                    if (MaxVisits > 0 && visits >= MaxVisits) { Counts["work_cap_reached"] = 1; visitCapSpent = true; break; }
+                    if (try_compound_tet(id, ref attempts)) accepted++;
+                }
+                if (accepted == acceptedBefore) break;
+            }
+            Counts["rescue_compound_passes"] = (Counts.TryGetValue("rescue_compound_passes", out long cp) ? cp : 0) + passes;
+            Counts["rescue_compound_attempts"] = (Counts.TryGetValue("rescue_compound_attempts", out long ca) ? ca : 0) + attempts;
+            Counts["rescue_compound_accepted"] = (Counts.TryGetValue("rescue_compound_accepted", out long ck) ? ck : 0) + accepted;
+        }
 
         /// <summary>
         /// the steepest ascent direction of the smallest dihedral angle of v's star (Freitag, Jones, Plassmann 1995): the point of
@@ -908,7 +1189,7 @@ namespace gs
             // below: old is the minimum over a superset) the strict test must fail, and the attempt is undone with the same tets, ids,
             // free list, lists' order and counts (not the dead entries it leaves in ver and slideMargin, which only change hash values of the memo), except for Counts["split_refused_input"] and, with MaxDihedralDegrees, the diagnostic Counts["guard_trips_split"] (not evaluated here), which the refusal of a boundary split by the
             // input keeps: reproduced below by the same pure checks (inverted halves, then TetTouchesInput of the boundary triangles).
-            if (SplitEarlyReject && !IgnoreQualityForTest && untouched <= old) {
+            if (SplitEarlyReject && !IgnoreQualityForTest && !allowQualityDip && untouched <= old) {
                 SplitEarlyRejects++;
                 if (be && split_refused_input(ringT, a, b, m)) Counts["split_refused_input"]++;
                 return false;
@@ -963,10 +1244,14 @@ namespace gs
                 }
                 foreach (int x in nb) try_edge_removal(v, x);
                 nb.Add(v);
-                guardFloor = guardOn ? gmin : double.NegativeInfinity; long gt = guardTrips;
-                double now = nbmin(nb);
-                guardFloor = double.NegativeInfinity; splitTripped = guardTrips != gt;
-                ok = now > old || IgnoreQualityForTest;
+                if (allowQualityDip) {
+                    ok = true;
+                } else {
+                    guardFloor = guardOn ? gmin : double.NegativeInfinity; long gt = guardTrips;
+                    double now = nbmin(nb);
+                    guardFloor = double.NegativeInfinity; splitTripped = guardTrips != gt;
+                    ok = now > old || IgnoreQualityForTest;
+                }
             }
             if (ok) {
                 Counts["insertions"]++;
@@ -1092,7 +1377,7 @@ namespace gs
             double old = 180;
             foreach (int id in su) old = Math.Min(old, quality(id));
             double q = 180;
-            double gf = guard_floor(su);
+            double gf = allowQualityDip ? double.NegativeInfinity : guard_floor(su);
             foreach (int id in su) {
                 Index4i t = tets[id];
                 if (idx2(t, w)) continue;
@@ -1100,8 +1385,8 @@ namespace gs
                 guardFloor = gf; long gt = guardTrips;
                 q = Math.Min(q, quality(nt.a, nt.b, nt.c, nt.d));
                 guardFloor = double.NegativeInfinity; note_guard("contract", gt);
-                if (!(q > old) && !IgnoreQualityForTest) return false;
                 if (invalid_q(q)) return false;
+                if (!(q > old) && !IgnoreQualityForTest && !allowQualityDip) return false;
             }
             lastContract = "ok";
             if (dry) return true;
