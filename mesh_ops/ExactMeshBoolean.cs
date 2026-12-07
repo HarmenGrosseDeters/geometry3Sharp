@@ -521,6 +521,22 @@ namespace g3
         internal bool ArrangementPreDecideCoplanar = true;
         /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearCoplanarPairs (Stage 5 Commit 4, default = true; bit-identical result) </summary>
         internal bool ArrangementLinearCoplanarPairs = true;
+        int probeS2Flips, probeS2GlobalFlips;
+        // PROBE (S2 design note): the smallest angle of the result and the triangles with an angle below 1, 5 and 10 degrees
+        void probe_angles(DMesh3 m)
+        {
+            if (m == null) return;
+            double minA = 180; long lt1 = 0, lt5 = 0, lt10 = 0;
+            foreach (int t in m.TriangleIndices()) {
+                Vector3d a = m.GetVertex(m.GetTriangle(t).a), b = m.GetVertex(m.GetTriangle(t).b), c = m.GetVertex(m.GetTriangle(t).c);
+                double ta = Vector3d.AngleD((b - a).Normalized, (c - a).Normalized), tb = Vector3d.AngleD((a - b).Normalized, (c - b).Normalized), tc = 180 - ta - tb;
+                double mn = Math.Min(ta, Math.Min(tb, tc));
+                if (double.IsNaN(mn)) continue;
+                if (mn < minA) minA = mn;
+                if (mn < 1) lt1++; if (mn < 5) lt5++; if (mn < 10) lt10++;
+            }
+            Counts["probe_s2_minangle_mdeg"] = (long)(minA * 1000); Counts["probe_s2_lt1"] = lt1; Counts["probe_s2_lt5"] = lt5; Counts["probe_s2_lt10"] = lt10;
+        }
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
@@ -1270,6 +1286,8 @@ namespace g3
             if (Cancellation.IsCancellationRequested)
                 return cancelled();
             Counts["removed_vertices"] = RemovedVertices;
+            Counts["probe_s2_flips"] = probeS2Flips; Counts["probe_s2_global_flips"] = probeS2GlobalFlips;
+            Counts["probe_s2_global"] = ExactPlanarSimplify.S2Global ? 1 : 0;
             if (SafeRounding) {
                 Index3i[] beforeTris = null;
                 TriangleProvenance[] beforeProv = null;
@@ -1324,6 +1342,7 @@ namespace g3
                 Counts["rounding_scale_disparity"] = Rounding.ScaleDisparity;
                 Counts["rounding_scale_not_finite"] = Rounding.ScaleNotFinite ? 1 : 0;
                 Counts["rounding_outside_range"] = Rounding.OutsideRange ? 1 : 0;
+                probe_angles(Result);
                 if (TrackFaceProvenance) {
                     rederive_provenance(prepared, beforeTris, beforeProv);
                     RoundingProvenance = ResultProvenance;
@@ -6886,6 +6905,7 @@ namespace g3
                     simplify.Run(inputPoints);
                     tris = simplify.Result();
                     RemovedVertices = simplify.Removed;
+                    probeS2Flips = simplify.Flips; probeS2GlobalFlips = simplify.GlobalFlips;
                     SimplifyParallelComponents = simplify.ParallelComponents;
                 }
                 clock.Lap("simplify");

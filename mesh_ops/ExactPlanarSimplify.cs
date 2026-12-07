@@ -479,7 +479,7 @@ namespace g3
                 return;
             candidates.Sort(arr.ComparePoints);
 
-            if (Parallel && candidates.Count >= ParallelFrom && try_run_parallel(candidates))
+            if (Parallel && S2Global == false && candidates.Count >= ParallelFrom && try_run_parallel(candidates))
                 return;
             run_serial(np, candidates);
         }
@@ -504,7 +504,25 @@ namespace g3
                             flipQueue.Add(directed(a, b));
                     }
             delaunay(flipQueue);
+            if (S2Global) {
+                // PROBE (S2 design note, measurement only): one global Lawson pass over every edge inside the regions, so the
+                // result is the constrained Delaunay triangulation of the projection (up to points on a circle)
+                int before = Flips;
+                var all = new List<long>();
+                var seen = new HashSet<long>(EdgeKeyComparer.Instance);
+                for (int i = 0; i < Tris.Count; ++i)
+                    if (alive[i] && group_of(i) >= 0)
+                        for (int k = 0; k < 3; ++k) {
+                            int a = Tris[i][k], b = Tris[i][(k + 1) % 3];
+                            if (seen.Add(ExactMeshArrangement.EdgeKey(a, b)))
+                                all.Add(directed(a, b));
+                        }
+                delaunay(all);
+                GlobalFlips += Flips - before;
+            }
         }
+        internal static readonly bool S2Global = System.Environment.GetEnvironmentVariable("G3_S2_GLOBAL") == "1";
+        internal int GlobalFlips;
 
         // Partition active planar regions into edge-connected same-group patches, union patches coupled by any crease
         // candidate, and run independent components in parallel (each executing removals in exact ComparePoints order
