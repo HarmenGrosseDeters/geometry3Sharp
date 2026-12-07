@@ -141,11 +141,6 @@ namespace gs
                 if (fill_result == 0) {
                     if (snapshot != null)
                         RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
-                    if (savedNormals != null) {
-                        foreach (KeyValuePair<int, Vector3f> kv in savedNormals)
-                            if (Mesh.IsVertex(kv.Key))
-                                Mesh.SetVertexNormal(kv.Key, kv.Value);
-                    }
                     FillTriangles = new int[0];
                     FillVertices = new int[0];
                     return false;
