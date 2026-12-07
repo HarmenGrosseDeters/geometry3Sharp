@@ -215,12 +215,17 @@ namespace g3
 
         // the triangles of the planes that pass the choice (null: no plane passes; all true is not returned: the fallback is signalled by
         // PathChoiceFallback and a null mask). skip[m]: meshes that Step 2 skips (small isolated meshes)
-        bool[] select_proxy_planes(bool[] skipMesh, out bool fallback)
+        // (JitHints.Optimize here and on the helpers: the choice runs once per Compute, so with tiered compilation its loops ran as
+        // unoptimized code, about 0.2 s per boolean in a fresh process, one boolean per process on the Thingi runs)
+        [MethodImpl(JitHints.Optimize)]
+        bool[] select_proxy_planes(bool[] skipMesh, List<AxisAlignedBox3d> meshBoxes, out bool fallback)
         {
             fallback = false;
             int nT = Triangles.Count;
             long K = LinearProxyCostRatio;
-            bool active(int ti) { return triDegenerate[ti] == false && Culled[ti] == false && skipMesh[triMesh[ti]] == false; }
+            int nBlocks = (nT + ChoiceBlock - 1) / ChoiceBlock;
+            int nM0 = Meshes.Count;
+            bool active(int ti) { return choice_active(ti, skipMesh); }
             var degree = new int[inputCoords.Count];
             for (int ti = 0; ti < nT; ++ti) {
                 if (active(ti) == false)
@@ -256,19 +261,26 @@ namespace g3
             // (b) planes that two meshes may share: a bucket of the approximate plane (from the double corners) with triangles of two
             // meshes. A shared plane that rounds into two buckets is missed: it takes the legacy path, the cost only
             if (Meshes.Count > 1) {
+                // (only a triangle whose box meets the box of another mesh: kmin counts the triangles of two meshes in their common
+                // box, which lies in both meshes' boxes, so a plane shared there has such a triangle of each mesh)
+                var shared = new AxisAlignedBox3d[nM0];
+                for (int m = 0; m < nM0; ++m) {
+                    shared[m] = AxisAlignedBox3d.Empty;
+                    for (int o = 0; o < nM0; ++o) {
+                        if (o == m)
+                            continue;
+                        AxisAlignedBox3d inter = intersect_box(meshBoxes[m], meshBoxes[o]);
+                        if (box_nonempty(in inter))
+                            shared[m].Contain(inter);
+                    }
+                }
                 // (the keys and their 64-bit hashes in parallel, each from its own triangle; the buckets filled in triangle order. Two
                 // keys with one hash share a bucket only if the keys are equal: a collision of different keys misses a shared plane, the
                 // cost only)
                 var keys = new (double, double, double, double)[nT];
                 var keyHash = new long[nT];
                 var hasKey = new bool[nT];
-                gParallel.ForRange(nT, (ti) => {
-                    // (only triangles with a flat neighbour: a triangle without one is a component of one triangle, never put up)
-                    if (active(ti) && has_flat_neighbour(ti) && approx_plane_key(ti, out keys[ti])) {
-                        hasKey[ti] = true;
-                        keyHash[ti] = plane_key_hash(in keys[ti]);
-                    }
-                });
+                gParallel.ForRange(nBlocks, (b) => choice_keys(b, nT, skipMesh, shared, keys, keyHash, hasKey));
                 var bucket = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 for (int ti = 0; ti < nT; ++ti) {
                     if (hasKey[ti] == false)
@@ -301,16 +313,7 @@ namespace g3
                 repPlane[r] = new RepPlane { P0 = r0, N = e1.Cross(e2), S = e1.Length * e2.Length };
             }
             var planeOf = new int[nT];
-            gParallel.ForRange(nT, (ti) => {
-                planeOf[ti] = -1;
-                if (active(ti) == false)
-                    return;
-                for (int r = 0; r < P; ++r)
-                    if (near_plane(in repPlane[r], ti)) {
-                        planeOf[ti] = r;
-                        return;
-                    }
-            });
+            gParallel.ForRange(nBlocks, (b) => choice_members(b, nT, skipMesh, repPlane, planeOf));
             var n = new long[P];
             var S = new long[P];
             int nM = Meshes.Count;
@@ -380,15 +383,7 @@ namespace g3
                 if (pass[r])
                     passing.Add(reps[r]);
             var selected = new bool[nT];
-            gParallel.ForRange(nT, (ti) => {
-                if (active(ti) == false)
-                    return;
-                for (int k = 0; k < passing.Count; ++k)
-                    if (coplanar_with_ref(passing[k], ti)) {
-                        selected[ti] = true;
-                        return;
-                    }
-            });
+            gParallel.ForRange(nBlocks, (b) => choice_exact_members(b, nT, skipMesh, passing, selected));
             for (int ti = 0; ti < nT; ++ti)
                 if (selected[ti])
                     PathChoiceSelectedTriangles++;
@@ -399,6 +394,65 @@ namespace g3
         // scale-invariant, deterministic; it only counts triangles for the path decision
         struct RepPlane { public Vector3d P0, N; public double S; }
 
+        const int ChoiceBlock = 4096;
+
+        [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
+        bool choice_active(int ti, bool[] skipMesh)
+        {
+            return triDegenerate[ti] == false && Culled[ti] == false && skipMesh[triMesh[ti]] == false;
+        }
+
+        // the parallel loops of select_proxy_planes, one block of triangles each; every iteration writes only its triangle's slots
+        // (only triangles with a flat neighbour get a key: a triangle without one is a component of one triangle, never put up)
+        [MethodImpl(JitHints.Optimize)]
+        void choice_keys(int b, int nT, bool[] skipMesh, AxisAlignedBox3d[] shared, (double, double, double, double)[] keys, long[] keyHash, bool[] hasKey)
+        {
+            int end = Math.Min(nT, (b + 1) * ChoiceBlock);
+            for (int ti = b * ChoiceBlock; ti < end; ++ti) {
+                if (choice_active(ti, skipMesh) == false)
+                    continue;
+                AxisAlignedBox3d tb = triangle_box(Triangles[ti]);
+                if (boxes_overlap_3d(in tb, in shared[triMesh[ti]]) == false)
+                    continue;
+                if (has_flat_neighbour(ti) && approx_plane_key(ti, out keys[ti])) {
+                    hasKey[ti] = true;
+                    keyHash[ti] = plane_key_hash(in keys[ti]);
+                }
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void choice_members(int b, int nT, bool[] skipMesh, RepPlane[] repPlane, int[] planeOf)
+        {
+            int end = Math.Min(nT, (b + 1) * ChoiceBlock);
+            for (int ti = b * ChoiceBlock; ti < end; ++ti) {
+                planeOf[ti] = -1;
+                if (choice_active(ti, skipMesh) == false)
+                    continue;
+                for (int r = 0; r < repPlane.Length; ++r)
+                    if (near_plane(in repPlane[r], ti)) {
+                        planeOf[ti] = r;
+                        break;
+                    }
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void choice_exact_members(int b, int nT, bool[] skipMesh, List<int> passing, bool[] selected)
+        {
+            int end = Math.Min(nT, (b + 1) * ChoiceBlock);
+            for (int ti = b * ChoiceBlock; ti < end; ++ti) {
+                if (choice_active(ti, skipMesh) == false)
+                    continue;
+                for (int k = 0; k < passing.Count; ++k)
+                    if (coplanar_with_ref(passing[k], ti)) {
+                        selected[ti] = true;
+                        break;
+                    }
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
         bool near_plane(in RepPlane pl, int ti)
         {
             InputTriangle t = Triangles[ti];
@@ -413,6 +467,7 @@ namespace g3
         // a bucket of the plane of triangle ti from its double corners: the normal and offset divided by the largest normal component,
         // rounded as plane_bucket rounds (round_key; a key only, two equal planes may round apart; false where the triangle is
         // degenerate in doubles)
+        [MethodImpl(JitHints.Optimize)]
         bool approx_plane_key(int ti, out (double, double, double, double) key)
         {
             Index3i c = triCorners[ti];
@@ -427,6 +482,7 @@ namespace g3
             return double.IsNaN(key.Item4) == false && double.IsInfinity(key.Item4) == false;
         }
 
+        [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
         static long plane_key_hash(in (double, double, double, double) k)
         {
             ulong h = 0x9E3779B97F4A7C15UL;
@@ -434,11 +490,13 @@ namespace g3
             return unchecked((long)h);
         }
 
+        [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
         static bool same_key(in (double, double, double, double) a, in (double, double, double, double) b)
         {
             return a.Item1 == b.Item1 && a.Item2 == b.Item2 && a.Item3 == b.Item3 && a.Item4 == b.Item4;
         }
 
+        [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
         static ulong mix_key(ulong h, double d)
         {
             h ^= unchecked((ulong)BitConverter.DoubleToInt64Bits(d));
@@ -451,6 +509,7 @@ namespace g3
         // candidates: a flat neighbour missed or a near-flat one taken costs time, the membership is exact. (An exact Orient3d here
         // was the cost: on the flat faces of CAD meshes most neighbours are coplanar, its filter cannot certify a zero, and every
         // such test took the exact stage, about 1 us per triangle on Thingi)
+        [MethodImpl(JitHints.Optimize)]
         bool has_flat_neighbour(int ti)
         {
             DMesh3 mesh = Meshes[triMesh[ti]];
@@ -483,6 +542,7 @@ namespace g3
         internal double FlatNeighbourTolerance = DefaultFlatNeighbourTolerance;
         internal const double DefaultFlatNeighbourTolerance = 9.094947017729282e-13;    // 2^-40
 
+        [MethodImpl(JitHints.Optimize)]
         long count_in_box(List<int> tris, in AxisAlignedBox3d box)
         {
             long k = 0;
@@ -599,6 +659,7 @@ namespace g3
         static double linear_min_d(double a, double b) { return a < b ? a : b; }
         static double linear_max_d(double a, double b) { return a > b ? a : b; }
 
+        [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
         static AxisAlignedBox3d intersect_box(in AxisAlignedBox3d a, in AxisAlignedBox3d b)
         {
             return new AxisAlignedBox3d(
@@ -606,6 +667,7 @@ namespace g3
                 new Vector3d(linear_min_d(a.Max.x, b.Max.x), linear_min_d(a.Max.y, b.Max.y), linear_min_d(a.Max.z, b.Max.z)));
         }
 
+        [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
         static bool box_nonempty(in AxisAlignedBox3d b)
         {
             return b.Min.x <= b.Max.x && b.Min.y <= b.Max.y && b.Min.z <= b.Max.z;
@@ -1595,7 +1657,7 @@ namespace g3
                     skipMesh[m] = nM > 1 && meshHasNeighbor[m] == false && MeshTriangles[m].Count >= LinearProxyMinSize
                         && MeshTriangles[m].Count <= SmallIsolatedMeshMaxTris;
                 bool fallback;
-                selected = select_proxy_planes(skipMesh, out fallback);
+                selected = select_proxy_planes(skipMesh, meshBoxes, out fallback);
                 if (fallback) {
                     PathChoiceFallback = true;
                     gated = false;
@@ -2429,6 +2491,7 @@ namespace g3
                 new Vector3d(linear_max_d(a.x, b.x), linear_max_d(a.y, b.y), linear_max_d(a.z, b.z)));
         }
 
+        [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
         static bool boxes_overlap_3d(in AxisAlignedBox3d a, in AxisAlignedBox3d b)
         {
             return a.Min.x <= b.Max.x && b.Min.x <= a.Max.x
