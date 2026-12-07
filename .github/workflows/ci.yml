@@ -8,7 +8,8 @@ on:
   # The merge gate is the commit status `full-ci` (job full-ci-status): green only from a full run on the PR's head.
   # Master (owner 2026-11-23): no run per merge. A run every 2 hours (schedule) tests master's head if anything the library tests
   # read changed since the last tested head (tools/master_batch.py); a red batch is narrowed down with tools/master_bisect.py.
-  # Tags and workflow_dispatch run the full matrix as before. The net48 job runs the whole net48 suite (shards a/b) on master, tags and
+  # Tags and workflow_dispatch run the full matrix as before. The jobs net11 (the suite on .NET 11, #2261) and the net48 shard b run on master,
+  # tags and workflow_dispatch only. The net48 job runs the whole net48 suite (shards a/b) on master, tags and
   # workflow_dispatch only; on a PR it runs the build, the changed areas and a platform set (owner 2026-12-03, job netstandard).
   # docs-only changes skip CI (CLAUDE.md, "Before every push"), except the design docs that a test checks: the bound
   # table (GeneratedPredicatesTests) and the stage 0 ledger of the determinism proof (DeterminismScopeAnalyzerTests). Branches other
@@ -550,6 +551,53 @@ jobs:
         if: always()
         with:
           name: windows-net10-results
+          path: test-results/
+          if-no-files-found: ignore
+
+  # .NET 11 (#2261, owner 2026-12-07, option A): the net10.0 test assemblies on the .NET 11 runtime, built with SDK 11 (the analyzers
+  # G3E / G3D on the new compiler). Master batches, tags and workflow_dispatch only, not in a PR's full stage: a .NET 11-only failure
+  # first shows on master (as the full net48 suite does). The repository pins SDK 10 (global.json, #2346); this job removes the pin
+  # and installs SDK 11. The runner image also has a .NET 10 runtime, so DOTNET_ROLL_FORWARD=LatestMajor (not Major, which would stay
+  # on 10) runs the net10.0 assemblies on .NET 11, and G3_EXPECT_RUNTIME_MAJOR makes ToolchainPinTests fail if they ran on another.
+  # Since PR 1 of #2261 the library's results do not depend on the runtime's BigInteger -> double conversion.
+  net11:
+    needs: scope
+    if: needs.scope.outputs.full == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      DOTNET_ROLL_FORWARD: LatestMajor
+      G3_EXPECT_RUNTIME_MAJOR: '11'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove the SDK 10 pin (this job builds with SDK 11)
+        run: rm global.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: SDK 11 and a .NET 11 runtime
+        run: |
+          dotnet --version
+          dotnet --list-runtimes
+          dotnet --version | grep -q "^11\." || { echo "the SDK is not 11"; exit 1; }
+          dotnet --list-runtimes | grep -q "^Microsoft.NETCore.App 11\." || { echo "no .NET 11 runtime"; exit 1; }
+      - name: Build with SDK 11 (library, net10.0 and netstandard2.0, analyzers on)
+        run: dotnet build geometry3Sharp_netstandard.csproj -c Release
+      - name: Test (net10.0 assemblies on .NET 11)
+        if: needs.scope.outputs.library == 'true'
+        run: dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "Category!=Nightly" --logger "trx;LogFileName=net11.trx" --results-directory test-results
+      - name: Test CLI / MCP server on .NET 11
+        if: needs.scope.outputs.g3cli == 'true'
+        run: dotnet test tests/g3cli.Tests -c Release --logger "trx;LogFileName=g3cli-net11.trx" --results-directory test-results
+      - name: Test the Clipper2 package on .NET 11
+        if: needs.scope.outputs.library == 'true'
+        run: dotnet test tests/geometry3Sharp.Clipper2.Tests -c Release -f net10.0 --logger "trx;LogFileName=clipper2-net11.trx" --results-directory test-results
+      - name: Pack with SDK 11 (API validation against 1.0.324)
+        run: dotnet pack geometry3Sharp_netstandard.csproj -c Release -o artifacts -p:Version=1.0.0-ci.${{ github.run_number }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: net11-results
           path: test-results/
           if-no-files-found: ignore
 

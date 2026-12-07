@@ -40,7 +40,7 @@ PAIRS = [
 
 def _gate_pairs():
     """the pairs whose stage 1 and 2 cases must be the same: every comparison that the default legs of determinism.yml (linux, windows,
-    linux-arm64, windows-arm64; not macOS, which is opt-in) make, so a leg that did not run fails the gate"""
+    linux-arm64, windows-arm64, linux-net11; not macOS, which is opt-in) make, so a leg that did not run fails the gate"""
     out = []
     def add(name, a, b):
         out.append((name, a, b))
@@ -73,6 +73,10 @@ def _gate_pairs():
     add("winarm48 par=ser", "windows-arm64-net48-parallel", "windows-arm64-net48-serial")
     add("win48 x64=arm64", "windows-net48-serial", "windows-arm64-net48-serial")
     add("winarm 10=48", "windows-arm64-net10-serial", "windows-arm64-net48-serial")
+    # .NET 11 (#2261): the leg linux-net11 of determinism.yml
+    add("lin11 par=ser", "linux-net11-parallel", "linux-net11-serial")
+    add("lin net10=net11", "linux-net10-serial", "linux-net11-serial")
+    add("lin net11=win net48", "linux-net11-serial", "windows-net48-serial")
     return out
 
 

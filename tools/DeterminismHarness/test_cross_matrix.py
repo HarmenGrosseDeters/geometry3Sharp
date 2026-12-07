@@ -90,7 +90,8 @@ class CrossMatrixTests(unittest.TestCase):
         self.assertEqual(len(names), len(set(names)))
         dirs = {d for _, a, b in cm.GATE_PAIRS for d in (a, b)}
         for d in ("linux-net10-cpu2", "linux-net10-cpu8", "windows-net48-parallel", "windows-net48-parallel2", "windows-net10-parallel",
-                  "windows-net10-jit-notiered", "linux-arm64-net10-parallel", "windows-arm64-net10-cpu3", "windows-arm64-net48-parallel"):
+                  "windows-net10-jit-notiered", "linux-arm64-net10-parallel", "windows-arm64-net10-cpu3", "windows-arm64-net48-parallel",
+                  "linux-net11-serial", "linux-net11-parallel"):
             self.assertIn(d, dirs)
         self.assertFalse(any("macos" in d for d in dirs))
 

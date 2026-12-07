@@ -82,6 +82,37 @@ jobs:
             --baseline tools/DeterminismReach/tier1.txt
           python3 -m unittest discover -s tools/DeterminismHarness -p 'test_scope_report.py'
 
+  # .NET 11 (#2261, owner 2026-12-07): the same net10.0 harness assembly, built with SDK 10 as above, run on the .NET 11 runtime
+  # (DOTNET_ROLL_FORWARD=LatestMajor; SDK 11 is installed after the build). The library's traces must be the same as on .NET 10
+  # and .NET Framework 4.8 (cross_matrix.py GATE_PAIRS); the raw runtime probes (RUNTIME_PROBES) are listed, not gated.
+  linux-net11:
+    if: github.event_name != 'pull_request' || (github.event.pull_request.draft != true && contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build tools/DeterminismHarness -c Release -f net10.0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+      - name: Run on .NET 11
+        env:
+          DOTNET_ROLL_FORWARD: LatestMajor
+        run: |
+          H="dotnet tools/DeterminismHarness/bin/Release/net10.0/DeterminismHarness.dll"
+          $H run --out out/linux-net11-serial --serial
+          $H run --out out/linux-net11-parallel
+          head -3 out/linux-net11-serial/summary.txt
+          grep -q "^# runtime.*\.NET 11\." out/linux-net11-serial/summary.txt || { echo "the harness did not run on .NET 11"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: traces-linux-net11
+          path: out
+
   # arm64: the same harness on a GitHub-hosted Linux arm64 runner, compared with the x64 traces in `compare`. macOS arm64 is
   # opt-in (workflow_dispatch input `macos`): its runners queue for a long time and the job was cancelled in the queue.
   arm64:
@@ -173,7 +204,7 @@ jobs:
         run: tools/DeterminismHarness/bin/Release/net48/DeterminismHarness.exe adversary --seeds 3
 
   compare:
-    needs: [linux, windows, arm64]
+    needs: [linux, linux-net11, windows, arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -201,6 +232,10 @@ jobs:
           cmp windows-net10-parallel windows-net48-parallel
           cmp linux-net10-serial windows-net10-serial
           cmp linux-net10-serial windows-net48-serial
+          # .NET 11 (#2261): the same assembly on the new runtime
+          cmp linux-net11-parallel linux-net11-serial
+          cmp linux-net10-serial linux-net11-serial
+          cmp linux-net11-serial windows-net48-serial
           # processor counts, and 32-bit
           for n in 1 2 3 8; do cmp linux-net10-serial linux-net10-cpu$n; done
           cmp windows-net48-serial windows-net48x86-serial
@@ -251,6 +286,7 @@ jobs:
           }
           detail windows-net10-serial windows-net48-serial
           detail linux-net10-serial windows-net10-serial
+          detail linux-net10-serial linux-net11-serial
           detail linux-net10-serial macos-arm64-net10-serial
           detail windows-net10-serial windows-arm64-net10-serial
 

@@ -40,7 +40,7 @@ TESTED = ("success", "failure")
 # library=false); NEWER is required only in runs that have it (runs from before it was added)
 REQUIRED = ("linux", "netstandard", "netstandard-b")
 OPTIONAL = ("isolated", "time-rule")
-NEWER = ("tier-rule",)
+NEWER = ("tier-rule", "net11")
 # the events of master runs (a fork PR from a branch named master has head_branch master too)
 MASTER_EVENTS = ("schedule", "workflow_dispatch", "push")
 
