@@ -15,33 +15,17 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class TerrainSlopeBookedCatchPointTests
     {
-        // the wavy 32-gon of r 100 m on waves of 30 m (TerrainSlopeBandRepairTests.WavyOnWaves) at an offset of a few 1e9 m and rotated 31 degrees
-        // about z (the same relation of the offset to the design as the rotated UTM millimetre frame of the theory there: a design 3e7 times smaller than the
-        // coordinates), starting at the margin 8e-6 that its second attempt had: the first attempt of the default margin has needles of 4 ulps
-        // and raises it to that, so starting there skips an attempt of 3 s. Scale-free: scale 1, plain offset
-        static TerrainSlopeDesign Far(double offset)
-        {
-            var s = new Similarity("offset " + offset, 1, Matrix3d.AxisAngleD(Vector3d.AxisZ, 31), new Vector3d(offset, 0.9 * offset, 100));
-            var d = TerrainSlopeBandRepairTests.WavyOnWaves(s, new Vector3d(0, 0, -340), n: 32, r: 100, amp: 30);
-            d.SlopeMargin = 8e-6;
-            return d;
-        }
-
-        // Slow: 8 to 9 s alone (ten builds of the composite: the moved points are held back one build at a time), #1928; before the fix the same
-        // inputs ended in CompositeFailed after 3 s
+        // the runs of TerrainSlopeFarOffsetTests (5e9 and 7e9 m: Slow, 8 to 9 s each): the composite's own net took them, no attempt ended in an exception
+        // (with only the retry of the margins the run would also succeed, one attempt later, with a failure listed)
         [Trait("Category", "Slow")]
         [Theory]
         [InlineData(5e9)]
         [InlineData(7e9)]
-        public void FarFromTheOrigin_MinFeatureAQuarterOfTheCell_NoDoubleEmission(double offset)
+        public void FarFromTheOrigin_NoAttemptEndedInAnException(double offset)
         {
-            var d = Far(offset);
-            Assert.True(d.Compute(), d.Status + " " + d.Message);
-            // the composite's own net took it: no attempt ended in an exception
+            var (d, ok) = TerrainSlopeFarOffsetTests.Run(offset);
+            Assert.True(ok, d.Status + " " + d.Message);
             Assert.Empty(d.AttemptFailures);
-            Assert.NotNull(d.Composite);
-            Assert.True(d.Composite.CheckValidity(true, FailMode.ReturnOnly), "invalid composite");
-            Assert.True(Invariance.AllFinite(d.Composite));
         }
 
         // a small design for the seam tests below (a wavy 20-gon near the origin, 1 s a Compute)
