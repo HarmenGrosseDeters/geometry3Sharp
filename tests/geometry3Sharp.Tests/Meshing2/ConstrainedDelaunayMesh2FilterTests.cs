@@ -65,7 +65,11 @@ namespace geometry3Sharp.Tests
             { "merge-columnNear", 0x8A92B6D5F0BB17DBUL },
             { "cover", 0x10E336DB1060F812UL },
             { "cover-filler", 0x05D3DB569952C346UL },
-            { "parcels12", 0x2929D0F6A40681A2UL }
+            { "parcels12", 0x2929D0F6A40681A2UL },
+            { "parcels30", 0x60B3A0308ABED752UL },
+            { "cover-lockOnly", 0xF61F7B453E06FF3BUL },
+            { "crossings300", 0xC26659BE029293B7UL },
+            { "crossings600lock", 0x821BC31C6F8CF3D6UL }
         };
 
         static readonly Dictionary<string, ulong> QualityPins = new Dictionary<string, ulong> {
@@ -112,7 +116,7 @@ namespace geometry3Sharp.Tests
             // the unfiltered code paths stay reachable (flags for tests) and agree with the filtered ones
             ulong on = FilterCases.Hash(Builder(Case(name)).Run());
             var off = Builder(Case(name));
-            off.NoMergePrefilter = true; off.ForceSparseGrid = true;
+            off.NoMergePrefilter = true; off.ForceSparseGrid = true; off.NoCoverCertificate = true;
             Assert.Equal(on, FilterCases.Hash(off.Run()));
             Assert.Equal(Pins[name], on);
         }
@@ -145,11 +149,13 @@ namespace geometry3Sharp.Tests
         public void CoverGrid_IsADenseArray_AndTheHashIsTheFallback()
         {
             var b = Builder(Case("parcels12"));
+            b.NoCoverCertificate = true;   // (the scans run on every call)
             b.Run();
             Assert.Equal(1L, b.WorkGridBuilds);
             Assert.Equal(0L, b.WorkGridHashes);
             Assert.True(b.WorkCoverCalls > 100 && b.WorkCoverCandidates > 0);
             var h = Builder(Case("parcels12"));
+            h.NoCoverCertificate = true;
             h.ForceSparseGrid = true;
             h.Run();
             Assert.Equal(1L, h.WorkGridHashes);
@@ -266,6 +272,60 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0L, b.WorkGridHashes);
         }
 
+        [Theory]
+        [InlineData("crossings300")]
+        [InlineData("crossings600lock")]
+        [InlineData("parcels30")]
+        public void CoverCertificate_SkipsTheScansOfMostSubsegments_WhereNothingIsNear(string name)
+        {
+            var b = Builder(Case(name));
+            Assert.Equal(Pins[name], FilterCases.Hash(b.Run()));
+            Assert.True(b.WorkCoverCalls > 100, "calls " + b.WorkCoverCalls);
+            Assert.Equal(b.WorkCoverCalls, b.WorkCoverSkipped + b.WorkCoverFallbacks);
+            Assert.True(b.WorkCoverSkipped * 10 >= b.WorkCoverCalls * 9, $"skipped {b.WorkCoverSkipped} of {b.WorkCoverCalls}");
+            Assert.True(b.WorkCoverCandidates * 10 <= b.WorkCoverCalls, "the scans ran only for the fallbacks: " + b.WorkCoverCandidates);
+            Assert.True(b.WorkNearBuilt <= b.WorkCoverCalls * 2);   // (a list per vertex, not per call and end)
+        }
+
+        [Theory]
+        [InlineData("cover")]
+        [InlineData("cover-lockOnly")]
+        [InlineData("crossings600lock")]
+        [InlineData("parcels30")]
+        public void CoverCertificate_Failing_RunsTheScansAndGivesTheSameResult(string name)
+        {
+            var forced = Builder(Case(name));
+            forced.ForceCoverFallback = true;
+            Assert.Equal(Pins[name], FilterCases.Hash(forced.Run()));
+            Assert.Equal(0L, forced.WorkCoverSkipped);
+            Assert.Equal(forced.WorkCoverCalls, forced.WorkCoverFallbacks);
+            Assert.True(forced.WorkCoverCandidates > 0, "the old scans ran");
+        }
+
+        [Theory]
+        [InlineData("cover")]
+        [InlineData("cover-filler")]
+        [InlineData("cover-lockOnly")]
+        public void CoverCertificate_WhereASourceIsNearBothEnds_TheScansRun(string name)
+        {
+            var b = Builder(Case(name));
+            Assert.Equal(Pins[name], FilterCases.Hash(b.Run()));
+            Assert.True(b.WorkCoverFallbacks > 0, "a source near both ends of a subsegment: the certificate does not hold there");
+        }
+
+        [Theory]
+        [InlineData("crossings", 1000, 0x1E84F6C900AF0EF9UL)]
+        [InlineData("parcels", 10000, 0x8EB3C420F7D6A2FEUL)]
+        public void BenchmarkInputs_OutputIsBitIdenticalToMaster(string kind, int n, ulong pin)
+        {
+            // (parcels 400,513 and crossings 2,000 were compared with master by hand: 0x2D6B834100D007E1, 0x327EDD5E33D8891A)
+            var b = Builder(FilterCases.Perf(kind, n));
+            var res = b.Run();
+            Assert.Equal(Triangulation2Status.Success, res.Status);
+            Assert.Equal(pin, FilterCases.Hash(res));
+            Assert.True(b.WorkCoverSkipped > 0);
+        }
+
         public static IEnumerable<object[]> Similarities() => Similarity.All2D().Select(s => new object[] { s.Name });
 
         [Theory]
@@ -275,7 +335,7 @@ namespace geometry3Sharp.Tests
             var s = Similarity.All2D().First(x => x.Name == name);
             var e = s.Rotation * Vector3d.AxisX;
             double norm = Math.Sqrt(e.x * e.x + e.y * e.y), cos = e.x / norm, sin = e.y / norm;
-            foreach (var key in new[] { "merge-x", "merge-all", "merge-dups", "merge-columnPair", "cover-filler" }) {
+            foreach (var key in new[] { "merge-x", "merge-all", "merge-dups", "merge-columnPair", "cover-filler", "cover-lockOnly", "crossings300" }) {
                 var input = Case(key);
                 var moved = Case(key);
                 for (int i = 0; i < input.Points.Count; ++i) {

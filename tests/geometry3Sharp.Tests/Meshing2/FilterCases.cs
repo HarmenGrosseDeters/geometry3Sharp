@@ -166,6 +166,58 @@ namespace geometry3Sharp.Tests
 
         public static readonly double[] CoverFactors = { 0.25, 0.9, 1.0, 1.0000001, 1.5, 1.9, 2.0, 2.0000001, 2.5, 4 };
 
+        /// <summary> a lock-only cover: one marker everywhere, the long segment locked or not, parallel copies ends eps apart, so that the lock is all there is to add </summary>
+        public static ConstrainedMesh2Input CoverLockOnly()
+        {
+            var input = Square(0, 8);
+            foreach (var (i, f) in new[] { (0, 0.9), (1, 1.5), (2, 1.9), (3, 2.1), (4, 3.0) }) {
+                double yy = 0.2 + 0.1 * i, eps = f * Tol;
+                int a = input.Points.Count;
+                input.Points.Add(new Vector2d(0.1, yy)); input.Points.Add(new Vector2d(1.5, yy));
+                input.Points.Add(new Vector2d(0.1, yy + eps)); input.Points.Add(new Vector2d(1.5, yy + eps));
+                input.Segments.Add(new Mesh2Segment(a, a + 1, 5, false));
+                input.Segments.Add(new Mesh2Segment(a + 2, a + 3, 5, true));
+            }
+            return input;
+        }
+
+        /// <summary> random crossing segments in the unit square (the benchmark's crossings), some locked, markers 0..6 </summary>
+        public static ConstrainedMesh2Input Crossings(int n, bool locks)
+        {
+            var input = new ConstrainedMesh2Input();
+            ulong s = xs ^ (ulong)n;
+            for (int i = 0; i < n / 2; ++i) {
+                input.Points.Add(new Vector2d(Math.Floor(Rnd(ref s) * 4096) / 4096, Math.Floor(Rnd(ref s) * 4096) / 4096));
+                input.Points.Add(new Vector2d(Math.Floor(Rnd(ref s) * 4096) / 4096, Math.Floor(Rnd(ref s) * 4096) / 4096));
+                input.Segments.Add(new Mesh2Segment(2 * i, 2 * i + 1, i % 7, locks && i % 5 == 0));
+            }
+            return input;
+        }
+
+        /// <summary> the inputs of <c>Meshing2Benchmark perf --m2</c> (kinds "crossings" and "parcels"; the same generators, here for hashes) </summary>
+        public static ConstrainedMesh2Input Perf(string kind, int n)
+        {
+            var input = new ConstrainedMesh2Input();
+            ulong s = 0x9E3779B97F4A7C15UL ^ (ulong)n;
+            double Next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (s >> 11) * (1.0 / (1UL << 53)); }
+            if (kind == "crossings") {
+                for (int i = 0; i < n / 2; ++i) {
+                    input.Points.Add(new Vector2d(Next(), Next())); input.Points.Add(new Vector2d(Next(), Next()));
+                    input.Segments.Add(new Mesh2Segment(2 * i, 2 * i + 1, i % 7));
+                }
+                return input;
+            }
+            int side = Math.Max(1, (int)Math.Sqrt(n / 2.0));
+            for (int j = 0; j <= side; ++j) for (int i = 0; i <= side; ++i) input.Points.Add(new Vector2d(300000 + 20 * i, 5600000 + 20 * j));
+            for (int j = 0; j < side; ++j)
+                for (int i = 0; i < side; ++i) {
+                    int a = j * (side + 1) + i;
+                    input.Rings.Add(new Mesh2Ring(new[] { a, a + 1, a + side + 2, a + side + 1 }, false, j * side + i));
+                    input.Points.Add(new Vector2d(300000 + 20 * i + 20 * Next(), 5600000 + 20 * j + 20 * Next()));
+                }
+            return input;
+        }
+
         /// <summary> the shape of the parcels of the benchmark (markers per ring, shared borders), small </summary>
         public static ConstrainedMesh2Input Parcels(int side)
         {
@@ -237,6 +289,10 @@ namespace geometry3Sharp.Tests
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("cover", Cover(CoverFactors, false));
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("cover-filler", Cover(CoverFactors, true));
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("parcels12", Parcels(12));
+            yield return new KeyValuePair<string, ConstrainedMesh2Input>("parcels30", Parcels(30));
+            yield return new KeyValuePair<string, ConstrainedMesh2Input>("cover-lockOnly", CoverLockOnly());
+            yield return new KeyValuePair<string, ConstrainedMesh2Input>("crossings300", Crossings(300, false));
+            yield return new KeyValuePair<string, ConstrainedMesh2Input>("crossings600lock", Crossings(600, true));
         }
     }
 }

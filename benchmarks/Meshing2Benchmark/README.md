@@ -646,3 +646,18 @@ What the filters are. `MergeNearPoints` takes the points in lexicographic (x, y)
 Worst case of the prefilter. Points whose x differ by less than the tolerance, but are not equal (a near-vertical road with noise in x, `--kinds column`: x within 0.3 tolerance, y 0.9 apart), make the x window as long as the input while the box never holds two points; an unbounded sweep takes n^2 / 2 steps (2 s at 20k points, 32 s at 80k). The sweep is therefore bounded by a budget of 16 n + 4096 steps, after which the merge runs as before: the cost is the two radix sorts (the insertion order sorts again afterwards, as before) plus at most 16 n steps, O(n) in every case, and the output is the hash path's. The `column` rows show that price: about 6 ms at 20k points (14 %) and within the noise at 80k.
 
 Not reached, and why. The step-0 estimate for `CoverSubsegment` was -2.2 s on `parcels` (all of the phase). A subsegment is skipped only when no source passes within the tube of both ends, and the cover test also walks the stars of both ends as a second chance for rounding in the traversal; neither can be proved empty without a spatial index, so the grid stays and is made cheap (dense cells, no hash probe, no `Source` copy per candidate). The remaining cost on `parcels` is the star walk (about 0.4 s at 400k) and about 12 candidates per call. On `crossings` (57k calls, 27 candidates each, about 50 long segments per cell) the candidates dominate and the dense array changes little; cells sized by the tube instead of `sqrt(m)` would cut them, but change which candidates are looked at, so they need their own proof.
+
+## M2 cover certificate: per-vertex near lists (2026-12-07, #2220 PR 3)
+
+Paired before (`master` `a997abbc`) vs after, same container and protocol as the filters above (warm-up, samples of at least 40 ms, 5 rounds alternating master/branch and branch/master, median of the five round medians with their range). The output is bit-identical (pinned hashes of `ConstrainedDelaunayMesh2FilterTests`, and `FiltersOff_And_HashGrid_GiveTheSameResult` against the scans). Design and proof: [CDT_M2_COVER_CERTIFICATE.md](../../docs/design/CDT_M2_COVER_CERTIFICATE.md).
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB | after MiB |
+|---|---:|---:|---:|---:|---:|
+| `crossings` 1,000 | 140.0 (135.7-202.6) | 125.3 (114.8-150.3) | 1.12x | 62.3 | 63.0 |
+| `crossings` 2,000 | 753.4 (669.0-815.8) | 648.6 (502.5-691.6) | 1.16x | 258.4 | 261.3 |
+| `crossings` 4,000 | 3 587 (3 300-3 804) | 2 794 (2 636-3 161) | 1.28x | 1 046.4 | 1 058.1 |
+| `parcels` 9,941 | 19.0 (18.2-27.8) | 17.7 (16.7-24.8) | 1.07x | 8.7 | 9.3 |
+| `parcels` 400,513 | 1 152 (1 041-1 268) | 1 045 (971-1 160) | 1.10x | 350.6 | 369.7 |
+| `coastline` 10k (no cover) | 10.6 (10.0-11.2) | 9.9 (9.7-14.0) | 1.07x (noise) | 4.3 | 4.3 |
+
+Why the gain is below the 29-40 % bound of the design note. The skip removes the scans of a subsegment, but the near lists are built once per vertex with the same grid query and star walk the scans did at each end: a vertex has 1.9 subsegments with a cover call on both inputs (`crossings` 600: 21,776 calls, 11,338 lists; `parcels` 30: 1,861 calls, 962 lists), not the 4 assumed, so the grid and star work halves, not vanishes. The per-call loop over the two lists costs about what the scans' candidates did on `parcels` (7.5 sources per vertex, 15 per call against 11.5 candidates per call) and little on `crossings` (1.9 per vertex against 20-27 candidates). Hence 12-28 % on `crossings` (the cover phase there is 29-31 %) and 7-10 % on `parcels` (its `BuildGrid`, about 100 ms at 400k, and the per-call loop remain). The memory rises by the per-vertex offsets and the pool (+0.7 to +19 MiB).
