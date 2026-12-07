@@ -135,9 +135,19 @@ namespace gs
             }
             for (int attempt = 0; attempt < lengths.Count; ++attempt) {
                 ++AttemptCount;
+                FillTriangles = new int[0];
+                FillVertices = new int[0];
                 int fill_result = fill_once(useLoop, lengths[attempt]);
                 if (fill_result == 0) {
-                    if (snapshot != null) { RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles); FillTriangles = new int[0]; FillVertices = new int[0]; }
+                    if (snapshot != null)
+                        RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
+                    if (savedNormals != null) {
+                        foreach (KeyValuePair<int, Vector3f> kv in savedNormals)
+                            if (Mesh.IsVertex(kv.Key))
+                                Mesh.SetVertexNormal(kv.Key, kv.Value);
+                    }
+                    FillTriangles = new int[0];
+                    FillVertices = new int[0];
                     return false;
                 }
                 if (fill_result < 0)
@@ -227,7 +237,8 @@ namespace gs
                 // an input vertex and must be recorded, and so must that triangle
                 bool complete = true;
                 HashSet<int> fill = new HashSet<int>(ours);
-                foreach (int tid in fillTriangles) if (mesh.IsTriangle(tid)) fill.Add(tid);
+                if (fillTriangles != null)
+                    foreach (int tid in fillTriangles) if (mesh.IsTriangle(tid)) fill.Add(tid);
                 foreach (int tid in fill) {
                     if (mesh.IsTriangle(tid) == false) continue;
                     Index3i t = mesh.GetTriangle(tid);
@@ -274,7 +285,9 @@ namespace gs
                     int[] edges = new int[loop.Edges.Length];
                     bool ok = edges.Length == n;
                     for (int i = 0; ok && i < n; ++i) {
-                        edges[i] = mesh.FindEdge(loop.Vertices[i], loop.Vertices[(i + 1) % n]);
+                        int va = loop.Vertices[i], vb = loop.Vertices[(i + 1) % n];
+                        if (mesh.IsVertex(va) == false || mesh.IsVertex(vb) == false) { ok = false; break; }
+                        edges[i] = mesh.FindEdge(va, vb);
                         ok = edges[i] != DMesh3.InvalidID;
                     }
                     if (ok) loop.Edges = edges;
@@ -288,8 +301,12 @@ namespace gs
         {
             DMesh3 mesh = loop.Mesh;
             Dictionary<int, Vector3f> saved = new Dictionary<int, Vector3f>();
-            List<int> ring = new List<int>(loop.Vertices);
-            foreach (int v in ring) saved[v] = mesh.GetVertexNormal(v);
+            List<int> ring = new List<int>(loop.Vertices.Length);
+            foreach (int v in loop.Vertices) {
+                if (mesh.IsVertex(v) == false) continue;
+                saved[v] = mesh.GetVertexNormal(v);
+                ring.Add(v);
+            }
             for (int k = 0; k < 4; ++k) {
                 List<int> next = new List<int>();
                 foreach (int v in ring)
@@ -304,6 +321,10 @@ namespace gs
         // 1: filled, 0: the initial fill failed, -1: filled, the hole had three vertices or fewer
         int fill_once(EdgeLoop useLoop, double targetEdgeLength)
         {
+            for (int i = 0; i < useLoop.Vertices.Length; ++i)
+                if (Mesh.IsVertex(useLoop.Vertices[i]) == false)
+                    return 0;
+
             // step 1: do stupid hole fill
             SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, useLoop);
             if (filler.Fill() == false)
@@ -325,7 +346,10 @@ namespace gs
                 extrude.ExtrudedPositionF = (v, n, vid) => {
                     return v + OffsetDistance * OffsetDirection;
                 };
-                if (!extrude.Extrude())
+                bool extruded = extrude.Extrude();
+                if (activeSnapshot != null && extrude.JoinTriangles != null)
+                    activeSnapshot.AddOurs(extrude.JoinTriangles);
+                if (!extruded)
                     return 0;
                 tris.Select(extrude.JoinTriangles);
             }
@@ -360,6 +384,8 @@ namespace gs
             }
 
             if (ConstrainToHoleInterior) {
+                if (SmoothSolveIterations <= 0)
+                    FillTriangles = tris.ToArray();
                 for (int k = 0; k < SmoothSolveIterations; ++k ) {
                     smooth_and_remesh_preserve(tris, k == SmoothSolveIterations-1, targetEdgeLength);
                     tris = new MeshFaceSelection(Mesh); tris.Select(FillTriangles);
@@ -395,11 +421,14 @@ namespace gs
         {
             DMesh3 mesh = loop.Mesh;
             double sum = 0;
+            int count = 0;
             foreach (int eid in loop.Edges) {
+                if (mesh.IsEdge(eid) == false) continue;
                 Index2i ev = mesh.GetEdgeV(eid);
                 sum += mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b));
+                ++count;
             }
-            return loop.Edges.Length == 0 ? 0 : sum / loop.Edges.Length;
+            return count == 0 ? 0 : sum / count;
         }
 
         /// <summary>
