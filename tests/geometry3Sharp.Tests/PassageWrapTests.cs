@@ -13,8 +13,25 @@ namespace geometry3Sharp.Tests
     /// signed distance of the block minus a capsule chain around the pin axis), and inputs that are not solids (a triangle soup, an open
     /// tube, random clutter with many pinches).
     /// </summary>
-    public class PassageWrapTests
+    public class PassageWrapTests : IClassFixture<PassageWrapTests.InvarianceFixture>
     {
+        // the untransformed angled-part wrap, computed once in the class fixture for the Similarity.All() rows (#1928)
+        public sealed class InvarianceFixture
+        {
+            public readonly DMesh3 Mesh;
+            public readonly List<Vector3d> Axis;
+            public readonly PassageWrap Baseline;
+            public InvarianceFixture()
+            {
+                Mesh = Part("angled");
+                Axis = PassageWrapTests.Axis("angled");
+                Baseline = Run(Mesh, Axis, 0.5 * BoreR);
+                Assert.Equal(PassageWrap.PassageStatus.Success, Baseline.Status);
+            }
+        }
+
+        readonly InvarianceFixture inv;
+        public PassageWrapTests(InvarianceFixture inv) { this.inv = inv; }
         const double H = 12, Margin = 4, BoreR = 3;
 
         internal static List<Vector3d> Axis(string part)
@@ -552,30 +569,29 @@ namespace geometry3Sharp.Tests
         }
 
         // invariance over Similarity.All(): the pin and the part in every frame; the 2^k scales give the same alpha, status and result
-        // scaled, bit for bit; the other frames the same status, the same fallback steps and a pass
-        [Fact]
-        public void Invariance_OverSimilarityAll()
+        // scaled, bit for bit; the other frames the same status, the same fallback steps and a pass (one row per frame, #1928)
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Invariance_OverSimilarityAll(string name)
         {
-            DMesh3 mesh = Part("angled");
-            List<Vector3d> axis = Axis("angled");
+            DMesh3 mesh = inv.Mesh;
+            List<Vector3d> axis = inv.Axis;
             double pin = 0.5 * BoreR;
-            PassageWrap w0 = Run(mesh, axis, pin);
-            Assert.Equal(PassageWrap.PassageStatus.Success, w0.Status);
-            foreach (Similarity s in Similarity.All()) {
-                DMesh3 m = Invariance.Transformed(mesh, s);
-                PassageWrap w = Run(m, axis.Select(p => s.Apply(p)).ToList(), s.ApplyLength(pin));
-                Assert.True(w.Status == PassageWrap.PassageStatus.Success, s.Name + " " + w.Status + w.Error);
-                Assert.Equal(0, w.FallbackSteps);
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
-                // (the frames that round the coordinates: the certified clearance is a lower bound within 1e-4 of the part's size, so alpha differs by that much)
-                Assert.True(Math.Abs(w.BoundAlpha / s.Scale - w0.BoundAlpha) <= 5e-3 * w0.BoundAlpha, $"{s.Name}: alpha {w.BoundAlpha / s.Scale} vs {w0.BoundAlpha}");
-                if (s.IsExact) {
-                    Assert.Equal(w0.BoundAlpha * s.Scale, w.BoundAlpha);
-                    Assert.Equal(w0.PinResults[0].InputClearance * s.Scale, w.PinResults[0].InputClearance);
-                    Assert.Equal(w0.PinResults[0].ClearanceLow * s.Scale, w.PinResults[0].ClearanceLow);
-                    Assert.Equal(w0.Result.TriangleCount, w.Result.TriangleCount);
-                    Assert.True(w0.Result.VertexIndices().All(v => w.Result.GetVertex(v) == s.Apply(w0.Result.GetVertex(v))), s.Name);
-                }
+            PassageWrap w0 = inv.Baseline;
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = Invariance.Transformed(mesh, s);
+            PassageWrap w = Run(m, axis.Select(p => s.Apply(p)).ToList(), s.ApplyLength(pin));
+            Assert.True(w.Status == PassageWrap.PassageStatus.Success, s.Name + " " + w.Status + w.Error);
+            Assert.Equal(0, w.FallbackSteps);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result));
+            // (the frames that round the coordinates: the certified clearance is a lower bound within 1e-4 of the part's size, so alpha differs by that much)
+            Assert.True(Math.Abs(w.BoundAlpha / s.Scale - w0.BoundAlpha) <= 5e-3 * w0.BoundAlpha, $"{s.Name}: alpha {w.BoundAlpha / s.Scale} vs {w0.BoundAlpha}");
+            if (s.IsExact) {
+                Assert.Equal(w0.BoundAlpha * s.Scale, w.BoundAlpha);
+                Assert.Equal(w0.PinResults[0].InputClearance * s.Scale, w.PinResults[0].InputClearance);
+                Assert.Equal(w0.PinResults[0].ClearanceLow * s.Scale, w.PinResults[0].ClearanceLow);
+                Assert.Equal(w0.Result.TriangleCount, w.Result.TriangleCount);
+                Assert.True(w0.Result.VertexIndices().All(v => w.Result.GetVertex(v) == s.Apply(w0.Result.GetVertex(v))), s.Name);
             }
         }
 

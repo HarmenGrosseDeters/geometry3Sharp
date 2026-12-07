@@ -29,7 +29,11 @@ namespace g3
         float _alpha;
         public float Alpha {
             get { return _alpha; }
-            set { _alpha = MathUtil.Clamp(value, 0.0f, 1.0f); }
+            set {
+                if (float.IsNaN(value))
+                    throw new ArgumentException("InPlaceIterativeCurveSmooth.Alpha: value must not be NaN", nameof(value));
+                _alpha = MathUtil.Clamp(value, 0.0f, 1.0f);
+            }
         }
 
         public InPlaceIterativeCurveSmooth()

@@ -91,6 +91,7 @@ static class Program
             case "synth": return Synthetic.Write(args[1]);
             case "simplify-ab": return SimplifyAB.Run(args.Skip(1).ToArray());
             case "volume-ab": return VolumeAB.Run(args.Skip(1).ToArray());
+            case "rounding-ab": return RoundingAB.Run(args.Skip(1).ToArray());
             case "nesting-cost": return NestingCost.Run(args.Skip(1).ToArray());
             case "knot": return Knot.Run(args.Skip(1).ToArray());
             case "run": return Run(args[1], args[2], args[3], args[4]);

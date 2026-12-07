@@ -54,6 +54,12 @@ overlaid coplanar fans linear and the union of the 2 ulp pair at ring 481 20 tim
 centre). Upper bound for a linear pair stage (stacks by spatial query, no clipping and recording of the pairs that cannot cut anything): about 0.9 s of the 1.4 s at ring
 481 and 3.9 s of the 5.3 s at ring 961 (probe that clips only neighbouring wedges, results invalid; benchmarks/CoplanarRegionClipping). Not built. Stage 4: the owner decides the default.
 
+**Rounding (2026-12-07):** with the other phases linear (master eb580f25), rounding was the only quadratic phase of the #1630 union
+(1,450 ms of 1,959 ms at n = 1,920): every rim collapse re-tested the removed cap wedge against all n wedges, whose boxes all
+contain the hub. Lever O2 (#2372): the removed side's intersections come from maintained partner lists, with identical output and
+pair-test budget (rounding at n = 1,920: 901 to 587 ms min, against master). Next: O3, the added side via a star index, with the
+budget accounting (b) as one options note for the owner.
+
 #### The result does not depend on the order of the input (#1464, merged 2026-11-24)
 
 **Decided 2026-11-23 (owner): option A with A2 and D** of
