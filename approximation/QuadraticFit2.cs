@@ -111,6 +111,12 @@ namespace g3
 		// function returns C = (C'[0]/C'[3],C'[1]/C'[3],C'[2]/C'[3]), so the fitted
 		// circle is C[0]+C[1]*X+C[2]*Y+X^2+Y^2.  The center is (xc,yc) =
 		// -0.5*(C[1],C[2]) and the radius is r = sqrt(xc*xc+yc*yc-C[0]).
+		/// <summary>
+		/// Fit a 2D circle to <paramref name="points"/> in the algebraic least-squares sense, returning the nonnegative
+		/// smallest eigenvalue (0 for an exact fit). On failure (e.g., collinear or degenerate points producing a
+		/// non-finite center or radius), sets <paramref name="circle"/> to <c>new Circle2d(Vector2d.Zero, 0)</c> and
+		/// returns <see cref="double.MaxValue"/>.
+		/// </summary>
 		public static double FitCircle2(Vector2d[] points, out Circle2d circle )
 		{
 			DenseMatrix A = new DenseMatrix(4, 4);

@@ -60,8 +60,8 @@ namespace g3
 			if (DistanceSquared >= 0)
 				return DistanceSquared;
 
-			bool deg0 = (segment0.Extent == 0 || segment0.Direction.LengthSquared == 0);
-			bool deg1 = (segment1.Extent == 0 || segment1.Direction.LengthSquared == 0);
+			bool deg0 = (segment0.Direction.LengthSquared == 0);
+			bool deg1 = (segment1.Direction.LengthSquared == 0);
 			if (deg0) {
 				double t1;
 				DistanceSquared = segment1.DistanceSquared(segment0.Center, out t1);
@@ -300,18 +300,24 @@ namespace g3
                 // ensure symmetry of the function.  That is, dist(seg0,seg1) and
                 // dist(seg1,seg0) should produce the same number.
                 double e0pe1 = segment0.Extent + segment1.Extent;
-                double sign = (a01 > (double)0 ? (double) - 1 : (double)1);
-                double b0Avr = ((double)0.5) * (b0 - sign * b1);
-                double lambda = -b0Avr;
-                if (lambda < -e0pe1) {
-                    lambda = -e0pe1;
-                } else if (lambda > e0pe1) {
-                    lambda = e0pe1;
-                }
+                if (e0pe1 == 0) {
+                    s0 = (double)0;
+                    s1 = (double)0;
+                    sqrDist = c;
+                } else {
+                    double sign = (a01 > (double)0 ? (double) - 1 : (double)1);
+                    double b0Avr = ((double)0.5) * (b0 - sign * b1);
+                    double lambda = -b0Avr;
+                    if (lambda < -e0pe1) {
+                        lambda = -e0pe1;
+                    } else if (lambda > e0pe1) {
+                        lambda = e0pe1;
+                    }
 
-                s1 = -sign * lambda * segment1.Extent / e0pe1;
-                s0 = lambda + sign * s1;
-                sqrDist = lambda * (lambda + ((double)2) * b0Avr) + c;
+                    s1 = -sign * lambda * segment1.Extent / e0pe1;
+                    s0 = lambda + sign * s1;
+                    sqrDist = lambda * (lambda + ((double)2) * b0Avr) + c;
+                }
             }
 
             // Account for numerical round-off errors.

@@ -185,6 +185,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, loops.Count);
             foreach (int v in sphere.VertexIndices())
                 Assert.True(sphere.GetVertex(v).IsFinite);
+
+            // 4. Two-component closed mesh (large sphere + small sphere): exercises the fallback probe path
+            //    (readonly single-component check returns false). Trimming the smaller sphere leaves the larger
+            //    closed sphere as LargestByCount (0 loops) -> returns false leaving both spheres bit-identical.
+            DMesh3 twoSpheres = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 10 }.Generate().MakeDMesh();
+            DMesh3 smallSphere = new Sphere3Generator_NormalizedCube { Radius = 0.5, EdgeVertices = 4 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(smallSphere, new Vector3d(5, 0, 0));
+            MeshEditor.Append(twoSpheres, smallSphere);
+            DMesh3 twoSnap = new DMesh3(twoSpheres);
+            var smallLoopPts = new List<Vector3d>();
+            double sy0 = 0.25, sring = Math.Sqrt(0.25 - sy0 * sy0);
+            for (int k = 0; k < 16; ++k) {
+                double a = k * MathUtil.TwoPI / 16;
+                smallLoopPts.Add(new Vector3d(5.0 + sring * Math.Cos(a), sy0, sring * Math.Sin(a)));
+            }
+            var smallTrim = new MeshTrimLoop(twoSpheres, new DCurve3(smallLoopPts, true), new Vector3d(5.0, 0.5, 0));
+            Assert.False(smallTrim.Trim());
+            Assert.Equal("", Invariance.Difference(twoSnap, twoSpheres));
+            Assert.Equal(twoSnap.TriangleCount, twoSpheres.TriangleCount);
         }
 
         [Theory]

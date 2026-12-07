@@ -61,6 +61,7 @@ namespace g3
 			Vector2d dir = Vector2d.Zero;
 
 			// edge axes below point outwards for CCW triangles, flip them for CW triangles
+			// Note: area2 underflows to 0 below ~2^-540 (a 2^k invariance limit at extreme scale only).
 			double area2_0 = (triangle0.V1 - triangle0.V0).DotPerp(triangle0.V2 - triangle0.V0);
 			double area2_1 = (triangle1.V1 - triangle1.V0).DotPerp(triangle1.V2 - triangle1.V0);
 			double orient0 = (area2_0 < 0) ? -1 : 1;

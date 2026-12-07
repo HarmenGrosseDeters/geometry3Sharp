@@ -78,6 +78,13 @@ namespace g3
 		}
 
 
+        /// <summary>
+        /// Remove the triangles enclosed by <see cref="TrimLine"/> and remesh the resulting boundary loop to conform to it.
+        /// On closed, bowtie-free single-component meshes whose cut forms a single simple loop, a read-only pass verifies the
+        /// cut and extracts the loop before modifying <see cref="Mesh"/> (no copy). On open or more complex inputs, the cut
+        /// runs twice (first on a copy to confirm a single valid boundary loop, then on <see cref="Mesh"/>) so failed calls
+        /// leave <see cref="Mesh"/> unchanged.
+        /// </summary>
 		public virtual bool Trim()
 		{
             if ( Spatial == null ) {
@@ -94,41 +101,50 @@ namespace g3
             MeshFaceSelection selection = loop.ToSelection();
             selection.LocalOptimize(true, true);
 
-            if (can_extract_single_trim_loop(selection) == false)
+            if (selection.Count >= Mesh.TriangleCount)
                 return false;
 
-            MeshEditor editor = new MeshEditor(Mesh);
-            editor.RemoveTriangles(selection, true);
+            int[] loopVerts;
+            int[] loopEdges;
+            if (try_verify_single_trim_loop_readonly(selection, out loopVerts, out loopEdges)) {
+                MeshEditor editor = new MeshEditor(Mesh);
+                editor.RemoveTriangles(selection, true);
+            } else {
+                if (can_extract_single_trim_loop(selection) == false)
+                    return false;
 
-            MeshConnectedComponents components = new MeshConnectedComponents(Mesh);
-            components.FindConnectedT();
-            if ( components.Count > 1 ) {
-                int keep = components.LargestByCount;
-                for ( int i = 0; i < components.Count; ++i ) {
-                    if ( i != keep )
-                        editor.RemoveTriangles(components[i].Indices, true);
+                MeshEditor editor = new MeshEditor(Mesh);
+                editor.RemoveTriangles(selection, true);
+
+                MeshConnectedComponents components = new MeshConnectedComponents(Mesh);
+                components.FindConnectedT();
+                if ( components.Count > 1 ) {
+                    int keep = components.LargestByCount;
+                    for ( int i = 0; i < components.Count; ++i ) {
+                        if ( i != keep )
+                            editor.RemoveTriangles(components[i].Indices, true);
+                    }
                 }
+                editor.RemoveAllBowtieVertices(true);
+
+                MeshBoundaryLoops loops = new MeshBoundaryLoops(Mesh);
+                bool loopsOK = false;
+                try {
+                    loopsOK = loops.Compute();
+                } catch (Exception) {
+                    return false;
+                }
+                if (!loopsOK)
+                    return false;
+
+                // [TODO] to support trimming mesh w/ existing holes, we need to figure out which
+                // loop we created in RemoveTriangles above!
+                if (loops.Count != 1)
+                    return false;
+
+                loopVerts = loops[0].Vertices;
+                loopEdges = loops[0].Edges;
             }
-            editor.RemoveAllBowtieVertices(true);
-
-            MeshBoundaryLoops loops = new MeshBoundaryLoops(Mesh);
-            bool loopsOK = false;
-            try {
-                loopsOK = loops.Compute();
-            } catch (Exception) {
-                return false;
-            }
-            if (!loopsOK)
-                return false;
-
-
-            // [TODO] to support trimming mesh w/ existing holes, we need to figure out which
-            // loop we created in RemoveTriangles above!
-            if (loops.Count != 1)
-                return false;
-
-
-            int[] loopVerts = loops[0].Vertices;
 
             MeshFaceSelection borderTris = new MeshFaceSelection(Mesh);
             borderTris.SelectVertexOneRings(loopVerts);
@@ -140,7 +156,7 @@ namespace g3
             double target_len = TargetEdgeLength;
             if (target_len <= 0) {
                 double mine, maxe, avge;
-                MeshQueries.EdgeLengthStatsFromEdges(Mesh, loops[0].Edges, out mine, out maxe, out avge);
+                MeshQueries.EdgeLengthStatsFromEdges(Mesh, loopEdges, out mine, out maxe, out avge);
                 target_len = avge;
             }
 
@@ -166,6 +182,125 @@ namespace g3
             return true;
 
         } // Trim()
+
+        bool try_verify_single_trim_loop_readonly(MeshFaceSelection selection, out int[] loopVerts, out int[] loopEdges)
+        {
+            loopVerts = null;
+            loopEdges = null;
+
+            int selCount = selection.Count;
+            int triCount = Mesh.TriangleCount;
+            if (selCount <= 0 || selCount >= triCount)
+                return false;
+            if (Mesh.IsClosed() == false)
+                return false;
+            foreach (int vid in Mesh.VertexIndices()) {
+                if (Mesh.IsBowtieVertex(vid))
+                    return false;
+            }
+
+            int maxTid = Mesh.MaxTriangleID;
+            bool[] inSelection = new bool[maxTid];
+            foreach (int tid in selection)
+                inSelection[tid] = true;
+
+            Dictionary<int, int> nextV = new Dictionary<int, int>();
+            Dictionary<int, int> nextE = new Dictionary<int, int>();
+            Dictionary<int, int> inDeg = new Dictionary<int, int>();
+            int seedKeptTri = DMesh3.InvalidID;
+            int minFrontierEid = int.MaxValue;
+            int startV = DMesh3.InvalidID;
+
+            foreach (int tid in selection) {
+                Index3i te = Mesh.GetTriEdges(tid);
+                for (int j = 0; j < 3; ++j) {
+                    int eid = te[j];
+                    Index2i et = Mesh.GetEdgeT(eid);
+                    int other = (et.a == tid) ? et.b : et.a;
+                    if (other == DMesh3.InvalidID || inSelection[other])
+                        continue;
+
+                    if (seedKeptTri == DMesh3.InvalidID)
+                        seedKeptTri = other;
+
+                    Index2i ev = Mesh.GetEdgeV(eid);
+                    Index3i ot = Mesh.GetTriangle(other);
+                    int va, vb;
+                    if ((ot.a == ev.a && ot.b == ev.b) || (ot.b == ev.a && ot.c == ev.b) || (ot.c == ev.a && ot.a == ev.b)) {
+                        va = ev.a; vb = ev.b;
+                    } else {
+                        va = ev.b; vb = ev.a;
+                    }
+
+                    if (nextV.ContainsKey(va))
+                        return false;
+                    nextV[va] = vb;
+                    nextE[va] = eid;
+                    inDeg[vb] = inDeg.TryGetValue(vb, out int deg) ? deg + 1 : 1;
+                    if (inDeg[vb] > 1)
+                        return false;
+                    if (eid < minFrontierEid) {
+                        minFrontierEid = eid;
+                        startV = va;
+                    }
+                }
+            }
+
+            int nFrontier = nextV.Count;
+            if (nFrontier < 3 || inDeg.Count != nFrontier)
+                return false;
+
+            int[] verts = new int[nFrontier];
+            int[] edges = new int[nFrontier];
+            int cur = startV;
+            int steps = 0;
+            do {
+                if (!nextV.TryGetValue(cur, out int nxt))
+                    return false;
+                if (steps < nFrontier) {
+                    verts[steps] = cur;
+                    edges[steps] = nextE[cur];
+                }
+                cur = nxt;
+                steps++;
+            } while (cur != startV && steps <= nFrontier);
+            if (cur != startV || steps != nFrontier)
+                return false;
+
+            int keptCount = triCount - selCount;
+            bool[] visited = new bool[maxTid];
+            int[] stack = new int[keptCount];
+            int top = 0;
+            visited[seedKeptTri] = true;
+            stack[top++] = seedKeptTri;
+            int visitedCount = 1;
+            while (top > 0) {
+                int t = stack[--top];
+                Index3i nbrs = Mesh.GetTriNeighbourTris(t);
+                int a = nbrs.a, b = nbrs.b, c = nbrs.c;
+                if (a != DMesh3.InvalidID && !visited[a] && !inSelection[a]) {
+                    visited[a] = true;
+                    stack[top++] = a;
+                    visitedCount++;
+                }
+                if (b != DMesh3.InvalidID && !visited[b] && !inSelection[b]) {
+                    visited[b] = true;
+                    stack[top++] = b;
+                    visitedCount++;
+                }
+                if (c != DMesh3.InvalidID && !visited[c] && !inSelection[c]) {
+                    visited[c] = true;
+                    stack[top++] = c;
+                    visitedCount++;
+                }
+            }
+            if (visitedCount != keptCount)
+                return false;
+
+            loopVerts = verts;
+            loopEdges = edges;
+            return true;
+        }
 
         bool can_extract_single_trim_loop(MeshFaceSelection selection)
         {

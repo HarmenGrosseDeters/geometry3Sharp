@@ -105,5 +105,65 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ValidationStatus.NotAVertex,
                 MeshValidation.IsBoundaryLoop(mesh, new EdgeLoop(mesh, new[] { -1, 0, 1 }, new int[3], false)));
         }
+
+        [Fact]
+        public void BowtieLoopsFromMeshBoundaryLoops_PassValidationAndDownstreamValidators()
+        {
+            // Verify that every loop emitted by MeshBoundaryLoops on bowtie meshes (2-wing bowtie, 3-wing bowtie,
+            // and interleaved 2-bowtie) is simple and keeps ValidationStatus.Ok in MeshValidation and its callers.
+            // 1. 2-wing bowtie: two triangles sharing vertex 0.
+            var bow2 = new DMesh3();
+            bow2.AppendVertex(new Vector3d(0, 0, 0));
+            bow2.AppendVertex(new Vector3d(1, 0, 0));
+            bow2.AppendVertex(new Vector3d(0, 1, 0));
+            bow2.AppendVertex(new Vector3d(-1, 0, 0));
+            bow2.AppendVertex(new Vector3d(0, -1, 0));
+            bow2.AppendTriangle(0, 1, 2);
+            bow2.AppendTriangle(0, 3, 4);
+            Assert.True(bow2.IsBowtieVertex(0));
+
+            // 2. 3-wing bowtie: three triangles sharing vertex 0.
+            var bow3 = new DMesh3(bow2);
+            int v5 = bow3.AppendVertex(new Vector3d(1, -1, 0));
+            int v6 = bow3.AppendVertex(new Vector3d(2, -0.5, 0));
+            bow3.AppendTriangle(0, v5, v6);
+            Assert.True(bow3.IsBowtieVertex(0));
+
+            // 3. Two-bowtie mesh: two disjoint triangle strips pinched at vertices 0 and 1 without sharing an edge.
+            var twoPinch = new DMesh3();
+            twoPinch.AppendVertex(new Vector3d(0, 0, 0));   // 0 (bowtie)
+            twoPinch.AppendVertex(new Vector3d(2, 0, 0));   // 1 (bowtie)
+            twoPinch.AppendVertex(new Vector3d(1, 1, 0));   // 2
+            twoPinch.AppendVertex(new Vector3d(1, 2, 0));   // 3
+            twoPinch.AppendVertex(new Vector3d(1, -1, 0));  // 4
+            twoPinch.AppendVertex(new Vector3d(1, -2, 0));  // 5
+            twoPinch.AppendTriangle(0, 2, 3);
+            twoPinch.AppendTriangle(2, 1, 3);
+            twoPinch.AppendTriangle(0, 5, 4);
+            twoPinch.AppendTriangle(4, 5, 1);
+            Assert.True(twoPinch.IsBowtieVertex(0));
+            Assert.True(twoPinch.IsBowtieVertex(1));
+
+            foreach (var (m, expectedLoops) in new[] { (bow2, 2), (bow3, 3), (twoPinch, 2) }) {
+                foreach (bool filtered in new[] { false, true }) {
+                    var bdry = filtered
+                        ? new MeshBoundaryLoops(m, false) { EdgeFilterF = _ => true }
+                        : new MeshBoundaryLoops(m, false);
+                    Assert.True(bdry.Compute());
+                    Assert.Equal(expectedLoops, bdry.Count);
+                    Assert.All(bdry.Loops, l => Assert.Contains(l.Vertices, v => m.IsBowtieVertex(v)));
+                    if (filtered)
+                        Assert.True(bdry.Loops.Any(l => l.BowtieVertices != null && l.BowtieVertices.Length > 0));
+                    foreach (EdgeLoop loop in bdry.Loops) {
+                        Assert.Equal(ValidationStatus.Ok, MeshValidation.IsBoundaryLoop(m, loop));
+                        Assert.Equal(ValidationStatus.Ok, MeshValidation.IsEdgeLoop(m, loop));
+                        Assert.Equal(ValidationStatus.Ok, new SimpleHoleFiller(m, loop).Validate());
+                        Assert.Equal(ValidationStatus.Ok, new MeshExtrudeLoop(m, loop).Validate());
+                        Assert.Equal(ValidationStatus.Ok, new MeshLoopClosure(m, loop).Validate());
+                        Assert.Equal(ValidationStatus.Ok, new MeshLoopSmooth(m, loop).Validate());
+                    }
+                }
+            }
+        }
     }
 }
