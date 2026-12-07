@@ -782,15 +782,16 @@ PI_LO = Fraction(314159265358979323846264338327950288, 10**35)      # below pi
 
 
 @entry('RC-1 ExactPoint3.ApproxVector3d / AddPoint', 'math/ExactPoint3.cs',
-       ['double x = (double)X / w, y = (double)Y / w, z = (double)Z / w;',
+       ['double x = ToDoubleNearest(X) / w, y = ToDoubleNearest(Y) / w, z = ToDoubleNearest(Z) / w;',
         'static bool is_safe(double v) { return double.IsInfinity(v) == false && double.IsNaN(v) == false && Math.Abs(v) > 1e-290; }'],
-       '|x^ - X / W| for x^ = fl((double)X / (double)W)',
-       '(double)BigInteger is within one ulp of the integer (truncated on .NET, as FixedArith.ToDouble states and the '
-       'tests of FixedPoint3 check); the quotient normal (checked: is_safe)', 'relative error below 4 * 2^-52')
+       '|x^ - X / W| for x^ = fl(ToDoubleNearest(X) / ToDoubleNearest(W))',
+       'ToDoubleNearest rounds the integer to nearest (#2261, the same on every runtime): within u of it, relative; '
+       'the quotient normal (checked: is_safe)', 'relative error below 4 * 2^-52')
 def approx_vector(c, r):
-    # X in X^ [1 - 2u, 1 + 2u] whichever way the conversion rounds within an ulp; W alike; the quotient (1 +- u')
-    lo = (1 - 2 * U) / (1 + 2 * U) / (1 + UR)       # the exact x over the computed one, least
-    hi = (1 + 2 * U) / (1 - 2 * U) / (1 - UR)
+    # X in X^ [1 - u, 1 + u] (one rounding to nearest, #2261; before, the runtime cast truncated on .NET 10 and the model
+    # charged 2u); W alike; the quotient (1 +- u')
+    lo = (1 - U) / (1 + U) / (1 + UR)       # the exact x over the computed one, least
+    hi = (1 + U) / (1 - U) / (1 - UR)
     rel = max(1 - lo, hi - 1)
     r.add('relative error', Verdict(rel <= 8 * U, 8 * U / rel, 'at most %.3f * 2^-52 of the computed value' % float(rel / (2 * U))))
 

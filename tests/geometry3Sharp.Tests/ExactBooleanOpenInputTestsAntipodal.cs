@@ -18,8 +18,8 @@ namespace geometry3Sharp.Tests
     {
         // Edge vertices of the spheres of the three tests with the most terms in antipodal_front_winding (SameResultAsFastWinding,
         // TwoOpenSpheres_Similarities, DuplicatesAndFans: 42 of the 51 million terms of this class at 20). The terms grow with
-        // the pieces times the boundary segments, about the cube of the resolution, and under Stryker's coverage capture the class
-        // took 94 minutes (tests/mutation/README.md, "Coverage pass"); at 8 these tests have 14 to 17 times fewer terms and the
+        // the pieces times the boundary segments, about the cube of the resolution, and the class was slow (it took 94 minutes
+        // under a mutation tool's coverage capture); at 8 these tests have 14 to 17 times fewer terms and the
         // same assertions, rim differences of the two open spheres included. 8 is a working point, not a monotone parameter: at 10
         // the three "two open spheres" rows of SameResultAsFastWinding fail "no differing triangle checked", the check that the
         // comparison is not blind (at that resolution the fast winding numbers happen not to err near the rims, so there is no

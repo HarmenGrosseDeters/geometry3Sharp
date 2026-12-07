@@ -179,8 +179,7 @@ the inputs, the bound, the pieces (each C1 condition on its own) and the result 
 vertex moved, a two-sided sheet, a moved exact vertex): all caught. C2 has its own: every split source triangle of four
 cases put back unsplit (the arrangement's classic fault, a missed intersection: C1 still holds, only C2 sees it), a sheet
 through the middle of a result, and a folded coplanar piece. No false alarm: every case above, the campaigns and the
-Nightly corpus certify. The checker itself is a test file, so Stryker does
-not mutate it; `tools/certificate_hand_mutants.py` switches off or reverses each condition and sign of the checker and makes each
+Nightly corpus certify. The checker itself is a test file; `tools/certificate_hand_mutants.py` switches off or reverses each condition and sign of the checker and makes each
 floating-point filter decide wrongly or too early (72 mutants, 2026-11-25, about 75 minutes), and `BooleanCertificateTests` kills
 every one (the script holds 106 mutants since 2026-11-27: those for the cost work of C2, #1632, the edge forms, the groups of equal pieces, the order of the parallel loops, and 17 for the union cover of C5, #1631, the gap bounds, the clipping, the difference, the leftover polygons; a mutant that hangs or aborts the test host counts as killed); 21 equivalent mutants are listed with their reasons (`--equivalent` checks that they pass;
 [CERTIFICATE_HARDENING_2026-11.md](../research/CERTIFICATE_HARDENING_2026-11.md)). Cost (warm, two spheres, 696 pieces): the boolean 4 ms, C1 19 ms, C3 + C4 10 ms,
@@ -316,8 +315,7 @@ not depend on the implementer's own tests. Order of priority:
    distances, touching, nearly touching, overlapping, flipped / duplicated / dropped faces, jitter; properties: Apply()
    true implies clean by `NotCleanReason`, no defect the input lacks, displacement <= MaxDrift, 2^k scale invariance
    bit for bit, determinism, parallel = serial, reuse; findings in `RepairCampaignFindings`). Campaign classes carry
-   `[Trait("Category", "Campaign")]` and have "Campaign" in their name; the Stryker `test-case-filter` terms are name
-   parts and must not select them (`CampaignConventionTests` checks it). CI runs the default sample counts; a large
+   `[Trait("Category", "Campaign")]` and have "Campaign" in their name (`CampaignConventionTests` checks it). CI runs the default sample counts; a large
    local campaign: `G3_PROPERTY_SAMPLES=2000 dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter
    "Category=Campaign"` (add `G3_PROPERTY_ALL=1` to list every failing seed instead of stopping at the first,
    `G3_CAMPAIGN_DEFAULTS=1` for the default solidify / wrap resolution).
@@ -366,7 +364,7 @@ not depend on the implementer's own tests. Order of priority:
 | FsCheck | Shrinking of counterexamples | A dependency, F# runtime on net48 | Optional, for the predicates only; seeded theories are enough elsewhere |
 | Differential tests against exact results | High for `math/`, filters | Low | Done for the predicates (#137); boolean identities done since (`ExactBooleanMetamorphicTests`, [BOOLEAN_PROPERTY_TESTS.md](../design/BOOLEAN_PROPERTY_TESTS.md)) |
 | Fuzzing | High for readers / CLI (4 security fixes) | Low in-suite, high coverage-guided | Seeded in-suite fuzzing: done for the readers (#127); coverage-guided for readers and mesh operations since (2.5) |
-| Stryker.NET mutation tests | High for exact arithmetic | Long runs (scheduled) | Scheduled workflow for `math/Exact*`, `AdaptivePredicates.cs` and the exact mesh pipeline (sharded) |
+| Stryker.NET mutation tests | High for exact arithmetic | Long runs | Retired 2026-12-07 (no defect found, maintenance cost); the hand-mutant rule of the review stays |
 | Coverage in CI | Medium (shows gaps) | Low | Changed executable lines: 100%; no whole-library threshold |
 | Determinism tests | High: found three bugs at once | Low | Done; required for parallel paths |
 | Regression corpus in CI | High for the pipelines | Medium | Done for the defect cases (`RegressionCorpusTests`, 2.7); cube grid and terrain open |

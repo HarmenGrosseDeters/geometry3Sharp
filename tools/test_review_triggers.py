@@ -156,7 +156,7 @@ class RealChecklist(unittest.TestCase):
 
     def test_gate_file_matches_the_gate_class(self):
         self.assertIn("13", self.hits(diff(".github/workflows/ci.yml", "x")))
-        self.assertIn("13", self.hits(diff("tests/mutation/stryker-mesh-fixed.json", "x")))
+        self.assertIn("13", self.hits(diff("BannedSymbols.txt", "x")))
         self.assertNotIn("13", self.hits(diff("mesh_ops/A.cs", "x")))
         self.assertNotIn("13", self.hits(diff("docs/guides/meshing-2d-and-tet.md", "x")))
 

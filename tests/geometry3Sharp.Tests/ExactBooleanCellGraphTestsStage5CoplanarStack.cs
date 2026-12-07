@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 5 Commit 3 coplanar_stack tests matching stryker-mesh-boolean-2's ExactBooleanCellGraphTests filter.
+    /// Stage 5 Commit 3 coplanar_stack tests tests.
     /// Exercises active-plane coplanar_stack point location (certified TrapMap + non-embedded grid tree +
     /// legacy src.Coplanar + ascending deduplicated merge_sort_ints + CoplanarBoxFilter true/false).
     /// </summary>
