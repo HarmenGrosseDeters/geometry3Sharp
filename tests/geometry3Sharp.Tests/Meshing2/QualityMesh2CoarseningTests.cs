@@ -627,24 +627,39 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, QualityMesh2.Refiner.CoarseningRoundsRunForTests);
         }
 
+        // the unit-scale idle-rule run, once for the rows below (the rounds are read on the thread that ran it: the counter is thread-static)
+        static readonly Lazy<(ConstrainedTriangulation2Result Result, int Rounds)> IdleBaseline = new Lazy<(ConstrainedTriangulation2Result, int)>(() => {
+            var r = AreaMesher(1).Compute(AreaSquare(1));
+            return (r, QualityMesh2.Refiner.CoarseningRoundsRunForTests);
+        });
+
         /// <summary>
-        /// The idle rule counts in integers: under 2^k (also 2^-500 and 2^200) the same rounds and the scaled mesh bit for bit; reuse;
-        /// parallel = serial
+        /// The idle rule counts in integers: under 2^k (also 2^-500 and 2^200) the same rounds and the scaled mesh bit for bit
+        /// (one row per scale, #1928)
         /// </summary>
-        [Fact]
-        public void Coarsening_IdleRule_ScaleInvariance_Reuse_AndParallelDeterminism()
+        [Theory]
+        [InlineData(-500)]
+        [InlineData(-3)]
+        [InlineData(7)]
+        [InlineData(200)]
+        public void Coarsening_IdleRule_ScaleInvariance(int k)
         {
+            var (baseline, rounds) = IdleBaseline.Value;
+            double s2 = Math.Pow(2, k);
+            var res = AreaMesher(s2).Compute(AreaSquare(s2));
+            Assert.Equal(rounds, QualityMesh2.Refiner.CoarseningRoundsRunForTests);
+            Assert.Equal(baseline.Mesh.Triangles.Count, res.Mesh.Triangles.Count);
+            for (int i = 0; i < baseline.Mesh.Vertices.Count; ++i) Assert.Equal(baseline.Mesh.Vertices[i] * s2, res.Mesh.Vertices[i]);
+            for (int i = 0; i < baseline.Mesh.Triangles.Count; ++i) Assert.Equal(baseline.Mesh.Triangles[i], res.Mesh.Triangles[i]);
+        }
+
+        /// <summary> The idle rule: reuse of the instance and parallel = serial </summary>
+        [Fact]
+        public void Coarsening_IdleRule_Reuse_AndParallelDeterminism()
+        {
+            var baseline = IdleBaseline.Value.Result;
             var mesher = AreaMesher(1);
-            var baseline = mesher.Compute(AreaSquare(1));
-            int rounds = QualityMesh2.Refiner.CoarseningRoundsRunForTests;
-            foreach (int k in new[] { -500, -3, 7, 200 }) {
-                double s2 = Math.Pow(2, k);
-                var res = AreaMesher(s2).Compute(AreaSquare(s2));
-                Assert.Equal(rounds, QualityMesh2.Refiner.CoarseningRoundsRunForTests);
-                Assert.Equal(baseline.Mesh.Triangles.Count, res.Mesh.Triangles.Count);
-                for (int i = 0; i < baseline.Mesh.Vertices.Count; ++i) Assert.Equal(baseline.Mesh.Vertices[i] * s2, res.Mesh.Vertices[i]);
-                for (int i = 0; i < baseline.Mesh.Triangles.Count; ++i) Assert.Equal(baseline.Mesh.Triangles[i], res.Mesh.Triangles[i]);
-            }
+            Assert.True(SameMesh(baseline.Mesh, mesher.Compute(AreaSquare(1)).Mesh), "the first run of the instance differs from the baseline");
             Assert.True(SameMesh(baseline.Mesh, mesher.Compute(AreaSquare(1)).Mesh), "reuse of the instance changed the result");
             var results = new ConstrainedMesh2[2];
             Parallel.For(0, results.Length, i => results[i] = AreaMesher(1).Compute(AreaSquare(1)).Mesh);

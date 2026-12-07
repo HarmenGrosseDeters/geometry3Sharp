@@ -87,8 +87,9 @@ namespace geometry3Sharp.Tests
                 }
                 case "sheet": return Open(Defects.Sphere(Vector3d.Zero, 1, 12), c => c.z > 0.1);
                 case "neck": {
-                    DMesh3 shell = Open(Defects.Sphere(Vector3d.Zero, 1, 12), c => c.z > 0.93);
-                    MeshEditor.Append(shell, Defects.Sphere(Vector3d.Zero, 0.6, 12));
+                    // (8 edge vertices, not 12: the row took 5.7 s in the full run, #1928; only Reduces_TowardTheInputsCount_GuaranteesKept reads it)
+                    DMesh3 shell = Open(Defects.Sphere(Vector3d.Zero, 1, 8), c => c.z > 0.93);
+                    MeshEditor.Append(shell, Defects.Sphere(Vector3d.Zero, 0.6, 8));
                     return shell;
                 }
                 default: return MeshRobustRepairTests.ThinPlates(6);
