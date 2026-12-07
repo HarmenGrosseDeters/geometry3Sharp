@@ -105,10 +105,9 @@ namespace geometry3Sharp.Tests
             AssertValid(r.Mesh, name);
         });
 
-        // Slow: "flat" (a closed sphere of zero volume) is one robust repair that wraps and simplifies the shell; at the default alpha that
-        // took 6.9 s alone on CI (#2035), at diagonal / 40 (a wrap of 856 triangles, the volume check of the zero-volume input is most of the
-        // 3 s now) it is the same path (UsedAlphaWrap, result clean); the other cases are below 1 s (#1928)
-        [Trait("Category", "Slow")]
+        // "flat" (a closed sphere of zero volume) is one robust repair that wraps and simplifies the shell; at the default alpha that
+        // took 6.9 s alone on CI (#2035, Slow then), at diagonal / 40 (a wrap of 856 triangles; the volume check of the zero-volume input is
+        // most of the 1 to 3 s now) it is the same path (UsedAlphaWrap, result clean); the other cases are below 1 s (#1928)
         [Theory]
         [MemberData(nameof(Cases))]
         public void MeshRobustRepair_DefectInput_CleanWhenReportedClean(string name) => Check(name, input => {
