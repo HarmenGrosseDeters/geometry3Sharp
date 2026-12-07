@@ -68,7 +68,7 @@ namespace g3
             if (p.W.IsOne == false)
                 return false;
             // (exact iff the conversion goes back to the same integer, whatever its rounding)
-            double x = (double)p.X, y = (double)p.Y, z = (double)p.Z;
+            double x = ExactPoint3.ToDoubleNearest(p.X), y = ExactPoint3.ToDoubleNearest(p.Y), z = ExactPoint3.ToDoubleNearest(p.Z);
             if (exact_integer(x, p.X) && exact_integer(y, p.Y) && exact_integer(z, p.Z)) {
                 d = new Vector3d(x, y, z);
                 return true;
@@ -639,7 +639,8 @@ namespace g3
         /// The plane N . x = D of the triangle (a, b, c) of integer points (W = 1), N = (b - a) x (c - a), D = N . a, as
         /// the BigInteger code computes it, with the projection axis (the largest |N_k|, the first of equal ones) and
         /// the sign of N on it; approx gets the 16 doubles of N, D and the three edge planes E_k = (q - p) x N,
-        /// F_k = E_k . p (p, q = corners k, k + 1), each as (double)BigInteger converts it (truncation to 53 bits)
+        /// F_k = E_k . p (p, q = corners k, k + 1), each rounded to the nearest double (ToDouble: ties to even, the same bits
+        /// as ExactPoint3.ToDoubleNearest of the BigInteger value)
         /// </summary>
 #if NET
         [SkipLocalsInit]
@@ -676,8 +677,8 @@ namespace g3
             nx = ToBig(Nx); ny = ToBig(Ny); nz = ToBig(Nz); d = ToBig(D);
         }
 
-        /// <summary> v as a double as (double)BigInteger converts on .NET: the magnitude truncated to 53 significant
-        /// bits (toward zero), infinite beyond 2^1024 </summary>
+        /// <summary> v as a double, correctly rounded (nearest, ties to even; infinite from the midpoint between double.MaxValue
+        /// and 2^1024 on): bit-identical to ExactPoint3.ToDoubleNearest of the same value, on every runtime </summary>
         [MethodImpl(JitHints.Optimize)]
         public static double ToDouble(FixedInt v)
         {
@@ -686,20 +687,27 @@ namespace g3
             ulong hi = v.P[v.Len - 1];
             int lz = leading_zeros(hi);
             long bits = 64L * v.Len - lz;
-            double r;
             if (bits <= 53) {
-                r = (double)v.P[0];          // (exact: below 2^53)
-            } else if (bits > 1024) {
-                r = double.PositiveInfinity;
-            } else {
-                // the top 64 bits, then the top 53 of them (truncated): m 2^(bits - 53) with 2^52 <= m < 2^53
-                ulong top = hi << lz;
-                if (lz > 0 && v.Len > 1)
-                    top |= v.P[v.Len - 2] >> (64 - lz);
-                ulong m = top >> 11;
-                r = BitConverter.Int64BitsToDouble(((long)(bits - 1 + 1023) << 52) | (long)(m & 0xFFFFFFFFFFFFFUL));
+                double e = (double)v.P[0];          // (exact: below 2^53)
+                return v.Neg ? -e : e;
             }
-            return v.Neg ? -r : r;
+            if (bits > 1024)
+                return v.Neg ? double.NegativeInfinity : double.PositiveInfinity;
+            // the top 64 bits, and a sticky bit for every bit below them (the rest of the second limb, all lower limbs)
+            ulong top = hi << lz;
+            bool sticky = false;
+            if (v.Len > 1) {
+                ulong next = v.P[v.Len - 2];
+                if (lz > 0) {
+                    top |= next >> (64 - lz);
+                    sticky = (next << lz) != 0;
+                } else {
+                    sticky = next != 0;
+                }
+                for (int i = v.Len - 3; i >= 0 && sticky == false; --i)
+                    sticky = v.P[i] != 0;
+            }
+            return ExactPoint3.RoundTop64(top, sticky, bits, v.Neg);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

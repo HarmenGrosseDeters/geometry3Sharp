@@ -119,8 +119,11 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         public Vector3d ApproxVector3d()
         {
-            double w = (double)W;
-            double x = (double)X / w, y = (double)Y / w, z = (double)Z / w;
+            // X, Y, Z and W each rounded to nearest (relative error at most u = 2^-53, ToDoubleNearest: the same bits on every
+            // runtime), the division once more: (1 + u)^2 / (1 - u) - 1 < 3.01 u = 1.51 * 2^-52 relative, below the documented
+            // 4 * 2^-52 (is_safe excludes subnormal and infinite values: those take the correctly rounded ToVector3d)
+            double w = ToDoubleNearest(W);
+            double x = ToDoubleNearest(X) / w, y = ToDoubleNearest(Y) / w, z = ToDoubleNearest(Z) / w;
             if (is_safe(w) && is_safe_or_zero(x) && is_safe_or_zero(y) && is_safe_or_zero(z))
                 return new Vector3d(x, y, z);
             return ToVector3d(0);
@@ -194,6 +197,65 @@ namespace g3
             long e2 = (long)scaleExp - shift + g;
             double r = ScaleB((double)mant, (int)Math.Max(-3000L, Math.Min(3000L, e2)));
             return negative ? -r : r;
+        }
+
+        /// <summary>
+        /// v as a double, correctly rounded: the double nearest to v, ties to even (IEEE 754 roundTiesToEven, the conversion
+        /// convertFromInt), an infinity of the sign of v from the midpoint between double.MaxValue and 2^1024 on (IEEE 754
+        /// section 7.4). These are the semantics of the runtime conversion (double)BigInteger on .NET 11; .NET 10 and .NET
+        /// Framework truncate toward zero instead. This method gives the same bits on every runtime (integer arithmetic only,
+        /// no runtime conversion of a value that is not exact): the top 64 bits of |v| and a sticky bit for the rest, rounded
+        /// by <see cref="RoundTop64"/>. Bit-identical to ToDoubleRounded(v, 1, 0) and to FixedArith.ToDouble of the same value
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static double ToDoubleNearest(BigInteger v)
+        {
+            if (v.IsZero)
+                return 0;
+            long n = BitLength(v);
+            if (n <= 53)
+                return (double)(long)v;         // (exact: |v| < 2^53)
+            bool negative = v.Sign < 0;
+            if (n > 1024)
+                return negative ? double.NegativeInfinity : double.PositiveInfinity;
+            BigInteger a = negative ? -v : v;
+            ulong top;
+            bool sticky;
+            if (n <= 64) {
+                top = (ulong)a << (int)(64 - n);
+                sticky = false;
+            } else {
+                int shift = (int)(n - 64);
+                BigInteger hi = a >> shift;
+                top = (ulong)hi;
+                sticky = (hi << shift == a) == false;      // a bit below the top 64 is set
+            }
+            return RoundTop64(top, sticky, n, negative);
+        }
+
+        /// <summary>
+        /// The double nearest to the integer (top + f) 2^(bits - 64), ties to even, of the sign given: 2^63 &lt;= top &lt; 2^64
+        /// (the top 64 bits of a magnitude of bits bits, 54 &lt;= bits &lt;= 1024), sticky iff 0 &lt; f &lt; 1 (a bit below them is set).
+        /// The 53 kept bits are m = top &gt;&gt; 11, the 11 dropped ones r; the value is above the midpoint iff r &gt; 2^10 or
+        /// (r = 2^10 and sticky), on it iff r = 2^10 and not sticky (then the even m wins). m + 1 = 2^53 carries into the next
+        /// binade; a carry beyond bits = 1024 is the midpoint between double.MaxValue and 2^1024 or above it: an infinity.
+        /// The assembly of the binary64 bits is exact (no second rounding)
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static double RoundTop64(ulong top, bool sticky, long bits, bool negative)
+        {
+            ulong m = top >> 11, r = top & 0x7FFUL;
+            if (r > 0x400UL || (r == 0x400UL && (sticky || (m & 1UL) != 0))) {
+                m += 1;
+                if (m == (1UL << 53)) {
+                    m = 1UL << 52;
+                    bits += 1;
+                }
+            }
+            if (bits > 1024)
+                return negative ? double.NegativeInfinity : double.PositiveInfinity;
+            double d = BitConverter.Int64BitsToDouble(((bits - 1 + 1023) << 52) | (long)(m & 0xFFFFFFFFFFFFFUL));
+            return negative ? -d : d;
         }
 
         /// <summary> x * 2^n, correctly rounded (one rounding, only for a subnormal result) </summary>
