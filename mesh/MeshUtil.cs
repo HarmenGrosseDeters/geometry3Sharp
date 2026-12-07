@@ -13,6 +13,8 @@ namespace g3 {
 		public static Vector3d UniformSmooth(DMesh3 mesh, int vID, double t) 
 		{
 			Vector3d v = mesh.GetVertex(vID);
+			if (mesh.GetVtxEdgeCount(vID) == 0)
+				return v;
             //Vector3d c = MeshWeights.OneRingCentroid(mesh, vID);
             //return (1 - t) * v + (t) * c;
             Vector3d c = Vector3d.Zero;

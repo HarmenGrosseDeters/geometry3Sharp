@@ -177,12 +177,28 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
 
-  # net10.0 build of the library, all tests, NuGet package and package smoke test
+  # net10.0 build of the library, all tests, NuGet package and package smoke test. Three legs (owner 2026-12-07; the job was the critical
+  # path of the full matrix, 35 min median / 46 min p90, its test step ~20 min on 4 cores, so only more jobs cut it): the net10.0 tests
+  # run in three shards with complementary filters (tools/ci_scope.py LINUX_SHARD_A / LINUX_SHARD_B: shard a and b are those classes,
+  # shard c everything else; tools/test_ci_scope.py checks that the three are disjoint and complete). Check names `linux` (shard a,
+  # which also runs everything that is not a net10.0 test: CLI and Clipper2 tests, pack, smoke tests, fuzz harnesses, benchmark builds
+  # and analysis), `linux-b` and `linux-c` (tools/master_batch.py REQUIRED). Each leg uploads its trx (full-run-trx-a/b/c) for time-rule.
   linux:
+    name: ${{ matrix.name }}
     needs: scope
     if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            shard: a
+          - name: linux-b
+            shard: b
+          - name: linux-c
+            shard: c
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -194,57 +210,70 @@ jobs:
         if: needs.scope.outputs.library == 'true'
         run: |
           # (Category=Nightly runs in .github/workflows/nightly.yml only)
-          filter=(--filter "Category!=Nightly")
-          if [ "$FULL_TIER" != true ]; then filter=(--filter "Category!=Slow&Category!=Nightly"); fi
-          dotnet test tests/geometry3Sharp.Tests -c Release "${filter[@]}" --logger "trx;LogFileName=net10.trx" --results-directory test-results
-      # the full run's trx, for the job time-rule (the 5 s / 10 s rule is judged on the time alone, see the job isolated)
+          # the filter of the shard: tools/ci_scope.py --linux (complementary shards a, b, c; ends with Category!=Nightly)
+          python3 tools/ci_scope.py --linux "${{ matrix.shard }}" --summary "$GITHUB_STEP_SUMMARY" < /dev/null | sed -n 's/^filter=//p' > filter.txt
+          [ -s filter.txt ] || { echo "::error::tools/ci_scope.py --linux gave no filter"; exit 1; }
+          cat filter.txt
+          filter="$(cat filter.txt)"
+          if [ "$FULL_TIER" != true ]; then filter="$filter&Category!=Slow"; fi
+          dotnet test tests/geometry3Sharp.Tests -c Release --filter "$filter" --logger "trx;LogFileName=net10-${{ matrix.shard }}.trx" --results-directory test-results
+      # the shard's trx, for the job time-rule (the 5 s / 10 s rule is judged on the time alone, see the job isolated)
       - uses: actions/upload-artifact@v4
         if: always() && needs.scope.outputs.full == 'true' && needs.scope.outputs.library == 'true' && env.FULL_TIER == 'true'
         with:
-          name: full-run-trx
-          path: test-results/net10.trx
+          name: full-run-trx-${{ matrix.shard }}
+          path: test-results/net10-${{ matrix.shard }}.trx
           if-no-files-found: ignore
       - name: Test CLI / MCP server (tools/g3cli)
-        if: needs.scope.outputs.g3cli == 'true'
+        if: matrix.shard == 'a' && needs.scope.outputs.g3cli == 'true'
         run: dotnet test tests/g3cli.Tests -c Release --logger "trx;LogFileName=g3cli.trx" --results-directory test-results
       - name: Test the Clipper2 package (addons/geometry3Sharp.Clipper2)
-        if: needs.scope.outputs.library == 'true'
+        if: matrix.shard == 'a' && needs.scope.outputs.library == 'true'
         run: dotnet test tests/geometry3Sharp.Clipper2.Tests -c Release --logger "trx;LogFileName=clipper2.trx" --results-directory test-results
       - name: Pack
+        if: matrix.shard == 'a'
         run: dotnet pack geometry3Sharp_netstandard.csproj -c Release -o artifacts -p:Version=1.0.0-ci.${{ github.run_number }}
       - name: Pack the Clipper2 package
+        if: matrix.shard == 'a'
         run: dotnet pack addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj -c Release -o artifacts -p:Version=1.0.0-ci.${{ github.run_number }}
       - name: Package smoke test
+        if: matrix.shard == 'a'
         run: >
           dotnet run --project tests/PackageSmokeTest -c Release
           -p:G3PackageVersion=1.0.0-ci.${{ github.run_number }} -p:G3PackageSource=${{ github.workspace }}/artifacts
           -- artifacts/geometry3Sharp.1.0.0-ci.${{ github.run_number }}.nupkg
       - name: Clipper2 package smoke test
+        if: matrix.shard == 'a'
         run: >
           dotnet run --project tests/Clipper2PackageSmokeTest -c Release
           -p:G3PackageVersion=1.0.0-ci.${{ github.run_number }} -p:G3PackageSource=${{ github.workspace }}/artifacts
           -- artifacts/geometry3Sharp.Clipper2.1.0.0-ci.${{ github.run_number }}.nupkg
       - name: Test the reader fuzz harness (without a fuzz campaign)
+        if: matrix.shard == 'a'
         run: |
           dotnet build tools/ReaderFuzzPilot -c Release
           READER_FUZZ_DLL="$PWD/tools/ReaderFuzzPilot/bin/Release/net10.0/ReaderFuzzPilot.dll" DOTNET_HOST_PATH="$(command -v dotnet)" python3 -m unittest discover -s tools/ReaderFuzzPilot -p 'test_*.py' -v
       - name: Test the mesh-operation fuzz harness (without a fuzz campaign)
+        if: matrix.shard == 'a'
         run: |
           dotnet build tools/MeshFuzzPilot -c Release
           MESH_FUZZ_DLL="$PWD/tools/MeshFuzzPilot/bin/Release/net10.0/MeshFuzzPilot.dll" DOTNET_HOST_PATH="$(command -v dotnet)" python3 -m unittest discover -s tools/MeshFuzzPilot -p 'test_*.py' -v
       - name: Build the benchmarks, the predicate compiler, the adversarial run of the error bound audit and the browser demos
+        if: matrix.shard == 'a'
         run: |
           for p in benchmarks/*/*.csproj tools/PredicateCompiler/*.csproj tools/ErrorBoundAudit/Adversarial/*.csproj; do dotnet build "$p" -c Release -f net10.0 || exit 1; done
           # the Blazor WebAssembly demos (demos/G3Demos) reference the library's netstandard2.0 build: an API change that breaks them shows here
           dotnet build demos/G3Demos -c Release
       - name: Error bound audit (the derivations with their source anchors; the library's filters against ExactDyadic)
+        if: matrix.shard == 'a'
         run: |
           python3 -m unittest discover -s tools/ErrorBoundAudit -p 'test_*.py' -v
           dotnet run --project tools/ErrorBoundAudit/Adversarial -c Release -f net10.0 --no-build -- 2000 1
       - name: Acceptance gates of the 2D mesher (oracle self-check, differential against NetTopologySuite, golden rows)
+        if: matrix.shard == 'a'
         run: dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- ci
       - name: A changed golden row of the 2D mesher states a reason
-        if: github.event_name == 'pull_request'
+        if: matrix.shard == 'a' && github.event_name == 'pull_request'
         run: |
           # the base is the first parent of the merge commit under test, not the moving tip of the base branch: a re-run of
           # the same merge ref (or master moving during the run) would otherwise count the golden rows master gained as removed
@@ -259,6 +288,7 @@ jobs:
             dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- golden verify-changes --base golden-base.json --current golden-current.json || exit 1
           done
       - name: Test the CI scripts (tools/ci_scope.py, tools/master_batch.py, tools/master_bisect.py, tools/trx_durations.py, tools/changed_line_coverage.py, tools/runtime_watch.py, tools/schedule_guard.py, tools/blame_summary.py, tools/gate_check.py, tools/review_triggers.py, tools/check_docs.py)
+        if: matrix.shard == 'a'
         run: |
           python3 -m unittest discover -s tools -p 'test_ci_scope.py' -v
           python3 -m unittest discover -s tools -p 'test_master_batch.py' -v
@@ -272,6 +302,7 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_check_docs.py' -v
           python3 tools/check_docs.py
       - name: Test the benchmark analysis
+        if: matrix.shard == 'a'
         run: |
           python3 benchmarks/MeshRepairBenchmark/test_analysis.py
           python3 -m unittest discover -s benchmarks/UVAtlasBenchmark -p 'test_compare_report.py' -v
@@ -290,7 +321,7 @@ jobs:
           python3 -m unittest discover -s benchmarks/Meshing2Benchmark/corpus -p 'test_*.py' -v
           TERRAIN_BENCHMARK_DLL="$PWD/benchmarks/TerrainBenchmark/bin/Release/net10.0/TerrainBenchmark.dll" python3 -m unittest discover -s benchmarks/TerrainBenchmark -p 'test_*.py' -v
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && matrix.shard == 'a'
         with:
           name: linux-results
           path: |
@@ -350,12 +381,14 @@ jobs:
       RATCHET_ENFORCE: '0'
     steps:
       - uses: actions/checkout@v4
-      # (the inputs may be missing: linux failed before its trx, isolated timed out or crashed; the script below says so in the
+      # (the inputs may be missing: a linux shard failed before its trx, isolated timed out or crashed; the script below says so in the
       # step summary and, in report mode, passes)
+      # the trx of the three linux shards (full-run-trx-a/b/c); pattern + merge-multiple puts them side by side in full/
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: full-run-trx
+          pattern: full-run-trx-*
+          merge-multiple: true
           path: full
       - uses: actions/download-artifact@v4
         continue-on-error: true
@@ -366,10 +399,13 @@ jobs:
         run: |
           note() { printf '### Test time rule\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; echo "::warning::$1"; }
           missing() { if [ "$RATCHET_ENFORCE" = 1 ]; then exit 1; else exit 0; fi; }
-          if [ ! -f full/net10.trx ]; then
-            note "net10.trx is missing (the job linux failed before its trx): the time rule was not judged."
-            missing
-          fi
+          # every shard must have its trx: a rule judged on two thirds of the tests would pass what the third holds
+          for shard in a b c; do
+            if [ ! -f "full/net10-$shard.trx" ]; then
+              note "net10-$shard.trx is missing (the job linux$([ $shard = a ] || echo "-$shard") failed before its trx): the time rule was not judged."
+              missing
+            fi
+          done
           iso=(); slow=()
           if [ -f alone/test-results/alone.trx ]; then iso=(--isolated alone/test-results/alone.trx)
           else note "alone.trx is missing (the job isolated timed out, crashed or had nothing to run): the tests are judged on their full-run times."; fi
@@ -380,7 +416,7 @@ jobs:
             git fetch --depth=1 origin "${{ github.base_ref }}"
             if git show FETCH_HEAD:tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt > backlog-base.txt 2>/dev/null; then base=(--backlog-base backlog-base.txt); fi
           fi
-          python3 tools/trx_durations.py full/net10.trx "${iso[@]}" "${slow[@]}" --threshold 5 --backlog tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt "${base[@]}" $([ "$RATCHET_ENFORCE" = 1 ] || echo --report-only) --summary "$GITHUB_STEP_SUMMARY"
+          python3 tools/trx_durations.py full/net10-a.trx full/net10-b.trx full/net10-c.trx --by-class 25 "${iso[@]}" "${slow[@]}" --threshold 5 --backlog tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt "${base[@]}" $([ "$RATCHET_ENFORCE" = 1 ] || echo --report-only) --summary "$GITHUB_STEP_SUMMARY"
 
   # The net48 job (.NET Framework against the netstandard2.0 build of the library). Owner 2026-12-03 (30-day cost audit,
   # docs/qa/ci-and-gates.md 2.16): the two net48 shards cost 2,128 of 3,930 runner hours a month (54 % of this workflow) and found one

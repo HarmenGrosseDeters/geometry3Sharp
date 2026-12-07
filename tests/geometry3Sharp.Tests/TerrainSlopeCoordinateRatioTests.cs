@@ -68,11 +68,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void AFailure_BelowTheRatio_SaysSo_AndNamesLocalFrame()
         {
-            var d = At(3e8);
+            // (coarser terrain and 8-gon at the same 3e8 offset, Tolerance 0.017 matching h = 20: ratio stays in (1e9, 1e10) and 3 failing attempts stop at Tolerance, #1928)
+            Similarity s = new Similarity("offset 3e8", 1, Matrix3d.AxisAngleD(Vector3d.AxisZ, 31), new Vector3d(3e8, 0.9 * 3e8, 100));
+            var d = TerrainSlopeBandRepairTests.WavyOnWaves(s, new Vector3d(0, 0, -340), n: 8, r: 50, h: 20, amp: 2, sp: 40);
+            d.Tolerance = 0.017;
             SlopeComposite.ThrowOnBuildForTests = () => true;
             bool ok;
             try { ok = d.Compute(); } finally { SlopeComposite.ThrowOnBuildForTests = null; }
             Assert.False(ok);
+            Assert.True(d.CoordinateRatio < 1e10 && d.CoordinateRatio > 1e9, d.CoordinateRatio.ToString());
             Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
             Assert.Contains("could not be certified at this resolution", d.Message);
             Assert.Contains("LocalFrame = true", d.Message);

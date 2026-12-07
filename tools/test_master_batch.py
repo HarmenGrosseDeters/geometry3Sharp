@@ -20,8 +20,9 @@ def run(i, sha, branch="master"):
 
 
 def jobs(linux, **others):
-    """the jobs of a run: the full stage with the given conclusion of linux (and of the netstandard shards), others as given"""
-    out = {"scope": "success", "linux": linux, "netstandard": linux, "netstandard-b": linux, "isolated": linux,
+    """the jobs of a run: the full stage with the given conclusion of linux (and of its shards linux-b and linux-c and of the
+    netstandard shards), others as given"""
+    out = {"scope": "success", "linux": linux, "linux-b": linux, "linux-c": linux, "netstandard": linux, "netstandard-b": linux, "isolated": linux,
            "time-rule": linux, "tier-rule": linux}
     out.update({k.replace("_", "-"): v for k, v in others.items()})
     return [{"name": k, "conclusion": v} for k, v in out.items() if v != "absent"]
@@ -86,6 +87,11 @@ class Decide(unittest.TestCase):
         self.assertFalse(mb.tested(jobs("success", netstandard="cancelled")))
         self.assertFalse(mb.tested(jobs("success", netstandard_b="cancelled")))
         self.assertFalse(mb.tested(jobs("success", netstandard="absent")))
+        # (owner 2026-12-07: the net10.0 tests are three linux legs; a run with a cancelled, timed out or missing leg is not tested)
+        for leg in ("linux_b", "linux_c"):
+            self.assertFalse(mb.tested(jobs("success", **{leg: "cancelled"})), leg)
+            self.assertFalse(mb.tested(jobs("success", **{leg: "absent"})), leg)
+            self.assertTrue(mb.failed(jobs("success", **{leg: "failure"})), leg)
         self.assertFalse(mb.tested(jobs("success", tier_rule="cancelled")))
         self.assertFalse(mb.tested(jobs("success", tier_rule="skipped")))
         self.assertFalse(mb.tested(jobs("success", isolated="cancelled")))

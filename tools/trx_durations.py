@@ -83,6 +83,20 @@ def class_of(full_name):
     return head.rsplit(".", 1)[0] if "." in head else head
 
 
+def by_class(rows, top):
+    """-> (the per-trx-free summary lines) the summed duration per test class, the `top` largest first, for rebalancing the shards of
+    the job linux (tools/ci_scope.py LINUX_SHARD_A / LINUX_SHARD_B) from the job log"""
+    sums = {}
+    for name, sec, _, _ in rows:
+        c = class_of(name).split(".")[-1]
+        n, t = sums.get(c, (0, 0.0))
+        sums[c] = (n + 1, t + sec)
+    lines = [f"Summed duration per test class ({len(sums)} classes), the {top} largest:"]
+    for c, (n, t) in sorted(sums.items(), key=lambda kv: -kv[1][1])[:top]:
+        lines.append(f"  {t:8.1f} s  {n:5d} tests  {c}")
+    return lines
+
+
 def method_key(full_name):
     """`Class.Method` of a test display name (namespace and theory arguments dropped, nested classes as Outer+Inner)."""
     head = full_name.split("(")[0]
@@ -185,6 +199,7 @@ def main(argv=None):
     p.add_argument("trx", nargs="*")
     p.add_argument("--slow-list", help="output of dotnet test --list-tests --filter Category=Slow")
     p.add_argument("--top", type=int, default=20)
+    p.add_argument("--by-class", type=int, metavar="N", default=0, help="also list the N test classes with the largest summed duration, and the sum per trx file")
     p.add_argument("--threshold", type=float, default=5.0)
     p.add_argument("--fail-above", type=float, default=None)
     p.add_argument("--summary")
@@ -210,7 +225,8 @@ def main(argv=None):
         return 0
     if not a.trx:
         p.error("a trx file is needed (or --rerun-filter)")
-    rows = [r for f in a.trx for r in read_trx(f)]
+    per_file = {f: read_trx(f) for f in a.trx}
+    rows = [r for f in a.trx for r in per_file[f]]
     if a.slow_list:
         names = read_slow_list(a.slow_list)
         rows = [(n, sec, o, slow or n in names) for n, sec, o, slow in rows]
@@ -239,6 +255,9 @@ def main(argv=None):
     lines = [f"{len(rows)} tests, sum of durations {total:.0f} s" + (f" ({len(full_run)} of them as measured alone)" if full_run else ""), ""]
     def note(name):
         return f"  (full run {full_run[name]:.1f} s)" if name in full_run else ""
+    if a.by_class:
+        lines += [f"  {sum(r[1] for r in per_file[f]):8.1f} s  {len(per_file[f]):5d} tests  {f}" for f in a.trx]
+        lines += ["", *by_class(rows, a.by_class), ""]
     lines.append(f"Slowest {a.top} tests:")
     for name, sec, outcome, slow in sorted(rows, key=lambda r: -r[1])[:a.top]:
         lines.append(f"  {sec:8.1f} s  {'Slow    ' if slow else 'untagged'}  {name}{note(name)}")
