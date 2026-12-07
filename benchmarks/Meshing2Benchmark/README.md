@@ -698,3 +698,23 @@ Paired before (`origin/master` `64f5532f`) vs after, same idle Linux VM (.NET 10
 | M1 `clustered` 1M (0 ties) | 1,406 (1,394-1,437) | 1,431 (1,404-1,476) | 0.98x | 192.7 (101.0) | 192.7 (101.0) | 0.0 MiB | bit-identical |
 
 Against the step 0b upper bound on `utm` 1M (38.1 MiB and 38.7 ms in `CanonicalizeTies` for a single cocircular tie edge): recording up to `DefaultSmallTieCap = 4096` tie edges and compacting only the participating triangles (`m <= 2 * ties`) eliminates **38.1 MiB (-16.5 %, 121.0 -> 101.0 B/tri)** and saves **89 ms (-6.4 %)** including the reduced GC pressure. On `grid` 1M (dense ties above the cap), replacing the cloned `fill` array with an in-place `+2`-offset counting sort and reusing kernel scratch arrays (`startAt`, `tmpV`, `tmpOut`) instead of allocating `nextVertex[N+1]` and `nextOutside[N+1]` saves **15.2 MiB (-6.6 %, 121.2 -> 113.2 B/tri)** with slot-for-slot identical output.
+
+## M2 `Cross` hints: hinted location from `h / 3` and canonical interior edge split (2026-12-07, #2220 Option B)
+
+```sh
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds crossings --sizes 1000,2000,4000 --repeats 5
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds parcels,coastline --sizes 400000 --repeats 5
+```
+
+Paired before (`origin/master` `c11dd355`, post-Lever A and #2337) vs after, same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`, workstation non-concurrent GC) on the exact `Perf.cs` inputs above, using the PR 2/PR 3 paired protocol (warm-up ≥ 3 runs and 400 ms, 5 samples per process, 5 alternating rounds — 7 rounds for `crossings` 4,000; median of round medians with range, exact `DelaunayKernel2.WalkSteps`, deterministic single-run current-thread allocations, full output SHA-256 hash).
+
+| Case | before ms (range) | after ms (range) | speedup | before `WalkSteps` | after `WalkSteps` | walk delta | alloc MiB | output |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `crossings` 1,000 | 137.8 (136.7-140.0) | 119.6 (111.1-131.6) | 1.15x | 240,521 | 21,983 | -90.9 % (10.9x fewer) | 17.5 -> 17.5 | bit-identical |
+| `crossings` 2,000 | 685 (645-699) | 592 (574-615) | 1.16x | 974,070 | 80,082 | -91.8 % (12.2x fewer) | 70.8 -> 70.8 | bit-identical |
+| `crossings` 4,000 (7 rounds) | 3,337 (3,201-3,556) | 3,009 (2,912-3,450) | 1.11x | 3,903,271 | 303,205 | -92.2 % (12.9x fewer) | 282.4 -> 282.4 | bit-identical |
+| `parcels` 400,513 (control) | 1,883 (1,840-1,903) | 1,868 (1,849-1,893) | 1.01x | 1,231,046 | 1,231,046 | 0.0 % | 372.7 -> 372.7 | bit-identical |
+| `coastline` 400,000 (control) | 1,544 (1,525-1,603) | 1,570 (1,532-1,663) | 0.98x | 1,795,645 | 1,795,645 | 0.0 % | 168.9 -> 168.9 | bit-identical |
+
+Locating each crossing once from `h / 3` (instead of twice from stale `hint`) cuts `WalkSteps` by **90.9-92.2 %** (10.9-12.9x fewer) and saves **328 ms (-9.8 %)** on `crossings` 4,000 (~91 ns per eliminated walk step across 3.60M steps; the remaining 303k walk steps, 486k `NearVertexInTriangle` checks, and 486k `InsertPointLocated`/`Legalize` flips remain). Canonicalizing shared interior edges in `Cross` to `min(e, H[e])` makes `Cross` permanently independent of `hint` and `walkState`, keeping all `crossings` / `FilterCases` hashes and all 182 other golden rows bit-identical while changing only triangle slot order (0 vertex-set, oriented-triangle-set, label, or subsegment-set diffs) on 5 M3 rows (`f-4/a`, `f-4/b`, `f-5`, constrained `f-4/b`, `f-5`).
+

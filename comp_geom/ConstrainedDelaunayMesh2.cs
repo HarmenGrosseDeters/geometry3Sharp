@@ -416,6 +416,7 @@ namespace g3
                 }
                 for (int i = 0; i < n; ++i) mapping[i] = k.Representative[k.Vertex[rank[i]]];
                 k.BeginConstraints();
+                if (WalkStateSeedForTests != 0) k.WalkStateForTests = WalkStateSeedForTests;
                 InitHeights();
                 try {
                     var failure = InsertConstraints();
@@ -1048,7 +1049,8 @@ namespace g3
 
             /// <summary> for tests &amp; profiling: crossing calls, exact BigInteger fallbacks, and flag to force the exact path </summary>
             internal long WorkIntersectionCalls, WorkIntersectionFallbacks;
-            internal bool ForceIntersectionFallback;
+            internal bool ForceIntersectionFallback, DisableCrossHintForTests;
+            internal uint WalkStateSeedForTests;
 
             /// <summary> the piece crosses the constrained edge of half-edge h: split both at the rounded crossing </summary>
             ConstrainedTriangulation2Result Cross(Piece piece, int h, Stack<Piece> pending)
@@ -1069,10 +1071,14 @@ namespace g3
                 // assumes a constrained Delaunay triangulation (review of M2: a non-Delaunay edge survived otherwise)
                 k.RestoreDelaunayEdge(h);
                 int before = k.VertexCount;
+                // Locate x once starting from the triangle h / 3 just unconstrained, canonicalizing interior shared edges to
+                // min(e, H[e]) so neither NearVertexInTriangle nor SplitEdge depends on hint or walkState (owner decision 2026-12-07).
+                int startHint = DisableCrossHintForTests ? -1 : h / 3;
+                int located = k.LocatePointFromCanonical(x.x, x.y, startHint, out int exact, out int onEdge);
                 // a vertex within the tolerance of the crossing and of every source of both pieces takes its place (O11): three segments
                 // through one point that is not a double would otherwise leave a triangle a few ulps wide (found with M3)
-                int p = NearVertex(x, piece, other);
-                if (p < 0) p = k.InsertPoint(x.x, x.y);
+                int p = exact >= 0 ? exact : NearVertexInTriangle(x, located, piece, other);
+                if (p < 0) p = k.InsertPointLocated(x.x, x.y, located, onEdge);
                 if (k.VertexCount > before) SetCrossingHeight(p, piece, other);
                 if (other.Count == 1) {
                     int o0 = other[0];
@@ -1093,11 +1099,9 @@ namespace g3
                 return null;
             }
 
-            int NearVertex(Vector2d x, Piece piece, DelaunayKernel2.ConstraintSourceSlice c)
+            int NearVertexInTriangle(Vector2d x, int t, Piece piece, DelaunayKernel2.ConstraintSourceSlice c)
             {
                 if (!(scaledTolerance > 0)) return -1;
-                int t = k.LocatePoint(x.x, x.y, out int exact);
-                if (exact >= 0) return exact;
                 double tol2 = scaledTolerance * scaledTolerance;
                 int best = -1; double bestD = double.MaxValue;
                 // the corners of the containing triangle and of its neighbours (t checked first to match exact tie-break order)
