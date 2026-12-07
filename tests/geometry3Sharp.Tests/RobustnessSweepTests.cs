@@ -321,7 +321,6 @@ namespace geometry3Sharp.Tests
             { "QuadraticFit2.FitCircle2|audit: circle at UTM coordinates", "R37" },
             { "GraphCells2d.FindCells|audit: figure 8 (two triangles at a pinch vertex)", "R40" },
             { "GraphCells2d.FindCells|audit: square with a dangling spur", "R40" },
-            { "ContMinBox2|audit: points at scale 2^-56", "R47" },
             { "IntrTriangle2Triangle2.Test|audit: disjoint collinear triangles", "R48" },
             { "IntrTriangle2Triangle2.Test|audit: NaN vertex", "R48" },
             { "DistSegment2Segment2|audit: disjoint zero-length segments", "R49" },
