@@ -2162,8 +2162,6 @@ namespace gs
             if (round0 != null && badSlabs != null && badCount > 0 && badCount < round0.Boxes.Length) {
                 if (phases != null)
                     phases["retry2/slabs"] = badCount;
-                // Note (#2356 O-a): vertices inside the pad band outside failing slabs can collapse without MaxDeviation
-                // during the clean last pass; global certification then falls back safely to the full retry2 below.
                 DMesh3 loc2 = retry_slabs(round0, round1, badSlabs, badBox, retryPad, slabs, maxThreads, bounded, configure, cancelF, phases, "retry2/", pinCleanInLastPass: true);
                 lap(phases, "retry2", timer);
                 if (cancelF())
@@ -2652,10 +2650,11 @@ namespace gs
                 notClosedFrom = from;
                 return null;
             }
+            List<Index2i> gatePairs = null;
             if (ExactResolveMaxPairs > 0) {
-                bool tooMany = MeshRepairMetrics.SelfIntersectionsAtMost(m, ExactResolveMaxPairs) > ExactResolveMaxPairs;
+                gatePairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs);
                 add_phase("exact.gate", timer.ElapsedMilliseconds); timer.Restart();
-                if (tooMany) {
+                if (gatePairs.Count > ExactResolveMaxPairs) {
                     ExactResolveReason = "too many self-intersections";
                     return null;
                 }
@@ -2672,7 +2671,10 @@ namespace gs
                     // (every round's mesh is closed: the first by the IsWindingClosed check above, a later one because the round
                     // before continues only with a result whose NotCleanReason, without the self-intersection check, is empty. The
                     // opt-in is kept as a guard, as before the default of AllowOpenMeshes changed)
-                    AllowOpenMeshes = true
+                    AllowOpenMeshes = true,
+                    // Round 0 only: gatePairs is the complete sorted superset G(m) of m's self-pairs (U(m) <= G(m)) when
+                    // gatePairs.Count <= ExactResolveMaxPairs; later rounds resolve modified res whose triangle IDs and pairs differ.
+                    PrecomputedSelfPairs = (round == 0 && gatePairs != null) ? new IReadOnlyList<Index2i>[] { gatePairs, null } : null
                 };
                 DMesh3 res = resolve.Compute() ? resolve.Result : null;
                 ExactResolveRounding = resolve.Rounding;
