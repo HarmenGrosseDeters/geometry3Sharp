@@ -5561,9 +5561,8 @@ namespace g3
                 }
                 set { input = value; hasInput = true; }
             }
-            Vector3d gridDouble, approx;
-            double approxError;
-            bool hasGridDouble, hasApprox;
+            Vector3d gridDouble;
+            bool hasGridDouble;
             // the grid coordinates as doubles, without the tiny-coordinate check of Grid (for the Antipodal boundary sum),
             // when first needed (L2 asks for them several times per piece)
             public Vector3d GridDouble()
@@ -6883,16 +6882,19 @@ namespace g3
             steps.LapMicroseconds("assembly.order");
             List<int> triGroups = null;
             SimplifyParallelComponents = 0;
+            SimplifyKernelFallbacks = 0;
             if (SimplifyFlatRegions) {
                 // new points inside flat regions and on straight edges between them are not needed
                 var clock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
                 if (TrackFaceProvenance) {
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
                     simplify.EnablePreserveSources();
+                    simplify.KernelEars = SimplifyKernelEars;
                     simplify.Run(inputPoints);
                     tris = simplify.Result(out source, out flipped);
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
+                    SimplifyKernelFallbacks = simplify.KernelFallbacks;
                 } else if (PreserveTriangleGroups) {
                     var triGroupKeys = new int[arr.Triangles.Count];
                     for (int ti = 0; ti < arr.Triangles.Count; ++ti) {
@@ -6901,16 +6903,20 @@ namespace g3
                     }
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
                     simplify.SetGroupKeys(triGroupKeys);
+                    simplify.KernelEars = SimplifyKernelEars;
                     simplify.Run(inputPoints);
                     tris = simplify.Result(out triGroups);
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
+                    SimplifyKernelFallbacks = simplify.KernelFallbacks;
                 } else {
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
+                    simplify.KernelEars = SimplifyKernelEars;
                     simplify.Run(inputPoints);
                     tris = simplify.Result();
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
+                    SimplifyKernelFallbacks = simplify.KernelFallbacks;
                 }
                 clock.Lap("simplify");
                 steps.LapMicroseconds("assembly.simplify");
@@ -8937,5 +8943,10 @@ namespace g3
 
         /// <summary> internal diagnostic: parallel components merged by ExactPlanarSimplify in the last Compute </summary>
         internal int SimplifyParallelComponents;
+        /// <summary> internal diagnostic: holes of ExactPlanarSimplify that kernel_ears left to ear_clip in the last Compute (0 for a
+        /// valid arrangement, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9) </summary>
+        internal long SimplifyKernelFallbacks;
+        /// <summary> tests and benchmarks: false runs ExactPlanarSimplify as before V2 (ear_clip) </summary>
+        internal bool SimplifyKernelEars = true;
     }
 }

@@ -36,12 +36,12 @@ namespace g3
     {
 
         /// <summary>
-        /// Check that the loop vertices are vertices of mesh and consecutive ones (cyclically) are connected by
+        /// Check that the loop has at least 3 distinct vertices of mesh and consecutive ones (cyclically) are connected by
         /// an edge. Edges, orientation and boundary status are not checked.
         /// </summary>
         public static ValidationStatus IsEdgeLoop(DMesh3 mesh, EdgeLoop loop)
         {
-           int N = loop.Vertices.Length;
+            int N = loop.Vertices.Length;
             for ( int i = 0; i < N; ++i ) {
                 if ( ! mesh.IsVertex(loop.Vertices[i]) )
                     return ValidationStatus.NotAVertex;
@@ -54,22 +54,32 @@ namespace g3
                 if (eid == DMesh3.InvalidID)
                     return ValidationStatus.VerticesNotConnectedByEdge;
             }
+            if (N < 3)
+                return ValidationStatus.NearDenegerateInputGeometry;
+            HashSet<int> seen = new HashSet<int>();
+            for (int i = 0; i < N; ++i) {
+                if (!seen.Add(loop.Vertices[i]))
+                    return ValidationStatus.NearDenegerateInputGeometry;
+            }
             return ValidationStatus.Ok;
         }
 
 
 
         /// <summary>
-        /// Check that the loop is a boundary loop of mesh in boundary orientation (each consecutive vertex pair
-        /// a to b is a boundary edge whose triangle also runs a to b), as produced by MeshBoundaryLoops and
-        /// expected by the hole fillers.
+        /// Check that the loop is a simple (at least 3 distinct vertices) boundary loop of mesh in boundary orientation
+        /// (each consecutive vertex pair a to b is a boundary edge whose triangle also runs a to b), as produced by
+        /// MeshBoundaryLoops and expected by the hole fillers.
         /// </summary>
         public static ValidationStatus IsBoundaryLoop(DMesh3 mesh, EdgeLoop loop)
         {
             int N = loop.Vertices.Length;
 
             for ( int i = 0; i < N; ++i ) {
-                if ( ! mesh.IsBoundaryVertex(loop.Vertices[i]) )
+                int v = loop.Vertices[i];
+                if ( ! mesh.IsVertex(v) )
+                    return ValidationStatus.NotAVertex;
+                if ( ! mesh.IsBoundaryVertex(v) )
                     return ValidationStatus.NotBoundaryVertex;
             }
 
@@ -87,6 +97,14 @@ namespace g3
                 Index2i ev = mesh.GetOrientedBoundaryEdgeV(eid);
                 if (!(ev.a == a && ev.b == b))
                     return ValidationStatus.IncorrectLoopOrientation;
+            }
+
+            if (N < 3)
+                return ValidationStatus.NearDenegerateInputGeometry;
+            HashSet<int> seen = new HashSet<int>();
+            for (int i = 0; i < N; ++i) {
+                if (!seen.Add(loop.Vertices[i]))
+                    return ValidationStatus.NearDenegerateInputGeometry;
             }
 
             return ValidationStatus.Ok;

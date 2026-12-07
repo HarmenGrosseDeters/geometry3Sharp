@@ -1004,6 +1004,18 @@ namespace g3
             StoppedByPairTests = false;
             pairBudget = MaxPairTests;      // (until the defects are counted; also where Apply returns before)
             evaluations = pairTests = maxEvaluations = 0;      // (maxEvaluations too: an early return below leaves no limit of an earlier Apply, #1489)
+            // (the partner lists hold for no mesh yet: the caller may have changed it since the last Apply)
+            partners.Clear();
+            partnersAt = -1;
+            recordPending = false;
+            usePartners = NoPartnerListsOnThisThread == false;
+            PartnerOldSides = LoopOldSides = CachedAccepts = 0;
+            // (the axes of the hubs and the cached ranges hold for this Apply's mesh only)
+            hubBasis.Clear();
+            for (int k = 0; k < rangeHub.Length; ++k)
+                rangeHub[k] = -1;
+            useStarFilter = NoStarFilterOnThisThread == false;
+            StarSkippedPairs = 0;
             if (SharedPositionsTouch == false)
                 atPosition = null;
             // the exact vertices: read once and cleared, also where this Apply returns early (the promise holds for the
@@ -1487,6 +1499,8 @@ namespace g3
 
         void mark_dirty(int tid)
         {
+            meshEdits++;
+            drop_range(tid);
             if (exactAtStart != null && tid >= 0 && tid < exactAtStart.Length)
                 exactAtStart[tid] = new Index3i(-1, -1, -1);
             dirty.Add(tid);
@@ -1507,17 +1521,31 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void near(AxisAlignedBox3d query, List<int> result)
         {
-            result.Clear();
+            near_core(query, result);
+        }
+
+        // the number of triangles near(query) finds, without the list: the same tree queries, rebuilds and scans, so the same
+        // count and the same state afterwards (improves adds it to pairTests where the old side comes from the partner lists)
+        int near_count(AxisAlignedBox3d query)
+        {
+            return near_core(query, null);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        int near_core(AxisAlignedBox3d query, List<int> result)
+        {
+            int count = 0;
+            result?.Clear();
             // (the list overload: no list and no closure per query)
             hits.Clear();
             tree.Query(query, hits);
             foreach (int i in hits) {
                 int t = treeTids[i];
                 if (dirty.Contains(t) == false && Mesh.IsTriangle(t))
-                    result.Add(t);
+                    { result?.Add(t); count++; }
             }
             if (dirty.Count == 0)
-                return;
+                return count;
             int save = movedV, save2 = movedV2;
             movedV = movedV2 = -1;
             if (dirtyTree == null || pending.Count > 256) {
@@ -1540,14 +1568,14 @@ namespace g3
             foreach (int i in hits) {
                 int t = dirtyTids[i];
                 if (pendingSet.Contains(t) == false && Mesh.IsTriangle(t))
-                    result.Add(t);
+                    { result?.Add(t); count++; }
             }
             if (pending.Count > MaxPendingScanned)
                 MaxPendingScanned = pending.Count;
             if (pendingFromMesh) {
                 foreach (int t in pending)
                     if (Mesh.IsTriangle(t) && closed_overlap(box(Mesh.GetTriangle(t)), query))
-                        result.Add(t);
+                        { result?.Add(t); count++; }
             } else if (pending.Count > 0) {
                 if (pendingBoxVersion != version)
                     refresh_pending_boxes();
@@ -1558,13 +1586,14 @@ namespace g3
                     int t = pending[i];
                     // (the closed boxes overlap, as closed_overlap)
                     if (Mesh.IsTriangle(t) && !(pb[o + 3] < x0 || pb[o] > x1 || pb[o + 4] < y0 || pb[o + 1] > y1 || pb[o + 5] < z0 || pb[o + 2] > z1))
-                        result.Add(t);
+                        { result?.Add(t); count++; }
                 }
             }
-            if (check)
+            if (check && result != null)
                 check_near(query, result);
             movedV = save;
             movedV2 = save2;
+            return count;
         }
 
         // the boxes of the pending triangles from the current mesh (called in near with no proposed position: movedV -1)
@@ -1618,6 +1647,8 @@ namespace g3
 
         void remove_triangle(int tid, bool removeIsolatedVertices = false)
         {
+            meshEdits++;
+            drop_range(tid);
             snapshot_before_edit();
             pairsStale.Add(tid);
             Mesh.RemoveTriangle(tid, removeIsolatedVertices, false);
@@ -1654,6 +1685,7 @@ namespace g3
             }
             pairsStale.Clear();
             lastPairs = new List<Index2i>(pairs);
+            set_partners(pairs);
             return pairs;
         }
 
@@ -1845,6 +1877,138 @@ namespace g3
         int cacheOldI;
         readonly List<int> cacheRemoved = new List<int>();
 
+        // The old side of improves from maintained partner lists (#1630): the intersecting partners of every current
+        // non-degenerate triangle, so that the removed triangles' intersections are read, not tested again. On a fan cap
+        // every rim collapse removes a wedge whose box meets all n wedges (they all contain the hub), so the old loop made
+        // O(n) pair tests per evaluation. Invariant, while partnersAt == meshEdits: partners[t] (absent: empty) is the set
+        // of current non-degenerate triangles x != t with intersects(t, x), for every current non-degenerate t; a
+        // degenerate or removed triangle has no entry and is in no list. It is set from every pair search
+        // (intersecting_pairs: the same pairs, the full search's exact skip and separating axes give the same answers),
+        // and kept through every accepted edit from improves' new loop, which on an accept has tested every added
+        // triangle against all its box neighbours and the other added triangles (commit_partners). Any other change of
+        // the mesh raises meshEdits without it: the lists are then unknown until the next pair search, and improves runs
+        // the old loop. pairTests stays the old loop's (the box neighbours are counted by near_count), so the effort
+        // limit stops at the same evaluation
+        readonly Dictionary<int, List<int>> partners = new Dictionary<int, List<int>>();
+        long meshEdits;
+        long partnersAt = -1;
+        // the accepted edit's intersecting pairs from the new loop: (added index, current triangle id) or (added index,
+        // ~other added index); valid for the mesh at recordAt
+        readonly List<Index2i> recordPairs = new List<Index2i>();
+        bool recordPending;
+        long recordAt;
+        // for tests: improves reads no partner lists on this thread (the old loop, as before; the reference of the cross-check)
+        [ThreadStatic] internal static bool NoPartnerListsOnThisThread;
+        bool usePartners = true;
+        // for tests: the evaluations whose old side came from the partner lists, and those the old loop computed, in the last Apply
+        internal long PartnerOldSides, LoopOldSides;
+        // for tests: the accepted edits whose old side was the cached one of the evaluation before (the same removed
+        // triangles, the mesh unchanged: that evaluation was rejected), in the last Apply
+        internal long CachedAccepts;
+        bool lastEvalCached;
+
+        void add_partner(int a, int b)
+        {
+            List<int> list;
+            if (partners.TryGetValue(a, out list) == false)
+                partners[a] = list = new List<int>();
+            list.Add(b);
+        }
+
+        // the partner lists of the current mesh from its intersecting pairs (with CheckOnThisThread: the maintained lists
+        // must be these, where they were known)
+        void set_partners(List<Index2i> pairs)
+        {
+            if (usePartners == false)
+                return;
+            if (check && partnersAt == meshEdits) {
+                long n = 0;
+                foreach (var kv in partners)
+                    n += kv.Value.Count;
+                bool same = n == 2L * pairs.Count;
+                foreach (Index2i p in pairs) {
+                    List<int> l;
+                    if (same && (partners.TryGetValue(p.a, out l) == false || l.Contains(p.b) == false))
+                        same = false;
+                }
+                if (same == false)
+                    throw new InvalidOperationException("MeshRoundingRepair: the maintained partner lists differ from a pair search");
+            }
+            partners.Clear();
+            foreach (Index2i p in pairs) {
+                add_partner(p.a, p.b);
+                add_partner(p.b, p.a);
+            }
+            partnersAt = meshEdits;
+        }
+
+        // the id of the current triangle t (its corners in this cyclic order), or -1; found from its edge whose smaller
+        // vertex id has the fewest edges (not through a hub's edge list)
+        int find_triangle(Index3i t)
+        {
+            int best = -1, bestCount = int.MaxValue;
+            for (int k = 0; k < 3; ++k) {
+                int u = t[k], w = t[(k + 1) % 3];
+                int c = Mesh.IsVertex(Math.Min(u, w)) ? Mesh.GetVtxEdgeCount(Math.Min(u, w)) : int.MaxValue;
+                if (c < bestCount) { bestCount = c; best = k; }
+            }
+            if (best < 0)
+                return -1;
+            int eid = Mesh.FindEdge(t[best], t[(best + 1) % 3]);
+            if (eid < 0)
+                return -1;
+            Index2i et = Mesh.GetEdgeT(eid);
+            for (int k = 0; k < 2; ++k) {
+                int tid = k == 0 ? et.a : et.b;
+                if (tid < 0 || Mesh.IsTriangle(tid) == false)
+                    continue;
+                Index3i x = Mesh.GetTriangle(tid);
+                if (x == t || x == new Index3i(t.b, t.c, t.a) || x == new Index3i(t.c, t.a, t.b))
+                    return tid;
+            }
+            return -1;
+        }
+
+        // the edit improves accepted was applied (commit_drift): the removed triangles leave the lists, the added ones come in
+        // with the pairs the new loop found. Without that record (the Script, or lists unknown when it was evaluated) or with
+        // an added triangle not found, the lists are unknown from here on
+        void commit_partners()
+        {
+            if (partnersAt < 0)
+                return;
+            if (recordPending == false || recordAt != partnersAt) {
+                partnersAt = -1;
+                recordPending = false;
+                return;
+            }
+            recordPending = false;
+            var ids = new int[added.Count];
+            for (int i = 0; i < added.Count; ++i) {
+                ids[i] = find_triangle(added[i]);
+                if (ids[i] < 0) {
+                    partnersAt = -1;
+                    return;
+                }
+            }
+            foreach (int r in removed) {
+                List<int> list;
+                if (partners.TryGetValue(r, out list) == false)
+                    continue;
+                foreach (int x in list) {
+                    List<int> other;
+                    if (x != r && partners.TryGetValue(x, out other))
+                        other.Remove(r);
+                }
+                partners.Remove(r);
+            }
+            foreach (Index2i p in recordPairs) {
+                int a = ids[p.a], b = p.b >= 0 ? p.b : ids[~p.b];
+                add_partner(a, b);
+                add_partner(b, a);
+            }
+            partnersAt = meshEdits;
+        }
+
         long evaluations, maxEvaluations, pairTests;
         // (diagnostics of the effort limit, RC4a of docs/research/BOOLEAN_TRIAGE_2026-11.md: the evaluations and exact pair
         // tests of the last Apply, the evaluation cap, and which of the two limits stopped the repair)
@@ -1992,10 +2156,179 @@ namespace g3
             return false;
         }
 
+        // The star filter of the new side (#1630, O3a; docs/design/ROUNDING_HUB_STARS.md): an added triangle t and a current
+        // triangle u that share exactly one vertex id h, a hub (at least MeshRepairMetrics.HubDegree edges), meet beyond h only if
+        // their azimuth ranges around an axis through h overlap (MeshStarIntersections, #2230: the ranges are widened by their
+        // error bound, so there is no false negative, for any fixed axis). Sharing the id h, they share it canonically, which is
+        // what intersects compares; a second shared position puts a common ray into both ranges, so such a pair is tested. h is
+        // at the same position for t and u: a vertex the edit moves has all its triangles removed (u is not one of them), and the kept
+        // vertex of a contraction onto it, "moved" to its own position, is excluded only if its position changes. The axis of a hub is fixed at its first use in an
+        // Apply (its star's area-weighted normal then); the ranges of current triangles are cached per triangle and dropped by
+        // mark_dirty and remove_triangle. A wedge whose range is not determined (WIDE) is tested
+        readonly Dictionary<int, KeyValuePair<Vector3d, Vector3d>> hubBasis = new Dictionary<int, KeyValuePair<Vector3d, Vector3d>>();
+        int[] rangeHub = new int[0];
+        double[] rangeLo = new double[0], rangeHi = new double[0];
+        bool[] rangeOk = new bool[0];
+        // for tests: the new side tests every box neighbour on this thread (the reference of the filter)
+        [ThreadStatic] internal static bool NoStarFilterOnThisThread;
+        bool useStarFilter = true;
+        // for tests: the pairs the star filter took from the pair test in the last Apply
+        internal long StarSkippedPairs;
+
+        void drop_range(int tid)
+        {
+            if (tid >= 0 && tid < rangeHub.Length)
+                rangeHub[tid] = -1;
+        }
+
+        KeyValuePair<Vector3d, Vector3d> hub_basis(int h)
+        {
+            KeyValuePair<Vector3d, Vector3d> b;
+            if (hubBasis.TryGetValue(h, out b))
+                return b;
+            Vector3d hp = Mesh.GetVertex(h), n = Vector3d.Zero;
+            foreach (int tid in Mesh.VtxTrianglesItr(h)) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                Vector3d a = Mesh.GetVertex(tv.a) - hp, c = Mesh.GetVertex(tv.b) - hp, d = Mesh.GetVertex(tv.c) - hp;
+                n += (c - a).Cross(d - a);
+            }
+            Vector3d e1, e2;
+            gs.MeshStarIntersections.Basis(n, out e1, out e2);
+            b = new KeyValuePair<Vector3d, Vector3d>(e1, e2);
+            hubBasis[h] = b;
+            return b;
+        }
+
+        // the two corners of t other than h, as differences to hp (positions from T, in the order of t's corners)
+        static void link_of(Index3i t, ref Triangle3d T, int h, Vector3d hp, out Vector3d qa, out Vector3d qb)
+        {
+            if (t.a == h) { qa = T.V1 - hp; qb = T.V2 - hp; }
+            else if (t.b == h) { qa = T.V2 - hp; qb = T.V0 - hp; }
+            else { qa = T.V0 - hp; qb = T.V1 - hp; }
+        }
+
+        // the range of the added triangle being tested, for its hub tHub (-1: none computed yet; reset per added triangle)
+        int tHub = -1;
+        bool tOk;
+        double tLo, tHi;
+
+        // t (added, with its proposed corners T) and the current triangle x = u share exactly one vertex id, a hub, and their
+        // azimuth ranges around it do not overlap: they do not meet beyond it
+        bool star_apart(Index3i t, ref Triangle3d T, int x, Index3i u)
+        {
+            int h = -1, shared = 0;
+            for (int k = 0; k < 3; ++k)
+                if (u[k] == t.a || u[k] == t.b || u[k] == t.c) { h = u[k]; shared++; }
+            // (a hub that the edit moves is not one point for t and u; one that is "moved" to its own position, as the kept vertex
+            // of a contraction onto it, is)
+            if (shared != 1)
+                return false;
+            if (h != tHub && ((h == movedV && movedPos != Mesh.GetVertex(h)) || (h == movedV2 && movedPos2 != Mesh.GetVertex(h))
+                || Mesh.GetVtxEdgeCount(h) < gs.MeshRepairMetrics.HubDegree))
+                return false;
+            // (t's range first: it is computed once per added triangle and hub; a wide t is tested with every neighbour)
+            Vector3d hp = Vector3d.Zero, qa, qb;
+            KeyValuePair<Vector3d, Vector3d> basis = default(KeyValuePair<Vector3d, Vector3d>);
+            if (tHub != h) {
+                hp = Mesh.GetVertex(h);
+                basis = hub_basis(h);
+                link_of(t, ref T, h, hp, out qa, out qb);
+                tOk = gs.MeshStarIntersections.WedgeInterval(qa, qb, basis.Key, basis.Value, out tLo, out tHi);
+                tHub = h;
+            }
+            if (tOk == false)
+                return false;
+            // the current wedge's range, cached
+            if (x >= rangeHub.Length) {
+                int size = Math.Max(Mesh.MaxTriangleID, 2 * x + 1);
+                int old = rangeHub.Length;
+                Array.Resize(ref rangeHub, size); Array.Resize(ref rangeLo, size); Array.Resize(ref rangeHi, size); Array.Resize(ref rangeOk, size);
+                for (int k = old; k < size; ++k) rangeHub[k] = -1;
+            }
+            if (rangeHub[x] != h) {
+                if (basis.Key == Vector3d.Zero) {
+                    hp = Mesh.GetVertex(h);
+                    basis = hub_basis(h);
+                }
+                Triangle3d U = new Triangle3d(Mesh.GetVertex(u.a), Mesh.GetVertex(u.b), Mesh.GetVertex(u.c));
+                link_of(u, ref U, h, hp, out qa, out qb);
+                double l, hi;
+                rangeOk[x] = gs.MeshStarIntersections.WedgeInterval(qa, qb, basis.Key, basis.Value, out l, out hi);
+                rangeLo[x] = l; rangeHi[x] = hi;
+                rangeHub[x] = h;
+            }
+            if (rangeOk[x] == false)
+                return false;
+            return gs.MeshStarIntersections.IntervalsOverlap(tLo, tHi, rangeLo[x], rangeHi[x]) == false;
+        }
+
+        // for tests: star_apart for the added triangle t with the corners T and the current triangle x, with vertex v proposed
+        // at p (v -1: none), as the new loop calls it for the first neighbour of t
+        internal bool StarApartForTests(Index3i t, Triangle3d T, int x, int v = -1, Vector3d p = default(Vector3d))
+        {
+            int sv = movedV;
+            Vector3d sp = movedPos;
+            movedV = v; movedPos = p;
+            tHub = -1;
+            try {
+                return star_apart(t, ref T, x, Mesh.GetTriangle(x));
+            } finally {
+                movedV = sv; movedPos = sp;
+            }
+        }
+
+        // for tests: a vertex moved by set_vertex alone (no mark_dirty), and a triangle marked dirty alone
+        internal void SetVertexForTests(int v, Vector3d p) { set_vertex(v, p); }
+        internal void MarkDirtyForTests(int tid) { mark_dirty(tid); }
+
+        // the old side of improves by box queries and pair tests, as before the partner lists (with movedV -1: the current
+        // geometry): the intersecting pairs of the removed triangles with their box neighbours, a pair of two removed ones
+        // once, and the box neighbours counted (tests, added to pairTests by the caller)
+        [MethodImpl(JitHints.Optimize)]
+        int old_side_loop(HashSet<int> removedSet, out long tests)
+        {
+            int oldI = 0;
+            tests = 0;
+            for (int i = 0; i < removed.Count; ++i) {
+                int r = removed[i];
+                Index3i t = Mesh.GetTriangle(r);
+                Triangle3d T = triangle(t);
+                if (ExactTriangleIntersection.IsDegenerate(ref T))
+                    continue;
+                near(box(t), scratch);
+                tests += scratch.Count;
+                foreach (int x in scratch) {
+                    if (x == r || (removedSet.Contains(x) && x < r))
+                        continue;
+                    Index3i u = Mesh.GetTriangle(x);
+                    Triangle3d U = triangle(u);
+                    if (ExactTriangleIntersection.IsDegenerate(ref U) == false && intersects(t, ref T, u, ref U))
+                        oldI++;
+                }
+            }
+            return oldI;
+        }
+
+        // the evaluation of the proposed edit (improves_core), with the record of its intersecting pairs for commit_partners
+        bool improves(double displacement = 0, double surface = 0, bool hasSurface = false, bool removesContact = false)
+        {
+            recordPending = false;
+            recordPairs.Clear();
+            lastEvalCached = false;
+            bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            if (accepted && lastEvalCached)
+                CachedAccepts++;
+            if (accepted && usePartners && Script == null) {
+                recordPending = true;
+                recordAt = meshEdits;
+            }
+            return accepted;
+        }
+
         // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
         // and zips)
         [MethodImpl(JitHints.Optimize)]
-        bool improves(double displacement = 0, double surface = 0, bool hasSurface = false, bool removesContact = false)
+        bool improves_core(double displacement, double surface, bool hasSurface, bool removesContact)
         {
             // the drift bound first (it does not count as an evaluation)
             // (a bound that is NaN, eg from distances that overflow, rejects the edit)
@@ -2081,22 +2414,36 @@ namespace g3
                 cached = removed[i] == cacheRemoved[i];
             if (cached)
                 oldI = cacheOldI;
-            for (int i = 0; cached == false && i < removed.Count; ++i) {
-                int r = removed[i];
-                Index3i t = Mesh.GetTriangle(r);
-                Triangle3d T = triangle(t);
-                if (ExactTriangleIntersection.IsDegenerate(ref T))
-                    continue;
-                near(box(t), scratch);
-                pairTests += scratch.Count;
-                foreach (int x in scratch) {
-                    if (x == r || (removedSet.Contains(x) && x < r))
+            lastEvalCached = cached;
+            if (cached == false && usePartners && partnersAt == meshEdits) {
+                // (the box neighbours counted as the old loop counts them; the intersecting ones read from the lists)
+                long tests = 0;
+                for (int i = 0; i < removed.Count; ++i) {
+                    int r = removed[i];
+                    Index3i t = Mesh.GetTriangle(r);
+                    Triangle3d T = triangle(t);
+                    if (ExactTriangleIntersection.IsDegenerate(ref T))
                         continue;
-                    Index3i u = Mesh.GetTriangle(x);
-                    Triangle3d U = triangle(u);
-                    if (ExactTriangleIntersection.IsDegenerate(ref U) == false && intersects(t, ref T, u, ref U))
-                        oldI++;
+                    tests += near_count(box(t));
+                    List<int> list;
+                    if (partners.TryGetValue(r, out list))
+                        foreach (int x in list)
+                            if (x != r && (removedSet.Contains(x) == false || x > r))
+                                oldI++;
                 }
+                if (check) {
+                    long loopTests;
+                    int loopI = old_side_loop(removedSet, out loopTests);
+                    if (loopI != oldI || loopTests != tests)
+                        throw new InvalidOperationException($"MeshRoundingRepair: the partner lists give {oldI} intersections and {tests} pair tests, the old loop {loopI} and {loopTests}");
+                }
+                pairTests += tests;
+                PartnerOldSides++;
+            } else if (cached == false) {
+                long tests;
+                oldI = old_side_loop(removedSet, out tests);
+                pairTests += tests;
+                LoopOldSides++;
             }
             cacheVersion = version; cacheOldI = oldI;
             cacheRemoved.Clear(); cacheRemoved.AddRange(removed);
@@ -2113,18 +2460,36 @@ namespace g3
                 Index3i t = added[i];
                 near(box(t), scratch);
                 pairTests += scratch.Count;
+                tHub = -1;
                 foreach (int x in scratch) {
                     if (removedSet.Contains(x))
                         continue;
                     Index3i u = Mesh.GetTriangle(x);
+                    // (a wedge of a hub's star that t shares only the hub with, apart from t in azimuth: not intersecting, the
+                    // answer of the test below, degenerate or not; with CheckOnThisThread the test confirms it)
+                    if (useStarFilter && star_apart(t, ref tris[i], x, u)) {
+                        StarSkippedPairs++;
+                        if (check) {
+                            Triangle3d C = triangle(u);
+                            if (ExactTriangleIntersection.IsDegenerate(ref C) == false && intersects(t, ref tris[i], u, ref C))
+                                throw new InvalidOperationException("MeshRoundingRepair: the star filter took an intersecting pair from the pair test");
+                        }
+                        continue;
+                    }
                     // (the moved vertex's triangles are all removed: u has the current geometry)
                     Triangle3d U = triangle(u);
-                    if (ExactTriangleIntersection.IsDegenerate(ref U) == false && intersects(t, ref tris[i], u, ref U))
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    if (intersects(t, ref tris[i], u, ref U)) {
                         if (++newI > oldI) return false;
+                        if (usePartners) recordPairs.Add(new Index2i(i, x));
+                    }
                 }
                 for (int j = i + 1; j < added.Count; ++j)
-                    if (degen[j] == false && intersects(t, ref tris[i], added[j], ref tris[j]))
+                    if (degen[j] == false && intersects(t, ref tris[i], added[j], ref tris[j])) {
                         if (++newI > oldI) return false;
+                        if (usePartners) recordPairs.Add(new Index2i(i, ~j));
+                    }
             }
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
@@ -2229,6 +2594,7 @@ namespace g3
         // lost ghosts are dropped (their bound is part of that drift)
         void commit_drift()
         {
+            commit_partners();
             if (editMoves) {
                 if (check) {
                     for (int i = 0; i < added.Count; ++i) {
@@ -3347,12 +3713,16 @@ namespace g3
 
         void set_vertex(int v, Vector3d p)
         {
+            meshEdits++;
             snapshot_before_edit();
             if (atPosition != null) {
                 position_remove(v, Mesh.GetVertex(v));
                 position_add(v, p);
             }
             Mesh.SetVertex(v, p);
+            // (the cached azimuth ranges of the triangles at v; the callers mark them dirty as well)
+            foreach (int t in Mesh.VtxTrianglesItr(v))
+                drop_range(t);
             // (the callers mark the triangles dirty as well; here so that no position change keeps a triangle exact)
             if (exactAtStart != null)
                 foreach (int t in Mesh.VtxTrianglesItr(v))

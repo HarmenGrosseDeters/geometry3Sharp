@@ -19,8 +19,9 @@ namespace g3
     /// is removed only if its triangles form one closed fan whose edges are all used by exactly two triangles,
     /// and either all of them are in one region, or exactly two of its edges separate two regions of different
     /// planes (then both edges lie on the line where the planes meet, on opposite sides of the point). The hole
-    /// (a star-shaped polygon) is triangulated by ear clipping, then edges inside regions are flipped towards the
-    /// Delaunay triangulation of the projection (Lawson), for better shaped triangles. The surface covers the same set, so it stays closed
+    /// (a star-shaped polygon) is triangulated by kernel ears (spoke flips from the removed point, kernel_ears; ear
+    /// clipping where its precondition does not hold, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9), then edges inside
+    /// regions are flipped towards the Delaunay triangulation of the projection (Lawson), for better shaped triangles. The surface covers the same set, so it stays closed
     /// and keeps its exact volume; the remaining vertices keep their exact coordinates.
     ///
     /// Whether a point can be removed does not depend on the other removals (a removal keeps the regions and the
@@ -685,6 +686,7 @@ namespace g3
                 Flips += res.Flips;
                 EarTests += res.EarTests;
                 EarExactOrients += res.EarExactOrients;
+                KernelFallbacks += res.KernelFallbacks;
             }
             // append new triangles in exact global candidate order (candIdx, localAddIdx)
             for (int ci = 0; ci < candCount; ++ci) {
@@ -716,6 +718,7 @@ namespace g3
             public int Flips;
             public long EarTests;
             public long EarExactOrients;
+            public long KernelFallbacks;
         }
 
         sealed class ComponentWorker
@@ -745,6 +748,7 @@ namespace g3
             int flips;
             long earTests;
             long earExactOrients;
+            long kernelFallbacks;
 
             public ComponentWorker(ExactPlanarSimplify owner, int compId, List<int> origTris, List<int> candVerts, int[] triComp, int[] triLocalIdx)
             {
@@ -982,7 +986,7 @@ namespace g3
                     List<int> poly = polys[pi];
                     int g = poly[poly.Count - 1];
                     poly.RemoveAt(poly.Count - 1);
-                    if (owner.ear_clip(g, poly, add, ref earTests, ref earExactOrients) == false)
+                    if (owner.hole_clip(g, v, poly, polys.Count == 2, add, ref earTests, ref earExactOrients, ref kernelFallbacks) == false)
                         return 0;
                     while (addGroup.Count < add.Count)
                         addGroup.Add(g);
@@ -1131,7 +1135,8 @@ namespace g3
                     Removed = removed,
                     Flips = flips,
                     EarTests = earTests,
-                    EarExactOrients = earExactOrients
+                    EarExactOrients = earExactOrients,
+                    KernelFallbacks = kernelFallbacks
                 };
             }
         }
@@ -1145,6 +1150,22 @@ namespace g3
                 if (alive[i])
                     r.Add(Tris[i]);
             return r;
+        }
+
+        /// <summary> tests: the groups (group_of) of the remaining triangles, in the order of Result() </summary>
+        internal List<int> ResultGroups()
+        {
+            var r = new List<int>();
+            for (int i = 0; i < Tris.Count; ++i)
+                if (alive[i])
+                    r.Add(group_of(i));
+            return r;
+        }
+
+        /// <summary> tests: the exact incircle sign of (p, q, r, s) in the projection of group g, oriented like the group </summary>
+        internal int incircle(int g, int p, int q, int r, int s)
+        {
+            return groupSign[g] * arr.InCircle(groupTri[g], p, q, r, s);
         }
 
         /// <summary>
@@ -1327,7 +1348,7 @@ namespace g3
             foreach (List<int> poly in polys) {
                 int g = poly[poly.Count - 1];
                 poly.RemoveAt(poly.Count - 1);
-                if (ear_clip(g, poly, add) == false)
+                if (hole_clip(g, v, poly, polys.Count == 2, add, ref EarTests, ref EarExactOrients, ref KernelFallbacks) == false)
                     return;
                 while (addGroup.Count < add.Count)
                     addGroup.Add(g);
@@ -1457,6 +1478,126 @@ namespace g3
                 double fdet = ExactMeshArrangement.orient2d_approx(ap[u], ap[w], ap[jx], axI, axJ, e, out err);
                 if (fdet > err) { if (sgn < 0) return true; }
                 else if (-fdet > err) { if (sgn > 0) return true; }
+            }
+            return false;
+        }
+
+        /// <summary> V2: the hole of a removed point is triangulated by kernel ears (kernel_ears); false: ear_clip, as before (tests) </summary>
+        internal bool KernelEars = true;
+        /// <summary> holes that kernel_ears did not triangulate, so ear_clip did (design note section 9: none for a valid star) </summary>
+        internal long KernelFallbacks;
+
+        // the hole of v: kernel ears, or ear_clip where kernel_ears gives up (counted)
+        [MethodImpl(JitHints.Optimize)]
+        internal bool hole_clip(int g, int v, List<int> poly, bool half, List<Index3i> add, ref long earTests, ref long earExactOrients, ref long kernelFallbacks)
+        {
+            // (a side of fewer than three points: one triangle on a side of a crease point, which an exact arrangement does not have,
+            // because a point inside the straight edge of two planes would make it of zero area; the point stays. ear_clip would read
+            // p[2] past the end)
+            if (poly.Count < 3)
+                return false;
+            if (KernelEars) {
+                int start = add.Count;
+                if (kernel_ears(g, v, poly, half, add))
+                    return true;
+                while (add.Count > start)
+                    add.RemoveAt(add.Count - 1);
+                kernelFallbacks++;
+            }
+            return ear_clip(g, poly, add, ref earTests, ref earExactOrients);
+        }
+
+        // Triangulates the hole of the removed point v by kernel ears (design note PLANAR_SIMPLIFY_REGIONS.md section 9): poly is the
+        // link of v, counter-clockwise; whole star (half false): v inside the polygon; half star (half true): v on the closing edge
+        // poly[m-1] - poly[0]. A link point k is an ear when the quad (v, prev, k, next) is strictly convex: prev, k, next turn strictly
+        // left and v lies strictly on the other side of the chord prev - next. Clipping it is the flip of the spoke v - k, and the star
+        // stays a star. Every point is tested again only when a neighbour was clipped (a queue in link order), so the hole costs O(m)
+        // exact orientations and no emptiness test. Ends with one triangle, or with the two of a quadrilateral whose diagonal holds v
+        // (section 9.2). False, with add unchanged in meaning (the caller drops what was added), where the precondition does not hold
+        // (a star triangle not strictly counter-clockwise, a link that turns around v other than once, or for a half star v not
+        // strictly inside the closing edge) or no end state is reached: then ear_clip triangulates the hole
+        [MethodImpl(JitHints.Optimize)]
+        internal bool kernel_ears(int g, int v, List<int> poly, bool half, List<Index3i> add)
+        {
+            int m = poly.Count;
+            if (m < 3)
+                return false;
+            int p0 = poly[0], p1 = poly[1];
+            // the star triangles (v, poly[k], poly[k + 1]) strictly counter-clockwise (v strictly inside the kernel)
+            int pairs = half ? m - 1 : m;
+            for (int k = 0; k < pairs; ++k)
+                if (orient(g, v, poly[k], poly[k + 1 == m ? 0 : k + 1]) <= 0)
+                    return false;
+            // the turn of the link around v (section 9.1): the side of each point to the line v - p0. A whole star: no point after p1 in
+            // the direction of p0 and no step from the right side to the left side (each would be one more turn). A half star: every
+            // inner point strictly left, the last one on the line (then opposite p0: the star triangle before it turns by less than pi)
+            int prevSide = orient(g, v, p0, p1);
+            for (int k = 2; k < m; ++k) {
+                int side = orient(g, v, p0, poly[k]);
+                if (half) {
+                    if (k < m - 1 ? side <= 0 : side != 0)
+                        return false;
+                } else {
+                    if (side == 0 && orient(g, v, p1, poly[k]) < 0)
+                        return false;
+                    if (prevSide < 0 && side > 0)
+                        return false;
+                }
+                prevSide = side;
+            }
+            var prv = new int[m];
+            var nxt = new int[m];
+            var gone = new bool[m];
+            for (int k = 0; k < m; ++k) {
+                prv[k] = k == 0 ? m - 1 : k - 1;
+                nxt[k] = k + 1 == m ? 0 : k + 1;
+            }
+            // (the ends of a half star enter the queue too, but are never ears: v lies on the segment between them, on the end's side
+            // of its chord, section 9.3)
+            var work = new Queue<int>();
+            for (int k = 0; k < m; ++k)
+                work.Enqueue(k);
+            int count = m;
+            while (count > 3 && work.Count > 0) {
+                int k = work.Dequeue();
+                if (gone[k])
+                    continue;
+                int a = prv[k], c = nxt[k];
+                int pa = poly[a], pk = poly[k], pc = poly[c];
+                if (orient(g, pa, pk, pc) <= 0 || orient(g, pa, pc, v) <= 0)
+                    continue;
+                add.Add(new Index3i(pa, pk, pc));
+                gone[k] = true;
+                nxt[a] = c;
+                prv[c] = a;
+                count--;
+                work.Enqueue(a);
+                work.Enqueue(c);
+            }
+            var r = new int[4];
+            int nr = 0;
+            for (int k = 0; k < m && nr <= 4; ++k)
+                if (gone[k] == false) {
+                    if (nr < 4)
+                        r[nr] = poly[k];
+                    nr++;
+                }
+            if (nr == 3) {
+                add.Add(new Index3i(r[0], r[1], r[2]));
+                return true;
+            }
+            // no ear and four points left: v lies on a diagonal (section 9.2; only a whole star gets here)
+            if (nr == 4 && half == false) {
+                if (orient(g, r[0], r[2], v) == 0) {
+                    add.Add(new Index3i(r[0], r[1], r[2]));
+                    add.Add(new Index3i(r[2], r[3], r[0]));
+                    return true;
+                }
+                if (orient(g, r[1], r[3], v) == 0) {
+                    add.Add(new Index3i(r[1], r[2], r[3]));
+                    add.Add(new Index3i(r[3], r[0], r[1]));
+                    return true;
+                }
             }
             return false;
         }

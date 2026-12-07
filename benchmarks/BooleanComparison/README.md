@@ -549,6 +549,34 @@ It passes the smoke test of the runners repository (`tests/smoke`, cube minus cu
 other libraries. The meta-runner and the benchmark cases (Nefertiti, dental scans, the iterated cube grid) are
 not published, so this comparison cannot be run here.
 
+## Flat-region simplify: kernel ears against the ear clip (`simplify-ab`)
+
+V2 of lever S2 ([PLANAR_SIMPLIFY_REGIONS.md](../../docs/design/PLANAR_SIMPLIFY_REGIONS.md) section 9). The mode times the
+simplify phase of `ExactMeshBoolean`: the kernel ears (`SimplifyKernelEars = true`, the default) against the ear clip
+(`false`, the code before V2). Both are followed by the same local Lawson pass. They run in one process, alternating, on
+the fan-cap unions of #2257 (a fan-capped cylinder of n wedges, so 4n triangles, and a ball on the top hub). The mode
+fails if the removals or triangle counts differ, or if a kernel-ear fallback runs.
+
+```
+dotnet run --project benchmarks/BooleanComparison -c Release -- simplify-ab 1000,4000,16000 3
+```
+
+Measured 2026-12-07, linux container, 4 cores, Release, net10.0:
+
+| fan cap triangles | run | ear clip: simplify ms | V2: simplify ms | removed (both) | result triangles (both) |
+|---:|---:|---:|---:|---:|---:|
+| 4000 | 1 | 91 | 49 | 1004 | 4094 |
+| 4000 | 2 | 28 | 57 | 1004 | 4094 |
+| 4000 | 3 | 38 | 43 | 1004 | 4094 |
+| 16000 | 1 | 376 | 261 | 4004 | 16094 |
+| 16000 | 2 | 217 | 224 | 4004 | 16094 |
+| 16000 | 3 | 208 | 182 | 4004 | 16094 |
+| 64000 | 1 | 3035 | 2009 | 16004 | 64094 |
+| 64000 | 2 | 2764 | 1749 | 16004 | 64094 |
+| 64000 | 3 | 2784 | 1984 | 16004 | 64094 |
+
+At 64k triangles the phase is 29 to 37 % shorter. At 4k and 16k the difference is within the noise of the first runs.
+
 ## Rounding volumes: block sums against the serial sum (`volume-ab`)
 
 Lever R5 ([BOOLEAN_PHASE_BOUNDS.md](../../docs/perf/BOOLEAN_PHASE_BOUNDS.md) section 4). `MeshRoundingRepair` computes two
@@ -574,6 +602,71 @@ Measured 2026-12-07, linux container, 4 cores, Release, net10.0:
 
 Per `Apply` (two sums) R5 saves about 24 ms at 1M triangles and about 114 ms at 3M. Below 32 blocks the time is the
 serial sum's.
+
+## Rounding: the old side from partner lists (`rounding-ab`)
+
+#1630, lever O2. Each evaluation of `MeshRoundingRepair` counts the intersections of the triangles an edit removes. It used
+to test them against all their box neighbours. On a fan cap every wedge's box contains the hub, so each rim collapse tested
+O(n) pairs. The counts now come from partner lists kept up to date through every accepted edit. The box neighbours are still
+counted (not tested), so the pair-test budget stops at the same evaluation. The mode times the old loop
+(`NoPartnerListsOnThisThread`) against the lists, in one process, alternating, and fails if the results, the evaluations or
+the pair tests differ.
+
+```
+dotnet run --project benchmarks/BooleanComparison -c Release -- rounding-ab 240,480,960,1920 5
+dotnet run --project benchmarks/BooleanComparison -c Release -- rounding-ab --single 240,480,960,1920 3
+```
+
+Measured 2026-12-07, linux container, 4 cores, Release, net10.0, the rounding phase of the union.
+
+**The PR against its base.** Master 4eba2bb5 (with a copy of this mode's `--single` part) and the PR, alternated process by process: 5 rounds, each
+process one untimed and 3 timed runs per case, the min per process. The cylinders 120 and 240 and the blobs that cross were
+measured again in 8 rounds of 5 timed runs. The result hash, evaluations and pair tests are equal across the two builds in
+every row.
+
+| case | evaluations | pair tests | master: rounding ms (min / median) | PR: rounding ms (min / median) |
+|---|---:|---:|---:|---:|
+| cylinder 120, 2-ulp shift | 246 | 70,158 | 21 / 34 | 18 / 21 |
+| cylinder 240, 2-ulp shift | 486 | 192,918 | 42 / 52 | 32 / 38 |
+| cylinder 480, 2-ulp shift | 966 | 596,528 | 111 / 127 | 80 / 101 |
+| cylinder 960, 2-ulp shift | 1,926 | 2,036,634 | 243 / 280 | 189 / 240 |
+| cylinder 1920, 2-ulp shift | 3,846 | 7,456,019 | 901 / 962 | 587 / 736 |
+| blob 48, 2-ulp shift | 2,881 | 296,591 | 204 / 228 | 197 / 216 |
+| two blobs 64 that cross | 2 | 171 | 39 / 46 | 44 / 50 |
+
+The blobs that cross make 2 evaluations. Their difference is within the spread of the runs (39-52 against 44-58 ms), and the
+two modes of the PR build give 49 and 48 ms on it (below), so the shift does not come from the lists.
+
+**The two modes of the PR build**, in one process, alternating (min of 5):
+
+| case | result triangles | evaluations | pair tests | old loop: rounding ms | partner lists: rounding ms |
+|---|---:|---:|---:|---:|---:|
+| cylinder 240, 2-ulp shift | 960 | 486 | 192,918 | 58 | 36 |
+| cylinder 480, 2-ulp shift | 1,920 | 966 | 596,528 | 135 | 89 |
+| cylinder 960, 2-ulp shift | 3,840 | 1,926 | 2,036,634 | 281 | 224 |
+| cylinder 1920, 2-ulp shift | 7,680 | 3,846 | 7,456,019 | 1,038 | 713 |
+| blob 48, 2-ulp shift | 26,518 | 2,881 | 296,591 | 246 | 228 |
+| two blobs 64 that cross | 67,470 | 2 | 171 | 49 | 48 |
+
+**Lever O3a** (the star filter on the new side, #1630; options note #2378) against
+master b3149829 (which has O2), with `--single` alternated process by process. 5 rounds, each 3 timed runs per process;
+the cylinders 120 and 240 and the blobs in 8 rounds of 5. The result hash, evaluations and pair tests are equal in every
+row.
+
+| case | master: rounding ms (min / median) | O3a: rounding ms (min / median) |
+|---|---:|---:|
+| cylinder 120, 2-ulp shift | 24 / 42 | 21 / 43 |
+| cylinder 240, 2-ulp shift | 33 / 50 | 40 / 52 |
+| cylinder 480, 2-ulp shift | 103 / 105 | 77 / 96 |
+| cylinder 960, 2-ulp shift | 251 / 262 | 174 / 205 |
+| cylinder 1920, 2-ulp shift | 679 / 751 | 550 / 580 |
+| blob 48, 2-ulp shift | 216 / 241 | 212 / 230 |
+| two blobs 64 that cross | 43 / 54 | 44 / 54 |
+
+The results, evaluations and pair tests are equal in every row. In the two tables of O2, the new side (the added triangles
+against their box neighbours) is unchanged and is most of what is left on the cylinders. Lever O3a (the table above)
+filters its hub pairs. What remains is the enumeration that counts the box neighbours, and the added triangles' pairs among
+themselves.
 
 ## Building the tools
 
