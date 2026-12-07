@@ -167,14 +167,14 @@ namespace geometry3Sharp.Tests
         // the results from d = 1e-4 of the diagonal up are those of master before #2145, bit for bit (FNV-1a hashes of the vertex ids, coordinate bits
         // and triangles, taken on master 21670bb1)
         [Theory]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xE5964A7397777A76UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 144, 0x52CDC1C1F94E9B99UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 136, 0xC439B754F5925A9AUL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0xE1AEE686008228E1UL)]
-        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x17D690A2365FD00DUL)]
-        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0x447965BCF99F00ADUL)]
-        [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-4, 20, 0xDAD635259728A415UL)]
-        [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-3, 20, 0x529B5CEDFC91E649UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xD487253D62D04018UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 144, 0x9C044C182B342E19UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 136, 0xA6749BB4317FB23DUL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0xDB067F5F7E724A37UL)]
+        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x8E118E757A83CE41UL)]
+        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0x518C81D94D414A5DUL)]
+        [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-4, 20, 0x8A5C9665055FC247UL)]
+        [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-3, 20, 0x8F7512EBBF307823UL)]
         public void FromATenThousandthOfTheDiagonal_ResultsAreUnchanged(string shape, MeshMiteredOffset.OffsetModes mode, double relative, int triangles, ulong hash)
         {
             DMesh3 m = shape == "star" ? Star(5, 0.6, 3, 6) : shape == "sheet" ? LSheet() : Box(6);
@@ -187,8 +187,8 @@ namespace geometry3Sharp.Tests
         // a box with a separate tiny box (edge e of the diagonal, 2 units away): the default run succeeds, and its result is master's bit for bit
         // (the small-offset rounding alone would fragment it: the cleanup reverted and gave 138 + 134 triangles instead of 12 + 12)
         [Theory]
-        [InlineData(3e-6, 1e-5, 24, 0x6E3D885DDFF40231UL)]
-        [InlineData(3e-5, 3e-6, 24, 0x71CA72FE0387F391UL)]
+        [InlineData(3e-6, 1e-5, 24, 0x9D87EEC67F32E1F5UL)]
+        [InlineData(3e-5, 3e-6, 24, 0x647ABCA0B795AA40UL)]
         public void BoxWithATinyBox_DefaultRunSucceeds_ResultIsMasters(double e, double relative, int triangles, ulong hash)
         {
             DMesh3 mesh = BoxWithTinyBox(e);

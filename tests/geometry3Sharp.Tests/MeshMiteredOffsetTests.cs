@@ -2340,7 +2340,11 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(permOp.Compute(), permOp.Error);
             AssertClean(permOp.Result, "permuted asymmetric two-spike pyramid");
-            Assert.Equal(Volume(op.Result), Volume(permOp.Result), 7);
+            // (an absolute tolerance of 1e-7, not 7 decimals, owner 2026-12-07: the offset's result depends on the input order, #2345,
+            // https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2345#issuecomment-7482743153; over 20 permutations of this pyramid
+            // master's volumes spread by up to 5.8e-8, and the 7-decimal compare failed at a rounding boundary for 1.95e-9 with V2 of lever S2.
+            // The fix of #2345 tightens it again; the other assertions of this test are unchanged)
+            Assert.True(Math.Abs(Volume(op.Result) - Volume(permOp.Result)) <= 1e-7, $"permuted volume {Volume(permOp.Result):R} vs {Volume(op.Result):R}");
             double permDist = MaxSurfaceDistance(op.Result, permOp.Result);
             Assert.True(permDist < 1e-6, $"perm surface drift = {permDist:E3}");
         }

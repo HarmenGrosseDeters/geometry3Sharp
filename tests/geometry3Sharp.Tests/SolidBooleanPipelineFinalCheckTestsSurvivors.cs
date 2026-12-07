@@ -151,8 +151,9 @@ namespace geometry3Sharp.Tests
             SolidBooleanReport r = Run(byLength);
             Assert.Equal(SolidBooleanStopReason.TargetReached, r.StopReason);
             Assert.Equal(0, r.TargetTriangles);
-            // (240, re-pinned from 226 for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9: the boolean's simplification gives
-            // the same triangles in another order, and the rounding repair, whose result BooleanTriangles counts, depends on the order)
+            // (240, re-pinned from 226 for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9: the boolean gives the same 2682
+            // triangles in another order, and the reduction, whose result ResultTriangles counts, depends on the order; both results are
+            // clean, closed and manifold)
             Assert.Equal(240, r.ResultTriangles);
             Assert.Equal("criterion reached", r.StopDetail);
 

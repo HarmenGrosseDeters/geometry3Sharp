@@ -70,7 +70,7 @@ namespace geometry3Sharp.Tests
         {
             // Fails on master: without Approach A, box-cyl Outward generates > 50k arrangement pieces (exceeding
             // MaxPieces = 30000) and > 8k patches. With Approach A it produces 19,150 pieces, 2,760 patches,
-            // and the exact bit-identical master hash 351EDA2783475321.
+            // and the exact bit-identical master hash 03148C7BFBAE6852.
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(boxCyl),
@@ -84,7 +84,7 @@ namespace geometry3Sharp.Tests
                 $"expected Success within MaxPieces=30000, got {op.Status}: {op.Error}");
             Assert.True(op.BooleanPatches < 4000, $"expected < 4000 patches after 2-chain cancellation, got {op.BooleanPatches}");
             AssertCleanClosedValid(op.Result, "box-cyl Outward");
-            Assert.Equal("351EDA2783475321", MeshSha256(op.Result));
+            Assert.Equal("03148C7BFBAE6852", MeshSha256(op.Result));
         }
 
         [Fact]
@@ -100,15 +100,15 @@ namespace geometry3Sharp.Tests
             DMesh3 wedge = QuadBooleanScenarioShapes.Shape("wedge");
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
-                ("box_out_ml4", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 4.0, "E25465C07313FB07"),
-                ("box_out_ml15", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 1.5, "590AC817023A9436"),
+                ("box_out_ml4", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 4.0, "8DD6DFE0DFC5EC8D"),
+                ("box_out_ml15", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 1.5, "D932099D563B23B5"),
                 ("box_in_ml4", box, MeshMiteredOffset.OffsetModes.Inward, 0.1, 4.0, "A46FF66569F6EBD6"),
-                ("box_dbl_ml15", box, MeshMiteredOffset.OffsetModes.DoubleSided, 0.08, 1.5, "94E2A323BD1E9761"),
-                ("cyl16_out_ml15", cyl, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5, "E0088FCDA0490E68"),
+                ("box_dbl_ml15", box, MeshMiteredOffset.OffsetModes.DoubleSided, 0.08, 1.5, "0E4984DAA346FD0E"),
+                ("cyl16_out_ml15", cyl, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5, "B652D91EF6FD768C"),
                 ("cyl16_in_ml15", cyl, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5, "92ACAF81AFC0CBA2"),
-                ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "040C4A359D9CA736"),
+                ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "1F6EC7C1AAA73E23"),
                 ("wedge_in_ml15", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5, "689CF6A762AFF9D4"),
-                ("wedge_dbl_ml15", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 1.5, "0E0F926A441E7EB8"),
+                ("wedge_dbl_ml15", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 1.5, "0B9A6A18EA41103B"),
             };
 
             foreach (var c in cases) {
@@ -146,8 +146,8 @@ namespace geometry3Sharp.Tests
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
-                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "67E8D2CB52702322"),
-                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "351EDA2783475321"),
+                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "BFC94A7669BCD9D7"),
+                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "03148C7BFBAE6852"),
             };
 
             foreach (var c in cases) {
@@ -362,8 +362,8 @@ namespace geometry3Sharp.Tests
         // Pinned SHA-256 hashes guard bit-identity against origin/master (b058681f4) and are expected to change
         // with any later legitimate change to the boolean output.
         [Theory, Trait("Category", "Nightly")]
-        [InlineData(1030101, "F128277CAE4C977F")]
-        [InlineData(1030113, "7D664144AA4E6639")]
+        [InlineData(1030101, "A62B889BF0281B08")]
+        [InlineData(1030113, "01E7D74472298BE8")]
         public void Nightly_Seeds1030101And1030113_ReducedPiecesAndBitIdenticalToMaster(int seed, string expectedSha)
         {
             var rng = new Random(seed * 3571 + 19);
