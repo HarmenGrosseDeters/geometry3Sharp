@@ -168,8 +168,12 @@ namespace geometry3Sharp.Tests
             return ids;
         }
 
-        /// <summary> the faces traced by the rotation system, each with its sign against the normals after the majority vote (true: faces them) </summary>
-        internal static List<(int[] Loop, bool Facing)> TraceFaces(QuadRemesher.PolyGraph g)
+        /// <summary>
+        /// the faces traced by the rotation system, each with its sign against the normals after the majority vote (true: faces them). As in
+        /// BuildFaces, a walk longer than 4 maxSides + 64 is given up: it is no face and not counted (the slots it marked stay used, so the rest
+        /// of its loop is no face either), which keeps I2 + I3 equal to BuildFaces' dropped count by construction
+        /// </summary>
+        internal static List<(int[] Loop, bool Facing)> TraceFaces(QuadRemesher.PolyGraph g, int maxSides = 1000)
         {
             int nv = g.Pos.Count;
             var order = new int[nv][];
@@ -181,15 +185,16 @@ namespace geometry3Sharp.Tests
                 for (int s0 = 0; s0 < order[u].Length; ++s0) {
                     if (used[u][s0]) continue;
                     var face = new List<int>();
-                    int a = u, sa = s0;
+                    int a = u, sa = s0; bool closed = true;
                     while (!used[a][sa]) {
                         used[a][sa] = true; face.Add(a);
                         int b = order[a][sa];
                         int rr = Array.IndexOf(order[b], a);
                         int sb = (rr - 1 + order[b].Length) % order[b].Length;
                         a = b; sa = sb;
+                        if (face.Count > 4 * maxSides + 64) { closed = false; break; }
                     }
-                    faces.Add(face.ToArray());
+                    if (closed && a == u && sa == s0) faces.Add(face.ToArray());
                 }
             var area = new double[faces.Count]; double agree = 0;
             for (int f = 0; f < faces.Count; ++f) {
@@ -210,7 +215,7 @@ namespace geometry3Sharp.Tests
             QuadRemesher.PolyGraph c = QuadRemesher.CopyGraph(g);
             PruneDangling(c);
             i2 = i3 = atI1 = 0;
-            foreach (var (loop, facing) in TraceFaces(c)) {
+            foreach (var (loop, facing) in TraceFaces(c, maxSides)) {
                 bool bad = false;
                 if (loop.Length < 3 || loop.Length > maxSides) { i2++; bad = true; }
                 else if (!facing) { i3++; bad = true; }
@@ -231,7 +236,12 @@ namespace geometry3Sharp.Tests
 
         // ------------------------------------------------------------------------------------------------ I4
 
-        /// <summary> the faces that ToDMesh3 skips, or whose triangles cut along an edge of the polygon mesh </summary>
+        /// <summary>
+        /// the faces that ToDMesh3 skips, or whose triangles cut along an edge of the polygon mesh. Conservative in two ways: the edges are those
+        /// of every face, including faces that ToDMesh3 treats as invalid (a cut on such an edge counts); and two cuts of two faces on one new
+        /// edge (an edge that is no polygon edge) are not flagged here (ToDMesh3 passes over the second where it can, and a third triangle on
+        /// the edge is refused, which shows as a skipped face)
+        /// </summary>
         internal static int CheckI4(DPolyMesh r)
         {
             if (r == null) return 0;

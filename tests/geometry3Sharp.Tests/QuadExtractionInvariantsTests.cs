@@ -236,6 +236,23 @@ namespace geometry3Sharp.Tests
             Assert.Single(QuadExtractionInvariants.TraceFaces(g), f => !f.Facing && f.Loop.Length == 4);
         }
 
+        // BuildFaces' cap: a walk longer than 4 maxSides + 64 is no face and not dropped. A ring of 80 vertices at maxSides 3 (cap 76): its two
+        // loops are given up, nothing is counted, as in BuildFaces; at maxSides 20 (cap 144) both are faces of 80 sides, two I2 violations
+        [Fact]
+        public void I2_WalkAboveTheCap_IsNoFace()
+        {
+            var g = new QuadRemesher.PolyGraph();
+            for (int i = 0; i < 80; ++i) g.Add(new Vector3d(Math.Cos(i * Math.PI / 40), Math.Sin(i * Math.PI / 40), 0), new Vector3d(0, 0, 1), 0);
+            for (int i = 0; i < 80; ++i) g.Link(i, (i + 1) % 80);
+            Assert.Empty(QuadExtractionInvariants.TraceFaces(g, 3));
+            QuadExtractionInvariants.CheckI2I3(g, 3, null, out int i2, out int i3, out int _);
+            Assert.Equal(0, i2 + i3);
+            AssertSameAsBuildFaces(g, 3, i2, i3);
+            QuadExtractionInvariants.CheckI2I3(g, 20, null, out i2, out i3, out int _);
+            Assert.Equal(2, i2);
+            AssertSameAsBuildFaces(g, 20, i2, i3);
+        }
+
         // ------------------------------------------------------------------------------------------------ I4
 
         [Fact]

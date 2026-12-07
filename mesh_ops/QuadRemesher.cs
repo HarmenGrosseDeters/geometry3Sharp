@@ -768,6 +768,8 @@ namespace gs
             CollapsedEdges = 0; RemovedValence2 = 0;
             if (Cleanup) CleanupGraph(g, pf.TargetEdgeLength, CollapseLength, out CollapsedEdges, out RemovedValence2, PreserveCreases);
             int dropped;
+            // ("traced": after the cleanup, before the faces; with PreserveCreases also before the crease snap and repair below, so the probe sees
+            // the graph BuildWithCreaseRepair starts from)
             if (ExtractionProbe != null) ExtractionProbe("traced", g, pf, null);
             if (PreserveCreases) {
                 // issue #1452: the lattice graph does not follow the creases exactly (see CreaseIndex): the crease vertices are moved onto
