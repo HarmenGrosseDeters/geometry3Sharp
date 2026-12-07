@@ -122,11 +122,13 @@ namespace gs
         /// <summary>
         /// size control, opt-in (docs/design/TET_MESHING.md 17.19): target tetrahedral element count (0 or negative = off, default 0).
         /// Estimates the uniform target edge length h from the empirical volume relation N = 1.43 * V / (0.12 * h^3) (17.12) and adjusts
-        /// the wrap's effective RelativeAlpha into [2, min(200, RelativeOffset / 4)] so h sits near 0.5 * alpha without mutating the
-        /// caller's RelativeAlpha or TargetEdgeLength. Runs at most one retry (cube-root rescaling of h and alpha) if the first run lands
-        /// outside [0.5 * TargetTetCount, 2 * TargetTetCount] and keeps the closer result (Counts["target_tet_count_retry"],
+        /// the wrap's effective RelativeAlpha into [min(2, maxRA), maxRA] where maxRA = min(200, RelativeOffset / 4) so h sits near
+        /// 0.5 * alpha without mutating the caller's RelativeAlpha or TargetEdgeLength. Runs at most one retry (cube-root rescaling of h
+        /// and alpha, refined against the wrapped solid volume on open/soup inputs) if the first run lands outside
+        /// [0.5 * TargetTetCount, 2 * TargetTetCount] and keeps the closer result (Counts["target_tet_count_retry"],
         /// Counts["target_tet_count_retry_kept"]). Never raises or silently exceeds MaxSteinerPoints (stops with PointLimitReached if hit).
-        /// Combines with any other active size options by taking the minimum size at each point.
+        /// Combines with any other active size options by taking the minimum size at each point (and skips coarsening retries when another
+        /// finer size option is active). Requires triangle inputs (on vertex-only meshes it leaves RelativeAlpha unchanged).
         /// </summary>
         public int TargetTetCount = 0;
         internal const double TargetTetEmpiricalFactor = 1.43;
@@ -495,10 +497,11 @@ namespace gs
                 return ComputeWithLocalRetry();
             try {
                 double maxRA = RelativeOffset > 0 && !double.IsInfinity(RelativeOffset)
-                    ? Math.Min(MaxTargetRelativeAlphaCap, Math.Max(MinTargetRelativeAlpha, RelativeOffset / 4.0))
+                    ? Math.Min(MaxTargetRelativeAlphaCap, RelativeOffset / 4.0)
                     : MaxTargetRelativeAlphaCap;
+                double minRA = Math.Min(MinTargetRelativeAlpha, maxRA);
                 double hRel1 = Cbrt(TargetTetEmpiricalFactor * phi / (RegularTetVolumeCoeff * (double)TargetTetCount));
-                double ra1 = TargetRelativeAlpha(hRel1, maxRA);
+                double ra1 = TargetRelativeAlpha(hRel1, minRA, maxRA);
                 double hAbs1 = ExactPoint3.ScaleB(hRel1 * diagUnit, scaleExp);
                 targetAlphaOverride = ra1;
                 targetEdgeOverride = hAbs1;
@@ -511,6 +514,14 @@ namespace gs
                     return ok1;
                 // Never retry finer after hitting MaxSteinerPoints or work limit below target.
                 if (Status == TetStatus.PointLimitReached && n1 < TargetTetCount)
+                    return ok1;
+                // Do not coarsen alpha/size away when another active size option requested finer refinement.
+                bool hasOtherFineSize = (TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength) && TargetEdgeLength < hAbs1)
+                    || SizeFunction != null
+                    || (CurvatureSizingFactor > 0 && !double.IsInfinity(CurvatureSizingFactor))
+                    || (GradingFactor > 0 && !double.IsInfinity(GradingFactor))
+                    || (MaxCircumradius > 0 && !double.IsInfinity(MaxCircumradius));
+                if (n1 > hi && hasOtherFineSize)
                     return ok1;
                 double minSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * UsedAlpha;
                 double scale = n1 > 0 ? Cbrt((double)n1 / (double)TargetTetCount) : 0.5;
@@ -526,15 +537,15 @@ namespace gs
                         else if (n1 > hi && hRelVol > hRel2) hRel2 = hRelVol;
                     }
                 }
-                double ra2 = TargetRelativeAlpha(hRel2, maxRA);
+                double ra2 = TargetRelativeAlpha(hRel2, minRA, maxRA);
                 double hAbs2 = ExactPoint3.ScaleB(hRel2 * diagUnit, scaleExp);
                 // Skip retry when already saturated at the coarse or fine clamp.
-                if (n1 > hi && ra1 == MinTargetRelativeAlpha && ra2 == MinTargetRelativeAlpha && hAbs1 >= UsedAlpha)
+                if (n1 > hi && ra1 == minRA && ra2 == minRA && hAbs1 >= UsedAlpha)
                     return ok1;
                 if (n1 < lo && ra1 == maxRA && ra2 == maxRA && hAbs1 <= minSize)
                     return ok1;
 
-                var first = (Result, Targets, Counts, Status, WrapStatus, Wrap, UsedAlpha, UsedOffset, UsedFloor, InvalidSizeSamples, DiagnosticLines, LastWorkStats, localAlphaPasses, localFineSamples, localRan, ok1);
+                var first = (Result, Targets, Counts, Status, WrapStatus, Wrap, UsedAlpha, UsedOffset, UsedFloor, InvalidSizeSamples, DiagnosticLines, LastWorkStats, localAlphaPasses, localFineSamples, localRan, RetryFirstWorstMinDihedral, GradationFirst, GradationRetry, ok1);
                 targetAlphaOverride = ra2;
                 targetEdgeOverride = hAbs2;
                 bool ok2 = ComputeWithLocalRetry();
@@ -546,7 +557,7 @@ namespace gs
                     Counts["target_tet_count_retry"] = 1; Counts["target_tet_count_retry_kept"] = 1;
                     return ok2;
                 }
-                (Result, Targets, Counts, Status, WrapStatus, Wrap, UsedAlpha, UsedOffset, UsedFloor, InvalidSizeSamples, DiagnosticLines, LastWorkStats, localAlphaPasses, localFineSamples, localRan, ok1) = first;
+                (Result, Targets, Counts, Status, WrapStatus, Wrap, UsedAlpha, UsedOffset, UsedFloor, InvalidSizeSamples, DiagnosticLines, LastWorkStats, localAlphaPasses, localFineSamples, localRan, RetryFirstWorstMinDihedral, GradationFirst, GradationRetry, ok1) = first;
                 Counts["target_tet_count_retry"] = 1;
                 return ok1;
             } finally {
@@ -556,11 +567,11 @@ namespace gs
 
         static double Cbrt(double x) => x > 0 && !double.IsInfinity(x) ? CoreMath.Exp(CoreMath.Log(x) / 3.0) : 0;
 
-        static double TargetRelativeAlpha(double hRel, double maxRA)
+        static double TargetRelativeAlpha(double hRel, double minRA, double maxRA)
         {
             double ra = hRel > 0 ? 1.0 / (2.0 * hRel) : maxRA;
             if (double.IsNaN(ra) || double.IsInfinity(ra)) ra = maxRA;
-            return Math.Max(MinTargetRelativeAlpha, Math.Min(maxRA, ra));
+            return Math.Max(minRA, Math.Min(maxRA, ra));
         }
 
         static double RatioError(int actual, int target)
@@ -629,15 +640,30 @@ namespace gs
             if (!(diagUnit > 0) || double.IsInfinity(diagUnit)) return false;
             double vUnit = 0;
             if (mesh.IsClosed()) {
-                double vol6 = 0;
-                foreach (int tid in mesh.TriangleIndices()) {
-                    mesh.GetTriVertices(tid, ref a, ref b, ref c);
-                    Vector3d pa = new Vector3d(ExactPoint3.ScaleB(a.x, -scaleExp), ExactPoint3.ScaleB(a.y, -scaleExp), ExactPoint3.ScaleB(a.z, -scaleExp)) - minUnit;
-                    Vector3d pb = new Vector3d(ExactPoint3.ScaleB(b.x, -scaleExp), ExactPoint3.ScaleB(b.y, -scaleExp), ExactPoint3.ScaleB(b.z, -scaleExp)) - minUnit;
-                    Vector3d pc = new Vector3d(ExactPoint3.ScaleB(c.x, -scaleExp), ExactPoint3.ScaleB(c.y, -scaleExp), ExactPoint3.ScaleB(c.z, -scaleExp)) - minUnit;
-                    vol6 += pa.Dot(pb.Cross(pc));
+                // Sum |signed volume| per connected component so oppositely oriented shells do not cancel.
+                var visited = new bool[mesh.MaxTriangleID];
+                var stack = new Stack<int>();
+                double totalVol6 = 0;
+                foreach (int seed in mesh.TriangleIndices()) {
+                    if (visited[seed]) continue;
+                    visited[seed] = true;
+                    stack.Push(seed);
+                    double compVol6 = 0;
+                    while (stack.Count > 0) {
+                        int tid = stack.Pop();
+                        mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                        Vector3d pa = new Vector3d(ExactPoint3.ScaleB(a.x, -scaleExp), ExactPoint3.ScaleB(a.y, -scaleExp), ExactPoint3.ScaleB(a.z, -scaleExp)) - minUnit;
+                        Vector3d pb = new Vector3d(ExactPoint3.ScaleB(b.x, -scaleExp), ExactPoint3.ScaleB(b.y, -scaleExp), ExactPoint3.ScaleB(b.z, -scaleExp)) - minUnit;
+                        Vector3d pc = new Vector3d(ExactPoint3.ScaleB(c.x, -scaleExp), ExactPoint3.ScaleB(c.y, -scaleExp), ExactPoint3.ScaleB(c.z, -scaleExp)) - minUnit;
+                        compVol6 += pa.Dot(pb.Cross(pc));
+                        Index3i nbrs = mesh.GetTriNeighbourTris(tid);
+                        if (nbrs.a >= 0 && !visited[nbrs.a]) { visited[nbrs.a] = true; stack.Push(nbrs.a); }
+                        if (nbrs.b >= 0 && !visited[nbrs.b]) { visited[nbrs.b] = true; stack.Push(nbrs.b); }
+                        if (nbrs.c >= 0 && !visited[nbrs.c]) { visited[nbrs.c] = true; stack.Push(nbrs.c); }
+                    }
+                    totalVol6 += Math.Abs(compVol6);
                 }
-                vUnit = Math.Abs(vol6) / 6.0;
+                vUnit = totalVol6 / 6.0;
                 exactVol = vUnit > 0 && !double.IsInfinity(vUnit);
             }
             double d3 = diagUnit * diagUnit * diagUnit;

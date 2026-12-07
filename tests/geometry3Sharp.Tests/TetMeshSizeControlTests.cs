@@ -674,9 +674,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TargetTetCount_OpenInputWithSparseVolume_TriggersSingleRetryAndImproves()
         {
-            // Two small separated spheres (r=0.15 at opposite corners of unit cube) with one small triangle removed:
+            // Two small separated spheres (r=0.15 at opposite corners of unit cube) plus a tiny internal stray triangle:
             // IsClosed() is false so attempt 1 uses 0.5 * bbox (~18x true volume), undershoots 0.5 * target, and
-            // triggers the single cube-root retry which lands within factor 2.
+            // triggers the single retry refined against the wrapped solid's volume, landing within factor 2.
             DMesh3 MakeSmallSphere(Vector3d center)
             {
                 DMesh3 s = new Sphere3Generator_NormalizedCube() { Radius = 0.15, EdgeVertices = 10 }.Generate().MakeDMesh();
@@ -725,9 +725,107 @@ namespace geometry3Sharp.Tests
             Assert.True(Go(withCoarse));
             Assert.Equal(targetOnly.Result.Tets, withCoarse.Result.Tets);
 
+            // Monotonicity with finer TargetEdgeLength: coarsening retry must not fight and clamp away finer explicit sizes
+            var withMed = new MeshTetrahedralization(input) { RescuePasses = 0, TargetTetCount = 3000, TargetEdgeLength = 0.059 * diag };
+            Assert.True(Go(withMed)); AssertGood(withMed);
             var withFine = new MeshTetrahedralization(input) { RescuePasses = 0, TargetTetCount = 3000, TargetEdgeLength = 0.04 * diag };
             Assert.True(Go(withFine)); AssertGood(withFine);
-            Assert.True(withFine.Result.Tets.Count > targetOnly.Result.Tets.Count);
+            Assert.True(withFine.Result.Tets.Count > withMed.Result.Tets.Count,
+                withFine.Result.Tets.Count + " vs " + withMed.Result.Tets.Count);
+            Assert.Equal(0, Clamped(withFine));
+            Assert.False(withFine.Counts.ContainsKey("target_tet_count_retry"));
+        }
+
+        [Fact]
+        public void TargetTetCount_SmallRelativeOffset_KeepsAlphaAboveOffsetAndPositiveFloor()
+        {
+            DMesh3 input = TetMeshingStage2Tests.Input("sphere");
+            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 0.5, RelativeOffset = 2.0, RescuePasses = 0, TargetTetCount = 1000 };
+            Assert.True(Go(tm), tm.Status.ToString());
+            AssertGood(tm);
+            Assert.True(tm.UsedAlpha > tm.UsedOffset, tm.UsedAlpha + " vs " + tm.UsedOffset);
+            Assert.True(tm.UsedFloor > 0, "UsedFloor " + tm.UsedFloor);
+        }
+
+        [Fact]
+        public void TargetTetCount_OpposingClosedComponents_DoNotCancelVolume()
+        {
+            DMesh3 a = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();
+            DMesh3 b = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(2.5, 0.5, 0.5), new Vector3d(0.499, 0.499, 0.499)) }.Generate().MakeDMesh();
+            b.ReverseOrientation();
+            new MeshEditor(a).AppendMesh(b);
+            Assert.True(a.IsClosed());
+
+            var tm = new MeshTetrahedralization(a) { RescuePasses = 0, TargetTetCount = 4000 };
+            Assert.True(Go(tm), tm.Status.ToString());
+            AssertGood(tm);
+            Assert.True(tm.Targets.MinDihedralMet);
+            Assert.InRange((double)tm.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+        }
+
+        [Fact]
+        public void TargetTetCount_CancelMidRetry_ReturnsCancelledAndReusesCleanly()
+        {
+            // Two separated spheres + stray interior triangle trigger a retry; cancel inside attempt 2 once Wrap changes.
+            DMesh3 MakeSmallSphere(Vector3d center)
+            {
+                DMesh3 s = new Sphere3Generator_NormalizedCube() { Radius = 0.15, EdgeVertices = 10 }.Generate().MakeDMesh();
+                foreach (int v in s.VertexIndices()) s.SetVertex(v, s.GetVertex(v) + center);
+                return s;
+            }
+            DMesh3 a = MakeSmallSphere(new Vector3d(0.15, 0.15, 0.15));
+            new MeshEditor(a).AppendMesh(MakeSmallSphere(new Vector3d(0.85, 0.85, 0.85)));
+            int iv0 = a.AppendVertex(new Vector3d(0.14, 0.14, 0.15));
+            int iv1 = a.AppendVertex(new Vector3d(0.16, 0.14, 0.15));
+            int iv2 = a.AppendVertex(new Vector3d(0.15, 0.16, 0.15));
+            a.AppendTriangle(iv0, iv1, iv2);
+
+            var tm = new MeshTetrahedralization(a) { RescuePasses = 0, TargetTetCount = 4000 };
+            MeshAlphaWrap firstWrap = null;
+            int retryChecks = 0;
+            tm.CancelF = () => {
+                if (tm.Wrap != null && firstWrap == null) firstWrap = tm.Wrap;
+                if (firstWrap != null && tm.Wrap != firstWrap && ++retryChecks > 20) return true;
+                return false;
+            };
+            Assert.False(tm.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status);
+
+            // Instance remains usable after mid-retry cancellation
+            Assert.True(Go(tm));
+            AssertGood(tm);
+            Assert.InRange((double)tm.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+        }
+
+        [Fact]
+        public void TargetTetCount_SaturationAndDegenerateInputs_StayValid()
+        {
+            // Coarse saturation (TargetTetCount = 1): clamps to MinTargetRelativeAlpha = 2, valid mesh, no retry
+            DMesh3 box = TetMeshingStage2Tests.Input("box");
+            var coarse = new MeshTetrahedralization(box) { RescuePasses = 0, TargetTetCount = 1 };
+            Assert.True(Go(coarse)); AssertGood(coarse);
+            Assert.False(coarse.Counts.ContainsKey("target_tet_count_retry"));
+
+            // Fine cap at RelativeOffset / 4 (RelativeOffset = 20 -> maxRA = 5)
+            var fineCap = new MeshTetrahedralization(box) { RelativeOffset = 20, Improve = false, TargetTetCount = 5000 };
+            Assert.True(Go(fineCap)); AssertGood(fineCap);
+            Assert.True(fineCap.UsedAlpha >= Diagonal(box) / 5.0 - 1e-12);
+
+            // Flat single triangle (zero 3D volume -> 0.01 * d^3 fallback)
+            var flat = new DMesh3();
+            int v0 = flat.AppendVertex(new Vector3d(0, 0, 0)), v1 = flat.AppendVertex(new Vector3d(1, 0, 0)), v2 = flat.AppendVertex(new Vector3d(0, 1, 0));
+            flat.AppendTriangle(v0, v1, v2);
+            var flatTm = new MeshTetrahedralization(flat) { RelativeOffset = 40, Improve = false, TargetTetCount = 500 };
+            Assert.True(Go(flatTm), flatTm.Status.ToString());
+            AssertGood(flatTm);
+
+            // Non-finite vertex: EstimateDimensionlessVolume returns false and wrap refuses cleanly
+            var bad = new DMesh3(box);
+            bad.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            var badTm = new MeshTetrahedralization(bad) { RescuePasses = 0, TargetTetCount = 2000 };
+            Assert.False(Go(badTm));
+            Assert.Equal(MeshTetrahedralization.TetStatus.WrapFailed, badTm.Status);
+            Assert.Null(badTm.Result);
         }
 
         [Fact]

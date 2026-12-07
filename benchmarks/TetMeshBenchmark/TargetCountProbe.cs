@@ -1,5 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Mode "targetcount": before/after benchmark for MeshTetrahedralization.TargetTetCount (P3-C)
+// Mode "targetcount": interleaved before/after benchmark for MeshTetrahedralization.TargetTetCount (P3-C)
 // across procedural shapes and targets (default 5000, 20000, 80000), warmed up with median of 3 runs.
 //
 //   dotnet run -c Release --project benchmarks/TetMeshBenchmark -- targetcount [target ...]
@@ -30,21 +30,38 @@ static class TargetCountProbe
         return m;
     }
 
-    static (double medianMs, MeshTetrahedralization last) Median3(Func<MeshTetrahedralization> make)
+    static (double defMedianMs, double tgtMedianMs, MeshTetrahedralization lastDef, MeshTetrahedralization lastTgt)
+        InterleavedMedian3(DMesh3 mesh, int target)
     {
-        MeshTetrahedralization warm = make();
-        warm.Compute();
-        var times = new double[3];
-        MeshTetrahedralization last = null;
-        for (int i = 0; i < 3; ++i) {
-            last = make();
-            var sw = Stopwatch.StartNew();
-            last.Compute();
-            sw.Stop();
-            times[i] = sw.Elapsed.TotalMilliseconds;
+        MeshTetrahedralization RunDef()
+        {
+            var tm = new MeshTetrahedralization(mesh) { RelativeAlpha = 40, RelativeOffset = 600 };
+            tm.Compute();
+            return tm;
         }
-        Array.Sort(times);
-        return (times[1], last);
+        MeshTetrahedralization RunTgt()
+        {
+            var tm = new MeshTetrahedralization(mesh) { RelativeOffset = 600, TargetTetCount = target };
+            tm.Compute();
+            return tm;
+        }
+        RunDef();
+        RunTgt();
+        var defTimes = new double[3];
+        var tgtTimes = new double[3];
+        MeshTetrahedralization lastDef = null, lastTgt = null;
+        for (int i = 0; i < 3; ++i) {
+            if ((i & 1) == 0) {
+                var sw = Stopwatch.StartNew(); lastDef = RunDef(); sw.Stop(); defTimes[i] = sw.Elapsed.TotalMilliseconds;
+                sw.Restart(); lastTgt = RunTgt(); sw.Stop(); tgtTimes[i] = sw.Elapsed.TotalMilliseconds;
+            } else {
+                var sw = Stopwatch.StartNew(); lastTgt = RunTgt(); sw.Stop(); tgtTimes[i] = sw.Elapsed.TotalMilliseconds;
+                sw.Restart(); lastDef = RunDef(); sw.Stop(); defTimes[i] = sw.Elapsed.TotalMilliseconds;
+            }
+        }
+        Array.Sort(defTimes);
+        Array.Sort(tgtTimes);
+        return (defTimes[1], tgtTimes[1], lastDef, lastTgt);
     }
 
     public static int Run(string[] args)
@@ -52,6 +69,10 @@ static class TargetCountProbe
         int[] targets = args.Length > 1
             ? args.Skip(1).Select(s => int.Parse(s, Inv)).ToArray()
             : new[] { 5000, 20000, 80000 };
+        if (targets.Any(t => t <= 0)) {
+            Console.Error.WriteLine("targetcount targets must be positive integers");
+            return 1;
+        }
         var shapes = new (string name, DMesh3 mesh)[] {
             ("box", new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.25, 0.125), new Vector3d(0.5, 0.25, 0.125)) }.Generate().MakeDMesh()),
             ("sphere", new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 16 }.Generate().MakeDMesh()),
@@ -61,10 +82,9 @@ static class TargetCountProbe
 
         Console.WriteLine("shape,target,default_tets,default_ms,target_tets,ratio,target_ms,min_dih,retried,status");
         foreach (var (name, mesh) in shapes) {
-            var (defMs, defTm) = Median3(() => new MeshTetrahedralization(mesh) { RelativeAlpha = 40, RelativeOffset = 600 });
-            int defTets = defTm.Result.Tets.Count;
             foreach (int target in targets) {
-                var (tMs, tm) = Median3(() => new MeshTetrahedralization(mesh) { RelativeOffset = 600, TargetTetCount = target });
+                var (defMs, tMs, defTm, tm) = InterleavedMedian3(mesh, target);
+                int defTets = defTm.Result != null ? defTm.Result.Tets.Count : 0;
                 int n = tm.Result != null ? tm.Result.Tets.Count : 0;
                 double ratio = (double)n / target;
                 long retried = tm.Counts.TryGetValue("target_tet_count_retry", out long r) ? r : 0;
