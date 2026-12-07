@@ -50,7 +50,8 @@ namespace geometry3Sharp.Tests
             DMesh3 m = UnitBox(11);
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = T };
+            // (the backstop alone: the fallback of #2338 option A closes this result, QuadHoleFillTests)
+            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = T, HoleFallback = false };
             Assert.Equal(QuadRemeshStatus.NoFaces, qr.Compute());
             Assert.Equal(0, qr.RefinementSplits);
             var old = new QuadRemesher(m) { Field = cf, TargetEdgeLength = T, ClosedOutputGuard = false };

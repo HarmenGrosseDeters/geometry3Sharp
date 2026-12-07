@@ -61,11 +61,15 @@ namespace geometry3Sharp.Tests
             public bool EulerMatches;
             /// <summary> the faces BuildFaces itself drops on the traced graph (size or facing): equals I2 + I3, the guard against drift of TraceFaces </summary>
             public int BuildFacesDropped;
+            /// <summary> on the result (#2338 option A: the fallback's faces included): faces above maxSides, faces whose Newell normal points away
+            /// from the input surface nearest to their centroid; and the faces the fallback made </summary>
+            public int ResultI2, ResultI3, FallbackFaces;
             public override string ToString() =>
                 Status + " splits " + RefinementSplits + " | I1 " + I1.Total + " (chart " + I1.ChartInconsistent + ", two dirs " + I1.TwoDirections
                 + ", collisions " + I1.Collisions + ", order " + I1.OrderMismatches + ") | I2 " + I2 + " | I3 " + I3 + " | I4 " + I4
                 + " | I2/I3 faces at I1 vertices " + FacesAtI1Vertices + " | I1 vertices " + I1.BadVertices.Count + " of " + I1.Clusters
-                + (ClosedResult ? " | closed" : " | open") + (EulerMatches ? "" : " | Euler differs");
+                + (ClosedResult ? " | closed" : " | open") + (EulerMatches ? "" : " | Euler differs")
+                + " | result I2 " + ResultI2 + " I3 " + ResultI3 + (FallbackFaces > 0 ? " | fallback faces " + FallbackFaces : "");
         }
 
         // ------------------------------------------------------------------------------------------------ I1 (pure: hand-built tests call it)
@@ -265,6 +269,27 @@ namespace geometry3Sharp.Tests
             return bad.Count;
         }
 
+        /// <summary> I2 and I3 on a result: faces of more than maxSides sides, faces whose Newell normal points away from the normal of the input
+        /// triangle nearest to their centroid </summary>
+        internal static void CheckResult(DPolyMesh r, DMesh3 surface, int maxSides, out int i2, out int i3)
+        {
+            i2 = i3 = 0;
+            if (r == null) return;
+            var tree = new DMeshAABBTree3(surface, true);
+            int[] offs = r.FaceOffsets.ToArray(), idx = r.FaceIndices.ToArray();
+            for (int f = 0; f + 1 < offs.Length; ++f) {
+                int n = offs[f + 1] - offs[f];
+                if (n > maxSides) i2++;
+                Vector3d nw = Vector3d.Zero, c = Vector3d.Zero;
+                for (int k = offs[f]; k < offs[f + 1]; ++k) {
+                    Vector3d p = r.GetVertex(idx[k]), q = r.GetVertex(idx[k + 1 < offs[f + 1] ? k + 1 : offs[f]]);
+                    nw += p.Cross(q); c += p;
+                }
+                int tid = tree.FindNearestTriangle(c / n);
+                if (!(tid >= 0 && nw.Dot(surface.GetTriNormal(tid)) > 0)) i3++;
+            }
+        }
+
         // ------------------------------------------------------------------------------------------------ a whole run
 
         /// <summary> the slots of the extraction from its position field (its mismatch filter; Rot from Bq, exactly) </summary>
@@ -322,6 +347,8 @@ namespace geometry3Sharp.Tests
             CheckI2I3(run.Traced, qr.MaxFaceSides, run.I1.BadVertices, out rep.I2, out rep.I3, out rep.FacesAtI1Vertices);
             QuadRemesher.BuildFaces(QuadRemesher.CopyGraph(run.Traced), qr.MaxFaceSides, out rep.BuildFacesDropped);
             rep.I4 = CheckI4(qr.Result);
+            rep.FallbackFaces = qr.FallbackFaces;
+            CheckResult(qr.Result, qr.Mesh, qr.MaxFaceSides, out rep.ResultI2, out rep.ResultI3);
             DMesh3 input = qr.Mesh;
             rep.EulerMatches = qr.Result != null && PolyMeshMetrics.Compute(qr.Result).EulerCharacteristic == input.VertexCount - input.EdgeCount + input.TriangleCount;
             rep.ClosedResult = qr.Result != null && PolyMeshMetrics.Compute(qr.Result).BoundaryVertices == 0 && QuadBooleanScenarioShapes.TriangulatesClosed(qr.Result);

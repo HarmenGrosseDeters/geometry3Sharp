@@ -185,6 +185,10 @@ namespace gs
         /// the number of midpoint splits of the refined copy (0: the result is the run on the input as it is)
         /// </summary>
         internal bool ClosedOutputGuard = true;
+        /// <summary> test hook: false switches off the fallback of a closed input whose faces do not close up (QuadHoleFill, #2338 option A) </summary>
+        internal bool HoleFallback = true;
+        /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
+        internal int FallbackFaces;
         internal int RefinementSplits;
         /// <summary> of the last Compute(): seconds of the refinement of the copy (0 without a second run) </summary>
         internal double RefinementSeconds;
@@ -318,7 +322,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -408,6 +412,12 @@ namespace gs
             // the backstop: a closed input whose result has a boundary (a dropped face or another hole), or whose triangulation is open (#2338),
             // is not a success
             string open = ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed ? openOf(Result) : null;
+            // (#2338 option A: only here, where the extraction, its repairs and the refined retry failed, the holes of the result are closed by
+            // QuadHoleFill; a result that closed before is never touched)
+            if (open != null && HoleFallback) {
+                DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added);
+                if (filled != null) { Result = filled; FallbackFaces = added; open = null; }
+            }
             if (open != null)
                 Fail(QuadRemeshStatus.NoFaces, "the input is closed but the extracted faces do not close up ("
                     + open + ", DroppedFaces " + DroppedFaces + "); Result is the open mesh");
