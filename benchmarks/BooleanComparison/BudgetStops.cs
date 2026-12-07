@@ -1,0 +1,67 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+
+// The budget measurement of #2378 / #2380 (measurement only): per boolean, why the rounding stopped (the pair-test budget or the
+// evaluation limit), the pair tests it counted against the exact tests the evaluations made, and whether the result is clean; at
+// the default budget and with the budget raised (where the stop would move if the budget counted only the tests made). The
+// reference set runs the same counters through `run` (its JSON has "exact_pair_tests" next to "pair_tests").
+//   dotnet run --project benchmarks/BooleanComparison -c Release -- budget-stops [slices,...] [raised budget]
+static class BudgetStops
+{
+    // the next double above a positive x, by its bits (Math.BitIncrement is not in net48)
+    static double NextUp(double x) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1);
+
+    static DMesh3 ShiftX(DMesh3 a, Func<double, double> step)
+    {
+        var b = new DMesh3(a);
+        foreach (int vid in b.VertexIndices()) {
+            Vector3d v = b.GetVertex(vid);
+            v.x += step(v.x);
+            b.SetVertex(vid, v);
+        }
+        return b;
+    }
+
+    static DMesh3 Blob(Vector3d c, int edgeVertices)
+    {
+        DMesh3 m = new Sphere3Generator_NormalizedCube() { EdgeVertices = edgeVertices, Radius = 1 }.Generate().MakeDMesh();
+        foreach (int v in m.VertexIndices()) {
+            Vector3d p = m.GetVertex(v).Normalized;
+            double s = 1 + 0.2 * Math.Sin(5 * p.x + 0.3) * Math.Sin(6 * p.y + 0.7) * Math.Sin(7 * p.z + 1.1);
+            m.SetVertex(v, c + p * s);
+        }
+        return m;
+    }
+
+    public static int Run(string[] args)
+    {
+        int[] slices = args.Length > 0 ? args[0].Split(',').Select(int.Parse).ToArray() : new[] { 1920, 2400, 2880, 3840 };
+        long raised = args.Length > 1 ? long.Parse(args[1]) : 100000000;
+        var cases = new List<(string name, DMesh3 a, DMesh3 b)>();
+        foreach (int n in slices) {
+            DMesh3 a = new CappedCylinderGenerator { BaseRadius = 0.5f, TopRadius = 0.5f, Height = 1, Slices = n }.Generate().MakeDMesh();
+            double maxAbs = a.Vertices().Max(v => Math.Abs(v.x));
+            double step = 2 * (NextUp(maxAbs) - maxAbs);
+            cases.Add(($"cylinder {n}, 2-ulp shift", a, ShiftX(a, x => step)));
+        }
+        DMesh3 blob = Blob(Vector3d.Zero, 48);
+        cases.Add(("blob 48, 2-ulp shift", blob, ShiftX(blob, x => 2 * (NextUp(Math.Abs(x) + 1) - (Math.Abs(x) + 1)))));
+        cases.Add(("two blobs 64 that cross", Blob(Vector3d.Zero, 64), Blob(new Vector3d(0.7, 0.1, 0.05), 64)));
+        Console.WriteLine("| case | budget | stopped by | clean | result triangles | evaluations / limit | pair tests counted | exact pair tests made (old loop / added pairs) | star-filtered pairs | rounding ms |");
+        Console.WriteLine("|---|---:|---|---|---:|---:|---:|---:|---:|---:|");
+        foreach (var (name, a, b) in cases)
+            foreach (long budget in new[] { 5000000L, raised }) {
+                var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = budget };
+                if (op.Compute() == false) { Console.WriteLine($"| {name} | {budget} | failed: {op.Error} |"); continue; }
+                MeshRoundingRepair r = op.Rounding;
+                long ms;
+                op.PhaseMilliseconds.TryGetValue("rounding", out ms);
+                string stop = r.EvaluationLimitReached == false ? "-" : r.StoppedByPairTests ? "pair tests" : "evaluations";
+                Console.WriteLine($"| {name} | {budget:N0} | {stop} | {(op.RoundingClean ? "yes" : "no")} | {op.Result.TriangleCount:N0} | {r.Evaluations:N0} / {r.MaxEvaluations:N0} | {r.PairTests:N0} | {r.ExactPairTests:N0} ({r.ExactPairTestsOld:N0} / {r.ExactPairTestsAdded:N0}) | {r.StarSkippedPairs:N0} | {ms} |");
+            }
+        return 0;
+    }
+}

@@ -1016,6 +1016,7 @@ namespace g3
                 rangeHub[k] = -1;
             useStarFilter = NoStarFilterOnThisThread == false;
             StarSkippedPairs = 0;
+            ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
             if (SharedPositionsTouch == false)
                 atPosition = null;
             // the exact vertices: read once and cleared, also where this Apply returns early (the promise holds for the
@@ -2174,6 +2175,9 @@ namespace g3
         bool useStarFilter = true;
         // for tests: the pairs the star filter took from the pair test in the last Apply
         internal long StarSkippedPairs;
+        // for the budget measurement (#2378, #2380): the exact pair tests the evaluations made in the last Apply (the old loop, the
+        // new side and the added pairs), against pairTests, which counts every box neighbour
+        internal long ExactPairTests, ExactPairTestsOld, ExactPairTestsAdded;
 
         void drop_range(int tid)
         {
@@ -2302,7 +2306,10 @@ namespace g3
                         continue;
                     Index3i u = Mesh.GetTriangle(x);
                     Triangle3d U = triangle(u);
-                    if (ExactTriangleIntersection.IsDegenerate(ref U) == false && intersects(t, ref T, u, ref U))
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    ExactPairTests++; ExactPairTestsOld++;
+                    if (intersects(t, ref T, u, ref U))
                         oldI++;
                 }
             }
@@ -2480,13 +2487,14 @@ namespace g3
                     Triangle3d U = triangle(u);
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
                         continue;
+                    ExactPairTests++;
                     if (intersects(t, ref tris[i], u, ref U)) {
                         if (++newI > oldI) return false;
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
                     }
                 }
                 for (int j = i + 1; j < added.Count; ++j)
-                    if (degen[j] == false && intersects(t, ref tris[i], added[j], ref tris[j])) {
+                    if (degen[j] == false && ++ExactPairTests > 0 && ++ExactPairTestsAdded > 0 && intersects(t, ref tris[i], added[j], ref tris[j])) {
                         if (++newI > oldI) return false;
                         if (usePartners) recordPairs.Add(new Index2i(i, ~j));
                     }
