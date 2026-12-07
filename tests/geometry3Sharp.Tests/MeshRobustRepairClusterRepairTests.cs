@@ -12,25 +12,34 @@ namespace geometry3Sharp.Tests
     /// #1930: where the input as a whole is not repaired (the solidify of parts far apart fails or is refused, the wrap is too coarse), each cluster
     /// of separable parts is repaired on its own, as Apply() repairs it alone, and the results are joined.
     /// </summary>
-    public class MeshRobustRepairClusterRepairTests
+    public class MeshRobustRepairClusterRepairTests : IClassFixture<MeshRobustRepairClusterRepairTests.Plate4Fixture>
     {
+        // the 4-part plate scene, its uncapped cluster repair, and the 4 parts repaired alone, shared across the plate-scene tests (#1928)
+        public sealed class Plate4Fixture
+        {
+            public readonly DMesh3 Scene4;
+            public readonly MeshRobustRepair FourParts;
+            public readonly bool FourPartsOk;
+            public readonly DMesh3[] PartAlone = new DMesh3[4];
+            public readonly bool[] PartAloneOk = new bool[4];
+            public Plate4Fixture()
+            {
+                Scene4 = MeshRobustRepairFarPartSolidifyTests.PlateScene(4);
+                FourParts = PlateRr(new DMesh3(Scene4));
+                FourPartsOk = FourParts.Apply();
+                for (int p = 0; p < 4; ++p) {
+                    var rr = PlateRr(new DMesh3(MeshRobustRepairFarPartSolidifyTests.PlatePart(100 + p, new Vector3d(40 * p, 0, 0)), true));
+                    PartAloneOk[p] = rr.Apply();
+                    PartAlone[p] = rr.Mesh;
+                }
+            }
+        }
+
         readonly ITestOutputHelper o;
-        public MeshRobustRepairClusterRepairTests(ITestOutputHelper output) { o = output; }
+        readonly Plate4Fixture plate4;
+        public MeshRobustRepairClusterRepairTests(ITestOutputHelper output, Plate4Fixture plate4) { o = output; this.plate4 = plate4; }
 
         static MeshRobustRepair PlateRr(DMesh3 m) => new MeshRobustRepair(m) { ExactResolve = false, SolidifyResolution = 16 };
-
-        // the parts of PlateScene(parts), each repaired alone with the same settings, appended in their order
-        static DMesh3 PartsAlone(int parts, Func<DMesh3, MeshRobustRepair> make, out bool allOk)
-        {
-            var all = new DMesh3();
-            allOk = true;
-            for (int p = 0; p < parts; ++p) {
-                var rr = make(new DMesh3(MeshRobustRepairFarPartSolidifyTests.PlatePart(100 + p, new Vector3d(40 * p, 0, 0)), true));
-                allOk &= rr.Apply();
-                MeshEditor.Append(all, rr.Mesh);
-            }
-            return all;
-        }
 
         void AssertClean(MeshRobustRepair rr)
         {
@@ -45,8 +54,15 @@ namespace geometry3Sharp.Tests
         public void PlateScene_RepairedPartByPart_EqualsThePartsAlone(int parts)
         {
             // master: refused, WrapTooCoarse (the solidify of the whole scene fails, the wrap is too coarse); each part alone repairs
-            var rr = PlateRr(MeshRobustRepairFarPartSolidifyTests.PlateScene(parts));
-            bool ok = rr.Apply();
+            MeshRobustRepair rr;
+            bool ok;
+            if (parts == 4) {
+                rr = plate4.FourParts;
+                ok = plate4.FourPartsOk;
+            } else {
+                rr = PlateRr(MeshRobustRepairFarPartSolidifyTests.PlateScene(parts));
+                ok = rr.Apply();
+            }
             o.WriteLine($"ok={ok} reason='{rr.ResultReason}' clusters={rr.ClusterCount} paths={string.Join(",", rr.Clusters.Select(c => c.ResultPath))}");
             Assert.True(ok);
             Assert.Equal("", rr.ResultReason);
@@ -58,7 +74,12 @@ namespace geometry3Sharp.Tests
             Assert.True(rr.UsedSolidify);
             // the whole attempt's diagnostics stay: why it was split
             Assert.Equal(MeshRobustRepair.WrapTooCoarse, rr.WrapReason);
-            DMesh3 alone = PartsAlone(parts, PlateRr, out bool aloneOk);
+            DMesh3 alone = new DMesh3();
+            bool aloneOk = true;
+            for (int p = 0; p < parts; ++p) {
+                aloneOk &= plate4.PartAloneOk[p];
+                MeshEditor.Append(alone, plate4.PartAlone[p]);
+            }
             Assert.True(aloneOk);
             // the same triangles, exact coordinates (the order differs: clean parts passed through are appended after the repaired clusters)
             Assert.Equal("", Invariance.GeometricDifference(alone, rr.Mesh));
@@ -232,7 +253,7 @@ namespace geometry3Sharp.Tests
         {
             // the bound is on counted work, not time: after each cluster its winding evaluations and 10 per result triangle are added; above the
             // bound the attempt stops after that cluster, the outcome of the whole stays
-            DMesh3 scene = MeshRobustRepairFarPartSolidifyTests.PlateScene(4);
+            DMesh3 scene = plate4.Scene4;
             var rr = CappedPlates(new DMesh3(scene));
             long counted = 0;
             long nodes = 0;
@@ -253,10 +274,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(without.ResultReason, rr.ResultReason);
             Assert.Equal("", Invariance.Difference(without.Mesh, rr.Mesh));
             // the default bound is not reached by the 4 parts
-            var free = PlateRr(new DMesh3(scene));
-            Assert.True(free.Apply());
-            Assert.Equal(4, free.ClusterCount);
-            Assert.True(free.ClusterCountedWork < MeshRobustRepair.MaxClusterCountedWork);
+            Assert.True(plate4.FourPartsOk);
+            Assert.Equal(4, plate4.FourParts.ClusterCount);
+            Assert.True(plate4.FourParts.ClusterCountedWork < MeshRobustRepair.MaxClusterCountedWork);
         }
 
         [Fact]
