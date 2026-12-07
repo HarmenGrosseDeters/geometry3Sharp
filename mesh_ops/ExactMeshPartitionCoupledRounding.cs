@@ -984,7 +984,7 @@ namespace g3
             return shells;
         }
 
-        static int compute_unrounded_shell_volume_sign(ExactMeshArrangement arr, List<Index3i> exactTris)
+        internal static int compute_unrounded_shell_volume_sign(ExactMeshArrangement arr, List<Index3i> exactTris, bool forceExact = false)
         {
             if (exactTris.Count == 0) return 0;
 
@@ -1022,26 +1022,29 @@ namespace g3
             }
             if (normExp == long.MinValue) return 0;
 
-            int shiftExp = clamp_exp(-normExp);
-            var ptIv = new Dictionary<int, ExactInterval3>(usedPts.Count);
-            for (int k = 0; k < usedPts.Count; ++k) {
-                int pid = usedPts[k];
-                var d = diffs[pid];
-                ptIv[pid] = new ExactInterval3(
-                    enclose_rational(d.dx, d.den, shiftExp),
-                    enclose_rational(d.dy, d.den, shiftExp),
-                    enclose_rational(d.dz, d.den, shiftExp));
+            if (!forceExact) {
+                int shiftExp = clamp_exp(-normExp);
+                var ptIv = new Dictionary<int, ExactInterval3>(usedPts.Count);
+                for (int k = 0; k < usedPts.Count; ++k) {
+                    int pid = usedPts[k];
+                    var d = diffs[pid];
+                    ptIv[pid] = new ExactInterval3(
+                        enclose_rational(d.dx, d.den, shiftExp),
+                        enclose_rational(d.dy, d.den, shiftExp),
+                        enclose_rational(d.dz, d.den, shiftExp));
+                }
+                ExactInterval v6Iv = ExactInterval.Of(0);
+                for (int k = 0; k < exactTris.Count; ++k) {
+                    Index3i t = exactTris[k];
+                    ExactInterval3 p0 = ptIv[t.a], p1 = ptIv[t.b], p2 = ptIv[t.c];
+                    v6Iv = v6Iv + p0.Dot((p1 - p0).Cross(p2 - p0));
+                }
+                if (v6Iv.Lo > 0.0) return 1;
+                if (v6Iv.Hi < 0.0) return -1;
             }
-            ExactInterval v6Iv = ExactInterval.Of(0);
-            for (int k = 0; k < exactTris.Count; ++k) {
-                Index3i t = exactTris[k];
-                ExactInterval3 p0 = ptIv[t.a], p1 = ptIv[t.b], p2 = ptIv[t.c];
-                v6Iv = v6Iv + p0.Dot((p1 - p0).Cross(p2 - p0));
-            }
-            if (v6Iv.Lo > 0.0) return 1;
-            if (v6Iv.Hi < 0.0) return -1;
 
-            BigInteger v6Num = BigInteger.Zero, v6Den = BigInteger.One;
+            // Fallback (#2153 item 3, Lever 2): balanced pairwise ExactRational.Sum.
+            var terms = new List<ExactRational>(exactTris.Count);
             for (int k = 0; k < exactTris.Count; ++k) {
                 Index3i t = exactTris[k];
                 var d0 = diffs[t.a]; var d1 = diffs[t.b]; var d2 = diffs[t.c];
@@ -1049,17 +1052,10 @@ namespace g3
                     d0.dx * (d1.dy * d2.dz - d1.dz * d2.dy)
                     - d0.dy * (d1.dx * d2.dz - d1.dz * d2.dx)
                     + d0.dz * (d1.dx * d2.dy - d1.dy * d2.dx);
-                if (!tNum.IsZero) {
-                    BigInteger tDen = d0.den * d1.den * d2.den;
-                    BigInteger g0 = BigInteger.GreatestCommonDivisor(BigInteger.Abs(tNum), tDen);
-                    if (g0 > BigInteger.One) { tNum /= g0; tDen /= g0; }
-                    v6Num = v6Num * tDen + tNum * v6Den;
-                    v6Den = v6Den * tDen;
-                    BigInteger g1 = BigInteger.GreatestCommonDivisor(BigInteger.Abs(v6Num), v6Den);
-                    if (g1 > BigInteger.One) { v6Num /= g1; v6Den /= g1; }
-                }
+                if (!tNum.IsZero)
+                    terms.Add(ExactRational.Create(tNum, d0.den * d1.den * d2.den));
             }
-            return v6Num.Sign;
+            return ExactRational.Sum(terms).Sign;
         }
 
         // ==================== Unified Defect Evaluator & Two-Layer Anti-Tunneling ====================

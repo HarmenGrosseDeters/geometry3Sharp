@@ -501,7 +501,18 @@ namespace g3
             lastExactPtBound = null;
             lastDefectSheetBoxes = null;
             lastEscSnap = null;
+            CellVolumeIntervalDecided = 0;
+            CellVolumeExactFallback = 0;
         }
+
+        /// <summary> for tests: bypass the ExactInterval fast-path in compute_cell_exact_volume_and_area and force exact balanced ExactRational.Sum </summary>
+        internal bool ForceExactCellVolume = false;
+
+        /// <summary> for tests: number of candidate cells decided by the ExactInterval fast-path in the last Compute() </summary>
+        internal int CellVolumeIntervalDecided { get; private set; }
+
+        /// <summary> for tests: number of candidate cells that fell back to exact balanced ExactRational.Sum in the last Compute() </summary>
+        internal int CellVolumeExactFallback { get; private set; }
 
         /// <summary>
         /// Runs exact arrangement, multi-material cell classification, exact unrounded volume computation,
@@ -1207,24 +1218,60 @@ namespace g3
             return result;
         }
 
-        // Certified exact unrounded volume and surface area enclosures for one closed 3D cell c.
-        // volSign is the exact sign of the signed divergence volume (+1 for a bounded positive-volume cell,
-        // -1 for the unbounded exterior void cell or an inward-facing cavity shell of a hollow cell, 0 for zero volume).
-        static void compute_cell_exact_volume_and_area(ExactMeshArrangement arr, List<KeptPiece> pieces,
-            List<int> cellPieceIndices, List<bool> cellPieceOutward,
-            out ExactInterval volIv, out ExactInterval areaIv, out int volSign)
+        // Sound ExactInterval filter for IsCellThicknessAbsorbable (#2153 item 3, Lever 1):
+        // Returns +1 if provably absorbable (V > 0, areaIv.Lo > 0, and Hi(2*|V|/A) <= 4*ulp(cellMaxAbs)),
+        // -1 if provably NOT absorbable (areaIv.Lo <= 0, V <= 0, or Lo(2*V/A) > 4*ulp(cellMaxAbs)),
+        // or 0 if straddling / undecided (or clamped/non-finite shift) — caller must fall back to exact rational sum.
+        internal static int TryDecideCellAbsorbableByInterval(
+            ExactInterval v6Iv, ExactInterval areaIv, int vShift, bool shiftsUnclamped, double cellMaxAbs)
         {
-            volIv = ExactInterval.Of(0);
-            areaIv = ExactInterval.Of(0);
-            volSign = 0;
-            if (cellPieceIndices.Count == 0)
-                return;
+            if (!(areaIv.Lo > 0.0))
+                return -1;
+            if (v6Iv.Hi <= 0.0)
+                return -1;
+            if (!shiftsUnclamped || !(v6Iv.Lo > 0.0))
+                return 0;
+            ExactInterval volIv = scale_iv(v6Iv / ExactInterval.Of(6.0), vShift);
+            if (!(volIv.Lo > 0.0))
+                return 0;
+            ExactInterval thickIv = (ExactInterval.Of(2.0) * volIv) / areaIv;
+            double thresh = 4.0 * ulp_exact(cellMaxAbs);
+            if (thickIv.Lo > thresh)
+                return -1;
+            if (thickIv.Hi <= thresh)
+                return 1;
+            return 0;
+        }
 
-            int originId = pieces[cellPieceIndices[0]].Tri.a;
-            var usedPts = new List<int>();
-            var seenPt = new HashSet<int>();
+        // Certified exact unrounded absorbability predicate for one closed 3D cell c: returns whether the cell passes
+        // IsCellThicknessAbsorbable(volSign, volIv, areaIv, cellMaxAbs).
+        // Lever 1 (#2153 item 3): tries an ExactInterval enclosure first (reusing ptIv and cross) for both the sign and
+        // the 4*ulp thickness comparison; any straddling or clamped interval falls back to Lever 2 (balanced pairwise
+        // ExactRational.Sum, zero cancellation error on sub-ulp wafers).
+        static bool compute_cell_exact_volume_and_area(ExactMeshArrangement arr, List<KeptPiece> pieces,
+            List<int> cellPieceIndices, List<bool> cellPieceOutward,
+            double cellMaxAbs, bool forceExact, out bool decidedByInterval)
+        {
+            var tris = new List<Index3i>(cellPieceIndices.Count);
             for (int k = 0; k < cellPieceIndices.Count; ++k) {
                 Index3i t = pieces[cellPieceIndices[k]].Tri;
+                tris.Add(cellPieceOutward[k] ? t : new Index3i(t.a, t.c, t.b));
+            }
+            return EvaluateCellVolumeAndArea(arr, tris, cellMaxAbs, forceExact, out decidedByInterval);
+        }
+
+        internal static bool EvaluateCellVolumeAndArea(ExactMeshArrangement arr, List<Index3i> outwardTris,
+            double cellMaxAbs, bool forceExact, out bool decidedByInterval)
+        {
+            decidedByInterval = !forceExact;
+            if (outwardTris.Count == 0)
+                return false;
+
+            int originId = outwardTris[0].a;
+            var usedPts = new List<int>();
+            var seenPt = new HashSet<int>();
+            for (int k = 0; k < outwardTris.Count; ++k) {
+                Index3i t = outwardTris[k];
                 if (arr.ComparePoints(t.a, originId) < 0) originId = t.a;
                 if (arr.ComparePoints(t.b, originId) < 0) originId = t.b;
                 if (arr.ComparePoints(t.c, originId) < 0) originId = t.c;
@@ -1255,7 +1302,7 @@ namespace g3
                 }
             }
             if (normExp == long.MinValue)
-                return;
+                return false;
 
             int shiftExp = clamp_exp(-normExp);
             var ptIv = new Dictionary<int, ExactInterval3>(usedPts.Count);
@@ -1268,43 +1315,54 @@ namespace g3
                     enclose_rational(d.dz, d.den, shiftExp));
             }
 
-            // Exact BigInteger rational 6*V sum (zero cancellation error on sub-ulp wafers); non-negative ExactInterval area sum.
-            BigInteger v6Num = BigInteger.Zero;
-            BigInteger v6Den = BigInteger.One;
+            // Pass 1: non-negative ExactInterval surface area + signed ExactInterval 6*V enclosure (reusing cross).
+            ExactInterval v6Iv = ExactInterval.Of(0);
             ExactInterval a2 = ExactInterval.Of(0);
-            for (int k = 0; k < cellPieceIndices.Count; ++k) {
-                Index3i t = pieces[cellPieceIndices[k]].Tri;
-                int id0 = t.a;
-                int id1 = cellPieceOutward[k] ? t.b : t.c;
-                int id2 = cellPieceOutward[k] ? t.c : t.b;
+            for (int k = 0; k < outwardTris.Count; ++k) {
+                Index3i t = outwardTris[k];
+                ExactInterval3 p0 = ptIv[t.a], p1 = ptIv[t.b], p2 = ptIv[t.c];
+                ExactInterval3 cross = (p1 - p0).Cross(p2 - p0);
+                v6Iv = v6Iv + p0.Dot(cross);
+                a2 = a2 + ExactInterval.Sqrt(ExactInterval.Square(cross.X) + ExactInterval.Square(cross.Y) + ExactInterval.Square(cross.Z));
+            }
 
-                var d0 = diffs[id0];
-                var d1 = diffs[id1];
-                var d2 = diffs[id2];
+            int aShift = clamp_exp(2L * (-(long)shiftExp + arr.ScaleExp));
+            ExactInterval rawA = scale_iv(a2 * ExactInterval.Of(0.5), aShift);
+            ExactInterval areaIv = new ExactInterval(MathUtil.MaxExact(0.0, rawA.Lo), rawA.Hi);
+
+            long vShiftRaw = 3L * (-(long)shiftExp + arr.ScaleExp);
+            long vShiftExactRaw = 3L * (long)arr.ScaleExp;
+            bool shiftsUnclamped = (normExp >= -4096 && normExp <= 4096)
+                && (vShiftRaw >= -4096 && vShiftRaw <= 4096)
+                && (vShiftExactRaw >= -4096 && vShiftExactRaw <= 4096);
+
+            if (!forceExact) {
+                int verdict = TryDecideCellAbsorbableByInterval(
+                    v6Iv, areaIv, clamp_exp(vShiftRaw), shiftsUnclamped, cellMaxAbs);
+                if (verdict != 0)
+                    return verdict > 0;
+            }
+
+            // Pass 2 (fallback): exact balanced pairwise ExactRational.Sum for 6*V (zero cancellation error).
+            decidedByInterval = false;
+            var terms = new List<ExactRational>(outwardTris.Count);
+            for (int k = 0; k < outwardTris.Count; ++k) {
+                Index3i t = outwardTris[k];
+                var d0 = diffs[t.a];
+                var d1 = diffs[t.b];
+                var d2 = diffs[t.c];
                 BigInteger tNum =
                     d0.dx * (d1.dy * d2.dz - d1.dz * d2.dy)
                     - d0.dy * (d1.dx * d2.dz - d1.dz * d2.dx)
                     + d0.dz * (d1.dx * d2.dy - d1.dy * d2.dx);
-                if (!tNum.IsZero) {
-                    BigInteger tDen = d0.den * d1.den * d2.den;
-                    BigInteger g0 = BigInteger.GreatestCommonDivisor(BigInteger.Abs(tNum), tDen);
-                    if (g0 > BigInteger.One) { tNum /= g0; tDen /= g0; }
-                    v6Num = v6Num * tDen + tNum * v6Den;
-                    v6Den = v6Den * tDen;
-                    BigInteger g1 = BigInteger.GreatestCommonDivisor(BigInteger.Abs(v6Num), v6Den);
-                    if (g1 > BigInteger.One) { v6Num /= g1; v6Den /= g1; }
-                }
-
-                ExactInterval3 p0 = ptIv[id0], p1 = ptIv[id1], p2 = ptIv[id2];
-                ExactInterval3 cross = (p1 - p0).Cross(p2 - p0);
-                a2 = a2 + ExactInterval.Sqrt(ExactInterval.Square(cross.X) + ExactInterval.Square(cross.Y) + ExactInterval.Square(cross.Z));
+                if (!tNum.IsZero)
+                    terms.Add(ExactRational.Create(tNum, d0.den * d1.den * d2.den));
             }
-            volSign = v6Num.Sign;
-            int vShift = clamp_exp(3L * arr.ScaleExp);
-            int aShift = clamp_exp(2L * (-(long)shiftExp + arr.ScaleExp));
-            volIv = enclose_rational(v6Num, v6Den * 6, vShift);
-            ExactInterval rawA = scale_iv(a2 * ExactInterval.Of(0.5), aShift);
-            areaIv = new ExactInterval(MathUtil.MaxExact(0.0, rawA.Lo), rawA.Hi);
+            ExactRational v6 = ExactRational.Sum(terms);
+            int volSign = v6.Sign;
+            int vShift = clamp_exp(vShiftExactRaw);
+            ExactInterval volIv = enclose_rational(v6.Num, v6.Den * 6, vShift);
+            return IsCellThicknessAbsorbable(volSign, volIv, areaIv, cellMaxAbs);
         }
 
         static void add_sorted_unique(List<int> list, int val)
@@ -3853,13 +3911,18 @@ namespace g3
                 if (adjAbsorbed)
                     continue;
 
-                // Compute certified exact signed volume & surface area enclosures for closed region group g.
-                ExactInterval volIv, areaIv;
-                int volSign;
-                compute_cell_exact_volume_and_area(arr, initialPieces, cPieces, cellPieceOutward[g], out volIv, out areaIv, out volSign);
+                // Compute certified exact absorbability for closed region group g.
                 EnsureCellBox(g);
                 double cellMaxAbs = cellMaxAbsCache[g];
-                if (!IsCellThicknessAbsorbable(volSign, volIv, areaIv, cellMaxAbs))
+                bool decidedByInterval;
+                bool absorbable = compute_cell_exact_volume_and_area(
+                    arr, initialPieces, cPieces, cellPieceOutward[g],
+                    cellMaxAbs, ForceExactCellVolume, out decidedByInterval);
+                if (decidedByInterval)
+                    CellVolumeIntervalDecided++;
+                else
+                    CellVolumeExactFallback++;
+                if (!absorbable)
                     continue; // exterior/zero-volume, undecided, or exceeds 4-ulp threshold -> never absorb!
 
                 // Collect N(g): distinct neighbor materials across candidate incident sheets (excluding curMat).
