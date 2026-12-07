@@ -219,8 +219,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Reuse()
         {
-            // (the shared reference is one Compute() of this design; the second one is the reuse, #1928)
-            var d = reference.Value;
+            // (a wavy 20-gon of r 50 m on waves of 10 m, not the 48-gon of the shared reference: two Compute() calls on this test's own instance,
+            // which no other test reads; the design does not matter for the reuse, and 2 s each became under 1 s each, #1928)
+            var d = WavyOnWaves(new Vector3d(0, 0, -340), n: 20, r: 50, amp: 10);
+            Assert.True(d.Compute(), d.Message);
             var c1 = d.Composite;
             Assert.True(d.Compute(), d.Message);
             Assert.Equal("", Invariance.Difference(c1, d.Composite));
