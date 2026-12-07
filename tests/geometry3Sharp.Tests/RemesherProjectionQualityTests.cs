@@ -301,6 +301,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ProjectionMove_OfAnExistingSliver_IsNotHeldBack()
+        {
+            // the triangle at AB is below the floor already (V at y = 1e-5, quality 1e-5); the plane at y = 5e-6 makes it twice as thin: taken, as before #2303
+            // (refusing a move that only worsens a sliver left such vertices unprojected on a Thingi10K mesh: 1043471 and 93370 got worse)
+            DMesh3 mesh = Fan(out int v);
+            mesh.SetVertex(v, new Vector3d(0.5, 1e-5, 0));
+            Remesher r = Make(mesh, Plane(5e-6), 0.2);
+            r.BasicRemeshPass();
+            Assert.Equal(5e-6, mesh.GetVertex(v).y, 15);
+        }
+
+        [Fact]
         public void ProjectionMove_ThatKeepsTheQuality_IsTakenInFull()
         {
             // the plane at y = 0.4: the full step goes to y = 0.4, the triangle at AB stays at quality well above 0.2
