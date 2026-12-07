@@ -51,6 +51,13 @@ namespace g3
 
 		AxisAlignedBox2d Bounds;
 
+		/// <summary>
+		/// Number of decimal places used when rounding coordinates, view box, and radii via <see cref="Math.Round(double, int)"/>.
+		/// </summary>
+		/// <remarks>
+		/// Follows the running runtime's <see cref="Math.Round(double, int)"/>: .NET 11 rounds the exact binary64 value
+		/// correctly, while .NET 10 and .NET Framework 4.8 can differ in the last decimal near decimal midpoints.
+		/// </remarks>
 		public int Precision = 3;
 		public double BoundsPad = 10;
 

@@ -88,6 +88,13 @@ namespace g3
             get { return MathUtil.IsFinite(x) && MathUtil.IsFinite(y); }
         }
 
+        /// <summary>
+        /// Rounds each component to <paramref name="nDecimals"/> fractional digits using <see cref="Math.Round(double, int)"/>.
+        /// </summary>
+        /// <remarks>
+        /// Follows the running runtime's <see cref="Math.Round(double, int)"/>: .NET 11 rounds the exact binary64 value
+        /// correctly, while .NET 10 and .NET Framework 4.8 can differ in the last decimal near decimal midpoints.
+        /// </remarks>
         public void Round(int nDecimals) {
             x = Math.Round(x, nDecimals);
             y = Math.Round(y, nDecimals);
