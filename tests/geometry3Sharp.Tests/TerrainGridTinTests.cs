@@ -291,18 +291,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(err, t.SurfaceError); Assert.Equal(rounds, t.Rounds);
         }
 
-        [Fact]
-        public void Compute_OnNewInstances_RepeatedlyGivesTheSameResult()
-        {
+        // the first TIN of the test below, computed once for its rows
+        static readonly Lazy<DMesh3> FirstTin = new Lazy<DMesh3>(() => {
             HeightGrid g = Terrain(65, true);
             var t = new TerrainGridTin { Grid = g, Epsilon = 0.1, Breaklines = { Circle(g, 20) } };
             Assert.True(t.Compute());
-            DMesh3 first = t.Result;
-            for (int k = 0; k < 3; ++k) {      // new instances (the error scan runs in parallel)
-                var u = new TerrainGridTin { Grid = g, Epsilon = 0.1, Breaklines = { Circle(g, 20) } };
-                Assert.True(u.Compute());
-                AssertSameMesh(first, u.Result);
-            }
+            return t.Result;
+        });
+
+        // (one row per new instance, each with the shared first TIN: the test with the first and three new instances took 6.1 s in the full run, #1928)
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Compute_OnNewInstances_RepeatedlyGivesTheSameResult(int repetition)
+        {
+            HeightGrid g = Terrain(65, true);
+            var u = new TerrainGridTin { Grid = g, Epsilon = 0.1, Breaklines = { Circle(g, 20) } };     // a new instance (the error scan runs in parallel)
+            Assert.True(u.Compute());
+            AssertSameMesh(FirstTin.Value, u.Result);
         }
 
         static void AssertSameMesh(DMesh3 a, DMesh3 b)

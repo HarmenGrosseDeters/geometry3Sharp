@@ -521,6 +521,8 @@ namespace g3
         internal bool ArrangementLinearCoplanarPairs = true;
         /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearProxyCostRatio (the path choice of the proxy path; 0: every plane with a large component is put up; the result is the same either way) </summary>
         internal int ArrangementLinearProxyCostRatio = ExactMeshArrangement.DefaultLinearProxyCostRatio;
+        /// <summary> for tests: ExactMeshArrangement.ParallelProxySelfJoin (#2313; the result is the same either way) </summary>
+        internal bool ArrangementParallelProxySelfJoin = true;
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
@@ -976,6 +978,7 @@ namespace g3
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
+                ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
                 RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
@@ -1762,7 +1765,7 @@ namespace g3
                     ArrangementHashSalt = owner.ArrangementHashSalt, ArrangementSingleShard = owner.ArrangementSingleShard,
                     ArrangementPreDecideCoplanar = owner.ArrangementPreDecideCoplanar,
                     ArrangementLinearCoplanarPairs = owner.ArrangementLinearCoplanarPairs, ArrangementLinearProxyCostRatio = owner.ArrangementLinearProxyCostRatio,
-                    Cancellation = owner.Cancellation };
+                    ArrangementParallelProxySelfJoin = owner.ArrangementParallelProxySelfJoin, Cancellation = owner.Cancellation };
                 ExactMeshArrangement a = one.new_arrangement(one.Meshes);
                 a.TriangulateMeshes = new[] { false };
                 a.Compute();

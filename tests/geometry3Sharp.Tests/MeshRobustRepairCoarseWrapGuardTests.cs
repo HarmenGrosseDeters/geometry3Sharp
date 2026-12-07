@@ -109,24 +109,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, MeshConnectedComponents.Separate(rr.Mesh).Count());
         }
 
-        [Fact]
-        public void Decision_InvariantOverSimilarities()
-        {
+        // the identity frame's run, once for the rows of Decision_InvariantOverSimilarities
+        static readonly Lazy<(DMesh3 Scene, MeshRobustRepair Rr, bool Ok)> DecisionRef = new Lazy<(DMesh3, MeshRobustRepair, bool)>(() => {
             DMesh3 scene = Scene(Math.Pow(2, 10));
             var refRr = Rr(new DMesh3(scene));
-            bool refOk = refRr.Apply();
+            return (scene, refRr, refRr.Apply());
+        });
+
+        // one row per frame (#1928: the loop over Similarity.All() in one test took 5 s in the full run)
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Decision_InvariantOverSimilarities(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var (scene, refRr, refOk) = DecisionRef.Value;
             Assert.False(refOk);
             Assert.Equal(MeshRobustRepair.WrapTooCoarse, refRr.WrapReason);
-            foreach (Similarity s in Similarity.All()) {
-                var rr = Rr(Invariance.Transformed(scene, s));
-                bool ok = rr.Apply();
-                Assert.True(ok == refOk, s.Name + ": Apply");
-                Assert.True(rr.WrapReason == refRr.WrapReason, s.Name + ": WrapReason");
-                Assert.True(rr.UsedAlphaWrap == refRr.UsedAlphaWrap, s.Name + ": UsedAlphaWrap");
-                // 2^k scales: the same result bit for bit
-                if (s.IsExact)
-                    Assert.Equal("", Invariance.Difference(refRr.Mesh, Invariance.MappedBack(rr.Mesh, s)));
-            }
+            var rr = Rr(Invariance.Transformed(scene, s));
+            bool ok = rr.Apply();
+            Assert.True(ok == refOk, s.Name + ": Apply");
+            Assert.True(rr.WrapReason == refRr.WrapReason, s.Name + ": WrapReason");
+            Assert.True(rr.UsedAlphaWrap == refRr.UsedAlphaWrap, s.Name + ": UsedAlphaWrap");
+            // 2^k scales: the same result bit for bit
+            if (s.IsExact)
+                Assert.Equal("", Invariance.Difference(refRr.Mesh, Invariance.MappedBack(rr.Mesh, s)));
         }
 
         [Fact]

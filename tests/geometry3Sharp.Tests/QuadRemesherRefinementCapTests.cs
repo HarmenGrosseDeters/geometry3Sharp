@@ -30,7 +30,8 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static readonly TimeSpan Budget = TimeSpan.FromSeconds(4);
+        // (only a hang guard, in CPU time: the bound of the work is the triangle count below, which does not depend on the load of the runner, #2290)
+        static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(20);
 
         [Fact]
         public void RefinedCopy_OfTheNeedleChainInput_IsBoundedByTheEstimate_InEveryFrame()
@@ -42,8 +43,11 @@ namespace geometry3Sharp.Tests
                 double maxEdge = 0.5 * sim.ApplyLength(edge), area = m.TriangleIndices().Sum(t => m.GetTriArea(t));
                 double estimate = m.TriangleCount + 8 * area / (maxEdge * maxEdge);
                 DMesh3 fine = null;
-                bool done = Timed.Finishes(() => { fine = QuadRemesher.RefinedCopy(m, maxEdge, out int _); }, Budget);
+                int work = 0;
+                bool done = Timed.Finishes(() => { fine = QuadRemesher.RefinedCopy(m, maxEdge, out int _, out work); }, HangGuard);
                 Assert.True(done, sim.Name + ": the refinement did not finish");
+                // the work done, also by a copy that is given up (a split adds 2 triangles at most past the cap)
+                Assert.True(work <= 4 * estimate + 1002, sim.Name + ": the working copy reached " + work + " triangles, estimate " + estimate);
                 Assert.True(fine == null || fine.TriangleCount <= 4 * estimate + 1000, sim.Name + ": " + fine?.TriangleCount + " triangles, estimate " + estimate);
                 // (the same outcome at every power of two scale: the cap is a ratio of the same bits)
                 if (sim.IsExact) {
