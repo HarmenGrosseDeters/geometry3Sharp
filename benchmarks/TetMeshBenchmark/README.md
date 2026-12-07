@@ -474,3 +474,26 @@ dotnet run -c Release --project benchmarks/TetMeshBenchmark -- curvature 12 0.15
 | `cylinder` | 0.15 | 3,733 | 96.0 | 10.02° | 9,349 | 217.7 | 10.00° | 2.73 | 786 |
 | `torus` | 0.15 | 5,014 | 256.0 | 8.93° | 14,255 | 388.1 | 10.01° | 2.49 | 928 |
 | `filleted_box` | 0.15 | 1,032 | 25.3 | 10.75° | 4,388 | 82.2 | 10.01° | 0.93 | 268 |
+
+## Mode `targetcount`: `TargetTetCount` (P3-C, 2026-12-07)
+
+`TargetCountProbe.cs` benchmarks `MeshTetrahedralization` default (`RelativeAlpha = 40`, `RelativeOffset = 600`) against `TargetTetCount` (`5,000`, `20,000`, `80,000`), warmed up with median of 3 runs.
+
+```
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- targetcount 5000 20000 80000
+```
+
+| Shape | Target | Default tets | Default ms | Target tets | Ratio | Target ms | Min dih | Retried | Status |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `box` | 5,000 | 8,013 | 436.0 | 5,540 | 1.11 | 187.6 | 10.01° | 0 | Success |
+| `box` | 20,000 | 8,013 | 436.0 | 20,503 | 1.03 | 293.1 | 10.01° | 0 | Success |
+| `box` | 80,000 | 8,013 | 436.0 | 79,601 | 1.00 | 759.8 | 10.02° | 0 | Success |
+| `sphere` | 5,000 | 4,402 | 213.7 | 6,276 | 1.26 | 153.5 | 10.00° | 0 | Success |
+| `sphere` | 20,000 | 4,402 | 213.7 | 20,505 | 1.03 | 252.9 | 10.01° | 0 | Success |
+| `sphere` | 80,000 | 4,402 | 213.7 | 78,955 | 0.99 | 776.1 | 10.01° | 0 | Success |
+| `cylinder` | 5,000 | 7,934 | 231.0 | 6,027 | 1.21 | 92.3 | 10.04° | 0 | Success |
+| `cylinder` | 20,000 | 7,934 | 231.0 | 20,964 | 1.05 | 222.8 | 10.01° | 0 | Success |
+| `cylinder` | 80,000 | 7,934 | 231.0 | 78,815 | 0.99 | 720.9 | 10.00° | 0 | Success |
+| `torus` | 5,000 | 6,028 | 225.9 | 7,160 | 1.43 | 225.8 | 10.00° | 0 | Success |
+| `torus` | 20,000 | 6,028 | 225.9 | 21,301 | 1.07 | 311.2 | 10.02° | 0 | Success |
+| `torus` | 80,000 | 6,028 | 225.9 | 80,558 | 1.01 | 870.3 | 10.01° | 0 | Success |
