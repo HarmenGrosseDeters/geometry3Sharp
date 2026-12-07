@@ -27,6 +27,8 @@ on:
       - 'addons/geometry3Sharp.Clipper2/ClipperFrame.cs'
       # pilot 3: the Devillers-Guigue prefilter of the arrangement (tritri_prefilter.py, its source contract)
       - 'mesh_ops/ExactMeshArrangement.cs'
+      # the pair path of a coplanar plane (stage5_path_choice.py, its source contract)
+      - 'mesh_ops/ExactMeshArrangementRegions.cs'
       # pilot 4: the termination of the midpoint split of the AABB tree build (split_termination.py, its source contract)
       - 'spatial/DMeshAABBTree.cs'
       # pilot 7: the separating-axis prefilter prototype (separating_axis.py, its source contract)
