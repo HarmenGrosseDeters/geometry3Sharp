@@ -54,11 +54,17 @@ namespace g3
 
 		public bool Test ()
 		{
+			if (!IsFinite(triangle0) || !IsFinite(triangle1))
+				return false;
+
 			int i0, i1;
 			Vector2d dir = Vector2d.Zero;
 
 			// edge axes below point outwards for CCW triangles, flip them for CW triangles
-			double orient0 = Orientation(triangle0), orient1 = Orientation(triangle1);
+			double area2_0 = (triangle0.V1 - triangle0.V0).DotPerp(triangle0.V2 - triangle0.V0);
+			double area2_1 = (triangle1.V1 - triangle1.V0).DotPerp(triangle1.V2 - triangle1.V0);
+			double orient0 = (area2_0 < 0) ? -1 : 1;
+			double orient1 = (area2_1 < 0) ? -1 : 1;
 
 			// Test edges of triangle0 for separation.
 			for (i0 = 0, i1 = 2; i0 < 3; i1 = i0++)
@@ -84,7 +90,49 @@ namespace g3
 				}
 			}
 
+			if (area2_0 == 0 || area2_1 == 0) {
+				bool pt0 = IsPoint(triangle0);
+				bool pt1 = IsPoint(triangle1);
+				if (pt0 && pt1)
+					return triangle0.V0 == triangle1.V0;
+				if (area2_0 == 0 && !pt0 && SeparatedAlongSpan(triangle0, triangle1))
+					return false;
+				if (area2_1 == 0 && !pt1 && SeparatedAlongSpan(triangle1, triangle0))
+					return false;
+			}
+
 			return true;
+		}
+
+		static bool IsFinite(Triangle2d t)
+		{
+			return t.V0.IsFinite && t.V1.IsFinite && t.V2.IsFinite;
+		}
+
+		static bool IsPoint(Triangle2d t)
+		{
+			return t.V0 == t.V1 && t.V0 == t.V2;
+		}
+
+		static bool SeparatedAlongSpan(Triangle2d deg, Triangle2d other)
+		{
+			Vector2d e0 = deg.V1 - deg.V0;
+			Vector2d e1 = deg.V2 - deg.V1;
+			Vector2d e2 = deg.V0 - deg.V2;
+			double l0 = Math.Abs(e0.x) + Math.Abs(e0.y);
+			double l1 = Math.Abs(e1.x) + Math.Abs(e1.y);
+			double l2 = Math.Abs(e2.x) + Math.Abs(e2.y);
+			Vector2d u = (l0 >= l1 && l0 >= l2) ? e0 : (l1 >= l2 ? e1 : e2);
+
+			Vector2d vMin = deg.V0, vMax = deg.V0;
+			double pMin = 0, pMax = 0;
+			for (int k = 1; k < 3; ++k) {
+				Vector2d vk = deg[k];
+				double p = u.Dot(vk - deg.V0);
+				if (p < pMin) { pMin = p; vMin = vk; }
+				if (p > pMax) { pMax = p; vMax = vk; }
+			}
+			return WhichSide(other, vMax, u) > 0 || WhichSide(other, vMin, -u) > 0;
 		}
 
 			
