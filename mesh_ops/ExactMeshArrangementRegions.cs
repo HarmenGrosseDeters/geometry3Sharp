@@ -391,7 +391,8 @@ namespace g3
         }
 
         // whether triangle ti's corners are within 2^-40 |e1| |e2| |q - p0| of a representative's plane (p0, n = e1 x e2, s = |e1| |e2|):
-        // scale-invariant, deterministic; it only counts triangles for the path decision
+        // scale-invariant while the products of three lengths stay in the normal range (lengths of about 1e-100 to 1e100; outside,
+        // underflow or overflow decides, the cost only), deterministic; it only counts triangles for the path decision
         struct RepPlane { public Vector3d P0, N; public double S; }
 
         const int ChoiceBlock = 4096;
@@ -512,7 +513,9 @@ namespace g3
         }
 
         // an edge neighbour of triangle ti in its mesh (DMesh3 topology) whose far corner is on ti's plane, by a floating-point test
-        // relative to the sizes (|det| <= 2^-40 |e1| |e2| |q - p0|; scale-invariant, so the 2^k frames decide alike). It only chooses
+        // relative to the sizes (|det| <= 2^-40 |e1| |e2| |q - p0|; scale-invariant while the products of three lengths stay in the
+        // normal range, lengths of about 1e-100 to 1e100, so the 2^k frames decide alike there; outside, underflow or overflow decides,
+        // the cost only). It only chooses
         // candidates: a flat neighbour missed or a near-flat one taken costs time, the membership is exact. (An exact Orient3d here
         // was the cost: on the flat faces of CAD meshes most neighbours are coplanar, its filter cannot certify a zero, and every
         // such test took the exact stage, about 1 us per triangle on Thingi)

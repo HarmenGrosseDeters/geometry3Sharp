@@ -237,6 +237,40 @@ namespace geometry3Sharp.Tests
             Assert.True(selections.Count >= 2, $"{name}: {selections.Count} distinct choices");
         }
 
+        // more triangles than three blocks of the choice's parallel loops (ChoiceBlock 4096): two overlapping grid sheets of 7200
+        // triangles each on one plane, crossed by a blob. The plane passes by the overlap term and is put up with all 14400 triangles of
+        // both meshes, in serial orders as in parallel; the arrangement is the legacy one (a member lost at a block end leaves the
+        // shared plane half put up: a different arrangement)
+        [Fact]
+        public void ASharedPlaneOverSeveralBlocks_IsPutUpWithAllItsTriangles()
+        {
+            var inputs = new List<DMesh3> {
+                PathChoiceCases.GridSheetZ(0, 0, 16, 16, 0.0, 60, 60), PathChoiceCases.GridSheetZ(0.37, 0.23, 16.37, 16.23, 0.0, 60, 60),
+                PathChoiceCases.Blob(12, 3.0, new Vector3d(8, 8, 0.4), 37)
+            };
+            Assert.True(inputs.Sum(m => m.TriangleCount) > 3 * 4096);
+            var par = Arr(inputs);
+            Assert.Equal(1, par.PathChoiceSelectedPlanes);
+            Assert.Equal(14400, par.PathChoiceSelectedTriangles);
+            string h = PathChoiceCases.ArrangementHash(par);
+            Assert.Equal(Legacy(inputs), h);
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            try {
+                gParallel.SerialOnThisThread = true;
+                foreach (int order in new[] { 0, -1, 7 }) {
+                    gParallel.SerialOrderOnThisThread = order;
+                    var ser = Arr(inputs);
+                    Assert.Equal(h, PathChoiceCases.ArrangementHash(ser));
+                    Assert.Equal(14400, ser.PathChoiceSelectedTriangles);
+                    Assert.Equal(par.PathChoiceCandidatePlanes, ser.PathChoiceCandidatePlanes);
+                }
+            } finally {
+                gParallel.SerialOrderOnThisThread = prevOrder;
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+        }
+
         // the parallel membership loop of the choice (gParallel.ForRange in select_proxy_planes) in serial orders: the same planes and the
         // same arrangement
         [Fact]
@@ -299,6 +333,7 @@ namespace geometry3Sharp.Tests
             ResultChecks.AssertClean(b0.Result);
             string h0 = PathChoiceCases.MeshHash(b0.Result);
             int sel0 = b0.Arrangement.PathChoiceSelectedTriangles, cert0 = b0.Arrangement.Stage5EntriesCertified;
+            int planes0 = b0.Arrangement.PathChoiceSelectedPlanes, cand0 = b0.Arrangement.PathChoiceCandidatePlanes;
             Assert.True(sel0 > 0);
             foreach (Similarity s in Similarity.All()) {
                 var xInputs = inputs.Select(m => Invariance.Transformed(m, s)).ToList();
@@ -308,6 +343,13 @@ namespace geometry3Sharp.Tests
                 Assert.True(xLeg.Compute(), $"{s.Name} legacy: {xLeg.Error}");
                 ResultChecks.AssertClean(x.Result);
                 Assert.Equal(PathChoiceCases.MeshHash(xLeg.Result), PathChoiceCases.MeshHash(x.Result));
+                // the floating-point tests of the choice (relative tolerance 2^-40) find the same candidate and selected planes in
+                // every frame, the rotated ones included, where the planes are no longer exact in doubles
+                // (not the candidates in the frame far from the origin at millimetre scale: there the rounding of the coordinates is above
+                // 2^-40 of the triangles' sizes, and the tests take more candidates: the cost only, the result is checked above)
+                if (s != Similarity.RotatedUtmMillimetre)
+                    Assert.True(cand0 == x.Arrangement.PathChoiceCandidatePlanes, $"{s.Name}: {x.Arrangement.PathChoiceCandidatePlanes} candidates, {cand0} in the identity");
+                Assert.True(planes0 == x.Arrangement.PathChoiceSelectedPlanes, $"{s.Name}: {x.Arrangement.PathChoiceSelectedPlanes} planes selected, {planes0} in the identity");
                 if (s.IsExact) {
                     Assert.Equal(h0, PathChoiceCases.MeshHash(Invariance.MappedBack(x.Result, s)));
                     Assert.Equal(sel0, x.Arrangement.PathChoiceSelectedTriangles);

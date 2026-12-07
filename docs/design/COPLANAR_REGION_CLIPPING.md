@@ -1102,7 +1102,7 @@ rules could decide, and cost more than the whole legacy join: total 81.3 s with 
   `LinearProxyMaxCandidatePlanes = 256` candidates fall back to the path before the choice.
 - **Membership (no global Steps 2-3), in two stages.**
   - *For the decision:* every active triangle is counted on the first candidate plane whose three corners it lies within
-    2^-40 |e1| |e2| |q - p0| of (a floating-point test relative to the sizes, deterministic and scale-invariant). N, S and kmin
+    2^-40 |e1| |e2| |q - p0| of (a floating-point test relative to the sizes, deterministic, and scale-invariant while the products of three lengths stay in the normal range: lengths of about 1e-100 to 1e100; outside, underflow or overflow decides, the cost only). N, S and kmin
     come from these counts. They only choose the path, so a triangle counted wrongly costs time.
   - *For the planes that pass:* the exact members are every active triangle t whose three corners are on the plane,
     `coplanar_with_ref(r, t)`, three exact `Orient3d` tests. Active excludes degenerate triangles, so t's corners span exactly
@@ -1111,7 +1111,9 @@ rules could decide, and cost more than the whole legacy join: total 81.3 s with 
   - *Cost:* the approximate stage is O(nT · P) in parallel. The exact stage is O(nT · P_pass), where P_pass is the number of
     planes that pass, often zero. An exact `Orient3d` of a member is an exact zero, which its filter cannot certify: about 1 µs
     per member on the large flat faces of CAD meshes. That is why the exact stage runs only where the plane is put up.
-    kmin costs O(sum over planes of (meshes on it - 1) · N).
+    kmin costs O(sum over planes of (meshes on it - 1) · N). Measured near the cap (250 candidate planes, 1.9M triangles, 4
+    threads): the approximate stage 0.55-0.7 s (about 1.3 ns per triangle and plane), with all 250 planes put up the pair
+    phase 2.4 s against 0.4 s with the proxy path off.
 - **Why the result does not change.** Steps 2-3 then run on the triangles of the selected planes only. A flat edge joins two
   coplanar triangles, so a component of the full flat-edge graph lies in one plane, and dropping whole planes leaves the
   components of the others as they were. A selected plane is in the state of the path before the choice. A plane left out has
