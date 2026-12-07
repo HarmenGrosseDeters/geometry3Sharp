@@ -119,10 +119,16 @@ namespace g3
 			Vector2d e0 = deg.V1 - deg.V0;
 			Vector2d e1 = deg.V2 - deg.V1;
 			Vector2d e2 = deg.V0 - deg.V2;
-			double l0 = Math.Abs(e0.x) + Math.Abs(e0.y);
-			double l1 = Math.Abs(e1.x) + Math.Abs(e1.y);
-			double l2 = Math.Abs(e2.x) + Math.Abs(e2.y);
-			Vector2d u = (l0 >= l1 && l0 >= l2) ? e0 : (l1 >= l2 ? e1 : e2);
+			double l0 = Math.Max(Math.Abs(e0.x), Math.Abs(e0.y));
+			double l1 = Math.Max(Math.Abs(e1.x), Math.Abs(e1.y));
+			double l2 = Math.Max(Math.Abs(e2.x), Math.Abs(e2.y));
+			Vector2d u;
+			double scale;
+			if (l0 >= l1 && l0 >= l2) { u = e0; scale = l0; }
+			else if (l1 >= l2) { u = e1; scale = l1; }
+			else { u = e2; scale = l2; }
+			if (scale > 0 && MathUtil.IsFinite(scale))
+				u = new Vector2d(u.x / scale, u.y / scale);
 
 			Vector2d vMin = deg.V0, vMax = deg.V0;
 			double pMin = 0, pMax = 0;

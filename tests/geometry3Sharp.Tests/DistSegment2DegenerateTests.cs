@@ -63,31 +63,55 @@ namespace geometry3Sharp.Tests
             Assert.Equal(-1.0, q1.Segment1Parameter, 12);
             Assert.Equal(0.0, q1.Segment2Parameter);
 
-            // Zero-direction with positive extent (degenerate segment)
+            // Zero-direction with positive extent (degenerate segment) in both Segment1 and Segment2 slots.
             var zeroDir = new Segment2d(new Vector2d(0, 3), Vector2d.Zero, 2.0);
-            var qzd = new DistSegment2Segment2(zeroDir, seg).Compute();
-            Assert.Equal(9.0, qzd.DistanceSquared, 12);
-            Assert.Equal(new Vector2d(0, 3), qzd.Segment1Closest);
-            Assert.Equal(new Vector2d(0, 0), qzd.Segment2Closest);
+            var qzd0 = new DistSegment2Segment2(zeroDir, seg).Compute();
+            Assert.Equal(9.0, qzd0.DistanceSquared, 12);
+            Assert.Equal(new Vector2d(0, 3), qzd0.Segment1Closest);
+            Assert.Equal(new Vector2d(0, 0), qzd0.Segment2Closest);
+
+            var qzd1 = new DistSegment2Segment2(seg, zeroDir).Compute();
+            Assert.Equal(9.0, qzd1.DistanceSquared, 12);
+            Assert.Equal(new Vector2d(0, 0), qzd1.Segment1Closest);
+            Assert.Equal(new Vector2d(0, 3), qzd1.Segment2Closest);
         }
 
         [Fact]
         public void Reuse_RepeatedComputeAndPropertyUpdates_GiveConsistentResults()
         {
-            var q = new DistSegment2Segment2(
-                new Segment2d(Vector2d.Zero, Vector2d.Zero),
-                new Segment2d(Vector2d.AxisX, Vector2d.AxisX));
-            q.Compute();
-            double d1 = q.DistanceSquared;
-            q.Compute();
-            Assert.Equal(d1, q.DistanceSquared);
-            Assert.Equal(1.0, d1);
+            // Start with non-degenerate segments whose closest parameters are non-zero, then reuse with zero-length
+            // segments in each slot (kills omitting Segment1Parameter = 0 or Segment2Parameter = 0 resets).
+            var nonDeg1 = new Segment2d(new Vector2d(0, 0), new Vector2d(4, 0));
+            var nonDeg2 = new Segment2d(new Vector2d(3, 1), new Vector2d(3, 5));
+            var q = new DistSegment2Segment2(nonDeg1, nonDeg2).Compute();
+            Assert.NotEqual(0.0, q.Segment1Parameter);
+            Assert.NotEqual(0.0, q.Segment2Parameter);
 
-            q.Segment2 = new Segment2d(new Vector2d(0, 3), new Vector2d(4, 3));
+            q.Segment1 = new Segment2d(Vector2d.Zero, Vector2d.Zero);
             q.Compute();
-            Assert.Equal(9.0, q.DistanceSquared, 12);
-            Assert.Equal(Vector2d.Zero, q.Segment1Closest);
-            Assert.Equal(new Vector2d(0, 3), q.Segment2Closest);
+            Assert.Equal(0.0, q.Segment1Parameter);
+            Assert.Equal(10.0, q.DistanceSquared, 12);
+
+            q.Segment1 = nonDeg1;
+            q.Segment2 = nonDeg2;
+            q.Compute();
+            Assert.NotEqual(0.0, q.Segment2Parameter);
+            q.Segment2 = new Segment2d(new Vector2d(1, 2), new Vector2d(1, 2));
+            q.Compute();
+            Assert.Equal(0.0, q.Segment2Parameter);
+            Assert.Equal(4.0, q.DistanceSquared, 12);
+
+            q.Segment1 = nonDeg1;
+            q.Segment2 = nonDeg2;
+            q.Compute();
+            q.Segment1 = new Segment2d(Vector2d.Zero, Vector2d.Zero);
+            q.Segment2 = new Segment2d(Vector2d.AxisX, Vector2d.AxisX);
+            q.Compute();
+            Assert.Equal(0.0, q.Segment1Parameter);
+            Assert.Equal(0.0, q.Segment2Parameter);
+            Assert.Equal(1.0, q.DistanceSquared);
+            q.Compute();
+            Assert.Equal(1.0, q.DistanceSquared);
         }
 
         [Theory]

@@ -25,6 +25,18 @@ namespace geometry3Sharp.Tests
             Vector3d[] after = mesh.VertexIndices().Select(v => mesh.GetVertex(v)).ToArray();
             Assert.Equal(before, after);
             Assert.True(mesh.CheckValidity(false, FailMode.ReturnOnly));
+
+            // ±Inf keeps upstream clamping to [0, 1] and returns true (kills replacing IsNaN with !IsFinite).
+            DMesh3 mPos = Grid(4);
+            int interior = mPos.VertexIndices().First(v => !mPos.IsBoundaryVertex(v));
+            mPos.SetVertex(interior, mPos.GetVertex(interior) + new Vector3d(0, 0, 2));
+            Assert.True(new MeshIterativeSmooth(mPos, new[] { interior }) { Alpha = double.PositiveInfinity, Rounds = 1 }.Smooth());
+            Assert.True(mPos.GetVertex(interior).IsFinite && mPos.GetVertex(interior).z < 1.0);
+
+            DMesh3 mNeg = Grid(4);
+            Vector3d[] beforeNeg = mNeg.VertexIndices().Select(v => mNeg.GetVertex(v)).ToArray();
+            Assert.True(new MeshIterativeSmooth(mNeg, mNeg.VertexIndices().ToArray()) { Alpha = double.NegativeInfinity, Rounds = 2 }.Smooth());
+            Assert.Equal(beforeNeg, mNeg.VertexIndices().Select(v => mNeg.GetVertex(v)).ToArray());
         }
 
         [Fact]

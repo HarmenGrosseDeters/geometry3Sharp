@@ -70,12 +70,35 @@ namespace geometry3Sharp.Tests
             Assert.True(new IntrTriangle2Triangle2(c0, cTouch).Test());
             Assert.True(new IntrTriangle2Triangle2(cTouch, c0).Test());
 
-            // Coincident points.
+            // Point on segment for all two-distinct-vertex configurations (kills mutating IsPoint to a single equality).
             Triangle2d p = Tri(1, 0, 1, 0, 1, 0);
             Assert.True(new IntrTriangle2Triangle2(p, p).Test());
-            // Point on segment.
             Assert.True(new IntrTriangle2Triangle2(c0, p).Test());
             Assert.True(new IntrTriangle2Triangle2(p, c0).Test());
+            Triangle2d v0eqv1 = Tri(0, 0, 0, 0, 2, 0);
+            Triangle2d v0eqv2 = Tri(0, 0, 2, 0, 0, 0);
+            Assert.True(new IntrTriangle2Triangle2(v0eqv1, p).Test());
+            Assert.True(new IntrTriangle2Triangle2(p, v0eqv1).Test());
+            Assert.True(new IntrTriangle2Triangle2(v0eqv2, p).Test());
+            Assert.True(new IntrTriangle2Triangle2(p, v0eqv2).Test());
+
+            // Extreme scales (1e200 and 1e-200): kills unscaled u.Dot overflowing to -Inf or underflowing to 0.
+            Triangle2d big0 = Tri(0, 0, 1e200, 0, 2e200, 0);
+            Triangle2d bigOver = Tri(1.5e200, 0, 2e200, 0, 3e200, 0);
+            Triangle2d bigDisj = Tri(5e200, 0, 6e200, 0, 7e200, 0);
+            Assert.True(new IntrTriangle2Triangle2(big0, bigOver).Test());
+            Assert.True(new IntrTriangle2Triangle2(bigOver, big0).Test());
+            Assert.False(new IntrTriangle2Triangle2(big0, bigDisj).Test());
+            Assert.False(new IntrTriangle2Triangle2(bigDisj, big0).Test());
+
+            Triangle2d tiny0 = Tri(0, 0, 1e-200, 0, 2e-200, 0);
+            Triangle2d tinyOver = Tri(1.5e-200, 0, 2e-200, 0, 3e-200, 0);
+            Triangle2d tinyDisj = Tri(5e-200, 0, 6e-200, 0, 7e-200, 0);
+            Assert.True(new IntrTriangle2Triangle2(tiny0, tinyOver).Test());
+            Assert.True(new IntrTriangle2Triangle2(tinyOver, tiny0).Test());
+            Assert.False(new IntrTriangle2Triangle2(tiny0, tinyDisj).Test());
+            Assert.False(new IntrTriangle2Triangle2(tinyDisj, tiny0).Test());
+
             // Point inside non-degenerate triangle.
             Triangle2d tri = Tri(0, 0, 3, 0, 0, 3);
             Triangle2d pIn = Tri(0.5, 0.5, 0.5, 0.5, 0.5, 0.5);

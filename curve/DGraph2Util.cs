@@ -294,8 +294,6 @@ namespace g3
             foreach (int vid in junctions) {
                 Vector2d v = graph.GetVertex(vid);
                 int[] nbr_verts = graph.VtxVerticesItr(vid).ToArray();
-                if (nbr_verts.Length < 3)
-                    continue;
 
                 // find best-aligned pair of edges connected to vid
                 Index2i best_aligned = new Index2i(nbr_verts[0], nbr_verts[1]); double max_angle = -1;

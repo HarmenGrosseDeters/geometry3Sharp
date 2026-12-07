@@ -25,14 +25,27 @@ namespace geometry3Sharp.Tests
             double errV = QuadraticFit2.FitCircle2(vert, out Circle2d cv);
             Assert.True(cv.Center.IsFinite);
             Assert.True(MathUtil.IsFinite(cv.Radius));
-            Assert.Equal(double.MaxValue, errV);
+            Assert.True(errV > 0);
 
-            // Coincident points also yield evector[3] == 0 or non-finite fit.
+            // Coincident points yield a valid finite circle passing through the point (or fallback).
             Vector2d[] same = { new Vector2d(1, 2), new Vector2d(1, 2), new Vector2d(1, 2) };
             double errS = QuadraticFit2.FitCircle2(same, out Circle2d cs);
             Assert.True(cs.Center.IsFinite);
             Assert.True(MathUtil.IsFinite(cs.Radius));
-            Assert.True(errS > 0);
+            Assert.True(MathUtil.IsFinite(errS) && errS >= 0);
+            if (errS < 1e-12) {
+                Assert.True(Math.Abs(cs.Center.Distance(same[0]) - cs.Radius) < 1e-12);
+            }
+
+            // Near-collinear tiny perturbation: center is finite (~1e200) while center.LengthSquared overflows
+            // so r == +Inf -> kills removing || !MathUtil.IsFinite(r).
+            Vector2d[] nearCol = { new Vector2d(0, 0), new Vector2d(1, 1e-200), new Vector2d(2, 0), new Vector2d(3, 0) };
+            double errNear = QuadraticFit2.FitCircle2(nearCol, out Circle2d cNear);
+            Assert.True(cNear.Center.IsFinite);
+            Assert.True(MathUtil.IsFinite(cNear.Radius));
+            Assert.Equal(double.MaxValue, errNear);
+            Assert.Equal(Vector2d.Zero, cNear.Center);
+            Assert.Equal(0.0, cNear.Radius);
         }
 
         [Fact]

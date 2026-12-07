@@ -10,20 +10,21 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class LaplacianMeshDeformerDeletedVertexTests
     {
-        static (DMesh3 mesh, int deletedVid) GridWithDeletedInteriorVertex(int n = 4)
+        static (DMesh3 mesh, int deletedVid) GridWithDeletedInteriorVertex(int n = 5)
         {
             DMesh3 mesh = new GriddedRectGenerator { Width = n - 1, Height = n - 1, EdgeVertices = n }.Generate().MakeDMesh();
-            int v = mesh.VertexIndices().First(x => !mesh.IsBoundaryVertex(x));
+            int v = mesh.VertexIndices().First(x => !mesh.IsBoundaryVertex(x) && mesh.FindEdge(0, x) < 0);
             Assert.Equal(MeshResult.Ok, mesh.RemoveVertex(v, true, false));
             Assert.False(mesh.IsVertex(v));
             Assert.True(mesh.IsVertex(0));
+            Assert.True(mesh.GetVtxEdgeCount(0) > 0);
             return (mesh, v);
         }
 
         [Fact]
         public void ConstraintOnDeletedVertex_DoesNotMoveVertex0OrWriteDeletedResultSlot()
         {
-            var (baseMesh, deletedVid) = GridWithDeletedInteriorVertex(4);
+            var (baseMesh, deletedVid) = GridWithDeletedInteriorVertex(5);
             Vector3d v0Orig = baseMesh.GetVertex(0);
 
             // Reference solve without any constraint on deletedVid
@@ -66,12 +67,53 @@ namespace geometry3Sharp.Tests
             Assert.True(defSoft.SolveAndUpdateMesh());
             Assert.True(mSoft.CheckValidity(false, FailMode.ReturnOnly));
             Assert.Equal("", Invariance.Difference(refMesh, mSoft));
+
+            // 4. Moved soft and PostFix constraints on vertex 0 (ToIndex[0] == 0) in BOTH CG and RHS paths:
+            //    kills mutating i < 0 -> i <= 0 in UpdateForSolve and ToIndex[vid] >= 0 -> > 0 in post-fix loops.
+            Vector3d v0Target = v0Orig + new Vector3d(0, 0, 2.0);
+            DMesh3 mMoveSoft = new DMesh3(baseMesh);
+            var defMoveSoft = new LaplacianMeshDeformer(mMoveSoft);
+            foreach (int b in mMoveSoft.VertexIndices())
+                defMoveSoft.SetConstraint(b, b == 0 ? v0Target : mMoveSoft.GetVertex(b), b == 0 ? 10.0 : 1.0, false);
+            defMoveSoft.SetConstraint(deletedVid, new Vector3d(9, 9, 9), 10.0, false);
+            Assert.True(defMoveSoft.SolveAndUpdateMesh());
+            Assert.True(mMoveSoft.GetVertex(0).z > v0Orig.z + 1.0, "soft constraint on vertex 0 must take effect");
+
+            Vector3d v0PostFixTarget = v0Orig + new Vector3d(0, 0, 3.0);
+            DMesh3 mPostCg = new DMesh3(baseMesh);
+            var defPostCg = new LaplacianMeshDeformer(mPostCg);
+            foreach (int b in mPostCg.VertexIndices())
+                defPostCg.SetConstraint(b, b == 0 ? v0PostFixTarget : mPostCg.GetVertex(b), 1.0, b == 0);
+            defPostCg.SetConstraint(deletedVid, new Vector3d(9, 9, 9), 1.0, true);
+            Vector3d[] postCg = new Vector3d[mPostCg.MaxVertexID];
+            Assert.True(defPostCg.SolveMultipleCG(postCg));
+            Assert.Equal(v0PostFixTarget, postCg[0]);
+            Assert.Equal(Vector3d.Zero, postCg[deletedVid]);
+
+            DMesh3 mPostRhs = new DMesh3(baseMesh);
+            var defPostRhs = new LaplacianMeshDeformer(mPostRhs);
+            foreach (int b in mPostRhs.VertexIndices())
+                defPostRhs.SetConstraint(b, b == 0 ? v0PostFixTarget : mPostRhs.GetVertex(b), 1.0, b == 0);
+            defPostRhs.SetConstraint(deletedVid, new Vector3d(9, 9, 9), 1.0, true);
+            Vector3d[] postRhs = new Vector3d[mPostRhs.MaxVertexID];
+            Assert.True(defPostRhs.SolveMultipleRHS(postRhs));
+            Assert.Equal(v0PostFixTarget, postRhs[0]);
+            Assert.Equal(Vector3d.Zero, postRhs[deletedVid]);
+
+            // 5. Reuse: update constraints and re-solve on same deformer matches a fresh instance bit-for-bit.
+            defMoveSoft.ClearConstraints();
+            foreach (int b in mMoveSoft.VertexIndices())
+                defMoveSoft.SetConstraint(b, b == 0 ? v0PostFixTarget : baseMesh.GetVertex(b), 1.0, b == 0);
+            defMoveSoft.SetConstraint(deletedVid, new Vector3d(7, 7, 7), 1.0, true);
+            Vector3d[] reusedRes = new Vector3d[baseMesh.MaxVertexID];
+            Assert.True(defMoveSoft.SolveMultipleCG(reusedRes));
+            Assert.Equal(postCg, reusedRes);
         }
 
         [Fact]
         public void OutOfRangeConstraintId_StillThrowsIndexOutOfRangeException()
         {
-            var (mesh, _) = GridWithDeletedInteriorVertex(4);
+            var (mesh, _) = GridWithDeletedInteriorVertex(5);
             var def = new LaplacianMeshDeformer(mesh);
             def.SetConstraint(-1, Vector3d.Zero, 1.0, false);
             Assert.Throws<IndexOutOfRangeException>(() => def.SolveAndUpdateMesh());
@@ -100,7 +142,7 @@ namespace geometry3Sharp.Tests
         public void AllSimilarities_DeletedConstraintIgnoredAndBitExactOnPowerOfTwo(string name)
         {
             Similarity s = Similarity.ByName(name);
-            var (baseMesh, deletedVid) = GridWithDeletedInteriorVertex(4);
+            var (baseMesh, deletedVid) = GridWithDeletedInteriorVertex(5);
 
             DMesh3 refMesh = new DMesh3(baseMesh);
             var refDef = new LaplacianMeshDeformer(refMesh);

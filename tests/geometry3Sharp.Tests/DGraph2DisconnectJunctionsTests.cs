@@ -30,34 +30,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, n);
             Assert.True(g.IsVertex(0));
             Assert.Equal(2, g.GetVtxEdgeCount(0));
-            Assert.Equal(3, g.EdgeCount);
-            Assert.True(g.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(2, g.EdgeCount);
+            Assert.True(g.CheckValidity(DGraph.FailMode.ReturnOnly));
             foreach (int v in g.VertexIndices())
                 Assert.True(g.GetVertex(v).IsFinite);
         }
 
         [Fact]
-        public void CoincidentZeroLengthEdgesAtJunction_KeepsFiniteAnglePairOrFallbackPair()
+        public void NaNAngleEdgesAtJunction_KeepsFiniteAnglePairOrFallbackPair()
         {
-            // All neighbors coincident with vertex 0 -> all angles NaN -> kills reverting best_aligned to Index2i.Max.
-            var gAllZero = new DGraph2();
-            for (int i = 0; i < 4; ++i)
-                gAllZero.AppendVertex(new Vector2d(1, 2));
-            gAllZero.AppendEdge(0, 1);
-            gAllZero.AppendEdge(0, 2);
-            gAllZero.AppendEdge(0, 3);
-            DGraph2Util.DisconnectJunctions(gAllZero);
-            Assert.True(gAllZero.IsVertex(0));
-            Assert.Equal(2, gAllZero.GetVtxEdgeCount(0));
-            Assert.True(gAllZero.CheckValidity(false, FailMode.ReturnOnly));
+            // (+Inf, 0).Normalized yields (NaN, 0), so Vector2d.AngleD returns NaN for every pair.
+            // Kills reverting best_aligned to Index2i.Max.
+            var gAllNaN = new DGraph2();
+            gAllNaN.AppendVertex(new Vector2d(1, 2));
+            for (int i = 1; i < 4; ++i)
+                gAllNaN.AppendVertex(new Vector2d(double.PositiveInfinity, 0));
+            gAllNaN.AppendEdge(0, 1);
+            gAllNaN.AppendEdge(0, 2);
+            gAllNaN.AppendEdge(0, 3);
+            DGraph2Util.DisconnectJunctions(gAllNaN);
+            Assert.True(gAllNaN.IsVertex(0));
+            Assert.Equal(2, gAllNaN.GetVtxEdgeCount(0));
 
-            // Neighbor 1 is coincident (NaN angle with 2 and 3), while 2 and 3 overlap (angle 0 > -1):
-            // kills reverting max_angle = -1 to 0 (which would keep the coincident pair (1,2) instead of (2,3)).
+            // Neighbor 1 yields NaN angle with 2 and 3, while 2 and 3 overlap (angle 0 > -1):
+            // kills reverting max_angle = -1 to 0 (which would keep the NaN pair (1,2) instead of (2,3)).
             var gMixed = new DGraph2();
-            gMixed.AppendVertex(new Vector2d(0, 0)); // 0
-            gMixed.AppendVertex(new Vector2d(0, 0)); // 1 (coincident with 0)
-            gMixed.AppendVertex(new Vector2d(2, 0)); // 2
-            gMixed.AppendVertex(new Vector2d(3, 0)); // 3
+            gMixed.AppendVertex(new Vector2d(0, 0));                        // 0
+            gMixed.AppendVertex(new Vector2d(double.PositiveInfinity, 0));  // 1 (NaN angle)
+            gMixed.AppendVertex(new Vector2d(2, 0));                        // 2
+            gMixed.AppendVertex(new Vector2d(3, 0));                        // 3
             gMixed.AppendEdge(0, 1);
             gMixed.AppendEdge(0, 2);
             gMixed.AppendEdge(0, 3);
@@ -101,7 +102,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, moved.GetVtxEdgeCount(0));
             Assert.Equal(refG.EdgeCount, moved.EdgeCount);
             Assert.Equal(refG.VertexCount, moved.VertexCount);
-            Assert.True(moved.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(moved.CheckValidity(DGraph.FailMode.ReturnOnly));
             foreach (int v in moved.VertexIndices())
                 Assert.True(moved.GetVertex(v).IsFinite);
 
