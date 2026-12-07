@@ -488,6 +488,9 @@ class Quick(unittest.TestCase):
         self.assertIn("DocExamplesTests", self.quick("docs/OPERATIONS.md")["classes"])
         self.assertIn("DocExamplesTests", self.quick("docs/examples/Ex.cs")["classes"])
         self.assertIn("RobustnessSweepTests", self.quick("docs/ROBUSTNESS_SWEEP.md")["classes"])
+        # global.json (the SDK pin) is read by ToolchainPinTests; it also counts as a build file of every project (full library CI)
+        self.assertIn("ToolchainPinTests", self.quick("global.json")["classes"])
+        self.assertTrue(c.scope(["global.json"])["library"])
 
     def test_a_deleted_file_is_left_to_the_build(self):
         r = self.quick("mesh_ops/Gone.cs")

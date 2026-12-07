@@ -131,6 +131,7 @@ SMOKE = ("DMesh3PropertyTests", "MeshEditOpsPropertyTests", "VectorIsFiniteTests
 READ_BY = {
     "docs/OPERATIONS.md": ("DocExamplesTests",),
     "docs/ROBUSTNESS_SWEEP.md": ("RobustnessSweepTests",),
+    "global.json": ("ToolchainPinTests",),
 }
 QUICK_FILTER_TAIL = "Category!=Slow&Category!=Nightly"
 _CLASS = re.compile(r"^[^/\n]*?\b(?:class|struct|interface|enum|record)\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
