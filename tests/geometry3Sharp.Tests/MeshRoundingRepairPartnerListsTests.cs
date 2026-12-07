@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests
         {
             public bool Ok;
             public string Hash;
-            public long Evaluations, PairTests, FromLists, FromLoop, CachedAccepts;
+            public long Evaluations, PairTests, FromLists, FromLoop, CachedAccepts, Enumerated, Made, Remaining;
             public bool LimitReached, StoppedByPairTests;
             public int Triangles;
         }
@@ -77,6 +77,8 @@ namespace geometry3Sharp.Tests
                 MeshRoundingRepair rr = op.Rounding;
                 r.Hash = Hash(op.Result);
                 r.Evaluations = rr.Evaluations; r.PairTests = rr.PairTests;
+                r.Enumerated = rr.EnumeratedNeighbours; r.Made = rr.ExactPairTests;
+                r.Remaining = rr.RemainingIntersections + rr.RemainingDegenerate + rr.RemainingFalseContacts;
                 r.FromLists = rr.PartnerOldSides; r.FromLoop = rr.LoopOldSides; r.CachedAccepts = rr.CachedAccepts;
                 r.LimitReached = rr.EvaluationLimitReached; r.StoppedByPairTests = rr.StoppedByPairTests;
                 r.Triangles = op.Result.TriangleCount;
@@ -93,7 +95,7 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(master.Hash, lists.Hash);
             Assert.Equal(master.Evaluations, lists.Evaluations);
-            Assert.Equal(master.PairTests, lists.PairTests);
+            MeshRoundingRepairStarFilterTests.AssertSameEffort(master.Enumerated, master.Made, lists.Enumerated, lists.Made);
             Assert.Equal(master.LimitReached, lists.LimitReached);
             Assert.Equal(master.StoppedByPairTests, lists.StoppedByPairTests);
             Assert.Equal(master.CachedAccepts, lists.CachedAccepts);
@@ -158,18 +160,19 @@ namespace geometry3Sharp.Tests
             Assert.True(checkedRun.FromLists > 0);
         }
 
-        // a budget that stops the repair part way: the stop lands at the same evaluation, with the same mesh (the pair tests
-        // are counted as the old loop counts them)
+        // a budget that stops the repair part way: with the lists the effort counted is at most the old loop's at every
+        // evaluation (fewer exact tests made, #2380 (b2)), so the stop lands at the same evaluation or a later one, and the
+        // result is no less clean (the edits before the earlier stop are the same; every accepted edit keeps or lowers the defects)
         [Theory]
         [InlineData(20000)]
         [InlineData(60000)]
-        public void ShiftedCylinderUnion_TheEffortLimitStopsAtTheSameEvaluation(long budget)
+        public void ShiftedCylinderUnion_TheEffortLimitStopsNoEarlier(long budget)
         {
             DMesh3[] m = ShiftedCylinder(240);
             Run master = Union(m[0], m[1], lists: false, maxPairTests: budget);
             Run lists = Union(m[0], m[1], lists: true, maxPairTests: budget);
             Assert.True(master.LimitReached && master.StoppedByPairTests, "the budget does not stop the repair");
-            AssertSame(master, lists);
+            MeshRoundingRepairStarFilterTests.AssertStopsNoEarlier(master.Evaluations, master.Remaining, lists.Evaluations, lists.Remaining);
         }
 
         // the 2^k frames give the same bits after mapping back; every frame a clean result

@@ -474,8 +474,8 @@ a vertex of valence 3 instead of the weld.
     `RemainingDefectAt` is that centre. `RemainingDefectAt` is also the centre of the first component kept for
     `ScaleDisparity`; where no defect is located, the Error gives no place (#1805).
 - **Effort budget** (`MaxPairTests`; `RoundingMaxPairTests` on `ExactMeshBoolean` and `MeshRobustRepair`,
-  `--rounding-max-pair-tests` in g3cli): once the exact triangle pair tests of the evaluations exceed it (the last
-  evaluation may pass it by its own tests), the repair applies no more edits (`EvaluationLimitReached`); the result is
+  `--rounding-max-pair-tests` in g3cli): once the effort of the evaluations exceeds it (what it counts: the bullet "What
+  the budget counts" below; the last evaluation may pass it by its own work), the repair applies no more edits (`EvaluationLimitReached`); the result is
   valid, its defects counted. Owner decision of 2026-11-02: 5M instead of 20M. Measured after #327: no clean result lost or gained (generated families 1340 of 1512,
   Thingi10K self-unions 336 of 799, six rotated Thingi10K booleans 0 of 18 at 5M to 80M), and less time where the
   budget is reached (families 241 to 145 s, self-unions 1925 to 1774 s, rounding of the rotated cases 193 to 96 s). The
@@ -498,6 +498,39 @@ a vertex of valence 3 instead of the weld.
   SNAP_ROUNDING_3D.md section 4 (33 operations, 12 of them at the limit), 31 results are bit-identical; the unions of
   42327 and 1368057 get 13.3M and 20M, end with 4.4 and 1.5 % fewer defects (still not clean), and their rounding takes
   1.0 and 2.4 s more (1368057 without the ceiling: 22.5M, 1.9 % fewer, 2.6 s more).
+- **What the budget counts** (#2380 (b2), owner 2026-12-07): the exact triangle pair tests the evaluations make
+  (`ExactPairTests`), plus the box neighbours they enumerate divided by 16 (`EnumeratedNeighbours`). Before, every
+  enumerated neighbour counted as one test, whether a test was made or not. Since the partner lists (#2372) and the star
+  tests (#2385, #2394) settle most neighbours of a hub's star without a test, the old count stopped the #1630 fan caps from
+  2400 slices; the enumeration itself, which stays, is charged a sixteenth. The tests of `CheckOnThisThread` are charged
+  nothing. A repair that does not reach the budget is unchanged bit for bit.
+  - *Consequence.* A filter that makes fewer exact tests (O2, O3a, O3c, and any later one) lowers the count, so on an input
+    that reaches the budget it can move the stop, only to a later evaluation or none. The filters are test-only switches
+    (`[ThreadStatic]`); the public path is one deterministic function of the input.
+  - *A later stop is never less clean* in M = intersecting pairs + degenerate triangles + contacts the rounding made:
+    1. Every accepted edit keeps or lowers M. `improves` accepts when the count of the removed triangles' intersections and
+       degenerate triangles is larger than the added ones', or equal for an edit that removes a contact (whose moves add
+       no defect) or a neutral contraction of the rule-lock stage. So M is non-increasing, not strictly decreasing.
+       The joint stage uses the same `improves`; the budget growth is fixed once from the initial defects.
+    2. The count is read in two places only: the stop in `improves` (`pairTests > pairBudget`) and the end of the joint
+       stage (`pairTests >= jointPairTestsEnd`, 15/16 of the budget). Both are thresholds on a count that never decreases
+       and does not change the thresholds. With a lower count per evaluation, or a larger budget, each is crossed at the
+       same evaluation or later, and every decision before the first crossing is the same. The joint stage is the last
+       stage that edits.
+    3. So the later run makes the same edits up to the earlier stop, then only edits that keep or lower M.
+  - *Limits of the claim.* (a) `remove_tiny_components` runs after a stop too and depends on the vertices edited, so the
+    components it removes, and `RemovedResolvable`, which counts against `IsClean`, can differ. Per component: the later
+    run's extra edits are only in components that still had a defect at the earlier stop, so it trades at least one counted
+    defect for at most one resolvable removal, or repairs a component the earlier run removed. This argument is not part
+    of the claim. (b) `NotCleanReason` is a separate mesh-level check: M = 0 implies it only with the edits keeping the
+    mesh manifold, which the tests pin, not this argument. (c) The distance to the exact positions stays within the same
+    drift bound however many edits are made (`within_bound` per edit, drift accumulated per vertex). Triangle quality has
+    no guarantee either way: more contractions can coarsen a region. (d) Equal M does not mean the same mesh.
+  - *Tests and measurement.* `RoundingEffortBudgetTests` (the #1630 union at four budgets: evaluations and M in order, a
+    stop at the same evaluation the same mesh, the largest budget clean; 2400 and 3840 slices clean at the default
+    budget), the effort-limit tests of the partner lists, star filter and added pairs (filter on: no earlier stop, no more
+    defects). `BooleanComparison budget-stops` at 7680 slices and 5M: without O3c a stop with defects, with it clean, the
+    same evaluation count.
 - **The drift bound is a documented limit** (RC4b, owner 2026-11-17): where the smallest edit that would repair a defect
   needs more than `MaxLength`, or the edits have used the drift up to it, the defect stays, counted, and the result is
   not clean (abc-chained ucd p0007 and iud p0020: the next edit 1.04 to 1.12 times the bound). The bound is kept.
