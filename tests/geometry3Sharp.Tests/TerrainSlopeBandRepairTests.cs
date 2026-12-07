@@ -15,8 +15,8 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class TerrainSlopeBandRepairTests : IClassFixture<TerrainSlopeBandRepairTests.ReferenceFixture>
     {
-        // (the shared reference is built by a class fixture, before the first test: its cost, about 5 s, is no test's, whichever row runs first)
-        public sealed class ReferenceFixture { public ReferenceFixture() { var d = TerrainSlopeBandRepairTests.reference.Value; } }
+        // (the shared references are built by a class fixture, before the first test: their cost, about 5 s and 2 s, is no test's, whichever row runs first)
+        public sealed class ReferenceFixture { public ReferenceFixture() { var d = TerrainSlopeBandRepairTests.reference.Value; var h = TerrainSlopeBandRepairTests.highReference.Value; } }
 
 
         // a wavy 48-gon (r 150 m, ± 15 %, toe z ± 4 m) at c, ratio 1.5, on a wave terrain h above the toe (amplitude amp,
@@ -62,12 +62,11 @@ namespace geometry3Sharp.Tests
         // far below MinFeatureSize (2.3e-6 m). One failed the slope, one the support (by 2.84 m), δ was raised, and every
         // attempt failed again (SlopeViolation after 3). At UTM the triple points round to one position: no needles.
         // The band merge makes them one vertex near the origin too (its diagnostics: TerrainSlopeBandMergeTests)
-        [Trait("Category", "Slow")]
+        // (the origin design is the shared reference, built once for the class: its Compute() is asserted there; this test builds the UTM one, #1928)
         [Fact]
         public void WavyToeNearTheOrigin_SucceedsAsAtUtm()
         {
-            var origin = WavyOnWaves(new Vector3d(0, 0, -340));
-            Assert.True(origin.Compute(), origin.Status + " " + origin.Message);
+            var origin = reference.Value;
             Assert.Equal(1, origin.Attempts);
             TerrainSlopeCatchLineTests.AssertCatchLines(origin, false);
             TerrainSlopeCatchLineTests.AssertComposite(origin);
@@ -88,12 +87,11 @@ namespace geometry3Sharp.Tests
         // as at UTM (TERRAIN.md 5.4; found on the Hambach DGM in a local frame, 5.8.1)
         // (first with the 48-gon of r 150 m; since the composite's snap reserves Tolerance / 4, its finer facets give
         // that one a clipped sliver near the origin, a second attempt for another reason: TerrainSlopeClippedRegionTests)
-        [Trait("Category", "Slow")]
+        // (the origin design is highReference, built once for the class: its Compute() is asserted there; this test builds the UTM one, #1928)
         [Fact]
         public void WavyToeOnHighWavesNearTheOrigin_OneAttemptAsAtUtm()
         {
-            var origin = WavyOnWaves(new Vector3d(0, 0, -340), n: 32, r: 100, amp: 30);
-            Assert.True(origin.Compute(), origin.Status + " " + origin.Message);
+            var origin = highReference.Value;
             Assert.True(origin.BandMerges > 0);
             TerrainSlopeCatchLineTests.AssertCatchLines(origin, false);
             TerrainSlopeCatchLineTests.AssertComposite(origin);
@@ -106,7 +104,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(utm.CatchLines.Count, origin.CatchLines.Count);
         }
 
-        static readonly Lazy<TerrainSlopeDesign> highReference = new Lazy<TerrainSlopeDesign>(() => {
+        internal static readonly Lazy<TerrainSlopeDesign> highReference = new Lazy<TerrainSlopeDesign>(() => {
             var d = WavyOnWaves(new Vector3d(0, 0, -340), n: 32, r: 100, amp: 30);
             Assert.True(d.Compute(), d.Status + " " + d.Message);
             return d;
@@ -117,8 +115,8 @@ namespace geometry3Sharp.Tests
         // band merge, on master too: at scale 1e3 a large facet at the toe (133 m by 5 m) fails the first attempt (on
         // master three attempts); at 1e-3 and UTM the toe (10 cm) is near the frame's MinFeatureSize (1.9 mm), so the
         // band radius is r and there is no band; there the composite fails (CompositeFailed, non-manifold), honestly,
-        // and the local frame succeeds in one attempt (TERRAIN.md 5.8.1). Slow: 8 s in the rotated, scale 1e-3, utm frame (three builds by
-        // design, #696), 4 s or less in the others
+        // and the local frame succeeds in one attempt (TERRAIN.md 5.8.1). Slow: 7 s alone in the rotated, scale 1e-3, utm frame (the library's
+        // three builds by design, #696, and the local frame's), 2 to 4 s in the others (#1928: 10 s is the limit, the entry is off the backlog)
         [Trait("Category", "Slow")]
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
@@ -218,12 +216,11 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Trait("Category", "Slow")]
         [Fact]
         public void Reuse()
         {
-            var d = WavyOnWaves(new Vector3d(0, 0, -340));
-            Assert.True(d.Compute(), d.Message);
+            // (the shared reference is one Compute() of this design; the second one is the reuse, #1928)
+            var d = reference.Value;
             var c1 = d.Composite;
             Assert.True(d.Compute(), d.Message);
             Assert.Equal("", Invariance.Difference(c1, d.Composite));
