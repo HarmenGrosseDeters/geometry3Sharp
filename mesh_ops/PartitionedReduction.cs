@@ -322,7 +322,7 @@ namespace gs
             // Reducers only gets no shared reference: each of those measures from its own start mesh, as before)
             var probe = new Reducer(new DMesh3());
             Configure?.Invoke(probe);
-            DMesh3 reference = probe.MaxDeviation > 0 ? new DMesh3(m) : null;
+            DMesh3 reference = (probe.MaxDeviation > 0 && probe.HasDeviationReference == false) ? new DMesh3(m) : null;
             var referenceTree = new Lazy<DMeshAABBTree3>(() => new DMeshAABBTree3(reference, true), System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
             configure = (r) => {
                 Configure?.Invoke(r);
