@@ -5,6 +5,7 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using g3;
+using g3.CoreMathPort;
 
 namespace gs
 {
@@ -118,6 +119,23 @@ namespace gs
         public double CurvatureSizingFactor = 0;
         internal const int CurvatureSmoothingRounds = 1;
         internal const double DefaultCurvatureGrading = 0.5;
+        /// <summary>
+        /// size control, opt-in (docs/design/TET_MESHING.md 17.19): target tetrahedral element count (0 or negative = off, default 0).
+        /// Estimates the uniform target edge length h from the empirical volume relation N = 1.43 * V / (0.12 * h^3) (17.12, fitted on
+        /// box, sphere, cylinder and standard torus) and adjusts the wrap's effective RelativeAlpha into [min(2, maxRA), maxRA] where
+        /// maxRA = min(200, RelativeOffset / 4) so h sits near 0.5 * alpha without mutating caller options. Acts as a global scale s of
+        /// the whole size field (TargetEdgeLength, SizeFunction, GradingFactor, CurvatureSizingFactor, MaxCircumradius): attempt 1 runs
+        /// at s = 1; if it lands outside [0.5 * TargetTetCount, 2 * TargetTetCount], runs at most one retry scaling the whole field by
+        /// s2 = Cbrt(N1 / TargetTetCount) (N(s) ~ N1 * (s1 / s)^3, refined against the wrapped solid volume on open/soup inputs) and keeps
+        /// the closer result (Counts["target_tet_count_retry"], Counts["target_tet_count_retry_kept"]). On mid-retry cancellation, restores
+        /// the valid first result and returns false with Status = Cancelled. Never raises or silently exceeds MaxSteinerPoints (stops with
+        /// PointLimitReached if hit). Requires triangle inputs (on vertex-only meshes it leaves RelativeAlpha unchanged).
+        /// </summary>
+        public int TargetTetCount = 0;
+        internal const double TargetTetEmpiricalFactor = 1.43;
+        internal const double RegularTetVolumeCoeff = 0.12;
+        internal const double MinTargetRelativeAlpha = 2.0;
+        internal const double MaxTargetRelativeAlphaCap = 200.0;
         /// <summary>
         /// size control, opt-in (docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md, option B): the wrap's surface follows the size options
         /// TargetEdgeLength and SizeFunction, so that the fixed boundary is not coarser than the wanted interior size next to it. The surface is
@@ -306,9 +324,14 @@ namespace gs
             Mesh = mesh;
         }
 
+        double targetAlphaOverride, targetEdgeOverride, targetSizeScale = 1.0, targetFirstAlpha;
+        /// <summary> (tests/benchmarks) tet count of attempt 1 when TargetTetCount &gt; 0; 0 otherwise </summary>
+        internal int TargetTetCountFirstRun;
+
         MeshAlphaWrap MakeWrap(Func<Vector3d, double> alphaField, double surfaceAngle)
         {
-            return new MeshAlphaWrap(Mesh) { RelativeAlpha = RelativeAlpha, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads,
+            double ra = targetAlphaOverride > 0 ? targetAlphaOverride : RelativeAlpha;
+            return new MeshAlphaWrap(Mesh) { RelativeAlpha = ra, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads,
                 RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField };
         }
 
@@ -392,14 +415,16 @@ namespace gs
             if (!(aMin > 0) || !(aMin < a0)) return true;
             Vector3d[] pos = AlphaSizeField.Samples(Mesh, DeviationSamples);
             if (pos.Length == 0) return true;
-            double h = TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength) ? TargetEdgeLength : double.PositiveInfinity;
+            double scale = targetSizeScale;
+            bool scaled = scale != 1.0;
+            double h = TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength) ? (scaled ? scale * TargetEdgeLength : TargetEdgeLength) : double.PositiveInfinity;
             var aj = new double[pos.Length];
             for (int i = 0; i < pos.Length; ++i) {
                 if ((i & 255) == 0 && CancelF()) return false;
                 double s = h;
                 if (SizeFunction != null) {
                     double u = SizeFunction(pos[i]);
-                    if (u > 0 && !double.IsInfinity(u)) s = Math.Min(s, u);     // NaN, not positive, infinite: no size from the function here
+                    if (u > 0 && !double.IsInfinity(u)) s = Math.Min(s, scaled ? scale * u : u);     // NaN, not positive, infinite: no size from the function here
                 }
                 double a = BoundaryAlphaPerSize * s;                             // infinity (no size) stays infinity: a0 below
                 aj[i] = a < a0 ? Math.Max(aMin, a) : a0;
@@ -472,6 +497,213 @@ namespace gs
                     return false;
                 }
             }
+            targetAlphaOverride = 0; targetEdgeOverride = 0; targetSizeScale = 1.0; targetFirstAlpha = 0; TargetTetCountFirstRun = 0;
+            if (TargetTetCount <= 0 || !EstimateDimensionlessVolume(Mesh, FillEnclosedCavities, out double phi, out double diagUnit, out int scaleExp, out bool exactVol))
+                return ComputeWithLocalRetry();
+            try {
+                double maxRA = RelativeOffset > 0 && !double.IsInfinity(RelativeOffset)
+                    ? Math.Min(MaxTargetRelativeAlphaCap, RelativeOffset / 4.0)
+                    : MaxTargetRelativeAlphaCap;
+                double minRA = Math.Min(MinTargetRelativeAlpha, maxRA);
+                double hRel1 = Cbrt(TargetTetEmpiricalFactor * phi / (RegularTetVolumeCoeff * (double)TargetTetCount));
+                double ra1 = TargetRelativeAlpha(hRel1, minRA, maxRA);
+                double hAbs1 = ExactPoint3.ScaleB(hRel1 * diagUnit, scaleExp);
+                targetAlphaOverride = ra1;
+                targetEdgeOverride = hAbs1;
+                targetSizeScale = 1.0;
+                bool ok1 = ComputeWithLocalRetry();
+                if (Status == TetStatus.Cancelled || Result == null)
+                    return ok1;
+                int n1 = Result.Tets.Count;
+                TargetTetCountFirstRun = n1;
+                double lo = 0.5 * TargetTetCount, hi = 2.0 * TargetTetCount;
+                if (n1 >= lo && n1 <= hi)
+                    return ok1;
+                // Never retry finer after hitting MaxSteinerPoints or work limit below target.
+                if (Status == TetStatus.PointLimitReached && n1 < TargetTetCount)
+                    return ok1;
+                bool hasOtherSize = (TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength))
+                    || SizeFunction != null
+                    || (CurvatureSizingFactor > 0 && !double.IsInfinity(CurvatureSizingFactor))
+                    || (GradingFactor > 0 && !double.IsInfinity(GradingFactor))
+                    || (MaxCircumradius > 0 && !double.IsInfinity(MaxCircumradius));
+                double minSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * UsedAlpha;
+                double scale = n1 > 0 ? Cbrt((double)n1 / (double)TargetTetCount) : 0.5;
+                double hRel2 = hRel1 * scale;
+                if (!exactVol && !hasOtherSize) {
+                    // For open/soup inputs, attempt 1 used a bounding-box volume guess; refine using the wrapped solid's actual volume.
+                    double vWrapUnit = TetMeshVolumeUnit(Result, scaleExp);
+                    double d3 = diagUnit * diagUnit * diagUnit;
+                    if (vWrapUnit > 0 && !double.IsInfinity(vWrapUnit) && d3 > 0) {
+                        double phiWrap = Math.Max(1e-6, Math.Min(1.0, vWrapUnit / d3));
+                        double hRelVol = Cbrt(TargetTetEmpiricalFactor * phiWrap / (RegularTetVolumeCoeff * (double)TargetTetCount));
+                        if (n1 < lo && hRelVol < hRel2) hRel2 = hRelVol;
+                        else if (n1 > hi && hRelVol > hRel2) hRel2 = hRelVol;
+                        if (hRel1 > 0) scale = hRel2 / hRel1;
+                    }
+                }
+                double ra2 = TargetRelativeAlpha(hRel2, minRA, maxRA);
+                double hAbs2 = ExactPoint3.ScaleB(hRel2 * diagUnit, scaleExp);
+                // Skip retry when no other size field is active and both alpha and h are already saturated at the clamp.
+                if (!hasOtherSize && n1 > hi && ra1 == minRA && ra2 == minRA && hAbs1 >= UsedAlpha)
+                    return ok1;
+                if (!hasOtherSize && n1 < lo && ra1 == maxRA && ra2 == maxRA && hAbs1 <= minSize)
+                    return ok1;
+
+                var first = (Result, Targets, Counts, Status, WrapStatus, Wrap, UsedAlpha, UsedOffset, UsedFloor, InvalidSizeSamples, DiagnosticLines, LastWorkStats, localAlphaPasses, localFineSamples, localRan, RetryFirstWorstMinDihedral, GradationFirst, GradationRetry, ok1);
+                targetFirstAlpha = UsedAlpha;
+                targetAlphaOverride = ra2;
+                targetEdgeOverride = hAbs2;
+                targetSizeScale = scale;
+                bool ok2 = ComputeWithLocalRetry();
+                if (Status == TetStatus.Cancelled) {
+                    // Preserve the valid first result while honestly reporting Cancelled.
+                    (Result, Targets, Counts, _, WrapStatus, Wrap, UsedAlpha, UsedOffset, UsedFloor, InvalidSizeSamples, DiagnosticLines, LastWorkStats, localAlphaPasses, localFineSamples, localRan, RetryFirstWorstMinDihedral, GradationFirst, GradationRetry, _) = first;
+                    Status = TetStatus.Cancelled;
+                    Counts["target_tet_count_retry"] = 1;
+                    return false;
+                }
+                bool keepSecond = Result != null && Targets != null && (Status == TetStatus.Success || Status == first.Item4)
+                    && RatioError(Result.Tets.Count, TargetTetCount) < RatioError(n1, TargetTetCount);
+                if (keepSecond) {
+                    Counts["target_tet_count_retry"] = 1; Counts["target_tet_count_retry_kept"] = 1;
+                    return ok2;
+                }
+                (Result, Targets, Counts, Status, WrapStatus, Wrap, UsedAlpha, UsedOffset, UsedFloor, InvalidSizeSamples, DiagnosticLines, LastWorkStats, localAlphaPasses, localFineSamples, localRan, RetryFirstWorstMinDihedral, GradationFirst, GradationRetry, ok1) = first;
+                Counts["target_tet_count_retry"] = 1;
+                return ok1;
+            } finally {
+                targetAlphaOverride = 0; targetEdgeOverride = 0; targetSizeScale = 1.0; targetFirstAlpha = 0;
+            }
+        }
+
+        // Portable cube root via CoreMath.Exp(CoreMath.Log(x) / 3.0): cross-platform bit-identical, not a correctly rounded exact cbrt.
+        static double Cbrt(double x) => x > 0 && !double.IsInfinity(x) ? CoreMath.Exp(CoreMath.Log(x) / 3.0) : 0;
+
+        static double TargetRelativeAlpha(double hRel, double minRA, double maxRA)
+        {
+            double ra = hRel > 0 ? 1.0 / (2.0 * hRel) : maxRA;
+            if (double.IsNaN(ra) || double.IsInfinity(ra)) ra = maxRA;
+            return Math.Max(minRA, Math.Min(maxRA, ra));
+        }
+
+        static double RatioError(int actual, int target)
+        {
+            if (actual <= 0) return double.PositiveInfinity;
+            double a = actual, t = target;
+            return a >= t ? a / t : t / a;
+        }
+
+        static double TetMeshVolumeUnit(TetMesh3 mesh, int scaleExp)
+        {
+            if (mesh == null || mesh.Tets.Count == 0) return 0;
+            double vol6 = 0;
+            foreach (Index4i t in mesh.Tets) {
+                Vector3d va = mesh.Vertices[t.a], vb = mesh.Vertices[t.b], vc = mesh.Vertices[t.c], vd = mesh.Vertices[t.d];
+                Vector3d a = new Vector3d(ExactPoint3.ScaleB(va.x, -scaleExp), ExactPoint3.ScaleB(va.y, -scaleExp), ExactPoint3.ScaleB(va.z, -scaleExp));
+                Vector3d b = new Vector3d(ExactPoint3.ScaleB(vb.x, -scaleExp), ExactPoint3.ScaleB(vb.y, -scaleExp), ExactPoint3.ScaleB(vb.z, -scaleExp)) - a;
+                Vector3d c = new Vector3d(ExactPoint3.ScaleB(vc.x, -scaleExp), ExactPoint3.ScaleB(vc.y, -scaleExp), ExactPoint3.ScaleB(vc.z, -scaleExp)) - a;
+                Vector3d d = new Vector3d(ExactPoint3.ScaleB(vd.x, -scaleExp), ExactPoint3.ScaleB(vd.y, -scaleExp), ExactPoint3.ScaleB(vd.z, -scaleExp)) - a;
+                vol6 += Math.Abs(b.Dot(c.Cross(d)));
+            }
+            return vol6 / 6.0;
+        }
+
+        static int Pow2Exp(double v)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(v);
+            int biased = (int)((bits >> 52) & 0x7FFL);
+            if (biased != 0)
+                return biased - 1023;
+            long sbits = BitConverter.DoubleToInt64Bits(v * 18014398509481984.0); // 2^54
+            return (int)((sbits >> 52) & 0x7FFL) - 1023 - 54;
+        }
+
+        // Scale-invariant dimensionless volume fraction phi = V / D^3 over used triangle vertices (exact under 2^k scaling).
+        static bool EstimateDimensionlessVolume(DMesh3 mesh, bool fillEnclosedCavities, out double phi, out double diagUnit, out int scaleExp, out bool exactVol)
+        {
+            phi = 0; diagUnit = 0; scaleExp = 0; exactVol = false;
+            if (mesh == null || mesh.TriangleCount == 0) return false;
+            Vector3d bmin = new Vector3d(double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+            Vector3d bmax = new Vector3d(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity);
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int tid in mesh.TriangleIndices()) {
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                if (!a.IsFinite || !b.IsFinite || !c.IsFinite) return false;
+                if (a.x < bmin.x) bmin.x = a.x; if (a.x > bmax.x) bmax.x = a.x;
+                if (a.y < bmin.y) bmin.y = a.y; if (a.y > bmax.y) bmax.y = a.y;
+                if (a.z < bmin.z) bmin.z = a.z; if (a.z > bmax.z) bmax.z = a.z;
+                if (b.x < bmin.x) bmin.x = b.x; if (b.x > bmax.x) bmax.x = b.x;
+                if (b.y < bmin.y) bmin.y = b.y; if (b.y > bmax.y) bmax.y = b.y;
+                if (b.z < bmin.z) bmin.z = b.z; if (b.z > bmax.z) bmax.z = b.z;
+                if (c.x < bmin.x) bmin.x = c.x; if (c.x > bmax.x) bmax.x = c.x;
+                if (c.y < bmin.y) bmin.y = c.y; if (c.y > bmax.y) bmax.y = c.y;
+                if (c.z < bmin.z) bmin.z = c.z; if (c.z > bmax.z) bmax.z = c.z;
+            }
+            double hx = 0.5 * bmax.x - 0.5 * bmin.x;
+            double hy = 0.5 * bmax.y - 0.5 * bmin.y;
+            double hz = 0.5 * bmax.z - 0.5 * bmin.z;
+            double maxHalf = Math.Max(hx, Math.Max(hy, hz));
+            if (!(maxHalf > 0) || double.IsInfinity(maxHalf)) return false;
+            scaleExp = Pow2Exp(maxHalf);
+            Vector3d minUnit = new Vector3d(ExactPoint3.ScaleB(bmin.x, -scaleExp), ExactPoint3.ScaleB(bmin.y, -scaleExp), ExactPoint3.ScaleB(bmin.z, -scaleExp));
+            Vector3d maxUnit = new Vector3d(ExactPoint3.ScaleB(bmax.x, -scaleExp), ExactPoint3.ScaleB(bmax.y, -scaleExp), ExactPoint3.ScaleB(bmax.z, -scaleExp));
+            Vector3d spanUnit = maxUnit - minUnit;
+            diagUnit = spanUnit.Length;
+            if (!(diagUnit > 0) || double.IsInfinity(diagUnit)) return false;
+            double vUnit = 0;
+            if (mesh.IsClosed()) {
+                // Sum |signed volume| per connected component so disjoint oppositely oriented shells do not cancel.
+                // When FillEnclosedCavities is true, enclosed inner cavities are filled by the wrap, so exclude them from the sum.
+                var visited = new bool[mesh.MaxTriangleID];
+                var stack = new Stack<int>();
+                var comps = new List<(int seed, double absVol6)>();
+                foreach (int seed in mesh.TriangleIndices()) {
+                    if (visited[seed]) continue;
+                    visited[seed] = true;
+                    stack.Push(seed);
+                    double compVol6 = 0;
+                    while (stack.Count > 0) {
+                        int tid = stack.Pop();
+                        mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                        Vector3d pa = new Vector3d(ExactPoint3.ScaleB(a.x, -scaleExp), ExactPoint3.ScaleB(a.y, -scaleExp), ExactPoint3.ScaleB(a.z, -scaleExp)) - minUnit;
+                        Vector3d pb = new Vector3d(ExactPoint3.ScaleB(b.x, -scaleExp), ExactPoint3.ScaleB(b.y, -scaleExp), ExactPoint3.ScaleB(b.z, -scaleExp)) - minUnit;
+                        Vector3d pc = new Vector3d(ExactPoint3.ScaleB(c.x, -scaleExp), ExactPoint3.ScaleB(c.y, -scaleExp), ExactPoint3.ScaleB(c.z, -scaleExp)) - minUnit;
+                        compVol6 += pa.Dot(pb.Cross(pc));
+                        Index3i nbrs = mesh.GetTriNeighbourTris(tid);
+                        if (nbrs.a >= 0 && !visited[nbrs.a]) { visited[nbrs.a] = true; stack.Push(nbrs.a); }
+                        if (nbrs.b >= 0 && !visited[nbrs.b]) { visited[nbrs.b] = true; stack.Push(nbrs.b); }
+                        if (nbrs.c >= 0 && !visited[nbrs.c]) { visited[nbrs.c] = true; stack.Push(nbrs.c); }
+                    }
+                    comps.Add((seed, Math.Abs(compVol6)));
+                }
+                bool[] cavityTri = null;
+                if (fillEnclosedCavities && comps.Count > 1) {
+                    List<(int[] Cavity, int[] Encloser)> cavities = MeshPostRepairCleanup.FindEnclosedCavities(mesh);
+                    if (cavities.Count > 0) {
+                        cavityTri = new bool[mesh.MaxTriangleID];
+                        foreach (var (cav, _) in cavities)
+                            foreach (int tid in cav) cavityTri[tid] = true;
+                    }
+                }
+                double totalVol6 = 0;
+                foreach (var (seed, absVol6) in comps)
+                    if (cavityTri == null || !cavityTri[seed]) totalVol6 += absVol6;
+                vUnit = totalVol6 / 6.0;
+                exactVol = vUnit > 0 && !double.IsInfinity(vUnit);
+            }
+            double d3 = diagUnit * diagUnit * diagUnit;
+            if (!exactVol) {
+                vUnit = 0.5 * spanUnit.x * spanUnit.y * spanUnit.z;
+                if (!(vUnit > 0) || double.IsInfinity(vUnit))
+                    vUnit = 0.01 * d3;
+            }
+            phi = Math.Max(1e-6, Math.Min(1.0, vUnit / d3));
+            return true;
+        }
+
+        bool ComputeWithLocalRetry()
+        {
             gradation = LocalAlphaGradation;
             RetryFirstWorstMinDihedral = double.NaN; GradationFirst = gradation; GradationRetry = 0;
             bool ok = ComputeOnce();
@@ -500,7 +732,7 @@ namespace gs
         {
             Result = null; Targets = null; Wrap = null; WrapStatus = MeshAlphaWrap.WrapStatus.Success;
             UsedAlpha = UsedOffset = UsedFloor = 0; InvalidSizeSamples = 0; DiagnosticLines = null;
-            RetryFirstWorstMinDihedral = double.NaN; GradationFirst = GradationRetry = 0;
+            RetryFirstWorstMinDihedral = double.NaN; GradationFirst = GradationRetry = 0; TargetTetCountFirstRun = 0;
             Counts = new Dictionary<string, long>();
             LastWorkStats = default;
         }
@@ -575,8 +807,9 @@ namespace gs
             // the work bound is off only with an active size bound; NaN or +infinity is no size bound (the Refiner never refines for it), so
             // the bound stays on (it was off for them, and a radius-edge bound below 1.3 then ran to MaxSteinerPoints, #1786)
             bool sizeBound = MaxCircumradius > 0 && !double.IsInfinity(MaxCircumradius);
+            double effMaxCircumradius = sizeBound && targetSizeScale != 1.0 ? targetSizeScale * MaxCircumradius : MaxCircumradius;
             double workLimit = MaxTrialInsertionsPerWrapVertex > 0 && !sizeBound ? MaxTrialInsertionsPerWrapVertex * dt.VertexCount + 2000 : double.PositiveInfinity;
-            var r = new Refiner(dt, UsedFloor, MaxRadiusEdgeRatio, MaxCircumradius, SliverDihedralDegrees, MaxSteinerPoints, CancelF) {
+            var r = new Refiner(dt, UsedFloor, MaxRadiusEdgeRatio, effMaxCircumradius, SliverDihedralDegrees, MaxSteinerPoints, CancelF) {
                 TrialLimit = workLimit,
                 Input = PeelBoundarySlivers ? Mesh : null,
                 UseFastPreview = UseFastRefiner,
@@ -676,15 +909,25 @@ namespace gs
         bool BuildSizeField(MeshAlphaWrap wrap, out SizeField field)
         {
             field = null;
+            double scale = targetSizeScale;
+            bool scaled = scale != 1.0;
             double h = TargetEdgeLength;
             bool uniform = h > 0 && !double.IsInfinity(h);
+            if (uniform && scaled) h *= scale;
             bool user = SizeFunction != null;
             bool graded = GradingFactor > 0 && !double.IsInfinity(GradingFactor);
             bool curv = CurvatureSizingFactor > 0 && !double.IsInfinity(CurvatureSizingFactor);
+            // Apply targetEdgeOverride as the uniform background size unless the caller already supplied a full spatial field
+            // (TargetEdgeLength, SizeFunction, or GradingFactor), so their coarse regions are not flattened and scale cleanly by targetSizeScale.
+            if (!uniform && !user && !graded && targetEdgeOverride > 0 && !double.IsInfinity(targetEdgeOverride)) {
+                h = targetEdgeOverride;
+                uniform = true;
+            }
             if (!uniform && !user && !graded && !curv) return false;
             DMesh3 surface = wrap.Result;
             DMeshAABBTree3 tree = null;
             double h0 = 0, g = GradingFactor;
+            double h0Scale = scaled && targetFirstAlpha > 0 && wrap.UsedAlpha > 0 ? scale * (targetFirstAlpha / wrap.UsedAlpha) : scale;
             if (graded) {
                 double sum = 0; int n = 0;
                 foreach (int e in surface.EdgeIndices()) { Index2i v = surface.GetEdgeV(e); sum += surface.GetVertex(v.a).Distance(surface.GetVertex(v.b)); n++; }
@@ -696,7 +939,8 @@ namespace gs
                 MeshPrincipalCurvature pc = MeshPrincipalCurvature.Compute(surface, CurvatureSmoothingRounds);
                 double minSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * wrap.UsedAlpha;
                 double curvSlope = graded ? g : DefaultCurvatureGrading;
-                double cf = CurvatureSizingFactor;
+                if (scaled) curvSlope *= scale;
+                double cf = scaled ? scale * CurvatureSizingFactor : CurvatureSizingFactor;
                 var posList = new List<Vector3d>(surface.VertexCount);
                 var sizeList = new List<double>(surface.VertexCount);
                 foreach (int v in surface.VertexIndices()) {
@@ -721,14 +965,15 @@ namespace gs
                 if (graded) {
                     int tid = tree.FindNearestTriangle(p);
                     double d = tid < 0 ? 0 : Math.Sqrt(MeshQueries.TriDistanceSqr(surface, tid, p));
-                    s = Math.Min(s, h0 + g * d);
+                    double gd = scaled ? h0Scale * h0 + (scale * g) * d : h0 + g * d;
+                    s = Math.Min(s, gd);
                 }
                 if (curvField != null)
                     s = Math.Min(s, curvField.At(p));
                 if (user) {
                     double u = f(p);
                     if (double.IsNaN(u) || u <= 0 || double.IsInfinity(u)) invalid = true;     // no size from the function here; the other sources stay
-                    else s = Math.Min(s, u);
+                    else s = Math.Min(s, scaled ? scale * u : u);
                 }
                 return s;
             };
