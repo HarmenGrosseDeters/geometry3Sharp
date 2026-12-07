@@ -147,6 +147,8 @@ namespace g3
             public double[] CompDiag;
             public double[] AreaDiag;
             public List<int>[] MergedVerts;
+            // #2205: the fans of the exact complex the coupled rounding started from (null: no comparison, as for a test state)
+            public ExactComplexFans ExactFans;
 
             public Index3i[] Tris;
             public int[] Sheets;
@@ -672,6 +674,14 @@ namespace g3
                 }
             }
 
+            // (#2205: the arrangement point of each global vertex id, for the exact fans of the certification)
+            var globalToExact = new int[origPos.Length];
+            for (int i = 0; i < allTris.Count; ++i) {
+                globalToExact[allTris[i].a] = allExactTris[i].a;
+                globalToExact[allTris[i].b] = allExactTris[i].b;
+                globalToExact[allTris[i].c] = allExactTris[i].c;
+            }
+
             int[] shellBack, shellFront;
             List<CoupledShell> shells = build_unrounded_ground_truth_shells(
                 arr, allExactTris, allTris, allSheets, sheetKeys, out shellBack, out shellFront);
@@ -690,6 +700,7 @@ namespace g3
                 CompDiag = (double[])compDiag.Clone(),
                 AreaDiag = effCompDiag,
                 MergedVerts = new List<int>[origPos.Length],
+                ExactFans = new ExactComplexFans(arr, globalToExact, allTris.ToArray(), allSheets.ToArray(), sheetKeys),
                 Tris = allTris.ToArray(),
                 Sheets = allSheets.ToArray(),
                 Prov = allProv != null ? allProv.ToArray() : null,
@@ -698,6 +709,7 @@ namespace g3
                 ShellFront = shellFront,
                 Shells = shells
             };
+            state.ExactFans.Merged = state.MergedVerts;
             state.RebuildAdjacencyAndTree();
 
             List<int> degenTris;
@@ -763,8 +775,8 @@ namespace g3
             List<Index2i> crossingPairs;
             audit_global(state.Pos, state.Tris, state.Sheets, sheetKeys, state.VComp, state.AreaDiag,
                 out degenTris, out crossingPairs, out sharedThreeHits);
-            audit_rounded_orientations(state.Pos, state.Tris, state.Sheets, sheetKeys,
-                out lastInvertedMaterials, out lastInvertedShellBoxes, out _, out _);
+            audit_rounded_orientations(state.Pos, state.Tris, state.Sheets, sheetKeys, state.ExactFans,
+                out lastInvertedMaterials, out lastInvertedShellBoxes, out _, out _, out lastPinchBoxes);
             List<int> finalInvShells = find_inverted_shells_fresh(state);
 
             bool crossNestOk = true;
