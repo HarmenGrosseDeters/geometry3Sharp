@@ -10,7 +10,6 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// Differential, invariance, gate, reuse, and determinism tests for closed binary (2-mesh)
     /// cell-graph classification (ExactMeshBoolean.CellGraphMinMeshes = 2, #1047 lever 1 / #1630).
-    /// Class name matches FullyQualifiedName~ExactBooleanCellGraphTests in stryker-mesh-boolean-1.json.
     /// </summary>
     public class ExactBooleanCellGraphTestsBinary
     {

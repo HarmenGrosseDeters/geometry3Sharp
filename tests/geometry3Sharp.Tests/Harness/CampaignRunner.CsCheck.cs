@@ -16,8 +16,7 @@ namespace geometry3Sharp.Tests
     ///   G3_PROPERTY_CAMPAIGN=name G3_PROPERTY_REPLAY=seed   one case of the named campaign
     ///   G3_PROPERTY_FIRST=i                 the first case index (to continue or split a large campaign)
     ///   G3_PROPERTY_ALL=1                   go on after a failure and list every failing seed (no shrinking), to triage
-    /// Campaign classes carry [Trait("Category", "Campaign")]; the Stryker test filters (tests/mutation) name the test
-    /// classes they run and never select that category.
+    /// Campaign classes carry [Trait("Category", "Campaign")].
     /// </summary>
     public static class CampaignRunner
     {

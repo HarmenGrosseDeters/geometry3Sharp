@@ -75,6 +75,7 @@ the correctly rounded `ExactPoint3.ToDouble` (#1445, #1484), the input-order ind
 - **Exact winding near open edges (#1514, PR open).** `ExactWindingCache` loses the edge angle near an open edge (winding numbers
   were wrong next to open edges); the PR computes it accurately. The semantics on the surface itself are the principal value: 0.5 on
   a face, 0.25 on an edge, 0.125 at a corner. Open: review, CI and the exact-code gates.
+- **Mutation shards retired 2026-12-07:** Stryker was removed, so every open mutation-shard survivor item on this page is obsolete; the hand-mutant rule of the review stays.
 - **Exact winding, shard survivors (#1500, draft PR; issue #1427).** Perturbed-oracle tests for the edge-angle paths (tests only);
   the `exact-winding` mutation shard still has survivors to kill; A1 (error <= 1e-12) does not hold close to the plane of an edge
   with |x| much smaller than |yz| (the owner is handling that, #1427).

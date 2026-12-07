@@ -12,6 +12,7 @@ Part of the [roadmap](../ROADMAP.md).
   monomial kernels (#769) are merged; stage 1 is merged (#1076). The Clipper2 vendoring line is done (#751, #826, #851, #874, #914; the final precision work #955 closed with #1059, 2026-11-17); Clipper2's
   triangulation is not offered (owner decision). The net48 hang #824 is closed (2026-11-16, no recurrence after #883), the fuzz
   campaigns #623 and #624 are closed (2026-11-15). Open: a few small items; the list is at the [end of this page](#open-for-the-future-2026-11-15).
+- **Retired 2026-12-07 (owner decision):** Stryker mutation testing, `tests/mutation` and `mutation.yml` were removed (no defect found, maintenance cost; [qa/mutation-and-coverage.md](../qa/mutation-and-coverage.md)). Every mutation-shard item on this page (tooling follow-ups, narrowed filters, thresholds, late cron runs of `mutation.yml`) is obsolete and kept as history.
 - **Mutation tooling follow-ups (owner 2026-11-08, for the analyst's follow-up PR):** (1) make the coverage pass
   visible: check whether `--verbosity debug` / `trace` logs one line per test during capture and let the ticker count
   it (today the pass is silent for up to ~200 min); (2) upload the Stryker logs as an artifact with `if: always()`,
