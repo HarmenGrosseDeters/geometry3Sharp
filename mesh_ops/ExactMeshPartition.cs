@@ -1223,14 +1223,18 @@ namespace g3
         // -1 if provably NOT absorbable (master predicate is false), or 0 if undecided (caller falls back to exact sum).
         //
         // Bit-identity proof for +1 (depends on: (a) ExactPoint3.ToDouble / ToDoubleRounded is correctly rounded,
-        // and (b) ExactInterval.Up is monotone):
+        // and (b) ExactInterval.Up is exact nextUp and monotone):
         //   Let x = round(V) = ExactPoint3.ToDouble(v6Num, 6*v6Den, vShiftExact), so master absVHi = Up(x).
         //   In Pass 1, v6Iv.Hi >= 6*V_shifted, so q = fl(v6Iv.Hi / 6) >= round(V_shifted) by monotonicity of
-        //   round-to-nearest; (v6Iv / 6).Hi = Up(q). With shiftsUnclamped and volIv.Lo > 0:
-        //   - Normal range: scale_iv multiplies Up(q) by exact 2^vShift, so filter volIv.Hi = Up(q) * 2^vShift
-        //     = Up(q * 2^vShift) >= Up(x) = master absVHi by monotonicity of Up.
-        //   - Subnormal scale_iv: if ScaleB(Up(q), vShift) roundtrips exactly, q * 2^vShift lies on the same grid
-        //     and Up(q) * 2^vShift > q * 2^vShift >= x, hence >= succ(x) = Up(x); otherwise scale_iv applies Up.
+        //   round-to-nearest; (v6Iv / 6).Hi = Up(q). Requiring volIv.Lo >= 2^-1022 (MinNormal = 2.2250738585072014e-308)
+        //   excludes zero, NaN, and the subnormal scale_iv path (where RN(V) on the 2^-1074 grid can round up above
+        //   q*2^vShift while ScaleB round-trips without applying Up, leaving volIv.Hi == x < Up(x); #2379 N1):
+        //   - Both V >= volIv.Lo >= 2^-1022 and volIv.Hi >= 2^-1022 are strictly normal (or volIv.Hi == +Inf,
+        //     which fails thickIv.Hi <= thresh).
+        //   - If q >= 2^-1022 is normal, scale_iv multiplies Up(q) by exact 2^vShift and nextUp commutes with exact
+        //     powers of two on normal doubles, so filter volIv.Hi = Up(q) * 2^vShift = Up(q * 2^vShift) >= Up(x).
+        //   - If q = k * 2^-1074 is subnormal (1 <= k < 2^52, vShift > 0), V_shifted <= (k + 0.5) * 2^-1074 and
+        //     ulp(V) <= 2^(vShift - 1075), so Up(x) <= (k + 1) * 2^(vShift - 1074) = Up(q) * 2^vShift = volIv.Hi.
         //   Applying the same monotone 2* and / areaIv on the identical areaIv yields filter thickIv.Hi >= master thickIv.Hi,
         //   so thickIv.Hi <= thresh => master IsCellThicknessAbsorbable == true.
         // For -1: areaIv.Lo <= 0 matches master on identical areaIv; v6Iv.Hi <= 0 => volSign <= 0 => master false;
@@ -1245,7 +1249,7 @@ namespace g3
             if (!shiftsUnclamped || !(v6Iv.Lo > 0.0))
                 return 0;
             ExactInterval volIv = scale_iv(v6Iv / ExactInterval.Of(6.0), vShift);
-            if (!(volIv.Lo > 0.0))
+            if (!(volIv.Lo >= 2.2250738585072014e-308))
                 return 0;
             ExactInterval thickIv = (ExactInterval.Of(2.0) * volIv) / areaIv;
             double thresh = 4.0 * ulp_exact(cellMaxAbs);

@@ -293,6 +293,67 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(sawDecidedPos > 0 && sawDecidedNeg > 0 && sawUndecided > 0,
                 $"expected pos/neg/undecided across threshold sweep, got +{sawDecidedPos}/-{sawDecidedNeg}/0:{sawUndecided}");
+
+            // 12. Subnormal scale_iv regression (#2379 exact-review N1): when volIv lands on the subnormal grid
+            // (< 2^-1022) and ScaleB round-trips both ends, RN(V) on the 2^-1074 grid can round up above q*2^vShift,
+            // making filter volIv.Hi == x < Up(x) = master absVHi. Guarding volIv.Lo >= 2^-1022 forces fallback (0).
+            // Probe: vShift = -1100; v6Iv = [lo, hi] with fl(hi/6) = 2^30 - 2^-23, fl(lo/6) = 2^29 + 2^-23;
+            // exact V = (3*2^53 - 4) / (6 * 2^1123) inside v6Iv * 2^-1100 / 6 -> RN(V) = 16s, master volIv = [15s, 17s]
+            // (s = 2^-1074); sweep A = m * 2^-1030 across m = 2113..2240 (128 values fail on 05ce339cf without normal guard).
+            const int subShift = -1100;
+            double qLo = Math.Pow(2.0, 29) + Math.Pow(2.0, -23);
+            double qHi = Math.Pow(2.0, 30) - Math.Pow(2.0, -23);
+            BigInteger v6HiNum = 6 * (BigInteger.One << 53) - 8; // exact binary64: v6HiNum * 2^-23 == 6 * qHi rounded down
+            double v6Lo = 6.0 * qLo;
+            double v6Hi = (double)v6HiNum * Math.Pow(2.0, -23);
+            Assert.Equal(qLo, v6Lo / 6.0);
+            Assert.Equal(qHi, v6Hi / 6.0);
+            ExactInterval subV6Iv = new ExactInterval(v6Lo, v6Hi);
+            ExactInterval masterSubVolIv = ExactMeshPartition.enclose_rational(
+                v6HiNum, 6 * (BigInteger.One << 23), subShift);
+            double scaleA = Math.Pow(2.0, -1030);
+            int subChecked = 0;
+            for (int m = 2113; m <= 2240; ++m) {
+                ExactInterval subAreaIv = ExactInterval.Of(m * scaleA);
+                bool masterAbs = ExactMeshPartition.IsCellThicknessAbsorbable(1, masterSubVolIv, subAreaIv, cellMaxAbs);
+                int verdict = ExactMeshPartition.TryDecideCellAbsorbableByInterval(subV6Iv, subAreaIv, subShift, true, cellMaxAbs);
+                Assert.False(verdict > 0 && !masterAbs,
+                    $"m={m}: subnormal filter returned +1 while master IsCellThicknessAbsorbable returned false");
+                Assert.False(verdict < 0 && masterAbs,
+                    $"m={m}: subnormal filter returned -1 while master IsCellThicknessAbsorbable returned true");
+                Assert.Equal(0, verdict); // normal-range guard forces fallback on subnormal volIv
+                subChecked++;
+            }
+            Assert.Equal(128, subChecked);
+        }
+
+        [Fact]
+        public void EvaluateCellVolumeAndArea_EmptyAndDegenerateTriangles_ReturnFalseWithoutIntervalDecision()
+        {
+            // Direct regression for empty outwardTris and normExp == long.MinValue (all vertices equal to originId,
+            // killing M20 where normExp == long.MinValue returns true).
+            var mesh = new DMesh3();
+            int v0 = mesh.AppendVertex(new Vector3d(1.0, 2.0, 3.0));
+            int v1 = mesh.AppendVertex(new Vector3d(2.0, 2.0, 3.0));
+            int v2 = mesh.AppendVertex(new Vector3d(1.0, 3.0, 3.0));
+            mesh.AppendTriangle(v0, v1, v2);
+            var arr = new ExactMeshArrangement(new List<DMesh3> { mesh });
+            arr.Compute();
+            int pid = 0;
+
+            // Empty list
+            Assert.False(ExactMeshPartition.EvaluateCellVolumeAndArea(
+                arr, new List<Index3i>(), 3.0, forceExact: false, out bool decidedEmpty));
+            Assert.False(decidedEmpty);
+
+            // Fully degenerate triangle list (all three vertex ids identical -> every diff is zero -> normExp == long.MinValue)
+            var degen = new List<Index3i> { new Index3i(pid, pid, pid) };
+            Assert.False(ExactMeshPartition.EvaluateCellVolumeAndArea(
+                arr, degen, 3.0, forceExact: false, out bool decidedDegen));
+            Assert.False(decidedDegen);
+            Assert.False(ExactMeshPartition.EvaluateCellVolumeAndArea(
+                arr, degen, 3.0, forceExact: true, out bool decidedDegenExact));
+            Assert.False(decidedDegenExact);
         }
 
         [Fact]
@@ -582,7 +643,7 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
-        public void WaferPrisms_SimilarityAll_2kBitForBit_AndFastMatchesForcedExact(string name)
+        public void WaferTetrahedra_SimilarityAll_2kBitForBit_AndFastMatchesForcedExact(string name)
         {
             Similarity sim = Similarity.ByName(name);
             var baseline = SimilarityPlainCache.Value;
