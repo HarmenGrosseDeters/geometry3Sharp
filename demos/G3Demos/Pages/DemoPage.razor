@@ -126,6 +126,7 @@
                     <label>Operand A
                         <select @bind="bp.ShapeA" @bind:after="Changed">
                             <option value="box">box [-0.5, 0.5]^3</option>
+                            <option value="open-box">open box (top face missing; needs Input repair)</option>
                             <option value="flange">bored flange (2 orthogonal bores)</option>
                             <option value="gear">spur gear (12 teeth)</option>
                             <option value="l-bracket">L-bracket with bore</option>
@@ -138,6 +139,7 @@
                             <option value="sphere">sphere</option>
                             <option value="pocket">pocket cutter</option>
                             <option value="keyway">keyway slot cutter</option>
+                            <option value="sheet">open sheet (cutting surface; Difference with B is a sheet)</option>
                             @if (HasUploadedMesh(uploadedB)) { <option value="uploaded">uploaded B: @uploadedB.FileName</option> }
                         </select></label>
                     <label>Resolution (edge vertices): @bp.Resolution
@@ -158,6 +160,15 @@
                         <input type="range" min="0" max="15" @bind="bp.TiltExp" @bind:event="onchange" @bind:after="Changed" /></label>
                     <label>Pipeline TargetFraction (0 = no reduction): @bp.TargetFraction.ToString("F2", CultureInfo.InvariantCulture)
                         <input type="range" min="0" max="1" step="0.05" @bind="bp.TargetFraction" @bind:event="onchange" @bind:after="Changed" /></label>
+                    @if (bp.UsePipeline) {
+                        <label>Input repair (InputRepair)
+                            <select @bind="bp.InputRepair" @bind:after="Changed">
+                                <option value="@SolidBooleanPipeline.InputRepairModes.Refuse">Refuse (library default)</option>
+                                <option value="@SolidBooleanPipeline.InputRepairModes.AutoRepair">AutoRepair</option>
+                                <option value="@SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust">AutoRepairThenRobust</option>
+                            </select></label>
+                        <label class="check"><input type="checkbox" @bind="bp.BIsSheet" @bind:after="Changed" /> B is an open cutting surface (InputRoles: A Solid, B Sheet; Difference only)</label>
+                    }
                     <label class="check"><input type="checkbox" @bind="bp.CheckInclusionExclusion" @bind:after="Changed" /> inclusion-exclusion check (3 runs)</label>
                     <label class="check"><input type="checkbox" @bind="bp.CheckScaleInvariance" @bind:after="Changed" /> 2^k invariance check</label>
                 }
@@ -433,6 +444,16 @@
                     <input type="range" min="0" max="24" @bind="gp.Isolines" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="gp.ShowPath" @bind:after="Changed" /> shortest geodesic path (red)</label>
                 <label class="check"><input type="checkbox" @bind="gp.ShowBezier" @bind:after="Changed" /> geodesic Bezier curve (amber)</label>
+                @if (gp.Method == "exact") {
+                    <label>MaxWindows (windows per vertex)
+                        <select @bind="gp.WindowsPerVertex" @bind:after="Changed">
+                            <option value="0">library default (64)</option>
+                            <option value="8">8</option>
+                            <option value="256">256</option>
+                            <option value="1024">1024</option>
+                            <option value="4096">4096</option>
+                        </select></label>
+                }
                 @if (gp.Method != "exact") {
                     <label class="check"><input type="checkbox" @bind="gp.CompareHeatVsExact" @bind:after="Changed" /> compare heat vs exact</label>
                 }
@@ -443,12 +464,14 @@
                 <label>Input
                     <select @bind="tp.Shape" @bind:after="Changed">
                         <option value="box">box 1 x 0.7 x 0.5</option>
+                        <option value="hollow-box">hollow box (closed cavity inside)</option>
                         <option value="sphere">sphere</option>
                         <option value="flange">bored flange</option>
                         <option value="l-bracket">L-bracket</option>
                         <option value="torus">torus</option>
                         @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName</option> }
                     </select></label>
+                <label class="check"><input type="checkbox" @bind="tp.FillEnclosedCavities" @bind:after="Changed" /> FillEnclosedCavities (default off: a hollow input is refused)</label>
                 <label>RelativeAlpha (surface spacing): @tp.RelativeAlpha
                     <input type="range" min="6" max="32" step="2" @bind="tp.RelativeAlpha" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label>TargetEdgeLength / diag (0 = auto): @tp.TargetEdgeRel.ToString("F2", CultureInfo.InvariantCulture)

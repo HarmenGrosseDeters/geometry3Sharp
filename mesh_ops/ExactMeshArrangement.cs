@@ -1332,6 +1332,8 @@ namespace g3
             canonical = null;
             triangleCount = 0;
             triMesh = null; triTid = null; triCorners = null; triDegenerate = null; triPlanes = null; triTouch = null; RegionOf = null; flatMask = null; regionClipped = null; activeCoplanar = null;
+            UsedLinearCoplanarPairs = false;
+            reset_stage5_diagnostics();
             touchedPoints = null;
             planeRep = null;
             Culled = null;
@@ -1384,8 +1386,9 @@ namespace g3
                 return;
             merge_points();
             clock.Lap("merge.points");
-            // Region clipping can discard endpoints of embedded regions' flat-edge clips during preparation.
-            if (EnableEarlyPieceBudgetCheck && MaxPieces > 0 && !RegionClipping) {
+            // (#1775) With RegionClipping on, endpoint_budget_lower_bound excludes ghost segments via is_ghost_segment
+            // (RegionOf, flatMask and regionClipped are frozen after find_intersections), so the bound stays sound.
+            if (EnableEarlyPieceBudgetCheck && MaxPieces > 0) {
                 long lowerBound = endpoint_budget_lower_bound();
                 clock.Lap("merge.endpoint_budget");
                 if (cancelled())
@@ -1465,8 +1468,27 @@ namespace g3
         // predict_pieces to the triangulation, which releases them
         int[][] touchedPoints;
 
-        // After the first merge, all known points have canonical ids. Later preparation keeps those points and
-        // adds the segment endpoints. Each distinct non-corner point requires at least one additional piece.
+        // (#1630, #1775) RegionClipping classifies clips of flat edges of embedded regions as ghost segments:
+        // prepare_touched moves them out of t.Segments into ghosts, where their endpoints may be discarded.
+        // RegionOf, flatMask and regionClipped are frozen after find_intersections(), so calling this helper
+        // at the early budget checkpoint and in prepare_touched classifies every segment identically.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool is_ghost_segment(Segment s)
+        {
+            if (regionClipped == null)
+                return false;
+            int kk = (s.Line & 3) - 1;
+            int ui = s.Line >> 2;
+            return kk >= 0 && (flatMask[ui] & (1 << kk)) != 0 && regionClipped[RegionOf[ui]];
+        }
+
+        // After the first merge, all known points have canonical ids. Later preparation keeps every point in t.Points
+        // and adds both endpoints of every non-ghost segment (!is_ghost_segment). Ghost segments (flat-edge clips of
+        // embedded regions when RegionClipping is on) may have their endpoints discarded in prepare_touched and are
+        // excluded here; RegionOf, flatMask and regionClipped are frozen after find_intersections, so is_ghost_segment
+        // matches prepare_touched identically. Removing Canonical(t.Corners[k]) (whereas touched_points removes raw
+        // t.Corners[k]) can only drop additional points, which is the safe direction. Each remaining distinct canonical
+        // point requires at least one additional piece (1 + 2*inner + edge >= 1 + |K|).
         [MethodImpl(JitHints.Optimize)]
         long endpoint_budget_lower_bound()
         {
@@ -1491,19 +1513,28 @@ namespace g3
                     continue;
                 lowerBound++;
                 if (t.Points.Count > 0 || t.Segments.Count > 0) {
-                    HashSet<int> known = canonical_touched_points(t, true);
-                    if (known == null)
-                        return 0;
+                    HashSet<int> known = null;
+                    if (t.Points.Count > 0) {
+                        known = canonical_touched_points(t, true);
+                        if (known == null)
+                            return 0;
+                    }
                     int scanned = 0;
                     foreach (Segment s in t.Segments) {
                         if ((++scanned & 1023) == 0 && cancelled())
                             return 0;
+                        if (is_ghost_segment(s))
+                            continue;
+                        if (known == null)
+                            known = new HashSet<int>();
                         known.Add(Canonical(s.P));
                         known.Add(Canonical(s.Q));
                     }
-                    for (int k = 0; k < 3; ++k)
-                        known.Remove(Canonical(t.Corners[k]));
-                    lowerBound += known.Count;
+                    if (known != null) {
+                        for (int k = 0; k < 3; ++k)
+                            known.Remove(Canonical(t.Corners[k]));
+                        lowerBound += known.Count;
+                    }
                 }
                 if (lowerBound > MaxPieces)
                     return lowerBound;
@@ -2398,6 +2429,14 @@ namespace g3
         /// query per triangle (each pair found twice, once dropped): the same pairs, in another order
         /// </summary>
         internal bool SelfJoin = true;
+        /// <summary>
+        /// per mesh (null: none): the mesh is certified to have no self-intersections (SelfIntersectionCertificate, set by ExactMeshBoolean), so
+        /// the pairs of its triangles with each other are not looked for. The pairs with the triangles of other meshes are found as before
+        /// </summary>
+        internal bool[] SkipSelfPairs;
+        internal bool skip_self_pairs(int mesh) { return SkipSelfPairs != null && mesh < SkipSelfPairs.Length && SkipSelfPairs[mesh]; }
+        /// <summary> the number of times a certified mesh's self-join was skipped (for tests; a mesh counts once in each pair-finding path that asks: self_pairs and the same-mesh proxy loop of the regions. The candidates() path with SelfJoin == false also skips the mesh's own pairs, but does not count: it runs in the pair search's parallel part, and the count would have to be summed there) </summary>
+        internal int SkippedSelfJoins;
         /// <summary> per mesh: box tree of its triangles (in the order of MeshTriangles), after Compute() (ExactMeshBoolean releases them after its classification) </summary>
         public TriangleBoxTree[] Trees;
 
@@ -2416,6 +2455,7 @@ namespace g3
             checkPrefilter = CheckPrefilterOnThisThread;
             UsedLinearCoplanarPairs = false;
             activeCoplanar = null;
+            reset_stage5_diagnostics();
             // boxes of the exact input coordinates
             var boxes = new List<AxisAlignedBox3d>[Meshes.Count];
             var trees = Trees = new TriangleBoxTree[Meshes.Count];
@@ -2434,20 +2474,24 @@ namespace g3
             List<Index2i> extraPoints = null;
             int extraIntersecting = 0;
             LinearCoplanarState linearState = null;
+            List<AxisAlignedBox3d> meshBoxes = null;
+            TriangleBoxTree meshTree = null;
             bool usedLinear = LinearCoplanarPairs && RegionClipping && SelfIntersections
-                && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraIntersecting, out linearState);
+                && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraIntersecting, out linearState, out meshBoxes, out meshTree);
             UsedLinearCoplanarPairs = usedLinear;
             if (usedLinear == false) {
                 // the pairs of meshes to intersect (their boxes overlap; with many meshes most pairs are far apart),
                 // in the order (ma, mb), mb >= ma (> ma without self-intersections)
-                var meshBoxes = new List<AxisAlignedBox3d>();
-                for (int mi = 0; mi < Meshes.Count; ++mi) {
-                    AxisAlignedBox3d mb = AxisAlignedBox3d.Empty;
-                    foreach (AxisAlignedBox3d b in boxes[mi])
-                        mb.Contain(b);
-                    meshBoxes.Add(mb);
+                if (meshBoxes == null) {
+                    meshBoxes = new List<AxisAlignedBox3d>(Meshes.Count);
+                    for (int mi = 0; mi < Meshes.Count; ++mi) {
+                        AxisAlignedBox3d mb = AxisAlignedBox3d.Empty;
+                        foreach (AxisAlignedBox3d b in boxes[mi])
+                            mb.Contain(b);
+                        meshBoxes.Add(mb);
+                    }
+                    meshTree = new TriangleBoxTree(meshBoxes);
                 }
-                var meshTree = new TriangleBoxTree(meshBoxes);
                 var meshPairs = new List<Index2i>();
                 var near = new List<int>();
                 for (int ma = 0; ma < Meshes.Count; ++ma) {
@@ -2455,7 +2499,7 @@ namespace g3
                         continue;
                     near.Clear();
                     meshTree.Query(meshBoxes[ma], (mb) => {
-                        if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false))
+                        if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false && skip_self_pairs(ma) == false))
                             near.Add(mb);
                     });
                     near.Sort();
@@ -2599,6 +2643,7 @@ namespace g3
             return (round_key(a / m), round_key(b / m), round_key(c / m), round_key(d / m));
         }
 
+        [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
         static double round_key(double x)
         {
             if (double.IsNaN(x) || double.IsInfinity(x))
@@ -2758,6 +2803,10 @@ namespace g3
                 List<int> tris = MeshTriangles[m];
                 if (tris.Count < 2)
                     continue;
+                if (skip_self_pairs(m)) {
+                    SkippedSelfJoins++;
+                    continue;
+                }
                 TriangleBoxTree tree = trees[m];
                 // (map: the indices into tris of the kept triangles, increasing; null if none of the mesh is culled)
                 int[] map = null;
@@ -3334,8 +3383,7 @@ namespace g3
                 var reals = new List<Segment>();
                 for (int k = 0; k < t.Segments.Count; ++k) {
                     Segment s = t.Segments[k];
-                    int kk = (s.Line & 3) - 1, ui = s.Line >> 2;
-                    if (kk >= 0 && (flatMask[ui] & (1 << kk)) != 0 && regionClipped[RegionOf[ui]])
+                    if (is_ghost_segment(s))
                         (ghosts ?? (ghosts = new List<Segment>())).Add(new Segment(Canonical(s.P), Canonical(s.Q), s.Line));
                     else
                         reals.Add(s);

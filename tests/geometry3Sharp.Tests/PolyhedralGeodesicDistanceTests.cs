@@ -290,8 +290,9 @@ namespace geometry3Sharp.Tests
             var st = g.Compute(new[] { c });
             long used = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, st);
-            // the values that are final at the stop are kept (GEODESICS.md A.11), the others NaN
-            foreach (int v in m.VertexIndices()) Assert.True(double.IsNaN(g.Distance[v]) ? g.NearestSource[v] == -1 : g.Distance[v] == full.Distance[v], $"vertex {v}");
+            // the values that are final at the stop are kept (GEODESICS.md A.11), the others NaN; the chord rule (#2208) keeps values at most
+            // cEps = 16 Eps above the straight distance, which the complete run can lower by a few ulps
+            foreach (int v in m.VertexIndices()) Assert.True(double.IsNaN(g.Distance[v]) ? g.NearestSource[v] == -1 : g.Distance[v] >= full.Distance[v] && g.Distance[v] - full.Distance[v] <= 16 * 1.1102230246251565E-16, $"vertex {v}");
             Assert.True(g.Windows <= limit + 2 * valence, $"windows {g.Windows}");
             long bound = 128L * (limit + 2 * valence) + 97L * m.MaxVertexID + 40L * m.MaxVertexID + 96L * m.MaxEdgeID + (4L << 20);
             Assert.True(used <= bound, $"allocated {used} bytes, bound {bound}");
@@ -343,7 +344,8 @@ namespace geometry3Sharp.Tests
                 if (st != PolyhedralGeodesicStatus.Ok) ++limited;
                 int nan = m.VertexIndices().Count(v => double.IsNaN(g.Distance[v]));
                 if (st == PolyhedralGeodesicStatus.Ok) Assert.Equal(0, nan);
-                if (st == PolyhedralGeodesicStatus.WindowLimit) Assert.Equal(m.VertexCount, nan);
+                // (at WindowLimit the chord rule keeps the reached vertices at the straight distance, #2208: measured 50 NaN of 105; before, all NaN)
+                if (st == PolyhedralGeodesicStatus.WindowLimit) Assert.True(nan > 0 && nan < m.VertexCount, $"{nan} NaN");
                 foreach (int v in m.VertexIndices()) if (!double.IsNaN(g.Distance[v])) Assert.True(Math.Abs(g.Distance[v] - m.GetVertex(v).Distance(m.GetVertex(src))) <= 1e-12 * 2);
             }
             Assert.True(limited >= 1, "the strip no longer shows the limit: update the test and the class remarks (limit 2)");
@@ -548,7 +550,9 @@ namespace geometry3Sharp.Tests
                 g.MaxWindows = budget;
                 Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
                 Assert.True(g.Windows > budget);
-                Assert.All(g.Distance, d => Assert.True(double.IsNaN(d)));
+                // the chord rule (#2208) keeps reached vertices at the straight distance, the geodesic of this flat strip; the rest is NaN
+                foreach (int v in mesh.VertexIndices())
+                    if (!double.IsNaN(g.Distance[v])) Assert.True(Math.Abs(g.Distance[v] - mesh.GetVertex(v).Distance(mesh.GetVertex(0))) <= 1e-12, $"vertex {v}");
                 Assert.NotNull(counter);
                 return (long)counter.GetValue(g);
             }

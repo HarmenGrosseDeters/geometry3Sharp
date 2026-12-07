@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Collections.ObjectModel;
+using System.Threading;
 
 namespace g3
 {
@@ -16,9 +17,24 @@ namespace g3
         readonly Vector2d[] vertices;
         readonly Index3i[] triangles, neighbours;
         // the full triangulation of the hull behind the mesh, for point location: slots, twins, slot -> triangle id
-        readonly int[] fullV, fullH, slotId, leaving;
-        readonly Vector2d[] fullP;
-        readonly int infinite;
+        readonly int[] fullV, fullH, slotId;
+        readonly double[] fullX, fullY;
+        readonly int fullSlots, fullVertexCount, infinite;
+        int[] leaving; // built lazily on first vertex hit in TryLocate*
+
+        internal struct CompactSavedSource
+        {
+            internal int VA, VB;
+            internal int Input;
+            internal int Marker;
+            internal byte Flags; // bit 0: Locked, bit 1: Hull, bit 2: DetachedCoords
+        }
+
+        internal readonly struct DetachedSourceCoords
+        {
+            internal readonly double AX, AY, BX, BY;
+            internal DetachedSourceCoords(double ax, double ay, double bx, double by) { AX = ax; AY = ay; BX = bx; BY = by; }
+        }
 
         public IReadOnlyList<Vector2d> Vertices { get; }
         /// <summary> Number of input points; ids at or above it are vertices made by the mesher. </summary>
@@ -48,12 +64,22 @@ namespace g3
         /// <summary> input points and segments (indices) that quality refinement left in no triangle: parts of the domain narrower than the
         /// automatic tolerance; reported in the diagnostics too (internal: the tests read them) </summary>
         internal int[] DroppedInputPoints = new int[0], DroppedInputSegments = new int[0];
+        // Compact flat CSR storage for internal provenance metadata; jagged arrays and full Source structs are materialized lazily on read.
+        internal int[] subsegSourceOffsets;
+        internal int[] subsegSourceInputs;
+        internal int[] subsegSourceIdData;
+        internal CompactSavedSource[] compactSavedSources;
+        internal Dictionary<int, DetachedSourceCoords> detachedSavedCoords;
+        int[][] subsegmentSourcesCache;
+        int[][] subsegmentSourceIdsCache;
+        ConstrainedDelaunayMesh2.Source[] savedSourcesCache;
+
         /// <summary> per subsegment (same order as <see cref="Subsegments"/>): the input constraints the mesher holds the piece for, in its
         /// order (the first is the one quality refinement computes split points on); an input constraint's id is its index in the
         /// input's Segments, then the edges of its Rings (edge i of a ring from vertex i to i + 1), then those of the Regions' rings, each
         /// in input order; -1 for a hull edge that refinement constrained. Null when not known (snap rounding, whose mesh is of the
         /// snapped input) and for an empty result. Internal: the acceptance oracle reads it (#870) </summary>
-        internal int[][] SubsegmentSources;
+        internal int[][] SubsegmentSources => subsegSourceOffsets == null ? null : MaterializeJagged(ref subsegmentSourcesCache, subsegSourceOffsets, subsegSourceInputs);
         /// <summary> per vertex: it existed before quality refinement (an input point, a wedge-collapse foot, or a crossing of constraints),
         /// which is where refinement puts concentric shells; true for every vertex without refinement. Null for an empty result. Internal:
         /// the acceptance oracle reads it (#870) </summary>
@@ -61,19 +87,25 @@ namespace g3
         /// <summary> Active input constraint sources (with Ring = -1; VA/VB in this mesh's vertex ids or -1) and per-subsegment indices into
         /// them, so <see cref="QualityMesh2.Refine(ConstrainedMesh2, IReadOnlyList{double?}, System.Threading.CancellationToken)"/> keeps original
         /// segment endpoints without drift across chained refinements (spec O12, O17). Null on snap-rounded or empty meshes. </summary>
-        internal ConstrainedDelaunayMesh2.Source[] SavedSources;
-        internal int[][] SubsegmentSourceIds;
+        internal ConstrainedDelaunayMesh2.Source[] SavedSources => compactSavedSources == null ? null : MaterializeSavedSources();
+        internal int[][] SubsegmentSourceIds => subsegSourceIdData == null ? null : MaterializeJagged(ref subsegmentSourceIdsCache, subsegSourceOffsets, subsegSourceIdData);
         /// <summary> Heights per vertex if the input had heights, otherwise null. </summary>
         public IReadOnlyList<double> Heights { get; }
 
         internal ConstrainedMesh2(Vector2d[] vertices, int inputCount, int[] inputToVertex, Index3i[] triangles, Index3i[] neighbours,
             int[] labels, Mesh2Subsegment[] subsegments, double[] heights, int[] fullV, int[] fullH, int[] slotId, Vector2d[] fullP, int infinite)
+            : this(vertices, inputCount, inputToVertex, triangles, neighbours, labels, subsegments, heights,
+                fullV, fullH, slotId, ExtractX(fullP), ExtractY(fullP), fullV.Length / 3, fullP.Length, infinite)
+        {
+        }
+
+        internal ConstrainedMesh2(Vector2d[] vertices, int inputCount, int[] inputToVertex, Index3i[] triangles, Index3i[] neighbours,
+            int[] labels, Mesh2Subsegment[] subsegments, double[] heights, int[] fullV, int[] fullH, int[] slotId,
+            double[] fullX, double[] fullY, int fullSlots, int fullVertexCount, int infinite)
         {
             this.vertices = vertices; this.triangles = triangles; this.neighbours = neighbours;
-            this.fullV = fullV; this.fullH = fullH; this.slotId = slotId; this.fullP = fullP; this.infinite = infinite;
-            leaving = new int[fullP.Length];
-            for (int i = 0; i < leaving.Length; ++i) leaving[i] = -1;
-            for (int e = 0; e < fullV.Length; ++e) if (fullV[e] != infinite) leaving[fullV[e]] = e;
+            this.fullV = fullV; this.fullH = fullH; this.slotId = slotId;
+            this.fullX = fullX; this.fullY = fullY; this.fullSlots = fullSlots; this.fullVertexCount = fullVertexCount; this.infinite = infinite;
             InputCount = inputCount;
             Vertices = new ReadOnlyCollection<Vector2d>(vertices);
             InputToVertex = new ReadOnlyCollection<int>(inputToVertex);
@@ -82,6 +114,78 @@ namespace g3
             TriangleLabels = new ReadOnlyCollection<int>(labels);
             Subsegments = new ReadOnlyCollection<Mesh2Subsegment>(subsegments);
             Heights = heights == null ? null : new ReadOnlyCollection<double>(heights);
+        }
+
+        static double[] ExtractX(Vector2d[] p)
+        {
+            if (p.Length == 0) return Array.Empty<double>();
+            var r = new double[p.Length];
+            for (int i = 0; i < p.Length; ++i) r[i] = p[i].x;
+            return r;
+        }
+
+        static double[] ExtractY(Vector2d[] p)
+        {
+            if (p.Length == 0) return Array.Empty<double>();
+            var r = new double[p.Length];
+            for (int i = 0; i < p.Length; ++i) r[i] = p[i].y;
+            return r;
+        }
+
+        static int[][] MaterializeJagged(ref int[][] cache, int[] offsets, int[] data)
+        {
+            var existing = Volatile.Read(ref cache);
+            if (existing != null) return existing;
+            int count = offsets.Length - 1;
+            var result = new int[count][];
+            for (int i = 0; i < count; ++i) {
+                int start = offsets[i], len = offsets[i + 1] - start;
+                var row = new int[len];
+                if (len > 0) Array.Copy(data, start, row, 0, len);
+                result[i] = row;
+            }
+            return Interlocked.CompareExchange(ref cache, result, null) ?? result;
+        }
+
+        ConstrainedDelaunayMesh2.Source[] MaterializeSavedSources()
+        {
+            var existing = Volatile.Read(ref savedSourcesCache);
+            if (existing != null) return existing;
+            var compact = compactSavedSources;
+            var result = new ConstrainedDelaunayMesh2.Source[compact.Length];
+            for (int i = 0; i < compact.Length; ++i) {
+                var c = compact[i];
+                double ax, ay, bx, by;
+                if ((c.Flags & 4) != 0) {
+                    var dc = detachedSavedCoords[i];
+                    ax = dc.AX; ay = dc.AY; bx = dc.BX; by = dc.BY;
+                } else {
+                    var pa = vertices[c.VA];
+                    var pb = vertices[c.VB];
+                    ax = pa.x; ay = pa.y; bx = pb.x; by = pb.y;
+                }
+                result[i] = new ConstrainedDelaunayMesh2.Source {
+                    Ring = -1,
+                    Marker = c.Marker,
+                    Locked = (c.Flags & 1) != 0,
+                    Hull = (c.Flags & 2) != 0,
+                    AX = ax, AY = ay, BX = bx, BY = by,
+                    VA = c.VA, VB = c.VB,
+                    Input = c.Input
+                };
+            }
+            return Interlocked.CompareExchange(ref savedSourcesCache, result, null) ?? result;
+        }
+
+        int[] EnsureLeaving()
+        {
+            var arr = Volatile.Read(ref leaving);
+            if (arr != null) return arr;
+            arr = new int[fullVertexCount];
+            for (int i = 0; i < arr.Length; ++i) arr[i] = -1;
+            int edgeCount = 3 * fullSlots;
+            for (int e = 0; e < edgeCount; ++e) if (fullV[e] != infinite) arr[fullV[e]] = e;
+            return Interlocked.CompareExchange(ref leaving, arr, null) ?? arr;
         }
 
         public int TriangleCount => triangles.Length;
@@ -143,16 +247,18 @@ namespace g3
             for (int v = 0; v < vertices.Length; ++v) newId[v] = keep[v] ? count++ : -1;
             if (count == vertices.Length) {
                 var same = new ConstrainedMesh2(vertices, inputCount, map, triangles, neighbours, TriangleLabels.ToArray(), Subsegments.ToArray(),
-                    Heights?.ToArray(), fullV, fullH, slotId, fullP, infinite) {
+                    Heights?.ToArray(), fullV, fullH, slotId, fullX, fullY, fullSlots, fullVertexCount, infinite) {
                     BadTriangles = BadTriangles, InputAngleExemptedTriangles = InputAngleExemptedTriangles, SteinerLimitReached = SteinerLimitReached,
                     DroppedInputPoints = DroppedInputPoints, DroppedInputSegments = DroppedInputSegments
                 };
                 // (which vertices existed before refinement is kept also when the sources are not: the wedge collapse (O13) and its oracle need it on snap-rounded meshes)
                 same.ExistedBeforeRefinement = ExistedBeforeRefinement;
                 if (keepMetadata) {
-                    same.SubsegmentSources = SubsegmentSources;
-                    same.SavedSources = SavedSources;
-                    same.SubsegmentSourceIds = SubsegmentSourceIds;
+                    same.subsegSourceOffsets = subsegSourceOffsets;
+                    same.subsegSourceInputs = subsegSourceInputs;
+                    same.subsegSourceIdData = subsegSourceIdData;
+                    same.compactSavedSources = compactSavedSources;
+                    same.detachedSavedCoords = detachedSavedCoords;
                 }
                 return same;
             }
@@ -165,7 +271,7 @@ namespace g3
             var subs = Subsegments.ToArray();
             for (int i = 0; i < subs.Length; ++i) { subs[i].A = newId[subs[i].A]; subs[i].B = newId[subs[i].B]; }
             var compacted = new ConstrainedMesh2(kept, inputCount, map, tris, neighbours, TriangleLabels.ToArray(), subs,
-                keptHeights, fullV, fullH, slotId, fullP, infinite) {
+                keptHeights, fullV, fullH, slotId, fullX, fullY, fullSlots, fullVertexCount, infinite) {
                 BadTriangles = BadTriangles, InputAngleExemptedTriangles = InputAngleExemptedTriangles, SteinerLimitReached = SteinerLimitReached,
                 DroppedInputPoints = DroppedInputPoints, DroppedInputSegments = DroppedInputSegments
             };
@@ -175,17 +281,33 @@ namespace g3
                 compacted.ExistedBeforeRefinement = keptBefore;
             }
             if (keepMetadata) {
-                compacted.SubsegmentSources = SubsegmentSources;
-                compacted.SubsegmentSourceIds = SubsegmentSourceIds;
-                if (SavedSources != null) {
-                    var keptSources = new ConstrainedDelaunayMesh2.Source[SavedSources.Length];
-                    for (int i = 0; i < SavedSources.Length; ++i) {
-                        var s = SavedSources[i];
-                        s.VA = s.VA >= 0 && s.VA < newId.Length ? newId[s.VA] : -1;
-                        s.VB = s.VB >= 0 && s.VB < newId.Length ? newId[s.VB] : -1;
+                compacted.subsegSourceOffsets = subsegSourceOffsets;
+                compacted.subsegSourceInputs = subsegSourceInputs;
+                compacted.subsegSourceIdData = subsegSourceIdData;
+                if (compactSavedSources != null) {
+                    var keptSources = new CompactSavedSource[compactSavedSources.Length];
+                    Dictionary<int, DetachedSourceCoords> newDetached = null;
+                    for (int i = 0; i < compactSavedSources.Length; ++i) {
+                        var s = compactSavedSources[i];
+                        int oldVA = s.VA, oldVB = s.VB;
+                        int newVA = oldVA >= 0 && oldVA < newId.Length ? newId[oldVA] : -1;
+                        int newVB = oldVB >= 0 && oldVB < newId.Length ? newId[oldVB] : -1;
+                        if ((s.Flags & 4) != 0) {
+                            if (newDetached == null) newDetached = new Dictionary<int, DetachedSourceCoords>();
+                            newDetached[i] = detachedSavedCoords[i];
+                        } else if (newVA < 0 || newVB < 0) {
+                            s.Flags |= 4;
+                            if (newDetached == null) newDetached = new Dictionary<int, DetachedSourceCoords>();
+                            var pa = vertices[oldVA];
+                            var pb = vertices[oldVB];
+                            newDetached[i] = new DetachedSourceCoords(pa.x, pa.y, pb.x, pb.y);
+                        }
+                        s.VA = newVA;
+                        s.VB = newVB;
                         keptSources[i] = s;
                     }
-                    compacted.SavedSources = keptSources;
+                    compacted.compactSavedSources = keptSources;
+                    compacted.detachedSavedCoords = newDetached;
                 }
             }
             return compacted;
@@ -194,6 +316,7 @@ namespace g3
         static int Next(int e) => e % 3 == 2 ? e - 2 : e + 1;
         static int Prev(int e) => e % 3 == 0 ? e + 2 : e - 1;
         bool Ghost(int s) => fullV[3 * s] == infinite || fullV[3 * s + 1] == infinite || fullV[3 * s + 2] == infinite;
+        Vector2d FullPoint(int v) => new Vector2d(fullX[v], fullY[v]);
 
         /// <summary>
         /// Locates a point in the closed triangles of the mesh, including points on edges and vertices. Of several triangles that
@@ -220,7 +343,7 @@ namespace g3
             minArea = null;
             triangleId = -1;
             if (triangles.Length == 0) return false;
-            int slots = fullV.Length / 3;
+            int slots = fullSlots;
             int t = hintSlot >= 0 && hintSlot < slots && !Ghost(hintSlot) ? hintSlot : 0;
             while (t < slots && Ghost(t)) ++t;
             if (t == slots) return false;
@@ -235,7 +358,7 @@ namespace g3
                 int start = (int)(state % 3), moved = -1;
                 for (int j = 0; j < 3; ++j) {
                     int e = 3 * t + (start + j) % 3;
-                    if (ExactPredicates.Orient2d(fullP[fullV[e]], fullP[fullV[Next(e)]], point) < 0) { moved = e; break; }
+                    if (ExactPredicates.Orient2d(FullPoint(fullV[e]), FullPoint(fullV[Next(e)]), point) < 0) { moved = e; break; }
                 }
                 if (moved < 0) { found = true; break; }
                 t = fullH[moved] / 3;
@@ -264,11 +387,11 @@ namespace g3
             Consider(t);
             for (int k = 0; k < 3; ++k) {
                 int e = 3 * t + k, v = fullV[e];
-                if (fullP[v].x == point.x && fullP[v].y == point.y) {
-                    int start = leaving[v], h = start;
+                if (fullX[v] == point.x && fullY[v] == point.y) {
+                    int start = EnsureLeaving()[v], h = start;
                     do { Consider(h / 3); h = fullH[Prev(h)]; } while (h != start);
                 }
-                if (ExactPredicates.Orient2d(fullP[v], fullP[fullV[Next(e)]], point) == 0) Consider(fullH[e] / 3);
+                if (ExactPredicates.Orient2d(FullPoint(v), FullPoint(fullV[Next(e)]), point) == 0) Consider(fullH[e] / 3);
             }
             if (best == int.MaxValue) return false;
             triangleId = best;
@@ -285,7 +408,7 @@ namespace g3
             minArea = null;
             triangleId = -1;
             if (triangles.Length == 0) return false;
-            int slots = fullV.Length / 3;
+            int slots = fullSlots;
             int t = hintSlot >= 0 && hintSlot < slots && !Ghost(hintSlot) ? hintSlot : 0;
             while (t < slots && Ghost(t)) ++t;
             if (t == slots) return false;
@@ -298,7 +421,7 @@ namespace g3
                 int start = (int)(state % 3), moved = -1;
                 for (int j = 0; j < 3; ++j) {
                     int e = 3 * t + (start + j) % 3;
-                    if (DelaunayMesh2.OrientCentroid2d(fullP[fullV[e]], fullP[fullV[Next(e)]], a, b, c) < 0) { moved = e; break; }
+                    if (DelaunayMesh2.OrientCentroid2d(FullPoint(fullV[e]), FullPoint(fullV[Next(e)]), a, b, c) < 0) { moved = e; break; }
                 }
                 if (moved < 0) { found = true; break; }
                 t = fullH[moved] / 3;
@@ -326,11 +449,11 @@ namespace g3
             Consider(t);
             for (int k = 0; k < 3; ++k) {
                 int e = 3 * t + k, v = fullV[e];
-                if (DelaunayMesh2.CentroidEqualsVertex(fullP[v], a, b, c)) {
-                    int start = leaving[v], h = start;
+                if (DelaunayMesh2.CentroidEqualsVertex(FullPoint(v), a, b, c)) {
+                    int start = EnsureLeaving()[v], h = start;
                     do { Consider(h / 3); h = fullH[Prev(h)]; } while (h != start);
                 }
-                if (DelaunayMesh2.OrientCentroid2d(fullP[v], fullP[fullV[Next(e)]], a, b, c) == 0) Consider(fullH[e] / 3);
+                if (DelaunayMesh2.OrientCentroid2d(FullPoint(v), FullPoint(fullV[Next(e)]), a, b, c) == 0) Consider(fullH[e] / 3);
             }
             if (best == int.MaxValue) return false;
             triangleId = best;
@@ -341,14 +464,14 @@ namespace g3
         bool ContainsSlot(int s, Vector2d p)
         {
             for (int k = 0; k < 3; ++k)
-                if (ExactPredicates.Orient2d(fullP[fullV[3 * s + k]], fullP[fullV[3 * s + (k + 1) % 3]], p) < 0) return false;
+                if (ExactPredicates.Orient2d(FullPoint(fullV[3 * s + k]), FullPoint(fullV[3 * s + (k + 1) % 3]), p) < 0) return false;
             return true;
         }
 
         bool ContainsSlotCentroid(int s, Vector2d a, Vector2d b, Vector2d c)
         {
             for (int k = 0; k < 3; ++k)
-                if (DelaunayMesh2.OrientCentroid2d(fullP[fullV[3 * s + k]], fullP[fullV[3 * s + (k + 1) % 3]], a, b, c) < 0) return false;
+                if (DelaunayMesh2.OrientCentroid2d(FullPoint(fullV[3 * s + k]), FullPoint(fullV[3 * s + (k + 1) % 3]), a, b, c) < 0) return false;
             return true;
         }
     }

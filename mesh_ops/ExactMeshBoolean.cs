@@ -308,10 +308,8 @@ namespace g3
         /// For a positive MaxPieces, allow refusal before crossing preparation when distinct known vertices already
         /// certify that the arrangement exceeds the budget. On early refusal Counts["piece_lower_bound"] is a lower
         /// bound and Counts["predicted_pieces"] is absent. With this option and a positive budget, predicted_pieces
-        /// is reported only after a complete prediction. The check runs only while RegionClipping is off (region clipping
-        /// can discard endpoints of embedded regions' flat-edge clips, so an endpoint lower bound would not be sound), and
-        /// RegionClipping is on by default: with it on, the budget is enforced by the exact prediction, the same as
-        /// without this option (Counts["predicted_pieces"] is present, Counts["piece_lower_bound"] is not).
+        /// is reported only after a complete prediction. When RegionClipping is on (the default), flat-edge ghost
+        /// segments of embedded regions are excluded from the lower bound so it stays sound.
         /// Defaults to false.
         /// </summary>
         public bool EnableEarlyPieceBudgetCheck;
@@ -521,6 +519,8 @@ namespace g3
         internal bool ArrangementPreDecideCoplanar = true;
         /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearCoplanarPairs (Stage 5 Commit 4, default = true; bit-identical result) </summary>
         internal bool ArrangementLinearCoplanarPairs = true;
+        /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearProxyCostRatio (the path choice of the proxy path; 0: every plane with a large component is put up; the result is the same either way) </summary>
+        internal int ArrangementLinearProxyCostRatio = ExactMeshArrangement.DefaultLinearProxyCostRatio;
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
@@ -536,6 +536,13 @@ namespace g3
         /// what applies where the coordinates are coarse: there the ulp term must exceed this one)
         /// </summary>
         public double RoundingMaxDisplacement = 1e-5;
+        /// <summary>
+        /// SafeRounding's degenerate area (MeshRoundingRepair.DegenerateArea, default 1e-12 of the squared diagonal, as
+        /// MeshRobustRepair.NotCleanReason). Internal: MeshMiteredOffset lowers it for small offsets, whose arrangement keeps
+        /// d-sized pieces on flat faces that its coplanar cleanup removes afterwards (#2145); its final check keeps 1e-12.
+        /// It sets the repair's degenerate area only; whether an input is thin or tiny (KeepWhenEmptied) is judged at 1e-12.
+        /// </summary>
+        internal double RoundingDegenerateArea = 1e-12;
         /// <summary>
         /// SafeRounding's effort budget (MeshRoundingRepair.MaxPairTests): no edit is evaluated once the exact triangle
         /// pair tests of its evaluations exceed it (grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
@@ -933,12 +940,42 @@ namespace g3
         internal bool RegionClipping = true;
 
         // the arrangement of Compute() with this instance's settings (also the one-mesh arrangement of nest_input)
+        /// <summary>
+        /// internal: per input mesh (null: none; set by SolidBooleanPipeline from SelfIntersectionCertificate before Compute) whether the
+        /// mesh is certified to have no self-intersections, so that the arrangement does not look for the pairs of its triangles with
+        /// each other (#2273). Only an input that reaches the arrangement as the given object is skipped (not a prepared copy)
+        /// </summary>
+        internal bool[] CertifiedInputs;
+
+        // the mesh the caller gave as input i (Meshes, or MeshA and MeshB)
+        DMesh3 given_input(int i)
+        {
+            if (Meshes != null)
+                return i < Meshes.Count ? Meshes[i] : null;
+            return i == 0 ? MeshA : (i == 1 ? MeshB : null);
+        }
+
+        bool[] skip_self_pairs_of(List<DMesh3> inputs)
+        {
+            if (CertifiedInputs == null)
+                return null;
+            bool[] skip = null;
+            for (int i = 0; i < inputs.Count && i < CertifiedInputs.Length; ++i)
+                if (CertifiedInputs[i] && (object)inputs[i] == (object)given_input(i)) {
+                    if (skip == null)
+                        skip = new bool[inputs.Count];
+                    skip[i] = true;
+                }
+            return skip;
+        }
+
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
-            return new ExactMeshArrangement(inputs) { SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
+            return new ExactMeshArrangement(inputs) {
+                SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
-                LinearCoplanarPairs = ArrangementLinearCoplanarPairs,
+                LinearCoplanarPairs = ArrangementLinearCoplanarPairs, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
@@ -1126,12 +1163,20 @@ namespace g3
             foreach (var kv in arr.PhaseAllocatedBytes)
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
+            Counts["self_join_skipped"] = arr.SkippedSelfJoins;
+            // (the pair path choice of the Stage 5 proxy path, #2293: 0 where the proxy path was not asked for)
+            Counts["path_choice_candidate_planes"] = arr.PathChoiceCandidatePlanes;
+            Counts["path_choice_selected_planes"] = arr.PathChoiceSelectedPlanes;
+            Counts["path_choice_selected_triangles"] = arr.PathChoiceSelectedTriangles;
+            Counts["path_choice_early_exit"] = arr.PathChoiceEarlyExit ? 1 : 0;
+            Counts["path_choice_fallback"] = arr.PathChoiceFallback ? 1 : 0;
+            Counts["used_linear_coplanar_pairs"] = arr.UsedLinearCoplanarPairs ? 1 : 0;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
             Counts["intersecting_pairs"] = arr.IntersectingPairs;
             Counts["points"] = arr.PointCount;
             Counts["merged_points"] = arr.MergedPoints;
-            if (!EnableEarlyPieceBudgetCheck || MaxPieces <= 0 || RegionClipping || arr.HasPiecePrediction)
+            if (!EnableEarlyPieceBudgetCheck || MaxPieces <= 0 || arr.HasPiecePrediction)
                 Counts["predicted_pieces"] = arr.PredictedPieces;
             if (arr.Stopped == ExactMeshArrangement.StopReason.Cancelled)
                 return cancelled();
@@ -1265,9 +1310,10 @@ namespace g3
                     // of them are exact triangles of the arrangement)
                     ExactVertexF = (v) => v < fixedV.Length && fixedV[v],
                     UlpFactor = StrictRounding ? 0 : RoundingUlpFactor, AbsoluteTolerance = StrictRounding ? 0 : RoundingAbsoluteTolerance,
-                    MaxDisplacement = RoundingMaxDisplacement, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                    MaxDisplacement = RoundingMaxDisplacement, DegenerateArea = RoundingDegenerateArea, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                     // (#985: where an exact input is itself thin or tiny, a result of thin pieces only is that input's
-                    // shape, not slivers of nearly coincident surfaces: it is kept, and counted)
+                    // shape, not slivers of nearly coincident surfaces: it is kept, and counted. Whether an input is tiny is
+                    // judged at the clean check's 1e-12, not at RoundingDegenerateArea (#2145): a property of the input)
                     KeepWhenEmptied = inputs.Exists(m => MeshRoundingRepair.IsThinOrTiny(m, RoundingMaxDisplacement, 1e-12))
                 };
                 Rounding.Apply();
@@ -1715,7 +1761,8 @@ namespace g3
                     FixedWidthPoints = owner.FixedWidthPoints, LocalTriangulationFilters = owner.LocalTriangulationFilters,
                     ArrangementHashSalt = owner.ArrangementHashSalt, ArrangementSingleShard = owner.ArrangementSingleShard,
                     ArrangementPreDecideCoplanar = owner.ArrangementPreDecideCoplanar,
-                    ArrangementLinearCoplanarPairs = owner.ArrangementLinearCoplanarPairs, Cancellation = owner.Cancellation };
+                    ArrangementLinearCoplanarPairs = owner.ArrangementLinearCoplanarPairs, ArrangementLinearProxyCostRatio = owner.ArrangementLinearProxyCostRatio,
+                    Cancellation = owner.Cancellation };
                 ExactMeshArrangement a = one.new_arrangement(one.Meshes);
                 a.TriangulateMeshes = new[] { false };
                 a.Compute();

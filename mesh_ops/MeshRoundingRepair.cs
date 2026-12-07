@@ -1007,6 +1007,7 @@ namespace g3
                     position_add(vid, Mesh.GetVertex(vid));
             }
             SkippedExactQueries = 0;
+            ClearlyKeptSkipped = ClearlyKeptTested = 0;
             if (exactF != null) {
                 exactAtStart = new Index3i[Mesh.MaxTriangleID];
                 foreach (int tid in Mesh.TriangleIndices()) {
@@ -3914,6 +3915,192 @@ namespace g3
                     return;
         }
 
+        /// <summary> the components that remove_tiny_components decided by clearly_kept alone, and those it tested so (for tests) </summary>
+        internal int ClearlyKeptSkipped, ClearlyKeptTested;
+        /// <summary> components of at least this many triangles are tested by clearly_kept first (tests may lower it) </summary>
+        internal int ClearlyKeptFrom = DefaultClearlyKeptFrom;
+        internal const int DefaultClearlyKeptFrom = 4096;
+        const int ClearlyKeptBlock = 4096;
+        // the relative margin of clearly_kept: two floating-point sums of the same n terms in different orders differ by at most
+        // 2 (n - 1) u times the sum of their absolute values, below 1e-7 of it for n below 2^28 (larger components are not tested)
+        const double ClearlyKeptMargin = 1e-6;
+
+        // the components of the mesh in the order of connected_components, each walked in its order; null for one that clearly_kept
+        // passes over (from ClearlyKeptFrom triangles on). CheckOnThisThread: every component is tested and walked, and
+        // lastClearlyKept says whether clearly_kept passed over it (remove_tiny_components then checks it against its own decision)
+        internal IEnumerable<List<int>> components_unless_clearly_kept()
+        {
+            component_labels(Mesh, out int[] compStart, out int[] compTris);
+            var state = new byte[Mesh.MaxTriangleID];
+            var stack = new List<int>();
+            var walk = new List<int>();
+            for (int c = 0; c + 1 < compStart.Length; ++c) {
+                int first = compStart[c], compCount = compStart[c + 1] - first;
+                bool tested = compCount >= ClearlyKeptFrom || check;
+                ClearlyKeptTested += tested ? 1 : 0;
+                lastClearlyKept = tested && ((ClearlyKeptForced && compCount >= ClearlyKeptFrom) || clearly_kept(compTris, first, compCount));
+                if (lastClearlyKept && check == false) {
+                    ClearlyKeptSkipped++;
+                    yield return null;
+                    continue;
+                }
+                walk_component(Mesh, compTris[first], state, stack, walk);
+                yield return walk;
+            }
+        }
+        bool lastClearlyKept;
+        /// <summary> (tests) every component of ClearlyKeptFrom triangles or more counts as clearly kept: with CheckOnThisThread the loop must throw
+        /// on the first one it decides on, or whose keep shortcut does not hold </summary>
+        internal bool ClearlyKeptForced;
+
+        // the components of the triangles across edges (as connected_components finds them): compTris lists the triangles of
+        // component c, by increasing id, at compStart[c] .. compStart[c + 1] - 1, and the components are in the order of their
+        // smallest triangle id (the order in which connected_components yields them). The neighbours are read in parallel, each
+        // triangle into its own slots; the union-find runs serially, joining to the smaller root
+        internal static void component_labels(DMesh3 mesh, out int[] compStart, out int[] compTris)
+        {
+            int n = mesh.MaxTriangleID;
+            var nb = new int[3 * n];
+            gParallel.ForRange((n + TriangleBlock - 1) / TriangleBlock, (b) => {
+                int end = Math.Min(n, (b + 1) * TriangleBlock);
+                for (int t = b * TriangleBlock; t < end; ++t) {
+                    if (mesh.IsTriangle(t) == false) {
+                        nb[3 * t] = nb[3 * t + 1] = nb[3 * t + 2] = -1;
+                        continue;
+                    }
+                    Index3i u = mesh.GetTriNeighbourTris(t);
+                    nb[3 * t] = u.a; nb[3 * t + 1] = u.b; nb[3 * t + 2] = u.c;
+                }
+            });
+            var parent = new int[n];
+            for (int t = 0; t < n; ++t)
+                parent[t] = t;
+            int find(int x)
+            {
+                while (parent[x] != x) {
+                    parent[x] = parent[parent[x]];
+                    x = parent[x];
+                }
+                return x;
+            }
+            for (int t = 0; t < n; ++t) {
+                for (int j = 0; j < 3; ++j) {
+                    int u = nb[3 * t + j];
+                    if (u <= t)
+                        continue;
+                    int ra = find(t), rb = find(u);
+                    if (ra < rb) parent[rb] = ra;
+                    else if (rb < ra) parent[ra] = rb;
+                }
+            }
+            // (a root is the smallest id of its component: every join keeps the smaller root)
+            var index = new int[n];
+            int nc = 0;
+            for (int t = 0; t < n; ++t) {
+                if (mesh.IsTriangle(t) == false) {
+                    index[t] = -1;
+                    continue;
+                }
+                int r = find(t);
+                index[t] = r == t ? nc++ : index[r];
+            }
+            compStart = new int[nc + 1];
+            for (int t = 0; t < n; ++t)
+                if (index[t] >= 0)
+                    compStart[index[t] + 1]++;
+            for (int c = 0; c < nc; ++c)
+                compStart[c + 1] += compStart[c];
+            compTris = new int[compStart[nc]];
+            var fill = (int[])compStart.Clone();
+            for (int t = 0; t < n; ++t)
+                if (index[t] >= 0)
+                    compTris[fill[index[t]]++] = t;
+        }
+
+        // the component of seed in the order of connected_components (depth first from it, the neighbours pushed in edge order),
+        // into comp; state as there, shared by the walks of one labelling (a walk visits only its own component)
+        static void walk_component(DMesh3 mesh, int seed, byte[] state, List<int> stack, List<int> comp)
+        {
+            comp.Clear();
+            stack.Add(seed);
+            state[seed] = 1;
+            while (stack.Count > 0) {
+                int t = stack[stack.Count - 1];
+                stack.RemoveAt(stack.Count - 1);
+                state[t] = 2;
+                comp.Add(t);
+                Index3i nbrs = mesh.GetTriNeighbourTris(t);
+                for (int j = 0; j < 3; ++j) {
+                    int u = nbrs[j];
+                    if (u != DMesh3.InvalidID && state[u] == 0) {
+                        stack.Add(u);
+                        state[u] = 1;
+                    }
+                }
+            }
+        }
+
+        // whether remove_tiny_components' loop would certainly pass over the component (count triangles of compTris from first):
+        // not tiny, not thin, and kept by the shortcut of volume_below (so not of numerically zero volume, closed or not). Decided
+        // from the same terms as the loop (area, the volume term relative to the same first corner, the box, the largest
+        // coordinate), summed over fixed blocks in parallel and added in block order, with the margin ClearlyKeptMargin on every
+        // sum the loop adds serially; the box and the largest coordinate are exact in any order. False where anything is not
+        // finite or the margins do not decide: then the loop decides as before, so the decisions (and the order of what is
+        // removed) are the same
+        bool clearly_kept(int[] compTris, int first, int count)
+        {
+            if (count >= (1 << 28))
+                return false;
+            int nb = (count + ClearlyKeptBlock - 1) / ClearlyKeptBlock;
+            var bArea = new double[nb];
+            var bVol = new double[nb];
+            var bAbs = new double[nb];
+            var bLargest = new double[nb];
+            var bBox = new AxisAlignedBox3d[nb];
+            // (the loop's reference point: the first corner of the component's smallest triangle, its walk's first)
+            Vector3d o = pos(Mesh.GetTriangle(compTris[first]).a);
+            gParallel.ForRange(nb, (b) => {
+                double sa = 0, sv = 0, sab = 0, lg = 0;
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                int end = Math.Min(count, (b + 1) * ClearlyKeptBlock);
+                for (int i = b * ClearlyKeptBlock; i < end; ++i) {
+                    int t = compTris[first + i];
+                    Index3i tv = Mesh.GetTriangle(t);
+                    sa += area(t);
+                    Vector3d pa = pos(tv.a), pb = pos(tv.b), pc = pos(tv.c);
+                    double term = (pa - o).Dot((pb - o).Cross(pc - o)) / 6;
+                    sv += term;
+                    sab += Math.Abs(term);
+                    box.Contain(pa); box.Contain(pb); box.Contain(pc);
+                    lg = Math.Max(lg, Math.Max(pa.MaxAbs, Math.Max(pb.MaxAbs, pc.MaxAbs)));
+                }
+                bArea[b] = sa; bVol[b] = sv; bAbs[b] = sab; bLargest[b] = lg; bBox[b] = box;
+            });
+            double sum = 0, vol = 0, abs = 0, largest = 0;
+            AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+            for (int b = 0; b < nb; ++b) {
+                sum += bArea[b]; vol += bVol[b]; abs += bAbs[b];
+                largest = Math.Max(largest, bLargest[b]);
+                bounds.Contain(bBox[b]);
+            }
+            const double d = ClearlyKeptMargin;
+            int v0 = Mesh.GetTriangle(compTris[first]).a;
+            // not tiny: the loop's sum is at least sum (1 - d)
+            if (!(sum * (1 - d) >= 1e4 * sizeArea_of(v0)))
+                return false;
+            // not thin: the loop's |volume| is at least |vol| - d abs, its sum at most sum (1 + d)
+            double volLow = Math.Abs(vol) - d * abs;
+            if (!(2 * volLow >= maxLength_of(v0) * sum * (1 + d)))
+                return false;
+            // kept by volume_below's shortcut: every |p - o| is at most the box's diagonal, so the loop's tripleNorms is at most
+            // count diag^3 (with its rounding) and its margin at most marginUp; t is at most ulp(largest) sum (1 + d)
+            double diag = bounds.Diagonal.Length * (1 + d);
+            double tnUp = count * diag * diag * diag * (1 + d);
+            double marginUp = (count + 16) * 1.1102230246251565e-16 * tnUp * (1 + d);
+            double tUp = ulp(largest) * sum * (1 + d);
+            return 2 * (volLow - 8 * marginUp) >= tUp * (1 + d);
+        }
+
         // the connected components of the triangles (across edges), in the order of MeshConnectedComponents.FindConnectedT
         // and each in its order: by increasing smallest triangle id, depth first from it with the neighbours pushed in
         // edge order (the same lists, without its filter delegates and range enumerator). The list is reused: read it
@@ -4255,7 +4442,13 @@ namespace g3
             var before1216 = new List<int[]>();
             List<int[]> inverted = null;
             List<RemovedComponentInfo> invertedInfos = null;
-            foreach (List<int> comp in connected_components(Mesh)) {
+            // (the components by a labelling: a large one that is certainly neither tiny, nor thin, nor of numerically zero volume
+            // is passed over without its depth-first walk; every other one is walked as connected_components walks it, in the same
+            // order of components: components_unless_clearly_kept)
+            foreach (List<int> comp in components_unless_clearly_kept()) {
+                if (comp == null)
+                    continue;
+                bool kept = lastClearlyKept;
                 bool hasBad = false, defect = false;
                 double sum = 0, volume = 0, largest = 0, tripleNorms = 0;
                 AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
@@ -4284,6 +4477,14 @@ namespace g3
                     closed &= Mesh.IsBoundaryEdge(te.a) == false && Mesh.IsBoundaryEdge(te.b) == false && Mesh.IsBoundaryEdge(te.c) == false;
                 }
                 bool zeroVolume = closed && numerically_zero_volume(Mesh, comp, volume, sum, largest, tripleNorms);
+                if (kept) {
+                    // (and the keep shortcut of volume_below held for the zero-volume threshold: clearly_kept certifies the shortcut,
+                    // not only its answer)
+                    double shortcutMargin = (comp.Count + 16) * 1.1102230246251565e-16 * tripleNorms;
+                    if (tiny || thin || zeroVolume || !(2 * (Math.Abs(volume) - 8 * shortcutMargin) >= ulp(largest) * sum))
+                        throw new InvalidOperationException("MeshRoundingRepair: clearly_kept passed over a component that the loop decides on");
+                    ClearlyKeptSkipped++;
+                }
                 if (tiny == false && thin == false && zeroVolume == false)
                     continue;
                 // (only closed ones: an open component may close the rest by position, eg sheets that touch along an

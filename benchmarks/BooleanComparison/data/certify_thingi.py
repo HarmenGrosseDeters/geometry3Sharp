@@ -128,6 +128,8 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
                       + (f" [uncovered {r['uncovered']}, pieces {r['pieces']}, checker {r['t_check_ms']} ms]" if "uncovered" in r and "pieces" in r and "t_check_ms" in r else ""), flush=True)
                 for l in r.get("stderr_tail", "").splitlines():
                     print("      stderr| " + l, flush=True)
+                for t in r.get("uncovered_triangles", []):        # (extra argument dump-uncovered, #1712: one line per triangle, compact JSON)
+                    print("      uncovered| " + json.dumps(t, separators=(",", ":")), flush=True)
     # the gate of the region comparison: any row that is not "same" (a difference, a timeout, an error) makes the run, and so the job, fail
     if command == "region-compare":
         bad = [r for r in load_rows([out]) if r["verdict"] not in OK_VERDICTS]

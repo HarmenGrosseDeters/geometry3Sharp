@@ -626,3 +626,122 @@ class SharedListIsComplete(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Net48Builds(unittest.TestCase):
+    """the net48 builds of the quick stage (owner 2026-12-06, #2270): the projects come from the csproj files, a change maps to them"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.projects = {p["project"]: p for p in c.net48_projects()}
+
+    def builds(self, *paths):
+        return {p: props for p, props in c.net48_builds(list(paths))}
+
+    def test_the_net48_capable_projects_are_read_from_the_csproj_files(self):
+        bc = "benchmarks/BooleanComparison/BooleanComparison.csproj"
+        self.assertEqual(self.projects[bc]["props"], ["-p:BenchNet48=true"])
+        # a TestNet48 switch next to a Windows test is a switch too
+        self.assertEqual(self.projects["benchmarks/QuadtreeBenchmark/QuadtreeBenchmark.csproj"]["props"], ["-p:TestNet48=true"])
+        self.assertEqual(self.projects["tools/DeterminismHarness/DeterminismHarness.csproj"]["props"], ["-p:TestNet48=true"])
+        # a Windows-only condition cannot be built on Linux; the library and the test projects belong to the job netstandard
+        for name in ("benchmarks/CoreMathBenchmark/CoreMathBenchmark.csproj", "benchmarks/Meshing2Benchmark/Meshing2Benchmark.csproj",
+                     "benchmarks/MeshMeshCutContactBenchmark/MeshMeshCutContactBenchmark.csproj", "geometry3Sharp_netstandard.csproj",
+                     "tests/geometry3Sharp.Tests/geometry3Sharp.Tests.csproj", "tests/geometry3Sharp.Clipper2.Tests/geometry3Sharp.Clipper2.Tests.csproj"):
+            self.assertNotIn(name, self.projects, name)
+
+    def test_a_benchmark_only_change_is_not_library_but_selects_the_net48_build(self):
+        # the #2270 case: library is false, so every `library == 'true'` step of the job netstandard is skipped; the net48 build
+        # must not depend on it, and the PR leg must check out and set up without it
+        p = "benchmarks/BooleanComparison/CertifyThingi.cs"
+        self.assertFalse(c.scope([p])["library"])
+        self.assertEqual(self.builds(p), {"benchmarks/BooleanComparison/BooleanComparison.csproj": ["-p:BenchNet48=true"]})
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            text = f.read()
+        job = re.search(r"\n  netstandard:\n(.*?)(?=\n  [a-z0-9-]+:\n)", text, re.S).group(1)
+        step = re.search(r"- name: Which net48-capable projects changed\n(.*?)(?=\n      - name:)", job, re.S).group(1)
+        self.assertIn("if: matrix.shard == 'pr'\n", step)
+        self.assertNotIn("library", step)
+        self.assertIn("git diff --name-only", step)
+        for use in ("actions/checkout@v4", "actions/setup-dotnet@v4"):
+            i = job.index("- uses: " + use)
+            self.assertIn("matrix.shard == 'pr'", job[i:i + 250], use)
+
+    def test_every_csproj_that_lists_net48_is_either_listed_or_has_a_reason(self):
+        listed = set(self.projects)
+        for rel in c.csproj_files():
+            with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+                text = f.read()
+            if "net48" not in re.sub(r"<!--.*?-->", "", text, flags=re.S):
+                continue
+            if rel in listed or rel == c.LIBRARY_PROJECT or rel.startswith(c.NET48_COVERED):
+                continue
+            conds = re.findall(r"<TargetFrameworks?[^>]*Condition=\"([^\"]*)\"[^>]*>[^<]*net48", text)
+            self.assertTrue(conds and all("== 'true'" not in x for x in conds), rel + " lists net48 and is neither listed nor Windows-only")
+
+    def test_a_changed_source_of_the_project_selects_its_build_only(self):
+        self.assertEqual(self.builds("benchmarks/BooleanComparison/CertifyThingi.cs"),
+                         {"benchmarks/BooleanComparison/BooleanComparison.csproj": ["-p:BenchNet48=true"]})
+        self.assertEqual(self.builds("benchmarks/BooleanComparison/BooleanComparison.csproj", "benchmarks/BooleanComparison/Certify.cs"),
+                         {"benchmarks/BooleanComparison/BooleanComparison.csproj": ["-p:BenchNet48=true"]})
+
+    def test_docs_scripts_data_net10_only_projects_the_library_and_the_test_projects_select_nothing(self):
+        for path in ("benchmarks/BooleanComparison/README.md", "benchmarks/BooleanComparison/data/certify_thingi.py", "docs/qa/ci-and-gates.md",
+                     "benchmarks/TerrainBenchmark/Program.cs", "mesh_ops/MeshOffset.cs", "tests/geometry3Sharp.Tests/MeshOffsetTests.cs",
+                     "tests/geometry3Sharp.Tests/Harness/Allocations.cs", ".github/workflows/ci.yml", "benchmarks/BooleanComparison/results/run.jsonl"):
+            self.assertEqual(self.builds(path), {}, path)
+
+    def test_a_linked_source_a_shared_import_and_a_root_build_file_select_their_projects(self):
+        bc = "benchmarks/BooleanComparison/BooleanComparison.csproj"
+        # BooleanComparison compiles the certificate of the test harness
+        self.assertIn(bc, self.builds("tests/geometry3Sharp.Tests/Harness/BooleanCertificate.cs"))
+        self.assertIn(bc, self.builds("tests/geometry3Sharp.Tests/Harness/BooleanCertificate.Coverage.cs"))
+        # the props and the shims of the BenchNet48 projects
+        shared = self.builds("benchmarks/net48-compare/NetCompat.cs")
+        self.assertIn(bc, shared)
+        self.assertTrue(all(p == "-p:BenchNet48=true" for props in shared.values() for p in props))
+        self.assertGreaterEqual(len(shared), 5)
+        self.assertEqual(self.builds("benchmarks/net48-compare/README.md"), {})
+        # a root build file changes every project
+        self.assertEqual(set(self.builds("global.json")), set(self.projects))
+
+    def test_the_parser_on_a_synthetic_tree(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            def proj(rel, body):
+                os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
+                with open(os.path.join(d, rel), "w") as f:
+                    f.write("<Project Sdk=\"Microsoft.NET.Sdk\">" + body + "</Project>")
+            proj("a/A.csproj", "<PropertyGroup><TargetFrameworks>net10.0;net48</TargetFrameworks></PropertyGroup>")
+            proj("b/B.csproj", "<PropertyGroup><TargetFrameworks Condition=\"'$(X48)' == 'true'\">net10.0;net48</TargetFrameworks></PropertyGroup>"
+                 "<ItemGroup><Compile Include=\"..\\shared\\S.cs\" /><ProjectReference Include=\"..\\dep\\Dep.csproj\" /></ItemGroup>")
+            proj("w/W.csproj", "<PropertyGroup><TargetFrameworks Condition=\"$([MSBuild]::IsOSPlatform('Windows'))\">net10.0;net48</TargetFrameworks></PropertyGroup>")
+            proj("o/O.csproj", "<PropertyGroup><TargetFrameworks Condition=\"'$(OS)' == 'Windows_NT' Or '$(Y48)' == 'true'\">net10.0;net48</TargetFrameworks></PropertyGroup>")
+            proj("n/N.csproj", "<PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>")
+            proj("and/AND.csproj", "<PropertyGroup><TargetFrameworks Condition=\"'$(P1)' == 'true' And '$(P2)' == 'true'\">net48</TargetFrameworks></PropertyGroup>")
+            found = {p["project"]: p["props"] for p in c.net48_projects(d)}
+            self.assertEqual(found, {"a/A.csproj": [], "b/B.csproj": ["-p:X48=true"], "o/O.csproj": ["-p:Y48=true"], "and/AND.csproj": ["-p:P1=true", "-p:P2=true"]})
+            projs = c.net48_projects(d)
+            sel = lambda *paths: sorted(p for p, _ in c.net48_builds(list(paths), d, projs))
+            self.assertEqual(sel("shared/S.cs"), ["b/B.csproj"])              # a linked source
+            self.assertEqual(sel("dep/Other.cs"), ["b/B.csproj"])             # a referenced project
+            self.assertEqual(sel("a/x.cs"), ["a/A.csproj"])
+            self.assertEqual(sel("a/readme.md", "w/W.cs", "n/N.cs", "zzz/q.cs"), [])
+
+    def test_the_quick_job_builds_what_the_selection_prints(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            text = f.read()
+        quick = re.search(r"\n  quick:\n(.*?)(?=\n  [a-z0-9-]+:\n)", text, re.S).group(1)
+        self.assertIn("tools/ci_scope.py --net48-builds", quick)
+        self.assertRegex(quick, r"dotnet build \"\$project\" -c Release -f net48 \$props")
+        self.assertIn("if: steps.net48.outputs.any == 'true'", quick)
+        # the build of the library and of the test projects for net48 stays in the job netstandard (the projects the selection leaves out)
+        net48 = re.search(r"\n  netstandard:\n(.*?)(?=\n  [a-z0-9-]+:\n)", text, re.S)
+        self.assertIsNotNone(net48)
+        self.assertIn("tests/geometry3Sharp.Tests -c Release -f net48", net48.group(1))
+        self.assertIn("tests/geometry3Sharp.Clipper2.Tests -c Release -f net48", net48.group(1))
+        # the full stage (merge gate full-ci) builds them too: quick does not run there, so both jobs carry the step
+        for name, job in (("quick", quick), ("netstandard", net48.group(1))):
+            self.assertIn("tools/ci_scope.py --net48-builds", job, name)
+            self.assertRegex(job, r"dotnet build \"\$project\" -c Release -f net48 \$props", name)
+            self.assertIn("if: steps.net48.outputs.any == 'true'", job, name)

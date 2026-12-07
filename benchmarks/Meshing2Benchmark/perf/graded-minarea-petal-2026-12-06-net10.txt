@@ -1,0 +1,205 @@
+# Option off vs on: QualityMesh2.GradedMinAreaFirst (smallest-area-first queue + expanded petal boundary candidates)
+# (5 arc points per side + normalized Voronoi-edge/petal-circle intersections)
+# gated on pure angle-bound grading off the snap grid (options.GradedMinAreaFirst && bestCandidate && !hasSizeBound && !hasMax && grid == null)
+#
+# Date:       2026-12-06
+# Target:     net10.0 Release (Linux x64)
+# Option off: GradedMinAreaFirst = false (default; bit-identical to origin/master e2e6509d incl. PR #2187 and PR #2182)
+# Option on:  GradedMinAreaFirst = true (smallest-area-first heap key + expanded petal candidates)
+# Method:     interleaved OFF/ON runs on the same machine; median ms across rounds (commands listed under each block)
+
+=== angles conforming (default 56 rows) (interleaved x3) ===
+  cmd: Meshing2Benchmark angles --repeats 1
+  ok: 56/56 -> 56/56 | T: 31175 -> 24633 (-21.0%) | median ms: 1149 -> 887 (-22.8%)
+  rows: 25 better, 1 worse, 30 same
+  WORSE rows:
+    p/comb-8 @30: 311 -> 345 (+34, +10.9%)
+  Top BETTER rows (up to 12):
+    f-11/b @33: 3183 -> 1960 (-1223, -38.4%)
+    p/cluster-30 @33: 3040 -> 1874 (-1166, -38.4%)
+    p/slit-16 @33: 2302 -> 1470 (-832, -36.1%)
+    p/cluster-30 @30: 1314 -> 856 (-458, -34.9%)
+    f-11/a @33: 1673 -> 1218 (-455, -27.2%)
+    p/pair-24 @33: 1965 -> 1524 (-441, -22.4%)
+    p/cluster-10 @33: 820 -> 408 (-412, -50.2%)
+    f-11/b @30: 1464 -> 1064 (-400, -27.3%)
+    p/pair-24 @30: 990 -> 687 (-303, -30.6%)
+    p/slit-16 @30: 1106 -> 830 (-276, -25.0%)
+    p/cluster-30 @20: 340 -> 252 (-88, -25.9%)
+    p/cluster-10 @30: 251 -> 179 (-72, -28.7%)
+  ref-check f-11/a @20: 215 -> 165 (-23.3%)
+  ref-check f-11/b @20: 363 -> 293 (-19.3%)
+  ref-check f-40/angle-33.75 @33.75: 184 -> 148 (-19.6%)
+  ref-check f-11/a @30: 697 -> 638 (-8.5%)
+  ref-check f-11/b @30: 1464 -> 1064 (-27.3%)
+  ref-check p/cluster-30 @30: 1314 -> 856 (-34.9%)
+  ref-check p/slit-16 @30: 1106 -> 830 (-25.0%)
+
+=== angles --mode constrained (default 56 rows) (interleaved x3) ===
+  cmd: Meshing2Benchmark angles --mode constrained --repeats 1
+  ok: 56/56 -> 56/56 | T: 30154 -> 23987 (-20.5%) | median ms: 1309 -> 965 (-26.3%)
+  rows: 26 better, 1 worse, 29 same
+  WORSE rows:
+    p/comb-8 @30: 311 -> 345 (+34, +10.9%)
+  Top BETTER rows (up to 12):
+    f-11/b @33: 3183 -> 1960 (-1223, -38.4%)
+    p/cluster-30 @33: 3040 -> 1874 (-1166, -38.4%)
+    p/slit-16 @33: 2021 -> 1514 (-507, -25.1%)
+    p/cluster-30 @30: 1314 -> 856 (-458, -34.9%)
+    f-11/a @33: 1673 -> 1218 (-455, -27.2%)
+    p/pair-24 @33: 1965 -> 1524 (-441, -22.4%)
+    p/cluster-10 @33: 820 -> 408 (-412, -50.2%)
+    f-11/b @30: 1464 -> 1064 (-400, -27.3%)
+    p/pair-24 @30: 990 -> 687 (-303, -30.6%)
+    p/slit-16 @30: 1048 -> 755 (-293, -28.0%)
+    p/cluster-10 @30: 251 -> 179 (-72, -28.7%)
+    p/random-64 @33: 643 -> 574 (-69, -10.7%)
+  ref-check f-11/a @20: 159 -> 123 (-22.6%)
+  ref-check f-11/b @20: 249 -> 203 (-18.5%)
+  ref-check f-40/angle-33.75 @33.75: 184 -> 148 (-19.6%)
+  ref-check f-11/a @30: 697 -> 638 (-8.5%)
+  ref-check f-11/b @30: 1464 -> 1064 (-27.3%)
+  ref-check p/cluster-30 @30: 1314 -> 856 (-34.9%)
+  ref-check p/slit-16 @30: 1048 -> 755 (-28.0%)
+
+=== angles conforming --coarsen 100 (56 rows) (interleaved x3) ===
+  cmd: Meshing2Benchmark angles --coarsen 100 --repeats 1
+  ok: 56/56 -> 56/56 | T: 13877 -> 13585 (-2.1%) | median ms: 2992 -> 2862 (-4.3%)
+  rows: 19 better, 7 worse, 30 same
+  WORSE rows:
+    f-11/a @30: 209 -> 254 (+45, +21.5%)
+    p/cluster-30 @20: 146 -> 160 (+14, +9.6%)
+    p/cluster-30 @30: 340 -> 352 (+12, +3.5%)
+    p/comb-8 @30: 271 -> 283 (+12, +4.4%)
+    f-40/angle-33.75 @33: 128 -> 136 (+8, +6.2%)
+    p/cluster-10 @33: 148 -> 156 (+8, +5.4%)
+    f-11/a @33: 321 -> 324 (+3, +0.9%)
+  Top BETTER rows (up to 12):
+    p/slit-16 @33: 744 -> 628 (-116, -15.6%)
+    f-11/b @33: 601 -> 524 (-77, -12.8%)
+    p/slit-16 @30: 478 -> 408 (-70, -14.6%)
+    p/cluster-30 @33: 506 -> 476 (-30, -5.9%)
+    p/pair-24 @33: 407 -> 386 (-21, -5.2%)
+    f-11/a @20: 113 -> 93 (-20, -17.7%)
+    p/random-64 @33: 397 -> 384 (-13, -3.3%)
+    p/pair-24 @30: 258 -> 249 (-9, -3.5%)
+    f-40/angle-33.75 @33.75: 140 -> 132 (-8, -5.7%)
+    p/cluster-10 @30: 113 -> 105 (-8, -7.1%)
+    p/pair-24 @20: 120 -> 115 (-5, -4.2%)
+    p/random-64 @30: 328 -> 325 (-3, -0.9%)
+  ref-check f-11/a @20: 113 -> 93 (-17.7%)
+  ref-check f-11/b @20: 159 -> 157 (-1.3%)
+  ref-check f-40/angle-33.75 @33.75: 140 -> 132 (-5.7%)
+  ref-check f-11/a @30: 209 -> 254 (+21.5%)
+  ref-check f-11/b @30: 386 -> 384 (-0.5%)
+  ref-check p/cluster-30 @30: 340 -> 352 (+3.5%)
+  ref-check p/slit-16 @30: 478 -> 408 (-14.6%)
+
+=== angles --mode constrained --coarsen 100 (56 rows) (interleaved x3) ===
+  cmd: Meshing2Benchmark angles --mode constrained --coarsen 100 --repeats 1
+  ok: 56/56 -> 56/56 | T: 13614 -> 13389 (-1.7%) | median ms: 2952 -> 2888 (-2.2%)
+  rows: 19 better, 8 worse, 29 same
+  WORSE rows:
+    f-11/a @30: 209 -> 254 (+45, +21.5%)
+    p/cluster-30 @30: 340 -> 352 (+12, +3.5%)
+    p/comb-8 @30: 271 -> 283 (+12, +4.4%)
+    f-40/angle-33.75 @33: 128 -> 136 (+8, +6.2%)
+    p/cluster-10 @33: 148 -> 156 (+8, +5.4%)
+    p/cluster-10 @20: 43 -> 50 (+7, +16.3%)
+    f-11/a @33: 321 -> 324 (+3, +0.9%)
+    f-11/b @20: 159 -> 161 (+2, +1.3%)
+  Top BETTER rows (up to 12):
+    p/slit-16 @33: 649 -> 542 (-107, -16.5%)
+    f-11/b @33: 601 -> 524 (-77, -12.8%)
+    p/cluster-30 @33: 506 -> 476 (-30, -5.9%)
+    p/pair-24 @33: 407 -> 386 (-21, -5.2%)
+    p/random-64 @33: 397 -> 384 (-13, -3.3%)
+    p/slit-16 @30: 408 -> 397 (-11, -2.7%)
+    p/pair-24 @30: 258 -> 249 (-9, -3.5%)
+    f-40/angle-33.75 @33.75: 140 -> 132 (-8, -5.7%)
+    p/cluster-10 @30: 113 -> 105 (-8, -7.1%)
+    p/slit-16 @20: 161 -> 153 (-8, -5.0%)
+    f-11/a @20: 103 -> 97 (-6, -5.8%)
+    p/pair-24 @20: 113 -> 107 (-6, -5.3%)
+  ref-check f-11/a @20: 103 -> 97 (-5.8%)
+  ref-check f-11/b @20: 159 -> 161 (+1.3%)
+  ref-check f-40/angle-33.75 @33.75: 140 -> 132 (-5.7%)
+  ref-check f-11/a @30: 209 -> 254 (+21.5%)
+  ref-check f-11/b @30: 386 -> 384 (-0.5%)
+  ref-check p/cluster-30 @30: 340 -> 352 (+3.5%)
+  ref-check p/slit-16 @30: 408 -> 397 (-2.7%)
+
+=== angles conforming --max-angle 95 (sanity: expect 0 diffs) (interleaved x1) ===
+  cmd: Meshing2Benchmark angles --cases f-11/a,f-11/b,f-23/angle-20,f-34,p/random-64,p/comb-8,p/slit-16 --angles 20,25,30 --max-angle 95 --repeats 1
+  ok: 21/21 -> 21/21 | T: 30692 -> 30692 (+0.0%) | median ms: 1648 -> 1533 (-7.0%)
+  rows: 0 better, 0 worse, 21 same
+  ref-check f-11/a @20: 1033 -> 1033 (+0.0%)
+  ref-check f-11/b @20: 1525 -> 1525 (+0.0%)
+  ref-check f-11/a @30: 2650 -> 2650 (+0.0%)
+  ref-check f-11/b @30: 6781 -> 6781 (+0.0%)
+  ref-check p/slit-16 @30: 3702 -> 3702 (+0.0%)
+
+=== angles --mode constrained --max-angle 95 (sanity: expect 0 diffs) (interleaved x1) ===
+  cmd: Meshing2Benchmark angles --mode constrained --cases f-11/a,f-11/b,f-23/angle-20,f-34,p/random-64,p/comb-8,p/slit-16 --angles 20,25,30 --max-angle 95 --repeats 1
+  ok: 21/21 -> 21/21 | T: 30265 -> 30265 (+0.0%) | median ms: 1945 -> 1576 (-19.0%)
+  rows: 0 better, 0 worse, 21 same
+  ref-check f-11/a @20: 858 -> 858 (+0.0%)
+  ref-check f-11/b @20: 1576 -> 1576 (+0.0%)
+  ref-check f-11/a @30: 2650 -> 2650 (+0.0%)
+  ref-check f-11/b @30: 6781 -> 6781 (+0.0%)
+  ref-check p/slit-16 @30: 2922 -> 2922 (+0.0%)
+
+=== p/area-130000 conforming (sanity: expect 0 diffs) (interleaved x3) ===
+  cmd: Meshing2Benchmark angles --no-oracle --repeats 1 --seconds 300 --angles 20,30 --cases p/area-130000
+  ok: 0/2 -> 0/2 | T: 396671 -> 396671 (+0.0%) | median ms: 2564 -> 2490 (-2.9%)
+  rows: 0 better, 0 worse, 2 same
+
+=== p/area-130000 constrained (sanity: expect 0 diffs) (interleaved x3) ===
+  cmd: Meshing2Benchmark angles --mode constrained --no-oracle --repeats 1 --seconds 300 --angles 20,25,30 --cases p/area-130000
+  ok: 0/3 -> 0/3 | T: 605993 -> 605993 (+0.0%) | median ms: 3415 -> 3382 (-1.0%)
+  rows: 0 better, 0 worse, 3 same
+
+=== corpus conforming --angles 20,25,30 (83 inputs excl. debug2) (interleaved x3) ===
+  cmd: Meshing2Benchmark corpus --angles 20,25,30
+  [M3@20] ok: 83/83 -> 83/83 | T: 146028 -> 139415 (-4.5%) | median ms: 2230 -> 2321 (+4.1%) | 47 better, 4 worse, 32 same
+  [M3@20] WORSE rows (4):
+    earcut/self-tangent-3: 298 -> 300 (+2, +0.7%)
+    earcut/touching4: 54 -> 56 (+2, +3.7%)
+    poly2tri/2: 110 -> 112 (+2, +1.8%)
+    earcut/collinear-diagonal: 60 -> 61 (+1, +1.7%)
+  [M3@25] ok: 83/83 -> 83/83 | T: 186134 -> 174145 (-6.4%) | median ms: 2789 -> 2832 (+1.5%) | 48 better, 5 worse, 30 same
+  [M3@25] WORSE rows (5):
+    poly2tri/tank: 244 -> 258 (+14, +5.7%)
+    earcut/issue186: 132 -> 141 (+9, +6.8%)
+    earcut/filtered-bridge-jhl: 88 -> 90 (+2, +2.3%)
+    delaunator/robustness3: 183 -> 184 (+1, +0.5%)
+    earcut/touching-holes4: 1076 -> 1077 (+1, +0.1%)
+  [M3@30] ok: 83/83 -> 83/83 | T: 276485 -> 243999 (-11.7%) | median ms: 3598 -> 3917 (+8.9%) | 59 better, 5 worse, 19 same
+  [M3@30] WORSE rows (5):
+    earcut/bad-hole: 217 -> 225 (+8, +3.7%)
+    earcut/self-tangent-1: 76 -> 83 (+7, +9.2%)
+    earcut/touching-holes2: 47 -> 51 (+4, +8.5%)
+    earcut/touching-holes5: 2118 -> 2120 (+2, +0.1%)
+    earcut/touching4: 69 -> 71 (+2, +2.9%)
+
+=== corpus --mode constrained --angles 20,25,30 (83 inputs excl. debug2) (interleaved x3) ===
+  cmd: Meshing2Benchmark corpus --mode constrained --angles 20,25,30
+  [M3@20] ok: 83/83 -> 83/83 | T: 98873 -> 95011 (-3.9%) | median ms: 1604 -> 1714 (+6.9%) | 44 better, 5 worse, 34 same
+  [M3@20] WORSE rows (5):
+    earcut/issue16: 19 -> 21 (+2, +10.5%)
+    earcut/collinear-diagonal: 30 -> 31 (+1, +3.3%)
+    earcut/issue131: 32 -> 33 (+1, +3.1%)
+    earcut/issue147: 126 -> 127 (+1, +0.8%)
+    earcut/self-tangent-3: 245 -> 246 (+1, +0.4%)
+  [M3@25] ok: 83/83 -> 83/83 | T: 124120 -> 116248 (-6.3%) | median ms: 1857 -> 2087 (+12.4%) | 48 better, 4 worse, 31 same
+  [M3@25] WORSE rows (4):
+    poly2tri/sketchup: 960 -> 992 (+32, +3.3%)
+    earcut/issue52: 186 -> 192 (+6, +3.2%)
+    poly2tri/2: 111 -> 115 (+4, +3.6%)
+    earcut/issue131: 35 -> 37 (+2, +5.7%)
+  [M3@30] ok: 83/83 -> 83/83 | T: 216169 -> 193316 (-10.6%) | median ms: 2548 -> 2948 (+15.7%) | 56 better, 4 worse, 23 same
+  [M3@30] WORSE rows (4):
+    earcut/touching-holes2: 44 -> 48 (+4, +9.1%)
+    earcut/self-tangent-2: 66 -> 68 (+2, +3.0%)
+    earcut/touching-holes5: 388 -> 390 (+2, +0.5%)
+    earcut/issue111: 49 -> 50 (+1, +2.0%)

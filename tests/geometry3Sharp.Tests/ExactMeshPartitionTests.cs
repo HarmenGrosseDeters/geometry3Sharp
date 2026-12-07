@@ -3763,7 +3763,7 @@ namespace geometry3Sharp.Tests
                 Box = new Box3d(new Vector3d(2.0, 2.0, 1), Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, new Vector3d(1.5, 1.5, 1)),
                 EdgeVertices = 4
             }.Generate().MakeDMesh();
-            var part = new ExactMeshPartition(new List<DMesh3> { a, b });
+            var part = new ExactMeshPartition(new List<DMesh3> { a, b }) { ArrangementLinearProxyCostRatio = 0 };
             Assert.True(part.ArrangementLinearCoplanarPairs);
             Assert.True(part.Compute(), part.Error);
             Assert.True(part.RoundingClean);

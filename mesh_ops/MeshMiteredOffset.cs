@@ -97,6 +97,16 @@ namespace gs
         /// <summary> Offset mode (default <see cref="OffsetModes.Outward"/>). </summary>
         public OffsetModes Mode = OffsetModes.Outward;
         /// <summary> Positive offset distance (half-thickness in <see cref="OffsetModes.DoubleSided"/> mode). </summary>
+        /// <remarks>
+        /// The supported range is [1e-12, 1e6 / MiterLimit] of the mesh extent, and at least 1024 ulp of the world coordinates.
+        /// With <see cref="SafeRounding"/>, small distances also have a lower limit that depends on the part (#2145).
+        /// - An axis-aligned box, or one rotated about a coordinate axis, is offset cleanly down to 1e-9 of its diagonal.
+        /// - An acute part, or a box in a general rotation, down to about 3e-6 to 2e-5 of its diagonal. Below that, its offset keeps slivers under the degenerate area
+        ///   of <see cref="MeshRobustRepair.NotCleanReason"/> (1e-12 diagonal^2), and the result is refused with <see cref="OffsetStatus.Failed"/>;
+        ///   <see cref="Error"/> names this cause.
+        /// The limits are measured with <see cref="SimplifyFlatRegions"/> = true (the default) and are relative to the diagonal, so they are the same at any scale and at UTM coordinates. <c>SafeRounding = false</c> returns the
+        /// exact boolean without these checks.
+        /// </remarks>
         public double Distance;
         /// <summary>
         /// Maximum miter extrusion ratio relative to <see cref="Distance"/> (must be in [1, 1e4], default 4.0).
@@ -156,6 +166,15 @@ namespace gs
         /// <summary> (tests) set after <see cref="Compute"/>: the exact boolean classified with the cell graph (<see cref="CellGraphMinMeshes"/>), and its number of patches. </summary>
         internal bool UsedCellGraph;
         internal int BooleanPatches;
+        /// <summary> (tests) set after <see cref="Compute"/>: arrangement pieces, coplanar tests, exact opposite-triangle pairs cancelled before the boolean, and whether the Outward workMesh pre-check or non-positive-polyhedron guard fell back. </summary>
+        internal long BooleanPieces;
+        internal long BooleanCoplanarTests;
+        internal int CancelledTrianglePairs;
+        internal bool OutwardPreCheckFellBack;
+        internal bool OutwardDirectPreCheckExit;
+        internal bool NonPositivePolyhedronFallback;
+        /// <summary> (tests) called right after the Outward workMesh pre-check Compute() (eg to inject InsideOutUndecided &gt; 0). </summary>
+        internal Action<ExactMeshBoolean> OutwardPreCheckHook;
         /// <summary> (tests) false: the convex fast path of <see cref="OffsetModes.Inward"/> (#1806) is not taken, the general path computes every input. </summary>
         internal bool ConvexInsetEnabled = true;
         /// <summary> (tests) the most face-by-vertex tests (faces times vertices) the convexity test of the fast path makes; a larger input takes the general path. </summary>
@@ -225,15 +244,51 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
+            // #2145: the default run first; only if one of the offset's three booleans refuses with RoundingNotClean (the rounding of its
+            // d-sized pieces) at d < 1e-4 of the input's diagonal, once more with the small-offset degenerate area (rounding_degenerate_area).
+            // Every result the default run gives is unchanged; only those refusals change. (A refusal of the default run at the final check
+            // is not a trigger: its boolean passed the same 1e-12, and the cleanup reverts a result its check rejects; none was found.)
+            // The d bound changes no result: from SmallOffsetLimit on, rounding_degenerate_area is the default 1e-12, so a second run
+            // would repeat the first and its refusal. It is kept because it saves that run.
+            smallOffsetFallback = false;
+            SmallOffsetFallbackRuns = 0;
+            if (compute_once())
+                return true;
+            if (Status == OffsetStatus.Cancelled || !SafeRounding || !refusedForDegenerate || !(offsetRatio < SmallOffsetLimit))
+                return false;
+            smallOffsetFallback = true;
+            SmallOffsetFallbackRuns = 1;
+            return compute_once();
+        }
+
+        // true in the second run of Compute (#2145): the offset's booleans use rounding_degenerate_area instead of 1e-12
+        bool smallOffsetFallback;
+        // set when an offset boolean refused with RoundingNotClean: the refusal that the small-offset run can change
+        bool refusedForDegenerate;
+        /// <summary> 1 when Compute ran the small-offset fallback (#2145), else 0. </summary>
+        internal int SmallOffsetFallbackRuns;
+        /// <summary> The fallback applies below this d / diagonal (#2145): from it on, rounding_degenerate_area is the default 1e-12 anyway. </summary>
+        internal const double SmallOffsetLimit = 1e-4;
+
+        bool compute_once()
+        {
+            refusedForDegenerate = false;
             Result = null;
             Status = OffsetStatus.Failed;
             Error = "";
             PolyhedraCount = 0;
             Contacts = 0;
             RoundingClean = false;
+            offsetRatio = double.NaN;
             UsedConvexInset = false;
             UsedCellGraph = false;
             BooleanPatches = 0;
+            BooleanPieces = 0;
+            BooleanCoplanarTests = 0;
+            CancelledTrianglePairs = 0;
+            OutwardPreCheckFellBack = false;
+            OutwardDirectPreCheckExit = false;
+            NonPositivePolyhedronFallback = false;
             ConvexInsetFellBack = false;
             SimplifyWorkCount = 0;
             SimplifyVerticesRemoved = 0;
@@ -353,7 +408,7 @@ namespace gs
                     string reason = MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
                     bool pureContacts = is_pure_contacts_only(res, reason);
                     if (reason != "" && !pureContacts) {
-                        fail(OffsetStatus.Failed, "output failed cleanliness verification: " + reason);
+                        fail(OffsetStatus.Failed, "output failed cleanliness verification: " + with_small_offset_cause(reason));
                         return false;
                     }
                     Contacts = count_contacts(res);
@@ -436,7 +491,7 @@ namespace gs
                         return false;
                     }
                     if (!worldRepairOk || (reason != "" && !pureContacts)) {
-                        fail(OffsetStatus.Failed, "output failed world-coordinate cleanliness verification: " + (reason != "" ? reason : "rounding repair left defects"));
+                        fail(OffsetStatus.Failed, "output failed world-coordinate cleanliness verification: " + (reason != "" ? with_small_offset_cause(reason) : "rounding repair left defects"));
                         return false;
                     }
                     if (didWorldRepair) {
@@ -630,6 +685,7 @@ namespace gs
 
             var combined = new DMesh3();
             int polyCount = 0;
+            bool nonPositivePolyhedron = false;
 
             // 1. Per-triangle offset prisms with canonical per-edge diagonals so shared walls cancel exactly.
             for (int t = 0; t < nt; ++t) {
@@ -639,14 +695,14 @@ namespace gs
                 Vector3d a = workVerts[f.a], b = workVerts[f.b], c = workVerts[f.c];
                 Vector3d off = dWork * faceNormal[t];
                 if (doPos) {
-                    if (!append_prism(combined, a, b, c, a + off, b + off, c + off, f.a, f.b, f.c)) {
+                    if (!append_prism(combined, a, b, c, a + off, b + off, c + off, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
                         fail(OffsetStatus.Failed, "failed to emit outward offset prism for a valid face");
                         return false;
                     }
                     polyCount++;
                 }
                 if (doNeg) {
-                    if (!append_prism(combined, a - off, b - off, c - off, a, b, c, f.a, f.b, f.c)) {
+                    if (!append_prism(combined, a - off, b - off, c - off, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
                         fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
                         return false;
                     }
@@ -676,11 +732,11 @@ namespace gs
                     // Exact 180-degree razor fold (opposing coplanar faces sharing a crease edge).
                     if (faceNormal[e0.tri].Dot(faceNormal[e1.tri]) < -0.5) {
                         if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
-                            dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPos)) {
+                            dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPos, ref nonPositivePolyhedron)) {
                             polyCount++;
                             record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPos, partnerNormal: null);
                         } else if (!doPos && doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
-                            dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelNeg)) {
+                            dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelNeg, ref nonPositivePolyhedron)) {
                             polyCount++;
                             record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelNeg, partnerNormal: null);
                         }
@@ -690,13 +746,13 @@ namespace gs
 
                 if (orient < 0 && doPos) {
                     if (emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
-                        dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane)) {
+                        dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
                         polyCount++;
                         record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null);
                     }
                 } else if (orient > 0 && doNeg) {
                     if (emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
-                        dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane)) {
+                        dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
                         polyCount++;
                         record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null);
                     }
@@ -716,7 +772,7 @@ namespace gs
                     if (Mode == OffsetModes.Outward && doPos
                         && emit_edge_wedge(combined, workVerts[s.uRef], workVerts[s.vRef], s.uRef, s.vRef, workVerts[s.oppA],
                             faceNormal[s.triA], faceNormal[s.triB], dWork, MiterLimit, isNegSide: false, s.triA, s.triB,
-                            vertUmbrellas, vertTriToUmb, faceNormal, out var ownBevel)) {
+                            vertUmbrellas, vertTriToUmb, faceNormal, out var ownBevel, ref nonPositivePolyhedron)) {
                         polyCount++;
                         record_vertex_convex_edge(vertPosConvexEdges, s.uRef, s.vRef, s.triA, s.triB, ownBevel, partnerNormal: null);
                     }
@@ -726,7 +782,7 @@ namespace gs
                 if (s.isExterior && doPos && Mode != OffsetModes.Outward) {
                     if (emit_edge_wedge(combined, workVerts[s.uRef], workVerts[s.vRef], s.uRef, s.vRef, workVerts[s.oppA],
                         faceNormal[s.triA], faceNormal[s.triB], dWork, MiterLimit, isNegSide: false, s.triA, s.triB,
-                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane)) {
+                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
                         polyCount++;
                         // Record partner face normals so neither touching shell's corner overshoots the cross-shell wedge.
                         record_vertex_convex_edge(vertPosConvexEdges, s.uRef, s.vRef, s.triA, s.triB, bevelPlane,
@@ -735,7 +791,7 @@ namespace gs
                 } else if (!s.isExterior && doNeg) {
                     if (emit_edge_wedge(combined, workVerts[s.vRef], workVerts[s.uRef], s.vRef, s.uRef, workVerts[s.oppA],
                         -faceNormal[s.triA], -faceNormal[s.triB], dWork, MiterLimit, isNegSide: true, s.triA, s.triB,
-                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane)) {
+                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
                         polyCount++;
                         record_vertex_convex_edge(vertNegConvexEdges, s.uRef, s.vRef, s.triA, s.triB, bevelPlane,
                             partnerNormal: (-faceNormal[s.triA], -faceNormal[s.triB]));
@@ -760,14 +816,14 @@ namespace gs
                     var umbSet = new HashSet<int>(umb);
                     if (doPos && collect_umbrella_convex_edges(vertPosConvexEdges[v], umbSet, out var posExtraPlanes) >= 2) {
                         if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, +1.0,
-                            posExtraPlanes, bndAtV, dWork, MiterLimit))
+                            posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron))
                             polyCount++;
                         else if (thin_rim_corner_lost(vertPosConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
                             thinRimCornerLost = true;
                     }
                     if (doNeg && collect_umbrella_convex_edges(vertNegConvexEdges[v], umbSet, out var negExtraPlanes) >= 2) {
                         if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, -1.0,
-                            negExtraPlanes, bndAtV, dWork, MiterLimit))
+                            negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron))
                             polyCount++;
                         else if (thin_rim_corner_lost(vertNegConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
                             thinRimCornerLost = true;
@@ -788,26 +844,123 @@ namespace gs
                 boolBounds.Contain(workMesh.CachedBounds);
             double diagWork = safe_diag(boolBounds);
             double roundingMaxDisp = Math.Min(1e-5, 0.05 * dWork / Math.Max(1.0, diagWork));
+            // relative to the input's diagonal (not the boolean's, which includes the offset polyhedra), so that "d >= 1e-4 of the diagonal keeps
+            // the default" holds for the diagonal the user sees
+            double diagInputWork = safe_diag(workMesh.CachedBounds);
+            double roundingDegArea = smallOffsetFallback ? rounding_degenerate_area(dWork, diagInputWork) : CleanDegenerateArea;
+            offsetRatio = dWork / diagInputWork;
 
-            // 4. Exact arrangement + winding-number boolean via ExactMeshBoolean.
-            ExactMeshBoolean booleanOp;
+            // 4. Exact 2-chain shared-wall cancellation (#2114 Approach A) + exact arrangement/winding boolean.
+            //    Every emitted polyhedron P_i whose faces are strictly outward-oriented about its interior centroid
+            //    satisfies w(P_i) in {0, 1} everywhere (so w(C) = sum w(P_i) >= 0). By linearity of winding numbers on
+            //    PWN 2-cycles (Jacobson et al. 2013; Zhou et al. 2016), removing pairs of triangles with bit-identical
+            //    exact vertex coordinates and opposite orientation leaves w(x) unchanged everywhere.
+            //    - Outward: x in M U (U P_i) iff w(M) + w(C) >= 1 holds iff w(M) in {0, 1} and w(C) >= 0 everywhere.
+            //      If any emitted polyhedron failed the strict positive-orientation check (nonPositivePolyhedron),
+            //      fall back directly to the two-mesh Union(workMesh, combined). Otherwise pre-check workMesh alone
+            //      (skipping output assembly/rounding): refuse InsideOut directly, jump straight to self-overlap
+            //      resolution on WindingOutsideZeroOne (avoiding a wasted two-mesh union), or if clean cancel across
+            //      workMesh + combined into a single unwelded 2-cycle (keeping an empty second operand so nm = 2 keeps
+            //      the cell graph active). Any other pre-check failure (e.g. BudgetExceeded) falls back unchanged.
+            //    - Inward: keep workMesh as operand 0 of Difference(workMesh, cancelled) and cancel only within combined.
+            //    - DoubleSided: cancel within combined alone (shared walls and opposite +/-n prism bottoms).
+            bool usedSingleMeshOutward = false;
+            int cancelledPairs = 0;
+            ExactMeshBoolean booleanOp = null;
             if (Mode == OffsetModes.Outward) {
-                booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
-                    SafeRounding = SafeRounding,
-                    StrictRounding = SafeRounding,
-                    RoundingMaxDisplacement = roundingMaxDisp,
-                    AllowOpenMeshes = false,
-                    CountInsideOutCells = true,
-                    MaxPieces = MaxPieces,
-                    CellGraphMinMeshes = CellGraphMinMeshes,
-                    CellGraphMinPatches = CellGraphMinPatches,
-                    Cancellation = Cancellation
-                };
+                if (nonPositivePolyhedron) {
+                    NonPositivePolyhedronFallback = true;
+                    OutwardPreCheckFellBack = true;
+                    booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
+                        SafeRounding = SafeRounding,
+                        StrictRounding = SafeRounding,
+                        RoundingMaxDisplacement = roundingMaxDisp,
+                        RoundingDegenerateArea = roundingDegArea,
+                        AllowOpenMeshes = false,
+                        CountInsideOutCells = true,
+                        MaxPieces = MaxPieces,
+                        CellGraphMinMeshes = CellGraphMinMeshes,
+                        CellGraphMinPatches = CellGraphMinPatches,
+                        Cancellation = Cancellation
+                    };
+                } else {
+                    var pre = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                        SafeRounding = false,
+                        AllowOpenMeshes = false,
+                        CountInsideOutCells = true,
+                        RetainClassification = true,
+                        SkipMeshOutput = true,
+                        MaxPieces = MaxPieces,
+                        CellGraphMinMeshes = CellGraphMinMeshes,
+                        CellGraphMinPatches = CellGraphMinPatches,
+                        Cancellation = Cancellation
+                    };
+                    bool preOk = pre.Compute();
+                    OutwardPreCheckHook?.Invoke(pre);
+                    if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
+                        fail(OffsetStatus.Cancelled, "cancelled during input winding pre-check");
+                        return false;
+                    }
+                    bool workInsideOut = (pre.InsideOutCellsOfInput != null && pre.InsideOutCellsOfInput[0] > 0) || pre.InsideOutUndecided > 0;
+                    bool workOutside01 = pre.WindingOutsideZeroOneOfInput != null && pre.WindingOutsideZeroOneOfInput[0];
+                    if (preOk && workInsideOut) {
+                        OutwardPreCheckFellBack = true;
+                        OutwardDirectPreCheckExit = true;
+                        UsedCellGraph = pre.UsedCellGraph;
+                        BooleanPatches = pre.Patches;
+                        BooleanPieces = pre.Counts.TryGetValue("pieces", out long prePieces) ? prePieces : 0;
+                        BooleanCoplanarTests = pre.Counts.TryGetValue("coplanar_tests", out long preCop) ? preCop : 0;
+                        fail(OffsetStatus.InsideOut, "closed input mesh contains an inside-out shell");
+                        return false;
+                    }
+                    if (preOk && workOutside01) {
+                        OutwardPreCheckFellBack = true;
+                        OutwardDirectPreCheckExit = true;
+                        UsedCellGraph = pre.UsedCellGraph;
+                        BooleanPatches = pre.Patches;
+                        BooleanPieces = pre.Counts.TryGetValue("pieces", out long prePieces) ? prePieces : 0;
+                        BooleanCoplanarTests = pre.Counts.TryGetValue("coplanar_tests", out long preCop) ? preCop : 0;
+                        return resolve_self_overlapping_work_mesh(workMesh, dWork, roundingMaxDisp, resolvedSelfOverlap,
+                            out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges);
+                    }
+                    if (preOk) {
+                        DMesh3 cancelled = CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs);
+                        usedSingleMeshOutward = true;
+                        booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                            SafeRounding = SafeRounding,
+                            StrictRounding = SafeRounding,
+                            RoundingMaxDisplacement = roundingMaxDisp,
+                            RoundingDegenerateArea = roundingDegArea,
+                            AllowOpenMeshes = false,
+                            CountInsideOutCells = false,
+                            MaxPieces = MaxPieces,
+                            CellGraphMinMeshes = CellGraphMinMeshes,
+                            CellGraphMinPatches = CellGraphMinPatches,
+                            Cancellation = Cancellation
+                        };
+                    } else {
+                        OutwardPreCheckFellBack = true;
+                        booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
+                            SafeRounding = SafeRounding,
+                            StrictRounding = SafeRounding,
+                            RoundingMaxDisplacement = roundingMaxDisp,
+                            RoundingDegenerateArea = roundingDegArea,
+                            AllowOpenMeshes = false,
+                            CountInsideOutCells = true,
+                            MaxPieces = MaxPieces,
+                            CellGraphMinMeshes = CellGraphMinMeshes,
+                            CellGraphMinPatches = CellGraphMinPatches,
+                            Cancellation = Cancellation
+                        };
+                    }
+                }
             } else if (Mode == OffsetModes.Inward) {
-                booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Difference) {
+                DMesh3 cancelled = CancelExactOppositeTriangles(null, combined, out cancelledPairs);
+                booleanOp = new ExactMeshBoolean(workMesh, cancelled, ExactMeshBoolean.Operations.Difference) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     RoundingMaxDisplacement = roundingMaxDisp,
+                    RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     CountInsideOutCells = true,
                     MaxPieces = MaxPieces,
@@ -816,10 +969,12 @@ namespace gs
                     Cancellation = Cancellation
                 };
             } else {
-                booleanOp = new ExactMeshBoolean(combined, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                DMesh3 cancelled = CancelExactOppositeTriangles(null, combined, out cancelledPairs);
+                booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     RoundingMaxDisplacement = roundingMaxDisp,
+                    RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     MaxPieces = MaxPieces,
                     CellGraphMinMeshes = CellGraphMinMeshes,
@@ -828,9 +983,12 @@ namespace gs
                 };
             }
 
+            CancelledTrianglePairs = cancelledPairs;
             bool booleanOk = booleanOp.Compute();
             UsedCellGraph = booleanOp.UsedCellGraph;
             BooleanPatches = booleanOp.Patches;
+            BooleanPieces = booleanOp.Counts.TryGetValue("pieces", out long bp) ? bp : 0;
+            BooleanCoplanarTests = booleanOp.Counts.TryGetValue("coplanar_tests", out long bc) ? bc : 0;
             if (!booleanOk && booleanOp.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
                 fail(OffsetStatus.Cancelled, "cancelled during exact boolean");
                 return false;
@@ -842,7 +1000,7 @@ namespace gs
                 return false;
             }
 
-            if ((Mode == OffsetModes.Outward || Mode == OffsetModes.Inward)
+            if ((Mode == OffsetModes.Outward || Mode == OffsetModes.Inward) && !usedSingleMeshOutward
                 && ((booleanOp.InsideOutCellsOfInput != null && booleanOp.InsideOutCellsOfInput[0] > 0)
                     || booleanOp.InsideOutUndecided > 0)) {
                 fail(OffsetStatus.InsideOut, "closed input mesh contains an inside-out shell");
@@ -854,66 +1012,15 @@ namespace gs
             //      or two coincident reversed shells whose parity is even): always refuse as InsideOut.
             //   2) Otherwise all non-zero cells have winding >= 1 (overlapping or nested same-orientation shells):
             //      resolve once via exact self-union (cells with winding >= 1 become the solid) and re-offset.
-            if ((Mode == OffsetModes.Inward || Mode == OffsetModes.Outward)
+            if ((Mode == OffsetModes.Inward || Mode == OffsetModes.Outward) && !usedSingleMeshOutward
                 && booleanOp.WindingOutsideZeroOneOfInput != null
                 && booleanOp.WindingOutsideZeroOneOfInput[0]) {
-                if (resolvedSelfOverlap) {
-                    fail(OffsetStatus.InvalidInput, "closed input mesh still contains cells with winding number above 1 after self-union");
-                    return false;
-                }
-                var negCheck = new ExactMeshBoolean(new[] { workMesh, new DMesh3() }, w => w[0] < 0) {
-                    SafeRounding = false,
-                    AllowOpenMeshes = false,
-                    Cancellation = Cancellation
-                };
-                if (!negCheck.Compute()) {
-                    if (negCheck.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
-                        fail(OffsetStatus.Cancelled, "cancelled during negative-winding check");
-                        return false;
-                    }
-                    fail(OffsetStatus.InvalidInput, "failed to verify winding sign of closed input (" + negCheck.Status + "): " + negCheck.Error);
-                    return false;
-                }
-                if (negCheck.Result != null && negCheck.Result.TriangleCount > 0) {
-                    fail(OffsetStatus.InsideOut, "closed input mesh contains a negative-winding (inside-out) region");
-                    return false;
-                }
-
-                var selfUnion = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
-                    SafeRounding = SafeRounding,
-                    StrictRounding = SafeRounding,
-                    RoundingMaxDisplacement = roundingMaxDisp,
-                    AllowOpenMeshes = false,
-                    CountInsideOutCells = true,
-                    Cancellation = Cancellation
-                };
-                if (!selfUnion.Compute()) {
-                    if (selfUnion.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
-                        fail(OffsetStatus.Cancelled, "cancelled during self-overlap resolution");
-                        return false;
-                    }
-                    fail(OffsetStatus.InvalidInput, "failed to resolve self-overlapping closed input (" + selfUnion.Status + "): " + selfUnion.Error);
-                    return false;
-                }
-                if ((selfUnion.InsideOutCellsOfInput != null && selfUnion.InsideOutCellsOfInput[0] > 0)
-                    || selfUnion.InsideOutUndecided > 0) {
-                    fail(OffsetStatus.InsideOut, "closed input mesh contains an inside-out shell");
-                    return false;
-                }
-                if (selfUnion.Result == null || selfUnion.Result.TriangleCount == 0) {
-                    fail(OffsetStatus.InvalidInput, "self-union of closed input produced an empty mesh");
-                    return false;
-                }
-                extract_welded_work_mesh(selfUnion.Result, out Vector3d[] resolvedVerts, out List<Index3i> resolvedTris);
-                if (resolvedTris.Count == 0) {
-                    fail(OffsetStatus.InvalidInput, "self-union of closed input produced no valid triangles");
-                    return false;
-                }
-                return compute_in_work_frame(resolvedVerts, resolvedTris, dWork, resolvedSelfOverlap: true,
+                return resolve_self_overlapping_work_mesh(workMesh, dWork, roundingMaxDisp, resolvedSelfOverlap,
                     out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges);
             }
 
             if (!booleanOk) {
+                refusedForDegenerate = booleanOp.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean;
                 fail(OffsetStatus.Failed, "exact boolean failed (" + booleanOp.Status + "): " + booleanOp.Error);
                 return false;
             }
@@ -932,6 +1039,176 @@ namespace gs
                 }
             }
             return true;
+        }
+
+        bool resolve_self_overlapping_work_mesh(DMesh3 workMesh, double dWork, double roundingMaxDisp, bool resolvedSelfOverlap,
+            out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges)
+        {
+            res = null;
+            booleanRoundingClean = false;
+            refWorkMesh = null;
+            refBoundaryEdges = null;
+            if (resolvedSelfOverlap) {
+                fail(OffsetStatus.InvalidInput, "closed input mesh still contains cells with winding number above 1 after self-union");
+                return false;
+            }
+            var negCheck = new ExactMeshBoolean(new[] { workMesh, new DMesh3() }, w => w[0] < 0) {
+                SafeRounding = false,
+                AllowOpenMeshes = false,
+                Cancellation = Cancellation
+            };
+            if (!negCheck.Compute()) {
+                if (negCheck.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
+                    fail(OffsetStatus.Cancelled, "cancelled during negative-winding check");
+                    return false;
+                }
+                fail(OffsetStatus.InvalidInput, "failed to verify winding sign of closed input (" + negCheck.Status + "): " + negCheck.Error);
+                return false;
+            }
+            if (negCheck.Result != null && negCheck.Result.TriangleCount > 0) {
+                fail(OffsetStatus.InsideOut, "closed input mesh contains a negative-winding (inside-out) region");
+                return false;
+            }
+
+            var selfUnion = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                SafeRounding = SafeRounding,
+                StrictRounding = SafeRounding,
+                RoundingMaxDisplacement = roundingMaxDisp,
+                AllowOpenMeshes = false,
+                CountInsideOutCells = true,
+                Cancellation = Cancellation
+            };
+            if (!selfUnion.Compute()) {
+                if (selfUnion.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
+                    fail(OffsetStatus.Cancelled, "cancelled during self-overlap resolution");
+                    return false;
+                }
+                fail(OffsetStatus.InvalidInput, "failed to resolve self-overlapping closed input (" + selfUnion.Status + "): " + selfUnion.Error);
+                return false;
+            }
+            if ((selfUnion.InsideOutCellsOfInput != null && selfUnion.InsideOutCellsOfInput[0] > 0)
+                || selfUnion.InsideOutUndecided > 0) {
+                fail(OffsetStatus.InsideOut, "closed input mesh contains an inside-out shell");
+                return false;
+            }
+            if (selfUnion.Result == null || selfUnion.Result.TriangleCount == 0) {
+                fail(OffsetStatus.InvalidInput, "self-union of closed input produced an empty mesh");
+                return false;
+            }
+            extract_welded_work_mesh(selfUnion.Result, out Vector3d[] resolvedVerts, out List<Index3i> resolvedTris);
+            if (resolvedTris.Count == 0) {
+                fail(OffsetStatus.InvalidInput, "self-union of closed input produced no valid triangles");
+                return false;
+            }
+            return compute_in_work_frame(resolvedVerts, resolvedTris, dWork, resolvedSelfOverlap: true,
+                out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges);
+        }
+
+        readonly struct ExactPosKey : IEquatable<ExactPosKey>
+        {
+            public readonly long X, Y, Z;
+
+            public ExactPosKey(Vector3d v)
+            {
+                X = BitConverter.DoubleToInt64Bits(v.x == 0.0 ? 0.0 : v.x);
+                Y = BitConverter.DoubleToInt64Bits(v.y == 0.0 ? 0.0 : v.y);
+                Z = BitConverter.DoubleToInt64Bits(v.z == 0.0 ? 0.0 : v.z);
+            }
+
+            public bool Equals(ExactPosKey o) => X == o.X && Y == o.Y && Z == o.Z;
+            public override bool Equals(object obj) => obj is ExactPosKey o && Equals(o);
+
+            public override int GetHashCode()
+            {
+                ulong h = (ulong)X * 0x9E3779B97F4A7C15UL;
+                h = (h ^ (ulong)Y) * 0xBF58476D1CE4E5B9UL;
+                h = (h ^ (ulong)Z) * 0x94D049BB133111EBUL;
+                return (int)(h ^ (h >> 32));
+            }
+        }
+
+        readonly struct OrientedTriKey : IEquatable<OrientedTriKey>
+        {
+            public readonly int A, B, C;
+
+            public OrientedTriKey(int a, int b, int c) { A = a; B = b; C = c; }
+
+            public bool Equals(OrientedTriKey o) => A == o.A && B == o.B && C == o.C;
+            public override bool Equals(object obj) => obj is OrientedTriKey o && Equals(o);
+
+            public override int GetHashCode()
+            {
+                ulong h = ((ulong)(uint)A << 32) | (uint)B;
+                h *= 0x9E3779B97F4A7C15UL;
+                h = (h ^ (uint)C) * 0xBF58476D1CE4E5B9UL;
+                return (int)(h ^ (h >> 32));
+            }
+        }
+
+        // Exact algebraic 2-chain cancellation: welds vertex positions by bit-exact coordinates (-0 normalized to +0,
+        // never any tolerance) and cancels opposite-oriented triangle pairs ((a,b,c) against (a,c,b)) pairwise to zero.
+        // Same-orientation duplicates are never cancelled (their multiplicities add). Surviving triangles are emitted
+        // unwelded in deterministic original order so non-manifold edges keep balanced half-edge counts under
+        // ExactMeshBoolean (AllowOpenMeshes = false).
+        internal static DMesh3 CancelExactOppositeTriangles(DMesh3 meshA, DMesh3 meshB, out int cancelledPairs)
+        {
+            int estTris = (meshA != null ? meshA.TriangleCount : 0) + (meshB != null ? meshB.TriangleCount : 0);
+            var posMap = new Dictionary<ExactPosKey, int>(estTris);
+            int nextPosId = 0;
+            var entries = new List<(OrientedTriKey key, int sign, Vector3d va, Vector3d vb, Vector3d vc)>(estTris);
+            var balance = new Dictionary<OrientedTriKey, int>(estTris);
+
+            void Collect(DMesh3 m)
+            {
+                if (m == null) return;
+                foreach (int tid in m.TriangleIndices()) {
+                    Index3i t = m.GetTriangle(tid);
+                    Vector3d va = m.GetVertex(t.a), vb = m.GetVertex(t.b), vc = m.GetVertex(t.c);
+                    var ka = new ExactPosKey(va);
+                    if (!posMap.TryGetValue(ka, out int pa)) { pa = nextPosId++; posMap[ka] = pa; }
+                    var kb = new ExactPosKey(vb);
+                    if (!posMap.TryGetValue(kb, out int pb)) { pb = nextPosId++; posMap[kb] = pb; }
+                    var kc = new ExactPosKey(vc);
+                    if (!posMap.TryGetValue(kc, out int pc)) { pc = nextPosId++; posMap[kc] = pc; }
+                    if (pa == pb || pb == pc || pc == pa)
+                        continue;
+
+                    // Cyclic rotation so the smallest welded position id is first (preserves orientation).
+                    int x = pa, y = pb, z = pc;
+                    if (pb < pa && pb < pc) { x = pb; y = pc; z = pa; }
+                    else if (pc < pa && pc < pb) { x = pc; y = pa; z = pb; }
+
+                    int sign;
+                    OrientedTriKey key;
+                    if (y < z) { key = new OrientedTriKey(x, y, z); sign = +1; }
+                    else { key = new OrientedTriKey(x, z, y); sign = -1; }
+
+                    entries.Add((key, sign, va, vb, vc));
+                    balance.TryGetValue(key, out int cur);
+                    balance[key] = cur + sign;
+                }
+            }
+
+            Collect(meshA);
+            Collect(meshB);
+
+            var outMesh = new DMesh3();
+            int kept = 0;
+            for (int i = 0; i < entries.Count; ++i) {
+                var e = entries[i];
+                if (!balance.TryGetValue(e.key, out int bal) || bal == 0)
+                    continue;
+                if ((bal > 0 && e.sign > 0) || (bal < 0 && e.sign < 0)) {
+                    int ia = outMesh.AppendVertex(e.va);
+                    int ib = outMesh.AppendVertex(e.vb);
+                    int ic = outMesh.AppendVertex(e.vc);
+                    outMesh.AppendTriangle(ia, ib, ic);
+                    balance[e.key] = bal - e.sign;
+                    kept++;
+                }
+            }
+            cancelledPairs = (entries.Count - kept) / 2;
+            return outMesh;
         }
 
         // ---- The convex Inward inset (#1806) ----
@@ -1407,6 +1684,69 @@ namespace gs
                 return false;
             return SolidBooleanPipeline.CrossingTrianglesOfAll(mesh).Count == 0;
         }
+
+        // d / the input's diagonal in the work frame (the same ratio as in the world), set before the booleans, for the refusal message; NaN before it
+        double offsetRatio = double.NaN;
+
+        // The final check's reason, with the cause when the offset is small (#2145): below 1e-4 of the diagonal the rounding keeps triangles down to
+        // c d^2 (rounding_degenerate_area), and what the coplanar cleanup cannot merge is refused here: the slivers of an acute part's offset, or of a
+        // rotated input whose faces are planar only up to rounding, or a small closed component that the fallback's repair kept.
+        string with_small_offset_cause(string reason)
+        {
+            if (reason != "degenerate triangles" || !(offsetRatio < SmallOffsetLimit))
+                return reason;
+            string ratio = offsetRatio.ToString("G3", System.Globalization.CultureInfo.InvariantCulture);
+            if (!SimplifyFlatRegions)
+                return reason + " (the offset distance is " + ratio + " of the diagonal; with SimplifyFlatRegions = false a small offset keeps its strips of width d,"
+                    + " which can be below the degenerate area of 1e-12 diagonal^2; see the limits in the offsets guide, #2145)";
+            return reason + " (the offset distance is " + ratio + " of the diagonal; at such a small distance the likely cause is the offset of an acute part,"
+                + " or of faces that are planar only up to rounding as in a rotated input, which keeps slivers below the degenerate area of 1e-12 diagonal^2,"
+                + " or a small closed component of the result; see the limits in the offsets guide, #2145)";
+        }
+
+        /// <summary>
+        /// The area below which the rounding repair of the offset's exact booleans calls a triangle degenerate, relative to the squared diagonal
+        /// (<see cref="ExactMeshBoolean.RoundingDegenerateArea"/>): min(1e-12, c (d/diag)^2) with c = <see cref="SmallOffsetDegenerateAreaFactor"/> (#2145).
+        /// </summary>
+        /// <remarks>
+        /// The exact union of a small offset holds strips of width d and corner triangles of size d x d. Below d of about 1.4e-6 diag their area falls under the
+        /// repair's default 1e-12 diag^2, and the repair collapses them as degenerate. That destroys the offset geometry, so a box refused every d below
+        /// about 1.8e-6 diag. Scaling the threshold with d^2 keeps every triangle with an area of at least c d^2 out of the repair: a d x d corner has
+        /// d^2/2, four decades above it.
+        /// After the boolean, the coplanar cleanup (<see cref="SimplifyFlatRegions"/>, #2080 and #2178) merges the strips into their neighbouring faces. The final check
+        /// (<see cref="MeshRobustRepair.NotCleanReason"/>) keeps its 1e-12, so a result is never called clean with a triangle that check rejects. An
+        /// acute part, whose offset has slivers of a width far below d that the cleanup cannot merge, is still refused there, with the cause in
+        /// <see cref="Error"/>.
+        /// It is used only as a fallback (Compute): the booleans run with the default 1e-12 first, and only when one of them refuses with
+        /// RoundingNotClean at d below SmallOffsetLimit = 1e-4 of the input's diagonal, Compute runs once more with this value. So every result the default run gives is unchanged, bit for bit; only those refusals
+        /// change (the lowered value alone fragments some results that the default run gives cleanly, and the cleanup then reverts: a box with a
+        /// separate tiny box at d = 1e-5 diag gave 138 + 134 triangles instead of 12 + 12).
+        /// The min() keeps the default for every d above 1e-4 diag (1e-4 (d/diag)^2 >= 1e-12).
+        /// Below it the repair's other area guards scale with the same value (MeshRoundingRepair: tiny components below 1e4 DegenerateArea diag^2 are
+        /// removed), so a small closed component of the exact result that the repair removed before is kept, and is then judged by the final check.
+        /// It does not change whether ExactMeshBoolean takes an input as thin or tiny (KeepWhenEmptied, judged at 1e-12).
+        /// c = 1e-4 was measured on a box, a needle tet, a sliver tet, a five-pointed star prism and a thin one.
+        /// With 1e-2 the repair still collapses the acute parts' corner triangles, so they keep the old limits: the star is refused in the boolean
+        /// below 1.8e-5 of its diagonal, against 5.6e-6 with 1e-4. 1e-6 gives the same limits as 1e-4, except on the sliver tet (1e-6 against 1.8e-5).
+        /// Limits with 1e-4, in d / diagonal, the same at the origin and at UTM coordinates:
+        /// - box: 1e-9, or the world floor of 1024 ulp;
+        /// - needle: 3.2e-6;
+        /// - star: 5.6e-6;
+        /// - thin star: 1.8e-5 (1e-5 at UTM).
+        /// </remarks>
+        internal static double rounding_degenerate_area(double dWork, double diagWork)
+        {
+            if (!(diagWork > 0) || !MathUtil.IsFinite(diagWork))
+                return CleanDegenerateArea;
+            double r = dWork / diagWork;
+            return Math.Min(CleanDegenerateArea, SmallOffsetDegenerateAreaFactor * r * r);
+        }
+
+        /// <summary> The degenerate area of <see cref="MeshRobustRepair.NotCleanReason"/> and the default of <see cref="MeshRoundingRepair.DegenerateArea"/>. </summary>
+        const double CleanDegenerateArea = 1e-12;
+
+        /// <summary> The factor c of <see cref="rounding_degenerate_area"/> (#2145). </summary>
+        internal const double SmallOffsetDegenerateAreaFactor = 1e-4;
 
         static double safe_diag(AxisAlignedBox3d b)
         {
@@ -2293,11 +2633,23 @@ namespace gs
             }
         }
 
-        static bool append_prism(DMesh3 dst, Vector3d a0, Vector3d b0, Vector3d c0,
-            Vector3d a1, Vector3d b1, Vector3d c1, int idA, int idB, int idC)
+        static bool is_strictly_positive_polyhedron(DMesh3 dst, int firstTriId, Vector3d interiorPoint)
+        {
+            for (int tid = firstTriId; tid < dst.MaxTriangleID; ++tid) {
+                if (!dst.IsTriangle(tid)) continue;
+                Index3i t = dst.GetTriangle(tid);
+                if (ExactPredicates.Orient3d(dst.GetVertex(t.a), dst.GetVertex(t.b), dst.GetVertex(t.c), interiorPoint) >= 0)
+                    return false;
+            }
+            return true;
+        }
+
+        internal static bool append_prism(DMesh3 dst, Vector3d a0, Vector3d b0, Vector3d c0,
+            Vector3d a1, Vector3d b1, Vector3d c1, int idA, int idB, int idC, ref bool nonPositivePolyhedron)
         {
             if (ExactPredicates.Orient3d(a0, b0, c0, a1) <= 0)
                 return false;
+            int firstTri = dst.MaxTriangleID;
             int ia0 = dst.AppendVertex(a0), ib0 = dst.AppendVertex(b0), ic0 = dst.AppendVertex(c0);
             int ia1 = dst.AppendVertex(a1), ib1 = dst.AppendVertex(b1), ic1 = dst.AppendVertex(c1);
             dst.AppendTriangle(ia0, ic0, ib0);
@@ -2305,6 +2657,9 @@ namespace gs
             append_canonical_quad(dst, ia0, ib0, ib1, ia1, idA, idB);
             append_canonical_quad(dst, ib0, ic0, ic1, ib1, idB, idC);
             append_canonical_quad(dst, ic0, ia0, ia1, ic1, idC, idA);
+            Vector3d mid = (a0 + b0 + c0 + a1 + b1 + c1) * (1.0 / 6.0);
+            if (!is_strictly_positive_polyhedron(dst, firstTri, mid))
+                nonPositivePolyhedron = true;
             return true;
         }
 
@@ -2314,10 +2669,10 @@ namespace gs
         /// canonical diagonals; when an asymmetric endpoint face plane would be protruded by the miter (e.g. a hip
         /// roof ridge meeting a shallower hip face), the wedge is clipped cleanly against the violating endpoint plane(s).
         /// </summary>
-        static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
+        internal static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
             Vector3d n1, Vector3d n2, double d, double miterLimit, bool isNegSide, int refTriA, int refTriB,
             List<List<int>>[] vertUmbrellas, Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
-            out (Vector3d n, double rhs)? bevelPlane)
+            out (Vector3d n, double rhs)? bevelPlane, ref bool nonPositivePolyhedron)
         {
             bevelPlane = null;
 
@@ -2426,14 +2781,19 @@ namespace gs
                     if (!poly.Clip(clipPlanes[i].n, clipPlanes[i].origin, clipPlanes[i].offset, clipEps))
                         return false;
                 }
-                return poly.EmitScaled(dst, Vector3d.Zero, 1.0, minVol6: 1e-12 * d * d * d);
+                return poly.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d);
             }
 
+            int firstTri = dst.MaxTriangleID;
             var va = new int[k];
             var vb = new int[k];
+            Vector3d vSum = Vector3d.Zero;
             for (int i = 0; i < k; ++i) {
-                va[i] = dst.AppendVertex(pa + profile[i]);
-                vb[i] = dst.AppendVertex(pb + profile[i]);
+                Vector3d pA = pa + profile[i];
+                Vector3d pB = pb + profile[i];
+                va[i] = dst.AppendVertex(pA);
+                vb[i] = dst.AppendVertex(pB);
+                vSum += pA + pB;
             }
 
             // End caps at pa (outward -edgeDir) and pb (outward +edgeDir)
@@ -2456,6 +2816,9 @@ namespace gs
                     append_canonical_quad(dst, vb[i], va[i], va[j], vb[j], idB, idA);
                 }
             }
+            Vector3d mid = vSum / (2.0 * k);
+            if (!is_strictly_positive_polyhedron(dst, firstTri, mid))
+                nonPositivePolyhedron = true;
             return true;
         }
 
@@ -2522,7 +2885,7 @@ namespace gs
         static bool emit_vertex_corner_clipped(DMesh3 dst, int v, List<int> umbrella, HashSet<int> umbSet,
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
-            double d, double miterLimit)
+            double d, double miterLimit, ref bool nonPositivePolyhedron)
         {
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
             var normals = new List<Vector3d>(umbrella.Count);
@@ -2747,7 +3110,7 @@ namespace gs
                 }
             }
 
-            return poly.EmitScaled(dst, vPos, d);
+            return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron);
         }
 
         static void add_unique_dir(List<Vector3d> dirs, Vector3d u)
@@ -2839,7 +3202,7 @@ namespace gs
         /// face chains exact unmatched reversed half-edges, and EmitScaled verifies exact closed edge balance
         /// before appending to dst.
         /// </summary>
-        sealed class ConvexPolyhedron
+        internal sealed class ConvexPolyhedron
         {
             public readonly List<Vector3d> Verts;
             public List<List<int>> Faces;
@@ -3101,6 +3464,12 @@ namespace gs
 
             public bool EmitScaled(DMesh3 dst, Vector3d origin, double scale, double minVol6 = 1e-12)
             {
+                bool ignored = false;
+                return EmitScaled(dst, origin, scale, ref ignored, minVol6);
+            }
+
+            public bool EmitScaled(DMesh3 dst, Vector3d origin, double scale, ref bool nonPositivePolyhedron, double minVol6 = 1e-12)
+            {
                 if (Faces.Count < 4)
                     return false;
 
@@ -3130,6 +3499,7 @@ namespace gs
                 if (!(vol6 > minVol6))
                     return false;
 
+                int firstTri = dst.MaxTriangleID;
                 var vmap = new int[Verts.Count];
                 for (int i = 0; i < vmap.Length; ++i) vmap[i] = -1;
                 for (int fi = 0; fi < Faces.Count; ++fi) {
@@ -3141,6 +3511,16 @@ namespace gs
                         dst.AppendTriangle(v0, v1, v2);
                     }
                 }
+                Vector3d vSum = Vector3d.Zero;
+                int usedVerts = 0;
+                for (int i = 0; i < vmap.Length; ++i) {
+                    if (vmap[i] >= 0) {
+                        vSum += dst.GetVertex(vmap[i]);
+                        usedVerts++;
+                    }
+                }
+                if (usedVerts < 4 || !is_strictly_positive_polyhedron(dst, firstTri, vSum / usedVerts))
+                    nonPositivePolyhedron = true;
                 return true;
             }
 

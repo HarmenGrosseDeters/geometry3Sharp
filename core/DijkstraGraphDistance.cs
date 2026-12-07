@@ -255,10 +255,12 @@ namespace g3
         protected void ComputeToMaxDistance_Sparse(float fMaxDistance)
         {
             while (SparseQueue.Count > 0) {
-                GraphNode g = SparseQueue.Dequeue();
-                max_value = Math.Max(g.priority, max_value);
+                // look at the first node before taking it: a node beyond the limit stays queued, so a later
+                // call with a larger limit continues (as the dense version)
+                max_value = Math.Max(SparseQueue.FirstPriority, max_value);
                 if (max_value > fMaxDistance)
                     return;
+                GraphNode g = SparseQueue.Dequeue();
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
@@ -304,10 +306,12 @@ namespace g3
         protected void ComputeToNode_Sparse(int node_id, float fMaxDistance)
         {
             while (SparseQueue.Count > 0) {
-                GraphNode g = SparseQueue.Dequeue();
-                max_value = Math.Max(g.priority, max_value);
+                // look at the first node before taking it: a node beyond the limit stays queued, so a later
+                // call with a larger limit continues (as the dense version)
+                max_value = Math.Max(SparseQueue.FirstPriority, max_value);
                 if (max_value > fMaxDistance)
                     return;
+                GraphNode g = SparseQueue.Dequeue();
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
@@ -359,10 +363,10 @@ namespace g3
         protected int ComputeToNode_Sparse(Func<int, bool> terminatingNodeF, float fMaxDistance)
         {
             while (SparseQueue.Count > 0) {
-                GraphNode g = SparseQueue.Dequeue();
-                max_value = Math.Max(g.priority, max_value);
+                max_value = Math.Max(SparseQueue.FirstPriority, max_value);
                 if (max_value > fMaxDistance)
                     return -1;
+                GraphNode g = SparseQueue.Dequeue();
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
@@ -414,7 +418,7 @@ namespace g3
         {
             if (SparseNodes != null) {
                 GraphNode g = SparseNodes[id];
-                if (g == null)
+                if (g == null || g.frozen == false)
                     return InvalidValue;
                 return g.priority;
             } else {
@@ -444,8 +448,8 @@ namespace g3
         public bool GetPathToSeed(int fromv, List<int> path)
         {
             if ( SparseNodes != null ) {
-                GraphNode g = get_node(fromv);
-                if (g.frozen == false)
+                GraphNode g = SparseNodes[fromv];     // not get_node(): asking must not create the node
+                if (g == null || g.frozen == false)
                     return false;
                 path.Add(fromv);
                 while (g.parent != null) {

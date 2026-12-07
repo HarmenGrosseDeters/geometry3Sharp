@@ -6,9 +6,9 @@
     ],
     "target-framework": "net10.0",
     "mutate": [
-      "**/mesh_ops/ExactMeshPartition.cs{183663..1000000}"
+      "**/mesh_ops/ExactMeshPartition.cs{205140..1000000}"
     ],
-    "test-case-filter": "FullyQualifiedName~ExactMeshPartitionTests",
+    "test-case-filter": "FullyQualifiedName~ExactMeshPartitionTests|FullyQualifiedName~ExactMeshPartitionRoundingPinchTests|FullyQualifiedName~ExactMeshPartitionRoundingPinchCriterionTests",
     "ignore-methods": [
       "*PredicateStats.*"
     ],

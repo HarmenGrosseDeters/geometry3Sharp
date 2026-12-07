@@ -9,7 +9,8 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// PolyhedralGeodesicDistance at WindowLimit (#1966, GEODESICS.md A.11): the run keeps the distances that are final, NaN elsewhere.
     /// A kept value has the two-sided guarantee of an Ok run; on the tested families it is the complete run's value bit for bit.
-    /// Only the public API here, so the tests also run against the base library (where WindowLimit gives NaN arrays and they fail).
+    /// Only the public API here, except ChordRule = false in the minimal inputs of the keep test's terms, which the chord rule (#2208) would
+    /// otherwise keep at their (right) straight distance.
     /// </summary>
     public class PolyhedralGeodesicWindowLimitTests
     {
@@ -34,8 +35,10 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Families() => new[] { "plane", "saddle", "terrain" }.Select(f => new object[] { f });
 
-        // every kept value is the complete run's value, bit for bit, with its source; most of the vertices a budget reaches are kept
-        // (measured: 75 to 96 % of the reached vertices at 10 to 90 % of the complete run's windows)
+        // every kept value is the complete run's value with its source, bit for bit where the keep test keeps it; the chord rule (#2208) keeps
+        // values at most cEps = 16 Eps (extent 1) above the straight distance, which the complete run can lower by a few ulps (measured up to
+        // 2.8e-16 on the plane, 5.6e-17 on the saddle). Most of the vertices a budget reaches are kept (measured: 75 to 96 % of the reached
+        // vertices by the keep test at 10 to 90 % of the complete run's windows, all of them on the plane with the chord rule)
         [Theory]
         [MemberData(nameof(Families))]
         public void WindowLimit_KeepsTheCompleteRunsValues(string family)
@@ -51,7 +54,7 @@ namespace geometry3Sharp.Tests
                 foreach (int v in m.VertexIndices()) {
                     if (double.IsNaN(g.Distance[v])) { Assert.Equal(-1, g.NearestSource[v]); continue; }
                     ++kept;
-                    Assert.Equal(full.Distance[v], g.Distance[v]);
+                    Assert.InRange(g.Distance[v] - full.Distance[v], 0.0, 16 * 1.1102230246251565E-16);
                     Assert.Equal(full.NearestSource[v], g.NearestSource[v]);
                 }
                 // a larger budget keeps at least as much here, and even 10 % keeps the source's neighbourhood
@@ -154,7 +157,7 @@ namespace geometry3Sharp.Tests
             double h = 0.5000000000002474;
             DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0, 0.5 }, new[] { 0.2, 0.6 }, new[] { -0.2, 0.9 }, new[] { 0.0, 1 }, new[] { h, -0.1 }, new[] { h, 0.1 }, new[] { 1.0, 0 } },
                 new[] { new[] { 0, 2, 1 }, new[] { 1, 2, 3 }, new[] { 2, 4, 3 }, new[] { 0, 6, 2 }, new[] { 0, 5, 6 }, new[] { 5, 7, 6 } });
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3 };
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
             Assert.Equal(0.0, g.Distance[0]);
             Assert.True(double.IsNaN(g.Distance[1]), $"vertex 1 kept: {g.Distance[1]:R}");
@@ -169,7 +172,7 @@ namespace geometry3Sharp.Tests
                 new[] { -0.08955334711713808, 0 }, new[] { -0.5, -0.5 } },
                 new[] { new[] { 0, 1, 2 }, new[] { 1, 3, 2 }, new[] { 0, 2, 5 }, new[] { 0, 5, 4 }, new[] { 5, 6, 4 }, new[] { 0, 4, 7 }, new[] { 0, 7, 8 } });
             var full = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { 0, 3 }));
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 4 };
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 4, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0, 3 }));
             Assert.Equal(full.Distance[1], g.Distance[1]);
             Assert.True(double.IsNaN(g.Distance[7]), $"vertex 7 kept: {g.Distance[7]:R}");
@@ -183,7 +186,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Mesh(new[] { new[] { 0.0, 0 }, new[] { 0.1, -0.1 }, new[] { 0.2, -0.1 }, new[] { 0.1 + 1e-6, -0.1 - 1e-7 }, new[] { 0.5, 0.2 }, new[] { 0.5, -0.05 }, new[] { 1.0, 0 },
                 new[] { -1.0049872621133704E-06, 0 }, new[] { -0.5, -0.5 } },
                 new[] { new[] { 0, 1, 2 }, new[] { 1, 3, 2 }, new[] { 0, 2, 5 }, new[] { 0, 5, 4 }, new[] { 5, 6, 4 }, new[] { 0, 4, 7 }, new[] { 0, 7, 8 } });
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3 };
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 3, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0, 3 }));
             Assert.Equal(0.0, g.Distance[0]);
             Assert.True(double.IsNaN(g.Distance[7]), $"vertex 7 kept: {g.Distance[7]:R}");
@@ -197,7 +200,7 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3(Family("saddle"));
             int s2 = m.AppendVertex(new Vector3d(0.3, 0.3, 0.01)), p = m.AppendVertex(new Vector3d(0.3 + 0.09014599514738583, 0.3, 0.01)), q = m.AppendVertex(new Vector3d(0.3, 0.95, 0.01));
             Assert.True(m.AppendTriangle(s2, p, q) >= 0);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 351 };
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 351, ChordRule = false };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { Centre, s2 }));
             Assert.Equal(0.0, g.Distance[s2]);
             Assert.True(double.IsNaN(g.Distance[p]), $"vertex {p} kept: {g.Distance[p]:R}");
@@ -221,7 +224,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 0.0, 0, 0 }, src.Select(s => g.Distance[s]));
         }
 
-        // the thin strips (#2208): WindowLimit keeps almost nothing there (xi grows to the strip's length), and what it keeps is right
+        // the thin strips (#2208): the keep test holds almost nowhere there (xi grows to the strip's length); the chord rule keeps the reached
+        // vertices (PolyhedralGeodesicChordKeepTests), and what is kept is right
         [Fact]
         public void ThinStrips_KeptValuesAreTheStraightDistance()
         {
