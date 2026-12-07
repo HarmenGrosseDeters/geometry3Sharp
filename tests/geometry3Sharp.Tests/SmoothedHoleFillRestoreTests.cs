@@ -114,5 +114,323 @@ namespace geometry3Sharp.Tests
             Assert.Equal(b, a);
             Assert.True(loop.CheckValidity(FailMode.ReturnOnly));
         }
+
+        static void AssertAllVerticesFinite(DMesh3 m)
+        {
+            foreach (int v in m.VertexIndices())
+                Assert.True(m.GetVertex(v).IsFinite, $"vertex {v} is not finite");
+        }
+
+        [Fact]
+        public void Unconstrained_OpenCylinder_AllLoopsFromSnapshot_ReturnsFalseWithoutThrowing()
+        {
+            // #2197: open cylinder (both ends open). Filling loop 0 unconstrained remeshes across the 1-ring wall
+            // and invalidates loop 1; Apply() on loop 1 previously threw NullReferenceException in RegionSnapshot.Restore.
+            var gen = new OpenCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 2, Slices = 24, NoSharedVertices = false };
+            gen.Generate();
+            DMesh3 m = gen.MakeDMesh();
+            var loops = new MeshBoundaryLoops(m, true);
+            Assert.Equal(2, loops.Count);
+
+            var f0 = new SmoothedHoleFill(m, loops[0]) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.5 };
+            Assert.True(f0.Apply());
+            var snapshotBeforeSecond = new DMesh3(m);
+
+            var f1 = new SmoothedHoleFill(m, loops[1]) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.5 };
+            Assert.False(f1.Apply());
+            Assert.False(f1.RestoreIncomplete);
+            Assert.Empty(f1.FillTriangles);
+            Assert.Empty(f1.FillVertices);
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            AssertAllVerticesFinite(m);
+            Assert.Equal("", Invariance.Difference(snapshotBeforeSecond, m));
+        }
+
+        [Fact]
+        public void Unconstrained_CappedCylinderWithHolesAtUtm_AllLoopsFromSnapshot_DoesNotThrow()
+        {
+            // #2197: capped cylinder (24 slices, seed 1) with holes translated to UTM coordinates (5712043.5).
+            var gen = new CappedCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 2, Slices = 24, NoSharedVertices = false };
+            gen.Generate();
+            DMesh3 m = gen.MakeDMesh();
+            var rnd = new Random(1);
+            for (int h = 0; h < 3; ++h) {
+                var tids = m.TriangleIndices().ToList();
+                int s0 = tids[rnd.Next(tids.Count)];
+                var sel = new MeshFaceSelection(m);
+                sel.Select(s0);
+                sel.ExpandToOneRingNeighbours(1);
+                foreach (int t in sel.ToArray().Take(4))
+                    if (m.IsTriangle(t)) m.RemoveTriangle(t, true, false);
+            }
+            MeshTransforms.Translate(m, new Vector3d(632117.25, 5712043.5, 113.75));
+            var loops = new MeshBoundaryLoops(m, true);
+            Assert.True(loops.Count >= 2);
+
+            int failedCount = 0;
+            foreach (EdgeLoop loop in loops) {
+                var before = new DMesh3(m);
+                var fill = new SmoothedHoleFill(m, loop) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.25 };
+                bool ok = fill.Apply();
+                Assert.NotNull(fill.FillTriangles);
+                Assert.NotNull(fill.FillVertices);
+                if (!ok) {
+                    ++failedCount;
+                    Assert.False(fill.RestoreIncomplete);
+                    Assert.Empty(fill.FillTriangles);
+                    Assert.Empty(fill.FillVertices);
+                    Assert.Equal("", Invariance.Difference(before, m));
+                }
+            }
+            Assert.True(failedCount >= 1);
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+            AssertAllVerticesFinite(m);
+        }
+
+        [Fact]
+        public void Unconstrained_OffsetDistanceFailedSoundness_RestoresMeshWithoutLeavingJoinTriangles()
+        {
+            // Kills omitting activeSnapshot.AddOurs(extrude.JoinTriangles) when OffsetDistance > 0:
+            // without it, Ensure() snapshots JoinTriangles as original input and Restore() re-inserts them.
+            DMesh3 m = Build("sphere");
+            EdgeLoop loop = new MeshBoundaryLoops(m, true).Loops.OrderByDescending(l => l.VertexCount).First();
+            Stray(m, loop, 0.25);
+            loop = new MeshBoundaryLoops(m, true).Loops.OrderByDescending(l => l.VertexCount).First();
+            var before = new DMesh3(m);
+
+            var fill = new SmoothedHoleFill(m, loop) {
+                ConstrainToHoleInterior = false,
+                TargetEdgeLength = 0.2,
+                OffsetDistance = 0.2,
+                OffsetDirection = -Vector3d.AxisZ
+            };
+            Assert.False(fill.Apply());
+            Assert.False(fill.RestoreIncomplete);
+            Assert.Empty(fill.FillTriangles);
+            Assert.Empty(fill.FillVertices);
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal(before.VertexCount, m.VertexCount);
+            Assert.Equal(before.TriangleCount, m.TriangleCount);
+            foreach (int v in before.VertexIndices()) {
+                Assert.True(m.IsVertex(v), "vertex " + v);
+                Assert.True(m.GetVertex(v) == before.GetVertex(v), "position " + v);
+                Assert.True(m.GetVertexNormal(v) == before.GetVertexNormal(v), "normal " + v);
+                Assert.True(m.GetVertexColor(v) == before.GetVertexColor(v), "colour " + v);
+                Assert.True(m.GetVertexUV(v) == before.GetVertexUV(v), "uv " + v);
+            }
+            foreach (int t in before.TriangleIndices()) {
+                Assert.True(m.IsTriangle(t) && m.GetTriangle(t) == before.GetTriangle(t), "triangle " + t);
+                Assert.Equal(before.GetTriangleGroup(t), m.GetTriangleGroup(t));
+            }
+        }
+
+        [Fact]
+        public void Unconstrained_AlreadyFilledOrShortLoop_ReturnsFalseAndLeavesMeshUnchanged()
+        {
+            // Direct single-call triggers of fill_result == 0 in unconstrained mode (FillTriangles was null -> NRE).
+            DMesh3 m = Build("sphere");
+            EdgeLoop loop = new MeshBoundaryLoops(m).Loops[0];
+            // Fill the hole first so passing the same loop again causes SimpleHoleFiller.Fill() to return false.
+            Assert.True(new SimpleHoleFiller(m, loop).Fill());
+            var before = new DMesh3(m);
+
+            var fill = new SmoothedHoleFill(m, loop) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
+            Assert.False(fill.Apply());
+            Assert.False(fill.RestoreIncomplete);
+            Assert.Empty(fill.FillTriangles);
+            Assert.Empty(fill.FillVertices);
+            Assert.Equal("", Invariance.Difference(before, m));
+
+            // Loop with fewer than 3 vertices (< 3 causes SimpleHoleFiller.Fill() to return false).
+            var shortLoop = new EdgeLoop(m, new[] { loop.Vertices[0], loop.Vertices[1] }, new[] { loop.Edges[0] }, false);
+            var fillShort = new SmoothedHoleFill(m, shortLoop) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
+            Assert.False(fillShort.Apply());
+            Assert.Empty(fillShort.FillTriangles);
+            Assert.Empty(fillShort.FillVertices);
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        [Fact]
+        public void Unconstrained_ReuseAfterSuccessfulFill_FailedSecondCallDoesNotDeleteFirstFill()
+        {
+            // Kills dropping the FillTriangles reset before fill_once: if FillTriangles retains Call 1's IDs,
+            // Call 2's snapshot.Restore(useLoop, FillTriangles) adds Call 1's triangles to `fill` and deletes them.
+            var g = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 14 }; g.Generate();
+            DMesh3 m = g.MakeDMesh();
+            Hole(m, new Vector3d(0, 0, 1), 0.25);
+            Hole(m, new Vector3d(0, 0, -1), 0.25);
+            var loops = new MeshBoundaryLoops(m, true);
+            Assert.Equal(2, loops.Count);
+
+            var fill = new SmoothedHoleFill(m, loops[0]) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
+            Assert.True(fill.Apply());
+            int[] firstFillTris = fill.FillTriangles.ToArray();
+            Assert.NotEmpty(firstFillTris);
+            var afterFirst = new DMesh3(m);
+
+            // Second call on the same instance using the already-filled loop 0 fails in SimpleHoleFiller (fill_result == 0).
+            fill.FillLoop = loops[0];
+            Assert.False(fill.Apply());
+            Assert.Empty(fill.FillTriangles);
+            Assert.Empty(fill.FillVertices);
+            Assert.Equal("", Invariance.Difference(afterFirst, m));
+            Assert.All(firstFillTris, tid => Assert.True(m.IsTriangle(tid)));
+        }
+
+        [Fact]
+        public void Constrained_StaleLoopWithDeletedVertices_ReturnsFalseWithoutThrowing()
+        {
+            var g = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 25 }; g.Generate();
+            DMesh3 m = g.MakeDMesh();
+            Vector3d pole = m.GetVertex(m.MaxVertexID - 1);
+            Hole(m, pole, 0.25);
+            m.EnableVertexNormals(Vector3f.AxisZ);
+            EdgeLoop loop = new MeshBoundaryLoops(m, true)[0];
+            // Delete triangles around the first loop vertex so both that vertex and its incident loop edges are removed.
+            int victimV = loop.Vertices[0];
+            foreach (int t in m.VtxTrianglesItr(victimV).ToArray())
+                m.RemoveTriangle(t, true, false);
+            Assert.False(m.IsVertex(victimV));
+            var before = new DMesh3(m);
+            int tsBefore = m.ShapeTimestamp;
+
+            var fill = new SmoothedHoleFill(m, loop) { ConstrainToHoleInterior = true, TargetEdgeLength = 0.2 };
+            Assert.False(fill.Apply());
+            Assert.Empty(fill.FillTriangles);
+            Assert.Empty(fill.FillVertices);
+            Assert.Equal(tsBefore, m.ShapeTimestamp);
+            Assert.Equal("", Invariance.Difference(before, m));
+
+            // Keep only a small opposite cap and copy-compact so stale loop vertex/edge IDs exceed DVector's 2048-element block 0:
+            // kills dropping IsVertex in save_normals_near (M5), IsEdge in mean_boundary_edge (M6), and IsVertex in Restore's loop-edge rebuild (M4).
+            foreach (int t in m.TriangleIndices().ToArray())
+                if (m.GetTriCentroid(t).Distance(pole) < 1.85)
+                    m.RemoveTriangle(t, true, false);
+            DMesh3 compacted = new DMesh3(m, true);
+            int startIdx = Array.FindIndex(loop.Vertices, (v) => v >= 2048);
+            int[] rotatedVerts = loop.Vertices.Skip(startIdx).Concat(loop.Vertices.Take(startIdx)).ToArray();
+            EdgeLoop staleOnCompacted = new EdgeLoop(compacted, rotatedVerts, loop.Edges, false);
+            Assert.True(staleOnCompacted.Vertices[0] >= 2048 && staleOnCompacted.Vertices[1] >= 2048);
+            Assert.Contains(staleOnCompacted.Edges, e => e >= 2048 && !compacted.IsEdge(e));
+            var beforeCompact = new DMesh3(compacted);
+            int tsCompact = compacted.ShapeTimestamp;
+
+            var fillConstrainedCompact = new SmoothedHoleFill(compacted, staleOnCompacted) { ConstrainToHoleInterior = true, TargetEdgeLength = 0.2 };
+            Assert.False(fillConstrainedCompact.Apply());
+            Assert.Empty(fillConstrainedCompact.FillTriangles);
+            Assert.Empty(fillConstrainedCompact.FillVertices);
+            Assert.Equal(tsCompact, compacted.ShapeTimestamp);
+            Assert.Equal("", Invariance.Difference(beforeCompact, compacted));
+
+            var fillUnconstrainedCompact = new SmoothedHoleFill(compacted, staleOnCompacted) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
+            Assert.False(fillUnconstrainedCompact.Apply());
+            Assert.False(fillUnconstrainedCompact.RestoreIncomplete);
+            Assert.Empty(fillUnconstrainedCompact.FillTriangles);
+            Assert.Empty(fillUnconstrainedCompact.FillVertices);
+            Assert.Equal(tsCompact, compacted.ShapeTimestamp);
+            Assert.Equal("", Invariance.Difference(beforeCompact, compacted));
+        }
+
+        [Fact]
+        public void Constrained_ZeroSmoothIterations_PopulatesFillTrianglesAndChecksSoundness()
+        {
+            DMesh3 m = Build("sphere");
+            EdgeLoop loop = new MeshBoundaryLoops(m, true)[0];
+            var fill = new SmoothedHoleFill(m, loop) {
+                ConstrainToHoleInterior = true,
+                SmoothSolveIterations = 0,
+                TargetEdgeLength = 0.2
+            };
+            Assert.True(fill.Apply());
+            Assert.NotEmpty(fill.FillTriangles);
+            Assert.True(m.IsClosed());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            AssertAllVerticesFinite(m);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Constrained_ZeroSmoothIterations_SimilarityAll_BitExactOnPowerOfTwo_AndFailedReapplySafe(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var g = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 12 }; g.Generate();
+            DMesh3 baseMesh = Hole(g.MakeDMesh(), new Vector3d(0, 0, 1), 0.3);
+            double baseLen = 0.2;
+
+            DMesh3 refMesh = new DMesh3(baseMesh);
+            var refFill = new SmoothedHoleFill(refMesh, new MeshBoundaryLoops(refMesh, true)[0]) {
+                ConstrainToHoleInterior = true,
+                SmoothSolveIterations = 0,
+                TargetEdgeLength = baseLen
+            };
+            Assert.True(refFill.Apply());
+            Assert.NotEmpty(refFill.FillTriangles);
+            Assert.True(refMesh.IsClosed());
+
+            DMesh3 m = Invariance.Transformed(baseMesh, s);
+            EdgeLoop loop = new MeshBoundaryLoops(m, true)[0];
+            var fill = new SmoothedHoleFill(m, loop) {
+                ConstrainToHoleInterior = true,
+                SmoothSolveIterations = 0,
+                TargetEdgeLength = s.ApplyLength(baseLen)
+            };
+            Assert.True(fill.Apply());
+            Assert.NotEmpty(fill.FillTriangles);
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(m.IsClosed());
+            AssertAllVerticesFinite(m);
+
+            if (s.IsExact) {
+                DMesh3 back = Invariance.MappedBack(m, s);
+                Assert.Equal("", Invariance.Difference(refMesh, back));
+            }
+
+            // Re-applying on the now-closed loop returns false cleanly and leaves the mesh untouched.
+            var afterSuccess = new DMesh3(m);
+            Assert.False(fill.Apply());
+            Assert.Empty(fill.FillTriangles);
+            Assert.Empty(fill.FillVertices);
+            Assert.Equal("", Invariance.Difference(afterSuccess, m));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Unconstrained_SimilarityAll_BitExactOnPowerOfTwoScales_AndFailedCallSafeInEveryFrame(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var g = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 12 }; g.Generate();
+            DMesh3 baseMesh = Hole(g.MakeDMesh(), new Vector3d(0, 0, 1), 0.3);
+            double baseLen = 0.2;
+
+            DMesh3 refMesh = new DMesh3(baseMesh);
+            var refFill = new SmoothedHoleFill(refMesh, new MeshBoundaryLoops(refMesh, true)[0]) {
+                ConstrainToHoleInterior = false,
+                TargetEdgeLength = baseLen
+            };
+            Assert.True(refFill.Apply());
+            Assert.True(refMesh.IsClosed());
+
+            DMesh3 m = Invariance.Transformed(baseMesh, s);
+            EdgeLoop loop = new MeshBoundaryLoops(m, true)[0];
+            var fill = new SmoothedHoleFill(m, loop) {
+                ConstrainToHoleInterior = false,
+                TargetEdgeLength = s.ApplyLength(baseLen)
+            };
+            Assert.True(fill.Apply());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(m.IsClosed());
+            AssertAllVerticesFinite(m);
+
+            if (s.IsExact) {
+                DMesh3 back = Invariance.MappedBack(m, s);
+                Assert.Equal("", Invariance.Difference(refMesh, back));
+            }
+
+            // Re-applying with the now-filled loop returns false without throwing and leaves the closed mesh untouched.
+            var afterSuccess = new DMesh3(m);
+            Assert.False(fill.Apply());
+            Assert.Empty(fill.FillTriangles);
+            Assert.Equal("", Invariance.Difference(afterSuccess, m));
+        }
     }
 }
