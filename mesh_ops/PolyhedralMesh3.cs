@@ -286,9 +286,9 @@ namespace g3
             long bz = ExactPoint3.BitLength(NZ);
             long maxB = bx > by ? (bx > bz ? bx : bz) : (by > bz ? by : bz);
             int shift = maxB > 500 ? (int)(maxB - 500) : 0;
-            double dx = shift > 0 ? (double)(NX >> shift) : (double)NX;
-            double dy = shift > 0 ? (double)(NY >> shift) : (double)NY;
-            double dz = shift > 0 ? (double)(NZ >> shift) : (double)NZ;
+            double dx = ExactPoint3.ToDoubleNearest(shift > 0 ? NX >> shift : NX);
+            double dy = ExactPoint3.ToDoubleNearest(shift > 0 ? NY >> shift : NY);
+            double dz = ExactPoint3.ToDoubleNearest(shift > 0 ? NZ >> shift : NZ);
             double ax = Math.Abs(dx);
             double ay = Math.Abs(dy);
             double az = Math.Abs(dz);

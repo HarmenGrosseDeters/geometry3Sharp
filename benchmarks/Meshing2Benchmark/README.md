@@ -661,3 +661,79 @@ Paired before (master with #2301, `a997abbc`) vs after, after the review fixes o
 | `coastline` 10k (no cover) | 14.8 (10.0-16.0) | 10.5 (10.3-13.9) | 1.41x (noise: no cover calls) | 4.3 | 4.3 |
 
 Why the gain is below the 29-40 % bound of the design note. The skip removes the scans of a subsegment, but the near lists are built once per vertex with the same grid query and star walk the scans did at each end: a vertex has 1.9 subsegments with a cover call on both inputs (`crossings` 600: 21,776 calls, 11,338 lists; `parcels` 30: 1,861 calls, 962 lists), not the 4 assumed, so the grid and star work halves, not vanishes. The per-call loop over the two lists costs about what the scans' candidates did on `parcels` (7.5 sources per vertex, 15 per call against 11.5 candidates per call) and little on `crossings` (1.9 per vertex against 20-27 candidates). Hence 12-28 % on `crossings` (the cover phase there is 29-31 %) and 7-10 % on `parcels` (its `BuildGrid`, about 100 ms at 400k, and the per-call loop remain). The memory rises by the per-vertex offsets and the pool (+0.7 to +19 MiB).
+
+## M2 crossing filter: certified double-word `Builder.Intersection` (2026-12-07, #2220 Lever A)
+
+```sh
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds crossings --sizes 1000,2000,4000 --repeats 5
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds parcels,coastline --sizes 10000,400000 --repeats 5
+```
+
+Paired before (`origin/master` `b468f5d3`, after #2280, #2301 and #2306) vs after, same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`, workstation non-concurrent GC) on the exact `Perf.cs` inputs above, using the same paired driver protocol as PRs 2 and 3 (warm-up at least 3 runs and 400 ms, 9 samples — 5 for `crossings` and from 100k points — of at least 40 ms, 5 alternating rounds `master/branch` and `branch/master`, 7 rounds for `crossings` 4,000; median of round medians with range, deterministic single-run current-thread allocations, full output SHA-256 hash). Design, error-bound chain and rounding proof: [CDT_M2_INTERSECTION_FILTER.md](../../docs/design/CDT_M2_INTERSECTION_FILTER.md).
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB (B/tri) | after MiB (B/tri) | fallbacks / calls | output |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `crossings` 1,000 | 206.7 (198.5-216.2) | 132.6 (130.8-140.5) | 1.56x | 63.0 (1,121.5) | 17.5 (311.2) | 0 / 28,486 (0.00 %) | bit-identical |
+| `crossings` 2,000 | 1,008 (982-1,063) | 678 (645-717) | 1.49x | 261.3 (1,129.6) | 70.8 (305.8) | 0 / 119,309 (0.00 %) | bit-identical |
+| `crossings` 4,000 (7 rounds) | 4,521 (4,293-4,632) | 3,256 (3,083-3,316) | 1.39x | 1,058.1 (1,131.4) | 282.4 (302.0) | 0 / 486,339 (0.00 %) | bit-identical |
+| `parcels` 9,941 (control) | 32.0 (28.0-33.9) | 34.1 (28.0-38.3) | 0.94x (noise: 0 calls) | 9.4 (501.3) | 9.4 (501.3) | 0 / 0 | bit-identical |
+| `parcels` 400,513 (control) | 1,853 (1,837-1,866) | 1,826 (1,825-1,921) | 1.01x | 372.7 (489.0) | 372.7 (489.0) | 0 / 0 | bit-identical |
+| `coastline` 400,000 (control) | 1,526 (1,479-1,576) | 1,532 (1,521-1,555) | 1.00x | 168.9 (442.6) | 168.9 (442.6) | 0 / 0 | bit-identical |
+
+Against the step 0b upper bound on `crossings` 4,000 (~1,343 ms net and 775.7 MiB in `Intersection(BigInteger)`): the double-word filter saves **1,265 ms (-28.0 %)** and **775.7 MiB (-73.3 %, 1,131 -> 302 B/tri)** with **0 fallbacks out of 486,339 crossings**. The remaining ~78 ms vs the zero-cost bound (~160 ns per crossing) is the certified `DoubleWord` evaluation itself (6 `Diff`, 6 `*`, 4 `+/-`, 1 residual-certified `Div`, 2 `RoundsTo`), with zero heap allocations. Control inputs with no crossings (`parcels`, `coastline`) are unchanged in allocations and within timer noise.
+
+## M1 `CanonicalizeTies`: proportional-to-ties small-tie path and scratch reuse (2026-12-07, #2220 M1 TieFan)
+
+```sh
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --sizes 1000000 --kinds utm,grid,uniform,clustered --repeats 5
+```
+
+Paired before (`origin/master` `64f5532f`) vs after, same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`, workstation non-concurrent GC) on the exact `Perf.cs` inputs above, using the PR 2/PR 3 paired protocol (warm-up ≥ 3 runs and 400 ms, 5 samples per process, 5 alternating rounds `master/branch` and `branch/master`; median of round medians with range, deterministic single-run current-thread allocations, full output SHA-256 hash).
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB (B/tri) | after MiB (B/tri) | mem delta | output |
+|---|---:|---:|---:|---:|---:|---:|---|
+| M1 `utm` 1M (1 tie) | 1,388 (1,337-1,432) | 1,299 (1,291-1,379) | 1.07x | 230.8 (121.0) | 192.7 (101.0) | -38.1 MiB | bit-identical |
+| M1 `grid` 1M (998k ties) | 2,340 (2,302-2,368) | 2,369 (2,330-2,386) | 0.99x | 230.7 (121.2) | 215.5 (113.2) | -15.2 MiB | bit-identical |
+| M1 `uniform` 1M (0 ties) | 1,401 (1,362-1,434) | 1,400 (1,370-1,509) | 1.00x | 192.7 (101.0) | 192.7 (101.0) | 0.0 MiB | bit-identical |
+| M1 `clustered` 1M (0 ties) | 1,406 (1,394-1,437) | 1,431 (1,404-1,476) | 0.98x | 192.7 (101.0) | 192.7 (101.0) | 0.0 MiB | bit-identical |
+
+Against the step 0b upper bound on `utm` 1M (38.1 MiB and 38.7 ms in `CanonicalizeTies` for a single cocircular tie edge): recording up to `DefaultSmallTieCap = 4096` tie edges and compacting only the participating triangles (`m <= 2 * ties`) eliminates **38.1 MiB (-16.5 %, 121.0 -> 101.0 B/tri)** and saves **89 ms (-6.4 %)** including the reduced GC pressure. On `grid` 1M (dense ties above the cap), replacing the cloned `fill` array with an in-place `+2`-offset counting sort and reusing kernel scratch arrays (`startAt`, `tmpV`, `tmpOut`) instead of allocating `nextVertex[N+1]` and `nextOutside[N+1]` saves **15.2 MiB (-6.6 %, 121.2 -> 113.2 B/tri)** with slot-for-slot identical output.
+
+## M2 memory levers: 2-pass dense `BuildGrid`, streaming `InsertConstraints`, compact `Source` (2026-12-07, #2220 M2 memory)
+
+```sh
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds parcels,coastline --sizes 10000,400000 --repeats 5
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds crossings --sizes 1000,4000 --repeats 5
+```
+
+Per-lever deterministic single-run current-thread allocations (`origin/master` `57bcd6b3`, post-Lever A, then each commit in order; same idle Linux VM, .NET 10.0.15, x64 `Release`, workstation non-concurrent GC):
+
+| Stage | `parcels` 400k (799,236 tris) | delta | `coastline` 400k (399,998 tris) | delta | `crossings` 4k (980,650 tris) | delta |
+|---|---:|---:|---:|---:|---:|---:|
+| `origin/master` (`57bcd6b3`) | 372.7 MiB (489.0 B/tri) | — | 168.9 MiB (442.6 B/tri) | — | 282.4 MiB (302.0 B/tri) | — |
+| + Lever 1 (`BuildGrid` 2-pass dense) | 314.8 MiB (413.0 B/tri) | -57.9 MiB (-76.0 B/tri) | 168.9 MiB (442.6 B/tri) | 0.0 MiB | 281.0 MiB (300.5 B/tri) | -1.4 MiB (-1.5 B/tri) |
+| + Lever 2 (`InsertConstraints` streaming) | 278.2 MiB (365.0 B/tri) | -36.6 MiB (-48.0 B/tri) | 150.5 MiB (394.6 B/tri) | -18.3 MiB (-48.0 B/tri) | 280.9 MiB (300.4 B/tri) | -0.1 MiB (-0.1 B/tri) |
+| + Lever 3 (`CompactSource` 24 B) | 253.8 MiB (333.0 B/tri) | -24.4 MiB (-32.0 B/tri) | 138.3 MiB (362.6 B/tri) | -12.2 MiB (-32.0 B/tri) | 280.9 MiB (300.3 B/tri) | -0.1 MiB (-0.1 B/tri) |
+| **Combined (Levers 1+2+3)** | **253.8 MiB (333.0 B/tri)** | **-118.9 MiB (-31.9 %)** | **138.3 MiB (362.6 B/tri)** | **-30.5 MiB (-18.1 %)** | **280.9 MiB (300.3 B/tri)** | **-1.6 MiB (-0.6 %)** |
+
+Paired before (`origin/master` `57bcd6b3`) vs after (all three levers combined), 5 alternating rounds `master/branch` and `branch/master` (warm-up ≥ 3 runs and 400 ms, 9 samples — 5 for `crossings` and ≥ 100k points — of ≥ 40 ms; median of round medians with range, deterministic current-thread allocations, full output SHA-256 hash):
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB (B/tri) | after MiB (B/tri) | mem delta | output |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `parcels` 9,941 | 32.0 (28.0-33.3) | 35.3 (30.0-38.4) | 0.91x | 9.4 (501.3) | 6.5 (345.3) | -2.9 MiB | bit-identical |
+| `parcels` 400,513 | 1,885 (1,799-1,918) | 1,788 (1,770-1,869) | 1.05x | 372.7 (489.0) | 253.8 (333.0) | -118.9 MiB | bit-identical |
+| `coastline` 10,000 | 16.0 (15.6-24.9) | 19.3 (12.1-21.1) | 0.83x | 4.3 (450.3) | 3.5 (370.3) | -0.8 MiB | bit-identical |
+| `coastline` 400,000 | 1,578 (1,538-1,665) | 1,551 (1,492-1,601) | 1.02x | 168.9 (442.6) | 138.3 (362.6) | -30.5 MiB | bit-identical |
+| `crossings` 1,000 | 130.7 (124.7-136.3) | 133.0 (129.3-144.5) | 0.98x | 17.5 (311.2) | 17.3 (307.4) | -0.2 MiB | bit-identical |
+| `crossings` 4,000 | 3,209 (3,083-3,315) | 3,276 (3,190-3,457) | 0.98x | 282.4 (302.0) | 280.9 (300.3) | -1.6 MiB | bit-identical |
+
+Against the stated upper bounds (`-119 MiB` on `parcels 400k`, `-30.5 MiB` on `coastline 400k`): all three levers match their predicted byte bounds exactly (`-57.9 MiB` from 2-pass dense `BuildGrid`, `-48.0 B/edge` from streaming `InsertConstraints`, `-32.0 B/source` from 24-byte `CompactSource`), reducing `parcels 400k` by **-118.9 MiB (-31.9 %, 489.0 -> 333.0 B/tri)** and `coastline 400k` by **-30.5 MiB (-18.1 %, 442.6 -> 362.6 B/tri)** with bit-identical output hashes across every case. Wall time is **time-neutral within noise (0.83-1.05x across cases, with overlapping ranges on the 400k cases)**; the small-size 0.83-0.91x slowdown reflects calling `SourceStore.GetCoords` up to 4 times per source in `BuildGrid` (endpoint bounding box, cell-bounds pass, pass-1 count, pass-2 fill) instead of reading coordinates inline from an array of 56-byte `Source` structs.
+
+Live-output lower bound vs measured allocations after this PR (where the live floor is the exact sum of the arrays retained on `ConstrainedMesh2` — public `Vertices`, `InputToVertex`, `Triangles`, `Neighbours`, `TriangleLabels`, `Subsegments` + `Markers` arrays, plus internal point-location `fullV`/`fullH`/`slotId`/`fullX`/`fullY` and refine-again `subsegSource*`/`compactSavedSources`/`ExistedBeforeRefinement`):
+
+| Case | Live output floor | Measured after PR | Remaining gap | Dominant gap contributors |
+|---|---:|---:|---:|---|
+| `parcels` 400k (799,236 tris) | 132.6 B/tri (101.1 MiB: 66.0 public + 66.6 loc/src) | 333.0 B/tri (253.8 MiB) | 200.4 B/tri (152.7 MiB) | M1 kernel + order/merge (~78 B/tri), `CoverSubsegment` dense CSR + `BuildNear` (~48 B/tri), `InsertConstraints` `CompactSource` + `k.Sources`/`k.Seg` (~48 B/tri), `Build()`/`RingParity` scratch (~26 B/tri) |
+| `coastline` 400k (399,998 tris) | 177.0 B/tri (67.5 MiB: 72.0 public + 105.0 loc/src) | 362.6 B/tri (138.3 MiB) | 185.6 B/tri (70.8 MiB) | M1 kernel + order/merge (~116 B/tri, `V ≈ T`), `InsertConstraints` `CompactSource` + `k.Sources`/`k.Seg` (~44 B/tri), `Build()`/`RingParity` scratch (~26 B/tri) |
+| `crossings` 4k (980,650 tris) | 141.6 B/tri (132.4 MiB: 91.7 public + 49.9 loc/src) | 300.3 B/tri (280.9 MiB) | 158.7 B/tri (148.5 MiB) | Kernel 2x geometric array growth from 4k to 490k vertices in `Cross` (~108 B/tri), `InsertPiece` + `k.Sources` growth (~32 B/tri), `BuildNear` + `Build()` scratch (~19 B/tri) |
+

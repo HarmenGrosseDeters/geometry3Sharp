@@ -105,14 +105,14 @@ namespace geometry3Sharp.Tests
             AssertValid(r.Mesh, name);
         });
 
-        // Slow: "flat" (a closed sphere of zero volume) is one robust repair that wraps at the default alpha and simplifies the shell,
-        // 6.9 s alone on CI (#2035); the other cases are below 1 s
-        [Trait("Category", "Slow")]
+        // "flat" (a closed sphere of zero volume) is one robust repair that wraps and simplifies the shell; at the default alpha that
+        // took 6.9 s alone on CI (#2035, Slow then), at diagonal / 40 (a wrap of 856 triangles; the volume check of the zero-volume input is
+        // most of the 1 to 3 s now) it is the same path (UsedAlphaWrap, result clean); the other cases are below 1 s (#1928)
         [Theory]
         [MemberData(nameof(Cases))]
         public void MeshRobustRepair_DefectInput_CleanWhenReportedClean(string name) => Check(name, input => {
             bool empty = input.TriangleCount == 0;
-            var r = new MeshRobustRepair(input) { SolidifyResolution = 64 };
+            var r = new MeshRobustRepair(input) { SolidifyResolution = 64, WrapRelativeAlpha = 40, WrapRelativeOffset = 400 };
             bool ok = r.Apply();
             if (empty) {
                 Assert.False(ok, name + ": an empty input is documented to fail");
@@ -124,6 +124,9 @@ namespace geometry3Sharp.Tests
             Assert.True(ok || nesting, $"{name}: Apply failed ({r.ResultReason})");
             Assert.True(nesting == (name == "nested and tiny"), $"{name}: nesting ambiguous: {nesting}");
             AssertValid(r.Mesh, name);
+            // ("flat" is the row that is repaired by the wrap: the comment above is about this path)
+            if (name == "flat")
+                Assert.True(r.UsedAlphaWrap, "flat: the wrap path");
             // ResultReason "" claims a clean result: check it independently
             if (r.ResultReason == "")
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));

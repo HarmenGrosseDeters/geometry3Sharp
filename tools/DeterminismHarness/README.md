@@ -99,6 +99,11 @@ these hash codes are seeded per process. It is listed by every comparison of two
 `probe.bigint-double` and `probe.double-bigint` (`ProbesBigInteger.cs`) record the conversions between `BigInteger` and `double`
 beyond 2^53 (ties, near-ties, sticky bits beyond the top 64 bits, the overflow boundary; issue 859) and count which rule the
 runtime follows: truncation toward zero on .NET 10 and .NET Framework 4.8 alike, not round-to-nearest (run 43505530553).
+The raw runtime probes `probe.bigint-double` and `probe.round-remainder` record what the runtime itself does where its
+specification changed with .NET 11 (correctly rounded `BigInteger` to `double`; `Math.Round` with digits): they are expected
+to differ between .NET 10 / .NET Framework 4.8 and .NET 11, so `cross_matrix.py` (`RUNTIME_PROBES`) lists them per pair
+without counting or gating them (#2261). The library does not use either: `ledger.biginteger` converts with the kernel's
+`ExactPoint3.ToDoubleNearest`, which must give the same bits on every runtime.
 `probe.slope-degrees` and `terrain.slope-design*` cover the terrain slope design, which called the platform libm until
 #836 (issue 802) and must now be identical on every platform.
 `coremath.acos` and `coremath.tan` run the correctly rounded `CoreMath.Acos` / `CoreMath.Tan` over 4096 random arguments and the edge arguments

@@ -27,6 +27,12 @@ namespace gs
 
         public DMesh3 Region, Composite;
         public string Problem = "";
+        /// <summary> the type and message of the exception that ended the last Build() (null: none; Problem has the message) </summary>
+        public string Thrown;
+        /// <summary> for tests: called at the start of every Build(); true makes it throw an InvalidOperationException (as an unexpected inconsistency would) </summary>
+        [ThreadStatic] internal static Func<bool> ThrowOnBuildForTests;
+        /// <summary> for tests: called at the start of every triangulate(); true makes it throw an InvalidOperationException before the pieces are emitted (an exception that is not the double emission) </summary>
+        [ThreadStatic] internal static Func<bool> ThrowInTriangulateForTests;
 
         readonly Dictionary<int, List<int>> facesOfA = new Dictionary<int, List<int>>(), facesOfB = new Dictionary<int, List<int>>();
         // (shared with the partner of a mixed run, which writes into the same meshes)
@@ -177,10 +183,13 @@ namespace gs
                 if (Partner.B != B) throw new ArgumentException("SlopeComposite: the partner overlays another terrain");
                 Partner.facesOfA.Clear(); Partner.facesOfB.Clear(); Partner.noSnap.Clear(); Partner.catchOwn.Clear(); Partner.nudged.Clear();
             }
+            Thrown = null;
             try {
+                if (ThrowOnBuildForTests != null && ThrowOnBuildForTests()) throw new InvalidOperationException("SlopeComposite: thrown on request of a test");
                 return build();
             } catch (InvalidOperationException e) {
                 Problem = e.Message;
+                Thrown = e.GetType().Name + ": " + e.Message;
                 return false;
             }
         }
@@ -1367,6 +1376,7 @@ namespace gs
         // the part of the triangle: an exact CDT of the nodes with the constraints, its part by parity from outside
         bool triangulate(bool slope, int tri, int group, PartInput inp)
         {
+            if (ThrowInTriangulateForTests != null && ThrowInTriangulateForTests()) throw new InvalidOperationException("SlopeComposite: thrown in triangulate on request of a test");
             // positions; nodes at the same XY are one point
             var pts = new List<Vector2d>();
             var zs = new List<double>();
@@ -1469,8 +1479,17 @@ namespace gs
                 if (label[t] != 1) continue;
                 Index3i x = tris[t];
                 if (x.a >= n0 || x.b >= n0 || x.c >= n0) { Problem = "the part reaches the outer triangle"; return false; }
-                emit(slope, group, new Vector3d(pts[x.a].x, pts[x.a].y, zs[x.a]), new Vector3d(pts[x.b].x, pts[x.b].y, zs[x.b]),
-                     new Vector3d(pts[x.c].x, pts[x.c].y, zs[x.c]), slope ? tri : -1);
+                try {
+                    emit(slope, group, new Vector3d(pts[x.a].x, pts[x.a].y, zs[x.a]), new Vector3d(pts[x.b].x, pts[x.b].y, zs[x.b]),
+                         new Vector3d(pts[x.c].x, pts[x.c].y, zs[x.c]), slope ? tri : -1);
+                } catch (InvalidOperationException) {
+                    // (#2335: a piece that another triangle's part has already emitted, or that joins an edge of two triangles already: a catch
+                    // point moved by the snap or the merge off the edge it is booked on, into the neighbouring triangle, so that two parts claim the
+                    // same area. The moved points keep their own positions in the next build, as for a part that overlaps: Build() tries again)
+                    Problem = $"the part of the {(slope ? "slope" : "terrain")} triangle {tri} overlaps one already built (non-manifold composite)";
+                    moved_in_failure(inp);
+                    return false;
+                }
             }
             return true;
         }

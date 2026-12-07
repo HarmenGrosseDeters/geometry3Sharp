@@ -105,9 +105,10 @@ namespace geometry3Sharp.Tests
             Assert.Contains("the composite is not certified", d.Message);
             Assert.Contains("; a larger margin needs more than 24 cone facets per turn (they fit from Tolerance ", d.Message);
             Assert.DoesNotContain("does not fit into Tolerance", d.Message);
-            // (the Tolerance named is the one the facets fit from: larger than the given, and the last text of the message)
+            // (the Tolerance named is the one the facets fit from: larger than the given; the reason may be followed by the
+            // resolution note of CoordinateRatio, so it is checked with Contains, not as the end of the message)
             Assert.True(d.FanTolerance > given, $"{d.FanTolerance:R} <= {given:R}");
-            Assert.EndsWith(FormattableString.Invariant($"(they fit from Tolerance {d.FanTolerance:R})"), d.Message);
+            Assert.Contains(FormattableString.Invariant($"(they fit from Tolerance {d.FanTolerance:R})"), d.Message);
             Assert.True(d.UsedSlopeMargin > 1e-6, d.UsedSlopeMargin.ToString("R"));
             Assert.Equal(given, d.Tolerance);
             Assert.Null(d.SlopeSurface);
