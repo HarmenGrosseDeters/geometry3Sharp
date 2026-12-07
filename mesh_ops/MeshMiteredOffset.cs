@@ -29,8 +29,10 @@ namespace gs
     /// Closed inputs with overlapping or nested same-orientation shells (winding &gt;= 2) are resolved once via exact
     /// self-union before offsetting; negative-winding (inside-out) regions are refused with <see cref="OffsetStatus.InsideOut"/>.
     /// Uncancelled degenerate/sliver triangles are refused with <see cref="OffsetStatus.InvalidInput"/> across all modes.
-    /// Scale invariance: the input is processed in a power-of-two normalized frame centered on the triangle bounding box,
-    /// so 2^k scalings of the mesh and Distance produce 2^k times the result bit for bit.
+    /// Scale invariance: the input is processed in a power-of-two normalized frame centered per-axis on the triangle
+    /// bounding box midpoint only where subtracting it is IEEE-exact for every used vertex (unshifted on other axes, #2214),
+    /// so 2^k scalings of the mesh and Distance produce 2^k times the result bit for bit (exact down to the IEEE-754
+    /// normal range; coordinates with |v - origin| &lt; 2^(scaleExp - 1022) underflow in ScaleB).
     /// Output verification: when <see cref="SafeRounding"/> is true, the boolean runs with strict rounding tied to Distance
     /// (`min(1e-5, 0.05 * Distance / diag)`), every result vertex distance to the input is verified within
     /// `[0.90 * Distance, MiterLimit * sqrt(3) * 1.05 * Distance]` (with DoubleSided flat rim vertices exempted along
@@ -220,6 +222,7 @@ namespace gs
 
         const double MinExtent = 1.1832913578315177e-271; // 2^-900
         const double MaxExtent = 8.4527124981706439e270;  // 2^900
+        const double MinNormalShift = 8.900295434028806e-308; // 2^-1020 (4 * normal min; skips subnormal/near-underflow shifts; exactness of v - mid is enforced by TwoDiff)
         const double MinRelativeDistance = 1e-12;
         const double MaxRelativeMiterDistance = 1e6;
         const double MaxMiterLimit = 1e4;
@@ -361,13 +364,16 @@ namespace gs
                 }
             }
 
-            // Normalize by a power of two centered on box midpoint for exact 2^k scale invariance and UTM accuracy.
+            // Normalize by a power of two and a per-axis exact origin (#2214): shift axis c by box midpoint iff
+            // fl(v[c] - mid) == v[c] - mid is IEEE-754 exact (zero rounding error via Knuth's TwoDiff) for every
+            // input vertex; otherwise shift by 0. Subsumes Sterbenz's Lemma (always centered at UTM, |workVerts| < 4),
+            // keeps exact dyadic centerings bit-identical, and prevents rounding-induced input folds.
             int scaleExp = pow2_exp(extent);
             convexNoiseWork = maxCoord > 0 && MathUtil.IsFinite(maxCoord) ? ExactPoint3.ScaleB(ExactPoint3.ScaleB(1.0, pow2_exp(maxCoord) - 52), -scaleExp) : 0;     // ulp(maxCoord) in the work frame
             Vector3d origin = new Vector3d(
-                0.5 * box.Min.x + 0.5 * box.Max.x,
-                0.5 * box.Min.y + 0.5 * box.Max.y,
-                0.5 * box.Min.z + 0.5 * box.Max.z);
+                ExactOriginAxis(vertsOrig, 0, box.Min.x, box.Max.x),
+                ExactOriginAxis(vertsOrig, 1, box.Min.y, box.Max.y),
+                ExactOriginAxis(vertsOrig, 2, box.Min.z, box.Max.z));
             if (!origin.IsFinite) {
                 fail(OffsetStatus.InvalidInput, "mesh center is not finite");
                 return false;
@@ -2948,11 +2954,34 @@ namespace gs
                 }
             }
 
+            // (#2213) Keep rawEdgePlanes' overlap margin min(0.02, 0.25 * lenNorm) on !hasBackStop corners as well.
+            // History: 0be3b183 (PR #1763, Round 2) added the -nAvg back-stop for shallow-dome backward spikes
+            // (ShallowOpenDome, where hasBackStop is true) and defensively zeroed overlap when !hasBackStop (later
+            // refactored in cd9087df, constant tightened 0.05 -> 0.02 in 2e0b3e2e).
+            // Bound & safety:
+            //   1. Voronoi cone: any x = v + d*p with dir_e . p > 0 along incident edge e = (v, w) is strictly closer
+            //      to an interior point of e than to v, so v's Voronoi cone lies in cap_e {dir_e . p <= 0}.
+            //   2. Adjacent coverage in the overlap slab 0 <= dir_e . (x - v) <= min(0.02*d, 0.25*|e|): every point
+            //      of C(v) satisfies n_a.(x - v) <= d and n_b.(x - v) <= d (plus e's bevel plane when convex).
+            //      - Side-convex e: the edge wedge W(e) covers the outward sector {n_a.(x-v) >= 0 or n_b.(x-v) >= 0};
+            //        the complement lies on the non-offset side of M (absorbed by M union combined in Outward,
+            //        discarded by M \ combined in Inward).
+            //      - Side-reflex e (no wedge): in the plane perpendicular to e, the reflex valley {n_a.r >= 0, n_b.r >= 0}
+            //        is Cone(u_a, u_b); any nonzero r = alpha*u_a + beta*u_b (alpha, beta >= 0) has r.u_a > 0 or r.u_b > 0,
+            //        so with 0 <= n_k.r <= d it projects into face prism Q(f_a) or Q(f_b). Outside the valley lies on the
+            //        non-offset side of M.
+            //   3. Why positive overlap seals instead of moving the seam: at rhs = 0, C(v)'s side face and W(e)'s end-cap
+            //      (or Q(f)'s wall) are nominally coplanar in different frames, opening a ~1-ulp winding-0 air crack;
+            //      with rhs > max(clipEps, c * ulp(|vPos|) / dWork) (0.02 clears the ~4.4e-4 floor at d = 1e-12*extent
+            //      while capping reach at 0.25*|e|), C(v)'s shifted boundary lies strictly inside W(e) union Q(f)
+            //      (winding >= 1) and is discarded as internal by the union.
+            //   4. Protrusion reach when !hasBackStop: along each incident edge direction dir_e, reach is at most
+            //      min(0.02*d, 0.25*|e|). Along an oblique direction w nearly perpendicular to all incident edges
+            //      (max_e(dir_e . w) << 1), the edge-plane slab alone reaches up to m / max_e(dir_e . w) and is
+            //      bounded by the incident face planes n_i . p <= 1, Step 5 (boundLimit), and Step 6 (MiterLimit),
+            //      with post-boolean distance verification failing closed rather than returning a wrong Success
+            //      (tested on thin-walled !hasBackStop saddles next to a neighboring wall in SaddleCorner tests).
             var edgePlanes = rawEdgePlanes;
-            if (!hasBackStop) {
-                for (int i = 0; i < edgePlanes.Count; ++i)
-                    edgePlanes[i] = (edgePlanes[i].dir, 0.0, edgePlanes[i].maxLenNorm);
-            }
 
             if (extraPlanes != null) {
                 for (int i = 0; i < extraPlanes.Count; ++i) {
@@ -3536,6 +3565,29 @@ namespace gs
         static long dir_edge_key(int u, int v)
         {
             return ((long)u << 32) | (uint)v;
+        }
+
+        /// <summary>
+        /// (#2214) Returns the bounding-box midpoint along <paramref name="axis"/> if and only if subtracting it
+        /// from every vertex coordinate along that axis is IEEE-754 exact (Knuth TwoDiff residual == 0 with finite
+        /// intermediates), else 0.0. Always returns the midpoint when Sterbenz's Lemma holds (e.g. UTM coordinates),
+        /// preserves exact dyadic centerings, is strictly 2^k scale-equivariant, and guarantees |workVerts| &lt; 4.
+        /// </summary>
+        internal static double ExactOriginAxis(IReadOnlyList<Vector3d> verts, int axis, double min, double max)
+        {
+            double mid = 0.5 * min + 0.5 * max;
+            if (!(Math.Abs(mid) >= MinNormalShift) || !MathUtil.IsFinite(mid))
+                return 0.0;
+            for (int i = 0; i < verts.Count; ++i) {
+                double a = verts[i][axis];
+                double s = a - mid;
+                double bb = s - a;
+                double err = (a - (s - bb)) + (-mid - bb);
+                // Any overflow or NaN in s, bb, or err yields err = NaN or +/-Infinity, for which err != 0.0 is true.
+                if (err != 0.0)
+                    return 0.0;
+            }
+            return mid;
         }
 
         static bool unscale_mesh(DMesh3 mesh, Vector3d origin, int scaleExp)
