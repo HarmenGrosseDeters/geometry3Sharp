@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     ///   - direct outer and inner enclosure over #1730's ExactInterval.Down/Up clip and slab bounds
     ///     (O-a note: constant mutants on BoxSlackFactor, BoxInnerSlackFactor, SlabSlackFactor and
     ///     DiscBandSqHalfFactor are killed at helper level here; production call sites are covered by
-    ///     the differential, counterexample, 20,000-ulp sweep, and 2-leaf ordering tests below),
+    ///     the differential, counterexample, 20,000-ulp sweep, high-aspect sliver, and 3-leaf ordering tests below),
     ///   - normal-range guard boundaries and fallback outside [2^-200, 2^200],
     ///   - pinned near-tangent counterexamples (0x3F50624DD2F1D9FD / r = 1e-3 and 0x3fb99999999999d6 / r = 0.1)
     ///     and 20,000-ulp sweeps above r in {1e-2, 1e-3, 1e-4}: fast == forced #1730 bit for bit,
@@ -297,7 +297,7 @@ namespace geometry3Sharp.Tests
         public void Differential_FirstEntryAndTetrahedronTouches_MatchExactPath()
         {
             var tris = BuildTestInput(out var points);
-            var fastOracle = new AlphaWrapOracle(tris, points);
+            var fastOracle = new AlphaWrapOracle(tris, points) { CountStatsForTests = true };
             var exactOracle = new AlphaWrapOracle(tris, points) { ForceExactPathForTests = true };
 
             var rnd = new Random(23);
@@ -325,6 +325,10 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(fastEntryCount == 4000, $"expected all 4000 normal queries on fast path, got {fastEntryCount}");
             Assert.True(entryHits > 500 && entryMisses > 500, $"{entryHits} hits, {entryMisses} misses");
+            // Bound fallback and Stage-2 ancestor-check rates so a broken fast path cannot silently hide behind fallback
+            Assert.Equal(4000, fastOracle.FastEntryCalls);
+            Assert.Equal(0, fastOracle.FastEntryFallbacks);
+            Assert.True(fastOracle.FastEntryAncestorChecks < 400, $"unexpected Stage-2 rate: {fastOracle.FastEntryAncestorChecks}/4000");
 
             int touches = 0, apart = 0, fastTetCount = 0;
             foreach (double margin in new[] { 0.0, 1e-6, 1e-3, 0.03 }) {
@@ -345,6 +349,8 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(fastTetCount == 4000, $"expected all 4000 normal tets on fast path, got {fastTetCount}");
             Assert.True(touches > 300 && apart > 300, $"{touches} touches, {apart} apart");
+            Assert.Equal(4000, fastOracle.FastTetCalls);
+            Assert.Equal(0, fastOracle.FastTetFallbacks);
         }
 
         // Differential test on extreme scales outside [2^-200, 2^200] and UTM boundary cases.
@@ -535,10 +541,10 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // Direct test of DiscBandForTests (2^k scale invariance, normal range, overshoot coverage) plus a 2-leaf BVH
-        // ordering case where a grazing sphere_entry hit at t_hit = 0.5 precedes the segment's entry into that leaf's
-        // r-box (t_box > t_A > t_hit): without discBand in RFast, visiting leaf A first shrinks best below t_box and
-        // prunes leaf B, missing #1730's earlier hit (kills narrowing discBand to 0 in production).
+        // Direct test of DiscBandForTests (2^k scale invariance, normal range, overshoot coverage) plus a 3-leaf BVH
+        // ordering case where a grazing sphere_entry hit at t_hit precedes the segment's entry into that leaf's
+        // r-box (t_box > t_W > t_hit): without discBand in RFast, visiting c_W first shrinks best below t_box and
+        // prunes Leaf u, missing #1730's earlier hit (kills narrowing discBand to 0 in production).
         [Fact]
         public void DiscBand_ScaleInvariantAndPreventsChildOrderPruningMismatch()
         {
@@ -605,6 +611,87 @@ namespace geometry3Sharp.Tests
             double tf = fast.FirstEntry(a, b, r2);
             Assert.True(te >= 0 && te < 0.500000005, $"expected Leaf u hit ~0.50000000025, got {te:R}");
             Assert.Equal(BitConverter.DoubleToInt64Bits(te), BitConverter.DoubleToInt64Bits(tf));
+            Assert.Equal(1, fast.FastEntryCalls);
+        }
+
+        // High-aspect-ratio kind == 2 sliver triangles (R1): pn = Unit(SafeCross(e1, e2)) can tilt by O(eps * lmax / |e1 x e2|),
+        // shifting slab_entry's projected triangle outside the 3D AABB. Both the per-node sliver path (invSin > 1e7, h = 1.5e-14
+        // and h = 1e-10) and the global-bound path (invSin <= 1e7, h = 1e-6) must match #1730 bit for bit under child-order reversal.
+        [Fact]
+        public void FirstEntry_HighAspectSliverTriangle_MatchesExactBitForBit()
+        {
+            // 1. Exact reviewer counterexample (h = 1.5e-14, n2/lmax^2 ~ 2.1e-28 > 1e-28, invSin > 1e7 per-node path)
+            {
+                Vector3d p0 = Vector3d.Zero;
+                Vector3d p1 = new Vector3d(1.0, 0.7, 0.3);
+                double ts = 0.9141592653589793;
+                double h = 1.5e-14;
+                Vector3d p2 = new Vector3d(ts * 1.0 - 0.7 * h, ts * 0.7 + 1.0 * h, ts * 0.3);
+                var tris = new List<Vector3d> { p0, p1, p2 };
+
+                Vector3d a = new Vector3d(0.9990578202930306, 0.6993364393949002, 0.3086422441677046);
+                Vector3d b = new Vector3d(0.9990568202930306, 0.6993464393949002, 0.2915577580293603);
+                double r = 1e-4;
+                Vector3d d = b - a;
+                double zSu = a.z + 0.49 * d.z - r;
+                double xCw = a.x + 0.491 * d.x - r;
+                double distX = (a.x + 0.492 * d.x) - xCw;
+                double dyBall = Math.Sqrt(r * r - distX * distX);
+                Vector3d pW = new Vector3d(xCw, a.y + 0.492 * d.y + dyBall, a.z + 0.492 * d.z);
+
+                var pts = new List<Vector3d> {
+                    new Vector3d(0.0, 0.7, -0.05),
+                    new Vector3d(0.1, 0.7, -0.05),
+                    new Vector3d(-0.8, 0.7, zSu),
+                    new Vector3d(-0.8, 0.7, -0.06),
+                    new Vector3d(-0.8, 0.7, -0.07),
+                    pW,
+                    new Vector3d(0.5, 0.6, pW.z),
+                    new Vector3d(0.5, 0.8, pW.z),
+                    new Vector3d(0.5, 0.7, 2.5),
+                    new Vector3d(0.5, 0.7, 2.6),
+                    new Vector3d(0.5, 0.7, 2.7),
+                };
+                var fast = new AlphaWrapOracle(tris, pts) { CountStatsForTests = true };
+                var exact = new AlphaWrapOracle(tris, pts) { ForceExactPathForTests = true };
+                Assert.Equal(1, fast.Triangles);
+                Assert.True(fast.UsesFastFirstEntry(a, b, r));
+                double te = exact.FirstEntry(a, b, r);
+                double tf = fast.FirstEntry(a, b, r);
+                Assert.True(te >= 0 && te < 0.45, $"expected sliver triangle hit ~0.40, got {te:R}");
+                Assert.Equal(BitConverter.DoubleToInt64Bits(te), BitConverter.DoubleToInt64Bits(tf));
+                Assert.Equal(1, fast.FastEntryCalls);
+            }
+
+            // 2. Moderate slivers spanning both per-node (h = 1e-10, invSin ~ 1e10) and global (h = 1e-6, invSin ~ 1e6) branches
+            foreach (var (h, r) in new[] { (1e-10, 1e-4), (1e-6, 0.1) }) {
+                Vector3d p0 = Vector3d.Zero;
+                Vector3d p1 = new Vector3d(1.0, 0.7, 0.3);
+                double ts = 0.9141592653589793;
+                Vector3d p2 = new Vector3d(ts * 1.0 - 0.7 * h, ts * 0.7 + 1.0 * h, ts * 0.3);
+                var tris = new List<Vector3d> { p0, p1, p2 };
+                var pts = new List<Vector3d> {
+                    new Vector3d(0.0, 0.7, -0.2), new Vector3d(0.1, 0.7, -0.2),
+                    new Vector3d(-0.8, 0.7, -0.2), new Vector3d(-0.8, 0.7, -0.3),
+                    new Vector3d(0.5, 0.6, 1.5), new Vector3d(0.5, 0.8, 1.5),
+                    new Vector3d(0.5, 0.7, 2.5), new Vector3d(0.5, 0.7, 2.6),
+                };
+                var fast = new AlphaWrapOracle(tris, pts);
+                var exact = new AlphaWrapOracle(tris, pts) { ForceExactPathForTests = true };
+                Assert.Equal(1, fast.Triangles);
+                var rnd = new Random(h < 1e-8 ? 71 : 73);
+                for (int k = 0; k < 200; ++k) {
+                    Vector3d c = (1.0 - 0.1 * rnd.NextDouble()) * p1;
+                    Vector3d dir = new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+                    if (dir.LengthSquared < 1e-6) dir = Vector3d.AxisZ;
+                    dir.Normalize();
+                    Vector3d a = c + (2.0 * r + 0.01) * dir;
+                    Vector3d b = c - (2.0 * r + 0.01) * dir;
+                    double tf = fast.FirstEntry(a, b, r);
+                    double te = exact.FirstEntry(a, b, r);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(te), BitConverter.DoubleToInt64Bits(tf));
+                }
+            }
         }
 
         // TetrahedronTouches slab-band fallback: a tet inside the slab band [DMax + margin, DMax + slabMargin]
@@ -662,8 +749,8 @@ namespace geometry3Sharp.Tests
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.9, 0, 0), new Vector3d(0.4, 0.4, 0.4)) }.Generate().MakeDMesh();
             MeshEditor.Append(box, input);
 
-            var fastWrap = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100 };
-            var exactWrap = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, ForceExactOracleForTests = true };
+            var fastWrap = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1, CountOracleStatsForTests = true };
+            var exactWrap = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 1, ForceExactOracleForTests = true };
             Assert.True(fastWrap.Compute());
             Assert.True(exactWrap.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Success, fastWrap.Status);
@@ -672,6 +759,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(fastWrap.Result, true));
             Assert.Equal(HashMesh(exactWrap.Result), HashMesh(fastWrap.Result));
             Assert.Equal(exactWrap.Result.TriangleCount, fastWrap.Result.TriangleCount);
+            Assert.True(fastWrap.OracleForTests.FastEntryCalls > 0);
+            Assert.True(fastWrap.OracleForTests.FastTetCalls > 0);
+            Assert.True(fastWrap.OracleForTests.FastEntryFallbacks * 100 < fastWrap.OracleForTests.FastEntryCalls,
+                $"unexpected entry fallback rate: {fastWrap.OracleForTests.FastEntryFallbacks}/{fastWrap.OracleForTests.FastEntryCalls}");
+            Assert.True(fastWrap.OracleForTests.FastTetFallbacks * 100 < fastWrap.OracleForTests.FastTetCalls,
+                $"unexpected tet fallback rate: {fastWrap.OracleForTests.FastTetFallbacks}/{fastWrap.OracleForTests.FastTetCalls}");
+
+            // Parallel determinism + concurrent fast-path / Interlocked stats check (MaxThreads = 4 vs MaxThreads = 1)
+            var parWrap = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, MaxThreads = 4, CountOracleStatsForTests = true };
+            Assert.True(parWrap.Compute());
+            Assert.Equal(HashMesh(fastWrap.Result), HashMesh(parWrap.Result));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(parWrap.Result, true));
+            Assert.True(parWrap.OracleForTests.FastEntryCalls > 0);
+            Assert.True(parWrap.OracleForTests.FastTetCalls > 0);
+            Assert.True(parWrap.OracleForTests.FastEntryFallbacks * 100 < parWrap.OracleForTests.FastEntryCalls);
+            Assert.True(parWrap.OracleForTests.FastTetFallbacks * 100 < parWrap.OracleForTests.FastTetCalls);
 
             // Reuse check: running Compute() a second time on the same instance gives the same bit-identical result
             string firstHash = HashMesh(fastWrap.Result);

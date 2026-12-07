@@ -101,6 +101,7 @@ namespace gs
 
         /// <summary> (tests) count fast-path queries and band fallbacks on the internal AlphaWrapOracle </summary>
         internal bool CountOracleStatsForTests = false;
+        internal AlphaWrapOracle OracleForTests => oracle;
 
         /// <summary> input triangles (any mesh: soup, open, non-manifold); vertices without triangles are used as points </summary>
         public DMesh3 Mesh;

@@ -36,9 +36,11 @@ namespace gs
         }
         Node[] nd;
         int[] parent;
+        double[] nodeTilt, nodeInvSin;
         int[] order;
         int nodes = 0;
         double treeMaxAbs = 0;
+        double treeMaxTilt = 0, treeMaxInvSin = 0;
 
         /// <summary> (tests) the tetrahedron query skips nodes that a face plane of the tetrahedron separates from it </summary>
         internal bool FacePruning = true;
@@ -70,17 +72,36 @@ namespace gs
             pn = new Vector3d[n];
             primBox = new AxisAlignedBox3d[n];
             Bounds = AxisAlignedBox3d.Empty;
+            double[] primTilt = new double[n];
+            double[] primInvSin = new double[n];
             for (int k = 0; k < n; ++k) {
                 AxisAlignedBox3d b = new AxisAlignedBox3d(pa[k]);
                 b.Contain(pb[k]); b.Contain(pc[k]);
                 primBox[k] = b;
                 Bounds.Contain(b);
-                if (kind[k] == 2)
-                    pn[k] = Unit(SafeCross(pb[k] - pa[k], pc[k] - pa[k]));
+                if (kind[k] == 2) {
+                    Vector3d e1 = pb[k] - pa[k], e2 = pc[k] - pa[k], e3 = pc[k] - pb[k];
+                    pn[k] = Unit(SafeCross(e1, e2));
+                    double tilt = Math.Max(Math.Abs(e1.Dot(pn[k])), Math.Abs(e2.Dot(pn[k])));
+                    double em = Math.Max(e1.MaxAbs, Math.Max(e2.MaxAbs, e3.MaxAbs));
+                    if (em > 0 && !double.IsInfinity(em)) {
+                        if (em < SafeScaleLo || em > SafeScaleHi) {
+                            pow2_normalize(em, out double s1, out double s2);
+                            e1 = (e1 * s1) * s2; e2 = (e2 * s1) * s2; e3 = (e3 * s1) * s2;
+                        }
+                        double lmax = Math.Max(e1.LengthSquared, Math.Max(e2.LengthSquared, e3.LengthSquared));
+                        double area2 = e1.Cross(e2).Length;
+                        double invSin = area2 > 0 ? lmax / area2 : 0;
+                        primTilt[k] = tilt;
+                        primInvSin[k] = invSin;
+                        if (tilt > treeMaxTilt) treeMaxTilt = tilt;
+                        if (invSin > treeMaxInvSin) treeMaxInvSin = invSin;
+                    }
+                }
                 if (kind[k] == 0) Points++; else if (kind[k] == 1) Segments++; else Triangles++;
             }
             if (n > 0) {
-                build();
+                build(primTilt, primInvSin);
                 treeMaxAbs = Math.Max(nd[0].Min.MaxAbs, nd[0].Max.MaxAbs);
             }
         }
@@ -98,13 +119,19 @@ namespace gs
         //     = 16.56 eps on t in [0, 1]) and SlabSlackFactor = 256 * eps (> 138.5 eps) ensure fast pruning strictly
         //     encloses #1730's pruning. Adding discBand = min(32 sqrt(eps) qMax, 512 eps qMax^2 / r) + 32 eps qMax
         //     covers sphere_entry / cylinder_entry discriminant cancellation overshoot (<= 1024 eps qMax^2 in squared
-        //     distance) and slab_entry linear rounding, so every primitive hit t <= 1 lies inside every ancestor's fast
+        //     distance). For kind == 2 triangles, slab_entry projects onto (pa, pn) and tests in_triangle, which can
+        //     overshoot the 3D triangle by at most tilt = max(|(pb-pa).pn|, |(pc-pa).pn|) plus in_triangle rounding
+        //     amplified by 1/sin(theta_min/2) <= 2 * lmax / |e1 x e2| = 2 * invSin (up to ~55 eps * invSin * qMax).
+        //     Adding 2 * tilt + 256 * eps * invSin * qMax (globally when treeMaxInvSin <= 1e7, or per-node when an
+        //     extreme sliver has invSin > 1e7) guarantees every primitive hit t <= 1 lies inside every ancestor's fast
         //     box and slab at t: hence bestFast <= bestExact unconditionally (misses are exact with zero fallback).
         //   - Inner band test: on a FirstEntry hit (best <= 1), win_path_certain walks the winning leaf's ancestors up
         //     to the root checking box_entry_inner (RInner = r - BoxInnerSlackFactor * qMax, 16 * eps > 4.52 eps worst
         //     case) and the unpadded slab [DMin - r, DMax + r] at tmax = best; passing proves #1730 reaches the same
-        //     leaf (or finds an earlier hit), so bestExact <= bestFast, hence bestFast == bestExact bit for bit. Any
-        //     near-tangent hit failing the inner check falls back to the untouched #1730 path.
+        //     leaf (or finds an earlier hit), so bestExact <= bestFast, hence bestFast == bestExact bit for bit. When
+        //     Stage 1 rejects (e.g., perpendicular hits on flat axis-aligned faces where z(best) == mx + r), Stage 2
+        //     (win_path_exact_reachable) runs #1730's exact box_entry and slab check on those ~depth ancestors only,
+        //     falling back to full #1730 entry_rec only when #1730 genuinely prunes an ancestor of winNode.
         //   - On TetrahedronTouches, box_box_apart_fast and face_separates_fast (when FastGap2Ok) are bit-identical to
         //     #1730; only a hit whose root-to-leaf path crossed the slab band [DMax + margin, DMax + slabMargin] (or
         //     symmetric min side) falls back to untouched #1730 tet_rec.
@@ -116,6 +143,8 @@ namespace gs
         const double DiscBandSqHalfFactor = 512 * MathUtil.Epsilon;
         static readonly double DiscBandSqrtFactor = Math.Sqrt(1024.0 * MathUtil.Epsilon);
         const double DiscLinearSlackFactor = 32 * MathUtil.Epsilon;
+        const double SlabInvSinFactor = 256 * MathUtil.Epsilon;
+        const double SliverInvSinThreshold = 1e7;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static double compute_disc_band(double qMax, double r)
@@ -278,7 +307,7 @@ namespace gs
         }
 
 
-        void build()
+        void build(double[] primTilt, double[] primInvSin)
         {
             int n = kind.Length;
             order = new int[n];
@@ -287,6 +316,11 @@ namespace gs
             nd = new Node[2 * maxNodes];
             parent = new int[2 * maxNodes];
             parent[0] = -1;
+            bool perNodeSliver = treeMaxInvSin > SliverInvSinThreshold;
+            if (perNodeSliver) {
+                nodeTilt = new double[2 * maxNodes];
+                nodeInvSin = new double[2 * maxNodes];
+            }
             Vector3d[] centers = new Vector3d[n];
             for (int k = 0; k < n; ++k) centers[k] = primBox[k].Center;
             nodes = 1;
@@ -296,11 +330,21 @@ namespace gs
             while (stack.Count > 0) {
                 var (node, start, count) = stack.Pop();
                 AxisAlignedBox3d box = AxisAlignedBox3d.Empty, cbox = AxisAlignedBox3d.Empty;
+                double maxTilt = 0, maxInvSin = 0;
                 for (int k = start; k < start + count; ++k) {
-                    box.Contain(primBox[order[k]]);
-                    cbox.Contain(centers[order[k]]);
+                    int idx = order[k];
+                    box.Contain(primBox[idx]);
+                    cbox.Contain(centers[idx]);
+                    if (perNodeSliver) {
+                        if (primTilt[idx] > maxTilt) maxTilt = primTilt[idx];
+                        if (primInvSin[idx] > maxInvSin) maxInvSin = primInvSin[idx];
+                    }
                 }
                 nd[node].Min = box.Min; nd[node].Max = box.Max;
+                if (perNodeSliver) {
+                    nodeTilt[node] = maxTilt;
+                    nodeInvSin[node] = maxInvSin;
+                }
                 set_slab(node, start, count, box);
                 if (count <= LeafSize) {
                     nd[node].Start = start; nd[node].Count = count;
@@ -885,10 +929,11 @@ namespace gs
             if (can_use_fast_entry(a, b, d, r, out double qMax)) {
                 if (CountStatsForTests) System.Threading.Interlocked.Increment(ref FastEntryCalls);
                 double discBand = compute_disc_band(qMax, r);
-                double rFast = r + BoxSlackFactor * qMax + discBand;
+                double globalProjBand = nodeTilt == null ? (2.0 * treeMaxTilt + (SlabInvSinFactor * treeMaxInvSin) * qMax) : 0.0;
+                double rFast = r + BoxSlackFactor * qMax + discBand + globalProjBand;
                 double rInner = r - BoxInnerSlackFactor * qMax;
-                double slabMargin = r + SlabSlackFactor * qMax + discBand;
-                SegFast sg = new SegFast(a, d, r, rFast, rInner, slabMargin);
+                double slabMargin = r + SlabSlackFactor * qMax + discBand + globalProjBand;
+                SegFast sg = new SegFast(a, d, r, rFast, rInner, slabMargin, qMax);
                 if (box_entry_fast(0, ref sg, 1) < 0)
                     return -1;
                 entry_rec_fast(0, ref sg, ref best);
@@ -941,9 +986,9 @@ namespace gs
         struct SegFast
         {
             public Vector3d A, D;
-            public double Ix, Iy, Iz, R, RFast, RInner, SlabMargin;
+            public double Ix, Iy, Iz, R, RFast, RInner, SlabMargin, QMax;
             public int WinNode;
-            public SegFast(Vector3d a, Vector3d d, double r, double rFast, double rInner, double slabMargin)
+            public SegFast(Vector3d a, Vector3d d, double r, double rFast, double rInner, double slabMargin, double qMax)
             {
                 A = a; D = d;
                 Ix = 1.0 / d.x; Iy = 1.0 / d.y; Iz = 1.0 / d.z;
@@ -951,8 +996,15 @@ namespace gs
                 RFast = rFast;
                 RInner = rInner;
                 SlabMargin = slabMargin;
+                QMax = qMax;
                 WinNode = -1;
             }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        double node_slab_proj_extra(int node, double qMax)
+        {
+            return nodeTilt != null ? (2.0 * nodeTilt[node] + (SlabInvSinFactor * nodeInvSin[node]) * qMax) : 0.0;
         }
 
         void entry_rec_fast(int node, ref SegFast sg, ref double best)
@@ -960,8 +1012,9 @@ namespace gs
             double tmax = Math.Min(best, 1);
             Vector3d sn = nd[node].N;
             double s0 = sn.Dot(sg.A), s1 = s0 + tmax * sn.Dot(sg.D);
-            if (Math.Min(s0, s1) > nd[node].DMax + sg.SlabMargin
-                || Math.Max(s0, s1) < nd[node].DMin - sg.SlabMargin)
+            double sm = sg.SlabMargin + node_slab_proj_extra(node, sg.QMax);
+            if (Math.Min(s0, s1) > nd[node].DMax + sm
+                || Math.Max(s0, s1) < nd[node].DMin - sm)
                 return;
             if (nd[node].Count > 0) {
                 int end = nd[node].Start + nd[node].Count;
@@ -1019,7 +1072,7 @@ namespace gs
         {
             double t0 = 0, t1 = tmax;
             Vector3d mn = nd[node].Min, mx = nd[node].Max;
-            double r = sg.RFast;
+            double r = sg.RFast + node_slab_proj_extra(node, sg.QMax);
             if (!clip_fast(mn.x - r, mx.x + r, sg.A.x, sg.D.x, sg.Ix, ref t0, ref t1)) return -1;
             if (!clip_fast(mn.y - r, mx.y + r, sg.A.y, sg.D.y, sg.Iy, ref t0, ref t1)) return -1;
             if (!clip_fast(mn.z - r, mx.z + r, sg.A.z, sg.D.z, sg.Iz, ref t0, ref t1)) return -1;
