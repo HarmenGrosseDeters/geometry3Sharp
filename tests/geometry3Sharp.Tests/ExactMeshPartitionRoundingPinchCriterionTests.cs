@@ -242,6 +242,74 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(exactFans[0].Select(f => string.Join(",", f)).OrderBy(x => x), doubleFans[0].Select(f => string.Join(",", f)).OrderBy(x => x));
         }
 
+        // the exact fans at 3 of Tets((0, 1, 2, 3), (3, 4, 5, 7)): A = {0, 1, 2}, B = {4, 5, 7}
+        static ExactMeshPartition.ExactComplexFans VertexPinchFans(List<int>[] merged)
+        {
+            var e = Oriented(Tets((0, 1, 2, 3), (3, 4, 5, 7)));
+            return new ExactMeshPartition.ExactComplexFans(ExactPos, e.ToArray(), new int[e.Count], new List<Index2i> { new Index2i(1, 0) }) { Merged = merged };
+        }
+
+        // delta review item 1: the coupled escalation merges in place between audits, also two survivors that both have classes (the total
+        // size of the classes stays the same). An instance judged before such a merge must use the new survivors: 4 now survives as 14
+        [Fact]
+        public void MergeOfTwoSurvivors_BetweenAudits_IsSeenByTheSameInstance()
+        {
+            var merged = new List<int>[Pos.Length];
+            merged[13] = new List<int> { 4 };
+            merged[14] = new List<int> { 9 };
+            var fans = VertexPinchFans(merged);
+            Assert.True(fans.IsExactPinch(1, 3, new List<int[]> { new[] { 0, 1, 2 }, new[] { 5, 7, 13 } }));
+            merged[14] = new List<int> { 9, 13, 4 };
+            merged[13] = null;
+            var after = new List<int[]> { new[] { 0, 1, 2 }, new[] { 10, 11, 14 } };
+            Assert.True(VertexPinchFans(merged).IsExactPinch(1, 3, after));
+            Assert.True(fans.IsExactPinch(1, 3, after));
+        }
+
+        // an exact edge pinch along 0-7: tets (0, 7, 1, 2) and (0, 7, 5, 6) on opposite sides of the edge; at 0 the exact fans are
+        // A = {1, 2, 7} and B = {5, 6, 7}, and 7 is a vertex of both
+        static ExactMeshPartition.ExactComplexFans EdgePinchFans()
+        {
+            var pts = new ExactPoint3[8];
+            for (int i = 0; i < pts.Length; ++i) pts[i] = ExactPoint3.FromInteger(0, 0, 0);
+            pts[7] = ExactPoint3.FromInteger(0, 0, 1);
+            pts[1] = ExactPoint3.FromInteger(1, 0, 0); pts[2] = ExactPoint3.FromInteger(1, 1, 0);
+            pts[5] = ExactPoint3.FromInteger(-1, 0, 0); pts[6] = ExactPoint3.FromInteger(-1, -1, 0);
+            var tris = new List<Index3i>();
+            foreach (var (a, b, c, d) in new[] { (0, 7, 1, 2), (0, 7, 5, 6) }) {
+                var tet = new[] { new Index3i(a, c, b), new Index3i(a, b, d), new Index3i(b, c, d), new Index3i(c, a, d) };
+                int sign = ExactMeshPartition.exact_orient3d(pts[a], pts[b], pts[c], pts[d]);
+                foreach (Index3i t in tet) tris.Add(sign > 0 ? t : new Index3i(t.a, t.c, t.b));
+            }
+            var fans = new ExactMeshPartition.ExactComplexFans(pts, tris, new int[tris.Count], new List<Index2i> { new Index2i(1, 0) });
+            Assert.Equal(new[] { "1,2,7", "5,6,7" }, fans.Of(1)[0].Select(f => string.Join(",", f)).OrderBy(x => x));
+            return fans;
+        }
+
+        static bool EdgePinchAccepts(params int[][] roundedFans) => EdgePinchFans().IsExactPinch(1, 0, roundedFans.ToList());
+
+        // delta review item 2: a rounded fan comes from an exact fan only through a vertex that fan alone has. The exact fans share 7, so a
+        // rounded fan with vertices of both (half of A glued to B), or with only 7, comes from none: refused, although each rounded fan
+        // shares a vertex with its own exact fan
+        [Fact]
+        public void EdgePinch_RoundedFanOfTwoExactFans_IsFlagged()
+        {
+            Assert.True(EdgePinchAccepts(new[] { 1, 2, 7 }, new[] { 5, 6, 7 }));
+            Assert.True(EdgePinchAccepts(new[] { 5, 6 }, new[] { 1, 2 }));
+            Assert.False(EdgePinchAccepts(new[] { 1 }, new[] { 2, 5, 6, 7 }));
+            Assert.False(EdgePinchAccepts(new[] { 1, 2, 5 }, new[] { 6 }));
+            Assert.False(EdgePinchAccepts(new[] { 7, 9 }, new[] { 5, 6 }));
+        }
+
+        // delta review item 3: two rounded fans from one exact fan (the rounding split A): refused in either order. Each rounded fan has at
+        // most one exact fan it can come from, so the assignment needs no augmenting matching (the greedy mutant of the review is gone)
+        [Fact]
+        public void EdgePinch_TwoRoundedFansFromOneExactFan_AreFlagged()
+        {
+            Assert.False(EdgePinchAccepts(new[] { 1, 7 }, new[] { 2 }));
+            Assert.False(EdgePinchAccepts(new[] { 2 }, new[] { 1, 7 }));
+        }
+
         // exact_orient3d has the sign convention of ExactPredicates.Orient3d
         [Fact]
         public void ExactOrient3d_MatchesExactPredicates()

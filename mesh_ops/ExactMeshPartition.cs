@@ -2527,8 +2527,6 @@ namespace g3
             readonly IReadOnlyList<int> sheets;
             readonly List<Index2i> sheetKeys;
             readonly Dictionary<int, Dictionary<int, List<int[]>>> byMaterial = new Dictionary<int, Dictionary<int, List<int[]>>>();
-            Dictionary<int, int> mergedInto;
-            int mergedVersion = -1;
 
             /// <summary>
             /// The vertices merged into each surviving vertex by the rounding (Policy R2's and the coupled escalation's MergedVerts: survivor
@@ -2592,83 +2590,63 @@ namespace g3
                 return fans;
             }
 
-            // the surviving vertex of a merged one (itself when it was not merged)
-            int survivor(int vtx)
+            // the surviving vertex of each merged one (built per call: the coupled state's array changes in place between audits)
+            Dictionary<int, int> merged_into()
             {
-                if (Merged == null) return vtx;
-                if (mergedInto == null || mergedVersion != merged_count()) {
-                    mergedInto = new Dictionary<int, int>();
+                var into = new Dictionary<int, int>();
+                if (Merged != null)
                     for (int keep = 0; keep < Merged.Length; ++keep)
                         if (Merged[keep] != null)
-                            foreach (int drop in Merged[keep]) mergedInto[drop] = keep;
-                    mergedVersion = merged_count();
-                }
-                return mergedInto.TryGetValue(vtx, out int k) ? k : vtx;
-            }
-
-            int merged_count()
-            {
-                int n = 0;
-                for (int i = 0; i < Merged.Length; ++i) if (Merged[i] != null) n += Merged[i].Count + 1;
-                return n;
+                            foreach (int drop in Merged[keep]) into[drop] = keep;
+                return into;
             }
 
             /// <summary>
             /// Whether the pinch of <paramref name="material"/> at <paramref name="vtx"/> of the rounded complex, with the fans
             /// <paramref name="roundedFans"/> (fan_neighbours), is one the exact complex has: for one exact vertex of vtx's merge class, every
-            /// rounded fan comes from its own exact fan there. A rounded fan comes from an exact fan when they share a vertex, the exact one's
-            /// ids mapped to their survivors (the rounding keeps the global ids of the vertices it does not merge; the Stage 1 repair moves or
-            /// removes only vertices inside a sheet, and new vertices match nothing). The fans are assigned by a maximum bipartite matching.
-            /// Two rounded fans from one exact fan, a rounded fan from none, or fans from two exact vertices that the rounding merged are a
-            /// contact the rounding made.
+            /// rounded fan comes from its own exact fan there. A rounded fan comes from an exact fan when it has a vertex that only that exact
+            /// fan has there, and none that only another one has; the exact ids are mapped to their survivors (the rounding keeps the global
+            /// ids of the vertices it does not merge; the Stage 1 repair moves or removes only vertices inside a sheet, and new vertices match
+            /// nothing). A vertex of two exact fans (an edge pinch) credits neither, so a rounded fan with only such vertices, or with vertices
+            /// of two exact fans (glued together by the rounding), comes from none. Two rounded fans from one exact fan, a rounded fan from
+            /// none, or fans from two exact vertices that the rounding merged are a contact the rounding made (conservative: refused rather
+            /// than called clean).
             /// </summary>
             internal bool IsExactPinch(int material, int vtx, List<int[]> roundedFans)
             {
                 Dictionary<int, List<int[]>> exactByVertex = Of(material);
+                Dictionary<int, int> into = merged_into();
                 var classMembers = new List<int> { vtx };
                 if (Merged != null && vtx < Merged.Length && Merged[vtx] != null)
                     for (int k = 0; k < Merged[vtx].Count; ++k) classMembers.Add(Merged[vtx][k]);
                 // one exact vertex of the class must have all the contacts: fans of two different exact vertices that the rounding merged
                 // were not in contact before (the merge made the pinch)
                 foreach (int member in classMembers) {
-                    if (!exactByVertex.TryGetValue(member, out List<int[]> fansAt) || fansAt.Count < roundedFans.Count) continue;
-                    var exactFans = new List<HashSet<int>>(fansAt.Count);
-                    foreach (int[] fan in fansAt) {
-                        var mapped = new HashSet<int>();
-                        foreach (int w in fan) {
-                            int sw = survivor(w);
-                            if (sw != vtx) mapped.Add(sw);
+                    if (!exactByVertex.TryGetValue(member, out List<int[]> fansAt)) continue;
+                    // the exact fan that alone has each (mapped) vertex there; -1 for a vertex of two exact fans
+                    var owner = new Dictionary<int, int>();
+                    for (int j = 0; j < fansAt.Count; ++j)
+                        foreach (int w in fansAt[j]) {
+                            int sw = into.TryGetValue(w, out int k) ? k : w;
+                            if (!owner.TryGetValue(sw, out int o)) owner[sw] = j;
+                            else if (o != j) owner[sw] = -1;
                         }
-                        exactFans.Add(mapped);
-                    }
-                    // Kuhn's augmenting paths (a handful of fans)
-                    var match = new int[exactFans.Count];
-                    for (int j = 0; j < match.Length; ++j) match[j] = -1;
+                    var used = new bool[fansAt.Count];
                     bool all = true;
-                    for (int i = 0; i < roundedFans.Count && all; ++i)
-                        all = augment(i, roundedFans, exactFans, match, new bool[exactFans.Count]);
+                    for (int i = 0; i < roundedFans.Count && all; ++i) {
+                        int from = -1;
+                        foreach (int x in roundedFans[i]) {
+                            if (!owner.TryGetValue(x, out int o) || o < 0) continue;
+                            if (from < 0) from = o;
+                            else if (from != o) { from = -1; break; }
+                        }
+                        // each rounded fan has at most one exact fan it can come from, so the assignment needs no matching
+                        if (from < 0 || used[from]) all = false;
+                        else used[from] = true;
+                    }
                     if (all)
                         return true;
                 }
-                return false;
-            }
-
-            static bool augment(int i, List<int[]> rounded, List<HashSet<int>> exactFans, int[] match, bool[] visited)
-            {
-                for (int j = 0; j < exactFans.Count; ++j) {
-                    if (visited[j] || !shares(rounded[i], exactFans[j])) continue;
-                    visited[j] = true;
-                    if (match[j] < 0 || augment(match[j], rounded, exactFans, match, visited)) {
-                        match[j] = i;
-                        return true;
-                    }
-                }
-                return false;
-            }
-
-            static bool shares(int[] a, HashSet<int> b)
-            {
-                foreach (int x in a) if (b.Contains(x)) return true;
                 return false;
             }
         }
