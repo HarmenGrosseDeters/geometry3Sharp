@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><NoWarn>$(NoWarn);G3D0001;G3D0002;G3D0006;G3D0009;G3E0005</NoWarn></PropertyGroup>
 
   <PropertyGroup>
     <Version>1.1.0</Version>

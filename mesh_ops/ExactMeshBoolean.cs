@@ -1162,6 +1162,15 @@ namespace g3
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
             Counts["self_join_skipped"] = arr.SkippedSelfJoins;
+            // PROBE (#2311)
+            Counts["probe_sj_boxpairs"] = arr.ProbeBoxPairs; Counts["probe_sj_shared"] = arr.ProbeShared; Counts["probe_sj_shared_inpatch"] = arr.ProbeSharedInPatch;
+            Counts["probe_sj_nonshared"] = arr.ProbeNonShared; Counts["probe_sj_nonshared_inpatch"] = arr.ProbeNonSharedInPatch;
+            Counts["probe_sj_nonshared_incone"] = arr.ProbeNonSharedInCone; Counts["probe_sj_out"] = arr.ProbeOut;
+            Counts["probe_sj_out_inpatch"] = arr.ProbeOutInPatch; Counts["probe_sj_out_incone"] = arr.ProbeOutInCone;
+            Counts["probe_sj_tris"] = arr.ProbeTris; Counts["probe_sj_certified_tris"] = arr.ProbeCertifiedTris; Counts["probe_sj_cone_tris"] = arr.ProbeConeTris;
+            Counts["probe_sj_patches_tried"] = arr.ProbePatches; Counts["probe_sj_patches_certified"] = arr.ProbeCertifiedPatches;
+            Counts["probe_sj_patch_ms"] = arr.ProbePatchMs; Counts["probe_sj_selfjoin_ms"] = arr.ProbeSelfJoinMs;
+            for (int pm = 0; pm <= 4; ++pm) Counts["probe_sj_mode" + pm + "_ms"] = arr.ProbeModeMs[pm];
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
             Counts["intersecting_pairs"] = arr.IntersectingPairs;

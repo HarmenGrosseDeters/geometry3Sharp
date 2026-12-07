@@ -2824,22 +2824,68 @@ namespace g3
                         continue;
                     tree = new TriangleBoxTree(keptBoxes);
                 }
+                // PROBE (#2311): the patches of the mesh (timed apart), then the box pairs classified
+                var probeWatch = System.Diagnostics.Stopwatch.StartNew();
+                probe_patches(tris, out int[] probeCert, out int[] probeCone);
+                ProbePatchMs += probeWatch.ElapsedMilliseconds;
+                ProbeTris += tris.Count;
+                probeWatch.Restart();
                 List<Index2i> tasks = tree.SelfPairTasks(SelfJoinTasks);
                 var found = new List<long>[tasks.Count];
                 gParallel.ForRange(tasks.Count, () => new List<Index2i>(), (k, boxPairs) => {
                     boxPairs.Clear();
                     tree.SelfPairs(tasks[k], boxPairs);
                     List<long> list = null;
+                    long cBox = 0, cSh = 0, cShP = 0, cNs = 0, cNsP = 0, cNsC = 0, cOut = 0, cOutP = 0, cOutC = 0;
                     foreach (Index2i bp in boxPairs) {
                         int la = Math.Min(bp.a, bp.b), lb = Math.Max(bp.a, bp.b);
                         int ka = map == null ? la : map[la], kb = map == null ? lb : map[lb];
                         InputTriangle T = Triangles[tris[ka]], U = Triangles[tris[kb]];
+                        Index3i ca = T.Corners, cb = U.Corners;
+                        bool shared = ca.a == cb.a || ca.a == cb.b || ca.a == cb.c || ca.b == cb.a || ca.b == cb.b || ca.b == cb.c
+                            || ca.c == cb.a || ca.c == cb.b || ca.c == cb.c;
+                        bool inP = probeCert[ka] >= 0 && probeCert[ka] == probeCert[kb], inC = probeCone[ka] >= 0 && probeCone[ka] == probeCone[kb];
+                        cBox++;
+                        if (shared) { cSh++; if (inP) cShP++; } else { cNs++; if (inP) cNsP++; if (inC) cNsC++; }
                         if (T.Degenerate || U.Degenerate || touch_only(T, U))
                             continue;
+                        cOut++; if (inP) cOutP++; if (inC) cOutC++;
                         (list ?? (list = new List<long>())).Add(((long)tris[ka] << 32) | (uint)tris[kb]);
                     }
+                    System.Threading.Interlocked.Add(ref ProbeBoxPairs, cBox); System.Threading.Interlocked.Add(ref ProbeShared, cSh);
+                    System.Threading.Interlocked.Add(ref ProbeSharedInPatch, cShP); System.Threading.Interlocked.Add(ref ProbeNonShared, cNs);
+                    System.Threading.Interlocked.Add(ref ProbeNonSharedInPatch, cNsP); System.Threading.Interlocked.Add(ref ProbeNonSharedInCone, cNsC);
+                    System.Threading.Interlocked.Add(ref ProbeOut, cOut); System.Threading.Interlocked.Add(ref ProbeOutInPatch, cOutP);
+                    System.Threading.Interlocked.Add(ref ProbeOutInCone, cOutC);
                     found[k] = list;
                 });
+                ProbeSelfJoinMs += probeWatch.ElapsedMilliseconds;
+                for (int mode = 0; mode <= 4; ++mode) {
+                    probeWatch.Restart();
+                    gParallel.ForRange(tasks.Count, () => new List<Index2i>(), (k, boxPairs) => {
+                        boxPairs.Clear();
+                        tree.SelfPairs(tasks[k], boxPairs);
+                        int keep = 0;
+                        foreach (Index2i bp in boxPairs) {
+                            int la = Math.Min(bp.a, bp.b), lb = Math.Max(bp.a, bp.b);
+                            int ka = map == null ? la : map[la], kb = map == null ? lb : map[lb];
+                            if (mode == 4)
+                                continue;
+                            InputTriangle T = Triangles[tris[ka]], U = Triangles[tris[kb]];
+                            Index3i ca = T.Corners, cb = U.Corners;
+                            bool shared = ca.a == cb.a || ca.a == cb.b || ca.a == cb.c || ca.b == cb.a || ca.b == cb.b || ca.b == cb.c
+                                || ca.c == cb.a || ca.c == cb.b || ca.c == cb.c;
+                            bool inP = probeCert[ka] >= 0 && probeCert[ka] == probeCert[kb];
+                            if (((mode & 1) != 0 && inP) || ((mode & 2) != 0 && shared))
+                                continue;
+                            if (T.Degenerate || U.Degenerate || touch_only(T, U))
+                                continue;
+                            keep++;
+                        }
+                        if (keep < 0) throw new InvalidOperationException();
+                    });
+                    ProbeModeMs[mode] += probeWatch.ElapsedMilliseconds;
+                }
                 foreach (List<long> list in found)
                     if (list != null) {
                         pairs.AddRange(list);
