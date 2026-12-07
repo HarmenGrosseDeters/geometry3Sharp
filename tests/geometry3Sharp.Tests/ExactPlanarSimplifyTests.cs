@@ -416,17 +416,19 @@ namespace geometry3Sharp.Tests
         public void Parallel_CrossComponentBorderEdgeConflict_FallsBackBitIdentically()
         {
             // Two opposite-orientation coplanar faces on z = 0 sharing the 4 corner vertices (0,0), (2,0), (2,2), (0,2),
-            // each with its own interior removable vertex: (1, 1, 0) on the +z face and (0.9, 1.1, 0) on the -z face.
-            // Because their oriented planes differ, they decompose into 2 separate components; both components try to
-            // create a diagonal between shared corners, triggering the cross-component border-edge conflict check and
-            // falling back to serial with bit-identical output.
+            // each with its own interior removable vertex: (1.1, 0.9, 0) on the +z face and (1.2, 1.0, 0) on the -z face.
+            // Because their oriented planes differ, they decompose into 2 separate components; both components create the
+            // diagonal (0,0) - (2,2) between shared corners, triggering the cross-component border-edge conflict check and
+            // falling back to serial with bit-identical output. (Both points lie below that diagonal and on no diagonal: the
+            // kernel ears of a quadrilateral then take the diagonal that leaves the point on the side of the clipped corner's
+            // chord, design note PLANAR_SIMPLIFY_REGIONS.md section 9; a point on a diagonal takes that diagonal.)
             var m = new DMesh3();
             int a = m.AppendVertex(new Vector3d(0, 0, 0));
             int b = m.AppendVertex(new Vector3d(2, 0, 0));
             int c = m.AppendVertex(new Vector3d(2, 2, 0));
             int d = m.AppendVertex(new Vector3d(0, 2, 0));
-            int v1 = m.AppendVertex(new Vector3d(1.0, 1.0, 0));
-            int v2 = m.AppendVertex(new Vector3d(0.9, 1.1, 0));
+            int v1 = m.AppendVertex(new Vector3d(1.1, 0.9, 0));
+            int v2 = m.AppendVertex(new Vector3d(1.2, 1.0, 0));
             // +z face around v1
             m.AppendTriangle(v1, a, b);
             m.AppendTriangle(v1, b, c);

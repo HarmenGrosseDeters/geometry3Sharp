@@ -130,13 +130,13 @@ namespace geometry3Sharp.Tests
         // refusal BooleanFailed / SheetRefused (stated short sheet, two of them, stated deep sheet: the hash of the first and the last is the same, a refusal without
         // a result), OpenInput after the fallback (routed short sheet, with and without the repair)
         static readonly Dictionary<string, string> Expected = new Dictionary<string, string> {
-            { "closed tool", "e957e04333ade947" },
+            { "closed tool", "0d92ea6b9c125847" },              // re-pinned for V2 of lever S2 (PLANAR_SIMPLIFY_REGIONS.md section 9): a cocircular tie broken by the kernel ears
             { "flush rim", "7cda64828b72e221" },
             { "stated short sheet", "a068af7e08159211" },
             { "routed short sheet", "fd1137064d138ece" },
             { "routed short sheet with repair", "a4cdb3dee3da876e" },      // recaptured with SolidBooleanInputRepair.ResultReason (""), the only change: the other seven are unchanged
             { "two stated short sheets", "704e632acdaca692" },
-            { "sheet that cuts", "642bece9ab7a9853" },
+            { "sheet that cuts", "c3ed0b0f90700f78" },          // the same (V2 of lever S2), the other six are unchanged
             { "stated deep sheet", "b49e1f61c966bc3a" },
         };
 

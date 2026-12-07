@@ -12,7 +12,8 @@ namespace g3
     /// A vertex with a non-finite position (NaN or infinite), and every listed vertex next to one, stays where it is
     /// (R13): smoothing would average the bad value into its neighbours, round after round.
     /// Each round shrinks the surface a little (no volume preservation); ProjectF can project the smoothed
-    /// positions back onto a surface. Smooth() always returns true.
+    /// positions back onto a surface. Smooth() returns false without modifying the mesh if Alpha is NaN;
+    /// otherwise returns true.
     /// For a global solve with soft constraints see <see cref="LaplacianMeshSmoother"/>.
     /// </summary>
     public class MeshIterativeSmooth
@@ -60,10 +61,15 @@ namespace g3
         }
 
 
-        /// <summary> run Rounds smoothing rounds on Vertices, modifying the mesh in place. Always returns true </summary>
+        /// <summary> run Rounds smoothing rounds on Vertices, modifying the mesh in place. Returns false if Alpha is NaN </summary>
         public virtual bool Smooth()
         {
+            if (double.IsNaN(Alpha))
+                return false;
+
             int NV = Vertices.Length;
+            if (SmoothedPostions == null || SmoothedPostions.Length < NV)
+                SmoothedPostions = new Vector3d[NV];
 
             double a = MathUtil.Clamp(Alpha, 0, 1);
             double num_rounds = MathUtil.Clamp(Rounds, 0, 10000);

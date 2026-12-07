@@ -79,20 +79,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(expectedPairs, pairs.OrderBy(x => x).ToList());
         }
 
+        // seed 0 runs seeds 1..3 together for small n; n = 6000 runs one seed per row so each row stays well under 5 s (#1928)
         [Theory]
-        [InlineData("grid", 0)]
-        [InlineData("grid", 9)]
-        [InlineData("grid", 64)]
-        [InlineData("grid", 1500)]
-        [InlineData("slivers", 1500)]
-        [InlineData("magnitudes", 1500)]
-        [InlineData("grid", 6000)]
-        [InlineData("slivers", 6000)]
-        [InlineData("magnitudes", 6000)]
-        public void QueriesAndPairs_AsAScan(string kind, int n)
+        [InlineData("grid", 0, 0)]
+        [InlineData("grid", 9, 0)]
+        [InlineData("grid", 64, 0)]
+        [InlineData("grid", 1500, 0)]
+        [InlineData("slivers", 1500, 0)]
+        [InlineData("magnitudes", 1500, 0)]
+        [InlineData("grid", 6000, 1)]
+        [InlineData("grid", 6000, 2)]
+        [InlineData("grid", 6000, 3)]
+        [InlineData("slivers", 6000, 1)]
+        [InlineData("slivers", 6000, 2)]
+        [InlineData("slivers", 6000, 3)]
+        [InlineData("magnitudes", 6000, 1)]
+        [InlineData("magnitudes", 6000, 2)]
+        [InlineData("magnitudes", 6000, 3)]
+        public void QueriesAndPairs_AsAScan(string kind, int n, int seed)
         {
-            for (int seed = 1; seed <= 3; ++seed)
+            if (seed == 0) {
+                for (int s = 1; s <= 3; ++s)
+                    AssertExact(Boxes(n, s, kind), s);
+            } else {
                 AssertExact(Boxes(n, seed, kind), seed);
+            }
         }
 
         // groups of 16 boxes, each a point cluster of 8 and 8 points at x offsets 2^-1 .. 2^-8 from it: along the Morton

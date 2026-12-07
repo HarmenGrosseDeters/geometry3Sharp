@@ -539,7 +539,7 @@ namespace gs
         /// <summary>
         /// milliseconds per phase of the last Apply() (summed if a phase runs more than once): "repair", "check"
         /// (cleanness incl. self-intersections), "volume" (VolumeIoU), "exact" (exact resolve incl. its checks;
-        /// parts of it in "exact.orient", "exact.closed", "exact.resolve", "exact.check", "exact.volume"),
+        /// parts of it in "exact.orient", "exact.closed", "exact.gate", "exact.resolve", "exact.check", "exact.volume"),
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap) and "solidify.finish" (post-processing a solidify that was
         /// stopped on self-intersections, if the wrap failed)
@@ -2162,6 +2162,8 @@ namespace gs
             if (round0 != null && badSlabs != null && badCount > 0 && badCount < round0.Boxes.Length) {
                 if (phases != null)
                     phases["retry2/slabs"] = badCount;
+                // Note (#2356 O-a): vertices inside the pad band outside failing slabs can collapse without MaxDeviation
+                // during the clean last pass; global certification then falls back safely to the full retry2 below.
                 DMesh3 loc2 = retry_slabs(round0, round1, badSlabs, badBox, retryPad, slabs, maxThreads, bounded, configure, cancelF, phases, "retry2/", pinCleanInLastPass: true);
                 lap(phases, "retry2", timer);
                 if (cancelF())
@@ -2651,7 +2653,9 @@ namespace gs
                 return null;
             }
             if (ExactResolveMaxPairs > 0) {
-                if (MeshRepairMetrics.SelfIntersectionsAtMost(m, ExactResolveMaxPairs) > ExactResolveMaxPairs) {
+                bool tooMany = MeshRepairMetrics.SelfIntersectionsAtMost(m, ExactResolveMaxPairs) > ExactResolveMaxPairs;
+                add_phase("exact.gate", timer.ElapsedMilliseconds); timer.Restart();
+                if (tooMany) {
                     ExactResolveReason = "too many self-intersections";
                     return null;
                 }

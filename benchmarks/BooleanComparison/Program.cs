@@ -89,6 +89,7 @@ static class Program
             case "chain-ab": return ChainExact.Abc(args.Skip(1).ToArray(), "ab");
             case "chain-ab-proc": return ChainExact.Procedural(args.Skip(1).ToArray(), "ab");
             case "synth": return Synthetic.Write(args[1]);
+            case "simplify-ab": return SimplifyAB.Run(args.Skip(1).ToArray());
             case "volume-ab": return VolumeAB.Run(args.Skip(1).ToArray());
             case "rounding-ab": return RoundingAB.Run(args.Skip(1).ToArray());
             case "nesting-cost": return NestingCost.Run(args.Skip(1).ToArray());

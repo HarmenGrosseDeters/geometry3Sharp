@@ -9,6 +9,11 @@ namespace g3
 	// 2D Biarc fitting ported from http://www.ryanjuckett.com/programming/biarc-interpolation/
 	//
 	//
+    /// <summary>
+    /// 2D biarc interpolation between two oriented points. At moderate chord lengths ([1e-3, 1e3]), decisions match
+    /// upstream 1.0.324 bit-for-bit; outside that range, tolerances scale with chord length.
+    /// 2^k invariance holds except in the thin sliver where the relative tolerance straddles Epsilon.
+    /// </summary>
     public class BiArcFit2
     {
         public Vector2d Point1;
