@@ -205,11 +205,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshMiteredOffset.OffsetStatus.InsideOut, opRev.Status);
             Assert.Equal("closed input mesh contains an inside-out shell", opRev.Error);
             Assert.True(opRev.OutwardPreCheckFellBack);
+            Assert.True(opRev.OutwardDirectPreCheckExit);
             Assert.Equal(0, opRev.CancelledTrianglePairs);
             Assert.True(opRev.BooleanPieces <= 48, $"InsideOut should refuse directly from pre-check without two-mesh union; BooleanPieces={opRev.BooleanPieces}");
 
             // 5. Overlapping same-orientation shells in Outward mode: call 1 detects WindingOutsideZeroOne in pre-check
-            //    and jumps straight to self-overlap resolution (setting OutwardPreCheckFellBack).
+            //    and jumps straight to self-overlap resolution (setting OutwardPreCheckFellBack and OutwardDirectPreCheckExit).
             DMesh3 a = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
             DMesh3 b = QuadBooleanScenarioShapes.Box(new Vector3d(0.5, 0, 0), new Vector3d(1.5, 1, 1), 2);
             var overlap = new DMesh3(a);
@@ -222,6 +223,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(opOv.Compute() && opOv.Status == MeshMiteredOffset.OffsetStatus.Success);
             Assert.True(opOv.OutwardPreCheckFellBack);
+            Assert.True(opOv.OutwardDirectPreCheckExit);
 
             // 6. Even negative-winding shells (large positive box +8 and two coincident reversed shells -2, net +6 > 0):
             //    pre-check detects WindingOutsideZeroOneOfInput[0] == true and negCheck refuses as InsideOut.
@@ -277,6 +279,13 @@ namespace geometry3Sharp.Tests
             Assert.True(MeshMiteredOffset.append_prism(foldedDst, a0, b0, c0, a1, c1, b1, 0, 1, 2, ref foldedFlag));
             Assert.True(foldedFlag);
             Assert.Equal(8, foldedDst.TriangleCount);
+
+            // Degenerate prism (b1 == b0 gives a zero-area side triangle, Orient3d == 0): must flag true (kills >= 0 -> > 0 mutant).
+            bool degenFlag = false;
+            var degenDst = new DMesh3();
+            Assert.True(MeshMiteredOffset.append_prism(degenDst, a0, b0, c0, a1, b0, c1, 0, 1, 2, ref degenFlag));
+            Assert.True(degenFlag);
+            Assert.Equal(8, degenDst.TriangleCount);
 
             // M1 end-to-end constructed folded prism: a fat closed triangular prism on [0.25, 0.45]^3 (all dihedral
             // angles 45 or 90 degrees, zero thin blades) whose sloped face y + z = 0.70 contains a valid sliver
@@ -334,6 +343,50 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Result.IsClosed());
             Assert.True(op.Result.CheckValidity(false, FailMode.ReturnOnly));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+        }
+
+        [Fact]
+        public void EmitterPositiveOrientationGuards_EmitScaledCollinearAndEdgeWedgeNonConvex_FlagTrue()
+        {
+            // 1. ConvexPolyhedron.EmitScaled guard: a closed unit cube with a midpoint inserted on edge (5, 6) so
+            //    the +Z face starts with three collinear vertices (5, mid, 6) -> fan triangulation emits a zero-area
+            //    triangle (Orient3d == 0). EmitScaled succeeds and flags nonPositivePolyhedron = true.
+            var cleanPoly = MeshMiteredOffset.ConvexPolyhedron.CreateBox(1.0);
+            bool cleanPolyFlag = false;
+            Assert.True(cleanPoly.EmitScaled(new DMesh3(), Vector3d.Zero, 1.0, ref cleanPolyFlag));
+            Assert.False(cleanPolyFlag);
+
+            var colPoly = MeshMiteredOffset.ConvexPolyhedron.CreateBox(1.0);
+            int midIdx = colPoly.Verts.Count;
+            colPoly.Verts.Add(new Vector3d(1.0, 0.0, 1.0)); // midpoint of vertex 5 (1,-1,1) and vertex 6 (1,1,1)
+            colPoly.Faces[1] = new System.Collections.Generic.List<int> { 5, midIdx, 6, 7, 4 }; // +Z face
+            colPoly.Faces[5] = new System.Collections.Generic.List<int> { 1, 2, 6, midIdx, 5 }; // +X face (keeps exact edge balance)
+            bool colPolyFlag = false;
+            var colDst = new DMesh3();
+            Assert.True(colPoly.EmitScaled(colDst, Vector3d.Zero, 1.0, ref colPolyFlag));
+            Assert.True(colPolyFlag, "EmitScaled must flag nonPositivePolyhedron when fan triangulation emits a collinear (Orient3d == 0) triangle");
+            Assert.True(colDst.TriangleCount > 0);
+
+            // 2. emit_edge_wedge guard: a 90-degree edge with miterLimit = 0.1 forces the bevel fallback to the
+            //    single apex 0.1 * d * u, producing a concave dart profile [0, d*n1, 0.1*d*u, d*n2] whose fan
+            //    triangles pass Orient3d but whose vertex centroid lies strictly outside the reflex outer faces.
+            var emptyUmbrellas = new System.Collections.Generic.List<System.Collections.Generic.List<int>>[2];
+            var emptyMap = new System.Collections.Generic.Dictionary<long, int>(PairKeys.Comparer);
+            var emptyNormals = new Vector3d[0];
+            Vector3d pa = new Vector3d(0.0, 0.0, 0.0), pb = new Vector3d(1.0, 0.0, 0.0), pc0 = new Vector3d(0.0, -1.0, 0.0);
+            Vector3d n1 = new Vector3d(0.0, 1.0, 0.0), n2 = new Vector3d(0.0, 0.0, 1.0);
+
+            bool cleanWedgeFlag = false;
+            Assert.True(MeshMiteredOffset.emit_edge_wedge(new DMesh3(), pa, pb, 0, 1, pc0, n1, n2, 1.0, 4.0,
+                isNegSide: false, 0, 0, emptyUmbrellas, emptyMap, emptyNormals, out _, ref cleanWedgeFlag));
+            Assert.False(cleanWedgeFlag);
+
+            bool concaveWedgeFlag = false;
+            var wedgeDst = new DMesh3();
+            Assert.True(MeshMiteredOffset.emit_edge_wedge(wedgeDst, pa, pb, 0, 1, pc0, n1, n2, 1.0, 0.1,
+                isNegSide: false, 0, 0, emptyUmbrellas, emptyMap, emptyNormals, out _, ref concaveWedgeFlag));
+            Assert.True(concaveWedgeFlag, "emit_edge_wedge must flag nonPositivePolyhedron when the wedge centroid is not strictly inside");
+            Assert.True(wedgeDst.TriangleCount > 0);
         }
     }
 }

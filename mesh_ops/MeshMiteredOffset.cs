@@ -171,6 +171,7 @@ namespace gs
         internal long BooleanCoplanarTests;
         internal int CancelledTrianglePairs;
         internal bool OutwardPreCheckFellBack;
+        internal bool OutwardDirectPreCheckExit;
         internal bool NonPositivePolyhedronFallback;
         /// <summary> (tests) called right after the Outward workMesh pre-check Compute() (eg to inject InsideOutUndecided &gt; 0). </summary>
         internal Action<ExactMeshBoolean> OutwardPreCheckHook;
@@ -286,6 +287,7 @@ namespace gs
             BooleanCoplanarTests = 0;
             CancelledTrianglePairs = 0;
             OutwardPreCheckFellBack = false;
+            OutwardDirectPreCheckExit = false;
             NonPositivePolyhedronFallback = false;
             ConvexInsetFellBack = false;
             SimplifyWorkCount = 0;
@@ -903,6 +905,7 @@ namespace gs
                     bool workOutside01 = pre.WindingOutsideZeroOneOfInput != null && pre.WindingOutsideZeroOneOfInput[0];
                     if (preOk && workInsideOut) {
                         OutwardPreCheckFellBack = true;
+                        OutwardDirectPreCheckExit = true;
                         UsedCellGraph = pre.UsedCellGraph;
                         BooleanPatches = pre.Patches;
                         BooleanPieces = pre.Counts.TryGetValue("pieces", out long prePieces) ? prePieces : 0;
@@ -912,6 +915,7 @@ namespace gs
                     }
                     if (preOk && workOutside01) {
                         OutwardPreCheckFellBack = true;
+                        OutwardDirectPreCheckExit = true;
                         UsedCellGraph = pre.UsedCellGraph;
                         BooleanPatches = pre.Patches;
                         BooleanPieces = pre.Counts.TryGetValue("pieces", out long prePieces) ? prePieces : 0;
@@ -2654,7 +2658,7 @@ namespace gs
             append_canonical_quad(dst, ib0, ic0, ic1, ib1, idB, idC);
             append_canonical_quad(dst, ic0, ia0, ia1, ic1, idC, idA);
             Vector3d mid = (a0 + b0 + c0 + a1 + b1 + c1) * (1.0 / 6.0);
-            if (ExactPredicates.Orient3d(a1, b1, c1, a0) >= 0 || !is_strictly_positive_polyhedron(dst, firstTri, mid))
+            if (!is_strictly_positive_polyhedron(dst, firstTri, mid))
                 nonPositivePolyhedron = true;
             return true;
         }
@@ -2665,7 +2669,7 @@ namespace gs
         /// canonical diagonals; when an asymmetric endpoint face plane would be protruded by the miter (e.g. a hip
         /// roof ridge meeting a shallower hip face), the wedge is clipped cleanly against the violating endpoint plane(s).
         /// </summary>
-        static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
+        internal static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
             Vector3d n1, Vector3d n2, double d, double miterLimit, bool isNegSide, int refTriA, int refTriB,
             List<List<int>>[] vertUmbrellas, Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
             out (Vector3d n, double rhs)? bevelPlane, ref bool nonPositivePolyhedron)
@@ -3198,7 +3202,7 @@ namespace gs
         /// face chains exact unmatched reversed half-edges, and EmitScaled verifies exact closed edge balance
         /// before appending to dst.
         /// </summary>
-        sealed class ConvexPolyhedron
+        internal sealed class ConvexPolyhedron
         {
             public readonly List<Vector3d> Verts;
             public List<List<int>> Faces;

@@ -311,6 +311,54 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, opBudget.Status);
         }
 
+        [Fact]
+        public void MaxPieces_DirectPreCheck_ResolvesInsideOutAndOverlapWithinBudget()
+        {
+            // Documented status improvement under MaxPieces (#2296 L2): the direct Outward pre-check avoids the
+            // discarded two-mesh union, so inputs whose workMesh fits within MaxPieces return the true geometric
+            // outcome instead of BudgetExceeded. Fails on master (both return BudgetExceeded there).
+            // 1. posBox [0,2]^3 + reversed box [4,5]x[0,1]^2 (subdivisions 3), MaxPieces = 1000: InsideOut.
+            DMesh3 posBox = QuadBooleanScenarioShapes.Box(Vector3d.Zero, new Vector3d(2, 2, 2), 3);
+            DMesh3 revBox = QuadBooleanScenarioShapes.Box(new Vector3d(4, 0, 0), new Vector3d(5, 1, 1), 3);
+            revBox.ReverseOrientation();
+            var mixed = new DMesh3(posBox);
+            MeshEditor.Append(mixed, revBox);
+            var opInsideOut = new MeshMiteredOffset {
+                Mesh = mixed,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 1.5,
+                MaxPieces = 1000
+            };
+            Assert.False(opInsideOut.Compute());
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.InsideOut, opInsideOut.Status);
+
+            // 2. Two overlapping boxes (subdivisions 3, MiterLimit 1.5), MaxPieces = 2000: Success (44 triangles, bit-identical to unbudgeted).
+            DMesh3 a = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 3);
+            DMesh3 b = QuadBooleanScenarioShapes.Box(new Vector3d(0.5, 0, 0), new Vector3d(1.5, 1, 1), 3);
+            var overlap = new DMesh3(a);
+            MeshEditor.Append(overlap, b);
+            var unbudgeted = new MeshMiteredOffset {
+                Mesh = new DMesh3(overlap),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 1.5
+            };
+            Assert.True(unbudgeted.Compute() && unbudgeted.Status == MeshMiteredOffset.OffsetStatus.Success, unbudgeted.Error);
+            var opOverlap = new MeshMiteredOffset {
+                Mesh = overlap,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 1.5,
+                MaxPieces = 2000
+            };
+            Assert.True(opOverlap.Compute() && opOverlap.Status == MeshMiteredOffset.OffsetStatus.Success,
+                $"budgeted overlap failed: {opOverlap.Status} {opOverlap.Error}");
+            AssertCleanClosedValid(opOverlap.Result, "budgeted overlap Outward");
+            Assert.Equal(44, opOverlap.Result.TriangleCount);
+            AssertMeshesBitIdentical(unbudgeted.Result, opOverlap.Result, "budgeted overlap matches unbudgeted");
+        }
+
         // Pinned SHA-256 hashes guard bit-identity against origin/master (b058681f4) and are expected to change
         // with any later legitimate change to the boolean output.
         [Theory, Trait("Category", "Nightly")]
