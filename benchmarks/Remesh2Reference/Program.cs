@@ -311,6 +311,9 @@ static class Program
                 case "default": break;
                 case "safe": r.ApplySafePreset(); break;
                 case "trace": break;      // (the degenerate-triangle trace of attribute)
+                case "nocombined": typeof(Remesher).GetField("ExperimentNoCombined", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, true); break;
+                case "nosingle": typeof(Remesher).GetField("ExperimentNoSingle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, true); break;
+                case "floor0": r.ProjectionQualityFloor = 0; break;
                 case "qp": case "qp_free": break;      // (the post-pass of step 1b, run by PostPass after the passes)
                 case "si": r.PreventSelfIntersections = true; break;
                 case "flips_off": r.EnableFlips = false; break;
