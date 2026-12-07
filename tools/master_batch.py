@@ -4,7 +4,7 @@
 A merge to master no longer starts its own CI run. ci.yml runs on master every 2 hours (schedule) and on workflow_dispatch; the
 scheduled run first asks this script whether there is anything to test:
 
-- the last master run of ci.yml that tested its head (every full-stage job ran to success or failure: linux, netstandard,
+- the last master run of ci.yml that tested its head (every full-stage job ran to success or failure: linux, linux-b, linux-c, netstandard,
   netstandard-b and, where the run has it, tier-rule; isolated and time-rule may also be skipped, as in a tools-only batch;
   none cancelled or timed out) is found among the recent completed runs;
 - its head is master's head: nothing new, skip;
@@ -38,7 +38,7 @@ MAX_RUNS = 30
 TESTED = ("success", "failure")
 # the full-stage jobs whose result a tested run must have (not cancelled, not skipped); OPTIONAL may also be skipped (a run with
 # library=false); NEWER is required only in runs that have it (runs from before it was added)
-REQUIRED = ("linux", "netstandard", "netstandard-b")
+REQUIRED = ("linux", "linux-b", "linux-c", "netstandard", "netstandard-b")
 OPTIONAL = ("isolated", "time-rule")
 NEWER = ("tier-rule", "net11")
 # the events of master runs (a fork PR from a branch named master has head_branch master too)
