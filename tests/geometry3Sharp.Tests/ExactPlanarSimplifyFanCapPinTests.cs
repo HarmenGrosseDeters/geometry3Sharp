@@ -6,8 +6,9 @@ using Ops = g3.ExactMeshBoolean.Operations;
 
 namespace geometry3Sharp.Tests
 {
-    // The fan-cap union of #2257 pinned to master's result hashes (66a9f14f), so the indexed ear clipping of ExactPlanarSimplify (B2 lever 2)
-    // is shown bit-identical. Uses the API of the base only: it passes there too.
+    // The fan-cap union of #2257 pinned to master's result hashes, so the indexed ear clipping of ExactPlanarSimplify (B2 lever 2) is shown
+    // bit-identical. Uses the API of the base only: it passes there too. The rim comes from PortableMath, not Math.Sin / Math.Cos (whose
+    // last bits differ on Windows and .NET Framework): the pins hold on every platform.
     public class ExactPlanarSimplifyFanCapPinTests
     {
         static DMesh3 FanCylinder(int n)
@@ -18,8 +19,8 @@ namespace geometry3Sharp.Tests
             var hi = new int[n];
             for (int i = 0; i < n; ++i) {
                 double a = 2 * Math.PI * i / n;
-                lo[i] = m.AppendVertex(new Vector3d(50 * Math.Cos(a), 50 * Math.Sin(a), 0));
-                hi[i] = m.AppendVertex(new Vector3d(50 * Math.Cos(a), 50 * Math.Sin(a), 10));
+                lo[i] = m.AppendVertex(new Vector3d(50 * PortableMath.Cos(a), 50 * PortableMath.Sin(a), 0));
+                hi[i] = m.AppendVertex(new Vector3d(50 * PortableMath.Cos(a), 50 * PortableMath.Sin(a), 10));
             }
             for (int i = 0; i < n; ++i) {
                 int j = (i + 1) % n;
@@ -29,11 +30,11 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // the union of a fan-capped cylinder (hubs of degree n) and a small sphere on the top hub: the hash of master's result (66a9f14f, the
-        // plain ear_clip and the old edge checks), at n = 1600 (link polygons of up to about 120 points: the old loop, the new edge checks) and
+        // the union of a fan-capped cylinder (hubs of degree n) and a small sphere on the top hub: the hash of master's result (taken on
+        // master 66657e3e4's library: the plain ear_clip and the old edge checks), at n = 1600 (link polygons of up to about 120 points: the old loop, the new edge checks) and
         // n = 4000 (up to about 300: the indexed path with the tree)
         [Theory]
-        [InlineData(1600, "8586C074E1318679F0A6F6DC6CCA99EA"), InlineData(4000, "80E93A21AD43DE73533E1E79B95193BE")]
+        [InlineData(1600, "B0047AFEF33995842886069CF9306A95"), InlineData(4000, "A277FB9FB380955489CC3E1B082E3B5F")]
         public void FanCapUnion_IsBitIdenticalToMaster(int n, string masterHash)
         {
             DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
