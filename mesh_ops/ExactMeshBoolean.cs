@@ -5769,9 +5769,10 @@ namespace g3
         }
 
         readonly Dictionary<int, DMeshAABBTree3> windingTrees = new Dictionary<int, DMeshAABBTree3>();
-        // #1587: per Antipodal mesh, its fast-winding tree for the rim's branch of antipodal_front_winding, built on first use
+        // #1587 / #2371: per Antipodal mesh, its fast-winding tree for the rim's branch of antipodal_front_winding,
+        // built at most once on first use under a per-slot lock (Builds counts calls to new_winding_tree for tests)
         readonly Dictionary<int, TreeSlot> antipodalWindingTrees = new Dictionary<int, TreeSlot>();
-        sealed class TreeSlot { public DMeshAABBTree3 Tree; }
+        sealed class TreeSlot { public DMeshAABBTree3 Tree; public long Builds; }
 
         // the tree of an open mesh for its fast winding numbers: classify builds one for every open mesh off the Antipodal
         // path before its parallel loops, which only read here (#882: a lazy build inside them raced on the dictionary).
@@ -5781,13 +5782,19 @@ namespace g3
         {
             DMeshAABBTree3 tree;
             TreeSlot slot;
-            // (#1587: an Antipodal mesh's tree, for the rim's branch: built on first use; two threads that ask at once may
-            // both build it, from the mesh only, so the same tree, and the first one published is used by all)
+            // (#1587 / #2371: an Antipodal mesh's tree, for the rim's branch: built at most once on first use under a
+            // double-checked lock on slot, so concurrent threads do not build and discard duplicate trees)
             if (windingTrees.TryGetValue(mesh, out tree) == false && antipodalWindingTrees.TryGetValue(mesh, out slot)) {
                 tree = System.Threading.Volatile.Read(ref slot.Tree);
                 if (tree == null) {
-                    System.Threading.Interlocked.CompareExchange(ref slot.Tree, new_winding_tree(mesh), null);
-                    tree = System.Threading.Volatile.Read(ref slot.Tree);
+                    lock (slot) {
+                        tree = slot.Tree;
+                        if (tree == null) {
+                            slot.Builds++;
+                            tree = new_winding_tree(mesh);
+                            System.Threading.Volatile.Write(ref slot.Tree, tree);
+                        }
+                    }
                 }
                 return tree;
             }
@@ -5800,6 +5807,12 @@ namespace g3
         internal DMeshAABBTree3 StoredWindingTree(int mesh)
         {
             return windingTrees.TryGetValue(mesh, out DMeshAABBTree3 tree) ? tree : null;
+        }
+
+        // the number of lazy fast-winding tree builds for Antipodal mesh `mesh` in the last Compute (0 if never needed)
+        internal long AntipodalWindingTreeBuilds(int mesh)
+        {
+            return antipodalWindingTrees.TryGetValue(mesh, out TreeSlot slot) ? slot.Builds : 0;
         }
 
         // a tree with its fast-winding cache built (reads only the mesh: safe to call concurrently for different meshes)
