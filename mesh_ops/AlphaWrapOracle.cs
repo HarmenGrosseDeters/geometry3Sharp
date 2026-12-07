@@ -84,13 +84,16 @@ namespace gs
         const double SafeScaleHi = 1.6069380442589903e60;   // 2^200
 
         // Normal-range envelope and outward slacks for the fast BVH pruning path (no ExactInterval.Down/Up per node).
+        // Contract: at least as conservative as #1730 against the true geometry; differs from the #1730 path only for
+        // near-tangent queries (within ~10 eps * qMax at box faces and ~120 eps * qMax at slabs), where FirstEntry agrees
+        // with FirstEntryBruteForce and TetrahedronTouches stays conservative.
         // For coordinates and r <= qMax in [FastScaleLo, FastScaleHi] and every nonzero |d_k| in [FastScaleLo, FastScaleHi]:
         //   - reciprocals 1/d_k stay in [2^-200, 2^200], clip products (mn_f - o) * inv stay below 4 * 2^400 (no overflow),
         //     and m2 = margin^2 stays in [2^-400, 2^400] (or 0 when margin == 0);
         //   - BoxSlackFactor * qMax (12 * eps * qMax) guarantees clip_fast strictly encloses #1730's ExactInterval clip on [0, tmax],
         //   - SlabSlackFactor * qMax (256 * eps * qMax) strictly encloses #1730's ExactInterval.Up/Down slab bound,
-        //   - face_separates_fast runs only when margin > 0 and every Gap2[f] is normal finite (gap * gap overflow/underflow
-        //     matches gap_exceeds bit for bit).
+        //   - face_separates_fast runs only when every Gap2[f] is normal finite (which implies margin > 0 inside can_use_fast_tet;
+        //     gap * gap overflow/underflow matches gap_exceeds bit for bit).
         const double FastScaleLo = SafeScaleLo;
         const double FastScaleHi = SafeScaleHi;
         const double BoxSlackFactor = 12 * MathUtil.Epsilon;
@@ -107,7 +110,7 @@ namespace gs
         {
             qMax = Math.Max(treeMaxAbs, Math.Max(Math.Max(a.MaxAbs, b.MaxAbs), r));
             return !ForceExactPathForTests
-                && r >= 0 && r <= FastScaleHi
+                && r >= 0
                 && qMax >= FastScaleLo && qMax <= FastScaleHi
                 && fast_dir(d.x) && fast_dir(d.y) && fast_dir(d.z);
         }
@@ -116,7 +119,7 @@ namespace gs
         {
             qMax = Math.Max(treeMaxAbs, Math.Max(tetMaxAbs, margin));
             return !ForceExactPathForTests
-                && margin >= 0 && (margin == 0 || (margin >= FastScaleLo && margin <= FastScaleHi))
+                && (margin == 0 || margin >= FastScaleLo)
                 && qMax >= FastScaleLo && qMax <= FastScaleHi;
         }
 
@@ -539,8 +542,7 @@ namespace gs
             if (can_use_fast_tet(t.MaxAbs, margin, out double qMax)) {
                 double m2 = margin * margin;
                 double slabMargin = margin + SlabSlackFactor * qMax;
-                bool fastFace = margin > 0 && t.FastGap2Ok;
-                touches = tet_rec_fast(0, ref t, ref box, margin, m2, slabMargin, fastFace);
+                touches = tet_rec_fast(0, ref t, ref box, margin, m2, slabMargin, t.FastGap2Ok);
             } else {
                 touches = tet_rec(0, ref t, box, margin);
             }
@@ -812,7 +814,9 @@ namespace gs
 
         /// <summary>
         /// smallest t in [0, 1] with distance(a + t (b - a), input) less or equal r, -1 if none. 0 if a itself is
-        /// that close.
+        /// that close. The normal-range fast path is at least as conservative as the #1730 exact-interval path against
+        /// the true geometry; it can differ only on near-tangent queries (within ~10 eps*qMax at box faces and
+        /// ~120 eps*qMax at slabs), where it agrees with FirstEntryBruteForce.
         /// </summary>
         public double FirstEntry(Vector3d a, Vector3d b, double r)
         {

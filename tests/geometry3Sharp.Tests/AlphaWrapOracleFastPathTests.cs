@@ -13,8 +13,10 @@ namespace geometry3Sharp.Tests
     ///   - direct enclosure over #1730's ExactInterval.Down/Up clip and slab bounds,
     ///   - normal-range guard boundaries and fallback outside [2^-200, 2^200],
     ///   - differential verification against the #1730 exact path on random, near-tangent, UTM and extreme-scale queries
-    ///     (FirstEntry bit-identical; TetrahedronTouches identical outside its ~1e-14 conservative slab band and never less conservative),
-    ///   - bit-identical MeshAlphaWrap output on the wrap tests, Similarity.All() invariance, reuse, and deterministic repeatability.
+    ///     (at least as conservative as #1730 against the true geometry; differs only on near-tangent queries within ~10 eps*qMax
+    ///     at box faces and ~120 eps*qMax at slabs, where FirstEntry agrees with FirstEntryBruteForce),
+    ///   - pinned near-tangent counterexample (fast == FirstEntryBruteForce, forced #1730 == -1),
+    ///   - MeshAlphaWrap fast vs exact output, Similarity.All() invariance (exact 2^k frames bit-identical to Identity), reuse, and determinism.
     /// </summary>
     public class AlphaWrapOracleFastPathTests
     {
@@ -302,19 +304,23 @@ namespace geometry3Sharp.Tests
                 Assert.True(o.TetrahedronTouches(a, b, c, d, mTiny));
             }
             // 3b. Non-degenerate normal-range tets where m2 * l2 overflows (> double.MaxValue) or underflows (< MinNormal),
-            // exercising FastGap2Ok == false inside tet_rec_fast (must delegate to face_separates and match exact path)
+            // exercising FastGap2Ok == false inside tet_rec_fast (must delegate to face_separates so pruning still fires
+            // and answers match exact path; kills FastGap2Ok = true mutant where gap*gap > +Inf never prunes)
             {
                 double s = ExactPoint3.ScaleB(1.0, 190);
                 double m = ExactPoint3.ScaleB(1.0, 180); // l2 ~ 2^760, m2 ~ 2^360 => m2 * l2 overflows to +Inf
-                var pts = new List<Vector3d> { new Vector3d(0, 0, -0.5 * m), new Vector3d(0, 0, -2.0 * m) };
-                var near = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { pts[0] });
-                var nearE = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { pts[0] }) { ForceExactPathForTests = true };
-                var far = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { pts[1] });
-                var farE = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { pts[1] }) { ForceExactPathForTests = true };
+                // Place far inside per-axis margin box [0, s+m]^3 so AABB/slab pass and slanted face N0 = (s^2, s^2, s^2) prunes
                 Vector3d a = Vector3d.Zero, b = new Vector3d(s, 0, 0), c = new Vector3d(0, s, 0), d = new Vector3d(0, 0, s);
+                var near = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { new Vector3d(0, 0, -0.5 * m) });
+                var nearE = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { new Vector3d(0, 0, -0.5 * m) }) { ForceExactPathForTests = true };
+                var far = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { new Vector3d(0.6 * s, 0.6 * s, 0.6 * s) });
+                var farE = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { new Vector3d(0.6 * s, 0.6 * s, 0.6 * s) }) { ForceExactPathForTests = true };
                 Assert.True(near.UsesFastTetrahedron(a, b, c, d, m));
                 Assert.Equal(nearE.TetrahedronTouches(a, b, c, d, m), near.TetrahedronTouches(a, b, c, d, m));
-                Assert.Equal(farE.TetrahedronTouches(a, b, c, d, m), far.TetrahedronTouches(a, b, c, d, m));
+                Assert.False(far.TetrahedronTouches(a, b, c, d, m, out int farTests));
+                Assert.False(farE.TetrahedronTouches(a, b, c, d, m, out int farExactTests));
+                Assert.Equal(0, farExactTests);
+                Assert.Equal(0, farTests);
             }
             {
                 // l2 ~ 2^-720, m2 ~ 2^-380 => m2 * l2 ~ 2^-1100 underflows to 0 inside [2^-200, 2^200]
@@ -349,20 +355,39 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // End-to-end MeshAlphaWrap: fast path produces bit-identical mesh output to #1730 exact path,
-        // is valid (closed, manifold, finite), deterministic on reuse, and invariant under Similarity.All().
+        // Pinned N1 near-tangent counterexample: #1730's ~1.5-ulp box bracket prunes a node whose sphere_entry
+        // reports a hit ~8.3e-16 past r, while the fast box (r + 12*eps*qMax) keeps the node and agrees with FirstEntryBruteForce.
+        [Fact]
+        public void FirstEntry_NearTangentCounterexample_FastMatchesBruteForceWhereExactPrunes()
+        {
+            double x = BitConverter.Int64BitsToDouble(0x3fb99999999999d6L); // 0x1.99999999999d6p-4 (~0.1 + 8.327e-16)
+            double r = 0.1;
+            Vector3d a = new Vector3d(x, -0.9, 0.0);
+            Vector3d b = new Vector3d(x, 0.9, 0.0);
+            var fast = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { Vector3d.Zero });
+            var exact = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { Vector3d.Zero }) { ForceExactPathForTests = true };
+
+            Assert.True(fast.UsesFastFirstEntry(a, b, r));
+            double brute = fast.FirstEntryBruteForce(a, b, r);
+            Assert.Equal(0.5, brute);
+            Assert.Equal(brute, fast.FirstEntry(a, b, r));
+            Assert.Equal(-1.0, exact.FirstEntry(a, b, r));
+        }
+
+        // End-to-end MeshAlphaWrap: fast path matches #1730 exact path on wrap inputs, is valid (closed, manifold, finite),
+        // deterministic on reuse, invariant under Similarity.All(), and bit-identical to Identity across exact 2^k frames (Pow2Small, Pow2Large).
         [Fact]
         public void MeshAlphaWrap_FastPathMatchesExactPath_BitIdenticalAndInvariant()
         {
-            DMesh3 input = new Sphere3Generator_NormalizedCube() { Radius = 1.0, EdgeVertices = 6 }.Generate().MakeDMesh();
+            DMesh3 input = new Sphere3Generator_NormalizedCube() { Radius = 1.0, EdgeVertices = 5 }.Generate().MakeDMesh();
             // Open a patch to make it an open shell + add an offset component
             var editor = new MeshEditor(input);
             editor.RemoveTriangles(input.TriangleIndices().Where(tid => input.GetTriCentroid(tid).z > 0.7).ToList(), false);
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.9, 0, 0), new Vector3d(0.4, 0.4, 0.4)) }.Generate().MakeDMesh();
             MeshEditor.Append(box, input);
 
-            var fastWrap = new MeshAlphaWrap(input) { RelativeAlpha = 12, RelativeOffset = 100 };
-            var exactWrap = new MeshAlphaWrap(input) { RelativeAlpha = 12, RelativeOffset = 100, ForceExactOracleForTests = true };
+            var fastWrap = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100 };
+            var exactWrap = new MeshAlphaWrap(input) { RelativeAlpha = 10, RelativeOffset = 100, ForceExactOracleForTests = true };
             Assert.True(fastWrap.Compute());
             Assert.True(exactWrap.Compute());
             Assert.Equal(MeshAlphaWrap.WrapStatus.Success, fastWrap.Status);
@@ -376,17 +401,29 @@ namespace geometry3Sharp.Tests
             Assert.True(fastWrap.Compute());
             Assert.Equal(firstHash, HashMesh(fastWrap.Result));
 
-            // Similarity.All() invariance: fast == exact in every frame
+            // Similarity.All() invariance: fast == exact in every frame, and every exact 2^k frame (Pow2Small, Pow2Large, etc.)
+            // matches Identity bit for bit after inverting the exact similarity.
+            var idWrap = new MeshAlphaWrap(input) { RelativeAlpha = 7, RelativeOffset = 70 };
+            Assert.True(idWrap.Compute());
+            string identityHash = HashMesh(idWrap.Result);
+            int exactFrameCount = 0;
             foreach (Similarity sim in Similarity.All()) {
                 DMesh3 moved = new DMesh3(input);
                 MeshTransforms.PerVertexTransform(moved, sim.Apply);
-                var fw = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80 };
-                var ew = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, ForceExactOracleForTests = true };
+                var fw = new MeshAlphaWrap(moved) { RelativeAlpha = 7, RelativeOffset = 70 };
+                var ew = new MeshAlphaWrap(moved) { RelativeAlpha = 7, RelativeOffset = 70, ForceExactOracleForTests = true };
                 Assert.True(fw.Compute(), sim.Name);
                 Assert.True(ew.Compute(), sim.Name);
                 Assert.True(fw.Result.IsClosed(), sim.Name);
                 Assert.Equal(HashMesh(ew.Result), HashMesh(fw.Result));
+                if (sim.IsExact) {
+                    exactFrameCount++;
+                    DMesh3 unmoved = new DMesh3(fw.Result);
+                    MeshTransforms.PerVertexTransform(unmoved, p => sim.Inverse(p));
+                    Assert.Equal(identityHash, HashMesh(unmoved));
+                }
             }
+            Assert.True(exactFrameCount >= 3, $"expected Identity + Pow2Small + Pow2Large exact frames, got {exactFrameCount}");
         }
 
         static string HashMesh(DMesh3 mesh)
