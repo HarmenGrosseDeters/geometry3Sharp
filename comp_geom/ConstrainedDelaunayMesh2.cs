@@ -265,18 +265,19 @@ namespace g3
             internal bool HullFromSegments => HullSegmentsFrom != int.MaxValue;
             /// <summary> input points and input segments that refinement left in no triangle (QualityMesh2: parts narrower than the
             /// tolerance); published on the mesh for the tests </summary>
-            internal int[] DroppedInputPoints = new int[0], DroppedInputSegments = new int[0];
+            internal int[] DroppedInputPoints = EmptyInts, DroppedInputSegments = EmptyInts;
             /// <summary> the first kernel vertex made by quality refinement (QualityMesh2 sets it; the vertices below it are the input points
             /// and the crossings), published on the mesh as <see cref="ConstrainedMesh2.ExistedBeforeRefinement"/> </summary>
             internal int RefinementStart = int.MaxValue;
             internal readonly ConstrainedMesh2Input input;
             readonly bool resolve;
             internal readonly CancellationToken cancel;
-            internal readonly List<string> diagnostics = new List<string>();
+            internal List<string> diagnostics = new List<string>();
             internal readonly List<Source> sources = new List<Source>();
             internal DelaunayKernel2 k;
             internal int n;
             int[] order, rank;
+            bool hasRun;
             internal double tolerance;
             internal double[] heights;     // per kernel vertex (ranks, then new vertices), if any
             internal int outerRings, holeRings, regionRings;
@@ -313,11 +314,55 @@ namespace g3
                 this.input = input; this.resolve = resolve; this.cancel = cancel;
             }
 
+            void ResetRunState()
+            {
+                // Allocate a fresh list so any previously returned ConstrainedTriangulation2Result.Diagnostics is not mutated or aliased.
+                diagnostics = new List<string>();
+                sources.Clear();
+                k = null;
+                n = 0;
+                order = null;
+                rank = null;
+                ranked = null;
+                tolerance = 0;
+                shift = 0;
+                scaledTolerance = 0;
+                heights = null;
+                refV = null; refH = null; refX = null; refY = null; refZ = null;
+                refHint = -1;
+                outerRings = 0; holeRings = 0; regionRings = 0;
+                ringIsHole = null;
+                DroppedInputPoints = EmptyInts;
+                DroppedInputSegments = EmptyInts;
+                RefinementStart = int.MaxValue;
+                SteinerLimitReached = false;
+                nodingCrosses = 0;
+                nodingConsecutiveSplits = 0;
+                crossedHalfEdges.Clear();
+                gridBuilt = false;
+                gridHasSources = false;
+                gridDense = false;
+                cellIndex = null;
+                cellStart = null;
+                cellSources = null;
+                gridMinCx = 0; gridMinCy = 0; gridMaxCx = 0; gridMaxCy = 0; gridNy = 0;
+                sax = null; say = null; sdx = null; sdy = null; sl2 = null;
+                smark = null; slock = null;
+                gridX = 0; gridY = 0; gridCellX = 0; gridCellY = 0;
+                nearOff = null; nearLen = null; nearPool = null; nearStamp = null;
+                nearPoolLen = 0;
+                WorkMergeInserts = 0; WorkPrefilterSteps = 0;
+                WorkGridBuilds = 0; WorkCoverCalls = 0; WorkCoverCandidates = 0; WorkGridHashes = 0;
+                WorkCoverSkipped = 0; WorkCoverFallbacks = 0; WorkNearBuilt = 0; WorkNearEntries = 0; WorkNearDedupChecks = 0;
+            }
+
             internal ConstrainedTriangulation2Result Fail(Triangulation2FailureKind kind, Vector2d? where, string detail)
                 => new ConstrainedTriangulation2Result(Triangulation2Status.Failed, kind, null, diagnostics, where, detail);
 
             internal ConstrainedTriangulation2Result Run()
             {
+                if (hasRun) ResetRunState();
+                hasRun = true;
                 Validate();
                 n = input.Points.Count;
                 var x = new double[n];
