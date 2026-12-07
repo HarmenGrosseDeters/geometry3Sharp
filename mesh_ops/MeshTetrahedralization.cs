@@ -138,18 +138,21 @@ namespace gs
         internal const double MaxTargetRelativeAlphaCap = 200.0;
         /// <summary>
         /// size control, opt-in (docs/research/TET_RADIUS_EDGE_AT_SURFACE_2026-11.md, option B): the wrap's surface follows the size options
-        /// TargetEdgeLength and SizeFunction, so that the fixed boundary is not coarser than the wanted interior size next to it. The surface is
+        /// TargetEdgeLength, SizeFunction, and CurvatureSizingFactor, so that the fixed boundary is not coarser than the wanted interior size next to it. The surface is
         /// never split by the refinement, so a boundary coarser than the size leaves tets above MaxRadiusEdgeRatio at it (unrefined_bad_tets;
         /// measured with benchmarks/TetMeshBenchmark surfprobe: 419 of 76k tets on a sphere at h = diagonal / 40 and the default alpha, 2 of 79k with this option). With the option the wrap is
         /// made once more with a local alpha (MeshAlphaWrap.AlphaField, the field of MaxSurfaceDeviation): BoundaryAlphaPerSize * h at
-        /// area-weighted input samples (h the size at the sample), graded with a slope of 0.25, never above the uniform alpha and never below
-        /// max(alpha / 4, 3 offsets), so sizes below about 0.4 alpha are not followed. Costs one more wrap and more boundary triangles (measured on
-        /// four procedural shapes at h = diagonal / 40 and / 60: 1.1-2.2x the time, 1.03-1.14x the tets). Counts["boundary_size_fine_samples"] says how many samples got a finer alpha;
+        /// area-weighted input samples (h the smallest active size from TargetEdgeLength, SizeFunction, and CurvatureSizingFactor at the sample),
+        /// graded with a slope of 0.25, never above the uniform alpha and never below max(alpha / 4, 3 offsets) at default MinSizeFactor = 0.25
+        /// (or monotonically extended via BoundaryAlphaPerSize * MinSizeFactor * alpha for custom MinSizeFactor). With CurvatureSizingFactor, the interior
+        /// size field reuses the curvature field built from the uniform wrap when the follow wrap succeeds so boundary and interior match without sharp-edge feedback.
+        /// Counts["boundary_size_fine_samples"] says how many samples got a finer alpha;
         /// Counts["boundary_size_wrap_failed"] = 1 if that wrap failed (the uniform wrap is then meshed, and MaxSurfaceDeviation starts from it as without
         /// this option). The wrap keeps the surface angle refinement (SurfaceMinAngleDegrees; without it the boundary triangles get worse and with them the
         /// tets on them). If the result misses the dihedral target, Compute() runs once more with half the gradation, as for MaxSurfaceDeviation
-        /// (Counts["local_alpha_retry"]). Combines with MaxSurfaceDeviation: its passes start from these alphas (the smaller alpha wins), and
-        /// Counts["local_alpha_fine_samples"] then counts only the samples it refined beyond them. Off (the default) or without TargetEdgeLength / SizeFunction (GradingFactor already starts at the
+        /// (Counts["local_alpha_retry"]). Combines with MaxSurfaceDeviation: its passes start from these alphas (the smaller alpha wins, preserving
+        /// a custom MinSizeFactor floor below alpha / 4), and Counts["local_alpha_fine_samples"] then counts only the samples it refined beyond them.
+        /// Off (the default) or without TargetEdgeLength / SizeFunction / CurvatureSizingFactor (GradingFactor already starts at the
         /// wrap's own spacing) or without input triangles: the output as before, bit for bit.
         /// </summary>
         public bool BoundaryFollowsSize = false;
@@ -339,6 +342,13 @@ namespace gs
         const double LocalAlphaGradation = 0.25, LocalAlphaMaxRefinement = 4;
         double gradation = LocalAlphaGradation;
 
+        double SizeAlphaFloor(double a0, double usedOffset)
+        {
+            double f = MinSizeFactor > 0 ? MinSizeFactor : 0.25;
+            double sizeMin = f < 0.25 ? BoundaryAlphaPerSize * f * a0 : Math.Max(a0 / LocalAlphaMaxRefinement, BoundaryAlphaPerSize * f * a0);
+            return Math.Max(sizeMin, MeshAlphaWrap.AlphaFieldFloorOffsets * usedOffset);
+        }
+
         /// <summary>
         /// The passes of MaxSurfaceDeviation: starting from the uniform wrap (wrap), measure the distance d_j of fixed area-weighted input samples
         /// to the wrap's surface, give the samples farther than the tolerance T the alpha alpha_j = alpha * T / d_j (at least alpha / 4; with the
@@ -358,7 +368,8 @@ namespace gs
             // BoundaryFollowsSize: start from its alphas (the wrap measured first is the size's); then only samples refined beyond them count, and a
             // pass that refines none does not wrap again (its field would be the one already wrapped)
             bool seeded = sizeAlphas != null && sizeAlphas.Length == aj.Length;
-            for (int i = 0; i < aj.Length; ++i) aj[i] = seeded ? Math.Min(a0, Math.Max(aMin, sizeAlphas[i])) : a0;
+            double fieldMin = seeded ? Math.Min(aMin, SizeAlphaFloor(a0, wrap.UsedOffset)) : aMin;
+            for (int i = 0; i < aj.Length; ++i) aj[i] = seeded ? Math.Min(a0, Math.Max(fieldMin, sizeAlphas[i])) : a0;
             AlphaSizeField field = null;
             int executed = 0;
             long refined = 0;
@@ -376,10 +387,10 @@ namespace gs
                     if (changed == 0) break;
                     // the samples refined beyond the size alphas, thinned as AlphaSizeField.FineSamples (the unit of the count without the size)
                     var beyond = new double[aj.Length];
-                    for (int i = 0; i < aj.Length; ++i) beyond[i] = aj[i] < Math.Min(a0, Math.Max(aMin, sizeAlphas[i])) ? aj[i] : a0;
+                    for (int i = 0; i < aj.Length; ++i) beyond[i] = aj[i] < Math.Min(a0, Math.Max(fieldMin, sizeAlphas[i])) ? aj[i] : a0;
                     refined = new AlphaSizeField(pos, beyond, a0, aMin, gradation).FineSamples;
                 }
-                field = new AlphaSizeField(pos, aj, a0, aMin, gradation);
+                field = new AlphaSizeField(pos, aj, a0, fieldMin, gradation);
                 if (field.FineSamples == 0)
                     break;
                 MeshAlphaWrap next = MakeWrap(field.At, surfaceAngle);
@@ -400,28 +411,38 @@ namespace gs
         }
         // BoundaryFollowsSize: the alphas of the input samples (BoundaryAlphaPerSize * size, clamped), also the start of RefineAlpha; null = none
         double[] sizeAlphas;
+        AlphaSizeField sizeCurvField;
         long sizeFineSamples;
         bool sizeWrapFailed, sizeRan;
 
         /// <summary>
         /// BoundaryFollowsSize: the wrap once more with a local alpha of BoundaryAlphaPerSize times the wanted size at the input samples (the
-        /// samples of MaxSurfaceDeviation, the field AlphaSizeField). The size is TargetEdgeLength and SizeFunction (the smaller; an invalid
-        /// function value gives none), as the refinement uses them. false: cancelled (wrap is then that wrap); a failed wrap keeps the uniform one.
+        /// samples of MaxSurfaceDeviation, the field AlphaSizeField). The size is TargetEdgeLength, SizeFunction, and CurvatureSizingFactor
+        /// (the smaller; an invalid function value gives none), as the refinement uses them. false: cancelled (wrap is then that wrap); a failed wrap keeps the uniform one.
         /// </summary>
         bool FollowSize(ref MeshAlphaWrap wrap, double surfaceAngle)
         {
             double a0 = wrap.UsedAlpha;
-            double aMin = Math.Max(a0 / LocalAlphaMaxRefinement, MeshAlphaWrap.AlphaFieldFloorOffsets * wrap.UsedOffset);
+            double aMin = SizeAlphaFloor(a0, wrap.UsedOffset);
             if (!(aMin > 0) || !(aMin < a0)) return true;
             Vector3d[] pos = AlphaSizeField.Samples(Mesh, DeviationSamples);
             if (pos.Length == 0) return true;
             double scale = targetSizeScale;
             bool scaled = scale != 1.0;
             double h = TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength) ? (scaled ? scale * TargetEdgeLength : TargetEdgeLength) : double.PositiveInfinity;
+            AlphaSizeField curvField = null;
+            if (CurvatureSizingFactor > 0 && !double.IsInfinity(CurvatureSizingFactor) && wrap.Result.VertexCount > 0) {
+                curvField = BuildCurvatureField(wrap.Result, a0, scale, scaled);
+                if (CancelF()) return false;
+            }
             var aj = new double[pos.Length];
             for (int i = 0; i < pos.Length; ++i) {
                 if ((i & 255) == 0 && CancelF()) return false;
                 double s = h;
+                if (curvField != null) {
+                    double c = curvField.At(pos[i]);
+                    if (c > 0 && !double.IsInfinity(c)) s = Math.Min(s, c);
+                }
                 if (SizeFunction != null) {
                     double u = SizeFunction(pos[i]);
                     if (u > 0 && !double.IsInfinity(u)) s = Math.Min(s, scaled ? scale * u : u);     // NaN, not positive, infinite: no size from the function here
@@ -443,6 +464,7 @@ namespace gs
             if (next.Status == MeshAlphaWrap.WrapStatus.Cancelled) { wrap = next; return false; }
             if (!ok || next.Status != MeshAlphaWrap.WrapStatus.Success) { sizeWrapFailed = true; sizeAlphas = null; return true; }   // the uniform wrap, also for MaxSurfaceDeviation
             wrap = next;
+            sizeCurvField = curvField;
             return true;
         }
 
@@ -733,6 +755,7 @@ namespace gs
             Result = null; Targets = null; Wrap = null; WrapStatus = MeshAlphaWrap.WrapStatus.Success;
             UsedAlpha = UsedOffset = UsedFloor = 0; InvalidSizeSamples = 0; DiagnosticLines = null;
             RetryFirstWorstMinDihedral = double.NaN; GradationFirst = GradationRetry = 0; TargetTetCountFirstRun = 0;
+            sizeAlphas = null; sizeCurvField = null;
             Counts = new Dictionary<string, long>();
             LastWorkStats = default;
         }
@@ -753,6 +776,7 @@ namespace gs
         {
             creaseCounts = new Dictionary<string, long>();
             localAlphaPasses = 0; localFineSamples = 0; localCancelled = false; localRan = false; localWrapFailedStatus = 0;
+            sizeAlphas = null; sizeCurvField = null; sizeFineSamples = 0; sizeWrapFailed = false; sizeRan = false;
             Result = null;
             UsedAlpha = UsedOffset = UsedFloor = 0;     // set once the wrap succeeded: a failed run keeps none of an earlier one (#1786)
             Targets = null;
@@ -771,8 +795,11 @@ namespace gs
                 Status = wrap.Status == MeshAlphaWrap.WrapStatus.Cancelled ? TetStatus.Cancelled : TetStatus.WrapFailed;
                 return false;
             }
-            sizeAlphas = null; sizeFineSamples = 0; sizeWrapFailed = false; sizeRan = false;
-            if (BoundaryFollowsSize && Mesh != null && Mesh.TriangleCount > 0 && ((TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength)) || SizeFunction != null)) {
+            sizeAlphas = null; sizeCurvField = null; sizeFineSamples = 0; sizeWrapFailed = false; sizeRan = false;
+            bool hasSizeForBoundary = (TargetEdgeLength > 0 && !double.IsInfinity(TargetEdgeLength))
+                || SizeFunction != null
+                || (CurvatureSizingFactor > 0 && !double.IsInfinity(CurvatureSizingFactor));
+            if (BoundaryFollowsSize && Mesh != null && Mesh.TriangleCount > 0 && hasSizeForBoundary) {
                 sizeRan = true;
                 if (!FollowSize(ref wrap, surfaceAngle)) {
                     Wrap = wrap;
@@ -905,6 +932,31 @@ namespace gs
 
         internal delegate double SizeField(Vector3d p, out bool invalid);
 
+        AlphaSizeField BuildCurvatureField(DMesh3 surface, double usedAlpha, double scale, bool scaled)
+        {
+            if (surface == null || surface.VertexCount == 0) return null;
+            MeshPrincipalCurvature pc = MeshPrincipalCurvature.Compute(surface, CurvatureSmoothingRounds);
+            double minSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * usedAlpha;
+            bool graded = GradingFactor > 0 && !double.IsInfinity(GradingFactor);
+            double curvSlope = graded ? GradingFactor : DefaultCurvatureGrading;
+            if (scaled) curvSlope *= scale;
+            double cf = scaled ? scale * CurvatureSizingFactor : CurvatureSizingFactor;
+            var posList = new List<Vector3d>(surface.VertexCount);
+            var sizeList = new List<double>(surface.VertexCount);
+            foreach (int v in surface.VertexIndices()) {
+                if (!pc.Valid[v]) continue;
+                double k1 = pc.K1[v], k2 = pc.K2[v];
+                if (double.IsNaN(k1) || double.IsInfinity(k1) || double.IsNaN(k2) || double.IsInfinity(k2)) continue;
+                double kmax = Math.Max(Math.Abs(k1), Math.Abs(k2));
+                if (!(kmax > 0)) continue;
+                double hv = cf / kmax;
+                if (double.IsNaN(hv) || double.IsInfinity(hv)) continue;
+                posList.Add(surface.GetVertex(v));
+                sizeList.Add(Math.Max(minSize, hv));
+            }
+            return posList.Count > 0 ? new AlphaSizeField(posList.ToArray(), sizeList.ToArray(), 1048576.0 * usedAlpha, minSize, curvSlope) : null;
+        }
+
         // the size field of the options set (the smallest size at a point), or false if none is; sizes are not clamped here (the refiner does)
         bool BuildSizeField(MeshAlphaWrap wrap, out SizeField field)
         {
@@ -934,29 +986,7 @@ namespace gs
                 h0 = n > 0 ? sum / n : wrap.UsedAlpha;
                 tree = new DMeshAABBTree3(surface, true);
             }
-            AlphaSizeField curvField = null;
-            if (curv && surface.VertexCount > 0) {
-                MeshPrincipalCurvature pc = MeshPrincipalCurvature.Compute(surface, CurvatureSmoothingRounds);
-                double minSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * wrap.UsedAlpha;
-                double curvSlope = graded ? g : DefaultCurvatureGrading;
-                if (scaled) curvSlope *= scale;
-                double cf = scaled ? scale * CurvatureSizingFactor : CurvatureSizingFactor;
-                var posList = new List<Vector3d>(surface.VertexCount);
-                var sizeList = new List<double>(surface.VertexCount);
-                foreach (int v in surface.VertexIndices()) {
-                    if (!pc.Valid[v]) continue;
-                    double k1 = pc.K1[v], k2 = pc.K2[v];
-                    if (double.IsNaN(k1) || double.IsInfinity(k1) || double.IsNaN(k2) || double.IsInfinity(k2)) continue;
-                    double kmax = Math.Max(Math.Abs(k1), Math.Abs(k2));
-                    if (!(kmax > 0)) continue;
-                    double hv = cf / kmax;
-                    if (double.IsNaN(hv) || double.IsInfinity(hv)) continue;
-                    posList.Add(surface.GetVertex(v));
-                    sizeList.Add(Math.Max(minSize, hv));
-                }
-                if (posList.Count > 0)
-                    curvField = new AlphaSizeField(posList.ToArray(), sizeList.ToArray(), 1048576.0 * wrap.UsedAlpha, minSize, curvSlope);
-            }
+            AlphaSizeField curvField = curv && surface.VertexCount > 0 ? (sizeCurvField ?? BuildCurvatureField(surface, wrap.UsedAlpha, scale, scaled)) : null;
             Func<Vector3d, double> f = SizeFunction;
             field = (Vector3d p, out bool invalid) => {
                 invalid = false;

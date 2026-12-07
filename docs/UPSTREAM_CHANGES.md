@@ -176,11 +176,12 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 ---
 
-## Geodesics, Hausdorff & Terrain (Fork Behavior Updates)
+## Geodesics, Hausdorff, Terrain & Tet Meshing (Fork Behavior Updates)
 
 | Class / member | Earlier behavior | Now |
 |---|---|---|
 | `MeshLocalParam` (`UVModes.ExponentialMap_UpwindAvg`, #1841) | Each frozen neighbour was weighted `1 / (d² + MathUtil.ZeroTolerancef)`: the absolute `1e-8` made the UVs depend on the unit of the mesh (1.4e-3 off at scale 1e-3) | Weight `1 / d²` (the neighbour's UV where `d²` is 0 or below the float range); `2^k` scale-invariant bit for bit. The output moves slightly at every scale (about 1e-8 relative at edge lengths of 1, more for shorter edges): owner-accepted default change, no opt-in |
+| `MeshTetrahedralization.BoundaryFollowsSize` (opt-in, #2258, #2348) | Ignored `CurvatureSizingFactor` on the boundary wrap and floored custom `MinSizeFactor` at `a0 / 4` | Follows `CurvatureSizingFactor` on the boundary (`box`: 3894 → 6058 tets) and uses `SizeAlphaFloor` for `MinSizeFactor != 0.25` (`box`: 16672 → 16648 tets); defaults and unchanged paths stay bit-identical |
 
 ---
 
