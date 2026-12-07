@@ -65,7 +65,7 @@ namespace geometry3Sharp.Tests
             Assert.True(qr.Status == QuadRemeshStatus.NoFaces, qr.Status + " " + qr.Error);
             Assert.False(qr.Success);
             Assert.Contains("do not close up", qr.Error);
-            Assert.Contains("closed as polygons, but their triangulation (DPolyMesh.ToDMesh3) skips 1 faces and has 4 open edges", qr.Error);
+            Assert.Contains("closed as polygons, but their triangulation (DPolyMesh.ToDMesh3) is open: skipped faces 1, open edges 4", qr.Error);
             Assert.Equal(0, qr.RefinementSplits);
             AssertFoldedResult(qr.Result, "refined profile");
             Assert.Equal(before, PortableMath.Hash(fine));          // the caller's mesh is not modified
@@ -108,12 +108,15 @@ namespace geometry3Sharp.Tests
         // same Error; in the other frames the contract (closed as polygons and as triangles, or NoFaces with a reason)
         public static IEnumerable<object[]> Frames() => Similarity.Names();
 
+        // the identity run, shared by the frames (one PreserveCreases run per case)
+        static readonly Lazy<QuadRemesher> IdentityRun = new Lazy<QuadRemesher>(() => { DMesh3 fine = RefinedProfile(out double t); return Run(fine, t); });
+
         [Theory, MemberData(nameof(Frames))]
         public void FoldedResult_IsInvariantUnderSimilarities(string frame)
         {
             Similarity sim = Similarity.ByName(frame);
             DMesh3 fine = RefinedProfile(out double target);
-            QuadRemesher baseQr = Run(new DMesh3(fine), target);
+            QuadRemesher baseQr = IdentityRun.Value;
             QuadRemesher qr = Run(Invariance.Transformed(fine, sim), sim.Scale * target);
             if (sim.IsExact) {
                 Assert.Equal(baseQr.Status, qr.Status);

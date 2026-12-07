@@ -357,8 +357,9 @@ namespace gs
             if (guarded && !closed && Status == QuadRemeshStatus.Success) firstLeast = Coverage(Result, caller, out firstTotal);
             bool openShort = !closed && (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && !(firstLeast >= OpenRetryCoverage)));
             double keptTotal = firstTotal;
-            // (#2338: the result of a closed input is judged as polygons and as the triangles of DPolyMesh.ToDMesh3, OpenReason; one memo, so
-            // that a first result that is kept is not triangulated twice)
+            // (#2338: the result of a closed input is judged as polygons and as the triangles of DPolyMesh.ToDMesh3, OpenReason; a one-entry
+            // memo, so that a result judged by the retry trigger and then by the backstop is triangulated once; a first result kept after a
+            // retry that was not taken is judged again)
             DPolyMesh judged = null; string judgedOpen = null;
             Func<DPolyMesh, string> openOf = r => {
                 if (r == null) return null;
@@ -466,7 +467,7 @@ namespace gs
             int openEdges = 0;
             foreach (int e in tris.BoundaryEdgeIndices()) ++openEdges;
             if (skipped.Count == 0 && openEdges == 0) return null;
-            return "closed as polygons, but their triangulation (DPolyMesh.ToDMesh3) skips " + skipped.Count + " faces and has " + openEdges + " open edges";
+            return "closed as polygons, but their triangulation (DPolyMesh.ToDMesh3) is open: skipped faces " + skipped.Count + ", open edges " + openEdges;
         }
 
         /// <summary>

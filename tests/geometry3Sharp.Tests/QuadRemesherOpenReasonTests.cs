@@ -17,11 +17,11 @@ namespace geometry3Sharp.Tests
         // the other side of the pillow: the triangles (2, 1, 0) and (0, 3, 2), which share the edge 0-2. As polygons it is closed and every edge has
         // two faces; ToDMesh3 passes over the cut 0-2 (an edge of the mesh), finds no other ear, cuts it anyway (its documented case 1), and DMesh3
         // refuses both back triangles (each would be the third on 0-2), which leaves the dart's 4 sides open
-        static DPolyMesh FoldedDart(double scale = 1, Vector3d shift = default(Vector3d))
+        static DPolyMesh FoldedDart()
         {
             var pm = new DPolyMesh();
             foreach (Vector3d p in new[] { new Vector3d(0, 0, 0), new Vector3d(2, -1, 0), new Vector3d(1, 0, 0), new Vector3d(2, 1, 0) })
-                pm.AppendVertex(scale * p + shift);
+                pm.AppendVertex(p);
             pm.AppendFace(new[] { 0, 1, 2, 3 });
             pm.AppendTriangle(2, 1, 0);
             pm.AppendTriangle(0, 3, 2);
@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 1, 2 }, skipped);
             Assert.Equal(4, t.BoundaryEdgeIndices().Count());
             string reason = QuadRemesher.OpenReason(pm);
-            Assert.Equal("closed as polygons, but their triangulation (DPolyMesh.ToDMesh3) skips 2 faces and has 4 open edges", reason);
+            Assert.Equal("closed as polygons, but their triangulation (DPolyMesh.ToDMesh3) is open: skipped faces 2, open edges 4", reason);
         }
 
         // the same verdict and reason in every frame (topology only; the ear clipping's comparisons are the same at every power-of-two scale,
