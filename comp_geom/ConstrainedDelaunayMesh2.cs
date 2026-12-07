@@ -458,12 +458,17 @@ namespace g3
             /// compared as the merge test computes the differences: with T the significand of tol (2^52 &lt;= T &lt; 2^53), the next double
             /// above tol squares to T^2 + 2T + 1 units, more than the spacing of the doubles there (at most 2^53 units, 2T + 1 &gt; 2^53), so
             /// a difference above tol has a rounded square above the rounded square of tol, and no pair outside the box passes the merge test.
+            /// Worst case: the sweep takes at most 16 n + 4096 steps and then gives up (false: the merge runs as before). Points whose x differ
+            /// by less than the tolerance but are not equal (a near-vertical road with noise in x) make the x window as long as the input,
+            /// and the sweep quadratic, without the box ever holding two points; the budget bounds that, so that the filter costs the
+            /// two radix sorts (the insertion order needs them anyway, 16 n at most more) plus O(n) steps, never more than the hash path it tries to save.
             /// </summary>
             bool NoPointsWithinTolerance(double[] x, double[] y)
             {
                 var r = new DelaunayKernel2.RankedPoints(x, y);
                 var lex = r.Lex;
                 double win = scaledTolerance;
+                long stepsAtStart = WorkPrefilterSteps, budget = 16L * n + 4096;
                 int runEnd = 0;
                 for (int p = 0; p < n; ++p) {
                     int ip = lex[p];
@@ -474,7 +479,7 @@ namespace g3
                     }
                     for (int q = p + 1; q < n; ++q) {
                         int iq = lex[q];
-                        ++WorkPrefilterSteps;
+                        if (++WorkPrefilterSteps - stepsAtStart > budget) return false;
                         double dx = Scaled(x[iq] - xp);
                         if (dx > win) break;
                         double dy = Scaled(y[iq] - yp);

@@ -60,6 +60,8 @@ namespace geometry3Sharp.Tests
             { "merge-p2y3", 0xC6111FAE8C0628E9UL },
             { "merge-p2x4", 0xF407CC7761F6E7DFUL },
             { "merge-p2y4", 0x3EE869FCB5CAEFBAUL },
+            { "merge-jitterColumn", 0x3EE0C7B4D7756E4FUL },
+            { "merge-twoColumns", 0x303483EF652B30A8UL },
             { "merge-columnNear", 0x8A92B6D5F0BB17DBUL },
             { "cover", 0x10E336DB1060F812UL },
             { "cover-filler", 0x05D3DB569952C346UL },
@@ -208,6 +210,60 @@ namespace geometry3Sharp.Tests
                     ++queries; ++no;
                 }
             Assert.True(queries > 50 && yes > 10 && no > 10, $"{queries} queries, {yes} near, {no} far");
+        }
+
+        [Fact]
+        public void Prefilter_NarrowJitteredColumn_IsBoundedByTheStepBudget_AndGivesTheHashPathsResult()
+        {
+            // x within the tolerance of each other (not equal), y 0.9 apart: the x window is the whole input and the box never holds two
+            // points, so an unbounded sweep takes n^2 / 2 steps (2 s at 20k points, 32 s at 80k). The budget is 16 n + 4096 steps, then the merge runs as before.
+            const int n = 20000;
+            var input = FilterCases.JitterColumn(n);
+            var b = Builder(input);
+            var res = b.Run();
+            Assert.Equal(Triangulation2Status.Success, res.Status);
+            Assert.InRange(b.WorkPrefilterSteps, 1L, 16L * (n + 4) + 4096 + 1);
+            Assert.True(b.WorkMergeInserts >= n, "gave up: the hash path ran");
+            var off = Builder(input);
+            off.NoMergePrefilter = true;
+            Assert.Equal(FilterCases.Hash(off.Run()), FilterCases.Hash(res));
+        }
+
+        [Fact]
+        public void Prefilter_TwoNearEqualColumns_FindsThePairAtTheStartOfTheNextRun()
+        {
+            var b = Builder(Case("merge-twoColumns"));
+            b.Run();
+            Assert.True(b.WorkMergeInserts > 0);   // (the pair is found, the merge runs)
+        }
+
+        [Fact]
+        public void Reuse_OneInstance_LargeThenSmallInput_DoesNotCarryTheRanksOver()
+        {
+            var mesher = new ConstrainedDelaunayMesh2();
+            var small = new ConstrainedMesh2Input();
+            foreach (var p in new[] { new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 4), new Vector2d(0, 4), new Vector2d(2, 1) }) small.Points.Add(p);
+            small.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+            ulong fresh = FilterCases.Hash(new ConstrainedDelaunayMesh2().Compute(small));
+            mesher.Compute(Case("merge-none"));   // n >= 128: the prefilter keeps its ranks
+            Assert.Equal(fresh, FilterCases.Hash(mesher.Compute(small)));
+            Assert.Equal(Pins["merge-none"], FilterCases.Hash(mesher.Compute(Case("merge-none"))));
+        }
+
+        [Fact]
+        public void CoverGrid_FarApartClusters_StayDense()
+        {
+            // the cells are the (sqrt(m) + 1)^2 of the box, never more than 4 per entry + 1024: a dense array whatever the clustering
+            // (the hash is reached only by saturated cell keys)
+            var input = FilterCases.Parcels(6);
+            var far = FilterCases.Parcels(6);
+            int shift = input.Points.Count;
+            foreach (var p in far.Points) input.Points.Add(new Vector2d(p.x + 1e6, p.y + 1e6));
+            foreach (var r in far.Rings) input.Rings.Add(new Mesh2Ring(r.Vertices.Select(v => v + shift).ToArray(), r.Hole, r.Marker));
+            var b = Builder(input);
+            Assert.Equal(Triangulation2Status.Success, b.Run().Status);
+            Assert.Equal(1L, b.WorkGridBuilds);
+            Assert.Equal(0L, b.WorkGridHashes);
         }
 
         public static IEnumerable<object[]> Similarities() => Similarity.All2D().Select(s => new object[] { s.Name });

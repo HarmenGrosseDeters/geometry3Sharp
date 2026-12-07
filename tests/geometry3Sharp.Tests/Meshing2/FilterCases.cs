@@ -111,6 +111,32 @@ namespace geometry3Sharp.Tests
             return input;
         }
 
+        /// <summary>
+        /// A near-vertical road with noise in x: the ring (0,0)-(1,0)-(1,n)-(0,n) and n points (0.5 + 0.3 * tol * r, 1 + 0.9 i), tol = n * 2^-41.
+        /// The x of all points lie within the tolerance of each other, the y are 0.9 apart (far beyond it): no pair in the box, but an x window as long as the input.
+        /// </summary>
+        public static ConstrainedMesh2Input JitterColumn(int n)
+        {
+            var input = new ConstrainedMesh2Input();
+            input.Points.Add(new Vector2d(0, 0)); input.Points.Add(new Vector2d(1, 0)); input.Points.Add(new Vector2d(1, n)); input.Points.Add(new Vector2d(0, n));
+            input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false, 1));
+            double tol = n * ConstrainedDelaunayMesh2.AutoToleranceFactor;
+            ulong s = xs ^ 99;
+            for (int i = 0; i < n; ++i) input.Points.Add(new Vector2d(0.5 + 0.3 * tol * Rnd(ref s), 1 + 0.9 * i));
+            return input;
+        }
+
+        /// <summary> two columns of equal x, the second a half tolerance on, whose y interleave far from each other, except the first point of the second (the lowest y, the start of its run) and the first of the first </summary>
+        public static ConstrainedMesh2Input TwoColumns()
+        {
+            // (short columns: every point of the first scans the whole second one, 40 * 40 steps, inside the step budget)
+            var input = Square(100, 6);
+            for (int i = 0; i < 40; ++i) input.Points.Add(new Vector2d(0.5, 0.05 + i * 0.03));
+            for (int i = 0; i < 40; ++i)
+                input.Points.Add(new Vector2d(0.5 + 0.5 * Tol, i == 0 ? 0.05 + 0.25 * Tol : 0.05 + i * 0.03 + 0.015));
+            return input;
+        }
+
         /// <summary> a column of equal x with a point beside it (x a half tolerance on) near the y of one of its points: a pair across the end of the run </summary>
         public static ConstrainedMesh2Input ColumnNear()
         {
@@ -205,6 +231,8 @@ namespace geometry3Sharp.Tests
                 yield return new KeyValuePair<string, ConstrainedMesh2Input>("merge-p2x" + i, MergePow2(0, i));
                 yield return new KeyValuePair<string, ConstrainedMesh2Input>("merge-p2y" + i, MergePow2(1, i));
             }
+            yield return new KeyValuePair<string, ConstrainedMesh2Input>("merge-jitterColumn", JitterColumn(3000));
+            yield return new KeyValuePair<string, ConstrainedMesh2Input>("merge-twoColumns", TwoColumns());
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("merge-columnNear", ColumnNear());
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("cover", Cover(CoverFactors, false));
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("cover-filler", Cover(CoverFactors, true));
