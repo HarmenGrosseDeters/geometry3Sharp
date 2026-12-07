@@ -417,5 +417,118 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, longer.CertificateLatticeCandidates);
             Assert.True(longer.MinLineDistance >= longer.SafetyDistance);
         }
+
+        // the clipped lattice scan of build_certificate_mesh against a scan of the bounding box, point by point (#2287): the same points in
+        // the same order, on triangles A2 = 0, B2 on the x axis, C2.y > 0 with C2.x < 0 (obtuse at A), 0 <= C2.x <= B2.x and C2.x > B2.x
+        // (obtuse at B), needles included; the clipped scan tests fewer candidates on every needle. Kills a clip that drops a side's points
+        // (eg an interval from xl alone, or no slack index) and one that never clips
+        static List<Vector2d> BoundingBoxScan(Vector2d A2, Vector2d B2, Vector2d C2, double h, out long candidates)
+        {
+            candidates = 0;
+            var pts = new List<Vector2d>();
+            double dy = h * 0.8660254037844386;
+            long i0 = (long)Math.Floor(Math.Min(0, C2.x) / h) - 2, i1 = (long)Math.Ceiling(Math.Max(B2.x, C2.x) / h) + 2;
+            for (long j = 1; j * dy < C2.y; ++j) {
+                double y = j * dy, off = (j % 2 == 1) ? 0.5 * h : 0;
+                for (long i = i0; i <= i1; ++i) {
+                    ++candidates;
+                    var P = new Vector2d(i * h + off, y);
+                    double s1 = (B2 - A2).Perp.Dot(P - A2), s2 = (C2 - B2).Perp.Dot(P - B2), s3 = (A2 - C2).Perp.Dot(P - C2);
+                    if (!((s1 <= 0 && s2 <= 0 && s3 <= 0) || (s1 >= 0 && s2 >= 0 && s3 >= 0))) continue;
+                    Func<Vector2d, Vector2d, double> d = (U, W) => Math.Abs((W - U).x * (P.y - U.y) - (W - U).y * (P.x - U.x)) / (W - U).Length;
+                    if (d(A2, B2) < 0.5 * h || d(B2, C2) < 0.5 * h || d(C2, A2) < 0.5 * h) continue;
+                    pts.Add(P);
+                }
+            }
+            return pts;
+        }
+
+        public static IEnumerable<object[]> LatticeTriangles()
+        {
+            // (base, cx, cy): obtuse at A, a right angle at A, inside, a right angle at B, obtuse at B, and needles of both kinds
+            foreach (var t in new[] { (12.0, -9.0, 7.0), (12.0, 0.0, 9.0), (12.0, 5.0, 10.0), (12.0, 12.0, 8.0), (12.0, 21.0, 7.0),
+                (30.0, -40.0, 3.5), (30.0, 70.0, 3.5), (40.0, 20.0, 2.5), (3.0, 1.5, 40.0), (5.0, -30.0, 20.0), (5.0, 35.0, 20.0), (9.5, 4.1, 6.3) })
+                yield return new object[] { t.Item1, t.Item2, t.Item3 };
+        }
+
+        [Theory]
+        [MemberData(nameof(LatticeTriangles))]
+        public void LatticeScan_ClippedRows_AreTheBoundingBoxScan_PointByPoint(double b, double cx, double cy)
+        {
+            double h = 1;
+            foreach (double k in new[] { 1.0, 0.125, 64.0 }) {      // scalings by 2^k: the same points, bit for bit, scaled
+                Vector2d A = Vector2d.Zero, B = new Vector2d(b * k, 0), C = new Vector2d(cx * k, cy * k);
+                long clipped = 0;
+                var got = TerrainSafetyLines.certificate_lattice(A, B, C, h * k, ref clipped);
+                var want = BoundingBoxScan(A, B, C, h * k, out long box);
+                Assert.Equal(want.Count, got.Count);
+                for (int i = 0; i < want.Count; ++i) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(want[i].x), BitConverter.DoubleToInt64Bits(got[i].x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(want[i].y), BitConverter.DoubleToInt64Bits(got[i].y));
+                }
+                Assert.True(clipped <= box, clipped + " candidates against " + box);
+                if (cy >= 20 || b >= 30) Assert.True(clipped < box, "the clip saved nothing on a needle: " + clipped + " against " + box);
+                if (k == 1.0) {
+                    Assert.True(got.Count > 0 || cy < 4, "no lattice point: the triangle tests nothing");
+                    long again = 0;
+                    var got1 = TerrainSafetyLines.certificate_lattice(A, B, C, h, ref again);   // (twice: no state)
+                    Assert.Equal(clipped, again);
+                    Assert.Equal(got.Count, got1.Count);
+                }
+            }
+        }
+
+        // the second run on the refined terrain is skipped where its graph (vertices + edges * points) would exceed MaxCertifySteps nodes, and the
+        // result says so (#2287): the internal flag, and a line in the RequireCertified failure. The step limit is lowered for the test between the
+        // graph of the certificate mesh and that of the refined terrain (the same ramp as UncertifiedOnTheCertificateMesh_.., c = 0)
+        [Fact]
+        public void SecondRun_OverTheStepLimit_IsReported()
+        {
+            Func<bool, double, TerrainSafetyLines> make = (skip, limit) => {
+                var crest = new List<Vector3d> { new Vector3d(4, 10, 0.4), new Vector3d(16, 10, 1.6) };
+                return new TerrainSafetyLines(Ramp(20, 0.1), new[] { crest }, 2) {
+                    Mode = TerrainSafetyLines.Modes.Guaranteed, ExcessTolerance = 0.03, SkipRefinedTerrainFallbackForTests = skip, CertifyStepsLimitForTests = limit
+                };
+            };
+            var probe = make(true, 0);
+            Assert.True(probe.Compute(), probe.Error);
+            Assert.False(probe.RefinedTerrainRunSkippedForSize);           // (skipped by the test hook, not for size)
+            Assert.False(probe.Certified);
+            int s0 = Math.Max(1, probe.SteinerPoints);
+            double gM = (double)probe.CertificateMesh.MaxVertexID + (double)probe.CertificateMesh.MaxEdgeID * s0;
+            double gR = (double)probe.RefinedTerrain.MaxVertexID + (double)probe.RefinedTerrain.MaxEdgeID * s0;
+            Assert.True(gM < gR, gM + " " + gR);
+            double limit = Math.Floor((gM + gR) / 2);
+
+            var free = make(false, 0);
+            Assert.True(free.Compute(), free.Error);
+            Assert.False(free.RefinedTerrainRunSkippedForSize);
+            Assert.True(free.Certified);                                    // the second run happens and certifies
+
+            var x = make(false, limit);
+            Assert.True(x.Compute(), x.Error);
+            Assert.True(x.RefinedTerrainRunSkippedForSize);
+            Assert.False(x.Certified);
+            Assert.NotSame(x.RefinedTerrain, x.CertificateMesh);
+            // the result is the certificate mesh's: the same as with the second run switched off at that limit
+            var noSecond = make(true, limit);
+            Assert.True(noSecond.Compute(), noSecond.Error);
+            Assert.False(noSecond.RefinedTerrainRunSkippedForSize);
+            Assert.Equal(noSecond.Excess.SelectMany(e => e).Select(BitConverter.DoubleToInt64Bits), x.Excess.SelectMany(e => e).Select(BitConverter.DoubleToInt64Bits));
+
+            // reuse: the flag is set again on the second Compute of the instance, and cleared when the limit is lifted
+            Assert.True(x.Compute(), x.Error);
+            Assert.True(x.RefinedTerrainRunSkippedForSize);
+            x.CertifyStepsLimitForTests = 0;
+            Assert.True(x.Compute(), x.Error);
+            Assert.False(x.RefinedTerrainRunSkippedForSize);
+            Assert.True(x.Certified);
+
+            var strict = make(false, limit);
+            strict.RequireCertified = true;
+            Assert.False(strict.Compute());
+            Assert.Equal(TerrainSafetyLines.Statuses.NotCertified, strict.Status);
+            Assert.Contains("did not run a second time", strict.Error);
+        }
     }
 }
