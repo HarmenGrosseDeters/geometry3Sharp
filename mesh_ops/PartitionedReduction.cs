@@ -97,6 +97,10 @@ namespace gs
         public long RegionCollapses, LastCollapses, SetupMs, RegionMs, StitchMs, LastMs;
         /// <summary> runs that fell back to one serial Reducer run (the slabs could not be kept apart) </summary>
         public int SerialFallbacks;
+        // diagnostics of the last RetrySlabs run (tests)
+        internal bool ReusedRound1;
+        internal bool LocalizedLast;
+        internal int DirtyRound1Slabs;
 
         /// <summary> a Reducer with given vertex quadrics (relative to origin) and a box for the new positions </summary>
         class SeededReducer : Reducer
@@ -204,7 +208,7 @@ namespace gs
             var sl = new double[sub.MaxVertexID];
             for (int sv = 0; sv < s2g.Count; ++sv) { sq[sv] = q[s2g[sv]]; sn[sv] = rn[s2g[sv]]; sl[sv] = rl[s2g[sv]]; }
             var r = new SeededReducer(sub, sq, origin, scale) { Box = box, LimitToBox = true, SeedReferenceNormals = sn, SeedReferenceLengths = sl };
-            regionConfigure(r);
+            regionConfigure?.Invoke(r);
             r.PreserveBoundaryShape = false;
             r.SetExternalConstraints(cons);
             r.ReduceToMaxQuadricError(maxError);
@@ -582,7 +586,7 @@ namespace gs
             var last = new SeededReducer(cur, sq, snap.Origin, snap.Scale) {
                 Box = outerBox, LimitToBox = true, SeedReferenceNormals = sn, SeedReferenceLengths = sl
             };
-            retryConfigure(last);
+            retryConfigure?.Invoke(last);
             last.PreserveBoundaryShape = false;
             last.SetExternalConstraints(cons);
             last.ReduceToMaxQuadricError(snap.MaxError);
@@ -607,6 +611,10 @@ namespace gs
             double pad, Action<Reducer> retryConfigure, Action<Reducer> cleanConfigure, bool pinCleanInLastPass = false)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            if (!(pad >= 0)) pad = 0;
+            ReusedRound1 = false;
+            LocalizedLast = false;
+            DirtyRound1Slabs = 0;
             int K = snap.Boxes.Length;
             var results = (DMesh3[])snap.Results.Clone();
             var subToGlobal = (int[][])snap.SubToGlobal.Clone();
@@ -774,6 +782,8 @@ namespace gs
                         results1, subToGlobal1, subQuadrics1, subNormals1, subLengths1, subFrozenTris1,
                         out resQ, out rn, out rl, out _, out _);
                     reusedRound1 = true;
+                    ReusedRound1 = true;
+                    DirtyRound1Slabs = dirtySlabs1.Count;
                 }
             }
 
@@ -857,12 +867,13 @@ namespace gs
                 foreach (long c in cL) LastCollapses += c;
                 res = stitch_round(res, resQ, rn, rl, ownerL, lastBoxes,
                     resultsL, s2gL, qL, nL, lL, fL, out _, out _, out _, out _, out _);
+                LocalizedLast = true;
                 LastMs = sw.ElapsedMilliseconds;
                 return new DMesh3(res, true);
             }
 
             var last = new SeededReducer(res, resQ, snap.Origin, snap.Scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl };
-            retryConfigure(last);
+            retryConfigure?.Invoke(last);
             if (pinCleanInLastPass) {
                 var cons = new MeshConstraints();
                 foreach (int vid in res.VertexIndices()) {
@@ -880,6 +891,7 @@ namespace gs
             last.ReduceToMaxQuadricError(snap.MaxError);
             LastCollapses = last.Collapses;
             LastMs = sw.ElapsedMilliseconds;
+            if (CancelF()) return null;
             return new DMesh3(res, true);
         }
     }

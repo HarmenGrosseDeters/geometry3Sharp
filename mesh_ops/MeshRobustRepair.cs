@@ -2166,10 +2166,16 @@ namespace gs
                 if (loc2 != null && NotCleanReason(loc2, checkSelfIntersections) == "") {
                     within = certified_within(loc2, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
                     lap(phases, "retry2/certify", timer);
-                    if (within || cancelF())
-                        return within ? loc2 : null;
+                    if (within) {
+                        if (phases != null) phases["retry2/localized"] = 1;
+                        return loc2;
+                    }
+                    if (cancelF())
+                        return null;
                 }
             }
+            if (phases != null)
+                phases["retry2/localized"] = 0;
             m = reduce(mesh, quadricDistance, slabs, maxThreads, bounded, cancelF, phases, "retry2/", false, out _, out _);
             lap(phases, "retry2", timer);
             if (cancelF() || NotCleanReason(m, checkSelfIntersections) != "")
@@ -2298,7 +2304,7 @@ namespace gs
             double[] vd = new double[NV];
             int[] vt = new int[NV];
             bool serial = maxThreads == 1 || gParallel.SerialOnThisThread;
-            bool needExactPointDist = maxDistance < 1e-6 * maxSpan;
+            bool needExactPointDist = maxDistance < 1e-6 * Math.Max(maxSpan, maxCoord);
             double nearLimitSqr = 0.81 * maxDistance * maxDistance;
 
             Action<int> evalVertex = (v) => {

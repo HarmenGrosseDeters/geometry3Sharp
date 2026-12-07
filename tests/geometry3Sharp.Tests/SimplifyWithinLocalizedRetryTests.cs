@@ -159,6 +159,8 @@ namespace geometry3Sharp.Tests
             Assert.True(phases.ContainsKey("retry2"), "expected retry2 to run");
             Assert.True(phases.TryGetValue("retry2/slabs", out long badSlabs));
             Assert.InRange(badSlabs, 1, 3);
+            Assert.True(phases.TryGetValue("retry2/localized", out long loc2Flag) && loc2Flag == 1,
+                "expected localized retry2 to certify without falling back to full-mesh retry2");
             AssertCleanAndGloballyCertified(res, raw, maxDist);
 
             DMesh3 res1 = MeshRobustRepair.SimplifyWithin(raw, quadricDist, maxDist, true, () => false, out _,
@@ -194,8 +196,8 @@ namespace geometry3Sharp.Tests
                 }
             }
 
-            // Extreme scales outside MeshHausdorffDistance plain range [2^-32, 2^65): find_violating_slabs falls back
-            // cleanly to full-mesh retry and still produces a clean, globally certified result.
+            // Extreme scales outside MeshHausdorffDistance plain range [2^-32, 2^65) and large coordinate offset
+            // (> 2^24 * maxSpan): find_violating_slabs falls back cleanly to full-mesh retry and still certifies globally.
             foreach (double scale in new[] { Math.Pow(2, 70), Math.Pow(2, -40) }) {
                 DMesh3 rawS = new DMesh3(raw);
                 MeshTransforms.Scale(rawS, scale);
@@ -206,6 +208,65 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, phases["retry/slabs"]);
                 AssertCleanAndGloballyCertified(resS, rawS, maxDist * scale);
             }
+            DMesh3 rawFar = new DMesh3(raw);
+            MeshTransforms.Translate(rawFar, new Vector3d(Math.Pow(2, 30), 0, 0));
+            var farPhases = new Dictionary<string, long>();
+            DMesh3 resFar = MeshRobustRepair.SimplifyWithin(rawFar, quadricDist, maxDist, true, () => false, out _,
+                MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 0, farPhases);
+            Assert.NotNull(resFar);
+            Assert.Equal(0, farPhases["retry/slabs"]);
+            AssertCleanAndGloballyCertified(resFar, rawFar, maxDist);
+        }
+
+        [Fact]
+        public void LocalizedRetry_MidFlightCancel_AndSampledToRetry2Escalation()
+        {
+            // 1. Mid-flight cancel during localized retry (after pass 1 has already failed certification): returns null cleanly.
+            DMesh3 raw = BuildLocalizedBumpBar(length: 12.0, nx: 96, ny: 12, nz: 3, bumpX: 1.0, bumpHalfWidth: 0.45, bumpHeight: 0.25);
+            int pass1CancelCalls = 0;
+            DMesh3 pass1Only = MeshRobustRepair.SimplifyWithin(raw, 0.08, 0.012, true, () => {
+                System.Threading.Interlocked.Increment(ref pass1CancelCalls);
+                return false;
+            }, out _, MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 1, retryWithDeviation: false);
+            Assert.Null(pass1Only); // pass 1 fails certification
+            Assert.True(pass1CancelCalls > 0);
+
+            int cancelCheck = 0;
+            int triggerAt = pass1CancelCalls + 2; // fires right inside localized retry (find_violating_slabs / RetrySlabs)
+            DMesh3 cancelled = MeshRobustRepair.SimplifyWithin(raw, 0.08, 0.012, true, () =>
+                System.Threading.Interlocked.Increment(ref cancelCheck) >= triggerAt,
+                out _, MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 1);
+            Assert.Null(cancelled);
+
+            // 2. Three small localized craters inside slab 0 (r = 0.12, depth = 0.35) on a fine bar:
+            // localized retrySampled bridges across a crater with sample points on the rim and fails global
+            // certification, escalating through newBad union -> localized retry2 (MaxDeviation) which certifies globally.
+            DMesh3 sharp = BuildLocalizedBumpBar(length: 12.0, nx: 240, ny: 40, nz: 2, bumpX: 1.0, bumpHalfWidth: 0.45, bumpHeight: 0.0);
+            const double craterR = 0.12, craterDepth = 0.35;
+            foreach (int vid in sharp.VertexIndices()) {
+                Vector3d p = sharp.GetVertex(vid);
+                if (p.z < 0.49) continue;
+                double z = p.z;
+                foreach (var c in new[] { (0.45, -0.35), (0.85, 0.25), (1.15, -0.15) }) {
+                    double dx = p.x - c.Item1, dy = p.y - c.Item2;
+                    double d2 = dx * dx + dy * dy;
+                    if (d2 < craterR * craterR)
+                        z -= craterDepth * (1.0 - Math.Sqrt(d2) / craterR);
+                }
+                if (z != p.z)
+                    sharp.SetVertex(vid, new Vector3d(p.x, p.y, z));
+            }
+            var phases = new Dictionary<string, long>();
+            DMesh3 escalated = MeshRobustRepair.SimplifyWithin(sharp, 0.10, 0.025, true, () => false, out _,
+                MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 0, phases);
+            Assert.NotNull(escalated);
+            Assert.True(phases.ContainsKey("retry"), "craters should enter localized retrySampled");
+            Assert.InRange(phases["retry/slabs"], 1, 3);
+            Assert.True(phases.ContainsKey("retry2"), "localized retrySampled bridging a crater should escalate to retry2");
+            Assert.True(phases.TryGetValue("retry2/slabs", out long escSlabs) && escSlabs >= 1 && escSlabs < MeshRobustRepair.WrapSimplifySlabs);
+            Assert.True(phases.TryGetValue("retry2/localized", out long escLoc2) && escLoc2 == 1,
+                "escalated retry2 should certify via localized retry2");
+            AssertCleanAndGloballyCertified(escalated, sharp, 0.025);
         }
 
         [Fact]
