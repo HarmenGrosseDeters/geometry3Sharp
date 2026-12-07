@@ -34,7 +34,6 @@ to [archive](../archive/README.md) when the item is done or dropped.
 | [terrain-perf-roundtogrid-quadtree-uses.md](terrain-perf-roundtogrid-quadtree-uses.md) | terrain §11 performance follow-ups, `RoundToGrid`, and internal quadtree uses | #1269 |
 | [terrain-sector-polygons.md](terrain-sector-polygons.md) | terrain sector polygons (E1 exterior distance, S1 sectors, R2 attribution) | #1268 |
 | [terrain-slope-blocks-berms-geotiff-showcase.md](terrain-slope-blocks-berms-geotiff-showcase.md) | terrain extensions (slope envelope, 3D blocks, berms, ramps beyond R1, GeoTIFF reader, showcase) | #1267 |
-| [tet-p3-follow-ups.md](tet-p3-follow-ups.md) | tet meshing P3 follow-ups (boundary sizing, curvature size field, target element count) | #1244 |
 | [tet-p4c-input-conforming-cdt.md](tet-p4c-input-conforming-cdt.md) | Tet P4(c) — input-conforming CDT for clean inputs (owner decision) | #1250 |
 | [tpms-lidinoid-primary-source.md](tpms-lidinoid-primary-source.md) | TPMS Lidinoid formula primary-source check | #1245 |
 | [tpms-transitions-wall-thickness.md](tpms-transitions-wall-thickness.md) | TPMS hybrid transitions keeping wall thickness (Ren 2021, Gao 2022) | #1274 |
