@@ -880,9 +880,17 @@ namespace g3
             }
         }
 
+
+        internal static long ProbeQueries, ProbeHits;
+        internal static readonly System.Collections.Generic.Dictionary<string, long> ProbeT = new System.Collections.Generic.Dictionary<string, long>();
+        static System.Diagnostics.Stopwatch probeSw = System.Diagnostics.Stopwatch.StartNew();
+        static long probeLast;
+        static void lap(string k) { long t = probeSw.ElapsedTicks; long d = t - probeLast; probeLast = t; lock (ProbeT) { ProbeT.TryGetValue(k, out long v); ProbeT[k] = v + d; } }
+        static void lap0() { probeLast = probeSw.ElapsedTicks; }
         /// <summary> repair (see class comment); returns IsClean </summary>
         public bool Apply()
         {
+            lap0();
             // (about the centre of the box of the triangles at the start: the sum over the triangles cancels far from the origin
             // otherwise, and the difference of the two volumes is what the caller reads; with coordinates that are not finite the
             // volumes are not either. The volume after is that of the mesh as Apply leaves it, also where a check throws)
@@ -892,10 +900,13 @@ namespace g3
             ComponentOfVertexBefore = null;
             if (RecordComponents)
                 record_components();
+            lap("vol_before");
             try {
                 return apply();
             } finally {
+                lap("apply_rest");
                 VolumeAfter = signed_volume(centre);
+                lap("vol_after");
             }
         }
 
@@ -937,6 +948,7 @@ namespace g3
                 Index3i tv = Mesh.GetTriangle(t);
                 refAnchor[3 * t] = Mesh.GetVertex(tv.a); refAnchor[3 * t + 1] = Mesh.GetVertex(tv.b); refAnchor[3 * t + 2] = Mesh.GetVertex(tv.c);
             });
+            lap("anchors");
             ghostsAt = new Dictionary<int, List<Ghost>>();
             GhostsMade = GhostsLost = 0;
             touched.Clear();
@@ -949,6 +961,7 @@ namespace g3
                 inputBoundary[ev.a] = Mesh.GetVertex(ev.a);
                 inputBoundary[ev.b] = Mesh.GetVertex(ev.b);
             }
+            lap("boundary");
             changed.Clear();
             SmallestRejectedDrift = double.PositiveInfinity;
             RemainingDefectAt = Vector3d.Zero;
@@ -978,6 +991,7 @@ namespace g3
                 return true;
             }
             component_scales();
+            lap("scales");
             // a vertex of a triangle that is not finite (NaN or infinite): nothing to repair or to certify; the exact
             // filters would throw an ArgumentException (or an AggregateException of it), so report ScaleNotFinite, as
             // for an extent that overflows (component_scales has set it and the size) (QA 2.0 T1 finding R27)
@@ -993,12 +1007,14 @@ namespace g3
                 ScaleNotFinite = true;
                 return false;
             }
+            lap("finite");
             // the supported range (class comment): outside it the tolerances (absolute parts, squares of tiny lengths) are meaningless
             if (coordinates_in_range(Mesh) == false) {
                 InitialIntersections = InitialDegenerate = RemainingIntersections = RemainingDegenerate = 0;
                 OutsideRange = true;
                 return false;
             }
+            lap("range");
             if (SharedPositionsTouch) {
                 // (sized for the vertices: no rehash while it fills; the capacity does not change the order of its entries)
                 atPosition = new Dictionary<Vector3d, List<int>>(Mesh.VertexCount);
@@ -1006,6 +1022,7 @@ namespace g3
                 foreach (int vid in Mesh.VertexIndices())
                     position_add(vid, Mesh.GetVertex(vid));
             }
+            lap("atPosition");
             SkippedExactQueries = 0;
             if (exactF != null) {
                 exactAtStart = new Index3i[Mesh.MaxTriangleID];
@@ -1014,8 +1031,10 @@ namespace g3
                     exactAtStart[tid] = (exactF(tv.a) && exactF(tv.b) && exactF(tv.c)) ? tv : new Index3i(-1, -1, -1);
                 }
             }
+            lap("exactAtStart");
             rebuild_tree();
             lastPairs = null;
+            lap("tree");
             check = CheckOnThisThread;
             useAxes = NoSeparatingAxesOnThisThread == false;
             NearChecks = 0;
@@ -1035,12 +1054,15 @@ namespace g3
             }
 
             List<Index2i> pairs = intersecting_pairs();
+            lap("pairs");
             List<int> bad = degenerate_triangles();
             InitialIntersections = pairs.Count;
+            lap("degenerate");
             InitialDegenerate = bad.Count;
             evaluations = pairTests = 0;
             if (PointIdF != null && atPosition != null)
                 InitialFalseContacts = false_contacts().Count;
+            lap("false_contacts");
             // (the contacts the rounding made are defects of their own: they count into the budget)
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
@@ -1050,6 +1072,7 @@ namespace g3
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
                 measure_due();
             repair_passes(ref pairs, ref bad);
+            lap("passes");
             // contacts the rounding made: separated where a tiny move of one of their vertices adds no defect (and the
             // passes again where the moves changed the mesh)
             if (InitialFalseContacts > 0 && EvaluationLimitReached == false && separate_false_contacts() > 0) {
@@ -1091,14 +1114,17 @@ namespace g3
                 }
                 followRuleLocks = false;
             }
+            lap("later_a");
             if (check)
                 check_all_bounds();
             if (RemoveTinyComponents && FixedHard == false && (bad.Count > 0 || touched.Count > 0) && remove_tiny_components(bad, pairs) > 0) {
+                lap("tiny_components");
                 bad = degenerate_triangles();
                 if (pairs.Count > 0)
                     pairs = intersecting_pairs();
             }
             // the last resort: what is still degenerate, by a joint move of two corners
+            lap("later_b");
             if (JointSearch && NoJointSearchOnThisThread == false && MaxPasses > 0 && bad.Count > 0 && stopped == false) {
                 // (no check_all_bounds here: the ghosts of the components removed above are not taken off their lists; every edit of the stage is
                 // checked in commit_drift)
@@ -1109,6 +1135,7 @@ namespace g3
                 measure_now();
             measureDue = false;
             drop_snapshot();
+            lap("later_stages");
             RemainingIntersections = pairs.Count;
             RemainingDegenerate = bad.Count;
             List<List<int>> contactsLeft = PointIdF != null && atPosition != null ? false_contacts() : null;
@@ -1649,6 +1676,7 @@ namespace g3
                     }
                 });
             }
+            lap("pairs_axes");
             // (per triangle, in triangle order: deterministic without a lock; the skipped triangles and the pairs the axes
             // took are marked or counted per slot and summed afterwards, so the threads share no counter)
             var found = new List<Index2i>[tris.Length];
@@ -1667,7 +1695,9 @@ namespace g3
                     return;
                 List<Index2i> local = null;
                 int apartHere = 0;
+                System.Threading.Interlocked.Increment(ref ProbeQueries);
                 tree.Query(box(ia), (i) => {
+                    System.Threading.Interlocked.Increment(ref ProbeHits);
                     int tb = tris[i];
                     // (a pair of two triangles that are not skipped once, from the smaller id; one with a skipped
                     // triangle from the other)
@@ -4255,7 +4285,9 @@ namespace g3
             var before1216 = new List<int[]>();
             List<int[]> inverted = null;
             List<RemovedComponentInfo> invertedInfos = null;
-            foreach (List<int> comp in connected_components(Mesh)) {
+            lap("tiny.prep");
+            var probeComps = connected_components(Mesh); lap("tiny.components");
+            foreach (List<int> comp in probeComps) {
                 bool hasBad = false, defect = false;
                 double sum = 0, volume = 0, largest = 0, tripleNorms = 0;
                 AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
@@ -4362,6 +4394,7 @@ namespace g3
                 }
                 infos.Add(info);
             }
+            lap("tiny.loop");
             // never all of a non-empty mesh whose input was itself thin or tiny (#985, KeepWhenEmptied): the scale is that
             // of the largest component, so a flattened or long thin solid is thin or tiny by its own diagonal. Then nothing
             // is removed (every component stays, so that no cavity is lost) and each is counted as ScaleDisparity: the

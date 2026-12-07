@@ -1324,6 +1324,22 @@ namespace g3
                 Counts["rounding_scale_disparity"] = Rounding.ScaleDisparity;
                 Counts["rounding_scale_not_finite"] = Rounding.ScaleNotFinite ? 1 : 0;
                 Counts["rounding_outside_range"] = Rounding.OutsideRange ? 1 : 0;
+                lock (MeshRoundingRepair.ProbeT) {
+                    foreach (var kv in MeshRoundingRepair.ProbeT) PhaseMilliseconds["probe.r_" + kv.Key + "_us"] = kv.Value * 1000000 / System.Diagnostics.Stopwatch.Frequency;
+                    MeshRoundingRepair.ProbeT.Clear();
+                }
+                Counts["probe_r_tris"] = Rounding.Mesh.TriangleCount;
+                Counts["probe_r_queries"] = MeshRoundingRepair.ProbeQueries; Counts["probe_r_hits"] = MeshRoundingRepair.ProbeHits;
+                MeshRoundingRepair.ProbeQueries = MeshRoundingRepair.ProbeHits = 0;
+                Counts["probe_r_skipped_exact"] = (int)Rounding.SkippedExactQueries;
+                Counts["probe_r_full_searches"] = Rounding.FullPairSearches;
+                Counts["probe_r_incr_searches"] = Rounding.IncrementalPairSearches;
+                Counts["probe_r_dirty_builds"] = Rounding.DirtyTreeBuilds;
+                Counts["probe_r_max_pending"] = Rounding.MaxPendingScanned;
+                Counts["probe_r_pair_tests"] = (int)Rounding.PairTests;
+                Counts["probe_r_pending_refreshes"] = (int)Rounding.PendingBoxRefreshes;
+                Counts["probe_r_pending_queries"] = (int)Rounding.PendingBoxQueries;
+                Counts["probe_r_axis_apart"] = (int)Rounding.AxisApartPairs;
                 if (TrackFaceProvenance) {
                     rederive_provenance(prepared, beforeTris, beforeProv);
                     RoundingProvenance = ResultProvenance;
