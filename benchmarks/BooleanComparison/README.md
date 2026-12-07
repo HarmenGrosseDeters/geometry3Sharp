@@ -648,7 +648,7 @@ two modes of the PR build give 49 and 48 ms on it (below), so the shift does not
 | blob 48, 2-ulp shift | 26,518 | 2,881 | 296,591 | 246 | 228 |
 | two blobs 64 that cross | 67,470 | 2 | 171 | 49 | 48 |
 
-**Lever O3a** (the star filter on the new side, #1630, [ROUNDING_HUB_STARS.md](../../docs/design/ROUNDING_HUB_STARS.md)) against
+**Lever O3a** (the star filter on the new side, #1630; options note #2378) against
 master b3149829 (which has O2), with `--single` alternated process by process. 5 rounds, each 3 timed runs per process;
 the cylinders 120 and 240 and the blobs in 8 rounds of 5. The result hash, evaluations and pair tests are equal in every
 row.
