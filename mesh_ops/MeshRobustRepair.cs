@@ -2083,8 +2083,11 @@ namespace gs
             var rawTree = new DMeshAABBTree3(rawCompact, true);
             bool within = certified_within(m, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
             lap(phases, "certify", timer);
-            if (within || !retryWithDeviation || cancelF())
+            if (within || !retryWithDeviation || cancelF()) {
+                round0 = null;
+                round1 = null;
                 return within ? m : null;
+            }
 
             // Localized per-slab retry (#2226 B2): find which Round-0 slabs contain triangles exceeding maxDistance so
             // we only re-reduce failing slabs (with seam padding) rather than the entire mesh. Final certification
@@ -2176,6 +2179,8 @@ namespace gs
             }
             if (phases != null)
                 phases["retry2/localized"] = 0;
+            round0 = null;
+            round1 = null;
             m = reduce(mesh, quadricDistance, slabs, maxThreads, bounded, cancelF, phases, "retry2/", false, out _, out _);
             lap(phases, "retry2", timer);
             if (cancelF() || NotCleanReason(m, checkSelfIntersections) != "")

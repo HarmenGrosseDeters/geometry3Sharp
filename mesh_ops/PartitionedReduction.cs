@@ -90,6 +90,8 @@ namespace gs
             public int[] StitchVertStart;
             // Owned triangle count per region k (belt-and-suspenders check for Round-1 clean slab reuse)
             public int[] OwnedTriCount;
+            // Input.MaxVertexID captured so Round1 can release its Input mesh immediately (O1)
+            public int InputMaxVertexID;
         }
 
         // counts of the last run
@@ -406,7 +408,8 @@ namespace gs
                     Results = results, SubToGlobal = subToGlobal, SubQuadrics = subQuadrics,
                     SubNormals = subNormals, SubLengths = subLengths, SubFrozenTris = subFrozenTris,
                     FrozenVertCount = frozenVertCount, StitchVertStart = stitchVertStart,
-                    OwnedTriCount = ownedTriCount
+                    OwnedTriCount = ownedTriCount,
+                    InputMaxVertexID = m.MaxVertexID
                 };
             }
 
@@ -461,7 +464,13 @@ namespace gs
                     break;
                 }
                 if (r == 0 && snap != null) Round0 = snap;
-                else if (r == 1 && snap != null) Round1 = snap;
+                else if (r == 1 && snap != null) {
+                    // Round1 reuse only needs boxes/cuts/results/owned counts and InputMaxVertexID; drop the Round-0
+                    // stitched mesh and its per-vertex/triangle arrays before last pass and pass-1 certify (#2356 O1).
+                    snap.Input = null; snap.InputQ = null; snap.InputN = null; snap.InputL = null;
+                    snap.Owner = null; snap.TriBox = null; snap.StitchVertStart = null;
+                    Round1 = snap;
+                }
                 res = next; resQ = nq; rn = nn; rl = nl;
                 if (CancelF()) { Round0 = null; Round1 = null; return new DMesh3(res, true); }
             }
@@ -680,7 +689,7 @@ namespace gs
             bool reusedRound1 = false;
             if (Rounds == 2 && snap1 != null && snap1.Axis == snap.Axis && newFrozenVertCount == snap.FrozenVertCount
                 && res.TriangleCount > 0) {
-                int oldNV = snap1.Input.MaxVertexID;
+                int oldNV = snap1.InputMaxVertexID;
                 int[] oldToNew = new int[oldNV];
                 for (int i = 0; i < oldNV; ++i) oldToNew[i] = -1;
                 for (int v = 0; v < snap.FrozenVertCount && v < oldNV; ++v) oldToNew[v] = v;
@@ -811,83 +820,109 @@ namespace gs
             RegionMs = sw.ElapsedMilliseconds; sw.Restart();
             StitchMs = sw.ElapsedMilliseconds; sw.Restart();
 
-            // Localized last pass: build disjoint padded bad intervals along snap.Axis and run SeededReducer only on
-            // the submesh(es) inside those intervals (plus a frozen boundary ring), avoiding a full-mesh Reducer init.
-            var merged = new List<(double lo, double hi)>();
-            for (int k = 0; k < K; ++k) {
-                if (!badSlabs[k]) continue;
-                double lo = (k == 0) ? double.NegativeInfinity : snap.Cut[k] - pad;
-                double hi = (k == K - 1) ? double.PositiveInfinity : snap.Cut[k + 1] + pad;
-                if (merged.Count > 0 && !(merged[merged.Count - 1].hi + snap.Gap < lo)) {
-                    var prev = merged[merged.Count - 1];
-                    merged[merged.Count - 1] = (prev.lo, Math.Max(prev.hi, hi));
-                } else {
-                    merged.Add((lo, hi));
+            // Last pass (N1 option a): keep clean slabs at full-mesh last-pass quality so flat/low-curvature clean
+            // regions do not retain unreduced Round-1 frozen seam strips.
+            // - For pinCleanInLastPass == true (retry2 / MaxDeviation, 10-30x slower per collapse): run MaxDeviation
+            //   only inside disjoint padded bad intervals, then run one fast cleanConfigure pass with the bad
+            //   intervals pinned so clean Round-1 seams still collapse at plain pass-1 speed.
+            // - For pinCleanInLastPass == false (retrySampled): run the full-mesh last pass directly with retryConfigure.
+            if (pinCleanInLastPass) {
+                var merged = new List<(double lo, double hi)>();
+                for (int k = 0; k < K; ++k) {
+                    if (!badSlabs[k]) continue;
+                    double lo = (k == 0) ? double.NegativeInfinity : snap.Cut[k] - pad;
+                    double hi = (k == K - 1) ? double.PositiveInfinity : snap.Cut[k + 1] + pad;
+                    if (merged.Count > 0 && !(merged[merged.Count - 1].hi + snap.Gap < lo)) {
+                        var prev = merged[merged.Count - 1];
+                        merged[merged.Count - 1] = (prev.lo, Math.Max(prev.hi, hi));
+                    } else {
+                        merged.Add((lo, hi));
+                    }
                 }
-            }
-            bool fullSpan = merged.Count == 0 || (merged.Count == 1 && double.IsNegativeInfinity(merged[0].lo) && double.IsPositiveInfinity(merged[0].hi));
-            if (!fullSpan && res.TriangleCount > 0) {
-                int M = merged.Count;
-                var lastBoxes = new AxisAlignedBox3d[M];
-                for (int i = 0; i < M; ++i) {
-                    Vector3d mn = new Vector3d(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity);
-                    Vector3d mx = new Vector3d(double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
-                    mn[snap.Axis] = merged[i].lo;
-                    mx[snap.Axis] = merged[i].hi;
-                    lastBoxes[i] = new AxisAlignedBox3d { Min = mn, Max = mx };
-                }
-                int NTL = res.MaxTriangleID;
-                int[] ownerL = new int[NTL];
-                var triBoxL = new AxisAlignedBox3d[NTL];
-                foreach (int t in res.TriangleIndices()) {
-                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-                    res.GetTriVertices(t, ref a, ref b, ref c);
-                    AxisAlignedBox3d tb = new AxisAlignedBox3d(a); tb.Contain(b); tb.Contain(c);
-                    triBoxL[t] = tb;
-                    ownerL[t] = -1;
-                    for (int i = 0; i < M; ++i)
-                        if (inside(ref lastBoxes[i], ref a) && inside(ref lastBoxes[i], ref b) && inside(ref lastBoxes[i], ref c)) {
-                            ownerL[t] = i; break;
+                bool fullSpan = merged.Count == 0 || (merged.Count == 1 && double.IsNegativeInfinity(merged[0].lo) && double.IsPositiveInfinity(merged[0].hi));
+                if (!fullSpan && res.TriangleCount > 0) {
+                    int M = merged.Count;
+                    var lastBoxes = new AxisAlignedBox3d[M];
+                    for (int i = 0; i < M; ++i) {
+                        Vector3d mn = new Vector3d(double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity);
+                        Vector3d mx = new Vector3d(double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+                        mn[snap.Axis] = merged[i].lo;
+                        mx[snap.Axis] = merged[i].hi;
+                        lastBoxes[i] = new AxisAlignedBox3d { Min = mn, Max = mx };
+                    }
+                    int NTL = res.MaxTriangleID;
+                    int[] ownerL = new int[NTL];
+                    var triBoxL = new AxisAlignedBox3d[NTL];
+                    foreach (int t in res.TriangleIndices()) {
+                        Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                        res.GetTriVertices(t, ref a, ref b, ref c);
+                        AxisAlignedBox3d tb = new AxisAlignedBox3d(a); tb.Contain(b); tb.Contain(c);
+                        triBoxL[t] = tb;
+                        ownerL[t] = -1;
+                        for (int i = 0; i < M; ++i)
+                            if (inside(ref lastBoxes[i], ref a) && inside(ref lastBoxes[i], ref b) && inside(ref lastBoxes[i], ref c)) {
+                                ownerL[t] = i; break;
+                            }
+                    }
+                    var resultsL = new DMesh3[M];
+                    var s2gL = new int[M][];
+                    var qL = new QuadricError[M][];
+                    var nL = new Vector3d[M][];
+                    var lL = new double[M][];
+                    var fL = new HashSet<int>[M];
+                    long[] cL = new long[M];
+                    for (int i = 0; i < M; ++i) {
+                        run_region(i, res, resQ, rn, rl, snap.Origin, snap.Scale, snap.MaxError,
+                            lastBoxes[i], ownerL, triBoxL, retryConfigure,
+                            resultsL, s2gL, qL, nL, lL, fL, cL);
+                        if (CancelF()) return null;
+                    }
+                    LastCollapses = 0;
+                    foreach (long c in cL) LastCollapses += c;
+                    res = stitch_round(res, resQ, rn, rl, ownerL, lastBoxes,
+                        resultsL, s2gL, qL, nL, lL, fL, out resQ, out rn, out rl, out _, out _);
+                    // Clean slabs' Round-1 seam strips: reduce with fast cleanConfigure while pinning vertices inside
+                    // any failing slab [Cut[k], Cut[k+1]] or padded badBox, keeping the MaxDeviation-certified region
+                    // protected while letting the seam strip around lastBoxes' outer boundary collapse cleanly.
+                    var cleanLast = new SeededReducer(res, resQ, snap.Origin, snap.Scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl };
+                    cleanConfigure?.Invoke(cleanLast);
+                    var cons = new MeshConstraints();
+                    bool hasBadBoxLast = badBox.Min.x <= badBox.Max.x;
+                    AxisAlignedBox3d paddedBadLast = hasBadBoxLast
+                        ? new AxisAlignedBox3d(badBox.Min - new Vector3d(pad, pad, pad), badBox.Max + new Vector3d(pad, pad, pad))
+                        : AxisAlignedBox3d.Empty;
+                    foreach (int vid in res.VertexIndices()) {
+                        Vector3d p = res.GetVertex(vid);
+                        bool pin = hasBadBoxLast && inside(ref paddedBadLast, ref p);
+                        if (!pin) {
+                            double coord = p[snap.Axis];
+                            for (int k = 0; k < K; ++k) {
+                                if (!badSlabs[k]) continue;
+                                double kLo = (k == 0) ? double.NegativeInfinity : snap.Cut[k];
+                                double kHi = (k == K - 1) ? double.PositiveInfinity : snap.Cut[k + 1];
+                                if (coord >= kLo && coord <= kHi) { pin = true; break; }
+                            }
                         }
-                }
-                var resultsL = new DMesh3[M];
-                var s2gL = new int[M][];
-                var qL = new QuadricError[M][];
-                var nL = new Vector3d[M][];
-                var lL = new double[M][];
-                var fL = new HashSet<int>[M];
-                long[] cL = new long[M];
-                for (int i = 0; i < M; ++i) {
-                    run_region(i, res, resQ, rn, rl, snap.Origin, snap.Scale, snap.MaxError,
-                        lastBoxes[i], ownerL, triBoxL, retryConfigure,
-                        resultsL, s2gL, qL, nL, lL, fL, cL);
+                        if (pin)
+                            cons.SetOrUpdateVertexConstraint(vid, VertexConstraint.Pinned);
+                    }
+                    foreach (int eid in res.EdgeIndices()) {
+                        Index2i ev = res.GetEdgeV(eid);
+                        if (cons.GetVertexConstraint(ev.a).Fixed && cons.GetVertexConstraint(ev.b).Fixed)
+                            cons.SetOrUpdateEdgeConstraint(eid, EdgeConstraint.FullyConstrained);
+                    }
+                    cleanLast.SetExternalConstraints(cons);
+                    cleanLast.ReduceToMaxQuadricError(snap.MaxError);
+                    LastCollapses += cleanLast.Collapses;
+                    LocalizedLast = true;
+                    LastMs = sw.ElapsedMilliseconds;
                     if (CancelF()) return null;
+                    return new DMesh3(res, true);
                 }
-                LastCollapses = 0;
-                foreach (long c in cL) LastCollapses += c;
-                res = stitch_round(res, resQ, rn, rl, ownerL, lastBoxes,
-                    resultsL, s2gL, qL, nL, lL, fL, out _, out _, out _, out _, out _);
-                LocalizedLast = true;
-                LastMs = sw.ElapsedMilliseconds;
-                return new DMesh3(res, true);
             }
 
             var last = new SeededReducer(res, resQ, snap.Origin, snap.Scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl };
             retryConfigure?.Invoke(last);
-            if (pinCleanInLastPass) {
-                var cons = new MeshConstraints();
-                foreach (int vid in res.VertexIndices()) {
-                    double coord = res.GetVertex(vid)[snap.Axis];
-                    if (!overlapsBad(coord, coord))
-                        cons.SetOrUpdateVertexConstraint(vid, VertexConstraint.Pinned);
-                }
-                foreach (int eid in res.EdgeIndices()) {
-                    Index2i ev = res.GetEdgeV(eid);
-                    if (cons.GetVertexConstraint(ev.a).Fixed && cons.GetVertexConstraint(ev.b).Fixed)
-                        cons.SetOrUpdateEdgeConstraint(eid, EdgeConstraint.FullyConstrained);
-                }
-                last.SetExternalConstraints(cons);
-            }
             last.ReduceToMaxQuadricError(snap.MaxError);
             LastCollapses = last.Collapses;
             LastMs = sw.ElapsedMilliseconds;

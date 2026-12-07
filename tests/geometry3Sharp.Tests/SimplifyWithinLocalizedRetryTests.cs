@@ -93,26 +93,19 @@ namespace geometry3Sharp.Tests
             Assert.False(phases.ContainsKey("retry2"), "localized retrySampled should certify without falling back to retry2");
             Assert.True(phases.TryGetValue("retry/slabs", out long badSlabs), "retry/slabs diagnostic must be recorded");
             Assert.InRange(badSlabs, 1, 3);
-            Assert.True(res.TriangleCount < raw.TriangleCount / 2, $"expected real simplification, got {res.TriangleCount} / {raw.TriangleCount}");
-            AssertCleanAndGloballyCertified(res, raw, maxDist);
-
-            // Determinism: MaxThreads == 1 and gParallel.SerialOnThisThread == true match parallel bit-for-bit.
-            int subs1;
-            DMesh3 res1 = MeshRobustRepair.SimplifyWithin(raw, quadricDist, maxDist, true, () => false, out subs1,
-                MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 1);
-            Assert.NotNull(res1);
-            AssertMeshesBitIdentical(res, res1);
-
-            DMesh3 resSer;
-            try {
-                gParallel.SerialOnThisThread = true;
-                resSer = MeshRobustRepair.SimplifyWithin(raw, quadricDist, maxDist, true, () => false, out _,
-                    MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 0);
-            } finally {
-                gParallel.SerialOnThisThread = false;
+            int fullRetryTris = FullRetryTriangleCount(raw, quadricDist, maxDist, sampled: true);
+            Assert.True(res.TriangleCount <= (int)Math.Ceiling(1.1 * fullRetryTris),
+                $"localized retry left too many triangles: {res.TriangleCount} vs full retry {fullRetryTris}");
+            // Verify clean slabs far from the bump (x in [3, 9]) received the full last pass instead of keeping Round-1 seam strips.
+            int cleanMidTris = 0;
+            foreach (int t in res.TriangleIndices()) {
+                Index3i tv = res.GetTriangle(t);
+                if (res.GetVertex(tv.a).x > 3.0 && res.GetVertex(tv.b).x > 3.0 && res.GetVertex(tv.c).x > 3.0
+                    && res.GetVertex(tv.a).x < 9.0 && res.GetVertex(tv.b).x < 9.0 && res.GetVertex(tv.c).x < 9.0)
+                    cleanMidTris++;
             }
-            Assert.NotNull(resSer);
-            AssertMeshesBitIdentical(res, resSer);
+            Assert.True(cleanMidTris < 150, $"expected clean middle [3,9] to collapse Round-1 seams, got {cleanMidTris} tris");
+            AssertCleanAndGloballyCertified(res, raw, maxDist);
         }
 
         [Fact]
@@ -134,13 +127,27 @@ namespace geometry3Sharp.Tests
             Assert.False(phases.ContainsKey("retry2"), "localized retrySampled should certify across the seam without retry2");
             Assert.True(phases.TryGetValue("retry/slabs", out long badSlabs));
             Assert.InRange(badSlabs, 2, 4);
+            int fullRetryTris = FullRetryTriangleCount(raw, quadricDist, maxDist, sampled: true);
+            Assert.True(res.TriangleCount <= (int)Math.Ceiling(1.2 * fullRetryTris),
+                $"seam-adjacent localized retry left too many triangles: {res.TriangleCount} vs full retry {fullRetryTris}");
             AssertCleanAndGloballyCertified(res, raw, maxDist);
 
-            // Serial == parallel bit-for-bit across seam-adjacent localized retry.
+            // Determinism: MaxThreads == 1 and gParallel.SerialOnThisThread == true match parallel bit-for-bit.
             DMesh3 res1 = MeshRobustRepair.SimplifyWithin(raw, quadricDist, maxDist, true, () => false, out _,
                 MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 1);
             Assert.NotNull(res1);
             AssertMeshesBitIdentical(res, res1);
+
+            DMesh3 resSer;
+            try {
+                gParallel.SerialOnThisThread = true;
+                resSer = MeshRobustRepair.SimplifyWithin(raw, quadricDist, maxDist, true, () => false, out _,
+                    MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 0);
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+            Assert.NotNull(resSer);
+            AssertMeshesBitIdentical(res, resSer);
         }
 
         [Fact]
@@ -161,6 +168,9 @@ namespace geometry3Sharp.Tests
             Assert.InRange(badSlabs, 1, 3);
             Assert.True(phases.TryGetValue("retry2/localized", out long loc2Flag) && loc2Flag == 1,
                 "expected localized retry2 to certify without falling back to full-mesh retry2");
+            int fullRetry2Tris = FullRetryTriangleCount(raw, quadricDist, maxDist, sampled: false);
+            Assert.True(res.TriangleCount <= (int)Math.Ceiling(1.2 * fullRetry2Tris),
+                $"localized retry2 left too many triangles: {res.TriangleCount} vs full retry2 {fullRetry2Tris}");
             AssertCleanAndGloballyCertified(res, raw, maxDist);
 
             DMesh3 res1 = MeshRobustRepair.SimplifyWithin(raw, quadricDist, maxDist, true, () => false, out _,
@@ -193,6 +203,12 @@ namespace geometry3Sharp.Tests
                 if (sim.IsExact) {
                     Assert.True(phases.ContainsKey("retry"), sim.Name);
                     Assert.Equal(refPhases["retry/slabs"], phases["retry/slabs"]);
+                    Assert.Equal(refRes.VertexCount, resT.VertexCount);
+                    Assert.Equal(refRes.TriangleCount, resT.TriangleCount);
+                    foreach (int vid in refRes.VertexIndices())
+                        Assert.Equal(sim.Apply(refRes.GetVertex(vid)), resT.GetVertex(vid));
+                    foreach (int tid in refRes.TriangleIndices())
+                        Assert.Equal(refRes.GetTriangle(tid), resT.GetTriangle(tid));
                 }
             }
 
@@ -219,9 +235,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void LocalizedRetry_MidFlightCancel_AndSampledToRetry2Escalation()
+        public void LocalizedRetry_MidFlightCancel_ReturnsNullCleanly()
         {
-            // 1. Mid-flight cancel during localized retry (after pass 1 has already failed certification): returns null cleanly.
+            // Mid-flight cancel during localized retry (after pass 1 has already failed certification): returns null cleanly.
             DMesh3 raw = BuildLocalizedBumpBar(length: 12.0, nx: 96, ny: 12, nz: 3, bumpX: 1.0, bumpHalfWidth: 0.45, bumpHeight: 0.25);
             int pass1CancelCalls = 0;
             DMesh3 pass1Only = MeshRobustRepair.SimplifyWithin(raw, 0.08, 0.012, true, () => {
@@ -237,8 +253,13 @@ namespace geometry3Sharp.Tests
                 System.Threading.Interlocked.Increment(ref cancelCheck) >= triggerAt,
                 out _, MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 1);
             Assert.Null(cancelled);
+        }
 
-            // 2. Three small localized craters inside slab 0 (r = 0.12, depth = 0.35) on a fine bar:
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void LocalizedRetry_SampledToRetry2Escalation_CertifiesViaLocalizedRetry2()
+        {
+            // Three small localized craters inside slab 0 (r = 0.12, depth = 0.35) on a fine bar:
             // localized retrySampled bridges across a crater with sample points on the rim and fails global
             // certification, escalating through newBad union -> localized retry2 (MaxDeviation) which certifies globally.
             DMesh3 sharp = BuildLocalizedBumpBar(length: 12.0, nx: 240, ny: 40, nz: 2, bumpX: 1.0, bumpHalfWidth: 0.45, bumpHeight: 0.0);
@@ -303,6 +324,27 @@ namespace geometry3Sharp.Tests
             // Pin exact SHA-256 hashes verified against origin/master (6e2891e9a) across net10.0 and net48.
             Assert.Equal("F775188ED23744C6A83978849EA8AE596E2212F993986FD9E0E01DB060B554BE", HashMesh(simp1));
             Assert.Equal("626C5B3094C58C5488AE219CB87BE08085323D4DA16338EF518D4B03E442513E", HashMesh(simp2));
+        }
+
+        static int FullRetryTriangleCount(DMesh3 raw, double quadricDist, double maxDist, bool sampled)
+        {
+            var rawTree = new DMeshAABBTree3(raw, true);
+            Action<Reducer> cfg = (r) => {
+                r.PreventSelfIntersections = true;
+                r.AreaWeightedQuadrics = false;
+                r.MinCollapseTriangleQuality = MeshRobustRepair.WrapSimplifyMinQuality;
+                r.CollapseQualityAgainstWorst = true;
+                r.EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad);
+                if (sampled) {
+                    r.SampleDeviation = MeshRobustRepair.RetrySampleFraction * maxDist;
+                    r.SampleReference = rawTree;
+                } else {
+                    r.MaxDeviation = MeshRobustRepair.RetryDeviationFraction * maxDist;
+                    r.SetDeviationReference(rawTree);
+                }
+            };
+            var pr = new PartitionedReduction { Slabs = MeshRobustRepair.WrapSimplifySlabs, Configure = cfg };
+            return pr.Reduce(new DMesh3(raw), quadricDist * quadricDist).TriangleCount;
         }
 
         static string HashMesh(DMesh3 mesh)

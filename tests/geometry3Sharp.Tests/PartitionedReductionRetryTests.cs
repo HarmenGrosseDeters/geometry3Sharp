@@ -90,7 +90,7 @@ namespace geometry3Sharp.Tests
             DMesh3 rPar = pr.RetrySlabs(pr.Round0, pr.Round1, nonContig, badBox, pad, retryCfg, cleanCfg);
             Assert.NotNull(rPar);
             Assert.True(pr.ReusedRound1, "expected Round-1 clean-slab reuse when snap1 is provided");
-            Assert.True(pr.LocalizedLast, "expected localized last pass for non-contiguous bad slabs");
+            Assert.False(pr.LocalizedLast, "retrySampled runs full-mesh last pass so clean Round-1 seam strips collapse");
             Assert.InRange(pr.DirtyRound1Slabs, 2, 6);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rPar, true));
             Assert.True(rPar.IsClosed());
@@ -102,9 +102,22 @@ namespace geometry3Sharp.Tests
             DMesh3 rSer = prSer.RetrySlabs(pr.Round0, pr.Round1, nonContig, badBox, pad, retryCfg, cleanCfg);
             Assert.NotNull(rSer);
             Assert.True(prSer.ReusedRound1);
-            Assert.True(prSer.LocalizedLast);
+            Assert.False(prSer.LocalizedLast);
             Assert.Equal(pr.DirtyRound1Slabs, prSer.DirtyRound1Slabs);
             AssertMeshesBitIdentical(rPar, rSer);
+
+            // pinCleanInLastPass == true (retry2 two-stage last pass: MaxDeviation in bad intervals + fast clean pass
+            // outside them): verifies LocalizedLast == true, clean/closed/manifold, and serial == parallel bit-identity.
+            DMesh3 rPinPar = pr.RetrySlabs(pr.Round0, pr.Round1, nonContig, badBox, pad, retryCfg, cleanCfg, pinCleanInLastPass: true);
+            DMesh3 rPinSer = prSer.RetrySlabs(pr.Round0, pr.Round1, nonContig, badBox, pad, retryCfg, cleanCfg, pinCleanInLastPass: true);
+            Assert.NotNull(rPinPar);
+            Assert.NotNull(rPinSer);
+            Assert.True(pr.ReusedRound1);
+            Assert.True(pr.LocalizedLast, "expected two-stage localized last pass when pinCleanInLastPass is true");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(rPinPar, true));
+            Assert.True(rPinPar.IsClosed());
+            Assert.True(rPinPar.CheckValidity(false, FailMode.ReturnOnly));
+            AssertMeshesBitIdentical(rPinPar, rPinSer);
 
             // Majority bad slabs (5 of 8 > max(2, K/2)): exercises Parallel.For over run_region directly.
             bool[] fiveBad = new bool[8];
@@ -125,6 +138,34 @@ namespace geometry3Sharp.Tests
             Assert.NotNull(rNoSnap1Ser);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rNoSnap1Par, true));
             AssertMeshesBitIdentical(rNoSnap1Par, rNoSnap1Ser);
+        }
+
+        [Fact]
+        public void RetrySlabs_MidFlightCancel_Reuse_AndSerialFallbacks()
+        {
+            DMesh3 raw = BuildBar(length: 12.0, nx: 96, ny: 12, nz: 3, bumpX: 1.0, bumpHalfWidth: 0.45, bumpHeight: 0.25);
+            var rawTree = new DMeshAABBTree3(raw, true);
+            Action<Reducer> cleanCfg = (r) => {
+                r.PreventSelfIntersections = true;
+                r.AreaWeightedQuadrics = false;
+                r.MinCollapseTriangleQuality = MeshRobustRepair.WrapSimplifyMinQuality;
+                r.CollapseQualityAgainstWorst = true;
+                r.EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad);
+            };
+            Action<Reducer> retryCfg = (r) => {
+                cleanCfg(r);
+                r.SampleDeviation = 0.006;
+                r.SampleReference = rawTree;
+            };
+            var pr = new PartitionedReduction { Slabs = 8, Configure = cleanCfg, CaptureRound0 = true };
+            pr.Reduce(raw, 0.08 * 0.08);
+            bool[] nonContig = new bool[8];
+            nonContig[0] = true;
+            nonContig[7] = true;
+            double pad = 4.0 * pr.Round0.Gap;
+            AxisAlignedBox3d badBox = AxisAlignedBox3d.Empty;
+            var prSer = new PartitionedReduction { Slabs = 8, MaxThreads = 1 };
+            DMesh3 rSer = prSer.RetrySlabs(pr.Round0, pr.Round1, nonContig, badBox, pad, retryCfg, cleanCfg);
 
             // Mid-flight cancel during Round 1 (after Round 0 completes and sets Round0): clears BOTH Round0 and Round1,
             // and subsequent reuse of the same PartitionedReduction instance without cancel succeeds cleanly.
@@ -190,7 +231,18 @@ namespace geometry3Sharp.Tests
             Assert.Null(prBin.Round0);
             Assert.Null(prBin.Round1);
             Assert.True(r1Fallback.TriangleCount > 0);
+        }
 
+        [Fact]
+        public void RetrySlabs_LargeSingleSlab_ParallelSubSlabsAndRound1ReuseBounds()
+        {
+            Action<Reducer> cleanCfg = (r) => {
+                r.PreventSelfIntersections = true;
+                r.AreaWeightedQuadrics = false;
+                r.MinCollapseTriangleQuality = MeshRobustRepair.WrapSimplifyMinQuality;
+                r.CollapseQualityAgainstWorst = true;
+                r.EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad);
+            };
             // Large single-slab localized retry (>= 2000 tris/slab): exercises run_region_parallel sub-slab
             // routing of retryConfigure onto sub-slabs overlapping badBox and cleanConfigure onto clean sub-slabs,
             // with strict upper bounds proving clean sub-slabs, clean Round-1 slabs, and clean last-pass regions are skipped.
@@ -200,6 +252,7 @@ namespace geometry3Sharp.Tests
             prLarge.Reduce(large, 0.08 * 0.08);
             Assert.NotNull(prLarge.Round0);
             Assert.NotNull(prLarge.Round1);
+            Assert.Null(prLarge.Round1.Input); // O1: Round1 releases its Round-0 input mesh immediately
             int retrySubCalls = 0, cleanSubCalls = 0;
             Action<Reducer> countRetry = (r) => {
                 System.Threading.Interlocked.Increment(ref retrySubCalls);
@@ -214,16 +267,16 @@ namespace geometry3Sharp.Tests
             bool[] oneBad = new bool[8];
             oneBad[0] = true;
             var smallBadBox = new AxisAlignedBox3d(new Vector3d(0.7, -0.2, 0.4), new Vector3d(1.3, 0.2, 0.8));
-            DMesh3 rLarge = prLarge.RetrySlabs(prLarge.Round0, prLarge.Round1, oneBad, smallBadBox, 0.1, countRetry, countClean);
+            DMesh3 rLarge = prLarge.RetrySlabs(prLarge.Round0, prLarge.Round1, oneBad, smallBadBox, 0.1, countRetry, countClean, pinCleanInLastPass: true);
             Assert.NotNull(rLarge);
             Assert.True(prLarge.ReusedRound1, "expected Round-1 reuse on single-slab retry");
-            Assert.True(prLarge.LocalizedLast, "expected localized last pass on single-slab retry");
+            Assert.True(prLarge.LocalizedLast, "expected two-stage localized last pass when pinCleanInLastPass is true");
             Assert.InRange(prLarge.DirtyRound1Slabs, 1, 3);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rLarge, true));
-            // run_region_parallel runs 2 sub-rounds (8 + 9 = 17 sub-slabs) + 1 sub-last + DirtyRound1Slabs + 1 localized last.
-            // With smallBadBox covering ~2-3 of 8 sub-slabs per sub-round, cleanSubCalls >= 8 and retrySubCalls <= 12
+            // run_region_parallel runs 2 sub-rounds (8 + 9 = 17 sub-slabs) + 1 sub-last + DirtyRound1Slabs + 1 localized last (+ 1 clean last).
+            // With smallBadBox covering ~2-3 of 8 sub-slabs per sub-round, cleanSubCalls >= 9 and retrySubCalls <= 12
             // (without Round-1 reuse or sub-slab localization, total calls would exceed 18).
-            Assert.True(cleanSubCalls >= 8, $"expected >= 8 clean sub-slab calls, got {cleanSubCalls}");
+            Assert.True(cleanSubCalls >= 9, $"expected >= 9 clean sub-slab/clean-last calls, got {cleanSubCalls}");
             Assert.InRange(retrySubCalls, 6, 12);
         }
 
