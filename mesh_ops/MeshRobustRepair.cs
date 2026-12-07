@@ -1469,24 +1469,33 @@ namespace gs
                 TopologyChanged = false;
                 GenusBefore = GenusAfter = double.NaN;
             }
-            // a self-intersecting contour is discarded for the alpha wrap: stop the solidify before its
-            // post-processing (which rarely removes them), finish it only if the wrap fails
-            bool wrapOnSelfIntersections = CheckSelfIntersections && AlphaWrapFallback;
-            Solidify = new MeshWindingNumberSolidify(solidifyFrom) {
-                GridResolution = SolidifyResolution, Adaptive = true, CancelF = CancelF, StopIfSelfIntersecting = wrapOnSelfIntersections,
-                NestingCheck = false        // (the repair judges the nesting itself, ComponentsFlippedByNesting)
-            };
-            bool solidified = Solidify.Compute() && Solidify.Result != null && Solidify.Result.TriangleCount > 0;
-            end_phase("solidify");
-            foreach (var kv in Solidify.PhaseMilliseconds) PhaseMilliseconds["solidify." + kv.Key] = kv.Value;
-            if (CancelF())
-                return false;
-            if (solidified == false)
-                SolidifyReason = "solidify failed";
-            else if (Solidify.StoppedOnSelfIntersections)
-                SolidifyReason = "self-intersections";
-            else
-                SolidifyReason = NotCleanReason(Solidify.Result, CheckSelfIntersections);
+            bool solidified = false;
+            if (SkipSolidifyForTests) {
+                Solidify = null;
+                SolidifyReason = "solidify skipped (tests)";
+                end_phase("solidify");
+                if (CancelF())
+                    return false;
+            } else {
+                // a self-intersecting contour is discarded for the alpha wrap: stop the solidify before its
+                // post-processing (which rarely removes them), finish it only if the wrap fails
+                bool wrapOnSelfIntersections = CheckSelfIntersections && AlphaWrapFallback;
+                Solidify = new MeshWindingNumberSolidify(solidifyFrom) {
+                    GridResolution = SolidifyResolution, Adaptive = true, CancelF = CancelF, StopIfSelfIntersecting = wrapOnSelfIntersections,
+                    NestingCheck = false        // (the repair judges the nesting itself, ComponentsFlippedByNesting)
+                };
+                solidified = Solidify.Compute() && Solidify.Result != null && Solidify.Result.TriangleCount > 0;
+                end_phase("solidify");
+                foreach (var kv in Solidify.PhaseMilliseconds) PhaseMilliseconds["solidify." + kv.Key] = kv.Value;
+                if (CancelF())
+                    return false;
+                if (solidified == false)
+                    SolidifyReason = "solidify failed";
+                else if (Solidify.StoppedOnSelfIntersections)
+                    SolidifyReason = "self-intersections";
+                else
+                    SolidifyReason = NotCleanReason(Solidify.Result, CheckSelfIntersections);
+            }
             // (#1882) a part of the input that the grid does not resolve (the grid is sized from the box of all triangles), replaced by a blob or a speck
             string guardSkipped = "no volume checks";
             MeshRobustRepairSolidifyGuard.Input solidifyParts = MinVolumeIoU > 0 ? MeshRobustRepairSolidifyGuard.Parts(solidifyFrom, out guardSkipped) : null;
@@ -2168,6 +2177,8 @@ namespace gs
         internal double WrapFillLoopAlphas = RobustRepairWrapHoleFill.MaxLoopAlphas;
         /// <summary> (tests) the thin-shell check of the wrap is off </summary>
         internal bool NoThinShellCheck;
+        /// <summary> (tests) skip the solidify stage and fall straight through to the alpha wrap </summary>
+        internal bool SkipSolidifyForTests;
 
         /// <summary> ResultReason when the alpha wrap is a thin shell around the input's surface, which has a solid (volume of the reference more than twice the wrap's): holes wider than alpha that the fill did not close let the ball pass, and the wrap covers both sides of the surface. Apply() is false, the shell is in Mesh </summary>
         public const string ThinShellWrap = "the wrap is a thin shell around the surface (holes wider than alpha: both sides of the surface are wrapped, a thin shell, not the solid)";
