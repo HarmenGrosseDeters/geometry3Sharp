@@ -1075,6 +1075,25 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TetMeshSizeControlExample_BuildsValidSizedTetMeshes()
+        {
+            MeshTetrahedralization curvatureWithBoundary, targeted;
+            TetMeshSizeControlExample.Run(out curvatureWithBoundary, out targeted);
+
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, curvatureWithBoundary.Status);
+            Assert.NotNull(curvatureWithBoundary.Result);
+            Assert.Null(TetMeshQuality.NotValidReason(curvatureWithBoundary.Result));
+            Assert.True(curvatureWithBoundary.Targets.MinDihedralMet);
+            Assert.True(curvatureWithBoundary.Counts["boundary_size_fine_samples"] > 0);
+
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, targeted.Status);
+            Assert.NotNull(targeted.Result);
+            Assert.Null(TetMeshQuality.NotValidReason(targeted.Result));
+            Assert.True(targeted.Targets.MinDihedralMet);
+            Assert.InRange(targeted.Result.Tets.Count, 1000, 4000);
+        }
+
+        [Fact]
         public void QuadRemeshExample_ProducesClosedQuadDominantPolyMeshAndRoundTripsObj()
         {
             DPolyMesh roundTripped;

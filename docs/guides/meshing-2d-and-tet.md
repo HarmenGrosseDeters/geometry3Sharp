@@ -108,6 +108,18 @@ It gets much worse when the interior size (`TargetEdgeLength`, `SizeFunction`) i
 - **Crease and corner preservation (`CreaseAngleDegrees`, default `0` = off):** When positive, runs the sharp-feature pass (`AlphaWrapFeaturePass`: planes, creases, 3+ plane corners, and bounded retry) on the boundary wrap before tetrahedralization ([TET_MESHING.md](../design/TET_MESHING.md) 17.14). Output change (opt-in only): enabling corner snaps and bounded retry changes the boundary and tet mesh when `CreaseAngleDegrees > 0`; default `0` is unchanged bit for bit.
 - **Export formats (`TetMeshWriter`):** Writes Medit `.mesh`, Gmsh `.msh` (4.1 or 2.2), and legacy ASCII VTK `.vtk` (writers only; no readers). Refs store `marker + 1` and `region + 1` (`0` = unmarked).
 
+### Size Control: Curvature, Target Element Count, and Boundary Sizing
+
+All size-control options on `MeshTetrahedralization` are opt-in and off by default; leaving them at default values keeps the output bit-for-bit identical. See [TetMeshSizeControlExample.cs](../examples/TetMeshSizeControlExample.cs) for a compiled walkthrough and [TET_MESHING.md](../design/TET_MESHING.md) §17.18–17.20 for design details and benchmarks.
+
+| Option | Default | Effect | Key limits & counts |
+|---|---|---|---|
+| `CurvatureSizingFactor` | `0` (off) | Sets local target edge length `factor / k_max` from smoothed principal curvature on the wrap, graded into the interior (`GradingFactor`, else `0.5`) and clamped below by `MinSizeFactor * UsedAlpha`. | Combines by minimum with `TargetEdgeLength`, `SizeFunction`, `GradingFactor`. `Counts["size_clamped_tets"]`. |
+| `TargetTetCount` | `0` (off) | Estimates `h` and `RelativeAlpha` from volume (`1.43 * V / (0.12 * h^3)`) and scales all active size fields globally without mutating caller options; at most one retry outside `[0.5x, 2x]`. | Never exceeds `MaxSteinerPoints`; `RelativeAlpha` clamped to `[min(2, maxRA), maxRA]`. `Counts["target_tet_count_retry"]`, `target_tet_count_retry_kept`. |
+| `BoundaryFollowsSize` | `false` | Re-wraps with graded local alpha `0.6 * h` for `TargetEdgeLength`, `SizeFunction`, or `CurvatureSizingFactor` (floored at `max(alpha / 4, 3 * offset)` at default `MinSizeFactor = 0.25`, or `0.6 * MinSizeFactor * alpha` below `0.25`). | Cuts most `r-e > 2` boundary tets; ~2–4× time on small/curvature meshes (~1.1–2.2× on dense uniform `h`). `Counts["boundary_size_fine_samples"]`, `boundary_size_wrap_failed`. |
+
+In `g3cli tetmesh`, pass `--curvature-sizing-factor`, `--target-tet-count`, and `--boundary-follows-size` (see [mesh-commands.md](../../tools/g3cli/docs/mesh-commands.md#tetmesh)).
+
 ---
 
 ## Polyhedral and Cut-Cell Volumetric Meshing (`PolyhedralCutCellMesher`)
