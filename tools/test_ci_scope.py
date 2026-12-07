@@ -173,7 +173,7 @@ class LinuxShards(unittest.TestCase):
     def test_the_lists_are_disjoint_and_not_emptied(self):
         both = c.LINUX_SHARD_A + c.LINUX_SHARD_B
         self.assertEqual(len(both), len(set(both)), "a substring is listed twice (in one shard or in both)")
-        self.assertGreaterEqual(len(c.LINUX_SHARD_A), 5)
+        self.assertGreaterEqual(len(c.LINUX_SHARD_A), 4)
         self.assertGreaterEqual(len(c.LINUX_SHARD_B), 5)
 
     def test_every_test_class_is_in_exactly_one_shard(self):
@@ -210,10 +210,13 @@ class LinuxShards(unittest.TestCase):
         self.assertIn('if [ "$FULL_TIER" != true ]; then filter="$filter&Category!=Slow"; fi', test)
         self.assertIn('--logger "trx;LogFileName=net10-${{ matrix.shard }}.trx"', test)
         self.assertIn("name: full-run-trx-${{ matrix.shard }}", steps)
-        # everything that is not a net10.0 shard test runs once, in leg a
+        # everything that is not a net10.0 shard test runs once, in leg a (the benchmark steps in leg b)
         after = steps.split("- name: Test CLI / MCP server (tools/g3cli)")[1]
         for block in re.split(r"\n      - ", "      - name: Test CLI" + after.split("\n      - ", 1)[0] + "\n      - " + after.split("\n      - ", 1)[1]):
-            self.assertIn("matrix.shard == 'a'", block, block.splitlines()[0])
+            # (the benchmark steps run in leg b, which has the benchmark build they need; docs/qa/ci-and-gates.md 2.18)
+            bench = any(k in block.splitlines()[0] for k in ("Build the benchmarks", "Error bound audit", "Acceptance gates of the 2D mesher",
+                                                             "A changed golden row", "Test the benchmark analysis"))
+            self.assertIn("matrix.shard == '%s'" % ("b" if bench else "a"), block, block.splitlines()[0])
         # the other jobs read the aggregate result of the matrix (`needs.linux.result` is the worst of the three legs)
         self.assertIn("pattern: full-run-trx-*", text)
         self.assertIn("full/net10-a.trx full/net10-b.trx full/net10-c.trx --by-class 25", text)

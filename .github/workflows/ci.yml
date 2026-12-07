@@ -258,35 +258,6 @@ jobs:
         run: |
           dotnet build tools/MeshFuzzPilot -c Release
           MESH_FUZZ_DLL="$PWD/tools/MeshFuzzPilot/bin/Release/net10.0/MeshFuzzPilot.dll" DOTNET_HOST_PATH="$(command -v dotnet)" python3 -m unittest discover -s tools/MeshFuzzPilot -p 'test_*.py' -v
-      - name: Build the benchmarks, the predicate compiler, the adversarial run of the error bound audit and the browser demos
-        if: matrix.shard == 'a'
-        run: |
-          for p in benchmarks/*/*.csproj tools/PredicateCompiler/*.csproj tools/ErrorBoundAudit/Adversarial/*.csproj; do dotnet build "$p" -c Release -f net10.0 || exit 1; done
-          # the Blazor WebAssembly demos (demos/G3Demos) reference the library's netstandard2.0 build: an API change that breaks them shows here
-          dotnet build demos/G3Demos -c Release
-      - name: Error bound audit (the derivations with their source anchors; the library's filters against ExactDyadic)
-        if: matrix.shard == 'a'
-        run: |
-          python3 -m unittest discover -s tools/ErrorBoundAudit -p 'test_*.py' -v
-          dotnet run --project tools/ErrorBoundAudit/Adversarial -c Release -f net10.0 --no-build -- 2000 1
-      - name: Acceptance gates of the 2D mesher (oracle self-check, differential against NetTopologySuite, golden rows)
-        if: matrix.shard == 'a'
-        run: dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- ci
-      - name: A changed golden row of the 2D mesher states a reason
-        if: matrix.shard == 'a' && github.event_name == 'pull_request'
-        run: |
-          # the base is the first parent of the merge commit under test, not the moving tip of the base branch: a re-run of
-          # the same merge ref (or master moving during the run) would otherwise count the golden rows master gained as removed
-          base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
-          [ -n "$base" ] || { echo "HEAD has no parent: no base to compare the golden rows against"; exit 1; }
-          git fetch --depth=1 origin "$base"
-          # the files of both sides: a deleted file counts as one with all rows removed
-          files=$( (ls benchmarks/Meshing2Benchmark/golden/*.json; git ls-tree --name-only FETCH_HEAD benchmarks/Meshing2Benchmark/golden/) | sort -u)
-          for f in $files; do
-            git show "FETCH_HEAD:$f" > golden-base.json 2>/dev/null || echo '{"format": 1, "rows": [], "removed": []}' > golden-base.json
-            if [ -f "$f" ]; then cp "$f" golden-current.json; else echo '{"format": 1, "rows": [], "removed": []}' > golden-current.json; fi
-            dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- golden verify-changes --base golden-base.json --current golden-current.json || exit 1
-          done
       - name: Test the CI scripts (tools/ci_scope.py, tools/master_batch.py, tools/master_bisect.py, tools/trx_durations.py, tools/changed_line_coverage.py, tools/runtime_watch.py, tools/schedule_guard.py, tools/blame_summary.py, tools/gate_check.py, tools/review_triggers.py, tools/check_docs.py)
         if: matrix.shard == 'a'
         run: |
@@ -301,8 +272,39 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_review_triggers.py' -v
           python3 -m unittest discover -s tools -p 'test_check_docs.py' -v
           python3 tools/check_docs.py
+      # the benchmark steps run in leg b (owner 2026-12-07, docs/qa/ci-and-gates.md 2.18): leg a has the package, CLI, fuzz and tool steps; the
+      # steps below need the benchmark build of this leg (--no-build, TERRAIN_BENCHMARK_DLL)
+      - name: Build the benchmarks, the predicate compiler, the adversarial run of the error bound audit and the browser demos
+        if: matrix.shard == 'b'
+        run: |
+          for p in benchmarks/*/*.csproj tools/PredicateCompiler/*.csproj tools/ErrorBoundAudit/Adversarial/*.csproj; do dotnet build "$p" -c Release -f net10.0 || exit 1; done
+          # the Blazor WebAssembly demos (demos/G3Demos) reference the library's netstandard2.0 build: an API change that breaks them shows here
+          dotnet build demos/G3Demos -c Release
+      - name: Error bound audit (the derivations with their source anchors; the library's filters against ExactDyadic)
+        if: matrix.shard == 'b'
+        run: |
+          python3 -m unittest discover -s tools/ErrorBoundAudit -p 'test_*.py' -v
+          dotnet run --project tools/ErrorBoundAudit/Adversarial -c Release -f net10.0 --no-build -- 2000 1
+      - name: Acceptance gates of the 2D mesher (oracle self-check, differential against NetTopologySuite, golden rows)
+        if: matrix.shard == 'b'
+        run: dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- ci
+      - name: A changed golden row of the 2D mesher states a reason
+        if: matrix.shard == 'b' && github.event_name == 'pull_request'
+        run: |
+          # the base is the first parent of the merge commit under test, not the moving tip of the base branch: a re-run of
+          # the same merge ref (or master moving during the run) would otherwise count the golden rows master gained as removed
+          base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
+          [ -n "$base" ] || { echo "HEAD has no parent: no base to compare the golden rows against"; exit 1; }
+          git fetch --depth=1 origin "$base"
+          # the files of both sides: a deleted file counts as one with all rows removed
+          files=$( (ls benchmarks/Meshing2Benchmark/golden/*.json; git ls-tree --name-only FETCH_HEAD benchmarks/Meshing2Benchmark/golden/) | sort -u)
+          for f in $files; do
+            git show "FETCH_HEAD:$f" > golden-base.json 2>/dev/null || echo '{"format": 1, "rows": [], "removed": []}' > golden-base.json
+            if [ -f "$f" ]; then cp "$f" golden-current.json; else echo '{"format": 1, "rows": [], "removed": []}' > golden-current.json; fi
+            dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- golden verify-changes --base golden-base.json --current golden-current.json || exit 1
+          done
       - name: Test the benchmark analysis
-        if: matrix.shard == 'a'
+        if: matrix.shard == 'b'
         run: |
           python3 benchmarks/MeshRepairBenchmark/test_analysis.py
           python3 -m unittest discover -s benchmarks/UVAtlasBenchmark -p 'test_compare_report.py' -v

@@ -366,11 +366,15 @@ def net48_filter(shard, classes=(), in_global=()):
 # counts): a 1996 s (33.1 %), b 2031 s (33.7 %), c 1995 s (33.1 %), each within 1 % of a third. The substrings are whole families
 # (Terrain, Tet, ... also match the other classes and methods that contain them). The job time-rule prints the sums per shard and
 # per class from the CI trx (trx_durations.py --by-class): rebalance from there when a shard drifts above ~10 % of a third.
+# Rebalance 2026-12-07 (first sharded full run 47934495615, summed trx a 2784 s, b 2107 s, c 2497 s; a runner does about 3.5 s of
+# summed test time per wall second): the benchmark steps (about 6.5 min) moved to leg b, so the legs are balanced on
+# test wall + fixed steps, not on test time alone. Estimated sums now a 2307 s, b 1878 s, c 3201 s (the per-test durations of
+# the unsharded run 7526, scaled per old shard to the sums above), about 16.2 / 16.3 / 16.3 min per leg.
 LINUX_SHARD_A = (
-    "Terrain", "Tet", "Solid", "Quality", "Polyhedral", "Triangle"
+    "Terrain", "Tet", "Quality", "Triangle"
 )
 LINUX_SHARD_B = (
-    "Meshing2", "Alpha", "Reducer", "Rounding", "Volume", "Robust", "Scenario", "Boolean"
+    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean"
 )
 LINUX_FILTER_TAIL = "Category!=Nightly"
 
