@@ -754,9 +754,9 @@ namespace g3
         // for tests: the triangulation's local filter (ExactMeshArrangement.LocalFilters; the same results without it)
         internal bool LocalTriangulationFilters = true;
         // 4A-1 (docs/design/EXACT_MESH_PARTITION.md §2): patch-level cell-graph DFS activation thresholds and diagnostics.
-        // Defaults to >= 3 closed meshes and >= 64 patches so binary booleans stay untouched (0% overhead); tests can lower
+        // Defaults to >= 2 closed meshes and >= 64 patches (binary < 64 patches stays on per-patch, #1047); tests can lower
         // both to exercise N >= 1 or set CellGraphMinMeshes = int.MaxValue to force per-patch ray casting.
-        internal int CellGraphMinMeshes = 3;
+        internal int CellGraphMinMeshes = 2;
         internal int CellGraphMinPatches = 64;
         internal bool CellGraphChainDedup = true;
         internal bool UsedCellGraph;

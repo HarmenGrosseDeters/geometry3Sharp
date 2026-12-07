@@ -431,11 +431,20 @@ namespace geometry3Sharp.Tests
             Assert.False(cullOp.UsedCellGraph, "4A-1 must stay off when arr.CulledCount > 0");
             AssertValidClosedMesh(cullOp.Result);
 
-            // Gate 2: Default binary boolean (nm == 2 < CellGraphMinMeshes == 3) -> 0% overhead, 4A-1 MUST NOT activate.
+            // Gate 2: Single-mesh (nm == 1 < CellGraphMinMeshes == 2) -> 4A-1 MUST NOT activate even with minPatches = 1;
+            //         default binary boolean below CellGraphMinPatches (two spheres, < 64 patches) also stays off.
+            var singleOp = new ExactMeshBoolean(new[] { MakeSphere(Vector3d.Zero, 1.0, 6) }, Ops.Union) {
+                CellGraphMinPatches = 1
+            };
+            Assert.True(singleOp.Compute());
+            Assert.False(singleOp.UsedCellGraph, "Single-mesh (nm == 1) must not activate 4A-1 by default");
+            AssertValidClosedMesh(singleOp.Result);
+
             DMesh3[] twoSpheres = { MakeSphere(Vector3d.Zero, 1.0, 6), MakeSphere(new Vector3d(0.8, 0, 0), 1.0, 6) };
             var binOp = new ExactMeshBoolean(twoSpheres[0], twoSpheres[1], Ops.Union);
             Assert.True(binOp.Compute());
-            Assert.False(binOp.UsedCellGraph, "Binary booleans must not activate 4A-1 by default");
+            Assert.True(binOp.Patches < binOp.CellGraphMinPatches);
+            Assert.False(binOp.UsedCellGraph, "Binary booleans below CellGraphMinPatches must not activate 4A-1");
             AssertValidClosedMesh(binOp.Result);
 
             // Gate 3: Below CellGraphMinPatches -> 4A-1 MUST NOT activate.
