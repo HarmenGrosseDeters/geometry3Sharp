@@ -9,7 +9,7 @@ This guide helps you choose between topology-preserving repair (`MeshAutoRepair`
 ```text
 Need to preserve original triangles?
 ├─ Yes, mostly good mesh with small holes / duplicates ──► MeshAutoRepair (PostRepairCleanup = true)
-│   └─ Only want to fill boundary loops? ────────────────► MinimalHoleFill / SmoothedHoleFill / LiepaHoleFill / AutoHoleFill
+│   └─ Only want to fill boundary loops? ────────────────► MinimalHoleFill / SmoothedHoleFill / LiepaHoleFill / BiharmonicHoleFill / AutoHoleFill
 └─ Need a guaranteed closed, manifold, self-intersection-free solid?
     ├─ From any mesh (prefer exact/minimal change, fall back only if needed) ──► MeshRobustRepair
     ├─ From a triangle soup / overlapping shells (voxelized rebuild OK) ──────► MeshWindingNumberSolidify
@@ -21,7 +21,7 @@ Need to preserve original triangles?
 |---|---|---|
 | Small holes, cracks, duplicate vertices, degenerate triangles | `gs.MeshAutoRepair` + `gs.MeshPostRepairCleanup` | Preserves input triangles where possible; not guaranteed closed |
 | Guaranteed clean solid from arbitrary mesh input | `gs.MeshRobustRepair` | Clean closed manifold solid via progressive fallback ladder |
-| Fill specific boundary holes | `gs.MinimalHoleFill`, `gs.SmoothedHoleFill`, `gs.LiepaHoleFill`, `gs.AutoHoleFill`, `PlanarHoleFiller`, `SimpleHoleFiller` | In-place hole caps; choose flat/sharp vs. smooth vs. topological |
+| Fill specific boundary holes | `gs.MinimalHoleFill`, `gs.SmoothedHoleFill`, `gs.LiepaHoleFill`, `gs.BiharmonicHoleFill`, `gs.AutoHoleFill`, `PlanarHoleFiller`, `SimpleHoleFiller` | In-place hole caps; choose flat/sharp vs. smooth vs. topological |
 | Rebuild soup / overlapping shells as closed solid | `gs.MeshWindingNumberSolidify` | Remeshed closed surface; features below grid cell size are lost |
 | Closed watertight shell enclosing any mesh or point cloud | `gs.MeshAlphaWrap` | Closed 2-manifold self-intersection-free wrap at `Alpha`/`Offset` |
 | Watertight wrap with certified open passages (bores, channels) | `gs.PassageWrap` | Chooses coarsest certified `Alpha` preserving every `PassagePin` |
@@ -135,7 +135,7 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 ## Hole Filling
 
-- **Namespace & classes:** `gs.MinimalHoleFill`, `gs.SmoothedHoleFill`, `gs.LiepaHoleFill`, `gs.AutoHoleFill`, `g3.PlanarHoleFiller`, `g3.SimpleHoleFiller`, `g3.MeshBoundaryLoops`
+- **Namespace & classes:** `gs.MinimalHoleFill`, `gs.SmoothedHoleFill`, `gs.LiepaHoleFill`, `gs.BiharmonicHoleFill`, `gs.AutoHoleFill`, `g3.PlanarHoleFiller`, `g3.SimpleHoleFiller`, `g3.MeshBoundaryLoops`
 - **Input / mutability:** In-place modification of `DMesh3`.
 - **Example:** [HoleFillExample.cs](../examples/HoleFillExample.cs)
 
@@ -144,6 +144,7 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 | `gs.MinimalHoleFill` | Sharp/creased or developable holes; flips diagonals that would collide with existing outer edges |
 | `gs.SmoothedHoleFill` | Smooth organic surfaces requiring approximate boundary tangent continuity (solved relative to bounds center). With `ConstrainToHoleInterior` the fill is checked for folds over the seam and intersections and refilled with shorter edges, else `Apply()` returns false and the mesh is unchanged |
 | `gs.LiepaHoleFill` | No new vertices: Liepa 2003 O(n^3) dihedral-and-area dynamic programme (exact for planar/area, per-chord heuristic for 3D minimax dihedral). Loops up to `MaxLoopVertices` (500). Checked exactly (`CheckFill`, O(M) mesh scan per hole): intersecting or folded fills are removed and `Apply()` returns false |
+| `gs.BiharmonicHoleFill` | Curved holes needing C^1 tangent continuity (sphere caps, fillets, paraboloids, saddles): `2^k`-normalized isotropic interior remeshing plus re-weighted cotangent bilaplacian fairing (`SparseCholesky`, boundary loop and 1-ring fixed), capped by `MaxFillTriangles` (4096) and exact `CheckFill` rollback |
 | `gs.AutoHoleFill` | General-purpose automatic hole filling across boundary loops |
 | `g3.PlanarHoleFiller` | Planar holes (including nested holes, e.g., from a plane cut through a torus) |
 | `g3.SimpleHoleFiller` | Fast topological triangulation of a single `EdgeLoop` without shape smoothing |
@@ -151,6 +152,21 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 `MeshAutoRepair.HoleFillMode = HoleFillModes.Liepa` (opt-in; the default stays `Minimal`) fills loops of 4 or more vertices with `LiepaHoleFill` and falls back to `MinimalHoleFill` where it refuses. Note: `CheckFill` scans all mesh triangles per hole (`O(H * M)` across `H` holes on an `M`-triangle mesh). On the 35 procedural holes of [HoleFillBenchmark](../../benchmarks/HoleFillBenchmark/README.md) the worst seam dihedral of `LiepaHoleFill` is 90 degrees against 173 for `MinimalHoleFill`, at 1.3 against 3.3 ms median; it refuses 2 holes that run over a cylinder rim.
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
+
+`gs.BiharmonicHoleFill` preserves existing vertex normals and attributes (setting unit normals on new interior vertices when `HasVertexNormals` is enabled) and falls back to C^0 continuity at loop vertices that also lie on another open boundary. On failure, all added triangles and vertices are removed cleanly (allocation counters such as `MaxVertexID`/`MaxTriangleID`/`Timestamp` may still advance).
+
+```csharp
+using g3;
+using gs;
+
+foreach (EdgeLoop loop in new MeshBoundaryLoops(mesh).Loops.ToList()) {
+    var fill = new BiharmonicHoleFill(mesh, loop);
+    if (!fill.Apply())
+        Console.WriteLine(fill.FailureReason);
+}
+```
+
+- **Limits (`BiharmonicHoleFill`):** The initial triangulation uses `MinimalHoleFill` (not `LiepaHoleFill`, so there is no `MaxLoopVertices = 500` cap; loops are bounded by `n - 2 <= MaxFillTriangles` and `DMesh3`'s vertex valence limit of 32,766). With the default `TargetEdgeLength = 0` (mean loop edge length), a roughly circular loop of more than ~150 vertices exceeds `MaxFillTriangles = 4096` (`area / (sqrt(3)/4 * L^2) ≈ n^2 / 5.44`); set a larger explicit `TargetEdgeLength`, raise `MaxFillTriangles`, or set `RemeshRounds = 0` to keep the initial `n - 2`-triangle triangulation.
 
 ---
 

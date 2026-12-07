@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
     {
         // a flat fan around a hub (point 0 of the mesh, in the plane z = 0): triangles (hub, ring[i], ring[i + 1]), counter-clockwise
         // seen from +z, so the ring is the polygon to retriangulate when the hub is removed
-        sealed class Fan
+        internal sealed class Fan
         {
             public readonly ExactMeshArrangement Arr;
             public readonly ExactPlanarSimplify Simplify;
@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the ear clipping before #1158, verbatim in its decisions: every orient is the plain exact one
-        static bool ReferenceEarClip(ExactPlanarSimplify s, int g, List<int> poly, List<Index3i> add, long[] zeros)
+        internal static bool ReferenceEarClip(ExactPlanarSimplify s, int g, List<int> poly, List<Index3i> add, long[] zeros)
         {
             Func<int, int, int, int> orient = (a, b, c) => {
                 int o = s.orient(g, a, b, c);
@@ -98,7 +98,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a long straight run of N collinear points on y = 0 (the rim of a big flat region), then the two corners above its ends
-        static List<Vector2d> ChainRing(int n)
+        internal static List<Vector2d> ChainRing(int n)
         {
             var r = new List<Vector2d>();
             for (int i = 0; i < n; ++i)
@@ -109,7 +109,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the lattice points on the boundary of an a x b rectangle, counter-clockwise: four straight runs and four corners
-        static List<Vector2d> RectangleRing(int a, int b)
+        internal static List<Vector2d> RectangleRing(int a, int b)
         {
             var r = new List<Vector2d>();
             for (int i = 0; i < a; ++i) r.Add(new Vector2d(i, 0));
@@ -119,7 +119,7 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        static List<Vector2d> Rotated(List<Vector2d> r, int k)
+        internal static List<Vector2d> Rotated(List<Vector2d> r, int k)
         {
             return r.Skip(k % r.Count).Concat(r.Take(k % r.Count)).ToList();
         }
@@ -170,7 +170,7 @@ namespace geometry3Sharp.Tests
         // a deterministic pseudo-random star-shaped ring around the hub (0, 0): corners at multiples of 4 (reflex ones too), straight
         // runs of lattice points on some edges, and with jitter some points moved by one unit, which at scale 2^46 (coordinates near 2^52) are off their
         // lines by less than the floating-point filter can see. Null if a fan triangle is not counter-clockwise.
-        static List<Vector2d> RandomRing(int seed, double scale, bool jitter)
+        internal static List<Vector2d> RandomRing(int seed, double scale, bool jitter)
         {
             ulong state = (ulong)seed * 0x9E3779B97F4A7C15UL + 12345;
             Func<int, int> next = (n) => {
@@ -492,7 +492,7 @@ namespace geometry3Sharp.Tests
 
         // a lattice circle of m points (radius 1000 * m / 100, so that the lattice points are distinct), counter-clockwise: convex but for the
         // rounding, with the odd collinear triple; radii alternate by `dent` units on every second point if dent > 0 (reflex points)
-        static List<Vector2d> CircleRing(int m, int dent)
+        internal static List<Vector2d> CircleRing(int m, int dent)
         {
             var r = new List<Vector2d>();
             double radius = 10.0 * m;
@@ -618,7 +618,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a closed cylinder (radius 50, height 10) of n slices with a fan on each cap (4 n triangles, two hubs of degree n)
-        static DMesh3 FanCylinder(int n)
+        internal static DMesh3 FanCylinder(int n)
         {
             var m = new DMesh3();
             int bc = m.AppendVertex(new Vector3d(0, 0, 0)), tc = m.AppendVertex(new Vector3d(0, 0, 10));
@@ -671,7 +671,7 @@ namespace geometry3Sharp.Tests
         // ---- review of #2269: points with an error bound, planes of sign -1, DisableFilters ----
 
         // the old loop and the prefilters on and off give the same ears for the polygon (ids of the points of the arrangement of f)
-        static void AssertSameEarsOf(ExactPlanarSimplify s, int g, List<int> poly, string what)
+        internal static void AssertSameEarsOf(ExactPlanarSimplify s, int g, List<int> poly, string what)
         {
             var expected = new List<Index3i>();
             bool okRef = ReferenceEarClip(s, g, poly, expected, new long[1]);
@@ -698,7 +698,10 @@ namespace geometry3Sharp.Tests
         // order along the line for the points that are on it): the ears of the old loop, with the prefilters on and off. The coordinates are not
         // integers, so orient2d_approx is not exact for them and the error bounds decide what the filters may skip.
         [Theory, MemberData(nameof(FinSeeds))]
-        public void EarClip_PointsWithAnErrorBound_ChooseTheSameEars(int seed)
+        public void EarClip_PointsWithAnErrorBound_ChooseTheSameEars(int seed) => PointsWithAnErrorBound(seed, ExactPlanarSimplify.DefaultEarIndexFrom);
+
+        // (indexFrom: ExactPlanarSimplify.EarIndexFrom; 4 sends every polygon through ear_clip_indexed)
+        internal static void PointsWithAnErrorBound(int seed, int indexFrom)
         {
             ulong state = (ulong)seed * 0x9E3779B97F4A7C15UL + 777;
             Func<int, int> next = (n) => {
@@ -753,6 +756,16 @@ namespace geometry3Sharp.Tests
             var tri = new List<Index3i> { new Index3i(arr.Canonical(arr.VertexPoints[0][0]), arr.Canonical(arr.VertexPoints[0][1]), arr.Canonical(arr.VertexPoints[0][2])) };
             var s = new ExactPlanarSimplify(arr, tri, new List<int> { arr.MeshTriangles[0][0] }, new List<bool> { false });
             int g = s.group_of(0);
+            s.EarIndexFrom = indexFrom;
+            // (the data both ear loops take of a point carry its error bound, which the half-plane filter widens by: FinSeeds' polygons never
+            // put a point within its bound of an ear edge, so the ears alone would not show a bound dropped there)
+            foreach (int id in pts) {
+                s.ear_point(id, 0, 1, out double loI, out double hiI, out double loJ, out double hiJ, out Vector3d apx, out double apxErr);
+                Assert.Equal(arr.ApproxError(id), apxErr);
+                Assert.True(apxErr > 0);
+                Assert.Equal(arr.Approx(id), apx);
+                Assert.True(loI <= apx.x && apx.x <= hiI && loJ <= apx.y && apx.y <= hiJ);
+            }
             // (also the polygon in the other direction, and rotated: the ear search starts at the first point)
             var ring = pts.ToList();
             AssertSameEarsOf(s, g, ring, $"seed {seed}");
@@ -760,6 +773,7 @@ namespace geometry3Sharp.Tests
             AssertSameEarsOf(s, g, ring, $"seed {seed} reversed");
             int rot = next(ring.Count);
             AssertSameEarsOf(s, g, ring.Skip(rot).Concat(ring.Take(rot)).ToList(), $"seed {seed} rotated {rot}");
+            Assert.Equal(indexFrom <= pts.Count, s.EarIndexedPolygons > 0);
         }
 
         // a plane whose sign is -1 (the fan is wound clockwise seen from +z, the normal is -z): the ring in the group's orientation, with reflex

@@ -624,4 +624,25 @@ DOTNET_TieredPGO=0 dotnet run --project benchmarks/Meshing2Benchmark -c Release 
 
 Changes: linear-time 8-bit LSB radix `InsertionOrder` reusing one pair of ping-pong buffers and `ushort[]` `[0, 65535]` grid ranks (mapping `-0.0` to `+0.0` and preserving ascending index order on ties, verified element-for-element identical to `master`'s `Array.Sort` + `SortTies` order), 4-bit-per-axis 2 KB `HilbertLut`, direct `Vector2d[]` overload avoiding temporary `x`/`y` copies in `DelaunayMesh2.Compute`, deferred `"points[" + i + "]"` validation formatting (only on error), direct cavity boundary capture (`tmpU`/`tmpV`/`tmpOut`, no `boundary[]` or `% 3`), flattened union-find roots in `CanonicalizeTies`/`Fan`, and `% 3` removal in `Extract`. No changes to `ExactPredicates.cs`; `grid` remains limited by its exact cocircular `InCircle` fallbacks. All golden suites (`ci`: 28 M1, 33 M2, 60 M3, 60 M3-constrained rows) have 0 differences.
 
+## M2 exact filters: near-point prefilter and dense cover grid (2026-12-07, #2220 PR 2)
 
+Paired before (`master` `66657e3e`, with the memory compaction of #2280) vs after, same Linux container (.NET 10.0.15, 4 cores, x64, `Release`, workstation non-concurrent GC), `ConstrainedDelaunayMesh2.Compute` on the `Perf.cs` inputs. Each process warms up (at least 3 runs and 400 ms), takes 9 samples (5 from 100k points and for `crossings`) of at least 40 ms, and reports the median; 5 rounds alternate master/branch and branch/master; the table gives the median of the five round medians and their range. The container's timer noise is 10-30 %, the allocation columns are deterministic. The output is bit-identical (hashes of 53 pinned cases, `ConstrainedDelaunayMesh2FilterTests`).
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB | after MiB |
+|---|---:|---:|---:|---:|---:|
+| `coastline` 10k | 12.1 (11.3-16.0) | 9.9 (9.8-10.6) | 1.22x | 4.9 | 4.3 |
+| `coastline` 400k | 963 (896-1 029) | 777 (737-830) | 1.24x | 198.9 | 168.9 |
+| `parcels` 9,941 | 26.3 (23.0-34.7) | 17.7 (17.4-19.8) | 1.48x | 9.4 | 8.7 |
+| `parcels` 400,513 | 1 870 (1 772-1 907) | 1 179 (1 077-1 238) | 1.59x | 381.9 | 350.6 |
+| `crossings` 1,000 | 155.9 (137.3-170.2) | 142.3 (138.8-189.8) | 1.10x | 62.4 | 62.3 |
+| `crossings` 2,000 | 707.5 (632.2-749.8) | 692.0 (657.7-851.6) | 1.02x | 258.5 | 258.4 |
+| `column` 20k (jittered, worst case) | 44.6 (44.1-48.1) | 50.8 (46.7-54.6) | 0.88x | 7.1 | 7.7 |
+| `column` 80k (jittered, worst case) | 281.6 (266.4-291.6) | 286.0 (276.6-311.7) | 0.98x | 27.8 | 30.0 |
+
+Phases on `parcels` 400k before #2280 (a `Stopwatch` around each phase, median of 7): `MergeNearPoints` 210 -> 32 ms, `BuildGrid` 252 -> 103 ms, the grid query of `CoverSubsegment` 563 -> 230 ms, its star walk 372 ms (unchanged). On `coastline` 400k `MergeNearPoints` is 140 -> 27 ms.
+
+What the filters are. `MergeNearPoints` takes the points in lexicographic (x, y) order, which the two radix sorts of the insertion order leave behind (the x sort starts from the y order), and looks for a pair with `|dx| <= tol` and `|dy| <= tol`; with none, the merge changes nothing and both hash dictionaries are skipped, and the ranks serve the insertion order, so no sort is repeated. The cover grid is a dense array (counting sort of the traversed cells, source order within a cell) instead of a sorted key list and a `Dictionary<long, int>`; the cells and their sources are the same, and the cover result is a union, so it does not depend on the order of the candidates.
+
+Worst case of the prefilter. Points whose x differ by less than the tolerance, but are not equal (a near-vertical road with noise in x, `--kinds column`: x within 0.3 tolerance, y 0.9 apart), make the x window as long as the input while the box never holds two points; an unbounded sweep takes n^2 / 2 steps (2 s at 20k points, 32 s at 80k). The sweep is therefore bounded by a budget of 16 n + 4096 steps, after which the merge runs as before: the cost is the two radix sorts (the insertion order sorts again afterwards, as before) plus at most 16 n steps, O(n) in every case, and the output is the hash path's. The `column` rows show that price: about 6 ms at 20k points (14 %) and within the noise at 80k.
+
+Not reached, and why. The step-0 estimate for `CoverSubsegment` was -2.2 s on `parcels` (all of the phase). A subsegment is skipped only when no source passes within the tube of both ends, and the cover test also walks the stars of both ends as a second chance for rounding in the traversal; neither can be proved empty without a spatial index, so the grid stays and is made cheap (dense cells, no hash probe, no `Source` copy per candidate). The remaining cost on `parcels` is the star walk (about 0.4 s at 400k) and about 12 candidates per call. On `crossings` (57k calls, 27 candidates each, about 50 long segments per cell) the candidates dominate and the dense array changes little; cells sized by the tube instead of `sqrt(m)` would cut them, but change which candidates are looked at, so they need their own proof.

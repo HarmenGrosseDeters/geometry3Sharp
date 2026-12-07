@@ -269,6 +269,11 @@ namespace g3
                         }
                     }
                 }
+            } else if (NearParallelDistance.TryFind(
+                           new Vector3d(segment0.Center.x, segment0.Center.y, 0), new Vector3d(segment0.Direction.x, segment0.Direction.y, 0), -segment0.Extent, segment0.Extent,
+                           new Vector3d(segment1.Center.x, segment1.Center.y, 0), new Vector3d(segment1.Direction.x, segment1.Direction.y, 0), -segment1.Extent, segment1.Extent,
+                           true, out s0, out s1, out sqrDist)) {
+                // Nearly parallel (an angle below about 1e-4) but not parallel: s0, s1 and sqrDist are set.
             } else {
                 // The segments are parallel.  The average b0 term is designed to
                 // ensure symmetry of the function.  That is, dist(seg0,seg1) and
