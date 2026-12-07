@@ -1010,6 +1010,12 @@ namespace g3
             recordPending = false;
             usePartners = NoPartnerListsOnThisThread == false;
             PartnerOldSides = LoopOldSides = CachedAccepts = 0;
+            // (the axes of the hubs and the cached ranges hold for this Apply's mesh only)
+            hubBasis.Clear();
+            for (int k = 0; k < rangeHub.Length; ++k)
+                rangeHub[k] = -1;
+            useStarFilter = NoStarFilterOnThisThread == false;
+            StarSkippedPairs = 0;
             if (SharedPositionsTouch == false)
                 atPosition = null;
             // the exact vertices: read once and cleared, also where this Apply returns early (the promise holds for the
@@ -1494,6 +1500,7 @@ namespace g3
         void mark_dirty(int tid)
         {
             meshEdits++;
+            drop_range(tid);
             if (exactAtStart != null && tid >= 0 && tid < exactAtStart.Length)
                 exactAtStart[tid] = new Index3i(-1, -1, -1);
             dirty.Add(tid);
@@ -1641,6 +1648,7 @@ namespace g3
         void remove_triangle(int tid, bool removeIsolatedVertices = false)
         {
             meshEdits++;
+            drop_range(tid);
             snapshot_before_edit();
             pairsStale.Add(tid);
             Mesh.RemoveTriangle(tid, removeIsolatedVertices, false);
@@ -2148,6 +2156,131 @@ namespace g3
             return false;
         }
 
+        // The star filter of the new side (#1630, O3a; docs/design/ROUNDING_HUB_STARS.md): an added triangle t and a current
+        // triangle u that share exactly one vertex id h, a hub (at least MeshRepairMetrics.HubDegree edges), meet beyond h only if
+        // their azimuth ranges around an axis through h overlap (MeshStarIntersections, #2230: the ranges are widened by their
+        // error bound, so there is no false negative, for any fixed axis). Sharing the id h, they share it canonically, which is
+        // what intersects compares; a second shared position puts a common ray into both ranges, so such a pair is tested. h is
+        // at the same position for t and u: a vertex the edit moves has all its triangles removed (u is not one of them), and the kept
+        // vertex of a contraction onto it, "moved" to its own position, is excluded only if its position changes. The axis of a hub is fixed at its first use in an
+        // Apply (its star's area-weighted normal then); the ranges of current triangles are cached per triangle and dropped by
+        // mark_dirty and remove_triangle. A wedge whose range is not determined (WIDE) is tested
+        readonly Dictionary<int, KeyValuePair<Vector3d, Vector3d>> hubBasis = new Dictionary<int, KeyValuePair<Vector3d, Vector3d>>();
+        int[] rangeHub = new int[0];
+        double[] rangeLo = new double[0], rangeHi = new double[0];
+        bool[] rangeOk = new bool[0];
+        // for tests: the new side tests every box neighbour on this thread (the reference of the filter)
+        [ThreadStatic] internal static bool NoStarFilterOnThisThread;
+        bool useStarFilter = true;
+        // for tests: the pairs the star filter took from the pair test in the last Apply
+        internal long StarSkippedPairs;
+
+        void drop_range(int tid)
+        {
+            if (tid >= 0 && tid < rangeHub.Length)
+                rangeHub[tid] = -1;
+        }
+
+        KeyValuePair<Vector3d, Vector3d> hub_basis(int h)
+        {
+            KeyValuePair<Vector3d, Vector3d> b;
+            if (hubBasis.TryGetValue(h, out b))
+                return b;
+            Vector3d hp = Mesh.GetVertex(h), n = Vector3d.Zero;
+            foreach (int tid in Mesh.VtxTrianglesItr(h)) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                Vector3d a = Mesh.GetVertex(tv.a) - hp, c = Mesh.GetVertex(tv.b) - hp, d = Mesh.GetVertex(tv.c) - hp;
+                n += (c - a).Cross(d - a);
+            }
+            Vector3d e1, e2;
+            gs.MeshStarIntersections.Basis(n, out e1, out e2);
+            b = new KeyValuePair<Vector3d, Vector3d>(e1, e2);
+            hubBasis[h] = b;
+            return b;
+        }
+
+        // the two corners of t other than h, as differences to hp (positions from T, in the order of t's corners)
+        static void link_of(Index3i t, ref Triangle3d T, int h, Vector3d hp, out Vector3d qa, out Vector3d qb)
+        {
+            if (t.a == h) { qa = T.V1 - hp; qb = T.V2 - hp; }
+            else if (t.b == h) { qa = T.V2 - hp; qb = T.V0 - hp; }
+            else { qa = T.V0 - hp; qb = T.V1 - hp; }
+        }
+
+        // the range of the added triangle being tested, for its hub tHub (-1: none computed yet; reset per added triangle)
+        int tHub = -1;
+        bool tOk;
+        double tLo, tHi;
+
+        // t (added, with its proposed corners T) and the current triangle x = u share exactly one vertex id, a hub, and their
+        // azimuth ranges around it do not overlap: they do not meet beyond it
+        bool star_apart(Index3i t, ref Triangle3d T, int x, Index3i u)
+        {
+            int h = -1, shared = 0;
+            for (int k = 0; k < 3; ++k)
+                if (u[k] == t.a || u[k] == t.b || u[k] == t.c) { h = u[k]; shared++; }
+            // (a hub that the edit moves is not one point for t and u; one that is "moved" to its own position, as the kept vertex
+            // of a contraction onto it, is)
+            if (shared != 1)
+                return false;
+            if (h != tHub && ((h == movedV && movedPos != Mesh.GetVertex(h)) || (h == movedV2 && movedPos2 != Mesh.GetVertex(h))
+                || Mesh.GetVtxEdgeCount(h) < gs.MeshRepairMetrics.HubDegree))
+                return false;
+            // (t's range first: it is computed once per added triangle and hub; a wide t is tested with every neighbour)
+            Vector3d hp = Vector3d.Zero, qa, qb;
+            KeyValuePair<Vector3d, Vector3d> basis = default(KeyValuePair<Vector3d, Vector3d>);
+            if (tHub != h) {
+                hp = Mesh.GetVertex(h);
+                basis = hub_basis(h);
+                link_of(t, ref T, h, hp, out qa, out qb);
+                tOk = gs.MeshStarIntersections.WedgeInterval(qa, qb, basis.Key, basis.Value, out tLo, out tHi);
+                tHub = h;
+            }
+            if (tOk == false)
+                return false;
+            // the current wedge's range, cached
+            if (x >= rangeHub.Length) {
+                int size = Math.Max(Mesh.MaxTriangleID, 2 * x + 1);
+                int old = rangeHub.Length;
+                Array.Resize(ref rangeHub, size); Array.Resize(ref rangeLo, size); Array.Resize(ref rangeHi, size); Array.Resize(ref rangeOk, size);
+                for (int k = old; k < size; ++k) rangeHub[k] = -1;
+            }
+            if (rangeHub[x] != h) {
+                if (basis.Key == Vector3d.Zero) {
+                    hp = Mesh.GetVertex(h);
+                    basis = hub_basis(h);
+                }
+                Triangle3d U = new Triangle3d(Mesh.GetVertex(u.a), Mesh.GetVertex(u.b), Mesh.GetVertex(u.c));
+                link_of(u, ref U, h, hp, out qa, out qb);
+                double l, hi;
+                rangeOk[x] = gs.MeshStarIntersections.WedgeInterval(qa, qb, basis.Key, basis.Value, out l, out hi);
+                rangeLo[x] = l; rangeHi[x] = hi;
+                rangeHub[x] = h;
+            }
+            if (rangeOk[x] == false)
+                return false;
+            return gs.MeshStarIntersections.IntervalsOverlap(tLo, tHi, rangeLo[x], rangeHi[x]) == false;
+        }
+
+        // for tests: star_apart for the added triangle t with the corners T and the current triangle x, with vertex v proposed
+        // at p (v -1: none), as the new loop calls it for the first neighbour of t
+        internal bool StarApartForTests(Index3i t, Triangle3d T, int x, int v = -1, Vector3d p = default(Vector3d))
+        {
+            int sv = movedV;
+            Vector3d sp = movedPos;
+            movedV = v; movedPos = p;
+            tHub = -1;
+            try {
+                return star_apart(t, ref T, x, Mesh.GetTriangle(x));
+            } finally {
+                movedV = sv; movedPos = sp;
+            }
+        }
+
+        // for tests: a vertex moved by set_vertex alone (no mark_dirty), and a triangle marked dirty alone
+        internal void SetVertexForTests(int v, Vector3d p) { set_vertex(v, p); }
+        internal void MarkDirtyForTests(int tid) { mark_dirty(tid); }
+
         // the old side of improves by box queries and pair tests, as before the partner lists (with movedV -1: the current
         // geometry): the intersecting pairs of the removed triangles with their box neighbours, a pair of two removed ones
         // once, and the box neighbours counted (tests, added to pairTests by the caller)
@@ -2327,13 +2460,27 @@ namespace g3
                 Index3i t = added[i];
                 near(box(t), scratch);
                 pairTests += scratch.Count;
+                tHub = -1;
                 foreach (int x in scratch) {
                     if (removedSet.Contains(x))
                         continue;
                     Index3i u = Mesh.GetTriangle(x);
+                    // (a wedge of a hub's star that t shares only the hub with, apart from t in azimuth: not intersecting, the
+                    // answer of the test below, degenerate or not; with CheckOnThisThread the test confirms it)
+                    if (useStarFilter && star_apart(t, ref tris[i], x, u)) {
+                        StarSkippedPairs++;
+                        if (check) {
+                            Triangle3d C = triangle(u);
+                            if (ExactTriangleIntersection.IsDegenerate(ref C) == false && intersects(t, ref tris[i], u, ref C))
+                                throw new InvalidOperationException("MeshRoundingRepair: the star filter took an intersecting pair from the pair test");
+                        }
+                        continue;
+                    }
                     // (the moved vertex's triangles are all removed: u has the current geometry)
                     Triangle3d U = triangle(u);
-                    if (ExactTriangleIntersection.IsDegenerate(ref U) == false && intersects(t, ref tris[i], u, ref U)) {
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    if (intersects(t, ref tris[i], u, ref U)) {
                         if (++newI > oldI) return false;
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
                     }
@@ -3573,6 +3720,9 @@ namespace g3
                 position_add(v, p);
             }
             Mesh.SetVertex(v, p);
+            // (the cached azimuth ranges of the triangles at v; the callers mark them dirty as well)
+            foreach (int t in Mesh.VtxTrianglesItr(v))
+                drop_range(t);
             // (the callers mark the triangles dirty as well; here so that no position change keeps a triangle exact)
             if (exactAtStart != null)
                 foreach (int t in Mesh.VtxTrianglesItr(v))

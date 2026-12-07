@@ -79,16 +79,8 @@ namespace gs
             }
             if (axis.HasValue)
                 n = axis.Value;
-            double nl = n.Length;
-            if (!(nl > 0) || double.IsInfinity(nl))
-                n = new Vector3d(0, 0, 1);
-            else
-                n = n / nl;
-            // (e1, e2: independent of n; they need not be exactly orthogonal)
-            Vector3d helper = Math.Abs(n.x) <= Math.Abs(n.y) && Math.Abs(n.x) <= Math.Abs(n.z) ? Vector3d.AxisX : Math.Abs(n.y) <= Math.Abs(n.z) ? Vector3d.AxisY : Vector3d.AxisZ;
-            Vector3d e1 = n.Cross(helper);
-            e1 = e1 / e1.Length;
-            Vector3d e2 = n.Cross(e1);
+            Vector3d e1, e2;
+            Basis(n, out e1, out e2);
 
             var lo = new List<double>(count + 8);
             var hi = new List<double>(count + 8);
@@ -96,26 +88,11 @@ namespace gs
             var wide = new List<int>();
             double twoPi = 2 * Math.PI;
             for (int i = 0; i < count; ++i) {
-                double phiA, phiB, dA, dB;
-                if (!azimuth(qa[i], e1, e2, out phiA, out dA) || !azimuth(qb[i], e1, e2, out phiB, out dB)) {
+                double l, h;
+                if (!WedgeInterval(qa[i], qb[i], e1, e2, out l, out h)) {
                     wide.Add(i);
                     continue;
                 }
-                double d = Math.Max(dA, dB);
-                double diff = phiB - phiA;
-                if (diff > Math.PI) diff -= twoPi;
-                else if (diff <= -Math.PI) diff += twoPi;
-                double len = Math.Abs(diff);
-                if (NearlyAntiparallel(len, d)) {
-                    wide.Add(i);
-                    continue;
-                }
-                // the arc runs from start counterclockwise to end (the computed azimuth of its other end, shifted by 2 pi where the arc
-                // crosses the cut: one rounding, not the chain start + len)
-                double start = diff >= 0 ? phiA : phiB;
-                double end = diff >= 0 ? phiB : phiA;
-                if (end < start) end += twoPi;
-                double l = start - d, h = end + d;
                 add(lo, hi, owner, l, h, i);
                 if (l < -Math.PI)
                     add(lo, hi, owner, l + twoPi, h + twoPi, i);
@@ -162,6 +139,66 @@ namespace gs
                     keys[u++] = keys[k];
             keys.RemoveRange(u, keys.Count - u);
             return keys.ToArray();
+        }
+
+        /// <summary>
+        /// the basis (e1, e2) of the azimuths around the axis n (any nonzero direction; not finite or zero: z), as Candidates
+        /// uses it: e1, e2 independent of n, not necessarily exactly orthogonal (the class comment)
+        /// </summary>
+        internal static void Basis(Vector3d n, out Vector3d e1, out Vector3d e2)
+        {
+            double nl = n.Length;
+            if (!(nl > 0) || double.IsInfinity(nl))
+                n = new Vector3d(0, 0, 1);
+            else
+                n = n / nl;
+            Vector3d helper = Math.Abs(n.x) <= Math.Abs(n.y) && Math.Abs(n.x) <= Math.Abs(n.z) ? Vector3d.AxisX : Math.Abs(n.y) <= Math.Abs(n.z) ? Vector3d.AxisY : Vector3d.AxisZ;
+            e1 = n.Cross(helper);
+            e1 = e1 / e1.Length;
+            e2 = n.Cross(e1);
+        }
+
+        /// <summary>
+        /// the azimuth interval [lo, hi] of the wedge with link vertices hub + qa and hub + qb (qa, qb: the computed differences
+        /// to the hub) in the basis (e1, e2), widened by its error bound (the class comment): lo in [-pi - MaxBound, pi], hi below
+        /// lo + 2 pi; false if the wedge is WIDE (an azimuth not determined, or the arc nearly pi)
+        /// </summary>
+        internal static bool WedgeInterval(Vector3d qa, Vector3d qb, Vector3d e1, Vector3d e2, out double lo, out double hi)
+        {
+            lo = hi = 0;
+            double twoPi = 2 * Math.PI;
+            double phiA, phiB, dA, dB;
+            if (!azimuth(qa, e1, e2, out phiA, out dA) || !azimuth(qb, e1, e2, out phiB, out dB))
+                return false;
+            double d = Math.Max(dA, dB);
+            double diff = phiB - phiA;
+            if (diff > Math.PI) diff -= twoPi;
+            else if (diff <= -Math.PI) diff += twoPi;
+            double len = Math.Abs(diff);
+            if (NearlyAntiparallel(len, d))
+                return false;
+            // the arc runs from start counterclockwise to end (the computed azimuth of its other end, shifted by 2 pi where the arc
+            // crosses the cut: one rounding, not the chain start + len)
+            double start = diff >= 0 ? phiA : phiB;
+            double end = diff >= 0 ? phiB : phiA;
+            if (end < start) end += twoPi;
+            lo = start - d; hi = end + d;
+            return true;
+        }
+
+        /// <summary>
+        /// two intervals of WedgeInterval overlap on the circle: as Candidates enters them (an interval that crosses the cut at
+        /// +-pi also shifted by 2 pi, closed comparisons), compared here with the second one shifted by -2 pi, 0 and 2 pi
+        /// </summary>
+        internal static bool IntervalsOverlap(double lo1, double hi1, double lo2, double hi2)
+        {
+            double twoPi = 2 * Math.PI;
+            for (int k = -1; k <= 1; ++k) {
+                double l = k == 0 ? lo2 : lo2 + k * twoPi, h = k == 0 ? hi2 : hi2 + k * twoPi;
+                if (l <= hi1 && lo1 <= h)
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>
