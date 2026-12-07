@@ -359,7 +359,7 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// Pinned rows for the mutation shard quality-relocate (tests/mutation/README.md; measured 2026-12-01, constrained rows
+        /// Pinned rows (measured 2026-12-01, constrained rows
         /// a/b/c/f updated 2026-12-06 for the constrained-lens 45-degree halfCot cap): each mutant named is killed by these rows
         /// (no other test kills them): (a) a star of exactly 3 triangles taken as too small (Conforming=true: 490/40 -> 494/41);
         /// (b) the Voronoi walk crossing a constrained edge (123 -> 119); (c) pinned constrained cluster row (under the 45-degree

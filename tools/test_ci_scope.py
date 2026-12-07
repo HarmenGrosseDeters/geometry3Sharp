@@ -73,7 +73,7 @@ class CiWorkflow(unittest.TestCase):
         self.assertTrue(self.gate("pull_request", action="labeled", label="bugfix", labels=["full-ci"]))
         # bugfix without full-ci starts nothing: the later full-ci event runs the full stage with it (one run, not two)
         self.assertFalse(self.gate("pull_request", action="labeled", label="bugfix"))
-        for other in ("mutation", "gate-change", "documentation"):
+        for other in ("gate-change", "documentation"):
             self.assertFalse(self.gate("pull_request", action="labeled", label=other), other)
 
     def test_other_label_runs_do_not_cancel(self):
