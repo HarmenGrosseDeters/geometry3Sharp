@@ -174,10 +174,20 @@ namespace g3
             // [RMS] code above does not preserve CW/CCW of arcs. 
             //  It would be better to fix that. But for now, just check if
             //  we preserved start and end points, and if not reverse curves.
-            if ( i == 0 && arc.SampleT(0.0).DistanceSquared(Point1) > MathUtil.ZeroTolerance ) 
-                arc.Reverse();
-            if (i == 1 && arc.SampleT(1.0).DistanceSquared(Point2) > MathUtil.ZeroTolerance)
-                arc.Reverse();
+            if (i == 0) {
+                Vector2d s0 = arc.SampleT(0.0), s1 = arc.SampleT(1.0);
+                double d0 = Math.Abs(s0.x - Point1.x) + Math.Abs(s0.y - Point1.y);
+                double d1 = Math.Abs(s1.x - Point1.x) + Math.Abs(s1.y - Point1.y);
+                if (d0 > d1)
+                    arc.Reverse();
+            }
+            if (i == 1) {
+                Vector2d s0 = arc.SampleT(0.0), s1 = arc.SampleT(1.0);
+                double d0 = Math.Abs(s0.x - Point2.x) + Math.Abs(s0.y - Point2.y);
+                double d1 = Math.Abs(s1.x - Point2.x) + Math.Abs(s1.y - Point2.y);
+                if (d1 > d0)
+                    arc.Reverse();
+            }
 
             return arc;
         }
@@ -221,7 +231,8 @@ namespace g3
             //var equalTangents = IsEqualEps(tMagSqr, 4.0);
 
             double vDotT1 = v.Dot(t1);
-            bool perpT1 = MathUtil.EpsilonEqual(vDotT1, 0.0, Epsilon );
+            double vLen = Math.Sqrt(vMagSqr);
+            bool perpT1 = MathUtil.EpsilonEqual(vDotT1, 0.0, Epsilon * vLen);
             if (equalTangents && perpT1) {
                 // we have two semicircles
                 //Vector2d joint = p1 + 0.5 * v;
@@ -291,8 +302,9 @@ namespace g3
 			double vDotT2 =  v.Dot(t2);
 			double t1DotT2 = t1.Dot(t2);
 			double denominator = (vDotT2 - d1*(t1DotT2 - 1.0));
+			double denomScale = Math.Max(Math.Sqrt(vMagSqr), Math.Abs(d1));
 
-			if ( MathUtil.EpsilonEqual(denominator, 0.0, MathUtil.ZeroTolerancef) ) {
+			if ( MathUtil.EpsilonEqual(denominator, 0.0, MathUtil.ZeroTolerancef * denomScale) ) {
 				// the second arc is a semicircle
 
 				FitD1 = d1;
@@ -336,8 +348,9 @@ namespace g3
             Vector2d chord = p2 - p1;
 	        Vector2d n1 = new Vector2d(-t1.y, t1.x);
             double chordDotN1 = chord.Dot(n1);
+            double chordLen = chord.Length;
 
-	        if (MathUtil.EpsilonEqual(chordDotN1,0,Epsilon)) {
+	        if (MathUtil.EpsilonEqual(chordDotN1, 0, Epsilon * chordLen)) {
 		        // straight line case
                 set_arc(i, new Arc(p1, p2));
 
