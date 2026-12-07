@@ -211,9 +211,9 @@ namespace geometry3Sharp.Tests
         // that close, and the wedge and twin-box seeds of #2339
         public static IEnumerable<object[]> ClosedToday()
         {
-            yield return new object[] { "plate", 0 };
-            yield return new object[] { "plate", 5 };
-            foreach (int s in new[] { 0, 1, 8 }) { yield return new object[] { "wedge", s }; yield return new object[] { "twin-box", s }; }
+            yield return new object[] { "plate", 6 };
+            yield return new object[] { "plate", 8 };
+            foreach (int s in new[] { 0, 1, 2 }) { yield return new object[] { "wedge", s }; yield return new object[] { "twin-box", s }; }
         }
 
         [Theory, MemberData(nameof(ClosedToday))]
@@ -226,19 +226,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadBooleanScenarioShapes.Hash(off.Result), QuadBooleanScenarioShapes.Hash(on.Result));
         }
 
-        // invariance over Similarity.All() of a run the fallback closes (plate seed 1): under the 2^k scales the same polygon mesh bit for bit
+        // invariance over Similarity.All() of a run the fallback closes (plate seed 0): under the 2^k scales the same polygon mesh bit for bit
         // (scaled) and the same number of fallback faces; in the other frames closed, or refused with a reason
         public static IEnumerable<object[]> Frames() => Similarity.Names();
 
         // the identity run, shared by the frames
-        static readonly Lazy<QuadRemesher> Plate1 = new Lazy<QuadRemesher>(() => { QuadRemesher q = Plate(1); q.Compute(); return q; });
+        static readonly Lazy<QuadRemesher> Plate0 = new Lazy<QuadRemesher>(() => { QuadRemesher q = Plate(0); q.Compute(); return q; });
 
         [Theory, MemberData(nameof(Frames))]
         public void FallbackResult_IsInvariantUnderSimilarities(string frame)
         {
             Similarity sim = Similarity.ByName(frame);
-            QuadRemesher a = Plate1.Value;
-            QuadRemesher b = Plate(1);
+            QuadRemesher a = Plate0.Value;
+            QuadRemesher b = Plate(0);
             b.Mesh = Invariance.Transformed(b.Mesh, sim); b.TargetEdgeLength *= sim.Scale;
             b.Compute();
             if (sim.IsExact) {
@@ -256,12 +256,12 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FallbackResult_ReusedInstance_EqualsFreshInstance()
         {
-            QuadRemesher fresh1 = Plate1.Value, fresh5 = Plate(5);
-            fresh5.Compute();
-            QuadRemesher qr = Plate(1);
+            QuadRemesher fresh0 = Plate0.Value, fresh6 = Plate(6);
+            fresh6.Compute();
+            QuadRemesher qr = Plate(0);
             qr.Compute();
-            Assert.Equal(QuadBooleanScenarioShapes.Hash(fresh1.Result), QuadBooleanScenarioShapes.Hash(qr.Result));
-            foreach (QuadRemesher expected in new[] { fresh5, fresh1 }) {
+            Assert.Equal(QuadBooleanScenarioShapes.Hash(fresh0.Result), QuadBooleanScenarioShapes.Hash(qr.Result));
+            foreach (QuadRemesher expected in new[] { fresh6, fresh0 }) {
                 qr.Mesh = expected.Mesh;
                 qr.Compute();
                 Assert.Equal(expected.Status, qr.Status);
@@ -298,10 +298,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RefusedPlate_ClosesByTheFallback()
         {
-            QuadRemesher off = Plate(1, fallback: false); off.Compute();
+            QuadRemesher off = Plate(0, fallback: false); off.Compute();
             Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
-            QuadRemesher on = Plate(1); on.Compute();
-            QuadBooleanScenarioShapes.AssertClosed(on, -2, "plate seed 1");
+            QuadRemesher on = Plate(0); on.Compute();
+            QuadBooleanScenarioShapes.AssertClosed(on, -2, "plate seed 0");
             Assert.True(on.FallbackFaces > 0);
         }
     }

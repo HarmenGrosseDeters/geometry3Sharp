@@ -146,7 +146,7 @@ keeps the field-aligned pipeline.
 
 The owner approved option A narrowed by the checker of #2361: A2 and A3 first, then A4, and A1 only locally, never as a global rule at linking.
 
-**Where it runs.** `QuadHoleFill` (`mesh_ops/QuadHoleFill.cs`) runs only at the backstop of the closed guard: where the extraction, its crossing and surface repairs and the refined retry all failed. It works on the open polygon result, not on the graph. A dropped face's loop is exactly a hole of the result, so this is the same split as A2 in the graph. It covers the `PreserveCreases` path too (171 of the 286 refusals), and a result that closes without it is never touched (bit for bit, by construction).
+**Where it runs.** `QuadHoleFill` (`mesh_ops/QuadHoleFill.cs`) runs only at the backstop of the closed guard: where the extraction, its crossing and surface repairs and the refined retry all failed. It works on the open polygon result, not on the graph. A dropped face's loop is exactly a hole of the result, so this is the same split as A2 in the graph. It covers the `PreserveCreases` path too (171 of the 286 refusals on the inputs before #2326), and a result that closes without it is never touched (bit for bit, by construction).
 
 **The steps.**
 - **A2:** every hole (a loop of boundary edges, opposite in direction so the fill is oriented like its neighbours) is split into faces of at most `MaxFaceSides` sides. The chord is the most balanced diagonal of the loop projected on the plane of its Newell normal (taken relative to a vertex of the loop). The diagonal test is exact on the projected coordinates (`AdaptivePredicates.Orient2d`); the projection itself is rounded. A loop that is not simple in that plane (a hole bent over an edge) takes the shortest chord whose two parts face the surface. Holes that touch at a vertex are cut apart where the walk comes back to a vertex of its loop.
@@ -169,10 +169,10 @@ The last three exclude a gross double cover, such as a pillow of two faces over 
 **Termination.** Every A2/A3 round fills a hole or removes an original face, so there are at most F + H rounds (F faces, H holes) with at most 4 merges. Every A4 round splits a face into faces of fewer sides, at most F rounds. A split of a loop of n vertices makes at most n - 3 chords, each found in O(n^3).
 
 **Results (`QuadHoleFillSweepTests`, Nightly, and the checker's baseline).**
-- **The sweep of #2353:** 1360 runs; 1074 close without the fallback and are unchanged. The fallback closes 90 of the 286 refused runs, every one with the input's Euler characteristic and area of at most 1.1 of the input's. On the runs it closes, I2 and I4 on the result are 0, and so is I3 on the faces it made. The checker judges I3 independently of the fallback: a face's fan normal against the sum of the input normals near its vertices, each taken a quarter of the way to the centroid.
-- **The reduced plate of #2338:** 6 of the 7 refused seeds close (1, 2, 4, 6, 7, 8; seed 3 stays refused).
+- **The sweep of #2353:** 1360 runs; 1068 close without the fallback and are unchanged. The fallback closes 77 of the 292 refused runs (on the inputs before #2326, which changed the boolean output and with it the tie-flip inputs: 90 of 286), every one with the input's Euler characteristic and area of at most 1.1 of the input's. On the runs it closes, I2 and I4 on the result are 0, and so is I3 on the faces it made. The checker judges I3 independently of the fallback: a face's fan normal against the sum of the input normals near its vertices, each taken a quarter of the way to the centroid.
+- **The reduced plate of #2338:** 4 of the 7 refused seeds close (0, 3, 4, 7; seeds 1, 2 and 5 stay refused). The #2339 wedge seeds 3 and 8 close too.
 - **The M3 cases of #2353:** the refined profile and the refined `torus 4 1` close by A4.
-- **The 196 runs still refused** (the breakdown was measured on the 194 refusals of the code before the hole cap and the relative Newell normals):
+- **The 215 runs still refused** (the breakdown was measured on the 194 refusals of the code before the hole cap and the relative Newell normals, on the inputs before #2326):
   - 102 have a hole that no chord splits. These are large holes, 7 to 177 vertices with a median of about 25: regions the extraction lost, not single dropped faces.
   - 46 have a hole that still faces away after 4 merges (M2).
   - 25 keep a vertex of two fans.
