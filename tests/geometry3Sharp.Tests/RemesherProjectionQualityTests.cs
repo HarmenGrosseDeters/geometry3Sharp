@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// The projection moves of a Remesher with MinTriangleQuality (#2229): a projection takes the largest of the full, half, quarter and eighth step
     /// that the guard accepts. The guard of a projection move was the flip test alone, so a single move could take a triangle of quality 0.9 to 1e-12
     /// (seen on a Thingi10K mesh: quality 0.93 to 1e-14 by one move, which left a "degenerate triangles" result), although the option is documented to
-    /// reject projection moves that create sliver triangles.
+    /// reject projection moves that create sliver triangles. The guard now refuses a move that leaves a triangle below Remesher.ProjectionQualityFloor.
     /// </summary>
     public class RemesherProjectionQualityTests
     {
@@ -67,7 +67,7 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = Fan(out int v);
             Remesher r = Make(mesh, Plane(1e-12), 0.2);
             r.BasicRemeshPass();
-            Assert.True(MinQuality(mesh) >= 0.2, "min quality " + MinQuality(mesh));
+            Assert.True(MinQuality(mesh) >= Remesher.ProjectionQualityFloor, "min quality " + MinQuality(mesh));
             // a smaller step towards the plane is taken (the largest of the half, quarter and eighth that keeps the quality)
             Assert.True(mesh.GetVertex(v).y < 0.8 && mesh.GetVertex(v).y > 0.1, "y = " + mesh.GetVertex(v).y);
             Assert.Equal(0, r.InvertingPassesRejected);
@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = Fan(out int v);
             RemesherPro r = (RemesherPro)Make(mesh, Plane(1e-12), 0.2, pro: true);
             r.RemeshIteration();
-            Assert.True(MinQuality(mesh) >= 0.2, "min quality " + MinQuality(mesh));
+            Assert.True(MinQuality(mesh) >= Remesher.ProjectionQualityFloor, "min quality " + MinQuality(mesh));
         }
 
         [Fact]
@@ -116,7 +116,7 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 3; ++k) r.Constraints.SetOrUpdateVertexConstraint(k, VertexConstraint.Pinned);
             r.BasicRemeshPass();
             DMesh3 back = Invariance.MappedBack(mesh1, s);
-            Assert.True(MinQuality(back) >= 0.2, s.Name + ": " + MinQuality(back));
+            Assert.True(MinQuality(back) >= Remesher.ProjectionQualityFloor, s.Name + ": " + MinQuality(back));
             if (s.IsExact)
                 Assert.Equal("", Invariance.Difference(mesh0, back));
         }
@@ -128,9 +128,9 @@ namespace geometry3Sharp.Tests
             Remesher r = Make(mesh, Plane(1e-12), 0.2);
             for (int k = 0; k < 6; ++k) {
                 r.BasicRemeshPass();
-                Assert.True(MinQuality(mesh) >= 0.2, "pass " + k + ": " + MinQuality(mesh));
+                Assert.True(MinQuality(mesh) >= Remesher.ProjectionQualityFloor, "pass " + k + ": " + MinQuality(mesh));
             }
-            Assert.True(mesh.GetVertex(v).y < 0.4);     // (it creeps towards the plane, a step at a time, as long as the quality allows)
+            Assert.True(mesh.GetVertex(v).y < 0.4);     // (it creeps towards the plane, a step at a time, as long as the quality stays above the floor)
         }
 
         [Fact]
@@ -148,6 +148,18 @@ namespace geometry3Sharp.Tests
                     Assert.Equal("", Invariance.Difference(serial, par));
                 }
             }
+        }
+
+        [Fact]
+        public void ProjectionMove_BetweenTheFloorAndMinTriangleQuality_IsTaken()
+        {
+            // the plane at y = 0.05: the full step leaves the triangle at AB at quality about 0.12, below MinTriangleQuality 0.2 but above the sliver floor: taken
+            // (a projection has to follow the surface; twin boxes got a worse remesh when the floor was MinTriangleQuality itself, #2303)
+            DMesh3 mesh = Fan(out int v);
+            Remesher r = Make(mesh, Plane(0.05), 0.2);
+            r.BasicRemeshPass();
+            Assert.Equal(0.05, mesh.GetVertex(v).y, 12);
+            Assert.InRange(MinQuality(mesh), Remesher.ProjectionQualityFloor, 0.2);
         }
 
         [Fact]

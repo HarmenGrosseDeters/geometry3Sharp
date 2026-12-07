@@ -2014,7 +2014,7 @@ namespace g3 {
         /// True if moving vertex vID to newPos flips one of its (not flat) triangles, or leaves one below
         /// MinTriangleQuality and below the worst quality around vID before the move.
         /// </summary>
-        protected bool move_degrades(int vID, Vector3d newPos, bool flipsOnly = false)
+        protected bool move_degrades(int vID, Vector3d newPos, bool flipsOnly = false, double floor = -1)
         {
             double qOld = double.MaxValue, qNew = double.MaxValue;
             Vector3d ring = Vector3d.Zero;      // the summed normals of the triangles that are not flat
@@ -2039,7 +2039,7 @@ namespace g3 {
             // stay flat it must face the way its neighbours around vID did, not fold over
             if (anyFlat && folds_flat_triangle(vID, newPos, ref ring))
                 return true;
-            return flipsOnly == false && qNew < MinTriangleQuality && qNew < qOld;
+            return flipsOnly == false && qNew < (floor >= 0 ? floor : MinTriangleQuality) && qNew < qOld;
         }
 
         // moving vID to newPos turns one of its flat triangles into one facing against ring
@@ -2059,19 +2059,23 @@ namespace g3 {
             return false;
         }
 
+        /// <summary> the quality below which a projection move that lowers the quality of a triangle is refused, with MinTriangleQuality (a sliver floor, issue #2303) </summary>
+        public const double ProjectionQualityFloor = 1e-3;
+
         /// <summary>
         /// PreventNormalFlips / MinTriangleQuality: the projection of vertex vID from cur towards projected, or the largest of the
-        /// half, quarter and eighth of that step that flips none of its triangles and, with MinTriangleQuality, leaves none below it
-        /// and below the worst quality around the vertex before the move (as the smoothing moves are checked; issue #2303: a single
-        /// projection move took a triangle of quality 0.93 to 1e-14, the flip test alone accepted it) (the next pass gets closer);
-        /// cur if none does (then OnVertexMoveRejected).
+        /// half, quarter and eighth of that step that flips none of its triangles and, with MinTriangleQuality, leaves none below
+        /// ProjectionQualityFloor (or MinTriangleQuality if that is smaller) and below the worst quality around the vertex before
+        /// the move (issue #2303: a single projection move took a triangle of quality 0.93 to 1e-14, the flip test alone accepted it;
+        /// the floor is a sliver floor, not MinTriangleQuality itself: a projection has to follow the surface, and the floor of
+        /// 0.2 left twin boxes with a worse remesh); cur if none does (then OnVertexMoveRejected). The next pass gets closer.
         /// </summary>
         protected Vector3d guarded_projection(int vID, Vector3d cur, Vector3d projected)
         {
             double t = 1;
             for (int k = 0; k < 4; ++k, t *= 0.5) {
                 Vector3d p = (k == 0) ? projected : Vector3d.Lerp(cur, projected, t);
-                if (move_degrades(vID, p, flipsOnly: !(MinTriangleQuality > 0)) == false)
+                if (move_degrades(vID, p, flipsOnly: !(MinTriangleQuality > 0), floor: Math.Min(MinTriangleQuality, ProjectionQualityFloor)) == false)
                     return p;
             }
             OnVertexMoveRejected(vID);

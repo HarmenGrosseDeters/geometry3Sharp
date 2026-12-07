@@ -170,8 +170,7 @@ namespace geometry3Sharp.Tests
             DMesh3 back = Invariance.MappedBack(Remesh(Invariance.Transformed(input, s), s.ApplyLength(edge), 0.2, false), s);
             if (s.IsExact)
                 Assert.Equal("", Invariance.Difference(m0, back));
-            // (4 %: the quality check of the projection moves, #2303, tips more decisions at rounding ties under the UTM offset: 1596 vs 1548 triangles, 3.1 %)
-            Assert.True(Math.Abs(back.TriangleCount - m0.TriangleCount) <= 0.04 * m0.TriangleCount, $"{s.Name}: {back.TriangleCount} vs {m0.TriangleCount} triangles");
+            Assert.True(Math.Abs(back.TriangleCount - m0.TriangleCount) <= 0.03 * m0.TriangleCount, $"{s.Name}: {back.TriangleCount} vs {m0.TriangleCount} triangles");
             double dist = Invariance.VertexDistance(m0, back);
             // (other rounding can tip decisions at ties: about 0.1 edge without the option too)
             Assert.True(dist < 0.25 * edge, $"{s.Name}: remeshed surfaces {dist} apart");
