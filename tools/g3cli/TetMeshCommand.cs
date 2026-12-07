@@ -52,6 +52,9 @@ namespace g3cli
             c.Params.Add(new Param("max_circumradius", ParamType.Number, "size bound in mesh units: tets with a larger circumradius are refined (0 = none, the library default; at least 1/100 of the bounding box diagonal)"));
             c.Params.Add(new Param("target_edge_length", ParamType.Number, "interior size control, uniform target edge length in mesh units (0 = none, the library default; at least 1/200 of the bounding box diagonal). The boundary keeps the wrap's spacing (relative_alpha), so it takes effect for sizes below it; sizes below a quarter of alpha are clamped (steps.size_clamped_tets)"));
             c.Params.Add(new Param("grading_factor", ParamType.Number, "interior size control, automatic: the edge length grows with the distance d to the boundary as (mean boundary edge length) + grading_factor * d (0 = none, the library default; at most 100)"));
+            c.Params.Add(new Param("curvature_sizing_factor", ParamType.Number, "opt-in curvature size field: target edge length factor / k_max from smoothed principal curvature on the wrap, graded into the interior and clamped by MinSizeFactor * alpha (0 = none, the library default; at most 100)"));
+            c.Params.Add(new Param("target_tet_count", ParamType.Integer, "opt-in target tetrahedron count: estimates h and relative_alpha from volume with at most one global-scale retry outside [0.5x, 2x]; never exceeds max_steiner_points (0 = off, the library default; up to 10000000)"));
+            c.Params.Add(new Param("boundary_follows_size", ParamType.Boolean, "opt-in boundary sizing: with target_edge_length or curvature_sizing_factor, re-wraps with a graded local alpha so boundary triangles match interior size (default false)") { Default = false });
             c.Params.Add(new Param("max_steiner_points", ParamType.Integer, "stop refining after this many inserted points (status point_limit_reached; library default 2000000; the library's work bound of the refinement gives the same status)"));
             c.Params.Add(new Param("fill_enclosed_cavities", ParamType.Boolean, "an input with an enclosed cavity (a closed inward shell inside an outward one: a hollow solid) fails with tet_status cavity_input by default, as the tets would fill the cavity; true meshes it with the cavity filled (the solid of the outer shell)") { Default = false });
             c.Params.Add(new Param("improve", ParamType.Boolean, "flips, smoothing, splits and contractions after the refinement (library default true)"));
@@ -84,6 +87,19 @@ namespace g3cli
                 }
                 if (args.Has("improve")) tm.Improve = args.Bool("improve");
                 tm.FillEnclosedCavities = args.Bool("fill_enclosed_cavities");
+                if (args.Has("curvature_sizing_factor")) {
+                    double cf = args.Number("curvature_sizing_factor");
+                    if (!(cf >= 0 && cf <= 100))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'curvature_sizing_factor' must be in [0, 100] (0 = none)");
+                    tm.CurvatureSizingFactor = cf;
+                }
+                if (args.Has("target_tet_count")) {
+                    int tc = args.Integer("target_tet_count");
+                    if (tc < 0 || tc > 10000000)
+                        throw new CommandException(ResultCodes.InvalidArguments, "'target_tet_count' must be in 0..10000000 (0 = off)");
+                    tm.TargetTetCount = tc;
+                }
+                if (args.Has("boundary_follows_size")) tm.BoundaryFollowsSize = args.Bool("boundary_follows_size");
                 var warnings = new List<string>();
                 DMesh3 input = MeshFiles.Read(args.String("input"), warnings);
                 tm.Mesh = input;

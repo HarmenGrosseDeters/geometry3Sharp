@@ -3,18 +3,18 @@
 - **Board row:** OPEN_TOPICS.md §3 "Ready to start", row "Tet: P3 follow-ups"
 - **Kind:** ready to start (proposed as three separate PRs: P3-A, P3-B, P3-C; board says "one PR each")
 - **Tier:** M per PR (opt-in size-field / budget wrappers around `MeshTetrahedralization`; default path bit for bit)
-- **Plan status:** draft, 2026-11-20 (Berlin). Plan only.
+- **Plan status:** completed 2026-12-07 (Berlin): P3-B #2274 (`CurvatureSizingFactor`), P3-C #2321 (`TargetTetCount`), P3-A #2348 (`BoundaryFollowsSize` for curvature & custom `MinSizeFactor`). Archived for traceability.
 
 ## Current state
 
-- Stage P3 (interior size control, #1155, [TET_MESHING.md §17.12](../design/TET_MESHING.md)) is merged:
+- Stage P3 (interior size control, #1155, [TET_MESHING.md §17.12](../../design/TET_MESHING.md)) is merged:
   `MeshTetrahedralization.TargetEdgeLength`, `SizeFunction`, `GradingFactor`, `MinSizeFactor` (default 0.25 of `UsedAlpha`),
   `InvalidSizeSamples`, `Counts["size_clamped_tets"]`; `g3cli tetmesh --target-edge-length --grading-factor`.
 - Default path bit-identical (`TetRefinementWorkBoundTests`, 16 pinned fingerprints).
 - P4(a) (`MaxSurfaceDeviation`, local alpha, TET_MESHING.md §17.13) is built: it refines the wrap locally where surface
   deviation exceeds the threshold (fidelity of uniform /80 at about half the tets). `#2089` accelerated `AlphaSizeField.At`
   via BVH (bit-identical); resumable carving across `RefineAlpha` passes (Priority 3b) was measured **no-go** on 2026-12-02
-  ([ALPHA_WRAP_RESUMABLE_AND_CLUSTERS.md](../perf/ALPHA_WRAP_RESUMABLE_AND_CLUSTERS.md): non-bit-identical Tier L change,
+  ([ALPHA_WRAP_RESUMABLE_AND_CLUSTERS.md](../../perf/ALPHA_WRAP_RESUMABLE_AND_CLUSTERS.md): non-bit-identical Tier L change,
   re-insertion share shrinks to 4.1 % at 153k wrap vertices as Stage-1 tet refinement dominates, see #2120).
 - Open from §17.12 line 1238:
   1. **P3-A (boundary sizing):** today `TargetEdgeLength` / `SizeFunction` refine the interior only; surface tets stay at

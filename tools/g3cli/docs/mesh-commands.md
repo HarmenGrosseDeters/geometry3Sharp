@@ -228,12 +228,20 @@ Tetrahedral meshing (`MeshTetrahedralization`, `TetMeshMarkers`, `TetMeshWriter`
 ```bash
 g3cli tetmesh part.stl part.msh                              # Gmsh 4.1 (--format msh22 for Gmsh 2.2)
 g3cli tetmesh part.stl part.mesh --relative-alpha 80 --deviation
+g3cli tetmesh part.stl part.msh --curvature-sizing-factor 0.15 --boundary-follows-size
+g3cli tetmesh part.stl part.msh --target-tet-count 10000
 ```
 
 - **Formats (writers only):** Medit `.mesh`, Gmsh `.msh`, legacy ASCII VTK `.vtk`.
 - **Enclosed cavities (#2081):** An input with a closed inward shell inside an outward one (a hollow solid) returns `operation_failed` with `tet_status: "cavity_input"` (no `wrap_status`: the wrap did not run); the message names the cavity and its encloser. No file is written. `--fill-enclosed-cavities` meshes it as before, the cavity filled.
-- **Options:** `--relative-alpha`, `--relative-offset`, `--min-dihedral` (default `10`), `--max-radius-edge` (default `2`), `--max-circumradius`, `--target-edge-length`, `--grading-factor`, `--max-steiner-points`, `--no-improve`, `--no-markers`, `--deviation`.
+- **Options:** `--relative-alpha`, `--relative-offset`, `--min-dihedral` (default `10`), `--max-radius-edge` (default `2`), `--max-circumradius`, `--target-edge-length`, `--grading-factor`, `--curvature-sizing-factor` (default `0` = off), `--target-tet-count` (default `0` = off), `--boundary-follows-size` (default `false`), `--max-steiner-points`, `--no-improve`, `--no-markers`, `--deviation`.
 - **Markers & targets:** Boundary triangle refs store `marker + 1` (nearest input group ID or triangle ID) and tet refs store `region + 1` (`0` = unmarked). `targets` reports `min_dihedral_met` and `radius_edge_met` as measured facts; if a target is missed (`targets.met` false) `warnings` says how many tets and how bad (exit code unchanged).
+
+| Size-control flag (all off by default) | Library property | Notes |
+|---|---|---|
+| `--curvature-sizing-factor <f>` | `CurvatureSizingFactor` | `[0, 100]`; refines by `f / k_max`, graded into interior, clamped by `MinSizeFactor * alpha`. |
+| `--target-tet-count <n>` | `TargetTetCount` | `0..10000000`; volume-based `h` / `alpha` estimate with at most one retry outside `[0.5x, 2x]`. |
+| `--boundary-follows-size` | `BoundaryFollowsSize` | Re-wraps boundary to follow `--target-edge-length` or `--curvature-sizing-factor` (~2–4× time on small/curvature meshes). |
 
 ---
 
