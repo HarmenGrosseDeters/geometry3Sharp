@@ -75,7 +75,7 @@ if (robust.Apply()) {
 2. **Topology-preserving repair:** Runs `MeshAutoRepair` + `MeshPostRepairCleanup`. Accepted if clean and within `MinVolumeIoU`.
 3. **Exact self-intersection resolve (`UsedExactResolve`):** Runs `ExactMeshBoolean.Resolve` with `SafeRounding` (`RoundingMaxDisplacement`, `RoundingUlpFactor`, `RoundingAbsoluteTolerance`, `RoundingMaxPairTests`, `StrictRounding`). Separates touching vertices if needed (`SeparateFraction`).
 4. **Winding-number solidification (`UsedSolidify`):** Rebuilds the solid via `MeshWindingNumberSolidify` when exact resolve cannot produce a clean result or loses volume (`UsedInput` reverts to the input, using its oriented welded copy for soups/flipped meshes).
-5. **Alpha wrap (`UsedAlphaWrap`):** Wraps the input via `MeshAlphaWrap` and simplifies within half the offset while keeping triangle quality `>= 0.3` (optional `AlphaWrapQualityPass`, off by default).
+5. **Alpha wrap (`UsedAlphaWrap`):** Wraps the input via `MeshAlphaWrap` and simplifies within half the offset while keeping triangle quality `>= 0.3` (optional `AlphaWrapQualityPass`, off by default). Simplification partitions the wrap into 8 slabs and certifies the result globally via one-sided `MeshHausdorffDistance`; when pass 1 exceeds the bound on a subset of slabs, the deviation-bounded retry re-reduces only the failing slabs and their seam neighborhoods (falling back to full-mesh retry if needed) before re-certifying globally.
 
 #### Hole Fill & Thin-Shell Guard on the Alpha Wrap Stage
 
