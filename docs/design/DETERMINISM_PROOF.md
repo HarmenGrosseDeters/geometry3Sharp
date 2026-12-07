@@ -263,7 +263,7 @@ obligations of later stages, and their determinism is tested by `RestrictedDelau
 | rule | checks | registration |
 |---|---|---|
 | G3D0001 (R0) | every member that the kernel calls, reads, constructs or applies and that is declared outside the fourteen files (the BCL, and geometry3Sharp's own `Vector3d`, `MathUtil`, ... in other files): methods, properties, fields, events, constructors, user-defined operators and conversions (also implicit ones and those of `foreach` elements), attributes, `lock`, `foreach`, `using`, patterns; constructs the compiler lowers to hidden framework calls (string concatenation, equality and formatting, `decimal`, tuples, `await`, `dynamic`, ranges, delegate combination, `new T()`), calls whose target is chosen at run time (delegate and function-pointer invocations) and operations the public operation tree does not model (kind None, except `stackalloc`, pointer and fixed-buffer access and `fixed` over arrays) under pseudo ids that no entry can allow | one line per member with the reason why its result is specified on every runtime |
-| G3D0002 (R4, R7, R13, R14) | a restricted entry is used only where allowed: `[sites]` entries (`Math.Min / Max` of doubles, `(double)BigInteger`, `Vector3d.ToString`, `[ThreadStatic]`, `Interlocked`, `Volatile`, `Monitor`) only in registered members; `[hash]` entries, and every `GetHashCode` call (also of the kernel's own types, whose dispatch the analyzer does not follow), only inside a `GetHashCode` override or an `IEqualityComparer<T>.GetHashCode` implementation | a `site` line per member with its justification |
+| G3D0002 (R4, R7, R13, R14) | a restricted entry is used only where allowed: `[sites]` entries (`Math.Min / Max` of doubles, `Vector3d.ToString`, `[ThreadStatic]`, `Interlocked`, `Volatile`, `Monitor`) only in registered members; `[hash]` entries, and every `GetHashCode` call (also of the kernel's own types, whose dispatch the analyzer does not follow), only inside a `GetHashCode` override or an `IEqualityComparer<T>.GetHashCode` implementation | a `site` line per member with its justification |
 | G3D0005 (R6) | every `#if` / `#elif` block, counted per member | an `if` line with the count and the test that checks both branches |
 | G3D0006 (R5) | every conversion of a `double` to an integer type or enum (also nullable, and `foreach` element conversions), counted per member | a `cast` line with the count and the guard |
 | G3D0007 | no `#pragma warning disable` of these rules (or of all), of RS0030 or G3E, no `#define`, `#undef`, `#line` in the kernel; reported again at the start of the scope's first file, where no pragma reaches | none |
@@ -290,14 +290,13 @@ and build switches (`G3_PREDICATE_STATS`). What carries the claim:
 - T1 (IEEE 754 binary64, no contraction): `probe.arith-chain`; the kernel's own code uses `+ - * /`, `Math.Sqrt`,
   `Math.Abs`, comparisons and bit reinterpretation (G3D0001 lists no libm member, no FMA, no `float`, which G3E0001-4
   also ban in these files).
-- T2 (integer and `BigInteger` arithmetic exact): the exact tests. `(double)BigInteger` is *not* correctly rounded: it
-  truncates toward zero to 53 bits, on .NET 10 and .NET Framework 4.8 (x64 and 32-bit) alike, measured on 1238 values
-  with ties, sticky bits beyond the top 64 bits and the overflow boundary (`probe.bigint-double`, determinism run
-  43505530553, the same trace hash on all five configurations); `new BigInteger(double)` truncates exactly on both and
-  throws `OverflowException` for NaN and infinities (`probe.double-bigint`). Its values are therefore the same bits on
-  both runtimes. Its sites are registered: none assumes round-to-nearest or a half-ulp bound (`ExactDyadic.Quotient`
-  rounds the exact value itself and converts at most 54 bits; the documented bound of `ExactPoint3.ApproxVector3d`, 4 * 2^-52, holds under truncation (`ExactPoint3.ToDouble` rounds the exact value itself
-  in integer arithmetic, #1410); `FixedPoint3.DoubleOf` checks the conversion by converting back).
+- T2 (integer and `BigInteger` arithmetic exact): the exact tests. The runtime cast `(double)BigInteger` is not on the
+  list (#2261): it truncates toward zero to 53 bits on .NET 10 and .NET Framework 4.8 (`probe.bigint-double`, determinism
+  run 43505530553) and rounds to nearest on .NET 11, so G3D0001 rejects it in the scope. The kernel converts with its own
+  `ExactPoint3.ToDoubleNearest` (nearest, ties to even, from the top 64 bits and a sticky bit, assembled from the fields;
+  `FixedArith.ToDouble` shares its rounding step), the same bits on every runtime, error at most 2^-53 relative
+  (`ToDoubleNearestTests`). `new BigInteger(double)` truncates exactly on both runtimes and throws `OverflowException`
+  for NaN and infinities (`probe.double-bigint`).
 - T3 (the allow-listed members compute their specified result): the reason on each line of the list; a probe where the
   specification changed between runtimes (`Math.Min / Max`: `probe.minmax-zero`; the two conversions above).
 - T4 (default floating-point environment): as in section 4.1.
@@ -428,7 +427,7 @@ rest of this table is what the registrations argue):
 
 **The scheduler of `gParallel.ForRange`** (#1502, 2026-11-25): the pinned `ForRange` runs its items caller first (`caller_first_range` and the members of `CallerFirstLoop` / `CallerFirstRange` and the test hook `ChunkForTestsOnThisThread`, 25 pinned entries) instead of `Parallel.For`, which waited for queued worker tasks that had not started (a busy pool, a caller outside the pool). The contract that the site lines rely on is unchanged: every index runs exactly once (disjoint chunks taken by compare-and-swap of one counter, `Take`), on any thread in any order, and the call returns after every item (the caller waits for each participant that joined, `Close`); a failure throws as before. So every `site gParallel.ForRange` line keeps its form and its tests; `GParallelCallerFirstTests` checks the contract (every index once, exceptions, late helpers, nested loops, serial = parallel).
 
-**Ledger** (generated from `DeterministicApis.txt`, checked by `DeterminismScopeAnalyzerTests`; stages 0 and 1): 529 external members (266 of them geometry3Sharp members declared outside the scope: 125 pinned, 140 assumed as obligations of stage 2; 12 only on the `#if NET` side), 81 restricted to registered sites (339 sites, 206 of them with an argument form and its tests), 1 restricted to `GetHashCode` implementations; 64 conditional-compilation blocks in 56 members; 16 `double` to integer conversions in 14 member(s); 39 `[SkipLocalsInit]` members; 94 delegate calls in 31 members and 66 string concatenations in 10 members, registered; 0 file restricted to a named type.
+**Ledger** (generated from `DeterministicApis.txt`, checked by `DeterminismScopeAnalyzerTests`; stages 0 and 1): 528 external members (266 of them geometry3Sharp members declared outside the scope: 125 pinned, 140 assumed as obligations of stage 2; 12 only on the `#if NET` side), 80 restricted to registered sites (327 sites, 206 of them with an argument form and its tests), 1 restricted to `GetHashCode` implementations; 65 conditional-compilation blocks in 57 members; 16 `double` to integer conversions in 14 member(s); 39 `[SkipLocalsInit]` members; 94 delegate calls in 31 members and 66 string concatenations in 10 members, registered; 0 file restricted to a named type.
 
 **Claim.** On every runtime that satisfies T1 to T5, `ExactTriangulation2`, `ExactPlanarSimplify`, `SnapRounding2` and `TriangleBoxTree`
 compute functions of their arguments (and, for the first two, of the values of the callbacks and of the stage 2 members listed

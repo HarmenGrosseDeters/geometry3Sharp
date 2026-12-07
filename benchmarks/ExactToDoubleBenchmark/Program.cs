@@ -49,5 +49,11 @@ class Program
         for (int i = 0; i < N; i++) pts[i] = ExactPoint3.CreateUnreduced(Rand(r, 120), Rand(r, 120), Rand(r, 120), Rand(r, 100));
         double chk = 0;
         Console.WriteLine($"ExactPoint3.ToVector3d(-30): {MinNs(() => { double s = 0; for (int i = 0; i < N; i++) { var v = pts[i].ToVector3d(-30); s += v.x + v.y + v.z; } chk = s; }, N):F1} ns (checksum {chk:R})");
+        // ApproxVector3d: four BigInteger -> double conversions and three divisions (#2261: the library's correctly rounded
+        // conversion instead of the runtime cast); W = 1 (integer points: the filters' grid points) and W of 100 bits
+        foreach (int wbits in new[] { 1, 100 }) {
+            for (int i = 0; i < N; i++) pts[i] = ExactPoint3.CreateUnreduced(Rand(r, 120), Rand(r, 120), Rand(r, 120), wbits == 1 ? BigInteger.One : Rand(r, wbits));
+            Console.WriteLine($"ExactPoint3.ApproxVector3d (X 120 bit, W {wbits} bit): {MinNs(() => { double s = 0; for (int i = 0; i < N; i++) { var v = pts[i].ApproxVector3d(); s += v.x + v.y + v.z; } chk = s; }, N):F1} ns (checksum {chk:R})");
+        }
     }
 }

@@ -231,15 +231,18 @@ namespace geometry3Sharp.Tests
         public void RegionClipping_RoundKeyBoundarySplit_StillJoinsCoplanarTriangles()
         {
             // Exact plane z = s * x with s = 7 * 2^-31 = 3.5 * 2^-30 (a round_key half-step boundary).
-            // T1 has exact normal (-7, 0, 2^31) -> a/c = -3.5 * 2^-30 -> round_key = -4 * 2^-30.
-            // T2 has area factor k = 2^52 + 1 (via y3 = 1 + 2^-52), so FixedArith.ToDouble (53-bit truncation)
-            // truncates P.A differently from P.C across the tie boundary, splitting T1 and T2 into different plane buckets
-            // (-4 * 2^-30 vs -3 * 2^-30) despite exact coplanarity.
+            // T1 has exact normal (-7, 0, 2^31) -> a/c = -3.5 * 2^-30 -> round_key = -4 * 2^-30 (the tie to even).
+            // T2 = (v2, v1, v3) has normal k (-s, 0, 1) with k = x3 + y3 - 1 = 2^-1 + 2^-10 + 257 * 2^-62 (a 62-bit odd
+            // integer in units of 2^-62), so A and C of its plane are rounded (to nearest, #2261) with errors that put
+            // RN(A) / RN(C) below 3.5 * 2^-30 by more than half a spacing: round_key = -3 * 2^-30, a different plane
+            // bucket despite exact coplanarity. (Searched exactly with rational arithmetic; under the truncation of
+            // .NET 10 the input before #2261, k = 1 + 2^-52, split instead.)
             double s = 7.0 * System.Math.Pow(2.0, -31);
+            double y3 = System.Math.Pow(2.0, -10) + 257 * System.Math.Pow(2.0, -62);
             var v0 = new Vector3d(0.0, 0.0, 0.0);
             var v1 = new Vector3d(1.0, 0.0, s);
             var v2 = new Vector3d(0.0, 1.0, 0.0);
-            var v3 = new Vector3d(1.0, 1.0 + System.Math.Pow(2.0, -52), s);
+            var v3 = new Vector3d(1.5, y3, 1.5 * s);
             Assert.Equal(0, ExactPredicates.Orient3d(v0, v1, v2, v3));
 
             var a = new DMesh3();
@@ -247,8 +250,8 @@ namespace geometry3Sharp.Tests
             a.AppendTriangle(0, 1, 2);
             a.AppendTriangle(2, 1, 3);
             // Far symmetric triangle so Center stays exact 0.
-            int s0 = a.AppendVertex(new Vector3d(-1.0, -(1.0 + System.Math.Pow(2.0, -52)), -s));
-            int s1 = a.AppendVertex(new Vector3d(-0.5, -(1.0 + System.Math.Pow(2.0, -52)), -s));
+            int s0 = a.AppendVertex(new Vector3d(-1.5, -y3, -1.5 * s));
+            int s1 = a.AppendVertex(new Vector3d(-1.0, -1.0, -s));
             int s2 = a.AppendVertex(new Vector3d(-1.0, 0.0, -s));
             a.AppendTriangle(s0, s1, s2);
 
