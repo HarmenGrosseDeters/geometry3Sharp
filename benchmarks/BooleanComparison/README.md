@@ -575,6 +575,33 @@ Measured 2026-12-07, linux container, 4 cores, Release, net10.0:
 Per `Apply` (two sums) R5 saves about 24 ms at 1M triangles and about 114 ms at 3M. Below 32 blocks the time is the
 serial sum's.
 
+## Rounding: the old side from partner lists (`rounding-ab`)
+
+#1630, lever O2. Each evaluation of `MeshRoundingRepair` counts the intersections of the triangles an edit removes. It used
+to test them against all their box neighbours. On a fan cap every wedge's box contains the hub, so each rim collapse tested
+O(n) pairs. The counts now come from partner lists kept up to date through every accepted edit. The box neighbours are still
+counted (not tested), so the pair-test budget stops at the same evaluation. The mode times the old loop
+(`NoPartnerListsOnThisThread`) against the lists, in one process, alternating, and fails if the results, the evaluations or
+the pair tests differ.
+
+```
+dotnet run --project benchmarks/BooleanComparison -c Release -- rounding-ab 240,480,960,1920 5
+```
+
+Measured 2026-12-07, linux container, 4 cores, Release, net10.0 (the union, the rounding phase):
+
+| case | result triangles | evaluations | pair tests | old loop: rounding ms (min of 5) | partner lists: rounding ms (min of 5) |
+|---|---:|---:|---:|---:|---:|
+| cylinder 240, 2-ulp shift | 960 | 486 | 192,918 | 58 | 36 |
+| cylinder 480, 2-ulp shift | 1,920 | 966 | 596,528 | 135 | 89 |
+| cylinder 960, 2-ulp shift | 3,840 | 1,926 | 2,036,634 | 281 | 224 |
+| cylinder 1920, 2-ulp shift | 7,680 | 3,846 | 7,456,019 | 1,038 | 713 |
+| blob 48, 2-ulp shift | 26,518 | 2,881 | 296,591 | 246 | 228 |
+| two blobs 64 that cross | 67,470 | 2 | 171 | 49 | 48 |
+
+The results, evaluations and pair tests are equal in every row. The new side (the added triangles against their box
+neighbours) is unchanged and is most of what is left on the cylinders. It is lever O3.
+
 ## Building the tools
 
 ```sh
