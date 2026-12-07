@@ -147,20 +147,23 @@ namespace geometry3Sharp.Tests
         }
 
         // with zero tolerances nothing is thin, nothing tiny by the length: only volume_below's keep shortcut guards a closed sheet of
-        // volume exactly 0, which the loop removes (clearly_kept passing it over by the shortcut would keep it)
+        // volume exactly 0, which the loop removes (clearly_kept passing it over by the shortcut would keep it). n = 4 (36 triangles,
+        // closed with interior vertices, area 2 >> 1e4 * sizeArea) hits the exact same zero-volume shortcut check without paying for
+        // thousands of coincident-pair repair evaluations (#1928)
         [Fact]
         public void ADoubleSidedSheet_WithZeroTolerances_IsNeverPassedOver()
         {
-            DMesh3 m = DoubleSidedSheet(20);
+            DMesh3 m = DoubleSidedSheet(4);
             Assert.True(m.IsClosed());
             AddDefect(m, 0, -3, 0, 1);
             var none = Repair(m, int.MaxValue, set: ZeroTolerances);
             var all = Repair(m, 1, set: ZeroTolerances);
             // (removed: its coincident sides are pairs, so it is edited and goes by the rule of #1216; zero volume decides it)
-            Assert.True(none.infos.StartsWith("NotMeasured:1444:", StringComparison.Ordinal), none.infos);
+            Assert.True(none.infos.StartsWith("NotMeasured:36:", StringComparison.Ordinal), none.infos);
             Assert.Equal(none.hash, all.hash);
             Assert.Equal(none.infos, all.infos);
             Assert.Equal(0, all.skipped);
+            Assert.True(all.tested >= 1, $"{all.tested} components tested");
             Repair(m, int.MaxValue, check: true, set: ZeroTolerances);
         }
 
