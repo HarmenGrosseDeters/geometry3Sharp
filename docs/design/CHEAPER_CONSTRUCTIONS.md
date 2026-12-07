@@ -232,10 +232,10 @@ only valid for queries with the same `e`. Built only if B leaves a measurable sh
 
 - `compute_planes` computes `N`, `D` and the three edge planes with `FixedArith` from the corners' limbs (input points,
   one limb each in the common case), and the 16 doubles of `PlaneApprox` from the limbs by a conversion that is
-  **bit-identical to `(double)BigInteger`** on the platform's runtime semantics that the error bound assumes
-  (relative error < 2^-52). It is tested against `(double)BigInteger` on random values of every length up to 12
-  limbs; if .NET Framework's conversion differs from .NET's, the filter bound still holds (both have relative error
-  < 2^-52) and the results stay exact, but the doubles may differ between the two runtimes, as they may today.
+  bit-identical to the BigInteger path's `ExactPoint3.ToDoubleNearest` (correctly rounded, nearest, ties to even, the
+  same bits on every runtime since #2261; before, both mimicked the truncating `(double)BigInteger` of .NET 10 / 4.8).
+  The error bound assumes relative error < 2^-52; the rounding has at most 2^-53. Tested against the oracle
+  `ExactPoint3.ToDoubleRounded(v, 1, 0)` on random values of every length up to 8 limbs and beyond the double range.
 - The exact plane is kept in limbs (a reference-free struct in `PlaneData`, up to 3 + 4 limbs for `N`, `D` and
   4 + 5 limbs per edge plane by section 5), and the `BigInteger` `Plane` is materialized only for the users that stay
   on `BigInteger` (`same_plane`, the boolean's dot products, the fallback constructions).
