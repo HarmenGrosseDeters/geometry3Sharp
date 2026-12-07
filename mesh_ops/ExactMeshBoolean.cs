@@ -1166,6 +1166,13 @@ namespace g3
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
             Counts["self_join_skipped"] = arr.SkippedSelfJoins;
+            // (the pair path choice of the Stage 5 proxy path, #2293: 0 where the proxy path was not asked for)
+            Counts["path_choice_candidate_planes"] = arr.PathChoiceCandidatePlanes;
+            Counts["path_choice_selected_planes"] = arr.PathChoiceSelectedPlanes;
+            Counts["path_choice_selected_triangles"] = arr.PathChoiceSelectedTriangles;
+            Counts["path_choice_early_exit"] = arr.PathChoiceEarlyExit ? 1 : 0;
+            Counts["path_choice_fallback"] = arr.PathChoiceFallback ? 1 : 0;
+            Counts["used_linear_coplanar_pairs"] = arr.UsedLinearCoplanarPairs ? 1 : 0;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
             Counts["intersecting_pairs"] = arr.IntersectingPairs;
