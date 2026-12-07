@@ -428,7 +428,7 @@ namespace g3
         /// 4e-15 (|chi| + |bSum|) covers the roundings of the division by 2 pi and of chi + bSum (u relative each, about 18
         /// times too large); the factor 1.01 the rounding of the margin and of the accumulation of err.
         /// The 1e-9 is none of these terms and not part of the proof: it is a cushion on top of the proved bound A1 (every edge of
-        /// an accepted node, kept on the fast path of boundary_edge_angle_x by fast_path_certificate, is within 1e-14 of its exact
+        /// an accepted node, kept on the fast or rescaled path of boundary_edge_angle_x by fast_path_certificate, is within 1e-14 of its exact
         /// angle; the code charges 1e-12), and an absolute term because a winding number is dimensionless. A larger margin only
         /// sends more decisions to the full sum.
         /// </summary>
@@ -620,10 +620,11 @@ namespace g3
             if (!coord_eps_small(coordEps))
                 return 0;
             // A1 (the evaluation error of every replaced edge is at most 1e-14, design note, "The decision margin") is proved for
-            // edges that take the fast path of boundary_edge_angle_x; the certificate makes sure that every edge of an accepted
-            // node does (no rescaling, no extreme path, no exact fallback). A node that fails it is descended into, and its leaf
-            // edges are evaluated via boundary_edge_angle_x (within < 4.0e-15 rad per batch of boundary_sum_x, well inside the
-            // 1e-12 per-edge charge).
+            // every edge of an accepted node across both the fast path (BT-5) and the rescaled path boundary_edge_angle_x_extreme
+            // (BT-8, #1427); the certificate keeps every edge strictly off the x-axis (no special-case axis path, no exact
+            // fallback) and keeps dy*dy + dz*dz normal across the full squared_distance_range [1e-140, 1e140]. A node that fails
+            // it is descended into, and its leaf edges are evaluated via boundary_edge_angle_x (within < 4.0e-15 rad per batch
+            // of boundary_sum_x, well inside the 1e-12 per-edge charge).
             if (!fast_path_certificate(d, r, dy, dz))
                 return 0;
             double rd = r / d;
@@ -682,14 +683,15 @@ namespace g3
 
         /// <summary>
         /// Every edge of a node (all its points within r of the centre c, d the distance from p to c, (dy, dz) the yz part of c - p)
-        /// takes the fast path of boundary_edge_angle_x: |a - p| lies in [0.75 d, 1.25 d], so its largest component is in
-        /// [2^-100, 2^100] for d in [2^-97, 2^99]; the yz part of every edge point is at least 1e-9 d (the yz part of the centre
-        /// minus r), far above the 2^-100 of the fast path's test; and the point is not on the +x axis (|yz| &gt; 0).
+        /// satisfies A1 (evaluation error &lt;= 1e-14, design note "The decision margin" and ErrorBoundAudit BT-5 / BT-8):
+        /// d in [2^-233, 2^233] covers the full squared_distance_range [1e-140, 1e140] while keeping dy*dy + dz*dz normal;
+        /// the yz part of every edge point is at least 1e-9 d (the yz part of the centre minus r), so every edge is strictly
+        /// off the +x axis and takes either the fast path or the rescaled path boundary_edge_angle_x_extreme without exact fallback.
         /// </summary>
         internal static bool fast_path_certificate(double d, double r, double dy, double dz)
         {
-            const double MinD = 6.310887241768095e-30;      // 2^-97
-            const double MaxD = 6.3382530011411470e29;      // 2^99
+            const double MinD = 7.24454326306137e-71;       // 2^-233 (below sqrt(1e-140) * (1 - 1e-15))
+            const double MaxD = 1.3803492693581128e70;      // 2^233  (above sqrt(1e140))
             if (!(d >= MinD && d <= MaxD))
                 return false;
             double yz = Math.Sqrt(dy * dy + dz * dz);
@@ -2194,7 +2196,7 @@ namespace g3
 
         // Exponent-tracked 2D-rescaled evaluation for extreme scales or mixed exponents (|yz| << |x|).
         // Precondition: (a.y-p.y, a.z-p.z) != (0,0) and (b.y-p.y, b.z-p.z) != (0,0).
-        static double boundary_edge_angle_x_extreme(Vector3d p, Vector3d a, Vector3d b)
+        internal static double boundary_edge_angle_x_extreme(Vector3d p, Vector3d a, Vector3d b)
         {
             rescale_diff_2d(a.y, p.y, a.z, p.z, out double ay, out double az, out int sA);
             rescale_diff_2d(b.y, p.y, b.z, p.z, out double by, out double bz, out int sB);

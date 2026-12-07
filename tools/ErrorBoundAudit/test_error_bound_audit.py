@@ -172,7 +172,7 @@ class BoundaryTreeModels(unittest.TestCase):
 
     def test_the_six_clauses_are_modelled_and_proved_with_their_margins(self):
         es = self.entries()
-        self.assertEqual(sorted(es), ['BT-1', 'BT-2', 'BT-3', 'BT-4', 'BT-5', 'BT-6', 'BT-7'])
+        self.assertEqual(sorted(es), ['BT-1', 'BT-2', 'BT-3', 'BT-4', 'BT-5', 'BT-6', 'BT-7', 'BT-8', 'BT-9'])
         by = {}
         for k, e in es.items():
             for label, v in audit.derive(e):
@@ -246,6 +246,58 @@ class BoundaryTreeModels(unittest.TestCase):
             self.assertGreater(len(bad), 0, 'an A1 of 1e-18 is not seen')
         finally:
             bounds.ONE_E14_D = one
+
+    def test_bt8_rescaled_a1_has_teeth_against_cutoffs_and_concrete_samples(self):
+        bt8 = self.entries()['BT-8']
+        saved = (bounds.RESCALED_REL_EXP, bounds.RESCALED_PROD_EXP, bounds.RESCALED_CERT_EXP)
+        try:
+            self.assertTrue(all(v.ok for _, v in audit.derive(bt8)))
+            bounds.RESCALED_REL_EXP = 50
+            self.assertFalse(all(v.ok for _, v in audit.derive(bt8)), 'relExp = 50 exceeds 7 u')
+            bounds.RESCALED_REL_EXP = saved[0]
+            bounds.RESCALED_PROD_EXP = 100
+            self.assertFalse(all(v.ok for _, v in audit.derive(bt8)), 'prodExp = 100 cutoffs exceed 1e-17')
+            bounds.RESCALED_PROD_EXP = saved[1]
+            bounds.RESCALED_CERT_EXP = 200
+            self.assertFalse(all(v.ok for _, v in audit.derive(bt8)), 'cert exp 200 misses squared_distance_range')
+        finally:
+            bounds.RESCALED_REL_EXP, bounds.RESCALED_PROD_EXP, bounds.RESCALED_CERT_EXP = saved
+
+        bad, worst = audit.concrete(bt8, 30)
+        self.assertEqual(bad, [])
+        self.assertGreater(worst, 0.01, 'extreme-scale concrete sampling reached no accepted edge')
+
+        saved_fn = bounds._rescaled_edge
+        try:
+            bounds._rescaled_edge = lambda p, a, b: (saved_fn(p, a, b)[0] + 2 * 3.141592653589793, saved_fn(p, a, b)[1])
+            bad, _ = audit.concrete(bt8, 30)
+            self.assertGreater(len(bad), 0, 'a 2 pi error on a certified rescaled edge is hidden')
+        finally:
+            bounds._rescaled_edge = saved_fn
+
+        one = bounds.ONE_E14_D
+        try:
+            bounds.ONE_E14_D = one / 10000
+            bad, _ = audit.concrete(bt8, 30)
+            self.assertGreater(len(bad), 0, 'a rescaled A1 of 1e-18 is not seen')
+        finally:
+            bounds.ONE_E14_D = one
+
+    def test_bt9_coord_eps_and_underflow_floor_have_teeth(self):
+        bt9 = self.entries()['BT-9']
+        saved = (bounds.COORD_EPS_CONST, bounds.COORD_EPS_MULT, bounds.SQ_DIST_LO)
+        try:
+            self.assertTrue(all(v.ok for _, v in audit.derive(bt9)))
+            bounds.COORD_EPS_CONST = bounds.Fraction(18, 10 ** 17)
+            self.assertFalse(all(v.ok for _, v in audit.derive(bt9)), '1.8e-16 < sqrt(3) u not seen')
+            bounds.COORD_EPS_CONST = saved[0]
+            bounds.COORD_EPS_MULT = 6
+            self.assertFalse(all(v.ok for _, v in audit.derive(bt9)), '6 * coordEps < 2 pi * coordEps chord bound not seen')
+            bounds.COORD_EPS_MULT = saved[1]
+            bounds.SQ_DIST_LO = bounds.Fraction(1, 10 ** 150)
+            self.assertFalse(all(v.ok for _, v in audit.derive(bt9)), 'dd = 1e-150 Build cr.Length underflow not seen')
+        finally:
+            bounds.COORD_EPS_CONST, bounds.COORD_EPS_MULT, bounds.SQ_DIST_LO = saved
 
 
 if __name__ == '__main__':
