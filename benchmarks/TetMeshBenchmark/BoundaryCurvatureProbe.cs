@@ -119,7 +119,7 @@ static class BoundaryCurvatureProbe
             ("h=diag/48,min=0.12", 0, 0.12, 48)
         };
 
-        Console.WriteLine("config,shape,off_tets,on_tets,off_bad,on_bad,off_worst_re,on_worst_re,off_min_dih,on_min_dih,off_bnd_curv,on_bnd_curv,off_bnd_flat,on_bnd_flat,off_ms,on_ms,time_ratio,fine_samples,loc_retry,status");
+        Console.WriteLine("config,shape,off_tets,on_tets,off_bad,on_bad,off_worst_re,on_worst_re,off_min_dih,on_min_dih,off_bnd_curv,on_bnd_curv,off_bnd_flat,on_bnd_flat,off_ms,on_ms,time_ratio,fine_samples,loc_retry,off_status,on_status");
         foreach (var (label, curv, minFactor, relH) in configs) {
             foreach (var (name, mesh, isCurved, isFlat) in shapes) {
                 var (offMs, onMs, offTm, onTm) = InterleavedMedian3(mesh, ra, curv, minFactor, relH);
@@ -141,6 +141,7 @@ static class BoundaryCurvatureProbe
                     (onMs / Math.Max(0.1, offMs)).ToString("F2", Inv),
                     fineSamples,
                     locRetry,
+                    offTm.Status,
                     onTm.Status));
             }
         }
