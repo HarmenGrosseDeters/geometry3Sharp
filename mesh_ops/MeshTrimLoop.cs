@@ -93,6 +93,10 @@ namespace g3
 
             MeshFaceSelection selection = loop.ToSelection();
             selection.LocalOptimize(true, true);
+
+            if (can_extract_single_trim_loop(selection) == false)
+                return false;
+
             MeshEditor editor = new MeshEditor(Mesh);
             editor.RemoveTriangles(selection, true);
 
@@ -120,7 +124,7 @@ namespace g3
 
             // [TODO] to support trimming mesh w/ existing holes, we need to figure out which
             // loop we created in RemoveTriangles above!
-            if (loops.Count > 1)
+            if (loops.Count != 1)
                 return false;
 
 
@@ -163,10 +167,31 @@ namespace g3
 
         } // Trim()
 
+        bool can_extract_single_trim_loop(MeshFaceSelection selection)
+        {
+            DMesh3 probe = new DMesh3(Mesh, false, MeshComponents.None);
+            MeshEditor probeEditor = new MeshEditor(probe);
+            probeEditor.RemoveTriangles(selection, true);
 
+            MeshConnectedComponents probeComponents = new MeshConnectedComponents(probe);
+            probeComponents.FindConnectedT();
+            if (probeComponents.Count > 1) {
+                int keep = probeComponents.LargestByCount;
+                for (int i = 0; i < probeComponents.Count; ++i) {
+                    if (i != keep)
+                        probeEditor.RemoveTriangles(probeComponents[i].Indices, true);
+                }
+            }
+            probeEditor.RemoveAllBowtieVertices(true);
 
-        
-
-
+            MeshBoundaryLoops probeLoops = new MeshBoundaryLoops(probe);
+            bool probeOK = false;
+            try {
+                probeOK = probeLoops.Compute();
+            } catch (Exception) {
+                return false;
+            }
+            return probeOK && probeLoops.Count == 1;
+        }
 	}
 }

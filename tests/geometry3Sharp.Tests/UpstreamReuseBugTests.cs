@@ -149,6 +149,29 @@ namespace geometry3Sharp.Tests
                 DMesh3 back = Invariance.MappedBack(movedSmooth, s);
                 Assert.Equal("", Invariance.Difference(refSmooth, back));
             }
+
+            // SimpleHoleFiller fill + failed second fill
+            DMesh3 refHoleMesh = Grid(3);
+            int intTri = refHoleMesh.TriangleIndices().First(t => refHoleMesh.GetTriNeighbourTris(t).array.All(n => n >= 0));
+            refHoleMesh.RemoveTriangle(intTri, false);
+            DMesh3 movHoleMesh = Invariance.Transformed(refHoleMesh, s);
+
+            EdgeLoop refLoop = new MeshBoundaryLoops(refHoleMesh).OrderBy(l => l.VertexCount).First();
+            var refFill = new SimpleHoleFiller(refHoleMesh, refLoop);
+            Assert.True(refFill.Fill());
+            Assert.False(refFill.Fill());
+            Assert.Null(refFill.NewTriangles);
+
+            EdgeLoop movLoop = new MeshBoundaryLoops(movHoleMesh).OrderBy(l => l.VertexCount).First();
+            var movFill = new SimpleHoleFiller(movHoleMesh, movLoop);
+            Assert.True(movFill.Fill());
+            Assert.False(movFill.Fill());
+            Assert.Null(movFill.NewTriangles);
+            Assert.True(movHoleMesh.CheckValidity(false, FailMode.ReturnOnly));
+            if (s.IsExact) {
+                DMesh3 backHole = Invariance.MappedBack(movHoleMesh, s);
+                Assert.Equal("", Invariance.Difference(refHoleMesh, backHole));
+            }
         }
     }
 }

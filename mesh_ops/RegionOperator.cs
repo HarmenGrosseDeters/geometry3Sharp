@@ -181,6 +181,8 @@ namespace g3
 
             // insert new submesh
             int[] new_tris = new int[Region.SubMesh.TriangleCount];
+            for (int i = 0; i < new_tris.Length; ++i)
+                new_tris[i] = DMesh3.InvalidID;
             ReinsertSubToBaseMapV = null;
             bool bOK = editor.ReinsertSubmesh(Region, ref new_tris, out ReinsertSubToBaseMapV, ReinsertDuplicateTriBehavior);
 
@@ -194,10 +196,18 @@ namespace g3
                 ReinsertSubToBaseMapT[ti] = new_tris[nti++];
             }
 
-            // assert that new triangles are all valid (goes wrong sometimes??)
-            Debug.Assert(IndexUtil.IndicesCheck(new_tris, BaseMesh.IsTriangle));
-
-            cur_base_tris = new_tris;
+            if (bOK) {
+                // assert that new triangles are all valid (goes wrong sometimes??)
+                Debug.Assert(IndexUtil.IndicesCheck(new_tris, BaseMesh.IsTriangle));
+                cur_base_tris = new_tris;
+            } else {
+                List<int> inserted = new List<int>(new_tris.Length);
+                for (int i = 0; i < new_tris.Length; ++i) {
+                    if (new_tris[i] >= 0 && BaseMesh.IsTriangle(new_tris[i]))
+                        inserted.Add(new_tris[i]);
+                }
+                cur_base_tris = inserted.ToArray();
+            }
             return bOK;
         }
 

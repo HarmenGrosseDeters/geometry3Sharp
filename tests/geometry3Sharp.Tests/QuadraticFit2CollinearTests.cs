@@ -81,5 +81,24 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0.0, c.Radius);
             }
         }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void AllSimilarities2D_CollinearPoints_AlwaysReturnFiniteCircle(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            Vector2d[] baseLine = { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(2, 0), new Vector2d(3, 0) };
+            Vector2d[] moved = baseLine.Select(s.Apply2d).ToArray();
+            double err = QuadraticFit2.FitCircle2(moved, out Circle2d c);
+
+            Assert.True(c.Center.IsFinite, $"{name}: non-finite center {c.Center}");
+            Assert.True(MathUtil.IsFinite(c.Radius), $"{name}: non-finite radius {c.Radius}");
+            Assert.True(MathUtil.IsFinite(err) && err >= 0, $"{name}: non-finite error {err}");
+            if (s.IsExact) {
+                Assert.Equal(double.MaxValue, err);
+                Assert.Equal(Vector2d.Zero, c.Center);
+                Assert.Equal(0.0, c.Radius);
+            }
+        }
     }
 }

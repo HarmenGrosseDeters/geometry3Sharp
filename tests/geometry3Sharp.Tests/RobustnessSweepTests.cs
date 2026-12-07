@@ -325,8 +325,6 @@ namespace geometry3Sharp.Tests
             { "MeshAssembly.Decompose|audit: one closed solid keeps its face groups", "R45" },
             { "GraphCells2d.ContainedCells|audit: cells of 2^-24", "R46" },
             { "ContMinBox2|audit: points at scale 2^-56", "R47" },
-            { "RegionOperator.BackPropropagate|audit: after an aborted reinsert", "R58" },
-            { "MeshTrimLoop.Trim|audit: open mesh: failure after removing triangles", "R58" },
             { "Polygon2dBoxTree|audit: one-vertex polygon", "R60" },
             { "CurveUtils2.SplitToTargetLength|audit: empty polygon", "R62" },
             { "CurveUtils2.LaplacianSmooth|audit: empty open list", "R62" },
