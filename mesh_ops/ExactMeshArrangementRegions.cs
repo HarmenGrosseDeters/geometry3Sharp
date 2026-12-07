@@ -478,7 +478,10 @@ namespace g3
             }
             return false;
         }
-        const double FlatNeighbourTolerance = 9.094947017729282e-13;    // 2^-40
+        /// <summary> the relative tolerance of the floating-point flat tests of the path choice (2^-40; tests may set any value: it chooses
+        /// candidates and counts, never the result) </summary>
+        internal double FlatNeighbourTolerance = DefaultFlatNeighbourTolerance;
+        internal const double DefaultFlatNeighbourTolerance = 9.094947017729282e-13;    // 2^-40
 
         long count_in_box(List<int> tris, in AxisAlignedBox3d box)
         {

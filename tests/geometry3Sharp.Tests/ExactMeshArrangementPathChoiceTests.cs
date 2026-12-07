@@ -195,6 +195,48 @@ namespace geometry3Sharp.Tests
             PathChoiceCases.FineBox(-60, -60, 2, -40, -40, 12, 10), PathChoiceCases.FineBox(-57, -58, 2, -37, -38, 12, 10)
         }).ToList();
 
+        public static IEnumerable<object[]> ChoiceCases()
+        {
+            foreach (string c in new[] { "fan", "platehub", "twoplates", "boxgrid" })
+                yield return new object[] { c };
+        }
+
+        static List<DMesh3> ChoiceCase(string name)
+        {
+            switch (name) {
+                case "fan": return PathChoiceCases.FanCylinderAndBall(128);
+                case "platehub": return PathChoiceCases.PlateWithHub(40, 600);
+                case "twoplates": return new List<DMesh3> {
+                    PathChoiceCases.GridSheetZ(0, 0, 16, 16, 0.0, 20, 20), PathChoiceCases.GridSheetZ(0.37, 0.23, 16.37, 16.23, 0.0, 20, 20) };
+                default: return new List<DMesh3> {
+                    PathChoiceCases.FineBox(0, 0, 0, 3, 3, 2, 6), PathChoiceCases.FineBox(0.5, 0.5, 0, 3.5, 3.5, 2, 6),
+                    PathChoiceCases.FineBox(3, 0, 0, 6, 3, 2, 6), PathChoiceCases.Blob(10, 1.2, new Vector3d(1.7, 1.6, 1.1), 37) };
+            }
+        }
+
+        // the choice decides the work only: the candidates and the planes put up forced to every extreme (every candidate passes, none
+        // does, the path before the choice, the floating-point flat tests that call nothing flat or everything flat) give the arrangement
+        // of the rule's choice and of the legacy path, bit for bit. So a candidate missed or taken wrongly by the 2^-40 tests costs time,
+        // never the result
+        [Theory, MemberData(nameof(ChoiceCases))]
+        public void ForcedChoices_GiveTheSameArrangement(string name)
+        {
+            List<DMesh3> inputs = ChoiceCase(name);
+            string h = PathChoiceCases.ArrangementHash(Arr(inputs));
+            Assert.Equal(Legacy(inputs), h);
+            var selections = new HashSet<int>();
+            foreach (var (ratio, tol) in new[] { (1, ExactMeshArrangement.DefaultFlatNeighbourTolerance), (int.MaxValue, ExactMeshArrangement.DefaultFlatNeighbourTolerance),
+                (0, ExactMeshArrangement.DefaultFlatNeighbourTolerance), (ExactMeshArrangement.DefaultLinearProxyCostRatio, 0.0),
+                (ExactMeshArrangement.DefaultLinearProxyCostRatio, 1e30), (1, 1e30) }) {
+                var arr = new ExactMeshArrangement(inputs) { SelfIntersections = true, RegionClipping = true, LinearProxyCostRatio = ratio, FlatNeighbourTolerance = tol };
+                arr.Compute();
+                Assert.True(h == PathChoiceCases.ArrangementHash(arr), $"{name}: ratio {ratio}, tolerance {tol}");
+                selections.Add(arr.PathChoiceSelectedTriangles * 4 + (arr.UsedLinearCoplanarPairs ? 2 : 0) + (arr.PathChoiceFallback ? 1 : 0));
+            }
+            // (the extremes do choose differently)
+            Assert.True(selections.Count >= 2, $"{name}: {selections.Count} distinct choices");
+        }
+
         // the parallel membership loop of the choice (gParallel.ForRange in select_proxy_planes) in serial orders: the same planes and the
         // same arrangement
         [Fact]
