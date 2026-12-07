@@ -762,7 +762,7 @@ Locating each crossing once from `h / 3` (instead of twice from stale `hint`) cu
 dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --sizes 1000000 --kinds uniform,utm,grid,clustered --repeats 5
 ```
 
-Paired before (`origin/master` `7da44638`) vs Commit 1 (serial levers alone: bit-aligned zero-extra-alloc MSD `InsertionOrder`, redundant-`inf`-check removal in `VerifyScan`, fused ghost scan into `HullIsConvex`) and Commit 2 (Option A: parallel `Copy+Val`, `InsertionOrder`, `Perm+init`, `VerifyScan`, and `Extract+mapping` from `n >= 16384` via `gParallel.ForRange`, keeping `Build` and `ConstrainedDelaunayMesh2` serial). Same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz — ~1.74 effective cores under dual-process burn, x64, `Release`, workstation non-concurrent GC), PR 2/PR 3 paired protocol (warm-up >= 3 runs and >= 400 ms, 5 samples per process, 5 alternating rounds `master/branch` and `branch/master`; median of round medians with range, full output SHA-256 hash). Allocation columns report **total process managed allocations** (`GC.GetTotalAllocatedBytes(true)`), which includes all parallel worker threads.
+Paired before (`origin/master` `7da44638`) vs Commit 1 (serial levers alone: bit-aligned zero-extra-alloc MSD `InsertionOrder`, redundant-`inf`-check removal in `VerifyScan`, fused ghost scan into `HullIsConvex`) and Commit 2 (Option A: parallel `Copy+Val`, `InsertionOrder`, `Perm+init`, `VerifyScan`, and `Extract+mapping` from `n >= 16384` via `gParallel.ForRange`, keeping `Build` and `ConstrainedDelaunayMesh2` serial). Same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz — ~1.74 effective cores under dual-process burn, x64, `Release`, workstation non-concurrent GC), PR 2/PR 3 paired protocol (warm-up >= 3 runs and >= 400 ms, 5 samples per process, 5 alternating rounds `master/branch` and `branch/master`; median of round medians with range, full output SHA-256 hash). Allocation columns report **total process managed allocations** (`GC.GetTotalAllocatedBytes(true)` under `#if NET`, which includes all parallel worker threads; on `net48`, `Perf.cs` falls back to `GC.GetAllocatedBytesForCurrentThread()` and counts only the calling thread).
 
 **Commit 1 (serial levers only) vs `origin/master` `7da44638`:**
 
@@ -779,10 +779,10 @@ Paired before (`origin/master` `7da44638`) vs Commit 1 (serial levers alone: bit
 |---|---:|---:|---:|---:|---:|---:|---|
 | M1 `uniform` 1M | 1,498 (1,487-1,508) | 1,161 (1,149-1,182) | 1.29x | 192.7 (101.0) | 192.8 (101.1) | +0.1 MiB | bit-identical |
 | M1 `utm` 1M | 1,434 (1,415-1,457) | 1,128 (1,123-1,156) | 1.27x | 192.7 (101.0) | 192.8 (101.1) | +0.1 MiB | bit-identical |
-| M1 `grid` 1M | 2,504 (2,489-2,736) | 2,100 (2,077-2,136) | 1.19x | 215.5 (113.2) | 239.6 (125.9) | +24.1 MiB | bit-identical |
+| M1 `grid` 1M* | 2,378 (2,360-2,405) | 2,008 (1,992-2,024) | 1.18x | 215.5 (113.2) | 223.3 (117.3) | +7.8 MiB | bit-identical |
 | M1 `clustered` 1M | 1,505 (1,499-1,521) | 1,206 (1,192-1,220) | 1.25x | 192.7 (101.0) | 192.8 (101.1) | +0.2 MiB | bit-identical |
 
-The `+24.1 MiB` on `grid` 1M is the per-block `List<int>` collection (geometric doubling) of 998,001 cocircular tie pairs across 8 blocks before the deterministic ascending-block `Union` merge; general-position inputs (`uniform`, `utm`, `clustered`) add only `0.1-0.2 MiB` of per-block histograms and MSD scratch.
+\*`grid` 1M re-measured in 5 alternating rounds against `origin/master` `4eba2bb5` (unchanged in M1 since `7da44638`) after switching per-block tie storage from doubling `List<int>` (`+24.1 MiB`) to fixed 16 KiB SOH `TieSlabList` chunks: the `+7.8 MiB` delta is `7.61 MiB` for 998,001 cocircular tie pairs at 8 B/pair plus `~0.2 MiB` of partial last slabs, per-block histograms, and MSD scratch (each block's slabs are released immediately after the deterministic ascending-block `Union` merge, before `CanonicalizeDenseTies` allocates `count`/`members`). General-position inputs (`uniform`, `utm`, `clustered`) add only `0.1-0.2 MiB`.
 
 **Per-phase lower bound, measured time, and gap (`uniform` 1M and `grid` 1M, median of 5 after warm-up):**
 

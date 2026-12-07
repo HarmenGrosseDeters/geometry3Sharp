@@ -136,7 +136,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static int[] InsertionOrderSmall(double[] x, double[] y)
+        internal static int[] InsertionOrderSmall(double[] x, double[] y)
         {
             int n = x.Length;
             var order = new int[n];

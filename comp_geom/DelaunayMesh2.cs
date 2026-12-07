@@ -143,6 +143,7 @@ namespace g3
             var vertices = new Vector2d[n];
             int blocks = runner.Blocks(n, 4096);
             var firstBad = new int[blocks];
+            var firstBadCoord = new Vector2d[blocks];
             for (int b = 0; b < blocks; ++b) firstBad[b] = int.MaxValue;
 
             if (arr != null) {
@@ -153,6 +154,7 @@ namespace g3
                         double px = p.x, py = p.y;
                         if (!(Math.Abs(px) <= CoordinateLimit) || !(Math.Abs(py) <= CoordinateLimit)) {
                             firstBad[b] = i;
+                            firstBadCoord[b] = new Vector2d(px, py);
                             return;
                         }
                         if (px == 0) px = 0.0;
@@ -168,6 +170,7 @@ namespace g3
                         double px = p.x, py = p.y;
                         if (!(Math.Abs(px) <= CoordinateLimit) || !(Math.Abs(py) <= CoordinateLimit)) {
                             firstBad[b] = i;
+                            firstBadCoord[b] = new Vector2d(px, py);
                             return;
                         }
                         if (px == 0) px = 0.0;
@@ -180,8 +183,9 @@ namespace g3
             for (int b = 0; b < blocks; ++b) {
                 int bad = firstBad[b];
                 if (bad < int.MaxValue) {
-                    var p = arr != null ? arr[bad] : list[bad];
+                    var p = firstBadCoord[b];
                     CheckCoordinate(p.x, p.y, "points[" + bad + "]");
+                    throw new InvalidOperationException("points[" + bad + "] failed coordinate validation.");
                 }
             }
             return vertices;

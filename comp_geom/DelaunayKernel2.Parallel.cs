@@ -472,6 +472,51 @@ namespace g3
             return idxA;
         }
 
+        sealed class TieSlabList
+        {
+            const int SlabInts = 4096; // 16 KiB SOH chunks: eliminates List<int> 2x doubling and LOH waste on dense grids
+            readonly List<int[]> slabs = new List<int[]>(4);
+            int[] cur = new int[32];
+            int curPos;
+            public int Pairs;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            public void AddPair(int a, int b)
+            {
+                if (curPos == cur.Length) {
+                    slabs.Add(cur);
+                    cur = new int[SlabInts];
+                    curPos = 0;
+                }
+                cur[curPos] = a;
+                cur[curPos + 1] = b;
+                curPos += 2;
+                ++Pairs;
+            }
+
+            public void CopyTo(int[] dst, ref int offset)
+            {
+                for (int s = 0; s < slabs.Count; ++s) {
+                    var arr = slabs[s];
+                    Array.Copy(arr, 0, dst, offset, arr.Length);
+                    offset += arr.Length;
+                }
+                if (curPos > 0) {
+                    Array.Copy(cur, 0, dst, offset, curPos);
+                    offset += curPos;
+                }
+            }
+
+            public void UnionAll(int[] parent)
+            {
+                for (int s = 0; s < slabs.Count; ++s) {
+                    var arr = slabs[s];
+                    for (int j = 0; j < arr.Length; j += 2) Union(parent, arr[j], arr[j + 1]);
+                }
+                for (int j = 0; j < curPos; j += 2) Union(parent, cur[j], cur[j + 1]);
+            }
+        }
+
         /// <summary>
         /// Parallel <see cref="CanonicalizeTies(out string)"/>: runs the read-only orientation, twin, and local-Delaunay
         /// verification scan over disjoint triangle-slot blocks, then merges first-failure, ghost-hull seed/count, and
@@ -495,12 +540,12 @@ namespace g3
             var blockFailVertex = new int[blocks];
             var blockFirstGhost = new int[blocks];
             var blockGhostCount = new int[blocks];
-            var blockTies = new List<int>[blocks];
+            var blockTies = new TieSlabList[blocks];
 
             runner.For(blocks, b => {
                 ParallelRunner.BlockRange(b, blocks, slots, out int lo, out int hi);
                 int firstGhost = -1, ghostCount = 0;
-                List<int> localTies = null;
+                TieSlabList localTies = null;
                 for (int t = lo, i = 3 * lo; t < hi; ++t, i += 3) {
                     int va = V[i], vb = V[i + 1], vc = V[i + 2];
                     if (va == inf || vb == inf || vc == inf) {
@@ -544,9 +589,8 @@ namespace g3
                             return;
                         }
                         if (s == 0) {
-                            if (localTies == null) localTies = new List<int>(16);
-                            localTies.Add(t);
-                            localTies.Add(t2);
+                            if (localTies == null) localTies = new TieSlabList();
+                            localTies.AddPair(t, t2);
                         }
                     }
                 }
@@ -565,7 +609,7 @@ namespace g3
                 }
                 if (firstGhostAll < 0 && blockFirstGhost[b] >= 0) firstGhostAll = blockFirstGhost[b];
                 totalGhosts += blockGhostCount[b];
-                if (blockTies[b] != null) ties += blockTies[b].Count >> 1;
+                if (blockTies[b] != null) ties += blockTies[b].Pairs;
             }
 
             if (!HullIsConvex(firstGhostAll, totalGhosts, out failure)) return -1;
@@ -578,8 +622,8 @@ namespace g3
                 for (int b = 0; b < blocks; ++b) {
                     var lt = blockTies[b];
                     if (lt == null) continue;
-                    int cnt = lt.Count;
-                    for (int j = 0; j < cnt; ++j) tieEdges[dst++] = lt[j];
+                    lt.CopyTo(tieEdges, ref dst);
+                    blockTies[b] = null;
                 }
                 LastCanonicalizeUsedSmallTiePath = true;
                 CanonicalizeSmallTies(tieEdges, ties);
@@ -594,8 +638,8 @@ namespace g3
             for (int b = 0; b < blocks; ++b) {
                 var lt = blockTies[b];
                 if (lt == null) continue;
-                int cnt = lt.Count;
-                for (int j = 0; j < cnt; j += 2) Union(parent, lt[j], lt[j + 1]);
+                lt.UnionAll(parent);
+                blockTies[b] = null;
             }
             CanonicalizeDenseTies(parent);
             return ties;

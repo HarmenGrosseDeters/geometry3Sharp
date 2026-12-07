@@ -308,17 +308,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MsdInsertionOrder_MatchesSmallReference_AndSurvivesWorstCase8LevelRecursion()
         {
-            // Directly exercise worst-case depth-8 recursion in MsdSortUlong: construct nested chains of 60 elements
-            // that differ at bit 63, then 55, 47, 39, 31, 23, 15, and finally 7 -> depth reaches 8 (requires 9 * 256 countBuf).
+            // Directly exercise worst-case depth-8 recursion in MsdSortUlong: levels 1-7 consume bits 63..8
+            // (top bits 63, 55, 47, 39, 31, 23, 15), leaving the deepest bucket (> 48 cutoff) with topBit <= 7
+            // (0..63 gives topBit = 5), which reaches depth 8 and requires a 9 * 256 countBuf.
             var keys = new List<ulong>();
-            // At each level d = 0..7 (top bit = 63 - 8*d), add one distractor differing at that top bit so TopBit64(diff)
-            // equals 63 - 8*d, while all remaining elements share that byte and descend into the next level.
             ulong prefix = 0UL;
             for (int lvl = 0; lvl < 7; ++lvl) {
                 int topBit = 63 - 8 * lvl;
                 keys.Add(prefix | (1UL << topBit));
             }
-            // 64 elements in the deepest bucket (> 48 insertion-sort cutoff) differing in bits 7..0 (topBit = 7 -> depth 8)
             for (int v = 63; v >= 0; --v) keys.Add(prefix | (uint)v);
             var a = keys.ToArray();
             var b = new ulong[a.Length];
@@ -328,22 +326,52 @@ namespace geometry3Sharp.Tests
             var offsetBuf = new int[256];
             DelaunayKernel2.MsdSortUlong(a, b, 0, a.Length, 63, true, 1, countBuf, offsetBuf);
             Assert.Equal(expectedSorted, a);
-            // Prove depth 8 (countBuf[8*256 .. 9*256-1]) was actually written!
             bool depth8Used = false;
             for (int i = 8 * 256; i < 9 * 256; ++i) if (countBuf[i] > 0) { depth8Used = true; break; }
             Assert.True(depth8Used, "expected MsdSortUlong to reach recursion depth 8");
 
-            // Also verify InsertionOrderRadix / InsertionOrder / InsertionOrderParallel on small edge sizes + 4096 mixed duplicates
-            foreach (int sz in new[] { 0, 1, 2, 17, 127, 128, 4096 }) {
+            // Compare Commit 1 MSD InsertionOrderRadix and Commit 2 InsertionOrderParallel directly against
+            // InsertionOrderSmall on small edge sizes and non-uniform distributions (GX O3).
+            foreach (int sz in new[] { 0, 1, 2, 17, 127, 128, 129, 1000 }) {
                 var sp = MakePoints("uniform", sz);
                 var sx = sp.Select(p => p.x).ToArray();
                 var sy = sp.Select(p => p.y).ToArray();
-                int[] refOrd = DelaunayKernel2.InsertionOrder(sx, sy);
+                int[] refOrd = sz <= 1 ? DelaunayKernel2.InsertionOrder(sx, sy) : DelaunayKernel2.InsertionOrderSmall(sx, sy);
                 int[] radOrd = DelaunayKernel2.InsertionOrderRadix(sx, sy);
                 Assert.Equal(refOrd, radOrd);
+                Assert.Equal(refOrd, DelaunayKernel2.InsertionOrder(sp));
                 using (var runner = new DelaunayKernel2.ParallelRunner(2, forceBlocks: 8)) {
                     int[] parOrd = DelaunayKernel2.InsertionOrderParallel(sp, runner);
                     Assert.Equal(refOrd, parOrd);
+                }
+            }
+
+            long oneBits = BitConverter.DoubleToInt64Bits(1.0);
+            long negThreeBits = BitConverter.DoubleToInt64Bits(-3.0);
+            foreach (int sz in new[] { 128, 129, 1000 }) {
+                var nonUniform = new List<(string name, Vector2d[] pts)> {
+                    ("dup-negzero", MakePoints("duplicates", sz)),
+                    ("grid-100wide", Enumerable.Range(0, sz).Select(i => new Vector2d(i % 100, i / 100)).ToArray()),
+                    ("all-equal", Enumerable.Repeat(new Vector2d(-0.0, 7.5), sz).ToArray()),
+                    ("mixed-exp-subnormal-ulps", Enumerable.Range(0, sz).Select(i => {
+                        switch (i % 5) {
+                            case 0: return new Vector2d(BitConverter.Int64BitsToDouble(oneBits + (i % 300)), BitConverter.Int64BitsToDouble(negThreeBits + (i % 300)));
+                            case 1: return new Vector2d(Math.Pow(2.0, 230) * ((i % 7) - 3), Math.Pow(2.0, -230) * ((i % 11) - 5));
+                            case 2: return new Vector2d(Math.Pow(2.0, -1060) * (i % 64), -Math.Pow(2.0, -1060) * ((i * 3) % 64));
+                            case 3: return new Vector2d(-0.0, 0.0);
+                            default: return new Vector2d(-Math.Pow(2.0, 230) * (i % 13), Math.Pow(2.0, 230) * ((i * 5) % 13));
+                        }
+                    }).ToArray()),
+                };
+                foreach (var (name, pts) in nonUniform) {
+                    var sx = pts.Select(p => p.x).ToArray();
+                    var sy = pts.Select(p => p.y).ToArray();
+                    int[] smallOrd = DelaunayKernel2.InsertionOrderSmall(sx, sy);
+                    Assert.True(smallOrd.SequenceEqual(DelaunayKernel2.InsertionOrderRadix(sx, sy)), $"{name}({sz}): Radix(x,y) mismatch");
+                    Assert.True(smallOrd.SequenceEqual(DelaunayKernel2.InsertionOrder(pts)), $"{name}({sz}): Order(pts) mismatch");
+                    using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: 16)) {
+                        Assert.True(smallOrd.SequenceEqual(DelaunayKernel2.InsertionOrderParallel(pts, runner)), $"{name}({sz}): Parallel mismatch");
+                    }
                 }
             }
         }
@@ -551,24 +579,26 @@ namespace geometry3Sharp.Tests
                 var xs = order.Select(i => pts[i].x).ToArray();
                 var ys = order.Select(i => pts[i].y).ToArray();
                 var kSer = new DelaunayKernel2(xs, ys, order);
-                var kPar = new DelaunayKernel2(xs, ys, order);
                 Assert.True(kSer.Build(CancellationToken.None));
-                Assert.True(kPar.Build(CancellationToken.None));
-
                 int tSer = kSer.CanonicalizeTies(out string fSer);
                 Assert.Null(fSer);
                 Assert.Equal(expectSmall, kSer.LastCanonicalizeUsedSmallTiePath);
 
-                using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: 32)) {
-                    int tPar = kPar.CanonicalizeTies(runner, out string fPar);
-                    Assert.Null(fPar);
-                    Assert.Equal(tSer, tPar);
-                    Assert.Equal(expectSmall, kPar.LastCanonicalizeUsedSmallTiePath);
-                }
-                Assert.Equal(kSer.TriangleSlots, kPar.TriangleSlots);
-                for (int i = 0; i < 3 * kSer.TriangleSlots; ++i) {
-                    Assert.True(kSer.V[i] == kPar.V[i], $"{name}: V[{i}] mismatch");
-                    Assert.True(kSer.H[i] == kPar.H[i], $"{name}: H[{i}] mismatch");
+                // Exercise both multi-block (forceBlocks: 32) and single-block (forceBlocks: 1, >= 2 full slabs in TieSlabList).
+                foreach (int forceBlocks in new[] { 32, 1 }) {
+                    var kPar = new DelaunayKernel2(xs, ys, order);
+                    Assert.True(kPar.Build(CancellationToken.None));
+                    using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: forceBlocks)) {
+                        int tPar = kPar.CanonicalizeTies(runner, out string fPar);
+                        Assert.Null(fPar);
+                        Assert.Equal(tSer, tPar);
+                        Assert.Equal(expectSmall, kPar.LastCanonicalizeUsedSmallTiePath);
+                    }
+                    Assert.Equal(kSer.TriangleSlots, kPar.TriangleSlots);
+                    for (int i = 0; i < 3 * kSer.TriangleSlots; ++i) {
+                        Assert.True(kSer.V[i] == kPar.V[i], $"{name} (blocks={forceBlocks}): V[{i}] mismatch");
+                        Assert.True(kSer.H[i] == kPar.H[i], $"{name} (blocks={forceBlocks}): H[{i}] mismatch");
+                    }
                 }
             }
         }
