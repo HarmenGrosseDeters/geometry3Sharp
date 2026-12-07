@@ -507,11 +507,16 @@ namespace g3
             if (S2Global) {
                 // PROBE (S2 design note, measurement only): one global Lawson pass over every edge inside the regions, so the
                 // result is the constrained Delaunay triangulation of the projection (up to points on a circle)
+                // (only the groups that had a removal: S2 retriangulates those regions; the others stay as the arrangement made them)
                 int before = Flips;
+                var touched = new HashSet<int>();
+                for (int i = first; i < Tris.Count; ++i)
+                    if (alive[i] && group_of(i) >= 0)
+                        touched.Add(group_of(i));
                 var all = new List<long>();
                 var seen = new HashSet<long>(EdgeKeyComparer.Instance);
                 for (int i = 0; i < Tris.Count; ++i)
-                    if (alive[i] && group_of(i) >= 0)
+                    if (alive[i] && group_of(i) >= 0 && touched.Contains(group_of(i)))
                         for (int k = 0; k < 3; ++k) {
                             int a = Tris[i][k], b = Tris[i][(k + 1) % 3];
                             if (seen.Add(ExactMeshArrangement.EdgeKey(a, b)))
