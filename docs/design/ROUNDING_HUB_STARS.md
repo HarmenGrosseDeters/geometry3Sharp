@@ -1,0 +1,130 @@
+# Rounding at hub vertices: the added side and the pair-test budget (#1630, options O3 and (b))
+
+An options note for the owner (coordinator decision 2026-12-07, after lever O2, #2372). It covers two decisions that belong
+together:
+- **O3:** how the rounding's evaluations stop testing the added triangles against every wedge of a hub's star;
+- **(b):** whether the effort budget `MaxPairTests` keeps counting box neighbours or counts the pair tests actually made.
+
+A linear rounding on fan caps needs both.
+
+## 1. Where the time is after O2
+
+`MeshRoundingRepair.improves` judges an edit by the intersections before (the removed triangles, "old side") and after (the
+added triangles, "new side"). O2 reads the old side from maintained partner lists. The new side still tests every added
+triangle against all its box neighbours, and every neighbour is counted into `pairTests`, which the budget compares with
+`MaxPairTests` (5M by default, RC4a).
+
+Measured on the #1630 union (capped cylinder with its 2-ulp shift, n slices), linux, 4 cores, Release, with a local probe:
+
+| n | new-side box neighbours | of them sharing a vertex id with the added triangle | pair tests counted (both sides) |
+|---:|---:|---:|---:|
+| 480 | 206,444 | 192,094 (93 %) | 596,528 |
+| 1920 | 2,667,996 | 2,611,458 (98 %) | 7,456,019 |
+
+- Every rim collapse adds a cap wedge, whose box contains the hub and so meets all n wedges of the cap. The two caps share the
+  hub vertex in the result: no neighbour shares only a position (0 in both rows).
+- At n = 1920 the new side is about 550 ms of the 713 ms rounding (PR #2372). About 90 ms of that is the box enumeration
+  (`near`), the rest the pair tests.
+
+## 2. The budget stops the #1630 union from n = 2400 on
+
+The pair tests counted grow as n^2, so the default budget is reached. `Compute()` still reports `Success`, but
+`RoundingClean` is false and the result keeps degenerate triangles. The same inputs with the budget raised to 100M:
+
+| n | budget | clean | result triangles (expected 4n) | evaluations | pair tests counted | rounding ms |
+|---:|---:|---|---:|---:|---:|---:|
+| 2400 | 5M | no (2 degenerate) | 9,602 | 4,806 | 7,106,780 | 834-1,920 |
+| 2400 | 100M | yes | 9,600 | 4,806 | 11,453,199 | 1,166 |
+| 2880 | 5M | no (2 degenerate) | 11,522 | 5,766 | 10,025,194 | 930-1,069 |
+| 2880 | 100M | yes | 11,520 | 5,766 | 16,277,693 | 1,545 |
+| 3840 | 5M | no (6,430 degenerate) | 21,790 | 4,472 | 5,004,499 | 572-618 |
+| 3840 | 100M | yes | 15,360 | 7,686 | 28,447,225 | 2,150 |
+
+- The budget does what it is for: it bounds the time.
+- The counted pair tests are not exact tests. Since O2, 0 of the old side's counted neighbours are tested. On the new side,
+  98 % are hub wedges that a star test (section 3) would settle without an exact test.
+- The stop is therefore reached by a count of work that is mostly not done.
+
+## 3. O3: the star test for hub-sharing neighbours
+
+The building block exists: `MeshStarIntersections` (#2230, [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md)) proves that two triangles
+sharing a vertex v meet beyond v only if the azimuth ranges of their wedges around an axis through v overlap. The ranges are
+computed in double with a derived error bound, so there is no false negative (section 5 there; the bound is pinned by
+`Bound_FollowsTheDerivation`). The proof holds for **any** fixed axis: the axis only affects how many pairs remain
+candidates. The rounding's `intersects` compares canonical ids (equal positions). A pair that shares a raw vertex id also shares
+it canonically, and a second shared position puts a common ray into both ranges, so the pair stays a candidate.
+
+**O3a: a filter on the enumerated neighbours** (identical output, budget unchanged).
+- In the new loop of `improves`, a box neighbour u that shares a vertex id h with the added triangle t, where h has at least
+  `HubDegree` (64) triangles, is tested only if the azimuth ranges of t and u around h overlap. Otherwise it is not intersecting,
+  as the exact test would say.
+- The ranges come from `MeshStarIntersections.azimuth`, with a fixed axis per hub taken at the start of `Apply` (the star's
+  area-weighted normal then). They are cached per current triangle and dropped by `mark_dirty`; the added triangle's range is
+  computed with the proposed positions.
+- A wide triangle (section 5 there) is tested as before.
+- Output identical: the same answers, the same `pairTests` (the neighbours are still counted).
+- Upper bound at n = 1920: the new side's exact tests on hub wedges, about 450 ms of the 713 ms, become two range
+  comparisons each. The enumeration (about 90 ms) stays.
+- Still quadratic, with a small constant. From n = 2400 on the budget still stops the union, as in section 2.
+- Size: S-M, about 120 library lines. It reuses a reviewed bound, so the exact review covers the use (raw against canonical
+  ids, the proposed position, the cache), not the derivation.
+
+**O3b: a star index instead of the box enumeration** (linear; needs (b)).
+- The triangles of a hub's star leave the box tree. They are kept per hub in an interval structure of their azimuth ranges
+  (sorted, with a pending list and a rebuild cadence like the changed-triangle tree).
+- `near` for a triangle at the hub returns the star candidates whose ranges overlap, plus the box neighbours outside the star.
+  For a box query that does not come from the hub, the star is queried by its triangles' boxes: one box tree per star, so its
+  O(d) triangles are not visited unless their boxes overlap.
+- The old side (O2) already reads partners. With (b) its counted work is the partner reads, not the neighbours.
+- Per evaluation O(log d + candidates). The #1630 rounding becomes linear in n.
+- Upper bound at n = 1920: the remaining enumeration of both sides (about 180 ms) plus the hub tests. Rounding would go from
+  713 ms to the order of the other phases' per-element cost: about 60-120 ms, against the lower bound of 8-15 ms (#1630).
+- Size: M-L, about 300-400 library lines (`near`, the dirty and pending logic, the two trees), an exact review, and the
+  shared index with `MeshRepairMetrics`' stars (one structure for both, as #2230 section 8 proposes).
+- Without (b), O3b cannot remove the enumeration: the budget still needs the neighbour count, which is the enumeration.
+
+## 4. (b): what the budget counts
+
+RC4a (owner 2026-11-17) defines `MaxPairTests` as the effort limit in "exact triangle pair tests"; the code counts box
+neighbours.
+- **(b1) Count the exact tests made.** The old side counts nothing (partner reads) or its tests (the loop, when the lists
+  are unknown). The new side counts the neighbours it tests: with O3a/O3b, the star candidates and the non-star neighbours.
+- **(b2) As (b1), plus the enumerated neighbours divided by 16.** It keeps a bound on the time spent enumerating without
+  testing: an input whose cost is the enumeration itself still reaches the limit.
+
+What changes:
+- Output changes only where the budget is reached. The stop comes later (fewer counted), so more edits are evaluated and the
+  result is cleaner or equal. Where the budget is not reached, the output is identical.
+- With (b1) and O3a, the #1630 union from section 2 counts roughly the star candidates (about 2-4 per added triangle) and
+  the few non-star neighbours. That is about 3-6 per evaluation, so the default budget is not reached at n = 3840: the
+  results of the 100M rows in section 2, at O3a's speed.
+- With (b2), the enumeration adds n/16 per evaluation: about 0.9M at n = 3840, so it also passes. A union 4x larger would
+  reach the limit again, by the enumeration.
+- On the abc-chained and Thingi10K sets whose stops RC4a was measured on, the counted work falls by the part of the neighbours
+  that are not tested. Not measured here: which of those stops come from the pair tests (`StoppedByPairTests`) and which from
+  `maxEvaluations`. Only the former can move. That needs a measurement before the decision: the reference set with (b1) and
+  (b2), each stop listed with its cause, the time and the result.
+- Docs: `MaxPairTests` and `RoundingMaxPairTests` summaries; `docs/UPSTREAM_CHANGES.md` one line; RC4a's note.
+
+## 5. Options for the owner
+
+| option | output | #1630 at n = 1920 (rounding) | n >= 2400 | size |
+|---|---|---|---|---|
+| nothing more (O2 only) | - | 713 ms | stops, not clean | - |
+| O3a | identical | about 260-300 ms (upper bound) | stops, not clean | S-M |
+| O3a + (b1) or (b2) | identical below the budget; cleaner where it was reached | about 260-300 ms | clean (b1 to n = 3840 at least; b2 likewise, then the enumeration limits again) | S-M plus the budget measurement |
+| O3b + (b1) | as above | about 60-120 ms (upper bound) | clean, linear | M-L |
+
+**Recommendation:** O3a now. It is identical, so it needs no decision, and it covers most of the remaining time. Then (b2)
+after the reference-set measurement of section 4, which fixes the not-clean results from n = 2400 on with a bounded
+enumeration. O3b only if the #1630 phase bound (8-15 ms) or an input beyond n = 10k needs it.
+
+## 6. Prior art
+
+- The star test and its bound are this library's (#2230, SELF_JOIN_STARS.md); the azimuth sweep is the plane sweep of
+  Shamos and Hoey 1976 on the circle of directions.
+- Adjacency culling in collision detection: Volino and Magnenat-Thalmann 1994 (normal cones over surface regions); Curtis,
+  Tamstorf and Manocha 2008 (representative triangles); Tang, Curtis, Yoon and Manocha 2009 (ICCD, connectivity-based
+  culling of adjacent pairs). Each avoids testing pairs that share mesh features by local geometric arguments, as the star
+  test does.
+- Papers only; no code was read.
