@@ -92,6 +92,13 @@ class Decide(unittest.TestCase):
         # a tools-only batch skips isolated and time-rule; a run from before tier-rule existed has none
         self.assertTrue(mb.tested(jobs("success", isolated="skipped", time_rule="skipped")))
         self.assertTrue(mb.tested(jobs("success", tier_rule="absent")))
+        # net11 (the .NET 11 leg of master runs, #2261): required where a run has it, absent in runs from before it
+        self.assertTrue(mb.tested(jobs("success", net11="success")))
+        self.assertTrue(mb.tested(jobs("success", net11="failure")))
+        self.assertFalse(mb.tested(jobs("success", net11="cancelled")))
+        self.assertTrue(mb.tested(jobs("success", net11="absent")))
+        self.assertTrue(mb.failed(jobs("success", net11="failure")))
+        self.assertFalse(mb.failed(jobs("success", net11="success")))
         self.assertTrue(mb.tested(jobs("failure", netstandard="success")))
         full, _ = Decide.decide(self, [run(3, HEAD), run(2, OLD)], {3: "success", 2: "success"}, run_id=None)
         self.assertFalse(full)

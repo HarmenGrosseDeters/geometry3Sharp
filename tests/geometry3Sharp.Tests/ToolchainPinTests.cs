@@ -21,9 +21,24 @@ namespace geometry3Sharp.Tests
             return null;
         }
 
+        /// <summary> the .NET 11 leg of ci.yml (job net11, #2261) sets G3_EXPECT_RUNTIME_MAJOR=11: the net10.0 test assembly must
+        /// really run on that runtime (DOTNET_ROLL_FORWARD=LatestMajor), not on a .NET 10 the image also has. Elsewhere unset: no check </summary>
+        [Fact]
+        public void TestRuntime_IsTheExpectedMajor_WhenTheLegSaysSo()
+        {
+            string expected = Environment.GetEnvironmentVariable("G3_EXPECT_RUNTIME_MAJOR");
+            if (string.IsNullOrEmpty(expected))
+                return;
+            Assert.Equal(expected, Environment.Version.Major.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         [Fact]
         public void GlobalJson_PinsSdk10_WithLatestFeatureRollForward()
         {
+            // (the .NET 11 leg of ci.yml removes the pin on purpose and says so with G3_EXPECT_RUNTIME_MAJOR=11)
+            string leg = Environment.GetEnvironmentVariable("G3_EXPECT_RUNTIME_MAJOR");
+            if (string.IsNullOrEmpty(leg) == false && leg != "10")
+                return;
             string root = RepoRoot();
             Assert.NotNull(root);
             string path = Path.Combine(root, "global.json");
