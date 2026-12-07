@@ -10,7 +10,8 @@ namespace geometry3Sharp.Tests
     /// The triangle planes of ExactMeshArrangement in fixed width (FixedArith.TrianglePlanes, docs/design/
     /// CHEAPER_CONSTRUCTIONS.md section 4.5) against the BigInteger code: the same plane, axis, sign and the same 16
     /// approximations, for corners of every size up to the FixedPoint3 limit; the limb -> double conversion against
-    /// (double)BigInteger.
+    /// the correctly rounded BigInteger conversion (ExactPoint3.ToDoubleNearest, #2261; the runtime's (double)BigInteger
+    /// truncates on .NET 10 and .NET Framework and rounds on .NET 11).
     /// </summary>
     public unsafe class ExactPlanesFixedWidthTests
     {
@@ -24,6 +25,12 @@ namespace geometry3Sharp.Tests
             return (r.Next(2) == 0) ? -v : v;
         }
 
+        // the correctly rounded value of v (#1410), which ExactPoint3.ToDoubleNearest and FixedArith.ToDouble must give (#2261)
+        static double Nearest(BigInteger v)
+        {
+            return v.IsZero ? 0.0 : ExactPoint3.ToDoubleRounded(v, BigInteger.One, 0);
+        }
+
         static FixedInt Load(BigInteger v, ulong* buf, int limbs)
         {
             int len;
@@ -35,8 +42,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ToDouble_SameAsBigIntegerConversion()
         {
-            // bit for bit on every runtime: (double)BigInteger truncates toward zero to 53 bits on .NET 10 and .NET
-            // Framework 4.8 alike (probe.bigint-double of tools/DeterminismHarness, determinism run 43505530553)
+            // bit for bit on every runtime: both round to nearest, ties to even, by the library's own code (#2261); the
+            // runtime's (double)BigInteger is not the reference (it truncates on .NET 10 and .NET Framework 4.8)
             var r = new Random(1);
             ulong* buf = stackalloc ulong[8];
             for (int k = 0; k < 200000; ++k) {
@@ -44,7 +51,7 @@ namespace geometry3Sharp.Tests
                 if (k % 7 == 0) v = (BigInteger.One << r.Next(0, 510)) * (r.Next(2) == 0 ? 1 : -1) - r.Next(-2, 3);
                 if (BigInteger.Abs(v) >= BigInteger.One << 511) continue;
                 double got = FixedArith.ToDouble(Load(v, buf, 8));
-                double expected = (double)v;
+                double expected = Nearest(v);
                 Assert.Equal(BitConverter.DoubleToInt64Bits(expected), BitConverter.DoubleToInt64Bits(got));
             }
         }
@@ -66,7 +73,7 @@ namespace geometry3Sharp.Tests
                     while (m.IsZero == false) { buf[n++] = (ulong)(m & ulong.MaxValue); m >>= 64; }
                     Assert.True(n <= limbs);
                     double got = FixedArith.ToDouble(new FixedInt(buf, n, v.Sign < 0));
-                    Assert.Equal(BitConverter.DoubleToInt64Bits((double)v), BitConverter.DoubleToInt64Bits(got));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(Nearest(v)), BitConverter.DoubleToInt64Bits(got));
                 }
             }
         }
@@ -97,13 +104,14 @@ namespace geometry3Sharp.Tests
             axis = (ax >= ay && ax >= az) ? 0 : (ay >= az) ? 1 : 2;
             sign = ((axis == 0) ? nx : (axis == 1) ? ny : nz).Sign;
             var corners = new[] { a, b, c };
-            for (int k = 0; k < 4; ++k) pa[k] = (double)plane[k];
+            for (int k = 0; k < 4; ++k) pa[k] = Nearest(plane[k]);
             for (int k = 0; k < 3; ++k) {
                 ExactPoint3 p = corners[k], q = corners[(k + 1) % 3];
                 BigInteger dx = q.X - p.X, dy = q.Y - p.Y, dz = q.Z - p.Z;
                 BigInteger ex = dy * nz - dz * ny, ey = dz * nx - dx * nz, ez = dx * ny - dy * nx;
                 BigInteger f = ex * p.X + ey * p.Y + ez * p.Z;
-                pa[4 * k + 4] = (double)ex; pa[4 * k + 5] = (double)ey; pa[4 * k + 6] = (double)ez; pa[4 * k + 7] = (double)f;
+                pa[4 * k + 4] = Nearest(ex); pa[4 * k + 5] = Nearest(ey);
+                pa[4 * k + 6] = Nearest(ez); pa[4 * k + 7] = Nearest(f);
             }
         }
 

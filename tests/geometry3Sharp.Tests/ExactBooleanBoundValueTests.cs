@@ -481,7 +481,7 @@ namespace geometry3Sharp.Tests
         public void BoundaryBound_Lengths_AreAtLeastTheExactLengthOfTheGridPointsTheDoublesApproximate()
         {
             // (property, exact arithmetic) the ends are doubles of integer grid points X, Y of about 2^60, which a double cannot hold
-            // (antipodal_grid: (double)BigInteger, off by less than 2^-52 relative); the length must bound |X - Y|, not only |x - y|.
+            // (antipodal_grid: ExactPoint3.ToDoubleNearest, off by at most 2^-53 < 2^-52 relative); the length must bound |X - Y|, not only |x - y|.
             // Half of the segments are short (tens of units: the error of the ends, up to 2^8 per coordinate, outweighs the length and
             // the endpoint term decides), half are long
             var rnd = new Random(21);

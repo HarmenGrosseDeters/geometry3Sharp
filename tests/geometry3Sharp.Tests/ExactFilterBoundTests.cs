@@ -228,7 +228,7 @@ namespace geometry3Sharp.Tests
             foreach (var (k, off) in Scales())
                 for (int iter = 0; iter < 30; ++iter) {
                     BigInteger dx = new BigInteger(Rnd(r, 62)) << r.Next(0, 40), dy = new BigInteger(Rnd(r, 62)), dz = new BigInteger(Rnd(r, 20));
-                    double fdx = (double)dx, fdy = (double)dy, fdz = (double)dz;
+                    double fdx = ExactPoint3.ToDoubleNearest(dx), fdy = ExactPoint3.ToDoubleNearest(dy), fdz = ExactPoint3.ToDoubleNearest(dz);
                     double o = (off == int.MinValue) ? 0 : Math.Pow(2, off);
                     var a = new Vector3d(o + Rnd(r, k), o + Rnd(r, k), o + Rnd(r, k));
                     // b - a nearly perpendicular to d

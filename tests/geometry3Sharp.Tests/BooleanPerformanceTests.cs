@@ -268,7 +268,7 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(e.A * p.X + e.B * p.Y + e.C * p.Z, e.D);
                     Assert.Equal(e.A * q.X + e.B * q.Y + e.C * q.Z, e.D);
                     double[] pa = t.PlaneApprox;
-                    Assert.Equal(new[] { (double)e.A, (double)e.B, (double)e.C, (double)e.D }, pa.Skip(4 * (k + 1)).Take(4).ToArray());
+                    Assert.Equal(new[] { ExactPoint3.ToDoubleRounded(e.A, 1, 0), ExactPoint3.ToDoubleRounded(e.B, 1, 0), ExactPoint3.ToDoubleRounded(e.C, 1, 0), ExactPoint3.ToDoubleRounded(e.D, 1, 0) }, pa.Skip(4 * (k + 1)).Take(4).ToArray());
                 }
             }
         }
