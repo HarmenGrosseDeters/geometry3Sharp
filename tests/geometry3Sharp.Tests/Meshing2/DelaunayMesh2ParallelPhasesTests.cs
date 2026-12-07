@@ -11,8 +11,9 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Determinism, bit-identity (serial vs parallel across thread counts and OrderAdversary schedules),
-    /// threshold boundary, earliest-error ordering, block-border equal-run, MSD depth, reuse, concurrency,
-    /// cancellation, and Similarity.All2D() tests for Option A parallel non-Build phases of
+    /// threshold boundary, earliest-error ordering, block-border equal-run, largeQueue multi-level MSD split,
+    /// depth-8 recursion, corrupted-topology/hull/Delaunay rejection, reuse, concurrency, mid-run cancellation,
+    /// and Similarity.All2D() + extreme 2^k tests for Option A parallel non-Build phases of
     /// <see cref="DelaunayMesh2"/> and <see cref="DelaunayKernel2"/> (#2220).
     /// </summary>
     public class DelaunayMesh2ParallelPhasesTests
@@ -96,6 +97,27 @@ namespace geometry3Sharp.Tests
             IEnumerator IEnumerable.GetEnumerator() => items.GetEnumerator();
         }
 
+        sealed class CancellingReadOnlyList : IReadOnlyList<Vector2d>
+        {
+            readonly Vector2d[] items;
+            readonly CancellationTokenSource cts;
+            readonly int cancelAt;
+            public CancellingReadOnlyList(Vector2d[] items, CancellationTokenSource cts, int cancelAt)
+            {
+                this.items = items; this.cts = cts; this.cancelAt = cancelAt;
+            }
+            public Vector2d this[int index]
+            {
+                get {
+                    if (index == cancelAt) cts.Cancel();
+                    return items[index];
+                }
+            }
+            public int Count => items.Length;
+            public IEnumerator<Vector2d> GetEnumerator() => ((IEnumerable<Vector2d>)items).GetEnumerator();
+            IEnumerator IEnumerable.GetEnumerator() => items.GetEnumerator();
+        }
+
         [Fact]
         public void DefaultParallelMinPoints_IsPinned_AndSwitchesCleanlyAtBoundary()
         {
@@ -106,19 +128,23 @@ namespace geometry3Sharp.Tests
 
             var mBelow = new DelaunayMesh2 { MaxThreads = 2 };
             var rBelow = mBelow.Compute(belowPts);
-            Assert.False(mBelow.LastComputeUsedParallelPhases);
+            Assert.False(DelaunayMesh2.LastComputeUsedParallelPhasesOnThisThread);
             Assert.Equal(Triangulation2Status.Success, rBelow.Status);
             Assert.True(rBelow.Mesh.IsValid(out string whyBelow), whyBelow);
 
             var mAtPar = new DelaunayMesh2 { MaxThreads = 2 };
             var rAtPar = mAtPar.Compute(atPts);
-            Assert.True(mAtPar.LastComputeUsedParallelPhases);
+            Assert.True(DelaunayMesh2.LastComputeUsedParallelPhasesOnThisThread);
             Assert.Equal(Triangulation2Status.Success, rAtPar.Status);
             Assert.True(rAtPar.Mesh.IsValid(out string whyAt), whyAt);
 
+            // ArgumentNullException resets the ThreadStatic diagnostic flag before throwing
+            Assert.Throws<ArgumentNullException>(() => mAtPar.Compute(null));
+            Assert.False(DelaunayMesh2.LastComputeUsedParallelPhasesOnThisThread);
+
             var mAtSer = new DelaunayMesh2 { MaxThreads = 1 };
             var rAtSer = mAtSer.Compute(atPts);
-            Assert.False(mAtSer.LastComputeUsedParallelPhases);
+            Assert.False(DelaunayMesh2.LastComputeUsedParallelPhasesOnThisThread);
             AssertBitIdentical(rAtSer, rAtPar, "boundary-16384");
         }
 
@@ -140,7 +166,7 @@ namespace geometry3Sharp.Tests
                 var m = new DelaunayMesh2 { MaxThreads = threads };
                 var par = m.Compute(pts);
                 if (threads > 1 || Environment.ProcessorCount > 1)
-                    Assert.True(m.LastComputeUsedParallelPhases, $"expected parallel for threads={threads}");
+                    Assert.True(DelaunayMesh2.LastComputeUsedParallelPhasesOnThisThread, $"expected parallel for threads={threads}");
                 AssertBitIdentical(serial, par, $"{kind}-t{threads}");
             }
 
@@ -173,7 +199,7 @@ namespace geometry3Sharp.Tests
                     gParallel.SerialOrderOnThisThread = seed;
                     var m = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 1, ForceBlocksForTests = 64 };
                     var adv = m.Compute(pts);
-                    Assert.True(m.LastComputeUsedParallelPhases);
+                    Assert.True(DelaunayMesh2.LastComputeUsedParallelPhasesOnThisThread);
                     AssertBitIdentical(serial, adv, $"{kind}-orderSeed={seed}");
                 }
             } finally {
@@ -208,7 +234,6 @@ namespace geometry3Sharp.Tests
                 foreach (var (name, pts) in cases) {
                     int[] expected = DelaunayKernel2.InsertionOrder(pts);
 
-                    // Verify parallel with tiny blocks (block size 4) across real WorkerTeam and reversed OrderAdversary
                     gParallel.SerialOnThisThread = false;
                     using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: 128)) {
                         int[] got = DelaunayKernel2.InsertionOrderParallel(pts, runner);
@@ -234,32 +259,82 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ParallelInsertionOrder_LargeQueueMultiLevelSplits_MatchSerial()
+        {
+            // Exercise largeQueue (>= 32,768 bucket threshold) in both GridRanksMsdParallel and InsertionOrderFromRanksParallel:
+            // 1) skewed 0.0 + ints 1..999 (39,999 items in one top byte 0xC0 -> multi-level srcIsA toggling),
+            // 2) 1 outlier at 0.0 + 39,999 identical 1.0 (triggers sDiff == 0 with !srcIsA copy-back inside largeQueue),
+            // 3) 1 outlier at 0.0 + 39,999 points within 64 ULPs of 1.0 (triggers sShift == 0 copy-back inside largeQueue),
+            // 4) 70,000 uniform points (final BRIO round ~35,000 >= 32,768 -> enters InsertionOrderFromRanksParallel largeQueue).
+            int n40 = 40000;
+            long oneBits = BitConverter.DoubleToInt64Bits(1.0);
+            var cases = new List<(string name, Vector2d[] pts)> {
+                ("skewed-grid-40k", Enumerable.Range(0, n40).Select(i =>
+                    new Vector2d(i == 0 ? 0.0 : (double)(1 + (i % 999)), i == 1 ? 0.0 : (double)(1 + (i / 200)))).ToArray()),
+                ("outlier-plus-equal-40k", Enumerable.Range(0, n40).Select(i =>
+                    new Vector2d(i == 0 ? 0.0 : 1.0, i == 0 ? 0.0 : 2.0)).ToArray()),
+                ("outlier-plus-ulps-40k", Enumerable.Range(0, n40).Select(i =>
+                    new Vector2d(
+                        i == 0 ? 0.0 : BitConverter.Int64BitsToDouble(oneBits + (i & 63)),
+                        i == 0 ? 0.0 : BitConverter.Int64BitsToDouble(oneBits + ((i >> 6) & 63)))).ToArray()),
+                ("brio-large-round-70k", MakePoints("uniform", 70000)),
+            };
+
+            bool prevSerial = gParallel.SerialOnThisThread;
+            int prevOrder = gParallel.SerialOrderOnThisThread;
+            try {
+                foreach (var (name, pts) in cases) {
+                    int[] expected = DelaunayKernel2.InsertionOrder(pts);
+
+                    gParallel.SerialOnThisThread = false;
+                    using (var runner = new DelaunayKernel2.ParallelRunner(4)) {
+                        int[] got = DelaunayKernel2.InsertionOrderParallel(pts, runner);
+                        Assert.True(expected.SequenceEqual(got), $"{name}: WorkerTeam largeQueue mismatch");
+                    }
+
+                    gParallel.SerialOnThisThread = true;
+                    gParallel.SerialOrderOnThisThread = -1;
+                    using (var runner = new DelaunayKernel2.ParallelRunner(0)) {
+                        int[] gotRev = DelaunayKernel2.InsertionOrderParallel(pts, runner);
+                        Assert.True(expected.SequenceEqual(gotRev), $"{name}: reversed OrderAdversary largeQueue mismatch");
+                    }
+                }
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+                gParallel.SerialOrderOnThisThread = prevOrder;
+            }
+        }
+
+        [Fact]
         public void MsdInsertionOrder_MatchesSmallReference_AndSurvivesWorstCase8LevelRecursion()
         {
-            // Craft keys with > 48 points sharing an identical Hilbert cell and spanning bits 63..0 across other cells
-            // so MsdSortUlong reaches maximum recursion depth 8 (would overflow an 8*256 countBuf; requires 9*256).
-            int n = 4096;
-            var pts = new Vector2d[n];
-            // 200 duplicates at (0,0) share the exact same Hilbert value 0 -> sorted by low 32-bit index i in [0..4095],
-            // while distinct points span the full 32-bit Hilbert range (bits 63..32) -> forces full 64-bit depth.
-            for (int i = 0; i < n; ++i) {
-                if (i < 200) pts[i] = new Vector2d(0.0, 0.0);
-                else pts[i] = new Vector2d((((ulong)i * 2654435761UL) % 65536UL) * 1.0, (((ulong)i * 2246822519UL) % 65536UL) * 1.0);
+            // Directly exercise worst-case depth-8 recursion in MsdSortUlong: construct nested chains of 60 elements
+            // that differ at bit 63, then 55, 47, 39, 31, 23, 15, and finally 7 -> depth reaches 8 (requires 9 * 256 countBuf).
+            var keys = new List<ulong>();
+            // At each level d = 0..7 (top bit = 63 - 8*d), add one distractor differing at that top bit so TopBit64(diff)
+            // equals 63 - 8*d, while all remaining elements share that byte and descend into the next level.
+            ulong prefix = 0UL;
+            for (int lvl = 0; lvl < 7; ++lvl) {
+                int topBit = 63 - 8 * lvl;
+                keys.Add(prefix | (1UL << topBit));
             }
-            var xs = pts.Select(p => p.x).ToArray();
-            var ys = pts.Select(p => p.y).ToArray();
+            // 64 elements in the deepest bucket (> 48 insertion-sort cutoff) differing in bits 7..0 (topBit = 7 -> depth 8)
+            for (int v = 63; v >= 0; --v) keys.Add(prefix | (uint)v);
+            var a = keys.ToArray();
+            var b = new ulong[a.Length];
+            var expectedSorted = (ulong[])a.Clone();
+            Array.Sort(expectedSorted);
+            var countBuf = new int[9 * 256];
+            var offsetBuf = new int[256];
+            DelaunayKernel2.MsdSortUlong(a, b, 0, a.Length, 63, true, 1, countBuf, offsetBuf);
+            Assert.Equal(expectedSorted, a);
+            // Prove depth 8 (countBuf[8*256 .. 9*256-1]) was actually written!
+            bool depth8Used = false;
+            for (int i = 8 * 256; i < 9 * 256; ++i) if (countBuf[i] > 0) { depth8Used = true; break; }
+            Assert.True(depth8Used, "expected MsdSortUlong to reach recursion depth 8");
 
-            int[] ordVec = DelaunayKernel2.InsertionOrder(pts);
-            int[] ordXY = DelaunayKernel2.InsertionOrderRadix(xs, ys);
-            Assert.Equal(ordXY, ordVec);
-
-            using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: 32)) {
-                int[] ordPar = DelaunayKernel2.InsertionOrderParallel(pts, runner);
-                Assert.Equal(ordXY, ordPar);
-            }
-
-            // Also test small edge sizes (0, 1, 2, 127, 128) against InsertionOrderRadix
-            foreach (int sz in new[] { 0, 1, 2, 17, 127, 128 }) {
+            // Also verify InsertionOrderRadix / InsertionOrder / InsertionOrderParallel on small edge sizes + 4096 mixed duplicates
+            foreach (int sz in new[] { 0, 1, 2, 17, 127, 128, 4096 }) {
                 var sp = MakePoints("uniform", sz);
                 var sx = sp.Select(p => p.x).ToArray();
                 var sy = sp.Select(p => p.y).ToArray();
@@ -346,7 +421,7 @@ namespace geometry3Sharp.Tests
             bool prevSerial = gParallel.SerialOnThisThread;
             int prevOrder = gParallel.SerialOrderOnThisThread;
             try {
-                // Real parallel threads
+                // 1) Orientation failure: earliest slot wins across real threads & reversed OrderAdversary
                 using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: 16)) {
                     var kPar = BuildFresh();
                     CorruptBothOrientations(kPar);
@@ -355,7 +430,6 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(serVert, kPar.FailureVertex);
                 }
 
-                // Reversed OrderAdversary (late block executes BEFORE early block!)
                 gParallel.SerialOnThisThread = true;
                 gParallel.SerialOrderOnThisThread = -1;
                 using (var runner = new DelaunayKernel2.ParallelRunner(0, forceBlocks: 16)) {
@@ -366,26 +440,93 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(serVert, kAdv.FailureVertex);
                 }
 
-                // Corrupted twin in parallel VerifyScan
+                // 2) Twin corruption including negative / out-of-range H[e] = -1 (clean failure, no exception)
                 gParallel.SerialOnThisThread = false;
-                var kTwinSer = BuildFresh();
-                kTwinSer.H[3 * lateReal] = 3 * lateReal;
-                Assert.Equal(-1, kTwinSer.CanonicalizeTies(out string twinSerFail));
-                Assert.Contains("no matching twin", twinSerFail);
+                foreach (int badTwin in new[] { 3 * lateReal, -1, 3 * probe.TriangleSlots + 7 }) {
+                    var kTwinSer = BuildFresh();
+                    kTwinSer.H[3 * lateReal] = badTwin;
+                    Assert.Equal(-1, kTwinSer.CanonicalizeTies(out string twinSerFail));
+                    Assert.Contains("no matching twin", twinSerFail);
 
-                using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: 16)) {
-                    var kTwinPar = BuildFresh();
-                    kTwinPar.H[3 * lateReal] = 3 * lateReal;
-                    Assert.Equal(-1, kTwinPar.CanonicalizeTies(runner, out string twinParFail));
-                    Assert.Equal(twinSerFail, twinParFail);
-                    Assert.Equal(kTwinSer.FailureVertex, kTwinPar.FailureVertex);
+                    using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: 16)) {
+                        var kTwinPar = BuildFresh();
+                        kTwinPar.H[3 * lateReal] = badTwin;
+                        Assert.Equal(-1, kTwinPar.CanonicalizeTies(runner, out string twinParFail));
+                        Assert.Equal(twinSerFail, twinParFail);
+                        Assert.Equal(kTwinSer.FailureVertex, kTwinPar.FailureVertex);
+                    }
                 }
 
-                // Corrupted no-hull (replace Infinite vertex with 0 on all ghosts) -> HullIsConvex catches it identically
+                // 3) Flipped interior edge (valid orientation + valid twins, NOT locally Delaunay -> s > 0)
+                void FlipFirstConvexEdge(DelaunayKernel2 k)
+                {
+                    int Next(int e) => e % 3 == 2 ? e - 2 : e + 1;
+                    for (int e = 0; e < 3 * k.TriangleSlots; ++e) {
+                        int f = k.H[e];
+                        if (k.IsGhost(e / 3) || k.IsGhost(f / 3)) continue;
+                        int a = k.V[e], b = k.V[Next(e)], c = k.V[Next(Next(e))], d = k.V[Next(Next(f))];
+                        Vector2d P(int v) => new Vector2d(k.X[v], k.Y[v]);
+                        if (ExactPredicates.Orient2d(P(c), P(d), P(a)) >= 0 || ExactPredicates.Orient2d(P(c), P(d), P(b)) <= 0) continue;
+                        int t = e / 3, t2 = f / 3;
+                        int hbc = k.H[Next(e)], hca = k.H[Next(Next(e))], had = k.H[Next(f)], hdb = k.H[Next(Next(f))];
+                        void Link(int u, int w) { k.H[u] = w; k.H[w] = u; }
+                        k.V[3 * t] = c; k.V[3 * t + 1] = a; k.V[3 * t + 2] = d;
+                        k.V[3 * t2] = d; k.V[3 * t2 + 1] = b; k.V[3 * t2 + 2] = c;
+                        Link(3 * t, hca); Link(3 * t + 1, had); Link(3 * t + 2, 3 * t2 + 2); Link(3 * t2, hdb); Link(3 * t2 + 1, hbc);
+                        return;
+                    }
+                    throw new InvalidOperationException("no convex interior edge");
+                }
+
+                var kDelSer = BuildFresh();
+                FlipFirstConvexEdge(kDelSer);
+                Assert.Equal(-1, kDelSer.CanonicalizeTies(out string delSerFail));
+                Assert.Contains("not locally Delaunay", delSerFail);
+
+                using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: 16)) {
+                    var kDelPar = BuildFresh();
+                    FlipFirstConvexEdge(kDelPar);
+                    Assert.Equal(-1, kDelPar.CanonicalizeTies(runner, out string delParFail));
+                    Assert.Equal(delSerFail, delParFail);
+                    Assert.Equal(kDelSer.FailureVertex, kDelPar.FailureVertex);
+                }
+
+                gParallel.SerialOnThisThread = true;
+                gParallel.SerialOrderOnThisThread = -1;
+                using (var runner = new DelaunayKernel2.ParallelRunner(0, forceBlocks: 16)) {
+                    var kDelAdv = BuildFresh();
+                    FlipFirstConvexEdge(kDelAdv);
+                    Assert.Equal(-1, kDelAdv.CanonicalizeTies(runner, out string delAdvFail));
+                    Assert.Equal(delSerFail, delAdvFail);
+                    Assert.Equal(kDelSer.FailureVertex, kDelAdv.FailureVertex);
+                }
+
+                // 4) Non-empty mesh with corrupted ghost-to-ghost hull link (all real triangles pass VerifyScan,
+                //    then HullIsConvex rejects using the merged firstGhostAll / totalGhosts across 16 blocks).
+                gParallel.SerialOnThisThread = false;
+                void CorruptGhostHullLink(DelaunayKernel2 k)
+                {
+                    int g = Enumerable.Range(0, k.TriangleSlots).First(t => k.IsGhost(t));
+                    int b0 = 3 * g;
+                    int infIdx = k.V[b0] == k.Infinite ? 0 : k.V[b0 + 1] == k.Infinite ? 1 : 2;
+                    int bToInf = b0 + (infIdx + 2) % 3;
+                    k.H[bToInf] = bToInf; // self-loop breaks hull cycle without affecting any real triangle's twin
+                }
+
                 var kHullSer = BuildFresh();
-                for (int i = 0; i < 3 * kHullSer.TriangleSlots; ++i)
-                    if (kHullSer.V[i] == kHullSer.Infinite) kHullSer.V[i] = 0;
-                // Only check HullIsConvex if no orientation/twin failed first; also verify 0-slot kernel returns "no hull"
+                CorruptGhostHullLink(kHullSer);
+                Assert.Equal(-1, kHullSer.CanonicalizeTies(out string hullSerFail));
+                Assert.Contains("hull", hullSerFail);
+
+                using (var runner = new DelaunayKernel2.ParallelRunner(4, forceBlocks: 16)) {
+                    var kHullPar = BuildFresh();
+                    CorruptGhostHullLink(kHullPar);
+                    Assert.Equal(-1, kHullPar.CanonicalizeTies(runner, out string hullParFail));
+                    Assert.Equal(hullSerFail, hullParFail);
+                    Assert.Equal(kHullSer.FailureVertex, kHullPar.FailureVertex);
+                }
+
+                // 5) 0-slot kernel returns identical "no hull" failure
                 var emptyK = new DelaunayKernel2(new double[0], new double[0], new int[0]);
                 Assert.Equal(-1, emptyK.CanonicalizeTies(out string emptySerFail));
                 using (var runner = new DelaunayKernel2.ParallelRunner(2, forceBlocks: 4)) {
@@ -433,7 +574,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Reuse_ConcurrentInstances_AndCancellation_WorkCleanlyOnParallelPath()
+        public void Reuse_ConcurrentInstances_AndMidRunCancellation_WorkCleanlyOnParallelPath()
         {
             var a = MakePoints("uniform", 20000);
             var b = MakePoints("grid", 20000);
@@ -441,7 +582,7 @@ namespace geometry3Sharp.Tests
 
             var reused = new DelaunayMesh2 { MaxThreads = 2 };
             var rA1 = reused.Compute(a);
-            Assert.True(reused.LastComputeUsedParallelPhases);
+            Assert.True(DelaunayMesh2.LastComputeUsedParallelPhasesOnThisThread);
             var rB = reused.Compute(b);
             var rC = reused.Compute(c);
             Assert.Throws<ArgumentException>(() => reused.Compute(new[] { new Vector2d(double.NaN, 0) }));
@@ -455,11 +596,21 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(freshB, rB, "reuse-b");
             AssertBitIdentical(freshC, rC, "reuse-c");
 
-            // Cancellation before and mid-run leaves instance usable
-            var preCancelled = new CancellationToken(true);
-            Assert.Throws<OperationCanceledException>(() => reused.Compute(a, preCancelled));
-            var afterCancel = reused.Compute(a);
-            AssertBitIdentical(freshA, afterCancel, "after-cancel");
+            // Mid-run cancellation during Copy+Val on a 500-point collinear input (< 1024 so Build alone would never check):
+            // directly exercises the ThrowIfCancellationRequested() check between Copy+Val and InsertionOrderParallel.
+            var smallCollinear = MakePoints("collinear", 500);
+            using (var cts = new CancellationTokenSource()) {
+                var cancellingList = new CancellingReadOnlyList(smallCollinear, cts, cancelAt: 100);
+                var cancelMesher = new DelaunayMesh2 { MaxThreads = 2, ParallelMinPoints = 1 };
+                Assert.Throws<OperationCanceledException>(() => cancelMesher.Compute(cancellingList, cts.Token));
+                // Instance remains fully usable after mid-run cancellation
+                var afterMidCancel = cancelMesher.Compute(a);
+                AssertBitIdentical(freshA, afterMidCancel, "after-mid-cancel");
+            }
+
+            // Pre-cancelled token on 500-point input (< 1024) also throws before Build
+            Assert.Throws<OperationCanceledException>(() =>
+                new DelaunayMesh2 { MaxThreads = 2, ParallelMinPoints = 1 }.Compute(smallCollinear, new CancellationToken(true)));
 
             // Concurrent Compute() on one shared DelaunayMesh2 instance using default gParallel path
             var shared = new DelaunayMesh2();
@@ -470,9 +621,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SimilarityAll2D_ParallelMatchesSerialAndExact2kIsBitIdentical()
+        public void SimilarityAll2D_AndExtreme2kExponents_ParallelMatchesSerialBitIdentically()
         {
-            // General-position integer points (20 bits) + grid ties, run on the parallel path across Similarity.All2D()
+            // General-position integer points (20 bits) run on the parallel path across Similarity.All2D()
             var basePts = MakePoints("uniform", 1024).Select(p =>
                 new Vector2d(Math.Floor(p.x * (1 << 20)), Math.Floor(p.y * (1 << 20)))).ToArray();
             var basePar = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 1, ForceBlocksForTests = 16 }.Compute(basePts);
@@ -500,6 +651,19 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(basePar.Mesh.Neighbours, par.Mesh.Neighbours);
                     Assert.Equal(basePar.Mesh.InputToVertex, par.Mesh.InputToVertex);
                 }
+            }
+
+            // Extreme 2^k exponents (subnormal 2^-1054 and huge 2^200) on the parallel path (REVIEW_CHECKLIST class 9)
+            foreach (int exp in new[] { -1054, 200 }) {
+                double scale = Math.Pow(2.0, exp);
+                var scaled = basePts.Select(v => new Vector2d(v.x * scale, v.y * scale)).ToArray();
+                var ser = new DelaunayMesh2 { MaxThreads = 1 }.Compute(scaled);
+                var par = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 1, ForceBlocksForTests = 16 }.Compute(scaled);
+                Assert.Equal(Triangulation2Status.Success, par.Status);
+                Assert.True(par.Mesh.IsValid(out string why), $"2^{exp}: {why}");
+                AssertBitIdentical(ser, par, $"exp-2^{exp}");
+                Assert.Equal(basePar.Mesh.Triangles, par.Mesh.Triangles);
+                Assert.Equal(basePar.Mesh.Neighbours, par.Mesh.Neighbours);
             }
         }
     }

@@ -401,15 +401,6 @@ namespace g3
                 });
                 ulong sDiff = 0;
                 for (int b = 0; b < sb; ++b) sDiff |= blockDiff[b];
-                if (sDiff == 0) {
-                    if (!srcIsA) {
-                        runner.For(sb, b => {
-                            ParallelRunner.BlockRange(b, sb, slLen, out int lo, out int hi);
-                            Array.Copy(keysB, slLo + lo, keysA, slLo + lo, hi - lo);
-                        });
-                    }
-                    continue;
-                }
                 int sTop = TopBit64(sDiff);
                 if (sTop > sl.MaxTopBit) sTop = sl.MaxTopBit;
                 int sShift = sTop >= 7 ? sTop - 7 : 0;
@@ -496,6 +487,7 @@ namespace g3
             int slots = TriangleSlots;
             if (slots == 0) return HullIsConvex(-1, 0, out failure) ? 0 : -1;
 
+            int edgeLimit = 3 * slots;
             int blocks = runner.Blocks(slots, 4096);
             var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
             int inf = Infinite;
@@ -528,6 +520,11 @@ namespace g3
                         int e = i + k, f = H[e];
                         int ve = k == 0 ? va : k == 1 ? vb : vc;
                         int vn = k == 0 ? vb : k == 1 ? vc : va;
+                        if ((uint)f >= (uint)edgeLimit) {
+                            blockFailMsg[b] = "half-edge " + e + " has no matching twin";
+                            blockFailVertex[b] = ve;
+                            return;
+                        }
                         int t2 = (int)((uint)f / 3u);
                         int fBase = 3 * t2;
                         int fRem = f - fBase;

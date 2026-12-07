@@ -43,8 +43,8 @@ namespace g3
         /// <summary> Internal block count override for tests (0 = automatic). </summary>
         internal int ForceBlocksForTests;
 
-        /// <summary> Diagnostic for tests: whether the last <see cref="Compute"/> call took the parallel non-Build phases. </summary>
-        internal bool LastComputeUsedParallelPhases;
+        /// <summary> Diagnostic for tests: whether the last <see cref="Compute"/> call on this thread took the parallel non-Build phases. </summary>
+        [ThreadStatic] internal static bool LastComputeUsedParallelPhasesOnThisThread;
 
         /// <summary> Triangulates the points. </summary>
         /// <param name="points">The input points; index i is the identity of point i.</param>
@@ -56,18 +56,18 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         public Triangulation2Result Compute(IReadOnlyList<Vector2d> points, CancellationToken cancellationToken = default(CancellationToken))
         {
+            LastComputeUsedParallelPhasesOnThisThread = false;
             if (points == null) throw new ArgumentNullException(nameof(points));
             int n = points.Count;
             int minPts = Math.Max(2, ParallelMinPoints);
             bool useParallel = n >= minPts && MaxThreads != 1 && (gParallel.SerialOnThisThread || Environment.ProcessorCount > 1 || MaxThreads > 1);
-            LastComputeUsedParallelPhases = useParallel;
+            LastComputeUsedParallelPhasesOnThisThread = useParallel;
             if (!useParallel) return ComputeSerial(points, cancellationToken);
 
             using (var runner = new DelaunayKernel2.ParallelRunner(MaxThreads, ForceBlocksForTests)) {
                 var vertices = CopyAndValidateParallel(points, runner);
                 cancellationToken.ThrowIfCancellationRequested();
                 var order = DelaunayKernel2.InsertionOrderParallel(vertices, runner);
-                cancellationToken.ThrowIfCancellationRequested();
                 PermuteParallel(vertices, order, runner, out var xs, out var ys, out var vertexInit, out var repInit);
                 var kernel = new DelaunayKernel2(xs, ys, order, vertexInit, repInit);
                 bool area;
@@ -76,7 +76,6 @@ namespace g3
                 } catch (InvalidOperationException e) {
                     return Publish(kernel, vertices, false, e.Message, runner);
                 }
-                cancellationToken.ThrowIfCancellationRequested();
                 return Publish(kernel, vertices, area, null, runner);
             }
         }
@@ -181,7 +180,7 @@ namespace g3
             for (int b = 0; b < blocks; ++b) {
                 int bad = firstBad[b];
                 if (bad < int.MaxValue) {
-                    var p = points[bad];
+                    var p = arr != null ? arr[bad] : list[bad];
                     CheckCoordinate(p.x, p.y, "points[" + bad + "]");
                 }
             }

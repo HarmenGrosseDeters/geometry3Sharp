@@ -330,7 +330,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static void MsdSortUlong(ulong[] a, ulong[] b, int lo, int hi, int maxTopBit, bool srcIsA, int depth, int[] countBuf, int[] offsetBuf)
+        internal static void MsdSortUlong(ulong[] a, ulong[] b, int lo, int hi, int maxTopBit, bool srcIsA, int depth, int[] countBuf, int[] offsetBuf)
         {
             int len = hi - lo;
             ulong[] s = srcIsA ? a : b;
@@ -935,6 +935,7 @@ namespace g3
             FailureVertex = -1;
             LastCanonicalizeUsedSmallTiePath = false;
             int slots = TriangleSlots;
+            int edgeLimit = 3 * slots;
             var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
             int inf = Infinite;
             int smallCap = Math.Min(SmallTieCap, int.MaxValue / 2);
@@ -957,6 +958,7 @@ namespace g3
                     int e = i + k, f = H[e];
                     int ve = k == 0 ? va : k == 1 ? vb : vc;
                     int vn = k == 0 ? vb : k == 1 ? vc : va;
+                    if ((uint)f >= (uint)edgeLimit) { failure = "half-edge " + e + " has no matching twin"; FailureVertex = ve; return -1; }
                     int t2 = (int)((uint)f / 3u);
                     int fBase = 3 * t2;
                     int fRem = f - fBase;
