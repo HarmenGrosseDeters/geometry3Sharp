@@ -261,6 +261,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(once.Count - 2, add.Count);
         }
 
+        // the order of the queue is part of the result: a clipped point's previous neighbour is retested before its next one. On this
+        // irregular 13-point star with an off-centre hub that order decides the last two ears, so the reverse order of the two enqueues
+        // gives another triangulation (and the triangle order, and so the ids, are what everything downstream reads)
+        [Fact]
+        public void KernelEars_OffCentreHub_AddsThePinnedTrianglesInThePinnedOrder()
+        {
+            var g = new Grid();
+            List<int> ring = g.Poly((4, -1), (4, 2), (2, 3), (1, 4), (-1, 3), (-3, 3), (-4, 1), (-3, -1), (-4, -3), (-1, -2), (0, -4),
+                (2, -3), (3, -3));
+            var add = new List<Index3i>();
+            Assert.True(g.Simplify.kernel_ears(g.Group, g[-1, -1], ring, false, add));
+            Assert.Equal(ring.Count - 2, add.Count);
+            string P(int id) { Vector3d q = g.Arr.Approx(id); return $"{q.x},{q.y}"; }
+            string got = string.Join(" ", add.Select(t => $"({P(t.a)} {P(t.b)} {P(t.c)})"));
+            Assert.Equal(
+                "(3,-3 4,-1 4,2) (3,-3 4,2 2,3) (3,-3 2,3 1,4) (3,-3 1,4 -1,3) (3,-3 -1,3 -3,3) (3,-3 -3,3 -4,1) (-3,-1 -4,-3 -1,-2) " +
+                "(-1,-2 0,-4 2,-3) (-1,-2 2,-3 3,-3) (-4,1 -3,-1 -1,-2) (-4,1 -1,-2 3,-3)", got);
+        }
+
         // the run on one fan: the kernel ears, no fallback, the cavity pass, and a result that is the ear clip's up to cocircular ties
         // (no ear test: the kernel ears need none)
         [Fact]

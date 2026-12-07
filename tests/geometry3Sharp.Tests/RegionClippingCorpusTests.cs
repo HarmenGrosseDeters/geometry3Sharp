@@ -46,7 +46,9 @@ namespace geometry3Sharp.Tests
                     if (r.TryGetValue("t_off_ms", out object a)) off += (double)a;
                     if (r.TryGetValue("t_on_ms", out object b)) on += (double)b;
                     if ((string)r["verdict"] == "same" || (string)r["verdict"] == "not compared (not clean)") continue;
-                    if (RoundingSensitive.Contains(family + "|" + seed + "|" + r["op"])) { output.WriteLine($"known: {c} {r["op"]}: {r["verdict"]}"); continue; }
+                    // (a known row passes only as what it is known for: the rounded surfaces differ and the exact ones are the same faces)
+                    if (RoundingSensitive.Contains(family + "|" + seed + "|" + r["op"]) && (string)r["verdict"] == "surface differs"
+                        && r.TryGetValue("exact", out object ex) && (string)ex == "equal") { output.WriteLine($"known: {c} {r["op"]}: {r["verdict"]}, exact equal"); continue; }
                     if (++bad <= 3) report.AppendLine($"{c} {r["op"]}: {r["verdict"]} {(r.ContainsKey("message") ? r["message"] : "")}\n{c.ToCode()}");
                 }
             }
@@ -85,11 +87,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal("failed differently", (string)RegionClippingCompare.Row(meshes, Ops.Union, false, x => x.MaxPieces = 10)["verdict"]);
         }
 
-        [Fact]
-        public void TheExactColumn_OfTheKnownDifference_IsEqual_AndNamesTheScales()
+        [Theory]
+        [InlineData(52)]
+        [InlineData(115)]
+        public void TheExactColumn_OfTheKnownDifference_IsEqual_AndNamesTheScales(int seed)
         {
-            // slab #52: the rounded results differ, the unrounded ones are the same faces; the slab (2^-42) is above the resolution of the coordinates and near the repair's tolerance
-            FuzzCase c = BooleanFuzzCases.Make("slab", 52);
+            // slab #52 and #115 (the known rows of RoundingSensitive): the rounded results differ, the unrounded ones are the same faces; the
+            // slab (2^-42, 2^-44) is above the resolution of the coordinates and near the repair's tolerance
+            FuzzCase c = BooleanFuzzCases.Make("slab", seed);
             var p = RegionClippingCompare.ExactPredicates.First(x => x.Name == "only-second");
             Dictionary<string, object> r = RegionClippingCompare.Row(new List<DMesh3> { c.A, c.B }, Ops.Union, false, null, p.Predicate, p.Name);
             Assert.Equal("surface differs", (string)r["verdict"]);
