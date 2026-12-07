@@ -2070,7 +2070,9 @@ namespace gs
             // (the wrap's input, read only: no collapse creates a triangle that touches it)
             DMeshAABBTree3 clearTree = keepClearOf != null ? new DMeshAABBTree3(keepClearOf, true) : null;
             Action<Reducer> configure = wrap_reducer(clearTree, cancelF, minQuality, qualityAgainstWorst);
-            DMesh3 m = reduce(mesh, quadricDistance, slabs, maxThreads, configure, cancelF, phases, "");
+            PartitionedReduction.Round0Snapshot round0, round1;
+            DMesh3 m = reduce(mesh, quadricDistance, slabs, maxThreads, configure, cancelF, phases, "",
+                retryWithDeviation && slabs > 0, out round0, out round1);
             lap(phases, "reduce", timer);
             if (cancelF() || NotCleanReason(m, checkSelfIntersections) != "")
                 return null;
@@ -2083,6 +2085,24 @@ namespace gs
             lap(phases, "certify", timer);
             if (within || !retryWithDeviation || cancelF())
                 return within ? m : null;
+
+            // Localized per-slab retry (#2226 B2): find which Round-0 slabs contain triangles exceeding maxDistance so
+            // we only re-reduce failing slabs (with seam padding) rather than the entire mesh. Final certification
+            // remains global over the whole result, and any uncovered or unclean case falls back to full-mesh retry.
+            bool[] badSlabs = null;
+            int badCount = 0;
+            AxisAlignedBox3d badBox = AxisAlignedBox3d.Empty;
+            double retryPad = 0;
+            if (round0 != null) {
+                retryPad = Math.Max(4.0 * round0.Gap, 4.0 * maxDistance);
+                badSlabs = find_violating_slabs(m, rawCompact, rawTree, maxDistance, round0.Axis, round0.Cut, retryPad, maxThreads, cancelF, out badCount, out badBox);
+                lap(phases, "retry/find_bad", timer);
+                if (phases != null)
+                    phases["retry/slabs"] = badCount;
+                if (cancelF())
+                    return null;
+            }
+
             // Not certified: the quadric error bounds the distance of each vertex to the planes it absorbed, not of the
             // triangles to the mesh (on the Thingi10K 800 sample 5 of 800 wraps, 1.2 to 10.7 times maxDistance, at a fold of
             // the wrap and elsewhere; issue 747). First once more with Reducer.SampleDeviation (the new triangles' centroids
@@ -2090,15 +2110,45 @@ namespace gs
             // collapse, about 1.3 times the plain reduction; it certified all 5), then certified again as a whole
             if (retrySampled) {
                 Action<Reducer> sampled = (r) => { configure(r); r.SampleDeviation = RetrySampleFraction * maxDistance; r.SampleReference = rawTree; };
-                m = reduce(mesh, quadricDistance, slabs, maxThreads, sampled, cancelF, phases, "retry/");
+                DMesh3 retryMesh = null;
+                bool triedLocalized = false;
+                if (round0 != null && badSlabs != null && badCount > 0 && badCount < round0.Boxes.Length) {
+                    triedLocalized = true;
+                    retryMesh = retry_slabs(round0, round1, badSlabs, badBox, retryPad, slabs, maxThreads, sampled, configure, cancelF, phases, "retry/", pinCleanInLastPass: false);
+                }
+                if (retryMesh == null && !cancelF())
+                    retryMesh = reduce(mesh, quadricDistance, slabs, maxThreads, sampled, cancelF, phases, "retry/", false, out _, out _);
                 lap(phases, "retry", timer);
                 if (cancelF())
                     return null;
-                if (NotCleanReason(m, checkSelfIntersections) == "") {
-                    within = certified_within(m, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
+                if (retryMesh != null && NotCleanReason(retryMesh, checkSelfIntersections) == "") {
+                    within = certified_within(retryMesh, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
                     lap(phases, "retry/certify", timer);
                     if (within || cancelF())
-                        return within ? m : null;
+                        return within ? retryMesh : null;
+                    // Localized retrySampled succeeded cleanly but still failed global certification: union any newly
+                    // violating slabs and bad box into badSlabs/badBox before proceeding to retry2.
+                    if (triedLocalized && round0 != null) {
+                        int newBadCount;
+                        AxisAlignedBox3d newBadBox;
+                        bool[] newBad = find_violating_slabs(retryMesh, rawCompact, rawTree, maxDistance, round0.Axis, round0.Cut, retryPad, maxThreads, cancelF, out newBadCount, out newBadBox);
+                        if (cancelF())
+                            return null;
+                        if (newBad == null || newBadCount == 0) {
+                            badSlabs = null;
+                            badCount = 0;
+                        } else {
+                            badCount = 0;
+                            for (int k = 0; k < badSlabs.Length; ++k) {
+                                badSlabs[k] |= newBad[k];
+                                if (badSlabs[k]) badCount++;
+                            }
+                            if (newBadBox.Min.x <= newBadBox.Max.x) badBox.Contain(newBadBox);
+                        }
+                    }
+                } else if (triedLocalized) {
+                    badSlabs = null;
+                    badCount = 0;
                 }
             }
             // Still not: with Reducer.MaxDeviation, which certifies every collapse against the mesh (10 to 30 times slower,
@@ -2106,7 +2156,21 @@ namespace gs
             // prove a distance right at maxDistance)
             // (PartitionedReduction measures every slab and its last pass from the mesh given)
             Action<Reducer> bounded = (r) => { configure(r); r.MaxDeviation = RetryDeviationFraction * maxDistance; r.SetDeviationReference(rawTree); };
-            m = reduce(mesh, quadricDistance, slabs, maxThreads, bounded, cancelF, phases, "retry2/");
+            if (round0 != null && badSlabs != null && badCount > 0 && badCount < round0.Boxes.Length) {
+                if (phases != null)
+                    phases["retry2/slabs"] = badCount;
+                DMesh3 loc2 = retry_slabs(round0, round1, badSlabs, badBox, retryPad, slabs, maxThreads, bounded, configure, cancelF, phases, "retry2/", pinCleanInLastPass: true);
+                lap(phases, "retry2", timer);
+                if (cancelF())
+                    return null;
+                if (loc2 != null && NotCleanReason(loc2, checkSelfIntersections) == "") {
+                    within = certified_within(loc2, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
+                    lap(phases, "retry2/certify", timer);
+                    if (within || cancelF())
+                        return within ? loc2 : null;
+                }
+            }
+            m = reduce(mesh, quadricDistance, slabs, maxThreads, bounded, cancelF, phases, "retry2/", false, out _, out _);
             lap(phases, "retry2", timer);
             if (cancelF() || NotCleanReason(m, checkSelfIntersections) != "")
                 return null;
@@ -2151,12 +2215,20 @@ namespace gs
 
         // a copy of mesh reduced to the quadric error quadricDistance^2 (PartitionedReduction on slabs, or one Reducer)
         static DMesh3 reduce(DMesh3 mesh, double quadricDistance, int slabs, int maxThreads, Action<Reducer> configure, Func<bool> cancelF,
-            Dictionary<string, long> phases, string prefix)
+            Dictionary<string, long> phases, string prefix, bool captureRound0,
+            out PartitionedReduction.Round0Snapshot round0, out PartitionedReduction.Round0Snapshot round1)
         {
+            round0 = null;
+            round1 = null;
             DMesh3 m = new DMesh3(mesh);
             if (slabs > 0) {
-                var partitioned = new PartitionedReduction() { Slabs = slabs, MaxThreads = maxThreads, Configure = configure, CancelF = cancelF };
+                var partitioned = new PartitionedReduction() {
+                    Slabs = slabs, MaxThreads = maxThreads, Configure = configure, CancelF = cancelF,
+                    CaptureRound0 = captureRound0
+                };
                 m = partitioned.Reduce(m, quadricDistance * quadricDistance);
+                round0 = partitioned.Round0;
+                round1 = partitioned.Round1;
                 // (benchmarks: the parts of the reduction; the rounds run the slabs in parallel, setup and the last pass are serial)
                 if (phases != null) {
                     phases[prefix + "reduce/setup"] = partitioned.SetupMs;
@@ -2170,6 +2242,189 @@ namespace gs
                 m = new DMesh3(m, true);
             }
             return m;
+        }
+
+        // localized per-slab retry using the Round-0/Round-1 snapshots of pass 1 (#2226 B2)
+        static DMesh3 retry_slabs(PartitionedReduction.Round0Snapshot snap, PartitionedReduction.Round0Snapshot snap1,
+            bool[] badSlabs, AxisAlignedBox3d badBox, double pad, int slabs, int maxThreads,
+            Action<Reducer> retryConfigure, Action<Reducer> cleanConfigure, Func<bool> cancelF,
+            Dictionary<string, long> phases, string prefix, bool pinCleanInLastPass)
+        {
+            var partitioned = new PartitionedReduction() {
+                Slabs = slabs, MaxThreads = maxThreads, CancelF = cancelF
+            };
+            DMesh3 m = partitioned.RetrySlabs(snap, snap1, badSlabs, badBox, pad, retryConfigure, cleanConfigure, pinCleanInLastPass);
+            if (m != null && phases != null) {
+                phases[prefix + "reduce/setup"] = partitioned.SetupMs;
+                phases[prefix + "reduce/rounds"] = partitioned.RegionMs;
+                phases[prefix + "reduce/last"] = partitioned.LastMs;
+            }
+            return m;
+        }
+
+        // Conservative, deterministic identification of which Round-0 slabs contain triangles of m that exceed (or cannot be
+        // quickly bounded within) maxDistance of rawCompact (#2226 B2). Returns null outside the plain floating-point range
+        // or on cancel (caller falls back to full-mesh retry). Independent of thread count.
+        static bool[] find_violating_slabs(DMesh3 m, DMesh3 rawCompact, DMeshAABBTree3 rawTree, double maxDistance,
+            int axis, double[] cut, double pad, int maxThreads, Func<bool> cancelF, out int badCount, out AxisAlignedBox3d badBox)
+        {
+            badCount = 0;
+            badBox = AxisAlignedBox3d.Empty;
+            int K = cut.Length - 1;
+            if (K <= 1 || !(maxDistance > 0) || !MathUtil.IsFinite(maxDistance) || m.TriangleCount == 0 || rawCompact.TriangleCount == 0)
+                return null;
+            // Same plain-range guard as MeshHausdorffDistance (extents in [2^-32, 2^65), coordinates within 2^24 * extent):
+            // outside that range, fall back to full-mesh retry so MeshHausdorffDistance handles scaling/shifting.
+            AxisAlignedBox3d combined = m.CachedBounds;
+            combined.Contain(rawCompact.CachedBounds);
+            if (!combined.Min.IsFinite || !combined.Max.IsFinite)
+                return null;
+            double maxSpan = 0;
+            for (int d = 0; d < 3; ++d) {
+                double span = combined.Max[d] - combined.Min[d];
+                if (!MathUtil.IsFinite(span)) return null;
+                if (span > maxSpan) maxSpan = span;
+            }
+            if (!(maxSpan >= Math.Pow(2, -32) && maxSpan < Math.Pow(2, 65)))
+                return null;
+            double maxCoord = Math.Max(
+                Math.Max(Math.Abs(combined.Min.x), Math.Abs(combined.Max.x)),
+                Math.Max(Math.Max(Math.Abs(combined.Min.y), Math.Abs(combined.Max.y)),
+                         Math.Max(Math.Abs(combined.Min.z), Math.Abs(combined.Max.z))));
+            if (!(maxCoord <= maxSpan * Math.Pow(2, 24)))
+                return null;
+
+            int NV = m.MaxVertexID;
+            double[] vd = new double[NV];
+            int[] vt = new int[NV];
+            bool serial = maxThreads == 1 || gParallel.SerialOnThisThread;
+            bool needExactPointDist = maxDistance < 1e-6 * maxSpan;
+            double nearLimitSqr = 0.81 * maxDistance * maxDistance;
+
+            Action<int> evalVertex = (v) => {
+                if (!m.IsVertex(v)) return;
+                Vector3d p = m.GetVertex(v);
+                double d2;
+                int tid = rawTree.FindNearestTriangle(p, out d2, maxDistance);
+                vt[v] = tid;
+                if (tid < 0) vd[v] = double.MaxValue;
+                else if (needExactPointDist || d2 > nearLimitSqr) vd[v] = point_triangle_distance(rawCompact, tid, p);
+                else vd[v] = Math.Sqrt(d2);
+            };
+            if (serial) {
+                for (int v = 0; v < NV; ++v) evalVertex(v);
+            } else {
+                var opt = new System.Threading.Tasks.ParallelOptions();
+                if (maxThreads > 0) opt.MaxDegreeOfParallelism = maxThreads;
+                System.Threading.Tasks.Parallel.For(0, NV, opt, evalVertex);
+            }
+            if (cancelF())
+                return null;
+
+            int NT = m.MaxTriangleID;
+            bool[] badTri = new bool[NT];
+            var bounds = new TriangleDeviationBounds(rawCompact) {
+                PatchBound = true,
+                PatchTouchingEdges = true,
+                PatchMinTargetSize = 1.0,
+                PointDistance = needExactPointDist
+            };
+            const int MaxLocalPieces = 64;
+
+            Action<int> evalTri = (t) => {
+                if (!m.IsTriangle(t)) return;
+                Index3i tv = m.GetTriangle(t);
+                double d0 = vd[tv.a], d1 = vd[tv.b], d2 = vd[tv.c];
+                if (!(d0 <= maxDistance && d1 <= maxDistance && d2 <= maxDistance)) {
+                    badTri[t] = true;
+                    return;
+                }
+                int n0 = vt[tv.a], n1 = vt[tv.b], n2 = vt[tv.c];
+                if (n0 == n1 && n1 == n2)
+                    return;
+                Vector3d p0 = m.GetVertex(tv.a), p1 = m.GetVertex(tv.b), p2 = m.GetVertex(tv.c);
+                // Zero-allocation fast upper bound check (triangle inequality + covering radius) before full UpperBound
+                double e01 = p0.Distance(p1), e12 = p1.Distance(p2), e20 = p2.Distance(p0);
+                double u1 = Math.Min(d0 + Math.Max(e01, e20), Math.Min(d1 + Math.Max(e01, e12), d2 + Math.Max(e12, e20)));
+                if (u1 <= maxDistance)
+                    return;
+                double dmax = Math.Max(d0, Math.Max(d1, d2));
+                if (dmax + TriangleDeviationBounds.covering_radius(e01, e12, e20) <= maxDistance)
+                    return;
+                if (bounds.UpperBound(p0, p1, p2, d0, d1, d2, n0, n1, n2, maxDistance) <= maxDistance)
+                    return;
+                // Triangle not certified at root: locally 1-to-4 subdivide up to MaxLocalPieces; conservatively mark bad if unresolved.
+                var stack = new Stack<(Vector3d p0, Vector3d p1, Vector3d p2, double d0, double d1, double d2, int n0, int n1, int n2)>();
+                stack.Push((p0, p1, p2, d0, d1, d2, n0, n1, n2));
+                int pieces = 0;
+                while (stack.Count > 0) {
+                    if (pieces >= MaxLocalPieces) {
+                        badTri[t] = true;
+                        return;
+                    }
+                    pieces++;
+                    var cur = stack.Pop();
+                    Vector3d m01 = 0.5 * (cur.p0 + cur.p1), m12 = 0.5 * (cur.p1 + cur.p2), m20 = 0.5 * (cur.p2 + cur.p0);
+                    double md2;
+                    int n01 = rawTree.FindNearestTriangle(m01, out md2, maxDistance);
+                    double d01 = (n01 < 0) ? double.MaxValue : ((needExactPointDist || md2 > nearLimitSqr) ? point_triangle_distance(rawCompact, n01, m01) : Math.Sqrt(md2));
+                    if (!(d01 <= maxDistance)) { badTri[t] = true; return; }
+                    int n12 = rawTree.FindNearestTriangle(m12, out md2, maxDistance);
+                    double d12 = (n12 < 0) ? double.MaxValue : ((needExactPointDist || md2 > nearLimitSqr) ? point_triangle_distance(rawCompact, n12, m12) : Math.Sqrt(md2));
+                    if (!(d12 <= maxDistance)) { badTri[t] = true; return; }
+                    int n20 = rawTree.FindNearestTriangle(m20, out md2, maxDistance);
+                    double d20 = (n20 < 0) ? double.MaxValue : ((needExactPointDist || md2 > nearLimitSqr) ? point_triangle_distance(rawCompact, n20, m20) : Math.Sqrt(md2));
+                    if (!(d20 <= maxDistance)) { badTri[t] = true; return; }
+
+                    if (!(bounds.UpperBound(cur.p0, m01, m20, cur.d0, d01, d20, cur.n0, n01, n20, maxDistance) <= maxDistance))
+                        stack.Push((cur.p0, m01, m20, cur.d0, d01, d20, cur.n0, n01, n20));
+                    if (!(bounds.UpperBound(m01, cur.p1, m12, d01, cur.d1, d12, n01, cur.n1, n12, maxDistance) <= maxDistance))
+                        stack.Push((m01, cur.p1, m12, d01, cur.d1, d12, n01, cur.n1, n12));
+                    if (!(bounds.UpperBound(m20, m12, cur.p2, d20, d12, cur.d2, n20, n12, cur.n2, maxDistance) <= maxDistance))
+                        stack.Push((m20, m12, cur.p2, d20, d12, cur.d2, n20, n12, cur.n2));
+                    if (!(bounds.UpperBound(m01, m12, m20, d01, d12, d20, n01, n12, n20, maxDistance) <= maxDistance))
+                        stack.Push((m01, m12, m20, d01, d12, d20, n01, n12, n20));
+                }
+            };
+            if (serial) {
+                for (int t = 0; t < NT; ++t) evalTri(t);
+            } else {
+                var opt = new System.Threading.Tasks.ParallelOptions();
+                if (maxThreads > 0) opt.MaxDegreeOfParallelism = maxThreads;
+                System.Threading.Tasks.Parallel.For(0, NT, opt, evalTri);
+            }
+            if (cancelF())
+                return null;
+
+            bool[] badSlabs = new bool[K];
+            for (int t = 0; t < NT; ++t) {
+                if (!badTri[t]) continue;
+                Index3i tv = m.GetTriangle(t);
+                Vector3d v0 = m.GetVertex(tv.a), v1 = m.GetVertex(tv.b), v2 = m.GetVertex(tv.c);
+                badBox.Contain(v0); badBox.Contain(v1); badBox.Contain(v2);
+                double c0 = v0[axis], c1 = v1[axis], c2 = v2[axis];
+                double tmin = Math.Min(c0, Math.Min(c1, c2));
+                double tmax = Math.Max(c0, Math.Max(c1, c2));
+                for (int k = 0; k < K; ++k) {
+                    if (badSlabs[k]) continue;
+                    double sLo = (k == 0) ? double.NegativeInfinity : cut[k] - pad;
+                    double sHi = (k == K - 1) ? double.PositiveInfinity : cut[k + 1] + pad;
+                    if (tmax >= sLo && tmin <= sHi)
+                        badSlabs[k] = true;
+                }
+            }
+            for (int k = 0; k < K; ++k)
+                if (badSlabs[k]) badCount++;
+            return badSlabs;
+        }
+
+        static double point_triangle_distance(DMesh3 target, int tid, Vector3d p)
+        {
+            Index3i tv = target.GetTriangle(tid);
+            Triangle3d tri = new Triangle3d(target.GetVertex(tv.a), target.GetVertex(tv.b), target.GetVertex(tv.c));
+            Vector3d closest, bary;
+            DistPoint3Triangle3.DistanceSqr(ref p, ref tri, out closest, out bary);
+            return p.Distance(closest);
         }
 
         // the smallest and largest triangle angle (degrees) and the share of triangles with an angle above 170 degrees
