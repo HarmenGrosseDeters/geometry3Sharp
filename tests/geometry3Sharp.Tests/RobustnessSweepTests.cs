@@ -325,7 +325,6 @@ namespace geometry3Sharp.Tests
             { "MeshAssembly.Decompose|audit: one closed solid keeps its face groups", "R45" },
             { "GraphCells2d.ContainedCells|audit: cells of 2^-24", "R46" },
             { "ContMinBox2|audit: points at scale 2^-56", "R47" },
-            { "InPlaceIterativeCurveSmooth|audit: Alpha NaN", "R51" },
             { "QuadraticFit2.FitCircle2|audit: collinear points", "R52" },
             { "LaplacianMeshDeformer.SolveAndUpdateMesh|audit: constraint on a deleted vertex", "R53" },
             { "MeshFaceSelection.ExpandToFaceNeighbours|audit: filter on an open boundary", "R54" },
