@@ -268,6 +268,31 @@ namespace geometry3Sharp.Tests
                 new ExactInterval(6.0 * smallV, double.PositiveInfinity), unitArea, 0, true, cellMaxAbs));
             Assert.Equal(0, ExactMeshPartition.TryDecideCellAbsorbableByInterval(
                 new ExactInterval(double.NaN, double.NaN), unitArea, 0, true, cellMaxAbs));
+
+            // 11. Pin near-threshold implication directly against master IsCellThicknessAbsorbable(enclose_rational(V)):
+            // for 6*V = 6*thresh*(1 + k*2^-52), every decisive filter verdict (!= 0) must equal master's exact verdict.
+            // thresh = 2^-50, so V = (2^52 + k) / 2^102 and 6*V = 6*(2^52 + k) / 2^102.
+            BigInteger baseNum = BigInteger.One << 52;
+            BigInteger den102 = BigInteger.One << 102;
+            int sawDecidedPos = 0, sawDecidedNeg = 0, sawUndecided = 0;
+            for (int k = -8; k <= 8; ++k) {
+                BigInteger v6Num = 6 * (baseNum + k);
+                ExactInterval v6Iv = ExactMeshPartition.enclose_rational(v6Num, den102, 0);
+                ExactInterval masterVolIv = ExactMeshPartition.enclose_rational(v6Num, 6 * den102, 0);
+                bool masterAbs = ExactMeshPartition.IsCellThicknessAbsorbable(1, masterVolIv, unitArea, cellMaxAbs);
+                int verdict = ExactMeshPartition.TryDecideCellAbsorbableByInterval(v6Iv, unitArea, 0, true, cellMaxAbs);
+                if (verdict > 0) {
+                    Assert.True(masterAbs, $"k={k}: filter returned +1 but master IsCellThicknessAbsorbable returned false");
+                    sawDecidedPos++;
+                } else if (verdict < 0) {
+                    Assert.False(masterAbs, $"k={k}: filter returned -1 but master IsCellThicknessAbsorbable returned true");
+                    sawDecidedNeg++;
+                } else {
+                    sawUndecided++;
+                }
+            }
+            Assert.True(sawDecidedPos > 0 && sawDecidedNeg > 0 && sawUndecided > 0,
+                $"expected pos/neg/undecided across threshold sweep, got +{sawDecidedPos}/-{sawDecidedNeg}/0:{sawUndecided}");
         }
 
         [Fact]

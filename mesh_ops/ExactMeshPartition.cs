@@ -1219,9 +1219,22 @@ namespace g3
         }
 
         // Sound ExactInterval filter for IsCellThicknessAbsorbable (#2153 item 3, Lever 1):
-        // Returns +1 if provably absorbable (V > 0, areaIv.Lo > 0, and Hi(2*|V|/A) <= 4*ulp(cellMaxAbs)),
-        // -1 if provably NOT absorbable (areaIv.Lo <= 0, V <= 0, or Lo(2*V/A) > 4*ulp(cellMaxAbs)),
-        // or 0 if straddling / undecided (or clamped/non-finite shift) — caller must fall back to exact rational sum.
+        // Returns +1 if provably absorbable (master IsCellThicknessAbsorbable on enclose_rational(V) is true),
+        // -1 if provably NOT absorbable (master predicate is false), or 0 if undecided (caller falls back to exact sum).
+        //
+        // Bit-identity proof for +1 (depends on: (a) ExactPoint3.ToDouble / ToDoubleRounded is correctly rounded,
+        // and (b) ExactInterval.Up is monotone):
+        //   Let x = round(V) = ExactPoint3.ToDouble(v6Num, 6*v6Den, vShiftExact), so master absVHi = Up(x).
+        //   In Pass 1, v6Iv.Hi >= 6*V_shifted, so q = fl(v6Iv.Hi / 6) >= round(V_shifted) by monotonicity of
+        //   round-to-nearest; (v6Iv / 6).Hi = Up(q). With shiftsUnclamped and volIv.Lo > 0:
+        //   - Normal range: scale_iv multiplies Up(q) by exact 2^vShift, so filter volIv.Hi = Up(q) * 2^vShift
+        //     = Up(q * 2^vShift) >= Up(x) = master absVHi by monotonicity of Up.
+        //   - Subnormal scale_iv: if ScaleB(Up(q), vShift) roundtrips exactly, q * 2^vShift lies on the same grid
+        //     and Up(q) * 2^vShift > q * 2^vShift >= x, hence >= succ(x) = Up(x); otherwise scale_iv applies Up.
+        //   Applying the same monotone 2* and / areaIv on the identical areaIv yields filter thickIv.Hi >= master thickIv.Hi,
+        //   so thickIv.Hi <= thresh => master IsCellThicknessAbsorbable == true.
+        // For -1: areaIv.Lo <= 0 matches master on identical areaIv; v6Iv.Hi <= 0 => volSign <= 0 => master false;
+        //   thickIv.Lo > thresh => master thickIv.Hi >= 2*V/A >= thickIv.Lo > thresh => master false.
         internal static int TryDecideCellAbsorbableByInterval(
             ExactInterval v6Iv, ExactInterval areaIv, int vShift, bool shiftsUnclamped, double cellMaxAbs)
         {
@@ -1263,7 +1276,7 @@ namespace g3
         internal static bool EvaluateCellVolumeAndArea(ExactMeshArrangement arr, List<Index3i> outwardTris,
             double cellMaxAbs, bool forceExact, out bool decidedByInterval)
         {
-            decidedByInterval = !forceExact;
+            decidedByInterval = false;
             if (outwardTris.Count == 0)
                 return false;
 
@@ -1339,12 +1352,13 @@ namespace g3
             if (!forceExact) {
                 int verdict = TryDecideCellAbsorbableByInterval(
                     v6Iv, areaIv, clamp_exp(vShiftRaw), shiftsUnclamped, cellMaxAbs);
-                if (verdict != 0)
+                if (verdict != 0) {
+                    decidedByInterval = true;
                     return verdict > 0;
+                }
             }
 
             // Pass 2 (fallback): exact balanced pairwise ExactRational.Sum for 6*V (zero cancellation error).
-            decidedByInterval = false;
             var terms = new List<ExactRational>(outwardTris.Count);
             for (int k = 0; k < outwardTris.Count; ++k) {
                 Index3i t = outwardTris[k];
