@@ -29,7 +29,8 @@ namespace gs
     /// Closed inputs with overlapping or nested same-orientation shells (winding &gt;= 2) are resolved once via exact
     /// self-union before offsetting; negative-winding (inside-out) regions are refused with <see cref="OffsetStatus.InsideOut"/>.
     /// Uncancelled degenerate/sliver triangles are refused with <see cref="OffsetStatus.InvalidInput"/> across all modes.
-    /// Scale invariance: the input is processed in a power-of-two normalized frame centered on the triangle bounding box,
+    /// Scale invariance: the input is processed in a power-of-two normalized frame centered per-axis on the triangle
+    /// bounding box midpoint only where subtracting it is IEEE-exact for every used vertex (unshifted on other axes, #2214),
     /// so 2^k scalings of the mesh and Distance produce 2^k times the result bit for bit.
     /// Output verification: when <see cref="SafeRounding"/> is true, the boolean runs with strict rounding tied to Distance
     /// (`min(1e-5, 0.05 * Distance / diag)`), every result vertex distance to the input is verified within
@@ -2952,10 +2953,30 @@ namespace gs
                 }
             }
 
-            // (#2213) Keep rawEdgePlanes' positive overlap margin min(0.02, 0.25 * lenNorm) even when !hasBackStop:
-            // the vertex Voronoi/normal cone lies in {dir . p <= 0}, so zeroing rhs to 0.0 puts the corner's side
-            // faces coplanar with the adjacent edge-wedge end-caps (computed in work coordinates), opening a 1-ulp
-            // air crack in ExactMeshBoolean that dips down to the input surface (< 0.9 * d).
+            // (#2213) Keep rawEdgePlanes' overlap margin min(0.02, 0.25 * lenNorm) on !hasBackStop corners as well.
+            // History: 0be3b183 (PR #1763, Round 2) added the -nAvg back-stop for shallow-dome backward spikes
+            // (ShallowOpenDome, where hasBackStop is true) and defensively zeroed overlap when !hasBackStop (later
+            // refactored in cd9087df, constant tightened 0.05 -> 0.02 in 2e0b3e2e).
+            // Bound & safety:
+            //   1. Voronoi cone: any x = v + d*p with dir_e . p > 0 along incident edge e = (v, w) is strictly closer
+            //      to an interior point of e than to v, so v's Voronoi cone lies in cap_e {dir_e . p <= 0}.
+            //   2. Adjacent coverage in the overlap slab 0 <= dir_e . (x - v) <= min(0.02*d, 0.25*|e|): every point
+            //      of C(v) satisfies n_a.(x - v) <= d and n_b.(x - v) <= d (plus e's bevel plane when convex).
+            //      - Side-convex e: the edge wedge W(e) covers the outward sector {n_a.(x-v) >= 0 or n_b.(x-v) >= 0};
+            //        the complement lies on the non-offset side of M (absorbed by M union combined in Outward,
+            //        discarded by M \ combined in Inward).
+            //      - Side-reflex e (no wedge): in the plane perpendicular to e, the reflex valley {n_a.r >= 0, n_b.r >= 0}
+            //        is Cone(u_a, u_b); any nonzero r = alpha*u_a + beta*u_b (alpha, beta >= 0) has r.u_a > 0 or r.u_b > 0,
+            //        so with 0 <= n_k.r <= d it projects into face prism Q(f_a) or Q(f_b). Outside the valley lies on the
+            //        non-offset side of M.
+            //   3. Why positive overlap seals instead of moving the seam: at rhs = 0, C(v)'s side face and W(e)'s end-cap
+            //      (or Q(f)'s wall) are nominally coplanar in different frames, opening a ~1-ulp winding-0 air crack;
+            //      with rhs > max(clipEps, c * ulp(|vPos|) / dWork) (0.02 clears the ~4.4e-4 floor at d = 1e-12*extent
+            //      while capping reach at 0.25*|e|), C(v)'s shifted boundary lies strictly inside W(e) union Q(f)
+            //      (winding >= 1) and is discarded as internal by the union.
+            //   4. No backward spike when !hasBackStop: the dual cone {u : n_i.u > 0 for all i} is empty (to 1e-9),
+            //      so no direction points strictly behind all incident faces; Step 5 rejects vertices at boundLimit
+            //      and Step 6 clamps |p| <= MiterLimit.
             var edgePlanes = rawEdgePlanes;
 
             if (extraPlanes != null) {

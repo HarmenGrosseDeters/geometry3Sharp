@@ -183,5 +183,130 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Compute(), $"{op.Status}: {op.Error}");
             AssertCleanOutwardResult(torus, op, d, ml, "torus large d=0.25");
         }
+
+        /// <summary>
+        /// Closed, 2-manifold 9-vertex / 14-triangle cone over a non-convex U-channel base in x = -1 with apex
+        /// v = (0, 0, 0). Because the base U-channel wraps around (0, 0) in YZ, the 8 face normals at v span
+        /// strictly more than any open hemisphere (max_u min_i (u . n_i) ≈ -0.182 < 0 => !hasBackStop in every
+        /// rotation), while all 8 incident edges have x = -1 < 0 so v has a non-empty Voronoi cell and corner
+        /// polyhedron (with both convex and reflex incident edges). Shortest incident edge length is
+        /// sqrt(1 + 0.4^2 + 0.6^2) ≈ 1.232883.
+        /// </summary>
+        static DMesh3 MakeProceduralSaddleUChannelCone()
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(0.0, 0.0, 0.0)); // 0: saddle apex (!hasBackStop)
+            var polyYZ = new (double y, double z)[] {
+                (-1.0, -1.2), // 1: outer bottom-left
+                ( 1.0, -1.2), // 2: outer bottom-right
+                ( 1.0,  0.8), // 3: outer top-right
+                ( 0.4,  0.8), // 4: inner top-right
+                ( 0.4, -0.6), // 5: inner bottom-right (reflex)
+                (-0.4, -0.6), // 6: inner bottom-left (reflex)
+                (-0.4,  0.8), // 7: inner top-left
+                (-1.0,  0.8), // 8: outer top-left
+            };
+            foreach (var (y, z) in polyYZ)
+                m.AppendVertex(new Vector3d(-1.0, y, z));
+
+            for (int i = 0; i < 8; ++i)
+                m.AppendTriangle(0, 1 + i, 1 + (i + 1) % 8);
+
+            // Flat base in x = -1 facing -X:
+            m.AppendTriangle(1, 8, 6);
+            m.AppendTriangle(6, 8, 7);
+            m.AppendTriangle(1, 6, 5);
+            m.AppendTriangle(1, 5, 2);
+            m.AppendTriangle(2, 5, 4);
+            m.AppendTriangle(2, 4, 3);
+            return m;
+        }
+
+        [Fact]
+        public void ProceduralSaddleVertex_BelowAndAboveShortestEdge_SucceedsCleanly()
+        {
+            DMesh3 cone = MakeProceduralSaddleUChannelCone();
+            Assert.True(cone.IsClosed());
+            Assert.True(cone.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cone, checkSelfIntersections: true));
+
+            // Confirm apex 0 has shortest incident edge ≈ 1.2329 and umbrella normals spanning > a hemisphere (!hasBackStop).
+            double minEdge = double.PositiveInfinity;
+            foreach (int eid in cone.VtxEdgesItr(0)) {
+                Index2i ev = cone.GetEdgeV(eid);
+                minEdge = Math.Min(minEdge, cone.GetVertex(ev.a).Distance(cone.GetVertex(ev.b)));
+            }
+            Assert.InRange(minEdge, 1.23, 1.24);
+
+            var apexNormals = new List<Vector3d>();
+            foreach (int tid in cone.VtxTrianglesItr(0))
+                apexNormals.Add(cone.GetTriNormal(tid));
+            // Any positive-hemisphere axis u must satisfy u.n_i > 0 for all i; verify no octant/grid direction does.
+            double bestMinDot = double.NegativeInfinity;
+            for (int ix = -4; ix <= 4; ++ix)
+                for (int iy = -4; iy <= 4; ++iy)
+                    for (int iz = -4; iz <= 4; ++iz) {
+                        if (ix == 0 && iy == 0 && iz == 0) continue;
+                        Vector3d u = new Vector3d(ix, iy, iz).Normalized;
+                        double minDot = double.PositiveInfinity;
+                        foreach (var n in apexNormals) minDot = Math.Min(minDot, u.Dot(n));
+                        if (minDot > bestMinDot) bestMinDot = minDot;
+                    }
+            Assert.True(bestMinDot < -0.1, $"expected !hasBackStop umbrella (bestMinDot < -0.1), got {bestMinDot:F4}");
+
+            // Test Outward at d strictly below minEdge (1e-4, 0.05, 0.5) and strictly above minEdge (1.5, 2.0).
+            foreach (double d in new[] { 1e-4, 0.05, 0.5, 1.5, 2.0 }) {
+                var op = new MeshMiteredOffset { Mesh = new DMesh3(cone), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = 4.0 };
+                Assert.True(op.Compute(), $"d={d}: {op.Status}: {op.Error}");
+                AssertCleanOutwardResult(cone, op, d, 4.0, $"procedural saddle d={d}");
+            }
+
+            // Minimum MiterLimit = 1.0 on the saddle apex.
+            var opMl1 = new MeshMiteredOffset { Mesh = new DMesh3(cone), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.05, MiterLimit = 1.0 };
+            Assert.True(opMl1.Compute(), $"ml=1: {opMl1.Status}: {opMl1.Error}");
+            AssertCleanOutwardResult(cone, opMl1, 0.05, 1.0, "procedural saddle ml=1.0");
+
+            // Exact unrounded check at d = 1e-8 (where ulp(|vPos|) / d ≈ 2.2e-8): kills not only rhs = 0.0
+            // but also tiny positive margins <= 1e-10 that fall below max(clipEps, c * ulp(|vPos|) / dWork).
+            var opSmall = new MeshMiteredOffset {
+                Mesh = new DMesh3(cone),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 1e-8,
+                MiterLimit = 4.0,
+                SafeRounding = false
+            };
+            Assert.True(opSmall.Compute(), $"d=1e-8 SafeRounding=false: {opSmall.Status}: {opSmall.Error}");
+            Assert.NotNull(opSmall.Result);
+            Assert.True(opSmall.Result.IsClosed());
+            Assert.True(Invariance.AllFinite(opSmall.Result));
+        }
+
+        [Theory]
+        [InlineData(0.05)] // strictly below shortest incident edge (~1.2329)
+        [InlineData(1.5)]  // strictly above shortest incident edge (~1.2329)
+        public void ProceduralSaddleVertex_SimilarityAll_ExactPow2AndConsistent(double d)
+        {
+            DMesh3 cone = MakeProceduralSaddleUChannelCone();
+            var refOp = new MeshMiteredOffset { Mesh = new DMesh3(cone), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = 4.0 };
+            Assert.True(refOp.Compute(), $"ref d={d}: {refOp.Status}: {refOp.Error}");
+            AssertCleanOutwardResult(cone, refOp, d, 4.0, $"procedural saddle ref d={d}");
+            double refVol = Invariance.Volume(refOp.Result);
+
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 transformed = Invariance.Transformed(cone, s);
+                double ds = s.ApplyLength(d);
+                var op = new MeshMiteredOffset { Mesh = transformed, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = ds, MiterLimit = 4.0 };
+                Assert.True(op.Compute(), $"d={d} {s.Name}: {op.Status}: {op.Error}");
+                AssertCleanOutwardResult(transformed, op, ds, 4.0, $"procedural saddle d={d} {s.Name}");
+
+                DMesh3 mappedBack = Invariance.MappedBack(op.Result, s);
+                double volBack = Invariance.Volume(mappedBack);
+                Assert.InRange(volBack, refVol * (1.0 - 1e-4), refVol * (1.0 + 1e-4));
+
+                if (s.IsExact && !s.IsRotated && s.Translation == Vector3d.Zero) {
+                    Assert.Equal("", Invariance.Difference(refOp.Result, mappedBack));
+                }
+            }
+        }
     }
 }
