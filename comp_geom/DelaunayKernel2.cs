@@ -154,9 +154,10 @@ namespace g3
         }
 
         /// <summary>
-        /// Linear-time LSB radix implementation of <see cref="InsertionOrder(double[], double[])"/>, element-for-element
+        /// Linear-time radix implementation of <see cref="InsertionOrder(double[], double[])"/>, element-for-element
         /// identical to <see cref="InsertionOrderSmall"/> (internal so tests verify small edge cases directly through the
-        /// radix path). Reuses a single pair of ping-pong buffers across both coordinate rank passes and the final key sort.
+        /// radix path). Uses bit-aligned MSD radix sorting for coordinate ranks and BRIO-bucketed packed-ulong sorting for
+        /// Hilbert keys, reusing a single pair of ping-pong buffers across all three sorts.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         internal static int[] InsertionOrderRadix(double[] x, double[] y)
@@ -168,12 +169,13 @@ namespace g3
             var keysB = new ulong[n];
             var idxA = new int[n];
             var idxB = new int[n];
-            var hist = new int[8 * 256];
+            var countBuf = new int[9 * 256];
+            var offsetBuf = new int[256];
             var gx = new ushort[n];
             var gy = new ushort[n];
-            GridRanksRadix(x, gx, keysA, keysB, idxA, idxB, hist);
-            GridRanksRadix(y, gy, keysA, keysB, idxA, idxB, hist);
-            return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist);
+            GridRanksMsd(x, gx, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+            GridRanksMsd(y, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+            return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
         }
 
         /// <summary>
@@ -197,14 +199,14 @@ namespace g3
                 n = x.Length;
                 keysA = new ulong[n]; keysB = new ulong[n];
                 idxA = new int[n]; idxB = new int[n];
-                hist = new int[8 * 256];
+                hist = new int[9 * 256];
                 gx = new ushort[n]; gy = new ushort[n];
                 int[] byY = GridRanksRadix(y, gy, keysA, keysB, idxA, idxB, hist);
                 Lex = GridRanksRadixFrom(x, byY, gx, keysA, keysB, idxA, idxB, hist);
             }
 
             /// <summary> the insertion order of the points these ranks were computed from (they must be unchanged) </summary>
-            internal int[] InsertionOrder() => InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist);
+            internal int[] InsertionOrder() => InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist, new int[256]);
         }
 
         /// <summary> true when <see cref="RankedPoints"/> applies: the radix path (<see cref="InsertionOrder(double[], double[])"/> takes it too) </summary>
@@ -240,22 +242,214 @@ namespace g3
             var keysB = new ulong[n];
             var idxA = new int[n];
             var idxB = new int[n];
-            var hist = new int[8 * 256];
+            var countBuf = new int[9 * 256];
+            var offsetBuf = new int[256];
             var gx = new ushort[n];
             var gy = new ushort[n];
-            GridRanksRadix(points, true, gx, keysA, keysB, idxA, idxB, hist);
-            GridRanksRadix(points, false, gy, keysA, keysB, idxA, idxB, hist);
-            return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist);
+            GridRanksMsd(points, true, gx, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+            GridRanksMsd(points, false, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+            return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static int TopBit64(ulong x)
+        {
+            int bit = 0;
+            if ((x >> 32) != 0) { x >>= 32; bit += 32; }
+            if ((x >> 16) != 0) { x >>= 16; bit += 16; }
+            if ((x >> 8) != 0) { x >>= 8; bit += 8; }
+            if ((x >> 4) != 0) { x >>= 4; bit += 4; }
+            if ((x >> 2) != 0) { x >>= 2; bit += 2; }
+            if ((x >> 1) != 0) { bit += 1; }
+            return bit;
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static int[] InsertionOrderFromRanks(int n, ushort[] gx, ushort[] gy, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] hist)
+        static void MsdSortKeysIdx(ulong[] kA, int[] iA, ulong[] kB, int[] iB, int lo, int hi, int maxTopBit, bool srcIsA, int depth, int[] countBuf, int[] offsetBuf)
+        {
+            int len = hi - lo;
+            ulong[] sK = srcIsA ? kA : kB;
+            int[] sI = srcIsA ? iA : iB;
+            if (len <= 48) {
+                if (!srcIsA) {
+                    for (int i = lo; i < hi; ++i) { kA[i] = sK[i]; iA[i] = sI[i]; }
+                }
+                for (int i = lo + 1; i < hi; ++i) {
+                    ulong kv = kA[i]; int iv = iA[i];
+                    int j = i - 1;
+                    while (j >= lo && kA[j] > kv) { kA[j + 1] = kA[j]; iA[j + 1] = iA[j]; --j; }
+                    kA[j + 1] = kv; iA[j + 1] = iv;
+                }
+                return;
+            }
+            ulong k0 = sK[lo], diff = 0;
+            for (int i = lo + 1; i < hi; ++i) diff |= (sK[i] ^ k0);
+            if (diff == 0) {
+                if (!srcIsA) { Array.Copy(sK, lo, kA, lo, len); Array.Copy(sI, lo, iA, lo, len); }
+                return;
+            }
+            int topBit = TopBit64(diff);
+            if (topBit > maxTopBit) topBit = maxTopBit;
+            int shift = topBit >= 7 ? topBit - 7 : 0;
+
+            int cBase = depth << 8;
+            Array.Clear(countBuf, cBase, 256);
+            for (int i = lo; i < hi; ++i) ++countBuf[cBase + (int)((sK[i] >> shift) & 0xFF)];
+            int sum = lo;
+            for (int k = 0; k < 256; ++k) { offsetBuf[k] = sum; sum += countBuf[cBase + k]; }
+            ulong[] dK = srcIsA ? kB : kA;
+            int[] dI = srcIsA ? iB : iA;
+            for (int i = lo; i < hi; ++i) {
+                ulong kv = sK[i];
+                int pos = offsetBuf[(int)((kv >> shift) & 0xFF)]++;
+                dK[pos] = kv;
+                dI[pos] = sI[i];
+            }
+            int cur = lo;
+            bool nextSrcIsA = !srcIsA;
+            for (int k = 0; k < 256; ++k) {
+                int c = countBuf[cBase + k];
+                if (c == 1) {
+                    if (!nextSrcIsA) { kA[cur] = dK[cur]; iA[cur] = dI[cur]; }
+                } else if (c > 1) {
+                    if (shift == 0) {
+                        if (!nextSrcIsA) { Array.Copy(dK, cur, kA, cur, c); Array.Copy(dI, cur, iA, cur, c); }
+                    } else {
+                        MsdSortKeysIdx(kA, iA, kB, iB, cur, cur + c, shift - 1, nextSrcIsA, depth + 1, countBuf, offsetBuf);
+                    }
+                }
+                cur += c;
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void MsdSortUlong(ulong[] a, ulong[] b, int lo, int hi, int maxTopBit, bool srcIsA, int depth, int[] countBuf, int[] offsetBuf)
+        {
+            int len = hi - lo;
+            ulong[] s = srcIsA ? a : b;
+            if (len <= 48) {
+                if (!srcIsA) {
+                    for (int i = lo; i < hi; ++i) a[i] = s[i];
+                }
+                for (int i = lo + 1; i < hi; ++i) {
+                    ulong v = a[i];
+                    int j = i - 1;
+                    while (j >= lo && a[j] > v) { a[j + 1] = a[j]; --j; }
+                    a[j + 1] = v;
+                }
+                return;
+            }
+            ulong k0 = s[lo], diff = 0;
+            for (int i = lo + 1; i < hi; ++i) diff |= (s[i] ^ k0);
+            if (diff == 0) {
+                if (!srcIsA) Array.Copy(s, lo, a, lo, len);
+                return;
+            }
+            int topBit = TopBit64(diff);
+            if (topBit > maxTopBit) topBit = maxTopBit;
+            int shift = topBit >= 7 ? topBit - 7 : 0;
+
+            int cBase = depth << 8;
+            Array.Clear(countBuf, cBase, 256);
+            for (int i = lo; i < hi; ++i) ++countBuf[cBase + (int)((s[i] >> shift) & 0xFF)];
+            int sum = lo;
+            for (int k = 0; k < 256; ++k) { offsetBuf[k] = sum; sum += countBuf[cBase + k]; }
+            ulong[] d = srcIsA ? b : a;
+            for (int i = lo; i < hi; ++i) {
+                ulong v = s[i];
+                d[offsetBuf[(int)((v >> shift) & 0xFF)]++] = v;
+            }
+            int cur = lo;
+            bool nextSrcIsA = !srcIsA;
+            for (int k = 0; k < 256; ++k) {
+                int c = countBuf[cBase + k];
+                if (c == 1) {
+                    if (!nextSrcIsA) a[cur] = d[cur];
+                } else if (c > 1) {
+                    if (shift == 0) {
+                        if (!nextSrcIsA) Array.Copy(d, cur, a, cur, c);
+                    } else {
+                        MsdSortUlong(a, b, cur, cur + c, shift - 1, nextSrcIsA, depth + 1, countBuf, offsetBuf);
+                    }
+                }
+                cur += c;
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void GridRanksMsd(Vector2d[] pts, bool useX, ushort[] grid, ulong[] kA, ulong[] kB, int[] iA, int[] iB, int[] countBuf, int[] offsetBuf)
+        {
+            int n = pts.Length;
+            ulong k0 = DoubleToSortableKey(useX ? pts[0].x : pts[0].y), diff = 0;
+            kA[0] = k0;
+            if (useX) {
+                for (int i = 1; i < n; ++i) { ulong k = DoubleToSortableKey(pts[i].x); diff |= (k ^ k0); kA[i] = k; }
+            } else {
+                for (int i = 1; i < n; ++i) { ulong k = DoubleToSortableKey(pts[i].y); diff |= (k ^ k0); kA[i] = k; }
+            }
+            GridRanksMsdFinish(n, diff, grid, kA, kB, iA, iB, countBuf, offsetBuf);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void GridRanksMsd(double[] v, ushort[] grid, ulong[] kA, ulong[] kB, int[] iA, int[] iB, int[] countBuf, int[] offsetBuf)
+        {
+            int n = v.Length;
+            ulong k0 = DoubleToSortableKey(v[0]), diff = 0;
+            kA[0] = k0;
+            for (int i = 1; i < n; ++i) { ulong k = DoubleToSortableKey(v[i]); diff |= (k ^ k0); kA[i] = k; }
+            GridRanksMsdFinish(n, diff, grid, kA, kB, iA, iB, countBuf, offsetBuf);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void GridRanksMsdFinish(int n, ulong diff, ushort[] grid, ulong[] kA, ulong[] kB, int[] iA, int[] iB, int[] countBuf, int[] offsetBuf)
+        {
+            if (diff == 0) { Array.Clear(grid, 0, n); return; }
+            int topBit = TopBit64(diff);
+            int shift = topBit >= 7 ? topBit - 7 : 0;
+            Array.Clear(countBuf, 0, 256);
+            for (int i = 0; i < n; ++i) ++countBuf[(int)((kA[i] >> shift) & 0xFF)];
+            int sum = 0;
+            for (int k = 0; k < 256; ++k) { offsetBuf[k] = sum; sum += countBuf[k]; }
+            for (int i = 0; i < n; ++i) {
+                ulong kv = kA[i];
+                int pos = offsetBuf[(int)((kv >> shift) & 0xFF)]++;
+                kB[pos] = kv;
+                iB[pos] = i;
+            }
+            int cur = 0;
+            for (int k = 0; k < 256; ++k) {
+                int c = countBuf[k];
+                if (c == 1) {
+                    kA[cur] = kB[cur]; iA[cur] = iB[cur];
+                } else if (c > 1) {
+                    if (shift == 0) {
+                        Array.Copy(kB, cur, kA, cur, c);
+                        Array.Copy(iB, cur, iA, cur, c);
+                    } else {
+                        MsdSortKeysIdx(kA, iA, kB, iB, cur, cur + c, shift - 1, false, 1, countBuf, offsetBuf);
+                    }
+                }
+                cur += c;
+            }
+            int first = 0;
+            ulong prev = kA[0];
+            grid[iA[0]] = 0;
+            for (int i = 1; i < n; ++i) {
+                ulong kv = kA[i];
+                if (kv != prev) { first = i; prev = kv; }
+                grid[iA[i]] = (ushort)((long)first * 65536 / n);
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static int[] InsertionOrderFromRanks(int n, ushort[] gx, ushort[] gy, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] countBuf, int[] offsetBuf)
         {
             int levels = 0;
             while ((1 << levels) < n && levels < 30) ++levels;
 
-            // Build the 37-bit BRIO + Hilbert keys and all 5 active byte histograms in one pass.
-            Array.Clear(hist, 0, 5 * 256);
+            // Bucket by BRIO round first (~20 rounds), packing (hilbert << 32) | (uint)i into a single ulong so sorting
+            // breaks equal-Hilbert ties in ascending original index order (matching SortTies) with one 8-byte array.
+            Array.Clear(countBuf, 0, 32);
             var lut = HilbertLut;
             for (int i = 0; i < n; ++i) {
                 int vx = gx[i], vy = gy[i];
@@ -264,18 +458,21 @@ namespace g3
                 int e2 = lut[(e1 & 0x300) | (((vx >> 4) & 15) << 4) | ((vy >> 4) & 15)];
                 int e3 = lut[(e2 & 0x300) | ((vx & 15) << 4) | (vy & 15)];
                 ulong hilbert = ((ulong)(e0 & 0xFF) << 24) | ((ulong)(e1 & 0xFF) << 16) | ((ulong)(e2 & 0xFF) << 8) | (uint)(e3 & 0xFF);
-                int r = TrailingZeroCap(Mix((ulong)i), levels);
-                ulong key = ((ulong)(levels - r) << 32) | hilbert;
-                keysA[i] = key;
-                idxA[i] = i;
-                ++hist[(int)(key & 0xFF)];
-                ++hist[256 + (int)((key >> 8) & 0xFF)];
-                ++hist[512 + (int)((key >> 16) & 0xFF)];
-                ++hist[768 + (int)((key >> 24) & 0xFF)];
-                ++hist[1024 + (int)(key >> 32)];
+                int round = levels - TrailingZeroCap(Mix((ulong)i), levels);
+                idxB[i] = round;
+                keysB[i] = (hilbert << 32) | (uint)i;
+                ++countBuf[round];
             }
-            // Stable 5-byte LSB radix sort preserves initial ascending index order on equal keys, matching SortTies.
-            RadixSortPasses(n, 5, ref keysA, ref keysB, ref idxA, ref idxB, hist);
+            int rSum = 0;
+            for (int r = 0; r <= levels; ++r) { offsetBuf[r] = rSum; rSum += countBuf[r]; }
+            for (int i = 0; i < n; ++i) keysA[offsetBuf[idxB[i]]++] = keysB[i];
+            int curPos = 0;
+            for (int r = 0; r <= levels; ++r) {
+                int c = countBuf[r];
+                if (c > 1) MsdSortUlong(keysA, keysB, curPos, curPos + c, 63, true, 1, countBuf, offsetBuf);
+                curPos += c;
+            }
+            for (int i = 0; i < n; ++i) idxA[i] = (int)keysA[i];
             return idxA;
         }
 
@@ -312,43 +509,6 @@ namespace g3
                 ++hist[1792 + (int)(k >> 56)];
             }
             return RadixSortAndRank(n, grid, keysA, keysB, idxA, idxB, hist);
-        }
-
-        [MethodImpl(JitHints.Optimize)]
-        static void GridRanksRadix(Vector2d[] pts, bool useX, ushort[] grid, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] hist)
-        {
-            int n = pts.Length;
-            Array.Clear(hist, 0, 8 * 256);
-            if (useX) {
-                for (int i = 0; i < n; ++i) {
-                    ulong k = DoubleToSortableKey(pts[i].x);
-                    keysA[i] = k;
-                    idxA[i] = i;
-                    ++hist[(int)(k & 0xFF)];
-                    ++hist[256 + (int)((k >> 8) & 0xFF)];
-                    ++hist[512 + (int)((k >> 16) & 0xFF)];
-                    ++hist[768 + (int)((k >> 24) & 0xFF)];
-                    ++hist[1024 + (int)((k >> 32) & 0xFF)];
-                    ++hist[1280 + (int)((k >> 40) & 0xFF)];
-                    ++hist[1536 + (int)((k >> 48) & 0xFF)];
-                    ++hist[1792 + (int)(k >> 56)];
-                }
-            } else {
-                for (int i = 0; i < n; ++i) {
-                    ulong k = DoubleToSortableKey(pts[i].y);
-                    keysA[i] = k;
-                    idxA[i] = i;
-                    ++hist[(int)(k & 0xFF)];
-                    ++hist[256 + (int)((k >> 8) & 0xFF)];
-                    ++hist[512 + (int)((k >> 16) & 0xFF)];
-                    ++hist[768 + (int)((k >> 24) & 0xFF)];
-                    ++hist[1024 + (int)((k >> 32) & 0xFF)];
-                    ++hist[1280 + (int)((k >> 40) & 0xFF)];
-                    ++hist[1536 + (int)((k >> 48) & 0xFF)];
-                    ++hist[1792 + (int)(k >> 56)];
-                }
-            }
-            RadixSortAndRank(n, grid, keysA, keysB, idxA, idxB, hist);
         }
 
         [MethodImpl(JitHints.Optimize)]
@@ -774,9 +934,14 @@ namespace g3
             int[] parent = null;
             int[] tieEdges = null;
             int ties = 0;
+            int firstGhost = -1, totalGhosts = 0;
             for (int t = 0, i = 0; t < slots; ++t, i += 3) {
                 int va = V[i], vb = V[i + 1], vc = V[i + 2];
-                if (va == inf || vb == inf || vc == inf) continue;
+                if (va == inf || vb == inf || vc == inf) {
+                    if (firstGhost < 0) firstGhost = t;
+                    ++totalGhosts;
+                    continue;
+                }
                 var a = new Vector2d(X[va], Y[va]);
                 var b = new Vector2d(X[vb], Y[vb]);
                 var c = new Vector2d(X[vc], Y[vc]);
@@ -785,14 +950,15 @@ namespace g3
                     int e = i + k, f = H[e];
                     int ve = k == 0 ? va : k == 1 ? vb : vc;
                     int vn = k == 0 ? vb : k == 1 ? vc : va;
-                    int t2 = f / 3;
+                    int t2 = (int)((uint)f / 3u);
                     int fBase = 3 * t2;
-                    int fNext = f - fBase == 2 ? fBase : f + 1;
+                    int fRem = f - fBase;
+                    int fNext = fRem == 2 ? fBase : f + 1;
                     if (H[f] != e || V[f] != vn || V[fNext] != ve) { failure = "half-edge " + e + " has no matching twin"; FailureVertex = ve; return -1; }
                     if (f < e) continue;
-                    int v2a = V[fBase], v2b = V[fBase + 1], v2c = V[fBase + 2];
-                    if (v2a == inf || v2b == inf || v2c == inf) continue;
-                    int vd = V[fNext == fBase + 2 ? fBase : fNext + 1];
+                    // V[f] == vn != inf and V[fNext] == ve != inf are verified above, so only the opposite vertex vd can be Infinite.
+                    int vd = V[fRem == 0 ? fBase + 2 : f - 1];
+                    if (vd == inf) continue;
                     int s = ExactPredicates.InCircle(a, b, c, new Vector2d(X[vd], Y[vd]));
                     if (s > 0) { failure = "edge " + ve + "-" + vn + " is not locally Delaunay"; FailureVertex = ve; return -1; }
                     if (s == 0) {
@@ -816,7 +982,7 @@ namespace g3
                     }
                 }
             }
-            if (!HullIsConvex(out failure)) return -1;
+            if (!HullIsConvex(firstGhost, totalGhosts, out failure)) return -1;
             if (ties == 0) return 0;
             if (parent == null) {
                 LastCanonicalizeUsedSmallTiePath = true;
@@ -954,17 +1120,9 @@ namespace g3
         /// The ghosts form one cycle around the vertex at infinity, the hull turns left or goes straight at every vertex,
         /// and it winds once (exactly one lexicographically smallest local minimum).
         /// </summary>
-        bool HullIsConvex(out string failure)
+        bool HullIsConvex(int g, int total, out string failure)
         {
             failure = null;
-            int g = -1, total = 0;
-            var V = this.V; int inf = Infinite;
-            for (int t = 0, i = 0; t < TriangleSlots; ++t, i += 3) {
-                if (V[i] == inf || V[i + 1] == inf || V[i + 2] == inf) {
-                    if (g < 0) g = t;
-                    ++total;
-                }
-            }
             if (g < 0) { failure = "no hull"; return false; }
             // walk the hull: from ghost (a, b, inf), the next ghost is across the edge b -> inf... rotate around inf
             int count = 0, minima = 0;
