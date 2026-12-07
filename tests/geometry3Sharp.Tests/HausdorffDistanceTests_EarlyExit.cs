@@ -268,11 +268,13 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SimplifyWithin_SharedRawTree_PassAndRetry_CleanCertifiedAndDeterministic()
         {
-            // Wavy closed sphere wrapped by MeshAlphaWrap, then simplified via SimplifyWithin.
+            // Pure algebraic wavy closed sphere wrapped by MeshAlphaWrap (no Sin/Cos, so bit-identical across net10.0, net48, Windows and Linux),
+            // then simplified via SimplifyWithin.
             DMesh3 sphere = Sphere(1.0, 12, Vector3d.Zero);
             foreach (int vid in sphere.VertexIndices().ToArray()) {
                 Vector3d p = sphere.GetVertex(vid);
-                sphere.SetVertex(vid, p * (1.0 + 0.12 * Math.Sin(5 * p.x + 1) * Math.Cos(4 * p.y - 0.5)));
+                double bump = 0.18 * (p.x * p.x - p.y * p.y) * (p.z + 0.35) + 0.08 * p.x * p.y * p.z;
+                sphere.SetVertex(vid, p * (1.0 + bump));
             }
             var wrap = new MeshAlphaWrap(sphere) { RelativeAlpha = 40, RelativeOffset = 400 };
             Assert.True(wrap.Compute());
@@ -337,6 +339,103 @@ namespace geometry3Sharp.Tests
             DMesh3 reduced = MeshRobustRepair.ReduceToTarget(s1, raw, Math.Max(4, s1.TriangleCount / 2), maxDist, true, () => false, sphere);
             Assert.NotNull(reduced);
             AssertCleanAndCertified(reduced, raw, maxDist);
+
+            // Pin bit-exact SHA-256 hashes captured on master (57741eb64) across pass 1, retry, retry2, ReduceToTarget.
+            Assert.Equal("7ED6D2A5CBC373240D77D7B09749C3770B0F698072C0CA0B6F4EC80BC254B4EF", HashMesh(s1));
+            Assert.Equal("E5CD5380F08738D7436FA3040C0914DBA942BD3460EAA4BB979B612CE8E752F5", HashMesh(sRetry));
+            Assert.Equal("E5CD5380F08738D7436FA3040C0914DBA942BD3460EAA4BB979B612CE8E752F5", HashMesh(sRetry2));
+            Assert.Equal("DF593E469C021BBEBB019573175B5920538802F7D14EF2273D9A10670115303D", HashMesh(reduced));
+        }
+
+        // Pins bit-identity against master (57741eb64) on a second pure-algebraic geometry (sphere + box wrap) across pass 1 / retry / retry2,
+        // and on a non-compact input mesh with leading deleted vertex & triangle ID gaps (Mesh.IsCompact == false).
+        [Fact]
+        public void SimplifyWithin_MatchesMasterGoldenHashes_SecondInputAndNonCompactMesh()
+        {
+            // 1. Second input: pure-algebraic sphere + intersecting box wrap (distinct pass 1 / retry / retry2 results)
+            DMesh3 sp = Sphere(0.65, 8, Vector3d.Zero);
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.25, 0.125), new Vector3d(0.375, 0.375, 0.375)) }.Generate().MakeDMesh();
+            MeshEditor.Append(box, sp);
+            var wrap = new MeshAlphaWrap(sp) { RelativeAlpha = 35, RelativeOffset = 350 };
+            Assert.True(wrap.Compute());
+            DMesh3 raw = wrap.Result;
+            double maxDist = 0.5 * wrap.UsedOffset;
+            double tightMax = 0.25 * maxDist;
+
+            DMesh3 pass1 = MeshRobustRepair.SimplifyWithin(raw, maxDist, maxDist, true, () => false, out _);
+            Assert.NotNull(pass1);
+            AssertCleanAndCertified(pass1, raw, maxDist);
+            Assert.Equal("A291C850AEA743329517F0CCB3F9BBCCAB74617923CB80EC181B2D7458AE8428", HashMesh(pass1));
+
+            var phasesRetry = new System.Collections.Generic.Dictionary<string, long>();
+            DMesh3 retry = MeshRobustRepair.SimplifyWithin(raw, maxDist, tightMax, true, () => false, out _,
+                MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 0, phasesRetry);
+            Assert.NotNull(retry);
+            Assert.True(phasesRetry.ContainsKey("retry"));
+            AssertCleanAndCertified(retry, raw, tightMax);
+            Assert.Equal("3F33FC01145E1B9AFA2AC2A4C9F5DD1151580A41F5185FCEB9055DDAA69446BF", HashMesh(retry));
+
+            var phasesRetry2 = new System.Collections.Generic.Dictionary<string, long>();
+            DMesh3 retry2 = MeshRobustRepair.SimplifyWithin(raw, maxDist, tightMax, true, () => false, out _,
+                MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 0, phasesRetry2, retrySampled: false);
+            Assert.NotNull(retry2);
+            Assert.True(phasesRetry2.ContainsKey("retry2"));
+            AssertCleanAndCertified(retry2, raw, tightMax);
+            Assert.Equal("C72B1CE662A8A7B7F24B4464D22410B135A19A09746D7A8198FA26701CBA21C9", HashMesh(retry2));
+
+            // 2. Non-compact input mesh with leading deleted vertex & triangle IDs (IsCompact == false):
+            //    must match master's exact hashes across pass 1, retry (SampleReference), and retry2 (MaxDeviation).
+            DMesh3 sphere = Sphere(1.0, 12, Vector3d.Zero);
+            foreach (int vid in sphere.VertexIndices().ToArray()) {
+                Vector3d p = sphere.GetVertex(vid);
+                double bump = 0.18 * (p.x * p.x - p.y * p.y) * (p.z + 0.35) + 0.08 * p.x * p.y * p.z;
+                sphere.SetVertex(vid, p * (1.0 + bump));
+            }
+            var wrap2 = new MeshAlphaWrap(sphere) { RelativeAlpha = 40, RelativeOffset = 400 };
+            Assert.True(wrap2.Compute());
+            DMesh3 compactRaw = wrap2.Result;
+            double max2 = 0.5 * wrap2.UsedOffset;
+            double tight2 = 0.25 * max2;
+
+            DMesh3 nonCompact = Sphere(5.0, 6, Vector3d.Zero);
+            int[] dummyTris = nonCompact.TriangleIndices().ToArray();
+            MeshEditor.Append(nonCompact, compactRaw);
+            new MeshEditor(nonCompact).RemoveTriangles(dummyTris, true);
+            Assert.False(nonCompact.IsCompact);
+            Assert.True(nonCompact.MaxTriangleID > nonCompact.TriangleCount);
+
+            DMesh3 ncPass1 = MeshRobustRepair.SimplifyWithin(nonCompact, max2, max2, true, () => false, out _);
+            DMesh3 ncRetry = MeshRobustRepair.SimplifyWithin(nonCompact, max2, tight2, true, () => false, out _,
+                MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 0);
+            DMesh3 ncRetry2 = MeshRobustRepair.SimplifyWithin(nonCompact, max2, tight2, true, () => false, out _,
+                MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, 0, retrySampled: false);
+            Assert.NotNull(ncPass1);
+            Assert.NotNull(ncRetry);
+            Assert.NotNull(ncRetry2);
+            Assert.Equal("7ED6D2A5CBC373240D77D7B09749C3770B0F698072C0CA0B6F4EC80BC254B4EF", HashMesh(ncPass1));
+            Assert.Equal("E5CD5380F08738D7436FA3040C0914DBA942BD3460EAA4BB979B612CE8E752F5", HashMesh(ncRetry));
+            Assert.Equal("E5CD5380F08738D7436FA3040C0914DBA942BD3460EAA4BB979B612CE8E752F5", HashMesh(ncRetry2));
+        }
+
+        static string HashMesh(DMesh3 mesh)
+        {
+            var c = new DMesh3(mesh, true);
+            using (var sha = System.Security.Cryptography.SHA256.Create()) {
+                var bytes = new System.Collections.Generic.List<byte>(c.VertexCount * 24 + c.TriangleCount * 12);
+                foreach (int vid in c.VertexIndices()) {
+                    Vector3d v = c.GetVertex(vid);
+                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.x)));
+                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.y)));
+                    bytes.AddRange(BitConverter.GetBytes(BitConverter.DoubleToInt64Bits(v.z)));
+                }
+                foreach (int tid in c.TriangleIndices()) {
+                    Index3i t = c.GetTriangle(tid);
+                    bytes.AddRange(BitConverter.GetBytes(t.a));
+                    bytes.AddRange(BitConverter.GetBytes(t.b));
+                    bytes.AddRange(BitConverter.GetBytes(t.c));
+                }
+                return BitConverter.ToString(sha.ComputeHash(bytes.ToArray())).Replace("-", "");
+            }
         }
 
         [Fact]

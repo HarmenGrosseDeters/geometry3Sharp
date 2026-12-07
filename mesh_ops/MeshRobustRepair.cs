@@ -2075,9 +2075,11 @@ namespace gs
             if (cancelF() || NotCleanReason(m, checkSelfIntersections) != "")
                 return null;
             lap(phases, "check", timer);
-            // build the reference tree once and share it across certification and any deviation-bounded retries (#2226 B1; mesh is never modified)
-            var rawTree = new DMeshAABBTree3(mesh, true);
-            bool within = certified_within(m, mesh, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
+            // build the reference tree once over a compact mesh (matching PartitionedReduction's compact reference copy
+            // even when mesh has vertex/triangle id gaps) and share it across certification and deviation-bounded retries (#2226 B1)
+            DMesh3 rawCompact = mesh.IsCompact ? mesh : new DMesh3(mesh, true);
+            var rawTree = new DMeshAABBTree3(rawCompact, true);
+            bool within = certified_within(m, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
             lap(phases, "certify", timer);
             if (within || !retryWithDeviation || cancelF())
                 return within ? m : null;
@@ -2093,7 +2095,7 @@ namespace gs
                 if (cancelF())
                     return null;
                 if (NotCleanReason(m, checkSelfIntersections) == "") {
-                    within = certified_within(m, mesh, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
+                    within = certified_within(m, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
                     lap(phases, "retry/certify", timer);
                     if (within || cancelF())
                         return within ? m : null;
@@ -2108,7 +2110,7 @@ namespace gs
             lap(phases, "retry2", timer);
             if (cancelF() || NotCleanReason(m, checkSelfIntersections) != "")
                 return null;
-            within = certified_within(m, mesh, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
+            within = certified_within(m, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
             lap(phases, "retry2/certify", timer);
             return within ? m : null;
         }
