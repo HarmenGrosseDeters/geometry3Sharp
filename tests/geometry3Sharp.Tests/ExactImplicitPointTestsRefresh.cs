@@ -640,10 +640,12 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3 m in new[] { wallU.Result, wallI.Result, wallD.Result, genU.Result, genI.Result, genD.Result })
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
 
-            // Golden hashes pinned against unmodified master 44e1dc41e (bit-identical output, dyadic inputs)
-            Assert.Equal("3951C23DB403243EFC7CA956B7098EEC1C0C1B4AF6CA662702EDF45DF8AFD6F6", MeshHash(wallU.Result));
+            // Golden hashes pinned against master 44e1dc41e (dyadic inputs); wallU (StripZips=3, T=210, V=107,
+            // vol=224.5, maxDrift 7.92e-13 -> 4.71e-13) and wallD (StripZips=2, T=184, V=94, vol=32.5) were re-pinned
+            // under #2355 (zip_strip keeps unsplit outer triangle IDs); wallI and gen* (StripZips=0) are unchanged.
+            Assert.Equal("FDAF0F1C26FB056D3A8CD63666463DD55A1DE26D7A2E21378C0369323A0E0436", MeshHash(wallU.Result));
             Assert.Equal("3892AD30CFB79B51F91A8115E63C5524AC9AA53A85B606AB2E7D80E8AE325DF9", MeshHash(wallI.Result));
-            Assert.Equal("EE3F21933CD242A852B7017ADDF8CB8113734EE4C3038F4F435D4650C40DC1C0", MeshHash(wallD.Result));
+            Assert.Equal("BFBD87719206BAA669E379263EC693B6AAF3A20C3C72E84E36447765E5092748", MeshHash(wallD.Result));
             Assert.Equal("9CB790895A242CF13A1FF021BF460588B9FB036B35C2629160A8D4D43FF6B26F", MeshHash(genU.Result));
             Assert.Equal("9BF65D60C8B4D450E9BE402A2C7E84565E5E9582DD0DBECE5A2ECE804C77323C", MeshHash(genI.Result));
             Assert.Equal("AAABD8442A3FB664FA4162EA13ED4846C8EC368E521651F343BD382204ECF142", MeshHash(genD.Result));
