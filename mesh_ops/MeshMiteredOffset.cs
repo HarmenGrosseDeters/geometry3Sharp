@@ -2948,11 +2948,11 @@ namespace gs
                 }
             }
 
+            // (#2213) Keep rawEdgePlanes' positive overlap margin min(0.02, 0.25 * lenNorm) even when !hasBackStop:
+            // the vertex Voronoi/normal cone lies in {dir . p <= 0}, so zeroing rhs to 0.0 puts the corner's side
+            // faces coplanar with the adjacent edge-wedge end-caps (computed in work coordinates), opening a 1-ulp
+            // air crack in ExactMeshBoolean that dips down to the input surface (< 0.9 * d).
             var edgePlanes = rawEdgePlanes;
-            if (!hasBackStop) {
-                for (int i = 0; i < edgePlanes.Count; ++i)
-                    edgePlanes[i] = (edgePlanes[i].dir, 0.0, edgePlanes[i].maxLenNorm);
-            }
 
             if (extraPlanes != null) {
                 for (int i = 0; i < extraPlanes.Count; ++i) {
