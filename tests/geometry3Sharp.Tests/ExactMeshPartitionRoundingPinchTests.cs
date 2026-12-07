@@ -223,9 +223,10 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        static ExactMeshPartition RunUlp(int seed, bool absorb, bool escalate)
+        static ExactMeshPartition RunUlp(int seed, bool absorb, bool escalate, PartitionMaterialRule? ruleOverride = null)
         {
             DMesh3[] inputs = UlpScene(seed, out PartitionMaterialRule rule);
+            rule = ruleOverride ?? rule;
             var p = new ExactMeshPartition(inputs) {
                 Rule = rule, SafeRounding = true, StrictRounding = true, AbsorbThinCells = absorb, EnableCoupledEscalation = escalate
             };
@@ -246,6 +247,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PartitionStatus.RoundingNotClean, baseline.Status);
             Assert.Equal(baseline.Error, p.Error);
             Assert.Equal(baseline.Counts.TryGetValue("partition_rounding_pinches", out long b) ? b : 0, p.Counts.TryGetValue("partition_rounding_pinches", out long e) ? e : 0);
+        }
+
+        // a failed escalation leaves the baseline's refusal as it was, its defect counts included (scenes the escalation does not make clean)
+        // (seed 5019 under ExactOccupancyMask: the escalation's certification finds another number of defects than the baseline, so a
+        // refusal that kept the escalation's counts would say so)
+        [Theory]
+        [InlineData(5000, false, PartitionMaterialRule.ExactOccupancyMask)]
+        [InlineData(5019, false, PartitionMaterialRule.ExactOccupancyMask)]
+        [InlineData(5019, true, PartitionMaterialRule.ExactOccupancyMask)]
+        public void FailedEscalation_KeepsTheBaselineRefusal(int seed, bool absorb, PartitionMaterialRule rule)
+        {
+            ExactMeshPartition esc = RunUlp(seed, absorb, escalate: true, rule);
+            ExactMeshPartition baseline = RunUlp(seed, absorb, escalate: false, rule);
+            Assert.Equal(PartitionStatus.RoundingNotClean, esc.Status);
+            Assert.Equal(baseline.Status, esc.Status);
+            Assert.Equal(baseline.Error, esc.Error);
+            Assert.Equal(baseline.Counts.TryGetValue("partition_rounding_pinches", out long b) ? b : 0, esc.Counts.TryGetValue("partition_rounding_pinches", out long e) ? e : 0);
         }
 
         // seeds 5012 (without the escalation) and 5000 (with it): before #2205 clean with a pinch the rounding made, in three clean components;
