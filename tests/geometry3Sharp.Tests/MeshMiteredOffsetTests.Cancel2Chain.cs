@@ -88,11 +88,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OrdinaryInputs_SimpleShapes_BitIdenticalToMasterBaselineHashes()
+        public void OrdinaryInputs_SimpleShapes_PinnedBaselineHashes()
         {
-            // Hashes recorded against unmodified origin/master (b058681f4) DLL across Outward, Inward, and DoubleSided.
-            // Note: these pinned SHA-256 hashes guard bit-identity of #2114 Approach A against master and are expected
-            // to change with any later legitimate change to the boolean output.
+            // Pinned SHA-256 hashes across Outward, Inward, and DoubleSided: box and cyl16 retain their #2114
+            // origin/master (b058681f4) hashes; wedge (asymmetric non-dyadic range) was re-pinned under #2214
+            // exact per-axis work-frame origin. Expected to change with any later legitimate boolean output change.
             DMesh3 box = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
             DMesh3 rotBox = new DMesh3(box);
             MeshTransforms.Rotate(rotBox, new Vector3d(0.5, 0.5, 0.5), Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
@@ -137,11 +137,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OrdinaryInputs_CompoundShapes_BitIdenticalToMasterBaselineHashes()
+        public void OrdinaryInputs_CompoundShapes_PinnedBaselineHashes()
         {
-            // Hashes recorded against unmodified origin/master (b058681f4) DLL on non-convex compound shapes (kills
-            // the mutant that applies Outward cancellation to Inward/DoubleSided). These pinned SHA-256 hashes are
-            // expected to change with any later legitimate change to the boolean output.
+            // Pinned SHA-256 hashes on non-convex compound shapes (kills the mutant that applies Outward cancellation
+            // to Inward/DoubleSided): twin-box retains its #2114 (b058681f4) hash; box-cyl (asymmetric non-dyadic
+            // cylinder coordinates) was re-pinned under #2214 exact per-axis work-frame origin.
             DMesh3 twinBox = QuadBooleanScenarioShapes.Shape("twin-box");
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
 
@@ -359,12 +359,12 @@ namespace geometry3Sharp.Tests
             AssertMeshesBitIdentical(unbudgeted.Result, opOverlap.Result, "budgeted overlap matches unbudgeted");
         }
 
-        // Pinned SHA-256 hashes guard bit-identity against origin/master (b058681f4) and are expected to change
-        // with any later legitimate change to the boolean output.
+        // Pinned SHA-256 hashes (originally recorded against b058681f4 for #2114, re-pinned under #2214 exact
+        // per-axis work-frame origin; expected to change with any later legitimate change to the boolean output).
         [Theory, Trait("Category", "Nightly")]
         [InlineData(1030101, "6F741A6F5CCD3C64")]
         [InlineData(1030113, "E301272A6A992524")]
-        public void Nightly_Seeds1030101And1030113_ReducedPiecesAndBitIdenticalToMaster(int seed, string expectedSha)
+        public void Nightly_Seeds1030101And1030113_ReducedPiecesAndPinnedHashes(int seed, string expectedSha)
         {
             var rng = new Random(seed * 3571 + 19);
             DMesh3 mesh = MetamorphicGapHelpers.SeededSolid(seed, allowSlivers: false);

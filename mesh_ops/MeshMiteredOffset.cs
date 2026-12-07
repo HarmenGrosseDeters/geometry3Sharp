@@ -31,7 +31,8 @@ namespace gs
     /// Uncancelled degenerate/sliver triangles are refused with <see cref="OffsetStatus.InvalidInput"/> across all modes.
     /// Scale invariance: the input is processed in a power-of-two normalized frame centered per-axis on the triangle
     /// bounding box midpoint only where subtracting it is IEEE-exact for every used vertex (unshifted on other axes, #2214),
-    /// so 2^k scalings of the mesh and Distance produce 2^k times the result bit for bit.
+    /// so 2^k scalings of the mesh and Distance produce 2^k times the result bit for bit (exact down to the IEEE-754
+    /// normal range; coordinates with |v - origin| &lt; 2^(scaleExp - 1022) underflow in ScaleB).
     /// Output verification: when <see cref="SafeRounding"/> is true, the boolean runs with strict rounding tied to Distance
     /// (`min(1e-5, 0.05 * Distance / diag)`), every result vertex distance to the input is verified within
     /// `[0.90 * Distance, MiterLimit * sqrt(3) * 1.05 * Distance]` (with DoubleSided flat rim vertices exempted along
@@ -221,7 +222,7 @@ namespace gs
 
         const double MinExtent = 1.1832913578315177e-271; // 2^-900
         const double MaxExtent = 8.4527124981706439e270;  // 2^900
-        const double MinNormalShift = 8.900295434028806e-308; // 2^-1020 (4 * normal min; guarantees 0.5 * bound is exact)
+        const double MinNormalShift = 8.900295434028806e-308; // 2^-1020 (4 * normal min; skips subnormal/near-underflow shifts; exactness of v - mid is enforced by TwoDiff)
         const double MinRelativeDistance = 1e-12;
         const double MaxRelativeMiterDistance = 1e6;
         const double MaxMiterLimit = 1e4;
@@ -2974,9 +2975,12 @@ namespace gs
             //      with rhs > max(clipEps, c * ulp(|vPos|) / dWork) (0.02 clears the ~4.4e-4 floor at d = 1e-12*extent
             //      while capping reach at 0.25*|e|), C(v)'s shifted boundary lies strictly inside W(e) union Q(f)
             //      (winding >= 1) and is discarded as internal by the union.
-            //   4. No backward spike when !hasBackStop: the dual cone {u : n_i.u > 0 for all i} is empty (to 1e-9),
-            //      so no direction points strictly behind all incident faces; Step 5 rejects vertices at boundLimit
-            //      and Step 6 clamps |p| <= MiterLimit.
+            //   4. Protrusion reach when !hasBackStop: along each incident edge direction dir_e, reach is at most
+            //      min(0.02*d, 0.25*|e|). Along an oblique direction w nearly perpendicular to all incident edges
+            //      (max_e(dir_e . w) << 1), the edge-plane slab alone reaches up to m / max_e(dir_e . w) and is
+            //      bounded by the incident face planes n_i . p <= 1, Step 5 (boundLimit), and Step 6 (MiterLimit),
+            //      with post-boolean distance verification failing closed rather than returning a wrong Success
+            //      (tested on thin-walled !hasBackStop saddles next to a neighboring wall in SaddleCorner tests).
             var edgePlanes = rawEdgePlanes;
 
             if (extraPlanes != null) {

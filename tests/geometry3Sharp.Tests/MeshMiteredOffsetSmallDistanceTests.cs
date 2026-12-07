@@ -164,8 +164,9 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // the results from d = 1e-4 of the diagonal up are those of master before #2145, bit for bit (FNV-1a hashes of the vertex ids, coordinate bits
-        // and triangles, taken on master 21670bb1)
+        // Pinned FNV-1a hashes of vertex IDs, coordinate bits, and triangles from d = 1e-4 of the diagonal up:
+        // box and sheet retain their pre-#2145 master (21670bb1) hashes; star (asymmetric non-dyadic X range)
+        // was re-pinned under #2214 exact per-axis work-frame origin (clean, closed, same triangle counts and bounds).
         [Theory]
         [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xEF026375DDD4E9FCUL)]
         [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x4082B83CDBDBDC42UL)]
@@ -175,7 +176,7 @@ namespace geometry3Sharp.Tests
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0x447965BCF99F00ADUL)]
         [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-4, 20, 0xDAD635259728A415UL)]
         [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-3, 20, 0x529B5CEDFC91E649UL)]
-        public void FromATenThousandthOfTheDiagonal_ResultsAreUnchanged(string shape, MeshMiteredOffset.OffsetModes mode, double relative, int triangles, ulong hash)
+        public void FromATenThousandthOfTheDiagonal_PinnedHashesMatchBaseline(string shape, MeshMiteredOffset.OffsetModes mode, double relative, int triangles, ulong hash)
         {
             DMesh3 m = shape == "star" ? Star(5, 0.6, 3, 6) : shape == "sheet" ? LSheet() : Box(6);
             var op = Run(m, mode, relative * m.CachedBounds.DiagonalLength);

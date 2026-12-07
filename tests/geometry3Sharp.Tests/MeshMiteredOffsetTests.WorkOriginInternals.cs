@@ -132,5 +132,30 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0.0, MeshMiteredOffset.ExactOriginAxis(sAsym, 0, sAsym[0].x, sAsym[2].x));
             }
         }
+
+        [Fact]
+        public void ExactOriginAxis_TwoDiffSecondTermOnly_ReturnsZero()
+        {
+            // Construct [min, max] = [-1.0, 1.0 + 2^-52] so mid = 2^-53. For every vertex a in this range,
+            // s = a - mid loses the low bit of mid while keeping a recoverable: t1 = a - (s - bb) == 0.0,
+            // and only the second TwoDiff term t2 = -mid - bb is nonzero (kills mutants that drop -mid - bb).
+            double mn = -1.0;
+            double mx = 1.0 + ExactPoint3.ScaleB(1.0, -52);
+            double mid = 0.5 * mn + 0.5 * mx;
+            Assert.Equal(ExactPoint3.ScaleB(1.0, -53), mid);
+
+            var verts = new[] { new Vector3d(mn, 0, 0), new Vector3d(mx, 0, 0) };
+            foreach (Vector3d v in verts) {
+                double a = v.x;
+                double s = a - mid;
+                double bb = s - a;
+                double t1 = a - (s - bb);
+                double t2 = -mid - bb;
+                Assert.Equal(0.0, t1);
+                Assert.NotEqual(0.0, t2);
+            }
+
+            Assert.Equal(0.0, MeshMiteredOffset.ExactOriginAxis(verts, 0, mn, mx));
+        }
     }
 }

@@ -14,17 +14,23 @@ namespace geometry3Sharp.Tests
     /// saddle vertex umbrellas where !hasBackStop). Uses public APIs only so new_tests_on_base.py
     /// runs it against origin/master and observes failure on the unpatched library.
     /// </summary>
-    public class MeshMiteredOffsetTests_SaddleCorner
+    public sealed class SaddleCornerFixture
     {
         const string TorusChain = "torus 9 0 | CertifiedRemesh 417218 | MiteredOffset 894062";
         const string BoxChain = "box 1 98 | Smooth 945148 | Remesh 444168 | MiteredOffset 120966";
 
-        static readonly Lazy<(DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml)> TorusCase =
-            new Lazy<(DMesh3, MeshMiteredOffset.OffsetModes, double, double)>(() => BuildCase(TorusChain));
-        static readonly Lazy<(DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml)> BoxCase =
-            new Lazy<(DMesh3, MeshMiteredOffset.OffsetModes, double, double)>(() => BuildCase(BoxChain));
-        static readonly Lazy<DMesh3> TorusRefResult = new Lazy<DMesh3>(() => RunRef(TorusCase.Value));
-        static readonly Lazy<DMesh3> BoxRefResult = new Lazy<DMesh3>(() => RunRef(BoxCase.Value));
+        public readonly (DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml) TorusCase;
+        public readonly (DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml) BoxCase;
+        public readonly Lazy<DMesh3> TorusRefResult;
+        public readonly Lazy<DMesh3> BoxRefResult;
+
+        public SaddleCornerFixture()
+        {
+            TorusCase = BuildCase(TorusChain);
+            BoxCase = BuildCase(BoxChain);
+            TorusRefResult = new Lazy<DMesh3>(() => RunRef(TorusCase));
+            BoxRefResult = new Lazy<DMesh3>(() => RunRef(BoxCase));
+        }
 
         static DMesh3 RunRef((DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml) c)
         {
@@ -52,12 +58,19 @@ namespace geometry3Sharp.Tests
             double ext = Math.Max(b.Width, Math.Max(b.Height, b.Depth));
             return (m, outward ? MeshMiteredOffset.OffsetModes.Outward : MeshMiteredOffset.OffsetModes.Inward, ext * frac, ml);
         }
+    }
 
-        static (DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml) GetCase(string name) =>
-            name == "torus" ? TorusCase.Value : BoxCase.Value;
+    public class MeshMiteredOffsetTests_SaddleCorner : IClassFixture<SaddleCornerFixture>
+    {
+        readonly SaddleCornerFixture fx;
 
-        static DMesh3 GetRefResult(string name) =>
-            name == "torus" ? TorusRefResult.Value : BoxRefResult.Value;
+        public MeshMiteredOffsetTests_SaddleCorner(SaddleCornerFixture fixture) => fx = fixture;
+
+        (DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml) GetCase(string name) =>
+            name == "torus" ? fx.TorusCase : fx.BoxCase;
+
+        DMesh3 GetRefResult(string name) =>
+            name == "torus" ? fx.TorusRefResult.Value : fx.BoxRefResult.Value;
 
         static void AssertCleanOutwardResult(DMesh3 input, MeshMiteredOffset op, double d, double ml, string label)
         {
@@ -85,7 +98,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TorusChain_2213_Outward_SucceedsCleanlyAndRespectsDistanceBound()
         {
-            var (input, mode, d, ml) = TorusCase.Value;
+            var (input, mode, d, ml) = fx.TorusCase;
             Assert.Equal(MeshMiteredOffset.OffsetModes.Outward, mode);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(input, checkSelfIntersections: true));
 
@@ -97,7 +110,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoxChain_2213_Outward_SucceedsCleanlyAndRespectsDistanceBound()
         {
-            var (input, mode, d, ml) = BoxCase.Value;
+            var (input, mode, d, ml) = fx.BoxCase;
             Assert.Equal(MeshMiteredOffset.OffsetModes.Outward, mode);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(input, checkSelfIntersections: true));
 
@@ -107,44 +120,49 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData("torus", 0, 2)]
-        [InlineData("torus", 2, 4)]
-        [InlineData("torus", 4, 6)]
-        [InlineData("torus", 6, 8)]
-        [InlineData("box", 0, 2)]
-        [InlineData("box", 2, 4)]
-        [InlineData("box", 4, 6)]
-        [InlineData("box", 6, 8)]
-        public void Reproducers_2213_SimilarityAll_ExactPow2AndConsistentAcrossFrames(string caseName, int startIdx, int endIdx)
+        [InlineData("torus", 0)]
+        [InlineData("torus", 1)]
+        [InlineData("torus", 2)]
+        [InlineData("torus", 3)]
+        [InlineData("torus", 4)]
+        [InlineData("torus", 5)]
+        [InlineData("torus", 6)]
+        [InlineData("torus", 7)]
+        [InlineData("box", 0)]
+        [InlineData("box", 1)]
+        [InlineData("box", 2)]
+        [InlineData("box", 3)]
+        [InlineData("box", 4)]
+        [InlineData("box", 5)]
+        [InlineData("box", 6)]
+        [InlineData("box", 7)]
+        public void Reproducers_2213_SimilarityAll_ExactPow2AndConsistentAcrossFrames(string caseName, int frameIdx)
         {
             var (input, mode, d, ml) = GetCase(caseName);
             DMesh3 refMesh = GetRefResult(caseName);
             double refVol = Invariance.Volume(refMesh);
 
-            var sims = Similarity.All().ToArray();
-            for (int i = startIdx; i < Math.Min(endIdx, sims.Length); ++i) {
-                Similarity s = sims[i];
-                DMesh3 transformed = Invariance.Transformed(input, s);
-                double ds = s.ApplyLength(d);
-                var op = new MeshMiteredOffset { Mesh = transformed, Mode = mode, Distance = ds, MiterLimit = ml };
-                Assert.True(op.Compute(), $"{caseName} {s.Name}: {op.Status}: {op.Error}");
-                AssertCleanOutwardResult(transformed, op, ds, ml, $"{caseName} {s.Name}");
+            Similarity s = Similarity.All().ElementAt(frameIdx);
+            DMesh3 transformed = Invariance.Transformed(input, s);
+            double ds = s.ApplyLength(d);
+            var op = new MeshMiteredOffset { Mesh = transformed, Mode = mode, Distance = ds, MiterLimit = ml };
+            Assert.True(op.Compute(), $"{caseName} {s.Name}: {op.Status}: {op.Error}");
+            AssertCleanOutwardResult(transformed, op, ds, ml, $"{caseName} {s.Name}");
 
-                DMesh3 mappedBack = Invariance.MappedBack(op.Result, s);
-                double volBack = Invariance.Volume(mappedBack);
-                Assert.InRange(volBack, refVol * (1.0 - 1e-4), refVol * (1.0 + 1e-4));
+            DMesh3 mappedBack = Invariance.MappedBack(op.Result, s);
+            double volBack = Invariance.Volume(mappedBack);
+            Assert.InRange(volBack, refVol * (1.0 - 1e-4), refVol * (1.0 + 1e-4));
 
-                if (s.IsExact && !s.IsRotated && s.Translation == Vector3d.Zero) {
-                    Assert.Equal("", Invariance.Difference(refMesh, mappedBack));
-                }
+            if (s.IsExact && !s.IsRotated && s.Translation == Vector3d.Zero) {
+                Assert.Equal("", Invariance.Difference(refMesh, mappedBack));
             }
         }
 
         [Fact]
         public void Reproducers_2213_ReuseDeterminismAndMiterLimitOne()
         {
-            var (torus, tMode, tDist, tMl) = TorusCase.Value;
-            var (box, bMode, bDist, bMl) = BoxCase.Value;
+            var (torus, tMode, tDist, tMl) = fx.TorusCase;
+            var (box, bMode, bDist, bMl) = fx.BoxCase;
 
             var op = new MeshMiteredOffset { Mesh = new DMesh3(torus), Mode = tMode, Distance = tDist, MiterLimit = tMl };
             Assert.True(op.Compute(), $"{op.Status}: {op.Error}");
@@ -176,7 +194,7 @@ namespace geometry3Sharp.Tests
         {
             // Uses d larger than the shortest incident edge at the !hasBackStop saddle vertex (maxLenNorm < 1.0),
             // verifying that the min(0.02, 0.25 * lenNorm) overlap margin seals the seam without overshooting neighbors.
-            var (torus, _, _, _) = TorusCase.Value;
+            var (torus, _, _, _) = fx.TorusCase;
             double d = 0.25;
             double ml = 3.0;
             var op = new MeshMiteredOffset { Mesh = new DMesh3(torus), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = ml };
@@ -192,7 +210,7 @@ namespace geometry3Sharp.Tests
         /// polyhedron (with both convex and reflex incident edges). Shortest incident edge length is
         /// sqrt(1 + 0.4^2 + 0.6^2) ≈ 1.232883.
         /// </summary>
-        static DMesh3 MakeProceduralSaddleUChannelCone()
+        static DMesh3 MakeProceduralSaddleUChannelCone(double h = 1.0)
         {
             var m = new DMesh3();
             m.AppendVertex(new Vector3d(0.0, 0.0, 0.0)); // 0: saddle apex (!hasBackStop)
@@ -207,12 +225,12 @@ namespace geometry3Sharp.Tests
                 (-1.0,  0.8), // 8: outer top-left
             };
             foreach (var (y, z) in polyYZ)
-                m.AppendVertex(new Vector3d(-1.0, y, z));
+                m.AppendVertex(new Vector3d(-h, y, z));
 
             for (int i = 0; i < 8; ++i)
                 m.AppendTriangle(0, 1 + i, 1 + (i + 1) % 8);
 
-            // Flat base in x = -1 facing -X:
+            // Flat base in x = -h facing -X:
             m.AppendTriangle(1, 8, 6);
             m.AppendTriangle(6, 8, 7);
             m.AppendTriangle(1, 6, 5);
@@ -220,6 +238,57 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(2, 5, 4);
             m.AppendTriangle(2, 4, 3);
             return m;
+        }
+
+        [Fact]
+        public void ProceduralSaddleVertex_ThinWallNextToNeighbor_NoBackwardProtrusion()
+        {
+            // (#2213 N2) Flattened !hasBackStop U-channel cones with backing wall at x = -h thinner than the
+            // oblique edge-plane slab reach m / max_e(dir_e . w) along w = (-1, 0, 0):
+            //   h = 0.01 (0.20*d): max_e(dir_e . w) ≈ 0.0139 => slab reach ≈ 1.44*d >> 0.20*d
+            //   h = 0.005 (0.10*d): max_e(dir_e . w) ≈ 0.0069 => slab reach ≈ 2.88*d >> 0.10*d
+            // Verifies the corner polyhedron never protrudes past the back wall's own offset (-h - d) and never
+            // bridges across a 2.2*d gap (< MiterLimit*d = 4*d) to a separate neighboring wall.
+            double d = 0.05;
+            double ml = 4.0;
+            foreach (double h in new[] { 0.01, 0.005 }) {
+                DMesh3 cone = MakeProceduralSaddleUChannelCone(h);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(cone, checkSelfIntersections: true));
+
+                // Confirm !hasBackStop and edge slab reach > wall thickness h.
+                double maxDirW = 0.0;
+                foreach (int eid in cone.VtxEdgesItr(0)) {
+                    Index2i ev = cone.GetEdgeV(eid);
+                    int other = ev.a == 0 ? ev.b : ev.a;
+                    Vector3d dir = cone.GetVertex(other).Normalized;
+                    maxDirW = Math.Max(maxDirW, -dir.x);
+                }
+                double slabReach = (0.02 * d) / maxDirW;
+                Assert.True(slabReach > 5.0 * h, $"h={h}: expected slabReach ({slabReach:F4}) >> h ({h})");
+
+                var opCone = new MeshMiteredOffset { Mesh = new DMesh3(cone), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = ml };
+                Assert.True(opCone.Compute(), $"thin h={h}: {opCone.Status}: {opCone.Error}");
+                AssertCleanOutwardResult(cone, opCone, d, ml, $"thin saddle h={h}");
+                Assert.True(opCone.Result.CachedBounds.Min.x >= -h - d - 1e-6,
+                    $"thin h={h}: backward protrusion past -h-d: Min.x={opCone.Result.CachedBounds.Min.x:F6} vs {-h - d:F6}");
+
+                // Place a separate parallel wall across a 2.2*d gap (< MiterLimit*d = 4*d) behind the thin back wall.
+                DMesh3 withWall = new DMesh3(cone);
+                double xLo = -h - 2.4 * d, xHi = -h - 2.2 * d;
+                var bg = new TrivialBox3Generator {
+                    Box = new Box3d(new Vector3d(0.5 * (xLo + xHi), 0.0, -0.2), new Vector3d(0.5 * (xHi - xLo), 1.0, 1.0)),
+                    NoSharedVertices = false
+                };
+                bg.Generate();
+                MeshEditor.Append(withWall, bg.MakeDMesh());
+
+                var opWall = new MeshMiteredOffset { Mesh = withWall, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = ml };
+                Assert.True(opWall.Compute(), $"thin+wall h={h}: {opWall.Status}: {opWall.Error}");
+                AssertCleanOutwardResult(withWall, opWall, d, ml, $"thin saddle + neighbor wall h={h}");
+                var cc = new MeshConnectedComponents(opWall.Result);
+                cc.FindConnectedT();
+                Assert.Equal(2, cc.Count);
+            }
         }
 
         [Fact]
