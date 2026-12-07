@@ -693,6 +693,14 @@ namespace gs
 
         // ------------------------------------------------------------------------------------------------ extraction
 
+        /// <summary>
+        /// test hook (#2354, the checker of the extraction invariants, tests/.../Harness/QuadExtractionInvariants.cs): null (default) changes nothing.
+        /// Called in every extraction: "linked" with the graph as linked from the position field (before the cleanup) and the graph vertex of
+        /// every level 0 vertex, and "traced" with the graph the faces are traced from (null for the clusters). The graph is the extraction's
+        /// own: a probe must not change it
+        /// </summary>
+        internal Action<string, PolyGraph, PositionField, int[]> ExtractionProbe;
+
         internal sealed class PolyGraph
         {
             public List<Vector3d> Pos = new List<Vector3d>();
@@ -755,9 +763,12 @@ namespace gs
                 int a = id[Find(uf, unitA[u])], b = id[Find(uf, unitB[u])];
                 if (a != b) g.Link(a, b);
             }
+            // (test hook, #2354: the graph as linked, with the cluster of every level 0 vertex; the checker of the extraction invariants)
+            if (ExtractionProbe != null) { var clusterOf = new int[n]; for (int i = 0; i < n; ++i) clusterOf[i] = id[Find(uf, i)]; ExtractionProbe("linked", g, pf, clusterOf); }
             CollapsedEdges = 0; RemovedValence2 = 0;
             if (Cleanup) CleanupGraph(g, pf.TargetEdgeLength, CollapseLength, out CollapsedEdges, out RemovedValence2, PreserveCreases);
             int dropped;
+            if (ExtractionProbe != null) ExtractionProbe("traced", g, pf, null);
             if (PreserveCreases) {
                 // issue #1452: the lattice graph does not follow the creases exactly (see CreaseIndex): the crease vertices are moved onto
                 // them, the links along each crease are made to join consecutive vertices only, and an edge along a curved crease that
