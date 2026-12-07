@@ -1093,6 +1093,8 @@ namespace geometry3Sharp.Tests
             Assert.True(Go(followUniform)); AssertGood(followUniform);
             Assert.True(followUniform.Counts["boundary_size_fine_samples"] > 0);
 
+            // Pinned bit-for-bit fingerprints are guarded by IsLinuxX64NetCore() (Linux x64 .NET only, matching TetRefinementWorkBoundTests.PinnedPlatform),
+            // since cross-OS/runtime math libraries can differ in the last bit.
             if (IsLinuxX64NetCore()) {
                 Assert.Equal((2694, 10217977117199352684UL), (curvOff.Result.Tets.Count, TetRefinementWorkBoundTests.Fingerprint(curvOff)));
                 Assert.Equal((16672, 4700235104980680600UL), (followUniform.Result.Tets.Count, TetRefinementWorkBoundTests.Fingerprint(followUniform)));
