@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Daily-run guard for the scheduled workflows (nightly.yml, coverage.yml, mutation.yml).
+"""Daily-run guard for the scheduled workflows (nightly.yml, coverage.yml).
 
 GitHub creates `schedule` runs hours late and sometimes drops them (docs/QA.md, "Scheduled runs"), so every daily workflow is
 started twice: by an external dispatcher at a fixed time (workflow_dispatch) and by its cron line as the fallback. This guard
@@ -9,7 +9,7 @@ runs first in the workflow and makes sure the day is run once:
   * A run on another branch than the default branch: run (a feature-branch dispatch is neither skipped nor counted). A schedule
     run is always on the default branch; its payload has no `repository`, so the default branch may be empty there.
   * workflow_dispatch with `force` = true: run.
-  * workflow_dispatch with other inputs (`custom`, eg mutation `shards=rounding-1`, coverage `ref=...`): run, never skipped.
+  * workflow_dispatch with other inputs (`custom`, eg coverage `ref=...`): run, never skipped.
   * schedule and a plain workflow_dispatch: skip when an earlier daily run of the same workflow on the default branch that is
     also plain (not custom) is queued or running, or has succeeded, today. "Succeeded" counts only if the work ran: a run
     whose guard skipped it concludes "success" too, but all its work jobs are skipped; it does not block a retry. A failed or
@@ -40,7 +40,7 @@ DAILY_EVENTS = ("schedule", "workflow_dispatch")
 LIVE_STATUSES = ("queued", "in_progress", "waiting", "requested", "pending")
 CUSTOM_MARK = "[custom]"
 GUARD_STEP = "Schedule guard"
-NOT_WORK_JOBS = ("guard", "changes")        # the guard job, and the selection job of mutation.yml, which also succeeds when skipped
+NOT_WORK_JOBS = ("guard",)        # the guard job, which also succeeds when the work is skipped
 
 
 def is_true(value):

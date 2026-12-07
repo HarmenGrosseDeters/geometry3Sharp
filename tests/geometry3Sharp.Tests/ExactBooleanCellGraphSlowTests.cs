@@ -6,7 +6,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Stage 3A (4A-1) 24-ball dense104 differential test (about 1.2 s, so not tagged Slow; docs/design/EXACT_MESH_PARTITION.md §5.1).
-    /// Separate class from ExactBooleanCellGraphTests so Stryker's narrowed boolean shard filters keep fast coverage passes.
+    /// Separate class from ExactBooleanCellGraphTests, which stays fast.
     /// </summary>
     public class ExactBooleanCellGraphSlowTests
     {

@@ -33,23 +33,22 @@ GitHub's `schedule` event is unreliable here. Diagnosis from the Actions run lis
 not queued late (`created_at` = `run_started_at`; the runner wait was 3 s to 47 min): `nightly.yml` (cron 02:23 UTC) created
 09:36 and 09:57 (+7 h 13 / +7 h 34), `coverage.yml` (03:41) created 11:48 (+8 h 07) and none at all for 2026-11-11,
 `mutation.yml` (Monday 03:23) created 11:25 and 11:48 (+8 h). Runner priorities or other cron times do not help against that. So
-`nightly.yml` and `coverage.yml` have two starters and run once on their day (`coverage.yml` weekly since 2026-12-03, section 2.16; `mutation.yml` has the cron lines only since 2026-11-16, see below):
+`nightly.yml` and `coverage.yml` have two starters and run once on their day (`coverage.yml` weekly since 2026-12-03, section 2.16; `mutation.yml` existed until 2026-12-07, see below):
 
 | Workflow | Dispatch (UTC, by the coordinator's scheduled tasks) | Inputs | Cron line (fallback, GitHub runs it late) |
 |---|---|---|---|
 | `nightly.yml` | 02:30 | none | `23 2 * * *` |
 | `coverage.yml` | Mondays 03:45 (the coordinator's scheduled task, weekly since 2026-12-03; it skips when the runner queue is busy) | none (a `ref` makes it a custom run) | `41 3 * * 1` (Mondays, weekly since 2026-12-03) |
-| `mutation.yml` | none since 2026-11-16 (the dispatch tasks were disabled when #958 moved the schedule into the cron lines) | `shards=all` (manual dispatches only) | `17 19 * * 1-6` (nightly group: `boolean-*`, `arrangement-*`, `rounding-*`) and `17 19 * * 0` (weekly group: the other shards), see tests/mutation/README.md "3.0 process" |
+| `mutation.yml` (retired 2026-12-07) | none since 2026-11-16 (the dispatch tasks were disabled when #958 moved the schedule into the cron lines) | `shards=all` (manual dispatches only) | `17 19 * * 1-6` (nightly group: `boolean-*`, `arrangement-*`, `rounding-*`) and `17 19 * * 0` (weekly group: the other shards), see tests/mutation/README.md "3.0 process" |
 
 The dispatch is a `workflow_dispatch` on `master` (`actions_run_trigger run_workflow` with `ref: master` and the inputs above, or
-`gh workflow run <file> --ref master -f shards=all`). The first job of `nightly.yml` and `coverage.yml`, `guard` (in `mutation.yml` a step of the `changes` job; `tools/schedule_guard.py`, tests
+`gh workflow run <file> --ref master -f shards=all`). The first job of `nightly.yml` and `coverage.yml`, `guard` (`tools/schedule_guard.py`, tests
 in `tools/test_schedule_guard.py`, run by `ci.yml`), skips the whole workflow when an earlier plain daily run of the same workflow
 is queued or running today (UTC date), or already succeeded. Rules:
 
 - Only `schedule` and a plain `workflow_dispatch` on the default branch can be skipped. Pull requests and runs on other branches never are,
   and such runs do not count for the day either.
-- A dispatch with other inputs is a **custom run**, never skipped and never counted as the day's run: `mutation.yml` with `shards`
-  other than `all`, `coverage.yml` with a `ref`. The guard step is then named `Schedule guard [custom]`, which the guard reads
+- A dispatch with other inputs is a **custom run**, never skipped and never counted as the day's run: `coverage.yml` with a `ref`. The guard step is then named `Schedule guard [custom]`, which the guard reads
   from the jobs API (the runs API does not list inputs).
 - `force: true` (input of all three) runs although the day is taken.
 - A run counts as the day's run only if its work ran: it is queued or running, or it succeeded **and** a job other than
@@ -68,10 +67,6 @@ is queued or running today (UTC date), or already succeeded. Rules:
 - It fails open: when the API cannot be read or answers anything unexpected (any exception), the run goes ahead.
 - Known gap, retry by hand: when the only running starter is cancelled or fails after the other one was skipped, nothing
   retries by itself. Dispatch the workflow again (`force` is not needed: the failed or cancelled run does not count).
-- In `mutation.yml` the guard is a step of the `changes` job, not a job of its own (`select_shards.py` takes a new job or top key
-  of that workflow as a reason to run every shard in full), and the concurrency group cancels only pull-request runs and is per kind
-  of run on master (`mutation-schedule`, `mutation-workflow_dispatch`): with a dispatched full run under way (a manual one now), a late cron starts next to it and is
-  skipped by the guard (it never cancels hours of work, and never replaces a pending dispatch).
 - `coverage.yml` looks for the previous `gate-result` in the last 60 master runs (a guard-skipped run has none).
 - Master CI runs: `ci.yml` has one concurrency group per ref without cancel-in-progress (2026-11-15: master runs queue; GitHub keeps the
   run under way and the newest pending one, so a burst of merges skips the middle commits' runs, cancelled as pending). A regression of
@@ -303,6 +298,28 @@ hour). The gate is unchanged (report and fail on the uncovered changed lines) ov
 evaluated master run (its `gate-result`, kept 90 days, found among the last 60 master runs), else the master of 7 days ago (it
 was 24 hours, which assumed the daily run). [mutation-and-coverage.md](mutation-and-coverage.md) 2.6. A coordinator task that
 dispatches `coverage.yml` daily (2.12) must move to Mondays as well; the schedule guard keeps one run per day, not per week.
+
+## 2.17 The .NET 11 leg (owner 2026-12-07, #2261)
+
+.NET 11 (a standard-term release) changed two runtime specifications the library met: `BigInteger` to `double` is correctly
+rounded (it truncated on .NET 10 and .NET Framework 4.8), and `Math.Round` with digits. Since PR 1 of #2261 the library converts
+with its own `ExactPoint3.ToDoubleNearest` on every runtime, so its results do not depend on the runtime's conversion; this leg
+checks that on .NET 11 itself. The owner chose option A of the scope comment on #2261: the leg runs where the full net48 suite runs.
+
+- Job `net11` of `ci.yml`: master batches, `workflow_dispatch` and tags; not in a PR's full stage (`full-ci`), not in `quick`. It
+  removes the repository's SDK 10 pin (`global.json`, #2346) and installs SDK 11: the library builds with it (the analyzers G3E / G3D
+  on the new compiler) and `dotnet pack` validates the API. `DOTNET_ROLL_FORWARD=LatestMajor` runs the net10.0 test assemblies
+  (`geometry3Sharp.Tests` without Nightly, `g3cli.Tests`, `geometry3Sharp.Clipper2.Tests`) on .NET 11, although the image also has a
+  .NET 10 runtime; `G3_EXPECT_RUNTIME_MAJOR=11` makes `ToolchainPinTests` fail if they ran on another. No net11.0 target (PR 3 of
+  #2261, optional, benchmark-gated).
+- `tools/master_batch.py` lists `net11` in `NEWER`: a tested master run has it ended (runs from before it have none), and its failure
+  makes the batch red. A .NET 11-only failure therefore shows first on master: narrow it down as in 2.14 ("A red batch").
+- Job `linux-net11` of `determinism.yml`: the net10.0 harness assembly (built with SDK 10) on .NET 11 (`DOTNET_ROLL_FORWARD=LatestMajor`,
+  serial and parallel). `cross_matrix.py` gates its stage 1 and 2 cases against `linux-net10-serial` and `windows-net48-serial`
+  (`GATE_PAIRS`); the raw runtime probes `probe.bigint-double` and `probe.round-remainder` (`RUNTIME_PROBES`) are listed per pair,
+  not counted and not gated: they record what the runtime itself does.
+- Budget: about 35 min per run, measured from the job `linux` (33 min, the same suites on .NET 10); at most 12 batches a day, and
+  batches with only Markdown that no test reads skip. To be confirmed by the first runs.
 
 ## 3.1 Micro benchmarks with regression detection
 

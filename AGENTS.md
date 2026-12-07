@@ -31,21 +31,13 @@ Read both before you change anything. If anything below conflicts with them, the
 
 - **Exact arithmetic and `mesh_ops/ExactMesh*`** (`math/Exact*`, `math/AdaptivePredicates.cs`, implicit points,
   error bounds) are tier L. They always need a bounds review, and the review lists the mutants it applied by hand, each
-  with the input that kills it (Stryker runs at milestones on master only, owner 2026-12-03, see CLAUDE.md).
+  with the input that kills it (Stryker was retired 2026-12-07, see CLAUDE.md).
 - **Clean-room work.** The 2D spatial index ([docs/design/QUADTREE2D_SPEC.md](docs/design/QUADTREE2D_SPEC.md)) and
   2D meshing ([docs/design/MESHING2D_SPEC.md](docs/design/MESHING2D_SPEC.md)) may only be implemented from the
   spec and published papers.
   - Never read, open or port Triangle / Triangle.NET code or the owner's existing quadtree.
   - An agent that has seen that code must not implement these items.
 - **Company code** (C:\Projekte\Base) is never a source.
-- **Mutation tooling** (`.github/workflows/mutation.yml`, `tests/mutation/`): name new test classes and files so they
-  match a shard's existing `test-case-filter` and workflow `paths`, and do not touch the tooling. An edit is not free:
-  a PR runs mutation shards only under the label `mutation` (owner 2026-12-03), and there a change to `mutation.yml` in a
-  region that can change how a shard runs (the Stryker step, runner, setup, matrix, workflow `env`) runs every shard in full
-  (4-5 h of runners), a change to a shard's `stryker-*.json` runs that shard in full, and a change to `run_stryker.sh`,
-  `incremental.py` or `baseline.py` runs the `fixed` shard in full (tests/mutation/README.md). If a test cannot
-  match, extending a filter or `paths` is allowed; say so and why in the PR. Other changes to the workflow or the
-  scripts go through the coordinator, as the milestone runs depend on them.
 
 ## Pull requests and reviews
 
