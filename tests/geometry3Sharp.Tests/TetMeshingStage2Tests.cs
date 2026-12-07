@@ -11,8 +11,23 @@ namespace geometry3Sharp.Tests
     /// Stage 2 of docs/design/TET_MESHING.md: TetMeshImprover (edge removal, face removal, smoothing after Klingner and Shewchuk 2007)
     /// keeps the mesh exactly valid and its boundary unchanged, and only ever raises the smallest dihedral angle of what it replaces.
     /// </summary>
-    public class TetMeshingStage2Tests
+    public class TetMeshingStage2Tests : IClassFixture<TetMeshingStage2Tests.BoundaryMovesFixture>
     {
+        // the moves-only thin-torus run and its stage-1 surface, shared across the boundary-move tests (#1928)
+        public sealed class BoundaryMovesFixture
+        {
+            public readonly MeshTetrahedralization MovesOnly;
+            public readonly DMesh3 StageOneSurface;
+            public BoundaryMovesFixture()
+            {
+                MovesOnly = new MeshTetrahedralization(Input("torus thin")) { SplitEdges = false, ContractEdges = false };
+                Assert.True(MovesOnly.Compute());
+                StageOneSurface = StageOne(MovesOnly);
+            }
+        }
+
+        readonly BoundaryMovesFixture boundaryMoves;
+        public TetMeshingStage2Tests(BoundaryMovesFixture boundaryMoves) { this.boundaryMoves = boundaryMoves; }
         internal static TetMesh3 FromTets(List<Vector3d> v, List<Index4i> t)
         {
             var m = new TetMesh3();
@@ -123,21 +138,26 @@ namespace geometry3Sharp.Tests
         public void BoundaryMoves_AreUsedAndRefusedWhereTheyWouldTouchTheInput()
         {
             // the moves alone (the splits of section 16 fix most of these tets first, so fewer moves are tried)
-            var tm = new MeshTetrahedralization(Input("torus thin")) { SplitEdges = false, ContractEdges = false };
-            Assert.True(tm.Compute());
+            var tm = boundaryMoves.MovesOnly;
             // (refusals: the moves the input test stops on this fixture; 3 with the round-based carving of Alpha Wrap 3.0 lever (B),
             // #774, whose torus wrap differs, more with the serial carving: the bound only shows that the refusal path is taken)
             Assert.True(tm.Counts["improve_boundary_moves"] > 50 && tm.Counts["improve_boundary_refused_input"] >= 2,
                 tm.Counts["improve_boundary_moves"] + " / " + tm.Counts["improve_boundary_refused_input"]);
-            Invariants(tm);
+            Invariants(tm, boundaryMoves.StageOneSurface);
             var fixedBoundary = new MeshTetrahedralization(Input("torus thin")) { BoundarySlideFactor = 0, SplitEdges = false, ContractEdges = false };
             Assert.True(fixedBoundary.Compute());
             Assert.Equal(0, fixedBoundary.Counts["improve_boundary_moves"]);
             Assert.True(TetMeshQuality.Measure(tm.Result).MinDihedral.Worst > TetMeshQuality.Measure(fixedBoundary.Result).MinDihedral.Worst);
+        }
+
+        // split from BoundaryMoves_AreUsedAndRefusedWhereTheyWouldTouchTheInput (#1928)
+        [Fact]
+        public void BoundaryMoves_TangentOnly_ChangesMovesAndKeepsInvariants()
+        {
             var tangent = new MeshTetrahedralization(Input("torus thin")) { BoundaryMovesTangentOnly = true, SplitEdges = false, ContractEdges = false };
             Assert.True(tangent.Compute());
-            Invariants(tangent);
-            Assert.NotEqual(tm.Result.Vertices, tangent.Result.Vertices);   // the switch changes the moves
+            Invariants(tangent, boundaryMoves.StageOneSurface);
+            Assert.NotEqual(boundaryMoves.MovesOnly.Result.Vertices, tangent.Result.Vertices);   // the switch changes the moves
         }
 
         [Fact]
@@ -147,8 +167,7 @@ namespace geometry3Sharp.Tests
             // still be within BoundarySlideFactor offsets of a wrap vertex (its original position; wrap vertices are at least one
             // offset apart, so the nearest one within half an offset is that vertex). Without splits: their new vertices are not wrap
             // vertices (their cap is checked against the stage-1 surface in Invariants and in the split tests)
-            var tm = new MeshTetrahedralization(Input("torus thin")) { SplitEdges = false, ContractEdges = false };
-            Assert.True(tm.Compute());
+            var tm = boundaryMoves.MovesOnly;
             Assert.True(tm.Counts["improve_passes"] >= 3 && tm.Counts["improve_boundary_moves"] > 50);
             double cap = tm.BoundarySlideFactor * tm.UsedOffset;
             var wrapVerts = tm.Wrap.Result.Vertices().ToList();

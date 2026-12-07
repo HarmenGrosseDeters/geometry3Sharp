@@ -496,11 +496,14 @@ namespace geometry3Sharp.Tests
             foreach (DMesh3[] solids in Solids())
                 foreach (Similarity f in new[] { Similarity.Identity, Similarity.Utm, Similarity.Pow2Large, Similarity.Rotated })
                     prints.Add(Union(f, solids));
-            // (re-pinned for #1410: an exact vertex is rounded to the nearest double now, not toward zero; entries 7 and 11 to 19 changed, the other ten did not)
+            // (re-pinned for #1410: an exact vertex is rounded to the nearest double now, not toward zero; entries 7 and 11 to 19 changed, the other ten did not.
+            // Re-pinned for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9: flat regions retriangulated by kernel ears; entries 5, 6, 7, 8, 9, 10, 11, 12 changed, the other 12 did not.
+            // The changed simplifications break cocircular ties differently or give the same triangles in another order, the counts after
+            // the slash are unchanged)
             string[] frozen = {
                 "4352B4BE6D58682A/1", "B9B7219848B16705/1", "4BB68A0AF50E7D13/1", "B72061C9774201C2/1",
-                "DB58B87522721870/1", "45310EFA51B2C4AE/1", "2B2D4F19053AA41C/1", "7B31D2B8CB0E9413/6",
-                "81069F0735DB6338/0", "BFB770EC5888570E/0", "1EED39B6AD45F7EE/0", "8BAB457956704044/2",
+                "B1B9FAF0274BCD10/1", "4D7F183AE6953BB3/1", "82A8E0EA87E31140/1", "FEA3ADB4EAD5C0FA/6",
+                "0012FB325F4EDA9C/0", "C06A8A82D8162E19/0", "975DC6A840FADA0E/0", "96ABF4920586AC40/2",
                 "6D44EDB08E606BB3/0", "3C961EB3580F87BF/0", "D4A25636316F5E1F/0", "9A56595F4876AE39/0",
                 "879C6EDA5172EB09/0", "3FAD211B16A06566/0", "7EC1ED90A0316F73/0", "D7C18CCB04B2969F/0",
             };
