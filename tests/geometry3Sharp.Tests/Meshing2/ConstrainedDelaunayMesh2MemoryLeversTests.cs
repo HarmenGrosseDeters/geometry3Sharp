@@ -137,6 +137,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
+#if NET8_0_OR_GREATER
         [Fact]
         public void BuildGrid_TwoPassDense_AllocatesStrictlyLessThanGeneralPath()
         {
@@ -162,6 +163,7 @@ namespace geometry3Sharp.Tests
             Assert.True(allocGeneral - allocTwoPass > 200_000,
                 $"Expected >200 KB savings from 2-pass dense BuildGrid, got general={allocGeneral}, twoPass={allocTwoPass}, diff={allocGeneral - allocTwoPass}");
         }
+#endif
 
         [Fact]
         public void BuildGrid_TraverseCount_DetectsOvershootAndOverflow()
@@ -275,6 +277,40 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Triangulation2Status.Success, rHull.Status);
             AssertValidMesh(rHull.Mesh);
             Assert.Equal(0, bHull.WorkGridTwoPassDense);
+
+            // 4) Natural density-rejection sparse fallback (without ForceSparseGrid):
+            //    Two tiny far-apart non-hull segments (indices 0, 1) plus 1,200 hull segments (ExtraHullFrom = 2) give m = 1,202,
+            //    side ~ 34.67, cellsLong = 35 * 35 = 1,225 <= 4 * m + 1024, while denseLen = 2 so cellsLong > 4 * denseLen + 1024.
+            //    Both the 2-pass dense check and TryDenseGrid reject the grid naturally and fall back to the sparse hash dictionary.
+            var naturalSparse = new ConstrainedMesh2Input();
+            naturalSparse.Points.Add(new Vector2d(0.0, 0.0));
+            naturalSparse.Points.Add(new Vector2d(1e-3, 0.0));
+            naturalSparse.Points.Add(new Vector2d(1000.0, 1000.0));
+            naturalSparse.Points.Add(new Vector2d(1000.0 + 1e-3, 1000.0));
+            naturalSparse.Segments.Add(new Mesh2Segment(0, 1, 1));
+            naturalSparse.Segments.Add(new Mesh2Segment(2, 3, 2));
+            int hullCount = 1200;
+            int hullBase = naturalSparse.Points.Count;
+            for (int i = 0; i <= hullCount; ++i)
+                naturalSparse.Points.Add(new Vector2d(10.0 + 980.0 * i / hullCount, 500.0));
+            for (int i = 0; i < hullCount; ++i)
+                naturalSparse.Segments.Add(new Mesh2Segment(hullBase + i, hullBase + i + 1, 0, true));
+            var bNatSparse = new ConstrainedDelaunayMesh2.Builder(naturalSparse, true, CancellationToken.None) {
+                ExtraHullFrom = 2
+            };
+            var rNatSparse = bNatSparse.Run();
+            Assert.Equal(Triangulation2Status.Success, rNatSparse.Status);
+            AssertValidMesh(rNatSparse.Mesh);
+            Assert.Equal(1, bNatSparse.WorkGridBuilds);
+            Assert.Equal(0, bNatSparse.WorkGridTwoPassDense);
+            Assert.Equal(1, bNatSparse.WorkGridHashes);
+            Assert.False(bNatSparse.GridIsDenseForTests);
+            var bNatForced = new ConstrainedDelaunayMesh2.Builder(naturalSparse, true, CancellationToken.None) {
+                ExtraHullFrom = 2,
+                ForceSparseGrid = true
+            };
+            var rNatForced = bNatForced.Run();
+            Assert.Equal(MemoryCompactionHash.Of(rNatForced), MemoryCompactionHash.Of(rNatSparse));
         }
 
         [Fact]
@@ -392,6 +428,22 @@ namespace geometry3Sharp.Tests
             var r3 = b.Run();
             Assert.Equal(Triangulation2Status.Success, r3.Status);
             Assert.Equal(0, b.sources.DetachedCountForTests);
+
+            // Infinite vertex guard: adding a Source whose VA or VB equals k.Infinite must store as detached without throwing
+            // IndexOutOfRangeException (BeginConstraints sets VertexCount = N + 1 while X.Length == N, Infinite == N).
+            int beforeCount = b.sources.Count;
+            b.sources.Add(new ConstrainedDelaunayMesh2.Source {
+                AX = 0.0, AY = 0.0, BX = 1.0, BY = 2.0, VA = b.k.Infinite, VB = 0, Ring = -1, Marker = 99, Input = -1
+            });
+            b.sources.Add(new ConstrainedDelaunayMesh2.Source {
+                AX = 1.0, AY = 2.0, BX = 0.0, BY = 0.0, VA = 0, VB = b.k.Infinite, Ring = -1, Marker = 100, Input = -1
+            });
+            Assert.Equal(beforeCount + 2, b.sources.Count);
+            Assert.Equal(2, b.sources.DetachedCountForTests);
+            Assert.Equal(99, b.sources[beforeCount].Marker);
+            Assert.Equal(1.0, b.sources[beforeCount].BX);
+            Assert.Equal(100, b.sources[beforeCount + 1].Marker);
+            Assert.Equal(2.0, b.sources[beforeCount + 1].AY);
         }
 
         [Fact]
@@ -463,6 +515,27 @@ namespace geometry3Sharp.Tests
             var baseMarkers = rBase.Mesh.Subsegments.Select(s => s.Marker).OrderBy(x => x).ToArray();
             var simMarkers = rSim.Mesh.Subsegments.Select(s => s.Marker).OrderBy(x => x).ToArray();
             Assert.Equal(baseMarkers, simMarkers);
+
+            if (sim.IsExact) {
+                for (int i = 0; i < rBase.Mesh.Vertices.Count; ++i) {
+                    var expected = sim.Apply(new Vector3d(rBase.Mesh.Vertices[i].x, rBase.Mesh.Vertices[i].y, 0));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(expected.x), BitConverter.DoubleToInt64Bits(rSim.Mesh.Vertices[i].x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(expected.y), BitConverter.DoubleToInt64Bits(rSim.Mesh.Vertices[i].y));
+                }
+                for (int t = 0; t < rBase.Mesh.TriangleCount; ++t) {
+                    Assert.Equal(rBase.Mesh.Triangles[t], rSim.Mesh.Triangles[t]);
+                    Assert.Equal(rBase.Mesh.Neighbours[t], rSim.Mesh.Neighbours[t]);
+                }
+                for (int s = 0; s < rBase.Mesh.Subsegments.Count; ++s) {
+                    var a = rBase.Mesh.Subsegments[s];
+                    var c = rSim.Mesh.Subsegments[s];
+                    Assert.Equal(a.A, c.A);
+                    Assert.Equal(a.B, c.B);
+                    Assert.Equal(a.Marker, c.Marker);
+                    Assert.Equal(a.Locked, c.Locked);
+                    Assert.Equal(a.Markers, c.Markers);
+                }
+            }
         }
     }
 }

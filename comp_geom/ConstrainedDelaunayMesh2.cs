@@ -305,8 +305,8 @@ namespace g3
                     byte flags = (byte)((s.Locked ? 1 : 0) | (s.Hull ? 2 : 0));
                     var kernel = owner.k;
                     bool attached = kernel != null
-                        && s.VA >= 0 && s.VA < kernel.VertexCount
-                        && s.VB >= 0 && s.VB < kernel.VertexCount
+                        && s.VA >= 0 && s.VA != kernel.Infinite && s.VA < kernel.VertexCount && s.VA < kernel.X.Length
+                        && s.VB >= 0 && s.VB != kernel.Infinite && s.VB < kernel.VertexCount && s.VB < kernel.X.Length
                         && SameBits(kernel.X[s.VA], s.AX) && SameBits(kernel.Y[s.VA], s.AY)
                         && SameBits(kernel.X[s.VB], s.BX) && SameBits(kernel.Y[s.VB], s.BY);
                     if (!attached) {
