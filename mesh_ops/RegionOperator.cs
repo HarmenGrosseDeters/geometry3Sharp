@@ -203,7 +203,7 @@ namespace g3
             } else {
                 List<int> inserted = new List<int>(new_tris.Length);
                 for (int i = 0; i < new_tris.Length; ++i) {
-                    if (new_tris[i] >= 0 && BaseMesh.IsTriangle(new_tris[i]))
+                    if (BaseMesh.IsTriangle(new_tris[i]))
                         inserted.Add(new_tris[i]);
                 }
                 cur_base_tris = inserted.ToArray();

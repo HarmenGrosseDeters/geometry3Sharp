@@ -46,13 +46,6 @@ namespace g3
                 if ( ! mesh.IsVertex(loop.Vertices[i]) )
                     return ValidationStatus.NotAVertex;
             }
-            if (N < 3)
-                return ValidationStatus.NearDenegerateInputGeometry;
-            HashSet<int> seen = new HashSet<int>();
-            for (int i = 0; i < N; ++i) {
-                if (!seen.Add(loop.Vertices[i]))
-                    return ValidationStatus.NearDenegerateInputGeometry;
-            }
             for (int i = 0; i < N; ++i) {
                 int a = loop.Vertices[i];
                 int b = loop.Vertices[(i + 1) % N];
@@ -60,6 +53,13 @@ namespace g3
                 int eid = mesh.FindEdge(a, b);
                 if (eid == DMesh3.InvalidID)
                     return ValidationStatus.VerticesNotConnectedByEdge;
+            }
+            if (N < 3)
+                return ValidationStatus.NearDenegerateInputGeometry;
+            HashSet<int> seen = new HashSet<int>();
+            for (int i = 0; i < N; ++i) {
+                if (!seen.Add(loop.Vertices[i]))
+                    return ValidationStatus.NearDenegerateInputGeometry;
             }
             return ValidationStatus.Ok;
         }
@@ -82,13 +82,6 @@ namespace g3
                 if ( ! mesh.IsBoundaryVertex(v) )
                     return ValidationStatus.NotBoundaryVertex;
             }
-            if (N < 3)
-                return ValidationStatus.NearDenegerateInputGeometry;
-            HashSet<int> seen = new HashSet<int>();
-            for (int i = 0; i < N; ++i) {
-                if (!seen.Add(loop.Vertices[i]))
-                    return ValidationStatus.NearDenegerateInputGeometry;
-            }
 
             for ( int i = 0; i < N; ++i ) {
                 int a = loop.Vertices[i];
@@ -104,6 +97,14 @@ namespace g3
                 Index2i ev = mesh.GetOrientedBoundaryEdgeV(eid);
                 if (!(ev.a == a && ev.b == b))
                     return ValidationStatus.IncorrectLoopOrientation;
+            }
+
+            if (N < 3)
+                return ValidationStatus.NearDenegerateInputGeometry;
+            HashSet<int> seen = new HashSet<int>();
+            for (int i = 0; i < N; ++i) {
+                if (!seen.Add(loop.Vertices[i]))
+                    return ValidationStatus.NearDenegerateInputGeometry;
             }
 
             return ValidationStatus.Ok;
