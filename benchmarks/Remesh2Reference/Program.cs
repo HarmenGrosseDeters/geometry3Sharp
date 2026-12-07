@@ -292,6 +292,46 @@ static class Program
             return "other";
         }
         protected override void end_ops() { base.end_ops(); AfterOps.Add(Below(Mesh, 5)); Splits.Add(splits); Collapses.Add(collapses); Flips.Add(flips); trace_phase("edge operations"); }
+        // Probe (variant part "probe", branch claude/probe-projection-1053376, never merged): in the projection phase of every pass, the mesh before it is copied; the
+        // triangles that are below the degenerate area after it and were not before are described: for each vertex whether it moved and how far, whether its move
+        // alone (the others at their old positions, as move_degrades checks it) would have been refused, the quality of the triangle with that move alone, and with all
+        // moves together
+        public bool Probe; public List<string> ProbeLog = new List<string>(); DMesh3 probeSnap;
+        protected override void begin_project() { base.begin_project(); if (Probe) probeSnap = new DMesh3(Mesh); }
+        void probe_project()
+        {
+            if (!Probe || probeSnap == null || ProbeLog.Count >= 6) return;
+            foreach (int t in Mesh.TriangleIndices()) {
+                if (Mesh.GetTriArea(t) >= TraceArea || !probeSnap.IsTriangle(t) || probeSnap.GetTriArea(t) < TraceArea) continue;
+                Index3i tv = Mesh.GetTriangle(t);
+                Vector3d a0 = probeSnap.GetVertex(tv.a), b0 = probeSnap.GetVertex(tv.b), c0 = probeSnap.GetVertex(tv.c);
+                Vector3d a1 = Mesh.GetVertex(tv.a), b1 = Mesh.GetVertex(tv.b), c1 = Mesh.GetVertex(tv.c);
+                var sb = new StringBuilder("pass " + passNo + " projection: tri " + t + " area " + probeSnap.GetTriArea(t).ToString("R", Inv) + " -> " + Mesh.GetTriArea(t).ToString("R", Inv)
+                    + " quality " + TriangleQuality(ref a0, ref b0, ref c0).ToString("R", Inv) + " -> all moves " + TriangleQuality(ref a1, ref b1, ref c1).ToString("R", Inv) + " (MinTriangleQuality " + MinTriangleQuality + ")");
+                int[] vs = { tv.a, tv.b, tv.c }; Vector3d[] o = { a0, b0, c0 }, n = { a1, b1, c1 };
+                for (int k = 0; k < 3; ++k) {
+                    int v = vs[k];
+                    Vector3d[] alone = { o[0], o[1], o[2] }; alone[k] = n[k];
+                    double qT = TriangleQuality(ref alone[0], ref alone[1], ref alone[2]);
+                    // the checks of move_degrades for this vertex alone, on the mesh before the phase
+                    double qOld = double.MaxValue, qNew = double.MaxValue; bool flips = false;
+                    foreach (int tid in probeSnap.VtxTrianglesItr(v)) {
+                        Index3i x = probeSnap.GetTriangle(tid);
+                        Vector3d p = probeSnap.GetVertex(x.a), q = probeSnap.GetVertex(x.b), r = probeSnap.GetVertex(x.c);
+                        Vector3d n0 = (q - p).Cross(r - p); double q0 = TriangleQuality(ref p, ref q, ref r); qOld = Math.Min(qOld, q0);
+                        if (x.a == v) p = n[k]; else if (x.b == v) q = n[k]; else r = n[k];
+                        Vector3d n1 = (q - p).Cross(r - p);
+                        if (q0 >= 1e-6 && !(n0.Dot(n1) > 0)) flips = true;
+                        qNew = Math.Min(qNew, TriangleQuality(ref p, ref q, ref r));
+                    }
+                    bool refused = flips || (qNew < MinTriangleQuality && qNew < qOld);
+                    sb.Append(" | v" + v + " " + vinfo(v) + " moved " + (n[k] - o[k]).Length.ToString("R", Inv) + " (" + (n[k] == o[k] ? "no" : "yes") + ") alone_tri_quality " + qT.ToString("R", Inv)
+                        + " ring_q_old " + qOld.ToString("R", Inv) + " ring_q_alone " + qNew.ToString("R", Inv) + " alone_refused " + (n[k] == o[k] ? "-" : refused.ToString()));
+                }
+                ProbeLog.Add(sb.ToString());
+                if (ProbeLog.Count >= 6) return;
+            }
+        }
         int lastDegenerate;
         void trace_phase(string phase)
         {
@@ -301,7 +341,7 @@ static class Program
             lastDegenerate = n;
         }
         protected override void end_smooth() { base.end_smooth(); AfterSmooth.Add(Below(Mesh, 5)); trace_phase("smoothing"); }
-        protected override void end_project() { base.end_project(); AfterProject.Add(Below(Mesh, 5)); trace_phase("projection"); }
+        protected override void end_project() { base.end_project(); AfterProject.Add(Below(Mesh, 5)); trace_phase("projection"); probe_project(); }
     }
 
     // the option switches of a variant (parts joined by '+'); see attribute
@@ -312,7 +352,7 @@ static class Program
                 case "default": break;
                 case "safe": r.ApplySafePreset(); break;
                 case "scale_off": r.ScaleAwareCorners = false; break;      // (after safe: the safe preset without the scale-aware corners, as on master)
-                case "trace": break;      // (the degenerate-triangle trace of attribute)
+                case "trace": case "probe": break;      // (the degenerate-triangle trace of attribute)
                 case "qp": case "qp_free": break;      // (the post-pass of step 1b, run by PostPass after the passes)
                 case "si": r.PreventSelfIntersections = true; break;
                 case "flips_off": r.EnableFlips = false; break;
@@ -373,6 +413,7 @@ static class Program
         double factor = double.Parse(a[3], Inv);
         var m = new DMesh3(input);
         var r = new CountingRemesher(m) { SmoothSpeedT = 0.5 };
+        r.Probe = variant.Split('+').Contains("probe");
         r.Trace = variant.Split('+').Contains("trace"); r.TraceArea = 1e-12 * input.GetBounds().Diagonal.LengthSquared;
         ApplyVariant(r, variant);
         if (!variant.Contains("project_off")) r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
@@ -466,7 +507,7 @@ static class Program
             + ",\"in_below5\":" + Below(input, 5) + ",\"ops\":" + L(r.AfterOps) + ",\"smooth\":" + L(r.AfterSmooth) + ",\"project\":" + L(r.AfterProject)
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
             + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"s_acute\":" + sAcute + ",\"s_acute_due\":" + sAcuteDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "},\"pin_ends\":{" + string.Join(",", pinEnds.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
-            + ",\"trace\":[" + string.Join(",", r.TraceLog.Select(x => "\"" + x.Replace("\"", "'") + "\"")) + "]"
+            + ",\"trace\":[" + string.Join(",", r.TraceLog.Select(x => "\"" + x.Replace("\"", "'") + "\"")) + "],\"probe\":[" + string.Join(",", r.ProbeLog.Select(x => "\"" + x.Replace("\"", "'") + "\"")) + "]"
             + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + ",\"post_ms\":" + D(postMs) + ",\"corners_released\":" + r.CornersReleased
             + (post != null ? ",\"post\":\"" + post.Status + "\",\"post_flips\":" + post.Flips + ",\"post_collapses\":" + post.Collapses + ",\"post_splits\":" + post.Splits + ",\"post_relocations\":" + post.Relocations : "") + "}");
         return 0;

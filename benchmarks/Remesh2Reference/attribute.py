@@ -14,7 +14,7 @@ VARIANTS = ["default", "safe", "safe+scale_off", "safe+qp"]      # (step 1b: saf
 
 # step 1b: the mesh whose clean result is lost with ScaleAwareCorners at 2 x (#2229): its trace of the first degenerate triangles is run in addition
 TRACE_MESHES = {"1053376"}
-TRACE_VARIANTS = ["safe+trace", "safe+scale_off+trace"]
+TRACE_VARIANTS = ["safe+trace+probe", "safe+scale_off+trace+probe"]
 
 def run(cmd, timeout):
     try:
@@ -181,6 +181,7 @@ def analyse(rows, path, inv_rows=(), traces=()):
         for j in traces:
             L += [f"### {j.get('file')} {j.get('variant')} {j.get('factor')} x: not_clean = '{j.get('not_clean')}', p01 {j.get('p01')}", ""]
             L += ["    " + x for x in (j.get("trace") or ["(no triangle below the degenerate area)"])]
+            L += ["", "    probe (the moves of the projection phase that make a triangle degenerate):"] + ["    " + x for x in (j.get("probe") or ["(none)"])]
             L.append("")
     post = [r for r in rows if "post" in r]
     if post:
