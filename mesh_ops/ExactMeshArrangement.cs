@@ -1269,6 +1269,115 @@ namespace g3
                 next[id] = next[next[id]];
             MergedPoints += merged;
             canonical = next;
+            if (RefreshExactApprox)
+                refresh_approx_from_exact(ids, next);
+        }
+
+        /// <summary> for tests: refresh stale approx / approxErr from already-materialized exact points at the end of merge_points </summary>
+        internal bool RefreshExactApprox = true;
+
+        /// <summary> for tests: record per-merge_points refresh counts in <see cref="RefreshCounts"/> </summary>
+        internal bool RecordRefreshCounts = false;
+
+        /// <summary> for tests: number of points tightened by each call to <see cref="refresh_approx_from_exact"/> when <see cref="RecordRefreshCounts"/> is true </summary>
+        internal List<int> RefreshCounts;
+
+        // Direct double approximation of a fixed-width exact point f (|X|, |Y|, |Z|, W <= 2^255 - 1, W >= 1):
+        // each component is converted by FixedArith.ToDouble (#2333, IEEE 754-2019 roundTiesToEven via
+        // ExactPoint3.RoundTop64, bit-identical to ExactPoint3.ToDoubleNearest), then divided by RN(W).
+        // For W == 1, RN(W) = 1.0 and x / 1.0 == x bit-for-bit; for W > 1, every nonzero quotient lies in
+        // [2^-256, 2^256] (normal and finite), so this agrees bit-for-bit with ExactPoint3.ApproxVector3d().
+        [MethodImpl(JitHints.Optimize)]
+        internal static unsafe Vector3d fixed_approx(ref FixedPoint3 f)
+        {
+            ulong* v = stackalloc ulong[4];
+            double x = FixedArith.ToDouble(f.Get(0, v));
+            double y = FixedArith.ToDouble(f.Get(1, v));
+            double z = FixedArith.ToDouble(f.Get(2, v));
+            double w = FixedArith.ToDouble(f.Get(3, v));
+            return new Vector3d(x / w, y / w, z / w);
+        }
+
+        // Approximates a materialized FixedPoint3 and reports whether its exact homogeneous weight W is 1 (f.WIsOne,
+        // NOT f.IsDouble: a W == 1 integer point with |c| > 2^53 is not IsDouble, yet its conversion has only a single
+        // rounding and still obeys the W == 1 error factor 1 * U).
+        [MethodImpl(JitHints.Optimize)]
+        internal static Vector3d approx_of(ref FixedPoint3 f, out bool wIsOne)
+        {
+            wIsOne = f.WIsOne;
+            return fixed_approx(ref f);
+        }
+
+        // Per-coordinate error bound for an approximation a produced from an exact point (W == 1 or W > 1) by
+        // fixed_approx or ExactPoint3.ApproxVector3d (U = 2^-52, u = 2^-53, Tiny = 1e-300):
+        // - W == 1 (RN(c) / 1.0 = RN(c)): |a_k - v_k| <= u |a_k| = 0.5 U |a_k| <= 1 * U * max_abs(a) + Tiny.
+        // - W >  1 (normal range, fc = c(1+d1), fw = W(1+d2), a_k = (fc/fw)(1+d3), |d_i| <= u):
+        //   |a_k - c/W| = |a_k| |1 - (1+d2)/((1+d1)(1+d3))| <= |a_k| ((1+u)/(1-u)^2 - 1) < 3.01 u |a_k| < 4 * U * max_abs(a).
+        // - Subnormal / underflow (ExactPoint3.ApproxVector3d falls back to ToVector3d / ToDoubleRounded, #1410, single
+        //   roundTiesToEven on the 2^-1074 grid): error <= 2^-1075 < 1e-300 = Tiny.
+        // - Huge coordinates: if any coordinate overflows to +/-Infinity (or NaN), max_abs(a) is +Infinity (or NaN), so
+        //   this returns +Infinity (or NaN), which never satisfies e < oldErr; for finite max_abs(a) <= double.MaxValue,
+        //   (1 or 4) * U * max_abs(a) is an exact power-of-two scale (<= ~1.6e293) and + Tiny cannot overflow.
+        [MethodImpl(JitHints.Optimize)]
+        internal static double exact_approx_error(Vector3d a, bool wIsOne)
+        {
+            return (wIsOne ? 1 : 4) * U * max_abs(a) + Tiny;
+        }
+
+        // Monotonic radius replacement: updates (curApprox, curErr) only when the new bound e is strictly smaller than
+        // curErr. The center approx may move, while the error radius strictly shrinks and every downstream reader uses
+        // (approx, approxErr) only as an enclosure of the exact point, which remains sound. Because e is +Infinity or
+        // NaN whenever any coordinate of a is non-finite, strict `<` also prevents replacing a finite approximation
+        // with a non-finite one.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool try_tighten_approx(ref Vector3d curApprox, ref double curErr, Vector3d a, bool wIsOne)
+        {
+            double e = exact_approx_error(a, wIsOne);
+            if (e < curErr) {
+                curApprox = a;
+                curErr = e;
+                return true;
+            }
+            return false;
+        }
+
+        // (#1047) Refresh stale approx / approxErr for canonical points whose exact representation is already
+        // materialized (exactRef[id] != 0) at the serial barrier at the end of merge_points(), after merge_cluster's
+        // parallel barrier and before any later phase reads approx / approxErr. Each task writes only its own slot
+        // (distinct ids[k]); no exact point is newly materialized, no reduction across threads; serial equals parallel
+        // bit for bit.
+        [MethodImpl(JitHints.Optimize)]
+        void refresh_approx_from_exact(List<int> ids, int[] next)
+        {
+            int m = ids.Count;
+            byte[] tightened = RecordRefreshCounts ? new byte[m] : null;
+            gParallel.ForRange(m, (k) => {
+                int id = ids[k];
+                if (next[id] != id)
+                    return;
+                int r = exactRef[id];
+                Vector3d a;
+                bool wIsOne;
+                if (r > 0) {
+                    a = approx_of(ref fixedPoints[r - 1], out wIsOne);
+                } else if (r < 0) {
+                    ExactPoint3 ep = exactPoints[id].P;
+                    a = ep.ApproxVector3d();
+                    wIsOne = ep.W.IsOne;
+                } else {
+                    return;
+                }
+                if (try_tighten_approx(ref approx.Ref(id), ref approxErr.Ref(id), a, wIsOne) && tightened != null)
+                    tightened[k] = 1;
+            });
+            if (tightened != null) {
+                int count = 0;
+                for (int k = 0; k < m; ++k)
+                    count += tightened[k];
+                if (RefreshCounts == null)
+                    RefreshCounts = new List<int>(2);
+                RefreshCounts.Add(count);
+            }
         }
 
 
@@ -1348,6 +1457,7 @@ namespace g3
             CandidatePairs = 0; CandidatePairList = null;
             Trees = null;
             CandidateTests = 0; LocalFilterDecided = 0; LocalFilterPoints = 0; ConstructionZeros = 0;
+            RefreshCounts = null;
         }
 
         /// <summary>
