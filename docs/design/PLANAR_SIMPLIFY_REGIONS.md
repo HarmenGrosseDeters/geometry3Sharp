@@ -1,6 +1,6 @@
 # Planar simplify per region instead of per point (lever S2, design note)
 
-Status: design note, no code (owner 2026-12-07: "GO for a design note"). Lever S2 of
+Status: design note (owner 2026-12-07: "GO for a design note"); V2 implemented as described in section 9 (owner 2026-12-07: "ja versuchen wir es"). Lever S2 of
 [BOOLEAN_PHASE_BOUNDS.md](../perf/BOOLEAN_PHASE_BOUNDS.md) section 3. The owner asked that the note show S2 is no worse
 than master on:
 
@@ -266,6 +266,161 @@ whatever the ear clips gave), then master's local pass.
 difference is a tie, the shape quality is the same and the lever is a speed lever with a documented tie change; if
 not, the note is reopened.
 
+## 9. V2 as built: kernel ears, then the local pass
+
+The V2 PR keeps master's per-point loop (`remove`, `ComparePoints` order) and master's local Lawson pass. It changes
+one thing: **the hole of a removed point v is triangulated by kernel ears** (`kernel_ears`) instead of `ear_clip`.
+
+**No confined pass.** The cavity probe (section 5) ran Lawson flips confined to the new triangles before the local pass.
+The PR drops them:
+- The local pass is seeded with every edge of the new triangles. It ends with every edge it saw locally Delaunay or
+  not flippable, so every edge between two new triangles is too. That is what the confined pass established.
+- Three hand mutants that mis-confine the pass or skip it survive every simplify, boolean and pinned test.
+- On a fan cap the total flips are the same with and without it (881 and 881).
+
+The confined pass only re-broke ties, at the cost of a second pass.
+
+**Kernel ears.** The link c_0, ..., c_{m-1} of v is counter-clockwise, and the star triangles (v, c_k, c_{k+1}) are all
+strictly counter-clockwise (exact `orient`). A link point c_k with neighbours a = c_{k-1} and c = c_{k+1} in the current
+link is an **ear** when:
+
+- `orient(a, c_k, c) > 0`: the link turns strictly left at c_k;
+- `orient(a, c, v) > 0`: v lies strictly on the other side of the chord a - c.
+
+Clipping it adds the triangle (a, c_k, c) and drops c_k from the link. This is the flip of the spoke v - c_k: the two
+star triangles (v, a, c_k) and (v, c_k, c) become (a, c_k, c) and (v, a, c), and v keeps a star.
+
+The ears are taken in link order. A point is tested again only when a neighbour was clipped (a FIFO queue), because
+the test reads only the point, its two neighbours and v. So a hole of m points costs at most 3m - 6 ear tests of two
+exact orientations each, and no emptiness test. `ear_clip` pays emptiness tests per ear (BOOLEAN_PHASE_BOUNDS 3.3).
+
+### 9.1 Precondition
+
+`kernel_ears` checks the precondition with exact orientations and returns false if it does not hold. `ear_clip` then
+triangulates the hole, as on master, and `KernelFallbacks` counts it.
+
+- **Every star triangle is strictly counter-clockwise.** Then v lies strictly inside the kernel of the link polygon P:
+  in the open half-plane left of every link edge.
+- **The link turns around v exactly once.** The angles of the star triangles at v lie in (0, pi), and they sum to
+  2 pi w for a whole star, with w the winding number.
+
+  Each point is classified against the line v - c_0. If w > 1, the angle passes 2 pi at some inner step: either a
+  step goes from the right side of the line to the left side, or a point lies on the ray from v through c_0.
+  `orient(v, c_1, x) < 0` separates that ray from the opposite one. Either finding rejects the star.
+
+- **A half star** (a point on a straight edge between two regions, section 1): the polygon is c_0, ..., c_{m-1}, closed
+  by the edge c_{m-1} - c_0. v must lie strictly inside that edge:
+  - the inner points are strictly left of the line v - c_0;
+  - c_{m-1} is on that line.
+
+  Then c_{m-1} lies on the side of v opposite c_0, and the angles sum to pi. The inner points have angles in (0, pi), and
+  the star triangle before c_{m-1} turns left by less than pi, so c_{m-1} is at an angle in (0, 2 pi) on the line: pi.
+  (A check of this side was a hand mutant that survived; it is not in the code.)
+
+**Degenerate case 1: v on the boundary of the kernel.** If v is collinear with a link edge, that star triangle has
+`orient` 0 and the first check rejects the star. A valid arrangement has no zero-area triangle, so the fallback should
+not run. The tests assert `KernelFallbacks == 0` on the fan caps, the Lever4 steps and the chain cases.
+
+### 9.2 An ear exists until the end state (whole star)
+
+**Lemma.** Let P be the link polygon of a whole star that meets the precondition, with m >= 4 points. Then:
+
+- either a link point is an ear,
+- or m = 4 and v lies in the relative interior of a diagonal c_k - c_{k+2}.
+
+For the generic case (no three of the points collinear) this is the classical fact that a star-shaped polygon is
+triangulated by clipping such ears in linear time (Schoone & van Leeuwen 1980, as cited by Hertel & Mehlhorn 1985).
+Deletion in Delaunay triangulations by flipping spokes until degree 3 is the same fact (Mostafavi, Gold & Dakowicz 2003).
+The proof below holds with exact orientations, including the collinear cases.
+
+**Proof.**
+
+1. **A triangulation of P exists.** P is a simple polygon: the star triangles have disjoint interiors and cover P,
+   because the link turns once. So P has a triangulation by diagonals, with triangles of positive area (Meisters
+   1975), even where three consecutive points are collinear.
+2. **Its dual tree has two leaves.** The dual tree has m - 2 >= 2 nodes, so it has at least two leaves. A leaf is an
+   ear triangle E_k = (c_{k-1}, c_k, c_{k+1}) with the chord c_{k-1} - c_{k+1}. It has positive area, so
+   `orient(c_{k-1}, c_k, c_{k+1}) > 0`.
+3. **If v is not in the closed triangle E_k, c_k is an ear of the algorithm.** The chord splits P into E_k and the rest,
+   and v lies in the interior of P, outside E_k.
+
+   v is also not on the line of the chord. If it were, the angle c_{k-1} v c_{k+1} (the sum of two star angles, so in
+   (0, 2 pi)) would be pi, and v would lie between c_{k-1} and c_{k+1}, so on the chord segment, inside E_k.
+
+   So `orient(c_{k-1}, c_{k+1}, v) > 0`.
+4. **v cannot be in both leaves unless m = 4 and v is on the shared diagonal.** Suppose v is in both closed leaves.
+   - The open leaf triangles are disjoint from every other closed triangle of the triangulation, so v lies on the
+     boundary of both leaves.
+   - v is not on a polygon edge, because each star triangle has positive area. So v lies on the chord of each leaf.
+   - Two diagonals of one triangulation meet only at link points, and v is not one. So the two chords are the same
+     diagonal. Then the two leaves share it, the tree has two nodes, and m = 4.
+
+   So for m >= 5 one of the two leaves gives an ear. For m = 4, either a leaf gives an ear, or v lies on the diagonal
+   of the triangulation.
+5. **The end case triangulates.** If m = 4 and v is strictly inside the segment c_k - c_{k+2}, the open segments v - c_k
+   and v - c_{k+2} lie in the interior of P (v is strictly inside the kernel). So that segment is a diagonal of P. The
+   two triangles (c_k, c_{k+1}, c_{k+2}) and (c_{k+2}, c_{k+3}, c_k) each contain two star triangles with v on their
+   common edge, so their areas are positive.
+
+**Invariant.** Clipping an ear keeps the precondition. The new star triangle (v, a, c) is strictly counter-clockwise by
+the second ear condition, and the link still turns once, because the angles at v of the two old triangles add up to
+the new one, which is below pi.
+
+**Termination.** Each ear lowers m by one. The queue holds every point whose test can have changed, so an empty queue
+means no ear is left, and by the lemma the end state is reached:
+
+- m = 3: the last triangle (c_0, c_1, c_2), which contains v;
+- m = 4 with v on a diagonal: `kernel_ears` finds the diagonal by an exact `orient` of 0 and adds its two triangles.
+
+**Degenerate case 2: link points collinear with v.** If c_{k-1}, v and c_{k+1} are collinear, the chord holds v, the
+second ear test is 0, and c_k is not clipped. The lemma still gives another ear while m >= 5.
+
+At m = 4 both diagonals may hold v, as at the centre of a square fan. Then v is the crossing point and no ear exists.
+`kernel_ears` takes the diagonal c_0 - c_2 of the remaining points in link order, and the local pass flips it where the
+incircle test is positive (a square is cocircular: no flip, as on master).
+
+If three consecutive link points are collinear (a link angle of pi), the first ear test is 0, so the middle point is not
+an ear. Step 1 covers this case: the triangulation of P has positive triangles all the same.
+
+### 9.3 The half star: two triangles per group
+
+**Lemma.** Let P be the polygon of a half star (c_0, ..., c_{m-1}, closed by the edge through v) that meets the
+precondition, with m >= 4. Then an inner point c_k (1 <= k <= m - 2) is an ear.
+
+**Proof.**
+
+1. **Two leaves, at most one at the closing edge.** P is simple, and its triangulation has m - 2 >= 2 triangles, so
+   two leaves. An ear at c_0 or c_{m-1} is a triangle with the closing edge c_{m-1} - c_0. That edge is in exactly one
+   triangle of the triangulation, so at most one leaf is at an end point. The other leaf E_k has 1 <= k <= m - 2.
+2. **v is not in that leaf.** E_k does not contain the closing edge, and v is strictly inside that edge, so v is not a
+   point of E_k's two polygon edges. v is not on its chord either:
+   - the chord's ends are strictly left of the line v - c_0, except c_0 and c_{m-1}, which lie on it;
+   - a segment between two such points meets the line only at one of those ends, or lies on it if both ends are c_0
+     and c_{m-1}, which needs m = 3.
+3. **The angle at v is below pi.** The star angles of a half star sum to pi, so the angle c_{k-1} v c_{k+1} lies in
+   (0, pi), and v is not on the chord's line. Hence `orient(c_{k-1}, c_{k+1}, v) > 0`, and c_k is an ear as in 9.2,
+   step 3.
+
+**The ends are never ears.** v lies strictly between c_{m-1} and c_0. The chord of c_0 runs from c_{m-1} to a point
+strictly left of the line, so it meets the line only at c_{m-1}. Then c_0 and v lie on the same side of the chord, and
+the second ear test fails. The same holds for c_{m-1}.
+
+**End state.** The loop stops at m = 3: two star triangles per region are left, merged into (c_0, c_1, c_2), with v
+strictly inside its edge c_2 - c_0. This is the end state named by the
+coordinator: two triangles per group, merged across the straight edge.
+
+The two halves of a point on a region edge are clipped independently (one polygon per group, as in master's `fan`).
+
+### 9.4 What is proved and what is measured
+
+- **Proved:**
+  - `kernel_ears` returns a triangulation of the hole with positive triangles, from exact orientations, with no new
+    points, whenever its precondition holds;
+  - the precondition holds for every star of a valid arrangement, so `KernelFallbacks` is 0 there.
+- **Measured, not proved:**
+  - that the result after the local pass has master's triangle counts and sliver counts;
+  - that every bitwise difference from master is a cocircular tie (the differential test of the PR).
+
 ## Sources
 
 - C. L. Lawson, *Software for C^1 surface interpolation*, in J. R. Rice (ed.), Mathematical Software III, Academic
@@ -275,5 +430,12 @@ not, the note is reopened.
 - L. P. Chew, *Constrained Delaunay triangulations*, Algorithmica 4, 1989 (O(n log n) divide and conquer).
 - V. Domiter, B. Žalik, *Sweep-line algorithm for constrained Delaunay triangulation*, International Journal of
   Geographical Information Science 22(4), 2008.
+- A. A. Schoone, J. van Leeuwen, *Triangulating a star-shaped polygon*, Technical Report RUU-CS-80-3, University of
+  Utrecht, 1980; cited by S. Hertel, K. Mehlhorn, *Fast triangulation of the plane with respect to simple polygons*,
+  Information and Control 64, 1985 (the linear triangulation of a star-shaped polygon from a kernel point, section 9).
+- M. A. Mostafavi, C. Gold, M. Dakowicz, *Delete and insert operations in Voronoi/Delaunay methods and applications*,
+  Computers & Geosciences 29(4), 2003 (deletion by flipping spokes until degree 3, section 9).
+- G. H. Meisters, *Polygons have ears*, American Mathematical Monthly 82(6), 1975 (every simple polygon has a
+  triangulation by diagonals, section 9.2).
 - A. Johnson, Clipper2 2.0, `Clipper.Triangulation.cs` (Boost-1.0, beta, vendored in `addons/geometry3Sharp.Clipper2`
   but unused): prior art only, no code taken.
