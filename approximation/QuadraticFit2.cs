@@ -165,6 +165,10 @@ namespace g3
 
 			Vector2d center = new Vector2d(-0.5 * coefficients[1], -0.5 * coefficients[2]);
 			double r = Math.Sqrt(Math.Abs(center.LengthSquared - coefficients[0]));
+			if (!center.IsFinite || !MathUtil.IsFinite(r)) {
+				circle = new Circle2d(Vector2d.Zero, 0);
+				return double.MaxValue;
+			}
 			circle = new Circle2d(center, r);
 
 			// For an exact fit, numeric round-off errors might make the minimum

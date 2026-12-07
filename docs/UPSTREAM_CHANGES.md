@@ -179,6 +179,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `IntrTriangle2Triangle2.Test` (R48) | Returned `true` for disjoint collinear/point triangles and for triangles containing `NaN` or infinite vertices | Returns `false` if any vertex is non-finite; when either triangle has zero area, checks point equality (if both are points) and separating axes along each degenerate triangle's span; non-degenerate finite triangles are unchanged |
 | `DistSegment2Segment2` (R49) | Returned `0` for disjoint zero-length segments (since `Direction == (0,0)` gave `det = 1` in interior region 0) and `NaN` for parallel zero-extent segments (`0 / 0`) | Computes exact point-point or point-segment distance when either segment has `Extent == 0` or `Direction == (0,0)`; ordinary non-degenerate segments are bit-identical |
 | `InPlaceIterativeCurveSmooth.Alpha` (R51) | Passed `float.NaN` through `MathUtil.Clamp`, corrupting curve vertices to `NaN` | Throws `ArgumentException` when `Alpha` is set to `float.NaN` (including via constructor); all other float values keep clamping to `[0, 1]` |
+| `QuadraticFit2.FitCircle2` (R52) | Divided `1.0 / evector[3]` without guarding zero/overflow, returning error `0` with `Center = (NaN, -Inf)` and `Radius = NaN` on collinear points | Sets `circle = new Circle2d(Vector2d.Zero, 0)` and returns `double.MaxValue` whenever `center` or `r` is non-finite; all finite fits are bit-identical |
 
 ---
 
