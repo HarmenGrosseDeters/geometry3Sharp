@@ -358,8 +358,8 @@ namespace gs
             bool openShort = !closed && (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && !(firstLeast >= OpenRetryCoverage)));
             double keptTotal = firstTotal;
             // (#2338: the result of a closed input is judged as polygons and as the triangles of DPolyMesh.ToDMesh3, OpenReason; a one-entry
-            // memo, so that a result judged by the retry trigger and then by the backstop is triangulated once; a first result kept after a
-            // retry that was not taken is judged again)
+            // memo, so that a result judged by the retry trigger and then by the backstop is triangulated once. At most three triangulations
+            // per Compute: the first result, the refined one, and the first again when the refined one is not taken)
             DPolyMesh judged = null; string judgedOpen = null;
             Func<DPolyMesh, string> openOf = r => {
                 if (r == null) return null;

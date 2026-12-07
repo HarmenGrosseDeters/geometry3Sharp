@@ -60,6 +60,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemesher.OpenReason(a), QuadRemesher.OpenReason(b));
         }
 
+        // a skipped face without an open edge: a closed tetrahedron plus a copy of one of its faces (same orientation). Every edge has a face on
+        // each side, so the polygon mesh has no boundary vertex (its edges are non-manifold); ToDMesh3 refuses the copy (each of its edges
+        // would get a second triangle in the same direction), which leaves no edge open. Only the count of the skipped faces sees it
+        // (review of #2353: without it, OpenReason called this closed)
+        [Fact]
+        public void DuplicateFace_IsSkipped_WithoutAnOpenEdge()
+        {
+            var pm = new DPolyMesh();
+            pm.AppendVertex(new Vector3d(0, 0, 0)); pm.AppendVertex(new Vector3d(1, 0, 0)); pm.AppendVertex(new Vector3d(0, 1, 0)); pm.AppendVertex(new Vector3d(0, 0, 1));
+            pm.AppendTriangle(0, 2, 1); pm.AppendTriangle(0, 1, 3); pm.AppendTriangle(1, 2, 3); pm.AppendTriangle(2, 0, 3);
+            pm.AppendTriangle(1, 2, 3);
+            Assert.Equal(0, PolyMeshMetrics.Compute(pm).BoundaryVertices);
+            var skipped = new List<int>();
+            DMesh3 t = pm.ToDMesh3(out int[] _, skipped);
+            Assert.Equal(new[] { 4 }, skipped);
+            Assert.True(t.IsClosed());
+            Assert.Equal("closed as polygons, but their triangulation (DPolyMesh.ToDMesh3) is open: skipped faces 1, open edges 0", QuadRemesher.OpenReason(pm));
+        }
+
         [Fact]
         public void ClosedMesh_HasNoReason_AndAnOpenOne_NamesItsBoundary()
         {
