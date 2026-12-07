@@ -199,6 +199,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 ## Performance Notes
 
+- `ExactMeshBoolean` with `SimplifyFlatRegions` (the default) triangulates the hole of each removed point by kernel ears (spoke flips from the point; ear clipping only where the precondition fails, which a valid arrangement never has) instead of ear clipping, before the same local Lawson pass ([PLANAR_SIMPLIFY_REGIONS.md](design/PLANAR_SIMPLIFY_REGIONS.md) section 9). The simplify phase of the 64k-triangle fan cap takes about 40 % less time. The removals and triangle counts are unchanged; the triangles differ from earlier fork versions only where cocircular ties are broken differently, or come in another order.
 - `DMeshAABBTree3` stores node boxes in `double` precision (accurate at UTM coordinates, ~5–15% slower nearest-triangle queries, 2× box memory).
 - `Reducer` is ~5–10% slower due to boundary quadrics and regularized optimal-point solves.
 - `FastWindingNumber` is slightly faster while remaining scale-free.

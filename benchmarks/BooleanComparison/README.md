@@ -549,6 +549,34 @@ It passes the smoke test of the runners repository (`tests/smoke`, cube minus cu
 other libraries. The meta-runner and the benchmark cases (Nefertiti, dental scans, the iterated cube grid) are
 not published, so this comparison cannot be run here.
 
+## Flat-region simplify: kernel ears against the ear clip (`simplify-ab`)
+
+V2 of lever S2 ([PLANAR_SIMPLIFY_REGIONS.md](../../docs/design/PLANAR_SIMPLIFY_REGIONS.md) section 9). The mode times the
+simplify phase of `ExactMeshBoolean`: the kernel ears (`SimplifyKernelEars = true`, the default) against the ear clip
+(`false`, the code before V2). Both are followed by the same local Lawson pass. They run in one process, alternating, on
+the fan-cap unions of #2257 (a fan-capped cylinder of n wedges, so 4n triangles, and a ball on the top hub). The mode
+fails if the removals or triangle counts differ, or if a kernel-ear fallback runs.
+
+```
+dotnet run --project benchmarks/BooleanComparison -c Release -- simplify-ab 1000,4000,16000 3
+```
+
+Measured 2026-12-07, linux container, 4 cores, Release, net10.0:
+
+| fan cap triangles | run | ear clip: simplify ms | V2: simplify ms | removed (both) | result triangles (both) |
+|---:|---:|---:|---:|---:|---:|
+| 4000 | 1 | 91 | 49 | 1004 | 4094 |
+| 4000 | 2 | 28 | 57 | 1004 | 4094 |
+| 4000 | 3 | 38 | 43 | 1004 | 4094 |
+| 16000 | 1 | 376 | 261 | 4004 | 16094 |
+| 16000 | 2 | 217 | 224 | 4004 | 16094 |
+| 16000 | 3 | 208 | 182 | 4004 | 16094 |
+| 64000 | 1 | 3035 | 2009 | 16004 | 64094 |
+| 64000 | 2 | 2764 | 1749 | 16004 | 64094 |
+| 64000 | 3 | 2784 | 1984 | 16004 | 64094 |
+
+At 64k triangles the phase is 29 to 37 % shorter. At 4k and 16k the difference is within the noise of the first runs.
+
 ## Building the tools
 
 ```sh
