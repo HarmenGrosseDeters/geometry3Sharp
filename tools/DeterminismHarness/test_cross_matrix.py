@@ -43,6 +43,29 @@ class CrossMatrixTests(unittest.TestCase):
             self.assertIn("| boolean | **0/1** | 1/1 |", text)
             self.assertIn("lin=win net10 (linux-net10-serial vs windows-net10-serial): 3 differ: examples.X.Run (failed), libm.cos, reducer (missing)", text)
 
+    def test_runtime_probes_are_listed_but_not_counted_or_gated(self):
+        # (#2261) probe.bigint-double records the runtime's own BigInteger -> double cast: it differs between .NET 10 and .NET 11
+        # by design of the runtimes; it is named per pair, is in no cell, and fails no required group, also when a stage case is the same
+        with tempfile.TemporaryDirectory() as root:
+            write(root, "linux-net10-serial", ["probe.bigint-double\t1\t9", "probe.round-remainder\t5\t9", "probe.minmax-zero\t1\t3", "stage1.a\t1\t1"])
+            write(root, "linux-net11-serial", ["probe.bigint-double\t2\t9", "probe.round-remainder\t5\t9", "probe.minmax-zero\t2\t3", "stage1.a\t1\t1"])
+            pairs, groups, cell, differing = cm.matrix(root)
+            self.assertEqual(["lin net10=net11"], [n for n, _, _ in pairs])
+            # minmax-zero is not a runtime probe of the list: counted (and differs); bigint-double differs and is only listed; round-remainder is the same
+            self.assertEqual((0, 1), cell[("probe", "lin net10=net11")])
+            self.assertEqual(["probe.bigint-double (runtime probe)", "probe.minmax-zero"], sorted(differing["lin net10=net11"]))
+            gate = [("g", "linux-net10-serial", "linux-net11-serial")]
+            self.assertEqual(0, cm.main(["x", root, "--require", "stage1"], gate_pairs=gate, expected={"stage1": 1}))
+            self.assertEqual(1, cm.main(["x", root, "--require", "probe"], gate_pairs=gate, expected={}))    # (minmax-zero, not the runtime probe)
+            write(root, "windows-net48-serial", ["probe.bigint-double\t1\t9", "stage1.a\t1\t1"])      # (round-remainder missing there)
+            pairs, groups, cell, differing = cm.matrix(root)
+            self.assertIn("probe.round-remainder (runtime probe)", differing["lin net11=win net48"])
+        with tempfile.TemporaryDirectory() as root:
+            # only the runtime probe differs: even a required group that contains it passes
+            write(root, "linux-net10-serial", ["probe.bigint-double\t1\t9", "probe.minmax-zero\t1\t3"])
+            write(root, "linux-net11-serial", ["probe.bigint-double\t2\t9", "probe.minmax-zero\t1\t3"])
+            self.assertEqual(0, cm.main(["x", root, "--require", "probe"], gate_pairs=[("g", "linux-net10-serial", "linux-net11-serial")], expected={"probe": 1}))
+
     def test_a_pair_without_both_directories_is_left_out(self):
         with tempfile.TemporaryDirectory() as root:
             write(root, "linux-net10-serial", ["libm.sin\t1\t9"])

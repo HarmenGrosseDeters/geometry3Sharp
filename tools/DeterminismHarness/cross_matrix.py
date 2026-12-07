@@ -33,6 +33,9 @@ PAIRS = [
     ("lin x64=mac arm64", "linux-net10-serial", "macos-arm64-net10-serial"),
     ("lin x64=mac x64", "linux-net10-serial", "macos-x64-net10-serial"),
     ("mac arm64=x64", "macos-arm64-net10-serial", "macos-x64-net10-serial"),
+    # .NET 11 (the net10.0 assembly rolled forward, #2261): measurement rows, shown when a run has the leg's traces
+    ("lin net10=net11", "linux-net10-serial", "linux-net11-serial"),
+    ("lin net11=win net48", "linux-net11-serial", "windows-net48-serial"),
 ]
 
 def _gate_pairs():
@@ -81,6 +84,12 @@ EXPECTED_CASES = {"stage1": 12, "stage2": 4}
 # cases that differ between any two processes by design (per-process hash seeds), left out of the counts
 BY_DESIGN = {"probe.hash-seeded"}
 
+# raw runtime probes: they record what the runtime itself does where its specification changed between versions, and are
+# expected to differ between runtimes (#2261): BigInteger -> double truncates on .NET 10 and .NET Framework 4.8 and rounds
+# to nearest on .NET 11; Math.Round with digits changed in .NET 11. Left out of the counts, listed per pair as such; the
+# library's own values (ledger.biginteger converts with ExactPoint3.ToDoubleNearest) stay in the counts
+RUNTIME_PROBES = {"probe.bigint-double", "probe.round-remainder"}
+
 
 def group(name):
     """the group of a case: its first name part; the Boolean cases with a libm-made input are their own group"""
@@ -90,7 +99,8 @@ def group(name):
 
 
 def matrix(traces, pair_defs=None):
-    """-> (pairs present, groups, cell[(group, pair)] = (same, all), differing[pair] = sorted case names with a reason)"""
+    """-> (pairs present, groups, cell[(group, pair)] = (same, all), differing[pair] = sorted case names with a reason); the
+    runtime probes that differ in a pair are in differing[pair] too, marked "(runtime probe)", and in no cell"""
     data = {}
     pair_defs = PAIRS if pair_defs is None else pair_defs
     for _, a, b in pair_defs:
@@ -104,6 +114,11 @@ def matrix(traces, pair_defs=None):
         differing[n] = []
         for case in sorted(set(data[a]) | set(data[b])):
             if case in BY_DESIGN:
+                continue
+            if case in RUNTIME_PROBES:
+                x, y = data[a].get(case), data[b].get(case)
+                if x is None or y is None or x[0] != y[0]:
+                    differing[n].append(case + " (runtime probe)")
                 continue
             g = group(case)
             if g not in groups:
@@ -149,6 +164,8 @@ def violations(pairs, groups, cell, differing, required, expected, pair_defs):
             if g in expected and cell.get((g, n), (0, 0))[1] != expected[g]:
                 out.append("%s: group %s has %d cases, expected %d" % (n, g, cell.get((g, n), (0, 0))[1], expected[g]))
         for d in differing[n]:
+            if d.endswith(" (runtime probe)"):
+                continue
             if group(d.split(" (")[0]) in required:
                 out.append("%s: %s" % (n, d))
     return out
