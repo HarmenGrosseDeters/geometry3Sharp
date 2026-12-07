@@ -128,3 +128,98 @@ enumeration. O3b only if the #1630 phase bound (8-15 ms) or an input beyond n = 
   culling of adjacent pairs). Each avoids testing pairs that share mesh features by local geometric arguments, as the star
   test does.
 - Papers only; no code was read.
+
+## 7. O3b: the design (coordinator decision 2026-12-07: go, under the identity condition)
+
+The state before O3b:
+- O2 (#2372) reads the old side from partner lists;
+- O3a (#2385) filters the new side's hub pairs;
+- O3c reads the added triangles' hub pairs from the star test.
+
+All three keep `pairTests` equal to the old code's count of box neighbours (`near_count`). The enumeration that counts them is
+what is left: 7.5M neighbours at n = 1920 and 111M at n = 7680, about 1.9 n^2.
+
+### 7.1 Identity: the count without the enumeration
+
+`near_count(q)` counts the current triangles whose closed box overlaps q. Let q be the box of a triangle t (current, or added
+with its proposed corners), and let h be a corner of t at the same position for t and for the mesh: not moved, or "moved" to
+its own position.
+- Every current triangle x incident to h has h's position in its box, and so does q. So x overlaps q, whatever else.
+- Hence, with H(t) the set of such corners of t that are hubs:
+
+  `near_count(q) = |∪_{h in H(t)} star(h)| + |{x not incident to any h in H(t) : box(x) overlaps q}|`
+
+- The first term is exact from counters: |star(h)| for each h, minus the triangles incident to two corners of H(t). Those
+  are the at most 2 triangles at an edge of t, found from the mesh.
+- The second term is a box query over the triangles outside those stars (7.3).
+
+The count is the old count by construction, so `pairTests`, the stop of the budget, every evaluation and the output are
+unchanged.
+
+The exact tests made do not change either:
+- The new side tests, of the star triangles, exactly the pairs O3a does not filter: the candidates of the range index (7.2).
+- It tests the outside hits as before.
+- The added pairs are O3c's.
+
+### 7.2 The per-hub structure
+
+- **Hubs.** Fixed at the start of each `Apply`: vertices with at least `HubDegree` (64) triangles. A hub stays one for the
+  whole Apply, whatever its degree becomes. Correctness does not depend on the degree; it only gates the overhead.
+- **Counters.** `starCount[h]`, the number of current triangles incident to h, kept by the hooks that already exist:
+  - an appended or changed triangle comes with `mark_dirty`, a removed one with `remove_triangle`;
+  - a triangle id carries the hubs it was counted at, so a change removes the old incidences and adds the new.
+- **Range index.**
+  - Per hub, the azimuth ranges of its incident triangles: `MeshStarIntersections.WedgeInterval` in the hub's axis, fixed at
+    its first use in the Apply, as in O3a.
+  - Stored in B buckets over [-π - 0.1, 3π + 0.1] (B = 256 per hub; a range enters every bucket it covers; a wide triangle
+    goes to a separate always-candidate list).
+  - Insert and delete cost the buckets covered: a fan wedge covers 1-2.
+  - A query for t's range returns the triangles of the buckets it covers, deduplicated by a stamp per triangle. These are a
+    superset of O3a's candidates; each is then checked with `IntervalsOverlap`, as O3a does.
+- **Box trees.** The triangles not incident to any hub stay in the main structure: the box tree, the changed-triangle tree
+  and the pending scan, unchanged. The triangles incident to a hub (and assigned to their smallest hub) go into a per-hub
+  copy of the same structure, so that a query that does not come from that hub still finds them by box. The full pair
+  searches (`intersecting_pairs_all`, `_of_changed`) keep their own full tree, as now, so their results are unchanged.
+
+### 7.3 Queries
+
+- **`near` and `near_count` for a query from t** (both sides of `improves`, O2's count, O3a/O3c's tests):
+  1. H(t) as in 7.1. With no hub corner, the query is today's, on the main structure plus every hub structure whose bounds
+     meet q.
+  2. The count: the counters of 7.1, plus the hits of the main structure and of the hub structures that meet q, excluding
+     triangles incident to a corner in H(t), which the counters already have.
+  3. The enumeration (new side only): the same outside hits, plus the range-index candidates of each h in H(t).
+- **The old side** needs only the count (O2 reads the lists).
+
+Per evaluation: O(|H(t)| log d + range candidates + outside hits), against O(d) now. On #1630, d is the cap's degree, the
+range candidates are about 3-4 per added triangle, and the outside hits are the wall triangles at the rim (about 6-12).
+
+### 7.4 Test-only cross-check and tests
+
+- With `CheckOnThisThread`, on every evaluation:
+  - the count is compared with today's `near_count`, run on the full trees, which stay;
+  - the new side's tested set is compared with the old code's tested set minus the O3a- and O3c-filtered pairs.
+
+  A mismatch throws.
+- **Tests:** as for O2 and O3a:
+  - identity at n = 240 / 480 / 960, plus a non-fan case;
+  - checked runs;
+  - the budget stop pinned;
+  - `Similarity.All` with the 2^k bits;
+  - Compute twice;
+  - a caller edit between two Apply calls (the counters and indexes reset);
+  - direct tests of the counters and the bucket index on constructed fans: two hub corners in one triangle, a hub moved by
+    the edit, a wide wedge, a range across the cut;
+  - hand mutants for each update path.
+
+### 7.5 Upper bound and scaling
+
+- **n = 1920.** Rounding is about 530 ms on master + O2 + O3a; the enumeration and its per-hit overhead are about 180 ms of
+  it, and O3c takes about 90 ms more of the added pairs. Upper bound with O3b: about 150-250 ms (the edits, `improves`' other
+  work, the full pair searches, the bookkeeping of the new structures).
+- **Scaling.** Linear in n: the per-evaluation work no longer depends on d, and there are 2n + 6 evaluations. Estimated
+  0.6-1.0 s at n = 7680, against 4.6 s with O3c alone (budget raised) and a not-clean stop by today's budget.
+- **The lower bound** of the phase (8-15 ms at n = 1920) stays out of reach: every evaluation still runs the exact predicates
+  of its edit.
+- **Size:** about 350-450 library lines (the counters, the bucket index, the per-hub structures, the query split, the
+  cross-check), Tier L, exact review.
