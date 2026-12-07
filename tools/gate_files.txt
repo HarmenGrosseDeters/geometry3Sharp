@@ -27,7 +27,6 @@ geometry3Sharp.csproj | wires analyzers, banned symbols and package validation
 geometry3Sharp_netstandard.csproj | wires analyzers, banned symbols and package validation (dotnet pack)
 CompatibilitySuppressions.xml | intentional API breaks against 1.0.324
 **/CompatibilitySuppressions.xml | intentional API breaks (any project)
-.config/** | the versions of the tools CI runs (Stryker.NET)
 
 # --- test-time rule, time-rule job inputs
 tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt | tests allowed above 5 s (may only shrink)
@@ -41,15 +40,6 @@ tools/coverage/** | mutant coverage checks and their unmeasurable-line list and 
 tests/coverage.runsettings | coverage collection settings
 tests/**/*.csproj | what the test projects compile, include and exclude, package versions
 tests/geometry3Sharp.Tests/property_validation/check_mutations.py | mutation check of the property tests
-
-# --- mutation testing
-tests/mutation/stryker-*.json | mutated files, test filters and thresholds per shard
-tests/mutation/*.py | shard selection, baseline and incremental run logic
-tests/mutation/*.sh | mutation run scripts
-tests/mutation/*.ps1 | mutation run scripts
-tests/mutation/*.runsettings | mutation coverage selection settings
-tests/mutation/BASELINE_FORMAT | format of the mutation baseline
-tests/mutation/test-filters/** | the tests each shard runs
 
 # --- other acceptance gates (golden rows, ratchets, design numbers checked by tests)
 benchmarks/Meshing2Benchmark/*.cs | the code of the `ci` and `golden verify-changes` gates

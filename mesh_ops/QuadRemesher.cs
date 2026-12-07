@@ -257,8 +257,9 @@ namespace gs
         /// a target far below the mesh size stays the NoFaces of the first run). The second run is used if it is a success with a closed result
         /// (or the first run had none); then Positions and the pure-quad repair refer to that copy, and the stage times are those of both runs.
         /// If the result of a closed input still has a boundary, Status is NoFaces with the open mesh in Result. "Closed" means every edge of the
-        /// input has two triangles (a mesh with one open component is not closed) and the result has no boundary edge (its manifoldness is not
-        /// judged).
+        /// input has two triangles (a mesh with one open component is not closed) and the result has no boundary edge, and neither has its
+        /// triangulation (DPolyMesh.ToDMesh3), which also skips no face (#2338: a closed polygon mesh with a face folded over an edge of the mesh
+        /// does not triangulate closed; its manifoldness is not judged otherwise).
         /// An open input (#2063) is guarded by the area its faces cover (Coverage: per connected component of the input, the area of the faces
         /// nearest to it over its area, the least over the components; a ratio, so the same at every scale): a run that gives NoFaces or a
         /// coverage below OpenRetryCoverage (0.9) is run once more on the refined copy, under the same conditions (RefinedCopy makes no copy
@@ -356,7 +357,16 @@ namespace gs
             if (guarded && !closed && Status == QuadRemeshStatus.Success) firstLeast = Coverage(Result, caller, out firstTotal);
             bool openShort = !closed && (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && !(firstLeast >= OpenRetryCoverage)));
             double keptTotal = firstTotal;
-            if (guarded && (closed ? (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && HasBoundary(Result))) : openShort)) {
+            // (#2338: the result of a closed input is judged as polygons and as the triangles of DPolyMesh.ToDMesh3, OpenReason; a one-entry
+            // memo, so that a result judged by the retry trigger and then by the backstop is triangulated once. At most three triangulations
+            // per Compute: the first result, the refined one, and the first again when the refined one is not taken)
+            DPolyMesh judged = null; string judgedOpen = null;
+            Func<DPolyMesh, string> openOf = r => {
+                if (r == null) return null;
+                if (!ReferenceEquals(r, judged)) { judged = r; judgedOpen = OpenReason(r); }
+                return judgedOpen;
+            };
+            if (guarded && (closed ? (Status == QuadRemeshStatus.NoFaces || (Status == QuadRemeshStatus.Success && openOf(Result) != null)) : openShort)) {
                 // (a throw in the refinement or the second run leaves NotComputed and no Result, not the first run's status, #1786)
                 QuadRemeshStatus firstStatus = Status; DPolyMesh firstResult = Result;
                 Status = QuadRemeshStatus.NotComputed; Result = null;
@@ -376,7 +386,7 @@ namespace gs
                     // backstop judges it)
                     bool better;
                     double secondTotal = 0;
-                    if (closed) better = !HasBoundary(second.Result);
+                    if (closed) better = openOf(second.Result) == null;
                     else {
                         double secondLeast = second.Status == QuadRemeshStatus.Success ? Coverage(second.Result, caller, out secondTotal) : 0;
                         better = secondLeast > firstLeast || (secondLeast == firstLeast && secondTotal > firstTotal);
@@ -395,18 +405,20 @@ namespace gs
                 }
                 if (!taken) { Status = firstStatus; Result = firstResult; }
             }
-            // the backstop: a closed input whose result has a boundary (a dropped face or another hole) is not a success
-            if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed && HasBoundary(Result))
+            // the backstop: a closed input whose result has a boundary (a dropped face or another hole), or whose triangulation is open (#2338),
+            // is not a success
+            string open = ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed ? openOf(Result) : null;
+            if (open != null)
                 Fail(QuadRemeshStatus.NoFaces, "the input is closed but the extracted faces do not close up ("
-                    + PolyMeshMetrics.Compute(Result).BoundaryVertices + " boundary vertices, DroppedFaces " + DroppedFaces + "); Result is the open mesh");
+                    + open + ", DroppedFaces " + DroppedFaces + "); Result is the open mesh");
             if (ClosedOutputGuard && closed && Status == QuadRemeshStatus.NoFaces && suppliedFieldOrFrames)
                 Error += ". The input may be too coarse, and a supplied Field or Frames prevents refinement because it belongs to the input mesh. "
                     + "Use a finer mesh, or set Field and Frames to null so the remesher can refine a copy (#1797).";
             // and an open input whose faces cover less than MinOpenCoverage of its total area (#2063; not per component: a small component, eg
             // a scan's debris island or a narrow strip below the lattice size, may stay uncovered while the rest is remeshed)
             // (#2227: and a closed input whose closed result covers less than MinOpenCoverage of its area, eg with whole components or parts of
-            // the input missing)
-            if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed && !HasBoundary(Result)) {
+            // the input missing; a Success of a closed input is closed here, by the backstop)
+            if (ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed) {
                 Coverage(Result, caller, out double cover);
                 if (!CoversEnough(cover))
                     return Fail(QuadRemeshStatus.NoFaces, "the input is closed and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
@@ -438,7 +450,25 @@ namespace gs
             return true;
         }
 
-        static bool HasBoundary(DPolyMesh r) { return r != null && PolyMeshMetrics.Compute(r).BoundaryVertices > 0; }
+        /// <summary>
+        /// #2338: why the result of a closed input is open, null if it is closed (and for no result). Open is a boundary of the polygon mesh
+        /// ("N boundary vertices"), or a closed polygon mesh whose triangulation (DPolyMesh.ToDMesh3, the triangles a caller gets) skips a face
+        /// or leaves an edge with one triangle: eg a hexagon folded over an edge that two other faces share, so that every ear of it is blocked,
+        /// its cut repeats that edge and DMesh3 refuses the triangles of one face. Topology only (the triangulation's comparisons are the same
+        /// at every power-of-two scale), O(faces)
+        /// </summary>
+        internal static string OpenReason(DPolyMesh r)
+        {
+            if (r == null) return null;
+            int boundary = PolyMeshMetrics.Compute(r).BoundaryVertices;
+            if (boundary > 0) return boundary + " boundary vertices";
+            var skipped = new List<int>();
+            DMesh3 tris = r.ToDMesh3(out int[] _, skipped);
+            int openEdges = 0;
+            foreach (int e in tris.BoundaryEdgeIndices()) ++openEdges;
+            if (skipped.Count == 0 && openEdges == 0) return null;
+            return "closed as polygons, but their triangulation (DPolyMesh.ToDMesh3) is open: skipped faces " + skipped.Count + ", open edges " + openEdges;
+        }
 
         /// <summary>
         /// The least share of an open input's total area that the faces of a Success cover (#2063): one half (area-weighted over the components,

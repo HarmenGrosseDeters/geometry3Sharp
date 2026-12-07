@@ -10,7 +10,6 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// Tests for #2226 B1: MeshHausdorffDistance.StopAboveLowerBound early exit and shared reference AABB tree
     /// across MeshRobustRepair.SimplifyWithin certification and retries.
-    /// Class name matches stryker-mesh-hausdorff's test-case-filter (HausdorffDistanceTests).
     /// </summary>
     public class HausdorffDistanceTests_EarlyExit
     {

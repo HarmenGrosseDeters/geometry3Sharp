@@ -8,8 +8,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GATES = g.parse_gates("""
 # comment
 .github/workflows/** | workflows
-tests/mutation/stryker-*.json | shard configs
-tests/mutation/*.py | mutation scripts
+tests/example/cfg-*.json | configs
+tests/example/*.py | scripts
 CLAUDE.md | rules
 **/CompatibilitySuppressions.xml | api breaks
 tools/*.py | ci scripts
@@ -40,7 +40,7 @@ class GlobTests(unittest.TestCase):
         self.assertFalse(self.match("CLAUDE.md", "CLAUDEXmd"))
         self.assertFalse(self.match("CLAUDE.md", "docs/CLAUDE.md"))
         self.assertFalse(self.match("CLAUDE.md", "CLAUDE.md.bak"))
-        self.assertTrue(self.match("tests/mutation/stryker-*.json", "tests/mutation/stryker-mesh-fixed.json"))
+        self.assertTrue(self.match("tests/example/cfg-*.json", "tests/example/cfg-fixed.json"))
 
     def test_question_mark(self):
         self.assertTrue(self.match("a/?.txt", "a/b.txt"))
@@ -60,7 +60,7 @@ class ParseTests(unittest.TestCase):
         with open(os.path.join(HERE, "gate_files.txt"), encoding="utf-8") as f:
             gates = g.parse_gates(f.read())
         required = [
-            "tests/mutation/stryker-mesh-fixed.json", "tests/mutation/select_shards.py", ".github/workflows/ci.yml",
+            ".github/workflows/ci.yml",
             ".github/workflows/nightly.yml", "BannedSymbols.txt", "core/ExactCodeAllowList.cs", "CompatibilitySuppressions.xml",
             ".editorconfig", "tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt", "DeterministicApis.txt", "tools/ci_scope.py",
             "tools/new_tests_on_base.py", "tools/trx_durations.py", "tools/changed_line_coverage.py", "docs/REVIEW_CHECKLIST.md",

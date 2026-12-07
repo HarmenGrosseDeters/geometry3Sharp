@@ -12,6 +12,7 @@ Part of the [roadmap](../ROADMAP.md).
   monomial kernels (#769) are merged; stage 1 is merged (#1076). The Clipper2 vendoring line is done (#751, #826, #851, #874, #914; the final precision work #955 closed with #1059, 2026-11-17); Clipper2's
   triangulation is not offered (owner decision). The net48 hang #824 is closed (2026-11-16, no recurrence after #883), the fuzz
   campaigns #623 and #624 are closed (2026-11-15). Open: a few small items; the list is at the [end of this page](#open-for-the-future-2026-11-15).
+- **Retired 2026-12-07 (owner decision):** Stryker mutation testing, `tests/mutation` and `mutation.yml` were removed (no defect found, maintenance cost; [qa/mutation-and-coverage.md](../qa/mutation-and-coverage.md)). Every mutation-shard item on this page (tooling follow-ups, narrowed filters, thresholds, late cron runs of `mutation.yml`) is obsolete and kept as history.
 - **Mutation tooling follow-ups (owner 2026-11-08, for the analyst's follow-up PR):** (1) make the coverage pass
   visible: check whether `--verbosity debug` / `trace` logs one line per test during capture and let the ticker count
   it (today the pass is silent for up to ~200 min); (2) upload the Stryker logs as an artifact with `if: always()`,
@@ -116,7 +117,7 @@ Part of the [roadmap](../ROADMAP.md).
   measurable gains (eg new intrinsics or runtime improvements, backed by a benchmark); keep net10.0 and netstandard2.0, and
   keep API compatibility with 1.0.324 (`dotnet pack` validation). Check the analyzers (BannedSymbols, G3E0001-3), the
   Stryker and coverage tooling, and the bit-identical results of the exact code and the 2^k invariance tests on the new
-  runtime (JIT changes must not change results: FMA contraction stays banned there). The [2026-12-04 probe](../research/DOTNET11_COMPATIBILITY_2026-12.md) found that .NET 11 correctly rounds BigInteger conversions and changes intermediate approximation bits. Owner decision (2026-12-05): adopt the correctly rounded conversion on every runtime through a library-owned conversion, so cross-runtime bit identity and the fixed-width/BigInteger agreement are kept; see the [migration plan](../plans/platform-dotnet-11-migration.md). Existing checks remain in force.
+  runtime (JIT changes must not change results: FMA contraction stays banned there). The [2026-12-04 probe](../research/DOTNET11_COMPATIBILITY_2026-12.md) found that .NET 11 correctly rounds BigInteger conversions and changes intermediate approximation bits. Owner decision (2026-12-05): adopt the correctly rounded conversion on every runtime through a library-owned conversion, so cross-runtime bit identity and the fixed-width/BigInteger agreement are kept; see the [migration plan](../plans/platform-dotnet-11-migration.md). Existing checks remain in force. The library-owned conversion merged with #2333; the .NET 11 CI leg (master batches, manual runs, tags; owner 2026-12-07) is described in [ci-and-gates.md](../qa/ci-and-gates.md) 2.17.
 - **PR mutation gate narrowed (owner 2026-11-13):** PR mutation shards no longer block a merge, except for PRs that
   touch exact arithmetic (`math/Exact*`, `math/AdaptivePredicates.cs`, implicit points) or add or change an error bound,
   where the incremental run stays mandatory. Other PRs merge on green CI and review; their shards run nightly on master

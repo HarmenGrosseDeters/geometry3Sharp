@@ -50,11 +50,4 @@ test-results/
 __pycache__/
 *.pyc
 
-# Stryker.NET mutation test output (tests/mutation)
-StrykerOutput/
-
-# incremental mutation runs (tests/mutation/run_stryker.sh)
-tests/mutation/baseline/
-tests/mutation/incremental-run.json
-tests/mutation/narrowed-run.json
 TestResults/

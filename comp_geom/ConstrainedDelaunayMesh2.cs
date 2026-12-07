@@ -253,9 +253,124 @@ namespace g3
             internal bool Hull;
         }
 
+        /// <summary>
+        /// Compact 24-byte representation of a <see cref="Source"/> inside <see cref="Builder"/>: attached sources read their
+        /// endpoint coordinates live from <see cref="DelaunayKernel2.X"/>/<see cref="DelaunayKernel2.Y"/> at <see cref="VA"/>/<see cref="VB"/>;
+        /// detached sources (e.g. from <see cref="Builder.PreloadedSources"/>) store their coordinates in a sparse side table.
+        /// </summary>
+        /// <remarks>
+        /// Invariant: an attached source's endpoints (<see cref="VA"/>, <see cref="VB"/>) never move for the lifetime of the
+        /// <see cref="Builder"/> or any <see cref="QualityMesh2"/> refinement built on it. Attached sources are added only from
+        /// input/hull/crossing vertices before refinement begins, and <see cref="QualityMesh2"/> vertex relocations
+        /// (<c>SmoothSteiner</c>, <c>RelocateForMaxAngle</c>, <c>OdtSmooth</c>) only ever move free interior Steiner vertices
+        /// (<c>v &gt;= firstSteiner</c>).
+        /// </remarks>
+        internal struct CompactSource
+        {
+            internal int Ring;
+            internal int Marker;
+            internal int VA, VB;
+            internal int Input;
+            /// <summary> bit 0: Locked, bit 1: Hull, bit 2: Detached coordinates in side table </summary>
+            internal byte Flags;
+            internal bool Locked => (Flags & 1) != 0;
+            internal bool Hull => (Flags & 2) != 0;
+            internal bool Detached => (Flags & 4) != 0;
+        }
+
         /// <summary> The constrained triangulation in the making; the refinement of <see cref="QualityMesh2"/> works on it. </summary>
         internal sealed class Builder
         {
+            internal sealed class SourceStore : IReadOnlyList<Source>
+            {
+                readonly Builder owner;
+                internal readonly List<CompactSource> Items = new List<CompactSource>();
+                Dictionary<int, ConstrainedMesh2.DetachedSourceCoords> detached;
+
+                internal SourceStore(Builder owner) { this.owner = owner; }
+
+                public int Count => Items.Count;
+                internal int Capacity { get => Items.Capacity; set => Items.Capacity = value; }
+
+                internal void Clear()
+                {
+                    Items.Clear();
+                    detached = null;
+                }
+
+                /// <summary>
+                /// Appends an attached source whose coordinates are read live from <see cref="DelaunayKernel2.X"/>/<see cref="DelaunayKernel2.Y"/>
+                /// at <paramref name="va"/> and <paramref name="vb"/>. Callers must pass immutable non-Steiner kernel vertex ids
+                /// (<see cref="QualityMesh2"/> smoothing and relocation only ever move free interior Steiner vertices).
+                /// </summary>
+                internal int AddAttached(int va, int vb, int ring, int marker, bool locked, bool hull, int input)
+                {
+                    var kernel = owner.k;
+                    System.Diagnostics.Debug.Assert(kernel != null
+                        && va >= 0 && va != kernel.Infinite && va < kernel.VertexCount && va < kernel.X.Length
+                        && vb >= 0 && vb != kernel.Infinite && vb < kernel.VertexCount && vb < kernel.X.Length,
+                        "Attached source endpoints must be valid, finite, immutable kernel vertices.");
+                    int id = Items.Count;
+                    byte flags = (byte)((locked ? 1 : 0) | (hull ? 2 : 0));
+                    Items.Add(new CompactSource { Ring = ring, Marker = marker, VA = va, VB = vb, Input = input, Flags = flags });
+                    return id;
+                }
+
+                internal void Add(Source s)
+                {
+                    int id = Items.Count;
+                    byte flags = (byte)((s.Locked ? 1 : 0) | (s.Hull ? 2 : 0));
+                    var kernel = owner.k;
+                    bool attached = kernel != null
+                        && s.VA >= 0 && s.VA != kernel.Infinite && s.VA < kernel.VertexCount && s.VA < kernel.X.Length
+                        && s.VB >= 0 && s.VB != kernel.Infinite && s.VB < kernel.VertexCount && s.VB < kernel.X.Length
+                        && SameBits(kernel.X[s.VA], s.AX) && SameBits(kernel.Y[s.VA], s.AY)
+                        && SameBits(kernel.X[s.VB], s.BX) && SameBits(kernel.Y[s.VB], s.BY);
+                    if (!attached) {
+                        flags |= 4;
+                        if (detached == null) detached = new Dictionary<int, ConstrainedMesh2.DetachedSourceCoords>();
+                        detached[id] = new ConstrainedMesh2.DetachedSourceCoords(s.AX, s.AY, s.BX, s.BY);
+                    }
+                    Items.Add(new CompactSource { Ring = s.Ring, Marker = s.Marker, VA = s.VA, VB = s.VB, Input = s.Input, Flags = flags });
+                }
+
+                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+                internal void GetCoords(int index, out double ax, out double ay, out double bx, out double by)
+                {
+                    var cs = Items[index];
+                    if (cs.Detached) {
+                        var dc = detached[index];
+                        ax = dc.AX; ay = dc.AY; bx = dc.BX; by = dc.BY;
+                    } else {
+                        var kernel = owner.k;
+                        ax = kernel.X[cs.VA]; ay = kernel.Y[cs.VA];
+                        bx = kernel.X[cs.VB]; by = kernel.Y[cs.VB];
+                    }
+                }
+
+                internal int DetachedCountForTests => detached == null ? 0 : detached.Count;
+
+                public Source this[int index]
+                {
+                    get {
+                        var cs = Items[index];
+                        GetCoords(index, out double ax, out double ay, out double bx, out double by);
+                        return new Source {
+                            AX = ax, AY = ay, BX = bx, BY = by,
+                            Ring = cs.Ring, Marker = cs.Marker, VA = cs.VA, VB = cs.VB, Input = cs.Input,
+                            Locked = cs.Locked, Hull = cs.Hull
+                        };
+                    }
+                }
+
+                public IEnumerator<Source> GetEnumerator()
+                {
+                    for (int i = 0; i < Items.Count; ++i) yield return this[i];
+                }
+
+                System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+            }
+
             /// <summary>
             /// the input segments in [HullSegmentsFrom, HullSegmentsTo) are the snapped chains of the hull edges (QualityMesh2 on a
             /// grid, owner decision of 2026-11-02, MESHING2D_HULL_GRID.md section 7): they become hull sources, and ConstrainHull
@@ -273,7 +388,7 @@ namespace g3
             readonly bool resolve;
             internal readonly CancellationToken cancel;
             internal List<string> diagnostics = new List<string>();
-            internal readonly List<Source> sources = new List<Source>();
+            internal readonly SourceStore sources;
             internal DelaunayKernel2 k;
             internal int n;
             int[] order, rank;
@@ -312,6 +427,7 @@ namespace g3
             internal Builder(ConstrainedMesh2Input input, bool resolve, CancellationToken cancel)
             {
                 this.input = input; this.resolve = resolve; this.cancel = cancel;
+                this.sources = new SourceStore(this);
             }
 
             void ResetRunState()
@@ -352,7 +468,7 @@ namespace g3
                 nearOff = null; nearLen = null; nearPool = null; nearStamp = null;
                 nearPoolLen = 0;
                 WorkMergeInserts = 0; WorkPrefilterSteps = 0;
-                WorkGridBuilds = 0; WorkCoverCalls = 0; WorkCoverCandidates = 0; WorkGridHashes = 0;
+                WorkGridBuilds = 0; WorkCoverCalls = 0; WorkCoverCandidates = 0; WorkGridHashes = 0; WorkGridTwoPassDense = 0;
                 WorkCoverSkipped = 0; WorkCoverFallbacks = 0; WorkNearBuilt = 0; WorkNearEntries = 0; WorkNearDedupChecks = 0;
                 WorkIntersectionCalls = 0; WorkIntersectionFallbacks = 0;
             }
@@ -493,7 +609,7 @@ namespace g3
             /// <summary> for tests: the points put into the near-point hash (0 when the prefilter finds no pair) </summary>
             internal long WorkMergeInserts, WorkPrefilterSteps;
             /// <summary> for tests: run the merge without the prefilter, and build the cover grid as a hash of cell keys, as the unfiltered code does </summary>
-            internal bool NoMergePrefilter, ForceSparseGrid;
+            internal bool NoMergePrefilter, ForceSparseGrid, ForceGeneralGridBuild;
 
             /// <summary>
             /// An exact prefilter of <see cref="MergeNearPoints"/>: true when no two points are within the tolerance in both coordinates
@@ -767,22 +883,10 @@ namespace g3
                 int estEdges = segmentCount;
                 for (int r = 0; r < ringCount; ++r) estEdges += rings[r].Vertices.Length;
                 for (int g = 0; g < regionCount; ++g) if (regions[g].Ring != null) estEdges += regions[g].Ring.Length;
-                if (sources.Capacity < estEdges + (PreloadedSources != null ? PreloadedSources.Length : 0))
-                    sources.Capacity = estEdges + (PreloadedSources != null ? PreloadedSources.Length : 0);
-                var work = new Stack<Piece>(estEdges);
+                int preloadedCount = PreloadedSources != null ? PreloadedSources.Length : 0;
+                if (sources.Capacity < estEdges + preloadedCount)
+                    sources.Capacity = estEdges + preloadedCount;
                 int nextRingEdge = segmentCount;
-                void Add(int a, int b, Source s)
-                {
-                    int u = KV(a), w = KV(b);
-                    int srcId = sources.Count;
-                    sources.Add(s);
-                    if (u != w) work.Push(new Piece { U = u, W = w, SingleSource = srcId });
-                }
-                Source Make(int a, int b, int ring, int marker, bool locked, int id)
-                {
-                    int ka = KV(a), kb = KV(b);
-                    return new Source { Ring = ring, Marker = marker, Locked = locked, AX = k.X[ka], AY = k.Y[ka], BX = k.X[kb], BY = k.Y[kb], VA = ka, VB = kb, Input = id };
-                }
                 // rings: outer and hole rings, then region rings, each with an id
                 ringIsHole = new bool[ringCount + regionCount];
                 for (int r = 0; r < ringCount; ++r) {
@@ -792,7 +896,7 @@ namespace g3
                     int vl = vs.Length;
                     for (int i = 0; i < vl; ++i) {
                         int a = vs[i], b = vs[i + 1 < vl ? i + 1 : 0];
-                        Add(a, b, Make(a, b, r, ring.Marker, ring.Locked, nextRingEdge++));
+                        sources.AddAttached(KV(a), KV(b), r, ring.Marker, ring.Locked, false, nextRingEdge++);
                     }
                 }
                 for (int g = 0; g < regionCount; ++g) {
@@ -802,7 +906,7 @@ namespace g3
                     int vl = vs.Length;
                     for (int i = 0; i < vl; ++i) {
                         int a = vs[i], b = vs[i + 1 < vl ? i + 1 : 0];
-                        Add(a, b, Make(a, b, ringCount + g, 0, false, nextRingEdge++));
+                        sources.AddAttached(KV(a), KV(b), ringCount + g, 0, false, false, nextRingEdge++);
                     }
                 }
                 int preloadOffset = sources.Count;
@@ -815,51 +919,80 @@ namespace g3
                         sources.Add(ps);
                     }
                 }
-                if (segs != null)
+                int segSourceStart = sources.Count;
+                if (segs != null) {
                     for (int si = 0; si < segmentCount; ++si) {
-                        var s = segs[si];
-                        if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null) {
-                            int u = KV(s.A), w = KV(s.B);
-                            if (u != w) {
-                                var ids = SegmentSourceIds[si];
-                                if (ids.Length == 1) {
-                                    work.Push(new Piece { U = u, W = w, SingleSource = preloadOffset + ids[0] });
-                                } else {
-                                    var list = new List<int>(ids.Length);
-                                    for (int j = 0; j < ids.Length; ++j) list.Add(preloadOffset + ids[j]);
-                                    work.Push(new Piece { U = u, W = w, Sources = list });
-                                }
-                            }
+                        if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null)
                             continue;
-                        }
+                        var s = segs[si];
                         bool extraHull = si >= ExtraHullFrom;
-                        var source = Make(s.A, s.B, -1, s.Marker, s.Locked, extraHull ? -1 : si);
                         // the snapped chains of the hull edges of a hull domain (QualityMesh2 on a grid): hull sources
-                        source.Hull = (si >= HullSegmentsFrom && si < HullSegmentsTo) || extraHull;
-                        Add(s.A, s.B, source);
+                        bool hull = (si >= HullSegmentsFrom && si < HullSegmentsTo) || extraHull;
+                        sources.AddAttached(KV(s.A), KV(s.B), -1, s.Marker, s.Locked, hull, extraHull ? -1 : si);
                     }
-                // in input order: reverse the stack once
-                var pending = new Stack<Piece>(work.Count);
-                while (work.Count > 0) pending.Push(work.Pop());
+                }
                 // Each crossing of two input segments makes at most one vertex, so more new vertices than pairs of sources mean the
                 // rounded crossings feed on each other. Collinear overlaps can split k overlapping intervals on one line O(k^2) times
                 // without creating vertices (#1400), while every split strictly shortens the piece (exact collinearity or Shortens).
                 // So a runaway can occur only via repeated Cross calls without progress, or an unbounded run of splits without finishing
                 // a piece (a LIFO split chain of a single piece visits each vertex at most once).
+                // Because pending is a pure LIFO stack (InsertPiece, Split and Cross only Push onto it and never inspect it), streaming
+                // each initial piece in input order and draining its splits/crossings before moving to the next initial piece executes
+                // the exact same InsertPiece sequence without buffering O(estEdges) pieces in work and pending.
                 long m = sources.Count, vertexLimit = m * (m - 1) / 2 + 2 * m + 1000, steps = 0;
                 nodingCrosses = 0; nodingConsecutiveSplits = 0;
-                while (pending.Count > 0) {
-                    if ((++steps & 255) == 0) cancel.ThrowIfCancellationRequested();
-                    long made = k.VertexCount - (k.N + 1);
-                    long crossLimit = 64L * (m + n + made) + 100000;
-                    long splitRunLimit = 2L * (n + made) + 1000;
-                    if (made > vertexLimit || nodingCrosses > crossLimit || nodingConsecutiveSplits > splitRunLimit)
-                        return Fail(Triangulation2FailureKind.NodingLimit, null, "noding did not settle: " + made + " vertices made in " + steps + " steps");
-                    var piece = pending.Pop();
-                    if (StallNodingModeForTests == 1) { ++nodingConsecutiveSplits; pending.Push(piece); continue; }
-                    if (StallNodingModeForTests == 2) { ++nodingCrosses; nodingConsecutiveSplits = 0; pending.Push(piece); continue; }
-                    var failure = InsertPiece(piece, pending);
+                var pending = new Stack<Piece>(16);
+                ConstrainedTriangulation2Result Drain(Piece initial)
+                {
+                    pending.Push(initial);
+                    while (pending.Count > 0) {
+                        if ((++steps & 255) == 0) cancel.ThrowIfCancellationRequested();
+                        long made = k.VertexCount - (k.N + 1);
+                        long crossLimit = 64L * (m + n + made) + 100000;
+                        long splitRunLimit = 2L * (n + made) + 1000;
+                        if (made > vertexLimit || nodingCrosses > crossLimit || nodingConsecutiveSplits > splitRunLimit)
+                            return Fail(Triangulation2FailureKind.NodingLimit, null, "noding did not settle: " + made + " vertices made in " + steps + " steps");
+                        var piece = pending.Pop();
+                        if (StallNodingModeForTests == 1) { ++nodingConsecutiveSplits; pending.Push(piece); continue; }
+                        if (StallNodingModeForTests == 2) { ++nodingCrosses; nodingConsecutiveSplits = 0; pending.Push(piece); continue; }
+                        var failure = InsertPiece(piece, pending);
+                        if (failure != null) return failure;
+                    }
+                    return null;
+                }
+                var compact = sources.Items;
+                for (int srcId = 0; srcId < preloadOffset; ++srcId) {
+                    var cs = compact[srcId];
+                    if (cs.VA == cs.VB) continue;
+                    var failure = Drain(new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId });
                     if (failure != null) return failure;
+                }
+                if (segs != null) {
+                    int segSrcId = segSourceStart;
+                    for (int si = 0; si < segmentCount; ++si) {
+                        if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null) {
+                            var s = segs[si];
+                            int u = KV(s.A), w = KV(s.B);
+                            if (u == w) continue;
+                            var ids = SegmentSourceIds[si];
+                            Piece initial;
+                            if (ids.Length == 1) {
+                                initial = new Piece { U = u, W = w, SingleSource = preloadOffset + ids[0] };
+                            } else {
+                                var list = new List<int>(ids.Length);
+                                for (int j = 0; j < ids.Length; ++j) list.Add(preloadOffset + ids[j]);
+                                initial = new Piece { U = u, W = w, Sources = list };
+                            }
+                            var failure = Drain(initial);
+                            if (failure != null) return failure;
+                        } else {
+                            int srcId = segSrcId++;
+                            var cs = compact[srcId];
+                            if (cs.VA == cs.VB) continue;
+                            var failure = Drain(new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId });
+                            if (failure != null) return failure;
+                        }
+                    }
                 }
                 return null;
             }
@@ -875,13 +1008,13 @@ namespace g3
                 double px = k.X[v], py = k.Y[v];
                 if (!WithinTolerance(px, py, k.X[u], k.Y[u], k.X[w], k.Y[w])) return false;
                 if (piece.Sources == null) {
-                    var q = sources[piece.SingleSource];
-                    return WithinTolerance(px, py, q.AX, q.AY, q.BX, q.BY);
+                    sources.GetCoords(piece.SingleSource, out double ax, out double ay, out double bx, out double by);
+                    return WithinTolerance(px, py, ax, ay, bx, by);
                 }
                 var src = piece.Sources;
                 for (int i = 0; i < src.Count; ++i) {
-                    var q = sources[src[i]];
-                    if (!WithinTolerance(px, py, q.AX, q.AY, q.BX, q.BY)) return false;
+                    sources.GetCoords(src[i], out double ax, out double ay, out double bx, out double by);
+                    if (!WithinTolerance(px, py, ax, ay, bx, by)) return false;
                 }
                 return true;
             }
@@ -1111,20 +1244,20 @@ namespace g3
                         if (d > tol2 || d >= bestD) continue;
                         bool all = true;
                         if (piece.Sources == null) {
-                            var q = sources[piece.SingleSource];
-                            if (ScaledDist2(vx, vy, q.AX, q.AY, q.BX, q.BY, out _) > tol2) all = false;
+                            sources.GetCoords(piece.SingleSource, out double ax, out double ay, out double bx, out double by);
+                            if (ScaledDist2(vx, vy, ax, ay, bx, by, out _) > tol2) all = false;
                         } else {
                             var a = piece.Sources;
                             for (int ai = 0; ai < a.Count; ++ai) {
-                                var q = sources[a[ai]];
-                                if (ScaledDist2(vx, vy, q.AX, q.AY, q.BX, q.BY, out _) > tol2) { all = false; break; }
+                                sources.GetCoords(a[ai], out double ax, out double ay, out double bx, out double by);
+                                if (ScaledDist2(vx, vy, ax, ay, bx, by, out _) > tol2) { all = false; break; }
                             }
                         }
                         if (all) {
                             int cc = c.Count;
                             for (int ci = 0; ci < cc; ++ci) {
-                                var q = sources[c[ci]];
-                                if (ScaledDist2(vx, vy, q.AX, q.AY, q.BX, q.BY, out _) > tol2) { all = false; break; }
+                                sources.GetCoords(c[ci], out double ax, out double ay, out double bx, out double by);
+                                if (ScaledDist2(vx, vy, ax, ay, bx, by, out _) > tol2) { all = false; break; }
                             }
                         }
                         if (all) { best = v; bestD = d; }
@@ -1287,17 +1420,18 @@ namespace g3
                 var togB = new int[segCount];
                 List<int[]> multiToggles = null;
                 List<int> scratch = null, oddBuf = null;
+                var compactSources = sources.Items;
                 for (int c = 0; c < segCount; ++c) {
                     var srcs = k.Sources[c];
                     int sc = srcs.Count;
                     if (sc == 0) { togA[c] = -1; togB[c] = -1; continue; }
                     if (sc == 1) {
-                        int r0 = sources[srcs[0]].Ring;
+                        int r0 = compactSources[srcs[0]].Ring;
                         togA[c] = r0; togB[c] = -1;
                         continue;
                     }
                     if (sc == 2) {
-                        int r0 = sources[srcs[0]].Ring, r1 = sources[srcs[1]].Ring;
+                        int r0 = compactSources[srcs[0]].Ring, r1 = compactSources[srcs[1]].Ring;
                         if (r0 < 0) { togA[c] = r1; togB[c] = -1; }
                         else if (r1 < 0) { togA[c] = r0; togB[c] = -1; }
                         else if (r0 == r1) { togA[c] = -1; togB[c] = -1; }
@@ -1308,7 +1442,7 @@ namespace g3
                     if (scratch == null) { scratch = new List<int>(sc); oddBuf = new List<int>(sc); }
                     scratch.Clear();
                     for (int si = 0; si < sc; ++si) {
-                        int ring = sources[srcs[si]].Ring;
+                        int ring = compactSources[srcs[si]].Ring;
                         if (ring >= 0) scratch.Add(ring);
                     }
                     if (scratch.Count == 0) { togA[c] = -1; togB[c] = -1; continue; }
@@ -1809,8 +1943,9 @@ namespace g3
                 // Scan non-hull sources once: Covering only adds non-hull sources and only affects Markers and Locked.
                 bool anyMarker = false, anyLocked = false, singleMarkerOnly = true;
                 int uniqueMarker = 0;
-                for (int s = 0; s < sources.Count; ++s) {
-                    var q = sources[s];
+                var compactSources = sources.Items;
+                for (int s = 0; s < compactSources.Count; ++s) {
+                    var q = compactSources[s];
                     if (q.Hull) continue;
                     if (q.Locked) anyLocked = true;
                     int mk = q.Marker;
@@ -1845,7 +1980,7 @@ namespace g3
                         int m0 = 0;
                         markerBuf.Clear();
                         for (int si = 0; si < sc; ++si) {
-                            var q = sources[srcs[si]];
+                            var q = compactSources[srcs[si]];
                             locked |= q.Locked;
                             int mk = q.Marker;
                             if (mk != 0) AddMarker(mk, ref m0, markerBuf);
@@ -1871,21 +2006,22 @@ namespace g3
                         subsegSourceOffsets[subIdx] = srcPos;
                         for (int si = 0; si < sc; ++si) {
                             int z = srcs[si];
-                            subsegSourceInputs[srcPos + si] = sources[z].Input;
+                            var src = compactSources[z];
+                            subsegSourceInputs[srcPos + si] = src.Input;
                             if (compactSavedSources != null) {
                                 int sz = savedSourceMap[z];
                                 if (sz < 0) {
-                                    var src = sources[z];
                                     int va = src.VA >= 0 && src.VA < outId.Length ? outId[src.VA] : -1;
                                     int vb = src.VB >= 0 && src.VB < outId.Length ? outId[src.VB] : -1;
-                                    byte flags = (byte)((src.Locked ? 1 : 0) | (src.Hull ? 2 : 0));
+                                    byte flags = (byte)(src.Flags & 3);
                                     sz = nextSavedSource++;
+                                    sources.GetCoords(z, out double sax0, out double say0, out double sbx0, out double sby0);
                                     if (va < 0 || vb < 0
-                                        || !SameBits(vertices[va].x, src.AX) || !SameBits(vertices[va].y, src.AY)
-                                        || !SameBits(vertices[vb].x, src.BX) || !SameBits(vertices[vb].y, src.BY)) {
+                                        || !SameBits(vertices[va].x, sax0) || !SameBits(vertices[va].y, say0)
+                                        || !SameBits(vertices[vb].x, sbx0) || !SameBits(vertices[vb].y, sby0)) {
                                         flags |= 4;
                                         if (detachedSavedCoords == null) detachedSavedCoords = new Dictionary<int, ConstrainedMesh2.DetachedSourceCoords>();
-                                        detachedSavedCoords[sz] = new ConstrainedMesh2.DetachedSourceCoords(src.AX, src.AY, src.BX, src.BY);
+                                        detachedSavedCoords[sz] = new ConstrainedMesh2.DetachedSourceCoords(sax0, say0, sbx0, sby0);
                                     }
                                     compactSavedSources[sz] = new ConstrainedMesh2.CompactSavedSource {
                                         VA = va, VB = vb, Input = src.Input, Marker = src.Marker, Flags = flags
@@ -2224,8 +2360,8 @@ namespace g3
                         for (int q = at; q < end; ++q) {
                             int src = cellSources[q];
                             if (own.Contains(src)) continue;
-                            var o = sources[src];
-                            if (ScaledDist2(px, py, o.AX, o.AY, o.BX, o.BY, out _) <= tol2) return true;
+                            sources.GetCoords(src, out double ax, out double ay, out double bx, out double by);
+                            if (ScaledDist2(px, py, ax, ay, bx, by, out _) <= tol2) return true;
                         }
                     }
                 return false;
@@ -2236,10 +2372,11 @@ namespace g3
             {
                 if (!(scaledTolerance > 0)) return false;
                 double tol2 = scaledTolerance * scaledTolerance;
-                for (int src = 0; src < sources.Count; ++src) {
-                    var o = sources[src];
-                    if (o.Hull || own.Contains(src)) continue;
-                    if (ScaledDist2(px, py, o.AX, o.AY, o.BX, o.BY, out _) <= tol2) return true;
+                var compactSources = sources.Items;
+                for (int src = 0; src < compactSources.Count; ++src) {
+                    if (compactSources[src].Hull || own.Contains(src)) continue;
+                    sources.GetCoords(src, out double ax, out double ay, out double bx, out double by);
+                    if (ScaledDist2(px, py, ax, ay, bx, by, out _) <= tol2) return true;
                 }
                 return false;
             }
@@ -2263,7 +2400,11 @@ namespace g3
             long gridNy;
             int[] cellStart, cellSources;
             /// <summary> for tests: BuildGrid runs, CoverSubsegment calls that reached the grid, and the sources they considered from the cells </summary>
-            internal long WorkGridBuilds, WorkCoverCalls, WorkCoverCandidates, WorkGridHashes;
+            internal long WorkGridBuilds, WorkCoverCalls, WorkCoverCandidates, WorkGridHashes, WorkGridTwoPassDense;
+            internal bool GridIsDenseForTests => gridDense;
+            internal int[] GridCellStartForTests => cellStart;
+            internal int[] GridCellSourcesForTests => cellSources;
+            internal (long minCx, long maxCx, long minCy, long maxCy, long ny) GridBoundsForTests => (gridMinCx, gridMaxCx, gridMinCy, gridMaxCy, gridNy);
             double[] sax, say, sdx, sdy, sl2;
             int[] smark;
             bool[] slock;
@@ -2272,15 +2413,16 @@ namespace g3
             void BuildGrid()
             {
                 gridBuilt = true;
-                int m = sources.Count;
+                var compactSources = sources.Items;
+                int m = compactSources.Count;
                 sax = new double[m]; say = new double[m]; sdx = new double[m]; sdy = new double[m]; sl2 = new double[m];
                 smark = new int[m]; slock = new bool[m];
                 double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
                 for (int s = 0; s < m; ++s) {
-                    var q = sources[s];
-                    if (q.Hull) continue;
-                    minX = Math.Min(minX, Math.Min(q.AX, q.BX)); maxX = Math.Max(maxX, Math.Max(q.AX, q.BX));
-                    minY = Math.Min(minY, Math.Min(q.AY, q.BY)); maxY = Math.Max(maxY, Math.Max(q.AY, q.BY));
+                    if (compactSources[s].Hull) continue;
+                    sources.GetCoords(s, out double qax, out double qay, out double qbx, out double qby);
+                    minX = Math.Min(minX, Math.Min(qax, qbx)); maxX = Math.Max(maxX, Math.Max(qax, qbx));
+                    minY = Math.Min(minY, Math.Min(qay, qby)); maxY = Math.Max(maxY, Math.Max(qay, qby));
                 }
                 ++WorkGridBuilds;
                 if (minX > maxX) { gridHasSources = false; return; }
@@ -2288,18 +2430,83 @@ namespace g3
                 double side = Math.Max(1, Math.Sqrt(m));
                 gridCellX = Math.Max(Scaled(maxX - minX) / side, 64 * scaledTolerance);
                 gridCellY = Math.Max(Scaled(maxY - minY) / side, 64 * scaledTolerance);
+
+                long epMinCx = long.MaxValue, epMaxCx = long.MinValue, epMinCy = long.MaxValue, epMaxCy = long.MinValue;
+                for (int s = 0; s < m; ++s) {
+                    var q = compactSources[s];
+                    if (q.Hull) { sax[s] = double.NaN; continue; }
+                    sources.GetCoords(s, out double qax, out double qay, out double qbx, out double qby);
+                    double ax = Scaled(qax - gridX), ay = Scaled(qay - gridY);
+                    double bx = Scaled(qbx - gridX), by = Scaled(qby - gridY);
+                    double dx = bx - ax, dy = by - ay;
+                    sax[s] = ax; say[s] = ay; sdx[s] = dx; sdy[s] = dy; sl2[s] = dx * dx + dy * dy;
+                    smark[s] = q.Marker; slock[s] = q.Locked;
+                    long cx0 = MathUtil.ToLongSaturating(Math.Floor(ax / gridCellX));
+                    long cy0 = MathUtil.ToLongSaturating(Math.Floor(ay / gridCellY));
+                    long cx1 = MathUtil.ToLongSaturating(Math.Floor(bx / gridCellX));
+                    long cy1 = MathUtil.ToLongSaturating(Math.Floor(by / gridCellY));
+                    if (cx0 < epMinCx) epMinCx = cx0; if (cx0 > epMaxCx) epMaxCx = cx0;
+                    if (cx1 < epMinCx) epMinCx = cx1; if (cx1 > epMaxCx) epMaxCx = cx1;
+                    if (cy0 < epMinCy) epMinCy = cy0; if (cy0 > epMaxCy) epMaxCy = cy0;
+                    if (cy1 < epMinCy) epMinCy = cy1; if (cy1 > epMaxCy) epMaxCy = cy1;
+                }
+
+                // Fast 2-pass dense counting sort: counts directly into start[cells + 2] and scatters into exact-sized
+                // cellSources[len] without allocating temporary ka[]/va[]/fill[] buffers. Falls back to ka/va if
+                // ForceSparseGrid is set, coordinates saturate int32 cell keys, the grid is too sparse, or a traversal overshoots.
+                if (!ForceSparseGrid && !ForceGeneralGridBuild
+                    && epMinCx >= int.MinValue && epMaxCx <= int.MaxValue
+                    && epMinCy >= int.MinValue && epMaxCy <= int.MaxValue) {
+                    long nx = epMaxCx - epMinCx + 1, ny = epMaxCy - epMinCy + 1;
+                    if (nx > 0 && ny > 0 && nx <= int.MaxValue && ny <= int.MaxValue) {
+                        long cellsLong = nx * ny;
+                        if (cellsLong <= int.MaxValue - 2 && cellsLong <= 4L * m + 1024) {
+                            int cells = (int)cellsLong;
+                            var denseStart = new int[cells + 2];
+                            int denseLen = 0;
+                            bool ok = true;
+                            for (int s = 0; s < m; ++s) {
+                                if (compactSources[s].Hull) continue;
+                                sources.GetCoords(s, out _, out _, out double qbx, out double qby);
+                                double ax = sax[s], ay = say[s];
+                                double bx = Scaled(qbx - gridX), by = Scaled(qby - gridY);
+                                if (!TraverseCount(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY,
+                                    epMinCx, epMaxCx, epMinCy, epMaxCy, ny, denseStart, ref denseLen)) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                            if (ok && denseLen > 0 && cellsLong <= 4L * denseLen + 1024) {
+                                for (int c = 1; c <= cells; ++c) denseStart[c + 1] += denseStart[c];
+                                var denseSorted = new int[denseLen];
+                                for (int s = 0; s < m; ++s) {
+                                    if (compactSources[s].Hull) continue;
+                                    sources.GetCoords(s, out _, out _, out double qbx, out double qby);
+                                    double ax = sax[s], ay = say[s];
+                                    double bx = Scaled(qbx - gridX), by = Scaled(qby - gridY);
+                                    TraverseScatter(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY,
+                                        epMinCx, epMinCy, ny, denseStart, denseSorted, s);
+                                }
+                                gridHasSources = true;
+                                gridDense = true;
+                                gridMinCx = epMinCx; gridMinCy = epMinCy; gridMaxCx = epMaxCx; gridMaxCy = epMaxCy; gridNy = ny;
+                                cellStart = denseStart; cellSources = denseSorted;
+                                ++WorkGridTwoPassDense;
+                                return;
+                            }
+                        }
+                    }
+                }
+
                 int cap = Math.Max(16, 2 * m);
                 var ka = new long[cap];
                 var va = new int[cap];
                 int len = 0;
                 for (int s = 0; s < m; ++s) {
-                    var q = sources[s];
-                    if (q.Hull) { sax[s] = double.NaN; continue; }
-                    double ax = Scaled(q.AX - gridX), ay = Scaled(q.AY - gridY);
-                    double bx = Scaled(q.BX - gridX), by = Scaled(q.BY - gridY);
-                    double dx = bx - ax, dy = by - ay;
-                    sax[s] = ax; say[s] = ay; sdx[s] = dx; sdy[s] = dy; sl2[s] = dx * dx + dy * dy;
-                    smark[s] = q.Marker; slock[s] = q.Locked;
+                    if (compactSources[s].Hull) continue;
+                    sources.GetCoords(s, out _, out _, out double qbx, out double qby);
+                    double ax = sax[s], ay = say[s];
+                    double bx = Scaled(qbx - gridX), by = Scaled(qby - gridY);
                     Traverse(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY, ref ka, ref va, ref len, s);
                 }
                 gridHasSources = len > 0;
@@ -2338,20 +2545,19 @@ namespace g3
                     if (cy < minCy) minCy = cy; if (cy > maxCy) maxCy = cy;
                 }
                 long nx = maxCx - minCx + 1, ny = maxCy - minCy + 1;
-                if (nx > int.MaxValue || ny > int.MaxValue || nx * ny > 4L * len + 1024) return false;
+                if (nx > int.MaxValue || ny > int.MaxValue || nx * ny > 4L * len + 1024 || nx * ny > int.MaxValue - 2) return false;
                 int cells = (int)(nx * ny);
-                var start = new int[cells + 1];
+                var start = new int[cells + 2];
                 for (int i = 0; i < len; ++i) {
                     long key = ka[i];
-                    ++start[(int)((((key >> 32) - minCx) * ny + ((int)key - minCy)) + 1)];
+                    ++start[(int)((((key >> 32) - minCx) * ny + ((int)key - minCy)) + 2)];
                 }
-                for (int c = 0; c < cells; ++c) start[c + 1] += start[c];
-                var fill = new int[cells];
+                for (int c = 1; c <= cells; ++c) start[c + 1] += start[c];
                 var sorted = new int[len];
                 for (int i = 0; i < len; ++i) {
                     long key = ka[i];
                     int c = (int)(((key >> 32) - minCx) * ny + ((int)key - minCy));
-                    sorted[start[c] + fill[c]++] = va[i];
+                    sorted[start[c + 1]++] = va[i];
                 }
                 gridDense = true;
                 gridMinCx = minCx; gridMinCy = minCy; gridMaxCx = maxCx; gridMaxCy = maxCy; gridNy = ny;
@@ -2379,6 +2585,45 @@ namespace g3
                 if (!cellIndex.TryGetValue((cx << 32) ^ (cy & 0xffffffff), out int at)) { start = end = 0; return false; }
                 start = cellStart[at]; end = cellStart[at + 1];
                 return true;
+            }
+
+            /// <summary> Pass 1 of the dense grid build: counts traversed cells directly into start[c + 2], returning false on overshoot or overflow. </summary>
+            internal static bool TraverseCount(double ax, double ay, double bx, double by,
+                long minCx, long maxCx, long minCy, long maxCy, long ny, int[] start, ref int len)
+            {
+                long cx = MathUtil.ToLongSaturating(Math.Floor(ax)), cy = MathUtil.ToLongSaturating(Math.Floor(ay)), ex = MathUtil.ToLongSaturating(Math.Floor(bx)), ey = MathUtil.ToLongSaturating(Math.Floor(by));
+                double dx = bx - ax, dy = by - ay;
+                int sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+                double tdx = dx != 0 ? Math.Abs(1 / dx) : double.PositiveInfinity, tdy = dy != 0 ? Math.Abs(1 / dy) : double.PositiveInfinity;
+                double tx = dx != 0 ? ((sx > 0 ? cx + 1 - ax : ax - cx) * tdx) : double.PositiveInfinity;
+                double ty = dy != 0 ? ((sy > 0 ? cy + 1 - ay : ay - cy) * tdy) : double.PositiveInfinity;
+                long guard = Math.Abs(ex - cx) + Math.Abs(ey - cy) + 2;
+                for (long i = 0; i <= guard; ++i) {
+                    if (cx < minCx || cx > maxCx || cy < minCy || cy > maxCy || len == int.MaxValue) return false;
+                    ++start[(int)((cx - minCx) * ny + (cy - minCy)) + 2];
+                    ++len;
+                    if (cx == ex && cy == ey) break;
+                    if (tx < ty) { tx += tdx; cx += sx; } else { ty += tdy; cy += sy; }
+                }
+                return true;
+            }
+
+            /// <summary> Pass 2 of the dense grid build: scatters source into sorted[start[c + 1]++] for the exact cells counted by TraverseCount. </summary>
+            static void TraverseScatter(double ax, double ay, double bx, double by,
+                long minCx, long minCy, long ny, int[] start, int[] sorted, int source)
+            {
+                long cx = MathUtil.ToLongSaturating(Math.Floor(ax)), cy = MathUtil.ToLongSaturating(Math.Floor(ay)), ex = MathUtil.ToLongSaturating(Math.Floor(bx)), ey = MathUtil.ToLongSaturating(Math.Floor(by));
+                double dx = bx - ax, dy = by - ay;
+                int sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+                double tdx = dx != 0 ? Math.Abs(1 / dx) : double.PositiveInfinity, tdy = dy != 0 ? Math.Abs(1 / dy) : double.PositiveInfinity;
+                double tx = dx != 0 ? ((sx > 0 ? cx + 1 - ax : ax - cx) * tdx) : double.PositiveInfinity;
+                double ty = dy != 0 ? ((sy > 0 ? cy + 1 - ay : ay - cy) * tdy) : double.PositiveInfinity;
+                long guard = Math.Abs(ex - cx) + Math.Abs(ey - cy) + 2;
+                for (long i = 0; i <= guard; ++i) {
+                    sorted[start[(int)((cx - minCx) * ny + (cy - minCy)) + 1]++] = source;
+                    if (cx == ex && cy == ey) break;
+                    if (tx < ty) { tx += tdx; cx += sx; } else { ty += tdy; cy += sy; }
+                }
             }
 
             /// <summary> the unit cells a segment passes through, in order (Amanatides and Woo 1987), each once </summary>
