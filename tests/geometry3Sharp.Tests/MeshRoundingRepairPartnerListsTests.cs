@@ -133,11 +133,22 @@ namespace geometry3Sharp.Tests
 
         // accepted edits that reuse the old side of a rejected evaluation of the same removed triangles (a move tried at
         // another distance): the rejection leaves the lists as they were. The difference of a bumpy blob and its 2-ulp shift
-        // has dozens of them, each compared with the old loop
-        [Fact]
-        public void BlobDifference_AnAcceptAfterARejectionOfTheSameTriangles_AgreesWithTheOldLoop()
+        // has dozens of them, the difference of a capped cylinder and its copy turned by 1e-9 rad about z about a dozen,
+        // each compared with the old loop
+        [Theory]
+        [InlineData("blob")]
+        [InlineData("turned cylinder")]
+        public void BlobDifference_AnAcceptAfterARejectionOfTheSameTriangles_AgreesWithTheOldLoop(string shape)
         {
-            DMesh3 a = Blob(Vector3d.Zero, 12), b = Shifted(a, 2);
+            DMesh3 a, b;
+            if (shape == "blob") {
+                a = Blob(Vector3d.Zero, 12);
+                b = Shifted(a, 2);
+            } else {
+                a = ShiftedCylinder(30)[0];
+                b = new DMesh3(a);
+                MeshTransforms.Rotate(b, Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, 1e-9));
+            }
             Run master = Boolean(a, b, Ops.Difference, lists: false);
             Run checkedRun = Boolean(a, b, Ops.Difference, lists: true, check: true);
             AssertSame(master, checkedRun);
@@ -170,6 +181,9 @@ namespace geometry3Sharp.Tests
             var op = new ExactMeshBoolean(Invariance.Transformed(m[0], s), Invariance.Transformed(m[1], s), Ops.Union);
             Assert.True(op.Compute(), $"{s.Name}: {op.Error}");
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
+            // (the 2^k frames take the same path: the old sides from the lists)
+            if (s.IsExact)
+                Assert.True(op.Rounding.PartnerOldSides > 0, s.Name);
             if (s.IsExact && s != Similarity.Identity) {
                 var op0 = new ExactMeshBoolean(m[0], m[1], Ops.Union);
                 Assert.True(op0.Compute(), op0.Error);

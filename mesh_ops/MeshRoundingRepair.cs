@@ -2176,8 +2176,7 @@ namespace g3
             return oldI;
         }
 
-        // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
-        // and zips)
+        // the evaluation of the proposed edit (improves_core), with the record of its intersecting pairs for commit_partners
         bool improves(double displacement = 0, double surface = 0, bool hasSurface = false, bool removesContact = false)
         {
             recordPending = false;
@@ -2193,6 +2192,8 @@ namespace g3
             return accepted;
         }
 
+        // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
+        // and zips)
         [MethodImpl(JitHints.Optimize)]
         bool improves_core(double displacement, double surface, bool hasSurface, bool removesContact)
         {
