@@ -7,10 +7,10 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// The projection moves of a Remesher with MinTriangleQuality (#2229): a projection takes the largest of the full, half, quarter and eighth step
+    /// The projection moves of a Remesher with MinTriangleQuality (#2303): a projection takes the largest of the full, half, quarter and eighth step
     /// that the guard accepts. The guard of a projection move was the flip test alone, so a single move could take a triangle of quality 0.9 to 1e-12
     /// (seen on a Thingi10K mesh: quality 0.93 to 1e-14 by one move, which left a "degenerate triangles" result), although the option is documented to
-    /// reject projection moves that create sliver triangles. The guard now refuses a move that leaves a triangle below Remesher.ProjectionQualityFloor.
+    /// reject projection moves that create sliver triangles. The guard now refuses a move that leaves a triangle below Remesher.ProjectionQualityFloor (default 1e-3).
     /// </summary>
     public class RemesherProjectionQualityTests
     {
@@ -67,7 +67,7 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = Fan(out int v);
             Remesher r = Make(mesh, Plane(1e-12), 0.2);
             r.BasicRemeshPass();
-            Assert.True(MinQuality(mesh) >= Remesher.ProjectionQualityFloor, "min quality " + MinQuality(mesh));
+            Assert.True(MinQuality(mesh) >= Remesher.DefaultProjectionQualityFloor, "min quality " + MinQuality(mesh));
             // a smaller step towards the plane is taken (the largest of the half, quarter and eighth that keeps the quality)
             Assert.True(mesh.GetVertex(v).y < 0.8 && mesh.GetVertex(v).y > 0.1, "y = " + mesh.GetVertex(v).y);
             Assert.Equal(0, r.InvertingPassesRejected);
@@ -79,7 +79,145 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = Fan(out int v);
             RemesherPro r = (RemesherPro)Make(mesh, Plane(1e-12), 0.2, pro: true);
             r.RemeshIteration();
-            Assert.True(MinQuality(mesh) >= Remesher.ProjectionQualityFloor, "min quality " + MinQuality(mesh));
+            Assert.True(MinQuality(mesh) >= Remesher.DefaultProjectionQualityFloor, "min quality " + MinQuality(mesh));
+        }
+
+        // two free vertices of one triangle (the third pinned) whose projections pass the guard one by one, each against the other's old position (the triangle's
+        // area halves), but together make it collinear: A (1, 1) goes to (1, 0.75) and B (2, 1) to (2, 1.5 - 1e-6) (their targets: two tiny triangles there)
+        static DMesh3 TwoMovesMesh(out int a, out int b)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(0, 0, 0));
+            a = m.AppendVertex(new Vector3d(1, 1, 0)); b = m.AppendVertex(new Vector3d(2, 1, 0));
+            m.AppendTriangle(0, b, a);
+            return m;
+        }
+
+        static DMesh3 TwoTinyTargets()
+        {
+            var t = new DMesh3();
+            foreach (var c in new[] { new Vector3d(1, 0.75, 0), new Vector3d(2, 1.5 - 1e-6, 0) }) {
+                int p = t.AppendVertex(c), q = t.AppendVertex(c + new Vector3d(1e-4, 0, 0)), r = t.AppendVertex(c + new Vector3d(0, 1e-4, 0));
+                t.AppendTriangle(p, q, r);
+            }
+            return t;
+        }
+
+        static Remesher MakeTwoMoves(DMesh3 mesh, bool pro = false)
+        {
+            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            r.EnableFlips = r.EnableCollapses = r.EnableSplits = r.EnableSmoothing = false;
+            r.EnableParallelProjection = false;
+            r.MinTriangleQuality = 0.2;
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(TwoTinyTargets()));
+            r.SetTargetEdgeLength(1.0);
+            r.SetExternalConstraints(new MeshConstraints());
+            r.Constraints.SetOrUpdateVertexConstraint(0, VertexConstraint.Pinned);
+            return r;
+        }
+
+        [Fact]
+        public void TwoProjectionMoves_ThatTogetherMakeASliver_AreNotBothTaken()
+        {
+            DMesh3 mesh = TwoMovesMesh(out int a, out int b);
+            Vector3d a0 = mesh.GetVertex(a), b0 = mesh.GetVertex(b);
+            MakeTwoMoves(mesh).BasicRemeshPass();
+            Assert.True(MinQuality(mesh) >= Remesher.DefaultProjectionQualityFloor, "min quality " + MinQuality(mesh));
+            // (the moves of the triangle are taken back together, as when they flip it)
+            Assert.True(mesh.GetVertex(a) == a0 || mesh.GetVertex(b) == b0 || MinQuality(mesh) >= Remesher.DefaultProjectionQualityFloor);
+        }
+
+        [Fact]
+        public void TwoProjectionMoves_ThatTogetherMakeASliver_RemesherPro()
+        {
+            DMesh3 mesh = TwoMovesMesh(out int a, out int b);
+            RemesherPro r = (RemesherPro)MakeTwoMoves(mesh, pro: true);
+            r.RemeshIteration();
+            Assert.True(MinQuality(mesh) >= Remesher.DefaultProjectionQualityFloor, "min quality " + MinQuality(mesh));
+        }
+
+        [Fact]
+        public void ProjectionQualityFloor_Zero_SwitchesTheCheckOff_AndALargerOneIsCappedByMinTriangleQuality()
+        {
+            // 0, negative, NaN: a projection move is checked for flips only (the sliver is made, as before #2303); the combined check too
+            foreach (double floor in new[] { 0.0, -1.0, double.NaN }) {
+                DMesh3 mesh = Fan(out int v);
+                Remesher r = Make(mesh, Plane(1e-12), 0.2);
+                r.ProjectionQualityFloor = floor;
+                r.BasicRemeshPass();
+                Assert.True(mesh.GetVertex(v).y < 1e-11, "floor " + floor + ": y = " + mesh.GetVertex(v).y);
+                DMesh3 two = TwoMovesMesh(out int a, out int b);
+                Remesher r2 = MakeTwoMoves(two);
+                r2.ProjectionQualityFloor = floor;
+                r2.BasicRemeshPass();
+                Assert.True(MinQuality(two) < Remesher.DefaultProjectionQualityFloor, "floor " + floor + ": " + MinQuality(two));
+            }
+            // a floor above MinTriangleQuality is capped by it: 10 acts as 0.2. A move that leaves quality 0.12 is refused (a smaller step), a move that
+            // lowers the quality from 0.68 to 0.5 is taken in full (uncapped, a floor of 10 would refuse every move that lowers a quality)
+            DMesh3 m = Fan(out int v2);
+            Remesher rr = Make(m, Plane(0.05), 0.2);
+            rr.ProjectionQualityFloor = 10;
+            rr.BasicRemeshPass();
+            Assert.True(m.GetVertex(v2).y > 0.05 + 1e-9, "y = " + m.GetVertex(v2).y);
+            DMesh3 m3 = Fan(out int v3);
+            Remesher r3 = Make(m3, Plane(0.4), 0.2);
+            r3.ProjectionQualityFloor = 10;
+            r3.BasicRemeshPass();
+            Assert.Equal(0.4, m3.GetVertex(v3).y, 12);
+        }
+
+        // a grid of free vertices projected onto a sphere: no triangle below the floor after the passes, parallel equals serial
+        static DMesh3 Grid(int n)
+        {
+            var m = new DMesh3();
+            int[,] id = new int[n + 1, n + 1];
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    id[i, j] = m.AppendVertex(new Vector3d(i + 0.31 * Math.Sin(7.1 * i + 3.3 * j), j + 0.29 * Math.Cos(5.3 * i - 2.1 * j), 0));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    m.AppendTriangle(id[i, j], id[i + 1, j], id[i + 1, j + 1]); m.AppendTriangle(id[i, j], id[i + 1, j + 1], id[i, j + 1]);
+                }
+            return m;
+        }
+
+        static DMesh3 SphereTarget(int n)
+        {
+            var g = new Sphere3Generator_NormalizedCube() { Radius = 0.75 * n, EdgeVertices = 16 };
+            g.Generate();
+            DMesh3 s = g.MakeDMesh();
+            foreach (int v in s.VertexIndices()) s.SetVertex(v, s.GetVertex(v) + new Vector3d(n / 2.0, n / 2.0, -0.4 * n));
+            return s;
+        }
+
+        static DMesh3 RunGrid(bool parallel, bool pro)
+        {
+            int n = 10;
+            DMesh3 mesh = Grid(n);
+            Remesher r = pro ? new RemesherPro(mesh) : new Remesher(mesh);
+            r.EnableFlips = r.EnableCollapses = r.EnableSplits = r.EnableSmoothing = false;
+            r.EnableParallelProjection = parallel;
+            r.MinTriangleQuality = 0.2;
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(SphereTarget(n)));
+            r.SetTargetEdgeLength(1.0);
+            r.SetExternalConstraints(new MeshConstraints());
+            foreach (int v in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(v);
+                if (p.x < 0.6 || p.y < 0.6 || p.x > n - 0.6 || p.y > n - 0.6) r.Constraints.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned);
+            }
+            for (int k = 0; k < 4; ++k) { if (pro) ((RemesherPro)r).RemeshIteration(); else r.BasicRemeshPass(); }
+            return mesh;
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ProjectedGrid_KeepsTheFloor_ParallelEqualsSerial(bool pro)
+        {
+            DMesh3 serial = RunGrid(false, pro);
+            Assert.True(MinQuality(serial) >= Remesher.DefaultProjectionQualityFloor, "min quality " + MinQuality(serial));
+            for (int k = 0; k < 2; ++k)
+                Assert.Equal("", Invariance.Difference(serial, RunGrid(true, pro)));
         }
 
         [Fact]
@@ -116,7 +254,7 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 3; ++k) r.Constraints.SetOrUpdateVertexConstraint(k, VertexConstraint.Pinned);
             r.BasicRemeshPass();
             DMesh3 back = Invariance.MappedBack(mesh1, s);
-            Assert.True(MinQuality(back) >= Remesher.ProjectionQualityFloor, s.Name + ": " + MinQuality(back));
+            Assert.True(MinQuality(back) >= Remesher.DefaultProjectionQualityFloor, s.Name + ": " + MinQuality(back));
             if (s.IsExact)
                 Assert.Equal("", Invariance.Difference(mesh0, back));
         }
@@ -128,7 +266,7 @@ namespace geometry3Sharp.Tests
             Remesher r = Make(mesh, Plane(1e-12), 0.2);
             for (int k = 0; k < 6; ++k) {
                 r.BasicRemeshPass();
-                Assert.True(MinQuality(mesh) >= Remesher.ProjectionQualityFloor, "pass " + k + ": " + MinQuality(mesh));
+                Assert.True(MinQuality(mesh) >= Remesher.DefaultProjectionQualityFloor, "pass " + k + ": " + MinQuality(mesh));
             }
             Assert.True(mesh.GetVertex(v).y < 0.4);     // (it creeps towards the plane, a step at a time, as long as the quality stays above the floor)
         }
@@ -159,7 +297,7 @@ namespace geometry3Sharp.Tests
             Remesher r = Make(mesh, Plane(0.05), 0.2);
             r.BasicRemeshPass();
             Assert.Equal(0.05, mesh.GetVertex(v).y, 12);
-            Assert.InRange(MinQuality(mesh), Remesher.ProjectionQualityFloor, 0.2);
+            Assert.InRange(MinQuality(mesh), Remesher.DefaultProjectionQualityFloor, 0.2);
         }
 
         [Fact]

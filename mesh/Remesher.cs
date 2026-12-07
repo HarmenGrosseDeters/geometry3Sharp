@@ -2059,8 +2059,25 @@ namespace g3 {
             return false;
         }
 
-        /// <summary> the quality below which a projection move that lowers the quality of a triangle is refused, with MinTriangleQuality (a sliver floor, issue #2303) </summary>
-        public const double ProjectionQualityFloor = 1e-3;
+        /// <summary> the default of ProjectionQualityFloor </summary>
+        public const double DefaultProjectionQualityFloor = 1e-3;
+
+        /// <summary>
+        /// With MinTriangleQuality: a projection move (and a buffered smoothing or projection pass as a whole) is refused, or taken as a
+        /// smaller step, when it leaves a triangle below this quality (TriangleQuality: 1 equilateral, about 1.7 x width / length for a needle, so
+        /// 1e-3 is a minimum angle of a few hundredths of a degree) and below the worst quality the triangle had before; the effective floor is the
+        /// smaller of this and MinTriangleQuality. A sliver floor, not MinTriangleQuality itself: a projection has to follow the surface, and
+        /// the floor of 0.2 left twin boxes with a worse remesh (issue #2303). Default 1e-3 (DefaultProjectionQualityFloor); 0 (or a negative
+        /// or NaN value) switches the check off, so a projection move is checked for flips only, as before the issue. Without MinTriangleQuality
+        /// it has no effect
+        /// </summary>
+        public double ProjectionQualityFloor = DefaultProjectionQualityFloor;
+
+        // the floor in force: the smaller of ProjectionQualityFloor and MinTriangleQuality; 0 (no quality check) if either is not positive (or NaN)
+        double effective_projection_floor()
+        {
+            return (MinTriangleQuality > 0 && ProjectionQualityFloor > 0) ? Math.Min(MinTriangleQuality, ProjectionQualityFloor) : 0;
+        }
 
         /// <summary>
         /// PreventNormalFlips / MinTriangleQuality: the projection of vertex vID from cur towards projected, or the largest of the
@@ -2075,7 +2092,7 @@ namespace g3 {
             double t = 1;
             for (int k = 0; k < 4; ++k, t *= 0.5) {
                 Vector3d p = (k == 0) ? projected : Vector3d.Lerp(cur, projected, t);
-                if (move_degrades(vID, p, flipsOnly: !(MinTriangleQuality > 0), floor: Math.Min(MinTriangleQuality, ProjectionQualityFloor)) == false)
+                if (move_degrades(vID, p, flipsOnly: !(MinTriangleQuality > 0), floor: effective_projection_floor()) == false)
                     return p;
             }
             OnVertexMoveRejected(vID);
@@ -2209,8 +2226,15 @@ namespace g3 {
                                 n0 += (q - p).Cross(r - p);
                         }
                     }
-                    if ((nb - na).Cross(nc - na).Dot(n0) > 0)
-                        continue;
+                    if ((nb - na).Cross(nc - na).Dot(n0) > 0) {
+                        // not flipped: but the moves together can leave a sliver that each passed alone (issue #2303): below the sliver floor and
+                        // below its quality before
+                        if (!(MinTriangleQuality > 0))
+                            continue;
+                        double qNew = TriangleQuality(ref na, ref nb, ref nc);
+                        if (!(qNew < effective_projection_floor() && qNew < TriangleQuality(ref a, ref b, ref c)))
+                            continue;
+                    }
                     foreach (int v in new[] { t.a, t.b, t.c })
                         if (vModifiedV[v]) {
                             vModifiedV[v] = false;
