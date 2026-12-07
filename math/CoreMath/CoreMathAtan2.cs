@@ -509,19 +509,14 @@ internal static partial class CoreMath
     /// <remarks>
     /// Mathematically, returns atan(y / x).
     /// </remarks>
-    internal static double Atan2(double y, double x)
+    /// <summary>
+    /// Accurate 192-bit Tint fallback for Atan2 (exposed internally for differential tests against fast exits).
+    /// </summary>
+    internal static double Atan2Accurate(double y, double x)
     {
-        const ulong Mask = 0x7ffffffffffffffful;
         const double PiH = 3.1415926535897931;
         const double PiL = 1.2246467991473532e-16;
-        const double PiOver2H = 1.5707963267948966;
-        const double PiOver2L = 6.123233995736766e-17;
-
-
-
-        static double atan2Accurate(double y, double x)
-        {
-            ulong[] Ph = Tbl_Atan2_0;
+        ulong[] Ph = Tbl_Atan2_0;
             ulong[] Pm = Tbl_Atan2_1;
             ulong[] Pl = Tbl_Atan2_2;
             int[] Pex = Tbl_Atan2_3;
@@ -640,9 +635,17 @@ internal static partial class CoreMath
                 err = 266;
             }
 
-            res = z.ToDouble(err, y, x);
-            return res;
-        }
+        res = z.ToDouble(err, y, x);
+        return res;
+    }
+
+    internal static double Atan2(double y, double x)
+    {
+        const ulong Mask = 0x7ffffffffffffffful;
+        const double PiH = 3.1415926535897931;
+        const double PiL = 1.2246467991473532e-16;
+        const double PiOver2H = 1.5707963267948966;
+        const double PiOver2L = 6.123233995736766e-17;
 
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -738,15 +741,31 @@ internal static partial class CoreMath
             return asAtan2Special(y, x);
         }
 
-        double ax = Abs(x), ay = Abs(y);
-        double xx = Max(ax, ay), yy = Min(ax, ay);
         ulong sy = iy >> 63, sx = ix >> 63;
         ulong GT = aix < aiy ? 1ul : 0ul;
         ulong dxy = (aix - aiy) ^ (0 - GT);
         if (dxy >= 53ul << 52)
         {
-            return atan2Accurate(y, x);
+            // Fast exit for x > 0, |y / x| <= 2^-53 (#2371, docs/design/COREMATH_ATAN2_TINY_RATIO.md):
+            // For normal binary64 d = RN(y / x) with 2^-1022 < |d| <= 2^-53, no binary64 quotient can lie within
+            // q^3/3 of the lower midpoint L(d) (divisibility gap > 2^(e_d - 106) > (2/3) * 2^(e_d - 106)), so
+            // RN(atan(y / x)) == d bit-for-bit without FMA. Underflow to signed zero (ad == 0) is exact because
+            // |atan(q)| < |q| <= 2^-1075. Subnormals and |d| == 2^-1022 (where L(2^-1022) = 2^-1022 - 2^-1075 is
+            // an exact quotient tie) fall back to Atan2Accurate.
+            if (sx == 0 && GT == 0)
+            {
+                double d = y / x;
+                ulong ad = Polyfill.DoubleToUInt64Bits(d) & Mask;
+                if (ad == 0 || ad > (1ul << 52))
+                {
+                    return d;
+                }
+            }
+            return Atan2Accurate(y, x);
         }
+
+        double ax = Abs(x), ay = Abs(y);
+        double xx = Max(ax, ay), yy = Min(ax, ay);
 
         ulong sgn = Polyfill.DoubleToUInt64Bits(asgn[(int)(GT ^ sx ^ sy)]);
         ulong kw = sx << 2 | sy << 1 | GT;
@@ -826,7 +845,7 @@ internal static partial class CoreMath
             ub = fh + (fl + eps);
             if (lb != ub)
             {
-                return atan2Accurate(y, x);
+                return Atan2Accurate(y, x);
             }
         }
 
