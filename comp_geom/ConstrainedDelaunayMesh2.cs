@@ -342,7 +342,9 @@ namespace g3
                 }
                 cancel.ThrowIfCancellationRequested();
                 MergeNearPoints(x, y);
-                order = DelaunayKernel2.InsertionOrder(x, y);
+                // (the ranks of the prefilter serve the insertion order when no point moved)
+                order = ranked != null ? ranked.InsertionOrder() : DelaunayKernel2.InsertionOrder(x, y);
+                ranked = null;
                 rank = new int[n];
                 var xs = new double[n]; var ys = new double[n];
                 for (int r = 0; r < n; ++r) { xs[r] = x[order[r]]; ys[r] = y[order[r]]; rank[order[r]] = r; }
@@ -397,6 +399,7 @@ namespace g3
             void MergeNearPoints(double[] x, double[] y)
             {
                 if (!(scaledTolerance > 0) || n < 2) return;
+                if (!NoMergePrefilter && DelaunayKernel2.UsesRadixOrder(n) && NoPointsWithinTolerance(x, y)) return;
                 double cell = 2 * scaledTolerance, tol2 = scaledTolerance * scaledTolerance;
                 double ox = x[0], oy = y[0];
                 // intrusive singly-linked lists per cell (head in high 32 bits, tail in low 32 bits): preserves exact ascending
@@ -410,6 +413,7 @@ namespace g3
                     // (keyed by the input coordinates, before any merge moved them; Run has turned -0 into 0 already)
                     if (first.TryGetValue((x[i], y[i]), out int twin)) { x[i] = x[twin]; y[i] = y[twin]; continue; }
                     first.Add((x[i], y[i]), i);
+                    ++WorkMergeInserts;
                     double sx = Scaled(x[i] - ox), sy = Scaled(y[i] - oy);
                     long cx = MathUtil.ToLongSaturating(Math.Floor(sx / cell)), cy = MathUtil.ToLongSaturating(Math.Floor(sy / cell));
                     int into = -1;
@@ -436,6 +440,55 @@ namespace g3
                     }
                 }
                 if (merged > 0) diagnostics.Add(merged + " points within the automatic tolerance of another point were merged into it");
+            }
+
+            /// <summary> ranks of the points, kept from <see cref="NoPointsWithinTolerance"/> for the insertion order while no point has moved </summary>
+            DelaunayKernel2.RankedPoints ranked;
+            /// <summary> for tests: the points put into the near-point hash (0 when the prefilter finds no pair) </summary>
+            internal long WorkMergeInserts, WorkPrefilterSteps;
+            /// <summary> for tests: run the merge without the prefilter, and build the cover grid as a hash of cell keys, as the unfiltered code does </summary>
+            internal bool NoMergePrefilter, ForceSparseGrid;
+
+            /// <summary>
+            /// An exact prefilter of <see cref="MergeNearPoints"/>: true when no two points are within the tolerance in both coordinates
+            /// (the box of half side tol, which the circle of the merge test lies in), so that the merge would change nothing: no
+            /// duplicates, no merges, no diagnostic. The points are taken in lexicographic (x, y) order, which the radix sorts of the
+            /// insertion order produce anyway; a point is compared with the following points while their x lies within the tolerance, and
+            /// in a run of equal x (a grid) the y ascend, so the run ends at the first y beyond it. The window is the tolerance itself,
+            /// compared as the merge test computes the differences: with T the significand of tol (2^52 &lt;= T &lt; 2^53), the next double
+            /// above tol squares to T^2 + 2T + 1 units, more than the spacing of the doubles there (at most 2^53 units, 2T + 1 &gt; 2^53), so
+            /// a difference above tol has a rounded square above the rounded square of tol, and no pair outside the box passes the merge test.
+            /// Worst case: the sweep takes at most 16 n + 4096 steps and then gives up (false: the merge runs as before). Points whose x differ
+            /// by less than the tolerance but are not equal (a near-vertical road with noise in x) make the x window as long as the input,
+            /// and the sweep quadratic, without the box ever holding two points; the budget bounds that, so that the filter costs the
+            /// two radix sorts (the insertion order needs them anyway, 16 n at most more) plus O(n) steps, never more than the hash path it tries to save.
+            /// </summary>
+            bool NoPointsWithinTolerance(double[] x, double[] y)
+            {
+                var r = new DelaunayKernel2.RankedPoints(x, y);
+                var lex = r.Lex;
+                double win = scaledTolerance;
+                long stepsAtStart = WorkPrefilterSteps, budget = 16L * n + 4096;
+                int runEnd = 0;
+                for (int p = 0; p < n; ++p) {
+                    int ip = lex[p];
+                    double xp = x[ip], yp = y[ip];
+                    if (p >= runEnd) {
+                        runEnd = p + 1;
+                        while (runEnd < n && x[lex[runEnd]] == xp) ++runEnd;
+                    }
+                    for (int q = p + 1; q < n; ++q) {
+                        int iq = lex[q];
+                        if (++WorkPrefilterSteps - stepsAtStart > budget) return false;
+                        double dx = Scaled(x[iq] - xp);
+                        if (dx > win) break;
+                        double dy = Scaled(y[iq] - yp);
+                        if (Math.Abs(dy) <= win) return false;
+                        if (dx == 0 && q < runEnd) q = runEnd - 1;   // (dy ascends within a run of equal x)
+                    }
+                }
+                ranked = r;
+                return true;
             }
 
             internal void Validate()
@@ -1839,7 +1892,8 @@ namespace g3
                 double tube = 2 * scaledTolerance;
                 if (!(tube > 0)) return;
                 if (!gridBuilt) BuildGrid();
-                if (cellIndex == null || cellIndex.Count == 0) return;
+                if (!gridHasSources) return;
+                ++WorkCoverCalls;
                 double ux = Scaled(k.X[u] - gridX), uy = Scaled(k.Y[u] - gridY), wx = Scaled(k.X[w] - gridX), wy = Scaled(k.Y[w] - gridY);
                 double tube2 = tube * tube;
                 double perpFactor = 4.0 * tube2;
@@ -1847,12 +1901,13 @@ namespace g3
                 // across a border within the tube (review of M2: the star of u can hide a source)
                 double x = ux / gridCellX, y = uy / gridCellY, rx = tube / gridCellX, ry = tube / gridCellY;
                 long x0 = MathUtil.ToLongSaturating(Math.Floor(x - rx)), x1 = MathUtil.ToLongSaturating(Math.Floor(x + rx)), y0 = MathUtil.ToLongSaturating(Math.Floor(y - ry)), y1 = MathUtil.ToLongSaturating(Math.Floor(y + ry));
+                ClampToGrid(ref x0, ref x1, ref y0, ref y1);
                 for (long cx = x0; cx <= x1; ++cx)
                     for (long cy = y0; cy <= y1; ++cy) {
-                        if (!cellIndex.TryGetValue((cx << 32) ^ (cy & 0xffffffff), out int at)) continue;
-                        int end = cellStart[at + 1];
-                        for (int q = cellStart[at]; q < end; ++q) {
+                        if (!TryCell(cx, cy, out int at, out int end)) continue;
+                        for (int q = at; q < end; ++q) {
                             int s = cellSources[q];
+                            ++WorkCoverCandidates;
                             if (ConsiderCoverSource(s, ux, uy, wx, wy, tube2, perpFactor, ref locked, ref m0, markerBuf, anyLocked, anyMarker, singleMarkerOnly, uniqueMarker))
                                 return;
                         }
@@ -1888,9 +1943,9 @@ namespace g3
             {
                 double ax = sax[s];
                 if (double.IsNaN(ax)) return false;   // NaN: a hull source
-                var q = sources[s];
-                bool addsLock = q.Locked && !locked;
-                int mk = q.Marker;
+                // (the lock and marker of the source as the grid took them: no copy of the 56 bytes of the Source per candidate)
+                bool addsLock = slock[s] && !locked;
+                int mk = smark[s];
                 bool addsMarker = mk != 0 && !HasMarker(mk, m0, markerBuf);
                 if (!addsLock && !addsMarker) return false;
                 // conservative division-free perpendicular filter: |cross| <= (tube + 2^-50) * sqrt(l2) < 2 * tube * sqrt(l2) whenever dist <= tube
@@ -1919,21 +1974,34 @@ namespace g3
             {
                 if (!(scaledTolerance > 0)) return false;
                 if (!gridBuilt) BuildGrid();
-                if (cellIndex == null || cellIndex.Count == 0) return false;
+                if (!gridHasSources) return false;
                 double x = Scaled(px - gridX) / gridCellX, y = Scaled(py - gridY) / gridCellY, rx = scaledTolerance / gridCellX, ry = scaledTolerance / gridCellY;
                 long x0 = MathUtil.ToLongSaturating(Math.Floor(x - rx)), x1 = MathUtil.ToLongSaturating(Math.Floor(x + rx)), y0 = MathUtil.ToLongSaturating(Math.Floor(y - ry)), y1 = MathUtil.ToLongSaturating(Math.Floor(y + ry));
                 double tol2 = scaledTolerance * scaledTolerance;
+                ClampToGrid(ref x0, ref x1, ref y0, ref y1);
                 for (long cx = x0; cx <= x1; ++cx)
                     for (long cy = y0; cy <= y1; ++cy) {
-                        if (!cellIndex.TryGetValue((cx << 32) ^ (cy & 0xffffffff), out int at)) continue;
-                        int end = cellStart[at + 1];
-                        for (int q = cellStart[at]; q < end; ++q) {
+                        if (!TryCell(cx, cy, out int at, out int end)) continue;
+                        for (int q = at; q < end; ++q) {
                             int src = cellSources[q];
                             if (own.Contains(src)) continue;
                             var o = sources[src];
                             if (ScaledDist2(px, py, o.AX, o.AY, o.BX, o.BY, out _) <= tol2) return true;
                         }
                     }
+                return false;
+            }
+
+            /// <summary> for tests: <see cref="NearOtherSource"/> by a scan of every source, the reference for the cell grid </summary>
+            internal bool NearOtherSourceLinear(double px, double py, DelaunayKernel2.ConstraintSourceSlice own)
+            {
+                if (!(scaledTolerance > 0)) return false;
+                double tol2 = scaledTolerance * scaledTolerance;
+                for (int src = 0; src < sources.Count; ++src) {
+                    var o = sources[src];
+                    if (o.Hull || own.Contains(src)) continue;
+                    if (ScaledDist2(px, py, o.AX, o.AY, o.BX, o.BY, out _) <= tol2) return true;
+                }
                 return false;
             }
 
@@ -1947,10 +2015,19 @@ namespace g3
 
             // a uniform grid over the sources' bounding box, mapping cell keys to CSR ranges in cellSources; the sources'
             // start points, vectors, and squared lengths scaled and relative to the grid origin
-            bool gridBuilt;
+            bool gridBuilt, gridHasSources;
+            // the cells are a dense array (cx - gridMinCx) * gridNy + (cy - gridMinCy) when the traversed cells span at most
+            // 4 per entry (always for the sqrt(m) grid: the box is covered by (side + 1)^2 cells), else a hash of the cell keys
             Dictionary<long, int> cellIndex;
+            bool gridDense;
+            long gridMinCx, gridMinCy, gridMaxCx, gridMaxCy;
+            long gridNy;
             int[] cellStart, cellSources;
+            /// <summary> for tests: BuildGrid runs, CoverSubsegment calls that reached the grid, and the sources they considered from the cells </summary>
+            internal long WorkGridBuilds, WorkCoverCalls, WorkCoverCandidates, WorkGridHashes;
             double[] sax, say, sdx, sdy, sl2;
+            int[] smark;
+            bool[] slock;
             double gridX, gridY, gridCellX, gridCellY;
 
             void BuildGrid()
@@ -1958,6 +2035,7 @@ namespace g3
                 gridBuilt = true;
                 int m = sources.Count;
                 sax = new double[m]; say = new double[m]; sdx = new double[m]; sdy = new double[m]; sl2 = new double[m];
+                smark = new int[m]; slock = new bool[m];
                 double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
                 for (int s = 0; s < m; ++s) {
                     var q = sources[s];
@@ -1965,7 +2043,8 @@ namespace g3
                     minX = Math.Min(minX, Math.Min(q.AX, q.BX)); maxX = Math.Max(maxX, Math.Max(q.AX, q.BX));
                     minY = Math.Min(minY, Math.Min(q.AY, q.BY)); maxY = Math.Max(maxY, Math.Max(q.AY, q.BY));
                 }
-                if (minX > maxX) { cellIndex = null; return; }
+                ++WorkGridBuilds;
+                if (minX > maxX) { gridHasSources = false; return; }
                 gridX = minX; gridY = minY;
                 double side = Math.Max(1, Math.Sqrt(m));
                 gridCellX = Math.Max(Scaled(maxX - minX) / side, 64 * scaledTolerance);
@@ -1981,8 +2060,12 @@ namespace g3
                     double bx = Scaled(q.BX - gridX), by = Scaled(q.BY - gridY);
                     double dx = bx - ax, dy = by - ay;
                     sax[s] = ax; say[s] = ay; sdx[s] = dx; sdy[s] = dy; sl2[s] = dx * dx + dy * dy;
+                    smark[s] = q.Marker; slock[s] = q.Locked;
                     Traverse(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY, ref ka, ref va, ref len, s);
                 }
+                gridHasSources = len > 0;
+                if (len > 0 && !ForceSparseGrid && TryDenseGrid(ka, va, len)) return;
+                ++WorkGridHashes;
                 Array.Sort(ka, va, 0, len);
                 int uniqueCount = 0;
                 for (int i = 0; i < len; ++i)
@@ -1998,6 +2081,65 @@ namespace g3
                 }
                 start[u] = len;
                 cellIndex = idx; cellStart = start; cellSources = va;
+            }
+
+            /// <summary>
+            /// The cell entries (key, source; the sources ascend) as a dense counting sort: the same cells with the same sources, only
+            /// ordered by source within a cell (the cover result is a union, so the order of the sources decides nothing). False when the keys
+            /// do not decode (saturated cells) or span too many cells.
+            /// </summary>
+            bool TryDenseGrid(long[] ka, int[] va, int len)
+            {
+                long minCx = long.MaxValue, maxCx = long.MinValue, minCy = long.MaxValue, maxCy = long.MinValue;
+                for (int i = 0; i < len; ++i) {
+                    long key = ka[i];
+                    long cx = key >> 32, cy = (int)key;
+                    if (((cx << 32) ^ (cy & 0xffffffff)) != key) return false;
+                    if (cx < minCx) minCx = cx; if (cx > maxCx) maxCx = cx;
+                    if (cy < minCy) minCy = cy; if (cy > maxCy) maxCy = cy;
+                }
+                long nx = maxCx - minCx + 1, ny = maxCy - minCy + 1;
+                if (nx > int.MaxValue || ny > int.MaxValue || nx * ny > 4L * len + 1024) return false;
+                int cells = (int)(nx * ny);
+                var start = new int[cells + 1];
+                for (int i = 0; i < len; ++i) {
+                    long key = ka[i];
+                    ++start[(int)((((key >> 32) - minCx) * ny + ((int)key - minCy)) + 1)];
+                }
+                for (int c = 0; c < cells; ++c) start[c + 1] += start[c];
+                var fill = new int[cells];
+                var sorted = new int[len];
+                for (int i = 0; i < len; ++i) {
+                    long key = ka[i];
+                    int c = (int)(((key >> 32) - minCx) * ny + ((int)key - minCy));
+                    sorted[start[c] + fill[c]++] = va[i];
+                }
+                gridDense = true;
+                gridMinCx = minCx; gridMinCy = minCy; gridMaxCx = maxCx; gridMaxCy = maxCy; gridNy = ny;
+                cellStart = start; cellSources = sorted;
+                return true;
+            }
+
+            /// <summary> the cell range of a query inside the cells that hold sources (a dense grid has no others) </summary>
+            void ClampToGrid(ref long x0, ref long x1, ref long y0, ref long y1)
+            {
+                if (!gridDense) return;
+                if (x0 < gridMinCx) x0 = gridMinCx;
+                if (x1 > gridMaxCx) x1 = gridMaxCx;
+                if (y0 < gridMinCy) y0 = gridMinCy;
+                if (y1 > gridMaxCy) y1 = gridMaxCy;
+            }
+
+            bool TryCell(long cx, long cy, out int start, out int end)
+            {
+                if (gridDense) {
+                    int c = (int)((cx - gridMinCx) * gridNy + (cy - gridMinCy));
+                    start = cellStart[c]; end = cellStart[c + 1];
+                    return start < end;
+                }
+                if (!cellIndex.TryGetValue((cx << 32) ^ (cy & 0xffffffff), out int at)) { start = end = 0; return false; }
+                start = cellStart[at]; end = cellStart[at + 1];
+                return true;
             }
 
             /// <summary> the unit cells a segment passes through, in order (Amanatides and Woo 1987), each once </summary>
