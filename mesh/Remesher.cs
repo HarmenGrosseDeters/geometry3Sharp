@@ -2070,7 +2070,7 @@ namespace g3 {
         public const double DefaultProjectionQualityFloor = 1e-3;
 
         /// <summary>
-        /// With MinTriangleQuality: a projection move (and a buffered smoothing or projection pass as a whole) is refused, or taken as a
+        /// With MinTriangleQuality: a projection move is refused, or taken as a
         /// smaller step, when it takes a triangle from this quality or above to below it (TriangleQuality: 1 equilateral, about 1.7 x width / length
         /// for a needle, so 1e-3 is a minimum angle of a few hundredths of a degree); a triangle that is below it already is not held back (a move
         /// that makes it a little worse is still taken: holding those back left slivers unprojected, issue #2303); the effective floor is the
@@ -2234,15 +2234,10 @@ namespace g3 {
                                 n0 += (q - p).Cross(r - p);
                         }
                     }
-                    if ((nb - na).Cross(nc - na).Dot(n0) > 0) {
-                        // not flipped: but the moves together can leave a sliver that each passed alone (issue #2303): a triangle from the sliver floor
-                        // or above to below it
-                        if (!(MinTriangleQuality > 0))
-                            continue;
-                        double qNew = TriangleQuality(ref na, ref nb, ref nc);
-                        if (!(qNew < effective_projection_floor() && TriangleQuality(ref a, ref b, ref c) >= effective_projection_floor()))
-                            continue;
-                    }
+                    // (only a flip is reverted here: a sliver that the moves together leave, each passed alone, is a known gap of issue #2303,
+                    // rare: 7.4e-5 of the moves of a procedural case, 0 of 3000 random trials; reverting it as well made 1043471 worse, see the issue)
+                    if ((nb - na).Cross(nc - na).Dot(n0) > 0)
+                        continue;
                     foreach (int v in new[] { t.a, t.b, t.c })
                         if (vModifiedV[v]) {
                             vModifiedV[v] = false;

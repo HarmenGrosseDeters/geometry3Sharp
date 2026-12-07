@@ -116,41 +116,28 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
+        // KNOWN GAP of issue #2303 (documented, not wanted): two moves that each pass the single-move check leave a sliver together. A combined
+        // check of the buffered moves closed it but made 1043471 (Thingi10K, safe, 1x) worse (4 -> 35 triangles below 0.5 deg: the revert of all
+        // three vertices cascades with the single-move floor); the gap is rare (7.4e-5 of the moves here, 0 of 3000 random trials). If this
+        // test fails the gap has been closed: update the issue and this test.
         [Fact]
-        public void TwoProjectionMoves_ThatTogetherMakeASliver_AreNotBothTaken()
+        public void TwoProjectionMoves_ThatTogetherMakeASliver_KnownGap()
         {
             DMesh3 mesh = TwoMovesMesh(out int a, out int b);
-            Vector3d a0 = mesh.GetVertex(a), b0 = mesh.GetVertex(b);
             MakeTwoMoves(mesh).BasicRemeshPass();
-            Assert.True(MinQuality(mesh) >= Remesher.DefaultProjectionQualityFloor, "min quality " + MinQuality(mesh));
-            // (the moves of the triangle are taken back together, as when they flip it)
-            Assert.True(mesh.GetVertex(a) == a0 || mesh.GetVertex(b) == b0 || MinQuality(mesh) >= Remesher.DefaultProjectionQualityFloor);
-        }
-
-        [Fact]
-        public void TwoProjectionMoves_ThatTogetherMakeASliver_RemesherPro()
-        {
-            DMesh3 mesh = TwoMovesMesh(out int a, out int b);
-            RemesherPro r = (RemesherPro)MakeTwoMoves(mesh, pro: true);
-            r.RemeshIteration();
-            Assert.True(MinQuality(mesh) >= Remesher.DefaultProjectionQualityFloor, "min quality " + MinQuality(mesh));
+            Assert.True(MinQuality(mesh) < Remesher.DefaultProjectionQualityFloor, "min quality " + MinQuality(mesh));
         }
 
         [Fact]
         public void ProjectionQualityFloor_Zero_SwitchesTheCheckOff_AndALargerOneIsCappedByMinTriangleQuality()
         {
-            // 0, negative, NaN: a projection move is checked for flips only (the sliver is made, as before #2303); the combined check too
+            // 0, negative, NaN: a projection move is checked for flips only (the sliver is made, as before #2303)
             foreach (double floor in new[] { 0.0, -1.0, double.NaN }) {
                 DMesh3 mesh = Fan(out int v);
                 Remesher r = Make(mesh, Plane(1e-12), 0.2);
                 r.ProjectionQualityFloor = floor;
                 r.BasicRemeshPass();
                 Assert.True(mesh.GetVertex(v).y < 1e-11, "floor " + floor + ": y = " + mesh.GetVertex(v).y);
-                DMesh3 two = TwoMovesMesh(out int a, out int b);
-                Remesher r2 = MakeTwoMoves(two);
-                r2.ProjectionQualityFloor = floor;
-                r2.BasicRemeshPass();
-                Assert.True(MinQuality(two) < Remesher.DefaultProjectionQualityFloor, "floor " + floor + ": " + MinQuality(two));
             }
             // a floor above MinTriangleQuality is capped by it: 10 acts as 0.2. A move that leaves quality 0.12 is refused (a smaller step), a move that
             // lowers the quality from 0.68 to 0.5 is taken in full (uncapped, a floor of 10 would refuse every move that lowers a quality)
