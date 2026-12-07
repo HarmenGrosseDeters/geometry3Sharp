@@ -1,60 +1,28 @@
-# Mutation Testing & Changed-Line Coverage
+# Retired Mutation Testing & Changed-Line Coverage
 
 Back to [QA Hub](README.md) · [docs/QA.md](../QA.md)
 
 ---
 
-## 2.2 Mutation testing in CI for the exact parts
+## 2.2 Mutation testing: retired 2026-12-07
 
-**Milestone process (owner 2026-12-03).** Stryker runs in full on master only at milestones: a release candidate, the end
-of a feature or speed track, or a new exact file (`workflow_dispatch` of `mutation.yml`, `shards=all` or a list). There is no
-scheduled run, and a PR runs nothing unless the coordinator sets the label `mutation` (the `changes` job reads it live). The
-review of a PR that touches exact arithmetic, `mesh_ops/ExactMesh*` or an error bound lists the mutants it applied by hand,
-each with the input that kills it. Before a milestone run, `tests/mutation/resplit.py apply` brings the shard offsets up to
-date; a shard below its threshold gets a follow-up PR with tests.
+Stryker.NET mutation testing of the exact code (shards under `tests/mutation`, the workflow `mutation.yml`) was removed on
+2026-12-07 by owner decision. Reasons:
 
-Why: a 30-day analysis (2026-11-03 to 12-03) of 1,429 runs counted 3,313 runner hours (35 % in cancelled jobs) and 153
-failed jobs. 1 was a weak real defect (in code its own PR had added), 40 were test gaps (18 in exact code), 16 thresholds
-or annotations, and 93 infrastructure, 57 of them stale shard offsets. None of a random sample of 40 bug issues of the same
-period was found by a mutation run; the reviews' hand-applied mutants found the same test gaps faster. The rules below
-describe the runs under the label and at milestones.
+- It found no defect. A 30-day analysis (2026-12-03) of its runs found 1 weak real defect in 3,313 runner hours (35 % of them
+  cancelled, 153 failed jobs) and none of 40 sampled bugs found by a mutation run; it had already stopped gating any merge.
+- Its maintenance was costly: the shard setup (configs, offsets, filters, baselines, incremental runs) was about 11 % of all master
+  commits in the last 30 days (203 commits that did nothing else, +15.6k/-5.1k lines in `tests/mutation`).
 
-The exact arithmetic is the base of everything else, and a wrong error bound in it fails only on rare
-inputs. Stryker.NET (Apache-2.0) mutates `math/ExactPredicates.cs`, `math/ExactPoint3.cs` and
-`math/AdaptivePredicates.cs`, and runs the predicate tests against each mutant.
+What stays: the hand-mutant rule (CLAUDE.md, "Review before every merge"). The review of a PR that touches exact arithmetic
+(`math/Exact*`, `math/AdaptivePredicates.cs`, implicit points), `mesh_ops/ExactMesh*` or an error bound lists the mutants it applied by
+hand, each with the input that kills it; a survivor gets a test in the same PR. Scripts with fixed hand mutants stay
+(`tools/certificate_hand_mutants.py`, `tools/coverage/check_mutants.py`).
 
-- A workflow reports the mutation score and the surviving mutants. Since 2026-11-16 (#958, the Exact Boolean 3.0 process) it runs in full on
-  master Monday to Saturday for the nightly group (`boolean-*`, `arrangement-*`, `rounding-*`: 24 shards) and on Sunday for the weekly group (the
-  other shards and the arithmetic job), and on demand (`shards=all` or a list). On a ready PR (owner 2026-11-23, runner load) only
-  the shards that mutate a changed exact-code file (the exact section of `.editorconfig`) run, and only incrementally; the label
-  `mutation` (set by the coordinator for an error bound outside the exact files) extends that to every shard of a changed file.
-  A PR makes no full shard run and no run for changed tests only; those, and non-exact code, run on master
-  ([tests/mutation/README.md](../../tests/mutation/README.md), "3.0 process").
-  An incremental run: Stryker mutates only the changed lines, the other mutants keep their result from the
-  baseline of the last full run on master (its report, kept in the Actions cache, matched by a line diff), and the break
-  threshold applies to the combined score of the shard; without a baseline the shard is not run on the PR ("full run on master").
-- A score below the break threshold fails a full run (a run for changed tests only reports). It only goes up.
-- **Thresholds of a new shard (owner 2026-12-01).** A new shard's thresholds are set from its first master CI full-run score:
-  break = score - 3, rounded down; low = break + 2; high = the measured score. A shard that scores below 85 first gets a PR with tests
-  that kill survivors, and its thresholds are set after that run. Thresholds are never lowered. Until the first full run a new shard
-  carries the placeholders break 86, low 87, high 90 (eg `partition-1` .. `-7`); the coordinator sets the final values after it.
-- Surviving mutants are either killed with a new test or recorded as equivalent, with a reason.
-- The score is 87.05 % (October 2026, from 83.4 % at the start); the break threshold is 86. Details are in
-  [tests/mutation/README.md](../../tests/mutation/README.md).
-- **The exact mesh pipeline** (October 2026): a second job, `exact-mesh`, mutates `mesh_ops/ExactMeshBoolean.cs`,
-  `ExactMeshArrangement.cs`, `ExactPlanarSimplify.cs`, `ExactTriangulation2.cs` and `MeshRoundingRepair.cs` in six
-  shards that run in parallel (1 to 5 hours each; since then split further: `tests/mutation` has 45 mesh configs, `rounding-1` .. `-13` among them, #843, #1006). The survivors led to three new test classes
-  (`MeshRoundingRepairStrategyTests`, `ExactTriangulation2Tests`, `ExactBooleanFilterTests`) and cases in
-  `ExactPlanarSimplifyTests`: each edit of the rounding repair on its own, the triangulation against the definition
-  of a constrained Delaunay triangulation, the boolean's own filters against exact signs. Scores per shard, break
-  thresholds, the equivalent groups and the open gaps are in [tests/mutation/README.md](../../tests/mutation/README.md).
-- Next targets:
-  - the open gaps of the mesh shards (README);
-  - the result checks of the repair, such as `NotCleanReason` and `MeshRepairMetrics`;
-  - the open survivors in `AdaptivePredicates`.
-- A survivor in a result check is a silent-success risk.
-- This does not replace the manual mutation check that CLAUDE.md asks for: it covers code the manual
-  check never revisits.
+What was removed: `tests/mutation` (configs, tooling, README), `mutation.yml`, `MutationConfigTests`, the Stryker tool entry, the
+"no mutation marker" CI step, the label `mutation`. Tests that were written for a shard filter stay as ordinary tests; the
+`// Stryker disable` comments in library code are inert and stay (they hold the reasons why a mutant is equivalent). The
+history is in git (before 2026-12-07) and in the historical documents of `docs/design`, `docs/research` and `docs/perf`.
 
 ## 2.6 Coverage in CI
 

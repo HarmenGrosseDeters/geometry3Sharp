@@ -36,6 +36,6 @@ style, not its informational failure policy. No new runtime library dependency.
   missing-file handling and no extra Python package. Implementation is original; no third-party code ported.
 
 Run the bounded hand mutations with
-`python3 tools/coverage/check_mutants.py --output <output.json>` (isolated temporary copies; no Stryker changes).
+`python3 tools/coverage/check_mutants.py --output <output.json>` (isolated temporary copies).
 Validation commands and results are recorded in `validation.json`. This gate measures execution only; it does
-not replace the existing mutation workflow or independent review.
+not replace the hand-mutant rule or independent review.

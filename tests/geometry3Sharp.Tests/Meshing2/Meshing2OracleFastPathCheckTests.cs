@@ -47,6 +47,9 @@ namespace geometry3Sharp.Tests
             Assert.True(item.Passed, item.Detail);
         }
 
+        // Slow: the check mode scans next to every index lookup (about 25 sites of the oracle), so a row costs about triangles x subsegments:
+        // 5 to 7 s alone for the three rows of 16 to 22 thousand triangles (F-41/a, F-41/b, F-38/d), 1 to 2 s for four more, under 50 ms for
+        // the other 100; their candidate run and plain oracle check are under 1.1 s (#1928)
         [Trait("Category", "Slow")]
         [Theory]
         [MemberData(nameof(RowIds))]

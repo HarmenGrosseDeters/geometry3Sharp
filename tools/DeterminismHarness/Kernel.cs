@@ -355,6 +355,10 @@ namespace DeterminismHarness
             return t;
         }
 
+        // the kernel converts BigInteger to double with ExactPoint3.ToDoubleNearest (correctly rounded, the same on every runtime,
+        // #2261); the runtime cast, which truncates on .NET 10 / 4.8 and rounds on .NET 11, is recorded by probe.bigint-double
+        static double N(BigInteger v) => ExactPoint3.ToDoubleNearest(v);
+
         static Trace LedgerBigInteger()
         {
             var t = new Trace(); var r = new Rng(11);
@@ -362,9 +366,9 @@ namespace DeterminismHarness
             foreach (int bits in new[] { 1, 31, 32, 33, 52, 53, 54, 63, 64, 65, 127, 128, 129, 1023, 1024, 1025, 3000 }) {
                 vs.Add(r.Big(bits)); vs.Add(r.Big(bits)); vs.Add(BigInteger.One << (bits - 1)); vs.Add(-(BigInteger.One << bits) + 1);
             }
-            t.Section("to-double"); foreach (BigInteger v in vs) t.Add((double)v);
-            t.Section("from-double"); foreach (double x in Edge) if (!double.IsNaN(x) && !double.IsInfinity(x)) { var b = new BigInteger(x); t.Add(b.Sign); t.Add((double)b); t.Add(b.IsZero); }
-            for (int i = 0; i < 500; ++i) { double x = ScaleB(r.Range(-1, 1), r.Int(1024)); t.Add((double)new BigInteger(x)); }
+            t.Section("to-double"); foreach (BigInteger v in vs) t.Add(N(v));
+            t.Section("from-double"); foreach (double x in Edge) if (!double.IsNaN(x) && !double.IsInfinity(x)) { var b = new BigInteger(x); t.Add(b.Sign); t.Add(N(b)); t.Add(b.IsZero); }
+            for (int i = 0; i < 500; ++i) { double x = ScaleB(r.Range(-1, 1), r.Int(1024)); t.Add(N(new BigInteger(x))); }
             t.Section("to-long"); foreach (BigInteger v in vs) if (ExactPoint3.BitLength(v) < 63) t.Add((long)v);
             t.Section("ops");
             for (int i = 0; i < vs.Count; ++i)
@@ -373,10 +377,10 @@ namespace DeterminismHarness
                     t.Add(a.CompareTo(b)); t.Add(a == b); t.Add((a + b).Sign); t.Add(ExactPoint3.BitLength(a - b)); t.Add(ExactPoint3.BitLength(a * b));
                     if (!b.IsZero) {
                         BigInteger rem, q = BigInteger.DivRem(a, b, out rem);
-                        t.Add(q.Sign); t.Add(rem.Sign); t.Add((double)q); t.Add((double)rem); t.Add((a / b).Equals(q));
+                        t.Add(q.Sign); t.Add(rem.Sign); t.Add(N(q)); t.Add(N(rem)); t.Add((a / b).Equals(q));
                     }
-                    t.Add((double)BigInteger.GreatestCommonDivisor(a, b));
-                    t.Add((double)(a >> (j % 70))); t.Add((double)(a << (j % 70)));
+                    t.Add(N(BigInteger.GreatestCommonDivisor(a, b)));
+                    t.Add(N(a >> (j % 70))); t.Add(N(a << (j % 70)));
                 }
             t.Section("bytes");
             foreach (BigInteger v in vs) {
