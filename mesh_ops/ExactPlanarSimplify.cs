@@ -521,7 +521,7 @@ namespace g3
                 GlobalFlips += Flips - before;
             }
         }
-        internal static readonly bool S2Global = System.Environment.GetEnvironmentVariable("G3_S2_GLOBAL") == "1";
+        internal static readonly bool S2Global = System.Environment.GetEnvironmentVariable("G3_S2_GLOBAL") != "0";
         internal int GlobalFlips;
 
         // Partition active planar regions into edge-connected same-group patches, union patches coupled by any crease
