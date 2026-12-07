@@ -352,7 +352,7 @@ namespace g3
                 nearOff = null; nearLen = null; nearPool = null; nearStamp = null;
                 nearPoolLen = 0;
                 WorkMergeInserts = 0; WorkPrefilterSteps = 0;
-                WorkGridBuilds = 0; WorkCoverCalls = 0; WorkCoverCandidates = 0; WorkGridHashes = 0;
+                WorkGridBuilds = 0; WorkCoverCalls = 0; WorkCoverCandidates = 0; WorkGridHashes = 0; WorkGridTwoPassDense = 0;
                 WorkCoverSkipped = 0; WorkCoverFallbacks = 0; WorkNearBuilt = 0; WorkNearEntries = 0; WorkNearDedupChecks = 0;
                 WorkIntersectionCalls = 0; WorkIntersectionFallbacks = 0;
             }
@@ -493,7 +493,7 @@ namespace g3
             /// <summary> for tests: the points put into the near-point hash (0 when the prefilter finds no pair) </summary>
             internal long WorkMergeInserts, WorkPrefilterSteps;
             /// <summary> for tests: run the merge without the prefilter, and build the cover grid as a hash of cell keys, as the unfiltered code does </summary>
-            internal bool NoMergePrefilter, ForceSparseGrid;
+            internal bool NoMergePrefilter, ForceSparseGrid, ForceGeneralGridBuild;
 
             /// <summary>
             /// An exact prefilter of <see cref="MergeNearPoints"/>: true when no two points are within the tolerance in both coordinates
@@ -2263,7 +2263,11 @@ namespace g3
             long gridNy;
             int[] cellStart, cellSources;
             /// <summary> for tests: BuildGrid runs, CoverSubsegment calls that reached the grid, and the sources they considered from the cells </summary>
-            internal long WorkGridBuilds, WorkCoverCalls, WorkCoverCandidates, WorkGridHashes;
+            internal long WorkGridBuilds, WorkCoverCalls, WorkCoverCandidates, WorkGridHashes, WorkGridTwoPassDense;
+            internal bool GridIsDenseForTests => gridDense;
+            internal int[] GridCellStartForTests => cellStart;
+            internal int[] GridCellSourcesForTests => cellSources;
+            internal (long minCx, long maxCx, long minCy, long maxCy, long ny) GridBoundsForTests => (gridMinCx, gridMaxCx, gridMinCy, gridMaxCy, gridNy);
             double[] sax, say, sdx, sdy, sl2;
             int[] smark;
             bool[] slock;
@@ -2288,10 +2292,8 @@ namespace g3
                 double side = Math.Max(1, Math.Sqrt(m));
                 gridCellX = Math.Max(Scaled(maxX - minX) / side, 64 * scaledTolerance);
                 gridCellY = Math.Max(Scaled(maxY - minY) / side, 64 * scaledTolerance);
-                int cap = Math.Max(16, 2 * m);
-                var ka = new long[cap];
-                var va = new int[cap];
-                int len = 0;
+
+                long epMinCx = long.MaxValue, epMaxCx = long.MinValue, epMinCy = long.MaxValue, epMaxCy = long.MinValue;
                 for (int s = 0; s < m; ++s) {
                     var q = sources[s];
                     if (q.Hull) { sax[s] = double.NaN; continue; }
@@ -2300,6 +2302,72 @@ namespace g3
                     double dx = bx - ax, dy = by - ay;
                     sax[s] = ax; say[s] = ay; sdx[s] = dx; sdy[s] = dy; sl2[s] = dx * dx + dy * dy;
                     smark[s] = q.Marker; slock[s] = q.Locked;
+                    long cx0 = MathUtil.ToLongSaturating(Math.Floor(ax / gridCellX));
+                    long cy0 = MathUtil.ToLongSaturating(Math.Floor(ay / gridCellY));
+                    long cx1 = MathUtil.ToLongSaturating(Math.Floor(bx / gridCellX));
+                    long cy1 = MathUtil.ToLongSaturating(Math.Floor(by / gridCellY));
+                    if (cx0 < epMinCx) epMinCx = cx0; if (cx0 > epMaxCx) epMaxCx = cx0;
+                    if (cx1 < epMinCx) epMinCx = cx1; if (cx1 > epMaxCx) epMaxCx = cx1;
+                    if (cy0 < epMinCy) epMinCy = cy0; if (cy0 > epMaxCy) epMaxCy = cy0;
+                    if (cy1 < epMinCy) epMinCy = cy1; if (cy1 > epMaxCy) epMaxCy = cy1;
+                }
+
+                // Fast 2-pass dense counting sort: counts directly into start[cells + 2] and scatters into exact-sized
+                // cellSources[len] without allocating temporary ka[]/va[]/fill[] buffers. Falls back to ka/va if
+                // ForceSparseGrid is set, coordinates saturate int32 cell keys, the grid is too sparse, or a traversal overshoots.
+                if (!ForceSparseGrid && !ForceGeneralGridBuild
+                    && epMinCx >= int.MinValue && epMaxCx <= int.MaxValue
+                    && epMinCy >= int.MinValue && epMaxCy <= int.MaxValue) {
+                    long nx = epMaxCx - epMinCx + 1, ny = epMaxCy - epMinCy + 1;
+                    if (nx > 0 && ny > 0 && nx <= int.MaxValue && ny <= int.MaxValue) {
+                        long cellsLong = nx * ny;
+                        if (cellsLong <= int.MaxValue - 2 && cellsLong <= 4L * m + 1024) {
+                            int cells = (int)cellsLong;
+                            var denseStart = new int[cells + 2];
+                            int denseLen = 0;
+                            bool ok = true;
+                            for (int s = 0; s < m; ++s) {
+                                var q = sources[s];
+                                if (q.Hull) continue;
+                                double ax = sax[s], ay = say[s];
+                                double bx = Scaled(q.BX - gridX), by = Scaled(q.BY - gridY);
+                                if (!TraverseCount(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY,
+                                    epMinCx, epMaxCx, epMinCy, epMaxCy, ny, denseStart, ref denseLen)) {
+                                    ok = false;
+                                    break;
+                                }
+                            }
+                            if (ok && denseLen > 0 && cellsLong <= 4L * denseLen + 1024) {
+                                for (int c = 1; c <= cells; ++c) denseStart[c + 1] += denseStart[c];
+                                var denseSorted = new int[denseLen];
+                                for (int s = 0; s < m; ++s) {
+                                    var q = sources[s];
+                                    if (q.Hull) continue;
+                                    double ax = sax[s], ay = say[s];
+                                    double bx = Scaled(q.BX - gridX), by = Scaled(q.BY - gridY);
+                                    TraverseScatter(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY,
+                                        epMinCx, epMinCy, ny, denseStart, denseSorted, s);
+                                }
+                                gridHasSources = true;
+                                gridDense = true;
+                                gridMinCx = epMinCx; gridMinCy = epMinCy; gridMaxCx = epMaxCx; gridMaxCy = epMaxCy; gridNy = ny;
+                                cellStart = denseStart; cellSources = denseSorted;
+                                ++WorkGridTwoPassDense;
+                                return;
+                            }
+                        }
+                    }
+                }
+
+                int cap = Math.Max(16, 2 * m);
+                var ka = new long[cap];
+                var va = new int[cap];
+                int len = 0;
+                for (int s = 0; s < m; ++s) {
+                    var q = sources[s];
+                    if (q.Hull) continue;
+                    double ax = sax[s], ay = say[s];
+                    double bx = Scaled(q.BX - gridX), by = Scaled(q.BY - gridY);
                     Traverse(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY, ref ka, ref va, ref len, s);
                 }
                 gridHasSources = len > 0;
@@ -2338,20 +2406,19 @@ namespace g3
                     if (cy < minCy) minCy = cy; if (cy > maxCy) maxCy = cy;
                 }
                 long nx = maxCx - minCx + 1, ny = maxCy - minCy + 1;
-                if (nx > int.MaxValue || ny > int.MaxValue || nx * ny > 4L * len + 1024) return false;
+                if (nx > int.MaxValue || ny > int.MaxValue || nx * ny > 4L * len + 1024 || nx * ny > int.MaxValue - 2) return false;
                 int cells = (int)(nx * ny);
-                var start = new int[cells + 1];
+                var start = new int[cells + 2];
                 for (int i = 0; i < len; ++i) {
                     long key = ka[i];
-                    ++start[(int)((((key >> 32) - minCx) * ny + ((int)key - minCy)) + 1)];
+                    ++start[(int)((((key >> 32) - minCx) * ny + ((int)key - minCy)) + 2)];
                 }
-                for (int c = 0; c < cells; ++c) start[c + 1] += start[c];
-                var fill = new int[cells];
+                for (int c = 1; c <= cells; ++c) start[c + 1] += start[c];
                 var sorted = new int[len];
                 for (int i = 0; i < len; ++i) {
                     long key = ka[i];
                     int c = (int)(((key >> 32) - minCx) * ny + ((int)key - minCy));
-                    sorted[start[c] + fill[c]++] = va[i];
+                    sorted[start[c + 1]++] = va[i];
                 }
                 gridDense = true;
                 gridMinCx = minCx; gridMinCy = minCy; gridMaxCx = maxCx; gridMaxCy = maxCy; gridNy = ny;
@@ -2379,6 +2446,45 @@ namespace g3
                 if (!cellIndex.TryGetValue((cx << 32) ^ (cy & 0xffffffff), out int at)) { start = end = 0; return false; }
                 start = cellStart[at]; end = cellStart[at + 1];
                 return true;
+            }
+
+            /// <summary> Pass 1 of the dense grid build: counts traversed cells directly into start[c + 2], returning false on overshoot or overflow. </summary>
+            internal static bool TraverseCount(double ax, double ay, double bx, double by,
+                long minCx, long maxCx, long minCy, long maxCy, long ny, int[] start, ref int len)
+            {
+                long cx = MathUtil.ToLongSaturating(Math.Floor(ax)), cy = MathUtil.ToLongSaturating(Math.Floor(ay)), ex = MathUtil.ToLongSaturating(Math.Floor(bx)), ey = MathUtil.ToLongSaturating(Math.Floor(by));
+                double dx = bx - ax, dy = by - ay;
+                int sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+                double tdx = dx != 0 ? Math.Abs(1 / dx) : double.PositiveInfinity, tdy = dy != 0 ? Math.Abs(1 / dy) : double.PositiveInfinity;
+                double tx = dx != 0 ? ((sx > 0 ? cx + 1 - ax : ax - cx) * tdx) : double.PositiveInfinity;
+                double ty = dy != 0 ? ((sy > 0 ? cy + 1 - ay : ay - cy) * tdy) : double.PositiveInfinity;
+                long guard = Math.Abs(ex - cx) + Math.Abs(ey - cy) + 2;
+                for (long i = 0; i <= guard; ++i) {
+                    if (cx < minCx || cx > maxCx || cy < minCy || cy > maxCy || len == int.MaxValue) return false;
+                    ++start[(int)((cx - minCx) * ny + (cy - minCy)) + 2];
+                    ++len;
+                    if (cx == ex && cy == ey) break;
+                    if (tx < ty) { tx += tdx; cx += sx; } else { ty += tdy; cy += sy; }
+                }
+                return true;
+            }
+
+            /// <summary> Pass 2 of the dense grid build: scatters source into sorted[start[c + 1]++] for the exact cells counted by TraverseCount. </summary>
+            static void TraverseScatter(double ax, double ay, double bx, double by,
+                long minCx, long minCy, long ny, int[] start, int[] sorted, int source)
+            {
+                long cx = MathUtil.ToLongSaturating(Math.Floor(ax)), cy = MathUtil.ToLongSaturating(Math.Floor(ay)), ex = MathUtil.ToLongSaturating(Math.Floor(bx)), ey = MathUtil.ToLongSaturating(Math.Floor(by));
+                double dx = bx - ax, dy = by - ay;
+                int sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+                double tdx = dx != 0 ? Math.Abs(1 / dx) : double.PositiveInfinity, tdy = dy != 0 ? Math.Abs(1 / dy) : double.PositiveInfinity;
+                double tx = dx != 0 ? ((sx > 0 ? cx + 1 - ax : ax - cx) * tdx) : double.PositiveInfinity;
+                double ty = dy != 0 ? ((sy > 0 ? cy + 1 - ay : ay - cy) * tdy) : double.PositiveInfinity;
+                long guard = Math.Abs(ex - cx) + Math.Abs(ey - cy) + 2;
+                for (long i = 0; i <= guard; ++i) {
+                    sorted[start[(int)((cx - minCx) * ny + (cy - minCy)) + 1]++] = source;
+                    if (cx == ex && cy == ey) break;
+                    if (tx < ty) { tx += tdx; cx += sx; } else { ty += tdy; cy += sy; }
+                }
             }
 
             /// <summary> the unit cells a segment passes through, in order (Amanatides and Woo 1987), each once </summary>
