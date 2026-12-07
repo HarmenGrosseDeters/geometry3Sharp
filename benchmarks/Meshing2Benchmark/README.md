@@ -662,6 +662,26 @@ Paired before (master with #2301, `a997abbc`) vs after, after the review fixes o
 
 Why the gain is below the 29-40 % bound of the design note. The skip removes the scans of a subsegment, but the near lists are built once per vertex with the same grid query and star walk the scans did at each end: a vertex has 1.9 subsegments with a cover call on both inputs (`crossings` 600: 21,776 calls, 11,338 lists; `parcels` 30: 1,861 calls, 962 lists), not the 4 assumed, so the grid and star work halves, not vanishes. The per-call loop over the two lists costs about what the scans' candidates did on `parcels` (7.5 sources per vertex, 15 per call against 11.5 candidates per call) and little on `crossings` (1.9 per vertex against 20-27 candidates). Hence 12-28 % on `crossings` (the cover phase there is 29-31 %) and 7-10 % on `parcels` (its `BuildGrid`, about 100 ms at 400k, and the per-call loop remain). The memory rises by the per-vertex offsets and the pool (+0.7 to +19 MiB).
 
+## M2 crossing filter: certified double-word `Builder.Intersection` (2026-12-07, #2220 Lever A)
+
+```sh
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds crossings --sizes 1000,2000,4000 --repeats 5
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds parcels,coastline --sizes 10000,400000 --repeats 5
+```
+
+Paired before (`origin/master` `b468f5d3`, after #2280, #2301 and #2306) vs after, same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`, workstation non-concurrent GC) on the exact `Perf.cs` inputs above, using the same paired driver protocol as PRs 2 and 3 (warm-up at least 3 runs and 400 ms, 9 samples — 5 for `crossings` and from 100k points — of at least 40 ms, 5 alternating rounds `master/branch` and `branch/master`, 7 rounds for `crossings` 4,000; median of round medians with range, deterministic single-run current-thread allocations, full output SHA-256 hash). Design, error-bound chain and rounding proof: [CDT_M2_INTERSECTION_FILTER.md](../../docs/design/CDT_M2_INTERSECTION_FILTER.md).
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB (B/tri) | after MiB (B/tri) | fallbacks / calls | output |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `crossings` 1,000 | 206.7 (198.5-216.2) | 132.6 (130.8-140.5) | 1.56x | 63.0 (1,121.5) | 17.5 (311.2) | 0 / 28,486 (0.00 %) | bit-identical |
+| `crossings` 2,000 | 1,008 (982-1,063) | 678 (645-717) | 1.49x | 261.3 (1,129.6) | 70.8 (305.8) | 0 / 119,309 (0.00 %) | bit-identical |
+| `crossings` 4,000 (7 rounds) | 4,521 (4,293-4,632) | 3,256 (3,083-3,316) | 1.39x | 1,058.1 (1,131.4) | 282.4 (302.0) | 0 / 486,339 (0.00 %) | bit-identical |
+| `parcels` 9,941 (control) | 32.0 (28.0-33.9) | 34.1 (28.0-38.3) | 0.94x (noise: 0 calls) | 9.4 (501.3) | 9.4 (501.3) | 0 / 0 | bit-identical |
+| `parcels` 400,513 (control) | 1,853 (1,837-1,866) | 1,826 (1,825-1,921) | 1.01x | 372.7 (489.0) | 372.7 (489.0) | 0 / 0 | bit-identical |
+| `coastline` 400,000 (control) | 1,526 (1,479-1,576) | 1,532 (1,521-1,555) | 1.00x | 168.9 (442.6) | 168.9 (442.6) | 0 / 0 | bit-identical |
+
+Against the step 0b upper bound on `crossings` 4,000 (~1,343 ms net and 775.7 MiB in `Intersection(BigInteger)`): the double-word filter saves **1,265 ms (-28.0 %)** and **775.7 MiB (-73.3 %, 1,131 -> 302 B/tri)** with **0 fallbacks out of 486,339 crossings**. The remaining ~78 ms vs the zero-cost bound (~160 ns per crossing) is the certified `DoubleWord` evaluation itself (6 `Diff`, 6 `*`, 4 `+/-`, 1 residual-certified `Div`, 2 `RoundsTo`), with zero heap allocations. Control inputs with no crossings (`parcels`, `coastline`) are unchanged in allocations and within timer noise.
+
 ## M1 `CanonicalizeTies`: proportional-to-ties small-tie path and scratch reuse (2026-12-07, #2220 M1 TieFan)
 
 ```sh
@@ -678,4 +698,3 @@ Paired before (`origin/master` `64f5532f`) vs after, same idle Linux VM (.NET 10
 | M1 `clustered` 1M (0 ties) | 1,406 (1,394-1,437) | 1,431 (1,404-1,476) | 0.98x | 192.7 (101.0) | 192.7 (101.0) | 0.0 MiB | bit-identical |
 
 Against the step 0b upper bound on `utm` 1M (38.1 MiB and 38.7 ms in `CanonicalizeTies` for a single cocircular tie edge): recording up to `DefaultSmallTieCap = 4096` tie edges and compacting only the participating triangles (`m <= 2 * ties`) eliminates **38.1 MiB (-16.5 %, 121.0 -> 101.0 B/tri)** and saves **89 ms (-6.4 %)** including the reduced GC pressure. On `grid` 1M (dense ties above the cap), replacing the cloned `fill` array with an in-place `+2`-offset counting sort and reusing kernel scratch arrays (`startAt`, `tmpV`, `tmpOut`) instead of allocating `nextVertex[N+1]` and `nextOutside[N+1]` saves **15.2 MiB (-6.6 %, 121.2 -> 113.2 B/tri)** with slot-for-slot identical output.
-
