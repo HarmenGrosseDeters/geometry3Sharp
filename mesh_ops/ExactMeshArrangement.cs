@@ -1386,8 +1386,9 @@ namespace g3
                 return;
             merge_points();
             clock.Lap("merge.points");
-            // Region clipping can discard endpoints of embedded regions' flat-edge clips during preparation.
-            if (EnableEarlyPieceBudgetCheck && MaxPieces > 0 && !RegionClipping) {
+            // (#1775) With RegionClipping on, endpoint_budget_lower_bound excludes ghost segments via is_ghost_segment
+            // (RegionOf, flatMask and regionClipped are frozen after find_intersections), so the bound stays sound.
+            if (EnableEarlyPieceBudgetCheck && MaxPieces > 0) {
                 long lowerBound = endpoint_budget_lower_bound();
                 clock.Lap("merge.endpoint_budget");
                 if (cancelled())
@@ -1467,8 +1468,27 @@ namespace g3
         // predict_pieces to the triangulation, which releases them
         int[][] touchedPoints;
 
-        // After the first merge, all known points have canonical ids. Later preparation keeps those points and
-        // adds the segment endpoints. Each distinct non-corner point requires at least one additional piece.
+        // (#1630, #1775) RegionClipping classifies clips of flat edges of embedded regions as ghost segments:
+        // prepare_touched moves them out of t.Segments into ghosts, where their endpoints may be discarded.
+        // RegionOf, flatMask and regionClipped are frozen after find_intersections(), so calling this helper
+        // at the early budget checkpoint and in prepare_touched classifies every segment identically.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool is_ghost_segment(Segment s)
+        {
+            if (regionClipped == null)
+                return false;
+            int kk = (s.Line & 3) - 1;
+            int ui = s.Line >> 2;
+            return kk >= 0 && (flatMask[ui] & (1 << kk)) != 0 && regionClipped[RegionOf[ui]];
+        }
+
+        // After the first merge, all known points have canonical ids. Later preparation keeps every point in t.Points
+        // and adds both endpoints of every non-ghost segment (!is_ghost_segment). Ghost segments (flat-edge clips of
+        // embedded regions when RegionClipping is on) may have their endpoints discarded in prepare_touched and are
+        // excluded here; RegionOf, flatMask and regionClipped are frozen after find_intersections, so is_ghost_segment
+        // matches prepare_touched identically. Removing Canonical(t.Corners[k]) (whereas touched_points removes raw
+        // t.Corners[k]) can only drop additional points, which is the safe direction. Each remaining distinct canonical
+        // point requires at least one additional piece (1 + 2*inner + edge >= 1 + |K|).
         [MethodImpl(JitHints.Optimize)]
         long endpoint_budget_lower_bound()
         {
@@ -1493,19 +1513,28 @@ namespace g3
                     continue;
                 lowerBound++;
                 if (t.Points.Count > 0 || t.Segments.Count > 0) {
-                    HashSet<int> known = canonical_touched_points(t, true);
-                    if (known == null)
-                        return 0;
+                    HashSet<int> known = null;
+                    if (t.Points.Count > 0) {
+                        known = canonical_touched_points(t, true);
+                        if (known == null)
+                            return 0;
+                    }
                     int scanned = 0;
                     foreach (Segment s in t.Segments) {
                         if ((++scanned & 1023) == 0 && cancelled())
                             return 0;
+                        if (is_ghost_segment(s))
+                            continue;
+                        if (known == null)
+                            known = new HashSet<int>();
                         known.Add(Canonical(s.P));
                         known.Add(Canonical(s.Q));
                     }
-                    for (int k = 0; k < 3; ++k)
-                        known.Remove(Canonical(t.Corners[k]));
-                    lowerBound += known.Count;
+                    if (known != null) {
+                        for (int k = 0; k < 3; ++k)
+                            known.Remove(Canonical(t.Corners[k]));
+                        lowerBound += known.Count;
+                    }
                 }
                 if (lowerBound > MaxPieces)
                     return lowerBound;
@@ -3352,8 +3381,7 @@ namespace g3
                 var reals = new List<Segment>();
                 for (int k = 0; k < t.Segments.Count; ++k) {
                     Segment s = t.Segments[k];
-                    int kk = (s.Line & 3) - 1, ui = s.Line >> 2;
-                    if (kk >= 0 && (flatMask[ui] & (1 << kk)) != 0 && regionClipped[RegionOf[ui]])
+                    if (is_ghost_segment(s))
                         (ghosts ?? (ghosts = new List<Segment>())).Add(new Segment(Canonical(s.P), Canonical(s.Q), s.Line));
                     else
                         reals.Add(s);
