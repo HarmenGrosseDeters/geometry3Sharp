@@ -88,6 +88,11 @@ namespace g3
                     s1 = (double)0;
                     sqrDist = b0 * s0 + c;
                 }
+            } else if (NearParallelDistance.TryFind(
+                           line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
+                           ray.Origin, ray.Direction, 0, double.PositiveInfinity,
+                           false, out s0, out s1, out sqrDist)) {
+                // Nearly parallel (an angle below about 1e-4) but not parallel: s0, s1 and sqrDist are set.
             } else {
                 // Lines are parallel, closest pair with one point at ray origin.
                 s0 = -b0;

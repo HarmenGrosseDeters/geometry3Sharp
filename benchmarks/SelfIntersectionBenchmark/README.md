@@ -408,6 +408,26 @@ of the tree join, the hits of the cross queries and the candidates of the stars.
   of the machine (about 15 %); the sphere with two hubs of 256 is within it as well.
 - `HubDegree` 16, 64 and 256 gave the same time and result on all of these (the default is 64).
 
+## ScenarioS2 chain with certificates (`s2chain`, #2273)
+
+The CAD chain of `ScenarioS2BooleanChainTests` (a 100 x 60 x 8 plate, then 65 steps: ribs, 24 holes, bosses, boss holes, random boxes and cylinders,
+near-coincident re-drills, a chamfer, cross holes; about 2 400 triangles per step) through `SolidBooleanPipeline`, each step taking the previous
+step's result as its first operand. A clean result of a pipeline step carries a certificate (`SelfIntersectionCertificate`: bound to the mesh object
+and its contents), so that the next boolean does not look for the pairs of that operand with itself. `s2chain=1 runs=5 only=none`: the chain five
+times with and five times without certificates, order-balanced, after a warm-up, the median of the total time around the pipeline calls; the hash
+covers the vertices and triangles of the result of every step (equal with and without); 4 cores, and `gParallel.SerialOnThisThread` for 1 thread.
+
+| threads | certificates | median ms | change | chain hash | self-joins skipped |
+|---|---|---:|---:|---|---:|
+| 4 | off | 2612 |  | 9586b8d42578ae58 | 0 |
+| 4 | on | 1729 | -34 % | 9586b8d42578ae58 | 64 |
+| 1 | off | 3101 |  | 9586b8d42578ae58 | 0 |
+| 1 | on | 2161 | -30 % | 9586b8d42578ae58 | 64 |
+
+The pair-finding phase of this chain is about 70 % of its time (the pairs come from the linear coplanar path, not from `self_pairs`), and about half
+of that is the operand's own join; the first step has no certificate (the plate is the caller's), the tool operands (raw boxes and cylinders) have
+none. One chain of small meshes: the share falls where classification and assembly dominate; ABC chains and 12 threads are not measured.
+
 ## Fan caps (`fancap`, #2257)
 
 `ExactMeshBoolean` (serial) of a closed cylinder (radius 50, height 10, n slices, a fan on each cap: 4 n triangles, a hub of degree n per cap)

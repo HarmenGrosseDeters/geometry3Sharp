@@ -372,6 +372,26 @@ namespace geometry3Sharp.Tests
             return PipelineFuzzer.Run(PipelineChain.Parse(input + " | Smooth 3 | " + fault.Name + " 7 | Smooth 4"), options);
         }
 
+        static bool CpuTimeIsReadable => Environment.OSVersion.Platform == PlatformID.Win32NT || System.IO.File.Exists("/proc/thread-self/stat");
+
+        // Burns at least `seconds` of CPU time on the calling thread (or wall time if thread CPU time is unreadable),
+        // so tests of the CPU step budget never flake on Windows' 15.6 ms GetThreadTimes tick or under CI load.
+        static void BurnCpu(double seconds)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            int tid = ThreadCpu.CurrentOsThreadId();
+            if (tid > 0 && ThreadCpu.TryGetCurrent(tid, out TimeSpan start)) {
+                TimeSpan target = start + TimeSpan.FromSeconds(seconds);
+                while (true) {
+                    if (!ThreadCpu.TryGetCurrent(tid, out TimeSpan now)) break;
+                    if (now >= target) return;
+                    Thread.SpinWait(2000);
+                }
+            }
+            while (sw.Elapsed.TotalSeconds < seconds)
+                Thread.SpinWait(2000);
+        }
+
         [Fact]
         public void Faults_AreFoundByKind()
         {
@@ -386,11 +406,11 @@ namespace geometry3Sharp.Tests
                 ("exception", new FaultStep("Throws", (m, r) => throw new InvalidOperationException("boom"))),
                 ("determinism", new FaultStep("Unstable", (m, r) => new FuzzStepResult { Mesh = Moved(m, Interlocked.Increment(ref calls) * 1e-3) })),
                 ("serial", new FaultStep("SerialDiffers", (m, r) => new FuzzStepResult { Mesh = Moved(m, gParallel.SerialOnThisThread ? 1e-3 : 0) })),
-                ("time", new FaultStep("Slow", (m, r) => { Thread.Sleep(60); return new FuzzStepResult { Mesh = new DMesh3(m) }; })),
+                ("time", new FaultStep("Slow", (m, r) => { BurnCpu(0.12); return new FuzzStepResult { Mesh = new DMesh3(m) }; })),
             };
             foreach (var (kind, step) in cases) {
                 PipelineOptions o = With(step);
-                if (kind == "time") o.StepSeconds = 0.02;
+                if (kind == "time") o.StepSeconds = 0.05;
                 PipelineFailure f = RunFault(step, o);
                 Assert.True(f != null, kind + ": not found");
                 Assert.Equal(kind, f.Kind);
@@ -411,29 +431,167 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SlowSkippedOrFramedStep_FailsTimeBudget()
         {
-            // A refused/skipped step that burns past StepSeconds must still report "time" (eg #2134: Geodesic returning WindowLimit after 217 s).
-            // Use generous StepSeconds = 0.3 and 1 s sleep so a GC pause on the fast run never flakes the test.
-            var slowSkip = new FaultStep("SlowSkip", (m, r) => { Thread.Sleep(1000); return FuzzStepResult.Skip(); });
-            PipelineOptions o1 = With(slowSkip); o1.StepSeconds = 0.3;
+            // A refused/skipped step that burns CPU past StepSeconds must still report "time" (eg #2134: Geodesic returning WindowLimit after 217 s).
+            // Use generous StepSeconds = 0.25 so the preceding Smooth step never flakes on cold JIT or wall-fallback hosts.
+            var slowSkip = new FaultStep("SlowSkip", (m, r) => { BurnCpu(0.4); return FuzzStepResult.Skip(); });
+            PipelineOptions o1 = With(slowSkip); o1.StepSeconds = 0.25;
             PipelineFailure f1 = RunFault(slowSkip, o1);
             Assert.NotNull(f1);
             Assert.Equal("time", f1.Kind);
             Assert.Equal("SlowSkip", f1.StepName);
             Assert.Contains("refused", f1.Detail);
 
-            // A step that is fast at the origin but exceeds StepSeconds in a similarity frame must report "time" with that frame (eg #2135)
+            // A step that is fast at the origin but burns CPU past StepSeconds in a similarity frame must report "time" with that frame (eg #2135)
             var slowInUtm = new FaultStep("SlowInUtm", (m, r) => {
-                if (m.GetBounds().Center.Length > 1000) Thread.Sleep(1000);
+                if (m.GetBounds().Center.Length > 1000) BurnCpu(0.4);
                 return new FuzzStepResult { Mesh = new DMesh3(m), Keeps = true };
             });
             PipelineOptions o2 = With(slowInUtm);
-            o2.StepSeconds = 0.3; o2.Determinism = false;
+            o2.StepSeconds = 0.25; o2.Determinism = false;
             o2.ForcedFrame = Similarity.Utm.Name; o2.ForcedStep = "SlowInUtm";
             PipelineFailure f2 = RunFault(slowInUtm, o2);
             Assert.NotNull(f2);
             Assert.Equal("time", f2.Kind);
             Assert.Equal("SlowInUtm", f2.StepName);
             Assert.Equal(Similarity.Utm.Name, f2.Frame);
+        }
+
+        [Fact]
+        public void ContendedStep_SleepingPastStepSeconds_PassesCpuBudget_Issue2158()
+        {
+            // #2158: on a heavily loaded CI host (eg net48 shard running 20k tests), a light step can take >StepSeconds of
+            // wall time while doing almost no CPU work. Measuring thread CPU time keeps such steps passing, both directly
+            // and in a similarity frame (eg scale 2^10), and also when refused. Where thread CPU time is unreadable, the
+            // wall-clock fallback must still report "time" rather than returning silently.
+            var contended = new FaultStep("Contended", (m, r) => {
+                Thread.Sleep(250);
+                return new FuzzStepResult { Mesh = new DMesh3(m), Keeps = true };
+            });
+            PipelineOptions o1 = With(contended);
+            o1.StepSeconds = 0.08; o1.Determinism = false;
+            o1.ForcedFrame = Similarity.Pow2Large.Name; o1.ForcedStep = "Contended";
+            PipelineFailure f1 = PipelineFuzzer.Run(PipelineChain.Parse("box 1 0 | Contended 1"), o1);
+
+            var contendedSkip = new FaultStep("ContendedSkip", (m, r) => {
+                Thread.Sleep(250);
+                return FuzzStepResult.Skip();
+            });
+            PipelineOptions o2 = With(contendedSkip);
+            o2.StepSeconds = 0.08; o2.Determinism = false;
+            PipelineFailure f2 = PipelineFuzzer.Run(PipelineChain.Parse("box 1 0 | ContendedSkip 1"), o2);
+
+            if (CpuTimeIsReadable) {
+                Assert.True(f1 == null, f1?.ToString());
+                Assert.Equal(1, o1.StepsRun);
+                Assert.True(f2 == null, f2?.ToString());
+            } else {
+                Assert.NotNull(f1);
+                Assert.Equal("time", f1.Kind);
+                Assert.NotNull(f2);
+                Assert.Equal("time", f2.Kind);
+                Assert.Contains("(refused)", f2.Detail);
+            }
+        }
+
+        [Fact]
+        public void BlockedStep_PastWallCeiling_StillFailsTimeBudget_Issue2158()
+        {
+            // A step that burns almost no CPU (deadlock/stall that eventually unblocks) still fails once it crosses StepWallCeilingSeconds,
+            // and Shrink forwards StepWallCeilingSeconds so the failure reproduces during shrinking.
+            // Use trivial no-op steps around Stalled with a generous 1.0 s wall ceiling so cold JIT under CI load never trips step 0.
+            var nop = new FaultStep("Nop", (m, r) => new FuzzStepResult());
+            var stalled = new FaultStep("Stalled", (m, r) => {
+                Thread.Sleep(1500);
+                return new FuzzStepResult { Mesh = new DMesh3(m), Keeps = true };
+            });
+            PipelineOptions o = With(nop, stalled);
+            o.StepSeconds = 5.0;
+            o.StepWallCeilingSeconds = 1.0;
+            o.Determinism = false;
+            var chain = PipelineChain.Parse("box 1 0 | Nop 1 | Stalled 2 | Nop 3");
+            PipelineFailure f = PipelineFuzzer.Run(chain, o);
+            Assert.NotNull(f);
+            Assert.Equal("time", f.Kind);
+            Assert.Equal("Stalled", f.StepName);
+            Assert.Contains("wall ceiling", f.Detail);
+
+            PipelineChain shrunk = PipelineFuzzer.Shrink(chain, f, o);
+            Assert.Equal("Stalled 2", string.Join(" | ", shrunk.Steps.Select(s => s.ToString())));
+        }
+
+        [Fact]
+        public void StepBudgetError_EnforcesCpuBudgetWallCeilingAndFallback_Issue2158()
+        {
+            var opts = new PipelineOptions { StepSeconds = 20 };
+
+            // CPU mode: under both budgets passes (including exact boundary: 20 s CPU, 60 s wall ceiling)
+            Assert.Null(PipelineFuzzer.StepBudgetError(0.14, 21.8, isCpu: true, triangles: 318, skipped: false, opts));
+            Assert.Null(PipelineFuzzer.StepBudgetError(20.0, 60.0, isCpu: true, triangles: 318, skipped: false, opts));
+
+            // CPU mode: CPU above StepSeconds fails and preserves (refused) suffix for KnownFindings ratchet
+            string cpuErr = PipelineFuzzer.StepBudgetError(20.5, 25.0, isCpu: true, triangles: 514, skipped: false, opts);
+            Assert.NotNull(cpuErr);
+            Assert.Contains("CPU", cpuErr);
+            Assert.DoesNotContain("(refused)", cpuErr);
+
+            string cpuRefusedErr = PipelineFuzzer.StepBudgetError(217.1, 220.0, isCpu: true, triangles: 8644, skipped: true, opts);
+            Assert.NotNull(cpuRefusedErr);
+            Assert.Contains("CPU", cpuRefusedErr);
+            Assert.Contains("(refused)", cpuRefusedErr);
+
+            // CPU mode: CPU error takes precedence when both CPU budget and wall ceiling are exceeded
+            string bothErr = PipelineFuzzer.StepBudgetError(25.0, 100.0, isCpu: true, triangles: 500, skipped: false, opts);
+            Assert.NotNull(bothErr);
+            Assert.Contains("s CPU", bothErr);
+
+            // CPU mode: default wall ceiling is Math.Max(60, 3 * StepSeconds) and preserves (refused)
+            Assert.Null(PipelineFuzzer.StepBudgetError(0.1, 59.9, isCpu: true, triangles: 318, skipped: false, opts));
+            string wallCeilingErr = PipelineFuzzer.StepBudgetError(0.1, 60.1, isCpu: true, triangles: 318, skipped: true, opts);
+            Assert.NotNull(wallCeilingErr);
+            Assert.Contains("wall ceiling", wallCeilingErr);
+            Assert.Contains("(refused)", wallCeilingErr);
+
+            var smallOpts = new PipelineOptions { StepSeconds = 1.0 };
+            Assert.Null(PipelineFuzzer.StepBudgetError(0.1, 59.9, isCpu: true, triangles: 100, skipped: false, smallOpts));
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(0.1, 60.1, isCpu: true, triangles: 100, skipped: false, smallOpts));
+
+            var largeOpts = new PipelineOptions { StepSeconds = 30.0 };
+            Assert.Null(PipelineFuzzer.StepBudgetError(0.1, 89.9, isCpu: true, triangles: 100, skipped: false, largeOpts));
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(0.1, 90.1, isCpu: true, triangles: 100, skipped: false, largeOpts));
+
+            // Explicit StepWallCeilingSeconds: exact boundary passes, above fails (in both CPU and wall-fallback modes)
+            var explicitCeil = new PipelineOptions { StepSeconds = 10.0, StepWallCeilingSeconds = 2.0 };
+            Assert.Null(PipelineFuzzer.StepBudgetError(0.1, 2.0, isCpu: true, triangles: 100, skipped: false, explicitCeil));
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(0.1, 2.1, isCpu: true, triangles: 100, skipped: false, explicitCeil));
+            Assert.Null(PipelineFuzzer.StepBudgetError(25.0, 2.0, isCpu: false, triangles: 100, skipped: false, explicitCeil));
+            string fallbackCeilErr = PipelineFuzzer.StepBudgetError(0.1, 2.1, isCpu: false, triangles: 100, skipped: true, explicitCeil);
+            Assert.NotNull(fallbackCeilErr);
+            Assert.Contains("wall ceiling", fallbackCeilErr);
+            Assert.Contains("(refused)", fallbackCeilErr);
+
+            // Wall fallback mode (when thread CPU clock is unavailable): checks wallSeconds (not workSeconds) against StepSeconds
+            Assert.Null(PipelineFuzzer.StepBudgetError(25.0, 20.0, isCpu: false, triangles: 318, skipped: false, opts));
+            string wallFallbackErr = PipelineFuzzer.StepBudgetError(0.1, 21.8, isCpu: false, triangles: 318, skipped: true, opts);
+            Assert.NotNull(wallFallbackErr);
+            Assert.DoesNotContain("CPU", wallFallbackErr);
+            Assert.Contains("(refused)", wallFallbackErr);
+
+            // Non-finite budgets or measurements must never silently bypass the check
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(double.NaN, 1.0, isCpu: true, triangles: 100, skipped: false, opts));
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(1.0, double.NaN, isCpu: true, triangles: 100, skipped: false, opts));
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(1.0, double.NaN, isCpu: false, triangles: 100, skipped: false, opts));
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(1.0, 1.0, isCpu: true, triangles: 100, skipped: false, new PipelineOptions { StepSeconds = double.NaN }));
+            Assert.NotNull(PipelineFuzzer.StepBudgetError(1.0, 1.0, isCpu: true, triangles: 100, skipped: false, new PipelineOptions { StepSeconds = 20, StepWallCeilingSeconds = double.NaN }));
+
+            // KnownFindings ratchet still matches CPU-formatted details for #2134 and #2135
+            var cGeo = PipelineChain.Parse("box 1 0 | FarOffset 1 | Geodesic 2");
+            Assert.Equal("#2134", PipelineFuzzer.MatchKnownFinding(cGeo, new PipelineFailure {
+                Kind = "time", StepIndex = 1, StepName = "Geodesic", Detail = cpuRefusedErr
+            })?.Issue);
+            var cRep = PipelineChain.Parse("patch 16 0 | RobustRepair 2");
+            Assert.Equal("#2135", PipelineFuzzer.MatchKnownFinding(cRep, new PipelineFailure {
+                Kind = "time", StepIndex = 0, StepName = "RobustRepair", Frame = "rotated", Detail = cpuErr
+            })?.Issue);
         }
 
         [Fact]

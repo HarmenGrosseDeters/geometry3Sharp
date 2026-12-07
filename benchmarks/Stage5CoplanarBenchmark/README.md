@@ -8,19 +8,21 @@ Compares `ExactMeshBoolean` with `ArrangementLinearCoplanarPairs = false` (legac
 - **Crossing spheres (`n = 30, 60, 120`)**: non-coplanar fallback overhead check on curved meshes (`20,184` to `339,864` triangles) with no coplanar regions (`UsedLinearCoplanarPairs = false`, exercising the Step 2 flat-edge scan before falling back to legacy pair search).
 - **Many meshes on one plane (`K × K` touching `FineBox(n = 3)` + 1 slab, `Union`, `K = 4, 16, 22`)**: stresses planes carrying up to `485` certified meshes (`z = 1` plus `2K − 2` touching side planes).
 - **Disjoint sheets (`2,048` 4-triangle planar sheets on distinct planes, serial, `SelfIntersections = true`, 0 candidate pairs)**: stresses per-plane memory scaling (`GC.GetAllocatedBytesForCurrentThread`).
+- **Sequential hole chain (`LongHoleGrid`, `15 × 15 = 225` sequential 20-gon cylinder holes in a plate, `Difference`)**: stresses repeated booleans where a perforated plate's top/bottom faces grow to thousands of triangles while each cylinder cap overlaps only a localized patch (`#2193`).
 
 Every A/B row compares the full 256-bit (64-hex) SHA-256 hash of the resulting `DMesh3` across **all repetitions** of both legacy and Stage 5 (vertex IDs, coordinates, triangle IDs, and corner indices; 12-hex prefix printed in the table), validates `--reps >= 1` up front, records `UsedLinearCoplanarPairs` (`linear` column), and reports median timings after 2 warmups each (with `--reps` capped to 1 at `ring >= 961`, logged per row in the `reps` column).
 
 ## Usage
 
 ```bash
-# Full run (Case S, Case R rings 61..961 with legacy 961 enabled, crossing spheres, K x K grid, and 2,048 disjoint sheets)
+# Full run (Case S, Case R rings 61..961 with legacy 961 enabled, crossing spheres, K x K grid, 2,048 disjoint sheets, and 15x15 LongHoleGrid)
 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --rings 61,121,241,481,961 --reps 3 --legacy-961
 
 # Individual sections
 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --spheres-only --reps 5
 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --grid-only --grid 4,16,22 --reps 3
 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --sheets-only --sheets 2048
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --holes-only --holes 15
 ```
 
 ## Measured Results — Stage 5 Commit 2
@@ -204,5 +206,60 @@ DOTNET_TieredPGO=0 dotnet run --project benchmarks/BooleanComparison -c Release 
 | `spheres:16` | 370 | 410 *(noise; +3 MB real from Step 2 scan before fallback, i.e., default flip not small-pair fallback)* | +10.8% | 112.6 -> 115.6 | `3D8CE732FE2457F2` (match) |
 
 On `grid:5/7/9` (2-triangle box faces `< K_min = 4`) and `spheres:16` (0 coplanar regions), Stage 5 falls back after the Step 2 flat-edge scan (`UsedLinearCoplanarPairs = false`), leaving hashes bit-identical and adding ~3 MB of allocation on `spheres:16` from that pre-fallback scan (independent of the small-pair fallback). On coplanar-fan inputs (`#1630` Case S / R ring 961), the default-ON path cuts end-to-end time **10.3×** (`15,056 -> 1,464 ms`) and **9.2×** (`7,516 -> 813 ms`), and with `#2171` plus the small-pair fallback (`SmallProxyPairExpand = 512`), `K = 22` drops from `2,904 ms` (`x2.37`) to `1,640 ms` (`x1.24`, 2 cores; `x1.13` serial; `pairs` `759 -> 491 ms` on 2 cores). Remaining fixed certification / `TryBuild` cost and expanded leaf-pair filtering on touching-box grids are tracked in follow-up issue `#2193`.
+
+## Measured Results — `#2193` (Approach A + B1 + `LongHoleGrid` Plate Skip)
+
+Scope in `#2193`:
+- **Broad-phase per-mesh isolation pre-filter (Approach A):** builds `meshBoxes`/`meshTree` once (reused on legacy fallback), skips Step 2–4 per mesh in multi-mesh scenes when `meshHasNeighbor[m] == false && mCount <= 16`, avoids `gParallel.ForRange` when `nChunks <= 1`, and clears `posBits` sparsely via `touchedPosWords`.
+- **Exact-plane B1 + large non-fan / localized plate skip:** after exact `NormalizedPlaneKey` grouping across all meshes, skips single-mesh (`entries.Count == 1`) small outer faces (`<= 24` tris, disjoint from all other meshes) and large non-fan plates (`>= 64` tris, `maxDeg * 4 < |tris|`), plus 2-mesh localized overlaps on large non-fan plates (`max(|A|, |B|) >= 64`, `< 25 %` overlap on one side, `kA * kB <= 2 * (|A| + |B|)`). Radial fans (`Case S/R`) and full-overlap shared planes remain certified.
+- **Lazy Step 4b `CoplanarRegionIndex.TryBuild`:** Step 4a certifies embeddings only; Step 4b builds 2D region indices only for entries required by `walkTriPlane`, `walkPlanePlane`, or `planeActive[p]`, reusing `certify_plane_entries_parallel` with deterministic legacy fallback if `TryBuild` returns `null`.
+
+Environment: Linux x64, 2 cores, .NET 10.0 (`Release`), `DOTNET_TieredPGO=0`, interleaved against `origin/master` (`4a4de779`).
+
+### Disjoint sheets (`2,048 × 4` tris, serial, 3× interleaved)
+
+Command: `DOTNET_TieredPGO=0 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release --no-build -- --sheets-only --sheets 2048`
+
+| build | linear | legacy MiB | stage5 MiB | legacy ms (3 reps) | stage5 ms (3 reps, median) |
+| --- | --- | --- | --- | --- | --- |
+| `origin/master` (`4a4de779`) | yes | 8.09 | 27.82 | 41.0 / 40.5 / 52.5 | 193.2 / 204.1 / 203.1 (**203.1**) |
+| `#2193` | no | 7.99 | **8.00** | 40.8 / 39.3 / 40.5 | 85.8 / 78.8 / 73.6 (**78.8**, warmed in-process: **27.9** vs legacy **27.2**) |
+
+Allocation drops **3.48×** (`27.82 -> 8.00 MiB`, within `+0.01 MiB` of legacy `7.99 MiB`) and cold CLI wall time drops **2.58×** (`-61.2 %`; warmed in-process `27.9 ms` vs legacy `27.2 ms`, `×1.03`).
+
+### `LongHoleGrid` (`15 × 15 = 225` sequential 20-gon cylinder holes, `Difference`)
+
+Command: `DOTNET_TieredPGO=0 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release --no-build -- --holes-only --holes 15`
+
+| build | steps | lin steps | legacy ms | stage5 ms | ratio | leg last/first | s5 last/first | sha256 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| before `#2193` (`9e5cd5bf`) | 225 | 225 | 42886 | 78914 | x1.84 | x3.58 (14651/4096) | x5.50 (24536/4459) | OK (787035FB577D) |
+| `#2193` | 225 | 15 | 42188 | **43933** | **x1.04** | x3.37 (13630/4040) | **x3.63** (14640/4035) | OK (787035FB577D) |
+
+`ScenarioS2BooleanChainTests.LongHoleGrid_StaysClean_AndStepTimeDoesNotGrow` passes at its unchanged ratio bound (`<= 4`) in `1 m 8 s` (down from `1 m 46 s` before `#2193`).
+
+### Touching-box grid (`K × K` `FineBox(n = 3)` + 1 slab, `Union`, 2× interleaved)
+
+Command: `DOTNET_TieredPGO=0 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release --no-build -- --grid-only --grid 4,16,22 --reps 3`
+
+| K | meshes | `origin/master` (`4a4de779`) ms (2 reps) | `#2193` ms (2 reps) | `pairs` ms (`master` -> `#2193`) | `intersect` ms (leg -> s5) | sha256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4 | 17 | 65 / 66 | 74 / 57 | 17–18 -> 9–32 | 9 -> 28–32 | OK (7D182BF26820) |
+| 16 | 257 | 844 / 866 | **808 / 807** (`-5.6 %`) | 276–277 -> 261–262 | 193–207 -> 386–430 | OK (6A2A7061F725) |
+| 22 | 485 | 1579 / 1550 | 1560 / 1568 | 486–495 -> 459–484 | 399–409 -> 778–797 | OK (1633F925B85F) |
+
+On `K = 16/22`, all `2K + 1` shared planes are active coplanar planes so `intersect` (`778–797 ms` vs legacy `399–409 ms`) remains ~24 % of total time (clearing the `>= 10 %` gate for deferred follow-up B2).
+
+### Rings (`Case S/R`), Crossing Spheres, and `BooleanComparison` (zero-regression check)
+
+Commands:
+- `DOTNET_TieredPGO=0 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release --no-build -- --rings 61,121,241,481 --reps 3 --grid 4 --sheets 2048 --holes 2`
+- `DOTNET_TieredPGO=0 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release --no-build -- --spheres-only --reps 3` (2× interleaved)
+- `DOTNET_TieredPGO=0 dotnet run --project benchmarks/BooleanComparison -c Release --no-build -- profile --median --repeat 3 grid:5 grid:7 grid:9 spheres:16` (2× interleaved)
+
+- **Case S / R (`ring = 481`):** Case S `2,579 -> 579 ms` (`x0.22`, `OK (CC1C01BF3502)`), Case R `1,180 -> 259 ms` (`x0.22`, `OK (8BA3094ADC3C)`).
+- **Crossing spheres (`n = 120`, 2× interleaved):** `origin/master` `1,285 / 1,345 ms` (`x1.04–1.06`) vs `#2193` `1,287 / 1,300 ms` (`x1.01–1.03`, `OK (5ABE71657CFC)`).
+- **`BooleanComparison` (`2× interleaved`, median of 3):** `grid:5` `688/698 -> 715/675 ms` (`77.3 -> 77.2 MB`), `grid:7` `1608/1615 -> 1653/1627 ms` (`224.9 -> 224.7 MB`), `grid:9` `4050/4020 -> 4079/4103 ms` (`508.6 -> 508.0 MB`), `spheres:16` `328/331 -> 343/352 ms` (`92.2 -> 92.2 MB`); all hashes identical (`C364C5261BE2C255`, `7FE8A223614DD7D0`, `C0ADA9D2515F8960`, `3D8CE732FE2457F2`).
+
 
 

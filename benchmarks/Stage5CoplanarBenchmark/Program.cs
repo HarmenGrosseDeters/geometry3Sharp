@@ -5,11 +5,12 @@ using System.Linq;
 using System.Security.Cryptography;
 using g3;
 
-// Stage 5 (4B-1) A/B benchmark (docs/design/COPLANAR_REGION_CLIPPING.md section 10, #1630):
+// Stage 5 (4B-1) A/B benchmark (docs/design/COPLANAR_REGION_CLIPPING.md section 10, #1630, #2193):
 // Compares ExactMeshBoolean with ArrangementLinearCoplanarPairs = false vs true (both RegionClipping = true)
 // on Case S (2 ulp shift), Case R (0.25 shift) for rings 61..961, crossing spheres (n = 30, 60, 120),
-// many meshes on one plane (K x K touching FineBox(n = 3) + 1 slab, Union), and disjoint-sheet allocations.
-//   dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- [--rings 61,121,241,481,961] [--grid 4,16,22] [--sheets 2048] [--reps 3] [--spheres-only] [--grid-only] [--sheets-only] [--legacy-961]
+// many meshes on one plane (K x K touching FineBox(n = 3) + 1 slab, Union), disjoint-sheet allocations,
+// and the LongHoleGrid sequential hole chain (N x N 20-gon cylinder holes in a plate, Difference).
+//   dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- [--rings 61,121,241,481,961] [--grid 4,16,22] [--sheets 2048] [--holes 15] [--reps 3] [--spheres-only] [--grid-only] [--sheets-only] [--holes-only] [--legacy-961]
 static class Program
 {
     static DMesh3 Cylinder(int K, double r = 0.5, double h = 1.0)
@@ -260,6 +261,94 @@ static class Program
         }
     }
 
+    static DMesh3 HoleGridBox(Vector3d min, Vector3d max)
+    {
+        return new TrivialBox3Generator() {
+            Box = new Box3d((min + max) * 0.5, (max - min) * 0.5),
+            NoSharedVertices = false
+        }.Generate().MakeDMesh();
+    }
+
+    static DMesh3 HoleGridCylinder(double cx, double cy, double z0, double height, double radius, int slices)
+    {
+        var m = new CappedCylinderGenerator() {
+            BaseRadius = (float)radius,
+            TopRadius = (float)radius,
+            Height = (float)height,
+            Slices = slices,
+            NoSharedVertices = false
+        }.Generate().MakeDMesh();
+        // CappedCylinderGenerator axis is +Y; rotate +Y -> +Z and place base at (cx, cy, z0)
+        MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(Vector3d.AxisX, 90));
+        MeshTransforms.Translate(m, new Vector3d(cx, cy, z0));
+        return m;
+    }
+
+    static bool MeasureHoleGridChain(int n)
+    {
+        // Warmup a 2x2 chain for both modes to settle JIT.
+        foreach (bool lin in new[] { false, true }) {
+            DMesh3 wCur = HoleGridBox(Vector3d.Zero, new Vector3d(30, 30, 5));
+            for (int i = 0; i < 2; ++i)
+                for (int j = 0; j < 2; ++j) {
+                    var wb = new ExactMeshBoolean(wCur, HoleGridCylinder(10 + 10 * i, 10 + 10 * j, -1, 6, 2.5, 20), ExactMeshBoolean.Operations.Difference) {
+                        RegionClipping = true,
+                        ArrangementLinearCoplanarPairs = lin
+                    };
+                    if (!wb.Compute()) throw new Exception(wb.Error);
+                    wCur = wb.Result;
+                }
+        }
+
+        double legTotal = 0, linTotal = 0;
+        long legFirst = 0, legLast = 0, linFirst = 0, linLast = 0;
+        int linUsedSteps = 0;
+        string legHash = null, linHash = null;
+
+        foreach (bool lin in new[] { false, true }) {
+            DMesh3 cur = HoleGridBox(Vector3d.Zero, new Vector3d(10 * n + 10, 10 * n + 10, 5));
+            var times = new List<long>(n * n);
+            int used = 0;
+            var swTotal = Stopwatch.StartNew();
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    var sw = Stopwatch.StartNew();
+                    var b = new ExactMeshBoolean(cur, HoleGridCylinder(10 + 10 * i, 10 + 10 * j, -1, 6, 2.5, 20), ExactMeshBoolean.Operations.Difference) {
+                        RegionClipping = true,
+                        ArrangementLinearCoplanarPairs = lin
+                    };
+                    if (!b.Compute())
+                        throw new Exception($"Hole ({i},{j}) linear={lin}: {b.Error}");
+                    cur = b.Result;
+                    times.Add(sw.ElapsedMilliseconds);
+                    if (b.Arrangement.UsedLinearCoplanarPairs)
+                        used++;
+                }
+            }
+            double totMs = swTotal.Elapsed.TotalMilliseconds;
+            int win = Math.Min(50, Math.Max(1, times.Count / 4));
+            int skip = times.Count >= 60 ? 5 : 0;
+            long first = times.Skip(skip).Take(win).Sum();
+            long last = times.Skip(times.Count - win).Sum();
+            string h = MeshHash(cur);
+            if (lin) {
+                linTotal = totMs; linFirst = first; linLast = last; linUsedSteps = used; linHash = h;
+            } else {
+                legTotal = totMs; legFirst = first; legLast = last; legHash = h;
+            }
+        }
+
+        bool ok = legHash == linHash;
+        string hashStr = ok ? $"OK ({legHash.Substring(0, 12)})" : $"MISMATCH {legHash.Substring(0, 12)}!={linHash.Substring(0, 12)}";
+        double legRatio = legFirst > 0 ? (double)legLast / legFirst : 0;
+        double linRatio = linFirst > 0 ? (double)linLast / linFirst : 0;
+        Console.WriteLine($"\nLongHoleGrid ({n}x{n} = {n * n} sequential 20-gon cylinder holes in plate, Difference):");
+        Console.WriteLine("| grid | steps | lin steps | legacy ms | stage5 ms | ratio | leg last/first | s5 last/first | sha256 |");
+        Console.WriteLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+        Console.WriteLine($"| {n}x{n} | {n * n} | {linUsedSteps} | {legTotal:F0} | {linTotal:F0} | x{linTotal / Math.Max(legTotal, 0.1):F2} | x{legRatio:F2} ({legLast}/{legFirst}) | x{linRatio:F2} ({linLast}/{linFirst}) | {hashStr} |");
+        return ok;
+    }
+
     static bool TryParsePositiveIntList(string raw, out int[] values)
     {
         values = null;
@@ -282,9 +371,11 @@ static class Program
         int[] rings = { 61, 121, 241, 481, 961 };
         int[] grids = { 4, 16, 22 };
         int sheets = 2048;
+        int holes = 15;
         bool spheresOnly = args.Contains("--spheres-only");
         bool gridOnly = args.Contains("--grid-only");
         bool sheetsOnly = args.Contains("--sheets-only");
+        bool holesOnly = args.Contains("--holes-only");
         bool legacy961 = args.Contains("--legacy-961");
 
         for (int i = 0; i < args.Length; ++i) {
@@ -312,13 +403,19 @@ static class Program
                     return 1;
                 }
                 i++;
+            } else if (args[i] == "--holes") {
+                if (i + 1 >= args.Length || !int.TryParse(args[i + 1], out holes) || holes < 2) {
+                    Console.Error.WriteLine("Error: --holes must be an integer >= 2.");
+                    return 1;
+                }
+                i++;
             }
         }
 
         Console.WriteLine($"cores={Environment.ProcessorCount}, order-balanced A/B (+2 warmups each; reps={reps}, capped to 1 at ring>=961; full 256-bit SHA-256 checked across all reps, 12-hex prefix shown)");
 
         bool anyMismatch = false;
-        bool runAll = !spheresOnly && !gridOnly && !sheetsOnly;
+        bool runAll = !spheresOnly && !gridOnly && !sheetsOnly && !holesOnly;
 
         if (runAll) {
             foreach (double dx in new[] { 0.0, 0.25 }) {
@@ -373,6 +470,15 @@ static class Program
         if (runAll || sheetsOnly)
             MeasureDisjointSheets(sheets);
 
-        return anyMismatch ? 1 : 0;
+        if (runAll || holesOnly) {
+            if (!MeasureHoleGridChain(holes))
+                anyMismatch = true;
+        }
+
+        if (anyMismatch) {
+            Console.Error.WriteLine("Error: hash mismatch detected between legacy and Stage 5.");
+            return 1;
+        }
+        return 0;
     }
 }
