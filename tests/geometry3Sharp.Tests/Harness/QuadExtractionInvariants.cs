@@ -369,17 +369,20 @@ namespace geometry3Sharp.Tests
             rep.I4 = CheckI4(qr.Result);
             rep.FallbackFaces = qr.FallbackFaces;
             CheckResult(qr.Result, qr.Mesh, qr.MaxFaceSides, out rep.ResultI2, out rep.ResultI3);
+            // (closed and Euler on the result Compute reports, the fallback's where it ran)
+            DMesh3 input = qr.Mesh;
+            rep.EulerMatches = qr.Result != null && PolyMeshMetrics.Compute(qr.Result).EulerCharacteristic == input.VertexCount - input.EdgeCount + input.TriangleCount;
+            rep.ClosedResult = qr.Result != null && PolyMeshMetrics.Compute(qr.Result).BoundaryVertices == 0 && QuadBooleanScenarioShapes.TriangulatesClosed(qr.Result);
             if (qr.FallbackFaces > 0) {
-                // (the run without the fallback, on the same settings: its faces are the extraction's)
+                // (the run without the fallback, on the same settings: its faces are the extraction's; qr's results are restored after it)
                 DPolyMesh result = qr.Result;
+                QuadRemeshStatus status = qr.Status; string error = qr.Error; int fallbackFaces = qr.FallbackFaces;
                 qr.HoleFallback = false;
                 try { qr.Compute(); } finally { qr.HoleFallback = true; }
                 var made = FaceKeys(result); made.ExceptWith(FaceKeys(qr.Result));
                 CheckResult(result, qr.Mesh, qr.MaxFaceSides, out int _, out rep.FallbackI3, made);
+                qr.Result = result; qr.Status = status; qr.Error = error; qr.FallbackFaces = fallbackFaces;
             }
-            DMesh3 input = qr.Mesh;
-            rep.EulerMatches = qr.Result != null && PolyMeshMetrics.Compute(qr.Result).EulerCharacteristic == input.VertexCount - input.EdgeCount + input.TriangleCount;
-            rep.ClosedResult = qr.Result != null && PolyMeshMetrics.Compute(qr.Result).BoundaryVertices == 0 && QuadBooleanScenarioShapes.TriangulatesClosed(qr.Result);
             return rep;
         }
     }

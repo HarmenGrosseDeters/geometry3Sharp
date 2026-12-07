@@ -233,6 +233,9 @@ namespace geometry3Sharp.Tests
         // the identity run, shared by the frames
         static readonly Lazy<QuadRemesher> Plate0 = new Lazy<QuadRemesher>(() => { QuadRemesher q = Plate(0); q.Compute(); return q; });
 
+        // Slow: each frame is one remesh of the reduced plate (0.5 s); the utm frame, far from the origin, and the shared identity run take 4 s
+        // alone, more under load
+        [Trait("Category", "Slow")]
         [Theory, MemberData(nameof(Frames))]
         public void FallbackResult_IsInvariantUnderSimilarities(string frame)
         {
@@ -303,6 +306,142 @@ namespace geometry3Sharp.Tests
             QuadRemesher on = Plate(0); on.Compute();
             QuadBooleanScenarioShapes.AssertClosed(on, -2, "plate seed 0");
             Assert.True(on.FallbackFaces > 0);
+        }
+        // ------------------------------------------------------------------------------------------------ the caps and the work budget
+
+        // a torus of n x m quads (Euler characteristic 0), and its faces without those at even (i, j): n m / 4 holes that do not touch
+        static (List<Vector3d> V, List<int[]> All, List<int[]> Open) TorusGrid(int n, int m)
+        {
+            var v = new List<Vector3d>();
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < m; ++j) {
+                    double a = 2 * Math.PI * i / n, b = 2 * Math.PI * j / m;
+                    v.Add(new Vector3d((3 + Math.Cos(b)) * Math.Cos(a), (3 + Math.Cos(b)) * Math.Sin(a), Math.Sin(b)));
+                }
+            var all = new List<int[]>(); var open = new List<int[]>();
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < m; ++j) {
+                    int[] f = { i * m + j, ((i + 1) % n) * m + j, ((i + 1) % n) * m + (j + 1) % m, i * m + (j + 1) % m };
+                    all.Add(f);
+                    if (i % 2 != 0 || j % 2 != 0) open.Add(f);
+                }
+            return (v, all, open);
+        }
+
+        // 64 holes, the cap: all filled (one quad each), closed with the torus's Euler characteristic
+        [Fact]
+        public void HolesAtTheCap_AreFilled()
+        {
+            var (v, all, open) = TorusGrid(16, 16);
+            DMesh3 surface = Poly(v, all).ToDMesh3(out int[] _);
+            Assert.True(surface.IsClosed());
+            DPolyMesh r = QuadHoleFill.TryClose(Poly(v, open), surface, 6, out int added, out string why);
+            Assert.Null(why);
+            Assert.Equal(QuadHoleFill.MaxHoles, added);
+            AssertClosedResult(r, 0);
+        }
+
+        // above the cap the fallback gives up before the first round: 1024 holes on 4096 faces (every round of the fill costs O(F), so without
+        // the cap the work grows as holes x faces), refused at once
+        [Fact]
+        public void ManyHoles_AreRefusedEarly()
+        {
+            var (v, all, open) = TorusGrid(64, 64);
+            DMesh3 surface = Poly(v, all).ToDMesh3(out int[] _);
+            DPolyMesh holed = Poly(v, open);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Assert.Null(QuadHoleFill.TryClose(holed, surface, 6, out int added, out string why));
+            sw.Stop();
+            Assert.Equal("too many holes: 1024, above 64", why);
+            Assert.Equal(0, added);
+            Assert.True(sw.Elapsed.TotalSeconds < 1, "took " + sw.Elapsed.TotalSeconds + " s");
+        }
+
+        // a prism over a regular n-gon (bottom: a fan of triangles from its centre) without its top: one hole of n sides, the cap is
+        // MaxHoleSides * maxSides = 48 sides for hexagons
+        static (DPolyMesh Open, DMesh3 Surface) PrismWithoutTop(int n)
+        {
+            var v = new List<Vector3d>();
+            for (int z = 1; z >= 0; --z) for (int i = 0; i < n; ++i) v.Add(new Vector3d(Math.Cos(2 * Math.PI * i / n), Math.Sin(2 * Math.PI * i / n), z));
+            v.Add(Vector3d.Zero);
+            var faces = new List<int[]>();
+            for (int i = 0; i < n; ++i) {
+                int k = (i + 1) % n;
+                faces.Add(new[] { n + i, n + k, k, i });
+                faces.Add(new[] { 2 * n, n + k, n + i });
+            }
+            int[] top = Enumerable.Range(0, n).ToArray();
+            return (Poly(v, faces), Poly(v, faces.Concat(new[] { top })).ToDMesh3(out int[] _));
+        }
+
+        [Fact]
+        public void HoleAtTheSideCap_IsSplit()
+        {
+            var (open, surface) = PrismWithoutTop(48);
+            DPolyMesh r = QuadHoleFill.TryClose(open, surface, 6, out int added, out string why);
+            Assert.Null(why);
+            Assert.True(added >= 10);                           // (48 sides in hexagons: at least 10 faces)
+            AssertClosedResult(r, 2);
+        }
+
+        [Fact]
+        public void HoleAboveTheSideCap_IsRefused()
+        {
+            var (open, surface) = PrismWithoutTop(49);
+            Assert.Null(QuadHoleFill.TryClose(open, surface, 6, out int _, out string why));
+            Assert.Equal("a hole of 49 sides, above 48", why);
+        }
+
+        // the run without the fallback on a fuzzer input (Linux build of the pipeline, as in the sweep of QuadHoleFillSweepTests), and the
+        // fallback's reason on its open result
+        static string WhyOf(string chain, double relativeTarget)
+        {
+            DMesh3 m = PipelineFuzzer.BuildInput(PipelineChain.Parse(chain));
+            var off = new QuadRemesher(m) { TargetEdgeLength = relativeTarget * m.GetBounds().MaxDim, PreserveCreases = true, HoleFallback = false };
+            off.Compute();
+            Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
+            Assert.Null(QuadHoleFill.TryClose(off.Result, m, off.MaxFaceSides, out int added, out string why));
+            Assert.Equal(0, added);
+            return why;
+        }
+
+        // the merge cap: a folded hole of the torus that still faces away after MaxMerges merges is refused (a region the extraction lost)
+        [Fact]
+        public void FoldedHole_IsRefusedAfterTheMergeCap()
+        {
+            Assert.Equal("a hole of 4 sides faces away after 4 merges", WhyOf("torus 4 0", 0.15));
+        }
+
+        // a merge cascade that eats a vertex of the open result (all its faces merged into the hole, the fill closed without it): refused
+        [Fact]
+        public void MergesThatDropAVertex_AreRefused()
+        {
+            Assert.Equal("the merges dropped vertices", WhyOf("torus 4 3", 0.15));
+        }
+
+        // the cap of the A4 splits: the refined profile's open result has one blocked face, split under the cap and refused with a cap of 0
+        [Fact]
+        public void BlockedFaces_AboveTheSplitCap_AreRefused()
+        {
+            QuadRemesher off = QuadExtractionInvariantsTests.CaseOf("profile 16 2 refined", 0);
+            off.HoleFallback = false;
+            off.Compute();
+            Assert.NotNull(QuadHoleFill.TryClose(off.Result, off.Mesh, off.MaxFaceSides, out int added, out string why, maxBlockedSplits: 1));
+            Assert.Null(why);
+            Assert.Null(QuadHoleFill.TryClose(off.Result, off.Mesh, off.MaxFaceSides, out added, out why, maxBlockedSplits: 0));
+            Assert.Equal("too many blocked faces: still 1 after 0 splits", why);
+        }
+
+        // the backstop runs the fallback only on an open result, when enabled, and not after a pure-quad Success (a closed quad mesh that does
+        // not triangulate closed is the only open result a pure-quad Success can have: PureQuads checks that its mesh has no boundary)
+        [Fact]
+        public void FallbackApplies_OnlyToAnOpenResult_WithoutPureQuadSuccess()
+        {
+            Assert.True(QuadRemesher.FallbackApplies("open", true, PureQuadStatus.NotRequested));
+            Assert.True(QuadRemesher.FallbackApplies("open", true, PureQuadStatus.FlippedFaces));
+            Assert.False(QuadRemesher.FallbackApplies("open", true, PureQuadStatus.Success));
+            Assert.False(QuadRemesher.FallbackApplies("open", false, PureQuadStatus.NotRequested));
+            Assert.False(QuadRemesher.FallbackApplies(null, true, PureQuadStatus.NotRequested));
         }
     }
 }

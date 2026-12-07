@@ -15,8 +15,8 @@ namespace gs
     ///   merged loop is split again;
     /// - A4: a face that DPolyMesh.ToDMesh3 cannot triangulate without a cut on an edge of the mesh is split by a chord that is no edge.
     /// The result is used only if it is closed as polygons and as triangles, manifold, of the input's Euler characteristic and every new face
-    /// faces the input surface; otherwise null (the refusal stays). Termination: every A3 merge removes one original face, every A4 split
-    /// adds one face of fewer sides; at most F merges and F splits in total (F the face count), each round O(F + n^3) for a hole of n.
+    /// faces the input surface; otherwise null (the refusal stays). Termination and work: at most MaxHoles holes, MaxMerges A3 merges and
+    /// MaxBlockedSplits A4 splits, so a bounded number of rounds, each O(F + n^3) for a hole of n <= MaxHoleSides * maxSides (F the face count).
     /// </summary>
     internal static class QuadHoleFill
     {
@@ -27,6 +27,11 @@ namespace gs
         /// <summary> the longest hole the fallback splits, in multiples of maxSides (8: 48 sides for quads up to hexagons; a dropped face of the
         /// extraction had 8 to 12 sides on the plate of #2338) </summary>
         internal const int MaxHoleSides = 8;
+        /// <summary> the most holes the fallback fills (a result with more is a region the extraction lost, not a few dropped faces; the cap
+        /// bounds the work: every round of the fill costs O(F)) </summary>
+        internal const int MaxHoles = 64;
+        /// <summary> the most A4 splits of blocked faces (each round builds and triangulates the mesh, O(F)) </summary>
+        internal const int MaxBlockedSplits = 64;
 
         internal sealed class Faces
         {
@@ -39,8 +44,8 @@ namespace gs
         /// <summary> the closed polygon mesh, or null; added: the faces the fallback made </summary>
         internal static DPolyMesh TryClose(DPolyMesh r, DMesh3 surface, int maxSides, out int added) => TryClose(r, surface, maxSides, out added, out string _);
 
-        /// <summary> as above; why: the reason it gave up (null on success) </summary>
-        internal static DPolyMesh TryClose(DPolyMesh r, DMesh3 surface, int maxSides, out int added, out string why)
+        /// <summary> as above; why: the reason it gave up (null on success); maxBlockedSplits: the cap of the A4 splits (tests) </summary>
+        internal static DPolyMesh TryClose(DPolyMesh r, DMesh3 surface, int maxSides, out int added, out string why, int maxBlockedSplits = MaxBlockedSplits)
         {
             added = 0; why = "no result";
             if (r == null || r.FaceCount == 0 || maxSides < 3) return null;
@@ -55,8 +60,10 @@ namespace gs
             if (edgeCount.Values.Any(c => c > 2)) { why = "an edge has more than two faces"; return null; }
             List<int[]> first = Holes(faces.List);
             if (first == null) { why = "the hole edges do not form cycles"; return null; }
-            // (every round fills a hole or removes an original face: at most holes + faces rounds)
-            int budget = faces.List.Count + first.Count, merges = 0;
+            if (first.Count > MaxHoles) { why = "too many holes: " + first.Count + ", above " + MaxHoles; return null; }
+            // (the work budget: a round fills a hole or merges it with one original face, at most MaxMerges times; a merge can cut a hole that
+            // passes a vertex twice into at most maxSides + 2 holes. So at most MaxHoles + MaxMerges * (maxSides + 3) rounds, each O(F))
+            int budget = first.Count + MaxMerges * (maxSides + 3), merges = 0;
             // A2 and A3: the holes
             for (int round = 0; round <= budget; ++round) {
                 List<int[]> holes = Holes(faces.List);
@@ -69,20 +76,20 @@ namespace gs
                 // A3 (before the split): a hole that faces away is merged with an original face across one of its edges
                 if (!SplitInto(hole, pos, maxSides, EdgeSet(faces.List), facing, out List<int[]> pieces)) {
                     // (at most MaxMerges merges in all: a hole that needs more is not a dropped face but a region the extraction lost)
-                    if (++merges > MaxMerges || !MergeWithNeighbour(faces, hole)) {
-                        why = hole.Length <= maxSides ? "a hole of " + hole.Length + " faces away" : "no split of a hole of " + hole.Length;
-                        return null;
-                    }
+                    string what = hole.Length <= maxSides ? "a hole of " + hole.Length + " sides faces away" : "no split of a hole of " + hole.Length;
+                    if (++merges > MaxMerges) { why = what + " after " + MaxMerges + " merges"; return null; }
+                    if (!MergeWithNeighbour(faces, hole)) { why = what + ", and no neighbour to merge it with"; return null; }
                     continue;
                 }
                 foreach (int[] p in pieces) { faces.List.Add(p); faces.Added.Add(true); }
             }
-            if (Holes(faces.List)?.Count != 0) { why = "holes left after the budget"; return null; }
-            // A4: faces whose triangulation is blocked
-            for (int round = 0; round <= budget; ++round) {
+            if (Holes(faces.List)?.Count != 0) { why = "holes left after the budget of " + budget + " rounds"; return null; }
+            // A4: faces whose triangulation is blocked (every split adds a face of fewer sides; at most MaxBlockedSplits, each O(F))
+            for (int round = 0; ; ++round) {
                 DPolyMesh m = Build(r, faces.List);
                 List<int> bad = BlockedFaces(m);
                 if (bad.Count == 0) break;
+                if (round == maxBlockedSplits) { why = "too many blocked faces: still " + bad.Count + " after " + maxBlockedSplits + " splits"; return null; }
                 int f = bad[0];
                 int[] loop = faces.List[f];
                 HashSet<long> edges = EdgeSet(faces.List);

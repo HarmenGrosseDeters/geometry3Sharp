@@ -185,13 +185,18 @@ namespace gs
         /// the number of midpoint splits of the refined copy (0: the result is the run on the input as it is)
         /// </summary>
         internal bool ClosedOutputGuard = true;
+        internal int RefinementSplits;
+        /// <summary> of the last Compute(): seconds of the refinement of the copy (0 without a second run) </summary>
+        internal double RefinementSeconds;
         /// <summary> test hook: false switches off the fallback of a closed input whose faces do not close up (QuadHoleFill, #2338 option A) </summary>
         internal bool HoleFallback = true;
         /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
         internal int FallbackFaces;
-        internal int RefinementSplits;
-        /// <summary> of the last Compute(): seconds of the refinement of the copy (0 without a second run) </summary>
-        internal double RefinementSeconds;
+
+        /// <summary> whether the fallback runs at the backstop: on an open result of a closed input, if enabled, and not after a pure-quad result
+        /// (the fallback's faces are no quads, and PureQuadStatus would no longer describe Result; a pure-quad Success is closed as polygons,
+        /// so only a closed quad mesh that does not triangulate closed reaches this) </summary>
+        internal static bool FallbackApplies(string open, bool holeFallback, PureQuadStatus pureQuads) => open != null && holeFallback && pureQuads != PureQuadStatus.Success;
 
         /// <summary>
         /// Off (default): Result is the quad-dominant mesh of stage 2, bit for bit as without this option. On: the pure-quad repair
@@ -414,8 +419,7 @@ namespace gs
             string open = ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed ? openOf(Result) : null;
             // (#2338 option A: only here, where the extraction, its repairs and the refined retry failed, the holes of the result are closed by
             // QuadHoleFill; a result that closed before is never touched)
-            // (not after a pure-quad result: the fallback's faces are no quads, and PureQuadStatus would no longer describe Result)
-            if (open != null && HoleFallback && PureQuadStatus != PureQuadStatus.Success) {
+            if (FallbackApplies(open, HoleFallback, PureQuadStatus)) {
                 DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added);
                 if (filled != null) { Result = filled; FallbackFaces = added; open = null; }
             }
