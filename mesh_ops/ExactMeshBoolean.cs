@@ -1164,6 +1164,7 @@ namespace g3
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
             Counts["self_join_skipped"] = arr.SkippedSelfJoins;
+            Counts["probe_proxy_selfjoin_ms"] = arr.ProbeProxySelfJoinMs; Counts["probe_used_linear"] = arr.UsedLinearCoplanarPairs ? 1 : 0;   // PROBE (B2)
             // (the pair path choice of the Stage 5 proxy path, #2293: 0 where the proxy path was not asked for)
             Counts["path_choice_candidate_planes"] = arr.PathChoiceCandidatePlanes;
             Counts["path_choice_selected_planes"] = arr.PathChoiceSelectedPlanes;

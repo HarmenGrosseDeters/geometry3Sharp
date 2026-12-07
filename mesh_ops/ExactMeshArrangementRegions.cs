@@ -202,6 +202,7 @@ namespace g3
         // (10.2 B1, 10.3: the result does not depend on which planes are put up, as long as each is put up with all its triangles).
         /// <summary> the cost ratio K of the path choice (0: every plane with a large component is put up, the path before the choice) </summary>
         internal int LinearProxyCostRatio = DefaultLinearProxyCostRatio;
+        internal long ProbeProxySelfJoinMs;   // PROBE (B2)
         internal const int DefaultLinearProxyCostRatio = 100;
         /// <summary> the weight of the coplanar overlap of two meshes in the choice (gamma / alpha) </summary>
         internal const int LinearProxyOverlapWeight = 300;
@@ -2240,6 +2241,7 @@ namespace g3
             }
 
             // Same-mesh proxy pairs
+            var probeWatch = System.Diagnostics.Stopwatch.StartNew();   // PROBE (serial proxy self-join, B2)
             var selfBoxPairs = new List<Index2i>();
             var queryHits = new List<int>();
             for (int m = 0; m < nM; ++m) {
@@ -2278,6 +2280,7 @@ namespace g3
                 }
             }
 
+            ProbeProxySelfJoinMs += probeWatch.ElapsedMilliseconds;
             // Cross-mesh proxy pairs (ma < mb)
             for (int ma = 0; ma < nM; ++ma) {
                 if (proxyBoxes[ma] == null || proxyBoxes[ma].Count == 0)
