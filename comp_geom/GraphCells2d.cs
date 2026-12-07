@@ -140,10 +140,19 @@ namespace g3
         {
             Func<Polygon2d, bool> filterF = (poly) => {
                 bool bIsCW = poly.IsClockwise;
-                for (int k = 0; k < poly.VertexCount; k++) {
-                    Segment2d s = poly.Segment(k);
-                    Vector2d pt = s.Center + MathUtil.Epsilonf * s.Direction.Perp;
-                    if (poly.Contains(pt) == bIsCW)
+                int n = poly.VertexCount;
+                for (int k = 0; k < n; k++) {
+                    Vector2d p0 = poly[k];
+                    Vector2d p1 = poly[(k + 1) % n];
+                    Vector2d mid = 0.5 * (p0 + p1);
+                    Vector2d perp = (p1 - p0).Perp;
+                    double step = MathUtil.Epsilonf;
+                    Vector2d pt = mid + step * perp;
+                    while (pt == mid && step < 0.25) {
+                        step *= 2.0;
+                        pt = mid + step * perp;
+                    }
+                    if (pt != mid && poly.Contains(pt) == bIsCW)
                         return container.Contains(pt);
                 }
                 // give up

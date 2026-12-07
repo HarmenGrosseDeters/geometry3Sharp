@@ -91,8 +91,9 @@ namespace gs
 
             if (solidComps.Count == 0)
                 return;
-            if ( solidComps.Count == 1 ) {
+            if ( solidComps.Count == 1 && solidComps[0].HasTriangleGroups ) {
                 ClosedSolids = new List<DMesh3>() { solidComps[0] };
+                return;
             }
 
 

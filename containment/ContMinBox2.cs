@@ -29,14 +29,60 @@ namespace g3
 
         public ContMinBox2(IList<Vector2d> points, double epsilon, QueryNumberType queryType, bool isConvexPolygon)
         {
+            // Scale finite point sets by an exact power of two so the extent is in [1, 2):
+            // avoids Vector2d.Normalize() zeroing edge directions below 2.2e-16, prevents ConvexHull2
+            // from collapsing small-scale sets via its absolute extent < epsilon check, and keeps
+            // area products away from double underflow/overflow while remaining bit-identical on ordinary scales.
+            // Preserve upstream epsilon >= 1 semantics when building a hull (matching ConvexHull2).
+            int scaleK = 0;
+            bool shifted = false;
+            Vector2d shiftOrigin = Vector2d.Zero;
+            IList<Vector2d> workPoints = points;
+            if (points != null && points.Count > 0 && (isConvexPolygon || epsilon < 1)) {
+                double minx = points[0].x, maxx = minx, miny = points[0].y, maxy = miny;
+                bool allFinite = points[0].IsFinite;
+                for (int i = 1; i < points.Count && allFinite; ++i) {
+                    Vector2d p = points[i];
+                    if (!p.IsFinite) { allFinite = false; break; }
+                    if (p.x < minx) minx = p.x; else if (p.x > maxx) maxx = p.x;
+                    if (p.y < miny) miny = p.y; else if (p.y > maxy) maxy = p.y;
+                }
+                if (allFinite) {
+                    double range = Math.Max(maxx - minx, maxy - miny);
+                    scaleK = double.IsInfinity(range)
+                        ? ConvexHull2.ExtentExponent(Math.Max(0.5 * maxx - 0.5 * minx, 0.5 * maxy - 0.5 * miny)) + 1
+                        : ConvexHull2.ExtentExponent(range);
+                    if (scaleK != 0) {
+                        double maxAbs = Math.Max(Math.Max(Math.Abs(minx), Math.Abs(maxx)), Math.Max(Math.Abs(miny), Math.Abs(maxy)));
+                        if (scaleK < 0 && ConvexHull2.ExtentExponent(maxAbs) - scaleK > 1022) {
+                            shifted = true;
+                            shiftOrigin = new Vector2d(minx, miny);
+                        }
+                        Vector2d[] scaled = new Vector2d[points.Count];
+                        if (shifted) {
+                            for (int i = 0; i < points.Count; ++i)
+                                scaled[i] = new Vector2d(
+                                    ExactPoint3.ScaleB(points[i].x - shiftOrigin.x, -scaleK),
+                                    ExactPoint3.ScaleB(points[i].y - shiftOrigin.y, -scaleK));
+                        } else {
+                            for (int i = 0; i < points.Count; ++i)
+                                scaled[i] = new Vector2d(
+                                    ExactPoint3.ScaleB(points[i].x, -scaleK),
+                                    ExactPoint3.ScaleB(points[i].y, -scaleK));
+                        }
+                        workPoints = scaled;
+                    }
+                }
+            }
+
             // Get the convex hull of the points.
             IList<Vector2d> hullPoints;
             int numPoints;
             if (isConvexPolygon) {
-                hullPoints = points;
+                hullPoints = workPoints;
                 numPoints = hullPoints.Count;
             } else {
-                ConvexHull2 hull = new ConvexHull2(points, epsilon, queryType);
+                ConvexHull2 hull = new ConvexHull2(workPoints, epsilon, queryType);
                 int hullDim = hull.Dimension;
                 int hullNumSimplices = hull.NumSimplices;
                 int[] hullIndices = hull.HullIndices;
@@ -55,10 +101,10 @@ namespace g3
                     // onto the hull line (WildMagic uses ConvexHull1 for this)
                     Vector2d lineOrigin, lineDir;
                     hull.Get1DHullInfo(out lineOrigin, out lineDir);
-                    lineDir.Normalize();
+                    lineDir.Normalize(0.0);
                     double tmin = double.MaxValue, tmax = double.MinValue;
-                    for (int i = 0; i < points.Count; ++i) {
-                        double t = lineDir.Dot(points[i] - lineOrigin);
+                    for (int i = 0; i < workPoints.Count; ++i) {
+                        double t = lineDir.Dot(workPoints[i] - lineOrigin);
                         tmin = Math.Min(tmin, t);
                         tmax = Math.Max(tmax, t);
                     }
@@ -67,13 +113,15 @@ namespace g3
                     mMinBox.AxisY = new Vector2d(-lineDir.y, lineDir.x);
                     mMinBox.Extent[0] = 0.5 * (tmax - tmin);
                     mMinBox.Extent[1] = (double)0;
+                    if (scaleK != 0)
+                        RescaleBox(scaleK, shifted, shiftOrigin);
                     return;
                 }
 
                 numPoints = hullNumSimplices;
                 Vector2d[] pointsArray = new Vector2d[numPoints];
                 for (int i = 0; i < numPoints; ++i) {
-                    pointsArray[i] = points[hullIndices[i]];
+                    pointsArray[i] = workPoints[hullIndices[i]];
                 }
                 hullPoints = pointsArray;
             }
@@ -89,11 +137,11 @@ namespace g3
             bool[] visited = new bool[numPoints];
             for (int i = 0; i < numPointsM1; ++i) {
                 edges[i] = hullPoints[i + 1] - hullPoints[i];
-                edges[i].Normalize();
+                edges[i].Normalize(0.0);
                 visited[i] = false;
             }
             edges[numPointsM1] = hullPoints[0] - hullPoints[numPointsM1];
-            edges[numPointsM1].Normalize();
+            edges[numPointsM1].Normalize(0.0);
             visited[numPointsM1] = false;
 
             // Find the smallest axis-aligned box containing the points.  Keep track
@@ -281,6 +329,21 @@ namespace g3
                 }
             }
 
+            if (scaleK != 0)
+                RescaleBox(scaleK, shifted, shiftOrigin);
+        }
+
+        void RescaleBox(int scaleK, bool shifted, Vector2d shiftOrigin)
+        {
+            Vector2d center = new Vector2d(
+                ExactPoint3.ScaleB(mMinBox.Center.x, scaleK),
+                ExactPoint3.ScaleB(mMinBox.Center.y, scaleK));
+            if (shifted)
+                center += shiftOrigin;
+            mMinBox.Center = center;
+            mMinBox.Extent = new Vector2d(
+                ExactPoint3.ScaleB(mMinBox.Extent.x, scaleK),
+                ExactPoint3.ScaleB(mMinBox.Extent.y, scaleK));
         }
 
 

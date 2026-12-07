@@ -61,6 +61,8 @@ namespace g3
         /// <summary> on a failure: a vertex where it was found (the point being inserted, or a vertex of the defect) </summary>
         internal int FailureVertex = -1;
         uint walkState = 2463534242;
+        /// <summary> for tests: inspect or seed the walk PRNG state to verify invariance of canonicalized operations </summary>
+        internal uint WalkStateForTests { get => walkState; set => walkState = value; }
         /// <summary> triangles visited by the location walks (of the input points and of InsertPoint): a measure of locality </summary>
         internal long WalkSteps;
 
