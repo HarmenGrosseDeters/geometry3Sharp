@@ -503,18 +503,61 @@ namespace geometry3Sharp.Tests
                 Vector3d n = new Vector3d(1, 1, 0).Normalized;
                 Vector3d tDir = new Vector3d(1, -1, 0).Normalized;
                 int slabCatchCount = 0;
-                // Sweep h across [r + 2e-14, r + 6e-14] (crossing #1730's slab slack ~2.84e-14 while still inside sphere_entry overshoot ~4.9e-14)
-                for (int k = 0; k <= 400; ++k) {
-                    double h = r + (2.0e-14 + k * 1.0e-16);
-                    Vector3d a = h * n - tDir;
-                    Vector3d b = h * n + tDir;
-                    double tf = fast.FirstEntry(a, b, r);
-                    double te = exact.FirstEntry(a, b, r);
-                    Assert.Equal(BitConverter.DoubleToInt64Bits(te), BitConverter.DoubleToInt64Bits(tf));
-                    if (te < 0 && fast.FirstEntryBruteForce(a, b, r) >= 0) slabCatchCount++;
+                // Sweep h across [r + 2e-14, r + 6e-14] on both sides (+n and -n) of the tilted plane so both
+                // DMax and DMin slab checks in Stage 1 and Stage 2 are exercised.
+                foreach (double sign in new[] { 1.0, -1.0 }) {
+                    for (int k = 0; k <= 400; ++k) {
+                        double h = sign * (r + (2.0e-14 + k * 1.0e-16));
+                        Vector3d a = h * n - tDir;
+                        Vector3d b = h * n + tDir;
+                        double tf = fast.FirstEntry(a, b, r);
+                        double te = exact.FirstEntry(a, b, r);
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(te), BitConverter.DoubleToInt64Bits(tf));
+                        if (te < 0 && fast.FirstEntryBruteForce(a, b, r) >= 0) slabCatchCount++;
+                    }
                 }
                 Assert.True(slabCatchCount > 0, "expected tilted-slab overshoot cases where #1730 prunes via slab");
                 Assert.True(fast.FastEntryFallbacks > 0);
+            }
+        }
+
+        // Stage-2 slab-check killer (#2340 N1): triangle 328 of Sphere3Generator_NormalizedCube(Radius=1, EdgeVertices=8)
+        // at both 2^150 and unscaled 2^0 (by 2^k invariance), plus negated vertices/segment for the mirrored DMin side.
+        // The segment runs parallel to the triangle plane at distance r + 6.196e-13 (brute-force discriminant hit at
+        // 0.40851770980119523): Stage 1 rejects, Stage 2's box_entry passes, and only Stage 2's exact slab check rejects
+        // so fast falls back to #1730 (-1). Dropping either half of the slab check in win_path_exact_reachable returns 0.40851770980119523.
+        [Fact]
+        public void FirstEntry_Stage2SlabCheck_MatchesExactAndKillsSlabDropMutant()
+        {
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube() { Radius = 1.0, EdgeVertices = 8 }.Generate().MakeDMesh();
+            Vector3d sv0 = Vector3d.Zero, sv1 = Vector3d.Zero, sv2 = Vector3d.Zero;
+            sphere.GetTriVertices(328, ref sv0, ref sv1, ref sv2);
+            Vector3d a150 = new Vector3d(1.3461676049069583E+45, -4.662188049442689E+44, 3.88990127411678E+44);
+            Vector3d b150 = new Vector3d(1.4553282982174684E+45, 6.278406968611161E+43, -9.113066458755628E+44);
+            double r150 = 1.42724769270596E+40;
+
+            foreach (int exp in new[] { 150, 0 }) {
+                foreach (double sign in new[] { 1.0, -1.0 }) {
+                    Vector3d v0 = sign * (exp == 0 ? sv0 : new Vector3d(ExactPoint3.ScaleB(sv0.x, exp), ExactPoint3.ScaleB(sv0.y, exp), ExactPoint3.ScaleB(sv0.z, exp)));
+                    Vector3d v1 = sign * (exp == 0 ? sv1 : new Vector3d(ExactPoint3.ScaleB(sv1.x, exp), ExactPoint3.ScaleB(sv1.y, exp), ExactPoint3.ScaleB(sv1.z, exp)));
+                    Vector3d v2 = sign * (exp == 0 ? sv2 : new Vector3d(ExactPoint3.ScaleB(sv2.x, exp), ExactPoint3.ScaleB(sv2.y, exp), ExactPoint3.ScaleB(sv2.z, exp)));
+                    int shift = exp - 150;
+                    Vector3d a = sign * (shift == 0 ? a150 : new Vector3d(ExactPoint3.ScaleB(a150.x, shift), ExactPoint3.ScaleB(a150.y, shift), ExactPoint3.ScaleB(a150.z, shift)));
+                    Vector3d b = sign * (shift == 0 ? b150 : new Vector3d(ExactPoint3.ScaleB(b150.x, shift), ExactPoint3.ScaleB(b150.y, shift), ExactPoint3.ScaleB(b150.z, shift)));
+                    double r = shift == 0 ? r150 : ExactPoint3.ScaleB(r150, shift);
+
+                    var tris = new List<Vector3d> { v0, v1, v2 };
+                    var fast = new AlphaWrapOracle(tris, new List<Vector3d>()) { CountStatsForTests = true };
+                    var exact = new AlphaWrapOracle(tris, new List<Vector3d>()) { ForceExactPathForTests = true };
+                    Assert.True(fast.UsesFastFirstEntry(a, b, r));
+                    Assert.Equal(0.40851770980119523, fast.FirstEntryBruteForce(a, b, r));
+                    double te = exact.FirstEntry(a, b, r);
+                    double tf = fast.FirstEntry(a, b, r);
+                    Assert.Equal(-1.0, te);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(te), BitConverter.DoubleToInt64Bits(tf));
+                    Assert.True(fast.FastEntryAncestorChecks > 0, $"expected Stage-2 ancestor check at 2^{exp} (sign={sign})");
+                    Assert.True(fast.FastEntryFallbacks > 0, $"expected full fallback at 2^{exp} (sign={sign})");
+                }
             }
         }
 
