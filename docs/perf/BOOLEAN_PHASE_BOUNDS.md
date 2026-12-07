@@ -155,6 +155,7 @@ figures are the step's time on the set less its bound (section 2.2).
 | R2 | first search: shared-corner hits decided by orientation tests before the full test; on long thin results, a cheaper rejection of box hits (ROUNDING_COST_2026-11 section 5: split-clipped boxes lost, the axes are in); axes only for queried triangles and their hits | -110 ms | -2.5 to -3 s | identical (the same predicate answers) | M, exact review |
 | R3 | one fused parallel setup scan (anchors, boundary, finite, range, exact flags, degenerate) and `atPosition` as a sorted array of (position, vertex) | -150 ms | -2 s | identical (sets, not orders) | M |
 | R1 | tiny loop: the "clearly kept" filter (prototyped: -104 ms on the blob) plus a parallel component labelling, the DFS order kept only for the components that go to the serial loop | -160 ms | -1.3 s | identical by construction (the filter only skips what the serial loop would skip) | S-M |
+| R1b | after R1 (#2305): run the component labelling only when some component can reach `ClearlyKeptFrom` (eg skip it when no component of the first pass has 4096 triangles). R1 costs +1 to +5 % of `Apply` where none does (1024 spheres of 300 triangles: 469 to 495 ms) | 0 (the blob has a large component) | small, on inputs of many small components | identical | S |
 | R9 | the 2 s outside `Apply`: split it first | - | up to -2 s | - | diagnosis |
 | R7 | evaluations on long thin results: the separating axes in the evaluations' pair tests | - | p0138 / p0979: up to -1.5 s | identical | S-M |
 | R6 | the tree only over triangles whose box meets a non-exact one (lever 1a of EXACT_BOOLEAN_SPEED_LEVERS_2026-11) | -70 ms | -0.8 s | identical | M |
@@ -205,6 +206,7 @@ operations, and p0988 intersection takes 0.4-0.55 s. The run records no ear coun
 **Lever S1 (bounded):** the thin-ear query. At most the part of the 0.69 µs per ear that is visits: about 0.4 µs, so -1.4 s
 on the cap and -2 s on p0084's three operations. Output identical. M, exact review.
 **Lever S2:** the region-at-once retriangulation. Down to about 50 ms on the cap, but another output: the owner decides.
+Design note: [PLANAR_SIMPLIFY_REGIONS.md](../design/PLANAR_SIMPLIFY_REGIONS.md) (region CDT against cavity-at-once, measured).
 
 ## 4. Ranked gaps (rounding and simplify), by upper bound on the reference set
 
