@@ -698,7 +698,10 @@ namespace geometry3Sharp.Tests
         // order along the line for the points that are on it): the ears of the old loop, with the prefilters on and off. The coordinates are not
         // integers, so orient2d_approx is not exact for them and the error bounds decide what the filters may skip.
         [Theory, MemberData(nameof(FinSeeds))]
-        public void EarClip_PointsWithAnErrorBound_ChooseTheSameEars(int seed)
+        public void EarClip_PointsWithAnErrorBound_ChooseTheSameEars(int seed) => PointsWithAnErrorBound(seed, ExactPlanarSimplify.DefaultEarIndexFrom);
+
+        // (indexFrom: ExactPlanarSimplify.EarIndexFrom; 4 sends every polygon through ear_clip_indexed)
+        internal static void PointsWithAnErrorBound(int seed, int indexFrom)
         {
             ulong state = (ulong)seed * 0x9E3779B97F4A7C15UL + 777;
             Func<int, int> next = (n) => {
@@ -753,6 +756,16 @@ namespace geometry3Sharp.Tests
             var tri = new List<Index3i> { new Index3i(arr.Canonical(arr.VertexPoints[0][0]), arr.Canonical(arr.VertexPoints[0][1]), arr.Canonical(arr.VertexPoints[0][2])) };
             var s = new ExactPlanarSimplify(arr, tri, new List<int> { arr.MeshTriangles[0][0] }, new List<bool> { false });
             int g = s.group_of(0);
+            s.EarIndexFrom = indexFrom;
+            // (the data both ear loops take of a point carry its error bound, which the half-plane filter widens by: FinSeeds' polygons never
+            // put a point within its bound of an ear edge, so the ears alone would not show a bound dropped there)
+            foreach (int id in pts) {
+                s.ear_point(id, 0, 1, out double loI, out double hiI, out double loJ, out double hiJ, out Vector3d apx, out double apxErr);
+                Assert.Equal(arr.ApproxError(id), apxErr);
+                Assert.True(apxErr > 0);
+                Assert.Equal(arr.Approx(id), apx);
+                Assert.True(loI <= apx.x && apx.x <= hiI && loJ <= apx.y && apx.y <= hiJ);
+            }
             // (also the polygon in the other direction, and rotated: the ear search starts at the first point)
             var ring = pts.ToList();
             AssertSameEarsOf(s, g, ring, $"seed {seed}");
@@ -760,6 +773,7 @@ namespace geometry3Sharp.Tests
             AssertSameEarsOf(s, g, ring, $"seed {seed} reversed");
             int rot = next(ring.Count);
             AssertSameEarsOf(s, g, ring.Skip(rot).Concat(ring.Take(rot)).ToList(), $"seed {seed} rotated {rot}");
+            Assert.Equal(indexFrom <= pts.Count, s.EarIndexedPolygons > 0);
         }
 
         // a plane whose sign is -1 (the fan is wound clockwise seen from +z, the normal is -z): the ring in the group's orientation, with reflex

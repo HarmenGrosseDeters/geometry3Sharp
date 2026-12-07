@@ -63,29 +63,24 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the exact frames of Similarity.All (scales by 2^k, axis permutations and reflections) bit for bit after mapping back, at n = 3600 (link
-        // polygons of up to about 280 points: the indexed path with the tree); the other frames are covered on the polygons (the random star
-        // polygons at the scales 1 and 2^46)
-        [Fact]
-        public void FanCapUnion_IsInvariantUnderTheExactSimilarities()
+        // every frame of Similarity.All succeeds with a clean result; the exact frames (the scales by 2^k) give the same bits after mapping
+        // back. n = 3600: link polygons of up to about 280 points, the indexed path with the tree (one case per frame: about 2 s each)
+        [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void FanCapUnion_IsInvariantUnderTheExactSimilarities(string frame)
         {
+            Similarity s = Similarity.ByName(frame);
             int n = 3600;
             DMesh3 cyl = FanCylinder(n);
             DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
             MeshTransforms.Translate(ball, new Vector3d(0, 0, 10));
-            var b0 = new ExactMeshBoolean(cyl, ball, Ops.Union);
-            Assert.True(b0.Compute(), b0.Error);
-            string h = Hash32(b0.Result);
-            int frames = 0;
-            foreach (Similarity s in Similarity.All()) {
-                if (s.IsExact == false || s == Similarity.Identity)
-                    continue;
-                var b = new ExactMeshBoolean(Invariance.Transformed(cyl, s), Invariance.Transformed(ball, s), Ops.Union);
-                Assert.True(b.Compute(), $"{s.Name}: {b.Error}");
-                Assert.Equal(h, Hash32(Invariance.MappedBack(b.Result, s)));
-                frames++;
+            var b = new ExactMeshBoolean(Invariance.Transformed(cyl, s), Invariance.Transformed(ball, s), Ops.Union);
+            Assert.True(b.Compute(), $"{s.Name}: {b.Error}");
+            ResultChecks.AssertClean(b.Result);
+            if (s.IsExact && s != Similarity.Identity) {
+                var b0 = new ExactMeshBoolean(cyl, ball, Ops.Union);
+                Assert.True(b0.Compute(), b0.Error);
+                Assert.Equal(Hash32(b0.Result), Hash32(Invariance.MappedBack(b.Result, s)));
             }
-            Assert.True(frames > 0);
         }
 
         // vertex ids and bits of the coordinates, triangle ids and corners (the first 32 hex digits of SHA-256)

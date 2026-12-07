@@ -1433,6 +1433,15 @@ namespace g3
         // plane's, so that a negative filtered sign (the point is outside) is a negative product. False where the filter does not decide
         // or an error bound is not a number
         [MethodImpl(JitHints.Optimize)]
+        // what both ear loops know of a polygon point: its error-widened box in the plane's axes, its approximation and the error bound of
+        // the approximation (the half-plane filter's input)
+        internal void ear_point(int p, int axI, int axJ, out double loI, out double hiI, out double loJ, out double hiJ, out Vector3d apx, out double apxErr)
+        {
+            point_box(p, axI, axJ, out loI, out hiI, out loJ, out hiJ);
+            apx = arr.Approx(p);
+            apxErr = arr.ApproxError(p);
+        }
+
         internal static bool outside_by_filter(Vector3d[] ap, double[] er, int ia, int ib, int ic, int jx, int axI, int axJ, int sgn)
         {
             double ex = er[jx];
@@ -1480,10 +1489,8 @@ namespace g3
                 axI = (groupTri[g].Axis + 1) % 3; axJ = (groupTri[g].Axis + 2) % 3;
                 loI = new double[p.Count]; hiI = new double[p.Count]; loJ = new double[p.Count]; hiJ = new double[p.Count];
                 apx = new Vector3d[p.Count]; apxErr = new double[p.Count];
-                for (int k = 0; k < p.Count; ++k) {
-                    point_box(p[k], axI, axJ, out loI[k], out hiI[k], out loJ[k], out hiJ[k]);
-                    apx[k] = arr.Approx(p[k]); apxErr[k] = arr.ApproxError(p[k]);
-                }
+                for (int k = 0; k < p.Count; ++k)
+                    ear_point(p[k], axI, axJ, out loI[k], out hiI[k], out loJ[k], out hiJ[k], out apx[k], out apxErr[k]);
             }
             while (p.Count > 3) {
                 int n = p.Count;
@@ -1540,9 +1547,6 @@ namespace g3
         /// <summary> polygons of at least this many points are clipped by ear_clip_indexed (tests may lower it) </summary>
         internal int EarIndexFrom = DefaultEarIndexFrom;
         internal const int DefaultEarIndexFrom = 256;
-        /// <summary> polygons of at least this many points get the LooseQuadtree2d in ear_clip_indexed (tests may lower it) </summary>
-        internal int EarTreeFrom = DefaultEarTreeFrom;
-        internal const int DefaultEarTreeFrom = 256;
         /// <summary> polygons clipped by ear_clip_indexed (for tests) </summary>
         internal long EarIndexedPolygons;
         /// <summary> points that ear_clip_indexed's emptiness tests visited (for tests: the work the tree saves) </summary>
@@ -1569,17 +1573,13 @@ namespace g3
             };
             var boxes = new AxisAlignedBox2d[m];
             for (int k = 0; k < m; ++k) {
-                point_box(poly[k], axI, axJ, out v.LoI[k], out v.HiI[k], out v.LoJ[k], out v.HiJ[k]);
+                ear_point(poly[k], axI, axJ, out v.LoI[k], out v.HiI[k], out v.LoJ[k], out v.HiJ[k], out v.Apx[k], out v.ApxErr[k]);
                 if (double.IsInfinity(v.LoI[k]) || double.IsInfinity(v.HiI[k]) || double.IsInfinity(v.LoJ[k]) || double.IsInfinity(v.HiJ[k]))
                     return -1;
-                v.Apx[k] = arr.Approx(poly[k]);
-                v.ApxErr[k] = arr.ApproxError(poly[k]);
                 boxes[k] = new AxisAlignedBox2d(new Vector2d(v.LoI[k], v.LoJ[k]), new Vector2d(v.HiI[k], v.HiJ[k]));
             }
             EarIndexedPolygons++;
-            // (the tree pays for its build only on large polygons; below, the points are scanned along the list, in the order of
-            // ear_clip's loop, with the same tests)
-            LooseQuadtree2d tree = m >= EarTreeFrom ? new LooseQuadtree2d(boxes, false) : null;
+            var tree = new LooseQuadtree2d(boxes, false);
             var next = new int[m];
             var prev = new int[m];
             for (int k = 0; k < m; ++k) {
@@ -1609,24 +1609,15 @@ namespace g3
                         v.MinJ = v.LoJ[ia]; if (v.LoJ[i] < v.MinJ) v.MinJ = v.LoJ[i]; if (v.LoJ[ic] < v.MinJ) v.MinJ = v.LoJ[ic];
                         v.MaxJ = v.HiJ[ia]; if (v.HiJ[i] > v.MaxJ) v.MaxJ = v.HiJ[i]; if (v.HiJ[ic] > v.MaxJ) v.MaxJ = v.HiJ[ic];
                         // (Traverse is true iff the visitor found a point in the closed ear: then it is no ear)
-                        if (tree != null) {
-                            if (tree.Traverse(ref v))
-                                continue;
-                        } else {
-                            bool blocked = false;
-                            for (int j = head, k = 0; k < n && blocked == false; j = next[j], ++k)
-                                blocked = v.Visit(j);
-                            if (blocked)
-                                continue;
-                        }
+                        if (tree.Traverse(ref v))
+                            continue;
                         add.Add(new Index3i(a, b, c));
                         next[ia] = ic;
                         prev[ic] = ia;
                         if (head == i)
                             head = ic;
                         --n;
-                        if (tree != null)
-                            tree.Remove(i);
+                        tree.Remove(i);
                         found = true;
                     }
                     if (found == false)
