@@ -648,8 +648,25 @@ two modes of the PR build give 49 and 48 ms on it (below), so the shift does not
 | blob 48, 2-ulp shift | 26,518 | 2,881 | 296,591 | 246 | 228 |
 | two blobs 64 that cross | 67,470 | 2 | 171 | 49 | 48 |
 
-The results, evaluations and pair tests are equal in every row. The new side (the added triangles against their box
-neighbours) is unchanged and is most of what is left on the cylinders. It is lever O3.
+**Lever O3a** (the star filter on the new side, #1630; options note #2378) against
+master b3149829 (which has O2), with `--single` alternated process by process. 5 rounds, each 3 timed runs per process;
+the cylinders 120 and 240 and the blobs in 8 rounds of 5. The result hash, evaluations and pair tests are equal in every
+row.
+
+| case | master: rounding ms (min / median) | O3a: rounding ms (min / median) |
+|---|---:|---:|
+| cylinder 120, 2-ulp shift | 24 / 42 | 21 / 43 |
+| cylinder 240, 2-ulp shift | 33 / 50 | 40 / 52 |
+| cylinder 480, 2-ulp shift | 103 / 105 | 77 / 96 |
+| cylinder 960, 2-ulp shift | 251 / 262 | 174 / 205 |
+| cylinder 1920, 2-ulp shift | 679 / 751 | 550 / 580 |
+| blob 48, 2-ulp shift | 216 / 241 | 212 / 230 |
+| two blobs 64 that cross | 43 / 54 | 44 / 54 |
+
+The results, evaluations and pair tests are equal in every row. In the two tables of O2, the new side (the added triangles
+against their box neighbours) is unchanged and is most of what is left on the cylinders. Lever O3a (the table above)
+filters its hub pairs. What remains is the enumeration that counts the box neighbours, and the added triangles' pairs among
+themselves.
 
 ## Building the tools
 
