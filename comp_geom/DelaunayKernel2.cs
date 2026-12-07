@@ -747,6 +747,11 @@ namespace g3
 
         // ---------------------------------------------------------------- ties
 
+        internal const int DefaultSmallTieCap = 4096;
+        internal int SmallTieCap = DefaultSmallTieCap;
+        internal bool LastCanonicalizeUsedSmallTiePath;
+        internal bool HasMarkAboveStampForTests() { for (int t = 0; t < TriangleSlots; ++t) if (mark[t] > stamp) return true; return false; }
+
         /// <summary>
         /// Makes the result independent of the insertion order (decision D18): every Delaunay cell with more than three
         /// vertices (cocircular points, the triangles joined by edges whose four points are cocircular) is re-triangulated as
@@ -759,10 +764,13 @@ namespace g3
         {
             failure = null;
             FailureVertex = -1;
+            LastCanonicalizeUsedSmallTiePath = false;
             int slots = TriangleSlots;
             var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
             int inf = Infinite;
+            int smallCap = Math.Min(SmallTieCap, int.MaxValue / 2);
             int[] parent = null;
+            int[] tieEdges = null;
             int ties = 0;
             for (int t = 0, i = 0; t < slots; ++t, i += 3) {
                 int va = V[i], vb = V[i + 1], vc = V[i + 2];
@@ -786,37 +794,97 @@ namespace g3
                     int s = ExactPredicates.InCircle(a, b, c, new Vector2d(X[vd], Y[vd]));
                     if (s > 0) { failure = "edge " + ve + "-" + vn + " is not locally Delaunay"; FailureVertex = ve; return -1; }
                     if (s == 0) {
-                        if (parent == null) { parent = new int[slots]; for (int j = 0; j < slots; ++j) parent[j] = j; }
-                        Union(parent, t, t2);
+                        if (parent == null) {
+                            if (ties < smallCap) {
+                                if (tieEdges == null) tieEdges = new int[32];
+                                else if (2 * ties == tieEdges.Length) Array.Resize(ref tieEdges, Math.Min(2 * smallCap, 2 * tieEdges.Length));
+                                tieEdges[2 * ties] = t;
+                                tieEdges[2 * ties + 1] = t2;
+                            } else {
+                                parent = new int[slots];
+                                for (int j = 0; j < slots; ++j) parent[j] = j;
+                                for (int j = 0; j < ties; ++j) Union(parent, tieEdges[2 * j], tieEdges[2 * j + 1]);
+                                tieEdges = null;
+                                Union(parent, t, t2);
+                            }
+                        } else {
+                            Union(parent, t, t2);
+                        }
                         ++ties;
                     }
                 }
             }
             if (!HullIsConvex(out failure)) return -1;
             if (ties == 0) return 0;
-            // flatten union-find roots once so member grouping and Fan read parent[t] directly in O(1)
-            var count = new int[slots + 1];
+            if (parent == null) {
+                LastCanonicalizeUsedSmallTiePath = true;
+                CanonicalizeSmallTies(tieEdges, ties);
+                return ties;
+            }
+            // flatten union-find roots once so member grouping and Fan read parent[t] directly in O(1);
+            // offset by +2 so in-place counting sort leaves each root's slice at [count[root], count[root + 1]) without a fill clone
+            var count = new int[slots + 2];
+            int realCount = 0;
             for (int t = 0, i = 0; t < slots; ++t, i += 3) {
                 if (V[i] == inf || V[i + 1] == inf || V[i + 2] == inf) { parent[t] = -1; continue; }
                 int r = Find(parent, t);
                 parent[t] = r;
-                count[r + 1]++;
+                count[r + 2]++;
+                ++realCount;
             }
-            for (int t = 0; t < slots; ++t) count[t + 1] += count[t];
-            var members = new int[count[slots]];
-            var fill = (int[])count.Clone();
+            for (int t = 0; t <= slots; ++t) count[t + 1] += count[t];
+            var members = new int[realCount];
             for (int t = 0; t < slots; ++t) {
                 int r = parent[t];
-                if (r >= 0) members[fill[r]++] = t;
+                if (r >= 0) members[count[r + 1]++] = t;
             }
-            var nextVertex = new int[N + 1];
-            var nextOutside = new int[N + 1];
             for (int root = 0; root < slots; ++root) {
                 int from = count[root], to = count[root + 1];
                 if (to - from < 2) continue;
-                Fan(parent, root, members, from, to, nextVertex, nextOutside);
+                Fan(parent, root, members, from, to, false, 0);
             }
             return ties;
+        }
+
+        void CanonicalizeSmallTies(int[] tieEdges, int ties)
+        {
+            if (++stamp == int.MaxValue) { Array.Clear(mark, 0, mark.Length); Array.Clear(reject, 0, reject.Length); stamp = 1; }
+            int st = stamp;
+            var markArr = mark; var rejectArr = reject;
+            var localTri = new int[Math.Min(TriangleSlots, 2 * ties)];
+            int m = 0;
+            for (int k = 0; k < ties; ++k) {
+                int a = tieEdges[2 * k], b = tieEdges[2 * k + 1];
+                if (rejectArr[a] != st) { rejectArr[a] = st; localTri[m++] = a; }
+                if (rejectArr[b] != st) { rejectArr[b] = st; localTri[m++] = b; }
+            }
+            // ascending slot order so each cell's members[] and root order match the dense path slot-for-slot
+            Array.Sort(localTri, 0, m);
+            for (int i = 0; i < m; ++i) markArr[localTri[i]] = i;
+            try {
+                var parent = new int[m];
+                for (int i = 0; i < m; ++i) parent[i] = i;
+                for (int k = 0; k < ties; ++k)
+                    Union(parent, markArr[tieEdges[2 * k]], markArr[tieEdges[2 * k + 1]]);
+                var count = new int[m + 2];
+                for (int i = 0; i < m; ++i) {
+                    int r = Find(parent, i);
+                    parent[i] = r;
+                    count[r + 2]++;
+                }
+                for (int i = 0; i <= m; ++i) count[i + 1] += count[i];
+                var members = new int[m];
+                for (int i = 0; i < m; ++i)
+                    members[count[parent[i] + 1]++] = localTri[i];
+                for (int root = 0; root < m; ++root) {
+                    int from = count[root], to = count[root + 1];
+                    if (to - from < 2) continue;
+                    Fan(parent, root, members, from, to, true, st);
+                }
+            } finally {
+                // clear local indices from mark so future Cavity stamps cannot collide with them
+                for (int i = 0; i < m; ++i) markArr[localTri[i]] = 0;
+            }
         }
 
         Vector2d P(int v) => new Vector2d(X[v], Y[v]);
@@ -834,19 +902,23 @@ namespace g3
             if (a < b) parent[b] = a; else parent[a] = b;
         }
 
-        void Fan(int[] parent, int root, int[] members, int from, int to, int[] nextVertex, int[] nextOutside)
+        void Fan(int[] parent, int root, int[] members, int from, int to, bool small, int st)
         {
             var V = this.V; var H = this.H; var rep = Representative;
+            var markArr = mark; var rejectArr = reject;
+            var sAt = startAt; var tV = tmpV; var tOut = tmpOut;
             int start = -1, startRep = int.MaxValue, nb = 0;
             for (int m = from; m < to; ++m) {
                 int b0 = 3 * members[m];
                 for (int k = 0; k < 3; ++k) {
                     int e = b0 + k, f = H[e];
                     int t2 = f / 3;
-                    if (parent[t2] == root) continue;
+                    if (small ? (rejectArr[t2] == st && parent[markArr[t2]] == root) : (parent[t2] == root)) continue;
                     int u = V[e];
-                    nextVertex[u] = V[k == 2 ? b0 : e + 1];
-                    nextOutside[u] = f;
+                    if (nb == tV.Length) { EnsureTemp(2 * nb); tV = tmpV; tOut = tmpOut; }
+                    sAt[u] = nb;
+                    tV[nb] = V[k == 2 ? b0 : e + 1];
+                    tOut[nb] = f;
                     int ru = rep[u];
                     if (start < 0 || ru < startRep) { start = u; startRep = ru; }
                     ++nb;
@@ -856,19 +928,21 @@ namespace g3
             if (nb != cells + 2) throw new InvalidOperationException("DelaunayKernel2: a cocircular cell is not a disk");
             // polygon w[0] = start, w[1], ... counter-clockwise; triangles (start, w[i], w[i+1]) for i = 1 .. nb-2
             int prevSlot = -1;
-            int w1 = nextVertex[start];
-            int firstOutside = nextOutside[start];
+            int startIdx = sAt[start];
+            int w1 = tV[startIdx];
+            int firstOutside = tOut[startIdx];
             int cur = w1;
             for (int i = 0; i < cells; ++i) {
                 int s = members[from + i];
-                int nxt = nextVertex[cur];
+                int curIdx = sAt[cur];
+                int nxt = tV[curIdx];
                 int sb = 3 * s;
                 V[sb] = start; V[sb + 1] = cur; V[sb + 2] = nxt;
-                int o1 = nextOutside[cur];
+                int o1 = tOut[curIdx];
                 H[sb + 1] = o1; H[o1] = sb + 1;
                 if (i == 0) { H[sb] = firstOutside; H[firstOutside] = sb; }
                 else { int pe = 3 * prevSlot + 2; H[sb] = pe; H[pe] = sb; }
-                if (i == cells - 1) { int o2 = nextOutside[nxt]; H[sb + 2] = o2; H[o2] = sb + 2; }
+                if (i == cells - 1) { int o2 = tOut[sAt[nxt]]; H[sb + 2] = o2; H[o2] = sb + 2; }
                 prevSlot = s;
                 cur = nxt;
             }

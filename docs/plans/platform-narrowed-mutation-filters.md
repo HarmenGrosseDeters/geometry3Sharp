@@ -3,7 +3,7 @@
 - **Board row:** OPEN_TOPICS.md §3 "Ready to start", row "Platform/QA/CI: narrowed mutation filters in CI"
 - **Kind:** ready to start; **goes through the coordinator** (mutation tooling, AGENTS.md "Mutation tooling")
 - **Tier:** M (CI tooling); gate files: review class 13 (coordinator for a tightening, owner otherwise)
-- **Plan status:** draft, 2026-11-20 (Berlin). Plan only.
+- **Plan status:** RETIRED 2026-12-07 (owner decision): Stryker mutation testing and `tests/mutation` were removed, so there is nothing to narrow; kept as history. Originally: draft, 2026-11-20 (Berlin). Plan only.
 
 ## Current state
 

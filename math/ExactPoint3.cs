@@ -114,13 +114,15 @@ namespace g3
 
         /// <summary>
         /// Fast approximation of the coordinates (relative error below 4 * 2^-52, plus an absolute 2^-1074 where a
-        /// coordinate is subnormal or below the double range): for floating-point filters
+        /// coordinate is subnormal or below the double range): for floating-point filters.
+        /// (X, Y, Z and W are each converted by ToDoubleNearest, relative error at most u = 2^-53, and the division adds another u:
+        /// (1 + u)^2 / (1 - u) - 1 &lt; 3.1 u, below 4 * 2^-52; a non-finite or tiny w or quotient falls back to ToVector3d)
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         public Vector3d ApproxVector3d()
         {
-            double w = (double)W;
-            double x = (double)X / w, y = (double)Y / w, z = (double)Z / w;
+            double w = ToDoubleNearest(W);
+            double x = ToDoubleNearest(X) / w, y = ToDoubleNearest(Y) / w, z = ToDoubleNearest(Z) / w;
             if (is_safe(w) && is_safe_or_zero(x) && is_safe_or_zero(y) && is_safe_or_zero(z))
                 return new Vector3d(x, y, z);
             return ToVector3d(0);
@@ -194,6 +196,121 @@ namespace g3
             long e2 = (long)scaleExp - shift + g;
             double r = ScaleB((double)mant, (int)Math.Max(-3000L, Math.Min(3000L, e2)));
             return negative ? -r : r;
+        }
+
+        /// <summary>
+        /// v as a double, correctly rounded on every runtime (issue #2261): the double nearest to v, ties to even
+        /// (IEEE 754-2019 roundTiesToEven, 4.3.1, applied to an integer operand, 5.4.1 convertFromInt); |v| at or above
+        /// the midpoint 2^1024 - 2^970 between double.MaxValue and 2^1024 gives an infinity of the sign of v (7.4); 0 gives +0.
+        /// The library's replacement for the runtime cast (double)v, which truncates on .NET 10 and .NET Framework 4.8 and
+        /// rounds to nearest on .NET 11: this method gives the .NET 11 bits on all of them.
+        /// Method: n = bitlength(|v|) and the top 64 bits t of |v| (2^63 &lt;= t &lt; 2^64), then <see cref="RoundTop64"/> (on .NET from the
+        /// magnitude's bytes, TryWriteBytes; on netstandard2.0 by BigInteger shifts, <see cref="ToDoubleNearestBig"/>).
+        /// The bits of |v| below those 64 (n &gt; 64) only matter on an exact tie of t, so they are read only then (the sticky bit).
+        /// Error (finite result): |RN(v) - v| &lt;= 2^-53 |v| and &lt;= 2^-53 |RN(v)| (half an ulp; v and RN(v) lie in the same binade or RN(v) is the
+        /// power of two above), so every bound that charges 2^-52 relative to the exact or to the rounded value holds; unlike truncation, |RN(v)| can
+        /// exceed |v|, and |v| &gt;= 2^1024 - 2^970 is already infinite. An integer of at most 53 bits converts exactly.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static double ToDoubleNearest(BigInteger v)
+        {
+            int sign = v.Sign;
+            if (sign == 0)
+                return 0;
+            BigInteger a = sign < 0 ? -v : v;
+            long n = BitLength(a);
+            if (n > 1024)
+                return sign < 0 ? double.NegativeInfinity : double.PositiveInfinity;
+            if (n <= 64)
+                return RoundTop64((ulong)a << (int)(64 - n), false, n, sign < 0);      // (exact: every bit of a is in t)
+            return nearest_from_bytes(a, n, sign < 0);
+        }
+
+        // a > 0 of bit length 64 < n <= 1024: on .NET from the magnitude's bytes (little-endian, at most 128) on the stack, no
+        // allocation; t = bits n - 64 .. n - 1 (a method of its own: the stack buffer is not set up on the short paths); on
+        // netstandard2.0 ToDoubleNearestBig
+        [MethodImpl(JitHints.Optimize)]
+        static unsafe double nearest_from_bytes(BigInteger a, long n, bool negative)
+        {
+#if NET
+            byte* b = stackalloc byte[128];
+            int written;
+            if (a.TryWriteBytes(new Span<byte>(b, 128), out written, true, false) == false)
+                return ToDoubleNearestBig(negative ? -a : a);       // (defensive: n <= 1024 fits 128 bytes)
+            int lo = (int)(n - 64), at = lo >> 3, sh = lo & 7;
+            ulong t = 0;
+            for (int k = 7; k >= 0; --k)
+                t = (t << 8) | b[at + k];
+            // (b[at + 8] is read only for sh > 0, ie n not a multiple of 8: then at + 8 = floor(n / 8) < ceil(n / 8) = written)
+            if (sh > 0)
+                t = (t >> sh) | ((ulong)b[at + 8] << (64 - sh));
+            bool sticky = false;
+            if ((t & 0x7FF) == 0x400) {
+                // the bits below t only decide a tie: the low sh bits of byte at, then the bytes below it
+                sticky = (b[at] & ((1 << sh) - 1)) != 0;
+                for (int k = at - 1; k >= 0 && sticky == false; --k)
+                    sticky = b[k] != 0;
+            }
+            return RoundTop64(t, sticky, n, negative);
+#else
+            return ToDoubleNearestBig(negative ? -a : a);
+#endif
+        }
+
+        /// <summary> ToDoubleNearest in BigInteger arithmetic (the netstandard2.0 branch; compiled everywhere, so that the tests on
+        /// .NET check it against the .NET branch and the oracle on every size) </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static double ToDoubleNearestBig(BigInteger v)
+        {
+            int sign = v.Sign;
+            if (sign == 0)
+                return 0;
+            BigInteger a = sign < 0 ? -v : v;
+            long n = BitLength(a);
+            if (n > 1024)
+                return sign < 0 ? double.NegativeInfinity : double.PositiveInfinity;
+            ulong t;
+            bool sticky = false;
+            if (n <= 64) {
+                t = (ulong)a << (int)(64 - n);         // (exact: every bit of a is in t)
+            } else {
+                int drop = (int)(n - 64);
+                BigInteger hi = a >> drop;
+                t = (ulong)hi;
+                // the bits below t only decide a tie (the round bit set, the 10 bits under it zero)
+                if ((t & 0x7FF) == 0x400)
+                    sticky = ((hi << drop) == a) == false;
+            }
+            return RoundTop64(t, sticky, n, sign < 0);
+        }
+
+        /// <summary>
+        /// The value (t + s) 2^(n - 64) rounded to the nearest double, ties to even, with the sign given: t the top 64 bits of
+        /// an integer magnitude of bit length n (1 &lt;= n &lt;= 1024, 2^63 &lt;= t &lt; 2^64), s in [0, 1) the rest below t, of
+        /// which only "s &gt; 0" (sticky) is passed. m = t &gt;&gt; 11 holds 53 bits (2^52 &lt;= m &lt; 2^53); r = t mod 2^11 against
+        /// half = 2^10: above the midpoint iff r &gt; half or (r = half and s &gt; 0), on it iff r = half and s = 0 (the even m wins).
+        /// m + 1 = 2^53 is the next binade (m = 2^52, n + 1), which overflows iff n + 1 &gt; 1024: so the midpoint
+        /// 2^1024 - 2^970 rounds to an infinity (its m is odd) and everything below it to at most double.MaxValue.
+        /// The double is assembled from its fields: no floating-point operation, no second rounding. Shared by
+        /// <see cref="ToDoubleNearest"/> and FixedArith.ToDouble, so the two paths agree bit for bit.
+        /// </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static double RoundTop64(ulong t, bool sticky, long n, bool negative)
+        {
+            ulong m = t >> 11, r = t & 0x7FF;
+            if (r > 0x400 || (r == 0x400 && (sticky || (m & 1) != 0))) {
+                m += 1;
+                if (m == (1UL << 53)) {
+                    m = 1UL << 52;
+                    n += 1;
+                }
+            }
+            if (n > 1024)
+                return negative ? double.NegativeInfinity : double.PositiveInfinity;
+            long bits = ((n - 1 + 1023) << 52) | (long)(m & 0xFFFFFFFFFFFFFUL);
+            if (negative)
+                bits |= long.MinValue;
+            return BitConverter.Int64BitsToDouble(bits);
         }
 
         /// <summary> x * 2^n, correctly rounded (one rounding, only for a subnormal result) </summary>

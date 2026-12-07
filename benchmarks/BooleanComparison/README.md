@@ -549,6 +549,32 @@ It passes the smoke test of the runners repository (`tests/smoke`, cube minus cu
 other libraries. The meta-runner and the benchmark cases (Nefertiti, dental scans, the iterated cube grid) are
 not published, so this comparison cannot be run here.
 
+## Rounding volumes: block sums against the serial sum (`volume-ab`)
+
+Lever R5 ([BOOLEAN_PHASE_BOUNDS.md](../../docs/perf/BOOLEAN_PHASE_BOUNDS.md) section 4). `MeshRoundingRepair` computes two
+volume sums per `Apply` (`VolumeBefore`, `VolumeAfter`). The mode times one of them, `signed_volume`, against
+`MeshMeasurements.VolumeArea` (the serial sum before R5):
+- `signed_volume` sums the same terms in fixed blocks of 16,384 triangle ids and adds the block sums in block order;
+- from 32 blocks it computes the blocks in parallel, below that one after the other (the same bits).
+
+The two run in one process, alternating, each called once first, on blobs of n triangles.
+
+```
+dotnet run --project benchmarks/BooleanComparison -c Release -- volume-ab 60,130,290,500 9
+```
+
+Measured 2026-12-07, linux container, 4 cores, Release, net10.0:
+
+| triangles | blocks | serial VolumeArea ms (min of 9) | block sum ms (min of 9) | relative difference of the two values |
+|---:|---:|---:|---:|---:|
+| 41772 | 3 | 4 | 2 | 4.8E-015 |
+| 199692 | 13 | 3 | 3 | 5.0E-015 |
+| 1002252 | 62 | 17 | 5 | 3.1E-014 |
+| 2988012 | 183 | 67 | 10 | 8.3E-016 |
+
+Per `Apply` (two sums) R5 saves about 24 ms at 1M triangles and about 114 ms at 3M. Below 32 blocks the time is the
+serial sum's.
+
 ## Building the tools
 
 ```sh

@@ -82,6 +82,12 @@ namespace gs
         /// rounded subdivision points, #738) </summary>
         internal bool AsGivenForTests = false;
 
+        /// <summary>
+        /// when &gt; 0, stop early (with Converged = false) once the certified lower bound exceeds this value (#2226);
+        /// UpperBound stays a valid upper bound of the exact distance. 0 = off (default).
+        /// </summary>
+        internal double StopAboveLowerBound = 0;
+
         /// <summary> if this function returns true, the computation stops and Compute() returns false </summary>
         public Func<bool> CancelF = () => { return false; };
 
@@ -195,15 +201,18 @@ namespace gs
             }
 
             Subdivisions = 0;
-            var ab = new OneSided(meshA, spatialB, tol, 0, 0, this, Symmetric ? MaxSubdivisions - MaxSubdivisions / 2 : MaxSubdivisions);
+            double stopRaw = (StopAboveLowerBound > 0 && StopAboveLowerBound < double.PositiveInfinity) ? StopAboveLowerBound : 0;
+            var ab = new OneSided(meshA, spatialB, tol, 0, 0, this, Symmetric ? MaxSubdivisions - MaxSubdivisions / 2 : MaxSubdivisions, stopRaw, e);
             ab.Run();
             // (the certified lower bounds; the second direction is pruned against the first one's computed Lower, which the upper
             // bound of the first direction is never below, so the pruned triangles stay bounded)
             double lower = ab.CertifiedLower, upper = ab.Upper, computed = ab.Lower;
             Converged = ab.Converged;
             Vector3d worst = ab.CertifiedWorst, worstClosest = ab.CertifiedWorstClosest; WorstPointOnB = false;
-            if (Symmetric && CancelF() == false) {
-                var ba = new OneSided(meshB, spatialA, tol, ab.Lower, ab.CertifiedLower, this, MaxSubdivisions);
+            if (Symmetric && ab.StoppedAboveLowerBound) {
+                upper = double.MaxValue;
+            } else if (Symmetric && CancelF() == false) {
+                var ba = new OneSided(meshB, spatialA, tol, ab.Lower, ab.CertifiedLower, this, MaxSubdivisions, stopRaw, e);
                 ba.Run();
                 Converged = Converged && ba.Converged;
                 computed = Math.Max(computed, ba.Lower);
@@ -225,9 +234,7 @@ namespace gs
                 Converged = false;
             // back to the meshes' scale (exact; an unresolved bound, double.MaxValue, stays MaxValue). A distance beyond MaxValue
             // (meshes near opposite ends of the double range) has no bounds in doubles: refused, the outputs NaN
-            double lo = pow2(lower, e), up = (upper == double.MaxValue) ? double.MaxValue : pow2(upper, e);
-            // (a subnormal result may round: outward then, the lower bound down, the upper bound up; review of #735)
-            if (pow2(lo, -e) != lower) lo = Math.Max(0, ExactInterval.Down(lo));
+            double lo = scale_lower_back(lower, e), up = (upper == double.MaxValue) ? double.MaxValue : pow2(upper, e);
             if (up != double.MaxValue && !double.IsInfinity(up) && pow2(up, -e) != upper) up = ExactInterval.Up(up);
             if (double.IsInfinity(lo) || double.IsInfinity(up)) {
                 Converged = false;
@@ -248,6 +255,14 @@ namespace gs
             int biased = (int)((bits >> 52) & 0x7FF);
             if (biased == 0) return exponent(x * 18014398509481984.0) - 54;     // (2^54)
             return biased - 1023;
+        }
+
+        // back to the meshes' scale, rounding down on subnormal rounding (review of #735)
+        static double scale_lower_back(double lower, int e)
+        {
+            double lo = pow2(lower, e);
+            if (!double.IsInfinity(lo) && pow2(lo, -e) != lower) lo = Math.Max(0, ExactInterval.Down(lo));
+            return lo;
         }
 
         // x 2^n, exact unless the result leaves the normal range (in two factors: 2^n alone may not be representable; a subnormal
@@ -329,14 +344,33 @@ namespace gs
 
             // (owner.Subdivisions, counted over both directions, at which this direction stops)
             readonly int limit;
+            readonly double stopRaw, stopScaled;
+            readonly int scaleE;
+            public bool StoppedAboveLowerBound;
+            double lastStopCheckedLower;
 
-            public OneSided(DMesh3 from, DMeshAABBTree3 spatialTo, double tol, double prune, double pruneCertified, MeshHausdorffDistance owner, int limit)
+            public OneSided(DMesh3 from, DMeshAABBTree3 spatialTo, double tol, double prune, double pruneCertified, MeshHausdorffDistance owner, int limit, double stopRaw = 0, int scaleE = 0)
             {
                 this.from = from; this.to = spatialTo.Mesh; spatial = spatialTo;
                 certified = owner.CertifiedUpper;
                 // (with CertifiedUpper the patch bound is the certified one, TriangleDeviationBounds.certified_patch_bound, #848)
                 bounds = new TriangleDeviationBounds(to) { PatchBound = owner.PatchBound, Certified = certified, PointDistance = true };
                 this.tol = tol; this.prune = prune; this.pruneCertified = pruneCertified; this.owner = owner; this.limit = limit;
+                this.stopRaw = stopRaw; this.scaleE = scaleE;
+                stopScaled = (stopRaw > 0) ? Math.Max(0, ExactInterval.Down(pow2(stopRaw, -scaleE))) : 0;
+            }
+
+            bool exceeds_stop_bound()
+            {
+                if (!(stopRaw > 0) || !(Lower > stopScaled) || !(Lower > lastStopCheckedLower))
+                    return false;
+                lastStopCheckedLower = Lower;
+                certify();
+                if (scale_lower_back(CertifiedLower, scaleE) > stopRaw) {
+                    StoppedAboveLowerBound = true;
+                    return true;
+                }
+                return false;
             }
 
             // CertifiedUpper: per point, a certified upper bound of its distance to its nearest triangle (B1; the triangles' bounds use
@@ -404,6 +438,11 @@ namespace gs
                     add_point(vp[i], vd[i], vt[i], vc[i], 0, vu[i]);
                     if (vertexWorst < 0 || vd[i] > vd[vertexWorst]) vertexWorst = i;
                 }
+                if (exceeds_stop_bound()) {
+                    Converged = false;
+                    Upper = double.MaxValue;
+                    return;
+                }
 
                 // initial upper bounds (in parallel)
                 List<Index3i> tris = new List<Index3i>();
@@ -440,7 +479,8 @@ namespace gs
                     slack = slack0;
                     refine(heap, Math.Min(limit, owner.Subdivisions + Math.Max(first, BatchSize)), false);
                     Upper = Math.Max(Math.Max(Lower, stuck), (heap.Count > 0) ? heap.TopKey : 0);
-                    certify();
+                    if (!StoppedAboveLowerBound)
+                        certify();
                 }
             }
 
@@ -469,6 +509,7 @@ namespace gs
                         break;
                     }
                     batch.Clear();
+                    double batchTop = heap.TopKey;
                     while (batch.Count < BatchSize && heap.Count > 0 && heap.TopKey > target())
                         batch.Add(heap.Pop());
                     owner.Subdivisions += batch.Count;
@@ -501,6 +542,11 @@ namespace gs
                         children[4 * b + 2] = new Index3i(m20, m12, t.c);
                         children[4 * b + 3] = new Index3i(m01, m12, m20);
                     }
+                    if (exceeds_stop_bound()) {
+                        stuck = Math.Max(stuck, batchTop);
+                        Converged = false;
+                        break;
+                    }
                     double[] cu = new double[4 * nb];
                     gParallel.ForEach(Interval1i.Range(4 * nb), (k) => cu[k] = upper_bound(children[k]));
                     for (int k = 0; k < 4 * nb; ++k) {
@@ -522,7 +568,8 @@ namespace gs
                 // dropped triangles were below max(Lower, prune), so for the pruned (second) direction this is
                 // only an upper bound where it is above prune, which is all the symmetric distance needs
                 Upper = Math.Max(Math.Max(Lower, stuck), (heap.Count > 0) ? heap.TopKey : 0);
-                certify();
+                if (!StoppedAboveLowerBound)
+                    certify();
             }
 
             // the certified lower bound: the exact distance of the worst point, minus its off, and of the farthest input vertex,

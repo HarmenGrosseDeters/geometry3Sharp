@@ -899,10 +899,51 @@ namespace g3
             }
         }
 
-        // the signed volume of the mesh about c (the volume enclosed, for a closed, outward oriented mesh), in the order of the triangle ids
-        double signed_volume(Vector3d c)
+        // the signed volume of the mesh about c (the volume enclosed, for a closed, outward oriented mesh): the terms of
+        // MeshMeasurements.VolumeArea (N.x (x0 + x1 + x2) per triangle, N the cross product of its edges from the first corner), summed
+        // in the order of the triangle ids within fixed blocks of VolumeBlock ids, the blocks in parallel and added in block order, then
+        // divided by 6. The blocks do not depend on the threads, so the bits do not either; a mesh within one block (triangle ids below
+        // VolumeBlock) gives VolumeArea's bits (B2 lever R5)
+        internal double signed_volume(Vector3d c)
         {
-            return MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (v) => Mesh.GetVertex(v) - c).x;
+            int nt = Mesh.MaxTriangleID;
+            int nb = (nt + VolumeBlock - 1) / VolumeBlock;
+            if (nb <= 1)
+                return volume_block(c, 0, nt) * (1.0 / 6.0);
+            var sums = new double[nb];
+            // (below VolumeParallelFrom blocks the blocks run one after the other: the same blocks, so the same bits, without the
+            // cost of the parallel loop, which is larger there than the sum)
+            if (nb < VolumeParallelFrom) {
+                for (int b = 0; b < nb; ++b)
+                    sums[b] = volume_block(c, b * VolumeBlock, Math.Min(nt, (b + 1) * VolumeBlock));
+            } else {
+                gParallel.ForRange(nb, (b) => { sums[b] = volume_block(c, b * VolumeBlock, Math.Min(nt, (b + 1) * VolumeBlock)); });
+            }
+            double total = 0;
+            for (int b = 0; b < nb; ++b)
+                total += sums[b];
+            return total * (1.0 / 6.0);
+        }
+        internal const int VolumeBlock = 16384;
+        // blocks from which they are summed in parallel (tests may lower it: the bits do not depend on it)
+        internal int VolumeParallelFrom = DefaultVolumeParallelFrom;
+        internal const int DefaultVolumeParallelFrom = 32;
+
+        // the sum of VolumeArea's terms over the triangle ids [from, to), in id order
+        [MethodImpl(JitHints.Optimize)]
+        double volume_block(Vector3d c, int from, int to)
+        {
+            double sum = 0;
+            for (int t = from; t < to; ++t) {
+                if (Mesh.IsTriangle(t) == false)
+                    continue;
+                Index3i tri = Mesh.GetTriangle(t);
+                Vector3d v0 = Mesh.GetVertex(tri.a) - c, v1 = Mesh.GetVertex(tri.b) - c, v2 = Mesh.GetVertex(tri.c) - c;
+                Vector3d n = (v1 - v0).Cross(v2 - v0);
+                double tmp0 = v0.x + v1.x;
+                sum += n.x * (tmp0 + v2.x);
+            }
+            return sum;
         }
 
         [MethodImpl(JitHints.Optimize)]

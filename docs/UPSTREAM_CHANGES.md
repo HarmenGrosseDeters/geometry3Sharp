@@ -127,6 +127,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 ### Notes on Repair & Simplification Changes
 
 - **`Reducer` subclasses:** `vertQuadrics` and quadrics passed to `OnEdgeCollapse` are now centered at `quadricOrigin` (mesh bounds center). Use `plane_quadric` / `evaluate` helpers instead of assuming world-space quadrics.
+- **`MeshRoundingRepair.VolumeBefore` / `VolumeAfter` (fork class; owner 2026-12-07, B2 lever R5):** the same terms as before, summed in triangle-id order within fixed blocks of 16,384 triangle ids, and the block sums added in block order; from 32 blocks the blocks run in parallel (the same blocks, so the same bits). The bits do not depend on the thread count or the schedule. A mesh whose triangle ids stay below 16,384 keeps the earlier bits.
+- **Larger meshes:** the two volumes, and `SolidBooleanPipeline.Report.RoundingVolumeBefore` / `RoundingVolumeAfter`, can change in their last bits (about 1e-15 relative), once. A decision on them (`MaxRoundingVolumeChange`) can change only where |dV| lies within about 2 (n - 1) u times the sum of the terms' magnitudes of its threshold: a tie of the two summation orders.
 - **`MeshAutoRepair` explicit defaults:** Passing a value equal to the upstream default (`RepairTolerance = 1e-6` or `MinEdgeLengthTol = 1e-4`) is treated as unset (relative mode). Set `ToleranceMode = Absolute` if exact 1.0.324 absolute values are required.
 
 ---
@@ -172,6 +174,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `DGraph2Resampler.SplitToMaxEdgeLength` (R61) | Never ended for `fMaxLen <= 0` with an edge to split, or for an edge over `2 fMaxLen` whose midpoint rounds onto an end point (about one ulp) | `ArgumentException`, before the graph changes, for `fMaxLen <= 0` with an edge to split (nothing to split, or NaN: as before); such an edge is not split. Other splits as before |
 | `CurveUtils2.LaplacianSmoothConstrained` (R62) | The halving towards the old position could stall one ulp away (ties to even) and never end, eg with `max_dist` 0 | When the halving stalls, the vertex keeps its old position. Otherwise unchanged |
 | `CurveUtils2.SplitToTargetLength` (R62) | `length` +0 allocated int.MaxValue points for an edge of positive length | `length` +0 with such an edge throws `ArgumentException` (-0, no such edge, negative, NaN: as before, polygon unchanged). An empty polygon (`SplitToTargetLength`) or an empty list (`LaplacianSmooth`) still throws. A tiny positive length or an infinite edge still asks for int.MaxValue points |
+| `ExactPoint3.ApproxVector3d`, exact-mesh filter approximations, `MaxFacePlanarityError`, `MeshEnvelope` centroid ratios (fork kernel, #2261) | `(double)BigInteger` truncated to 53 bits on .NET 10 and .NET Framework 4.8 and rounds to nearest on .NET 11, so the bits depended on the runtime | Own correctly rounded conversion (nearest, ties to even) on every runtime, the .NET 11 bits: on .NET 10 / 4.8 the last bit of these approximations changes once, within their bounds; exact results unchanged |
 | `TriangleBinsGrid2d` insert and remove (R63) | A triangle whose bins are outside the storage threw midway, leaving the lock taken (the next call spun forever) and part of the triangle inserted; a range of 2^31 rows took minutes | The call throws `ArgumentOutOfRangeException` before any bin changes, and the lock is released in `finally`. The bins of every other triangle, including the wrapped row and bin-0 aliasing, are as before |
 | `BiArcFit2` (R44) | Absolute thresholds (`Epsilon` on `v·t1`/`chord·n1`, `ZeroTolerancef` in `Fit(d1)`, `ZeroTolerance` in `get_arc`) reversed or collapsed arcs at small scales (≤ `2^-14`) and broke large scales (`2^30`, `2^42`) | Length tolerances scale with `|v|`, `max(|v|, |d1|)`, `|chord|`; `get_arc` compares endpoint L1 distance (matches 1.0.324 bit-for-bit on unit-tangent inputs at scale 1; `2^k` scale-invariant; picks closer endpoint on non-unit tangents) |
 | `GraphCells2d.ContainedCells` (R46) | Offset test point by absolute `Epsilonf` along `Segment2d.Direction.Perp`, jumping out of small cells (≤ `2^-24`), zeroing below `2^-52`, and probing `mid` on zero-length edges | Uses `0.5*(p0+p1)` + `step * edge.Perp` (`step` from `Epsilonf`, doubling up to `0.25` if rounding collapses `pt == mid`); skips zero-length edges (`pt == mid`); ordinary cell selection/polygons unchanged |
@@ -179,11 +182,12 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 ---
 
-## Geodesics, Hausdorff & Terrain (Fork Behavior Updates)
+## Geodesics, Hausdorff, Terrain & Tet Meshing (Fork Behavior Updates)
 
 | Class / member | Earlier behavior | Now |
 |---|---|---|
 | `MeshLocalParam` (`UVModes.ExponentialMap_UpwindAvg`, #1841) | Each frozen neighbour was weighted `1 / (d² + MathUtil.ZeroTolerancef)`: the absolute `1e-8` made the UVs depend on the unit of the mesh (1.4e-3 off at scale 1e-3) | Weight `1 / d²` (the neighbour's UV where `d²` is 0 or below the float range); `2^k` scale-invariant bit for bit. The output moves slightly at every scale (about 1e-8 relative at edge lengths of 1, more for shorter edges): owner-accepted default change, no opt-in |
+| `MeshTetrahedralization.BoundaryFollowsSize` (opt-in, #2258, #2348) | Ignored `CurvatureSizingFactor` on the boundary wrap and floored custom `MinSizeFactor` at `a0 / 4` | Follows `CurvatureSizingFactor` on the boundary (`box`: 3894 → 6058 tets) and uses `SizeAlphaFloor` for `MinSizeFactor != 0.25` (`box`: 16672 → 16648 tets); defaults and unchanged paths stay bit-identical |
 
 ---
 
