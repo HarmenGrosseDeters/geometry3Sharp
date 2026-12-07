@@ -452,8 +452,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Triangulation2Status.Success, res.Status);
             AssertMeshValid(res.Mesh);
             foreach (var v in res.Mesh.Vertices) {
-                Assert.Equal(Math.Round(v.x, 2), v.x, 12);
-                Assert.Equal(Math.Round(v.y, 2), v.y, 12);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(v.x, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(v.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(v.y, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(v.y));
             }
         }
 

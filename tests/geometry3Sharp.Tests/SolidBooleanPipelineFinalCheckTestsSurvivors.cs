@@ -151,7 +151,10 @@ namespace geometry3Sharp.Tests
             SolidBooleanReport r = Run(byLength);
             Assert.Equal(SolidBooleanStopReason.TargetReached, r.StopReason);
             Assert.Equal(0, r.TargetTriangles);
-            Assert.Equal(226, r.ResultTriangles);
+            // (240, re-pinned from 226 for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9: the boolean gives the same 2682
+            // triangles in another order, and the reduction, whose result ResultTriangles counts, depends on the order; both results are
+            // clean, closed and manifold)
+            Assert.Equal(240, r.ResultTriangles);
             Assert.Equal("criterion reached", r.StopDetail);
 
             var byError = new SolidBooleanPipeline(TwoSpheres(), U) { MaxQuadricError = 1e-6 };
@@ -198,14 +201,16 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MaxDeviationTwoSided_IsPassedToTheReducer()
         {
-            // two-sided: the reduction stops at 694 triangles, one-sided at 684 (another bound on the deviation)
+            // two-sided: the reduction stops at 692 triangles, one-sided at 684 (another bound on the deviation). (692 re-pinned from 694 for V2
+            // of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9: the boolean's simplification gives the same triangles in another
+            // order, and the reduction depends on the order)
             SolidBooleanReport two = Run(new SolidBooleanPipeline(TwoSpheres(), U) { TargetFraction = 0.1, MaxDeviation = 0.01, MaxDeviationTwoSided = true });
             SolidBooleanReport one = Run(new SolidBooleanPipeline(TwoSpheres(), U) { TargetFraction = 0.1, MaxDeviation = 0.01, MaxDeviationTwoSided = false });
-            Assert.Equal(694, two.ResultTriangles);
+            Assert.Equal(692, two.ResultTriangles);
             Assert.Equal(684, one.ResultTriangles);
             Assert.Equal(SolidBooleanStopReason.DeviationBound, two.StopReason);
-            Assert.Equal(1030, two.BlockedByDeviation);
-            Assert.Equal(1013, one.BlockedByDeviation);
+            Assert.Equal(1028, two.BlockedByDeviation);     // (1028 and 1016: re-pinned from 1030 and 1013 with 692, the same reason)
+            Assert.Equal(1016, one.BlockedByDeviation);
         }
 
         [Fact]

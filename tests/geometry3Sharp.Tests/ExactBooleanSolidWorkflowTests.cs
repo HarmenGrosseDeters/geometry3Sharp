@@ -266,7 +266,8 @@ namespace geometry3Sharp.Tests
         public void E_OpenResultOfASolid_IsSolidifiedClosedAndClose()
         {
             DMesh3 open = OpenResult(OpenDifferenceInputs()[0], OpenDifferenceInputs()[1]);
-            var repair = new MeshRobustRepair(new DMesh3(open));
+            // (SolidifyResolution 32 instead of default 128: same open-boolean -> solidify fallback path and > 0.95 IoU, #1928)
+            var repair = new MeshRobustRepair(new DMesh3(open)) { SolidifyResolution = 32 };
             Assert.True(repair.Apply());
             // the repair result of an open input is unclean (self-intersections): its volume differs from the input's solid, so
             // the fallbacks start from the input; the solidify gives the result

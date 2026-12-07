@@ -28,8 +28,14 @@ namespace geometry3Sharp.Tests
             Assert.Empty(d.AttemptFailures);
         }
 
-        // a small design for the seam tests below (a wavy 20-gon near the origin, 1 s a Compute)
-        static TerrainSlopeDesign Small() => TerrainSlopeBandRepairTests.WavyOnWaves(new Vector3d(0, 0, -340), n: 20, r: 50, amp: 10);
+        // a small design for the seam tests below (an 8-gon on a coarse wave terrain: h = 20 m and Tolerance = 0.017 m — one third
+        // of the 60 m / 0.05 m design — so margins 1e-6, 8e-6, 6.4e-5 run and 5.12e-4 still hits "does not fit into Tolerance", #1928)
+        static TerrainSlopeDesign Small()
+        {
+            var d = TerrainSlopeBandRepairTests.WavyOnWaves(new Vector3d(0, 0, -340), n: 8, r: 50, h: 20, amp: 2, sp: 40);
+            d.Tolerance = 0.017;
+            return d;
+        }
 
         static T WithComposeThrows<T>(Func<bool> throws, Func<T> f)
         {

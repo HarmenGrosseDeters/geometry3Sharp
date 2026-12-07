@@ -966,17 +966,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.0, f.OuterVolumeIoU);
         }
 
-        // the stalled reference and its identity result: computed once in the class fixture (outside the time of the rows)
+        // the stalled reference and the invariance baseline: computed once in the class fixture (outside the time of the rows, #1928)
         public sealed class StalledFixture
         {
             public readonly DMesh3 Reference, Box;
             public readonly MeshFidelityMetrics Identity;
+            public readonly DMesh3 InvarianceReference, InvarianceMesh;
+            public readonly MeshFidelityMetrics InvarianceIdentity;
             public StalledFixture()
             {
                 Reference = StalledReference(60, out Box);
                 Identity = new MeshFidelityMetrics(Reference, Box) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
                 Assert.True(Identity.Compute());
                 Assert.False(Identity.OuterFacesConverged);
+                Pair(out InvarianceReference, out InvarianceMesh);
+                InvarianceIdentity = new MeshFidelityMetrics(InvarianceReference, InvarianceMesh) { SurfaceSamples = 20000, EdgeSamples = 5000 };
+                Assert.True(InvarianceIdentity.Compute());
+                Assert.True(InvarianceIdentity.NormalsMeshToReference.ReversedFraction > 0.01);
+                Assert.InRange(InvarianceIdentity.OuterShare, 0.5, 0.95);
+                Assert.InRange(InvarianceIdentity.OuterEdgeShare, 0.5, 0.95);
             }
         }
 
@@ -1246,8 +1254,8 @@ namespace geometry3Sharp.Tests
             Pair(out reference, out mesh);
             int total = 0;
             // (fewer samples than the defaults: the cancel points are at the stage boundaries, the same with any positive count, and the
-            // test computes once per point; with the defaults it took 3.6 s alone, #1928)
-            const int surface = 2000, edge = 500, volume = 2000;
+            // test computes once per point; #1928)
+            const int surface = 500, edge = 200, volume = 500;
             var counting = new MeshFidelityMetrics(reference, mesh) { SurfaceSamples = surface, EdgeSamples = edge, VolumeSamples = volume, CancelF = () => { total++; return false; } };
             Assert.True(counting.Compute());
             Assert.True(total >= 4);
@@ -1323,22 +1331,12 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(mesh, s2);
         }
 
-        static readonly Lazy<(DMesh3 Reference, DMesh3 Mesh, MeshFidelityMetrics Metrics)> invarianceBaseline =
-            new Lazy<(DMesh3, DMesh3, MeshFidelityMetrics)>(() => {
-                Pair(out DMesh3 reference, out DMesh3 mesh);
-                var metrics = new MeshFidelityMetrics(reference, mesh) { SurfaceSamples = 20000, EdgeSamples = 5000 };
-                Assert.True(metrics.Compute());
-                Assert.True(metrics.NormalsMeshToReference.ReversedFraction > 0.01);
-                Assert.InRange(metrics.OuterShare, 0.5, 0.95);
-                Assert.InRange(metrics.OuterEdgeShare, 0.5, 0.95);
-                return (reference, mesh, metrics);
-            });
-
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void Invariance_SimilarityAll(string name)
         {
-            var (reference, mesh, baseF) = invarianceBaseline.Value;
+            DMesh3 reference = stalled.InvarianceReference, mesh = stalled.InvarianceMesh;
+            MeshFidelityMetrics baseF = stalled.InvarianceIdentity;
             List<double> expected = Values(baseF);
             Similarity s = Similarity.ByName(name);
             var f = new MeshFidelityMetrics(Invariance.Transformed(reference, s), Invariance.Transformed(mesh, s)) { SurfaceSamples = 20000, EdgeSamples = 5000 };

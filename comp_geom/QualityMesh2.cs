@@ -99,11 +99,14 @@ namespace g3
 
 
         /// <summary>
-        /// Optional decimal output grid precision (spec O12, F-65): when set to <c>d</c> in <c>0..15</c>, snaps the input and
-        /// every constructed or Steiner vertex onto the decimal grid of spacing <c>10^-d</c> with exact decimal centres
-        /// <c>k / 10^d</c> (bit-identical to <see cref="Math.Round(double, int)"/> to <c>d</c> places, so post-export decimal
-        /// rounding changes no coordinate and flips no triangle). Inherits the snap-grid index limit (<c>|coord| * 10^d &lt; 2^40</c>);
-        /// setting a non-zero <see cref="SnapTolerance"/> that disagrees with <c>10^-d</c> throws <see cref="ArgumentException"/>.
+        /// Optional decimal output grid precision (spec O12, F-65): when set to <c>d</c> in <c>0..15</c>, every output vertex
+        /// (input, constructed, and Steiner) is an exact decimal grid centre <c>k / 10^d</c>. Rounding an output vertex to
+        /// <c>d</c> places with a correctly rounded decimal rounding (and with <see cref="Math.Round(double, int)"/> on .NET 10
+        /// and .NET 11 within <c>|coord| * 10^d &lt; 2^40</c>) returns it unchanged, so post-export decimal rounding changes no
+        /// coordinate and flips no triangle. Each input coordinate snaps to a neighbouring grid centre (the cell of the binary64
+        /// spacing <c>fl(10^-d)</c>), which can differ from decimal rounding of the input by one unit of <c>10^-d</c> near a
+        /// midpoint. Inherits the snap-grid index limit (<c>|coord| * 10^d &lt; 2^40</c>); setting a non-zero
+        /// <see cref="SnapTolerance"/> that disagrees with <c>10^-d</c> throws <see cref="ArgumentException"/>.
         /// <c>null</c> (default): disabled (uses <see cref="SnapTolerance"/>).
         /// </summary>
         public int? OutputDecimalPlaces;

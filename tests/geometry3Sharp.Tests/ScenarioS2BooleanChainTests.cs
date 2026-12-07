@@ -91,6 +91,8 @@ namespace geometry3Sharp.Tests
                     var b = new ExactMeshBoolean(cur, tool, op);
                     Assert.True(b.Compute(), $"{s.Name} {name}: {b.Status} {b.Error}");
                     Assert.True(b.RoundingClean, $"{s.Name} {name}: rounding not clean");
+                    // (V2 of lever S2: every hole of the simplification is triangulated by kernel ears, PLANAR_SIMPLIFY_REGIONS.md section 9)
+                    Assert.True(b.SimplifyKernelFallbacks == 0, $"{s.Name} {name}: {b.SimplifyKernelFallbacks} ear clipping fallbacks");
                     res = b.Result;
                 } else {
                     var p = new SolidBooleanPipeline(cur, tool, op);

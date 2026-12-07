@@ -1286,8 +1286,9 @@ namespace g3
     /// The pixel grid of a snap tolerance (D14, O12): pixels of width w centred on the points k w, half-open (closed left and bottom),
     /// anchored at the origin. Every decision is exact: the coordinates and w as integers on their common power of two.
     /// When <c>decimalPlaces</c> is in 0..15 (opt-in <c>OutputDecimalPlaces</c>, where 10^d &lt; 2^53 is exact in binary64),
-    /// <see cref="Centre"/> computes k / 10^d instead of k * w so every grid centre is the exact binary64 value of decimal rounding
-    /// to d places (no 1-ULP drift on export), while keeping <c>SnapTolerance</c> power-of-two scale invariant when disabled.
+    /// <see cref="Centre"/> computes k / 10^d instead of k * w so every grid centre is the exact binary64 value of k / 10^d,
+    /// unchanged by correctly rounded decimal rounding to d places (no 1-ULP drift on export), while keeping
+    /// <c>SnapTolerance</c> power-of-two scale invariant when disabled.
     /// </summary>
     internal sealed class SnapGrid
     {
