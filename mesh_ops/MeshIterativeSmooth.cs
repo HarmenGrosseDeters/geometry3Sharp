@@ -68,6 +68,8 @@ namespace g3
                 return false;
 
             int NV = Vertices.Length;
+            if (SmoothedPostions == null || SmoothedPostions.Length < NV)
+                SmoothedPostions = new Vector3d[NV];
 
             double a = MathUtil.Clamp(Alpha, 0, 1);
             double num_rounds = MathUtil.Clamp(Rounds, 0, 10000);
