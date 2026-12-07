@@ -80,6 +80,7 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **`MeshFidelityMetrics`:** Catches defects that Hausdorff distance and raw volume IoU miss—such as reversed normal patches, smoothed-away sharp edges, or lost components. Outer volume IoU compares against the solid bounded by the input's outer faces (ignoring interior faces, nested shells, and double-sided sheets).
 - **`MeshCurvature`:** Handles degenerate triangles, boundaries, and bowtie vertices gracefully (marking affected vertices `Valid == false` rather than producing NaN or infinite values).
 - **`MeshHausdorffDistance`:** Automatically normalizes extreme scales (`< 2^-32` or `>= 2^65`) and far-from-origin coordinates (`> 2^24 * extent`) via exact power-of-two shifts/scales, and splits `MaxSubdivisions` fairly across both directions when `Symmetric = true`.
+- **`MeshHausdorffDistance` trees:** `SpatialA` / `SpatialB` are used only while they belong to the current `MeshA` / `MeshB` and are valid; a stale or foreign tree of the caller is ignored (left in the field) and one is built. Trees built by the class are replaced when their mesh is replaced. Isolated vertices are ignored.
 
 ---
 

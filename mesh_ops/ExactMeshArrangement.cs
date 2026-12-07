@@ -2642,6 +2642,7 @@ namespace g3
             return (round_key(a / m), round_key(b / m), round_key(c / m), round_key(d / m));
         }
 
+        [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
         static double round_key(double x)
         {
             if (double.IsNaN(x) || double.IsInfinity(x))
