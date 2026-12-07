@@ -674,6 +674,14 @@ namespace g3
                 }
             }
 
+            // (#2205: the arrangement point of each global vertex id, for the exact fans of the certification)
+            var globalToExact = new int[origPos.Length];
+            for (int i = 0; i < allTris.Count; ++i) {
+                globalToExact[allTris[i].a] = allExactTris[i].a;
+                globalToExact[allTris[i].b] = allExactTris[i].b;
+                globalToExact[allTris[i].c] = allExactTris[i].c;
+            }
+
             int[] shellBack, shellFront;
             List<CoupledShell> shells = build_unrounded_ground_truth_shells(
                 arr, allExactTris, allTris, allSheets, sheetKeys, out shellBack, out shellFront);
@@ -692,7 +700,7 @@ namespace g3
                 CompDiag = (double[])compDiag.Clone(),
                 AreaDiag = effCompDiag,
                 MergedVerts = new List<int>[origPos.Length],
-                ExactFans = new ExactComplexFans(origPos, allTris.ToArray(), allSheets.ToArray(), sheetKeys),
+                ExactFans = new ExactComplexFans(arr, globalToExact, allTris.ToArray(), allSheets.ToArray(), sheetKeys),
                 Tris = allTris.ToArray(),
                 Sheets = allSheets.ToArray(),
                 Prov = allProv != null ? allProv.ToArray() : null,
@@ -701,6 +709,7 @@ namespace g3
                 ShellFront = shellFront,
                 Shells = shells
             };
+            state.ExactFans.Merged = state.MergedVerts;
             state.RebuildAdjacencyAndTree();
 
             List<int> degenTris;

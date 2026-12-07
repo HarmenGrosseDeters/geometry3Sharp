@@ -262,6 +262,17 @@ namespace geometry3Sharp.Tests
             AssertEveryMaterialClean(p, $"ulp {seed}");
         }
 
+        // the pinch count is written only where pinches the rounding made remain: not on a result that is not clean for another reason (the
+        // #2203 sub-ulp void of the grazing tet, without absorption)
+        [Fact]
+        public void NotCleanWithoutPinches_HasNoPinchCount()
+        {
+            ExactMeshPartition p = ExactMeshPartitionCavityGateTests.Run(ExactMeshPartitionCavityGateTests.GrazingTetScene(1001886), absorb: false, strict: false);
+            Assert.Equal(PartitionStatus.Success, p.Status);
+            Assert.False(p.RoundingClean);
+            Assert.False(p.Counts.ContainsKey("partition_rounding_pinches"));
+        }
+
         // ---- exact pinches are valid output
 
         static DMesh3 Box(Vector3d min, Vector3d max)
