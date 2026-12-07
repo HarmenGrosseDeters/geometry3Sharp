@@ -54,6 +54,8 @@ namespace g3
         public int LargestByCount
         {
             get {
+                if (Components.Count == 0)
+                    return -1;
                 int largest_i = 0;
                 int largest_count = Components[largest_i].Indices.Length;
                 for ( int i = 1; i < Components.Count; ++i ) {
@@ -142,7 +144,7 @@ namespace g3
             IEnumerable<int> range = (FilterSet != null) ? FilterSet : activeRange;
             foreach ( int i in range ) { 
             //for ( int i = 0; i < NT; ++i ) { 
-                if (active[i] == 255)
+                if (i < 0 || i >= NT || active[i] == 255)
                     continue;
 
                 int seed_t = i;

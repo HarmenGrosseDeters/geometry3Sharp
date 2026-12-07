@@ -14,6 +14,7 @@ namespace gs
 
 		Vector3d Origin;
 		double CellSize;
+		bool single_cell;
 
 		public PointSetHashtable(IPointSet points)
 		{
@@ -30,9 +31,20 @@ namespace gs
 		public void Build(double cellSize, Vector3d origin) {
 			Origin = origin;
 			CellSize = cellSize;
+			single_cell = (cellSize == 0);
 			indexF = new ShiftGridIndexer3(Origin, CellSize);
 
 			Grid = new DSparseGrid3<PointList>(new PointList());
+
+			if (single_cell) {
+				PointList cell = null;
+				foreach (int vid in Points.VertexIndices()) {
+					if (cell == null)
+						cell = Grid.Get(Vector3i.Zero);
+					cell.Add(vid);
+				}
+				return;
+			}
 
 			foreach ( int vid in Points.VertexIndices() ) {
 				Vector3d v = Points.GetVertex(vid);
@@ -46,6 +58,23 @@ namespace gs
 
 		public bool FindInBall(Vector3d pt, double r, int[] buffer, out int buffer_count ) {
 			buffer_count = 0;
+
+			if (single_cell) {
+				if (r < 0)
+					return true;
+				double singleR2 = r * r;
+				PointList cell = Grid.Get(Vector3i.Zero, false);
+				if (cell != null) {
+					foreach (int vid in cell) {
+						if (pt.DistanceSquared(Points.GetVertex(vid)) < singleR2) {
+							if (buffer_count == buffer.Length)
+								return false;
+							buffer[buffer_count++] = vid;
+						}
+					}
+				}
+				return true;
+			}
 
             double halfCell = CellSize * 0.5;
 			Vector3i idx = indexF.ToGrid(pt);

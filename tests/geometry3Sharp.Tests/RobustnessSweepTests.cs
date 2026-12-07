@@ -345,16 +345,6 @@ namespace geometry3Sharp.Tests
             { "Polygon2dBoxTree|audit: one-vertex polygon", "R60" },
             { "CurveUtils2.SplitToTargetLength|audit: empty polygon", "R62" },
             { "CurveUtils2.LaplacianSmooth|audit: empty open list", "R62" },
-            { "DGraph2Util.PathLength|audit: empty path", "R64" },
-            { "DCurve3BoxTree.NearestPoint|audit: one-vertex curve", "R64" },
-            { "EdgeSpan.FromVertices|audit: empty list", "R64" },
-            { "EdgeSpan.FromEdges|audit: empty list", "R64" },
-            { "EdgeSpan.IsInternalSpan|audit: vertices without an edge", "R64" },
-            { "MeshConnectedComponents.FindConnectedT|audit: FilterSet with an invalid id", "R64" },
-            { "MeshConnectedComponents.LargestByCount|audit: empty mesh", "R64" },
-            { "ArcLengthSoftTranslation|audit: empty curve", "R64" },
-            { "MeshDecomposition.BuildLinear|audit: MaxComponentSize 2", "R64" },
-            { "PointSetHashtable.FindInBall|audit: coincident points", "R64" },
         };
 
         static readonly object ReportLock = new object();

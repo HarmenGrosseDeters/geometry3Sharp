@@ -58,6 +58,9 @@ namespace g3
 
         public void BuildLinear()
         {
+            if (MaxComponentSize < 3)
+                throw new ArgumentException("MeshDecomposition.BuildLinear: MaxComponentSize must be at least 3");
+
             int NV = mesh.MaxVertexID;
 
             if (TrackVertexMapping) {
