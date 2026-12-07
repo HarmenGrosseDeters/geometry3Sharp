@@ -15,6 +15,8 @@ namespace g3
         // the self-join's pair loop timed again in the same process (warm): 0 as it is, 1 skips the pairs in one certified patch, 2 the pairs that share a
         // corner (P1, optimistic: as if they cost nothing), 3 both, 4 every pair (the traversal alone)
         internal long[] ProbeModeMs = new long[5];
+        // the default path only: leaf pairs that E1 (same certified plane) already skips
+        internal long ProbeDefE1;
         // the cone: every normal within this cosine of the seed's normal (about 70 degrees)
         internal static double ProbeConeCos = 0.35;
         // the largest patch grown (bounds the probe's time; the pairs across patch borders are lost to the certificate)

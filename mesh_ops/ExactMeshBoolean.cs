@@ -1170,7 +1170,7 @@ namespace g3
             Counts["probe_sj_tris"] = arr.ProbeTris; Counts["probe_sj_certified_tris"] = arr.ProbeCertifiedTris; Counts["probe_sj_cone_tris"] = arr.ProbeConeTris;
             Counts["probe_sj_patches_tried"] = arr.ProbePatches; Counts["probe_sj_patches_certified"] = arr.ProbeCertifiedPatches;
             Counts["probe_sj_patch_ms"] = arr.ProbePatchMs; Counts["probe_sj_selfjoin_ms"] = arr.ProbeSelfJoinMs;
-            for (int pm = 0; pm <= 4; ++pm) Counts["probe_sj_mode" + pm + "_ms"] = arr.ProbeModeMs[pm];
+            for (int pm = 0; pm <= 4; ++pm) Counts["probe_sj_mode" + pm + "_ms"] = arr.ProbeModeMs[pm]; Counts["probe_sj_e1"] = arr.ProbeDefE1; Counts["probe_sj_used_linear"] = arr.UsedLinearCoplanarPairs ? 1 : 0;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
             Counts["intersecting_pairs"] = arr.IntersectingPairs;

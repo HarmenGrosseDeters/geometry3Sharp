@@ -1849,6 +1849,15 @@ namespace g3
                     continue;
                 }
                 if (SelfJoin) {
+                    // PROBE (#2311): the default path's self-join, timed; its leaf pairs classified and re-timed per skip mode
+                    var pw = System.Diagnostics.Stopwatch.StartNew();
+                    probe_patches(MeshTriangles[m], out int[] pc, out int[] _);
+                    var patchOf = new Dictionary<int, int>(MeshTriangles[m].Count);
+                    for (int k = 0; k < MeshTriangles[m].Count; ++k)
+                        patchOf[MeshTriangles[m][k]] = pc[k];
+                    ProbePatchMs += pw.ElapsedMilliseconds;
+                    ProbeTris += MeshTriangles[m].Count;
+                    pw.Restart();
                     List<Index2i> tasks = proxyTrees[m].SelfPairTasks(SelfJoinTasks);
                     for (int t = 0; t < tasks.Count; ++t) {
                         selfBoxPairs.Clear();
@@ -1858,6 +1867,40 @@ namespace g3
                             int la = bp.a < bp.b ? bp.a : bp.b;
                             int lb = bp.a < bp.b ? bp.b : bp.a;
                             handle_pair(m, leaf_of(m, la), m, leaf_of(m, lb));
+                        }
+                    }
+                    ProbeSelfJoinMs += pw.ElapsedMilliseconds;
+                    for (int mode = 0; mode <= 4; ++mode) {
+                        pw.Restart();
+                        long cBox = 0, cE1 = 0, cSh = 0, cShP = 0, cNs = 0, cNsP = 0, keep = 0;
+                        for (int t = 0; t < tasks.Count; ++t) {
+                            selfBoxPairs.Clear();
+                            proxyTrees[m].SelfPairs(tasks[t], selfBoxPairs);
+                            for (int i = 0; i < selfBoxPairs.Count; ++i) {
+                                Index2i bp = selfBoxPairs[i];
+                                int idA = leaf_of(m, Math.Min(bp.a, bp.b)), idB = leaf_of(m, Math.Max(bp.a, bp.b));
+                                if (mode == 4 || idA < 0 || idB < 0)
+                                    continue;
+                                if (triDegenerate[idA] || Culled[idA] || triDegenerate[idB] || Culled[idB])
+                                    continue;
+                                cBox++;
+                                int pa = triPlane[idA], pb = triPlane[idB];
+                                if (pa >= 0 && pa == pb && triCertified[idA]) { cE1++; continue; }
+                                Index3i ca = Triangles[idA].Corners, cb = Triangles[idB].Corners;
+                                bool shared = ca.a == cb.a || ca.a == cb.b || ca.a == cb.c || ca.b == cb.a || ca.b == cb.b || ca.b == cb.c
+                                    || ca.c == cb.a || ca.c == cb.b || ca.c == cb.c;
+                                bool inP = patchOf.TryGetValue(idA, out int qa) && qa >= 0 && patchOf.TryGetValue(idB, out int qb) && qa == qb;
+                                if (shared) { cSh++; if (inP) cShP++; } else { cNs++; if (inP) cNsP++; }
+                                if (((mode & 1) != 0 && inP) || ((mode & 2) != 0 && shared))
+                                    continue;
+                                if (touch_only(Triangles[idA], Triangles[idB]) == false)
+                                    keep++;
+                            }
+                        }
+                        ProbeModeMs[mode] += pw.ElapsedMilliseconds;
+                        if (mode == 0) {
+                            ProbeBoxPairs += cBox; ProbeDefE1 += cE1; ProbeShared += cSh; ProbeSharedInPatch += cShP;
+                            ProbeNonShared += cNs; ProbeNonSharedInPatch += cNsP; ProbeOut += keep;
                         }
                     }
                 } else {
