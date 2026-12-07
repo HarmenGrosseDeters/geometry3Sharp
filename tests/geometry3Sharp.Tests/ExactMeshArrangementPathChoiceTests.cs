@@ -97,7 +97,7 @@ namespace geometry3Sharp.Tests
             var ring = new int[n];
             for (int i = 0; i < n; ++i) {
                 double a = 2 * Math.PI * i / n;
-                ring[i] = cone.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), 0));
+                ring[i] = cone.AppendVertex(new Vector3d(PortableMath.Cos(a), PortableMath.Sin(a), 0));
             }
             for (int i = 0; i < n; ++i) {
                 int j = (i + 1) % n;

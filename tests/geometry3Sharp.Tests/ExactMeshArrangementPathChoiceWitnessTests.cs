@@ -24,13 +24,15 @@ namespace geometry3Sharp.Tests
             // 2.5 s legacy, 1.5 s certified)
             Assert.True(arr.UsedLinearCoplanarPairs);
             Assert.True(arr.Stage5EntriesCertified >= 1, $"{arr.Stage5EntriesCertified} entries certified");
-            // the arrangement of the legacy pair path (LinearCoplanarPairs = false, master c6abb1b48), pinned: computing it here would take
-            // the test past its time
-            Assert.Equal("68842D6F20BA84B4BA82D90C010FBC89242C94E6AD94CAEE02F11D431B7CA74A", PathChoiceCases.ArrangementHash(arr));
+            // the arrangement of the legacy pair path (LinearCoplanarPairs = false), pinned: computing it here would take the test past its
+            // time. (The inputs use PortableMath's correctly rounded sine and cosine: with Math.Sin / Math.Cos the platforms' libm built other
+            // inputs, and windows-net10 and net48 pinned other hashes, #2300)
+            Assert.Equal("B5F03927D07058FC6CC91FD90F85C90734E14B5E5AA0B6ACEC8751D5538567E2", PathChoiceCases.ArrangementHash(arr));
         }
     }
 
-    /// <summary> procedural inputs and hashes of the path choice tests (ExactMeshArrangementPathChoice*Tests) </summary>
+    /// <summary> procedural inputs and hashes of the path choice tests (ExactMeshArrangementPathChoice*Tests); the trigonometry is PortableMath's
+    /// (correctly rounded), so the inputs are the same on every platform </summary>
     internal static class PathChoiceCases
     {
         // a closed blob: normalized-cube sphere with smooth lobes (no two faces coplanar), rotated generically
@@ -39,10 +41,10 @@ namespace geometry3Sharp.Tests
             DMesh3 m = new Sphere3Generator_NormalizedCube() { EdgeVertices = edgeVertices, Radius = 1 }.Generate().MakeDMesh();
             foreach (int v in m.VertexIndices()) {
                 Vector3d p = m.GetVertex(v).Normalized;
-                double s = 1 + 0.3 * Math.Sin(4 * p.x + 0.3) * Math.Sin(7 * p.y + 0.7) * Math.Sin(5 * p.z + 1.1);
+                double s = 1 + 0.3 * PortableMath.Sin(4 * p.x + 0.3) * PortableMath.Sin(7 * p.y + 0.7) * PortableMath.Sin(5 * p.z + 1.1);
                 m.SetVertex(v, p * (radius * s));
             }
-            MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(new Vector3d(0.3, 0.5, 0.8).Normalized, angleDeg));
+            MeshTransforms.Rotate(m, Vector3d.Zero, PortableMath.AxisAngleD(new Vector3d(0.3, 0.5, 0.8).Normalized, angleDeg));
             MeshTransforms.Translate(m, centre);
             return m;
         }
@@ -70,8 +72,8 @@ namespace geometry3Sharp.Tests
             var hi = new int[n];
             for (int i = 0; i < n; ++i) {
                 double a = 2 * Math.PI * i / n;
-                lo[i] = m.AppendVertex(new Vector3d(50 * Math.Cos(a), 50 * Math.Sin(a), 0));
-                hi[i] = m.AppendVertex(new Vector3d(50 * Math.Cos(a), 50 * Math.Sin(a), 10));
+                lo[i] = m.AppendVertex(new Vector3d(50 * PortableMath.Cos(a), 50 * PortableMath.Sin(a), 0));
+                hi[i] = m.AppendVertex(new Vector3d(50 * PortableMath.Cos(a), 50 * PortableMath.Sin(a), 10));
             }
             for (int i = 0; i < n; ++i) {
                 int j = (i + 1) % n;
@@ -112,7 +114,7 @@ namespace geometry3Sharp.Tests
             var ring = new int[n];
             for (int i = 0; i < n; ++i) {
                 double a = 2 * Math.PI * i / n;
-                ring[i] = m.AppendVertex(new Vector3d(cx + r * Math.Cos(a), cy + r * Math.Sin(a), z));
+                ring[i] = m.AppendVertex(new Vector3d(cx + r * PortableMath.Cos(a), cy + r * PortableMath.Sin(a), z));
             }
             for (int i = 0; i < n; ++i)
                 m.AppendTriangle(c, ring[i], ring[(i + 1) % n]);
