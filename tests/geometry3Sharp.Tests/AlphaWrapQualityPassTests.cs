@@ -13,8 +13,32 @@ namespace geometry3Sharp.Tests
     /// AlphaWrapQualityPass): fewer slivers, every changed triangle within the tolerance of the unsimplified wrap,
     /// no self-intersections, the topology kept; deterministic and scale invariant.
     /// </summary>
-    public class AlphaWrapQualityPassTests
+    public class AlphaWrapQualityPassTests : IClassFixture<AlphaWrapQualityPassTests.InvarianceFixture>
     {
+        static readonly Action<AlphaWrapQualityPass> CollapsesAndSplitsConfig =
+            p => { p.EnableFlips = false; p.WorstFirst = p.FollowReference = true; p.SplitCapsAboveDegrees = 160; p.PinCreaseVerticesDegrees = 20; p.EnableCollapses = true; };
+
+        // untransformed baselines of the three Similarity.All() theories, computed once in the class fixture (#1928)
+        public sealed class InvarianceFixture
+        {
+            public readonly (DMesh3 Mesh, double P01) Plain, CollapsesAndSplits, DefaultSettings;
+            public InvarianceFixture()
+            {
+                Plain = ComputeBase(null);
+                CollapsesAndSplits = ComputeBase(CollapsesAndSplitsConfig);
+                DefaultSettings = ComputeBase(MeshRobustRepair.DefaultWrapQuality);
+            }
+            static (DMesh3, double) ComputeBase(Action<AlphaWrapQualityPass> cfg)
+            {
+                BoxWrap(DefaultBox, out DMesh3 wrap, out DMesh3 simp, out double tol);
+                DMesh3 q0 = MeshRobustRepair.ImproveWrapQuality(simp, wrap, tol, true, () => false, cfg);
+                Assert.NotNull(q0);
+                return (q0, P01(q0));
+            }
+        }
+
+        readonly InvarianceFixture inv;
+        public AlphaWrapQualityPassTests(InvarianceFixture inv) { this.inv = inv; }
         // an alpha wrap of a box (flat faces: the simplification leaves slivers) and its simplification
         static void BoxWrap(Box3d b, out DMesh3 wrap, out DMesh3 simplified, out double tol)
         {
@@ -711,22 +735,25 @@ namespace geometry3Sharp.Tests
             Assert.True(run(180, 30, false).Collapses < run(180, 180, false).Collapses);
         }
 
-        [Fact]
-        public void InvariantUnderSimilarities()
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void InvariantUnderSimilarities(string name)
         {
-            Invariant(null);
+            Invariant(name, null, inv.Plain);
         }
 
-        [Fact]
-        public void InvariantUnderSimilarities_WithCollapsesAndSplits()
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void InvariantUnderSimilarities_WithCollapsesAndSplits(string name)
         {
-            Invariant((p) => { p.EnableFlips = false; p.WorstFirst = p.FollowReference = true; p.SplitCapsAboveDegrees = 160; p.PinCreaseVerticesDegrees = 20; p.EnableCollapses = true; });
+            Invariant(name, CollapsesAndSplitsConfig, inv.CollapsesAndSplits);
         }
 
-        [Fact]
-        public void InvariantUnderSimilarities_DefaultSettings()
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void InvariantUnderSimilarities_DefaultSettings(string name)
         {
-            Invariant(MeshRobustRepair.DefaultWrapQuality);
+            Invariant(name, MeshRobustRepair.DefaultWrapQuality, inv.DefaultSettings);
         }
 
         [Fact]
@@ -820,28 +847,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, pass.SkippedRejections);
         }
 
-        static void Invariant(Action<AlphaWrapQualityPass> cfg)
+        static void Invariant(string name, Action<AlphaWrapQualityPass> cfg, (DMesh3 Mesh, double P01) baseline)
         {
             DMesh3 wrap, simp; double tol;
             BoxWrap(DefaultBox, out wrap, out simp, out tol);
-            DMesh3 q0 = MeshRobustRepair.ImproveWrapQuality(simp, wrap, tol, true, () => false, cfg);
-            Assert.NotNull(q0);
-            double p0 = P01(q0);
-            foreach (Similarity s in Similarity.All()) {
-                DMesh3 w = new DMesh3(wrap), m = new DMesh3(simp);
-                MeshTransforms.PerVertexTransform(w, s.Apply);
-                MeshTransforms.PerVertexTransform(m, s.Apply);
-                DMesh3 q = MeshRobustRepair.ImproveWrapQuality(m, w, s.ApplyLength(tol), true, () => false, cfg);
-                Assert.True(q != null, s.Name);
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(q, true));
-                if (s.IsExact) {
-                    // the same operations: the same mesh, scaled
-                    Assert.Equal(q0.TriangleCount, q.TriangleCount);
-                    Assert.True(q0.VertexIndices().All(v => q.GetVertex(v) == s.Apply(q0.GetVertex(v))), s.Name);
-                    Assert.True(q0.TriangleIndices().All(t => q.GetTriangle(t) == q0.GetTriangle(t)), s.Name);
-                } else {
-                    Assert.True(Math.Abs(P01(q) - p0) < 3, $"{s.Name}: 1 %-worst min angle {P01(q)} vs {p0}");
-                }
+            DMesh3 q0 = baseline.Mesh;
+            double p0 = baseline.P01;
+            Similarity s = Similarity.ByName(name);
+            DMesh3 w = new DMesh3(wrap), m = new DMesh3(simp);
+            MeshTransforms.PerVertexTransform(w, s.Apply);
+            MeshTransforms.PerVertexTransform(m, s.Apply);
+            DMesh3 q = MeshRobustRepair.ImproveWrapQuality(m, w, s.ApplyLength(tol), true, () => false, cfg);
+            Assert.True(q != null, s.Name);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(q, true));
+            if (s.IsExact) {
+                // the same operations: the same mesh, scaled
+                Assert.Equal(q0.TriangleCount, q.TriangleCount);
+                Assert.True(q0.VertexIndices().All(v => q.GetVertex(v) == s.Apply(q0.GetVertex(v))), s.Name);
+                Assert.True(q0.TriangleIndices().All(t => q.GetTriangle(t) == q0.GetTriangle(t)), s.Name);
+            } else {
+                Assert.True(Math.Abs(P01(q) - p0) < 3, $"{s.Name}: 1 %-worst min angle {P01(q)} vs {p0}");
             }
         }
 
