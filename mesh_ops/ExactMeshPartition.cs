@@ -128,6 +128,9 @@ namespace g3
         /// <summary>Internal setting matching <see cref="ExactMeshBoolean.ArrangementLinearCoplanarPairs"/>.</summary>
         internal bool ArrangementLinearCoplanarPairs { get; set; } = true;
 
+        /// <summary>Internal setting matching <see cref="ExactMeshBoolean.ArrangementLinearProxyCostRatio"/>.</summary>
+        internal int ArrangementLinearProxyCostRatio { get; set; } = ExactMeshArrangement.DefaultLinearProxyCostRatio;
+
         /// <summary>
         /// When true (default), applies Sheet-Decomposed Coupled Rounding (Policy R2) to eliminate rounding degeneracies and crossings.
         /// Stage 1 (<see cref="MeshRoundingRepair"/>) supports coordinates in <c>[2^-200, 2^200]</c>; outside this range Stage 1
@@ -561,6 +564,7 @@ namespace g3
                 MaxPieces = MaxPieces,
                 RegionClipping = RegionClipping,
                 ArrangementLinearCoplanarPairs = ArrangementLinearCoplanarPairs,
+                ArrangementLinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 RetainClassification = true,
                 SkipMeshOutput = true,
                 RecordCertificate = true,

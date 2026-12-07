@@ -263,3 +263,47 @@ Commands:
 
 
 
+
+## Measured Results — `#2293` (B2 lever 1: the pair path chosen per plane before Step 2)
+
+Environment: Linux x64, 4 cores, .NET 10.0 (`Release`). Master `c6abb1b48` against the branch, in alternating processes, two
+rounds each (both values shown). The `stage5 ms` column is the default path: on the branch, the path choice
+(`S + 300 kmin >= 100 N`; [design](../../docs/design/COPLANAR_REGION_CLIPPING.md), follow-up `#2293`). Every 256-bit hash is
+equal on master and the branch, and to legacy.
+
+```bash
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --rings 61,121,241,481 --grid 4,16 --reps 3
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --spheres-only --reps 5
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --grid-only --grid 4,16 --reps 5
+```
+
+| case | linear (master -> branch) | stage5 ms master | stage5 ms branch | sha256 |
+| --- | --- | --- | --- | --- |
+| Case S ring 61 | yes -> yes | 60, 56 | 59, 55 | 77BF5C99573E |
+| Case S ring 241 | yes -> yes | 170, 138 | 135, 160 | 283352E8DD8F |
+| Case S ring 481 | yes -> yes | 219, 217 | 215, 221 | CC1C01BF3502 |
+| Case R ring 61 | yes -> yes | 17, 12 | 10, 8 | 4BD0FD7327D3 |
+| Case R ring 481 | yes -> yes | 111, 101 | 84, 81 | 8BA3094ADC3C |
+| crossing spheres n = 120 (339,864 tris) | no -> no | 533, 482 | 448, 464 | 5ABE71657CFC |
+| K x K grid, K = 4 (17 meshes) | yes -> no | 39, 43 | 17, 17 | 7D182BF26820 |
+| K x K grid, K = 16 (257 meshes) | yes -> no | 278, 290 | 155, 177 | 6A2A7061F725 |
+| LongHoleGrid 15 x 15 (225 ops) | 15 of 225 -> 0 | 15,828, 15,853 | 15,503, 15,307 | 787035FB577D |
+
+- The fan caps of Case S / R stay certified: rings below about 90 by the overlap term of the two shifted cylinders, larger
+  rings by their hubs. The touching boxes of the grid overlap only along faces (kmin small) and now take the legacy path, which
+  was 1.7-2x faster there.
+- Crossing spheres: the Stage 5 pairs phase is 63-70 ms vs master's 71-73 ms (no plane passes, the path is left before Step 2).
+
+Crossovers at 4 threads (`ExactMeshArrangement` alone, median of 3 after a warmup, ms; scratch probe on the test cases
+`PathChoiceCases.FanCylinderAndBall` and `PathChoiceCases.PlateWithHub`; hashes equal on every row):
+
+| case | master | branch | path (master -> branch) |
+| --- | ---: | ---: | --- |
+| fan cylinder, hub 64 | 5 | 3 | certified -> legacy |
+| fan cylinder, hub 96 | 6 | 7 | certified -> certified |
+| fan cylinder, hub 256 | 25 | 18 | certified -> certified |
+| fan cylinder, hub 1024 | 117 | 107 | certified -> certified |
+| plate 51k + fan hub 1000 | 250 | 209 | legacy -> legacy (left before Step 2) |
+| plate 51k + fan hub 2000 | 393 | 346 | legacy -> legacy |
+| plate 51k + fan hub 4000 | 1,038 | 793 | legacy (#2282 skip) -> certified |
+| plate 51k + fan hub 8000 | 2,057 | 745 | legacy (#2282 skip) -> certified |

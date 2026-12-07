@@ -1077,3 +1077,45 @@ fresh PR off `master` only after this `#2052` revision is re-checked and merged,
 - **Exact-plane B1 + large non-fan / localized plate skip:** after exact `NormalizedPlaneKey` grouping across all meshes, skips single-mesh (`entries.Count == 1`) non-overlapping small outer faces (`<= 24` tris) and large non-fan plates (`>= 64` tris, `maxDeg * 4 < |tris|`), plus 2-mesh localized overlaps on large non-fan plates (`max >= 64`, `< 25 %` overlap on one side, `kA * kB <= 2 * (|A| + |B|)`). Brings `LongHoleGrid` (`15 × 15 = 225` holes) from `78.9 s` (`×1.84`, `last/first ×5.50`) to `43.9 s` vs legacy `42.2 s` (`×1.04`, `last/first ×3.63 <= 4`) while keeping radial fans (`Case S/R`) and full-overlap shared planes certified.
 - **Lazy Step 4b `CoplanarRegionIndex.TryBuild`:** Step 4a runs Theorem E1 certification only; Step 4b builds 2D region indices only for `(m, p)` entries required by `walkTriPlane`, `walkPlanePlane`, or `planeActive[p]`, reusing `certify_plane_entries_parallel` with deterministic legacy fallback (`pairs.Clear()`, `selfCount = 0`) if `TryBuild` returns `null`.
 
+
+**Follow-up `#2293` (B2 lever 1, 2026-12-07): choosing the pair path per plane, before Step 2.**
+
+On the Thingi reference set (9 pairs, 27 ops) every candidate plane belongs to one mesh and has a mean corner degree below 33,
+yet Steps 2-3 (the flat-edge scan, exact plane keys and entries of every flat component) ran on all meshes before #2282's skip
+rules could decide, and cost more than the whole legacy join: total 81.3 s with the proxy path, 43.0 s with it off.
+
+- **Cost model per plane** (procedural probes on master `66a9f14f`, one thread): the legacy join costs `alpha S + gamma kmin`,
+  the proxy path `beta N`. N is the plane's triangle count (all meshes). S is the sum over its triangles of the degrees of their
+  corners, which equals the sum over its vertices of deg^2 (degrees among all active triangles). kmin is the smaller side of two
+  meshes' overlap on it (the triangles of each in their common box; the largest pair). Bands: alpha 0.08-0.2 us, beta 8-15 us,
+  gamma 20-50 us.
+- **The rule:** put a plane up iff `S + 300 kmin >= K N`, with `K = LinearProxyCostRatio = 100`. `tools/Z3Pilot/stage5_path_choice.py`:
+  unsat that the rule picks a path more than 4x costlier anywhere in the band (3.1x on planes of one mesh); sat that #2282's
+  single-mesh rule does (witness: a plate holding a hub).
+- **Candidates.** Under the rule, a plane with kmin = 0 has mean `t = deg a + deg b + deg c >= K`, so it holds a triangle with
+  `t >= K` (a hub triangle). That triangle is taken as a candidate only if an edge neighbour in its mesh is coplanar (at most
+  three exact `Orient3d`). The wedges around a cone apex are hub triangles on as many planes, each a component of one triangle,
+  and Stage 5 never puts those up. Planes that two meshes share (kmin > 0) are found by a bucket of the approximate plane, from
+  the double corners. A candidate is kept once, by an exact coplanarity test against the earlier ones; more than
+  `LinearProxyMaxCandidatePlanes = 256` candidates fall back to the path before the choice.
+- **Membership (no global Steps 2-3).** For each candidate (representative triangle r), its members are every active triangle t
+  whose three corners are on r's plane: `coplanar_with_ref(r, t)`, three exact `Orient3d` tests. Active excludes degenerate
+  triangles, so t's corners span exactly one plane, and that plane is r's. The members are therefore exactly the triangles whose
+  unoriented `NormalizedPlaneKey` equals r's, the set Step 3 groups for this plane. No triangle of a candidate plane is missed.
+  Cost: O(nT · P) filtered tests, in parallel, for P candidate planes; kmin costs O(sum over planes of (meshes on it - 1) · N).
+- **Why the result does not change.** Steps 2-3 then run on the triangles of the selected planes only. A flat edge joins two
+  coplanar triangles, so a component of the full flat-edge graph lies in one plane, and dropping whole planes leaves the
+  components of the others as they were. A selected plane is in the state of the path before the choice. A plane left out has
+  no component, the state of a plane with small components only, which takes the exact legacy path for all its triangles
+  (10.2 B1, 10.3, 10.5 P1-P2). A choice per component would break this; an earlier version did, and the arrangement hash of
+  `LocalizedSkipBoundaries` changed.
+- **#2282's rules:** the single-mesh and two-mesh skip rules are replaced by the choice (their decision is subsumed; the two-mesh
+  kA / kB box query is kept as the way to count kmin). The isolated-mesh prefilter and the lazy index stay. On a fallback,
+  everything before the choice applies, those rules included.
+- **No plane passes:** the proxy path is left before Step 2 (`PathChoiceEarlyExit`). The cost is that of the path off plus the
+  choice: O(n) degrees, flat-neighbour tests and keys, in parallel. Buckets are filled only from triangles with a flat neighbour
+  (a triangle without one is a component of one triangle). On 340k crossing-sphere triangles the Stage 5 pairs phase is
+  63-70 ms vs master's 71-73 ms ([benchmark](../../benchmarks/Stage5CoplanarBenchmark/README.md)).
+
+Tests: `ExactMeshArrangementPathChoiceTests` and the witness `ExactMeshArrangementPathChoiceWitnessTests`. The witness is a plate of
+51k triangles with a fan of hub 8000 on its plane, one mesh, which #2282 skipped (base API, fails there).
