@@ -82,7 +82,7 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(ValidationStatus.Ok, MeshValidation.IsBoundaryLoop(mesh, singleHi));
 
             // 4. Existing error statuses still returned for valid-length simple loops.
-            var reversed = new EdgeLoop(mesh, bdry.Vertices.Reverse().ToArray(), bdry.Edges.Reverse().ToArray(), false);
+            var reversed = new EdgeLoop(mesh, Enumerable.Reverse(bdry.Vertices).ToArray(), Enumerable.Reverse(bdry.Edges).ToArray(), false);
             Assert.Equal(ValidationStatus.IncorrectLoopOrientation, MeshValidation.IsBoundaryLoop(mesh, reversed));
             Assert.Equal(ValidationStatus.Ok, MeshValidation.IsEdgeLoop(mesh, reversed));
         }
