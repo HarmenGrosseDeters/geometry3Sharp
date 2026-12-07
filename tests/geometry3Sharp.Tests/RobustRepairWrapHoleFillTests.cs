@@ -182,7 +182,8 @@ namespace geometry3Sharp.Tests
 
         static MeshRobustRepair Config(DMesh3 mesh, double relativeAlpha, double fillAlphas, bool guard)
         {
-            return new MeshRobustRepair(mesh) { SolidifyResolution = 80, SimplifyAlphaWrap = false, WrapRelativeAlpha = relativeAlpha, WrapRelativeOffset = 10 * relativeAlpha,
+            // SolidifyResolution = -1 reaches AlphaWrap deliberately (Solidify succeeds on Bowl(8, -0.2) and IssueRepro since #2135, even at resolution 4)
+            return new MeshRobustRepair(mesh) { SolidifyResolution = -1, SimplifyAlphaWrap = false, WrapRelativeAlpha = relativeAlpha, WrapRelativeOffset = 10 * relativeAlpha,
                 WrapFillLoopAlphas = fillAlphas, NoThinShellCheck = guard == false };
         }
 

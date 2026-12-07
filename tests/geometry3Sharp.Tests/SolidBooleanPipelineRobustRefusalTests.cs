@@ -29,19 +29,22 @@ namespace geometry3Sharp.Tests
         // an open bowl that the repair solidifies: a valid repair
         static DMesh3 GoodBowl() { return RobustRepairHollowWrapTests.Bowl(8, 0.1); }
 
-        // the settings of RobustRepairHollowWrapTests (a coarse grid and wrap: a test takes a second, not ten)
+        // the settings of RobustRepairHollowWrapTests (a coarse grid and wrap: a test takes a second, not ten).
+        // CheapWrap skips Stage 1 (SolidifyResolution = -1) so ShellBowl reaches AlphaWrap -> ThinShellWrap deliberately
+        // in every frame (Solidify succeeds on ShellBowl since #2135, even at resolution 4); GoodBowl keeps SolidifyResolution = 80.
         static void Cheap(MeshRobustRepair r) { r.SolidifyResolution = 80; r.SimplifyAlphaWrap = false; r.WrapRelativeAlpha = 50; r.WrapRelativeOffset = 500; }
+        static void CheapWrap(MeshRobustRepair r) { r.SolidifyResolution = -1; r.SimplifyAlphaWrap = false; r.WrapRelativeAlpha = 50; r.WrapRelativeOffset = 500; }
 
-        static SolidBooleanPipeline Pipeline(DMesh3 open, DMesh3 other = null)
+        static SolidBooleanPipeline Pipeline(DMesh3 open, DMesh3 other = null, Action<MeshRobustRepair> setup = null)
         {
             return new SolidBooleanPipeline(open, other ?? Box(new Vector3d(0.2, 0, -0.3), 0.3), U) {
-                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, SkipAutoRepairForTests = true, RobustRepairSetupForTests = Cheap };
+                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, SkipAutoRepairForTests = true, RobustRepairSetupForTests = setup ?? CheapWrap };
         }
 
-        static bool RobustApply(DMesh3 m, out string reason, out bool closed)
+        static bool RobustApply(DMesh3 m, out string reason, out bool closed, Action<MeshRobustRepair> setup = null)
         {
             var r = new MeshRobustRepair(new DMesh3(m));
-            Cheap(r);
+            (setup ?? CheapWrap)(r);
             bool ok = r.Apply();
             reason = r.ResultReason;
             closed = ExactMeshBoolean.IsWindingClosed(r.Mesh) && r.Mesh.TriangleCount > 0;
@@ -127,7 +130,7 @@ namespace geometry3Sharp.Tests
             Cheap(robust);
             Assert.True(robust.Apply());
             Assert.Equal("", robust.ResultReason);
-            SolidBooleanPipeline p = Pipeline(bowl);
+            SolidBooleanPipeline p = Pipeline(bowl, setup: Cheap);
             Assert.True(p.Compute(), p.Error);
             SolidBooleanInputRepair rep = Assert.Single(p.Report.RepairedInputs);
             Assert.Equal("MeshRobustRepair", rep.Method);
@@ -147,10 +150,9 @@ namespace geometry3Sharp.Tests
 
         // (without RotatedUtmMillimetre: its design is near the frame's MinFeatureSize, three builds by design, 2-3 times the cost, and it is not
         // an additional case for the decision: the repair's own invariance tests leave it out too)
-        // The repair runs the same stages bit for bit under the scales (2^k and the decimal ones), so these refuse as the identity does. Under the
-        // translation and the rotation (utm, rotated) the grid of the solidify differs and the repair takes it before the wrap: the run succeeds there. That
-        // is pinned so that a later change of either side is visible.
-        static readonly HashSet<string> Succeeding = new HashSet<string> { "utm", "rotated" };
+        // With CheapWrap (SolidifyResolution = -1), ShellBowl reaches AlphaWrap -> ThinShellWrap in every similarity frame (previously utm/rotated
+        // succeeded in Solidify because the grid differed; now every frame exercises the ThinShellWrap refusal consistently).
+        static readonly HashSet<string> Succeeding = new HashSet<string>();
 
         [Theory, MemberData(nameof(Names))]
         public void TheRefusal_IsTheSameUnderEverySimilarity(string name)
@@ -192,7 +194,7 @@ namespace geometry3Sharp.Tests
                     InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, SkipAutoRepairForTests = true,
                     Cancellation = cts.Token,
                     RobustRepairSetupForTests = r => {
-                        Cheap(r);
+                        CheapWrap(r);
                         Func<bool> wired = r.CancelF;
                         r.CancelF = () => {
                             if (++calls == CancelAt)

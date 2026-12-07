@@ -416,5 +416,114 @@ namespace geometry3Sharp.Tests
                     $"vertex {v} at {p} escaped grid Bounds [{bmin}, {bmax}]");
             }
         }
+
+        [Fact]
+        public void OpenBowl_2135_ThroughDualContouring_Solidify_And_RobustRepair_CleanClosedZeroSI_AndParallelEqualsSerial()
+        {
+            // Fails on master: DualContouring leaves 14 self-intersections on Bowl(8, -0.2) at resolution 80,
+            // MeshWindingNumberSolidify returns a self-intersecting mesh, and MeshRobustRepair fails Stage 1
+            // (SolidifyReason = "self-intersections") and refuses via ThinShellWrap.
+            DMesh3 bowl = RobustRepairHollowWrapTests.Bowl(8, -0.2);
+
+            // 1. Direct DualContouring (via MeshWindingNumberSolidify adaptive contouring) + MeshWindingNumberSolidify.
+            int dcCalls = 0;
+            Action<DualContouring> prev = DualContouring.GenerateFinished;
+            DualContouring.GenerateFinished = dc => {
+                dcCalls++;
+                Assert.True(dc.SelfIntersectionsFound > 0, "expected initial self-intersections so lastResort runs");
+                Assert.Equal(0, dc.SelfIntersectionsLeft);
+                Assert.True(dc.SelfIntersectionFree);
+                Assert.Equal(0, dc.NonManifoldTriangles);
+                Assert.True(dc.Mesh.IsClosed());
+                Assert.Equal(0, MeshRepairMetrics.SelfIntersections(dc.Mesh));
+            };
+            DMesh3 solParallel;
+            try {
+                var sPar = new MeshWindingNumberSolidify(new DMesh3(bowl)) { GridResolution = 80, Adaptive = true };
+                Assert.True(sPar.Compute());
+                Assert.True(dcCalls > 0);
+                solParallel = sPar.Result;
+            } finally {
+                DualContouring.GenerateFinished = prev;
+            }
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(solParallel, true));
+            Assert.True(solParallel.IsClosed());
+            Assert.True(solParallel.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(solParallel));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(solParallel));
+            double solVol = RepairSoups.Volume(solParallel);
+            Assert.InRange(solVol, 0.09, 0.12);
+
+            // 2. Parallel == serial bit-for-bit on the changed lastResort path.
+            DMesh3 solSerial;
+            try {
+                gParallel.SerialOnThisThread = true;
+                var sSer = new MeshWindingNumberSolidify(new DMesh3(bowl)) { GridResolution = 80, Adaptive = true };
+                Assert.True(sSer.Compute());
+                solSerial = sSer.Result;
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+            Assert.Equal(solParallel.VertexCount, solSerial.VertexCount);
+            Assert.Equal(solParallel.TriangleCount, solSerial.TriangleCount);
+            Assert.Equal(
+                solParallel.TriangleIndices().Select(t => solParallel.GetTriangle(t)).ToArray(),
+                solSerial.TriangleIndices().Select(t => solSerial.GetTriangle(t)).ToArray());
+            foreach (int v in solParallel.VertexIndices())
+                Assert.Equal(solParallel.GetVertex(v), solSerial.GetVertex(v));
+
+            // 3. MeshRobustRepair: succeeds cleanly via Solidify (not AlphaWrap/ThinShellWrap).
+            var rr = new MeshRobustRepair(new DMesh3(bowl)) { SolidifyResolution = 80 };
+            Assert.True(rr.Apply(), rr.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, rr.ResultPath);
+            Assert.Equal("", rr.SolidifyReason);
+            Assert.Equal("", rr.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh, true));
+            Assert.True(rr.Mesh.IsClosed());
+            Assert.True(rr.Mesh.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(rr.Mesh));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(rr.Mesh));
+            Assert.InRange(RepairSoups.Volume(rr.Mesh), 0.09, 0.12);
+        }
+
+        [Fact]
+        public void OpenBowl_2135_SimilarityAll_RobustRepairSolidifiesCleanInEveryFrame()
+        {
+            // Fails on master in identity and 2^k/decimal scale frames (Solidify left 14 SI and fell back to ThinShellWrap).
+            DMesh3 bowl = RobustRepairHollowWrapTests.Bowl(8, -0.2);
+            var rrRef = new MeshRobustRepair(new DMesh3(bowl)) { SolidifyResolution = 80 };
+            Assert.True(rrRef.Apply(), rrRef.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, rrRef.ResultPath);
+            double refVol = RepairSoups.Volume(rrRef.Mesh);
+            Assert.InRange(refVol, 0.09, 0.12);
+
+            foreach (Similarity sim in Similarity.All()) {
+                var rr = new MeshRobustRepair(Invariance.Transformed(bowl, sim)) { SolidifyResolution = 80 };
+                Assert.True(rr.Apply(), $"{sim.Name}: {rr.ResultReason}");
+                Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, rr.ResultPath);
+                Assert.Equal("", rr.SolidifyReason);
+                Assert.Equal("", rr.ResultReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh, true));
+                Assert.True(rr.Mesh.IsClosed(), sim.Name);
+                Assert.True(rr.Mesh.CheckValidity(false, FailMode.ReturnOnly), sim.Name);
+                Assert.True(Invariance.AllFinite(rr.Mesh), sim.Name);
+                Assert.Equal(0, MeshRepairMetrics.SelfIntersections(rr.Mesh));
+
+                double vol = RepairSoups.Volume(rr.Mesh);
+                double expectedVol = refVol * sim.Scale * sim.Scale * sim.Scale;
+                Assert.True(Math.Abs(vol - expectedVol) <= 0.02 * expectedVol,
+                    $"{sim.Name}: volume {vol} vs expected {expectedVol}");
+
+                if (sim.IsExact) {
+                    Assert.Equal(rrRef.Mesh.VertexCount, rr.Mesh.VertexCount);
+                    Assert.Equal(rrRef.Mesh.TriangleCount, rr.Mesh.TriangleCount);
+                    Assert.Equal(
+                        rrRef.Mesh.TriangleIndices().Select(t => rrRef.Mesh.GetTriangle(t)).ToArray(),
+                        rr.Mesh.TriangleIndices().Select(t => rr.Mesh.GetTriangle(t)).ToArray());
+                    foreach (int v in rrRef.Mesh.VertexIndices())
+                        Assert.Equal(rrRef.Mesh.GetVertex(v), sim.Inverse(rr.Mesh.GetVertex(v)));
+                }
+            }
+        }
     }
 }
