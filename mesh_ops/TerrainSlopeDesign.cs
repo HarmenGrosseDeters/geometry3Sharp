@@ -404,6 +404,13 @@ namespace gs
         /// </summary>
         public List<int> ProblemTriangles = new List<int>();
         /// <summary>
+        /// the attempts that ended in an exception of the composite's build (its type and message, with the attempt's number and margin): such an
+        /// attempt counts as failed, the margin is raised and the next one runs; empty if none did. If every attempt fails the status is CompositeFailed
+        /// and the Message names these too
+        /// </summary>
+        public List<string> AttemptFailures = new List<string>();
+        string composeThrown;
+        /// <summary>
         /// an upper bound of slope / spec slope over the triangles, at most 1 on success: the double ratio rounded up
         /// where an exact check confirms it, else 1 (needles, whose double ratio is unreliable, are proven by the
         /// exact check against the spec only)
@@ -430,6 +437,7 @@ namespace gs
             SlopeSurface = null; SlopeRegion = null; Composite = null; IsComplete = false; CatchLines = new List<CatchLine>();
             Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
             Pieces = new List<SlopePiece>(); ToeProblems = new List<Index2i>(); ProblemTriangles = new List<int>();
+            AttemptFailures = new List<string>(); composeThrown = null;
             RampProblems = new List<Index2i>(); UsedRoadMargin = 0; rampNominal = new List<RampNominal>(); rampsIn = new List<RampIn>();
             MaxSlopeRatio = 0; UsedSlopeMargin = UsedToeLowering = UsedMinFeatureSize = FacetAngle = 0; FanTolerance = 0;
             CatchMove = 0; CatchLineBandSlack = 0;
@@ -1248,12 +1256,33 @@ namespace gs
             // needs, measured; a slope or orientation failure raises the margin δ
             double delta = SlopeMargin, lambdaReq = -1;
             string certFail = null;
+            bool threw = false;
             // (the region needles of this margin: a rebuild at the same margin, RebuildForEachLowering, keeps them)
             var regionNeedles = new HashSet<XYEdge>();
             for (int attempt = 0; ; ++attempt) {
                 checkCancel();
                 BuildResult br;
+                composeThrown = null;
+                bool prevThrew = threw; threw = false;
                 Statuses st = build(pieces, toePts, H, delta, lambdaReq, fill, out br, regionNeedles);
+                // (#2335: an exception of the composite's build in an attempt that has a larger margin left is a failed attempt, recorded: the margin
+                // is raised and the next attempt runs; the last attempt's failure is the result)
+                if (st == Statuses.CompositeFailed && composeThrown != null) {
+                    AttemptFailures.Add(FormattableString.Invariant($"attempt {attempt + 1}, margin {delta:G3}: {composeThrown}"));
+                    if (attempt < 7 && delta * 8 <= 1e-3) {
+                        threw = true;
+                        delta *= 8;
+                        regionNeedles = new HashSet<XYEdge>();
+                        lambdaReq = -1;
+                        continue;
+                    }
+                    if (AttemptFailures.Count > 1) Message += "; attempts: " + string.Join(" | ", AttemptFailures);
+                }
+                if (attempt > 0 && st == Statuses.InvalidInput && prevThrew) {
+                    // (the attempts before ended in exceptions of the composite's build, not in failed checks: that is what failed)
+                    string whyNot = FanTolerance > 0 ? FormattableString.Invariant($"a larger margin needs more than {MaxFanDirections} cone facets per turn (they fit from Tolerance {FanTolerance:R})") : "a larger margin does not fit into Tolerance";
+                    return fail(Statuses.CompositeFailed, "composite: the attempts ended in exceptions of the build (" + string.Join(" | ", AttemptFailures) + "); " + whyNot);
+                }
                 if (attempt > 0 && st == Statuses.InvalidInput) {
                     // (a larger margin whose facets need more than MaxFanDirections: said so, with the Tolerance they fit from)
                     string why = FanTolerance > 0 ? FormattableString.Invariant($"; a larger margin needs more than {MaxFanDirections} cone facets per turn (they fit from Tolerance {FanTolerance:R})")
@@ -1956,8 +1985,10 @@ namespace gs
                 var comp = new SlopeComposite(overlay, pieces.Count, minFeature, CancelF) {
                     CopyTerrain = CompositeKind == CompositeKinds.Full, RegionCheck = EarlyRegionCheck ? regionCheck : null
                 };
-                if (comp.Build() == false)
+                if (comp.Build() == false) {
+                    composeThrown = comp.Thrown;
                     return fail(Statuses.CompositeFailed, "composite: " + comp.Problem);
+                }
                 phase("composite");
                 bool regionFailed = EarlyRegionCheck ? comp.RegionFailed : regionCheck(comp.Region) == false;
                 if (regionError != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(regionError).Throw();

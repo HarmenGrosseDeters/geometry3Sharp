@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// (named for the box tree shards of tests/mutation, whose filter takes BoxTreeMortonTests*) Regression tests of #1673
+    /// Regression tests of #1673
     /// on the API of master (TriangleBoxTree.QuerySegment, internal): the slab test treated a
     /// segment with |q - p| &lt; 1e-300 along an axis as parallel and tested only its start p, so a segment whose end q lies
     /// in the box was culled (and its copy scaled by 2^600, which takes the division branch, was not).

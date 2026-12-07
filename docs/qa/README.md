@@ -6,7 +6,7 @@ This directory organizes the QA strategy, test tiers, verification gates, fuzzin
 |---|---|
 | [README.md](README.md) | Current QA baseline, fault-class history, and test tiers (Fast / Slow / Nightly) |
 | [testing-and-invariance.md](testing-and-invariance.md) | Invariance, reuse, determinism, result validation, certifying checkers, supported input range, verifiable agent checks |
-| [mutation-and-coverage.md](mutation-and-coverage.md) | Stryker mutation testing shards and changed-line coverage gate |
+| [mutation-and-coverage.md](mutation-and-coverage.md) | Retirement record of Stryker mutation testing (2026-12-07) and the changed-line coverage gate |
 | [fuzzing-and-corpora.md](fuzzing-and-corpora.md) | Fuzzing, regression corpora, failure minimization, reference parts, pipeline fuzzer (#1786), robustness sweep, external issue cases |
 | [ci-and-gates.md](ci-and-gates.md) | API compatibility, gate files (review class 13), two-stage PR CI and batched master CI, scheduled runs, Windows `net48` hang diagnosis, performance & runtime watch |
 | [local-setup.md](local-setup.md) | Local .NET SDK installation and verification commands |
@@ -68,7 +68,7 @@ done since and what is open.
   exclude the category (`Category!=Nightly` on Linux and both net48 shards). It holds the rows above 10 s whose run is the check:
   the exact reference path of the 2D mesher oracle on its largest catalogue rows (`CatalogueRowsNightly`, `CorruptedRowsNightly`,
   and F-38/d of `ExtremeScales`). Also three K checks that are runs by nature, each with a reduced variant in the PR tier
-  (`Solidify_IsDeterministic_Reduced`, `InsertionOrder_Reduced_DoesNotChangeTheResult`, `RemesherPro_FullRemesh_Reduced_...`). The Stryker filters of `tests/mutation` name classes of the exact arithmetic and do not
+  (`Solidify_IsDeterministic_Reduced`, `InsertionOrder_Reduced_DoesNotChangeTheResult`, `RemesherPro_FullRemesh_Reduced_...`). The (retired) Stryker filters named classes of the exact arithmetic and did not
   contain these; a class that gets Nightly tests and is in a filter needs `&Category!=Nightly` there.
 - The test time rule of CLAUDE.md (5 s, up to 10 s with `Slow` and a reason, nothing above) is a ratchet over the full run: the tests tagged `Slow` and those on the backlog are judged on their time alone (CI re-runs them, below), every other test on its full-run time:
   `tools/trx_durations.py --backlog tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt` fails for a test above 10 s, and for one of
@@ -125,7 +125,7 @@ done since and what is open.
   - the invariance, reuse and determinism harness (#120, 2.1);
   - the review checklist (#126);
   - seeded fuzzing of all readers in the suite (#127, 2.5);
-  - the Stryker workflow for the exact arithmetic (#128, 2.2);
+  - the Stryker workflow for the exact arithmetic (#128, 2.2; retired 2026-12-07);
   - differential tests of the predicate filters and exact tests of the `ExactPoint3` conversions (#137, 2.4).
 - The suite has about 1470 tests and no skipped test. It takes about 5 minutes wall clock on net10.0.
 - Bugs found by the new tests and fixed:
@@ -141,7 +141,7 @@ done since and what is open.
   1. defect generators and fuzzing of mesh inputs (2.1, 2.5; done since: `Harness/Defects.cs`, coverage-guided fuzzing in
      ReaderFuzzPilot and MeshFuzzPilot);
   2. result validation in the existing success tests (2.3);
-  3. mutation testing of `mesh_ops/ExactMesh*` (2.2; done, open gaps in tests/mutation/README.md) and the open
+  3. mutation testing of `mesh_ops/ExactMesh*` (2.2; done, then retired 2026-12-07) and the open
      `AdaptivePredicates` survivors;
   4. coverage (2.6; done since: the changed-line gate in `coverage.yml`, #434);
   5. the regression corpus (2.7; first part done: `RegressionCorpusTests`);

@@ -13,7 +13,6 @@ namespace geometry3Sharp.Tests
     /// #1775 tests for the sound early piece-budget lower bound L_rc under RegionClipping (both legacy
     /// and Stage 5): coplanar_flush_10x10 counterexample across every cap in [1296, 1343], Similarity.All()
     /// invariance, serial/parallel determinism, reuse, and targeted killers for hand mutants.
-    /// Class name matches the stryker-mesh-arrangement-1..4 filter (FullyQualifiedName~ExactArrangementScalingTests).
     /// </summary>
     public class ExactArrangementScalingTestsBudget
     {
