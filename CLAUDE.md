@@ -51,7 +51,14 @@ Docs-only changes (only `*.md` files) run `python3 tools/check_docs.py` locally 
 whose stage 0 ledger `DeterminismScopeAnalyzerTests` checks against `DeterministicApis.txt`, runs CI and those tests; and so does all
 other Markdown that a test or the tier rule reads (`tools/ci_scope.py` `CI_MARKDOWN`: the `.md` entries of `SHARED`, eg
 `docs/OPERATIONS.md`, and `docs/guides/**`). A change to existing library code, including code in `docs/examples`, runs
-the full list. A change to tools, tests or new files only runs the filtered tests of the changed areas, the builds of
+the full list if it touches exact code (the files listed in `.editorconfig`: `math/Exact*`, `math/AdaptivePredicates.cs`,
+`mesh_ops/ExactMesh*` and the exact files they call) or adds or changes a parallel path (`gParallel`, `Parallel.*`, tasks or
+threads); any other library change runs the shorter check: the builds of all targets (net10.0, netstandard2.0, the net48
+test projects), `dotnet pack` (API validation), the tests of the changed areas (`tools/ci_scope.py --quick` selection, `Slow`
+included, `Nightly` excluded) and the builds of the benchmarks whose code changed (net48 with `-p:BenchNet48=true` or
+`-p:OS=Windows_NT`), and `full-ci` runs the rest (owner 2026-12-07). A lane whose PR fails in `full-ci` on something the
+shorter check would have caught counts as overloaded (AGENT_WORKFLOW.md section 8); after two such rounds within a week it
+runs the full list for every PR for the next week. A change to tools, tests or new files only runs the filtered tests of the changed areas, the builds of
 all targets (net10.0, netstandard2.0, the net48 test projects) and `dotnet pack` (API validation); GitHub CI runs the
 rest. One PR per feature, as clean commits, not stacked sub-step PRs; hand-applied mutants for exact
 code (no mutation tool: Stryker was retired 2026-12-07, below); an upper-bound check before any performance spike; and before designing an
@@ -103,8 +110,10 @@ after the local checks; collect review fixes into one push; do not push while th
 it showed.
 
 Draft PRs and spikes: before a push, build the library for all targets (net10.0, netstandard2.0) and the net48 test
-project, and run the tests of the changed areas (`dotnet test --filter ...`). The full list above runs before the PR
-is marked ready for review; on GitHub the full matrix runs only with the label `full-ci` (below; a draft has no CI).
+project, and run the tests of the changed areas (`dotnet test --filter ...`). Before the PR is marked ready for review it
+runs the check its change needs (the full list or the shorter check, "Before every push" above); on GitHub the full matrix
+runs only with the label `full-ci` (below; a draft has no CI). Do not start `ci.yml` by hand instead of the local check; the
+coordinator sets `full-ci`.
 
 A draft PR gets no GitHub CI, so the local checks above are the gate of a draft. For a run on GitHub, start `ci.yml` by hand
 (Actions tab, or `gh workflow run ci.yml --ref <branch>`; the checks attach to the head commit; manual runs run the full tier).
