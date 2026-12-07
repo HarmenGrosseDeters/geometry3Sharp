@@ -167,7 +167,7 @@ The quick stage is a signal; it can miss a test, the full stage cannot.
 
 **net48 builds in quick** (owner 2026-12-06, after #2270 broke the net48 build of `BooleanComparison` behind a green quick check): the job also builds, for net48, every net48-capable project the PR changes. `tools/ci_scope.py --net48-builds` reads the csproj files (a `TargetFrameworks` element that lists `net48` and whose condition a property can switch on on Linux, `BenchNet48` or `TestNet48`; a Windows-only condition does not count) and maps the changed `.cs`, `.csproj`, `.props` and `.targets` files to the projects: under the project's directory, a source it links, a project it references, the props it imports and the sources next to them, a root build file selects all. The library and the two test projects stay with the job `netstandard`; nothing is built when no such project changed (a README or a script builds nothing). `quick` does not run in the full stage, so the job `netstandard` (PR leg) runs the same selection and build, and the build is part of the gate `full-ci`; `test_ci_scope.py` pins the step in both jobs.
 
-**Full stage**: `linux` (all net10.0 tests, the CLI and Clipper2 suites, pack, smoke tests, the benchmark and tool steps),
+**Full stage**: `linux` (all net10.0 tests in three shards `linux`, `linux-b`, `linux-c`, section 2.18; leg `linux` also the CLI and Clipper2 suites, pack, smoke tests, the fuzz harness and tool steps; leg `linux-b` the benchmark steps),
 `netstandard` (net48 against netstandard2.0; on a PR one leg with the build, the changed areas and a platform set, on master the
 full suite as `netstandard` / `netstandard-b`, section 2.16), `windows-net10` (2.15), `isolated`, `time-rule`, `tier-rule` (a job of `ci.yml` on every
 full run; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
@@ -189,7 +189,7 @@ runner capacity rather than for a difference needs a re-run of the failed jobs.
 
 **Merge gate**: the commit status `full-ci` on the PR's head, posted by the job `full-ci-status` (`statuses: write`, `if:
 !cancelled()`: a run that a newer one cancelled posts nothing): pending ("label full-ci not set") without the label; success only
-if `linux`, `netstandard`, `tier-rule` and `new-tests-on-base` passed and `isolated`, `time-rule` and `determinism` passed or were
+if `linux` (all three legs: `needs.linux.result` is the worst of them), `netstandard`, `tier-rule` and `new-tests-on-base` passed and `isolated`, `time-rule` and `determinism` passed or were
 skipped (a PR that does not change the library, or not what determinism runs); failure otherwise. A new push has no status until
 its own run ends, so an old green never stands for a new head. A PR of Markdown only that no test reads never runs `ci.yml`
 (its `paths`; the Markdown that the tests or the tier rule read, `tools/ci_scope.py` `CI_MARKDOWN`, is in them: the Markdown files
@@ -217,7 +217,7 @@ date" stays off (it would re-run the full stage after every merge to master).
 **Batched master CI**: no run per merge. `ci.yml` runs on master every 2 hours (`schedule`, `41 */2 * * *` UTC) and on
 `workflow_dispatch`; tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
 tested its head among the last 30 completed master runs (events schedule, workflow_dispatch, push: a fork PR from a branch named
-master does not count): every full-stage job ran to a result, success or failure (`linux`, `netstandard`, `netstandard-b`, and
+master does not count): every full-stage job ran to a result, success or failure (`linux`, `linux-b`, `linux-c`, `netstandard`, `netstandard-b`, and
 `tier-rule` where the run has it; `isolated` and `time-rule` may also be skipped; none cancelled or timed out). It skips when
 that run's head is master's head, or when only Markdown that no test reads changed since then (`docs_only`). A batch of tool or
 benchmark changes only runs the full stage with the library suites skipped (the suites from `tools/ci_scope.py` on the diff), so
@@ -320,6 +320,15 @@ checks that on .NET 11 itself. The owner chose option A of the scope comment on 
   not counted and not gated: they record what the runtime itself does.
 - Budget: about 35 min per run, measured from the job `linux` (33 min, the same suites on .NET 10); at most 12 batches a day, and
   batches with only Markdown that no test reads skip. To be confirmed by the first runs.
+
+## 2.18 The job `linux` in three shards (owner 2026-12-07)
+
+The job `linux` was the critical path of the full matrix: 35 min median and 46 min p90 (run 47918336549), `time-rule` waits for it. Its test step (net10.0) took about 20 min for 29,916 tests; the summed test durations were 4304 s on the 4-core runner, so the step was already fully parallel and only more jobs cut it. It is now a matrix of three legs, named `linux`, `linux-b` and `linux-c` (`tools/master_batch.py` `REQUIRED`).
+
+- **Filters**: `tools/ci_scope.py --linux a|b|c` prints the `dotnet test` filter (`LINUX_SHARD_A`, `LINUX_SHARD_B`, `linux_filter`). Shard a is the classes whose name contains a substring of `LINUX_SHARD_A`, shard b those of `LINUX_SHARD_B` that are not in a, shard c everything else, so every test runs exactly once. The tier filter is unchanged: `Category!=Nightly`, and `Category!=Slow` unless `FULL_TIER`. `test_ci_scope.py` (`LinuxShards`) checks that the shards are disjoint and complete over every test class of the project, that every listed substring matches a class, and the wiring in `ci.yml`.
+- **Balance** (first sharded full run 47934495615, PR #2388, GitHub API job steps and the `time-rule` log): leg `linux` 24.9 min (build 1.1, test step 13.2 for 2784 s summed and 7888 tests, non-test steps about 10.4: benchmark and demo builds 4.5, benchmark analysis 1.4, g3cli 1.0, mesh fuzz 1.0, reader fuzz 0.7, pack 0.5, Clipper2 0.4, CI scripts 0.3, audit and mesher gates 0.5), `linux-b` 11.2 min (2107 s, 9128 tests), `linux-c` 13.4 min (2497 s, 13188 tests), `isolated` 13.9 min. A leg's test step runs about 3.5 s of summed test time per wall second, and the build and runner setup are about 1 min per leg. The first split balanced the summed test time only, so leg `linux`, which also ran the non-test steps, was 12 to 14 min behind the others.
+- **Rebalance (owner 2026-12-07)**: the legs are balanced on test wall plus fixed steps. The benchmark steps (build of the benchmarks, predicate compiler, adversarial run and demos, error bound audit, mesher acceptance gates and the golden-row check, benchmark analysis; about 6.5 min) moved to leg `linux-b`, which also has the benchmark build they need (`--no-build`, `TERRAIN_BENCHMARK_DLL`). Leg `linux` keeps the package, CLI, Clipper2, smoke, fuzz and CI-script steps (about 4 min). `LINUX_SHARD_A` is now Terrain, Tet, Quality, Triangle, `LINUX_SHARD_B` Meshing2, Alpha, Rounding, Volume, Boolean (Solid, Polyhedral, Reducer, Robust, Scenario moved to c). Expected, from the per-test durations of the unsharded run 7526 scaled per old shard to the sums above: summed test time a 2307 s, b 1878 s, c 3201 s, so the legs end after about 16.2, 16.3 and 16.3 min (before 24.9, 11.2, 13.4) and the full matrix is about 17 to 18 min instead of 25.5, with `isolated` (about 14 min) no longer far behind. To be confirmed by the next full run; rebalance from its `--by-class` log.
+- **Other legs and jobs**: the steps that are not net10.0 shard tests (CLI and Clipper2 tests, pack and smoke tests, fuzz harnesses, the tool tests, the artifact `linux-results`) run in leg `linux` only, the benchmark steps in leg `linux-b` only. Each leg uploads its trx as `full-run-trx-a/b/c`. `time-rule` downloads the three, passes them to `tools/trx_durations.py` together (a missing shard trx is reported and the rule is not judged) and prints the summed duration per trx file and the 25 largest classes (`--by-class 25`) in its log: rebalance the lists from there when a shard drifts more than about 10 % from a third. `time-rule` and `full-ci-status` keep `needs: linux`, which covers the matrix (its result is the worst of the three legs).
 
 ## 3.1 Micro benchmarks with regression detection
 

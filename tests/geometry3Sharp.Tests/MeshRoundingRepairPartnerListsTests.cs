@@ -35,7 +35,7 @@ namespace geometry3Sharp.Tests
         static double NextUp(double x) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1);
 
         // vertex ids and coordinate bits, triangle ids and corners
-        static string Hash(DMesh3 mesh)
+        internal static string Hash(DMesh3 mesh)
         {
             var buf = new List<byte>();
             foreach (int v in mesh.VertexIndices()) {
