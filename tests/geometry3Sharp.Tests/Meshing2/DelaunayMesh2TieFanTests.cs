@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using g3;
 using Xunit;
@@ -218,6 +221,85 @@ namespace geometry3Sharp.Tests
             Assert.Equal(16, ties2);
             Assert.True(k.LastCanonicalizeUsedSmallTiePath);
             Assert.False(k.HasMarkAboveStampForTests(), "second CanonicalizeSmallTies left local indices > stamp in mark[]");
+        }
+
+        static Vector2d[] MakeUtmHullCocircular()
+        {
+            var pts = new List<Vector2d>();
+            ulong s = 0x9E3779B97F4A7C15UL;
+            double Next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (s >> 11) * (1.0 / (1UL << 53)); }
+            for (int i = 0; i < 200; ++i)
+                pts.Add(new Vector2d(500000.0 + Math.Floor(Next() * 5000.0) / 100.0, 5700000.0 + Math.Floor(Next() * 5000.0) / 100.0));
+            // 36 exact integer points on (x - 500200)^2 + (y - 5700200)^2 = 65^2 (on the NE convex hull, zero trig)
+            const int R = 65, R2 = R * R;
+            for (int a = 0; a <= R; ++a) {
+                int rem = R2 - a * a;
+                int b = (int)Math.Round(Math.Sqrt(rem));
+                if (b * b == rem) {
+                    pts.Add(new Vector2d(500200.0 + a, 5700200.0 + b));
+                    if (a != 0) pts.Add(new Vector2d(500200.0 - a, 5700200.0 + b));
+                    if (b != 0) pts.Add(new Vector2d(500200.0 + a, 5700200.0 - b));
+                    if (a != 0 && b != 0) pts.Add(new Vector2d(500200.0 - a, 5700200.0 - b));
+                }
+            }
+            return pts.ToArray();
+        }
+
+        static string Sha256Mesh(Triangulation2Result res)
+        {
+            using (var ms = new MemoryStream()) {
+                using (var bw = new BinaryWriter(ms, Encoding.UTF8, true)) {
+                    bw.Write((int)res.Status);
+                    var m = res.Mesh;
+                    bw.Write(m.Vertices.Count);
+                    for (int i = 0; i < m.Vertices.Count; ++i) {
+                        bw.Write(BitConverter.DoubleToInt64Bits(m.Vertices[i].x));
+                        bw.Write(BitConverter.DoubleToInt64Bits(m.Vertices[i].y));
+                    }
+                    bw.Write(m.InputToVertex.Count);
+                    for (int i = 0; i < m.InputToVertex.Count; ++i) bw.Write(m.InputToVertex[i]);
+                    bw.Write(m.TriangleCount);
+                    for (int t = 0; t < m.TriangleCount; ++t) {
+                        var tr = m.Triangles[t];
+                        bw.Write(tr.a); bw.Write(tr.b); bw.Write(tr.c);
+                        var nb = m.Neighbours[t];
+                        bw.Write(nb.a); bw.Write(nb.b); bw.Write(nb.c);
+                    }
+                }
+                ms.Position = 0;
+                using (var sha = SHA256.Create())
+                    return BitConverter.ToString(sha.ComputeHash(ms)).Replace("-", "");
+            }
+        }
+
+        [Fact]
+        public void Output_MatchesPinnedMasterSha256Hashes()
+        {
+            // SHA-256 hashes of Status, Vertices, InputToVertex, Triangles, Neighbours computed on origin/master (64f5532f)
+            // before any TieFan change: pins both the small-tie path (<= 4096 ties) and the dense-tie path (> 4096 ties).
+            var pinned = new (string name, Vector2d[] pts, bool expectSmallPath, int minTies, string masterSha256)[] {
+                ("grid-65", MakeGrid(65), true, 4096, "C3EFD6E7D1C83518624218C981DF5260821CBA930B56F69497BC766B3E0AB116"),
+                ("grid-66", MakeGrid(66), false, 4225, "7FFC4BDE6BB0EA6B2346B8AED4530541D9C2FE1136B85659BCE7A4D72598BDE9"),
+                ("mixed-400-circle", MakeMixedCocircularAndRandom(400, includeLargeCircle: true), true, 128, "D2ADEDBFA03ACA24FAAF99EF623B8160813D408A1FC80810EDB0DAAF5A18B49B"),
+                ("utm-hull-36gon", MakeUtmHullCocircular(), true, 33, "59E2EDE3EB3AE753ADE7DE324188EB10F6CFA518B4037D2E03FE840146ACD5DC"),
+            };
+
+            foreach (var c in pinned) {
+                var res = new DelaunayMesh2().Compute(c.pts);
+                Assert.Equal(Triangulation2Status.Success, res.Status);
+                Assert.True(res.Mesh.IsValid(out string why), $"{c.name}: {why}");
+                Assert.Equal(c.masterSha256, Sha256Mesh(res));
+
+                // Also verify expected path selection and slot-for-slot agreement with the opposite path on the kernel
+                var kDefault = BuildKernel(c.pts, DelaunayKernel2.DefaultSmallTieCap);
+                int ties = kDefault.CanonicalizeTies(out string fail);
+                Assert.Null(fail);
+                Assert.True(ties >= c.minTies, $"{c.name}: expected >={c.minTies} ties, got {ties}");
+                Assert.Equal(c.expectSmallPath, kDefault.LastCanonicalizeUsedSmallTiePath);
+                var kOther = BuildKernel(c.pts, c.expectSmallPath ? 0 : 10000);
+                Assert.Equal(ties, kOther.CanonicalizeTies(out _));
+                AssertKernelsSlotIdentical(kOther, kDefault, c.name);
+            }
         }
 
         public static IEnumerable<object[]> Similarities() => Similarity.All2D().Select(s => new object[] { s.Name });
