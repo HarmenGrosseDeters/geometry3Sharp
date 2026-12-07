@@ -54,16 +54,26 @@ namespace g3
         internal const int DefaultParallelFrom = 16;
         /// <summary> minimum unique source triangles before normalizing planes in parallel during candidate discovery </summary>
         internal const int DefaultParallelPlanesFrom = 64;
+        /// <summary> maximum BFS triangles visited per candidate-star triangle before try_run_parallel bails out to serial </summary>
+        internal const int DefaultParallelBfsBudgetFactor = 4;
         /// <summary> enable parallel component and plane-normalization execution (still obeys gParallel.SerialOnThisThread) </summary>
         internal bool Parallel = true;
         /// <summary> candidate threshold for parallel component execution (per-instance hook for tests) </summary>
         internal int ParallelFrom = DefaultParallelFrom;
         /// <summary> source-triangle threshold for parallel plane normalization (per-instance hook for tests) </summary>
         internal int ParallelPlanesFrom = DefaultParallelPlanesFrom;
+        /// <summary> enable the pre-BFS single-component and BFS-budget gate in try_run_parallel (false reproduces ungated whole-mesh BFS, for A/B tests and benchmarks) </summary>
+        internal bool ParallelGate = true;
+        /// <summary> BFS visit budget per candidate-star triangle (0 disables the budget cap, for tests) </summary>
+        internal int ParallelBfsBudgetFactor = DefaultParallelBfsBudgetFactor;
         /// <summary> number of connected components dispatched in parallel in Run() (0 if the direct serial path ran) </summary>
         internal int ParallelComponents;
         /// <summary> true if the parallel component pass detected a cross-component border-edge conflict and fell back to serial </summary>
         internal bool ParallelConflictFallback;
+        /// <summary> triangles visited by the patch BFS in try_run_parallel on the last Run() (0 if skipped before BFS) </summary>
+        internal int ParallelBfsVisited;
+        /// <summary> true if try_run_parallel bailed out early (single local candidate component or BFS budget exceeded) </summary>
+        internal bool ParallelGateSkipped;
 
         readonly List<int> source;
         readonly List<bool> flipped;
@@ -365,6 +375,8 @@ namespace g3
         {
             ParallelComponents = 0;
             ParallelConflictFallback = false;
+            ParallelBfsVisited = 0;
+            ParallelGateSkipped = false;
             bool any = false;
             for (int i = 0; i < Tris.Count; ++i) {
                 Index3i f = Tris[i];
@@ -518,11 +530,93 @@ namespace g3
         {
             int first = Tris.Count;
             int candCount = candidates.Count;
-            var triPatch = new int[first];
-            for (int i = 0; i < first; ++i)
-                triPatch[i] = -1;
+            int candStarCount = 0;
+
+            if (ParallelGate) {
+                // Cheap pre-check on candidate-star triangles only (all already have group[t] assigned during discovery):
+                // union triangles sharing a candidate vertex or sharing a same-group edge. Flood-filling untouched mesh
+                // triangles can only merge components further, never split one component into two, so localComps < 2
+                // proves numComps == 1 without allocating O(Tris.Count) arrays or normalizing any untouched plane.
+                var candTriToLocal = new Dictionary<int, int>();
+                var candLocalTri = new List<int>();
+                for (int ci = 0; ci < candCount; ++ci) {
+                    int v = candidates[ci];
+                    int vs = vtStart[v], ve = vtStart[v + 1];
+                    for (int k = vs; k < ve; ++k) {
+                        int t = vtTris[k];
+                        if (candTriToLocal.ContainsKey(t) == false) {
+                            candTriToLocal[t] = candLocalTri.Count;
+                            candLocalTri.Add(t);
+                        }
+                    }
+                }
+                candStarCount = candLocalTri.Count;
+                var localParent = new int[candStarCount];
+                for (int i = 0; i < candStarCount; ++i)
+                    localParent[i] = i;
+                int localComps = candStarCount;
+                for (int ci = 0; ci < candCount; ++ci) {
+                    int v = candidates[ci];
+                    int vs = vtStart[v], ve = vtStart[v + 1];
+                    int r0 = uf_find(localParent, candTriToLocal[vtTris[vs]]);
+                    for (int k = vs + 1; k < ve; ++k) {
+                        int rk = uf_find(localParent, candTriToLocal[vtTris[k]]);
+                        if (rk != r0) {
+                            uf_union(localParent, r0, rk);
+                            r0 = uf_find(localParent, r0);
+                            localComps--;
+                        }
+                    }
+                }
+                if (localComps > 1) {
+                    int edgeCap = (int)Math.Min((long)candStarCount * 2, int.MaxValue);
+                    var edgeOwner = new Dictionary<(int, int, int), int>(edgeCap);
+                    for (int lt = 0; lt < candStarCount && localComps > 1; ++lt) {
+                        int t = candLocalTri[lt];
+                        int g = group_of(t);
+                        Index3i f = Tris[t];
+                        for (int ek = 0; ek < 3; ++ek) {
+                            int ea = f[ek], eb = f[(ek + 1) % 3];
+                            var key = ea < eb ? (ea, eb, g) : (eb, ea, g);
+                            int prev;
+                            if (edgeOwner.TryGetValue(key, out prev)) {
+                                int ra = uf_find(localParent, prev);
+                                int rb = uf_find(localParent, lt);
+                                if (ra != rb) {
+                                    uf_union(localParent, ra, rb);
+                                    localComps--;
+                                }
+                            } else {
+                                edgeOwner[key] = lt;
+                            }
+                        }
+                    }
+                }
+                if (localComps < 2) {
+                    ParallelGateSkipped = true;
+                    return false;
+                }
+            }
+
+            // Global BFS work budget: if serial patch flood-fill visits far more untouched triangles, vertex-star
+            // scan iterations, or untouched plane normalizations (4x BigInteger GCD each) than the candidate stars
+            // themselves, its serial partitioning cost exceeds run_serial on the active stars, so bail out early.
+            int baseSrcGroups = srcGroup.Count;
+            long bfsBudget = ParallelGate && ParallelBfsBudgetFactor > 0
+                ? (long)ParallelBfsBudgetFactor * candStarCount
+                : (long)first;
+            long probeBudget = ParallelGate && ParallelBfsBudgetFactor > 0
+                ? bfsBudget * 16
+                : long.MaxValue;
+            long normBudget = ParallelGate && ParallelBfsBudgetFactor > 0
+                ? Math.Max(64L, (long)baseSrcGroups * 2)
+                : long.MaxValue;
+            int initCap = (int)Math.Min((long)first, Math.Max(candStarCount > 0 ? (long)candStarCount * 2 : (long)first, 16L));
+            var triPatch = new Dictionary<int, int>(initCap);
             var patchTris = new List<List<int>>();
             var bfs = new Queue<int>();
+            int bfsVisited = 0;
+            long bfsProbes = 0;
 
             // flood-fill same-group edge-connected patches starting from all candidate fans
             for (int ci = 0; ci < candCount; ++ci) {
@@ -530,7 +624,7 @@ namespace g3
                 int vs = vtStart[v], ve = vtStart[v + 1];
                 for (int k = vs; k < ve; ++k) {
                     int seed = vtTris[k];
-                    if (triPatch[seed] >= 0)
+                    if (triPatch.ContainsKey(seed))
                         continue;
                     int pid = patchTris.Count;
                     var pList = new List<int>();
@@ -538,6 +632,12 @@ namespace g3
                     int g = group_of(seed);
                     triPatch[seed] = pid;
                     bfs.Enqueue(seed);
+                    bfsVisited++;
+                    if (bfsVisited > bfsBudget) {
+                        ParallelBfsVisited = bfsVisited;
+                        ParallelGateSkipped = true;
+                        return false;
+                    }
                     while (bfs.Count > 0) {
                         int u = bfs.Dequeue();
                         pList.Add(u);
@@ -550,8 +650,14 @@ namespace g3
                             int other = (da <= db) ? b : a;
                             int ss = vtStart[scan], se = vtStart[scan + 1];
                             for (int j = ss; j < se; ++j) {
+                                bfsProbes++;
+                                if (bfsProbes > probeBudget) {
+                                    ParallelBfsVisited = bfsVisited;
+                                    ParallelGateSkipped = true;
+                                    return false;
+                                }
                                 int t2 = vtTris[j];
-                                if (triPatch[t2] >= 0)
+                                if (triPatch.ContainsKey(t2))
                                     continue;
                                 Index3i f2 = Tris[t2];
                                 if (f2.a != other && f2.b != other && f2.c != other)
@@ -559,12 +665,19 @@ namespace g3
                                 if (same_group_as(u, g, t2)) {
                                     triPatch[t2] = pid;
                                     bfs.Enqueue(t2);
+                                    bfsVisited++;
+                                }
+                                if (bfsVisited > bfsBudget || (srcGroup.Count - baseSrcGroups) > normBudget) {
+                                    ParallelBfsVisited = bfsVisited;
+                                    ParallelGateSkipped = true;
+                                    return false;
                                 }
                             }
                         }
                     }
                 }
             }
+            ParallelBfsVisited = bfsVisited;
 
             int numPatches = patchTris.Count;
             if (numPatches < 2)
@@ -605,8 +718,10 @@ namespace g3
                 compCands[m] = new List<int>();
             }
 
-            // reuse triPatch as triComp[t] in place and precompute read-only triLocalIdx[t]
-            int[] triComp = triPatch;
+            // build read-only triComp[t] (-1 outside active components) and triLocalIdx[t] only once parallel dispatch is confirmed
+            var triComp = new int[first];
+            for (int i = 0; i < first; ++i)
+                triComp[i] = -1;
             var triLocalIdx = new int[first];
             for (int p = 0; p < numPatches; ++p) {
                 int m = rootToComp[uf_find(parent, p)];
