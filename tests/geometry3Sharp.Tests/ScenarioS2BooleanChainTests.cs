@@ -256,32 +256,39 @@ namespace geometry3Sharp.Tests
         [Trait("Category", "Slow")]     // a rotated frame: 3x the triangles, 6 to 7 s with the full chain in a parallel run, about 5 s alone (see RotatedFrames)
         public void GridChain_MeetsTheContract_RotatedFrames(string name) => GridChain_MeetsTheContract(name);
 
-        // a 15 x 15 grid of holes drilled one by one (225 steps): clean after every step, and the step time does not grow with the
-        // mesh (measured 50-90 ms per step from 1.8k to 19k triangles, 15 s in all: above the 10 s cap of the PR tier). The time
-        // check compares the totals of the first and the last 50 steps (a factor 4: a GC pause or a busy runner moves a few steps,
-        // not the total of 50; a step cost growing with the mesh, 10x the triangles, would)
+        // a 15 x 15 grid of holes drilled one by one (225 steps): clean after every step, and the work of a step does not grow with
+        // the mesh. The work is counted, not timed (#2232): a step runs whole-mesh passes by design (trees, classification,
+        // assembly, rounding), so its wall time grows 2 to 3x from the first to the last 50 steps while the mesh grows 6.7x, and
+        // a factor-4 bound on that ratio failed under load (22.8 s against 5.0 s alone) without a defect. The counter is
+        // candidate_pairs, the triangle pairs the broad phase hands to the exact intersection: a hole touches a bounded
+        // neighbourhood, so the total of the last 50 steps stays within a small factor of the first 50 (measured 1.05 on 6.7x
+        // the triangles, deterministic), and a broad phase that scans the whole mesh would give the mesh growth (hand mutant:
+        // the query box of `candidates` unbounded and `separated` always false, 6.7x)
         [Fact]
-        [Trait("Category", "Nightly")]      // 225 sequential booleans, about 15 s: the chain's length is the check
-        public void LongHoleGrid_StaysClean_AndStepTimeDoesNotGrow()
+        [Trait("Category", "Nightly")]      // 225 sequential booleans, about 20 s: the chain's length is the check
+        public void LongHoleGrid_StaysClean_AndStepWorkDoesNotGrow()
         {
             const int n = 15;
             DMesh3 cur = ScenarioParts.Box(Vector3d.Zero, new Vector3d(10 * n + 10, 10 * n + 10, 5));
-            var times = new List<long>();
+            var pairs = new List<long>();
+            var tris = new List<long>();
             for (int i = 0; i < n; ++i)
                 for (int j = 0; j < n; ++j) {
-                    var sw = Stopwatch.StartNew();
                     var b = new ExactMeshBoolean(cur, ScenarioParts.Cylinder(10 + 10 * i, 10 + 10 * j, -1, 6, 2.5, 20), D);
                     Assert.True(b.Compute(), b.Error);
                     Assert.True(b.RoundingClean);
+                    tris.Add(cur.TriangleCount);
+                    pairs.Add(b.Counts["candidate_pairs"]);
                     cur = b.Result;
-                    times.Add(sw.ElapsedMilliseconds);
                     ScenarioParts.AssertStep($"hole {i},{j}", cur);
                 }
             // plate minus 225 prisms of the 20-gon of radius 2.5 through its height 5
             double hole = 0.5 * 20 * 2.5 * 2.5 * Math.Sin(2 * Math.PI / 20) * 5, expected = (10 * n + 10) * (10 * n + 10) * 5 - n * n * hole;
             Assert.True(Math.Abs(Invariance.Volume(cur) - expected) <= 1e-9 * expected, $"{Invariance.Volume(cur):R} vs {expected:R}");
-            long first = times.Skip(5).Take(50).Sum(), last = times.Skip(times.Count - 50).Sum();
-            Assert.True(last <= 4 * first + 200, $"the time of 50 steps grew from {first} ms to {last} ms");
+            long firstTris = tris.Skip(5).Take(50).Sum(), lastTris = tris.Skip(tris.Count - 50).Sum();
+            long first = pairs.Skip(5).Take(50).Sum(), last = pairs.Skip(pairs.Count - 50).Sum();
+            Assert.True(lastTris >= 5 * firstTris, $"the mesh must grow for the check to mean anything: {firstTris} to {lastTris} triangles in the windows");
+            Assert.True(last <= 3 * first, $"the candidate pairs of 50 steps grew from {first} to {last} while the triangles grew {lastTris / (double)firstTris:F1}x");
         }
     }
 }
