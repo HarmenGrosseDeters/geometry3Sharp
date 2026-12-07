@@ -1,0 +1,313 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Tests for #2226 B1: MeshHausdorffDistance.StopAboveLowerBound early exit and shared reference AABB tree
+    /// across MeshRobustRepair.SimplifyWithin certification and retries.
+    /// Class name matches stryker-mesh-hausdorff's test-case-filter (HausdorffDistanceTests).
+    /// </summary>
+    public class HausdorffDistanceTests_EarlyExit
+    {
+        static DMesh3 Sphere(double radius, int edgeVerts, Vector3d shift)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = radius, EdgeVertices = edgeVerts }.Generate().MakeDMesh();
+            if (shift != Vector3d.Zero)
+                MeshTransforms.Translate(m, shift);
+            return m;
+        }
+
+        // Builds a pair (coarseA, denseB) where every vertex of coarseA lies on denseB (vertex distance == 0),
+        // a wavy grid creates many non-zero-error triangles requiring multiple refinement batches, and one
+        // central coarse triangle bridges over a deep pit in denseB so its midpoint distance is ~pitDepth.
+        static void BuildMidpointSpikePair(out DMesh3 coarseA, out DMesh3 denseB, double pitDepth = 0.25)
+        {
+            const int N = 24;
+            denseB = new DMesh3();
+            int[,] vb = new int[N + 1, N + 1];
+            for (int j = 0; j <= N; ++j)
+                for (int i = 0; i <= N; ++i) {
+                    double x = (double)i / N;
+                    double y = (double)j / N;
+                    double z = 0.02 * Math.Sin(2 * Math.PI * x) * Math.Sin(2 * Math.PI * y);
+                    // Deep localized pit centered at (0.5, 0.5) that sits strictly inside the central coarse quad
+                    double dx = x - 0.5, dy = y - 0.5;
+                    double r2 = dx * dx + dy * dy;
+                    if (r2 < 0.015)
+                        z -= pitDepth * Math.Cos(0.5 * Math.PI * Math.Sqrt(r2 / 0.015));
+                    vb[i, j] = denseB.AppendVertex(new Vector3d(x, y, z));
+                }
+            for (int j = 0; j < N; ++j)
+                for (int i = 0; i < N; ++i) {
+                    denseB.AppendTriangle(vb[i, j], vb[i + 1, j], vb[i + 1, j + 1]);
+                    denseB.AppendTriangle(vb[i, j], vb[i + 1, j + 1], vb[i, j + 1]);
+                }
+
+            // Coarse 3x3 grid over [0,1]^2 with vertices at 0, 8/24, 16/24, 24/24 so every vertex coincides with denseB
+            // (vertex dist == 0) while the pit center (0.5, 0.5) lies strictly inside the central coarse quad.
+            coarseA = new DMesh3();
+            int[] idx = { 0, 8, 16, 24 };
+            int[,] v3 = new int[4, 4];
+            for (int j = 0; j < 4; ++j)
+                for (int i = 0; i < 4; ++i)
+                    v3[i, j] = coarseA.AppendVertex(denseB.GetVertex(vb[idx[i], idx[j]]));
+            for (int j = 0; j < 3; ++j)
+                for (int i = 0; i < 3; ++i) {
+                    coarseA.AppendTriangle(v3[i, j], v3[i + 1, j], v3[i + 1, j + 1]);
+                    coarseA.AppendTriangle(v3[i, j], v3[i + 1, j + 1], v3[i, j + 1]);
+                }
+        }
+
+        [Fact]
+        public void StopAboveLowerBound_VertexExceedsBound_StopsAtZeroSubdivisionsWithValidBounds()
+        {
+            DMesh3 a = Sphere(1.0, 10, new Vector3d(0.2, 0, 0));
+            DMesh3 b = Sphere(1.0, 10, Vector3d.Zero);
+
+            var full = new MeshHausdorffDistance(a, b) { Symmetric = false, Tolerance = 1e-4 };
+            Assert.True(full.Compute());
+            Assert.True(full.Converged);
+            Assert.True(full.LowerBound > 0.15);
+
+            var early = new MeshHausdorffDistance(a, b) { Symmetric = false, Tolerance = 1e-4, StopAboveLowerBound = 0.05 };
+            Assert.True(early.Compute());
+            Assert.False(early.Converged);
+            Assert.Equal(0, early.Subdivisions);
+            Assert.True(early.LowerBound > 0.05);
+            Assert.True(early.LowerBound <= full.UpperBound);
+            Assert.Equal(double.MaxValue, early.UpperBound);
+        }
+
+        [Fact]
+        public void StopAboveLowerBound_MidpointExceedsBound_StopsEarlyWithFewerSubdivisionsAndValidUpper()
+        {
+            BuildMidpointSpikePair(out DMesh3 coarseA, out DMesh3 denseB, pitDepth: 0.25);
+
+            // Confirm vertices of coarseA all lie on denseB (dist == 0), so early exit cannot fire at vertex pass
+            var treeB = new DMeshAABBTree3(denseB, true);
+            foreach (int vid in coarseA.VertexIndices()) {
+                treeB.FindNearestTriangle(coarseA.GetVertex(vid), out double d2);
+                Assert.True(d2 < 1e-24);
+            }
+
+            var full = new MeshHausdorffDistance(coarseA, denseB) { Symmetric = false, SpatialB = treeB, Tolerance = 1e-5 };
+            Assert.True(full.Compute());
+            Assert.True(full.Converged);
+            Assert.True(full.LowerBound > 0.10, $"expected midpoint distance > 0.10, got {full.LowerBound}");
+            Assert.True(full.Subdivisions > 20, $"expected many subdivisions without early exit, got {full.Subdivisions}");
+
+            double cutoff = 0.05;
+            var early = new MeshHausdorffDistance(coarseA, denseB) {
+                Symmetric = false,
+                SpatialB = treeB,
+                Tolerance = 1e-5,
+                StopAboveLowerBound = cutoff
+            };
+            Assert.True(early.Compute());
+            Assert.False(early.Converged);
+            Assert.True(early.Subdivisions > 0, "must enter refinement because all input vertices are on B");
+            Assert.True(early.Subdivisions < full.Subdivisions,
+                $"expected early exit to stop in fewer subdivisions ({early.Subdivisions} vs {full.Subdivisions})");
+            Assert.True(early.LowerBound > cutoff);
+            Assert.True(early.LowerBound <= full.UpperBound);
+            Assert.True(early.UpperBound >= full.LowerBound,
+                $"early UpperBound {early.UpperBound} must still bound true distance >= {full.LowerBound}");
+            Assert.True(early.UpperBound < double.MaxValue, "batch early-exit keeps a finite valid upper bound");
+        }
+
+        [Fact]
+        public void StopAboveLowerBound_WhenNotExceeded_MatchesFullRunBitForBit()
+        {
+            BuildMidpointSpikePair(out DMesh3 coarseA, out DMesh3 denseB, pitDepth: 0.25);
+            var treeB = new DMeshAABBTree3(denseB, true);
+
+            var full = new MeshHausdorffDistance(coarseA, denseB) { Symmetric = false, SpatialB = treeB, Tolerance = 1e-3 };
+            Assert.True(full.Compute());
+            Assert.True(full.Converged);
+
+            // Above UpperBound: identical bit-for-bit
+            var high = new MeshHausdorffDistance(coarseA, denseB) {
+                Symmetric = false,
+                SpatialB = treeB,
+                Tolerance = 1e-3,
+                StopAboveLowerBound = full.UpperBound + 0.1
+            };
+            Assert.True(high.Compute());
+            Assert.True(high.Converged);
+            Assert.Equal(full.Subdivisions, high.Subdivisions);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(full.LowerBound), BitConverter.DoubleToInt64Bits(high.LowerBound));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(full.UpperBound), BitConverter.DoubleToInt64Bits(high.UpperBound));
+            Assert.Equal(full.WorstPoint, high.WorstPoint);
+
+            // Exact boundary == full.LowerBound: LowerBound is never strictly greater, so must still converge
+            var atBound = new MeshHausdorffDistance(coarseA, denseB) {
+                Symmetric = false,
+                SpatialB = treeB,
+                Tolerance = 1e-3,
+                StopAboveLowerBound = full.LowerBound
+            };
+            Assert.True(atBound.Compute());
+            Assert.True(atBound.Converged);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(full.LowerBound), BitConverter.DoubleToInt64Bits(atBound.LowerBound));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(full.UpperBound), BitConverter.DoubleToInt64Bits(atBound.UpperBound));
+        }
+
+        [Fact]
+        public void StopAboveLowerBound_Symmetric_FirstAndSecondDirectionEarlyExit()
+        {
+            BuildMidpointSpikePair(out DMesh3 coarseA, out DMesh3 denseB, pitDepth: 0.25);
+
+            // Direction A -> B has distance ~0.25 (pit), direction B -> A also sees the pit.
+            // 1. Symmetric where A -> B triggers early exit: skips B -> A, sets UpperBound = MaxValue.
+            var sym1 = new MeshHausdorffDistance(coarseA, denseB) { Symmetric = true, Tolerance = 1e-4, StopAboveLowerBound = 0.05 };
+            Assert.True(sym1.Compute());
+            Assert.False(sym1.Converged);
+            Assert.False(sym1.WorstPointOnB);
+            Assert.True(sym1.LowerBound > 0.05);
+            Assert.Equal(double.MaxValue, sym1.UpperBound);
+
+            // 2. Asymmetric pair: A is a subset of B (h(A, B) == 0), while B extends 0.5 past A (h(B, A) == 0.5).
+            //    Direction A -> B finishes below cutoff, then direction B -> A triggers early exit!
+            DMesh3 smallBox = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(0.2, 0.2, 0.2)) }.Generate().MakeDMesh();
+            DMesh3 twoBoxes = new DMesh3(smallBox);
+            MeshEditor.Append(twoBoxes, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(1.0, 0, 0), new Vector3d(0.2, 0.2, 0.2)) }.Generate().MakeDMesh());
+
+            var sym2 = new MeshHausdorffDistance(smallBox, twoBoxes) { Symmetric = true, Tolerance = 1e-4, StopAboveLowerBound = 0.2 };
+            Assert.True(sym2.Compute());
+            Assert.False(sym2.Converged);
+            Assert.True(sym2.WorstPointOnB);
+            Assert.True(sym2.LowerBound > 0.2);
+            Assert.Equal(double.MaxValue, sym2.UpperBound);
+        }
+
+        [Fact]
+        public void StopAboveLowerBound_SimilarityAll_ExtremeScales_Determinism_AndReuse()
+        {
+            BuildMidpointSpikePair(out DMesh3 coarseA, out DMesh3 denseB, pitDepth: 0.25);
+            const double cutoff = 0.05;
+
+            var refHd = new MeshHausdorffDistance(coarseA, denseB) { Symmetric = false, Tolerance = 1e-4, StopAboveLowerBound = cutoff };
+            Assert.True(refHd.Compute());
+            Assert.False(refHd.Converged);
+            Assert.True(refHd.LowerBound > cutoff);
+
+            // Serial == parallel bit-for-bit
+            MeshHausdorffDistance serHd;
+            try {
+                gParallel.SerialOnThisThread = true;
+                serHd = new MeshHausdorffDistance(coarseA, denseB) { Symmetric = false, Tolerance = 1e-4, StopAboveLowerBound = cutoff };
+                Assert.True(serHd.Compute());
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+            Assert.Equal(refHd.Subdivisions, serHd.Subdivisions);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(refHd.LowerBound), BitConverter.DoubleToInt64Bits(serHd.LowerBound));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(refHd.UpperBound), BitConverter.DoubleToInt64Bits(serHd.UpperBound));
+
+            // Reuse: toggle StopAboveLowerBound off and back on using the same instance
+            refHd.StopAboveLowerBound = 0;
+            Assert.True(refHd.Compute());
+            Assert.True(refHd.Converged);
+            double fullLo = refHd.LowerBound, fullUp = refHd.UpperBound;
+            refHd.StopAboveLowerBound = cutoff;
+            Assert.True(refHd.Compute());
+            Assert.False(refHd.Converged);
+            Assert.Equal(serHd.Subdivisions, refHd.Subdivisions);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(serHd.LowerBound), BitConverter.DoubleToInt64Bits(refHd.LowerBound));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(serHd.UpperBound), BitConverter.DoubleToInt64Bits(refHd.UpperBound));
+
+            // Similarity.All()
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 aT = Invariance.Transformed(coarseA, sim);
+                DMesh3 bT = Invariance.Transformed(denseB, sim);
+                var hd = new MeshHausdorffDistance(aT, bT) {
+                    Symmetric = false,
+                    Tolerance = 1e-4 * sim.Scale,
+                    StopAboveLowerBound = cutoff * sim.Scale
+                };
+                Assert.True(hd.Compute(), sim.Name);
+                Assert.False(hd.Converged, sim.Name);
+                Assert.True(hd.LowerBound > cutoff * sim.Scale, sim.Name);
+                Assert.True(hd.UpperBound >= fullLo * sim.Scale * 0.99, sim.Name);
+                if (sim.IsExact) {
+                    Assert.Equal(serHd.Subdivisions, hd.Subdivisions);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(serHd.LowerBound * sim.Scale), BitConverter.DoubleToInt64Bits(hd.LowerBound));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(serHd.UpperBound * sim.Scale), BitConverter.DoubleToInt64Bits(hd.UpperBound));
+                }
+            }
+
+            // Extreme scales (e != 0, exercises scaled compute path + scale_lower_back)
+            foreach (double scale in new[] { Math.Pow(2, 80), Math.Pow(2, -80) }) {
+                DMesh3 aS = new DMesh3(coarseA), bS = new DMesh3(denseB);
+                MeshTransforms.Scale(aS, scale);
+                MeshTransforms.Scale(bS, scale);
+                var hd = new MeshHausdorffDistance(aS, bS) {
+                    Symmetric = false,
+                    Tolerance = 1e-4 * scale,
+                    StopAboveLowerBound = cutoff * scale
+                };
+                Assert.True(hd.Compute(), $"scale {scale}");
+                Assert.False(hd.Converged, $"scale {scale}");
+                Assert.True(hd.LowerBound > cutoff * scale, $"scale {scale}");
+                Assert.True(hd.LowerBound <= fullUp * scale * (1 + 1e-12), $"scale {scale}");
+                Assert.True(hd.UpperBound >= fullLo * scale * (1 - 1e-12), $"scale {scale}");
+            }
+        }
+
+        [Fact]
+        public void SimplifyWithin_SharedRawTree_PassAndRetry_CleanCertifiedAndDeterministic()
+        {
+            // Wavy closed sphere wrapped by MeshAlphaWrap, then simplified via SimplifyWithin.
+            DMesh3 sphere = Sphere(1.0, 12, Vector3d.Zero);
+            foreach (int vid in sphere.VertexIndices().ToArray()) {
+                Vector3d p = sphere.GetVertex(vid);
+                sphere.SetVertex(vid, p * (1.0 + 0.12 * Math.Sin(5 * p.x + 1) * Math.Cos(4 * p.y - 0.5)));
+            }
+            var wrap = new MeshAlphaWrap(sphere) { RelativeAlpha = 40, RelativeOffset = 400 };
+            Assert.True(wrap.Compute());
+            DMesh3 raw = wrap.Result;
+            double maxDist = 0.5 * wrap.UsedOffset;
+
+            int sub1, sub2;
+            DMesh3 s1 = MeshRobustRepair.SimplifyWithin(raw, maxDist, maxDist, true, () => false, out sub1);
+            Assert.NotNull(s1);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(s1, true));
+            Assert.True(s1.IsClosed());
+            Assert.True(s1.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(s1));
+
+            // Certified within maxDist
+            var verify = new MeshHausdorffDistance(s1, raw) { Symmetric = false, Tolerance = 0.01 * maxDist, PatchBound = true };
+            Assert.True(verify.Compute());
+            Assert.True(verify.UpperBound <= maxDist, $"UpperBound {verify.UpperBound} > {maxDist}");
+
+            // Determinism: repeated run and serial run are bit-for-bit identical
+            DMesh3 s2 = MeshRobustRepair.SimplifyWithin(raw, maxDist, maxDist, true, () => false, out sub2);
+            Assert.NotNull(s2);
+            Assert.Equal(sub1, sub2);
+            Assert.Equal(s1.VertexCount, s2.VertexCount);
+            Assert.Equal(s1.TriangleCount, s2.TriangleCount);
+            foreach (int vid in s1.VertexIndices())
+                Assert.Equal(s1.GetVertex(vid), s2.GetVertex(vid));
+
+            // Tighter maxDistance than quadricDistance forces pass 1 to fail certification (triggering early exit
+            // + retrySampled / retry2 sharing rawTree) and still produces a clean, certified result!
+            int subRetry;
+            double tightMax = 0.25 * maxDist;
+            DMesh3 sRetry = MeshRobustRepair.SimplifyWithin(raw, maxDist, tightMax, true, () => false, out subRetry);
+            Assert.NotNull(sRetry);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(sRetry, true));
+            Assert.True(sRetry.IsClosed());
+            Assert.True(sRetry.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(sRetry));
+            var verifyRetry = new MeshHausdorffDistance(sRetry, raw) { Symmetric = false, Tolerance = 0.01 * tightMax, PatchBound = true };
+            Assert.True(verifyRetry.Compute());
+            Assert.True(verifyRetry.UpperBound <= tightMax, $"retry UpperBound {verifyRetry.UpperBound} > {tightMax}");
+        }
+    }
+}

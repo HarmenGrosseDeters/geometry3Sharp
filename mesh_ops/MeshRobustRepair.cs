@@ -2075,7 +2075,9 @@ namespace gs
             if (cancelF() || NotCleanReason(m, checkSelfIntersections) != "")
                 return null;
             lap(phases, "check", timer);
-            bool within = certified_within(m, mesh, maxDistance, cancelF, ref hausdorffSubdivisions);
+            // build the reference tree once and share it across certification and any deviation-bounded retries (#2226 B1; mesh is never modified)
+            var rawTree = new DMeshAABBTree3(mesh, true);
+            bool within = certified_within(m, mesh, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
             lap(phases, "certify", timer);
             if (within || !retryWithDeviation || cancelF())
                 return within ? m : null;
@@ -2085,14 +2087,13 @@ namespace gs
             // and edge midpoints within RetrySampleFraction of maxDistance of the mesh: a few nearest-point queries per
             // collapse, about 1.3 times the plain reduction; it certified all 5), then certified again as a whole
             if (retrySampled) {
-                var sampleRef = new DMeshAABBTree3(new DMesh3(mesh), true);
-                Action<Reducer> sampled = (r) => { configure(r); r.SampleDeviation = RetrySampleFraction * maxDistance; r.SampleReference = sampleRef; };
+                Action<Reducer> sampled = (r) => { configure(r); r.SampleDeviation = RetrySampleFraction * maxDistance; r.SampleReference = rawTree; };
                 m = reduce(mesh, quadricDistance, slabs, maxThreads, sampled, cancelF, phases, "retry/");
                 lap(phases, "retry", timer);
                 if (cancelF())
                     return null;
                 if (NotCleanReason(m, checkSelfIntersections) == "") {
-                    within = certified_within(m, mesh, maxDistance, cancelF, ref hausdorffSubdivisions);
+                    within = certified_within(m, mesh, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
                     lap(phases, "retry/certify", timer);
                     if (within || cancelF())
                         return within ? m : null;
@@ -2102,12 +2103,12 @@ namespace gs
             // so only here), then certified again as a whole (the bound with a margin: the certification's own bound cannot
             // prove a distance right at maxDistance)
             // (PartitionedReduction measures every slab and its last pass from the mesh given)
-            Action<Reducer> bounded = (r) => { configure(r); r.MaxDeviation = RetryDeviationFraction * maxDistance; };
+            Action<Reducer> bounded = (r) => { configure(r); r.MaxDeviation = RetryDeviationFraction * maxDistance; r.SetDeviationReference(rawTree); };
             m = reduce(mesh, quadricDistance, slabs, maxThreads, bounded, cancelF, phases, "retry2/");
             lap(phases, "retry2", timer);
             if (cancelF() || NotCleanReason(m, checkSelfIntersections) != "")
                 return null;
-            within = certified_within(m, mesh, maxDistance, cancelF, ref hausdorffSubdivisions);
+            within = certified_within(m, mesh, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
             lap(phases, "retry2/certify", timer);
             return within ? m : null;
         }
@@ -2136,13 +2137,14 @@ namespace gs
             var reducer = new Reducer(m);
             wrap_reducer(keepClearOf != null ? new DMeshAABBTree3(keepClearOf, true) : null, cancelF, WrapSimplifyMinQuality, true)(reducer);
             reducer.MaxDeviation = RetryDeviationFraction * maxDistance;
-            reducer.SetDeviationReference(new DMeshAABBTree3(wrap, true));
+            var wrapTree = new DMeshAABBTree3(wrap, true);
+            reducer.SetDeviationReference(wrapTree);
             reducer.ReduceToTriangleCount(target);
             m = new DMesh3(m, true);
             if (cancelF() || NotCleanReason(m, checkSelfIntersections) != "")
                 return null;
             int subdivisions = 0;
-            return certified_within(m, wrap, maxDistance, cancelF, ref subdivisions) ? m : null;
+            return certified_within(m, wrap, maxDistance, cancelF, ref subdivisions, wrapTree) ? m : null;
         }
 
         // a copy of mesh reduced to the quadric error quadricDistance^2 (PartitionedReduction on slabs, or one Reducer)
@@ -2334,14 +2336,15 @@ namespace gs
         }
 
         // is m certified within maxDistance of mesh (one-sided Hausdorff upper bound, from m to mesh)?
-        static bool certified_within(DMesh3 m, DMesh3 mesh, double maxDistance, Func<bool> cancelF, ref int hausdorffSubdivisions)
+        static bool certified_within(DMesh3 m, DMesh3 mesh, double maxDistance, Func<bool> cancelF, ref int hausdorffSubdivisions, DMeshAABBTree3 spatial = null)
         {
             // only the upper bound has to stay below maxDistance: a coarse tolerance first, a finer one if the
             // distance is close to maxDistance. With the patch bound: the large triangles of the result over the
             // many small, nearly flat ones of the mesh need few subdivisions (on the alpha wraps of the repair benchmark the check took 16 times less time)
-            var spatial = new DMeshAABBTree3(mesh, true);
+            if (spatial == null)
+                spatial = new DMeshAABBTree3(mesh, true);
             foreach (double tol in new double[] { 0.1, 0.01 }) {
-                var hd = new MeshHausdorffDistance(m, mesh) { Symmetric = false, SpatialB = spatial, Tolerance = tol * maxDistance, CancelF = cancelF, PatchBound = true };
+                var hd = new MeshHausdorffDistance(m, mesh) { Symmetric = false, SpatialB = spatial, Tolerance = tol * maxDistance, CancelF = cancelF, PatchBound = true, StopAboveLowerBound = maxDistance };
                 bool computed = hd.Compute();
                 hausdorffSubdivisions += hd.Subdivisions;
                 if (computed == false || !(hd.LowerBound <= maxDistance))
