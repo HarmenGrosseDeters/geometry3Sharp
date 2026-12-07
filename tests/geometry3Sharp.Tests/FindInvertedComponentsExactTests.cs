@@ -149,7 +149,14 @@ namespace geometry3Sharp.Tests
             // ReportBoundFraction 1e-3 -> 1e-7 (the sliver would become resolvable), the volume factor of volume_changed 2 -> 2^40 (the sliver would be kept) and
             // ResolutionUlps 4 -> 1e7 (it would go as BelowResolution) each fail this test)
             Assert.Equal(d.Rounding.RemovedComponents, d.Rounding.RemovedComponentInfos.Count);
-            MeshRoundingRepair.RemovedComponentInfo sliver = Assert.Single(d.Rounding.RemovedComponentInfos, i => i.Reason == MeshRoundingRepair.RemovalReasons.VolumeChanged);
+            // (V2 of lever S2, PLANAR_SIMPLIFY_REGIONS.md section 9: the earlier steps break cocircular ties differently, and the rounding removes
+            // one more VolumeChanged sliver of numerically zero volume, measured 4.5e-13 thick and 4.1e-23 in volume, as it should (#1067); the
+            // known sliver is the thickest one)
+            var changed = d.Rounding.RemovedComponentInfos.Where(i => i.Reason == MeshRoundingRepair.RemovalReasons.VolumeChanged).OrderByDescending(i => i.Thickness).ToList();
+            Assert.InRange(changed.Count, 1, 2);
+            for (int k = 1; k < changed.Count; ++k)
+                Assert.True(Math.Abs(changed[k].Volume) < 1e-20, "an extra sliver of volume " + changed[k].Volume);
+            MeshRoundingRepair.RemovedComponentInfo sliver = changed[0];
             Assert.InRange(sliver.ThicknessUlps, 3e5, 1.2e6);      // (measured 5.63e5; 1e4 to 1e5 until #1410)
             Assert.InRange(sliver.Thickness, 1.5e-11, 6e-11);      // (measured 3.13e-11; 1e-12 to 2e-12 until #1410)
             Assert.InRange(sliver.Volume, 2e-16, 1e-15);      // (measured 5.29e-16; below 1e-21 until #1410; 1e-16 of the sphere's volume, numerically zero)
