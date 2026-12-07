@@ -281,6 +281,11 @@ simplification of flat regions.
 - **Levers (bounded):**
   - P1, the self-join without the topological neighbours: skip the box pairs of triangles that share a corner before
     the box test, from the mesh topology. Bound: most of the 6.4 s on the hub meshes.
+  - P1b, a normal-cone patch certificate (#2311; Volino & Magnenat-Thalmann 1994, Schvartzman et al. 2010, Wang et al. 2017):
+    the pairs inside one certified patch of an input mesh are skipped. Measured bound with the contour condition, on the pair
+    loop: −46 % on the path off (6.63 → 3.56 s; P1 optimistic −27 %), −40 % on the default path (16.8 → 10.1 s; P1 −23 %).
+    The patch build decides: the probe's costs 2.8 µs per triangle, break-even is about 0.35 µs (1 µs if built once per mesh).
+    The default path's proxy self-join runs serially (16.8 s against 6.6 s in parallel on the path off): its own lever.
   - P2, the self-join only where it can find something. An input mesh certified free of self-intersections (by the
     caller, or cached per mesh) needs no self-join. Bound: up to the 6.4 s, but it needs an API decision of the owner.
 
