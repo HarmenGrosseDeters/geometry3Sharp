@@ -181,14 +181,18 @@ static class Program
         ulong hashOff = 0, hashOn = 0;
         long pieces = 0, patches = 0, cells = 0, anchors = 0, chainReused = 0, fast1 = 0, fast2 = 0, fallbacks = 0;
 
+        var minMeshesField = typeof(ExactMeshBoolean).GetField("CellGraphMinMeshes",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        var usedField = typeof(ExactMeshBoolean).GetField("UsedCellGraph",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+
         void RunOff()
         {
             var sw = Stopwatch.StartNew();
             var bOff = new ExactMeshBoolean(meshes, op) { AllowOpenMeshes = true };
-            typeof(ExactMeshBoolean).GetField("CellGraphMinMeshes",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-                .SetValue(bOff, int.MaxValue);
+            minMeshesField.SetValue(bOff, int.MaxValue);
             if (!bOff.Compute()) throw new Exception($"{name} OFF failed: {bOff.Error}");
+            if ((bool)usedField.GetValue(bOff)) throw new Exception($"{name} OFF unexpectedly used cell graph");
             sw.Stop();
             offTotal.Add(sw.Elapsed.TotalMilliseconds);
             offWinding.Add(PhaseMs(bOff.PhaseMilliseconds, "classification.winding_us") / 1000.0);
@@ -202,6 +206,8 @@ static class Program
             var sw = Stopwatch.StartNew();
             var bOn = new ExactMeshBoolean(meshes, op) { AllowOpenMeshes = true };
             if (!bOn.Compute()) throw new Exception($"{name} ON failed: {bOn.Error}");
+            if (!(bool)usedField.GetValue(bOn))
+                throw new Exception($"{name} ON did not activate cell graph (patches={bOn.Patches}, culled={CountVal(bOn.Counts, "t3a_culled")}, exactWinding=({bOn.ExactWindingA},{bOn.ExactWindingB}))");
             sw.Stop();
             onTotal.Add(sw.Elapsed.TotalMilliseconds);
             onWinding.Add(PhaseMs(bOn.PhaseMilliseconds, "classification.winding_us") / 1000.0);
@@ -242,8 +248,8 @@ static class Program
     static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "--binary") {
-            int reps = args.Length > 1 ? int.Parse(args[1]) : 11;
-            int bigReps = args.Length > 2 ? int.Parse(args[2]) : 3;
+            int reps = args.Length > 1 ? Math.Max(1, int.Parse(args[1], CultureInfo.InvariantCulture)) : 11;
+            int bigReps = args.Length > 2 ? Math.Max(1, int.Parse(args[2], CultureInfo.InvariantCulture)) : 3;
             PrintHeader();
             RunCase("bin_bars_6x6", MakeBinaryBarGrid(6, 6), reps);
             RunCase("bin_cyl20_2ulp", MakeShiftedCylinder(20), reps);
@@ -253,25 +259,32 @@ static class Program
             RunCase("cyl1920_2ulp", MakeShiftedCylinder(1920), bigReps);
             return 0;
         }
-        if (args.Length >= 4 && args[0] == "--pair") {
+        if (args.Length > 0 && args[0] == "--pair") {
+            if (args.Length < 4) {
+                Console.Error.WriteLine("Usage: BooleanCellGraph --pair <A.off> <B.off> <union|intersection|difference> [reps]");
+                return 1;
+            }
             DMesh3 a = StandardMeshReader.ReadMesh(args[1]);
             DMesh3 b = StandardMeshReader.ReadMesh(args[2]);
-            var opMap = new Dictionary<string, ExactMeshBoolean.Operations> {
+            var opMap = new Dictionary<string, ExactMeshBoolean.Operations>(StringComparer.OrdinalIgnoreCase) {
                 ["union"] = ExactMeshBoolean.Operations.Union,
                 ["intersection"] = ExactMeshBoolean.Operations.Intersection,
                 ["difference"] = ExactMeshBoolean.Operations.Difference
             };
-            ExactMeshBoolean.Operations op = opMap[args[3]];
-            int reps = args.Length > 4 ? int.Parse(args[4]) : 3;
+            if (!opMap.TryGetValue(args[3], out ExactMeshBoolean.Operations op)) {
+                Console.Error.WriteLine($"Unknown operation '{args[3]}' (expected union, intersection, or difference)");
+                return 1;
+            }
+            int reps = args.Length > 4 ? Math.Max(1, int.Parse(args[4], CultureInfo.InvariantCulture)) : 3;
             PrintHeader();
-            RunCase($"{System.IO.Path.GetFileNameWithoutExtension(args[1])}_{args[3]}", new[] { a, b }, reps, op);
+            RunCase($"{System.IO.Path.GetFileNameWithoutExtension(args[1])}_{args[3].ToLowerInvariant()}", new[] { a, b }, reps, op);
             return 0;
         }
 
         int[] sizes = args.Length > 0
-            ? args[0].Split(',').Select(int.Parse).ToArray()
+            ? args[0].Split(',').Select(s => int.Parse(s, CultureInfo.InvariantCulture)).ToArray()
             : new[] { 12, 24, 48, 96, 192 };
-        int naryReps = args.Length > 1 ? int.Parse(args[1]) : 3;
+        int naryReps = args.Length > 1 ? Math.Max(1, int.Parse(args[1], CultureInfo.InvariantCulture)) : 3;
 
         PrintHeader();
         foreach (int n in sizes)

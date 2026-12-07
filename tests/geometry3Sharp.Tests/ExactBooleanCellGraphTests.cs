@@ -195,7 +195,7 @@ namespace geometry3Sharp.Tests
         public void Dense104_6And12Balls_CellGraphMatchesPerPatchBitForBit(int count)
         {
             DMesh3[] balls = MakeDense104(count);
-            // Default thresholds (3 meshes, 64 patches) activate automatically on 12 dense balls; 6 balls has < 64 patches so lower minPatches.
+            // Default thresholds (2 meshes, 64 patches) activate automatically on 12 dense balls; 6 balls has < 64 patches so lower minPatches.
             int minPatches = count >= 12 ? 64 : 1;
             var (on, off) = RunDifferential(balls, Ops.Union, minMeshes: 3, minPatches: minPatches);
             AssertBitIdentical(on, off);

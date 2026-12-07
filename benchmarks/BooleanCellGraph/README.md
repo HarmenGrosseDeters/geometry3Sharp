@@ -41,10 +41,15 @@ Windows x64, Intel Core i7-8700 @ 3.20 GHz, `.NET 10.0.401` Release, `DOTNET_PRO
 
 ### Command
 
-```bash
+```powershell
+# PowerShell (on Linux/macOS prefix with DOTNET_PROCESSOR_COUNT=4 DOTNET_TieredPGO=0)
+$env:DOTNET_PROCESSOR_COUNT = '4'; $env:DOTNET_TieredPGO = '0'
 dotnet build benchmarks/BooleanCellGraph/BooleanCellGraph.csproj -c Release -m:1
-DOTNET_PROCESSOR_COUNT=4 DOTNET_TieredPGO=0 dotnet run --project benchmarks/BooleanCellGraph/BooleanCellGraph.csproj -c Release --no-build -- --binary 11 3
-DOTNET_PROCESSOR_COUNT=4 DOTNET_TieredPGO=0 dotnet run --project benchmarks/BooleanCellGraph/BooleanCellGraph.csproj -c Release --no-build -- --pair <case_42327>/A.off <case_42327>/B.off union 3
+dotnet run --project benchmarks/BooleanCellGraph/BooleanCellGraph.csproj -c Release --no-build -- --binary 11 3
+dotnet run --project benchmarks/BooleanCellGraph/BooleanCellGraph.csproj -c Release --no-build -- --pair <case_42327>/A.off <case_42327>/B.off union 3
+# Single-process #1047 check via BooleanComparison:
+dotnet build benchmarks/BooleanComparison/BooleanComparison.csproj -c Release -m:1
+dotnet benchmarks/BooleanComparison/bin/Release/net10.0/BooleanComparison.dll run <case_42327>/A.off <case_42327>/B.off union out.off
 ```
 
 ### Paired order-balanced results (median of 11 pairs for small cases, 3 pairs for `#1630` and `#1047`)
@@ -57,7 +62,7 @@ DOTNET_PROCESSOR_COUNT=4 DOTNET_TieredPGO=0 dotnet run --project benchmarks/Bool
 | `cyl480_2ulp` (`#1630`, `n = 480`) | 9,636 | 1,700 | 4 | 1 | 26.4 ms | 11.3 ms | **2.35×** | 298.6 ms | 293.5 ms | 1.02× | 4 / 0 / 0 / 1,924 | `2cef1dcd00ddd23c` |
 | `cyl960_2ulp` (`#1630`, `n = 960`) | 19,236 | 3,366 | 4 | 1 | 58.9 ms | 27.9 ms | **2.11×** | 647.4 ms | 625.8 ms | 1.03× | 4 / 0 / 0 / 3,844 | `0dd1d0a5e9dd3b9a` |
 | `cyl1920_2ulp` (`#1630`, `n = 1,920`) | 38,436 | 6,704 | 4 | 1 | 186.5 ms | 43.2 ms | **4.32×** | 1,877.8 ms | 1,754.8 ms | 1.07× | 4 / 0 / 0 / 7,684 | `08c759a3a11d5ed2` |
-| `42327_union` (`#1047`, Thingi10K 42327 + copy) | 1,027,964 | 186,240 | 14,521 | 1 | 4,545.2 ms | 1,065.1 ms | **4.27×** | 20,510.2 ms | 16,318.9 ms | **1.26×** | 35,890 / 227 / 3 / 43,245 | `59e40992aa3f7c48` |
+| `42327_union` (`#1047`, Thingi10K 42327 + rotated copy) | 1,027,964 | 186,240 | 14,521 | 1 | 4,545.2 ms | 1,065.1 ms | **4.27×** | 20,510.2 ms | 16,318.9 ms | **1.26×** | 35,890 / 227 / 3 / 43,245 | `59e40992aa3f7c48` |
 
 Single-process `BooleanComparison run` on `42327` union (4 cores, `DOTNET_TieredPGO=0`, 3 fresh processes): `14,739 / 14,904 / 14,947 ms` (median **`14,904 ms`**, `classification.winding` `1,083.6 ms`), SHA-256 byte-identical (`DEBDC8CDE8EA4A692428CD21D9BE6567E60A91EFD0E77A47C3BC1F62FA054CE3`) to the `CellGraphMinMeshes = 3` baseline (`22,094 / 26,816 / 26,933 ms`, `classification.winding` `5,459 ms`; the paired warm table above isolates the pure cell-graph delta without host background variance: `−3,480 ms` in winding, `−4,191 ms` / `−20.4%` total).
 

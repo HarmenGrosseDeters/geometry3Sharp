@@ -52,7 +52,8 @@ namespace geometry3Sharp.Tests
                 BaseRadius = 0.5f, TopRadius = 0.5f, Height = 1, Slices = slices
             }.Generate().MakeDMesh();
             double maxAbs = a.Vertices().Max(v => Math.Abs(v.x));
-            double step = 2 * (Math.BitIncrement(maxAbs) - maxAbs);
+            double ulp = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(maxAbs) + 1) - maxAbs;
+            double step = 2.0 * ulp;
             var b = new DMesh3(a);
             foreach (int vid in b.VertexIndices()) {
                 Vector3d v = b.GetVertex(vid);
@@ -187,13 +188,21 @@ namespace geometry3Sharp.Tests
             DMesh3[] pair = MakeShiftedCylinder(slices);
             // For Union (default CullOutsideA = true), CulledCount is always 0.
             // For Intersection/Difference, the 2-ulp shift leaves both cylinders overlapping everywhere (CulledCount == 0).
-            var on = new ExactMeshBoolean(ClonePair(pair), op);
-            var off = new ExactMeshBoolean(ClonePair(pair), op) { CellGraphMinMeshes = int.MaxValue };
+            var on = new ExactMeshBoolean(ClonePair(pair), op) { RecordCertificate = true };
+            var off = new ExactMeshBoolean(ClonePair(pair), op) {
+                CellGraphMinMeshes = int.MaxValue,
+                RecordCertificate = true
+            };
             Assert.True(on.Compute(), on.Error ?? on.Status.ToString());
             Assert.True(off.Compute(), off.Error ?? off.Status.ToString());
             Assert.Equal(0, on.Counts["t3a_culled"]);
             Assert.True(on.Patches >= 64, $"Expected >= 64 patches at slices={slices}, got {on.Patches}");
-            // For 2-ulp shifted Difference, SafeRounding collapses the 2-ulp-thin sliver to an empty mesh on both paths.
+            // Verify pre-rounding classification and assembled mesh bit-for-bit (prevents vacuous pass when
+            // SafeRounding collapses the 2-ulp-thin Difference sliver to an empty mesh).
+            Assert.Equal(off.CertificateKeep, on.CertificateKeep);
+            Assert.Equal(off.CertificateFlip, on.CertificateFlip);
+            Assert.Equal(HashMesh(off.CertificateAssembled), HashMesh(on.CertificateAssembled));
+            Assert.True(on.CertificateAssembled.TriangleCount > 0);
             AssertBitIdenticalAndClean(on, off, $"cyl{slices} {op}", allowEmpty: op == Ops.Difference);
             Assert.Equal(1, on.CellGraphAnchorRays);
         }
