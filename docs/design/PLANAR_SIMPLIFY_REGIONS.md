@@ -11,11 +11,17 @@ than master on:
 and that it state how exactness is kept, the measured bound on the fan cap and on p0084, and the pinned hashes that
 would change.
 
-**Short answer.** Two variants are possible. The region-wide constrained Delaunay triangulation (V1) is provably no
-worse in triangle count and in the projected minimum angle, and measured better on every operation of the reference
-set. But it changes more output than needed, its cost grows with the region, not with the removals, and one chain test
-in a rotated UTM frame is no longer clean with it. The recommendation is V2: retriangulate the cavity of the removed
-points once, then run master's local flip pass. V2 needs a probe before any decision (section 8).
+**Short answer.** Two variants were probed.
+
+- **V1, the region-wide constrained Delaunay triangulation,** is provably no worse in triangle count and in the
+  projected minimum angle, and measured better on every operation of the reference set. But its cost grows with the
+  region, not with the removals, it re-pins output tests, and one chain test in a rotated UTM frame is no longer clean
+  with it.
+- **V2, the cavity of the removed points triangulated once, then master's local flip pass,** gave master's triangle
+  counts and sliver counts on 27 of 27 reference operations and changed none of the pinned outputs. It keeps the
+  rotated UTM chain clean. It is not bit-identical: the volume bits differ on 13 of 27 operations.
+
+The recommendation is V2 (section 8).
 
 ## 1. What master does
 
@@ -49,7 +55,7 @@ set simplify is 8.3 s, of which p0084's three operations take most.
 |---|---|---|
 | what is retriangulated | every flat region (plane group) that had a removal, whole | the cavity: the union of the stars of the removable points, per edge-connected component |
 | how | the constrained Delaunay triangulation of the region's remaining vertices, the region boundary as constraints | one triangulation of the cavity polygon (with its kept interior points), then master's local Lawson pass |
-| output vs master | the CDT, unique up to cocircular ties | another start for the same local pass: differs where the local pass ends in a non-Delaunay state |
+| output vs master | the CDT, unique up to cocircular ties | another start for the same local pass: measured equal counts and slivers on 27 of 27, bitwise different on 13 (likely cocircular ties) |
 | cost | O(r log r) per touched region of r triangles (a sweep), plus nothing for the removals | O(c log c) per cavity of c triangles, plus master's local pass |
 
 **Triangulating at once.** A sweep-line CDT (Domiter & Žalik 2008) or a divide-and-conquer CDT (Chew 1989) triangulates
@@ -129,6 +135,18 @@ The other 21 operations move by fewer triangles in the same direction or not at 
   manifold fields all empty).
 - **Minimum angle:** the counter (in millidegrees) is 0 on most operations in both runs, so it does not separate them.
 
+**V1 as such (the pass only over the plane groups that had a removal).** Run b2-s2-on 47759565600 (probe 456c4ee4),
+against the same OFF run.
+
+- **Clean and counts:** 27 of 27 ok and rounding-clean; triangle counts equal on 27 of 27.
+- **Volume bits:** equal on 8 of 27. On those 8 the pass flips 0 to 2 edges; there master's local pass already ends in
+  the CDT.
+- **Quality:** the same gains where it matters: p0084 union under 1° 14,437 → 11,937, under 10° 28,123 → 26,411 (343,929
+  flips); p0988 union under 1° 25,152 → 24,686. No operation has more slivers on any threshold.
+- **Simplify time:** 8.4 → 24.7 s. On p0051 and p0191 the pass flips 0 or 1 edges and simplify still goes from 4-45 ms
+  to 0.6-3.9 s. That is the probe's serial path and its full scan, not flips: the probe's time says nothing about a V1
+  built at once.
+
 **Cost of the global pass (upper bound, not V1's cost).**
 
 - **Simplify, in total:** 8.4 s → 24.4 s. p0084 union: 2.1 → 5.0 s with 346k global flips.
@@ -161,6 +179,26 @@ removal (456c4ee4), and the classes that pin simplify outputs were run:
   diverge from `boss0` on (5,390 against 5,410 triangles), and the pass flips only 0 to 6 edges per step. So this is
   another valid triangulation that meets a fragile rounding case, not a systematic loss. It is still a counterexample
   to "no worse on the clean criteria".
+
+**V2 (the cavity's CDT, then master's local pass).** Run b2-s2-cavity 47760513273 (probe cff5d87d), against the same OFF
+run. The probe runs master's ear clips, then flips only between two new triangles (so the cavity ends as its CDT,
+whatever the ear clips gave), then master's local pass.
+
+- **Clean:** 27 of 27 ok and rounding-clean.
+- **Triangle counts and slivers:** equal to master's on 27 of 27, on all three thresholds (under 1°, 5° and 10°), to
+  the triangle.
+- **Volume bits:** equal on 14 of 27, different on 13. So the triangulations differ there, with the same counts and the
+  same sliver counts. The likely cause is cocircular ties: four points on a circle (eg the corners of a rectangle) give
+  incircle 0, neither pass flips at 0, and the start decides the diagonal. The run records no mesh hash, so the cause is
+  not confirmed per operation.
+- **The tests, local:** with V2, none of the 528 tests of the classes above changes a pinned hash or expectation. Only
+  the 6 parallel-path tests fail, because the probe turns that path off.
+- **The rotated UTM-millimetre chain** (`ScenarioS2BooleanChainTests`, Exact chain): clean through every `boss` and
+  `bossHole` step. At each step the triangle count and the sliver counts equal master's (`boss3`: 6,868 triangles, 0
+  remaining intersections).
+- **Simplify time:** 8.4 → 6.0 s in total, p0084 union 2.1 → 1.4 s. The probe adds work to master's (it still ear clips
+  every point), so this is not a measured speed-up of V2. It is runner noise or the cost of master's parallel path,
+  which the probe skips, and needs a same-job comparison before any claim.
 
 ## 6. Determinism and 2^k invariance
 
@@ -197,18 +235,36 @@ removal (456c4ee4), and the classes that pin simplify outputs were run:
 - it re-pins 1 to 12 output tests (1 if it touches only regions with a removal, 12 if it re-flips every region);
 - it has a clean-criteria counterexample.
 
-**V2 next, as a probe, then a decision.** The probe (measurement only, like `claude/boolean-speed-probe-s2`) would:
+**V2 is the lever.** Built as an implementation, not a probe:
 
-1. build the cavities from the removable set;
-2. triangulate each once: the merged polygon by ear clip first, a sweep CDT only if ear clipping the merged polygon is
-   itself a measured cost;
-3. run master's local pass;
-4. measure on the reference set and the fan cap: simplify time, the sliver counts above, triangle counts, clean
-   criteria, and the pinned tests that change.
+1. the cavities from the removable set (order independent);
+2. one triangulation per cavity, as its CDT: a sweep (Domiter & Žalik 2008) or ear clip of the merged polygon followed
+   by Lawson flips confined to the cavity;
+3. master's local pass, seeded as today.
 
-**The owner decides after the V2 probe.** V2 changes output wherever the merged triangulation starts the local pass
-differently from the per-point ear clips, so it is not identical to master either. Its quality is not bounded by a
-theorem against master's, only measured.
+**What a theorem covers, and what only the measurement covers.**
+
+- **Covered by theorem:** the triangle count per flat region (Euler, section 4); exactness (no new points, exact
+  predicates, section 3); determinism and the 2^k invariance (section 6). Within the cavity, before the local pass, the
+  max-min angle property of the CDT against any triangulation of the cavity, in projection.
+- **Covered only by measurement:** that the result after the local pass has master's sliver counts (27 of 27 reference
+  operations, the rotated chain) and master's pinned outputs (528 tests). There is no theorem that V2's result equals
+  master's, and on 13 of 27 operations it does not, bitwise.
+- **Unknown:** whether the 13 differences are all cocircular ties. A PR must find out (below).
+
+**What a V2 PR needs** (coordinator 2026-12-07):
+
+- the pinned hashes of the procedural cases (the fan caps, the Lever4 steps, the radial-order and chain cases),
+  unchanged where V2 equals master, and re-pinned with a listed reason where not;
+- a differential test against the ear-clip path on random flat regions: the same vertex set, triangle count and
+  covered area, the min angle no worse than master's minus the tie cases, and every difference explained by an
+  incircle-zero quad;
+- the determinism (parallel against serial orders), reuse and `Similarity.All` tests of CLAUDE.md;
+- before and after numbers of simplify in one job (the same-job A/B mode), on the fan cap and the reference set.
+
+**Owner decision after the PR's data.** V2 is another triangulation wherever ties are broken differently. If every
+difference is a tie, the shape quality is the same and the lever is a speed lever with a documented tie change; if
+not, the note is reopened.
 
 ## Sources
 
