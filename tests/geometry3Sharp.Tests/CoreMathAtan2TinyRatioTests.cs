@@ -2,7 +2,6 @@
 // #2371 (PR 2): differential, constructed near-midpoint, boundary, procedural flat-face, and invariance tests for
 // CoreMath.Atan2's tiny-ratio fast exit (x > 0, |y / x| <= 2^-53; docs/design/COREMATH_ATAN2_TINY_RATIO.md).
 using System;
-using System.Collections.Generic;
 using System.Numerics;
 using System.Text;
 using g3;
@@ -90,7 +89,7 @@ namespace g3.Tests
             AssertBitIdentical(yMinNormTie, 2.0, false, "min-normal boundary tie (+)");
             AssertBitIdentical(-yMinNormTie, 2.0, false, "min-normal boundary tie (-)");
 
-            // 3. Subnormal exact ties: (2k-1)*2^-1074 / 2.0 rounds to even 2k*2^-1074, while atan rounds down to (2k-1)*2^-1074.
+            // 3. Subnormal exact ties: (4k-1)*2^-1074 / 2.0 rounds to even 2k*2^-1074, while atan rounds down to (2k-1)*2^-1074.
             //    Kills removing the subnormal guard.
             foreach (ulong odd in new ulong[] { 3, 7, 11, 0x000000000000FFFFUL, 0x000FFFFFFFFFFFFFUL }) {
                 double ySub = FromBits(odd);
@@ -137,7 +136,9 @@ namespace g3.Tests
                 for (ulong delta = 0; delta < 256 && foundInBinade < 4; ++delta) {
                     ulong md = ((1UL << 53) - 1) - delta;
                     if (TryConstructMinimalGapPair(eds[k], md, exs[k], out double y, out double x)) {
-                        // For e_d <= -1021, N = 1 places q within 2^-106 ulp of L(d) where CoreMathReference stays well within precision
+                        // Self-check that y / x rounds to the targeted d = md * 2^(eds[k] - 52) (gap >= 2^-54 ulp(d) above L(d))
+                        ulong expectedDBits = ((ulong)(eds[k] + 1023) << 52) | (md & 0xFFFFFFFFFFFFFUL);
+                        Assert.Equal(expectedDBits, Bits(y / x));
                         AssertBitIdentical(y, x, true, $"N=1 ed={eds[k]} delta={delta} (+)");
                         AssertBitIdentical(-y, x, true, $"N=1 ed={eds[k]} delta={delta} (-)");
                         foundInBinade++;
@@ -189,12 +190,16 @@ namespace g3.Tests
                     if (mismatches <= 5)
                         bad.AppendLine($"i={i} atan2({Bits(y):X16}, {Bits(x):X16}): got {Bits(got):X16}, acc {Bits(acc):X16}");
                 }
-                if ((i % 50) == 0) {
-                    double want = CoreMathReference.Atan2(y, x);
-                    if (Bits(got) != Bits(want)) {
-                        mismatches++;
-                        if (mismatches <= 5)
-                            bad.AppendLine($"i={i} ref atan2({Bits(y):X16}, {Bits(x):X16}): got {Bits(got):X16}, ref {Bits(want):X16}");
+                // Stride 53 is coprime to both 5 (shift regimes) and 2 (sign of y) so all regimes and signs hit CoreMathReference
+                if ((i % 53) == 0) {
+                    ulong ad = Bits(y / x) & 0x7FFFFFFFFFFFFFFFUL;
+                    if (ad == 0 || ad > (1UL << 52)) {
+                        double want = CoreMathReference.Atan2(y, x);
+                        if (Bits(got) != Bits(want)) {
+                            mismatches++;
+                            if (mismatches <= 5)
+                                bad.AppendLine($"i={i} ref atan2({Bits(y):X16}, {Bits(x):X16}): got {Bits(got):X16}, ref {Bits(want):X16}");
+                        }
                     }
                 }
             }
@@ -212,18 +217,21 @@ namespace g3.Tests
                 EdgeVertices = 16
             }.Generate().MakeDMesh();
 
-            Vector3d[] queries = {
-                new Vector3d(0.37, 0.61, 1.0 + 2.2204460492503131e-16),
-                new Vector3d(0.37, 0.61, 1.0 - 1.1102230246251565e-16),
-                new Vector3d(0.12, 0.83, 1.0 + 4.4408920985006262e-16),
-                new Vector3d(0.89, 0.24, 1.0 - 2.2204460492503131e-16),
-                new Vector3d(0.51, 0.49, 0.0 + 1e-17),
-                new Vector3d(0.51, 0.49, 0.0 - 1e-17),
+            DMeshAABBTree3 tree = new DMeshAABBTree3(box, true);
+            tree.FastWindingNumber(Vector3d.Zero); // build fast-winding cache
+
+            (Vector3d p, bool inside)[] queries = {
+                (new Vector3d(0.37, 0.61, 1.0 + 2.2204460492503131e-16), false),
+                (new Vector3d(0.37, 0.61, 1.0 - 1.1102230246251565e-16), true),
+                (new Vector3d(0.12, 0.83, 1.0 + 4.4408920985006262e-16), false),
+                (new Vector3d(0.89, 0.24, 1.0 - 2.2204460492503131e-16), true),
+                (new Vector3d(0.51, 0.49, 0.0 + 1e-17), true),
+                (new Vector3d(0.51, 0.49, 0.0 - 1e-17), false),
             };
 
             int tinyRatioHits = 0;
-            foreach (Vector3d p0 in queries) {
-                Vector3d p = p0;
+            foreach (var q in queries) {
+                Vector3d p = q.p;
                 double sumFast = 0.0, sumAcc = 0.0;
                 foreach (int tid in box.TriangleIndices()) {
                     Index3i tv = box.GetTriangle(tid);
@@ -247,6 +255,17 @@ namespace g3.Tests
                 }
                 Assert.Equal(Bits(sumAcc), Bits(sumFast));
                 Assert.True(!double.IsNaN(sumFast) && !double.IsInfinity(sumFast));
+                Assert.True(q.inside ? (sumFast > 0.5 && sumFast < 1.5) : (sumFast > -0.5 && sumFast < 0.5),
+                    $"exact winding sum {sumFast} expected {(q.inside ? "inside (~1)" : "outside (~0)")}");
+
+                // Exercise DMeshAABBTree3.FastWindingNumber (SIMD FastWindingLeafKernel vs scalar reference path)
+                tree.FastWindingForceScalar = false;
+                double fwnVec = tree.FastWindingNumber(p);
+                tree.FastWindingForceScalar = true;
+                double fwnScalar = tree.FastWindingNumber(p);
+                Assert.Equal(Bits(fwnScalar), Bits(fwnVec));
+                Assert.True(q.inside ? (fwnVec > 0.5 && fwnVec < 1.5) : (fwnVec > -0.5 && fwnVec < 0.5),
+                    $"FastWindingNumber {fwnVec} expected {(q.inside ? "inside (~1)" : "outside (~0)")}");
             }
             Assert.True(tinyRatioHits >= 1000, $"expected >= 1000 tiny-ratio near-coplanar hits, got {tinyRatioHits}");
         }

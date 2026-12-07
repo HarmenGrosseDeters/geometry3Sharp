@@ -501,6 +501,137 @@ internal static partial class CoreMath
     }
 
     /// <summary>
+    /// Accurate 192-bit Tint fallback for Atan2 (exposed internally for differential tests against fast exits).
+    /// Precondition: <paramref name="y"/> and <paramref name="x"/> must both be finite and nonzero
+    /// (special values +/-0, +/-Inf and NaN are handled by <see cref="Atan2"/> before calling here).
+    /// </summary>
+    internal static double Atan2Accurate(double y, double x)
+    {
+        const double PiH = 3.1415926535897931;
+        const double PiL = 1.2246467991473532e-16;
+        ulong[] Ph = Tbl_Atan2_0;
+        ulong[] Pm = Tbl_Atan2_1;
+        ulong[] Pl = Tbl_Atan2_2;
+        int[] Pex = Tbl_Atan2_3;
+        byte[] Psgn = Tbl_Atan2_4;
+
+        ulong[] Qh = Tbl_Atan2_5;
+        ulong[] Qm = Tbl_Atan2_6;
+        ulong[] Ql = Tbl_Atan2_7;
+        int[] Qex = Tbl_Atan2_8;
+        byte[] Qsgn = Tbl_Atan2_9;
+
+        double res;
+
+        double t = y / x;
+
+        double u = CopySign(1.0, y);
+        double v = FusedMultiplyAdd(u, -5.5511151231257827e-17, u);
+
+        if (t == 0.0)
+        {
+            if (x > 0)
+            {
+                return t;
+            }
+            res = (y > 0) ? PiH + PiL : -PiH - PiL;
+            return res;
+        }
+
+        double corr = FusedMultiplyAdd(t, x, -y);
+        if (corr == 0.0 && x > 0.0)
+        {
+            if (Abs(t) < 1.3538603431225864e-08)
+            {
+                if (Abs(y) >= 3.6103887517296592e-276)
+                {
+                    return FusedMultiplyAdd(t, -5.5511151231257827e-17, t);
+                }
+
+                corr = FusedMultiplyAdd(t * 4.0564819207303341e+31, x, -y * 4.0564819207303341e+31);
+                if (corr == 0.0)
+                {
+                    res = FusedMultiplyAdd(t, -5.5511151231257827e-17, t);
+                    return res;
+                }
+            }
+        }
+
+        bool inv = Abs(y) > Abs(x);
+        Tint z, p, q;
+        if (inv)
+        {
+            z = Tint.DivD(x, y);
+        }
+        else
+        {
+            z = Tint.DivD(y, x);
+        }
+
+        if (!inv && x > 0.0 && z.ex <= -96)
+        {
+            z = z with { l = z.l - 2 };
+            z = z with { m = z.m - (z.l < 2 ? 1ul : 0ul) };
+            z = z with { h = z.h - (z.m < 1 ? 1ul : 0ul) };
+            res = z.ToDouble(1, y, x);
+            return res;
+        }
+
+        int sz = (int)z.sgn;
+        z = z with { sgn = 0 };
+
+        p = new Tint(Pm[29], Ph[29], Pl[29], Pex[29], Psgn[29]);
+        q = new Tint(Qm[29], Qh[29], Ql[29], Qex[29], Qsgn[29]);
+
+        for (int i = 28; i >= 0; i--)
+        {
+            p = Tint.Mul(p, z);
+            q = Tint.Mul(q, z);
+            p = Tint.Add(p, new Tint(Pm[i], Ph[i], Pl[i], Pex[i], Psgn[i]));
+            q = Tint.Add(q, new Tint(Qm[i], Qh[i], Ql[i], Qex[i], Qsgn[i]));
+        }
+
+        p = Tint.Mul(p, z);
+        z = Tint.Div(p, q);
+
+        ulong err = 662;
+        z = z with { sgn = (ulong)sz };
+
+        if (inv)
+        {
+            if (z.sgn == 0)
+            {
+                z = z with { sgn = 1 };
+                z = Tint.Add(Tint.Pi2, z);
+            }
+            else
+            {
+                z = Tint.Add(Tint.Pi2, z);
+                z = z with { sgn = 1 };
+            }
+            err = 524;
+        }
+
+        if (x < 0.0)
+        {
+            if (z.sgn == 0)
+            {
+                z = z with { sgn = 1 };
+                z = Tint.Add(Tint.Pi, z);
+                z = z with { sgn = 1 };
+            }
+            else
+            {
+                z = Tint.Add(Tint.Pi, z);
+            }
+            err = 266;
+        }
+
+        res = z.ToDouble(err, y, x);
+        return res;
+    }
+
+    /// <summary>
     /// Computes the arc-tangent of the quotient of two values.
     /// </summary>
     /// <param name="y">The y-coordinate of a point.</param>
@@ -509,136 +640,6 @@ internal static partial class CoreMath
     /// <remarks>
     /// Mathematically, returns atan(y / x).
     /// </remarks>
-    /// <summary>
-    /// Accurate 192-bit Tint fallback for Atan2 (exposed internally for differential tests against fast exits).
-    /// </summary>
-    internal static double Atan2Accurate(double y, double x)
-    {
-        const double PiH = 3.1415926535897931;
-        const double PiL = 1.2246467991473532e-16;
-        ulong[] Ph = Tbl_Atan2_0;
-            ulong[] Pm = Tbl_Atan2_1;
-            ulong[] Pl = Tbl_Atan2_2;
-            int[] Pex = Tbl_Atan2_3;
-            byte[] Psgn = Tbl_Atan2_4;
-
-            ulong[] Qh = Tbl_Atan2_5;
-            ulong[] Qm = Tbl_Atan2_6;
-            ulong[] Ql = Tbl_Atan2_7;
-            int[] Qex = Tbl_Atan2_8;
-            byte[] Qsgn = Tbl_Atan2_9;
-
-
-            double res;
-
-            double t = y / x;
-
-            double u = CopySign(1.0, y);
-            double v = FusedMultiplyAdd(u, -5.5511151231257827e-17, u);
-
-            if (t == 0.0)
-            {
-                if (x > 0)
-                {
-                    return t;
-                }
-                res = (y > 0) ? PiH + PiL : -PiH - PiL;
-                return res;
-            }
-
-            double corr = FusedMultiplyAdd(t, x, -y);
-            if (corr == 0.0 && x > 0.0)
-            {
-                if (Abs(t) < 1.3538603431225864e-08)
-                {
-                    if (Abs(y) >= 3.6103887517296592e-276)
-                    {
-                        return FusedMultiplyAdd(t, -5.5511151231257827e-17, t);
-                    }
-
-                    corr = FusedMultiplyAdd(t * 4.0564819207303341e+31, x, -y * 4.0564819207303341e+31);
-                    if (corr == 0.0)
-                    {
-                        res = FusedMultiplyAdd(t, -5.5511151231257827e-17, t);
-                        return res;
-                    }
-                }
-            }
-
-            bool inv = Abs(y) > Abs(x);
-            Tint z, p, q;
-            if (inv)
-            {
-                z = Tint.DivD(x, y);
-            }
-            else
-            {
-                z = Tint.DivD(y, x);
-            }
-
-            if (!inv && x > 0.0 && z.ex <= -96)
-            {
-                z = z with { l = z.l - 2 };
-                z = z with { m = z.m - (z.l < 2 ? 1ul : 0ul) };
-                z = z with { h = z.h - (z.m < 1 ? 1ul : 0ul) };
-                res = z.ToDouble(1, y, x);
-                return res;
-            }
-
-            int sz = (int)z.sgn;
-            z = z with { sgn = 0 };
-
-            p = new Tint(Pm[29], Ph[29], Pl[29], Pex[29], Psgn[29]);
-            q = new Tint(Qm[29], Qh[29], Ql[29], Qex[29], Qsgn[29]);
-
-            for (int i = 28; i >= 0; i--)
-            {
-                p = Tint.Mul(p, z);
-                q = Tint.Mul(q, z);
-                p = Tint.Add(p, new Tint(Pm[i], Ph[i], Pl[i], Pex[i], Psgn[i]));
-                q = Tint.Add(q, new Tint(Qm[i], Qh[i], Ql[i], Qex[i], Qsgn[i]));
-            }
-
-            p = Tint.Mul(p, z);
-            z = Tint.Div(p, q);
-
-            ulong err = 662;
-            z = z with { sgn = (ulong)sz };
-
-            if (inv)
-            {
-                if (z.sgn == 0)
-                {
-                    z = z with { sgn = 1 };
-                    z = Tint.Add(Tint.Pi2, z);
-                }
-                else
-                {
-                    z = Tint.Add(Tint.Pi2, z);
-                    z = z with { sgn = 1 };
-                }
-                err = 524;
-            }
-
-            if (x < 0.0)
-            {
-                if (z.sgn == 0)
-                {
-                    z = z with { sgn = 1 };
-                    z = Tint.Add(Tint.Pi, z);
-                    z = z with { sgn = 1 };
-                }
-                else
-                {
-                    z = Tint.Add(Tint.Pi, z);
-                }
-                err = 266;
-            }
-
-        res = z.ToDouble(err, y, x);
-        return res;
-    }
-
     internal static double Atan2(double y, double x)
     {
         const ulong Mask = 0x7ffffffffffffffful;
