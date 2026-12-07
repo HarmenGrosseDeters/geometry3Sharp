@@ -1016,6 +1016,9 @@ namespace g3
                 rangeHub[k] = -1;
             useStarFilter = NoStarFilterOnThisThread == false;
             StarSkippedPairs = 0;
+            ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
+            useAddedStar = NoAddedStarOnThisThread == false;
+            StarSkippedAddedPairs = 0;
             if (SharedPositionsTouch == false)
                 atPosition = null;
             // the exact vertices: read once and cleared, also where this Apply returns early (the promise holds for the
@@ -2156,6 +2159,156 @@ namespace g3
             return false;
         }
 
+        // The added triangles' pairs among themselves (#1630, O3c): an edit that contracts a vertex onto a hub adds the hub's
+        // whole star, and every pair of it was tested (O(k^2) in one evaluation, not counted in pairTests). Where at least
+        // MeshRepairMetrics.HubDegree non-degenerate added triangles share a vertex h, the pairs among them are the candidates of
+        // the star test (MeshStarIntersections.Candidates, #2230: no false negative; their proposed positions, which share
+        // one position of h); a pair that is not a candidate shares exactly the id h (a second shared vertex puts its direction
+        // into both ranges) and does not meet beyond it, which is the answer of the pair test. Candidates may answer "all
+        // pairs" (null): then every pair is tested. The other pairs are tested as before. The order of the tests changes, not
+        // the count: the decision is the same, and pairTests does not count these pairs
+        bool[] addedStar;
+        int[] addedCandStart, addedCandList;
+        int addedHub = -1;
+        // for tests: the pairs of added triangles that the star test took from the pair test in the last Apply
+        internal long StarSkippedAddedPairs;
+        // for tests: the added triangles' pairs are all tested on this thread (the reference of the filter)
+        [ThreadStatic] internal static bool NoAddedStarOnThisThread;
+        bool useAddedStar = true;
+
+        // the intersecting pairs of the added triangle i with the added triangles after it, counted into newI (and recorded for the
+        // partner lists); false as soon as newI passes limit. A pair of two triangles of the star of addedHub is tested only if
+        // it is a candidate of the star test (added_star_pairs); every other pair is tested
+        bool added_pairs(int i, Triangle3d[] tris, bool[] degen, ref int newI, int limit)
+        {
+            Index3i t = added[i];
+            bool starI = addedStar != null && addedStar[i];
+            for (int j = i + 1; j < added.Count; ++j)
+                if (degen[j] == false && (starI == false || addedStar[j] == false) && count_added_test() && intersects(t, ref tris[i], added[j], ref tris[j])) {
+                    if (++newI > limit) return false;
+                    if (usePartners) recordPairs.Add(new Index2i(i, ~j));
+                }
+            if (starI)
+                for (int k = addedCandStart[i]; k < addedCandStart[i + 1]; ++k) {
+                    int j = addedCandList[k];
+                    if (count_added_test() && intersects(t, ref tris[i], added[j], ref tris[j])) {
+                        if (++newI > limit) return false;
+                        if (usePartners) recordPairs.Add(new Index2i(i, ~j));
+                    }
+                }
+            return true;
+        }
+
+        // for tests: the intersecting pairs among the triangles tris (corners T), as the new loop of improves counts them (the
+        // star filter of added_star_pairs included), and the same by testing every pair
+        internal int AddedPairIntersectionsForTests(List<Index3i> tris, Triangle3d[] T, out int everyPair)
+        {
+            begin_edit();
+            added.AddRange(tris);
+            var degen = new bool[T.Length];
+            for (int i = 0; i < T.Length; ++i)
+                degen[i] = ExactTriangleIntersection.IsDegenerate(ref T[i]);
+            added_star_pairs(T, degen);
+            int n = 0;
+            for (int i = 0; i < T.Length; ++i)
+                if (degen[i] == false)
+                    added_pairs(i, T, degen, ref n, int.MaxValue);
+            everyPair = 0;
+            for (int i = 0; i < T.Length; ++i)
+                for (int j = i + 1; j < T.Length; ++j)
+                    if (degen[i] == false && degen[j] == false && intersects(tris[i], ref T[i], tris[j], ref T[j]))
+                        everyPair++;
+            recordPairs.Clear();
+            addedStar = null;
+            begin_edit();
+            return n;
+        }
+
+        // (counts one exact test of two added triangles; true)
+        bool count_added_test()
+        {
+            ExactPairTests++; ExactPairTestsAdded++;
+            return true;
+        }
+
+        void added_star_pairs(Triangle3d[] tris, bool[] degen)
+        {
+            addedStar = null;
+            addedHub = -1;
+            int k = added.Count;
+            if (useAddedStar == false || k < gs.MeshRepairMetrics.HubDegree)
+                return;
+            // the vertex shared by the most non-degenerate added triangles (the smaller id on a tie)
+            var count = new Dictionary<int, int>();
+            int best = -1, bestCount = 0;
+            for (int i = 0; i < k; ++i) {
+                if (degen[i])
+                    continue;
+                Index3i t = added[i];
+                for (int c = 0; c < 3; ++c) {
+                    int v = t[c], n;
+                    count.TryGetValue(v, out n);
+                    count[v] = ++n;
+                    if (n > bestCount || (n == bestCount && v < best)) { bestCount = n; best = v; }
+                }
+            }
+            if (bestCount < gs.MeshRepairMetrics.HubDegree)
+                return;
+            // the star's triangles in the order of added, their link vertices at their proposed positions, and the hub's
+            var local = new int[bestCount];
+            var a = new Vector3d[bestCount];
+            var b = new Vector3d[bestCount];
+            Vector3d hp = Vector3d.Zero;
+            int m = 0;
+            for (int i = 0; i < k; ++i) {
+                if (degen[i])
+                    continue;
+                Index3i t = added[i];
+                int c = t.a == best ? 0 : t.b == best ? 1 : t.c == best ? 2 : -1;
+                if (c < 0)
+                    continue;
+                Vector3d p0 = tris[i].V0, p1 = tris[i].V1, p2 = tris[i].V2;
+                if (c == 0) { hp = p0; a[m] = p1; b[m] = p2; }
+                else if (c == 1) { hp = p1; a[m] = p2; b[m] = p0; }
+                else { hp = p2; a[m] = p0; b[m] = p1; }
+                local[m++] = i;
+            }
+            long[] keys = gs.MeshStarIntersections.Candidates(hp, a, b, m);
+            if (keys == null)
+                return;
+            // the candidates per added triangle (j > i: local order is added order), as lists
+            addedStar = new bool[k];
+            for (int q = 0; q < m; ++q)
+                addedStar[local[q]] = true;
+            addedCandStart = new int[k + 1];
+            foreach (long key in keys)
+                addedCandStart[local[(int)(key >> 32)] + 1]++;
+            for (int i = 0; i < k; ++i)
+                addedCandStart[i + 1] += addedCandStart[i];
+            addedCandList = new int[keys.Length];
+            var fill = (int[])addedCandStart.Clone();
+            foreach (long key in keys)
+                addedCandList[fill[local[(int)(key >> 32)]]++] = local[(int)(key & 0xffffffffL)];
+            addedHub = best;
+            long all = (long)m * (m - 1) / 2;
+            StarSkippedAddedPairs += all - keys.Length;
+        }
+
+        // (CheckOnThisThread) every pair of the star that is not a candidate does not intersect
+        void check_added_star_pairs(Triangle3d[] tris, bool[] degen)
+        {
+            var candidate = new HashSet<long>(g3.EdgeKeyComparer.Instance);
+            for (int i = 0; i < added.Count; ++i)
+                if (addedStar[i])
+                    for (int q = addedCandStart[i]; q < addedCandStart[i + 1]; ++q)
+                        candidate.Add(((long)i << 32) | (uint)addedCandList[q]);
+            for (int i = 0; i < added.Count; ++i)
+                for (int j = i + 1; j < added.Count; ++j)
+                    if (addedStar[i] && addedStar[j] && candidate.Contains(((long)i << 32) | (uint)j) == false
+                        && intersects(added[i], ref tris[i], added[j], ref tris[j]))
+                        throw new InvalidOperationException("MeshRoundingRepair: the star test took an intersecting pair of added triangles");
+        }
+
         // The star filter of the new side (#1630, O3a; docs/design/ROUNDING_HUB_STARS.md): an added triangle t and a current
         // triangle u that share exactly one vertex id h, a hub (at least MeshRepairMetrics.HubDegree edges), meet beyond h only if
         // their azimuth ranges around an axis through h overlap (MeshStarIntersections, #2230: the ranges are widened by their
@@ -2174,6 +2327,10 @@ namespace g3
         bool useStarFilter = true;
         // for tests: the pairs the star filter took from the pair test in the last Apply
         internal long StarSkippedPairs;
+        // for tests and the budget measurement (#2378, #2380): the exact pair tests the evaluations made in the last Apply, in all
+        // and those of the old loop and of the added triangles among themselves (pairTests counts every box neighbour instead);
+        // with CheckOnThisThread the old loops of the check count too
+        internal long ExactPairTests, ExactPairTestsOld, ExactPairTestsAdded;
 
         void drop_range(int tid)
         {
@@ -2302,7 +2459,10 @@ namespace g3
                         continue;
                     Index3i u = Mesh.GetTriangle(x);
                     Triangle3d U = triangle(u);
-                    if (ExactTriangleIntersection.IsDegenerate(ref U) == false && intersects(t, ref T, u, ref U))
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    ExactPairTests++; ExactPairTestsOld++;
+                    if (intersects(t, ref T, u, ref U))
                         oldI++;
                 }
             }
@@ -2454,6 +2614,9 @@ namespace g3
             bool neutral = AcceptNeutralContractionsInStage && followRuleLocks && vanishing >= 0;
             if (newB == oldB && oldI == 0 && removesContact == false && neutral == false)
                 return false;
+            added_star_pairs(tris, degen);
+            if (check && addedStar != null)
+                check_added_star_pairs(tris, degen);
             for (int i = 0; i < added.Count; ++i) {
                 if (degen[i])
                     continue;
@@ -2480,16 +2643,14 @@ namespace g3
                     Triangle3d U = triangle(u);
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
                         continue;
+                    ExactPairTests++;
                     if (intersects(t, ref tris[i], u, ref U)) {
                         if (++newI > oldI) return false;
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
                     }
                 }
-                for (int j = i + 1; j < added.Count; ++j)
-                    if (degen[j] == false && intersects(t, ref tris[i], added[j], ref tris[j])) {
-                        if (++newI > oldI) return false;
-                        if (usePartners) recordPairs.Add(new Index2i(i, ~j));
-                    }
+                if (added_pairs(i, tris, degen, ref newI, oldI) == false)
+                    return false;
             }
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
