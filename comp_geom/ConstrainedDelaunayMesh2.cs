@@ -241,16 +241,16 @@ namespace g3
         /// <summary> an input piece of a constraint and where it came from </summary>
         internal struct Source
         {
+            internal double AX, AY, BX, BY;
             internal int Ring;        // ring id (outer and hole rings, then region rings), or -1
             internal int Marker;
-            internal bool Locked;
-            /// <summary> an edge of the convex hull made a constraint by refinement (no input segment) </summary>
-            internal bool Hull;
-            internal double AX, AY, BX, BY;
             /// <summary> kernel vertices of the input end points </summary>
             internal int VA, VB;
             /// <summary> the input constraint it is, as <see cref="ConstrainedMesh2.SubsegmentSources"/> numbers them; -1 for a hull edge </summary>
             internal int Input;
+            internal bool Locked;
+            /// <summary> an edge of the convex hull made a constraint by refinement (no input segment) </summary>
+            internal bool Hull;
         }
 
         /// <summary> The constrained triangulation in the making; the refinement of <see cref="QualityMesh2"/> works on it. </summary>
@@ -489,34 +489,64 @@ namespace g3
             internal void Validate()
             {
                 var pts = input.Points ?? throw new ArgumentException("input.Points is null");
-                for (int i = 0; i < pts.Count; ++i) DelaunayMesh2.CheckCoordinate(pts[i].x, pts[i].y, "points[" + i + "]");
-                void Index(int v, string what)
-                {
-                    if (v < 0 || v >= pts.Count) throw new ArgumentException(what + " refers to point " + v + ", which does not exist (" + pts.Count + " points)");
+                int ptCount = pts.Count;
+                const double limit = DelaunayMesh2.CoordinateLimit;
+                for (int i = 0; i < ptCount; ++i) {
+                    var p = pts[i];
+                    if (!(Math.Abs(p.x) <= limit) || !(Math.Abs(p.y) <= limit))
+                        DelaunayMesh2.CheckCoordinate(p.x, p.y, "points[" + i + "]");
                 }
-                if (input.Segments != null)
-                    for (int i = 0; i < input.Segments.Count; ++i) {
-                        var s = input.Segments[i] ?? throw new ArgumentException("segments[" + i + "] is null");
-                        Index(s.A, "segments[" + i + "].A"); Index(s.B, "segments[" + i + "].B");
+                static void ThrowBadIndex(int v, string what, int count)
+                    => throw new ArgumentException(what + " refers to point " + v + ", which does not exist (" + count + " points)");
+                var segs = input.Segments;
+                if (segs != null) {
+                    int segCount = segs.Count;
+                    for (int i = 0; i < segCount; ++i) {
+                        var s = segs[i] ?? throw new ArgumentException("segments[" + i + "] is null");
+                        if ((uint)s.A >= (uint)ptCount) ThrowBadIndex(s.A, "segments[" + i + "].A", ptCount);
+                        if ((uint)s.B >= (uint)ptCount) ThrowBadIndex(s.B, "segments[" + i + "].B", ptCount);
                     }
-                if (input.Rings != null)
-                    for (int i = 0; i < input.Rings.Count; ++i) {
-                        var r = input.Rings[i] ?? throw new ArgumentException("rings[" + i + "] is null");
-                        if (r.Vertices == null) throw new ArgumentException("rings[" + i + "] has no vertices");
-                        foreach (int v in r.Vertices) Index(v, "rings[" + i + "]");
+                }
+                var rings = input.Rings;
+                if (rings != null) {
+                    int ringCount = rings.Count;
+                    for (int i = 0; i < ringCount; ++i) {
+                        var r = rings[i] ?? throw new ArgumentException("rings[" + i + "] is null");
+                        var rv = r.Vertices ?? throw new ArgumentException("rings[" + i + "] has no vertices");
+                        for (int j = 0; j < rv.Length; ++j)
+                            if ((uint)rv[j] >= (uint)ptCount) ThrowBadIndex(rv[j], "rings[" + i + "]", ptCount);
                     }
-                if (input.HoleSeeds != null)
-                    for (int i = 0; i < input.HoleSeeds.Count; ++i) DelaunayMesh2.CheckCoordinate(input.HoleSeeds[i].x, input.HoleSeeds[i].y, "holeSeeds[" + i + "]");
-                if (input.Regions != null)
-                    for (int i = 0; i < input.Regions.Count; ++i) {
-                        var r = input.Regions[i] ?? throw new ArgumentException("regions[" + i + "] is null");
-                        if (r.Ring != null) foreach (int v in r.Ring) Index(v, "regions[" + i + "]");
-                        else DelaunayMesh2.CheckCoordinate(r.Seed.x, r.Seed.y, "regions[" + i + "].Seed");
+                }
+                var holeSeeds = input.HoleSeeds;
+                if (holeSeeds != null) {
+                    int holeCount = holeSeeds.Count;
+                    for (int i = 0; i < holeCount; ++i) {
+                        var hs = holeSeeds[i];
+                        if (!(Math.Abs(hs.x) <= limit) || !(Math.Abs(hs.y) <= limit))
+                            DelaunayMesh2.CheckCoordinate(hs.x, hs.y, "holeSeeds[" + i + "]");
                     }
-                if (input.Heights != null) {
-                    if (input.Heights.Count != pts.Count) throw new ArgumentException("heights: one per point is needed");
-                    for (int i = 0; i < input.Heights.Count; ++i)
-                        if (double.IsNaN(input.Heights[i]) || double.IsInfinity(input.Heights[i])) throw new ArgumentException("heights[" + i + "] is not finite");
+                }
+                var regions = input.Regions;
+                if (regions != null) {
+                    int regionCount = regions.Count;
+                    for (int i = 0; i < regionCount; ++i) {
+                        var r = regions[i] ?? throw new ArgumentException("regions[" + i + "] is null");
+                        if (r.Ring != null) {
+                            var rr = r.Ring;
+                            for (int j = 0; j < rr.Length; ++j)
+                                if ((uint)rr[j] >= (uint)ptCount) ThrowBadIndex(rr[j], "regions[" + i + "]", ptCount);
+                        } else {
+                            var rs = r.Seed;
+                            if (!(Math.Abs(rs.x) <= limit) || !(Math.Abs(rs.y) <= limit))
+                                DelaunayMesh2.CheckCoordinate(rs.x, rs.y, "regions[" + i + "].Seed");
+                        }
+                    }
+                }
+                var inHeights = input.Heights;
+                if (inHeights != null) {
+                    if (inHeights.Count != ptCount) throw new ArgumentException("heights: one per point is needed");
+                    for (int i = 0; i < ptCount; ++i)
+                        if (double.IsNaN(inHeights[i]) || double.IsInfinity(inHeights[i])) throw new ArgumentException("heights[" + i + "] is not finite");
                 }
             }
 
@@ -544,7 +574,7 @@ namespace g3
             /// The height of a crossing (Q9, D11): linear along the input segment with the lower index of the two that cross, between
             /// the heights of its input end points; independent of the insertion order. A diagnostic if the other segment disagrees.
             /// </summary>
-            void SetCrossingHeight(int v, Piece piece, List<int> c)
+            void SetCrossingHeight(int v, Piece piece, DelaunayKernel2.ConstraintSourceSlice c)
             {
                 if (heights == null) return;
                 if (v >= heights.Length) Array.Resize(ref heights, Math.Max(v + 1, 2 * heights.Length));
@@ -560,6 +590,14 @@ namespace g3
             {
                 int m = list[0];
                 for (int i = 1; i < list.Count; ++i) if (list[i] < m) m = list[i];
+                return m;
+            }
+
+            static int MinOf(DelaunayKernel2.ConstraintSourceSlice list)
+            {
+                int m = list[0];
+                int c = list.Count;
+                for (int i = 1; i < c; ++i) if (list[i] < m) m = list[i];
                 return m;
             }
 
@@ -899,15 +937,12 @@ namespace g3
                     else {
                         // a union: one input segment covers each piece once, so a source already there is the same piece again
                         // (re-inserted by a split), not a second cover; appending it made the lists grow without bound (found with M3)
-                        var list = k.Sources[k.Seg[existing]];
+                        int seg = k.Seg[existing];
                         if (piece.Sources == null) {
-                            if (!list.Contains(piece.SingleSource)) list.Add(piece.SingleSource);
+                            k.AddConstraintSource(seg, piece.SingleSource);
                         } else {
                             var ps = piece.Sources;
-                            for (int i = 0; i < ps.Count; ++i) {
-                                int src = ps[i];
-                                if (!list.Contains(src)) list.Add(src);
-                            }
+                            for (int i = 0; i < ps.Count; ++i) k.AddConstraintSource(seg, ps[i]);
                         }
                     }
                     nodingConsecutiveSplits = 0;
@@ -968,7 +1003,7 @@ namespace g3
                 int u = piece.U, w = piece.W, r = k.V[h], l = k.V[Next(h)];
                 var x = Intersection(k.Point(u), k.Point(w), k.Point(r), k.Point(l));
                 if (!resolve) return Fail(Triangulation2FailureKind.CrossingConstraints, x, "constraints cross and ResolveCrossings is off");
-                var other = k.Unconstrain(h);
+                var other = k.UnconstrainSlice(h);
                 // without its constraint the edge r-l may not be Delaunay: restore that before inserting, since Lawson's insertion
                 // assumes a constrained Delaunay triangulation (review of M2: a non-Delaunay edge survived otherwise)
                 k.RestoreDelaunayEdge(h);
@@ -983,8 +1018,9 @@ namespace g3
                     pending.Push(new Piece { U = r, W = p, SingleSource = o0 });
                     pending.Push(new Piece { U = p, W = l, SingleSource = o0 });
                 } else {
-                    pending.Push(new Piece { U = r, W = p, Sources = other });
-                    pending.Push(new Piece { U = p, W = l, Sources = CopyList(other) });
+                    var otherList = other.ToList();
+                    pending.Push(new Piece { U = r, W = p, Sources = otherList });
+                    pending.Push(new Piece { U = p, W = l, Sources = CopyList(otherList) });
                 }
                 if (piece.Sources == null) {
                     pending.Push(new Piece { U = p, W = w, SingleSource = piece.SingleSource });
@@ -996,7 +1032,7 @@ namespace g3
                 return null;
             }
 
-            int NearVertex(Vector2d x, Piece piece, List<int> c)
+            int NearVertex(Vector2d x, Piece piece, DelaunayKernel2.ConstraintSourceSlice c)
             {
                 if (!(scaledTolerance > 0)) return -1;
                 int t = k.LocatePoint(x.x, x.y, out int exact);
@@ -1024,7 +1060,8 @@ namespace g3
                             }
                         }
                         if (all) {
-                            for (int ci = 0; ci < c.Count; ++ci) {
+                            int cc = c.Count;
+                            for (int ci = 0; ci < cc; ++ci) {
                                 var q = sources[c[ci]];
                                 if (ScaledDist2(vx, vy, q.AX, q.AY, q.BX, q.BY, out _) > tol2) { all = false; break; }
                             }
@@ -1099,15 +1136,12 @@ namespace g3
 
             // ------------------------------------------------------------ domain, labels, output
 
-            /// <summary>
-            /// Domain membership from scratch, by ring parity (D5): per triangle slot the interned set of rings it lies inside of
-            /// (each ring by the even-odd rule), and per set whether it is in the domain: the innermost ring of the set decides by its
-            /// role (owner decision of 2026-11-01: islands in lakes are meshed, a hole in a hole stays removed). Ring r is inside ring
-            /// q when every triangle inside r is inside q, read off the sets of the real triangles; the innermost ring of a set is
-            /// inside all the others. Rings that overlap without nesting have none: the latest ring of the set decides, reported in
-            /// overlaps.
-            /// </summary>
-            internal void RingParity(out int[] state, out List<int[]> sets, out bool[] inside) => RingParity(out state, out sets, out inside, out _);
+            // Domain membership from scratch, by ring parity (D5): per triangle slot the interned set of rings it lies inside of
+            // (each ring by the even-odd rule), and per set whether it is in the domain: the innermost ring of the set decides by its
+            // role (owner decision of 2026-11-01: islands in lakes are meshed, a hole in a hole stays removed). Ring r is inside ring
+            // q when every triangle inside r is inside q, read off the sets of the real triangles; the innermost ring of a set is
+            // inside all the others. Rings that overlap without nesting have none: the latest ring of the set decides, reported in
+            // overlaps.
 
             static readonly int[] EmptyInts = new int[0];
 
@@ -1132,40 +1166,44 @@ namespace g3
                 }
             }
 
-            internal void RingParity(out int[] state, out List<int[]> sets, out bool[] inside, out List<int[]> overlaps)
+            internal void RingParity(out int[] state, out List<int> setSingle, out List<int[]> setMulti, out bool[] inside, out List<int[]> overlaps)
             {
                 int slots = k.TriangleSlots;
                 int baseRings = input.Rings != null ? input.Rings.Count : 0;
                 if (baseRings == 0 && regionRings == 0) {
                     state = new int[slots];
-                    sets = new List<int[]> { EmptyInts };
+                    setSingle = new List<int>(1) { -1 };
+                    setMulti = null;
                     inside = new[] { !OuterRingsCollapsed };
                     overlaps = new List<int[]>();
                     return;
                 }
                 int totalRings = ringIsHole != null ? ringIsHole.Length : baseRings;
-                var singleRing = new int[totalRings][];
-                int[] SingleRing(int r) => singleRing[r] ?? (singleRing[r] = new[] { r });
 
-                // per constraint: the rings it toggles (odd multiplicity), as a sorted array
+                // per constraint: the rings it toggles (odd multiplicity), inline for 0/1/2 rings (zero per-edge int[] allocations)
+                // togA[c] == -1: empty; togA[c] >= 0 && togB[c] == -1: { togA[c] }; togA[c] >= 0 && togB[c] >= 0: { togA[c], togB[c] } sorted;
+                // togA[c] == -2: multiToggles[-togB[c] - 2] (length >= 3, sorted)
                 int segCount = k.Sources.Count;
-                var toggles = new int[segCount][];
+                var togA = new int[segCount];
+                var togB = new int[segCount];
+                List<int[]> multiToggles = null;
                 List<int> scratch = null, oddBuf = null;
                 for (int c = 0; c < segCount; ++c) {
                     var srcs = k.Sources[c];
                     int sc = srcs.Count;
-                    if (sc == 0) { toggles[c] = EmptyInts; continue; }
+                    if (sc == 0) { togA[c] = -1; togB[c] = -1; continue; }
                     if (sc == 1) {
                         int r0 = sources[srcs[0]].Ring;
-                        toggles[c] = r0 < 0 ? EmptyInts : SingleRing(r0);
+                        togA[c] = r0; togB[c] = -1;
                         continue;
                     }
                     if (sc == 2) {
                         int r0 = sources[srcs[0]].Ring, r1 = sources[srcs[1]].Ring;
-                        if (r0 < 0) toggles[c] = r1 < 0 ? EmptyInts : SingleRing(r1);
-                        else if (r1 < 0) toggles[c] = SingleRing(r0);
-                        else if (r0 == r1) toggles[c] = EmptyInts;
-                        else toggles[c] = r0 < r1 ? new[] { r0, r1 } : new[] { r1, r0 };
+                        if (r0 < 0) { togA[c] = r1; togB[c] = -1; }
+                        else if (r1 < 0) { togA[c] = r0; togB[c] = -1; }
+                        else if (r0 == r1) { togA[c] = -1; togB[c] = -1; }
+                        else if (r0 < r1) { togA[c] = r0; togB[c] = r1; }
+                        else { togA[c] = r1; togB[c] = r0; }
                         continue;
                     }
                     if (scratch == null) { scratch = new List<int>(sc); oddBuf = new List<int>(sc); }
@@ -1174,8 +1212,8 @@ namespace g3
                         int ring = sources[srcs[si]].Ring;
                         if (ring >= 0) scratch.Add(ring);
                     }
-                    if (scratch.Count == 0) { toggles[c] = EmptyInts; continue; }
-                    if (scratch.Count == 1) { toggles[c] = SingleRing(scratch[0]); continue; }
+                    if (scratch.Count == 0) { togA[c] = -1; togB[c] = -1; continue; }
+                    if (scratch.Count == 1) { togA[c] = scratch[0]; togB[c] = -1; continue; }
                     scratch.Sort();
                     oddBuf.Clear();
                     for (int i = 0; i < scratch.Count; ) {
@@ -1184,11 +1222,22 @@ namespace g3
                         if (((j - i) & 1) == 1) oddBuf.Add(r);
                         i = j;
                     }
-                    toggles[c] = oddBuf.Count == 0 ? EmptyInts : oddBuf.Count == 1 ? SingleRing(oddBuf[0]) : oddBuf.ToArray();
+                    if (oddBuf.Count == 0) { togA[c] = -1; togB[c] = -1; }
+                    else if (oddBuf.Count == 1) { togA[c] = oddBuf[0]; togB[c] = -1; }
+                    else if (oddBuf.Count == 2) { togA[c] = oddBuf[0]; togB[c] = oddBuf[1]; }
+                    else {
+                        if (multiToggles == null) multiToggles = new List<int[]>();
+                        int mi = multiToggles.Count;
+                        multiToggles.Add(oddBuf.ToArray());
+                        togA[c] = -2;
+                        togB[c] = -(mi + 2);
+                    }
                 }
 
-                // the rings each triangle lies inside of (odd parity), by a breadth-first search from the outside; setList are interned
-                var setList = new List<int[]> { EmptyInts };
+                // the rings each triangle lies inside of (odd parity), by a breadth-first search from the outside; sets are interned:
+                // setSingle[si] == -1: empty; >= 0: singleton { setSingle[si] }; <= -2: multi-ring set setMulti[-setSingle[si] - 2] (length >= 2)
+                var setSingleLocal = new List<int>(Math.Min(totalRings + 1, 16)) { -1 };
+                List<int[]> setMultiLocal = null;
                 var singleSetId = new int[totalRings];
                 for (int r = 0; r < totalRings; ++r) singleSetId[r] = -1;
                 Dictionary<int[], int> multiIndex = null;
@@ -1196,17 +1245,22 @@ namespace g3
                 {
                     int id = singleSetId[r];
                     if (id >= 0) return id;
-                    id = setList.Count;
-                    setList.Add(SingleRing(r));
+                    id = setSingleLocal.Count;
+                    setSingleLocal.Add(r);
                     singleSetId[r] = id;
                     return id;
                 }
-                int Intern(int[] set)
+                int InternMulti(int[] set)
                 {
-                    if (set.Length == 0) return 0;
-                    if (set.Length == 1) return InternSingle(set[0]);
                     if (multiIndex == null) multiIndex = new Dictionary<int[], int>(IntArrayComparer.Instance);
-                    if (!multiIndex.TryGetValue(set, out int id)) { id = setList.Count; setList.Add(set); multiIndex.Add(set, id); }
+                    if (!multiIndex.TryGetValue(set, out int id)) {
+                        if (setMultiLocal == null) setMultiLocal = new List<int[]>();
+                        int mi = setMultiLocal.Count;
+                        setMultiLocal.Add(set);
+                        id = setSingleLocal.Count;
+                        setSingleLocal.Add(-(mi + 2));
+                        multiIndex.Add(set, id);
+                    }
                     return id;
                 }
 
@@ -1216,30 +1270,46 @@ namespace g3
                 for (int t = 0; t < slots; ++t) if (k.IsGhost(t)) { state[t] = 0; queue.Enqueue(t); }
                 Dictionary<long, int> xorCache = null;
                 List<int> xorBuf = null;
+                var curTmp = new int[1];
+                var togTmp1 = new int[1];
+                var togTmp2 = new int[2];
                 while (queue.Count > 0) {
                     int t = queue.Dequeue();
                     int st = state[t];
+                    int curS = setSingleLocal[st];
                     for (int j = 0; j < 3; ++j) {
                         int e = 3 * t + j, t2 = k.H[e] / 3;
                         if (state[t2] >= 0) continue;
                         int c = k.Seg[e];
-                        if (c < 0 || toggles[c].Length == 0) {
+                        int ta = c < 0 ? -1 : togA[c];
+                        if (ta == -1) {
                             state[t2] = st;
                         } else {
-                            var cur = setList[st];
-                            var tog = toggles[c];
+                            int tb = togB[c];
                             int s2;
-                            if (cur.Length == 0 && tog.Length == 1) s2 = InternSingle(tog[0]);
-                            else if (cur.Length == 1 && tog.Length == 1 && cur[0] == tog[0]) s2 = 0;
-                            else if (cur.Length == 1 && tog.Length == 2 && cur[0] == tog[0]) s2 = InternSingle(tog[1]);
-                            else if (cur.Length == 1 && tog.Length == 2 && cur[0] == tog[1]) s2 = InternSingle(tog[0]);
+                            if (curS == -1 && ta >= 0 && tb == -1) s2 = InternSingle(ta);
+                            else if (curS >= 0 && ta >= 0 && tb == -1 && curS == ta) s2 = 0;
+                            else if (curS >= 0 && ta >= 0 && tb >= 0 && curS == ta) s2 = InternSingle(tb);
+                            else if (curS >= 0 && ta >= 0 && tb >= 0 && curS == tb) s2 = InternSingle(ta);
                             else {
                                 if (xorCache == null) xorCache = new Dictionary<long, int>(PairKeys.Comparer);
                                 long key = ((long)st << 32) | (uint)c;
                                 if (!xorCache.TryGetValue(key, out s2)) {
-                                    if (xorBuf == null) xorBuf = new List<int>(cur.Length + tog.Length);
-                                    var xored = Xor(cur, tog, xorBuf, SingleRing);
-                                    s2 = Intern(xored);
+                                    int[] curArr;
+                                    if (curS == -1) curArr = EmptyInts;
+                                    else if (curS >= 0) { curTmp[0] = curS; curArr = curTmp; }
+                                    else curArr = setMultiLocal[-curS - 2];
+
+                                    int[] togArr;
+                                    if (ta == -2) togArr = multiToggles[-tb - 2];
+                                    else if (tb == -1) { togTmp1[0] = ta; togArr = togTmp1; }
+                                    else { togTmp2[0] = ta; togTmp2[1] = tb; togArr = togTmp2; }
+
+                                    if (xorBuf == null) xorBuf = new List<int>(curArr.Length + togArr.Length);
+                                    XorInto(curArr, togArr, xorBuf);
+                                    if (xorBuf.Count == 0) s2 = 0;
+                                    else if (xorBuf.Count == 1) s2 = InternSingle(xorBuf[0]);
+                                    else s2 = InternMulti(xorBuf.ToArray());
                                     xorCache.Add(key, s2);
                                 }
                             }
@@ -1249,38 +1319,43 @@ namespace g3
                     }
                 }
 
-                sets = setList;
-                int setCount = setList.Count;
-                // the domain rings of each set (region rings are labels, not domain); the sets that occur in real triangles
-                int[][] domainRings;
-                if (regionRings == 0) {
-                    domainRings = null;
-                } else {
-                    domainRings = new int[setCount][];
-                    for (int si = 0; si < setCount; ++si) {
-                        var set = setList[si];
-                        if (set.Length == 0 || set[set.Length - 1] < baseRings) { domainRings[si] = set; continue; }
-                        int kept = 0;
-                        while (kept < set.Length && set[kept] < baseRings) ++kept;
-                        if (kept == 0) domainRings[si] = EmptyInts;
-                        else if (kept == 1) domainRings[si] = SingleRing(set[0]);
-                        else {
-                            var d = new int[kept];
-                            Array.Copy(set, d, kept);
-                            domainRings[si] = d;
-                        }
-                    }
-                }
+                setSingle = setSingleLocal;
+                setMulti = setMultiLocal;
+                int setCount = setSingleLocal.Count;
                 var used = new bool[setCount];
                 for (int t = 0; t < slots; ++t) if (!k.IsGhost(t)) used[state[t]] = true;
 
                 // per ring: the rings that contain everything inside it (itself included), the intersection of the sets it is in.
                 // A ring appearing in a used singleton set { r } has container intersection { r } (soloRing[r] = true) and needs no HashSet.
+                // For multi-ring sets when regionRings > 0, domainMulti caches the prefix of rings < baseRings.
+                int[][] domainMulti = null;
+                if (regionRings > 0 && setMultiLocal != null) {
+                    domainMulti = new int[setMultiLocal.Count][];
+                    for (int mi = 0; mi < setMultiLocal.Count; ++mi) {
+                        var set = setMultiLocal[mi];
+                        if (set[set.Length - 1] < baseRings) { domainMulti[mi] = set; continue; }
+                        int kept = 0;
+                        while (kept < set.Length && set[kept] < baseRings) ++kept;
+                        if (kept == 0) domainMulti[mi] = EmptyInts;
+                        else {
+                            var d = new int[kept];
+                            Array.Copy(set, d, kept);
+                            domainMulti[mi] = d;
+                        }
+                    }
+                }
                 var soloRing = new bool[baseRings];
                 HashSet<int>[] containers = null;
                 for (int si = 0; si < setCount; ++si) {
                     if (!used[si]) continue;
-                    var dr = domainRings != null ? domainRings[si] : setList[si];
+                    int ss = setSingleLocal[si];
+                    if (ss == -1) continue;
+                    if (ss >= 0) {
+                        if (ss < baseRings) soloRing[ss] = true;
+                        continue;
+                    }
+                    int mi = -ss - 2;
+                    var dr = domainMulti != null ? domainMulti[mi] : setMultiLocal[mi];
                     if (dr.Length == 0) continue;
                     if (dr.Length == 1) { soloRing[dr[0]] = true; continue; }
                     if (containers == null) containers = new HashSet<int>[baseRings];
@@ -1294,7 +1369,14 @@ namespace g3
                 inside = new bool[setCount];
                 overlaps = new List<int[]>();
                 for (int si = 0; si < setCount; ++si) {
-                    var rings = domainRings != null ? domainRings[si] : setList[si];
+                    int ss = setSingleLocal[si];
+                    if (ss == -1) { inside[si] = outerRings == 0 && !OuterRingsCollapsed; continue; }
+                    if (ss >= 0) {
+                        inside[si] = ss < baseRings ? !ringIsHole[ss] : (outerRings == 0 && !OuterRingsCollapsed);
+                        continue;
+                    }
+                    int mi = -ss - 2;
+                    var rings = domainMulti != null ? domainMulti[mi] : setMultiLocal[mi];
                     if (rings.Length == 0) { inside[si] = outerRings == 0 && !OuterRingsCollapsed; continue; }
                     if (rings.Length == 1) { inside[si] = !ringIsHole[rings[0]]; continue; }
                     int pick = -1;
@@ -1319,7 +1401,7 @@ namespace g3
             /// refinement constrained the hull of a hull domain </summary>
             internal bool[] InsideFromScratch()
             {
-                RingParity(out var state, out _, out var inside);
+                RingParity(out var state, out _, out _, out var inside, out _);
                 var result = new bool[state.Length];
                 for (int t = 0; t < state.Length; ++t) result[t] = !k.IsGhost(t) && inside[state[t]];
                 // a hull domain (D13) whose hull refinement constrained (ConstrainHull; a hull edge on an input segment keeps that
@@ -1436,7 +1518,7 @@ namespace g3
                     }
                     return Build(inputVertices, mapping);
                 }
-                RingParity(out var state, out var sets, out var inside, out var overlaps);
+                RingParity(out var state, out var setSingle, out var setMulti, out var inside, out var overlaps);
                 int baseRings = input.Rings != null ? input.Rings.Count : 0;
                 var keep = new bool[slots];
                 for (int t = 0; t < slots; ++t) keep[t] = !k.IsGhost(t) && inside[state[t]];
@@ -1475,13 +1557,18 @@ namespace g3
                     }
                     // region rings: per distinct set, the region ring with the highest index wins over seeds of lower index
                     if (regionRings > 0) {
-                        var regionOfSet = new int[sets.Count];
-                        for (int si = 0; si < sets.Count; ++si) {
+                        var regionOfSet = new int[setSingle.Count];
+                        for (int si = 0; si < setSingle.Count; ++si) {
                             int best = -1;
-                            var s = sets[si];
-                            for (int ri = 0; ri < s.Length; ++ri) {
-                                int ring = s[ri];
-                                if (ring >= baseRings && ring - baseRings > best) best = ring - baseRings;
+                            int ss = setSingle[si];
+                            if (ss >= 0) {
+                                if (ss >= baseRings) best = ss - baseRings;
+                            } else if (ss < -1) {
+                                var s = setMulti[-ss - 2];
+                                for (int ri = 0; ri < s.Length; ++ri) {
+                                    int ring = s[ri];
+                                    if (ring >= baseRings && ring - baseRings > best) best = ring - baseRings;
+                                }
                             }
                             regionOfSet[si] = best;
                         }
@@ -1503,10 +1590,8 @@ namespace g3
                 return Build(inputVertices, mapping);
             }
 
-            static int[] Xor(int[] a, int[] b, List<int> r, Func<int, int[]> singleRing)
+            static void XorInto(int[] a, int[] b, List<int> r)
             {
-                if (a.Length == 0) return b;
-                if (b.Length == 0) return a;
                 r.Clear();
                 int i = 0, j = 0;
                 while (i < a.Length || j < b.Length) {
@@ -1514,9 +1599,6 @@ namespace g3
                     else if (i == a.Length || b[j] < a[i]) r.Add(b[j++]);
                     else { ++i; ++j; }
                 }
-                if (r.Count == 0) return EmptyInts;
-                if (r.Count == 1) return singleRing(r[0]);
-                return r.ToArray();
             }
 
             /// <summary>
@@ -1556,8 +1638,6 @@ namespace g3
             {
                 int slots = k.TriangleSlots;
                 var regions = input.Regions;
-                var keep = new bool[slots];
-                for (int t = 0; t < slots; ++t) keep[t] = k.Tag[t] >= 0 && !k.IsGhost(t);
                 // vertex ids: input vertices by representative; new vertices numbered from n in order of first use
                 var outId = new int[k.VertexCount];
                 for (int v = 0; v < outId.Length; ++v) outId[v] = -1;
@@ -1566,32 +1646,65 @@ namespace g3
                 var extraKernel = new List<int>();
                 var extraHeights = heights != null ? new List<double>() : null;
                 var id = new int[slots];
-                int count = 0;
-                for (int t = 0; t < slots; ++t) {
-                    id[t] = keep[t] ? count++ : -1;
-                    if (!keep[t]) continue;
-                    for (int j = 0; j < 3; ++j) {
-                        int v = k.V[3 * t + j];
-                        if (outId[v] >= 0) continue;
-                        outId[v] = n + extra.Count;
-                        extra.Add(k.Point(v));
-                        extraKernel.Add(v);
-                        if (extraHeights != null) extraHeights.Add(heights[v]);
-                    }
-                }
-                var triangles = new Index3i[count];
-                var neighbours = new Index3i[count];
-                var labels = new int[count];
-                int estSubsegs = Math.Min(k.Sources.Count, count);
-                var subsegments = new List<Mesh2Subsegment>(estSubsegs);
-                var subsegmentSources = new List<int[]>(estSubsegs);
-                var savedSources = SnapRounded ? null : new List<Source>(Math.Min(sources.Count, estSubsegs));
                 int[] savedSourceMap = null;
                 if (!SnapRounded) {
                     savedSourceMap = new int[sources.Count];
                     for (int si = 0; si < savedSourceMap.Length; ++si) savedSourceMap[si] = -1;
                 }
-                var subsegmentSourceIds = SnapRounded ? null : new List<int[]>(estSubsegs);
+                int count = 0;
+                int subsegCount = 0;
+                int totalSourceRefs = 0;
+                int activeSourceCount = 0;
+                for (int t = 0; t < slots; ++t) {
+                    bool keepT = k.Tag[t] >= 0 && !k.IsGhost(t);
+                    id[t] = keepT ? count++ : -1;
+                    if (!keepT) continue;
+                    int b3 = 3 * t;
+                    for (int j = 0; j < 3; ++j) {
+                        int e = b3 + j;
+                        int v = k.V[e];
+                        if (outId[v] < 0) {
+                            outId[v] = n + extra.Count;
+                            extra.Add(k.Point(v));
+                            extraKernel.Add(v);
+                            if (extraHeights != null) extraHeights.Add(heights[v]);
+                        }
+                        int c2 = k.Seg[e];
+                        if (c2 < 0) continue;
+                        int nbSlot = k.H[e] / 3;
+                        if (nbSlot < t && id[nbSlot] >= 0) continue;
+                        ++subsegCount;
+                        var srcs = k.Sources[c2];
+                        int sc = srcs.Count;
+                        totalSourceRefs += sc;
+                        if (savedSourceMap != null) {
+                            for (int si = 0; si < sc; ++si) {
+                                int z = srcs[si];
+                                if (savedSourceMap[z] == -1) {
+                                    savedSourceMap[z] = -2;
+                                    ++activeSourceCount;
+                                }
+                            }
+                        }
+                    }
+                }
+                Vector2d[] vertices;
+                if (extra.Count == 0) {
+                    vertices = inputVertices;
+                } else {
+                    vertices = new Vector2d[n + extra.Count];
+                    Array.Copy(inputVertices, vertices, n);
+                    for (int j = 0; j < extra.Count; ++j) vertices[n + j] = extra[j];
+                }
+                var triangles = new Index3i[count];
+                var neighbours = new Index3i[count];
+                var labels = new int[count];
+                var subsegments = new Mesh2Subsegment[subsegCount];
+                var subsegSourceOffsets = new int[subsegCount + 1];
+                var subsegSourceInputs = new int[totalSourceRefs];
+                var subsegSourceIds = SnapRounded ? null : new int[totalSourceRefs];
+                var compactSavedSources = SnapRounded ? null : new ConstrainedMesh2.CompactSavedSource[activeSourceCount];
+                Dictionary<int, ConstrainedMesh2.DetachedSourceCoords> detachedSavedCoords = null;
 
                 // Scan non-hull sources once: Covering only adds non-hull sources and only affects Markers and Locked.
                 bool anyMarker = false, anyLocked = false, singleMarkerOnly = true;
@@ -1607,6 +1720,9 @@ namespace g3
                     }
                 }
                 var markerBuf = new List<int>();
+                int subIdx = 0;
+                int srcPos = 0;
+                int nextSavedSource = 0;
 
                 for (int t = 0; t < slots; ++t) {
                     int i = id[t];
@@ -1651,33 +1767,39 @@ namespace g3
                             outMarkers = markerBuf.ToArray();
                             outMarker = 0;
                         }
-                        subsegments.Add(new Mesh2Subsegment { A = outId[vu], B = outId[vw], Markers = outMarkers, Marker = outMarker, Locked = locked });
-                        var inp = new int[sc];
-                        for (int si = 0; si < sc; ++si) inp[si] = sources[srcs[si]].Input;
-                        subsegmentSources.Add(inp);
-                        if (savedSources != null) {
-                            var mapped = new int[sc];
-                            for (int si = 0; si < sc; ++si) {
-                                int z = srcs[si];
+                        subsegments[subIdx] = new Mesh2Subsegment { A = outId[vu], B = outId[vw], Markers = outMarkers, Marker = outMarker, Locked = locked };
+                        subsegSourceOffsets[subIdx] = srcPos;
+                        for (int si = 0; si < sc; ++si) {
+                            int z = srcs[si];
+                            subsegSourceInputs[srcPos + si] = sources[z].Input;
+                            if (compactSavedSources != null) {
                                 int sz = savedSourceMap[z];
                                 if (sz < 0) {
-                                    var srcCopy = sources[z];
-                                    srcCopy.Ring = -1;
-                                    srcCopy.VA = srcCopy.VA >= 0 && srcCopy.VA < outId.Length ? outId[srcCopy.VA] : -1;
-                                    srcCopy.VB = srcCopy.VB >= 0 && srcCopy.VB < outId.Length ? outId[srcCopy.VB] : -1;
-                                    sz = savedSources.Count;
-                                    savedSources.Add(srcCopy);
+                                    var src = sources[z];
+                                    int va = src.VA >= 0 && src.VA < outId.Length ? outId[src.VA] : -1;
+                                    int vb = src.VB >= 0 && src.VB < outId.Length ? outId[src.VB] : -1;
+                                    byte flags = (byte)((src.Locked ? 1 : 0) | (src.Hull ? 2 : 0));
+                                    sz = nextSavedSource++;
+                                    if (va < 0 || vb < 0
+                                        || !SameBits(vertices[va].x, src.AX) || !SameBits(vertices[va].y, src.AY)
+                                        || !SameBits(vertices[vb].x, src.BX) || !SameBits(vertices[vb].y, src.BY)) {
+                                        flags |= 4;
+                                        if (detachedSavedCoords == null) detachedSavedCoords = new Dictionary<int, ConstrainedMesh2.DetachedSourceCoords>();
+                                        detachedSavedCoords[sz] = new ConstrainedMesh2.DetachedSourceCoords(src.AX, src.AY, src.BX, src.BY);
+                                    }
+                                    compactSavedSources[sz] = new ConstrainedMesh2.CompactSavedSource {
+                                        VA = va, VB = vb, Input = src.Input, Marker = src.Marker, Flags = flags
+                                    };
                                     savedSourceMap[z] = sz;
                                 }
-                                mapped[si] = sz;
+                                subsegSourceIds[srcPos + si] = sz;
                             }
-                            subsegmentSourceIds.Add(mapped);
                         }
+                        srcPos += sc;
+                        ++subIdx;
                     }
                 }
-                var vertices = new Vector2d[n + extra.Count];
-                Array.Copy(inputVertices, vertices, n);
-                for (int j = 0; j < extra.Count; ++j) vertices[n + j] = extra[j];
+                subsegSourceOffsets[subIdx] = srcPos;
                 double[] outHeights = null;
                 if (heights != null) {
                     outHeights = new double[vertices.Length];
@@ -1685,12 +1807,6 @@ namespace g3
                     for (int i = 0; i < n; ++i) outHeights[i] = outHeights[mapping[i]];
                     for (int j = 0; j < extra.Count; ++j) outHeights[n + j] = extraHeights[j];
                 }
-                // the full triangulation behind the mesh, for point location
-                var fullP = new Vector2d[k.VertexCount];
-                for (int v = 0; v < fullP.Length; ++v) if (v != k.Infinite) fullP[v] = k.Point(v);
-                var fullV = new int[3 * slots]; Array.Copy(k.V, fullV, fullV.Length);
-                var fullH = new int[3 * slots]; Array.Copy(k.H, fullH, fullH.Length);
-                var mesh = new ConstrainedMesh2(vertices, n, mapping, triangles, neighbours, labels, subsegments.ToArray(), outHeights, fullV, fullH, id, fullP, k.Infinite);
                 var bad = new List<int>();
                 var angleExempted = new List<int>();
                 if (IsBad != null)
@@ -1699,14 +1815,28 @@ namespace g3
                         bad.Add(id[t]);
                         if (IsInputAngleExempted != null && IsInputAngleExempted(t)) angleExempted.Add(id[t]);
                     }
+                // the full triangulation behind the mesh, for point location: hand off k's buffers directly unless over-allocated
+                int fullEdgeCount = 3 * slots;
+                long maxFullEdges = (long)fullEdgeCount + (fullEdgeCount >> 1);
+                int[] fullV = k.V.Length <= maxFullEdges ? k.V : CopyTrim(k.V, fullEdgeCount);
+                int[] fullH = k.H.Length <= maxFullEdges ? k.H : CopyTrim(k.H, fullEdgeCount);
+                int vCount = k.VertexCount;
+                int coordCount = Math.Min(vCount, k.X.Length);
+                long maxCoords = (long)coordCount + (coordCount >> 1);
+                double[] fullX = k.X.Length <= maxCoords ? k.X : CopyTrim(k.X, coordCount);
+                double[] fullY = k.Y.Length <= maxCoords ? k.Y : CopyTrim(k.Y, coordCount);
+                var mesh = new ConstrainedMesh2(vertices, n, mapping, triangles, neighbours, labels, subsegments, outHeights,
+                    fullV, fullH, id, fullX, fullY, slots, vCount, k.Infinite);
                 mesh.BadTriangles = bad.AsReadOnly();
                 mesh.InputAngleExemptedTriangles = angleExempted.AsReadOnly();
                 mesh.SteinerLimitReached = SteinerLimitReached;
                 mesh.DroppedInputPoints = DroppedInputPoints; mesh.DroppedInputSegments = DroppedInputSegments;
-                mesh.SubsegmentSources = subsegmentSources.ToArray();
-                if (savedSources != null) {
-                    mesh.SavedSources = savedSources.ToArray();
-                    mesh.SubsegmentSourceIds = subsegmentSourceIds.ToArray();
+                mesh.subsegSourceOffsets = subsegSourceOffsets;
+                mesh.subsegSourceInputs = subsegSourceInputs;
+                if (compactSavedSources != null) {
+                    mesh.compactSavedSources = compactSavedSources;
+                    mesh.detachedSavedCoords = detachedSavedCoords;
+                    mesh.subsegSourceIdData = subsegSourceIds;
                 }
                 var before = new bool[vertices.Length];
                 for (int i = 0; i < n; ++i)
@@ -1720,6 +1850,15 @@ namespace g3
                 if (count == 0 && !SnapRounded && !HullHasNoArea(input))
                     diagnostics.Add(EmptyDomainDiagnostic(tolerance));
                 return new ConstrainedTriangulation2Result(status, Triangulation2FailureKind.None, mesh, diagnostics);
+            }
+
+            static bool SameBits(double a, double b) => BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b);
+
+            static T[] CopyTrim<T>(T[] src, int length)
+            {
+                var dst = new T[length];
+                Array.Copy(src, dst, length);
+                return dst;
             }
 
             static bool HasMarker(int mk, int m0, List<int> extra)
@@ -1826,7 +1965,7 @@ namespace g3
             /// The point lies within the automatic tolerance of a source other than the given ones (the closed segment). For the
             /// refinement: a split point there would merge the two constraints' chains (O11), which refinement must not cause.
             /// </summary>
-            internal bool NearOtherSource(double px, double py, List<int> own)
+            internal bool NearOtherSource(double px, double py, DelaunayKernel2.ConstraintSourceSlice own)
             {
                 if (!(scaledTolerance > 0)) return false;
                 if (!gridBuilt) BuildGrid();
