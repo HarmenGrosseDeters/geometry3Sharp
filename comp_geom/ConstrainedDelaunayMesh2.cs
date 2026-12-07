@@ -255,9 +255,16 @@ namespace g3
 
         /// <summary>
         /// Compact 24-byte representation of a <see cref="Source"/> inside <see cref="Builder"/>: attached sources read their
-        /// endpoint coordinates from <see cref="DelaunayKernel2.X"/>/<see cref="DelaunayKernel2.Y"/> at <see cref="VA"/>/<see cref="VB"/>;
+        /// endpoint coordinates live from <see cref="DelaunayKernel2.X"/>/<see cref="DelaunayKernel2.Y"/> at <see cref="VA"/>/<see cref="VB"/>;
         /// detached sources (e.g. from <see cref="Builder.PreloadedSources"/>) store their coordinates in a sparse side table.
         /// </summary>
+        /// <remarks>
+        /// Invariant: an attached source's endpoints (<see cref="VA"/>, <see cref="VB"/>) never move for the lifetime of the
+        /// <see cref="Builder"/> or any <see cref="QualityMesh2"/> refinement built on it. Attached sources are added only from
+        /// input/hull/crossing vertices before refinement begins, and <see cref="QualityMesh2"/> vertex relocations
+        /// (<c>SmoothSteiner</c>, <c>RelocateForMaxAngle</c>, <c>OdtSmooth</c>) only ever move free interior Steiner vertices
+        /// (<c>v &gt;= firstSteiner</c>).
+        /// </remarks>
         internal struct CompactSource
         {
             internal int Ring;
@@ -291,8 +298,18 @@ namespace g3
                     detached = null;
                 }
 
+                /// <summary>
+                /// Appends an attached source whose coordinates are read live from <see cref="DelaunayKernel2.X"/>/<see cref="DelaunayKernel2.Y"/>
+                /// at <paramref name="va"/> and <paramref name="vb"/>. Callers must pass immutable non-Steiner kernel vertex ids
+                /// (<see cref="QualityMesh2"/> smoothing and relocation only ever move free interior Steiner vertices).
+                /// </summary>
                 internal int AddAttached(int va, int vb, int ring, int marker, bool locked, bool hull, int input)
                 {
+                    var kernel = owner.k;
+                    System.Diagnostics.Debug.Assert(kernel != null
+                        && va >= 0 && va != kernel.Infinite && va < kernel.VertexCount && va < kernel.X.Length
+                        && vb >= 0 && vb != kernel.Infinite && vb < kernel.VertexCount && vb < kernel.X.Length,
+                        "Attached source endpoints must be valid, finite, immutable kernel vertices.");
                     int id = Items.Count;
                     byte flags = (byte)((locked ? 1 : 0) | (hull ? 2 : 0));
                     Items.Add(new CompactSource { Ring = ring, Marker = marker, VA = va, VB = vb, Input = input, Flags = flags });

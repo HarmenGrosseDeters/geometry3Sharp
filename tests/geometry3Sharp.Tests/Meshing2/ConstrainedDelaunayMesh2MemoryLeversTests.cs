@@ -537,5 +537,144 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        [Fact]
+        public void CompactSource_QualityMesh2SmoothingNearInputVertices_KeepsAttachedEndpointsBitExact()
+        {
+            // Outer ring + interior crossing/non-crossing constraints + interior input vertices close to the boundary,
+            // refined with MinAngle, MaxAngle relocation, ODT coarsening, and SmoothSteiner passes.
+            var input = new ConstrainedMesh2Input();
+            input.Points.Add(new Vector2d(0.0, 0.0));    // 0
+            input.Points.Add(new Vector2d(4.0, 0.0));    // 1
+            input.Points.Add(new Vector2d(4.0, 4.0));    // 2
+            input.Points.Add(new Vector2d(0.0, 4.0));    // 3
+            input.Points.Add(new Vector2d(0.5, 0.4));    // 4 (near corner)
+            input.Points.Add(new Vector2d(3.5, 0.6));    // 5
+            input.Points.Add(new Vector2d(2.0, 2.0));    // 6 (centre)
+            input.Points.Add(new Vector2d(0.6, 3.4));    // 7
+            input.Points.Add(new Vector2d(3.4, 3.5));    // 8
+            input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false, 10));
+            input.Segments.Add(new Mesh2Segment(4, 6, 20, locked: true));
+            input.Segments.Add(new Mesh2Segment(6, 8, 30));
+            input.Segments.Add(new Mesh2Segment(5, 7, 40));
+
+            var q = new QualityMesh2 {
+                MinAngle = 25,
+                MaxAngle = 120,
+                MaxArea = 0.15,
+                CoarseningRounds = 2,
+                SmoothingPasses = 4
+            };
+            var res = q.Compute(input);
+            Assert.Equal(Triangulation2Status.Success, res.Status);
+            AssertValidMesh(res.Mesh);
+            Assert.True(res.Mesh.Vertices.Count > input.Points.Count + 20,
+                "expected Steiner vertices around input vertices so smoothing/relocation runs");
+
+            // Every input vertex stays bit-identical to its input coordinate after all smoothing/relocation passes.
+            for (int i = 0; i < input.Points.Count; ++i) {
+                int v = res.Mesh.InputToVertex[i];
+                Assert.True(v >= 0);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(input.Points[i].x), BitConverter.DoubleToInt64Bits(res.Mesh.Vertices[v].x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(input.Points[i].y), BitConverter.DoubleToInt64Bits(res.Mesh.Vertices[v].y));
+            }
+
+            // Every attached SavedSource endpoint matches the live output vertex bit-for-bit.
+            var saved = res.Mesh.SavedSources;
+            Assert.NotNull(saved);
+            Assert.True(saved.Length > 0);
+            foreach (var src in saved) {
+                if (src.VA >= 0 && src.VA < res.Mesh.Vertices.Count) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(res.Mesh.Vertices[src.VA].x), BitConverter.DoubleToInt64Bits(src.AX));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(res.Mesh.Vertices[src.VA].y), BitConverter.DoubleToInt64Bits(src.AY));
+                }
+                if (src.VB >= 0 && src.VB < res.Mesh.Vertices.Count) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(res.Mesh.Vertices[src.VB].x), BitConverter.DoubleToInt64Bits(src.BX));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(res.Mesh.Vertices[src.VB].y), BitConverter.DoubleToInt64Bits(src.BY));
+                }
+            }
+        }
+
+        [Fact]
+        public void MakeCrossings80_MatchesPinnedMasterHash()
+        {
+            // Pinned against origin/master 57bcd6b3 (401 triangles, 207 vertices).
+            var res = new ConstrainedDelaunayMesh2().Compute(MakeCrossings(80));
+            Assert.Equal(Triangulation2Status.Success, res.Status);
+            AssertValidMesh(res.Mesh);
+            Assert.Equal(401, res.Mesh.TriangleCount);
+            Assert.Equal(207, res.Mesh.Vertices.Count);
+            Assert.Equal(0x4F55B17BE79E4633UL, MemoryCompactionHash.Of(res));
+        }
+
+        [Fact]
+        public void RefineAgain_PreloadedSourcesAndSegmentSourceIds_StreamingAndExactSimilarity()
+        {
+            var input = new ConstrainedMesh2Input();
+            input.Points.Add(new Vector2d(0.0, 0.0));
+            input.Points.Add(new Vector2d(8.0, 0.0));
+            input.Points.Add(new Vector2d(8.0, 8.0));
+            input.Points.Add(new Vector2d(0.0, 8.0));
+            input.Points.Add(new Vector2d(1.0, 4.0));
+            input.Points.Add(new Vector2d(7.0, 4.0));
+            input.Points.Add(new Vector2d(4.0, 1.0));
+            input.Points.Add(new Vector2d(4.0, 7.0));
+            input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false, 10));
+            input.Segments.Add(new Mesh2Segment(4, 5, 20, locked: true));
+            input.Segments.Add(new Mesh2Segment(6, 7, 30));
+
+            var cdt = new ConstrainedDelaunayMesh2().Compute(input);
+            Assert.Equal(Triangulation2Status.Success, cdt.Status);
+            AssertValidMesh(cdt.Mesh);
+
+            var areas = new double?[cdt.Mesh.TriangleCount];
+            for (int t = 0; t < areas.Length; ++t) areas[t] = 0.5;
+
+            // QualityMesh2.Refine(ConstrainedMesh2) exercises Builder with PreloadedSources + SegmentSourceIds.
+            var q = new QualityMesh2 { MinAngle = 20 };
+            var ref1 = q.Refine(cdt.Mesh, areas);
+            var ref2 = q.Refine(cdt.Mesh, areas);
+            Assert.Equal(Triangulation2Status.Success, ref1.Status);
+            Assert.Equal(Triangulation2Status.Success, ref2.Status);
+            AssertValidMesh(ref1.Mesh);
+            Assert.True(ref1.Mesh.TriangleCount > cdt.Mesh.TriangleCount);
+            Assert.Equal(MemoryCompactionHash.Of(ref1), MemoryCompactionHash.Of(ref2));
+            Assert.Contains(ref1.Mesh.Subsegments, s => s.Marker == 20 && s.Locked);
+            Assert.Contains(ref1.Mesh.Subsegments, s => s.Marker == 30);
+
+            // Exact similarities (scale 2^k, exact 90-degree rotations, exact shifts) stay bit-identical through Refine.
+            foreach (var sim in Similarity.All2D()) {
+                if (!sim.IsExact) continue;
+                var tInput = new ConstrainedMesh2Input();
+                for (int i = 0; i < input.Points.Count; ++i) {
+                    var p = sim.Apply(new Vector3d(input.Points[i].x, input.Points[i].y, 0));
+                    tInput.Points.Add(new Vector2d(p.x, p.y));
+                }
+                foreach (var ring in input.Rings)
+                    tInput.Rings.Add(new Mesh2Ring(ring.Vertices, ring.Hole, ring.Marker, ring.Locked));
+                foreach (var seg in input.Segments)
+                    tInput.Segments.Add(new Mesh2Segment(seg.A, seg.B, seg.Marker, seg.Locked));
+
+                var tCdt = new ConstrainedDelaunayMesh2().Compute(tInput);
+                Assert.Equal(Triangulation2Status.Success, tCdt.Status);
+                Assert.Equal(cdt.Mesh.TriangleCount, tCdt.Mesh.TriangleCount);
+                // Scale the area cap by the exact linear scale factor squared.
+                double linearScale = (tInput.Points[1] - tInput.Points[0]).Length / (input.Points[1] - input.Points[0]).Length;
+                var tAreas = new double?[tCdt.Mesh.TriangleCount];
+                for (int t = 0; t < tAreas.Length; ++t) tAreas[t] = 0.5 * linearScale * linearScale;
+                var tRef = new QualityMesh2 { MinAngle = 20 }.Refine(tCdt.Mesh, tAreas);
+                Assert.Equal(Triangulation2Status.Success, tRef.Status);
+                AssertValidMesh(tRef.Mesh);
+                Assert.Equal(ref1.Mesh.Vertices.Count, tRef.Mesh.Vertices.Count);
+                Assert.Equal(ref1.Mesh.TriangleCount, tRef.Mesh.TriangleCount);
+                Assert.Equal(ref1.Mesh.Subsegments.Count, tRef.Mesh.Subsegments.Count);
+                for (int i = 0; i < ref1.Mesh.Vertices.Count; ++i) {
+                    var expected = sim.Apply(new Vector3d(ref1.Mesh.Vertices[i].x, ref1.Mesh.Vertices[i].y, 0));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(expected.x), BitConverter.DoubleToInt64Bits(tRef.Mesh.Vertices[i].x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(expected.y), BitConverter.DoubleToInt64Bits(tRef.Mesh.Vertices[i].y));
+                }
+            }
+        }
     }
 }
+
