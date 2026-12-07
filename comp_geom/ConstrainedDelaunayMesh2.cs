@@ -767,17 +767,10 @@ namespace g3
                 int estEdges = segmentCount;
                 for (int r = 0; r < ringCount; ++r) estEdges += rings[r].Vertices.Length;
                 for (int g = 0; g < regionCount; ++g) if (regions[g].Ring != null) estEdges += regions[g].Ring.Length;
-                if (sources.Capacity < estEdges + (PreloadedSources != null ? PreloadedSources.Length : 0))
-                    sources.Capacity = estEdges + (PreloadedSources != null ? PreloadedSources.Length : 0);
-                var work = new Stack<Piece>(estEdges);
+                int preloadedCount = PreloadedSources != null ? PreloadedSources.Length : 0;
+                if (sources.Capacity < estEdges + preloadedCount)
+                    sources.Capacity = estEdges + preloadedCount;
                 int nextRingEdge = segmentCount;
-                void Add(int a, int b, Source s)
-                {
-                    int u = KV(a), w = KV(b);
-                    int srcId = sources.Count;
-                    sources.Add(s);
-                    if (u != w) work.Push(new Piece { U = u, W = w, SingleSource = srcId });
-                }
                 Source Make(int a, int b, int ring, int marker, bool locked, int id)
                 {
                     int ka = KV(a), kb = KV(b);
@@ -792,7 +785,7 @@ namespace g3
                     int vl = vs.Length;
                     for (int i = 0; i < vl; ++i) {
                         int a = vs[i], b = vs[i + 1 < vl ? i + 1 : 0];
-                        Add(a, b, Make(a, b, r, ring.Marker, ring.Locked, nextRingEdge++));
+                        sources.Add(Make(a, b, r, ring.Marker, ring.Locked, nextRingEdge++));
                     }
                 }
                 for (int g = 0; g < regionCount; ++g) {
@@ -802,7 +795,7 @@ namespace g3
                     int vl = vs.Length;
                     for (int i = 0; i < vl; ++i) {
                         int a = vs[i], b = vs[i + 1 < vl ? i + 1 : 0];
-                        Add(a, b, Make(a, b, ringCount + g, 0, false, nextRingEdge++));
+                        sources.Add(Make(a, b, ringCount + g, 0, false, nextRingEdge++));
                     }
                 }
                 int preloadOffset = sources.Count;
@@ -815,51 +808,80 @@ namespace g3
                         sources.Add(ps);
                     }
                 }
-                if (segs != null)
+                int segSourceStart = sources.Count;
+                if (segs != null) {
                     for (int si = 0; si < segmentCount; ++si) {
-                        var s = segs[si];
-                        if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null) {
-                            int u = KV(s.A), w = KV(s.B);
-                            if (u != w) {
-                                var ids = SegmentSourceIds[si];
-                                if (ids.Length == 1) {
-                                    work.Push(new Piece { U = u, W = w, SingleSource = preloadOffset + ids[0] });
-                                } else {
-                                    var list = new List<int>(ids.Length);
-                                    for (int j = 0; j < ids.Length; ++j) list.Add(preloadOffset + ids[j]);
-                                    work.Push(new Piece { U = u, W = w, Sources = list });
-                                }
-                            }
+                        if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null)
                             continue;
-                        }
+                        var s = segs[si];
                         bool extraHull = si >= ExtraHullFrom;
                         var source = Make(s.A, s.B, -1, s.Marker, s.Locked, extraHull ? -1 : si);
                         // the snapped chains of the hull edges of a hull domain (QualityMesh2 on a grid): hull sources
                         source.Hull = (si >= HullSegmentsFrom && si < HullSegmentsTo) || extraHull;
-                        Add(s.A, s.B, source);
+                        sources.Add(source);
                     }
-                // in input order: reverse the stack once
-                var pending = new Stack<Piece>(work.Count);
-                while (work.Count > 0) pending.Push(work.Pop());
+                }
                 // Each crossing of two input segments makes at most one vertex, so more new vertices than pairs of sources mean the
                 // rounded crossings feed on each other. Collinear overlaps can split k overlapping intervals on one line O(k^2) times
                 // without creating vertices (#1400), while every split strictly shortens the piece (exact collinearity or Shortens).
                 // So a runaway can occur only via repeated Cross calls without progress, or an unbounded run of splits without finishing
                 // a piece (a LIFO split chain of a single piece visits each vertex at most once).
+                // Because pending is a pure LIFO stack (InsertPiece, Split and Cross only Push onto it and never inspect it), streaming
+                // each initial piece in input order and draining its splits/crossings before moving to the next initial piece executes
+                // the exact same InsertPiece sequence without buffering O(estEdges) pieces in work and pending.
                 long m = sources.Count, vertexLimit = m * (m - 1) / 2 + 2 * m + 1000, steps = 0;
                 nodingCrosses = 0; nodingConsecutiveSplits = 0;
-                while (pending.Count > 0) {
-                    if ((++steps & 255) == 0) cancel.ThrowIfCancellationRequested();
-                    long made = k.VertexCount - (k.N + 1);
-                    long crossLimit = 64L * (m + n + made) + 100000;
-                    long splitRunLimit = 2L * (n + made) + 1000;
-                    if (made > vertexLimit || nodingCrosses > crossLimit || nodingConsecutiveSplits > splitRunLimit)
-                        return Fail(Triangulation2FailureKind.NodingLimit, null, "noding did not settle: " + made + " vertices made in " + steps + " steps");
-                    var piece = pending.Pop();
-                    if (StallNodingModeForTests == 1) { ++nodingConsecutiveSplits; pending.Push(piece); continue; }
-                    if (StallNodingModeForTests == 2) { ++nodingCrosses; nodingConsecutiveSplits = 0; pending.Push(piece); continue; }
-                    var failure = InsertPiece(piece, pending);
+                var pending = new Stack<Piece>(16);
+                ConstrainedTriangulation2Result Drain(Piece initial)
+                {
+                    pending.Push(initial);
+                    while (pending.Count > 0) {
+                        if ((++steps & 255) == 0) cancel.ThrowIfCancellationRequested();
+                        long made = k.VertexCount - (k.N + 1);
+                        long crossLimit = 64L * (m + n + made) + 100000;
+                        long splitRunLimit = 2L * (n + made) + 1000;
+                        if (made > vertexLimit || nodingCrosses > crossLimit || nodingConsecutiveSplits > splitRunLimit)
+                            return Fail(Triangulation2FailureKind.NodingLimit, null, "noding did not settle: " + made + " vertices made in " + steps + " steps");
+                        var piece = pending.Pop();
+                        if (StallNodingModeForTests == 1) { ++nodingConsecutiveSplits; pending.Push(piece); continue; }
+                        if (StallNodingModeForTests == 2) { ++nodingCrosses; nodingConsecutiveSplits = 0; pending.Push(piece); continue; }
+                        var failure = InsertPiece(piece, pending);
+                        if (failure != null) return failure;
+                    }
+                    return null;
+                }
+                for (int srcId = 0; srcId < preloadOffset; ++srcId) {
+                    var cs = sources[srcId];
+                    if (cs.VA == cs.VB) continue;
+                    var failure = Drain(new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId });
                     if (failure != null) return failure;
+                }
+                if (segs != null) {
+                    int segSrcId = segSourceStart;
+                    for (int si = 0; si < segmentCount; ++si) {
+                        if (SegmentSourceIds != null && si < SegmentSourceIds.Count && SegmentSourceIds[si] != null) {
+                            var s = segs[si];
+                            int u = KV(s.A), w = KV(s.B);
+                            if (u == w) continue;
+                            var ids = SegmentSourceIds[si];
+                            Piece initial;
+                            if (ids.Length == 1) {
+                                initial = new Piece { U = u, W = w, SingleSource = preloadOffset + ids[0] };
+                            } else {
+                                var list = new List<int>(ids.Length);
+                                for (int j = 0; j < ids.Length; ++j) list.Add(preloadOffset + ids[j]);
+                                initial = new Piece { U = u, W = w, Sources = list };
+                            }
+                            var failure = Drain(initial);
+                            if (failure != null) return failure;
+                        } else {
+                            int srcId = segSrcId++;
+                            var cs = sources[srcId];
+                            if (cs.VA == cs.VB) continue;
+                            var failure = Drain(new Piece { U = cs.VA, W = cs.VB, SingleSource = srcId });
+                            if (failure != null) return failure;
+                        }
+                    }
                 }
                 return null;
             }
