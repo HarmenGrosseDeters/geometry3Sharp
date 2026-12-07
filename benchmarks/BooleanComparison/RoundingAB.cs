@@ -8,6 +8,9 @@ using g3;
 // (the fan caps of #1630) and on non-fan cases: a bumpy blob and its 2-ulp shift, and two bumpy blobs that cross. The mode
 // fails if the results, the evaluations or the pair tests differ.
 //   dotnet run --project benchmarks/BooleanComparison -c Release -- rounding-ab [slices,...] [reps]
+// With --single [slices,...] [reps]: the default path only (each case once untimed, then reps timed runs), one line per case
+// ("CASE <name>|<rounding ms, min>|<hash>|<evaluations>|<pair tests>"), to be compared across builds run in turn (eg the PR
+// against its base, by a script that alternates the two processes)
 static class RoundingAB
 {
     static DMesh3 Blob(Vector3d c, int edgeVertices)
@@ -55,10 +58,8 @@ static class RoundingAB
         return h.ToString("X16");
     }
 
-    public static int Run(string[] args)
+    static List<(string name, DMesh3 a, DMesh3 b)> Cases(int[] slices)
     {
-        int[] slices = args.Length > 0 ? args[0].Split(',').Select(int.Parse).ToArray() : new[] { 240, 480, 960, 1920 };
-        int reps = args.Length > 1 ? int.Parse(args[1]) : 5;
         var cases = new List<(string name, DMesh3 a, DMesh3 b)>();
         foreach (int n in slices) {
             DMesh3[] c = Cylinder(n);
@@ -67,6 +68,38 @@ static class RoundingAB
         DMesh3 blob = Blob(Vector3d.Zero, 48);
         cases.Add(("blob 48, 2-ulp shift", blob, ShiftX(blob, x => 2 * (Math.BitIncrement(Math.Abs(x) + 1) - (Math.Abs(x) + 1)))));
         cases.Add(("two blobs 64 that cross", Blob(Vector3d.Zero, 64), Blob(new Vector3d(0.7, 0.1, 0.05), 64)));
+        return cases;
+    }
+
+    static int Single(string[] args)
+    {
+        int[] slices = args.Length > 0 ? args[0].Split(',').Select(int.Parse).ToArray() : new[] { 240, 480, 960, 1920 };
+        int reps = args.Length > 1 ? int.Parse(args[1]) : 1;
+        foreach (var (name, a, b) in Cases(slices)) {
+            long best = long.MaxValue;
+            string hash = null;
+            long evals = 0, tests = 0;
+            for (int r = -1; r < reps; ++r) {
+                var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union);
+                if (op.Compute() == false) { Console.WriteLine($"{name}: failed: {op.Error}"); return 1; }
+                long ms;
+                op.PhaseMilliseconds.TryGetValue("rounding", out ms);
+                if (r >= 0)
+                    best = Math.Min(best, ms);
+                hash = Hash(op.Result); evals = op.Rounding.Evaluations; tests = op.Rounding.PairTests;
+            }
+            Console.WriteLine($"CASE {name}|{best}|{hash}|{evals}|{tests}");
+        }
+        return 0;
+    }
+
+    public static int Run(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--single")
+            return Single(args.Skip(1).ToArray());
+        int[] slices = args.Length > 0 ? args[0].Split(',').Select(int.Parse).ToArray() : new[] { 240, 480, 960, 1920 };
+        int reps = args.Length > 1 ? int.Parse(args[1]) : 5;
+        var cases = Cases(slices);
         Console.WriteLine($"| case | result triangles | evaluations | pair tests | old loop: rounding ms (min of {reps}) | partner lists: rounding ms (min of {reps}) | total ms (old / lists) |");
         Console.WriteLine("|---|---:|---:|---:|---:|---:|---:|");
         int failed = 0;

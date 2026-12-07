@@ -2148,12 +2148,10 @@ namespace g3
             return false;
         }
 
-        // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
-        // and zips)
-        [MethodImpl(JitHints.Optimize)]
         // the old side of improves by box queries and pair tests, as before the partner lists (with movedV -1: the current
         // geometry): the intersecting pairs of the removed triangles with their box neighbours, a pair of two removed ones
         // once, and the box neighbours counted (tests, added to pairTests by the caller)
+        [MethodImpl(JitHints.Optimize)]
         int old_side_loop(HashSet<int> removedSet, out long tests)
         {
             int oldI = 0;
@@ -2178,6 +2176,8 @@ namespace g3
             return oldI;
         }
 
+        // (displacement: how far a vertex moves; surface, if hasSurface: a bound on how far the surface moves, for flips
+        // and zips)
         bool improves(double displacement = 0, double surface = 0, bool hasSurface = false, bool removesContact = false)
         {
             recordPending = false;
@@ -2193,6 +2193,7 @@ namespace g3
             return accepted;
         }
 
+        [MethodImpl(JitHints.Optimize)]
         bool improves_core(double displacement, double surface, bool hasSurface, bool removesContact)
         {
             // the drift bound first (it does not count as an evaluation)

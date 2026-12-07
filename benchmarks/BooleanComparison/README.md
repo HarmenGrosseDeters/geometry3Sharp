@@ -586,11 +586,32 @@ the pair tests differ.
 
 ```
 dotnet run --project benchmarks/BooleanComparison -c Release -- rounding-ab 240,480,960,1920 5
+dotnet run --project benchmarks/BooleanComparison -c Release -- rounding-ab --single 240,480,960,1920 3
 ```
 
-Measured 2026-12-07, linux container, 4 cores, Release, net10.0 (the union, the rounding phase):
+Measured 2026-12-07, linux container, 4 cores, Release, net10.0, the rounding phase of the union.
 
-| case | result triangles | evaluations | pair tests | old loop: rounding ms (min of 5) | partner lists: rounding ms (min of 5) |
+**The PR against its base.** Master 4eba2bb5 (with a copy of this mode's `--single` part) and the PR, alternated process by process: 5 rounds, each
+process one untimed and 3 timed runs per case, the min per process. The cylinders 120 and 240 and the blobs that cross were
+measured again in 8 rounds of 5 timed runs. The result hash, evaluations and pair tests are equal across the two builds in
+every row.
+
+| case | evaluations | pair tests | master: rounding ms (min / median) | PR: rounding ms (min / median) |
+|---|---:|---:|---:|---:|
+| cylinder 120, 2-ulp shift | 246 | 70,158 | 21 / 34 | 18 / 21 |
+| cylinder 240, 2-ulp shift | 486 | 192,918 | 42 / 52 | 32 / 38 |
+| cylinder 480, 2-ulp shift | 966 | 596,528 | 111 / 127 | 80 / 101 |
+| cylinder 960, 2-ulp shift | 1,926 | 2,036,634 | 243 / 280 | 189 / 240 |
+| cylinder 1920, 2-ulp shift | 3,846 | 7,456,019 | 901 / 962 | 587 / 736 |
+| blob 48, 2-ulp shift | 2,881 | 296,591 | 204 / 228 | 197 / 216 |
+| two blobs 64 that cross | 2 | 171 | 39 / 46 | 44 / 50 |
+
+The blobs that cross make 2 evaluations. Their difference is within the spread of the runs (39-52 against 44-58 ms), and the
+two modes of the PR build give 49 and 48 ms on it (below), so the shift does not come from the lists.
+
+**The two modes of the PR build**, in one process, alternating (min of 5):
+
+| case | result triangles | evaluations | pair tests | old loop: rounding ms | partner lists: rounding ms |
 |---|---:|---:|---:|---:|---:|
 | cylinder 240, 2-ulp shift | 960 | 486 | 192,918 | 58 | 36 |
 | cylinder 480, 2-ulp shift | 1,920 | 966 | 596,528 | 135 | 89 |
