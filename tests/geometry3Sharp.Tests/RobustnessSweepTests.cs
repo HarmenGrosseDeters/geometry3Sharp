@@ -319,12 +319,6 @@ namespace geometry3Sharp.Tests
             { "MarchingCubesPro.SingleLerp|extreme scale 1E+300", "R31" },
             // 2026-12 audit of untouched upstream classes (RobustnessSweepTests.Audit.cs)
             { "QuadraticFit2.FitCircle2|audit: circle at UTM coordinates", "R37" },
-            { "DistSegment2Segment2|audit: crossing nearly parallel segments", "R38" },
-            { "DistLine2Line2|audit: crossing nearly parallel lines", "R38" },
-            { "DistRay3Segment3|audit: crossing nearly parallel ray and segment", "R38" },
-            { "DistRay3Ray3|audit: diverging nearly parallel rays", "R38" },
-            { "DistLine3Ray3|audit: crossing nearly parallel line and ray", "R38" },
-            { "DistPoint3Cylinder3|audit: point on the midplane of a flat cylinder", "R39" },
             { "GraphCells2d.FindCells|audit: figure 8 (two triangles at a pinch vertex)", "R40" },
             { "GraphCells2d.FindCells|audit: square with a dangling spur", "R40" },
             { "BiArcFit2|audit: at scale 2^-14", "R44" },

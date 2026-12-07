@@ -76,6 +76,13 @@ namespace g3
                 s1 = (a01*b0 - b1)*invDet;
                 sqrDist = (double)0;
             }
+            else if (NearParallelDistance.TryFind(
+                         new Vector3d(line1.Origin.x, line1.Origin.y, 0), new Vector3d(line1.Direction.x, line1.Direction.y, 0), double.NegativeInfinity, double.PositiveInfinity,
+                         new Vector3d(line2.Origin.x, line2.Origin.y, 0), new Vector3d(line2.Direction.x, line2.Direction.y, 0), double.NegativeInfinity, double.PositiveInfinity,
+                         true, out s0, out s1, out sqrDist))
+            {
+                // Nearly parallel (an angle below about 1e-4) but not parallel: the lines cross.
+            }
             else
             {
                 // Lines are parallel, select any closest pair of points.
