@@ -135,6 +135,97 @@ class NetstandardShards(unittest.TestCase):
             c.net48_filter("c")
 
 
+class LinuxShards(unittest.TestCase):
+    """Owner 2026-12-07: the net10.0 run of the job linux is three shards (tools/ci_scope.py LINUX_SHARD_A / LINUX_SHARD_B, c is the
+    rest): disjoint, complete, every listed substring alive; ci.yml takes the filters from ci_scope.py --linux."""
+
+    @staticmethod
+    def shard_of(name):
+        """the shards whose filter lets a test with this FullyQualifiedName pass (the semantics of `~` and `!~`)"""
+        a = any(x in name for x in c.LINUX_SHARD_A)
+        b = any(x in name for x in c.LINUX_SHARD_B) and not a
+        return [k for k, v in (("a", a), ("b", b), ("c", not a and not b)) if v]
+
+    @classmethod
+    def setUpClass(cls):
+        cls.classes = sorted({t for f in c.test_files(ROOT) for t in c.test_classes_of(c._read(ROOT, f))})
+
+    def test_the_filters_have_the_shape_that_ci_yml_and_dotnet_test_expect(self):
+        tail = "&" + c.LINUX_FILTER_TAIL
+        fa, fb, fc = (c.linux_filter(k) for k in "abc")
+        self.assertTrue(fa.endswith(tail) and fb.endswith(tail) and fc.endswith(tail))
+        self.assertEqual("(" + "|".join("FullyQualifiedName~" + x for x in c.LINUX_SHARD_A) + ")" + tail, fa)
+        self.assertEqual("(" + "|".join("FullyQualifiedName~" + x for x in c.LINUX_SHARD_B) + ")&("
+                         + "&".join("FullyQualifiedName!~" + x for x in c.LINUX_SHARD_A) + ")" + tail, fb)
+        self.assertEqual("(" + "&".join("FullyQualifiedName!~" + x for x in c.LINUX_SHARD_A + c.LINUX_SHARD_B) + ")" + tail, fc)
+        self.assertEqual(c.LINUX_FILTER_TAIL, "Category!=Nightly")
+        for f in (fa, fb, fc):
+            self.assertNotIn("Slow", f)             # (ci.yml adds Category!=Slow outside the full tier only)
+            self.assertRegex(f, r"^(\((FullyQualifiedName(!~|~)\w+[|&])*FullyQualifiedName(!~|~)\w+\)&?)+Category")
+        with self.assertRaises(ValueError):
+            c.linux_filter("d")
+
+    def test_a_class_in_both_lists_runs_in_a_only(self):
+        # (AlphaWrapQualityPassTests: Alpha is b's, Quality is a's; without the exclusion in b it ran twice)
+        self.assertEqual(["a"], self.shard_of("g.Tests.AlphaWrapQualityPassTests.M"))
+        self.assertIn("FullyQualifiedName!~Quality", c.linux_filter("b"))
+
+    def test_the_lists_are_disjoint_and_not_emptied(self):
+        both = c.LINUX_SHARD_A + c.LINUX_SHARD_B
+        self.assertEqual(len(both), len(set(both)), "a substring is listed twice (in one shard or in both)")
+        self.assertGreaterEqual(len(c.LINUX_SHARD_A), 5)
+        self.assertGreaterEqual(len(c.LINUX_SHARD_B), 5)
+
+    def test_every_test_class_is_in_exactly_one_shard(self):
+        self.assertGreater(len(self.classes), 500)             # (the scan finds the project's classes)
+        for cls in self.classes:
+            self.assertEqual(1, len(self.shard_of(f"geometry3Sharp.Tests.{cls}.Method")), (cls, self.shard_of(f"x.{cls}.M")))
+
+    def test_every_listed_substring_matches_a_class(self):
+        # a renamed class would drop out of its shard silently (into shard c), and the balance would be gone
+        for sub in c.LINUX_SHARD_A + c.LINUX_SHARD_B:
+            self.assertTrue(any(sub in cls for cls in self.classes), sub)
+
+    def test_the_shards_are_not_degenerate(self):
+        counts = {k: 0 for k in "abc"}
+        for cls in self.classes:
+            counts[self.shard_of(f"geometry3Sharp.Tests.{cls}.M")[0]] += 1
+        for k, n in counts.items():
+            self.assertGreater(n, 20, (k, counts))
+
+    def test_ci_yml_runs_the_three_legs_from_ci_scope(self):
+        with open(os.path.join(ROOT, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            text = f.read()
+        job = re.search(r"\n  linux:\n(.*?)(?=\n  [a-z0-9-]+:\n|\Z)", text, re.S).group(1)
+        head, steps = job.split("    steps:\n", 1)
+        self.assertIn("name: ${{ matrix.name }}", head)
+        self.assertEqual([("linux", "a"), ("linux-b", "b"), ("linux-c", "c")], re.findall(r"- name: (linux[a-z-]*)\n\s+shard: (\w)", head))
+        self.assertIn("fail-fast: false", head)
+        import master_batch
+        for name in ("linux", "linux-b", "linux-c"):
+            self.assertIn(name, master_batch.REQUIRED)
+        test = steps.split("- name: Test (net10.0)")[1].split("\n      - ")[0]
+        self.assertIn('python3 tools/ci_scope.py --linux "${{ matrix.shard }}"', test)
+        self.assertIn('[ -s filter.txt ] || { echo "::error::tools/ci_scope.py --linux gave no filter"; exit 1; }', test)
+        self.assertIn('if [ "$FULL_TIER" != true ]; then filter="$filter&Category!=Slow"; fi', test)
+        self.assertIn('--logger "trx;LogFileName=net10-${{ matrix.shard }}.trx"', test)
+        self.assertIn("name: full-run-trx-${{ matrix.shard }}", steps)
+        # everything that is not a net10.0 shard test runs once, in leg a
+        after = steps.split("- name: Test CLI / MCP server (tools/g3cli)")[1]
+        for block in re.split(r"\n      - ", "      - name: Test CLI" + after.split("\n      - ", 1)[0] + "\n      - " + after.split("\n      - ", 1)[1]):
+            self.assertIn("matrix.shard == 'a'", block, block.splitlines()[0])
+        # the other jobs read the aggregate result of the matrix (`needs.linux.result` is the worst of the three legs)
+        self.assertIn("pattern: full-run-trx-*", text)
+        self.assertIn("full/net10-a.trx full/net10-b.trx full/net10-c.trx --by-class 25", text)
+
+    def test_cli(self):
+        import subprocess
+        tool = os.path.join(ROOT, "tools", "ci_scope.py")
+        for shard in "abc":
+            out = subprocess.run([sys.executable, tool, "--linux", shard], input="", capture_output=True, text=True, check=True).stdout
+            self.assertEqual(["filter=" + c.linux_filter(shard)], out.splitlines())
+
+
 class Net48Legs(unittest.TestCase):
     """Owner 2026-12-03 (30-day cost audit, docs/qa/ci-and-gates.md 2.16): on a pull request the job netstandard is one leg that
     builds the net48 test project and runs the platform set plus the --quick selection; master, schedule, dispatch and tags keep
@@ -164,7 +255,7 @@ class Net48Legs(unittest.TestCase):
         for ev in ("schedule", "workflow_dispatch", "push"):
             legs = self.legs(ev)
             self.assertEqual([("netstandard", "a"), ("netstandard-b", "b")], [(x["name"], x["shard"]) for x in legs], ev)
-            self.assertTrue(set(master_batch.REQUIRED) - {"linux"} <= {x["name"] for x in legs})
+            self.assertTrue(set(master_batch.REQUIRED) - {"linux", "linux-b", "linux-c"} <= {x["name"] for x in legs})
         self.assertIn("name: ${{ matrix.name }}", self.header)
 
     def test_the_filter_of_every_leg_comes_from_ci_scope(self):

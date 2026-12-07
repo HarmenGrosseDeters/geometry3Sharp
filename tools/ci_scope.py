@@ -355,6 +355,42 @@ def net48_filter(shard, classes=(), in_global=()):
     return terms + "&" + NET48_FILTER_TAIL
 
 
+# --- the job `linux` of ci.yml (owner 2026-12-07): the net10.0 run of tests/geometry3Sharp.Tests in three shards with complementary
+# filters (every test exactly once), to cut the wall time of the full matrix, of which the job was the critical path (35 min median,
+# 46 min p90; the test step ~20 min on 4 cores with 4304 s of summed test time, so it was already fully parallel and only more jobs
+# cut it). Shard a is the substrings of LINUX_SHARD_A, shard b those of LINUX_SHARD_B (minus a class that also matches a), shard c
+# everything else. The substrings are
+# matched against the FullyQualifiedName like NET48_SHARD_A; prefer whole families. test_ci_scope.py checks that the three are
+# disjoint and complete and that every substring matches a class. Balance (2026-12-07, summed net10.0 durations of a local full run
+# without Nightly on 4 cores, 30,204 tests, 6022 s; the CI runner is faster, 4304 s summed in run 47918336549, the shares are what
+# counts): a 1996 s (33.1 %), b 2031 s (33.7 %), c 1995 s (33.1 %), each within 1 % of a third. The substrings are whole families
+# (Terrain, Tet, ... also match the other classes and methods that contain them). The job time-rule prints the sums per shard and
+# per class from the CI trx (trx_durations.py --by-class): rebalance from there when a shard drifts above ~10 % of a third.
+LINUX_SHARD_A = (
+    "Terrain", "Tet", "Solid", "Quality", "Polyhedral", "Triangle"
+)
+LINUX_SHARD_B = (
+    "Meshing2", "Alpha", "Reducer", "Rounding", "Volume", "Robust", "Scenario", "Boolean"
+)
+LINUX_FILTER_TAIL = "Category!=Nightly"
+
+
+def linux_filter(shard):
+    """the dotnet test filter of a leg of the job linux: shard `a`, `b` or `c` (complementary, the full suite); without Nightly
+    (ci.yml adds Category!=Slow outside the full tier)"""
+    if shard == "a":
+        terms = "(" + "|".join(f"FullyQualifiedName~{s}" for s in LINUX_SHARD_A) + ")"
+    elif shard == "b":
+        # (a class that matches a substring of both lists belongs to a: b is its list minus a's)
+        terms = ("(" + "|".join(f"FullyQualifiedName~{s}" for s in LINUX_SHARD_B) + ")&("
+                 + "&".join(f"FullyQualifiedName!~{s}" for s in LINUX_SHARD_A) + ")")
+    elif shard == "c":
+        terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in LINUX_SHARD_A + LINUX_SHARD_B) + ")"
+    else:
+        raise ValueError(f"unknown linux shard {shard!r} (a, b or c)")
+    return terms + "&" + LINUX_FILTER_TAIL
+
+
 def quick_summary(result):
     lines = ["### Quick stage: net10.0 tests of the changed areas", ""]
     if result["broad"]:
@@ -531,6 +567,13 @@ def main(argv):
                             + ") and the changed areas; the full net48 suite runs on master\n\n" + quick_summary(result).split("\n", 2)[2])
                 else:
                     f.write(f"### net48: shard {shard} of the full suite\n")
+        return 0
+    if "--linux" in argv:
+        shard = argv[argv.index("--linux") + 1]
+        print("filter=" + linux_filter(shard))
+        if "--summary" in argv:
+            with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
+                f.write(f"### linux: shard {shard} of the full net10.0 suite\n")
         return 0
     if "--quick" in argv:
         result = quick_tests(sys.stdin.read().split("\n"))
