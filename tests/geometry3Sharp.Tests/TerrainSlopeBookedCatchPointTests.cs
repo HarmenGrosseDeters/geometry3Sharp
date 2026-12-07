@@ -88,6 +88,8 @@ namespace geometry3Sharp.Tests
             foreach (string f in d.AttemptFailures) Assert.Contains("InvalidOperationException", f);
             Assert.Contains("thrown on request of a test", d.Message);
             Assert.Contains("does not fit into Tolerance", d.Message);
+            // every failed attempt is in the Message, numbered over the run (review of #2343: on every path that ends without a result)
+            foreach (string f in d.AttemptFailures) Assert.Contains(f, d.Message);
         }
 
         // the catch around the emit is narrow: an exception of triangulate() that is not the refused emit (here thrown before the pieces are

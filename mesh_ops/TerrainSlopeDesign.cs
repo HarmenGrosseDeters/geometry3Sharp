@@ -556,6 +556,9 @@ namespace gs
                     foreach (double h in TargetHeights)
                         TargetHeightLines.AddRange(TargetHeightLine.LevelLines(m, h));
             }
+            // (the attempts that ended in an exception of the composite's build, on every path that ends without a result)
+            if (AttemptFailures.Count > 0 && Status != Statuses.Success && Status != Statuses.NoDaylight)
+                Message = (Message.Length > 0 ? Message + "; " : "") + "failed attempts: " + string.Join(" | ", AttemptFailures);
             // (the resolution of the coordinates against the design: said where it cost attempts or the result; an explicit LocalFrame has priority)
             if (Toes != null) {
                 CoordinateRatio = ComputeCoordinateRatio();
@@ -1313,7 +1316,9 @@ namespace gs
                 // (#2335: an exception of the composite's build in an attempt that has a larger margin left is a failed attempt, recorded: the margin
                 // is raised and the next attempt runs; the last attempt's failure is the result)
                 if (st == Statuses.CompositeFailed && composeThrown != null) {
-                    AttemptFailures.Add(FormattableString.Invariant($"attempt {attempt + 1}, margin {delta:G3}: {composeThrown}"));
+                    // (numbered over the whole run: the strict and zip reruns of attempts_modes start their margins again, but Attempts goes on)
+                    string mode = realizationMode == 1 ? " (strict realization)" : realizationMode == 2 ? " (zip realization)" : "";
+                    AttemptFailures.Add(FormattableString.Invariant($"attempt {Attempts}{mode}, margin {delta:G3}: {composeThrown}"));
                     if (attempt < 7 && delta * 8 <= 1e-3) {
                         threw = true;
                         delta *= 8;
@@ -1321,12 +1326,11 @@ namespace gs
                         lambdaReq = -1;
                         continue;
                     }
-                    if (AttemptFailures.Count > 1) Message += "; attempts: " + string.Join(" | ", AttemptFailures);
                 }
                 if (attempt > 0 && st == Statuses.InvalidInput && prevThrew) {
                     // (the attempts before ended in exceptions of the composite's build, not in failed checks: that is what failed)
                     string whyNot = FanTolerance > 0 ? FormattableString.Invariant($"a larger margin needs more than {MaxFanDirections} cone facets per turn (they fit from Tolerance {FanTolerance:R})") : "a larger margin does not fit into Tolerance";
-                    return fail(Statuses.CompositeFailed, "composite: the attempts ended in exceptions of the build (" + string.Join(" | ", AttemptFailures) + "); " + whyNot);
+                    return fail(Statuses.CompositeFailed, "composite: the attempts ended in exceptions of the build; " + whyNot);
                 }
                 if (attempt > 0 && st == Statuses.InvalidInput) {
                     // (a larger margin whose facets need more than MaxFanDirections: said so, with the Tolerance they fit from)
