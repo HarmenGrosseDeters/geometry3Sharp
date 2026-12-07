@@ -96,6 +96,9 @@ namespace gs
             Failed = 6
         }
 
+        /// <summary> (tests) force AlphaWrapOracle to take the #1730 ExactInterval / full-range fallback path </summary>
+        internal bool ForceExactOracleForTests = false;
+
         /// <summary> input triangles (any mesh: soup, open, non-manifold); vertices without triangles are used as points </summary>
         public DMesh3 Mesh;
         /// <summary> additional input points (point cloud) </summary>
@@ -731,6 +734,7 @@ namespace gs
                 return WrapStatus.InvalidInput;
             }
             oracle = new AlphaWrapOracle(tris, pts);
+            oracle.ForceExactPathForTests = ForceExactOracleForTests;
             Counts["input_triangles"] = oracle.Triangles;
             Counts["input_segments"] = oracle.Segments;
             Counts["input_points"] = oracle.Points;
