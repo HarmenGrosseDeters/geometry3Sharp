@@ -288,16 +288,25 @@ namespace g3
             PathChoiceCandidatePlanes = reps.Count;
             if (reps.Count == 0)
                 return null;
-            // the members of each candidate plane, exactly: every active triangle whose corners are on it (an unoriented plane: the same
-            // set as the triangles whose NormalizedPlaneKey is the plane's, which Step 3 groups by)
+            // the members of each candidate plane, approximately, for the decision: an active triangle whose corners are within a
+            // relative tolerance of the representative's plane (near_plane; the counts n, S and kmin only decide the path, so a
+            // triangle counted wrongly costs time). The exact members are found below for the planes that pass only: an exact
+            // Orient3d of a member is an exact zero, which its filter cannot certify, about 1 us each on the large flat faces of CAD
+            // meshes, where no plane passes
             int P = reps.Count;
+            var repPlane = new RepPlane[P];
+            for (int r = 0; r < P; ++r) {
+                InputTriangle rt = Triangles[reps[r]];
+                Vector3d r0 = input_vertex(rt, 0), e1 = input_vertex(rt, 1) - r0, e2 = input_vertex(rt, 2) - r0;
+                repPlane[r] = new RepPlane { P0 = r0, N = e1.Cross(e2), S = e1.Length * e2.Length };
+            }
             var planeOf = new int[nT];
             gParallel.ForRange(nT, (ti) => {
                 planeOf[ti] = -1;
                 if (active(ti) == false)
                     return;
                 for (int r = 0; r < P; ++r)
-                    if (coplanar_with_ref(reps[r], ti)) {
+                    if (near_plane(in repPlane[r], ti)) {
                         planeOf[ti] = r;
                         return;
                     }
@@ -359,15 +368,46 @@ namespace g3
                 if (pass[r]) {
                     any = true;
                     PathChoiceSelectedPlanes++;
-                    PathChoiceSelectedTriangles += (int)n[r];
                 }
             }
             if (any == false)
                 return null;
+            // the exact members of the planes that pass: every active triangle whose corners are on one of them (an unoriented plane:
+            // the same set as the triangles whose NormalizedPlaneKey is the plane's, which Step 3 groups by), whatever the approximate
+            // test said
+            var passing = new List<int>();
+            for (int r = 0; r < P; ++r)
+                if (pass[r])
+                    passing.Add(reps[r]);
             var selected = new bool[nT];
+            gParallel.ForRange(nT, (ti) => {
+                if (active(ti) == false)
+                    return;
+                for (int k = 0; k < passing.Count; ++k)
+                    if (coplanar_with_ref(passing[k], ti)) {
+                        selected[ti] = true;
+                        return;
+                    }
+            });
             for (int ti = 0; ti < nT; ++ti)
-                selected[ti] = planeOf[ti] >= 0 && pass[planeOf[ti]];
+                if (selected[ti])
+                    PathChoiceSelectedTriangles++;
             return selected;
+        }
+
+        // whether triangle ti's corners are within 2^-40 |e1| |e2| |q - p0| of a representative's plane (p0, n = e1 x e2, s = |e1| |e2|):
+        // scale-invariant, deterministic; it only counts triangles for the path decision
+        struct RepPlane { public Vector3d P0, N; public double S; }
+
+        bool near_plane(in RepPlane pl, int ti)
+        {
+            InputTriangle t = Triangles[ti];
+            for (int k = 0; k < 3; ++k) {
+                Vector3d q = input_vertex(t, k) - pl.P0;
+                if (!(Math.Abs(pl.N.Dot(q)) <= FlatNeighbourTolerance * pl.S * q.Length))
+                    return false;
+            }
+            return true;
         }
 
         // a bucket of the plane of triangle ti from its double corners: the normal and offset divided by the largest normal component,
@@ -406,7 +446,11 @@ namespace g3
             return h ^ (h >> 31);
         }
 
-        // an edge neighbour of triangle ti in its mesh (DMesh3 topology) whose far corner is on ti's plane (exact)
+        // an edge neighbour of triangle ti in its mesh (DMesh3 topology) whose far corner is on ti's plane, by a floating-point test
+        // relative to the sizes (|det| <= 2^-40 |e1| |e2| |q - p0|; scale-invariant, so the 2^k frames decide alike). It only chooses
+        // candidates: a flat neighbour missed or a near-flat one taken costs time, the membership is exact. (An exact Orient3d here
+        // was the cost: on the flat faces of CAD meshes most neighbours are coplanar, its filter cannot certify a zero, and every
+        // such test took the exact stage, about 1 us per triangle on Thingi)
         bool has_flat_neighbour(int ti)
         {
             DMesh3 mesh = Meshes[triMesh[ti]];
@@ -414,6 +458,9 @@ namespace g3
             Index3i tv = mesh.GetTriangle(tid);
             Index3i nb = mesh.GetTriNeighbourTris(tid);
             Vector3d p0 = mesh.GetVertex(tv.a), p1 = mesh.GetVertex(tv.b), p2 = mesh.GetVertex(tv.c);
+            Vector3d e1 = p1 - p0, e2 = p2 - p0;
+            Vector3d n = e1.Cross(e2);
+            double s12 = e1.Length * e2.Length;
             for (int j = 0; j < 3; ++j) {
                 int nt = nb[j];
                 if (nt < 0)
@@ -423,12 +470,15 @@ namespace g3
                     int v = nv[k];
                     if (v == tv.a || v == tv.b || v == tv.c)
                         continue;
-                    if (ExactPredicates.Orient3d(p0, p1, p2, mesh.GetVertex(v)) == 0)
+                    Vector3d q = mesh.GetVertex(v) - p0;
+                    double det = n.Dot(q);
+                    if (Math.Abs(det) <= FlatNeighbourTolerance * s12 * q.Length)
                         return true;
                 }
             }
             return false;
         }
+        const double FlatNeighbourTolerance = 9.094947017729282e-13;    // 2^-40
 
         long count_in_box(List<int> tris, in AxisAlignedBox3d box)
         {

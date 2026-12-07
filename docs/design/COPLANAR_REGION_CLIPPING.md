@@ -1093,16 +1093,25 @@ rules could decide, and cost more than the whole legacy join: total 81.3 s with 
   unsat that the rule picks a path more than 4x costlier anywhere in the band (3.1x on planes of one mesh); sat that #2282's
   single-mesh rule does (witness: a plate holding a hub).
 - **Candidates.** Under the rule, a plane with kmin = 0 has mean `t = deg a + deg b + deg c >= K`, so it holds a triangle with
-  `t >= K` (a hub triangle). That triangle is taken as a candidate only if an edge neighbour in its mesh is coplanar (at most
-  three exact `Orient3d`). The wedges around a cone apex are hub triangles on as many planes, each a component of one triangle,
+  `t >= K` (a hub triangle). That triangle is taken as a candidate only if an edge neighbour in its mesh is coplanar, by a
+  floating-point test relative to the sizes (|det| <= 2^-40 |e1| |e2| |q - p0|). An exact `Orient3d` there cost about
+  1 µs per triangle on CAD meshes: their coplanar neighbours give an exact zero, which the filter cannot certify. The test
+  only chooses candidates, so a miss costs time, not correctness. The wedges around a cone apex are hub triangles on as many planes, each a component of one triangle,
   and Stage 5 never puts those up. Planes that two meshes share (kmin > 0) are found by a bucket of the approximate plane, from
   the double corners. A candidate is kept once, by an exact coplanarity test against the earlier ones; more than
   `LinearProxyMaxCandidatePlanes = 256` candidates fall back to the path before the choice.
-- **Membership (no global Steps 2-3).** For each candidate (representative triangle r), its members are every active triangle t
-  whose three corners are on r's plane: `coplanar_with_ref(r, t)`, three exact `Orient3d` tests. Active excludes degenerate
-  triangles, so t's corners span exactly one plane, and that plane is r's. The members are therefore exactly the triangles whose
-  unoriented `NormalizedPlaneKey` equals r's, the set Step 3 groups for this plane. No triangle of a candidate plane is missed.
-  Cost: O(nT · P) filtered tests, in parallel, for P candidate planes; kmin costs O(sum over planes of (meshes on it - 1) · N).
+- **Membership (no global Steps 2-3), in two stages.**
+  - *For the decision:* every active triangle is counted on the first candidate plane whose three corners it lies within
+    2^-40 |e1| |e2| |q - p0| of (a floating-point test relative to the sizes, deterministic and scale-invariant). N, S and kmin
+    come from these counts. They only choose the path, so a triangle counted wrongly costs time.
+  - *For the planes that pass:* the exact members are every active triangle t whose three corners are on the plane,
+    `coplanar_with_ref(r, t)`, three exact `Orient3d` tests. Active excludes degenerate triangles, so t's corners span exactly
+    one plane, and that plane is r's. The members are therefore exactly the triangles whose unoriented `NormalizedPlaneKey`
+    equals r's, the set Step 3 groups for this plane. No triangle of a selected plane is missed.
+  - *Cost:* the approximate stage is O(nT · P) in parallel. The exact stage is O(nT · P_pass), where P_pass is the number of
+    planes that pass, often zero. An exact `Orient3d` of a member is an exact zero, which its filter cannot certify: about 1 µs
+    per member on the large flat faces of CAD meshes. That is why the exact stage runs only where the plane is put up.
+    kmin costs O(sum over planes of (meshes on it - 1) · N).
 - **Why the result does not change.** Steps 2-3 then run on the triangles of the selected planes only. A flat edge joins two
   coplanar triangles, so a component of the full flat-edge graph lies in one plane, and dropping whole planes leaves the
   components of the others as they were. A selected plane is in the state of the path before the choice. A plane left out has
