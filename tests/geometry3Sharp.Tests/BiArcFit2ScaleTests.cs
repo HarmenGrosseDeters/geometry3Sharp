@@ -426,5 +426,26 @@ namespace geometry3Sharp.Tests
             Assert.True(fitZeroD1.Curve1.SampleT(0).IsFinite);
             Assert.True(fitZeroD1.Curve2.SampleT(1).IsFinite);
         }
+
+        [Fact]
+        public void Fit_BandBoundarySliver_PinsIntendedParityVsScaleBehaviour()
+        {
+            // Pins the documented sliver where the relative tolerance straddles Epsilon across the [1e-3, 1e3] band edge:
+            // p1=(0,0), p2=(0.5,0), t1=t2=normalize(1.5e-8, 1).
+            // At scale 1 (|v|=0.5, inside [1e-3, 1e3]), v·t1 ≈ 7.5e-9 < Epsilon (1e-8) -> semicircle (FitD1 = +Inf),
+            // matching upstream 1.0.324 bit-for-bit.
+            // At scale 2^-9 (|v|=2^-10 < 1e-3, outside the band), relative perpTol = Epsilon * |v| < v·t1 -> finite FitD1.
+            Vector2d t = new Vector2d(1.5e-8, 1.0).Normalized;
+            var atOne = new BiArcFit2(Vector2d.Zero, t, new Vector2d(0.5, 0.0), t);
+            Assert.True(double.IsPositiveInfinity(atOne.FitD1));
+            Assert.True(double.IsPositiveInfinity(atOne.FitD2));
+
+            double s = Math.Pow(2, -9);
+            var atSmall = new BiArcFit2(Vector2d.Zero, t, new Vector2d(0.5 * s, 0.0), t);
+            Assert.False(double.IsPositiveInfinity(atSmall.FitD1));
+            Assert.True(MathUtil.IsFinite(atSmall.FitD1));
+            Assert.True(atSmall.Curve1.SampleT(0.0).Distance(Vector2d.Zero) <= 1e-12 * s);
+            Assert.True(atSmall.Curve2.SampleT(1.0).Distance(new Vector2d(0.5 * s, 0.0)) <= 1e-12 * s);
+        }
     }
 }
