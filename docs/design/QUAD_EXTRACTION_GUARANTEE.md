@@ -6,7 +6,7 @@ Status: design only, no code. The owner decides after this note (owner decision 
 ## 1. The problem
 
 `QuadRemesher` reports `Success` for a closed input only if the result is closed as polygons and as triangles (#2338 R1). The guard
-makes the failures honest. It does not make them rarer. Lane B2 measured three failure modes, all of one property: the graph of the
+makes the failures honest (#2353). It does not make them rarer. Lane B2 measured three failure modes, all of one property: the graph of the
 position field is not a locally embedded planar graph.
 
 - **M1, missing links.** Neighbouring lattice clusters get no unit link, so several quads merge into one face of more than
