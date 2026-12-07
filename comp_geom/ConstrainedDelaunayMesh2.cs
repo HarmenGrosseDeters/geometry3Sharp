@@ -265,18 +265,19 @@ namespace g3
             internal bool HullFromSegments => HullSegmentsFrom != int.MaxValue;
             /// <summary> input points and input segments that refinement left in no triangle (QualityMesh2: parts narrower than the
             /// tolerance); published on the mesh for the tests </summary>
-            internal int[] DroppedInputPoints = new int[0], DroppedInputSegments = new int[0];
+            internal int[] DroppedInputPoints = EmptyInts, DroppedInputSegments = EmptyInts;
             /// <summary> the first kernel vertex made by quality refinement (QualityMesh2 sets it; the vertices below it are the input points
             /// and the crossings), published on the mesh as <see cref="ConstrainedMesh2.ExistedBeforeRefinement"/> </summary>
             internal int RefinementStart = int.MaxValue;
             internal readonly ConstrainedMesh2Input input;
             readonly bool resolve;
             internal readonly CancellationToken cancel;
-            internal readonly List<string> diagnostics = new List<string>();
+            internal List<string> diagnostics = new List<string>();
             internal readonly List<Source> sources = new List<Source>();
             internal DelaunayKernel2 k;
             internal int n;
             int[] order, rank;
+            bool hasRun;
             internal double tolerance;
             internal double[] heights;     // per kernel vertex (ranks, then new vertices), if any
             internal int outerRings, holeRings, regionRings;
@@ -313,11 +314,56 @@ namespace g3
                 this.input = input; this.resolve = resolve; this.cancel = cancel;
             }
 
+            void ResetRunState()
+            {
+                // Allocate a fresh list so any previously returned ConstrainedTriangulation2Result.Diagnostics is not mutated or aliased.
+                diagnostics = new List<string>();
+                sources.Clear();
+                k = null;
+                n = 0;
+                order = null;
+                rank = null;
+                ranked = null;
+                tolerance = 0;
+                shift = 0;
+                scaledTolerance = 0;
+                heights = null;
+                refV = null; refH = null; refX = null; refY = null; refZ = null;
+                refHint = -1;
+                outerRings = 0; holeRings = 0; regionRings = 0;
+                ringIsHole = null;
+                DroppedInputPoints = EmptyInts;
+                DroppedInputSegments = EmptyInts;
+                RefinementStart = int.MaxValue;
+                SteinerLimitReached = false;
+                nodingCrosses = 0;
+                nodingConsecutiveSplits = 0;
+                crossedHalfEdges.Clear();
+                gridBuilt = false;
+                gridHasSources = false;
+                gridDense = false;
+                cellIndex = null;
+                cellStart = null;
+                cellSources = null;
+                gridMinCx = 0; gridMinCy = 0; gridMaxCx = 0; gridMaxCy = 0; gridNy = 0;
+                sax = null; say = null; sdx = null; sdy = null; sl2 = null;
+                smark = null; slock = null;
+                gridX = 0; gridY = 0; gridCellX = 0; gridCellY = 0;
+                nearOff = null; nearLen = null; nearPool = null; nearStamp = null;
+                nearPoolLen = 0;
+                WorkMergeInserts = 0; WorkPrefilterSteps = 0;
+                WorkGridBuilds = 0; WorkCoverCalls = 0; WorkCoverCandidates = 0; WorkGridHashes = 0;
+                WorkCoverSkipped = 0; WorkCoverFallbacks = 0; WorkNearBuilt = 0; WorkNearEntries = 0; WorkNearDedupChecks = 0;
+                WorkIntersectionCalls = 0; WorkIntersectionFallbacks = 0;
+            }
+
             internal ConstrainedTriangulation2Result Fail(Triangulation2FailureKind kind, Vector2d? where, string detail)
                 => new ConstrainedTriangulation2Result(Triangulation2Status.Failed, kind, null, diagnostics, where, detail);
 
             internal ConstrainedTriangulation2Result Run()
             {
+                if (hasRun) ResetRunState();
+                hasRun = true;
                 Validate();
                 n = input.Points.Count;
                 var x = new double[n];
@@ -1000,13 +1046,23 @@ namespace g3
                 return (k.Y[w] > k.Y[u]) == (k.Y[a] > k.Y[u]) && k.Y[a] != k.Y[u];
             }
 
+            /// <summary> for tests &amp; profiling: crossing calls, exact BigInteger fallbacks, and flag to force the exact path </summary>
+            internal long WorkIntersectionCalls, WorkIntersectionFallbacks;
+            internal bool ForceIntersectionFallback;
+
             /// <summary> the piece crosses the constrained edge of half-edge h: split both at the rounded crossing </summary>
             ConstrainedTriangulation2Result Cross(Piece piece, int h, Stack<Piece> pending)
             {
                 ++nodingCrosses;
                 nodingConsecutiveSplits = 0;
                 int u = piece.U, w = piece.W, r = k.V[h], l = k.V[Next(h)];
-                var x = Intersection(k.Point(u), k.Point(w), k.Point(r), k.Point(l));
+                ++WorkIntersectionCalls;
+                Vector2d pa = k.Point(u), pb = k.Point(w), pc = k.Point(r), pd = k.Point(l);
+                Vector2d x;
+                if (ForceIntersectionFallback || !TryIntersectionFast(pa, pb, pc, pd, out x)) {
+                    ++WorkIntersectionFallbacks;
+                    x = IntersectionExact(pa, pb, pc, pd);
+                }
                 if (!resolve) return Fail(Triangulation2FailureKind.CrossingConstraints, x, "constraints cross and ResolveCrossings is off");
                 var other = k.UnconstrainSlice(h);
                 // without its constraint the edge r-l may not be Delaunay: restore that before inserting, since Lawson's insertion
@@ -1078,10 +1134,48 @@ namespace g3
             }
 
             /// <summary>
-            /// The crossing of segments a-b and c-d (not parallel), computed exactly and rounded to a double point: every double is
-            /// an integer times a power of two, so with a common exponent the crossing is a ratio of integers.
+            /// The crossing of segments a-b and c-d (not parallel), computed exactly and rounded to a double point.
+            /// Uses a certified double-word filter (<see cref="TryIntersectionFast"/>; docs/design/CDT_M2_INTERSECTION_FILTER.md)
+            /// and falls back to <see cref="IntersectionExact"/> (<see cref="BigInteger"/> + <see cref="RatioToDouble"/>) whenever
+            /// the rounding cannot be certified. Output is bit-identical to <see cref="IntersectionExact"/> on every input.
             /// </summary>
             internal static Vector2d Intersection(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+            {
+                return TryIntersectionFast(a, b, c, d, out Vector2d fast) ? fast : IntersectionExact(a, b, c, d);
+            }
+
+            /// <summary>
+            /// Certified double-word fast path for <see cref="Intersection"/> (no FMA, no float, zero allocations).
+            /// Returns true only when both coordinates are certified by <see cref="DoubleWord.RoundsTo"/> to equal
+            /// <see cref="RatioToDouble"/> bit-for-bit (docs/design/CDT_M2_INTERSECTION_FILTER.md).
+            /// </summary>
+            internal static bool TryIntersectionFast(Vector2d a, Vector2d b, Vector2d c, Vector2d d, out Vector2d result)
+            {
+                DoubleWord abx = DoubleWord.Diff(b.x, a.x);
+                DoubleWord aby = DoubleWord.Diff(b.y, a.y);
+                DoubleWord cdx = DoubleWord.Diff(d.x, c.x);
+                DoubleWord cdy = DoubleWord.Diff(d.y, c.y);
+                DoubleWord den = abx * cdy - aby * cdx;
+                DoubleWord acx = DoubleWord.Diff(c.x, a.x);
+                DoubleWord acy = DoubleWord.Diff(c.y, a.y);
+                DoubleWord num = acx * cdy - acy * cdx;
+                DoubleWord t = DoubleWord.Div(num, den);
+                if (!t.IsValid) { result = default(Vector2d); return false; }
+                DoubleWord x = DoubleWord.Of(a.x) + t * abx;
+                DoubleWord y = DoubleWord.Of(a.y) + t * aby;
+                if (x.RoundsTo(out double rx) && y.RoundsTo(out double ry)) {
+                    result = new Vector2d(rx, ry);
+                    return true;
+                }
+                result = default(Vector2d);
+                return false;
+            }
+
+            /// <summary>
+            /// Exact BigInteger fallback for <see cref="Intersection"/>: every double is an integer times a power of two,
+            /// so with a common exponent the crossing is a ratio of integers rounded via <see cref="RatioToDouble"/>.
+            /// </summary>
+            internal static Vector2d IntersectionExact(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
             {
                 ExactPoint3.Decompose(a.x, out var m0, out int e0);
                 ExactPoint3.Decompose(a.y, out var m1, out int e1);

@@ -102,7 +102,8 @@ namespace geometry3Sharp.Tests
         static readonly Action<MeshRobustRepair> NoExact = r => r.ExactResolve = false;
         // a wrap of diagonal / 100 and an offset of diagonal / 1000 (library defaults 300 and 3000): a tenth of the triangles, and a coarse solidify grid that is rejected on the way, and no simplification (the soup test below simplifies), for the test time
         static readonly Action<MeshRobustRepair> CoarseWrap = r => { r.WrapRelativeAlpha = 100; r.WrapRelativeOffset = 1000; r.SolidifyResolution = 32; r.SimplifyAlphaWrap = false; };
-        static readonly Action<MeshRobustRepair> SolidifyOnly = r => { r.ExactResolve = false; r.AlphaWrapFallback = false; };
+        // (SolidifyResolution 64, not the default 128: the row took 5.6 s in the full run, 2.3 s of it the repair, #1928)
+        static readonly Action<MeshRobustRepair> SolidifyOnly = r => { r.ExactResolve = false; r.AlphaWrapFallback = false; r.SolidifyResolution = 64; };
 
         // (name, input, configuration, path, IoU range)
         public static IEnumerable<object[]> PathCases()
@@ -322,8 +323,9 @@ namespace geometry3Sharp.Tests
             // (a coarser wrap, alpha = diagonal / 30, for the test time; the pattern does not depend on it)
             DMesh3 input = Soup(Holed(Sphere(1, Vector3d.Zero, 8), Vector3d.AxisX, 0.5));
             MeshEditor.Append(input, Soup(Holed(Sphere(1, new Vector3d(1.2, 0, 0.3), 8), -Vector3d.AxisY, 0.5)));
-            // (the thin-shell guard of #1575 refuses this wrap, ThinShellWrap; off here: the test is about the diagnostic of such a wrap)
-            var r = Run(new DMesh3(input), true, c => { c.WrapRelativeAlpha = 30; c.WrapRelativeOffset = 300; c.NoThinShellCheck = true; });
+            // (the thin-shell guard of #1575 refuses this wrap, ThinShellWrap; off here: the test is about the diagnostic of such a wrap;
+            // SkipSolidifyForTests reaches AlphaWrap deliberately since Solidify succeeds cleanly on this soup after #2135, even at resolution 4)
+            var r = Run(new DMesh3(input), true, c => { c.SkipSolidifyForTests = true; c.WrapRelativeAlpha = 30; c.WrapRelativeOffset = 300; c.NoThinShellCheck = true; });
             MeshFidelityMetrics f;
             AssertWrapIsNearTheInput_ButItsSolidDiffers(input, r, out f);
             Assert.InRange(r.ResultVolumeIoU, 0.0, 0.2);

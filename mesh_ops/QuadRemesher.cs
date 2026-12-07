@@ -518,7 +518,14 @@ namespace gs
         /// </summary>
         internal static DMesh3 RefinedCopy(DMesh3 mesh, double maxEdge, out int splits)
         {
+            return RefinedCopy(mesh, maxEdge, out splits, out int _);
+        }
+
+        /// <summary>As above; workTriangles is the largest triangle count the working copy reached, also in a run that gives up (the deterministic measure of the work done: a test bounds it, not the time).</summary>
+        internal static DMesh3 RefinedCopy(DMesh3 mesh, double maxEdge, out int splits, out int workTriangles)
+        {
             splits = 0;
+            workTriangles = 0;
             double max2 = maxEdge * maxEdge;
             if (!(max2 > 0) || double.IsInfinity(max2)) return null;
             bool any = false;
@@ -561,6 +568,7 @@ namespace gs
                     DMesh3.EdgeSplitInfo info;
                     if (m.SplitEdge(e, out info) != MeshResult.Ok) { failed.Add(e); continue; }
                     ++splits;
+                    workTriangles = m.TriangleCount;
                     if (m.TriangleCount > cap) { splits = 0; return null; }
                 }
             }

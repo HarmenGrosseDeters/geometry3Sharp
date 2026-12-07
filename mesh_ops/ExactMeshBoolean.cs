@@ -521,6 +521,8 @@ namespace g3
         internal bool ArrangementLinearCoplanarPairs = true;
         /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearProxyCostRatio (the path choice of the proxy path; 0: every plane with a large component is put up; the result is the same either way) </summary>
         internal int ArrangementLinearProxyCostRatio = ExactMeshArrangement.DefaultLinearProxyCostRatio;
+        /// <summary> for tests: ExactMeshArrangement.ParallelProxySelfJoin (#2313; the result is the same either way) </summary>
+        internal bool ArrangementParallelProxySelfJoin = true;
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
@@ -754,9 +756,9 @@ namespace g3
         // for tests: the triangulation's local filter (ExactMeshArrangement.LocalFilters; the same results without it)
         internal bool LocalTriangulationFilters = true;
         // 4A-1 (docs/design/EXACT_MESH_PARTITION.md §2): patch-level cell-graph DFS activation thresholds and diagnostics.
-        // Defaults to >= 3 closed meshes and >= 64 patches so binary booleans stay untouched (0% overhead); tests can lower
+        // Defaults to >= 2 closed meshes and >= 64 patches (binary < 64 patches stays on per-patch, #1047); tests can lower
         // both to exercise N >= 1 or set CellGraphMinMeshes = int.MaxValue to force per-patch ray casting.
-        internal int CellGraphMinMeshes = 3;
+        internal int CellGraphMinMeshes = 2;
         internal int CellGraphMinPatches = 64;
         internal bool CellGraphChainDedup = true;
         internal bool UsedCellGraph;
@@ -976,6 +978,7 @@ namespace g3
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
+                ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
                 RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
@@ -1762,7 +1765,7 @@ namespace g3
                     ArrangementHashSalt = owner.ArrangementHashSalt, ArrangementSingleShard = owner.ArrangementSingleShard,
                     ArrangementPreDecideCoplanar = owner.ArrangementPreDecideCoplanar,
                     ArrangementLinearCoplanarPairs = owner.ArrangementLinearCoplanarPairs, ArrangementLinearProxyCostRatio = owner.ArrangementLinearProxyCostRatio,
-                    Cancellation = owner.Cancellation };
+                    ArrangementParallelProxySelfJoin = owner.ArrangementParallelProxySelfJoin, Cancellation = owner.Cancellation };
                 ExactMeshArrangement a = one.new_arrangement(one.Meshes);
                 a.TriangulateMeshes = new[] { false };
                 a.Compute();

@@ -10,8 +10,8 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Dogfood scenario S2 of #1786, a CAD Boolean chain: 65 sequential Booleans on a plate (ribs standing on its top face,
-    /// a 6 x 4 grid of through holes, bosses and holes through them, randomly rotated boxes and cylinders, an exact and two
+    /// Dogfood scenario S2 of #1786, a CAD Boolean chain: sequential Booleans on a plate (the 29 steps of ShortChain here, the 65 of Chain()
+    /// elsewhere; ribs standing on its top face, a grid of through holes (6 x 4 in Chain()), bosses and holes through them, randomly rotated boxes and cylinders, an exact and two
     /// near-coincident re-drills (radius + 1e-9, centre + 1e-10), a pad flush with a side face and one 1e-9 inside it, a slot,
     /// a through pocket coplanar with top and bottom, a chamfer, holes along x), with ExactMeshBoolean, SolidBooleanPipeline,
     /// the lazy ExactMesh (one n-ary boolean) and snap rounding (SolidBooleanPipeline.InputGrid). After every step: the
@@ -24,26 +24,35 @@ namespace geometry3Sharp.Tests
 
         static DMesh3 Plate() => ScenarioParts.Box(Vector3d.Zero, new Vector3d(100, 60, 8));
 
-        public static List<(string Name, ExactMeshBoolean.Operations Op, DMesh3 Tool)> Chain()
+        /// <summary> The full chain of 65 steps (the other scenario and certificate tests read it). </summary>
+        public static List<(string Name, ExactMeshBoolean.Operations Op, DMesh3 Tool)> Chain() => Build(4, 6, 4, 4, 10, 6, 4);
+
+        // The chain of this class's tests (#1928, test time): 29 steps with every kind of step of the full chain (ribs on the top face
+        // and across them, a hole grid with the exact, near and shifted re-drills of its first holes, bosses on the rib crossings and the
+        // holes through them, random rotated boxes and cylinders, a flush and a near-flush pad, a slot, a through pocket coplanar with
+        // top and bottom, a chamfer, holes along x). The full chain of 65 steps took 3.8 s per run alone and the class ran it 31 times.
+        public static List<(string Name, ExactMeshBoolean.Operations Op, DMesh3 Tool)> ShortChain() => Build(2, 3, 2, 2, 4, 2, 2);
+
+        static List<(string Name, ExactMeshBoolean.Operations Op, DMesh3 Tool)> Build(int ribs, int gridI, int gridJ, int bosses, int rboxes, int rcyls, int xholes)
         {
             var rnd = new Random(7);
             var ops = new List<(string, ExactMeshBoolean.Operations, DMesh3)>();
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < ribs; ++i)
                 ops.Add(($"rib{i}", U, ScenarioParts.Box(new Vector3d(5 + 25 * i, 2, 8), new Vector3d(9 + 25 * i, 58, 16))));     // on the top face
             ops.Add(("ribX", U, ScenarioParts.Box(new Vector3d(2, 28, 8), new Vector3d(98, 32, 14))));
-            for (int i = 0; i < 6; ++i)
-                for (int j = 0; j < 4; ++j)
+            for (int i = 0; i < gridI; ++i)
+                for (int j = 0; j < gridJ; ++j)
                     ops.Add(($"hole{i}{j}", D, ScenarioParts.Cylinder(15 + 14 * i, 9 + 14 * j, -1, 9, 2.5, 20)));
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < bosses; ++i)
                 ops.Add(($"boss{i}", U, ScenarioParts.Cylinder(7 + 25 * i, 30, 8, 20, 3.5, 20)));
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < bosses; ++i)
                 ops.Add(($"bossHole{i}", D, ScenarioParts.Cylinder(7 + 25 * i, 30, 4, 21, 1.5, 16)));
-            for (int i = 0; i < 10; ++i) {
+            for (int i = 0; i < rboxes; ++i) {
                 var c = new Vector3d(10 + 80 * rnd.NextDouble(), 5 + 50 * rnd.NextDouble(), 8);
                 DMesh3 b = ScenarioParts.Box(c - new Vector3d(3, 1.5, 2), c + new Vector3d(3, 1.5, 3));
                 ops.Add(($"rbox{i}", U, ScenarioParts.Rotated(b, c, new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, 1), 360 * rnd.NextDouble())));
             }
-            for (int i = 0; i < 6; ++i) {
+            for (int i = 0; i < rcyls; ++i) {
                 var c = new Vector3d(10 + 80 * rnd.NextDouble(), 5 + 50 * rnd.NextDouble(), 8);
                 DMesh3 cyl = ScenarioParts.Cylinder(c.x, c.y, 4, 12, 1.8, 16);
                 ops.Add(($"rcyl{i}", D, ScenarioParts.Rotated(cyl, c, new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, 1), 360 * rnd.NextDouble())));
@@ -56,13 +65,13 @@ namespace geometry3Sharp.Tests
             ops.Add(("slot", D, ScenarioParts.Box(new Vector3d(30, 20, 4), new Vector3d(70, 24, 9))));
             ops.Add(("pocketThrough", D, ScenarioParts.Box(new Vector3d(45, 40, 0), new Vector3d(55, 50, 8))));
             ops.Add(("chamfer", D, ScenarioParts.Rotated(ScenarioParts.Box(new Vector3d(-3, -5, -3), new Vector3d(3, 65, 3)), new Vector3d(0, 30, 0), Vector3d.AxisY, 45)));
-            for (int j = 0; j < 4; ++j)
+            for (int j = 0; j < xholes; ++j)
                 ops.Add(($"xhole{j}", D, ScenarioParts.Translated(ScenarioParts.Rotated(ScenarioParts.Cylinder(0, 0, -1, 101, 1.2, 12), Vector3d.Zero, Vector3d.AxisY, 90), new Vector3d(0, 8 + 14 * j, 12))));
             return ops;
         }
 
-        // the volume of the exact result at the end of the chain (measured 2026-11-29, the same in all frames within 1e-6)
-        const double FinalVolume = 52335.6539;
+        // the volume of the exact result at the end of ShortChain (measured 2026-12-07; the full chain of 65 steps: 52335.6539), the same in all frames within 1e-6
+        const double FinalVolume = 51683.9905;
 
         enum Mode { Exact, Pipeline, Grid }
 
@@ -74,7 +83,7 @@ namespace geometry3Sharp.Tests
         {
             var results = new List<DMesh3>();
             DMesh3 cur = Invariance.Transformed(Plate(), s);
-            var chain = Chain().Take(steps).ToList();
+            var chain = ShortChain().Take(steps).ToList();
             foreach (var (name, op, tool0) in chain) {
                 DMesh3 tool = Invariance.Transformed(tool0, s);
                 DMesh3 res;
@@ -98,6 +107,16 @@ namespace geometry3Sharp.Tests
             return results;
         }
 
+        // a run whose parallel loops hand every item to the pool one at a time (the test knob gParallel.ChunkForTestsOnThisThread = 1, #1928):
+        // a loop of the chain then runs on several threads however few items it has (the default chunks of a short loop let the calling
+        // thread take all of them; measured on 4 cores, the helpers ran about half of the loop items of the 29-step chain anyway)
+        static T ForcedParallel<T>(Func<T> f)
+        {
+            int before = gParallel.ChunkForTestsOnThisThread;
+            gParallel.ChunkForTestsOnThisThread = 1;
+            try { return f(); } finally { gParallel.ChunkForTestsOnThisThread = before; }
+        }
+
         static void AssertFinalVolume(Similarity s, DMesh3 last, double tolerance)
         {
             double v = Invariance.Volume(last) / (s.Scale * s.Scale * s.Scale);
@@ -105,16 +124,16 @@ namespace geometry3Sharp.Tests
         }
 
         // the rotated frames keep about 3x the triangles (no face is coplanar with an axis plane any more, so fewer flat regions
-        // merge): 4.3 s for the exact chain with its checks and 5.9 s for the pipeline, so they are Slow theories of their own
+        // merge): they are theories of their own (about 1 s alone each on ShortChain, #1928; they were Slow on the full chain)
         // One run of the chain per (frame, mode), shared by the tests of the class (the contract test of a frame, the 2^k bit-for-bit
         // tests, the repeated-run tests), so the identity run and the 2^k runs are not repeated. The first test that needs a run pays
         // for it, so the time of a test depends on the order the tests run in. The meshes are never changed. Not used inside
         // ScenarioParts.Serial (that run must be computed serial). Memory: a run keeps only the steps its consumers read: every step
-        // of the Exact runs of the 2^k frames (the bit-for-bit comparison), steps 1-30 of the Pipeline and Grid runs of those frames
+        // of the Exact runs of the 2^k frames (the bit-for-bit comparison), the first HeadSteps steps of the Pipeline and Grid runs of those frames
         // (the 2^k comparison and the repeated-run tests), and the last result of all runs (the contract tests)
         static readonly ConcurrentDictionary<string, Lazy<List<DMesh3>>> SharedRuns = new ConcurrentDictionary<string, Lazy<List<DMesh3>>>();
 
-        const int HeadSteps = 30;
+        const int HeadSteps = 14;      // ribs, the first holes (of the 29 steps of ShortChain)
 
         static List<DMesh3> Shared(Similarity s, Mode mode)
         {
@@ -133,14 +152,13 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [MemberData(nameof(Rotated))]
-        [Trait("Category", "Slow")]     // a rotated frame: 3x the triangles, 6 to 7 s with the full chain in a parallel run, about 5 s alone (see RotatedFrames)
         public void ExactChain_MeetsTheContract_RotatedFrames(string name) => ExactChain(name);
 
         static void ExactChain(string name)
         {
             Similarity s = Similarity.ByName(name);
             List<DMesh3> r = Shared(s, Mode.Exact);
-            Assert.Equal(Chain().Count, r.Count);
+            Assert.Equal(ShortChain().Count, r.Count);
             AssertFinalVolume(s, r.Last(), 1e-6);
             // the repair step of #1786 S2 on the chain's result: a clean solid stays the same solid
             var repair = new MeshRobustRepair(new DMesh3(r.Last()));
@@ -155,7 +173,6 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [MemberData(nameof(Rotated))]
-        [Trait("Category", "Slow")]     // a rotated frame: 3x the triangles, about 6 s with the full chain (see RotatedFrames)
         public void PipelineChain_MeetsTheContract_RotatedFrames(string name) => PipelineChain(name);
 
         static void PipelineChain(string name)
@@ -177,33 +194,33 @@ namespace geometry3Sharp.Tests
                 Assert.True(Invariance.GeometricDifference(id[k], Invariance.MappedBack(r[k], s)) == "", $"{s.Name}: step {k + 1} not bit for bit");
         }
 
-        // the first 30 steps (ribs, the hole grid, the bosses): repeated runs and serial == parallel, every step
+        // the first HeadSteps steps (ribs, the first holes): repeated runs and serial == parallel, every step
         [Fact]
         public void ExactChain_RepeatedRun_And_SerialEqualsParallel_EveryStep()
         {
-            List<DMesh3> a = Shared(Similarity.Identity, Mode.Exact).Take(30).ToList(), b = Run(Similarity.Identity, Mode.Exact, 30);
-            List<DMesh3> serial = ScenarioParts.Serial(() => Run(Similarity.Identity, Mode.Exact, 30));
+            List<DMesh3> a = Shared(Similarity.Identity, Mode.Exact).Take(HeadSteps).ToList(), b = ForcedParallel(() => Run(Similarity.Identity, Mode.Exact, HeadSteps));
+            List<DMesh3> serial = ScenarioParts.Serial(() => Run(Similarity.Identity, Mode.Exact, HeadSteps));
             for (int k = 0; k < a.Count; ++k) {
                 Assert.True(Invariance.Difference(a[k], b[k]) == "", $"repeated: step {k + 1}: {Invariance.Difference(a[k], b[k])}");
                 Assert.True(Invariance.GeometricDifference(a[k], serial[k]) == "", $"serial: step {k + 1}: {Invariance.GeometricDifference(a[k], serial[k])}");
             }
         }
 
-        // the pipeline (it has parallel paths of its own): the first 30 steps, repeated and serial == parallel, every step; the
-        // 2^k bits of every step for the first 30 steps
+        // the pipeline (it has parallel paths of its own): the first HeadSteps steps, repeated and serial == parallel, every step; the
+        // 2^k bits of every step for the first HeadSteps steps
         [Fact]
         public void PipelineChain_RepeatedRun_And_SerialEqualsParallel_EveryStep()
         {
-            List<DMesh3> a = Shared(Similarity.Identity, Mode.Pipeline).Take(30).ToList(), b = Run(Similarity.Identity, Mode.Pipeline, 30);
-            List<DMesh3> serial = ScenarioParts.Serial(() => Run(Similarity.Identity, Mode.Pipeline, 30));
+            List<DMesh3> a = Shared(Similarity.Identity, Mode.Pipeline).Take(HeadSteps).ToList(), b = ForcedParallel(() => Run(Similarity.Identity, Mode.Pipeline, HeadSteps));
+            List<DMesh3> serial = ScenarioParts.Serial(() => Run(Similarity.Identity, Mode.Pipeline, HeadSteps));
             for (int k = 0; k < a.Count; ++k) {
                 Assert.True(Invariance.Difference(a[k], b[k]) == "", $"repeated: step {k + 1}: {Invariance.Difference(a[k], b[k])}");
                 Assert.True(Invariance.GeometricDifference(a[k], serial[k]) == "", $"serial: step {k + 1}: {Invariance.GeometricDifference(a[k], serial[k])}");
             }
         }
 
-        // (these compare steps 1-30 of the shared full runs of the Pipeline and Grid chains, which the contract tests also use: the
-        // steps after 30 of the identity and 2^k frames are run for the contract tests, not for this one)
+        // (these compare the first HeadSteps steps of the shared full runs of the Pipeline and Grid chains, which the contract tests also use: the
+        // steps after the head of the identity and 2^k frames are run for the contract tests, not for this one)
         [Theory]
         [MemberData(nameof(Pow2Frames))]
         public void PipelineAndGridChains_Pow2Frames_BitForBit_EveryStep(string name)
@@ -226,7 +243,7 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             ExactMesh e = ExactMesh.FromDMesh(Invariance.Transformed(Plate(), s));
-            foreach (var (_, op, tool) in Chain()) {
+            foreach (var (_, op, tool) in ShortChain()) {
                 ExactMesh t = ExactMesh.FromDMesh(Invariance.Transformed(tool, s));
                 e = op == U ? e.Union(t) : e.Difference(t);
             }
@@ -253,35 +270,41 @@ namespace geometry3Sharp.Tests
         // BooleanFailed after eleven); such an input is used unsnapped (Report.InputsUsedUnsnapped)
         [Theory]
         [MemberData(nameof(Rotated))]
-        [Trait("Category", "Slow")]     // a rotated frame: 3x the triangles, 6 to 7 s with the full chain in a parallel run, about 5 s alone (see RotatedFrames)
         public void GridChain_MeetsTheContract_RotatedFrames(string name) => GridChain_MeetsTheContract(name);
 
-        // a 15 x 15 grid of holes drilled one by one (225 steps): clean after every step, and the step time does not grow with the
-        // mesh (measured 50-90 ms per step from 1.8k to 19k triangles, 15 s in all: above the 10 s cap of the PR tier). The time
-        // check compares the totals of the first and the last 50 steps (a factor 4: a GC pause or a busy runner moves a few steps,
-        // not the total of 50; a step cost growing with the mesh, 10x the triangles, would)
+        // a 15 x 15 grid of holes drilled one by one (225 steps): clean after every step, and the work of a step does not grow with
+        // the mesh. The work is counted, not timed (#2232): a step runs whole-mesh passes by design (trees, classification,
+        // assembly, rounding), so its wall time grows 2 to 3x from the first to the last 50 steps while the mesh grows 6.7x, and
+        // a factor-4 bound on that ratio failed under load (22.8 s against 5.0 s alone) without a defect. The counter is
+        // candidate_pairs, the triangle pairs the broad phase hands to the exact intersection: a hole touches a bounded
+        // neighbourhood, so the total of the last 50 steps stays within a small factor of the first 50 (measured 1.05 on 6.7x
+        // the triangles, deterministic), and a broad phase that scans the whole mesh would give the mesh growth (hand mutant:
+        // the query box of `candidates` unbounded and `separated` always false, 6.7x)
         [Fact]
-        [Trait("Category", "Nightly")]      // 225 sequential booleans, about 15 s: the chain's length is the check
-        public void LongHoleGrid_StaysClean_AndStepTimeDoesNotGrow()
+        [Trait("Category", "Nightly")]      // 225 sequential booleans, about 20 s: the chain's length is the check
+        public void LongHoleGrid_StaysClean_AndStepWorkDoesNotGrow()
         {
             const int n = 15;
             DMesh3 cur = ScenarioParts.Box(Vector3d.Zero, new Vector3d(10 * n + 10, 10 * n + 10, 5));
-            var times = new List<long>();
+            var pairs = new List<long>();
+            var tris = new List<long>();
             for (int i = 0; i < n; ++i)
                 for (int j = 0; j < n; ++j) {
-                    var sw = Stopwatch.StartNew();
                     var b = new ExactMeshBoolean(cur, ScenarioParts.Cylinder(10 + 10 * i, 10 + 10 * j, -1, 6, 2.5, 20), D);
                     Assert.True(b.Compute(), b.Error);
                     Assert.True(b.RoundingClean);
+                    tris.Add(cur.TriangleCount);
+                    pairs.Add(b.Counts["candidate_pairs"]);
                     cur = b.Result;
-                    times.Add(sw.ElapsedMilliseconds);
                     ScenarioParts.AssertStep($"hole {i},{j}", cur);
                 }
             // plate minus 225 prisms of the 20-gon of radius 2.5 through its height 5
             double hole = 0.5 * 20 * 2.5 * 2.5 * Math.Sin(2 * Math.PI / 20) * 5, expected = (10 * n + 10) * (10 * n + 10) * 5 - n * n * hole;
             Assert.True(Math.Abs(Invariance.Volume(cur) - expected) <= 1e-9 * expected, $"{Invariance.Volume(cur):R} vs {expected:R}");
-            long first = times.Skip(5).Take(50).Sum(), last = times.Skip(times.Count - 50).Sum();
-            Assert.True(last <= 4 * first + 200, $"the time of 50 steps grew from {first} ms to {last} ms");
+            long firstTris = tris.Skip(5).Take(50).Sum(), lastTris = tris.Skip(tris.Count - 50).Sum();
+            long first = pairs.Skip(5).Take(50).Sum(), last = pairs.Skip(pairs.Count - 50).Sum();
+            Assert.True(lastTris >= 5 * firstTris, $"the mesh must grow for the check to mean anything: {firstTris} to {lastTris} triangles in the windows");
+            Assert.True(last <= 3 * first, $"the candidate pairs of 50 steps grew from {first} to {last} while the triangles grew {lastTris / (double)firstTris:F1}x");
         }
     }
 }

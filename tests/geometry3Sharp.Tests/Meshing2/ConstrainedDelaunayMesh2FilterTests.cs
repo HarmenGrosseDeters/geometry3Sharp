@@ -469,5 +469,206 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(DelaunayKernel2.InsertionOrder(x, y), r.InsertionOrder());
             }
         }
+
+        [Fact]
+        public void Builder_RunTwice_MatchesFreshInstanceAndPreservesFirstResult()
+        {
+            // Regression for #2308: a second Builder.Run() on one instance previously threw IndexOutOfRangeException
+            // because sources, cover grid, cover certificate, ring counters, diagnostics, and work counters survived.
+            var ringsAndRegion = new ConstrainedMesh2Input {
+                Points = {
+                    new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10), new Vector2d(0, 10),
+                    new Vector2d(2, 2), new Vector2d(4, 2), new Vector2d(4, 4), new Vector2d(2, 4),
+                    new Vector2d(6, 2), new Vector2d(8, 2), new Vector2d(8, 4), new Vector2d(6, 4)
+                }
+            };
+            ringsAndRegion.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false, 1));
+            ringsAndRegion.Rings.Add(new Mesh2Ring(new[] { 4, 5, 6, 7 }, true, 2));
+            ringsAndRegion.Regions.Add(Mesh2Region.ByRing(new[] { 8, 9, 10, 11 }, 7));
+
+            var inputs = new (string name, ConstrainedMesh2Input input, bool forceSparse, bool noCert, bool expectDiag)[] {
+                ("parcels3", FilterCases.Parcels(3), false, false, false),
+                ("parcels3-sparse-nocert", FilterCases.Parcels(3), true, true, false),
+                ("rings-hole-region", ringsAndRegion, false, false, false),
+                ("merge-all", Case("merge-all"), false, false, true),
+                ("cover-filler", Case("cover-filler"), false, false, false),
+                ("crossings300", Case("crossings300"), false, false, false),
+            };
+            foreach (var (name, input, forceSparse, noCert, expectDiag) in inputs) {
+                var b = new ConstrainedDelaunayMesh2.Builder(input, true, default) {
+                    ForceSparseGrid = forceSparse,
+                    NoCoverCertificate = noCert
+                };
+                var r1 = b.Run();
+                Assert.Equal(Triangulation2Status.Success, r1.Status);
+                Assert.True(r1.Mesh.TriangleCount > 0, name);
+                ulong h1Before = FilterCases.Hash(r1);
+                var diag1Before = r1.Diagnostics.ToArray();
+                if (expectDiag) Assert.NotEmpty(diag1Before);
+
+                var r2 = b.Run();
+                Assert.Equal(Triangulation2Status.Success, r2.Status);
+                Assert.True(r2.Mesh.TriangleCount > 0, name);
+
+                var freshBuilder = new ConstrainedDelaunayMesh2.Builder(input, true, default) {
+                    ForceSparseGrid = forceSparse,
+                    NoCoverCertificate = noCert
+                };
+                var fresh = freshBuilder.Run();
+                Assert.Equal(Triangulation2Status.Success, fresh.Status);
+                ulong hFresh = FilterCases.Hash(fresh);
+
+                Assert.Equal(hFresh, FilterCases.Hash(r2));
+                Assert.Equal(h1Before, FilterCases.Hash(r1));
+                Assert.Equal(diag1Before, r1.Diagnostics.ToArray());
+                Assert.Equal(diag1Before, r2.Diagnostics.ToArray());
+                Assert.False(ReferenceEquals(r1.Diagnostics, r2.Diagnostics), name + ": diagnostics list aliased across runs");
+                Assert.Equal(freshBuilder.sources.Count, b.sources.Count);
+                Assert.Equal(freshBuilder.outerRings, b.outerRings);
+                Assert.Equal(freshBuilder.holeRings, b.holeRings);
+                Assert.Equal(freshBuilder.regionRings, b.regionRings);
+                if (name == "rings-hole-region") {
+                    Assert.True(b.outerRings > 0 && b.holeRings > 0 && b.regionRings > 0);
+                }
+                Assert.Equal(freshBuilder.WorkMergeInserts, b.WorkMergeInserts);
+                Assert.Equal(freshBuilder.WorkPrefilterSteps, b.WorkPrefilterSteps);
+                Assert.Equal(freshBuilder.WorkGridBuilds, b.WorkGridBuilds);
+                Assert.Equal(freshBuilder.WorkCoverCalls, b.WorkCoverCalls);
+                Assert.Equal(freshBuilder.WorkCoverCandidates, b.WorkCoverCandidates);
+                Assert.Equal(freshBuilder.WorkGridHashes, b.WorkGridHashes);
+                Assert.Equal(freshBuilder.WorkCoverSkipped, b.WorkCoverSkipped);
+                Assert.Equal(freshBuilder.WorkCoverFallbacks, b.WorkCoverFallbacks);
+                Assert.Equal(freshBuilder.WorkNearBuilt, b.WorkNearBuilt);
+                Assert.Equal(freshBuilder.WorkNearEntries, b.WorkNearEntries);
+                Assert.Equal(freshBuilder.WorkNearDedupChecks, b.WorkNearDedupChecks);
+            }
+
+            // Exercise Heights (crossing height + refV/refH/refHint via SetHeightOnReference) and refine-populated fields:
+            // Run 1 mutates refinement state and adds a diagnostic; Run 2 is a no-op refine and must match a fresh no-refine Builder.
+            var crossHeights = new ConstrainedMesh2Input {
+                Points = {
+                    new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(8, 8), new Vector2d(0, 8),
+                    new Vector2d(1, 4), new Vector2d(7, 4), new Vector2d(4, 1), new Vector2d(4, 7)
+                },
+                Heights = new List<double> { 0, 8, 16, 8, 5, 11, 5, 11 }
+            };
+            crossHeights.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false, 1));
+            crossHeights.Segments.Add(new Mesh2Segment(4, 5, 10));
+            crossHeights.Segments.Add(new Mesh2Segment(6, 7, 11));
+            int refineCall = 0;
+            var rb = new ConstrainedDelaunayMesh2.Builder(crossHeights, true, default);
+            rb.refine = self => {
+                ++refineCall;
+                if (refineCall == 1) {
+                    int v = self.k.VertexCount;
+                    self.k.InsertPoint(2.0, 2.0);
+                    Assert.True(self.k.VertexCount > v);
+                    self.SetHeightOnReference(v);
+                    self.RefinementStart = v;
+                    self.SteinerLimitReached = true;
+                    self.DroppedInputPoints = new[] { 0 };
+                    self.DroppedInputSegments = new[] { 0 };
+                    self.diagnostics.Add("synthetic refine diagnostic");
+                }
+                return null;
+            };
+            var rr1 = rb.Run();
+            Assert.Equal(Triangulation2Status.Success, rr1.Status);
+            Assert.True(rr1.Mesh.TriangleCount > 0);
+            Assert.True(rr1.Mesh.SteinerLimitReached);
+            Assert.Equal(new[] { 0 }, rr1.Mesh.DroppedInputPoints);
+            Assert.Equal(new[] { 0 }, rr1.Mesh.DroppedInputSegments);
+            Assert.Contains("synthetic refine diagnostic", rr1.Diagnostics);
+            Assert.Contains(false, rr1.Mesh.ExistedBeforeRefinement);
+            var rr1HeightsBefore = rr1.Mesh.Heights.ToArray();
+            Assert.All(rr1HeightsBefore, h => Assert.False(double.IsNaN(h) || double.IsInfinity(h)));
+
+            var rr2 = rb.Run();
+            var freshH = Builder(crossHeights).Run();
+            Assert.Equal(Triangulation2Status.Success, rr2.Status);
+            Assert.Equal(Triangulation2Status.Success, freshH.Status);
+            Assert.True(rr2.Mesh.TriangleCount > 0);
+            Assert.Equal(FilterCases.Hash(freshH), FilterCases.Hash(rr2));
+            Assert.Equal(freshH.Mesh.Heights, rr2.Mesh.Heights);
+            Assert.All(rr2.Mesh.Heights, h => Assert.False(double.IsNaN(h) || double.IsInfinity(h)));
+            Assert.False(ReferenceEquals(rr1.Mesh.Heights, rr2.Mesh.Heights));
+            Assert.False(rr2.Mesh.SteinerLimitReached);
+            Assert.Empty(rr2.Mesh.DroppedInputPoints);
+            Assert.Empty(rr2.Mesh.DroppedInputSegments);
+            Assert.All(rr2.Mesh.ExistedBeforeRefinement, bFlag => Assert.True(bFlag));
+            Assert.Empty(rr2.Diagnostics);
+            // Run 1's returned mesh and diagnostics remain intact after Run 2.
+            Assert.Equal(rr1HeightsBefore, rr1.Mesh.Heights.ToArray());
+            Assert.True(rr1.Mesh.SteinerLimitReached);
+            Assert.Equal(new[] { 0 }, rr1.Mesh.DroppedInputPoints);
+            Assert.Contains("synthetic refine diagnostic", rr1.Diagnostics);
+
+            // Second Run() after Empty (collinear points), Failed (unresolved crossing), and mid-run exception.
+            var collinear = new ConstrainedMesh2Input {
+                Points = { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(2, 0) }
+            };
+            var eb = Builder(collinear);
+            var e1 = eb.Run();
+            var e2 = eb.Run();
+            var eFresh = Builder(collinear).Run();
+            Assert.Equal(Triangulation2Status.Empty, e1.Status);
+            Assert.Equal(Triangulation2Status.Empty, e2.Status);
+            Assert.Equal(eFresh.Mesh.Vertices, e2.Mesh.Vertices);
+            Assert.Equal(eFresh.Mesh.InputToVertex, e2.Mesh.InputToVertex);
+            Assert.Empty(e2.Mesh.Triangles);
+            Assert.Empty(e2.Mesh.Subsegments);
+            Assert.Equal(eFresh.Diagnostics.ToArray(), e2.Diagnostics.ToArray());
+            Assert.False(ReferenceEquals(e1.Diagnostics, e2.Diagnostics));
+
+            var fb = new ConstrainedDelaunayMesh2.Builder(crossHeights, false, default);
+            var f1 = fb.Run();
+            var f2 = fb.Run();
+            var fFreshBuilder = new ConstrainedDelaunayMesh2.Builder(crossHeights, false, default);
+            var fFresh = fFreshBuilder.Run();
+            Assert.Equal(Triangulation2Status.Failed, f1.Status);
+            Assert.Equal(Triangulation2FailureKind.CrossingConstraints, f1.FailureKind);
+            Assert.Equal(Triangulation2Status.Failed, f2.Status);
+            Assert.Equal(fFresh.FailureKind, f2.FailureKind);
+            Assert.Equal(fFresh.FailureDetail, f2.FailureDetail);
+            Assert.Equal(fFresh.ProblemCoordinate, f2.ProblemCoordinate);
+            Assert.Null(f2.Mesh);
+            Assert.Equal(fFresh.Diagnostics.ToArray(), f2.Diagnostics.ToArray());
+            Assert.False(ReferenceEquals(f1.Diagnostics, f2.Diagnostics));
+            Assert.Equal(fFreshBuilder.sources.Count, fb.sources.Count);
+
+            // Mid-run exception in refine followed by a clean second Run() that preserves caller options.
+            bool throwOnce = true;
+            var exb = new ConstrainedDelaunayMesh2.Builder(crossHeights, true, default) {
+                NoMergePrefilter = true,
+                ForceCoverFallback = true
+            };
+            exb.refine = self => {
+                if (throwOnce) {
+                    throwOnce = false;
+                    self.SteinerLimitReached = true;
+                    self.diagnostics.Add("before throw");
+                    throw new InvalidOperationException("synthetic abort");
+                }
+                return null;
+            };
+            Assert.Throws<InvalidOperationException>(() => exb.Run());
+            var recovered = exb.Run();
+            Assert.Equal(Triangulation2Status.Success, recovered.Status);
+            Assert.Equal(FilterCases.Hash(freshH), FilterCases.Hash(recovered));
+            Assert.False(recovered.Mesh.SteinerLimitReached);
+            Assert.Empty(recovered.Diagnostics);
+            Assert.True(exb.NoMergePrefilter && exb.ForceCoverFallback);
+
+            // Validate() throwing ArgumentException on Run 1, then succeeding after fixing the input.
+            var fixable = new ConstrainedMesh2Input {
+                Points = { new Vector2d(double.NaN, 0), new Vector2d(4, 0), new Vector2d(4, 4), new Vector2d(0, 4) }
+            };
+            var vb = Builder(fixable);
+            Assert.Throws<ArgumentException>(() => vb.Run());
+            fixable.Points[0] = new Vector2d(0, 0);
+            var fixedRun = vb.Run();
+            Assert.Equal(Triangulation2Status.Success, fixedRun.Status);
+            Assert.Equal(FilterCases.Hash(Builder(fixable).Run()), FilterCases.Hash(fixedRun));
+        }
     }
 }

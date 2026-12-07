@@ -318,8 +318,13 @@ namespace g3cli.Tests
         [Fact]
         public void Repair_ThinShellWrap_HasTheThinShellWrapCode()
         {
-            string input = Write("bowl.obj", Bowl()), output = m.Path_("bowl_result.obj");
-            var (exit, r) = Run("repair", input, output, "--wrap-relative-alpha", "50", "--wrap-relative-offset", "500", "--solidify-resolution", "80",
+            // Stretch the open bowl 6x along X and use --solidify-resolution 8 (the CLI's minimum valid value) so Stage 1
+            // Solidify misses the 0.3-deep cap and reaches AlphaWrap -> ThinShellWrap deliberately (since #2135, the unstretched
+            // Bowl(8, -0.2) solidifies cleanly in Stage 1 even at resolution 8).
+            DMesh3 bowl = Bowl();
+            MeshTransforms.Scale(bowl, 6.0, 1.0, 1.0);
+            string input = Write("bowl.obj", bowl), output = m.Path_("bowl_result.obj");
+            var (exit, r) = Run("repair", input, output, "--wrap-relative-alpha", "50", "--wrap-relative-offset", "500", "--solidify-resolution", "8",
                 "--simplify-alpha-wrap", "false", "--compact");
             Assert.Equal(ResultCodes.ExitCode("operation_failed"), exit);
             Assert.Equal("thin_shell_wrap", S(r["result_code"]));

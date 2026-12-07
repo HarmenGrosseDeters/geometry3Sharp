@@ -450,6 +450,13 @@ namespace gs
         /// <summary> Guaranteed, after Compute: MaxCertifyRelaxations stopped the certificate, before its first pass or a doubling of the points, or
         /// before a pass of its second run on the refined terrain (the result is then not certified) </summary>
         public bool CertifyBudgetExhausted { get; private set; }
+        /// <summary> (tests) Guaranteed, after Compute: the certificate mesh did not certify and the second run on RefinedTerrain was not made because its
+        /// graph (vertices + edges * SteinerPoints) would have more than the step limit of nodes (MaxCertifySteps); the result is that of the certificate
+        /// mesh. With RequireCertified the failure message says so. Not set where the budget or SkipRefinedTerrainFallbackForTests skipped it </summary>
+        internal bool RefinedTerrainRunSkippedForSize;
+        /// <summary> (tests) a limit of graph nodes in place of MaxCertifySteps for the passes and the second run (0: MaxCertifySteps) </summary>
+        internal double CertifyStepsLimitForTests;
+        double certify_steps_limit { get { return CertifyStepsLimitForTests > 0 ? CertifyStepsLimitForTests : MaxCertifySteps; } }
 
         // Limits for finite values that would need more steps or memory than any sensible use: above them Compute
         // fails. They are counts, so the decision does not depend on the units. Counted in double before any work.
@@ -610,7 +617,7 @@ namespace gs
             segments = null;
             MaxExcess = 0; UncertifiedSegments = 0; MinLineDistance = 0; Certified = false; DistanceGuaranteed = false; UsedSteinerPoints = 0;
             CertificateLatticeCandidates = 0;
-            CertifyRelaxations = 0; CertifyBudgetExhausted = false; MarginRuleSplits = 0; ReachableTriangles = 0;
+            CertifyRelaxations = 0; CertifyBudgetExhausted = false; RefinedTerrainRunSkippedForSize = false; MarginRuleSplits = 0; ReachableTriangles = 0;
             RefinedTerrain = null; RemeshedTerrain = null; Geodesic = null; CertificateMesh = null; CertificateMeshMilliseconds = 0;
             MinLineGeodesic = double.NaN; LinePointsBelowSafetyDistance = 0; AlongSurfaceMeasured = false;
         }
@@ -1024,27 +1031,9 @@ namespace gs
                 foreach (int g in ring) { input.Points.Add(to2(M.GetVertex(g))); ids.Add(g); }
                 input.Rings.Add(new Mesh2Ring(Enumerable.Range(0, ring.Count).ToArray(), false, 1));
                 Vector2d A2 = to2(a), B2 = to2(b), C2 = to2(c);
-                Func<Vector2d, Vector2d, Vector2d, double> dline = (P, U, W) => { Vector2d d = W - U; return Math.Abs(d.x * (P.y - U.y) - d.y * (P.x - U.x)) / d.Length; };
-                // the rows of the lattice, each clipped to the triangle's x-interval at its height (A2 = 0, B2 on the x axis up to rounding, C2.y > 0):
-                // a scan of the bounding box visited about (bounding box / area) more candidates on a needle. The inside test and the margin below
-                // decide, so the points are those of the scan of the bounding box; the index of slack on each side is defensive (an accepted point
-                // lies at least h/2 from every edge, far more than the rounding of the interval). Long indices (no wrap)
-                double ymax = C2.y, dy = h * 0.8660254037844386;
-                int interior0 = ids.Count;
-                for (long j = 1; j * dy < ymax; ++j) {
-                    double y = j * dy, off = (j % 2 == 1) ? 0.5 * h : 0;
-                    double xl = C2.x * (y / C2.y), xr = B2.x + (C2.x - B2.x) * (y / C2.y);
-                    long i0 = (long)Math.Floor((Math.Min(xl, xr) - off) / h) - 1, i1 = (long)Math.Ceiling((Math.Max(xl, xr) - off) / h) + 1;
-                    for (long i = i0; i <= i1; ++i) {
-                        ++CertificateLatticeCandidates;
-                        var P = new Vector2d(i * h + off, y);
-                        double s1 = (B2 - A2).Perp.Dot(P - A2), s2 = (C2 - B2).Perp.Dot(P - B2), s3 = (A2 - C2).Perp.Dot(P - C2);
-                        bool inside = (s1 <= 0 && s2 <= 0 && s3 <= 0) || (s1 >= 0 && s2 >= 0 && s3 >= 0);
-                        if (!inside) continue;
-                        if (dline(P, A2, B2) < 0.5 * h || dline(P, B2, C2) < 0.5 * h || dline(P, C2, A2) < 0.5 * h) continue;
-                        input.Points.Add(P);
-                        ids.Add(M.AppendVertex(a + P.x * e1 + P.y * e2));
-                    }
+                foreach (Vector2d P in certificate_lattice(A2, B2, C2, h, ref CertificateLatticeCandidates)) {
+                    input.Points.Add(P);
+                    ids.Add(M.AppendVertex(a + P.x * e1 + P.y * e2));
                 }
                 var res = new ConstrainedDelaunayMesh2().Compute(input);
                 if (res.Status != Triangulation2Status.Success) throw new CertificateMeshException("certificate mesh: " + res.FailureDetail);
@@ -1059,6 +1048,33 @@ namespace gs
             }
             if (M.TriangleCount == 0) throw new CertificateMeshException("certificate mesh: no terrain triangle within reach");
             return M;
+        }
+        // the lattice points of spacing h (rows 0.866 h apart, odd rows shifted by h / 2) inside the triangle A2 = 0, B2 on the x axis up to
+        // rounding, C2.y > 0, at least h / 2 from its edges, in the order of the rows. Each row is clipped to the triangle's x-interval at its
+        // height: a scan of the bounding box visited about (bounding box / area) more candidates on a needle. The inside test and the margin
+        // decide, so the points are those of the scan of the bounding box (any C2.x: obtuse at A2 or at B2 too); the index of slack on each
+        // side is defensive (an accepted point lies at least h/2 from every edge, far more than the rounding of the interval). Long indices
+        // (no wrap). candidates counts the lattice points tested (tests)
+        internal static List<Vector2d> certificate_lattice(Vector2d A2, Vector2d B2, Vector2d C2, double h, ref long candidates)
+        {
+            var points = new List<Vector2d>();
+            Func<Vector2d, Vector2d, Vector2d, double> dline = (P, U, W) => { Vector2d d = W - U; return Math.Abs(d.x * (P.y - U.y) - d.y * (P.x - U.x)) / d.Length; };
+            double ymax = C2.y, dy = h * 0.8660254037844386;
+            for (long j = 1; j * dy < ymax; ++j) {
+                double y = j * dy, off = (j % 2 == 1) ? 0.5 * h : 0;
+                double xl = C2.x * (y / C2.y), xr = B2.x + (C2.x - B2.x) * (y / C2.y);
+                long i0 = (long)Math.Floor((Math.Min(xl, xr) - off) / h) - 1, i1 = (long)Math.Ceiling((Math.Max(xl, xr) - off) / h) + 1;
+                for (long i = i0; i <= i1; ++i) {
+                    ++candidates;
+                    var P = new Vector2d(i * h + off, y);
+                    double s1 = (B2 - A2).Perp.Dot(P - A2), s2 = (C2 - B2).Perp.Dot(P - B2), s3 = (A2 - C2).Perp.Dot(P - C2);
+                    bool inside = (s1 <= 0 && s2 <= 0 && s3 <= 0) || (s1 >= 0 && s2 >= 0 && s3 >= 0);
+                    if (!inside) continue;
+                    if (dline(P, A2, B2) < 0.5 * h || dline(P, B2, C2) < 0.5 * h || dline(P, C2, A2) < 0.5 * h) continue;
+                    points.Add(P);
+                }
+            }
+            return points;
         }
         /// <summary> (tests) the lattice points the last certificate mesh build tested (its work on the insides of the triangles) </summary>
         internal long CertificateLatticeCandidates;
@@ -1136,7 +1152,7 @@ namespace gs
             CertificateMeshMilliseconds = swM.Elapsed.TotalMilliseconds;
             CertificateMesh = certMesh ?? RefinedTerrain;
             certMesh = CertificateMesh;
-            Func<int, bool> fits = (S) => (double)certMesh.MaxVertexID + (double)certMesh.MaxEdgeID * S <= MaxCertifySteps;
+            Func<int, bool> fits = (S) => (double)certMesh.MaxVertexID + (double)certMesh.MaxEdgeID * S <= certify_steps_limit;
             int S0 = Math.Max(1, SteinerPoints);
             if (!fits(S0)) {
                 clear_outputs();
@@ -1153,7 +1169,7 @@ namespace gs
             var mMaxByS = new Dictionary<int, double>();
             var mUncertByS = new Dictionary<int, int>();
             Action<DMesh3, bool> run = (mesh, second) => {
-                Func<int, bool> fitsMesh = (S) => (double)mesh.MaxVertexID + (double)mesh.MaxEdgeID * S <= MaxCertifySteps;
+                Func<int, bool> fitsMesh = (S) => (double)mesh.MaxVertexID + (double)mesh.MaxEdgeID * S <= certify_steps_limit;
                 // (one tree for every pass and for the count of the triangles a pass can reach: it depends on the mesh only)
                 var tree = new DMeshAABBTree3(mesh, true);
                 int reach = reachable_triangles(mesh, tree, SafetyDistance + 2 * excessTol + maxLength);
@@ -1188,8 +1204,11 @@ namespace gs
             // R's result replaces M's only if it is certified or better (fewer uncertified segments, or as many and a lower MaxExcess): a budget
             // can stop R's doubling below the points M reached, and its coarser result must not replace a better one
             bool secondRunStopped = false;
-            if (!Certified && !CertifyBudgetExhausted && !ReferenceEquals(certMesh, RefinedTerrain) && !SkipRefinedTerrainFallbackForTests
-                && (double)RefinedTerrain.MaxVertexID + (double)RefinedTerrain.MaxEdgeID * S0 <= MaxCertifySteps) {
+            // (where the refined terrain's graph would exceed MaxCertifySteps nodes the second run is not made: RefinedTerrainRunSkippedForSize)
+            bool secondRunWanted = !Certified && !CertifyBudgetExhausted && !ReferenceEquals(certMesh, RefinedTerrain) && !SkipRefinedTerrainFallbackForTests;
+            bool secondRunFits = (double)RefinedTerrain.MaxVertexID + (double)RefinedTerrain.MaxEdgeID * S0 <= certify_steps_limit;
+            RefinedTerrainRunSkippedForSize = secondRunWanted && !secondRunFits;
+            if (secondRunWanted && secondRunFits) {
                 var mExcess = Excess.Select(e => e.ToList()).ToList();
                 double mMax = MaxExcess;
                 int mUncertified = UncertifiedSegments, mUsed = UsedSteinerPoints, mReach = ReachableTriangles;
@@ -1206,6 +1225,7 @@ namespace gs
             if (Certified == false && RequireCertified)
                 fail(Statuses.NotCertified, "a line point is not certified (RequireCertified): MaxExcess " + MaxExcess + " above ExcessTolerance"
                     + (secondRunStopped ? " (the certificate's work budget stopped its second run, on the refined terrain)"
+                    : RefinedTerrainRunSkippedForSize ? " (the refined terrain's graph would exceed MaxCertifySteps nodes, so the certificate did not run a second time on it)"
                     : CertifyBudgetExhausted ? (UsedSteinerPoints == 0 ? " (the certificate's work budget would be exceeded by its first pass)"
                         : " (the certificate's work budget ran out at SteinerPoints " + UsedSteinerPoints + ")") : ""));
             return Certified || RequireCertified == false;
