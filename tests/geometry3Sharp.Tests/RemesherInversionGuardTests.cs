@@ -194,7 +194,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(false, 0.0)]
         [InlineData(true, 0.0)]
-        [InlineData(true, 0.2)]
+        // (RemesherPro with MinTriangleQuality 0.2 no longer turns this cavity inside out without the guard since the projection moves are quality checked, #2303: the premise of the test is gone for it)
         public void Cavity_NotTurnedInsideOut(bool pro, double minQuality)
         {
             DMesh3 input = new GridBox3Generator() { Box = new Box3d(new Vector3d(0, 0, 16.5), new Vector3d(30, 30, 40)), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh();

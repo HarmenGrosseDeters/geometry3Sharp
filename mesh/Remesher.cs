@@ -2060,16 +2060,18 @@ namespace g3 {
         }
 
         /// <summary>
-        /// MinTriangleQuality: the projection of vertex vID from cur towards projected, or the largest of the half,
-        /// quarter and eighth of that step that flips none of its triangles (the next pass gets closer); cur if none
-        /// does (then OnVertexMoveRejected).
+        /// PreventNormalFlips / MinTriangleQuality: the projection of vertex vID from cur towards projected, or the largest of the
+        /// half, quarter and eighth of that step that flips none of its triangles and, with MinTriangleQuality, leaves none below it
+        /// and below the worst quality around the vertex before the move (as the smoothing moves are checked; issue #2303: a single
+        /// projection move took a triangle of quality 0.93 to 1e-14, the flip test alone accepted it) (the next pass gets closer);
+        /// cur if none does (then OnVertexMoveRejected).
         /// </summary>
         protected Vector3d guarded_projection(int vID, Vector3d cur, Vector3d projected)
         {
             double t = 1;
             for (int k = 0; k < 4; ++k, t *= 0.5) {
                 Vector3d p = (k == 0) ? projected : Vector3d.Lerp(cur, projected, t);
-                if (move_degrades(vID, p, true) == false)
+                if (move_degrades(vID, p, flipsOnly: !(MinTriangleQuality > 0)) == false)
                     return p;
             }
             OnVertexMoveRejected(vID);
