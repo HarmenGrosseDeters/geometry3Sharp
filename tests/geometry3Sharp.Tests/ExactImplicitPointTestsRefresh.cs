@@ -15,12 +15,11 @@ namespace geometry3Sharp.Tests
     /// exact points at the end of merge_points (#1047 Lever 2):
     /// - direct FixedPoint3 to double conversion bit-identical to ExactPoint3.ApproxVector3d (#2333)
     /// - derived error bound for W == 1, W > 1, subnormal / zero, huge finite, and overflowed coordinates
-    /// - strict monotonicity (never widens an interval; skips when e >= oldErr or non-finite)
+    /// - strict radius monotonicity (only updates when e &lt; curErr; skips when e &gt;= oldErr or non-finite)
     /// - 42327-class nearly-coplanar flat-wall case (fails on base without refresh) covering W == 1 and W > 1
-    ///   in both FixedPoint3 (r > 0) and ExactBox (r < 0) paths
+    ///   in both FixedPoint3 (r > 0) and ExactBox (r < 0) paths, plus second merge_points() crossing refresh
     /// - generic mesh where refresh skips unmaterialized points
     /// - dyadic (no-trig) golden master hash pins, Similarity.All() (2^k bit-for-bit), reuse, and parallel == serial determinism.
-    /// Class name matches FullyQualifiedName~ExactImplicitPointTests in stryker-mesh-arrangement-*.json.
     /// </summary>
     public class ExactImplicitPointTestsRefresh
     {
@@ -215,14 +214,35 @@ namespace geometry3Sharp.Tests
             foreach (ExactPoint3 ep in cases) {
                 FixedPoint3 f;
                 Assert.True(FixedPoint3.TryCreate(ep, out f));
-                Vector3d got = ExactMeshArrangement.fixed_approx(ref f);
+                bool wIsOne;
+                Vector3d got = ExactMeshArrangement.approx_of(ref f, out wIsOne);
+                Assert.Equal(ep.W.IsOne, wIsOne);
                 Vector3d want = ep.ApproxVector3d();
                 Assert.Equal(BitConverter.DoubleToInt64Bits(want.x), BitConverter.DoubleToInt64Bits(got.x));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(want.y), BitConverter.DoubleToInt64Bits(got.y));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(want.z), BitConverter.DoubleToInt64Bits(got.z));
-                double err = ExactMeshArrangement.exact_approx_error(got, f.WIsOne);
+                double err = ExactMeshArrangement.exact_approx_error(got, wIsOne);
                 AssertPointWithinBound(ep, got, err, ep.ToString());
             }
+
+            // N1 (B3 mutant: f.WIsOne -> f.IsDouble): W == 1 with X = 2^60 + 1 is NOT IsDouble, yet W == 1 still
+            // yields wIsOne == true and err == 1 * U * max_abs(a) + Tiny (not 4 * U).
+            ExactPoint3 bigW1 = ExactPoint3.FromInteger((BigInteger.One << 60) + 1, BigInteger.Zero, BigInteger.Zero);
+            FixedPoint3 fBigW1;
+            Assert.True(FixedPoint3.TryCreate(bigW1, out fBigW1));
+            Assert.True(fBigW1.WIsOne);
+            Assert.False(fBigW1.IsDouble);
+            bool bigWIsOne;
+            Vector3d bigA = ExactMeshArrangement.approx_of(ref fBigW1, out bigWIsOne);
+            Assert.True(bigWIsOne);
+            double bigErr = ExactMeshArrangement.exact_approx_error(bigA, bigWIsOne);
+            double expectedBigErr = 1.0 * U * MaxAbs(bigA) + ExactMeshArrangement.Tiny;
+            Assert.Equal(expectedBigErr, bigErr);
+            AssertPointWithinBound(bigW1, bigA, bigErr, "W==1 X=2^60+1");
+            Vector3d curBigA = Vector3d.Zero;
+            double curBigE = 1e6;
+            Assert.True(ExactMeshArrangement.try_tighten_approx(ref curBigA, ref curBigE, bigA, bigWIsOne));
+            Assert.Equal(expectedBigErr, curBigE);
         }
 
         [Fact]
@@ -408,9 +428,13 @@ namespace geometry3Sharp.Tests
                 EdgeVertices = 2
             }.Generate().MakeDMesh();
             var arrDup = new ExactMeshArrangement(new List<DMesh3> { new DMesh3(pair[0]), new DMesh3(pair[1]), aCoarse }) {
-                SelfIntersections = true
+                SelfIntersections = true,
+                RecordRefreshCounts = true
             };
             arrDup.Compute();
+            Assert.NotNull(arrDup.RefreshCounts);
+            Assert.True(arrDup.RefreshCounts.Count >= 1 && arrDup.RefreshCounts[0] > 0,
+                $"expected 1st merge_points to refresh points, got [{string.Join(", ", arrDup.RefreshCounts)}]");
             int nonCanLoose = 0;
             for (int id = 0; id < arrDup.PointCount; ++id) {
                 if (arrDup.Canonical(id) == id)
@@ -420,6 +444,56 @@ namespace geometry3Sharp.Tests
                     nonCanLoose++;
             }
             Assert.True(nonCanLoose > 0, "expected merged non-canonical loose points to be skipped by refresh");
+        }
+
+        [Fact]
+        public void SecondMergePoints_RefreshesStaleCrossingPoints()
+        {
+            // N2 (R2 mutant: refresh in the first merge_points call only):
+            // Triangle T0 lies in z = 0; T1 is nearly coplanar to T0 (tilted by 2^-52 around y = 2, so it cuts T0
+            // along y = 2); T2 is a vertical plane x = 2 cutting T0 along x = 2. During prepare_triangle(), those
+            // two segments cross on T0 and create a new PlanesPointImplicit(T0, T1, T2) crossing point after the
+            // first merge_points(). Because |det(n0, n1, n2)| / (|n0||n1||n2|) = 2^-54 < edet, planes_point produces
+            // an infinite approxErr; the second merge_points() clusters it, materializes exactRef, and
+            // refresh_approx_from_exact tightens it (RefreshCounts[1] > 0).
+            double eps = ExactPoint3.ScaleB(1.0, -52);
+            var m0 = new DMesh3();
+            m0.AppendTriangle(
+                m0.AppendVertex(new Vector3d(0.0, 0.0, 0.0)),
+                m0.AppendVertex(new Vector3d(8.0, 0.0, 0.0)),
+                m0.AppendVertex(new Vector3d(0.0, 8.0, 0.0)));
+            var m1 = new DMesh3();
+            m1.AppendTriangle(
+                m1.AppendVertex(new Vector3d(-1.0, -2.0, -eps)),
+                m1.AppendVertex(new Vector3d(9.0, -2.0, -eps)),
+                m1.AppendVertex(new Vector3d(2.0, 6.0, eps)));
+            var m2 = new DMesh3();
+            m2.AppendTriangle(
+                m2.AppendVertex(new Vector3d(2.0, -1.0, -2.0)),
+                m2.AppendVertex(new Vector3d(2.0, 8.0, -2.0)),
+                m2.AppendVertex(new Vector3d(2.0, 2.0, 4.0)));
+
+            var arr = new ExactMeshArrangement(new List<DMesh3> { m0, m1, m2 }) {
+                SelfIntersections = true,
+                RecordRefreshCounts = true
+            };
+            arr.Compute();
+
+            Assert.True(arr.SegmentCrossings > 0, "expected segment crossing in prepare_triangle");
+            Assert.NotNull(arr.RefreshCounts);
+            Assert.Equal(2, arr.RefreshCounts.Count);
+            Assert.True(arr.RefreshCounts[1] > 0,
+                $"expected 2nd merge_points to refresh stale crossing points, got [{string.Join(", ", arr.RefreshCounts)}]");
+
+            for (int id = 0; id < arr.PointCount; ++id)
+                AssertPointWithinBound(arr.Exact(id), arr.Approx(id), arr.ApproxError(id), $"crossing id={id}");
+
+            // Reuse check: second Compute() on the same instance resets RefreshCounts cleanly
+            int c0 = arr.RefreshCounts[0], c1 = arr.RefreshCounts[1];
+            arr.Compute();
+            Assert.Equal(2, arr.RefreshCounts.Count);
+            Assert.Equal(c0, arr.RefreshCounts[0]);
+            Assert.Equal(c1, arr.RefreshCounts[1]);
         }
 
         [Fact]
