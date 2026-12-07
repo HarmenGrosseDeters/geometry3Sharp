@@ -126,6 +126,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 ### Notes on Repair & Simplification Changes
 
 - **`Reducer` subclasses:** `vertQuadrics` and quadrics passed to `OnEdgeCollapse` are now centered at `quadricOrigin` (mesh bounds center). Use `plane_quadric` / `evaluate` helpers instead of assuming world-space quadrics.
+- **`MeshRoundingRepair.VolumeBefore` / `VolumeAfter` (fork class; owner 2026-12-07, B2 lever R5):** the same terms as before, summed in triangle-id order within fixed blocks of 16,384 triangle ids, and the block sums added in block order; from 32 blocks the blocks run in parallel (the same blocks, so the same bits). The bits do not depend on the thread count or the schedule. A mesh whose triangle ids stay below 16,384 keeps the earlier bits.
+- **Larger meshes:** the two volumes, and `SolidBooleanPipeline.Report.RoundingVolumeBefore` / `RoundingVolumeAfter`, can change in their last bits (about 1e-15 relative), once. A decision on them (`MaxRoundingVolumeChange`) can change only where |dV| lies within about 2 (n - 1) u times the sum of the terms' magnitudes of its threshold: a tie of the two summation orders.
 - **`MeshAutoRepair` explicit defaults:** Passing a value equal to the upstream default (`RepairTolerance = 1e-6` or `MinEdgeLengthTol = 1e-4`) is treated as unset (relative mode). Set `ToleranceMode = Absolute` if exact 1.0.324 absolute values are required.
 
 ---
@@ -176,11 +178,12 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 ---
 
-## Geodesics, Hausdorff & Terrain (Fork Behavior Updates)
+## Geodesics, Hausdorff, Terrain & Tet Meshing (Fork Behavior Updates)
 
 | Class / member | Earlier behavior | Now |
 |---|---|---|
 | `MeshLocalParam` (`UVModes.ExponentialMap_UpwindAvg`, #1841) | Each frozen neighbour was weighted `1 / (d² + MathUtil.ZeroTolerancef)`: the absolute `1e-8` made the UVs depend on the unit of the mesh (1.4e-3 off at scale 1e-3) | Weight `1 / d²` (the neighbour's UV where `d²` is 0 or below the float range); `2^k` scale-invariant bit for bit. The output moves slightly at every scale (about 1e-8 relative at edge lengths of 1, more for shorter edges): owner-accepted default change, no opt-in |
+| `MeshTetrahedralization.BoundaryFollowsSize` (opt-in, #2258, #2348) | Ignored `CurvatureSizingFactor` on the boundary wrap and floored custom `MinSizeFactor` at `a0 / 4` | Follows `CurvatureSizingFactor` on the boundary (`box`: 3894 → 6058 tets) and uses `SizeAlphaFloor` for `MinSizeFactor != 0.25` (`box`: 16672 → 16648 tets); defaults and unchanged paths stay bit-identical |
 
 ---
 

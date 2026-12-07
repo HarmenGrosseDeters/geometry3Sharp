@@ -7,7 +7,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// (named for the box tree shards of tests/mutation, whose filter takes BoxTreeMortonTests*) Regression test of #1691 on
+    /// Regression test of #1691 on
     /// the API of master (TriangleBoxTree.QuerySegment, internal): the padded face fl(b - pad) rounded up to half an ulp
     /// of b inside b - pad, so a segment that meets only the part of the pad below one ulp of b was culled.
     /// </summary>

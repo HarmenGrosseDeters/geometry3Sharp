@@ -11,10 +11,9 @@ Code cloud sessions, where the Microsoft download host may be blocked), the dist
 
 ```
 apt-get update && apt-get install -y dotnet-sdk-10.0
-dotnet tool restore            # Stryker.NET, for the mutation tests (tests/mutation/README.md)
 ```
 
-As an environment setup script, these two lines make every session start with a working SDK. The net48 build
+As an environment setup script, this line makes every session start with a working SDK. The net48 build
 needs no Mono or Windows: it takes its reference assemblies from the `Microsoft.NETFramework.ReferenceAssemblies`
 package, which is restored like any other. Running the net48 tests needs Windows (the `netstandard` job in CI).
 

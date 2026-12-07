@@ -161,7 +161,58 @@ namespace geometry3Sharp.Tests
             Assert.True(pm.BoundaryVertices == 0, what + ": " + pm.BoundaryVertices + " boundary vertices");
             Assert.True(pm.EulerCharacteristic == euler, what + ": Euler characteristic " + pm.EulerCharacteristic);
             Assert.True(pm.MaxSides <= 6, what + ": " + pm.MaxSides + " sides");
+            AssertTriangulatesClosed(r, what);
             return pm;
+        }
+
+        /// <summary>
+        /// #2338 (M3): the triangles a caller gets (DPolyMesh.ToDMesh3) are closed too: no skipped face, no edge with one triangle. A closed polygon
+        /// mesh with a face folded over an edge of two other faces is not
+        /// </summary>
+        internal static bool TriangulatesClosed(DPolyMesh r)
+        {
+            var skipped = new List<int>();
+            return r.ToDMesh3(out int[] _, skipped).IsClosed() && skipped.Count == 0;
+        }
+
+        internal static void AssertTriangulatesClosed(DPolyMesh r, string what)
+        {
+            var skipped = new List<int>();
+            DMesh3 t = r.ToDMesh3(out int[] _, skipped);
+            Assert.True(skipped.Count == 0, what + ": the triangulation skips " + skipped.Count + " faces");
+            Assert.True(t.IsClosed(), what + ": the triangulation has " + t.BoundaryEdgeIndices().Count() + " open edges");
+        }
+
+        /// <summary>
+        /// #2338, #2339: another valid triangulation of the same exact faces. Each interior edge that lies in an axis-aligned plane, whose quad is
+        /// strictly convex and exactly cocircular (AdaptivePredicates on the doubles: a tie of the Delaunay criterion), is flipped with probability
+        /// 1/2: the same vertices, the same faces and the same quality, another tie-break
+        /// </summary>
+        internal static DMesh3 RandomTieFlips(DMesh3 src, int seed)
+        {
+            var m = new DMesh3(src);
+            var rnd = new Random(seed);
+            foreach (int e in m.EdgeIndices().ToList())
+                if (m.IsEdge(e) && rnd.Next(2) == 1 && IsTie(m, e))
+                    m.FlipEdge(e, out _);
+            return m;
+        }
+
+        static bool IsTie(DMesh3 m, int e)
+        {
+            Index2i et = m.GetEdgeT(e);
+            if (et.b < 0) return false;
+            Index2i ev = m.GetEdgeV(e), op = m.GetEdgeOpposingV(e);
+            Vector3d a = m.GetVertex(ev.a), b = m.GetVertex(ev.b), c = m.GetVertex(op.a), d = m.GetVertex(op.b);
+            for (int ax = 0; ax < 3; ++ax) {
+                if (!(a[ax] == b[ax] && a[ax] == c[ax] && a[ax] == d[ax])) continue;
+                int i = (ax + 1) % 3, j = (ax + 2) % 3;
+                int s1 = AdaptivePredicates.Orient2d(c[i], c[j], d[i], d[j], a[i], a[j]), s2 = AdaptivePredicates.Orient2d(c[i], c[j], d[i], d[j], b[i], b[j]);
+                int s3 = AdaptivePredicates.Orient2d(a[i], a[j], b[i], b[j], c[i], c[j]), s4 = AdaptivePredicates.Orient2d(a[i], a[j], b[i], b[j], d[i], d[j]);
+                if (s1 * s2 >= 0 || s3 * s4 >= 0) continue;
+                if (AdaptivePredicates.InCircle(a[i], a[j], b[i], b[j], c[i], c[j], d[i], d[j]) == 0) return true;
+            }
+            return false;
         }
     }
 }

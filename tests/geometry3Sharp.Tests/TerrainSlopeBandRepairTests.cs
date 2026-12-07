@@ -114,9 +114,11 @@ namespace geometry3Sharp.Tests
         // slope surface, region and composite). The other frames may take a second attempt, for reasons outside the
         // band merge, on master too: at scale 1e3 a large facet at the toe (133 m by 5 m) fails the first attempt (on
         // master three attempts); at 1e-3 and UTM the toe (10 cm) is near the frame's MinFeatureSize (1.9 mm), so the
-        // band radius is r and there is no band; there the composite fails (CompositeFailed, non-manifold), honestly,
-        // and the local frame succeeds in one attempt (TERRAIN.md 5.8.1). Slow: 7 s alone in the rotated, scale 1e-3, utm frame (the library's
-        // three builds by design, #696, and the local frame's), 2 to 4 s in the others (#1928: 10 s is the limit, the entry is off the backlog)
+        // band radius is r and there is no band. There the first attempt has needles of 4 ulps, the margin is raised, and the
+        // composite's snap moved a catch point off its terrain edge, so that two parts emitted one piece (#2335: it threw
+        // CompositeFailed, non-manifold, and the local frame was the way out); now the composite builds again with the moved points at their own
+        // positions and the attempt succeeds, so this frame asserts the full result like the others (the local frame has TerrainSlopeLocalFrameTests).
+        // Slow: 9 s alone in the rotated, scale 1e-3, utm frame (three attempts, ten composite builds), 2 s or less in the others
         [Trait("Category", "Slow")]
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
@@ -125,19 +127,8 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(name);
             if (s.IsRotated) s = new Similarity(s.Name + " (about z)", s.Scale, Matrix3d.AxisAngleD(Vector3d.AxisZ, 31), s.Translation);
             var d = WavyOnWaves(s, new Vector3d(0, 0, -340), n: 32, r: 100, amp: 30);
-            if (name == Similarity.RotatedUtmMillimetre.Name) {
-                if (d.Compute() == false) {
-                    Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
-                    // Guide claim: terrain-and-pointclouds#status-reference (CompositeFailed keeps SlopeSurface and CatchLines)
-                    Assert.NotNull(d.SlopeSurface);
-                    Assert.NotEmpty(d.CatchLines);
-                }
-                d = WavyOnWaves(s, new Vector3d(0, 0, -340), n: 32, r: 100, amp: 30);
-                d.LocalFrame = true;
-            }
             Assert.True(d.Compute(), d.Status + " " + d.Message);
-            // (the outputs of the local frame are in it: the inputs too, for the checks)
-            if (d.LocalFrame) TerrainSlopeLocalFrameTests.InputsToLocal(d);
+            Assert.Empty(d.AttemptFailures);
             TerrainSlopeCatchLineTests.AssertCatchLines(d, false);
             TerrainSlopeCatchLineTests.AssertComposite(d);
             var r = highReference.Value;
