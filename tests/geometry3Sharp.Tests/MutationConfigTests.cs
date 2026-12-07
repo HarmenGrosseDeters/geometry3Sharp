@@ -331,7 +331,9 @@ namespace geometry3Sharp.Tests
                     // (the place of a component kept as thin, ScaleDisparity, #1805)
                     "FullyQualifiedName~RoundingNotCleanMessageTests", "FullyQualifiedName~RoundingNotCleanMessageInternalTests",
                     // (the numerically-zero-volume removal in remove_tiny_components, #1067, and its margin)
-                    "FullyQualifiedName~SafeRoundingZeroVolumeSheetTests", "FullyQualifiedName~SafeRoundingZeroVolumeMarginTests" },
+                    "FullyQualifiedName~SafeRoundingZeroVolumeSheetTests", "FullyQualifiedName~SafeRoundingZeroVolumeMarginTests",
+                    // (the component labelling and clearly_kept of remove_tiny_components, B2 lever R1, #2305: about 16 s)
+                    "FullyQualifiedName~RoundingClearlyKeptTests" },
             };
             for (int i = 1; i <= 15; ++i) {
                 string part = "stryker-mesh-rounding-" + i;
