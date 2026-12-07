@@ -2018,7 +2018,7 @@ namespace g3 {
         {
             double qOld = double.MaxValue, qNew = double.MaxValue;
             Vector3d ring = Vector3d.Zero;      // the summed normals of the triangles that are not flat
-            bool anyFlat = false;
+            bool anyFlat = false, crossed = false;
             foreach (int tid in mesh.VtxTrianglesItr(vID)) {
                 Index3i t = mesh.GetTriangle(tid);
                 Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
@@ -2033,13 +2033,20 @@ namespace g3 {
                     ring += n0;
                 } else
                     anyFlat = true;
-                qNew = Math.Min(qNew, TriangleQuality(ref a, ref b, ref c));
+                double q1 = TriangleQuality(ref a, ref b, ref c);
+                qNew = Math.Min(qNew, q1);
+                if (floor >= 0 && q0 >= floor && q1 < floor)
+                    crossed = true;     // (floor given: a projection move; see guarded_projection)
             }
             // a flat triangle has no orientation to keep (the move may be the one that repairs it), but if it does not
             // stay flat it must face the way its neighbours around vID did, not fold over
             if (anyFlat && folds_flat_triangle(vID, newPos, ref ring))
                 return true;
-            return flipsOnly == false && qNew < (floor >= 0 ? floor : MinTriangleQuality) && qNew < qOld;
+            if (flipsOnly)
+                return false;
+            if (floor >= 0)
+                return crossed;     // a projection move: no triangle may go from the floor or above to below it (a sliver that is one already is not held back)
+            return qNew < MinTriangleQuality && qNew < qOld;
         }
 
         // moving vID to newPos turns one of its flat triangles into one facing against ring
@@ -2064,8 +2071,9 @@ namespace g3 {
 
         /// <summary>
         /// With MinTriangleQuality: a projection move (and a buffered smoothing or projection pass as a whole) is refused, or taken as a
-        /// smaller step, when it leaves a triangle below this quality (TriangleQuality: 1 equilateral, about 1.7 x width / length for a needle, so
-        /// 1e-3 is a minimum angle of a few hundredths of a degree) and below the worst quality the triangle had before; the effective floor is the
+        /// smaller step, when it takes a triangle from this quality or above to below it (TriangleQuality: 1 equilateral, about 1.7 x width / length
+        /// for a needle, so 1e-3 is a minimum angle of a few hundredths of a degree); a triangle that is below it already is not held back (a move
+        /// that makes it a little worse is still taken: holding those back left slivers unprojected, issue #2303); the effective floor is the
         /// smaller of this and MinTriangleQuality. A sliver floor, not MinTriangleQuality itself: a projection has to follow the surface, and
         /// the floor of 0.2 left twin boxes with a worse remesh (issue #2303). Default 1e-3 (DefaultProjectionQualityFloor); 0 (or a negative
         /// or NaN value) switches the check off, so a projection move is checked for flips only, as before the issue. Without MinTriangleQuality
@@ -2082,8 +2090,8 @@ namespace g3 {
         /// <summary>
         /// PreventNormalFlips / MinTriangleQuality: the projection of vertex vID from cur towards projected, or the largest of the
         /// half, quarter and eighth of that step that flips none of its triangles and, with MinTriangleQuality, leaves none below
-        /// ProjectionQualityFloor (or MinTriangleQuality if that is smaller) and below the worst quality around the vertex before
-        /// the move (issue #2303: a single projection move took a triangle of quality 0.93 to 1e-14, the flip test alone accepted it;
+        /// ProjectionQualityFloor (or MinTriangleQuality if that is smaller) that was at or above it before the move
+        /// (issue #2303: a single projection move took a triangle of quality 0.93 to 1e-14, the flip test alone accepted it;
         /// the floor is a sliver floor, not MinTriangleQuality itself: a projection has to follow the surface, and the floor of
         /// 0.2 left twin boxes with a worse remesh); cur if none does (then OnVertexMoveRejected). The next pass gets closer.
         /// </summary>
@@ -2227,12 +2235,12 @@ namespace g3 {
                         }
                     }
                     if ((nb - na).Cross(nc - na).Dot(n0) > 0) {
-                        // not flipped: but the moves together can leave a sliver that each passed alone (issue #2303): below the sliver floor and
-                        // below its quality before
+                        // not flipped: but the moves together can leave a sliver that each passed alone (issue #2303): a triangle from the sliver floor
+                        // or above to below it
                         if (!(MinTriangleQuality > 0))
                             continue;
                         double qNew = TriangleQuality(ref na, ref nb, ref nc);
-                        if (!(qNew < effective_projection_floor() && qNew < TriangleQuality(ref a, ref b, ref c)))
+                        if (!(qNew < effective_projection_floor() && TriangleQuality(ref a, ref b, ref c) >= effective_projection_floor()))
                             continue;
                     }
                     foreach (int v in new[] { t.a, t.b, t.c })
