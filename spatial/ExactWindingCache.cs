@@ -684,7 +684,8 @@ namespace g3
         /// <summary>
         /// Every edge of a node (all its points within r of the centre c, d the distance from p to c, (dy, dz) the yz part of c - p)
         /// satisfies A1 (evaluation error &lt;= 1e-14, design note "The decision margin" and ErrorBoundAudit BT-5 / BT-8):
-        /// d in [2^-233, 2^233] covers the full squared_distance_range [1e-140, 1e140] while keeping dy*dy + dz*dz normal;
+        /// d in [2^-233, 2^233] is a defensive standalone range guard (already implied by squared_distance_range [1e-140, 1e140]
+        /// in node_query) that keeps dy*dy + dz*dz normal;
         /// the yz part of every edge point is at least 1e-9 d (the yz part of the centre minus r), so every edge is strictly
         /// off the +x axis and takes either the fast path or the rescaled path boundary_edge_angle_x_extreme without exact fallback.
         /// </summary>

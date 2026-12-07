@@ -1437,6 +1437,16 @@ def _sample_rescaled_edges(c, r):
        'accepted node: r < d / 4, yz_c - r >= 1e-9 d, d in [2^-233, 2^233] (so max(|a.yz - p.yz|) >= 2^-264 is normal and neither endpoint lies on the x-axis)',
        'fast_path_certificate [2^-233, 2^233]; relExp +-60; prodExp +-180')
 def edge_angle_rescaled_certified(c, r):
+    # 0. Tie the model constants to the exact C# anchors of fast_path_certificate, scaled_d_factor, and boundary_edge_angle_x_extreme.
+    anchors_ok = (
+        math.ldexp(1.0, -RESCALED_CERT_EXP) == 7.24454326306137e-71
+        and math.ldexp(1.0, RESCALED_CERT_EXP) == 1.3803492693581128e70
+        and RESCALED_REL_EXP == 60
+        and RESCALED_PROD_EXP == 180
+    )
+    r.add(*arith('model constants match C# anchors (MinD/MaxD 2^+-233, relExp +-60, prodExp +-180)', anchors_ok,
+                 'cert=%d rel=%d prod=%d' % (RESCALED_CERT_EXP, RESCALED_REL_EXP, RESCALED_PROD_EXP)))
+
     # 1. Certificate range covers squared_distance_range [1e-140, 1e140] and keeps dy^2 + dz^2 strictly normal.
     min_d = Fraction(1, 2 ** RESCALED_CERT_EXP)
     max_d = Fraction(2 ** RESCALED_CERT_EXP)

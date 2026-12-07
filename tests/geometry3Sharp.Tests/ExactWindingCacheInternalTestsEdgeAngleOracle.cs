@@ -272,8 +272,9 @@ namespace geometry3Sharp.Tests
                             ExactAngle(p, a, b, out double exact, out bool inZone);
                             Assert.False(inZone, $"scale 2^{kExp}: accepted node edge must not hit exact zone");
                             double got = ExactWindingCache.boundary_edge_angle_x(p, a, b);
-                            double gotExt = ExactWindingCache.boundary_edge_angle_x_extreme(p, a, b);
-                            Assert.Equal(gotExt, got); // confirms rescaled path was actually taken
+                            double invScale = Math.Pow(2.0, -kExp);
+                            double unscaled = ExactWindingCache.boundary_edge_angle_x(p * invScale, a * invScale, b * invScale);
+                            Assert.Equal(BitConverter.DoubleToInt64Bits(unscaled), BitConverter.DoubleToInt64Bits(got));
                             double err = Math.Abs(got - exact);
                             ++totalEdges;
                             if (err > max) max = err;
@@ -300,6 +301,14 @@ namespace geometry3Sharp.Tests
                 ("relExp>60_pos_prodExp<-180",
                     new Vector3d(Math.Pow(2, 100), 1.3, 0.7),
                     new Vector3d(Math.Pow(2, 100), 1.1, 0.9)),
+                // Branch 3 (relExp = 91, mx < 0) + Branch 3 (relExp = 90, mx < 0): prodExp = 181 > 180 (early return 0.0)
+                ("relExp>60_neg_prodExp181",
+                    new Vector3d(-Math.Pow(2, 91), 1.3, 0.7),
+                    new Vector3d(-Math.Pow(2, 90), 1.1, 0.9)),
+                // Branch 3 (relExp = 90, mx < 0) + Branch 3 (relExp = 90, mx < 0): prodExp = 180 (inside middle branch, != 0.0)
+                ("relExp>60_neg_prodExp180",
+                    new Vector3d(-Math.Pow(2, 90), 1.3, 0.7),
+                    new Vector3d(-Math.Pow(2, 90), 1.1, 0.9)),
                 // Branch 3 (relExp > 60, mx < 0) + prodExp > 180 (both relExp ~ +100 => daExp + dbExp ~ +200 > 180)
                 ("relExp>60_neg_prodExp>180",
                     new Vector3d(-Math.Pow(2, 100), 1.3, 0.7),
@@ -344,6 +353,12 @@ namespace geometry3Sharp.Tests
                 double err = Math.Abs(got - exact);
                 Assert.True(err <= 1e-14, $"{label}: got {got:R}, exact {exact:R}, err {err:E3} > 1e-14");
             }
+
+            // Pin exact prodExp > 180 boundary (prodExp = 181 returns 0.0; prodExp = 180 evaluates Atan2 != 0, killing prodExp > 170).
+            Assert.Equal(0.0, ExactWindingCache.boundary_edge_angle_x_extreme(
+                p, new Vector3d(-Math.Pow(2, 91), 1.3, 0.7), new Vector3d(-Math.Pow(2, 90), 1.1, 0.9)));
+            Assert.NotEqual(0.0, ExactWindingCache.boundary_edge_angle_x_extreme(
+                p, new Vector3d(-Math.Pow(2, 90), 1.3, 0.7), new Vector3d(-Math.Pow(2, 90), 1.1, 0.9)));
         }
 
         // ---- Math.Atan2 against an exact arctangent (the proof of A1 assumes at most 2 ulp of the result) ----

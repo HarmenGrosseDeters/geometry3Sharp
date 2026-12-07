@@ -275,7 +275,7 @@ and it falls back on the full sum, which is the reference.
 
 **Proof of A1 for the edges of an accepted node.** Let p be the query point, the node's points within r of its centre c, d
 the distance |c - p| (rounded down by 1e-15 relative), and u = a - p, v = b - p two points of the node, with la = |u|, lb = |v|.
-Accepted means r < d/4, the +x ray misses the cap of the ball by more than eps = 1e-9 (angle), d lies in [2^-97, 2^99] for the ordinary fast path below (widened to [2^-233, 2^233] by the rescaled-path proof BT-8 that follows),
+Accepted means r < d/4, the +x ray misses the cap of the ball by more than eps = 1e-9 (angle), the certificate requires d in [2^-233, 2^233] (edges with |a - p| outside [2^-100, 2^100] take the rescaled path, BT-8),
 and the yz part of c - p exceeds r by at least 1e-9 d (`fast_path_certificate`). The rounding of the yz part itself (the
 differences c - p and the square root, about 3u d) is absorbed in the 1e-9 d margin: the exact yz part exceeds r by at least 1e-9 d - 3u d.
 1. *Regime.* la, lb ∈ [0.75 d, 1.25 d], so the largest component of u and of v lies in [2^-100, 2^100]; the yz part of u and v

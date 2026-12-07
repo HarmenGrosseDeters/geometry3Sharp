@@ -254,12 +254,18 @@ class BoundaryTreeModels(unittest.TestCase):
             self.assertTrue(all(v.ok for _, v in audit.derive(bt8)))
             bounds.RESCALED_REL_EXP = 50
             self.assertFalse(all(v.ok for _, v in audit.derive(bt8)), 'relExp = 50 exceeds 7 u')
+            bounds.RESCALED_REL_EXP = 70
+            self.assertFalse(all(v.ok for _, v in audit.derive(bt8)), 'relExp = 70 drifts from C# anchor 60')
             bounds.RESCALED_REL_EXP = saved[0]
             bounds.RESCALED_PROD_EXP = 100
             self.assertFalse(all(v.ok for _, v in audit.derive(bt8)), 'prodExp = 100 cutoffs exceed 1e-17')
+            bounds.RESCALED_PROD_EXP = 170
+            self.assertFalse(all(v.ok for _, v in audit.derive(bt8)), 'prodExp = 170 drifts from C# anchor 180')
             bounds.RESCALED_PROD_EXP = saved[1]
             bounds.RESCALED_CERT_EXP = 200
             self.assertFalse(all(v.ok for _, v in audit.derive(bt8)), 'cert exp 200 misses squared_distance_range')
+            bounds.RESCALED_CERT_EXP = 240
+            self.assertFalse(all(v.ok for _, v in audit.derive(bt8)), 'cert exp 240 drifts from C# anchor 233')
         finally:
             bounds.RESCALED_REL_EXP, bounds.RESCALED_PROD_EXP, bounds.RESCALED_CERT_EXP = saved
 
@@ -272,6 +278,9 @@ class BoundaryTreeModels(unittest.TestCase):
             bounds._rescaled_edge = lambda p, a, b: (saved_fn(p, a, b)[0] + 2 * 3.141592653589793, saved_fn(p, a, b)[1])
             bad, _ = audit.concrete(bt8, 30)
             self.assertGreater(len(bad), 0, 'a 2 pi error on a certified rescaled edge is hidden')
+            bounds._rescaled_edge = lambda p, a, b: (saved_fn(p, a, b)[0], True)
+            bad, _ = audit.concrete(bt8, 30)
+            self.assertGreater(len(bad), 0, 'a certified rescaled edge leaving the rounded path is hidden')
         finally:
             bounds._rescaled_edge = saved_fn
 
