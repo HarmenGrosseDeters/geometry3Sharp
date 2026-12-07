@@ -13,6 +13,9 @@ using g3;
 // against its base, by a script that alternates the two processes)
 static class RoundingAB
 {
+    // the next double above a positive x, by its bits (Math.BitIncrement is not in net48)
+    static double NextUp(double x) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1);
+
     static DMesh3 Blob(Vector3d c, int edgeVertices)
     {
         DMesh3 m = new Sphere3Generator_NormalizedCube() { EdgeVertices = edgeVertices, Radius = 1 }.Generate().MakeDMesh();
@@ -39,7 +42,7 @@ static class RoundingAB
     {
         var a = new CappedCylinderGenerator { BaseRadius = 0.5f, TopRadius = 0.5f, Height = 1, Slices = slices }.Generate().MakeDMesh();
         double maxAbs = a.Vertices().Max(v => Math.Abs(v.x));
-        double step = 2 * (Math.BitIncrement(maxAbs) - maxAbs);
+        double step = 2 * (NextUp(maxAbs) - maxAbs);
         return new[] { a, ShiftX(a, x => step) };
     }
 
@@ -66,7 +69,7 @@ static class RoundingAB
             cases.Add(($"cylinder {n}, 2-ulp shift", c[0], c[1]));
         }
         DMesh3 blob = Blob(Vector3d.Zero, 48);
-        cases.Add(("blob 48, 2-ulp shift", blob, ShiftX(blob, x => 2 * (Math.BitIncrement(Math.Abs(x) + 1) - (Math.Abs(x) + 1)))));
+        cases.Add(("blob 48, 2-ulp shift", blob, ShiftX(blob, x => 2 * (NextUp(Math.Abs(x) + 1) - (Math.Abs(x) + 1)))));
         cases.Add(("two blobs 64 that cross", Blob(Vector3d.Zero, 64), Blob(new Vector3d(0.7, 0.1, 0.05), 64)));
         return cases;
     }
