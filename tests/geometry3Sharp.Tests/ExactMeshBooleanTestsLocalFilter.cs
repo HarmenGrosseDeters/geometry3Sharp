@@ -133,7 +133,9 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(constructionZeros > 50, $"{constructionZeros} zeros by the constructions");
             Assert.True(zeros > 100, $"{zeros} collinear triples");
-            Assert.True(decided > tested / 10, $"{decided} of {tested} decided by the local filter");
+            // (#1047: after merge_points refreshes stale approxErr from materialized exact points, the base float
+            // filter resolves distant triples directly; ~1,250 genuinely close-point predicates still reach L3)
+            Assert.True(decided > 500, $"{decided} of {tested} decided by the local filter");
         }
 
         [Fact]
@@ -298,7 +300,9 @@ namespace geometry3Sharp.Tests
                 gParallel.SerialOnThisThread = false;
             }
             var reused = new ExactMeshBoolean(a, b, Ops.Difference) { AllowOpenMeshes = true };
-            Assert.True(serial.Counts["l3_local_decided"] > 10000, $"{serial.Counts["l3_local_decided"]} decided by the local filter");
+            // (#1047: after merge_points refreshes stale approxErr from materialized exact points, ~7,100 genuinely
+            // close-point predicates still reach L3 on NearCopy(12, 1e-12), down from 29,379 before refresh)
+            Assert.True(serial.Counts["l3_local_decided"] > 3000, $"{serial.Counts["l3_local_decided"]} decided by the local filter");
             for (int run = 0; run < 2; ++run) {
                 Assert.True(reused.Compute());
                 Assert.Equal("", Invariance.Difference(serial.Result, reused.Result));
