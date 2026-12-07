@@ -649,15 +649,15 @@ Not reached, and why. The step-0 estimate for `CoverSubsegment` was -2.2 s on `p
 
 ## M2 cover certificate: per-vertex near lists (2026-12-07, #2220 PR 3)
 
-Paired before (`master` `a997abbc`) vs after, same container and protocol as the filters above (warm-up, samples of at least 40 ms, 5 rounds alternating master/branch and branch/master, median of the five round medians with their range). The output is bit-identical (pinned hashes of `ConstrainedDelaunayMesh2FilterTests`, and `FiltersOff_And_HashGrid_GiveTheSameResult` against the scans). Design and proof: [CDT_M2_COVER_CERTIFICATE.md](../../docs/design/CDT_M2_COVER_CERTIFICATE.md).
+Paired before (master with #2301, `a997abbc`) vs after, after the review fixes of #2306 (a per-source stamp for the duplicate check of the near lists, which was quadratic in a list; the machine was noisier than for the first measurement: `crossings` 1,000 / 2,000 / 4,000 were 1.12x / 1.16x / 1.28x then, `parcels` 400k 1.10x), same container and protocol as the filters above (warm-up, samples of at least 40 ms, 5 rounds alternating master/branch and branch/master, median of the five round medians with their range). The output is bit-identical (pinned hashes of `ConstrainedDelaunayMesh2FilterTests`, and `FiltersOff_And_HashGrid_GiveTheSameResult` against the scans). Design and proof: [CDT_M2_COVER_CERTIFICATE.md](../../docs/design/CDT_M2_COVER_CERTIFICATE.md).
 
 | Case | before ms (range) | after ms (range) | speedup | before MiB | after MiB |
 |---|---:|---:|---:|---:|---:|
-| `crossings` 1,000 | 140.0 (135.7-202.6) | 125.3 (114.8-150.3) | 1.12x | 62.3 | 63.0 |
-| `crossings` 2,000 | 753.4 (669.0-815.8) | 648.6 (502.5-691.6) | 1.16x | 258.4 | 261.3 |
-| `crossings` 4,000 | 3 587 (3 300-3 804) | 2 794 (2 636-3 161) | 1.28x | 1 046.4 | 1 058.1 |
-| `parcels` 9,941 | 19.0 (18.2-27.8) | 17.7 (16.7-24.8) | 1.07x | 8.7 | 9.3 |
-| `parcels` 400,513 | 1 152 (1 041-1 268) | 1 045 (971-1 160) | 1.10x | 350.6 | 369.7 |
-| `coastline` 10k (no cover) | 10.6 (10.0-11.2) | 9.9 (9.7-14.0) | 1.07x (noise) | 4.3 | 4.3 |
+| `crossings` 1,000 | 158.6 (135.5-230.9) | 147.6 (117.3-199.8) | 1.08x | 62.3 | 63.1 |
+| `crossings` 2,000 | 790.7 (693.4-915.6) | 718.4 (596.9-758.2) | 1.10x | 258.4 | 261.3 |
+| `crossings` 4,000 (7 rounds) | 4 038 (3 460-4 275) | 2 955 (2 739-3 628) | 1.37x | 1 046.4 | 1 058.1 |
+| `parcels` 9,941 | 27.7 (17.9-31.6) | 18.8 (16.6-21.6) | 1.48x | 8.7 | 9.4 |
+| `parcels` 400,513 (7 rounds) | 1 210 (1 104-1 581) | 1 103 (992-1 291) | 1.10x | 350.6 | 372.7 |
+| `coastline` 10k (no cover) | 14.8 (10.0-16.0) | 10.5 (10.3-13.9) | 1.41x (noise: no cover calls) | 4.3 | 4.3 |
 
 Why the gain is below the 29-40 % bound of the design note. The skip removes the scans of a subsegment, but the near lists are built once per vertex with the same grid query and star walk the scans did at each end: a vertex has 1.9 subsegments with a cover call on both inputs (`crossings` 600: 21,776 calls, 11,338 lists; `parcels` 30: 1,861 calls, 962 lists), not the 4 assumed, so the grid and star work halves, not vanishes. The per-call loop over the two lists costs about what the scans' candidates did on `parcels` (7.5 sources per vertex, 15 per call against 11.5 candidates per call) and little on `crossings` (1.9 per vertex against 20-27 candidates). Hence 12-28 % on `crossings` (the cover phase there is 29-31 %) and 7-10 % on `parcels` (its `BuildGrid`, about 100 ms at 400k, and the per-call loop remain). The memory rises by the per-vertex offsets and the pool (+0.7 to +19 MiB).

@@ -194,6 +194,51 @@ namespace geometry3Sharp.Tests
             return input;
         }
 
+        /// <summary>
+        /// Magnitude 4 (a power of two): tol = 2^-39, the cover tube 2^-38. A long source B (marker 1) at y = 1 and a parallel source C (marker 2)
+        /// whose ends lie at distance tube + <paramref name="ulps"/> * 2^-52 from it, inside the span of B: with 0 exactly at SegDist2 == tube^2 (dyadic, exact), where `&lt;=` takes B
+        /// and `&lt;` does not.
+        /// </summary>
+        public static ConstrainedMesh2Input CoverPow2(int ulps)
+        {
+            var input = new ConstrainedMesh2Input();
+            input.Points.Add(new Vector2d(0, 0)); input.Points.Add(new Vector2d(4, 0)); input.Points.Add(new Vector2d(4, 4)); input.Points.Add(new Vector2d(0, 4));
+            input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, false, 9));
+            double d = Math.Pow(2, -38) + ulps * Math.Pow(2, -52);
+            input.Points.Add(new Vector2d(0.5, 1)); input.Points.Add(new Vector2d(3.5, 1));
+            input.Points.Add(new Vector2d(1, 1 + d)); input.Points.Add(new Vector2d(3, 1 + d));
+            input.Segments.Add(new Mesh2Segment(4, 5, 1));
+            input.Segments.Add(new Mesh2Segment(6, 7, 2));
+            return input;
+        }
+
+        /// <summary>
+        /// A source B (marker 1) just below a border between two rows of the cover grid and a parallel source C (marker 2) just above it, both
+        /// of its ends 1.4 tolerances from B: B is only in the row below, the ends of C are in the row above and reach B only through the
+        /// neighbour row. (<paramref name="border"/> is the border y found by a first run with the same sources at other y; NaN: a placeholder.)
+        /// </summary>
+        public static ConstrainedMesh2Input CoverStraddle(double border)
+        {
+            var input = Square(0, 11);
+            double yb = double.IsNaN(border) ? 0.9 : border - 0.4 * Tol, yc = double.IsNaN(border) ? 1.0 : border + 1.0 * Tol;
+            int a = input.Points.Count;
+            input.Points.Add(new Vector2d(0.2, yb)); input.Points.Add(new Vector2d(1.5, yb));
+            input.Points.Add(new Vector2d(0.5, yc)); input.Points.Add(new Vector2d(1.2, yc));
+            input.Segments.Add(new Mesh2Segment(a, a + 1, 1));
+            input.Segments.Add(new Mesh2Segment(a + 2, a + 3, 2));
+            return input;
+        }
+
+        /// <summary> points (i, 0) for i = 0..n, an apex, and the nested collinear segments (0, i) with marker i: the near list of the vertex 0 holds n sources </summary>
+        public static ConstrainedMesh2Input NestedCollinear(int n)
+        {
+            var input = new ConstrainedMesh2Input();
+            for (int i = 0; i <= n; ++i) input.Points.Add(new Vector2d(i, 0));
+            input.Points.Add(new Vector2d(n / 2.0, 1));
+            for (int i = 1; i <= n; ++i) input.Segments.Add(new Mesh2Segment(0, i, i));
+            return input;
+        }
+
         /// <summary> the inputs of <c>Meshing2Benchmark perf --m2</c> (kinds "crossings" and "parcels"; the same generators, here for hashes) </summary>
         public static ConstrainedMesh2Input Perf(string kind, int n)
         {
@@ -291,6 +336,8 @@ namespace geometry3Sharp.Tests
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("parcels12", Parcels(12));
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("parcels30", Parcels(30));
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("cover-lockOnly", CoverLockOnly());
+            foreach (int u in new[] { -1, 0, 1 }) yield return new KeyValuePair<string, ConstrainedMesh2Input>("cover-pow2-" + (u < 0 ? "m1" : u == 0 ? "0" : "p1"), CoverPow2(u));
+            yield return new KeyValuePair<string, ConstrainedMesh2Input>("cover-nested40", NestedCollinear(40));
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("crossings300", Crossings(300, false));
             yield return new KeyValuePair<string, ConstrainedMesh2Input>("crossings600lock", Crossings(600, true));
         }

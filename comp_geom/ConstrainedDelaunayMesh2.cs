@@ -1949,7 +1949,7 @@ namespace g3
             // test at v. Kept per vertex (computed once, a vertex has several subsegments). A source adds to a subsegment u-w only when it
             // passes both tests at u and at w, and only a candidate of u or of w is looked at: when no source of the two lists passes both
             // tests (and would add a marker or the lock), the scans add nothing and are skipped. Otherwise they run as before.
-            int[] nearOff, nearLen, nearPool;
+            int[] nearOff, nearLen, nearPool, nearStamp;   // (nearStamp[s] == v + 1: s is in the list of v being built)
             int nearPoolLen;
             /// <summary> for tests: scan always (the certificate off), or let the certificate always fail (the scans run after it); counters of the certificate </summary>
             internal bool NoCoverCertificate, ForceCoverFallback;
@@ -1963,6 +1963,7 @@ namespace g3
                     int vc = k.VertexCount;
                     nearOff = new int[vc]; nearLen = new int[vc];
                     for (int i = 0; i < vc; ++i) nearOff[i] = -1;
+                    nearStamp = new int[sax.Length];
                     nearPool = new int[1024];
                     nearPoolLen = 0;
                 }
@@ -1987,27 +1988,64 @@ namespace g3
                 for (long cx = x0; cx <= x1; ++cx)
                     for (long cy = y0; cy <= y1; ++cy) {
                         if (!TryCell(cx, cy, out int at, out int end)) continue;
-                        for (int q = at; q < end; ++q) AddNear(first, cellSources[q], vx, vy, tube2, perpFactor);
+                        for (int q = at; q < end; ++q) AddNear(v, cellSources[q], vx, vy, tube2, perpFactor);
                     }
                 // (and the constraints of the triangles at v, as CoverSubsegment does at both its ends)
                 foreach (int e0 in k.Star(v)) {
                     int c0 = k.Seg[e0];
                     if (c0 >= 0) {
                         var cs = k.Sources[c0];
-                        for (int si = 0; si < cs.Count; ++si) AddNear(first, cs[si], vx, vy, tube2, perpFactor);
+                        for (int si = 0; si < cs.Count; ++si) AddNear(v, cs[si], vx, vy, tube2, perpFactor);
                     }
                     int c1 = k.Seg[Next(e0)];
                     if (c1 >= 0) {
                         var cs = k.Sources[c1];
-                        for (int si = 0; si < cs.Count; ++si) AddNear(first, cs[si], vx, vy, tube2, perpFactor);
+                        for (int si = 0; si < cs.Count; ++si) AddNear(v, cs[si], vx, vy, tube2, perpFactor);
                     }
                 }
                 nearOff[v] = first; nearLen[v] = nearPoolLen - first;
                 WorkNearEntries += nearLen[v];
             }
 
+            /// <summary> for tests: the near list of a vertex (builds it if needed), and the same by a scan of every source; the grid cell size and origin (original units) </summary>
+            internal int[] NearListForTests(int v)
+            {
+                var (ux, uy, tube, tube2, perpFactor) = CoverScalars(v);
+                if (nearOff == null) { int vc = k.VertexCount; nearOff = new int[vc]; nearLen = new int[vc]; for (int i = 0; i < vc; ++i) nearOff[i] = -1; nearPool = new int[1024]; nearStamp = new int[sax.Length]; }
+                if (nearOff[v] < 0) BuildNear(v, ux, uy, tube, tube2, perpFactor);
+                var r = new int[nearLen[v]];
+                Array.Copy(nearPool, nearOff[v], r, 0, r.Length);
+                return r;
+            }
+
+            internal int[] NearListByScanForTests(int v)
+            {
+                var (ux, uy, tube, tube2, perpFactor) = CoverScalars(v);
+                var r = new List<int>();
+                for (int s = 0; s < sax.Length; ++s) {
+                    if (double.IsNaN(sax[s])) continue;
+                    double qx = ux - sax[s], qy = uy - say[s], c = qx * sdy[s] - qy * sdx[s];
+                    if (c * c > perpFactor * sl2[s]) continue;
+                    if (SegDist2(qx, qy, sdx[s], sdy[s], sl2[s]) <= tube2) r.Add(s);
+                }
+                return r.ToArray();
+            }
+
+            (double ux, double uy, double tube, double tube2, double perpFactor) CoverScalars(int v)
+            {
+                double tube = 2 * scaledTolerance;
+                if (!gridBuilt) BuildGrid();
+                return (Scaled(k.X[v] - gridX), Scaled(k.Y[v] - gridY), tube, tube * tube, 4.0 * tube * tube);
+            }
+
+            internal int KernelVertexCountForTests => k.VertexCount;
+            internal int KernelInfiniteForTests => k.Infinite;
+            /// <summary> the y of the border between the grid rows k - 1 and k, in the units of the input </summary>
+            internal double GridBorderYForTests(long row) => gridY + ExactPoint3.ScaleB(row * gridCellY, -shift);
+            internal long GridRowOfForTests(double y) => (long)Math.Floor(Scaled(y - gridY) / gridCellY);
+
             /// <summary> s passes the perpendicular filter and the distance test of ConsiderCoverSource at the point (vx, vy) (the same expressions) </summary>
-            void AddNear(int first, int s, double vx, double vy, double tube2, double perpFactor)
+            void AddNear(int v, int s, double vx, double vy, double tube2, double perpFactor)
             {
                 double ax = sax[s];
                 if (double.IsNaN(ax)) return;   // a hull source
@@ -2016,8 +2054,12 @@ namespace g3
                 double c = qx * dy - qy * dx;
                 if (c * c > perpFactor * l2) return;
                 if (SegDist2(qx, qy, dx, dy, l2) > tube2) return;
-                for (int i = first; i < nearPoolLen; ++i) if (nearPool[i] == s) return;
-                if (nearPoolLen == nearPool.Length) Array.Resize(ref nearPool, 2 * nearPool.Length);
+                if (nearStamp[s] == v + 1) return;   // (once per list: a stamp, no scan of the list built so far, which was quadratic in the list)
+                nearStamp[s] = v + 1;
+                if (nearPoolLen == nearPool.Length) {
+                    if (nearPool.Length >= 0x3FFFFFC7) throw new InvalidOperationException("ConstrainedDelaunayMesh2: the near lists of the cover test are too long");
+                    Array.Resize(ref nearPool, 2 * nearPool.Length);
+                }
                 nearPool[nearPoolLen++] = s;
             }
 

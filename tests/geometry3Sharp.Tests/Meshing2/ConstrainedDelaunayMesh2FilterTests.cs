@@ -68,6 +68,10 @@ namespace geometry3Sharp.Tests
             { "parcels12", 0x2929D0F6A40681A2UL },
             { "parcels30", 0x60B3A0308ABED752UL },
             { "cover-lockOnly", 0xF61F7B453E06FF3BUL },
+            { "cover-pow2-m1", 0xBF70DE8C02C5CA65UL },
+            { "cover-pow2-0", 0x1460F726AEEDA0A5UL },
+            { "cover-pow2-p1", 0x47066FBEA1BCD59DUL },
+            { "cover-nested40", 0xC04916E536FE17F3UL },
             { "crossings300", 0xC26659BE029293B7UL },
             { "crossings600lock", 0x821BC31C6F8CF3D6UL }
         };
@@ -324,6 +328,85 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Triangulation2Status.Success, res.Status);
             Assert.Equal(pin, FilterCases.Hash(res));
             Assert.True(b.WorkCoverSkipped > 0);
+        }
+
+        static void AssertNearListsEqualAScan(ConstrainedDelaunayMesh2.Builder b, string what)
+        {
+            int checkedVertices = 0, nonEmpty = 0;
+            for (int v = 0; v < b.KernelVertexCountForTests; ++v) {
+                if (v == b.KernelInfiniteForTests) continue;
+                var list = b.NearListForTests(v).OrderBy(x => x).ToArray();
+                var scan = b.NearListByScanForTests(v);
+                Assert.True(list.SequenceEqual(scan), $"{what}: vertex {v}: list [{string.Join(",", list)}], scan [{string.Join(",", scan)}]");
+                ++checkedVertices; if (list.Length > 0) ++nonEmpty;
+            }
+            Assert.True(checkedVertices > 4 && nonEmpty > 0, what);
+        }
+
+        [Theory]
+        [InlineData("cover")]
+        [InlineData("cover-filler")]
+        [InlineData("cover-lockOnly")]
+        [InlineData("cover-pow2-0")]
+        [InlineData("cover-nested40")]
+        [InlineData("crossings300")]
+        [InlineData("parcels12")]
+        public void NearLists_AreEveryVertexsSourcesWithinTheTube_AsAScanOfAllSourcesFinds(string name)
+        {
+            // the grid reaches every source within the tube of a vertex (so the star walk of the lists is a second chance only)
+            var b = Builder(Case(name));
+            Assert.Equal(Triangulation2Status.Success, b.Run().Status);
+            AssertNearListsEqualAScan(b, name);
+        }
+
+        [Fact]
+        public void NearLists_AVertexAcrossARowBorderFromASource_ReachesItThroughTheNeighbourRow()
+        {
+            // first run: where the border of the grid rows lies; second: B just below it, the ends of C just above (1.4 tolerances from B)
+            var probe = Builder(FilterCases.CoverStraddle(double.NaN));
+            probe.Run();
+            long row = probe.GridRowOfForTests(1.0) + 1;   // (the row above the one of y = 1, whose border is just above y = 1)
+            double border = probe.GridBorderYForTests(row);
+            Assert.InRange(border, 0.2, 1.65);
+            var input = FilterCases.CoverStraddle(border);
+            var b = Builder(input);
+            Assert.Equal(Triangulation2Status.Success, b.Run().Status);
+            Assert.Equal(border, b.GridBorderYForTests(row));   // (the grid did not move with the sources)
+            Assert.NotEqual(b.GridRowOfForTests(border - 0.4 * FilterCases.Tol), b.GridRowOfForTests(border + 1.0 * FilterCases.Tol));
+            AssertNearListsEqualAScan(b, "straddle");
+            // output as master's (the hash of the same input on master c6abb1b4 + #2280, border 1.3880441875771343) and as the scans'
+            var res = Builder(input).Run();
+            if (border == 1.3880441875771343) Assert.Equal(0x3C643E63C5FF1B27UL, FilterCases.Hash(res));
+            var off = Builder(input);
+            off.NoCoverCertificate = true;
+            Assert.Equal(FilterCases.Hash(res), FilterCases.Hash(off.Run()));
+            // C takes the marker of B (a cover hit through the neighbour row)
+            Assert.Contains(res.Mesh.Subsegments, s => s.Markers.Contains(1) && s.Markers.Contains(2));
+        }
+
+        [Fact]
+        public void NearLists_DuplicateChecksAreConstantPerCandidate_ManySourcesThroughOneVertex()
+        {
+            // n nested collinear sources through vertex 0: the list of the vertex is n long, and the certificate is not slower than the scans
+            // (a scan of the list built so far per candidate made the build quadratic: 360 ms against 110 ms at n = 1,000)
+            const int n = 1000;
+            double Time(bool certificate)
+            {
+                double best = double.MaxValue;
+                for (int rep = 0; rep < 3; ++rep) {
+                    var b = Builder(FilterCases.NestedCollinear(n));
+                    b.NoCoverCertificate = !certificate;
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    Assert.Equal(Triangulation2Status.Success, b.Run().Status);
+                    best = Math.Min(best, sw.Elapsed.TotalMilliseconds);
+                }
+                return best;
+            }
+            var probe = Builder(FilterCases.NestedCollinear(n));
+            probe.Run();
+            Assert.True(probe.WorkNearEntries >= n, "the list of the vertex 0 holds the nested sources: " + probe.WorkNearEntries);
+            double on = Time(true), off = Time(false);
+            Assert.True(on <= 1.6 * off + 40, $"certificate {on:F0} ms, scans {off:F0} ms");
         }
 
         public static IEnumerable<object[]> Similarities() => Similarity.All2D().Select(s => new object[] { s.Name });
