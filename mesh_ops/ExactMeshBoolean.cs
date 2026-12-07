@@ -1287,7 +1287,7 @@ namespace g3
                 return cancelled();
             Counts["removed_vertices"] = RemovedVertices;
             Counts["probe_s2_flips"] = probeS2Flips; Counts["probe_s2_global_flips"] = probeS2GlobalFlips;
-            Counts["probe_s2_global"] = ExactPlanarSimplify.S2Global ? 1 : 0;
+            Counts["probe_s2_global"] = ExactPlanarSimplify.S2Global ? 1 : 0; Counts["probe_s2_cavity"] = ExactPlanarSimplify.S2Cavity ? 1 : 0;
             if (SafeRounding) {
                 Index3i[] beforeTris = null;
                 TriangleProvenance[] beforeProv = null;

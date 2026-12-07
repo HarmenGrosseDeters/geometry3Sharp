@@ -479,7 +479,7 @@ namespace g3
                 return;
             candidates.Sort(arr.ComparePoints);
 
-            if (Parallel && S2Global == false && candidates.Count >= ParallelFrom && try_run_parallel(candidates))
+            if (Parallel && S2Global == false && S2Cavity == false && candidates.Count >= ParallelFrom && try_run_parallel(candidates))
                 return;
             run_serial(np, candidates);
         }
@@ -503,6 +503,13 @@ namespace g3
                         if (queued.Add(ExactMeshArrangement.EdgeKey(a, b)))
                             flipQueue.Add(directed(a, b));
                     }
+            if (S2Cavity) {
+                // PROBE (S2 design note, variant V2): first the cavity alone (flips only between two new triangles: the
+                // constrained Delaunay triangulation of the cavity, whatever the ear clips gave), then master's local pass
+                int before = Flips;
+                delaunay(new List<long>(flipQueue), first);
+                GlobalFlips += Flips - before;
+            }
             delaunay(flipQueue);
             if (S2Global) {
                 // PROBE (S2 design note, measurement only): one global Lawson pass over every edge inside the regions, so the
@@ -526,7 +533,8 @@ namespace g3
                 GlobalFlips += Flips - before;
             }
         }
-        internal static readonly bool S2Global = System.Environment.GetEnvironmentVariable("G3_S2_GLOBAL") != "0";
+        internal static readonly bool S2Global = System.Environment.GetEnvironmentVariable("G3_S2_GLOBAL") == "1";
+        internal static readonly bool S2Cavity = System.Environment.GetEnvironmentVariable("G3_S2_CAVITY") != "0";
         internal int GlobalFlips;
 
         // Partition active planar regions into edge-connected same-group patches, union patches coupled by any crease
@@ -1706,7 +1714,7 @@ namespace g3
         // new triangles are checked exactly (strictly convex quad). The queue holds directed edges (directed());
         // pending, their EdgeKeys.
         [MethodImpl(JitHints.Optimize)]
-        void delaunay(List<long> queue)
+        void delaunay(List<long> queue, int minTri = 0)
         {
             var pending = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (long d in queue)
@@ -1726,7 +1734,7 @@ namespace g3
                     if (f.a == y || f.b == y || f.c == y)
                         two.Add(t);
                 }
-                if (two.Count != 2 || group_of(two[0]) != group_of(two[1]))
+                if (two.Count != 2 || group_of(two[0]) != group_of(two[1]) || two[0] < minTri || two[1] < minTri)
                     continue;
                 int g = group_of(two[0]);
                 // t1 = (x, y, p), t2 = (y, x, q)
