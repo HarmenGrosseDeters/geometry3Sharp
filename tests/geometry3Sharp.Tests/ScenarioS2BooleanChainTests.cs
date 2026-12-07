@@ -107,6 +107,16 @@ namespace geometry3Sharp.Tests
             return results;
         }
 
+        // a run whose parallel loops hand every item to the pool one at a time (the test knob gParallel.ChunkForTestsOnThisThread = 1, #1928):
+        // a loop of the chain then runs on several threads however few items it has (the default chunks of a short loop let the calling
+        // thread take all of them; measured on 4 cores, the helpers ran about half of the loop items of the 29-step chain anyway)
+        static T ForcedParallel<T>(Func<T> f)
+        {
+            int before = gParallel.ChunkForTestsOnThisThread;
+            gParallel.ChunkForTestsOnThisThread = 1;
+            try { return f(); } finally { gParallel.ChunkForTestsOnThisThread = before; }
+        }
+
         static void AssertFinalVolume(Similarity s, DMesh3 last, double tolerance)
         {
             double v = Invariance.Volume(last) / (s.Scale * s.Scale * s.Scale);
@@ -188,7 +198,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ExactChain_RepeatedRun_And_SerialEqualsParallel_EveryStep()
         {
-            List<DMesh3> a = Shared(Similarity.Identity, Mode.Exact).Take(HeadSteps).ToList(), b = Run(Similarity.Identity, Mode.Exact, HeadSteps);
+            List<DMesh3> a = Shared(Similarity.Identity, Mode.Exact).Take(HeadSteps).ToList(), b = ForcedParallel(() => Run(Similarity.Identity, Mode.Exact, HeadSteps));
             List<DMesh3> serial = ScenarioParts.Serial(() => Run(Similarity.Identity, Mode.Exact, HeadSteps));
             for (int k = 0; k < a.Count; ++k) {
                 Assert.True(Invariance.Difference(a[k], b[k]) == "", $"repeated: step {k + 1}: {Invariance.Difference(a[k], b[k])}");
@@ -201,7 +211,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PipelineChain_RepeatedRun_And_SerialEqualsParallel_EveryStep()
         {
-            List<DMesh3> a = Shared(Similarity.Identity, Mode.Pipeline).Take(HeadSteps).ToList(), b = Run(Similarity.Identity, Mode.Pipeline, HeadSteps);
+            List<DMesh3> a = Shared(Similarity.Identity, Mode.Pipeline).Take(HeadSteps).ToList(), b = ForcedParallel(() => Run(Similarity.Identity, Mode.Pipeline, HeadSteps));
             List<DMesh3> serial = ScenarioParts.Serial(() => Run(Similarity.Identity, Mode.Pipeline, HeadSteps));
             for (int k = 0; k < a.Count; ++k) {
                 Assert.True(Invariance.Difference(a[k], b[k]) == "", $"repeated: step {k + 1}: {Invariance.Difference(a[k], b[k])}");
