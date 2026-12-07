@@ -6,15 +6,15 @@ from check_pilot_obligations import check_expr, main, report, source_contract
 SOURCE = 'mesh_ops/ExactMeshArrangement.cs'
 ANCHORS = [
     ('if (EnableEarlyPieceBudgetCheck && MaxPieces > 0', 'int before = PointCount;',
-     '8a21762bcb08a85004ae6bc5beb2f22ddc70cc61996d2fd04ad8adb778ad453d'),
-    ('long endpoint_budget_lower_bound()', 'int[] touched_points(InputTriangle t)',
-     '357a198f3c9cc97bcff81e548901fc764e3de38341f6615babceaf0495369b32'),
+     '856856e7b7f083f550e833420fd3696df2fb94cb69c7e8cff94e6c6cd7a2445b'),
+    ('bool is_ghost_segment(Segment s)', 'int[] touched_points(InputTriangle t)',
+     '43fd1c6716acd0cdca31d771607ce53122c3e72a9340ee8e474c675bbb095ec1'),
     ('int[] touched_points(InputTriangle t)', 'int predicted_pieces(int ti)',
      'f8db47c2a83bd6da6f21c1e65ca8f2d6642881eea730a38b1d7990cfb781c6e4'),
     ('int predicted_pieces(int ti)', 'void build_points()',
      '445f53f6220b65efe32cc42b50be54b02869e2b4aaabd24a27fcf7053ac56462'),
     ('void prepare_triangle(int ti, PrepareScratch scratch)', 'void triangulate(int ti',
-     '8c23b19abf5f7075655e69665baa7bc2695ff45822a9f2d2b80711ff887e172e'),
+     '1f3d7ffa00284d6b2666c57b471cc4089c8e2b88fd1db47b45942b98b0ceb299'),
     ('void intersect(int ti, int ui)', '// Devillers and Guigue (2002), the proper case',
      '7bf4bc8a880da6f0a83693b1e9f60866fd69b36a51f216a76e04b552b828c3c3'),
     ('bool clip_into(InputTriangle t, int p, int q, int line)', '// r (on the line p-q)',
@@ -78,6 +78,19 @@ def run(timeout_ms=8000):
     dropped = z3.Int('dropped_candidates')
     weighted = 1 + known_edge + 2*known_inner
     classified = [0 <= known_edge, known_edge <= edge, 0 <= known_inner, known_inner <= inner]
+    # RegionClipping (#1775): segments partition into real_segments and ghost_segments via is_ghost_segment.
+    # Known points after excluding ghosts (known_rc) are unconditionally retained; ghost endpoints may be dropped.
+    real_segs, ghost_segs = z3.Ints('real_segments ghost_segments')
+    known_rc, dropped_ghost = z3.Ints('known_non_ghost dropped_ghost_endpoints')
+    extra_ghost_drop, extra_corner_drop = z3.Ints('extra_ghost_drop extra_corner_drop')
+    rc_partition = [
+        inner >= 0, edge >= 0, limit > 0,
+        point_refs >= 0, real_segs >= 0, ghost_segs >= 0,
+        segment_refs == real_segs + ghost_segs,
+        known_rc >= 0, known_rc <= inner + edge,
+        known_rc <= point_refs + 2 * real_segs,
+        dropped_ghost >= 0, dropped_ghost <= 2 * ghost_segs,
+    ]
     checks = [
         ('a_known_vertex_subset_can_exceed_the_exact_piece_count', points, lower > pieces, 'unsat'),
         ('counting_candidates_discarded_during_preparation_can_refuse_a_valid_budget',
@@ -103,6 +116,20 @@ def run(timeout_ms=8000):
         ('doubled_raw_references_can_hide_a_weighted_certificate',
          classified + [known_edge + known_inner <= raw, limit > 0, 1 + 2*raw <= limit],
          weighted > limit, 'unsat'),
+        ('ghost_excluded_lower_bound_can_exceed_exact_pieces',
+         rc_partition, 1 + known_rc > pieces, 'unsat'),
+        ('counting_ghost_endpoints_can_refuse_a_valid_budget',
+         rc_partition + [ghost_segs > 0, dropped_ghost > 0, pieces <= limit],
+         1 + known_rc + dropped_ghost > limit, 'sat'),
+        ('raw_reference_filter_including_ghosts_can_skip_certifying_rc_scan',
+         rc_partition + [1 + point_refs + 2 * segment_refs <= limit],
+         1 + known_rc > limit, 'unsat'),
+        ('treating_extra_segments_as_ghosts_stays_sound',
+         rc_partition + [extra_ghost_drop >= 0, extra_ghost_drop <= known_rc],
+         1 + (known_rc - extra_ghost_drop) > pieces, 'unsat'),
+        ('canonical_corner_removal_beyond_raw_corners_stays_sound',
+         rc_partition + [extra_corner_drop >= 0, extra_corner_drop <= known_rc],
+         1 + (known_rc - extra_corner_drop) > pieces, 'unsat'),
     ]
     return report([check_expr(*row, timeout_ms, 'QF_LIA') for row in checks] + geometry_obligations(timeout_ms))
 

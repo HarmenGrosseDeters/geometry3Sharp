@@ -27,6 +27,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [CHEAPER_CONSTRUCTIONS.md](CHEAPER_CONSTRUCTIONS.md) / [`cheaper_constructions.spec`](cheaper_constructions.spec) | Cheaper exact constructions, pair tests, and predicate spec in the arrangement |
 | [PAIR_SEARCH.md](PAIR_SEARCH.md) | Candidate triangle pair search in the exact arrangement |
 | [COPLANAR_PROPAGATION.md](COPLANAR_PROPAGATION.md) | Coplanar stacks and front winding numbers propagated in one walk per source triangle (design, #1630) |
+| [PLANAR_SIMPLIFY_REGIONS.md](PLANAR_SIMPLIFY_REGIONS.md) | Planar simplify per region instead of per point (lever S2): region CDT against cavity-at-once, quality theory, exactness, determinism, hosted measurements and pinned tests (design, no code) |
 | [COPLANAR_FAN_DIAGNOSIS.md](COPLANAR_FAN_DIAGNOSIS.md) | Coplanar fan overlays (#1630): re-measurement, per-stage counts, upper bound and options (build the stack walk first) |
 | [COPLANAR_REGION_CLIPPING.md](COPLANAR_REGION_CLIPPING.md) | Option E' of #1630: clip coplanar fans only against region boundaries (O(n) pieces, changes the cluster triangulation); profile, upper bounds, obligations, staged plan, owner decision |
 | [TRI3TRI3_DOUBLE_WORD.md](TRI3TRI3_DOUBLE_WORD.md) | Certified double-word arithmetic: correctly rounded end points of a triangle crossing (derived error bounds, certificate, fallback) |
@@ -101,6 +102,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [QUADTREE2D_SPEC.md](QUADTREE2D_SPEC.md) | Clean-room behavioral specification for `LooseQuadtree2d` & typed adapters |
 | [MESHING2D_SPEC.md](MESHING2D_SPEC.md) | Clean-room behavioral specification for 2D meshing |
 | [MESHING2D_PLAN.md](MESHING2D_PLAN.md) | 2D meshing staged implementation plan and handover |
+| [CDT_M2_COVER_CERTIFICATE.md](CDT_M2_COVER_CERTIFICATE.md) | Cover certificate of `ConstrainedDelaunayMesh2` (#2220 PR 3): per-vertex near lists, the rule that skips `CoverSubsegment`, proof of equivalence |
 | [MESHING2D_CATALOGUE.md](MESHING2D_CATALOGUE.md) | **Test-coupled:** 2D meshing failure catalogue |
 | [Q3_MAX_ANGLE.md](Q3_MAX_ANGLE.md) | `QualityMesh2.MaxAngle`: contract, exact predicate and its error bounds, joint area floor |
 | [MESHING2D_GOLDEN_FORMAT.md](MESHING2D_GOLDEN_FORMAT.md) | **Test-coupled:** 2D meshing golden-master format specification |

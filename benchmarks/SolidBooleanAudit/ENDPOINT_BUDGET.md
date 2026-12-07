@@ -6,7 +6,7 @@ The [input preparation and verification recipe](WEIGHTED_ENDPOINT_TRIAL.md#repro
 
 The `endpoint-budget` mode compares the public `ExactMeshBoolean.Compute` with `EnableEarlyPieceBudgetCheck` off and on. It warms both modes, alternates their run order, and measures complete calls, including input validation and output construction when they occur. File loading, hashing, and result checks are outside the timer. Each refused call must agree with the baseline status and, when certified early, expose a lower bound above the budget and at most the exact baseline prediction. Each accepted call must produce the same indexed mesh.
 
-The early check runs only while `RegionClipping` is off, and the audit leaves `RegionClipping` at its default, which is now on (the numbers in this file and the studies below were measured when the default was off). With the current default the `on` mode takes the exact-prediction path like the `off` mode, so the early-refusal measurements need `RegionClipping = false` to reproduce; the audit code is unchanged.
+The early check runs both while `RegionClipping` is off and under default `RegionClipping = true` (since `#1775`, excluding flat-edge ghost segments of embedded regions via the shared `is_ghost_segment` predicate). The historical tables in `## Results` and `## Documented tail cases` below were measured before `#1744` made `RegionClipping` the default; the default-`RegionClipping` paired measurements appear in `## RegionClipping (default) measurements (#1775)`.
 
 The budget argument accepts a number, `tight` (half the exact prediction), `near` (one below the exact prediction), or `exact`. The three derived modes use a separate reference call to get that prediction before timing. Caps derived from the prediction are stress controls. They do not describe the budget distribution of a production workload.
 
@@ -52,6 +52,39 @@ The .NET 10 Release runs used two logical processors and base `43ad3470c`. Times
 All nine additional cases certified early refusal at the deliberately tight cap. The three near-limit cases completed the exact prediction and agreed on refusal. All successful pairs returned identical indexed meshes and passed the output cleanliness check. The disabled-budget control follows the same path in both modes and shows how much timing can vary. The tight 70-cube case avoided crossing preparation and allocated a median 548 MB with the guard, down from 1,029 MB. The accepted 35-cube case allocated about 3,500 MB in both modes.
 
 The measurable savings depend on how much work remains after the first merge and whether known endpoints can prove the requested cap is already exceeded. The near-limit and small cases give less opportunity to save time. The option defaults to off. [All 54 paired rows](results/endpoint-budget-2026-11-27.jsonl)
+
+## RegionClipping (default) measurements (#1775)
+
+Paired end-to-end `SolidBooleanAudit endpoint-budget` measurements under default `RegionClipping = true` and `ArrangementLinearCoplanarPairs = true` (`DOTNET_PROCESSOR_COUNT=2`, `DOTNET_TieredPGO=0`, .NET 10.0 Release, median of 3 order-balanced pairs, base `66a9f14f2` + `#1775`). Allocation columns (`Off MiB` / `On MiB`) report process-wide cumulative allocations across all threads (`GC.GetTotalAllocatedBytes(true)`).
+
+```sh
+dotnet build benchmarks/SolidBooleanAudit -c Release
+DOTNET_PROCESSOR_COUNT=2 DOTNET_TieredPGO=0 dotnet benchmarks/SolidBooleanAudit/bin/Release/net10.0/SolidBooleanAudit.dll endpoint-budget cubes35 Union 80000 3 35
+DOTNET_PROCESSOR_COUNT=2 DOTNET_TieredPGO=0 dotnet benchmarks/SolidBooleanAudit/bin/Release/net10.0/SolidBooleanAudit.dll endpoint-budget cubes50 Union 160000 3 50
+DOTNET_PROCESSOR_COUNT=2 DOTNET_TieredPGO=0 dotnet benchmarks/SolidBooleanAudit/bin/Release/net10.0/SolidBooleanAudit.dll endpoint-budget cubes70 Union 300000 3 70
+DOTNET_PROCESSOR_COUNT=2 DOTNET_TieredPGO=0 dotnet benchmarks/SolidBooleanAudit/bin/Release/net10.0/SolidBooleanAudit.dll endpoint-budget cubes20 Union 112800 3 20
+DOTNET_PROCESSOR_COUNT=2 DOTNET_TieredPGO=0 dotnet benchmarks/SolidBooleanAudit/bin/Release/net10.0/SolidBooleanAudit.dll endpoint-budget cubes35 Union 567000 3 35
+```
+
+| Case and cap | Status | Exact pieces | Early certificate (`L_rc`) | Off ms | On ms | Speedup | Off MiB | On MiB | `merge.endpoint_budget` ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `cubes35`, `80,000` | `BudgetExceeded` | `566,860` | `80,007` | `1,048.2` | `243.4` | **`4.31×`** | `191.4` | `102.4` | `3` |
+| `cubes50`, `160,000` | `BudgetExceeded` | `1,603,720` | `160,059` | `2,741.5` | `553.2` | **`4.96×`** | `414.9` | `207.2` | `8` |
+| `cubes70`, `300,000` | `BudgetExceeded` | `4,317,160` | `300,335` | `7,609.5` | `988.8` | **`7.70×`** | `882.5` | `409.7` | `17` |
+| `cubes20`, `112,800` | `Success` | `112,720` | None | `1,524.5` | `1,843.6` | `0.83×` (noise) | `189.1` | `189.1` | `0` |
+| `cubes35`, `567,000` | `Success` | `566,860` | None | `8,623.5` | `8,384.4` | `1.03×` | `878.3` | `878.3` | `0` |
+
+All accepted controls returned bit-identical clean meshes (`sameMesh = true`, `defect = ""`), `merge.endpoint_budget = 0 ms`, and identical allocations.
+
+Additional Stage 5 (`UsedLinearCoplanarPairs = true`, `RegionClipping = true`) procedural cases measured during the `#1775` upper-bound study (Linux x64, 2 vCPUs, .NET 10.0 Release, `DOTNET_TieredPGO=0`, median of 3 reps, `master` `015ca13e`):
+
+| Procedural scene and cap | Exact `PredictedPieces` | Sound `L_rc` | Baseline total ms | Pre-check ms | Skippable ms (`cross` + `pts2` + `pred`) | Skippable share |
+|---|---:|---:|---:|---:|---:|---:|
+| `fineBoxes25_n2` (25 rotated `FineBox(n=2)`, `100,000`) | `252,528` | `155,640` | `741` | `470` | `264` | **35.6%** |
+| `fineBoxes35_n2` (35 rotated `FineBox(n=2)`, `200,000`) | `642,720` | `379,284` | `1,429` | `802` | `626` | **43.8%** |
+| `cyls24_r16` (24 rotated 16-gon cylinders, `100,000`) | `403,320` | `228,964` | `1,034` | `697` | `333` | **32.2%** |
+
+(Thingi10K `55928` Difference at a 1M cap under default `RegionClipping = true` can be re-measured using the `## Documented tail cases` script where the raw STL can be fetched; the procedural benchmarks above already clear the 10% stop rule by a wide margin.)
 
 ## Documented tail cases
 
