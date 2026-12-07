@@ -170,7 +170,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Triangulation2Status.Success, b.Run().Status);
             double tol = b.tolerance;
             Assert.True(tol > 0);
-            var own = new List<int>();
+            var own = default(DelaunayKernel2.ConstraintSourceSlice);
             int yes = 0, no = 0, queries = 0;
             for (int s = 0; s < b.sources.Count; ++s) {
                 var q = b.sources[s];

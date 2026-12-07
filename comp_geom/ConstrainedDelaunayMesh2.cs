@@ -1988,7 +1988,7 @@ namespace g3
             }
 
             /// <summary> for tests: <see cref="NearOtherSource"/> by a scan of every source, the reference for the cell grid </summary>
-            internal bool NearOtherSourceLinear(double px, double py, List<int> own)
+            internal bool NearOtherSourceLinear(double px, double py, DelaunayKernel2.ConstraintSourceSlice own)
             {
                 if (!(scaledTolerance > 0)) return false;
                 double tol2 = scaledTolerance * scaledTolerance;
