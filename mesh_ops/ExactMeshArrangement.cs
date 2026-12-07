@@ -170,7 +170,7 @@ namespace g3
                 var pa = new double[16];
                 for (int k = 0; k < 4; ++k) {
                     Plane q = (k == 0) ? tp : ep[k - 1];
-                    pa[4 * k] = (double)q.A; pa[4 * k + 1] = (double)q.B; pa[4 * k + 2] = (double)q.C; pa[4 * k + 3] = (double)q.D;
+                    pa[4 * k] = ExactPoint3.ToDoubleNearest(q.A); pa[4 * k + 1] = ExactPoint3.ToDoubleNearest(q.B); pa[4 * k + 2] = ExactPoint3.ToDoubleNearest(q.C); pa[4 * k + 3] = ExactPoint3.ToDoubleNearest(q.D);
                 }
                 // (another thread may store the same values)
                 var d = new PlaneData() { P = tp, Axis = ta, Sign = ts, PlaneApprox = pa };
@@ -2249,7 +2249,8 @@ namespace g3
                 && Orient(t, t.Corners[2], t.Corners[0], r) >= 0;
         }
 
-        /// <summary> a direction (integer), with its coordinates rounded to double for the filter of compare_along </summary>
+        /// <summary> a direction (integer), with its coordinates rounded to the nearest double (relative error at most 2^-53,
+        /// below the U = 2^-52 that compare_along charges) for the filter of compare_along </summary>
         internal struct Direction
         {
             public readonly BigInteger X, Y, Z;
@@ -2257,7 +2258,7 @@ namespace g3
             public Direction(BigInteger x, BigInteger y, BigInteger z)
             {
                 X = x; Y = y; Z = z;
-                FX = (double)x; FY = (double)y; FZ = (double)z;
+                FX = ExactPoint3.ToDoubleNearest(x); FY = ExactPoint3.ToDoubleNearest(y); FZ = ExactPoint3.ToDoubleNearest(z);
             }
         }
 
