@@ -228,7 +228,7 @@ namespace geometry3Sharp.Tests
             foreach (var (k, off) in Scales())
                 for (int iter = 0; iter < 30; ++iter) {
                     BigInteger dx = new BigInteger(Rnd(r, 62)) << r.Next(0, 40), dy = new BigInteger(Rnd(r, 62)), dz = new BigInteger(Rnd(r, 20));
-                    double fdx = (double)dx, fdy = (double)dy, fdz = (double)dz;
+                    double fdx = ExactPoint3.ToDoubleNearest(dx), fdy = ExactPoint3.ToDoubleNearest(dy), fdz = ExactPoint3.ToDoubleNearest(dz);
                     double o = (off == int.MinValue) ? 0 : Math.Pow(2, off);
                     var a = new Vector3d(o + Rnd(r, k), o + Rnd(r, k), o + Rnd(r, k));
                     // b - a nearly perpendicular to d
@@ -277,7 +277,7 @@ namespace geometry3Sharp.Tests
                     double x = Rnd(r, 20), y = Rnd(r, 20), z = Rnd(r, 20);
                     // D so that the point is on the plane (up to the rounding of x, y, z), sometimes exactly
                     BigInteger D = (A * Q(x) + B * Q(y) + C * Q(z)) >> S;
-                    double[] pa = { (double)A, (double)B, (double)C, (double)D };
+                    double[] pa = { ExactPoint3.ToDoubleNearest(A), ExactPoint3.ToDoubleNearest(B), ExactPoint3.ToDoubleNearest(C), ExactPoint3.ToDoubleNearest(D) };
                     var p = new Vector3d(x, y, z);
                     double e = ErrorOf(r, 20, iter % 3);
                     double err;
@@ -369,7 +369,7 @@ namespace geometry3Sharp.Tests
             for (int m = 0; m < 3; ++m) {
                 pl[m] = new double[4];
                 for (int c = 0; c < 4; ++c)
-                    pl[m][c] = (scale == 0) ? (double)p[m][c] : ExactPoint3.ToDouble(p[m][c], BigInteger.One, -scale);
+                    pl[m][c] = (scale == 0) ? ExactPoint3.ToDoubleNearest(p[m][c]) : ExactPoint3.ToDouble(p[m][c], BigInteger.One, -scale);
             }
             return pl;
         }

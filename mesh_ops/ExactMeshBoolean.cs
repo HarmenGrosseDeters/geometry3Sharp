@@ -756,9 +756,9 @@ namespace g3
         // for tests: the triangulation's local filter (ExactMeshArrangement.LocalFilters; the same results without it)
         internal bool LocalTriangulationFilters = true;
         // 4A-1 (docs/design/EXACT_MESH_PARTITION.md §2): patch-level cell-graph DFS activation thresholds and diagnostics.
-        // Defaults to >= 3 closed meshes and >= 64 patches so binary booleans stay untouched (0% overhead); tests can lower
+        // Defaults to >= 2 closed meshes and >= 64 patches (binary < 64 patches stays on per-patch, #1047); tests can lower
         // both to exercise N >= 1 or set CellGraphMinMeshes = int.MaxValue to force per-patch ray casting.
-        internal int CellGraphMinMeshes = 3;
+        internal int CellGraphMinMeshes = 2;
         internal int CellGraphMinPatches = 64;
         internal bool CellGraphChainDedup = true;
         internal bool UsedCellGraph;
@@ -3055,7 +3055,7 @@ namespace g3
         // Every bound below is a computed upper bound of a real number: each sum and product is followed by a factor
         // 1 + (n + c) u, with n the roundings of the chain that can make the computed value too small and c the roundings
         // of the factor itself (the product with it, 1 + k u): the derivations are at the factors. u = 2^-53, the unit
-        // roundoff; E = 2^-52 bounds the relative error of (double)BigInteger (a truncation or a rounding: below 2^-52).
+        // roundoff; E = 2^-52 bounds the relative error of ExactPoint3.ToDoubleNearest (a rounding to nearest: at most 2^-53).
         const double U = 1.0 / 9007199254740992.0;
         const double E = 2 * U;
 
@@ -3328,7 +3328,7 @@ namespace g3
                     b.All[q + 3] = MathUtil.MaxExact(b.All[q + 3], b.Boxes[6 * t + q + 3]);
                 }
                 // The length of the true segment, between the exact grid points X, Y of which x, y are the doubles
-                // (antipodal_grid: (double)BigInteger, each coordinate off by less than 2^-52 relative, #1350):
+                // (antipodal_grid: ExactPoint3.ToDoubleNearest, each coordinate off by at most 2^-53 relative, #1350, #2261):
                 //   |X - Y| <= |x - y| + |X - x| + |Y - y|,  |X - x| <= E (1 + 3u) |x|_1  (|X_i| <= |x_i| / (1 - E)).
                 // |x - y| from Distance: the grid values are integers, so a difference is 0 or at least 1 and its square does
                 // not underflow; an overflow gives +infinity (a bound of any length, the term is then limited by the count).
@@ -4228,7 +4228,7 @@ namespace g3
             double e = 0;
             ip = iq = Vector3d.Zero;
             for (int k = 0; k < 3; ++k) {
-                double c = (double)arr.Center[k];
+                double c = ExactPoint3.ToDoubleNearest(arr.Center[k]);
                 ip[k] = ExactPoint3.ScaleB(gp[k] + c, arr.ScaleExp);
                 iq[k] = ExactPoint3.ScaleB(gq[k] + c, arr.ScaleExp);
                 e = MathUtil.MaxExact(e, MathUtil.MaxExact(ep + 3.4e-16 * (Math.Abs(gp[k]) + Math.Abs(c)), eq + 3.4e-16 * (Math.Abs(gq[k]) + Math.Abs(c))));
@@ -4620,7 +4620,7 @@ namespace g3
                         ExactPoint3 o = b.arr.Exact(triangle.Corners[0]);
                         ox = o.X; oy = o.Y; oz = o.Z;
                         hasOriginBig = true;
-                        od = new Vector3d((double)ox, (double)oy, (double)oz);
+                        od = new Vector3d(ExactPoint3.ToDoubleNearest(ox), ExactPoint3.ToDoubleNearest(oy), ExactPoint3.ToDoubleNearest(oz));
                         odIsExact = false;
                     }
                 } else {
@@ -4631,7 +4631,7 @@ namespace g3
                         throw new InvalidOperationException("ExactMeshBoolean: the origin of a local frame is not a grid point");
                     ox = o.X; oy = o.Y; oz = o.Z;
                     hasOriginBig = true;
-                    od = new Vector3d((double)ox, (double)oy, (double)oz);
+                    od = new Vector3d(ExactPoint3.ToDoubleNearest(ox), ExactPoint3.ToDoubleNearest(oy), ExactPoint3.ToDoubleNearest(oz));
                     Vector3d oe;
                     odIsExact = FixedPoint3.DoubleOf(o, out oe) && oe.x == od.x && oe.y == od.y && oe.z == od.z;
                 }
@@ -4642,8 +4642,8 @@ namespace g3
 
             /// <summary>
             /// a point given by local doubles with an absolute error bound per coordinate, in grid coordinates (+ the origin),
-            /// and the bound of the result's error per coordinate: that one, the origin's rounding (relative 2^-52: the
-            /// conversion from BigInteger is not guaranteed to round to nearest on every runtime) and the addition's
+            /// and the bound of the result's error per coordinate: that one, the origin's rounding (charged as relative 2^-52; ExactPoint3.ToDoubleNearest
+            /// rounds to nearest, at most 2^-53, #2261) and the addition's
             /// (2^-53 of the magnitudes)
             /// </summary>
             public Vector3d ToGrid(Vector3d l, double error, out double gridError)
@@ -5406,7 +5406,7 @@ namespace g3
                     rv = far.Input[j];
                 } else {
                     Rp = far_point(min, max, ext, rng);
-                    rx = (double)Rp.X; ry = (double)Rp.Y; rz = (double)Rp.Z;
+                    rx = ExactPoint3.ToDoubleNearest(Rp.X); ry = ExactPoint3.ToDoubleNearest(Rp.Y); rz = ExactPoint3.ToDoubleNearest(Rp.Z);
                     rv = Vector3d.Zero;
                 }
                 // the segment must start into the front side of the piece: the sign of n . (R - P), in doubles where the
@@ -5676,7 +5676,7 @@ namespace g3
             var f = new FarPoints() { R = new ExactPoint3[count], Grid = new Vector3d[count], Input = new Vector3d[count] };
             for (int j = 0; j < count; ++j) {
                 f.R[j] = far_point(min, max, ext, rng);
-                f.Grid[j] = new Vector3d((double)f.R[j].X, (double)f.R[j].Y, (double)f.R[j].Z);
+                f.Grid[j] = new Vector3d(ExactPoint3.ToDoubleNearest(f.R[j].X), ExactPoint3.ToDoubleNearest(f.R[j].Y), ExactPoint3.ToDoubleNearest(f.R[j].Z));
                 f.Input[j] = arr.ToInputVector(f.R[j]);
             }
             // (#719: the far points lie within 4001 ext of the box's centre on each axis, so every difference of the
@@ -6547,7 +6547,7 @@ namespace g3
         {
             var g = new Vector3d[segments.Length];
             for (int k = 0; k < segments.Length; ++k)
-                g[k] = new Vector3d((double)arr.GridValue(segments[k].x, 0), (double)arr.GridValue(segments[k].y, 1), (double)arr.GridValue(segments[k].z, 2));
+                g[k] = new Vector3d(ExactPoint3.ToDoubleNearest(arr.GridValue(segments[k].x, 0)), ExactPoint3.ToDoubleNearest(arr.GridValue(segments[k].y, 1)), ExactPoint3.ToDoubleNearest(arr.GridValue(segments[k].z, 2)));
             return g;
         }
 
@@ -6670,7 +6670,7 @@ namespace g3
         static Vector3d grid_double(ExactPoint3 p)
         {
             if (p.W.IsOne)
-                return new Vector3d((double)p.X, (double)p.Y, (double)p.Z);
+                return new Vector3d(ExactPoint3.ToDoubleNearest(p.X), ExactPoint3.ToDoubleNearest(p.Y), ExactPoint3.ToDoubleNearest(p.Z));
             return new Vector3d(grid_coord(p.X, p.W), grid_coord(p.Y, p.W), grid_coord(p.Z, p.W));
         }
 

@@ -602,5 +602,397 @@ namespace geometry3Sharp.Tests
                 Assert.InRange((double)b.Result.Tets.Count, 0.8 * a.Result.Tets.Count, 1.25 * a.Result.Tets.Count);
             }
         }
+
+        // ---- P3-C: TargetTetCount
+        static DMesh3 StandardTorus(int major = 32, int minor = 16, double R = 1.0, double r = 0.35)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < major; ++i)
+                for (int j = 0; j < minor; ++j) {
+                    double u = 2 * Math.PI * i / major, v = 2 * Math.PI * j / minor;
+                    m.AppendVertex(new Vector3d((R + r * Math.Cos(v)) * Math.Cos(u), (R + r * Math.Cos(v)) * Math.Sin(u), r * Math.Sin(v)));
+                }
+            for (int i = 0; i < major; ++i)
+                for (int j = 0; j < minor; ++j) {
+                    int a = i * minor + j, b = ((i + 1) % major) * minor + j, c = ((i + 1) % major) * minor + (j + 1) % minor, d = i * minor + (j + 1) % minor;
+                    m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d);
+                }
+            return m;
+        }
+
+        [Fact]
+        public void TargetTetCount_OffValues_GiveDefaultResultBitForBit()
+        {
+            MeshTetrahedralization a = Make("sphere"); Assert.True(Go(a));
+            ulong f = TetRefinementWorkBoundTests.Fingerprint(a);
+            foreach (int off in new[] { 0, -1, int.MinValue }) {
+                MeshTetrahedralization b = Make("sphere");
+                b.TargetTetCount = off;
+                Assert.True(Go(b));
+                Assert.Equal(f, TetRefinementWorkBoundTests.Fingerprint(b));
+                Assert.DoesNotContain(b.Counts.Keys, k => k.StartsWith("target_tet_count_", StringComparison.Ordinal));
+            }
+            double h = 0.5 * Diagonal(TetMeshingStage2Tests.Input("sphere")) / 12;
+            MeshTetrahedralization refTarget = Make("sphere"); refTarget.TargetEdgeLength = h; Assert.True(Go(refTarget));
+            MeshTetrahedralization withOff = Make("sphere"); withOff.TargetEdgeLength = h; withOff.TargetTetCount = -5; Assert.True(Go(withOff));
+            Assert.Equal(TetRefinementWorkBoundTests.Fingerprint(refTarget), TetRefinementWorkBoundTests.Fingerprint(withOff));
+        }
+
+        [Theory]
+        [InlineData("box", 2000), InlineData("box", 8000)]
+        [InlineData("sphere", 2000), InlineData("sphere", 8000)]
+        [InlineData("cylinder", 2000), InlineData("cylinder", 8000)]
+        [InlineData("torus", 3000), InlineData("torus", 10000)]
+        public void TargetTetCount_ProceduralShapes_LandWithinFactorTwo(string shape, int target)
+        {
+            DMesh3 input = shape == "torus" ? StandardTorus() : TetMeshingStage2Tests.Input(shape);
+            var tm = new MeshTetrahedralization(input) { RescuePasses = 0, TargetTetCount = target };
+            Assert.True(Go(tm), tm.Status.ToString());
+            AssertGood(tm);
+            Assert.True(tm.Targets.MinDihedralMet, "worst dihedral " + tm.Targets.WorstMinDihedral);
+            int n = tm.Result.Tets.Count;
+            Assert.InRange((double)n, 0.5 * target, 2.0 * target);
+        }
+
+        [Fact]
+        public void TargetTetCount_MonotoneInTarget_AndDoesNotMutateCallerOptions()
+        {
+            DMesh3 input = TetMeshingStage2Tests.Input("sphere");
+            int prev = 0;
+            foreach (int target in new[] { 2000, 6000, 18000 }) {
+                var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, TargetTetCount = target };
+                Assert.True(Go(tm)); AssertGood(tm);
+                Assert.True(tm.Targets.MinDihedralMet);
+                Assert.Equal(12, tm.RelativeAlpha);
+                Assert.Equal(0, tm.TargetEdgeLength);
+                Assert.InRange((double)tm.Result.Tets.Count, 0.5 * target, 2.0 * target);
+                Assert.True(tm.Result.Tets.Count > prev, tm.Result.Tets.Count + " vs " + prev);
+                prev = tm.Result.Tets.Count;
+            }
+        }
+
+        [Fact]
+        public void TargetTetCount_OpenInputWithSparseVolume_TriggersSingleRetryAndImproves()
+        {
+            // Two small separated spheres (r=0.15 at opposite corners of unit cube) plus a tiny internal stray triangle:
+            // IsClosed() is false so attempt 1 uses 0.5 * bbox (~18x true volume), undershoots 0.5 * target, and
+            // triggers the single retry refined against the wrapped solid's volume, landing within factor 2.
+            DMesh3 MakeSmallSphere(Vector3d center)
+            {
+                DMesh3 s = new Sphere3Generator_NormalizedCube() { Radius = 0.15, EdgeVertices = 10 }.Generate().MakeDMesh();
+                foreach (int v in s.VertexIndices()) s.SetVertex(v, s.GetVertex(v) + center);
+                return s;
+            }
+            DMesh3 a = MakeSmallSphere(new Vector3d(0.15, 0.15, 0.15));
+            new MeshEditor(a).AppendMesh(MakeSmallSphere(new Vector3d(0.85, 0.85, 0.85)));
+            // Add a tiny internal stray triangle so IsClosed() is false (like a CAD soup with an interior face).
+            int iv0 = a.AppendVertex(new Vector3d(0.14, 0.14, 0.15));
+            int iv1 = a.AppendVertex(new Vector3d(0.16, 0.14, 0.15));
+            int iv2 = a.AppendVertex(new Vector3d(0.15, 0.16, 0.15));
+            a.AppendTriangle(iv0, iv1, iv2);
+            Assert.False(a.IsClosed());
+
+            var tm = new MeshTetrahedralization(a) { RescuePasses = 0, TargetTetCount = 4000 };
+            Assert.True(Go(tm)); AssertGood(tm);
+            Assert.True(tm.Targets.MinDihedralMet);
+            Assert.Equal(1, tm.Counts["target_tet_count_retry"]);
+            Assert.Equal(1, tm.Counts["target_tet_count_retry_kept"]);
+            Assert.InRange((double)tm.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+        }
+
+        [Fact]
+        public void TargetTetCount_NeverExceedsMaxSteinerPoints()
+        {
+            DMesh3 input = TetMeshingStage2Tests.Input("box");
+            var tm = new MeshTetrahedralization(input) { RescuePasses = 0, TargetTetCount = 50000, MaxSteinerPoints = 1500 };
+            Assert.False(Go(tm));
+            Assert.Equal(MeshTetrahedralization.TetStatus.PointLimitReached, tm.Status);
+            AssertGood(tm);
+            Assert.True(tm.Counts["tet_splits"] <= 1500, tm.Counts["tet_splits"] + " splits");
+            Assert.Equal(1500, tm.Counts["tet_splits"]);
+            Assert.False(tm.Counts.ContainsKey("target_tet_count_retry"));
+        }
+
+        [Fact]
+        public void TargetTetCount_WithCurvatureSizingFactor_ScalesWholeFieldAndLandsNearTarget()
+        {
+            // Unit sphere (k_max = 1) with CurvatureSizingFactor = 0.08 and MinSizeFactor = 0.05 (unclamped curvature size) overshoots
+            // TargetTetCount = 4000 on attempt 1, triggering the single global-scale retry that scales CurvatureSizingFactor and alpha into [0.5x, 2x].
+            DMesh3 sphere = TetMeshingStage2Tests.Input("sphere");
+            var tmSphere = new MeshTetrahedralization(sphere) { RescuePasses = 0, CurvatureSizingFactor = 0.08, MinSizeFactor = 0.05, TargetTetCount = 4000 };
+            Assert.True(Go(tmSphere), tmSphere.Status.ToString());
+            AssertGood(tmSphere);
+            Assert.True(tmSphere.Targets.MinDihedralMet);
+            Assert.Equal(0.08, tmSphere.CurvatureSizingFactor);
+            Assert.Equal(1, tmSphere.Counts["target_tet_count_retry"]);
+            Assert.Equal(1, tmSphere.Counts["target_tet_count_retry_kept"]);
+            Assert.True(tmSphere.TargetTetCountFirstRun > 2 * 4000, "first run " + tmSphere.TargetTetCountFirstRun);
+            Assert.InRange((double)tmSphere.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+
+            // Mixed-curvature FilletedBox with CurvatureSizingFactor preserves relative refinement at the fillet while staying within [0.5x, 2x].
+            double r = 0.08;
+            DMesh3 fbox = FilletedBox(r);
+            var tmBox = new MeshTetrahedralization(fbox) { RescuePasses = 0, CurvatureSizingFactor = 0.05, MinSizeFactor = 0.1, TargetTetCount = 4000 };
+            Assert.True(Go(tmBox), tmBox.Status.ToString());
+            AssertGood(tmBox);
+            Assert.True(tmBox.Targets.MinDihedralMet);
+            Assert.InRange((double)tmBox.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+            double filletEdge = MeanEdge(tmBox.Result, p => Math.Sqrt((p.x - 1) * (p.x - 1) + (p.y - 1) * (p.y - 1)) < 3 * r);
+            double flatEdge = MeanEdge(tmBox.Result, p => p.x < 0.4 && p.y < 0.4);
+            Assert.True(filletEdge < 0.8 * flatEdge, filletEdge + " vs " + flatEdge);
+        }
+
+        [Fact]
+        public void TargetTetCount_WithNonUniformSizeFunction_ScalesWholeFieldAndPreservesGradient()
+        {
+            // Unit sphere centered at origin: fine on x < 0, coarser on x >= 0.
+            // Attempt 1 overshoots 4000; retry scales the whole SizeFunction by s and preserves the left/right contrast.
+            DMesh3 input = TetMeshingStage2Tests.Input("sphere");
+            double diag = Diagonal(input);
+            var tm = new MeshTetrahedralization(input) {
+                RescuePasses = 0,
+                MinSizeFactor = 0.1,
+                SizeFunction = p => p.x < 0 ? 0.04 * diag : 0.25 * diag,
+                TargetTetCount = 4000
+            };
+            Assert.True(Go(tm), tm.Status.ToString());
+            AssertGood(tm);
+            Assert.True(tm.Targets.MinDihedralMet);
+            Assert.Equal(1, tm.Counts["target_tet_count_retry"]);
+            Assert.Equal(1, tm.Counts["target_tet_count_retry_kept"]);
+            Assert.True(tm.TargetTetCountFirstRun > 2 * 4000, "first run " + tm.TargetTetCountFirstRun);
+            Assert.InRange((double)tm.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+            double left = MeanEdge(tm.Result, p => p.Length < 0.75 && p.x < -0.15);
+            double right = MeanEdge(tm.Result, p => p.Length < 0.75 && p.x > 0.15);
+            Assert.True(left > 0 && right > 0 && left < 0.75 * right, left + " vs " + right);
+            int leftTets = 0, rightTets = 0;
+            foreach (Index4i q in tm.Result.Tets) {
+                Vector3d c = (tm.Result.Vertices[q.a] + tm.Result.Vertices[q.b] + tm.Result.Vertices[q.c] + tm.Result.Vertices[q.d]) * 0.25;
+                if (c.x < -0.15) leftTets++;
+                else if (c.x > 0.15) rightTets++;
+            }
+            Assert.True(leftTets > 2 * rightTets, leftTets + " vs " + rightTets);
+        }
+
+        [Theory]
+        [InlineData("thin_plate", 5000), InlineData("thin_torus", 5000)]
+        public void TargetTetCount_OutOfSampleShapes_LandWithinFactorTwo(string kind, int target)
+        {
+            DMesh3 input = kind == "thin_plate"
+                ? new TrivialBox3Generator() { Box = new Box3d(new Vector3d(5, 5, 0.05), new Vector3d(5, 5, 0.05)) }.Generate().MakeDMesh()
+                : TetMeshingStage2Tests.Input("torus thin");
+            var tm = new MeshTetrahedralization(input) { RescuePasses = 0, TargetTetCount = target };
+            Assert.True(Go(tm), tm.Status.ToString());
+            AssertGood(tm);
+            Assert.InRange((double)tm.Result.Tets.Count, 0.5 * target, 2.0 * target);
+        }
+
+        [Fact]
+        public void TargetTetCount_SmallRelativeOffset_KeepsAlphaAboveOffsetAndPositiveFloor()
+        {
+            DMesh3 input = TetMeshingStage2Tests.Input("sphere");
+            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 0.5, RelativeOffset = 2.0, RescuePasses = 0, TargetTetCount = 1000 };
+            Assert.True(Go(tm), tm.Status.ToString());
+            AssertGood(tm);
+            Assert.True(tm.UsedAlpha > tm.UsedOffset, tm.UsedAlpha + " vs " + tm.UsedOffset);
+            Assert.True(tm.UsedFloor > 0, "UsedFloor " + tm.UsedFloor);
+        }
+
+        [Fact]
+        public void TargetTetCount_OpposingClosedComponents_DoNotCancelVolume()
+        {
+            DMesh3 a = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();
+            DMesh3 b = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(2.5, 0.5, 0.5), new Vector3d(0.499, 0.499, 0.499)) }.Generate().MakeDMesh();
+            b.ReverseOrientation();
+            new MeshEditor(a).AppendMesh(b);
+            Assert.True(a.IsClosed());
+
+            var tm = new MeshTetrahedralization(a) { RescuePasses = 0, TargetTetCount = 4000 };
+            Assert.True(Go(tm), tm.Status.ToString());
+            AssertGood(tm);
+            Assert.True(tm.Targets.MinDihedralMet);
+            Assert.InRange((double)tm.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+        }
+
+        [Fact]
+        public void TargetTetCount_HollowShellWithFillEnclosedCavities_UsesFilledOuterVolume()
+        {
+            DMesh3 solid = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.5, 0.5, 0.5)) }.Generate().MakeDMesh();
+            DMesh3 hollow = new DMesh3(solid);
+            DMesh3 inner = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.45, 0.45, 0.45)) }.Generate().MakeDMesh();
+            inner.ReverseOrientation();
+            new MeshEditor(hollow).AppendMesh(inner);
+            Assert.True(hollow.IsClosed());
+
+            var tmSolid = new MeshTetrahedralization(solid) { RescuePasses = 0, TargetTetCount = 4000 };
+            Assert.True(Go(tmSolid), tmSolid.Status.ToString());
+            var tmHollow = new MeshTetrahedralization(hollow) { FillEnclosedCavities = true, RescuePasses = 0, TargetTetCount = 4000 };
+            Assert.True(Go(tmHollow), tmHollow.Status.ToString());
+            AssertGood(tmHollow);
+            Assert.True(tmHollow.Targets.MinDihedralMet);
+            Assert.Equal(tmSolid.UsedAlpha, tmHollow.UsedAlpha);
+            Assert.InRange((double)tmHollow.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+            Assert.False(tmHollow.Counts.ContainsKey("target_tet_count_retry"));
+        }
+
+        [Fact]
+        public void TargetTetCount_CancelMidRetry_PreservesFirstResultAndReusesCleanly()
+        {
+            // Two separated spheres + stray interior triangle trigger a retry; cancel inside attempt 2 once Wrap changes.
+            DMesh3 MakeSmallSphere(Vector3d center)
+            {
+                DMesh3 s = new Sphere3Generator_NormalizedCube() { Radius = 0.15, EdgeVertices = 10 }.Generate().MakeDMesh();
+                foreach (int v in s.VertexIndices()) s.SetVertex(v, s.GetVertex(v) + center);
+                return s;
+            }
+            DMesh3 a = MakeSmallSphere(new Vector3d(0.15, 0.15, 0.15));
+            new MeshEditor(a).AppendMesh(MakeSmallSphere(new Vector3d(0.85, 0.85, 0.85)));
+            int iv0 = a.AppendVertex(new Vector3d(0.14, 0.14, 0.15));
+            int iv1 = a.AppendVertex(new Vector3d(0.16, 0.14, 0.15));
+            int iv2 = a.AppendVertex(new Vector3d(0.15, 0.16, 0.15));
+            a.AppendTriangle(iv0, iv1, iv2);
+
+            var tm = new MeshTetrahedralization(a) { RescuePasses = 0, TargetTetCount = 4000 };
+            MeshAlphaWrap firstWrap = null;
+            int retryChecks = 0;
+            tm.CancelF = () => {
+                if (tm.Wrap != null && firstWrap == null) firstWrap = tm.Wrap;
+                if (firstWrap != null && tm.Wrap != firstWrap && ++retryChecks > 20) return true;
+                return false;
+            };
+            Assert.False(tm.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, tm.Status);
+            // Valid first result is preserved on mid-retry cancellation
+            AssertGood(tm);
+            Assert.Equal(tm.TargetTetCountFirstRun, tm.Result.Tets.Count);
+            Assert.Equal(1, tm.Counts["target_tet_count_retry"]);
+            Assert.False(tm.Counts.ContainsKey("target_tet_count_retry_kept"));
+
+            // Instance remains usable after mid-retry cancellation
+            Assert.True(Go(tm));
+            AssertGood(tm);
+            Assert.InRange((double)tm.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+        }
+
+        [Fact]
+        public void TargetTetCount_SaturationAndDegenerateInputs_StayValid()
+        {
+            // Coarse saturation (TargetTetCount = 1): clamps to MinTargetRelativeAlpha = 2, valid mesh, no retry
+            DMesh3 box = TetMeshingStage2Tests.Input("box");
+            var coarse = new MeshTetrahedralization(box) { RescuePasses = 0, TargetTetCount = 1 };
+            Assert.True(Go(coarse)); AssertGood(coarse);
+            Assert.False(coarse.Counts.ContainsKey("target_tet_count_retry"));
+
+            // Fine cap at RelativeOffset / 4 (RelativeOffset = 20 -> maxRA = 5)
+            var fineCap = new MeshTetrahedralization(box) { RelativeOffset = 20, Improve = false, TargetTetCount = 5000 };
+            Assert.True(Go(fineCap)); AssertGood(fineCap);
+            Assert.True(fineCap.UsedAlpha >= Diagonal(box) / 5.0 - 1e-12);
+
+            // Flat single triangle (zero 3D volume -> 0.01 * d^3 fallback)
+            var flat = new DMesh3();
+            int v0 = flat.AppendVertex(new Vector3d(0, 0, 0)), v1 = flat.AppendVertex(new Vector3d(1, 0, 0)), v2 = flat.AppendVertex(new Vector3d(0, 1, 0));
+            flat.AppendTriangle(v0, v1, v2);
+            var flatTm = new MeshTetrahedralization(flat) { RelativeOffset = 40, Improve = false, TargetTetCount = 500 };
+            Assert.True(Go(flatTm), flatTm.Status.ToString());
+            AssertGood(flatTm);
+
+            // Non-finite vertex: EstimateDimensionlessVolume returns false and wrap refuses cleanly
+            var bad = new DMesh3(box);
+            bad.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            var badTm = new MeshTetrahedralization(bad) { RescuePasses = 0, TargetTetCount = 2000 };
+            Assert.False(Go(badTm));
+            Assert.Equal(MeshTetrahedralization.TetStatus.WrapFailed, badTm.Status);
+            Assert.Null(badTm.Result);
+        }
+
+        [Fact]
+        public void TargetTetCount_DeletedFarVertex_DoesNotCorruptBounds()
+        {
+            DMesh3 clean = TetMeshingStage2Tests.Input("box");
+            DMesh3 withDeleted = new DMesh3(clean);
+            int far = withDeleted.AppendVertex(new Vector3d(1e6, 1e6, 1e6));
+            _ = withDeleted.CachedBounds;
+            withDeleted.RemoveVertex(far, false, false);
+            var a = new MeshTetrahedralization(clean) { RescuePasses = 0, TargetTetCount = 3000 };
+            var b = new MeshTetrahedralization(withDeleted) { RescuePasses = 0, TargetTetCount = 3000 };
+            Assert.True(Go(a)); Assert.True(Go(b));
+            Assert.Equal(TetRefinementWorkBoundTests.Fingerprint(a), TetRefinementWorkBoundTests.Fingerprint(b));
+        }
+
+        [Fact]
+        public void TargetTetCount_Reuse_OnOffOn_GivesSameResult()
+        {
+            MeshTetrahedralization plain = Make("sphere"); Assert.True(Go(plain));
+            ulong plainFp = TetRefinementWorkBoundTests.Fingerprint(plain);
+
+            MeshTetrahedralization tm = Make("sphere"); tm.TargetTetCount = 3000;
+            Assert.True(Go(tm)); AssertGood(tm);
+            ulong onFp = TetRefinementWorkBoundTests.Fingerprint(tm);
+
+            tm.TargetTetCount = 0;
+            Assert.True(Go(tm));
+            Assert.Equal(plainFp, TetRefinementWorkBoundTests.Fingerprint(tm));
+
+            tm.TargetTetCount = 3000;
+            Assert.True(Go(tm));
+            Assert.Equal(onFp, TetRefinementWorkBoundTests.Fingerprint(tm));
+        }
+
+        [Fact]
+        public void TargetTetCount_Determinism_SerialEqualsParallel_AndRepeatedRuns()
+        {
+            DMesh3 input = TetMeshingStage2Tests.Input("box");
+            var serial = new MeshTetrahedralization(input) { RescuePasses = 0, MaxThreads = 1, TargetTetCount = 3000 };
+            Assert.True(Go(serial)); AssertGood(serial);
+            foreach (int threads in new[] { 0, 2, 4 }) {
+                var par = new MeshTetrahedralization(input) { RescuePasses = 0, MaxThreads = threads, TargetTetCount = 3000 };
+                Assert.True(Go(par));
+                Assert.Equal(serial.Result.Vertices, par.Result.Vertices);
+                Assert.Equal(serial.Result.Tets, par.Result.Tets);
+                Assert.Equal(serial.Counts, par.Counts);
+            }
+            var again = new MeshTetrahedralization(input) { RescuePasses = 0, MaxThreads = 1, TargetTetCount = 3000 };
+            Assert.True(Go(again));
+            Assert.Equal(serial.Result.Tets, again.Result.Tets);
+        }
+
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void TargetTetCount_Similarity_Sphere_ScalesWithInput(string simName)
+        {
+            Similarity s = Similarity.ByName(simName);
+            DMesh3 input = TetMeshingStage2Tests.Input("sphere");
+            var a = new MeshTetrahedralization(input) { RescuePasses = 0, TargetTetCount = 3000 };
+            Assert.True(Go(a)); AssertGood(a);
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RescuePasses = 0, TargetTetCount = 3000 };
+            Assert.True(Go(b)); AssertGood(b);
+            Assert.True(b.Targets.MinDihedralMet);
+            if (s.IsExact) {
+                Assert.Equal(a.Result.Tets, b.Result.Tets);
+                for (int i = 0; i < a.Result.Vertices.Count; ++i) Assert.Equal(s.Scale * a.Result.Vertices[i], b.Result.Vertices[i]);
+                Assert.Equal(a.Counts, b.Counts);
+            } else {
+                Assert.InRange((double)b.Result.Tets.Count, 0.8 * a.Result.Tets.Count, 1.25 * a.Result.Tets.Count);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void TargetTetCount_Similarity_Torus_ScalesWithInput(string simName)
+        {
+            Similarity s = Similarity.ByName(simName);
+            DMesh3 input = StandardTorus();
+            var a = new MeshTetrahedralization(input) { RescuePasses = 0, TargetTetCount = 4000 };
+            Assert.True(Go(a)); AssertGood(a);
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RescuePasses = 0, TargetTetCount = 4000 };
+            Assert.True(Go(b)); AssertGood(b);
+            if (s.IsExact) {
+                Assert.Equal(a.Result.Tets, b.Result.Tets);
+                for (int i = 0; i < a.Result.Vertices.Count; ++i) Assert.Equal(s.Scale * a.Result.Vertices[i], b.Result.Vertices[i]);
+                Assert.Equal(a.Counts, b.Counts);
+            } else {
+                Assert.InRange((double)b.Result.Tets.Count, 0.8 * a.Result.Tets.Count, 1.25 * a.Result.Tets.Count);
+            }
+        }
     }
 }

@@ -263,7 +263,7 @@ namespace g3
             if (roundUp)
                 mant += 1;
             long me = e + drop;                    // value = mant * 2^me
-            double m = (double)mant;               // exact: at most 54 bits, and 2^53 + 1 does not occur after rounding up
+            double m = ExactPoint3.ToDoubleNearest(mant);   // exact: at most 54 bits, and 2^53 + 1 does not occur after rounding up
             double r = ExactPoint3.ScaleB(m, (int)me);
             return negative ? -r : r;
         }
