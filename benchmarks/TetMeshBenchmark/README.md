@@ -509,3 +509,25 @@ dotnet run -c Release --project benchmarks/TetMeshBenchmark -- targetcount 5000 
 | out | `filleted_box_curv` | 15,000 | 120,771 | 2117.6 | 18,069 | 1.20× | 18,069 | 1.20× | 256.7 | 10.01° | 0 | 0 | Success |
 
 Summary: `3 / 22 (13.6 %)` rows miss by more than `2×` before retry (`0 / 12` on the fit set, `0 / 4` on closed out-of-sample shapes `thin_plate` and `thin_torus`, `3 / 6` on sparse soup / fine curvature cases); `0 / 22 (0.0 %)` miss by more than `2×` after the single retry (`3` retries, all `3` kept).
+
+## Mode `boundarycurv`: `BoundaryFollowsSize` with curvature and custom `MinSizeFactor` (P3-A, 2026-12-07)
+
+`BoundaryCurvatureProbe.cs` benchmarks `BoundaryFollowsSize` off vs on for `CurvatureSizingFactor` (default `MinSizeFactor = 0.25` and custom `0.12`) and uniform `TargetEdgeLength = diag / 48` with custom `MinSizeFactor = 0.12` (below the old `a0 / 4` floor) on three mixed-curvature shapes (`filleted_box`, `boxhole`, `cylinder`), warmed up with interleaved median of 3 runs (`RelativeAlpha = 12`, `RelativeOffset = 600`, `MaxThreads = 1`).
+
+```
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- boundarycurv 12
+```
+
+| Config | Shape | Off tets | On tets | Off bad (r-e>2) | On bad | Off worst r-e | On worst r-e | Min dih | Curved bnd edge (off → on) | Flat bnd edge (off → on) | Off ms | On ms | Ratio |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---:|---:|
+| `curv=0.15, min=0.25` | `filleted_box` | 4,388 | 6,946 | 218 | 71 | 6.43 | 4.44 | 10.09° | 0.0724 → 0.0526 | 0.2019 → 0.0841 | 176.9 | 665.4 | 3.76× |
+| `curv=0.15, min=0.25` | `boxhole` | 12,804 | 15,513 | 699 | 26 | 6.69 | 2.73 | 10.00° | 0.2922 → 0.1114 | 0.1198 → 0.0895 | 578.0 | 1273.8 | 2.20× |
+| `curv=0.15, min=0.25` | `cylinder` | 9,349 | 11,296 | 308 | 73 | 6.25 | 3.43 | 10.01° | 0.1032 → 0.0731 | 0.1906 → 0.0953 | 216.0 | 523.8 | 2.42× |
+| `curv=0.08, min=0.12` | `filleted_box` | 11,233 | 18,605 | 1,077 | 84 | 9.36 | 3.38 | 10.01° | 0.0783 → 0.0306 | 0.2019 → 0.0532 | 190.3 | 660.7 | 3.47× |
+| `curv=0.08, min=0.12` | `boxhole` | 33,445 | 43,303 | 3,926 | 18 | 13.91 | 3.15 | 10.02° | 0.2922 → 0.0723 | 0.1193 → 0.0505 | 884.4 | 2296.6 | 2.60× |
+| `curv=0.08, min=0.12` | `cylinder` | 26,258 | 33,193 | 1,765 | 17 | 8.11 | 3.35 | 10.00° | 0.1037 → 0.0463 | 0.1906 → 0.0765 | 461.0 | 1318.1 | 2.86× |
+| `h=diag/48, min=0.12` | `filleted_box` | 237,196 | 255,478 | 11,352 | 56 | 24.24 | 4.23 | 10.00° | 0.0778 → 0.0312 | 0.1559 → 0.0356 | 3701.5 | 3180.1 | 0.86× |
+| `h=diag/48, min=0.12` | `boxhole` | 154,556 | 164,091 | 9,433 | 24 | 23.24 | 4.14 | 10.00° | 0.2922 → 0.0547 | 0.1207 → 0.0535 | 2663.3 | 3414.6 | 1.28× |
+| `h=diag/48, min=0.12` | `cylinder` | 174,664 | 179,880 | 5,978 | 20 | 26.26 | 3.41 | 10.00° | 0.1019 → 0.0376 | 0.1478 → 0.0377 | 2115.4 | 2636.4 | 1.25× |
+
+All 9 rows finish `Success` with `0` `local_alpha_retry` and `min_dih >= 10.00°`. Total `r-e > 2` tets drop `1,225 → 170` (-86%) at `curv=0.15, min=0.25`, `6,768 → 119` (-98.2%) at `curv=0.08, min=0.12`, and `26,763 → 100` (-99.6%) at `h=diag/48, min=0.12`.

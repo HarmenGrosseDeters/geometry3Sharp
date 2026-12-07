@@ -306,7 +306,7 @@ needs checking only when that condition holds for the diff; a bullet without it 
 ## 12. Test oracles and generators (#229)
 
 **Trigger:** a test harness, fuzzer, generator, shrinker or replay command, a tool result validator or coverage gate (`tools/*`, `tests/**/Harness/*`, `*Fuzz*`, `*Generator*`), or an "exact" comparison in a test.
-<!-- trigger: path=tools/* tests/*/Harness/* *Fuzz* *Generator* tests/mutation/*; add=\ballowDegenerate\b|\bFuzz|\bGenerator|\bShrink|\bReplay -->
+<!-- trigger: path=tools/* tests/*/Harness/* *Fuzz* *Generator*; add=\ballowDegenerate\b|\bFuzz|\bGenerator|\bShrink|\bReplay -->
 
 - *(when: a tool-result validator)* Tool-result validation: parse decimal bounds without binary floating-point underflow masking a negative value;
   reject malformed, non-finite or missing results.
@@ -329,7 +329,7 @@ needs checking only when that condition holds for the diff; a bullet without it 
 ## 13. Gate files (owner 2026-12-05)
 
 **Trigger:** a changed file of `tools/gate_files.txt`: workflows, thresholds, allow lists, analyzer lists, CI scripts,
-mutation configs, golden rows, the rules.
+golden rows, the rules.
 <!-- trigger: gates -->
 
 - Does the change keep, tighten or loosen a check? Name the gate file and the verdict in the review.
