@@ -296,5 +296,59 @@ namespace geometry3Sharp.Tests
             int vc = f.Mesh.AppendVertex(c), vd = f.Mesh.AppendVertex(d);
             Assert.True(r.StarApartForTests(new Index3i(f.Hub2, vc, vd), new Triangle3d(f.P(f.Hub2), c, d), f.Bridge));
         }
+
+        // a current wedge whose range is not determined (a link vertex on the axis: WIDE) is tested with every added triangle:
+        // x crosses t along the ray (-1, 0, 0) (review of #2385, M11)
+        [Fact]
+        public void StarApart_DecidesNothing_ForAWideCurrentWedge()
+        {
+            var f = new Fans(false);
+            var r = new MeshRoundingRepair(f.Mesh);
+            var t = new Index3i(f.Hub, f.Rim[38], f.Rim[42]);
+            Assert.True(r.StarApartForTests(t, f.T(t), f.Wedge[0]));   // (fixes the hub's axis: z)
+            int top = f.Mesh.AppendVertex(new Vector3d(0, 0, 1)), q = f.Mesh.AppendVertex(new Vector3d(-1, 0, -0.5));
+            int x = f.Mesh.AppendTriangle(f.Hub, top, q);
+            Assert.True(x >= 0);
+            Assert.False(r.StarApartForTests(t, f.T(t), x));
+        }
+
+        // a reused instance: the caller moves a vertex between two Apply calls; the second Apply must drop the cached ranges and
+        // its counter (review of #2385, M14 and M20). A fan of 70 wedges over 0 .. 315 degrees with float-exact corners, so that
+        // Apply makes no edit; the proposed t is in the empty sector, and the caller's move turns the last wedge into it
+        [Fact]
+        public void StarApart_AfterACallerEditAndApply_SeesTheCurrentWedge()
+        {
+            var m = new DMesh3();
+            int hub = m.AppendVertex(Vector3d.Zero);
+            Func<double, Vector3d> at = (deg) => new Vector3d((float)Math.Cos(deg * Math.PI / 180), (float)Math.Sin(deg * Math.PI / 180), 0);
+            var rim = new int[71];
+            for (int k = 0; k <= 70; ++k) rim[k] = m.AppendVertex(at(4.5 * k));
+            var w = new int[70];
+            for (int k = 0; k < 70; ++k) w[k] = m.AppendTriangle(hub, rim[k], rim[k + 1]);
+            int a = m.AppendVertex(at(330)), b = m.AppendVertex(at(340));
+            var t = new Index3i(hub, a, b);
+            var T = new Triangle3d(Vector3d.Zero, at(330), at(340));
+            var r = new MeshRoundingRepair(m);
+            Assert.True(r.StarApartForTests(t, T, w[69]));
+            m.SetVertex(rim[70], at(335));
+            r.StarSkippedPairs = 5;
+            r.Apply();
+            // (Apply made no edit at the wedge: only its reset can drop the cached range; and it counts from 0)
+            Assert.Equal(at(335), m.GetVertex(rim[70]));
+            Assert.Equal(new Index3i(hub, rim[69], rim[70]), m.GetTriangle(w[69]));
+            Assert.Equal(0, r.StarSkippedPairs);
+            Assert.False(r.StarApartForTests(t, T, w[69]));
+        }
+
+        // intervals that touch at one end overlap (closed comparisons, as the sweep of Candidates; review of #2385, M3)
+        [Fact]
+        public void IntervalsOverlap_IsClosed()
+        {
+            Assert.True(MeshStarIntersections.IntervalsOverlap(0, 1, 1, 2));
+            Assert.True(MeshStarIntersections.IntervalsOverlap(1, 2, 0, 1));
+            Assert.False(MeshStarIntersections.IntervalsOverlap(0, 1, 1.5, 2));
+            // across the cut: [3, 3.5] and [-2.9, -2.7] are 2 pi - 0.4 apart one way, overlapping after the shift by 2 pi
+            Assert.True(MeshStarIntersections.IntervalsOverlap(3.0, 3.5, -2.9, -2.7));
+        }
     }
 }
