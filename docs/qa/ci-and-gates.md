@@ -299,6 +299,28 @@ evaluated master run (its `gate-result`, kept 90 days, found among the last 60 m
 was 24 hours, which assumed the daily run). [mutation-and-coverage.md](mutation-and-coverage.md) 2.6. A coordinator task that
 dispatches `coverage.yml` daily (2.12) must move to Mondays as well; the schedule guard keeps one run per day, not per week.
 
+## 2.17 The .NET 11 leg (owner 2026-12-07, #2261)
+
+.NET 11 (a standard-term release) changed two runtime specifications the library met: `BigInteger` to `double` is correctly
+rounded (it truncated on .NET 10 and .NET Framework 4.8), and `Math.Round` with digits. Since PR 1 of #2261 the library converts
+with its own `ExactPoint3.ToDoubleNearest` on every runtime, so its results do not depend on the runtime's conversion; this leg
+checks that on .NET 11 itself. The owner chose option A of the scope comment on #2261: the leg runs where the full net48 suite runs.
+
+- Job `net11` of `ci.yml`: master batches, `workflow_dispatch` and tags; not in a PR's full stage (`full-ci`), not in `quick`. It
+  removes the repository's SDK 10 pin (`global.json`, #2346) and installs SDK 11: the library builds with it (the analyzers G3E / G3D
+  on the new compiler) and `dotnet pack` validates the API. `DOTNET_ROLL_FORWARD=LatestMajor` runs the net10.0 test assemblies
+  (`geometry3Sharp.Tests` without Nightly, `g3cli.Tests`, `geometry3Sharp.Clipper2.Tests`) on .NET 11, although the image also has a
+  .NET 10 runtime; `G3_EXPECT_RUNTIME_MAJOR=11` makes `ToolchainPinTests` fail if they ran on another. No net11.0 target (PR 3 of
+  #2261, optional, benchmark-gated).
+- `tools/master_batch.py` lists `net11` in `NEWER`: a tested master run has it ended (runs from before it have none), and its failure
+  makes the batch red. A .NET 11-only failure therefore shows first on master: narrow it down as in 2.14 ("A red batch").
+- Job `linux-net11` of `determinism.yml`: the net10.0 harness assembly (built with SDK 10) on .NET 11 (`DOTNET_ROLL_FORWARD=LatestMajor`,
+  serial and parallel). `cross_matrix.py` gates its stage 1 and 2 cases against `linux-net10-serial` and `windows-net48-serial`
+  (`GATE_PAIRS`); the raw runtime probes `probe.bigint-double` and `probe.round-remainder` (`RUNTIME_PROBES`) are listed per pair,
+  not counted and not gated: they record what the runtime itself does.
+- Budget: about 35 min per run, measured from the job `linux` (33 min, the same suites on .NET 10); at most 12 batches a day, and
+  batches with only Markdown that no test reads skip. To be confirmed by the first runs.
+
 ## 3.1 Micro benchmarks with regression detection
 
 BenchmarkDotNet (MIT) covers the kernels:
