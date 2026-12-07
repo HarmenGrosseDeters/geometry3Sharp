@@ -5561,9 +5561,8 @@ namespace g3
                 }
                 set { input = value; hasInput = true; }
             }
-            Vector3d gridDouble, approx;
-            double approxError;
-            bool hasGridDouble, hasApprox;
+            Vector3d gridDouble;
+            bool hasGridDouble;
             // the grid coordinates as doubles, without the tiny-coordinate check of Grid (for the Antipodal boundary sum),
             // when first needed (L2 asks for them several times per piece)
             public Vector3d GridDouble()
