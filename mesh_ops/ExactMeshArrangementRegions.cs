@@ -228,6 +228,7 @@ namespace g3
                 Index3i c = triCorners[ti];
                 degree[c.a]++; degree[c.b]++; degree[c.c]++;
             }
+            probeClock?.Lap("intersections.c_degrees");
             // candidate planes, by a representative triangle each (pairwise not coplanar, exact)
             var reps = new List<int>();
             bool add_rep(int ti)
@@ -253,6 +254,7 @@ namespace g3
                     return null;
                 }
             }
+            probeClock?.Lap("intersections.c_hubs");
             // (b) planes that two meshes may share: a bucket of the approximate plane (from the double corners) with triangles of two
             // meshes. A shared plane that rounds into two buckets is missed: it takes the legacy path, the cost only
             if (Meshes.Count > 1) {
@@ -269,6 +271,7 @@ namespace g3
                         keyHash[ti] = plane_key_hash(in keys[ti]);
                     }
                 });
+                probeClock?.Lap("intersections.c_keys");
                 var bucket = new Dictionary<long, int>(EdgeKeyComparer.Instance);
                 for (int ti = 0; ti < nT; ++ti) {
                     if (hasKey[ti] == false)
@@ -285,6 +288,7 @@ namespace g3
                     }
                 }
             }
+            probeClock?.Lap("intersections.c_buckets");
             PathChoiceCandidatePlanes = reps.Count;
             if (reps.Count == 0)
                 return null;
@@ -311,6 +315,7 @@ namespace g3
                         return;
                     }
             });
+            probeClock?.Lap("intersections.c_member_approx");
             var n = new long[P];
             var S = new long[P];
             int nM = Meshes.Count;
@@ -1558,6 +1563,7 @@ namespace g3
             if (nT < LinearProxyMinSize)
                 return false;
 
+            probeClock?.Lap("intersections.p_enter");
             // Broad-phase per-mesh neighbor detection before Step 2:
             // in a multi-mesh scene, an isolated mesh (meshHasNeighbor[m] == false) with <= SmallIsolatedMeshMaxTris
             // triangles never shares a plane with another mesh and is faster on legacy leaf self-pair checks than
@@ -1586,6 +1592,7 @@ namespace g3
                 }
             }
 
+            probeClock?.Lap("intersections.p_meshboxes");
             // the path choice (before Step 2): the triangles of the planes that pass; null with gated == false is the path before the choice
             bool[] selected = null;
             bool gated = LinearProxyCostRatio > 0;
@@ -1605,6 +1612,7 @@ namespace g3
                 }
             }
 
+            probeClock?.Lap("intersections.p_choice");
             // Step 2: coarse coplanar components per mesh over non-culled, non-degenerate triangles.
             // Fast path: when mesh mi has no two distinct DMesh3 vertices welded to the same position, every
             // geometric shared edge is a DMesh3 edge -> parallel chunked GetEdge scan with zero hash allocation.

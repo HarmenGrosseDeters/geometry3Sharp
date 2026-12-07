@@ -293,6 +293,7 @@ namespace g3
         /// replace these.
         /// </summary>
         public int[][] VertexPoints;        // per mesh: vertex id -> point id
+        internal PhaseClock probeClock;
         public List<int>[] MeshTriangles;   // per mesh: indices into Triangles
         public int IntersectingPairs;
         // tests (counted in check mode only): candidate pairs the Devillers-Guigue test rejected, and proper pairs whose
@@ -1365,6 +1366,7 @@ namespace g3
                 reset_run_state();
             computed = true;
             var clock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
+            probeClock = clock;
             var total = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
             Stopped = StopReason.None;
             PredictedPieces = 0;
