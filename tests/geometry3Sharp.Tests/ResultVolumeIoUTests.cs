@@ -102,7 +102,8 @@ namespace geometry3Sharp.Tests
         static readonly Action<MeshRobustRepair> NoExact = r => r.ExactResolve = false;
         // a wrap of diagonal / 100 and an offset of diagonal / 1000 (library defaults 300 and 3000): a tenth of the triangles, and a coarse solidify grid that is rejected on the way, and no simplification (the soup test below simplifies), for the test time
         static readonly Action<MeshRobustRepair> CoarseWrap = r => { r.WrapRelativeAlpha = 100; r.WrapRelativeOffset = 1000; r.SolidifyResolution = 32; r.SimplifyAlphaWrap = false; };
-        static readonly Action<MeshRobustRepair> SolidifyOnly = r => { r.ExactResolve = false; r.AlphaWrapFallback = false; };
+        // (SolidifyResolution 64, not the default 128: the row took 5.6 s in the full run, 2.3 s of it the repair, #1928)
+        static readonly Action<MeshRobustRepair> SolidifyOnly = r => { r.ExactResolve = false; r.AlphaWrapFallback = false; r.SolidifyResolution = 64; };
 
         // (name, input, configuration, path, IoU range)
         public static IEnumerable<object[]> PathCases()
