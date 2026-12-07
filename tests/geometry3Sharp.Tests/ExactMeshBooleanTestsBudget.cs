@@ -236,7 +236,7 @@ namespace geometry3Sharp.Tests
             ExactMeshBoolean free = Computed(a, b, Ops.Union);
             Assert.Equal(Status.Success, free.Status);
             long prediction = free.Counts["predicted_pieces"];
-            // the early check runs only while region clipping is off (the default is on): these cases pin the early path
+            // Pin the non-region-clipping early path explicitly; the default RegionClipping = true path is tested below.
             var limited = new ExactMeshBoolean(a, b, Ops.Union) { MaxPieces = 24, RegionClipping = false };
             Assert.False(limited.Compute());
             Assert.Equal(prediction, limited.Counts["predicted_pieces"]);
@@ -267,29 +267,40 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void EarlyEndpointBudget_WithRegionClipping_IsEnforcedByTheExactPrediction()
+        public void EarlyEndpointBudget_WithRegionClipping_RefusesEarlyAndAgreesWithExactPrediction()
         {
-            // RegionClipping is on by default and the early check runs only while it is off (region clipping can discard
-            // endpoints of embedded regions' flat-edge clips, so an endpoint lower bound would not be sound): with the flag
-            // set the budget is enforced by the exact prediction, with the same outcome as without the flag
+            // RegionClipping is on by default (#1775): with EnableEarlyPieceBudgetCheck = true, flat-edge ghost segments
+            // of embedded regions are excluded so the early lower bound stays sound and refuses before merge.crossings.
             DMesh3 a = Box(Vector3d.Zero, Vector3d.One);
             DMesh3 b = Box(new Vector3d(0.25, 0.25, 0.25), new Vector3d(1.25, 1.25, 1.25));
             var defaults = new ExactMeshBoolean(a, b, Ops.Union);
             Assert.True(defaults.RegionClipping);
+            ExactMeshBoolean free = Computed(a, b, Ops.Union);
+            Assert.Equal(Status.Success, free.Status);
+            long prediction = free.Counts["predicted_pieces"];
+
             ExactMeshBoolean off = new ExactMeshBoolean(a, b, Ops.Union) { MaxPieces = 24 };
             Assert.False(off.Compute());
+            Assert.Equal(prediction, off.Counts["predicted_pieces"]);
+
             var on = new ExactMeshBoolean(a, b, Ops.Union) { MaxPieces = 24, EnableEarlyPieceBudgetCheck = true };
             Assert.False(on.Compute());
             Assert.Equal(Status.BudgetExceeded, on.Status);
             Assert.Equal(off.Status, on.Status);
             Assert.Null(on.Result);
-            Assert.True(on.Counts.ContainsKey("predicted_pieces"));
-            Assert.Equal(off.Counts["predicted_pieces"], on.Counts["predicted_pieces"]);
+            Assert.InRange(on.Counts["piece_lower_bound"], 25, prediction);
+            Assert.False(on.Counts.ContainsKey("predicted_pieces"));
+            Assert.Contains("at least", on.Error);
+            Assert.False(on.PhaseMilliseconds.ContainsKey("merge.crossings"));
+            Assert.True(on.PhaseMilliseconds.ContainsKey("merge.endpoint_budget"));
+
+            // Reuse at exact prediction must succeed bit-identically and clear piece_lower_bound.
+            on.MaxPieces = prediction;
+            Assert.True(on.Compute(), on.Error);
+            Assert.Equal(prediction, on.Counts["predicted_pieces"]);
             Assert.False(on.Counts.ContainsKey("piece_lower_bound"));
-            Assert.Contains("would have", on.Error);
-            Assert.Equal(off.Error, on.Error);
-            Assert.True(on.PhaseMilliseconds.ContainsKey("merge.crossings"));
-            Assert.False(on.PhaseMilliseconds.ContainsKey("merge.endpoint_budget"));
+            Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(on.Result));
+            Assert.Equal("", Invariance.Difference(free.Result, on.Result));
         }
 
         [Fact]

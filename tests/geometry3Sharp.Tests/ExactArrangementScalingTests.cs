@@ -64,7 +64,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void EarlyEndpointBudget_UsesFullPredictionWithRegionClipping()
+        public void EarlyEndpointBudget_RefusesEarlyWithRegionClipping()
         {
             var operands = new List<DMesh3> {
                 Box(0, 0, 0, 2, 2, 1), Box(0.5, 0.5, 0, 2.5, 2.5, 1)
@@ -77,11 +77,11 @@ namespace geometry3Sharp.Tests
             optedIn.Compute();
 
             Assert.Equal(ExactMeshArrangement.StopReason.Budget, optedIn.Stopped);
-            Assert.True(optedIn.HasPiecePrediction);
-            Assert.Equal(baseline.PredictedPieces, optedIn.PredictedPieces);
-            Assert.Equal(0, optedIn.PieceLowerBound);
-            Assert.Contains("merge.predict", optedIn.PhaseMilliseconds.Keys);
-            Assert.DoesNotContain("merge.endpoint_budget", optedIn.PhaseMilliseconds.Keys);
+            Assert.False(optedIn.HasPiecePrediction);
+            Assert.InRange(optedIn.PieceLowerBound, 2, baseline.PredictedPieces);
+            Assert.Contains("merge.endpoint_budget", optedIn.PhaseMilliseconds.Keys);
+            Assert.DoesNotContain("merge.crossings", optedIn.PhaseMilliseconds.Keys);
+            Assert.DoesNotContain("merge.predict", optedIn.PhaseMilliseconds.Keys);
         }
 
         [Fact]
