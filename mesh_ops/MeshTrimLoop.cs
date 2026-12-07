@@ -183,7 +183,7 @@ namespace g3
 
         } // Trim()
 
-        bool try_verify_single_trim_loop_readonly(MeshFaceSelection selection, out int[] loopVerts, out int[] loopEdges)
+        internal bool try_verify_single_trim_loop_readonly(MeshFaceSelection selection, out int[] loopVerts, out int[] loopEdges)
         {
             loopVerts = null;
             loopEdges = null;
@@ -206,10 +206,10 @@ namespace g3
 
             Dictionary<int, int> nextV = new Dictionary<int, int>();
             Dictionary<int, int> nextE = new Dictionary<int, int>();
-            Dictionary<int, int> inDeg = new Dictionary<int, int>();
             int seedKeptTri = DMesh3.InvalidID;
             int minFrontierEid = int.MaxValue;
             int startV = DMesh3.InvalidID;
+            int frontierEdges = 0;
 
             foreach (int tid in selection) {
                 Index3i te = Mesh.GetTriEdges(tid);
@@ -232,13 +232,9 @@ namespace g3
                         va = ev.b; vb = ev.a;
                     }
 
-                    if (nextV.ContainsKey(va))
-                        return false;
                     nextV[va] = vb;
                     nextE[va] = eid;
-                    inDeg[vb] = inDeg.TryGetValue(vb, out int deg) ? deg + 1 : 1;
-                    if (inDeg[vb] > 1)
-                        return false;
+                    frontierEdges++;
                     if (eid < minFrontierEid) {
                         minFrontierEid = eid;
                         startV = va;
@@ -246,25 +242,24 @@ namespace g3
                 }
             }
 
-            int nFrontier = nextV.Count;
-            if (nFrontier < 3 || inDeg.Count != nFrontier)
+            if (frontierEdges < 3)
                 return false;
 
-            int[] verts = new int[nFrontier];
-            int[] edges = new int[nFrontier];
+            // Walking nextV from startV reaches startV at steps == frontierEdges iff all frontierEdges
+            // form one simple cycle with distinct vertices (so no key was overwritten and outDeg == inDeg == 1).
+            int[] verts = new int[frontierEdges];
+            int[] edges = new int[frontierEdges];
             int cur = startV;
             int steps = 0;
             do {
                 if (!nextV.TryGetValue(cur, out int nxt))
                     return false;
-                if (steps < nFrontier) {
-                    verts[steps] = cur;
-                    edges[steps] = nextE[cur];
-                }
+                verts[steps] = cur;
+                edges[steps] = nextE[cur];
                 cur = nxt;
                 steps++;
-            } while (cur != startV && steps <= nFrontier);
-            if (cur != startV || steps != nFrontier)
+            } while (cur != startV && steps < frontierEdges);
+            if (cur != startV || steps != frontierEdges)
                 return false;
 
             int keptCount = triCount - selCount;
