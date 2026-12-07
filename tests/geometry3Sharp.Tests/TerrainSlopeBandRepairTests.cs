@@ -223,6 +223,7 @@ namespace geometry3Sharp.Tests
             // which no other test reads; the design does not matter for the reuse, and 2 s each became under 1 s each, #1928)
             var d = WavyOnWaves(new Vector3d(0, 0, -340), n: 20, r: 50, amp: 10);
             Assert.True(d.Compute(), d.Message);
+            Assert.True(d.BandMerges > 0, "the design exercises the band repair");      // (4 merges on the first Compute)
             var c1 = d.Composite;
             Assert.True(d.Compute(), d.Message);
             Assert.Equal("", Invariance.Difference(c1, d.Composite));
