@@ -663,8 +663,10 @@ row.
 | blob 48, 2-ulp shift | 216 / 241 | 212 / 230 |
 | two blobs 64 that cross | 43 / 54 | 44 / 54 |
 
-The results, evaluations and pair tests are equal in every row. The new side (the added triangles against their box
-neighbours) is unchanged and is most of what is left on the cylinders. It is lever O3.
+The results, evaluations and pair tests are equal in every row. In the two tables of O2, the new side (the added triangles
+against their box neighbours) is unchanged and is most of what is left on the cylinders. Lever O3a (the table above)
+filters its hub pairs. What remains is the enumeration that counts the box neighbours, and the added triangles' pairs among
+themselves.
 
 ## Building the tools
 
