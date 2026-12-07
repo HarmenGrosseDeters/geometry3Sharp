@@ -171,6 +171,118 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Fit_Scale1_MatchesGoldenOriginMasterValuesBitForBit()
+        {
+            // Golden values captured verbatim from upstream 1.0.324 (origin/master) at scale 1.
+            var arch = new BiArcFit2(Vector2d.Zero, Vector2d.AxisY, Vector2d.AxisX, -Vector2d.AxisY);
+            Assert.False(arch.Arc1IsSegment);
+            Assert.False(arch.Arc2IsSegment);
+            Assert.Equal(0.5, arch.FitD1);
+            Assert.Equal(0.5, arch.FitD2);
+            Assert.Equal(new Vector2d(0.5, 0.0), arch.Arc1.Center);
+            Assert.Equal(0.5, arch.Arc1.Radius);
+            Assert.True(arch.Arc1.IsReversed);
+            Assert.Equal(90.0, arch.Arc1.AngleStartDeg);
+            Assert.Equal(180.0, arch.Arc1.AngleEndDeg);
+            Assert.Equal(new Vector2d(0.5, 0.0), arch.Arc2.Center);
+            Assert.Equal(0.5, arch.Arc2.Radius);
+            Assert.True(arch.Arc2.IsReversed);
+            Assert.Equal(0.0, arch.Arc2.AngleStartDeg);
+            Assert.Equal(90.0, arch.Arc2.AngleEndDeg);
+
+            var scurve = new BiArcFit2(Vector2d.Zero, new Vector2d(1, 0.5).Normalized, new Vector2d(1.5, 0.7), new Vector2d(0.4, 1).Normalized);
+            Assert.False(scurve.Arc1IsSegment);
+            Assert.False(scurve.Arc2IsSegment);
+            Assert.Equal(0.46005339542157414, scurve.FitD1);
+            Assert.Equal(0.46005339542157414, scurve.FitD2);
+            Assert.Equal(new Vector2d(1.0399116664390695, -2.079823332878139), scurve.Arc1.Center);
+            Assert.Equal(2.325313176752846, scurve.Arc1.Radius);
+            Assert.True(scurve.Arc1.IsReversed);
+            Assert.Equal(94.18264543003951, scurve.Arc1.AngleStartDeg, 12);
+            Assert.Equal(116.56505117707799, scurve.Arc1.AngleEndDeg, 12);
+            Assert.Equal(new Vector2d(0.816630550110557, 0.9733477799557773), scurve.Arc2.Center);
+            Assert.Equal(0.736011422363099, scurve.Arc2.Radius);
+            Assert.False(scurve.Arc2.IsReversed);
+            Assert.Equal(-85.81735456996051, scurve.Arc2.AngleStartDeg, 12);
+            Assert.Equal(-21.80140948635182, scurve.Arc2.AngleEndDeg, 12);
+
+            var semis = new BiArcFit2(Vector2d.Zero, Vector2d.AxisY, new Vector2d(4, 0), Vector2d.AxisY);
+            Assert.False(semis.Arc1IsSegment);
+            Assert.False(semis.Arc2IsSegment);
+            Assert.True(double.IsPositiveInfinity(semis.FitD1));
+            Assert.True(double.IsPositiveInfinity(semis.FitD2));
+            Assert.Equal(new Vector2d(1.0, 0.0), semis.Arc1.Center);
+            Assert.Equal(1.0, semis.Arc1.Radius);
+            Assert.True(semis.Arc1.IsReversed);
+            Assert.Equal(0.0, semis.Arc1.AngleStartDeg);
+            Assert.Equal(180.0, semis.Arc1.AngleEndDeg);
+            Assert.Equal(new Vector2d(3.0, 0.0), semis.Arc2.Center);
+            Assert.Equal(1.0, semis.Arc2.Radius);
+            Assert.False(semis.Arc2.IsReversed);
+            Assert.Equal(180.0, semis.Arc2.AngleStartDeg);
+            Assert.Equal(360.0, semis.Arc2.AngleEndDeg);
+
+            var col = new BiArcFit2(Vector2d.Zero, Vector2d.AxisX, Vector2d.AxisX, Vector2d.AxisX);
+            Assert.True(col.Arc1IsSegment);
+            Assert.True(col.Arc2IsSegment);
+            Assert.Equal(0.25, col.FitD1);
+            Assert.Equal(0.25, col.FitD2);
+
+            var asym = new BiArcFit2(Vector2d.Zero, new Vector2d(0.3, 1).Normalized, new Vector2d(1.2, -0.4), new Vector2d(1, -0.2).Normalized);
+            Assert.False(asym.Arc1IsSegment);
+            Assert.False(asym.Arc2IsSegment);
+            Assert.Equal(0.48342681973897156, asym.FitD1);
+            Assert.Equal(0.48342681973897156, asym.FitD2);
+            Assert.Equal(new Vector2d(0.23636167830775992, -0.07090850349232798), asym.Arc1.Center);
+            Assert.Equal(0.24676883684935277, asym.Arc1.Radius);
+            Assert.True(asym.Arc1.IsReversed);
+            Assert.Equal(37.38551390177136, asym.Arc1.AngleStartDeg, 12);
+            Assert.Equal(163.30075576600638, asym.Arc1.AngleEndDeg, 12);
+            Assert.Equal(new Vector2d(1.451534981938698, 0.8576749096934905), asym.Arc2.Center);
+            Assert.Equal(1.2825817812566305, asym.Arc2.Radius);
+            Assert.False(asym.Arc2.IsReversed);
+            Assert.Equal(-142.61448609822864, asym.Arc2.AngleStartDeg, 12);
+            Assert.Equal(-101.30993247402021, asym.Arc2.AngleEndDeg, 12);
+        }
+
+        [Fact]
+        public void Fit_LargeScale_FixesFalseReversalAndRotatedThresholds()
+        {
+            // Large-scale defects on origin/master:
+            // 1. get_arc absolute DistanceSquared > ZeroTolerance falsely reverses a valid non-reversed arc
+            //    at 2^42 because floating-point endpoint rounding (~1e-3) has squared error ~1e-6 > 1e-8.
+            double sLarge = Math.Pow(2, 42);
+            Vector2d t1Rot = new Vector2d(1.0, 0.5).Normalized;
+            Vector2d t2Rot = new Vector2d(0.4, 1.0).Normalized;
+            Vector2d p2Large = new Vector2d(1.5 * sLarge, 0.7 * sLarge);
+            var fitLarge = new BiArcFit2(Vector2d.Zero, t1Rot, p2Large, t2Rot);
+            Assert.False(fitLarge.Arc1IsSegment);
+            Assert.False(fitLarge.Arc2IsSegment);
+            Assert.True(fitLarge.Curve1.SampleT(0.0).Distance(Vector2d.Zero) <= 1e-10 * sLarge);
+            Assert.True(fitLarge.Curve2.SampleT(1.0).Distance(p2Large) <= 1e-10 * sLarge);
+            Assert.True(fitLarge.Curve1.SampleT(1.0).Distance(fitLarge.Curve2.SampleT(0.0)) <= 1e-10 * sLarge);
+
+            // 2. perpT1 absolute Epsilon fails on rotated two-semicircles at 2^30 (v.Dot(t1) rounding > 1e-8).
+            double sSemi = Math.Pow(2, 30);
+            double theta = 0.5;
+            Vector2d u = new Vector2d(Math.Cos(theta), Math.Sin(theta));
+            Vector2d n = new Vector2d(-Math.Sin(theta), Math.Cos(theta));
+            Vector2d p2Semi = sSemi * u;
+            var fitSemi = new BiArcFit2(Vector2d.Zero, n, p2Semi, n);
+            Assert.True(double.IsPositiveInfinity(fitSemi.FitD1));
+            Assert.False(fitSemi.Arc1IsSegment);
+            Assert.False(fitSemi.Arc2IsSegment);
+            Assert.True(fitSemi.Curve1.SampleT(0.0).Distance(Vector2d.Zero) <= 1e-10 * sSemi);
+            Assert.True(fitSemi.Curve2.SampleT(1.0).Distance(p2Semi) <= 1e-10 * sSemi);
+
+            // 3. SetArcFromEdge absolute Epsilon fails on rotated collinear tangents at 2^30 (chord.Dot(n1) rounding > 1e-8).
+            var fitCol = new BiArcFit2(Vector2d.Zero, u, p2Semi, u);
+            Assert.True(fitCol.Arc1IsSegment);
+            Assert.True(fitCol.Arc2IsSegment);
+            Assert.False(double.IsPositiveInfinity(fitCol.FitD1));
+        }
+
+        [Fact]
         public void CoincidentPointsAndZeroD1_StayFiniteAndValid()
         {
             Vector2d p = new Vector2d(1.5, -0.5);

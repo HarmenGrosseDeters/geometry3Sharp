@@ -136,5 +136,54 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(s.Apply2d(refLeft[0][k]), movedLeft[0][k]);
             }
         }
+
+        [Fact]
+        public void ContainedCells_ZeroLengthEdgeAtStartOfCell_SkipsDegenerateEdgeAndSelectsCell()
+        {
+            // Square [0,1]^2 with a duplicated vertex at (0,0) forming a zero-length edge (0 -> 1) at k = 0.
+            // Container [-0.1, 0.1]^2 encloses ONLY the corner (0,0), NOT any of the 4 real edge midpoints.
+            // Without skipping pt == mid on the zero-length edge, for the outer CCW cell (bIsCW == false),
+            // Polygon2d.Contains((0,0)) == false == bIsCW succeeds at k = 0 and container.Contains((0,0))
+            // falsely selects the outer cell!
+            var g = new DGraph2();
+            g.AppendVertex(new Vector2d(0, 0)); // 0
+            g.AppendVertex(new Vector2d(0, 0)); // 1 (coincident with 0 -> zero-length edge)
+            g.AppendVertex(new Vector2d(1, 0)); // 2
+            g.AppendVertex(new Vector2d(1, 1)); // 3
+            g.AppendVertex(new Vector2d(0, 1)); // 4
+            g.AppendEdge(0, 1);
+            g.AppendEdge(1, 2);
+            g.AppendEdge(2, 3);
+            g.AppendEdge(3, 4);
+            g.AppendEdge(4, 0);
+
+            var cells = new GraphCells2d(g);
+            cells.FindCells();
+            Assert.Equal(2, cells.CellLoops.Count);
+
+            // Place the zero-length edge (0,1) at index 0 of both loops so it is always probed first
+            // regardless of hash order.
+            for (int i = 0; i < cells.CellLoops.Count; ++i) {
+                int[] loop = cells.CellLoops[i];
+                // Rotate so the zero-length edge (0->1 or 1->0) is at (loop[0], loop[1]).
+                int rot = -1;
+                for (int k = 0; k < loop.Length; ++k) {
+                    int a = loop[k], b = loop[(k + 1) % loop.Length];
+                    if ((a == 0 && b == 1) || (a == 1 && b == 0)) { rot = k; break; }
+                }
+                Assert.True(rot >= 0);
+                cells.CellLoops[i] = loop.Skip(rot).Concat(loop.Take(rot)).ToArray();
+            }
+
+            // Corner-only container [-0.1, 0.1]^2 does not contain any real edge's interior/exterior probe point.
+            GeneralPolygon2d cornerOnly = MakeContainer(p => p, new Vector2d(-0.1, -0.1), new Vector2d(0.1, 0.1));
+            Assert.Empty(cells.ContainedCells(cornerOnly));
+
+            // Unit container [0, 1]^2 contains strictly the inner CW cell.
+            GeneralPolygon2d exactUnit = MakeContainer(p => p, new Vector2d(0, 0), new Vector2d(1, 1));
+            List<Polygon2d> inside = cells.ContainedCells(exactUnit);
+            Assert.Single(inside);
+            Assert.True(inside[0].IsClockwise);
+        }
     }
 }

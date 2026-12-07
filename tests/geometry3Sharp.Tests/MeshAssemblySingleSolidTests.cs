@@ -71,7 +71,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SingleClosedSolid_WithoutGroupsAndWithHasNoVoids_KeepsComponents()
+        public void SingleClosedSolid_WithoutGroupsMatchesMaster_AndHasNoVoidsKeepsGroups()
         {
             var gen = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 4 };
             gen.Generate();
@@ -79,11 +79,22 @@ namespace geometry3Sharp.Tests
             sphereNoGroups.DiscardTriangleGroups();
             Assert.False(sphereNoGroups.HasTriangleGroups);
 
+            // With default HasNoVoids=false, a group-less single solid keeps master's process_solids output
+            // (FaceGroups enabled with all triangles in the first allocated group, 0).
             var asm = new MeshAssembly(sphereNoGroups);
             asm.Decompose();
             Assert.Single(asm.ClosedSolids);
-            Assert.False(asm.ClosedSolids[0].HasTriangleGroups);
+            Assert.True(asm.ClosedSolids[0].HasTriangleGroups);
+            Assert.Equal(new HashSet<int> { 0 }, FaceGroupUtil.FindAllGroups(asm.ClosedSolids[0]));
             Assert.True(asm.ClosedSolids[0].IsClosed());
+            Assert.True(asm.ClosedSolids[0].CheckValidity(false, FailMode.ReturnOnly));
+
+            // With HasNoVoids=true, a group-less single solid stays group-less (process_solids_novoid).
+            var asmNoVoidNoGroups = new MeshAssembly(sphereNoGroups) { HasNoVoids = true };
+            asmNoVoidNoGroups.Decompose();
+            Assert.Single(asmNoVoidNoGroups.ClosedSolids);
+            Assert.False(asmNoVoidNoGroups.ClosedSolids[0].HasTriangleGroups);
+            Assert.True(asmNoVoidNoGroups.ClosedSolids[0].IsClosed());
 
             DMesh3 sphereWithGroups = TwoGroupSphere(Vector3d.Zero, 1.0, 4);
             var asmNoVoid = new MeshAssembly(sphereWithGroups) { HasNoVoids = true };

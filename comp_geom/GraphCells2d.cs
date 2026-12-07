@@ -144,11 +144,8 @@ namespace g3
                 for (int k = 0; k < n; k++) {
                     Vector2d p0 = poly[k];
                     Vector2d p1 = poly[(k + 1) % n];
-                    Vector2d edge = p1 - p0;
-                    if (edge.x == 0 && edge.y == 0)
-                        continue;
-                    Vector2d mid = p0 + 0.5 * edge;
-                    Vector2d perp = edge.Perp;
+                    Vector2d mid = 0.5 * (p0 + p1);
+                    Vector2d perp = (p1 - p0).Perp;
                     double step = MathUtil.Epsilonf;
                     Vector2d pt = mid + step * perp;
                     while (pt == mid && step < 0.25) {
