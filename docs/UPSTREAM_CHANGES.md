@@ -200,6 +200,14 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 ---
 
+## Exact Kernel Approximations (Fork Behavior Updates)
+
+| Class / member | Earlier behavior | Now |
+|---|---|---|
+| `ExactPoint3.ApproxVector3d`, filter approximations of the exact Booleans, `PolyhedralMesh3` planarity diagnostics (#2261) | The runtime converted `BigInteger` to `double`: truncated on .NET 10 / .NET Framework, rounded on .NET 11 | The library's own conversion, nearest (ties to even) on every runtime: last bits change once on .NET 10 / .NET Framework, within the documented bounds. Exact results, topology and `ToVector3d` are unchanged |
+
+---
+
 ## Signatures & Deprecations (Recompile / Warnings)
 
 | Member | 1.0.324 | Now |
