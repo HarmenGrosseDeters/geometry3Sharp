@@ -10,11 +10,7 @@ phase of the pass, or the last phase of the previous pass; the input's count bef
 import argparse, csv, json, os, re, statistics, subprocess, sys
 
 BLOCKERS = ["edge_fully_constrained", "edge_cannot_collapse", "vertex_both_pinned", "vertex_pinned_target", "vertex_curves_differ", "lost_side_edge", "flat", "flip_or_invalid", "turns_from_ring", "feature_fold", "other", "not_an_edge"]
-VARIANTS = ["default", "safe", "safe+scale_off", "safe+qp"]      # (step 1b: safe is the preset with ScaleAwareCorners, safe+scale_off the preset of master; the 17 variants of step 1a: --variants)
-
-# step 1b: the mesh whose clean result is lost with ScaleAwareCorners at 2 x (#2229): its trace of the first degenerate triangles is run in addition
-TRACE_MESHES = {"1053376"}
-TRACE_VARIANTS = ["safe+trace", "safe+scale_off+trace"]
+VARIANTS = ["default", "safe", "safe+qp"]      # (step 1b; the 17 variants of step 1a: --variants)
 
 def run(cmd, timeout):
     try:
@@ -165,7 +161,7 @@ def analyse(rows, path, inv_rows=(), traces=()):
           "For each survivor (triangle below 5 degrees) whose shortest edge is below the collapse length and whose collapse is refused by the vertex constraints "
           "(vertex_both_pinned, vertex_pinned_target, vertex_curves_differ): the two ends of that edge. A pinned end is named by its kind: bowtie; curve_end (one curve edge); "
           "junction (three or more); no_curve (pinned for another reason); corner_real (two curve edges, the curve turns by more than 30 degrees between the points one "
-          "target length away: ScaleAwareCorners keeps it); corner_noise (30 degrees or less there: ScaleAwareCorners releases it). A sliding curve vertex is slide "
+          "target length away); corner_noise (30 degrees or less there). A sliding curve vertex is slide "
           "(slide+same: on the edge's own curve), others free. Sums over the 20 meshes, and the number of meshes with at least one.", ""]
     for v in dict.fromkeys(r["variant"] for r in rows):
         for factor in (1.0, 2.0):

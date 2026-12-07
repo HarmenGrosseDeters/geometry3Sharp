@@ -51,7 +51,6 @@ namespace g3
             gs.MeshTopology topo = new gs.MeshTopology(mesh) { CreaseAngle = creaseAngle };
             topo.AddRemeshConstraints(cons);
 
-            cons.CornerAngleDegrees = cornerAngle;
             double cornerDot = Math.Cos(cornerAngle * MathUtil.Deg2Rad);
             VertexConstraint pinned = VertexConstraint.Pinned;
             pinned.FixedSetID = -1;
@@ -141,13 +140,8 @@ namespace g3
                 Vector3d cur = mesh.GetVertex(vertices[i]);
                 Vector3d next = mesh.GetVertex(vertices[(i + 1) % N]);
                 Vector3d d0 = (cur - prev).Normalized, d1 = (next - cur).Normalized;
-                if (d0.Dot(d1) < cornerDot) {
-                    // (a vertex that is already pinned, eg a junction of the curves, is no corner of one curve)
-                    bool isCorner = cons.GetVertexConstraint(vertices[i]).Fixed == false;
+                if (d0.Dot(d1) < cornerDot)
                     cons.SetOrUpdateVertexConstraint(vertices[i], pinned);
-                    if (isCorner)
-                        cons.AddCurveCorner(vertices[i]);       // (after the Set: it clears the record of a vertex)
-                }
             }
         }
 

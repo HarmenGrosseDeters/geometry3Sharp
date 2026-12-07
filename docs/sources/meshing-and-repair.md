@@ -30,6 +30,15 @@ Implemented from the papers; no libigl source (MPL) or other solver code was rea
 
 The parked certified-accuracy mode (not in this tree, branch `claude/biharmonic-certificate-parked`) also cited S. M. Rump, *Verification of Positive Definiteness*, BIT 46 (2006), and Diaconis / Stroock and Sinclair for path-congestion eigenvalue bounds; none of that is in the library.
 
+## Biharmonic hole filling (`BiharmonicHoleFill`)
+
+Implemented from the papers using the existing `RegionRemesher`, `SparseCholesky`, `TriangleBoxTree`, and `ExactTriangleIntersection`; no GPL or third-party code was read or ported.
+
+| Part | Source |
+|---|---|
+| C^1 biharmonic fairing (`L^T M^-1 L x = 0` with boundary loop and exterior 1-ring fixed as Dirichlet conditions) | M. Botsch, L. Kobbelt, *An Intuitive Framework for Real-Time Freeform Modeling*, ACM TOG 23(3), SIGGRAPH 2004, [doi:10.1145/1015706.1015772](https://doi.org/10.1145/1015706.1015772); M. Botsch, O. Sorkine, *On Linear Variational Surface Deformation Methods*, IEEE TVCG 14(1), 2008, [doi:10.1109/TVCG.2007.1054](https://doi.org/10.1109/TVCG.2007.1054); A. Jacobson, E. Tosun, O. Sorkine, D. Zorin, *Mixed Finite Elements for Variational Surface Modeling*, SGP 2010, [doi:10.1111/j.1467-8659.2010.01765.x](https://doi.org/10.1111/j.1467-8659.2010.01765.x) |
+| Interior refinement and fairing pipeline for triangle-mesh hole filling (initial triangulation reuses `MinimalHoleFill`, not Liepa's O(n^3) DP) | P. Liepa, *Filling Holes in Meshes*, SGP 2003, pp. 200–205 |
+
 The [procedural sphere-union study](../research/MOLECULAR_SURFACES_STUDY.md) uses the inclusion–exclusion viewpoint of H. Edelsbrunner, [The Union of Balls and Its Dual Shape](https://pub.ista.ac.at/~edels/Papers/1995-02-UnionBallsDualShape.pdf), DCG 13 (1995). Paper text only.
 
 The [branching-tube study](../research/BRANCHING_TUBE_GENUS_STUDY.md) takes the skeleton-to-surface question from J. Bloomenthal and K. Shoemake, [Convolution Surfaces](https://www.bloomenthal.com/JBloom/pdf/CSurfFinal.pdf), SIGGRAPH 1991. It uses explicit tapered cylinders and a hard union to keep the geometric topology reference independent of blending. Paper text only.
@@ -90,15 +99,6 @@ Oudot 2005 (above): a facet with a smallest angle below the bound gets the cente
 crossing of its dual Voronoi edge with the offset surface), here otherwise the projection of its inside cell's
 circumcenter (as rule 2), each only with the separation min(offset, alpha - offset). Measurements are in
 `docs/design/ALPHA_WRAP_PAPER_NOTES.md` section 7.
-
-## Scale-aware curve corners (`Remesher.ScaleAwareCorners`)
-
-Implemented from the paper, no code taken over (Hu et al.'s implementation builds on CGAL, GPL; it was not looked at). A feature is relative to the scale: a
-corner is judged at the target edge length, not by the turn between two short neighbouring segments, and a short edge between two corners may collapse.
-
-| Part | Source |
-|---|---|
-| Corners relative to the scale (neighbour test, not an absolute turn); a short edge between two corners collapses onto the stronger one; corners may move within the error bound (not here: the collapse keeps the stronger corner in place) | K. Hu, D.-M. Yan, D. Bommes, P. Alliez, B. Benes, *Error-Bounded and Feature Preserving Surface Remeshing with Minimal Angle Improvement*, IEEE TVCG 23(12), 2017 |
 
 ## Alpha wrap quality pass (`AlphaWrapQualityPass`, `MeshRobustRepair.AlphaWrapQualityPass`)
 

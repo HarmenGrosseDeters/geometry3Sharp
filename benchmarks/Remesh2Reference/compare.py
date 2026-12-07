@@ -103,7 +103,7 @@ def main():
                 else: failed("pmp", "reduce", "decimate", frac, "timeout" if rc == -9 else "failed")
         for factor in (1.0, 2.0):
             ours_remesh = None
-            for variant in ("default", "safe", "safe+scale_off", "safe+qp"):
+            for variant in ("default", "safe", "safe+qp"):
                 if variant != "default" and tris > 60000: continue
                 outp = os.path.join(a.work, f"{fid}.ours.remesh.{variant}.{factor}.obj")
                 rc, o, e, _ = run(dn + ["ours", inp, outp, "remesh", variant, str(factor)], a.timeout)

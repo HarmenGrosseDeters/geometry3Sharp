@@ -198,25 +198,12 @@ namespace g3
         public void SetOrUpdateVertexConstraint(int vid, VertexConstraint vc)
         {
             Vertices[vid] = vc;
-            curve_corners.Remove(vid);      // (a constraint set by a caller is theirs: it is no recorded curve corner any more)
         }
 
         public void ClearVertexConstraint(int vid)
         {
             Vertices.Remove(vid);
-            curve_corners.Remove(vid);
         }
-
-        // the curve vertices that MeshConstraintUtil.PreserveBoundaryAndFeatures pinned because the curve turns by more than the corner angle at
-        // them (not junctions, curve ends, bowtie vertices or pins of the caller), and that corner angle (degrees). Remesher.ScaleAwareCorners
-        // re-judges them at the target edge length
-        HashSet<int> curve_corners = new HashSet<int>();
-        internal double CornerAngleDegrees = 30;
-        internal void AddCurveCorner(int vid) { curve_corners.Add(vid); }
-        internal bool IsCurveCorner(int vid) { return curve_corners.Contains(vid); }
-        internal void RemoveCurveCorner(int vid) { curve_corners.Remove(vid); }
-        /// <summary> the recorded curve corners in increasing id order (deterministic) </summary>
-        internal List<int> CurveCornersSorted() { var l = new List<int>(curve_corners); l.Sort(); return l; }
 
 
         public System.Collections.IEnumerable VertexConstraintsItr() {
@@ -239,8 +226,6 @@ namespace g3
             Edges = new Dictionary<int, EdgeConstraint>(other.Edges);
             Vertices = new Dictionary<int, VertexConstraint>(other.Vertices);
             set_id_counter = other.set_id_counter;
-            curve_corners = new HashSet<int>(other.curve_corners);
-            CornerAngleDegrees = other.CornerAngleDegrees;
         }
 
 		public bool HasConstraints {

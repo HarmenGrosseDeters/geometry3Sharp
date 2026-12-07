@@ -81,5 +81,9 @@ default path, 1 for the safe path) and reports the share of the guard in the tim
 
 Step 1b, the second round (the coordinator's go, 2026-12-06): `pin_ends` (attribute) counts, for each survivor whose short edge is refused by the vertex constraints, the kinds of the two ends
 (bowtie, curve_end, junction, no_curve, corner_real, corner_noise for a pinned end; slide, slide+same, free otherwise; `attribute.md` section "Kinds of the pins that block the due collapses").
-Variant part `trace` (run for the mesh 1053376 at 2 x with and without `scale_off`, `TRACE_MESHES` in `attribute.py`): logs the first triangles below the area limit of
+Variant part `trace` (run for the mesh 1053376 at 2 x, `TRACE_MESHES` in `attribute.py`): logs the first triangles below the area limit of
 `MeshRobustRepair.NotCleanReason` (1e-12 x diagonal^2) with the operation that made them, the pass, and the constraint state of the vertices.
+
+Outcome of step 1b (#2229; runs 47706137393, 47706263535, 47719131449): the post-pass after the safe preset (`safe+qp`) reaches p01 6.8 / 2.45 and does not meet the acceptance; a
+tried repair that judged the pinned curve corners at the target edge length (not merged: it changed nothing on 17 of 20 meshes) showed that the blocking pins are mostly junctions of crease
+curves (junction + sliding vertex of its curve 29 / 35 % of the blocked collapses at 1 x / 2 x, junction + junction 23 / 29 %), not sampling-noise corners. The numbers are in the issue.

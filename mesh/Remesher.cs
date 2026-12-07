@@ -186,142 +186,6 @@ namespace g3 {
         {
             MinTriangleQuality = SafePresetMinTriangleQuality;
             PreventSelfIntersections = true;
-            ScaleAwareCorners = true;
-        }
-
-        /// <summary>
-        /// Opt-in (default false; <see cref="ApplySafePreset"/> sets it), for constraints made by
-        /// MeshConstraintUtil.PreserveBoundaryAndFeatures: the curve corners it pinned are judged again at the target edge length,
-        /// after Hu et al. 2017 (features are relative to the scale, not to the turn between two short neighbouring segments).
-        /// (1) At the first pass, a corner whose curve turns by at most the corner angle between the curve points one target
-        /// length away on both sides (the target length is the mean of MinEdgeLength and MaxEdgeLength, the points are found
-        /// along the curve; at a curve end the end vertex) is no corner at this scale and slides along its curve like the other
-        /// curve vertices. A corner that turns by more stays pinned. Junctions, curve ends, bowtie vertices and pins of the caller
-        /// are never released. (2) A curve edge between two such corners that is shorter than MinEdgeLength can be collapsed onto the
-        /// corner with the larger turn at the target scale (the smaller vertex id on a tie); the collapse must pass every other
-        /// guard (a lost constrained side edge, normal flips, MinTriangleQuality, PreventSelfIntersections, MaxDeviation). Without
-        /// it, a pinned vertex next to a pinned vertex keeps a short edge for ever, with a needle triangle on it. The corners are judged once, at the first pass, for the target length then (corners recorded later, or a later change of the target, are not judged), and not at all with TargetEdgeLengthF set (the scale is the global one; the corners stay pinned and no pair collapses). A feature on the curve smaller than a fraction of the target length (a spike of a quarter of it) is no corner at this scale and is smoothed away; set MaxDeviation to bound that. Off, the
-        /// behaviour is exactly that of the Remesher without this option.
-        /// </summary>
-        public bool ScaleAwareCorners = false;
-
-        // ScaleAwareCorners: the curve corners were judged at this constraint object, for this target length (once: the first pass)
-        MeshConstraints scaleCornersDone;
-
-        /// <summary> status: the curve corners released by ScaleAwareCorners (they turn by at most the corner angle at the target scale) </summary>
-        public int CornersReleased { get; private set; }
-
-        // the curve neighbours of v: the other ends of its edges that have a curve target
-        int curve_neighbours(int v, out int u0, out int u1)
-        {
-            u0 = u1 = DMesh3.InvalidID;
-            int n = 0;
-            foreach (int e in mesh.VtxEdgesItr(v)) {
-                if (constraints.GetEdgeConstraint(e).Target == null)
-                    continue;
-                Index2i ev = mesh.GetEdgeV(e);
-                int o = ev.a == v ? ev.b : ev.a;
-                if (n == 0) u0 = o; else if (n == 1) u1 = o;
-                ++n;
-            }
-            return n;
-        }
-
-        // the point at arc length len along the curve from v through its neighbour u (the end vertex if the curve ends earlier, or comes back to v)
-        Vector3d point_along_curve(int v, int u, double len)
-        {
-            int prev = v, cur = u;
-            double acc = 0;
-            for (int guard = 0; guard < 1000000; ++guard) {
-                Vector3d p0 = mesh.GetVertex(prev), p1 = mesh.GetVertex(cur);
-                double seg = p0.Distance(p1);
-                if (acc + seg >= len)
-                    return seg > 0 ? Vector3d.Lerp(p0, p1, (len - acc) / seg) : p1;
-                acc += seg;
-                int n0, n1;
-                if (curve_neighbours(cur, out n0, out n1) != 2)
-                    return p1;
-                int next = n0 == prev ? n1 : n0;
-                if (next == v)
-                    return p1;
-                prev = cur; cur = next;
-            }
-            return mesh.GetVertex(cur);
-        }
-
-        // the turn of the curve at vertex v (degrees) between the curve points len away on both sides; -1 if v has no two curve neighbours
-        double curve_turn_at_scale(int v, double len)
-        {
-            int u0, u1;
-            if (curve_neighbours(v, out u0, out u1) != 2)
-                return -1;
-            Vector3d p = mesh.GetVertex(v);
-            Vector3d d0 = point_along_curve(v, u0, len) - p, d1 = point_along_curve(v, u1, len) - p;
-            if (d0.LengthSquared == 0 || d1.LengthSquared == 0)
-                return 0;
-            return 180 - Vector3d.AngleD(d0.Normalized, d1.Normalized);
-        }
-
-        double scale_corner_length() { return 0.5 * (MinEdgeLength + MaxEdgeLength); }
-
-        // ScaleAwareCorners (1): release the corners that turn by at most the corner angle at the target scale (once per constraints object)
-        void release_scale_corners()
-        {
-            if (ScaleAwareCorners == false || TargetEdgeLengthF != null || constraints == null || ReferenceEquals(scaleCornersDone, constraints))
-                return;
-            scaleCornersDone = constraints;
-            double len = scale_corner_length();
-            if (!(len > 0) || double.IsInfinity(len))
-                return;
-            foreach (int v in constraints.CurveCornersSorted()) {
-                VertexConstraint vc = constraints.GetVertexConstraint(v);
-                if (mesh.IsVertex(v) == false || vc.Fixed == false || vc.Target != null) {
-                    constraints.RemoveCurveCorner(v);
-                    continue;
-                }
-                double turn = curve_turn_at_scale(v, len);
-                if (turn < 0 || turn > constraints.CornerAngleDegrees)
-                    continue;
-                int u0, u1;
-                curve_neighbours(v, out u0, out u1);
-                IProjectionTarget target = null;
-                foreach (int e in mesh.VtxEdgesItr(v)) {
-                    target = constraints.GetEdgeConstraint(e).Target;
-                    if (target != null)
-                        break;
-                }
-                constraints.SetOrUpdateVertexConstraint(v, new VertexConstraint(target));
-                constraints.RemoveCurveCorner(v);
-                CornersReleased++;
-            }
-        }
-
-        /// <summary>
-        /// ScaleAwareCorners (2): the curve edge eid=[a,b] between two curve corners can be collapsed onto the corner with the larger
-        /// turn at the target scale (the smaller id on a tie), if the collapse does not lose a constrained side edge; collapse_to is
-        /// the kept corner. Does not look at the length (the caller does).
-        /// </summary>
-        protected bool can_collapse_corner_pair(int eid, int a, int b, int c, int d, int tc, int td, out int collapse_to)
-        {
-            collapse_to = -1;
-            if (TargetEdgeLengthF != null || constraints == null || constraints.IsCurveCorner(a) == false || constraints.IsCurveCorner(b) == false)
-                return false;
-            if (constraints.GetEdgeConstraint(eid).Target == null)
-                return false;
-            VertexConstraint ca = constraints.GetVertexConstraint(a), cb = constraints.GetVertexConstraint(b);
-            if (ca.Fixed == false || cb.Fixed == false || ca.Target != null || cb.Target != null)
-                return false;
-            double len = scale_corner_length();
-            double ta = curve_turn_at_scale(a, len), tb = curve_turn_at_scale(b, len);
-            if (ta < 0 || tb < 0)
-                return false;
-            int keep = ta > tb ? a : (tb > ta ? b : Math.Min(a, b)), lose = keep == a ? b : a;
-            if (c != DMesh3.InvalidID && constraints.GetEdgeConstraint(mesh.FindEdgeFromTri(lose, c, tc)).IsUnconstrained == false)
-                return false;
-            if (d != DMesh3.InvalidID && constraints.GetEdgeConstraint(mesh.FindEdgeFromTri(lose, d, td)).IsUnconstrained == false)
-                return false;
-            collapse_to = keep;
-            return true;
         }
 
         /// <summary>
@@ -1044,8 +908,7 @@ namespace g3 {
             bool bCanCollapse = EnableCollapses
                                 && constraint.CanCollapse
                                 && edge_len_sqr < minEdgeLen*minEdgeLen
-                                && (can_collapse_constraints(edgeID, a, b, c, d, t0, t1, out collapse_to)
-                                    || (ScaleAwareCorners && can_collapse_corner_pair(edgeID, a, b, c, d, t0, t1, out collapse_to)));
+                                && can_collapse_constraints(edgeID, a, b, c, d, t0, t1, out collapse_to);
 
 			// optimization: if edge cd exists, we cannot collapse or flip. look that up here?
 			//  funcs will do it internally...
@@ -2563,7 +2426,6 @@ namespace g3 {
         Stopwatch AllOpsW, SmoothW, ProjectW, FlipW, SplitW, CollapseW;
 
         protected virtual void begin_pass() {
-            release_scale_corners();
             if ( ENABLE_PROFILING ) {
                 COUNT_SPLITS = COUNT_COLLAPSES = COUNT_FLIPS = 0;
                 AllOpsW = new Stopwatch();
