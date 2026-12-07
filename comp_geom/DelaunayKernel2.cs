@@ -70,11 +70,18 @@ namespace g3
         /// <param name="y">coordinates in insertion order</param>
         /// <param name="input">the input index of each point</param>
         internal DelaunayKernel2(double[] x, double[] y, int[] input)
+            : this(x, y, input, InitVertex(x.Length), InitRepresentative(input))
+        {
+        }
+
+        static int[] InitVertex(int n) { var v = new int[n]; for (int i = 0; i < n; ++i) v[i] = -1; return v; }
+        static int[] InitRepresentative(int[] input) { var r = new int[input.Length]; Array.Copy(input, r, input.Length); return r; }
+
+        internal DelaunayKernel2(double[] x, double[] y, int[] input, int[] vertex, int[] representative)
         {
             X = x; Y = y; Input = input; N = x.Length; Infinite = N;
-            Vertex = new int[N];
-            Representative = new int[N];
-            for (int i = 0; i < N; ++i) { Vertex[i] = -1; Representative[i] = input[i]; }
+            Vertex = vertex;
+            Representative = representative;
             int capacity = Math.Max(4, 2 * N);
             V = new int[3 * capacity];
             H = new int[3 * capacity];
@@ -989,6 +996,15 @@ namespace g3
                 CanonicalizeSmallTies(tieEdges, ties);
                 return ties;
             }
+            CanonicalizeDenseTies(parent);
+            return ties;
+        }
+
+        void CanonicalizeDenseTies(int[] parent)
+        {
+            int slots = TriangleSlots;
+            var V = this.V;
+            int inf = Infinite;
             // flatten union-find roots once so member grouping and Fan read parent[t] directly in O(1);
             // offset by +2 so in-place counting sort leaves each root's slice at [count[root], count[root + 1]) without a fill clone
             var count = new int[slots + 2];
@@ -1011,7 +1027,6 @@ namespace g3
                 if (to - from < 2) continue;
                 Fan(parent, root, members, from, to, false, 0);
             }
-            return ties;
         }
 
         void CanonicalizeSmallTies(int[] tieEdges, int ties)
