@@ -1953,7 +1953,7 @@ namespace g3
             int nearPoolLen;
             /// <summary> for tests: scan always (the certificate off), or let the certificate always fail (the scans run after it); counters of the certificate </summary>
             internal bool NoCoverCertificate, ForceCoverFallback;
-            internal long WorkCoverSkipped, WorkCoverFallbacks, WorkNearBuilt, WorkNearEntries;
+            internal long WorkCoverSkipped, WorkCoverFallbacks, WorkNearBuilt, WorkNearEntries, WorkNearDedupChecks;
 
             bool CoverFree(int u, int w, double ux, double uy, double wx, double wy, double tube, double tube2, double perpFactor,
                 bool locked, int m0, List<int> markerBuf)
@@ -2054,6 +2054,7 @@ namespace g3
                 double c = qx * dy - qy * dx;
                 if (c * c > perpFactor * l2) return;
                 if (SegDist2(qx, qy, dx, dy, l2) > tube2) return;
+                ++WorkNearDedupChecks;   // (one check per candidate: the steps of the duplicate test, a stamp compare)
                 if (nearStamp[s] == v + 1) return;   // (once per list: a stamp, no scan of the list built so far, which was quadratic in the list)
                 nearStamp[s] = v + 1;
                 if (nearPoolLen == nearPool.Length) {

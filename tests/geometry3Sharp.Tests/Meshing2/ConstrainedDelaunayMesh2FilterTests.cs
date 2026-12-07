@@ -387,26 +387,14 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NearLists_DuplicateChecksAreConstantPerCandidate_ManySourcesThroughOneVertex()
         {
-            // n nested collinear sources through vertex 0: the list of the vertex is n long, and the certificate is not slower than the scans
-            // (a scan of the list built so far per candidate made the build quadratic: 360 ms against 110 ms at n = 1,000)
+            // n nested collinear sources through vertex 0: its list is n long. A scan of the list built so far for every candidate made the
+            // build quadratic (n^2 / 2 steps, 360 ms against 110 ms at n = 1,000); a work counter, not a time (no wall-time budget in a test).
             const int n = 1000;
-            double Time(bool certificate)
-            {
-                double best = double.MaxValue;
-                for (int rep = 0; rep < 3; ++rep) {
-                    var b = Builder(FilterCases.NestedCollinear(n));
-                    b.NoCoverCertificate = !certificate;
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    Assert.Equal(Triangulation2Status.Success, b.Run().Status);
-                    best = Math.Min(best, sw.Elapsed.TotalMilliseconds);
-                }
-                return best;
-            }
-            var probe = Builder(FilterCases.NestedCollinear(n));
-            probe.Run();
-            Assert.True(probe.WorkNearEntries >= n, "the list of the vertex 0 holds the nested sources: " + probe.WorkNearEntries);
-            double on = Time(true), off = Time(false);
-            Assert.True(on <= 1.6 * off + 40, $"certificate {on:F0} ms, scans {off:F0} ms");
+            var b = Builder(FilterCases.NestedCollinear(n));
+            Assert.Equal(Triangulation2Status.Success, b.Run().Status);
+            Assert.True(b.WorkNearEntries >= n, "the list of the vertex 0 holds the nested sources: " + b.WorkNearEntries);
+            Assert.True(b.WorkNearDedupChecks > 0);
+            Assert.True(b.WorkNearDedupChecks <= 8 * b.WorkNearEntries, $"{b.WorkNearDedupChecks} duplicate checks for {b.WorkNearEntries} list entries");
         }
 
         public static IEnumerable<object[]> Similarities() => Similarity.All2D().Select(s => new object[] { s.Name });
