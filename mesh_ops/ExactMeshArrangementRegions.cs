@@ -1222,6 +1222,41 @@ namespace g3
             }
         }
 
+        /// <summary> for tests: false runs the same-mesh proxy self-join of find_intersections_linear serially, as before #2313 </summary>
+        internal bool ParallelProxySelfJoin = true;
+
+        // the same-mesh self-join over a proxy tree (find_intersections_linear), its work items in parallel: per item, in the order of
+        // its box pairs, the pairs (idA, idB) (leaf ids: triangle indices; proxies: ~proxy id; the smaller tree index first) that the
+        // serial loop must see: a pair of leaves only if handle_pair's filter keeps it (it reads only triDegenerate, Culled, triPlane,
+        // triCertified, which the loop does not write, and the exact touch_only), a pair with a proxy always. Integers only
+        [MethodImpl(JitHints.Optimize)]
+        List<long>[] proxy_self_pairs_parallel(TriangleBoxTree tree, int[] leafIds, List<int> meshTris, int[] triPlane, bool[] triCertified)
+        {
+            List<Index2i> tasks = tree.SelfPairTasks(SelfJoinTasks);
+            var found = new List<long>[tasks.Count];
+            gParallel.ForRange(tasks.Count, () => new List<Index2i>(), (t, boxPairs) => {
+                boxPairs.Clear();
+                tree.SelfPairs(tasks[t], boxPairs);
+                List<long> list = null;
+                foreach (Index2i bp in boxPairs) {
+                    int la = bp.a < bp.b ? bp.a : bp.b, lb = bp.a < bp.b ? bp.b : bp.a;
+                    int idA = leafIds == null ? meshTris[la] : leafIds[la], idB = leafIds == null ? meshTris[lb] : leafIds[lb];
+                    if (idA >= 0 && idB >= 0) {
+                        if (triDegenerate[idA] || Culled[idA] || triDegenerate[idB] || Culled[idB])
+                            continue;
+                        int pa = triPlane[idA], pb = triPlane[idB];
+                        if (pa >= 0 && pa == pb && triCertified[idA])
+                            continue;
+                        if (touch_only(Triangles[idA], Triangles[idB]))
+                            continue;
+                    }
+                    (list ?? (list = new List<long>())).Add(((long)idA << 32) | (uint)idB);
+                }
+                found[t] = list;
+            });
+            return found;
+        }
+
         bool find_intersections_linear(
             List<AxisAlignedBox3d>[] boxes,
             TriangleBoxTree[] trees,
@@ -1718,6 +1753,19 @@ namespace g3
                 return ids == null ? MeshTriangles[m][idx] : ids[idx];
             }
 
+            // a pair of leaves of one mesh that the filter of handle_pair keeps (not degenerate or culled, not E1, not touch_only)
+            void commit_self_leaf(int idA, int idB)
+            {
+                int pa = triPlane[idA], pb = triPlane[idB];
+                int lo = idA < idB ? idA : idB, hi = idA < idB ? idB : idA;
+                pairs.Add(((long)lo << 32) | (uint)hi);
+                self++;
+                if (pa != pb) {
+                    if (pa >= 0) record_cut(pa, idB);
+                    if (pb >= 0) record_cut(pb, idA);
+                }
+            }
+
             void handle_pair(int ma, int idA, int mb, int idB)
             {
                 bool sameMesh = ma == mb;
@@ -1731,13 +1779,7 @@ namespace g3
                             return; // Theorem E1 certified: touch_only == true
                         if (touch_only(Triangles[idA], Triangles[idB]))
                             return;
-                        int lo = idA < idB ? idA : idB, hi = idA < idB ? idB : idA;
-                        pairs.Add(((long)lo << 32) | (uint)hi);
-                        self++;
-                        if (pa != pb) {
-                            if (pa >= 0) record_cut(pa, idB);
-                            if (pb >= 0) record_cut(pb, idA);
-                        }
+                        commit_self_leaf(idA, idB);
                     } else {
                         if (separated(Triangles[idA], Triangles[idB]))
                             return;
@@ -1848,7 +1890,23 @@ namespace g3
                     SkippedSelfJoins++;
                     continue;
                 }
-                if (SelfJoin) {
+                if (SelfJoin && ParallelProxySelfJoin) {
+                    // the tasks in parallel: each keeps, in its box-pair order, the pairs of leaves that handle_pair's filter keeps
+                    // and the pairs with a proxy (whose handling writes shared state); then, serially in task order, the kept
+                    // pairs are committed and the others handled, so every side effect comes in the order of the serial loop (#2313)
+                    List<long>[] found = proxy_self_pairs_parallel(proxyTrees[m], proxyLeafId[m], MeshTriangles[m], triPlane, triCertified);
+                    foreach (List<long> list in found) {
+                        if (list == null)
+                            continue;
+                        foreach (long e in list) {
+                            int idA = (int)(e >> 32), idB = (int)(e & 0xFFFFFFFF);
+                            if (idA >= 0 && idB >= 0)
+                                commit_self_leaf(idA, idB);
+                            else
+                                handle_pair(m, idA, m, idB);
+                        }
+                    }
+                } else if (SelfJoin) {
                     List<Index2i> tasks = proxyTrees[m].SelfPairTasks(SelfJoinTasks);
                     for (int t = 0; t < tasks.Count; ++t) {
                         selfBoxPairs.Clear();
