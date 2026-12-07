@@ -233,16 +233,21 @@ namespace g3
                 Index3i c = triCorners[ti];
                 degree[c.a]++; degree[c.b]++; degree[c.c]++;
             }
-            // candidate planes, by a representative triangle each (pairwise not coplanar, exact)
+            // candidate planes, by a representative triangle each (pairwise apart by the floating-point plane test)
+            // (kept once per plane by the floating-point test of the approximate membership: an exact Orient3d of a triangle on a
+            // candidate's plane is an exact zero, which its filter cannot certify, and every hub triangle of a fan after the first is
+            // on its plane; two planes taken for one only lose a candidate, the cost)
             var reps = new List<int>();
+            var repPlanes = new List<RepPlane>();
             bool add_rep(int ti)
             {
                 for (int r = 0; r < reps.Count; ++r)
-                    if (coplanar_with_ref(reps[r], ti))
+                    if (near_plane(repPlanes[r], ti))
                         return true;
                 if (reps.Count >= LinearProxyMaxCandidatePlanes)
                     return false;
                 reps.Add(ti);
+                repPlanes.Add(rep_plane(ti));
                 return true;
             }
             // (a) hub triangles: a plane whose mean t = deg a + deg b + deg c reaches K holds a triangle with t >= K. Only one with a
@@ -306,12 +311,7 @@ namespace g3
             // Orient3d of a member is an exact zero, which its filter cannot certify, about 1 us each on the large flat faces of CAD
             // meshes, where no plane passes
             int P = reps.Count;
-            var repPlane = new RepPlane[P];
-            for (int r = 0; r < P; ++r) {
-                InputTriangle rt = Triangles[reps[r]];
-                Vector3d r0 = input_vertex(rt, 0), e1 = input_vertex(rt, 1) - r0, e2 = input_vertex(rt, 2) - r0;
-                repPlane[r] = new RepPlane { P0 = r0, N = e1.Cross(e2), S = e1.Length * e2.Length };
-            }
+            RepPlane[] repPlane = repPlanes.ToArray();
             var planeOf = new int[nT];
             gParallel.ForRange(nBlocks, (b) => choice_members(b, nT, skipMesh, repPlane, planeOf));
             var n = new long[P];
@@ -395,6 +395,13 @@ namespace g3
         struct RepPlane { public Vector3d P0, N; public double S; }
 
         const int ChoiceBlock = 4096;
+
+        RepPlane rep_plane(int ti)
+        {
+            InputTriangle rt = Triangles[ti];
+            Vector3d r0 = input_vertex(rt, 0), e1 = input_vertex(rt, 1) - r0, e2 = input_vertex(rt, 2) - r0;
+            return new RepPlane { P0 = r0, N = e1.Cross(e2), S = e1.Length * e2.Length };
+        }
 
         [MethodImpl(JitHints.Optimize | MethodImplOptions.AggressiveInlining)]
         bool choice_active(int ti, bool[] skipMesh)
