@@ -16,7 +16,7 @@ namespace gs
     /// - A4: a face that DPolyMesh.ToDMesh3 cannot triangulate without a cut on an edge of the mesh is split by a chord that is no edge.
     /// The result is used only if it is closed as polygons and as triangles, manifold, of the input's Euler characteristic and every new face
     /// faces the input surface; otherwise null (the refusal stays). Termination and work: at most MaxHoles holes, MaxMerges A3 merges and
-    /// MaxBlockedSplits A4 splits, so a bounded number of rounds, each O(F + n^3) for a hole of n <= MaxHoleSides * maxSides (F the face count).
+    /// MaxBlockedSplits A4 splits, so a bounded number of rounds, each O(F + n^3) for a hole of n, at most MaxHoleSides * maxSides (F the face count).
     /// </summary>
     internal static class QuadHoleFill
     {
@@ -282,7 +282,7 @@ namespace gs
             return true;
         }
 
-        static int O(Vector2d a, Vector2d b, Vector2d c) => AdaptivePredicates.Orient2d(a.x, a.y, b.x, b.y, c.x, c.y);
+        static int O(Vector2d a, Vector2d b, Vector2d c) => ExactPredicates.Orient2d(a, b, c);
 
         static bool InCone(Vector2d[] p, int i, int j)
         {
