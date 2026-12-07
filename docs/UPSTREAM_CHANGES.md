@@ -126,6 +126,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 ### Notes on Repair & Simplification Changes
 
 - **`Reducer` subclasses:** `vertQuadrics` and quadrics passed to `OnEdgeCollapse` are now centered at `quadricOrigin` (mesh bounds center). Use `plane_quadric` / `evaluate` helpers instead of assuming world-space quadrics.
+- **`MeshRoundingRepair.VolumeBefore` / `VolumeAfter` (fork class; owner 2026-12-07, B2 lever R5):** the same terms as before, summed in triangle-id order within fixed blocks of 16,384 triangle ids, and the block sums added in block order; from 32 blocks the blocks run in parallel (the same blocks, so the same bits). The bits do not depend on the thread count or the schedule. A mesh whose triangle ids stay below 16,384 keeps the earlier bits.
+- **Larger meshes:** the two volumes, and `SolidBooleanPipeline.Report.RoundingVolumeBefore` / `RoundingVolumeAfter`, can change in their last bits (about 1e-15 relative), once. A decision on them (`MaxRoundingVolumeChange`) can change only where |dV| lies within about 2 (n - 1) u times the sum of the terms' magnitudes of its threshold: a tie of the two summation orders.
 - **`MeshAutoRepair` explicit defaults:** Passing a value equal to the upstream default (`RepairTolerance = 1e-6` or `MinEdgeLengthTol = 1e-4`) is treated as unset (relative mode). Set `ToleranceMode = Absolute` if exact 1.0.324 absolute values are required.
 
 ---
