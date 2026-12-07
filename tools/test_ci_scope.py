@@ -403,6 +403,19 @@ class DocsOnly(unittest.TestCase):
 
 
 class Quick(unittest.TestCase):
+    def _net48_builds_bytes(self):
+        import io
+        raw = io.BytesIO()
+        out = io.TextIOWrapper(raw, encoding="utf-8", newline="\r\n")
+        old_out, old_in = sys.stdout, sys.stdin
+        sys.stdout, sys.stdin = out, io.StringIO("global.json\n")
+        try:
+            c.main(["--net48-builds"])
+            out.flush()
+        finally:
+            sys.stdout, sys.stdin = old_out, old_in
+        return raw.getvalue()
+
     """tools/ci_scope.py --quick: the net10.0 test classes of the changed areas."""
 
     def setUp(self):
@@ -488,6 +501,27 @@ class Quick(unittest.TestCase):
         self.assertIn("DocExamplesTests", self.quick("docs/OPERATIONS.md")["classes"])
         self.assertIn("DocExamplesTests", self.quick("docs/examples/Ex.cs")["classes"])
         self.assertIn("RobustnessSweepTests", self.quick("docs/ROBUSTNESS_SWEEP.md")["classes"])
+        # (#2346) the output is read by bash on Windows: "\n" line ends even where Python's stdout writes "\r\n" (a Windows stdout,
+        # simulated by a TextIOWrapper with newline "\r\n"); a "\r" made -p:BenchNet48=true arrive as "true\r" (NETSDK1005 in #2341)
+        import io
+        for args, stdin in ((["--net48-builds"], "global.json\n"), (["--quick"], "math/Vector3d.cs\n"), (["--net48", "pr"], "math/Vector3d.cs\n"),
+                            (["--platform"], ""), ([], "global.json\n")):
+            raw = io.BytesIO()
+            out = io.TextIOWrapper(raw, encoding="utf-8", newline="\r\n")
+            old_out, old_in = sys.stdout, sys.stdin
+            sys.stdout, sys.stdin = out, io.StringIO(stdin)
+            try:
+                self.assertEqual(0, c.main(args))
+                out.flush()
+            finally:
+                sys.stdout, sys.stdin = old_out, old_in
+            data = raw.getvalue()
+            self.assertTrue(data.endswith(b"\n"), args)
+            self.assertNotIn(b"\r", data, args)
+        self.assertIn(b"BenchNet48=true\n", self._net48_builds_bytes())
+        # global.json (the SDK pin) is read by ToolchainPinTests; it also counts as a build file of every project (full library CI)
+        self.assertIn("ToolchainPinTests", self.quick("global.json")["classes"])
+        self.assertTrue(c.scope(["global.json"])["library"])
 
     def test_a_deleted_file_is_left_to_the_build(self):
         r = self.quick("mesh_ops/Gone.cs")
