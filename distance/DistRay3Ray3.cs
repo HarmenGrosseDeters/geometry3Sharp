@@ -119,6 +119,11 @@ namespace g3
                         }
                     }
                 }
+            } else if (NearParallelDistance.TryFind(
+                           ray1.Origin, ray1.Direction, 0, double.PositiveInfinity,
+                           ray2.Origin, ray2.Direction, 0, double.PositiveInfinity,
+                           false, out s0, out s1, out sqrDist)) {
+                // Nearly parallel (an angle below about 1e-4) but not parallel: s0, s1 and sqrDist are set.
             } else {
                 // Rays are parallel.
                 if (a01 > 0) {

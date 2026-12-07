@@ -63,3 +63,27 @@ combinations joined by `+`) over the meshes at 1 x and 2 x the mean edge and wri
 `attribute.py --inv` (the workflow passes it) also times the 20 passes with `RejectInvertingPasses` on and off (`timeit`, no counters, minimum of 3 runs for the
 default path, 1 for the safe path) and reports the share of the guard in the time: the study parked in
 [INVERSION_GUARD_SNAPSHOT.md](../../docs/design/INVERSION_GUARD_SNAPSHOT.md), measured on the safe preset.
+
+## Step 1b: the post-pass after the safe preset, and the split of the collapse refusal (`attribute`, `ours`, `compare.py`)
+
+- Variants `safe+qp` and `safe+qp_free` (`attribute.py` `VARIANTS`, `compare.py` remesh variants): after the 20 passes `RemeshQualityPass` runs on the result with the
+  Remesher's `MeshConstraints`, the input as reference and a band of 0.5 % of the input's box diagonal (the band of `benchmarks/RemeshQualityBenchmark`; the safe
+  preset has no band of its own). `qp`: the pass's defaults; `qp_free`: `PinCreaseCorners = false`, `MergeCreases = true`. `compare.py` gives the Hausdorff
+  bounds, the self-intersecting pairs, clean and the total time (passes plus pass) next to `safe`; `attribute.py` gives p01, below 0.5 / 5 degrees, clean, the pass time
+  and its operation counts (the survivor analysis is skipped for them: the constraints' edge ids refer to the mesh before the pass).
+- `BlockerOf` splits `vertex_constraints` of step 1a into `vertex_both_pinned` (two pinned vertices), `vertex_pinned_target` (one pinned, the other on a
+  different curve), `vertex_curves_differ` (both on curves, not the same curve with the edge on it) and `lost_side_edge` (`can_collapse_vtx` passes, but the
+  collapse would lose a constrained edge of a side triangle). Same order and conditions as `can_collapse_constraints`. Counters only, no library change. The replay
+  of the other guards is as in step 1a (flat, flip, turn and fold only with `PreventNormalFlips` or `MinTriangleQuality`; the intersection test and
+  `MaxDeviation` are not replayed: they are in "other").
+- `s_acute` / `s_acute_due`: survivors with a corner below 5 degrees inside a sector of less than 5 degrees between two constrained or boundary edges at one vertex (the
+  sum of the fan's corners), and of them those with a collapse due. Unavoidable without relaxing the constraints.
+
+Step 1b, the second round (the coordinator's go, 2026-12-06): `pin_ends` (attribute) counts, for each survivor whose short edge is refused by the vertex constraints, the kinds of the two ends
+(bowtie, curve_end, junction, no_curve, corner_real, corner_noise for a pinned end; slide, slide+same, free otherwise; `attribute.md` section "Kinds of the pins that block the due collapses").
+Variant part `trace` (run for the mesh 1053376 at 2 x, `TRACE_MESHES` in `attribute.py`): logs the first triangles below the area limit of
+`MeshRobustRepair.NotCleanReason` (1e-12 x diagonal^2) with the operation that made them, the pass, and the constraint state of the vertices.
+
+Outcome of step 1b (#2229; runs 47706137393, 47706263535, 47719131449): the post-pass after the safe preset (`safe+qp`) reaches p01 6.8 / 2.45 and does not meet the acceptance; a
+tried repair that judged the pinned curve corners at the target edge length (not merged: it changed nothing on 17 of 20 meshes) showed that the blocking pins are mostly junctions of crease
+curves (junction + sliding vertex of its curve 29 / 35 % of the blocked collapses at 1 x / 2 x, junction + junction 23 / 29 %), not sampling-noise corners. The numbers are in the issue.

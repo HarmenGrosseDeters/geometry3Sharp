@@ -108,7 +108,7 @@ namespace g3
                 result_distance = result_closest.Distance(P);       // TODO: only compute sqr here
                 bOutside = true;
             } else if ( bOutside == false ) {
-                if (inf_closest.z > 0 && Math.Abs(inf_closest.z - height) < Math.Abs(inf_distance)) {
+                if (inf_closest.z >= 0 && Math.Abs(inf_closest.z - height) < Math.Abs(inf_distance)) {
                     result_closest = P;
                     result_closest.z = height;
                     result_distance = result_closest.Distance(P);       // TODO: only compute sqr here
