@@ -65,7 +65,15 @@ namespace geometry3Sharp.Tests
             { "merge-columnNear", 0x8A92B6D5F0BB17DBUL },
             { "cover", 0x10E336DB1060F812UL },
             { "cover-filler", 0x05D3DB569952C346UL },
-            { "parcels12", 0x2929D0F6A40681A2UL }
+            { "parcels12", 0x2929D0F6A40681A2UL },
+            { "parcels30", 0x60B3A0308ABED752UL },
+            { "cover-lockOnly", 0xF61F7B453E06FF3BUL },
+            { "cover-pow2-m1", 0xBF70DE8C02C5CA65UL },
+            { "cover-pow2-0", 0x1460F726AEEDA0A5UL },
+            { "cover-pow2-p1", 0x47066FBEA1BCD59DUL },
+            { "cover-nested40", 0xC04916E536FE17F3UL },
+            { "crossings300", 0xC26659BE029293B7UL },
+            { "crossings600lock", 0x821BC31C6F8CF3D6UL }
         };
 
         static readonly Dictionary<string, ulong> QualityPins = new Dictionary<string, ulong> {
@@ -112,7 +120,7 @@ namespace geometry3Sharp.Tests
             // the unfiltered code paths stay reachable (flags for tests) and agree with the filtered ones
             ulong on = FilterCases.Hash(Builder(Case(name)).Run());
             var off = Builder(Case(name));
-            off.NoMergePrefilter = true; off.ForceSparseGrid = true;
+            off.NoMergePrefilter = true; off.ForceSparseGrid = true; off.NoCoverCertificate = true;
             Assert.Equal(on, FilterCases.Hash(off.Run()));
             Assert.Equal(Pins[name], on);
         }
@@ -145,11 +153,13 @@ namespace geometry3Sharp.Tests
         public void CoverGrid_IsADenseArray_AndTheHashIsTheFallback()
         {
             var b = Builder(Case("parcels12"));
+            b.NoCoverCertificate = true;   // (the scans run on every call)
             b.Run();
             Assert.Equal(1L, b.WorkGridBuilds);
             Assert.Equal(0L, b.WorkGridHashes);
             Assert.True(b.WorkCoverCalls > 100 && b.WorkCoverCandidates > 0);
             var h = Builder(Case("parcels12"));
+            h.NoCoverCertificate = true;
             h.ForceSparseGrid = true;
             h.Run();
             Assert.Equal(1L, h.WorkGridHashes);
@@ -266,6 +276,127 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0L, b.WorkGridHashes);
         }
 
+        [Theory]
+        [InlineData("crossings300")]
+        [InlineData("crossings600lock")]
+        [InlineData("parcels30")]
+        public void CoverCertificate_SkipsTheScansOfMostSubsegments_WhereNothingIsNear(string name)
+        {
+            var b = Builder(Case(name));
+            Assert.Equal(Pins[name], FilterCases.Hash(b.Run()));
+            Assert.True(b.WorkCoverCalls > 100, "calls " + b.WorkCoverCalls);
+            Assert.Equal(b.WorkCoverCalls, b.WorkCoverSkipped + b.WorkCoverFallbacks);
+            Assert.True(b.WorkCoverSkipped * 10 >= b.WorkCoverCalls * 9, $"skipped {b.WorkCoverSkipped} of {b.WorkCoverCalls}");
+            Assert.True(b.WorkCoverCandidates * 10 <= b.WorkCoverCalls, "the scans ran only for the fallbacks: " + b.WorkCoverCandidates);
+            Assert.True(b.WorkNearBuilt <= b.WorkCoverCalls * 2);   // (a list per vertex, not per call and end)
+        }
+
+        [Theory]
+        [InlineData("cover")]
+        [InlineData("cover-lockOnly")]
+        [InlineData("crossings600lock")]
+        [InlineData("parcels30")]
+        public void CoverCertificate_Failing_RunsTheScansAndGivesTheSameResult(string name)
+        {
+            var forced = Builder(Case(name));
+            forced.ForceCoverFallback = true;
+            Assert.Equal(Pins[name], FilterCases.Hash(forced.Run()));
+            Assert.Equal(0L, forced.WorkCoverSkipped);
+            Assert.Equal(forced.WorkCoverCalls, forced.WorkCoverFallbacks);
+            Assert.True(forced.WorkCoverCandidates > 0, "the old scans ran");
+        }
+
+        [Theory]
+        [InlineData("cover")]
+        [InlineData("cover-filler")]
+        [InlineData("cover-lockOnly")]
+        public void CoverCertificate_WhereASourceIsNearBothEnds_TheScansRun(string name)
+        {
+            var b = Builder(Case(name));
+            Assert.Equal(Pins[name], FilterCases.Hash(b.Run()));
+            Assert.True(b.WorkCoverFallbacks > 0, "a source near both ends of a subsegment: the certificate does not hold there");
+        }
+
+        [Theory]
+        [InlineData("crossings", 1000, 0x1E84F6C900AF0EF9UL)]
+        [InlineData("parcels", 10000, 0x8EB3C420F7D6A2FEUL)]
+        public void BenchmarkInputs_OutputIsBitIdenticalToMaster(string kind, int n, ulong pin)
+        {
+            // (parcels 400,513 and crossings 2,000 were compared with master by hand: 0x2D6B834100D007E1, 0x327EDD5E33D8891A)
+            var b = Builder(FilterCases.Perf(kind, n));
+            var res = b.Run();
+            Assert.Equal(Triangulation2Status.Success, res.Status);
+            Assert.Equal(pin, FilterCases.Hash(res));
+            Assert.True(b.WorkCoverSkipped > 0);
+        }
+
+        static void AssertNearListsEqualAScan(ConstrainedDelaunayMesh2.Builder b, string what)
+        {
+            int checkedVertices = 0, nonEmpty = 0;
+            for (int v = 0; v < b.KernelVertexCountForTests; ++v) {
+                if (v == b.KernelInfiniteForTests) continue;
+                var list = b.NearListForTests(v).OrderBy(x => x).ToArray();
+                var scan = b.NearListByScanForTests(v);
+                Assert.True(list.SequenceEqual(scan), $"{what}: vertex {v}: list [{string.Join(",", list)}], scan [{string.Join(",", scan)}]");
+                ++checkedVertices; if (list.Length > 0) ++nonEmpty;
+            }
+            Assert.True(checkedVertices > 4 && nonEmpty > 0, what);
+        }
+
+        [Theory]
+        [InlineData("cover")]
+        [InlineData("cover-filler")]
+        [InlineData("cover-lockOnly")]
+        [InlineData("cover-pow2-0")]
+        [InlineData("cover-nested40")]
+        [InlineData("crossings300")]
+        [InlineData("parcels12")]
+        public void NearLists_AreEveryVertexsSourcesWithinTheTube_AsAScanOfAllSourcesFinds(string name)
+        {
+            // the grid reaches every source within the tube of a vertex (so the star walk of the lists is a second chance only)
+            var b = Builder(Case(name));
+            Assert.Equal(Triangulation2Status.Success, b.Run().Status);
+            AssertNearListsEqualAScan(b, name);
+        }
+
+        [Fact]
+        public void NearLists_AVertexAcrossARowBorderFromASource_ReachesItThroughTheNeighbourRow()
+        {
+            // first run: where the border of the grid rows lies; second: B just below it, the ends of C just above (1.4 tolerances from B)
+            var probe = Builder(FilterCases.CoverStraddle(double.NaN));
+            probe.Run();
+            long row = probe.GridRowOfForTests(1.0) + 1;   // (the row above the one of y = 1, whose border is just above y = 1)
+            double border = probe.GridBorderYForTests(row);
+            Assert.InRange(border, 0.2, 1.65);
+            var input = FilterCases.CoverStraddle(border);
+            var b = Builder(input);
+            Assert.Equal(Triangulation2Status.Success, b.Run().Status);
+            Assert.Equal(border, b.GridBorderYForTests(row));   // (the grid did not move with the sources)
+            Assert.NotEqual(b.GridRowOfForTests(border - 0.4 * FilterCases.Tol), b.GridRowOfForTests(border + 1.0 * FilterCases.Tol));
+            AssertNearListsEqualAScan(b, "straddle");
+            // output as master's (the hash of the same input on master c6abb1b4 + #2280, border 1.3880441875771343) and as the scans'
+            var res = Builder(input).Run();
+            if (border == 1.3880441875771343) Assert.Equal(0x3C643E63C5FF1B27UL, FilterCases.Hash(res));
+            var off = Builder(input);
+            off.NoCoverCertificate = true;
+            Assert.Equal(FilterCases.Hash(res), FilterCases.Hash(off.Run()));
+            // C takes the marker of B (a cover hit through the neighbour row)
+            Assert.Contains(res.Mesh.Subsegments, s => s.Markers.Contains(1) && s.Markers.Contains(2));
+        }
+
+        [Fact]
+        public void NearLists_DuplicateChecksAreConstantPerCandidate_ManySourcesThroughOneVertex()
+        {
+            // n nested collinear sources through vertex 0: its list is n long. A scan of the list built so far for every candidate made the
+            // build quadratic (n^2 / 2 steps, 360 ms against 110 ms at n = 1,000); a work counter, not a time (no wall-time budget in a test).
+            const int n = 1000;
+            var b = Builder(FilterCases.NestedCollinear(n));
+            Assert.Equal(Triangulation2Status.Success, b.Run().Status);
+            Assert.True(b.WorkNearEntries >= n, "the list of the vertex 0 holds the nested sources: " + b.WorkNearEntries);
+            Assert.True(b.WorkNearDedupChecks > 0);
+            Assert.True(b.WorkNearDedupChecks <= 8 * b.WorkNearEntries, $"{b.WorkNearDedupChecks} duplicate checks for {b.WorkNearEntries} list entries");
+        }
+
         public static IEnumerable<object[]> Similarities() => Similarity.All2D().Select(s => new object[] { s.Name });
 
         [Theory]
@@ -275,7 +406,7 @@ namespace geometry3Sharp.Tests
             var s = Similarity.All2D().First(x => x.Name == name);
             var e = s.Rotation * Vector3d.AxisX;
             double norm = Math.Sqrt(e.x * e.x + e.y * e.y), cos = e.x / norm, sin = e.y / norm;
-            foreach (var key in new[] { "merge-x", "merge-all", "merge-dups", "merge-columnPair", "cover-filler" }) {
+            foreach (var key in new[] { "merge-x", "merge-all", "merge-dups", "merge-columnPair", "cover-filler", "cover-lockOnly", "crossings300" }) {
                 var input = Case(key);
                 var moved = Case(key);
                 for (int i = 0; i < input.Points.Count; ++i) {

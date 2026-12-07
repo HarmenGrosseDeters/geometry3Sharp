@@ -101,6 +101,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [QUADTREE2D_SPEC.md](QUADTREE2D_SPEC.md) | Clean-room behavioral specification for `LooseQuadtree2d` & typed adapters |
 | [MESHING2D_SPEC.md](MESHING2D_SPEC.md) | Clean-room behavioral specification for 2D meshing |
 | [MESHING2D_PLAN.md](MESHING2D_PLAN.md) | 2D meshing staged implementation plan and handover |
+| [CDT_M2_COVER_CERTIFICATE.md](CDT_M2_COVER_CERTIFICATE.md) | Cover certificate of `ConstrainedDelaunayMesh2` (#2220 PR 3): per-vertex near lists, the rule that skips `CoverSubsegment`, proof of equivalence |
 | [MESHING2D_CATALOGUE.md](MESHING2D_CATALOGUE.md) | **Test-coupled:** 2D meshing failure catalogue |
 | [Q3_MAX_ANGLE.md](Q3_MAX_ANGLE.md) | `QualityMesh2.MaxAngle`: contract, exact predicate and its error bounds, joint area floor |
 | [MESHING2D_GOLDEN_FORMAT.md](MESHING2D_GOLDEN_FORMAT.md) | **Test-coupled:** 2D meshing golden-master format specification |
