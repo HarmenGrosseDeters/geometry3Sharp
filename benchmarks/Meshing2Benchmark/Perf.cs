@@ -41,7 +41,7 @@ namespace Meshing2Acceptance
             return p;
         }
 
-        /// <summary> constrained inputs: a coastline ring, crossing segments, a parcel grid of rings </summary>
+        /// <summary> constrained inputs: a coastline ring, crossing segments, a parcel grid of rings, a jittered column (<c>--kinds column</c>) </summary>
         static ConstrainedMesh2Input Constrained(string kind, int n)
         {
             var input = new ConstrainedMesh2Input();
@@ -56,6 +56,13 @@ namespace Meshing2Acceptance
                         ring[i] = i;
                     }
                     input.Rings.Add(new Mesh2Ring(ring));
+                    break;
+                }
+                case "column": {   // a near-vertical road with noise in x: the ring (0,0)-(1,0)-(1,n)-(0,n) and n points whose x lie within 0.3 tolerance, 0.9 apart in y (no pair in the box of the tolerance, an x window as long as the input)
+                    input.Points.Add(new Vector2d(0, 0)); input.Points.Add(new Vector2d(1, 0)); input.Points.Add(new Vector2d(1, n)); input.Points.Add(new Vector2d(0, n));
+                    input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+                    double tol = n * ConstrainedDelaunayMesh2.AutoToleranceFactor;
+                    for (int i = 0; i < n; ++i) input.Points.Add(new Vector2d(0.5 + 0.3 * tol * Next(), 1 + 0.9 * i));
                     break;
                 }
                 case "crossings": {   // n/2 random segments in a unit square: about n^2/40 crossings, so n stays small

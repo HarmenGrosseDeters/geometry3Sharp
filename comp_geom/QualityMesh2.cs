@@ -876,7 +876,7 @@ namespace g3
                     // only pieces of free segments: a ring's edges stay, also where both sides are outside (a hole reaching beyond the
                     // outer ring, D5), so that ring parity (InsideFromScratch, the tag check) still sees every ring
                     if (k.Sources[k.Seg[e]].Any(src => b.sources[src].Ring >= 0)) continue;
-                    k.Unconstrain(e);
+                    k.UnconstrainSlice(e);
                     lifted.Add(Key(k.V[e], k.V[Next(e)]));
                 }
                 if (lifted.Count == 0) return;
@@ -4727,7 +4727,7 @@ namespace g3
                 Vector2d p;
                 var s = b.sources[src[0]];
                 if (grid != null) {
-                    if (!GridSplitPoint(e, pu, pw, src, fraction, out p)) { unsplittable.Add(Key(u, w)); ++GridUnsplittable; return null; }
+                    if (!GridSplitPoint(e, pu, pw, src.ToList(), fraction, out p)) { unsplittable.Add(Key(u, w)); ++GridUnsplittable; return null; }
                 }
                 else {
                     var A = new Vector2d(s.AX, s.AY); var B = new Vector2d(s.BX, s.BY);

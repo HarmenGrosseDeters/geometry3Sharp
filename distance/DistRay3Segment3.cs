@@ -156,6 +156,11 @@ namespace g3
                         }
                     }
                 }
+            } else if (NearParallelDistance.TryFind(
+                           ray.Origin, ray.Direction, 0, double.PositiveInfinity,
+                           segment.Center, segment.Direction, -segment.Extent, segment.Extent,
+                           false, out s0, out s1, out sqrDist)) {
+                // Nearly parallel (an angle below about 1e-4) but not parallel: s0, s1 and sqrDist are set.
             } else {
                 // Ray and Segment are parallel.
                 if (a01 > 0) {
@@ -290,6 +295,11 @@ namespace g3
                         }
                     }
                 }
+            } else if (NearParallelDistance.TryFind(
+                           ray.Origin, ray.Direction, 0, double.PositiveInfinity,
+                           segment.Center, segment.Direction, -segment.Extent, segment.Extent,
+                           false, out s0, out s1, out sqrDist)) {
+                // Nearly parallel (an angle below about 1e-4) but not parallel: s0, s1 and sqrDist are set.
             } else {
                 // Ray and Segment are parallel.
                 if (a01 > 0) {
