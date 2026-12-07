@@ -994,5 +994,337 @@ namespace geometry3Sharp.Tests
                 Assert.InRange((double)b.Result.Tets.Count, 0.8 * a.Result.Tets.Count, 1.25 * a.Result.Tets.Count);
             }
         }
+        // ---- P3-C follow-up nits (PR #2321 re-review): retry scaling of TargetEdgeLength/GradingFactor/MaxCircumradius & retry Similarity.All
+        static DMesh3 SparseSoup()
+        {
+            DMesh3 MakeSmallSphere(Vector3d center)
+            {
+                DMesh3 s = new Sphere3Generator_NormalizedCube() { Radius = 0.15, EdgeVertices = 10 }.Generate().MakeDMesh();
+                foreach (int v in s.VertexIndices()) s.SetVertex(v, s.GetVertex(v) + center);
+                return s;
+            }
+            DMesh3 a = MakeSmallSphere(new Vector3d(0.15, 0.15, 0.15));
+            new MeshEditor(a).AppendMesh(MakeSmallSphere(new Vector3d(0.85, 0.85, 0.85)));
+            int iv0 = a.AppendVertex(new Vector3d(0.14, 0.14, 0.15));
+            int iv1 = a.AppendVertex(new Vector3d(0.16, 0.14, 0.15));
+            int iv2 = a.AppendVertex(new Vector3d(0.15, 0.16, 0.15));
+            a.AppendTriangle(iv0, iv1, iv2);
+            return a;
+        }
+
+        [Theory]
+        [InlineData("TargetEdgeLength"), InlineData("MaxCircumradius"), InlineData("GradingFactor")]
+        public void TargetTetCount_Retry_ScalesTargetEdgeLength_GradingFactor_AndMaxCircumradius(string mode)
+        {
+            DMesh3 sphere = TetMeshingStage2Tests.Input("sphere");
+            double diag = Diagonal(sphere);
+            var tm = new MeshTetrahedralization(sphere) { RescuePasses = 0, MinSizeFactor = 0.05, TargetTetCount = 3000 };
+            if (mode == "TargetEdgeLength") tm.TargetEdgeLength = diag / 36.0;
+            else if (mode == "MaxCircumradius") tm.MaxCircumradius = diag / 48.0;
+            else { tm.GradingFactor = 0.8; tm.TargetTetCount = 12000; }
+            Assert.True(Go(tm), tm.Status.ToString());
+            AssertGood(tm);
+            Assert.True(tm.Targets.MinDihedralMet);
+            Assert.Equal(1, tm.Counts["target_tet_count_retry"]);
+            Assert.Equal(1, tm.Counts["target_tet_count_retry_kept"]);
+            Assert.InRange((double)tm.Result.Tets.Count, 0.5 * tm.TargetTetCount, 2.0 * tm.TargetTetCount);
+        }
+
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void TargetTetCount_Retry_Similarity_SparseSoup_ScalesBitForBit(string simName)
+        {
+            Similarity s = Similarity.ByName(simName);
+            DMesh3 input = SparseSoup();
+            var a = new MeshTetrahedralization(input) { RescuePasses = 0, TargetTetCount = 4000 };
+            Assert.True(Go(a)); AssertGood(a);
+            Assert.Equal(1, a.Counts["target_tet_count_retry"]);
+            Assert.Equal(1, a.Counts["target_tet_count_retry_kept"]);
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RescuePasses = 0, TargetTetCount = 4000 };
+            Assert.True(Go(b)); AssertGood(b);
+            Assert.Equal(1, b.Counts["target_tet_count_retry"]);
+            Assert.Equal(1, b.Counts["target_tet_count_retry_kept"]);
+            Assert.InRange((double)b.Result.Tets.Count, 0.5 * 4000, 2.0 * 4000);
+            if (s.IsExact) {
+                Assert.Equal(a.Result.Tets, b.Result.Tets);
+                for (int i = 0; i < a.Result.Vertices.Count; ++i) Assert.Equal(s.Scale * a.Result.Vertices[i], b.Result.Vertices[i]);
+                Assert.Equal(a.Counts, b.Counts);
+            } else {
+                Assert.InRange((double)b.Result.Tets.Count, 0.8 * a.Result.Tets.Count, 1.25 * a.Result.Tets.Count);
+            }
+        }
+
+        // ---- P3-A: BoundaryFollowsSize extended to CurvatureSizingFactor and custom MinSizeFactor
+        static double MeanBoundaryEdge(TetMesh3 t, Func<Vector3d, bool> where = null)
+        {
+            double sum = 0; int n = 0;
+            foreach (Index3i f in t.BoundaryTriangles) {
+                Vector3d a = t.Vertices[f.a], b = t.Vertices[f.b], c = t.Vertices[f.c];
+                if (where != null && !where((a + b + c) / 3.0)) continue;
+                sum += a.Distance(b) + b.Distance(c) + c.Distance(a);
+                n += 3;
+            }
+            return n == 0 ? 0 : sum / n;
+        }
+
+        static bool IsLinuxX64NetCore()
+        {
+            return System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Linux)
+                && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64
+                && System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.StartsWith(".NET ", StringComparison.Ordinal)
+                && !System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_UnchangedPaths_AreBitForBitPinned()
+        {
+            // Path 1: BoundaryFollowsSize = false with CurvatureSizingFactor > 0
+            DMesh3 fbox = FilletedBox(0.08);
+            var curvOff = new MeshTetrahedralization(fbox) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.25, BoundaryFollowsSize = false };
+            Assert.True(Go(curvOff)); AssertGood(curvOff);
+            Assert.DoesNotContain(curvOff.Counts.Keys, k => k.StartsWith("boundary_size_", StringComparison.Ordinal));
+
+            // Path 2: BoundaryFollowsSize = true without CurvatureSizingFactor at default MinSizeFactor = 0.25
+            DMesh3 box = TetMeshingStage2Tests.Input("box");
+            var followUniform = new MeshTetrahedralization(box) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, TargetEdgeLength = Diagonal(box) / 24.0
+            };
+            Assert.True(Go(followUniform)); AssertGood(followUniform);
+            Assert.True(followUniform.Counts["boundary_size_fine_samples"] > 0);
+
+            if (IsLinuxX64NetCore()) {
+                Assert.Equal((2694, 10217977117199352684UL), (curvOff.Result.Tets.Count, TetRefinementWorkBoundTests.Fingerprint(curvOff)));
+                Assert.Equal((16672, 4700235104980680600UL), (followUniform.Result.Tets.Count, TetRefinementWorkBoundTests.Fingerprint(followUniform)));
+            }
+        }
+
+        [Theory]
+        [InlineData("filleted_box", 0.15, 0.25)]
+        [InlineData("filleted_box", 0.08, 0.12)]
+        [InlineData("cylinder", 0.15, 0.25)]
+        public void BoundaryFollowsSize_WithCurvatureSizingFactor_ReducesBadTetsAndRefinesCurvedBoundary(string shape, double curvFactor, double minFactor)
+        {
+            DMesh3 input = shape == "filleted_box" ? FilletedBox(0.08) : TetMeshingStage2Tests.Input("cylinder");
+            Func<Vector3d, bool> isCurved = shape == "filleted_box"
+                ? (Func<Vector3d, bool>)(p => Math.Sqrt((p.x - 1) * (p.x - 1) + (p.y - 1) * (p.y - 1)) < 0.24)
+                : (p => Math.Sqrt(p.x * p.x + p.z * p.z) > 0.35 && Math.Abs(p.y - 0.75) < 0.5);
+            Func<Vector3d, bool> isFlat = shape == "filleted_box"
+                ? (Func<Vector3d, bool>)(p => p.x < 0.4 && p.y < 0.4)
+                : (p => Math.Sqrt(p.x * p.x + p.z * p.z) < 0.35);
+
+            var off = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RescuePasses = 0,
+                CurvatureSizingFactor = curvFactor, MinSizeFactor = minFactor, BoundaryFollowsSize = false
+            };
+            var on = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RescuePasses = 0,
+                CurvatureSizingFactor = curvFactor, MinSizeFactor = minFactor, BoundaryFollowsSize = true
+            };
+            Assert.True(Go(off)); AssertGood(off);
+            Assert.True(Go(on)); AssertGood(on);
+            Assert.All(on.Result.Vertices, v => Assert.True(v.IsFinite));
+            Assert.True(on.Targets.MinDihedralMet, "worst dihedral " + on.Targets.WorstMinDihedral);
+            Assert.True(on.Counts["boundary_size_fine_samples"] > 0);
+            Assert.Equal(off.UsedAlpha, on.UsedAlpha);
+
+            // Drastically fewer tets above MaxRadiusEdgeRatio and lower worst radius-edge
+            double badBound = minFactor < 0.2 ? 0.15 : 0.45;
+            Assert.True(on.Targets.TetsAboveRadiusEdge <= badBound * off.Targets.TetsAboveRadiusEdge,
+                $"{on.Targets.TetsAboveRadiusEdge} vs {off.Targets.TetsAboveRadiusEdge}");
+            Assert.True(on.Targets.WorstRadiusEdge < off.Targets.WorstRadiusEdge,
+                $"{on.Targets.WorstRadiusEdge:F2} vs {off.Targets.WorstRadiusEdge:F2}");
+            // Reusing sizeCurvField avoids sharp-edge feedback explosion (no > 2x tet blowup)
+            Assert.True(on.Result.Tets.Count < 2.0 * off.Result.Tets.Count,
+                $"{on.Result.Tets.Count} vs {off.Result.Tets.Count}");
+
+            // Boundary triangles refine around curved parts and stay finer there than on flat parts
+            double offCurved = MeanBoundaryEdge(off.Result, isCurved);
+            double onCurved = MeanBoundaryEdge(on.Result, isCurved);
+            double onFlat = MeanBoundaryEdge(on.Result, isFlat);
+            Assert.True(onCurved > 0 && onCurved < 0.85 * offCurved, $"{onCurved:F4} vs {offCurved:F4}");
+            Assert.True(onCurved < 0.85 * onFlat, $"{onCurved:F4} vs flat {onFlat:F4}");
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_WithCoarseCurvature_ChangesNothing()
+        {
+            DMesh3 input = TetMeshingStage2Tests.Input("sphere");
+            var off = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, CurvatureSizingFactor = 100, BoundaryFollowsSize = false };
+            var on = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, CurvatureSizingFactor = 100, BoundaryFollowsSize = true };
+            Assert.True(Go(off)); AssertGood(off);
+            Assert.True(Go(on)); AssertGood(on);
+            Assert.Equal(off.Result.Vertices, on.Result.Vertices);
+            Assert.Equal(off.Result.Tets, on.Result.Tets);
+            Assert.Equal(0, on.Counts["boundary_size_fine_samples"]);
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_WithCurvature_CancelAndFailedWrapFallback()
+        {
+            DMesh3 input = FilletedBox(0.08);
+
+            // Failed follow wrap falls back cleanly to the uniform wrap (same result as BoundaryFollowsSize = false)
+            var off = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, CurvatureSizingFactor = 0.15, BoundaryFollowsSize = false };
+            Assert.True(Go(off)); AssertGood(off);
+            var failedWrap = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                CurvatureSizingFactor = 0.15, BoundaryFollowsSize = true, SizeWrapMaxSteinerPoints = 5
+            };
+            Assert.True(Go(failedWrap)); AssertGood(failedWrap);
+            Assert.Equal(1, failedWrap.Counts["boundary_size_wrap_failed"]);
+            Assert.Equal(off.Result.Vertices, failedWrap.Result.Vertices);
+            Assert.Equal(off.Result.Tets, failedWrap.Result.Tets);
+
+            // Cancel inside FollowSize after the uniform wrap finishes reports Cancelled with null Result
+            var cancelTm = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                CurvatureSizingFactor = 0.15, BoundaryFollowsSize = true, MaxThreads = 1
+            };
+            cancelTm.CancelF = () => cancelTm.Wrap != null;
+            Assert.False(cancelTm.Compute());
+            Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, cancelTm.Status);
+            Assert.Null(cancelTm.Result);
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_CustomMinSizeFactor_FollowsFinerFloorAndReducesBadTets()
+        {
+            // At RelativeAlpha = 12, h = diag / 40 asks for local alpha 0.6 * diag / 40 = diag / 66.7, which is below
+            // the default a0 / 4 = diag / 48 floor. Lowering MinSizeFactor to 0.12 allows the boundary to follow h.
+            DMesh3 box = TetMeshingStage2Tests.Input("box");
+            double h = Diagonal(box) / 40.0;
+            var defFloor = new MeshTetrahedralization(box) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, TargetEdgeLength = h, MinSizeFactor = 0.25
+            };
+            var fineFloor = new MeshTetrahedralization(box) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, TargetEdgeLength = h, MinSizeFactor = 0.12
+            };
+            Assert.True(Go(defFloor)); AssertGood(defFloor);
+            Assert.True(Go(fineFloor)); AssertGood(fineFloor);
+            Assert.True(MeanBoundaryEdge(fineFloor.Result) < 0.85 * MeanBoundaryEdge(defFloor.Result),
+                $"{MeanBoundaryEdge(fineFloor.Result):F4} vs {MeanBoundaryEdge(defFloor.Result):F4}");
+            Assert.True(fineFloor.Targets.TetsAboveRadiusEdge < 0.5 * defFloor.Targets.TetsAboveRadiusEdge,
+                $"{fineFloor.Targets.TetsAboveRadiusEdge} vs {defFloor.Targets.TetsAboveRadiusEdge}");
+
+            // Clamping at the custom floor 0.6 * MinSizeFactor * a0 is bit-for-bit identical for sizes below it
+            double a0 = defFloor.UsedAlpha;
+            double customFloor = Math.Max(MeshTetrahedralization.BoundaryAlphaPerSize * 0.12 * a0, MeshAlphaWrap.AlphaFieldFloorOffsets * defFloor.UsedOffset);
+            Func<double, MeshTetrahedralization> runFace = hFace => {
+                var tm = new MeshTetrahedralization(box) {
+                    RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                    BoundaryFollowsSize = true, MinSizeFactor = 0.12,
+                    SizeFunction = p => Math.Abs(p.x) < 1e-12 ? hFace : double.NaN
+                };
+                Assert.True(Go(tm)); AssertGood(tm);
+                return tm;
+            };
+            MeshTetrahedralization atFloor = runFace(customFloor * (1 - 1e-12) / MeshTetrahedralization.BoundaryAlphaPerSize);
+            MeshTetrahedralization tiny = runFace(1e-6 * customFloor);
+            Assert.Equal(atFloor.Result.Vertices, tiny.Result.Vertices);
+            Assert.Equal(atFloor.Result.Tets, tiny.Result.Tets);
+
+            // Large MinSizeFactor (>= 1 / BoundaryAlphaPerSize): SizeAlphaFloor >= a0, cleanly skips follow wrap
+            var coarseFloor = new MeshTetrahedralization(box) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, TargetEdgeLength = h, MinSizeFactor = 2.0
+            };
+            Assert.True(Go(coarseFloor)); AssertGood(coarseFloor);
+            Assert.Equal(0, coarseFloor.Counts["boundary_size_fine_samples"]);
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_CustomMinSizeFactor_WithMaxSurfaceDeviation_PreservesFinerSeededFloor()
+        {
+            // Combine custom MinSizeFactor = 0.12, BoundaryFollowsSize = true, and MaxSurfaceDeviation on an L-shape:
+            // RefineAlpha must preserve seeded sizeAlphas below a0 / 4 rather than clamping them back up to a0 / 4.
+            DMesh3 a = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.125, 0.125), new Vector3d(0.5, 0.125, 0.125)) }.Generate().MakeDMesh();
+            DMesh3 b = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.125, 0.5, 0.125), new Vector3d(0.125, 0.5, 0.125)) }.Generate().MakeDMesh();
+            new MeshEditor(a).AppendMesh(b);
+            double h = Diagonal(a) / 40.0;
+            Func<Vector3d, double> f = p => p.x > 0.5 ? h : double.NaN;
+
+            var sizeOnly = new MeshTetrahedralization(a) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, MinSizeFactor = 0.12, SizeFunction = f
+            };
+            var withDev = new MeshTetrahedralization(a) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, MinSizeFactor = 0.12, SizeFunction = f, MaxSurfaceDeviation = 1e-9
+            };
+            var withDevDefaultFloor = new MeshTetrahedralization(a) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, MinSizeFactor = 0.25, SizeFunction = f, MaxSurfaceDeviation = 1e-9
+            };
+            Assert.True(Go(sizeOnly)); AssertGood(sizeOnly);
+            Assert.True(Go(withDev)); AssertGood(withDev);
+            Assert.True(Go(withDevDefaultFloor)); AssertGood(withDevDefaultFloor);
+            Assert.True(withDev.Counts["local_alpha_passes"] >= 1);
+
+            double fineArmWithDev = MeanBoundaryEdge(withDev.Result, p => p.x > 0.75);
+            double fineArmDefaultFloor = MeanBoundaryEdge(withDevDefaultFloor.Result, p => p.x > 0.75);
+            Assert.True(fineArmWithDev < 0.85 * fineArmDefaultFloor, $"{fineArmWithDev:F4} vs default floor {fineArmDefaultFloor:F4}");
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_Curvature_Reuse_OnOffOn_GivesSameResult()
+        {
+            DMesh3 input = FilletedBox(0.08);
+            var plain = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.2, BoundaryFollowsSize = false };
+            Assert.True(Go(plain)); AssertGood(plain);
+            ulong plainFp = TetRefinementWorkBoundTests.Fingerprint(plain);
+
+            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.2, BoundaryFollowsSize = true };
+            Assert.True(Go(tm)); AssertGood(tm);
+            ulong onFp = TetRefinementWorkBoundTests.Fingerprint(tm);
+
+            tm.BoundaryFollowsSize = false;
+            Assert.True(Go(tm)); AssertGood(tm);
+            Assert.Equal(plainFp, TetRefinementWorkBoundTests.Fingerprint(tm));
+
+            tm.BoundaryFollowsSize = true;
+            Assert.True(Go(tm)); AssertGood(tm);
+            Assert.Equal(onFp, TetRefinementWorkBoundTests.Fingerprint(tm));
+        }
+
+        [Fact]
+        public void BoundaryFollowsSize_Curvature_Determinism_SerialEqualsParallel_AndRepeatedRuns()
+        {
+            DMesh3 input = FilletedBox(0.08);
+            var serial = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, MaxThreads = 1, CurvatureSizingFactor = 0.2, MinSizeFactor = 0.15, BoundaryFollowsSize = true };
+            Assert.True(Go(serial)); AssertGood(serial);
+            foreach (int threads in new[] { 0, 2, 4 }) {
+                var par = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, MaxThreads = threads, CurvatureSizingFactor = 0.2, MinSizeFactor = 0.15, BoundaryFollowsSize = true };
+                Assert.True(Go(par));
+                Assert.Equal(serial.Result.Vertices, par.Result.Vertices);
+                Assert.Equal(serial.Result.Tets, par.Result.Tets);
+                Assert.Equal(serial.Counts, par.Counts);
+            }
+            var again = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, MaxThreads = 1, CurvatureSizingFactor = 0.2, MinSizeFactor = 0.15, BoundaryFollowsSize = true };
+            Assert.True(Go(again));
+            Assert.Equal(serial.Result.Tets, again.Result.Tets);
+        }
+
+        [Theory]
+        [MemberData(nameof(SimilarityNames))]
+        public void BoundaryFollowsSize_Curvature_Similarity_ScalesWithInput(string simName)
+        {
+            Similarity s = Similarity.ByName(simName);
+            DMesh3 input = TetMeshingStage2Tests.Input("sphere");
+            var a = new MeshTetrahedralization(input) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, CurvatureSizingFactor = 0.2, MinSizeFactor = 0.15, BoundaryFollowsSize = true };
+            Assert.True(Go(a)); AssertGood(a);
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, CurvatureSizingFactor = 0.2, MinSizeFactor = 0.15, BoundaryFollowsSize = true };
+            Assert.True(Go(b)); AssertGood(b);
+            Assert.True(b.Counts["boundary_size_fine_samples"] > 0);
+            if (s.IsExact) {
+                Assert.Equal(a.Result.Tets, b.Result.Tets);
+                for (int i = 0; i < a.Result.Vertices.Count; ++i) Assert.Equal(s.Scale * a.Result.Vertices[i], b.Result.Vertices[i]);
+                Assert.Equal(a.Counts, b.Counts);
+            } else {
+                Assert.InRange((double)b.Result.Tets.Count, 0.8 * a.Result.Tets.Count, 1.25 * a.Result.Tets.Count);
+            }
+        }
     }
 }
