@@ -10,9 +10,10 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// #2313: the same-mesh self-join over the proxy tree of ExactMeshArrangement.find_intersections_linear runs its work items in
     /// parallel (proxy_self_pairs_parallel) and merges them serially in item order. The candidate pairs, their order, the counts and
-    /// the arrangement must be those of the serial loop (ParallelProxySelfJoin = false) bit for bit.
+    /// the arrangement must be those of the serial loop (ParallelProxySelfJoin = false) bit for bit. (The class name starts with
+    /// ExactMeshArrangementRegionTests, so that the Stryker shard of ExactMeshArrangementRegions.cs runs it.)
     /// </summary>
-    public class ExactMeshArrangementProxySelfJoinTests
+    public class ExactMeshArrangementRegionTestsProxySelfJoin
     {
         // a cylinder with fan caps (4 n triangles, a hub of degree n per cap: the caps become proxies); the trigonometry is PortableMath's
         static DMesh3 FanCylinder(int n, double r, double h, Vector3d c)
@@ -132,8 +133,25 @@ namespace geometry3Sharp.Tests
                 Assert.True(par.SelfIntersectingPairs > 0, "the self-intersecting mesh must keep same-mesh pairs");
             // the candidate pairs in their order, the counts and the arrangement
             Assert.Equal(ser.CandidatePairList, par.CandidatePairList);
+            AssertSameMeshPairsCanonical(par);
             Assert.Equal(ser.SelfIntersectingPairs, par.SelfIntersectingPairs);
             Assert.Equal(Hash(ser), Hash(par));
+        }
+
+        // a pair of two triangles of one mesh is recorded as (lower id, higher id): serial and parallel share commit_self_leaf, so
+        // comparing them cannot see a swap there (#2320 review, mutant G9)
+        static void AssertSameMeshPairsCanonical(ExactMeshArrangement arr)
+        {
+            int same = 0;
+            foreach (long e in arr.CandidatePairList) {
+                int a = (int)(e >> 32), b = (int)(e & 0xFFFFFFFF);
+                if (arr.Triangles[a].Mesh != arr.Triangles[b].Mesh)
+                    continue;
+                same++;
+                Assert.True(a < b, $"same-mesh pair ({a}, {b}) not in canonical order");
+            }
+            if (arr.SelfIntersectingPairs > 0)
+                Assert.True(same > 0, "the case has same-mesh pairs");
         }
 
         // the arrangement (output pieces only) equals the legacy pair path's, whose self-join is its own code (self_pairs): this checks
@@ -195,26 +213,46 @@ namespace geometry3Sharp.Tests
             ResultChecks.AssertClean(b.Result);
         }
 
-        // every frame: the parallel and the serial loop give the same boolean; the 2^k frames give the identity's result bit for bit
+        // every frame: the parallel and the serial loop give the same boolean, with kept same-mesh leaf pairs (fanSelf; fan has none,
+        // #2320 review), on the linear path in the exact frames; the 2^k frames give the identity's result bit for bit
         [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void Similarities_SameResult(string frame)
         {
             Similarity s = Similarity.ByName(frame);
-            List<DMesh3> inputs = Inputs("fan").Select(m => Invariance.Transformed(m, s)).ToList();
+            List<DMesh3> inputs = Inputs("fanSelf").Select(m => Invariance.Transformed(m, s)).ToList();
             DMesh3 Bool(bool parallel)
             {
                 var b = new ExactMeshBoolean(inputs[0], inputs[1], ExactMeshBoolean.Operations.Union) { ArrangementParallelProxySelfJoin = parallel };
                 Assert.True(b.Compute(), $"{frame}: {b.Error}");
+                // (the exact frames keep the caps' planes and take the linear path; in the rotated frames the path choice may not)
+                if (s.IsExact)
+                    Assert.True(b.Counts["used_linear_coplanar_pairs"] == 1, $"{frame}: the linear path");
                 return b.Result;
             }
             DMesh3 par = Bool(true);
             Assert.Equal(ScenarioHash(Bool(false)), ScenarioHash(par));
             ResultChecks.AssertClean(par);
             if (s.IsExact) {
-                var id = new ExactMeshBoolean(Inputs("fan")[0], Inputs("fan")[1], ExactMeshBoolean.Operations.Union);
+                var id = new ExactMeshBoolean(Inputs("fanSelf")[0], Inputs("fanSelf")[1], ExactMeshBoolean.Operations.Union);
                 Assert.True(id.Compute(), id.Error);
                 Assert.Equal(ScenarioHash(id.Result), ScenarioHash(Invariance.MappedBack(par, s)));
             }
+        }
+
+        // ExactMeshPartition forwards the setting to its arrangement (#2320 review), and both settings give the same partition
+        [Fact]
+        public void Partition_ForwardsTheSetting_SameResult()
+        {
+            List<DMesh3> inputs = Inputs("fan");
+            var on = new ExactMeshPartition(inputs);
+            Assert.True(on.Compute(), on.Error);
+            Assert.True(on.Arrangement.ParallelProxySelfJoin);
+            Assert.True(on.Arrangement.UsedLinearCoplanarPairs, "the linear path");
+            var off = new ExactMeshPartition(inputs) { ArrangementParallelProxySelfJoin = false };
+            Assert.True(off.Compute(), off.Error);
+            Assert.False(off.Arrangement.ParallelProxySelfJoin);
+            Assert.Equal(on.MaterialIds, off.MaterialIds);
+            Assert.Equal(OutputHash(on.Arrangement), OutputHash(off.Arrangement));
         }
 
         static string ScenarioHash(DMesh3 m)
