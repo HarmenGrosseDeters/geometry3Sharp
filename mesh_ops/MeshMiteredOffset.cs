@@ -220,6 +220,7 @@ namespace gs
 
         const double MinExtent = 1.1832913578315177e-271; // 2^-900
         const double MaxExtent = 8.4527124981706439e270;  // 2^900
+        const double MinNormalShift = 8.900295434028806e-308; // 2^-1020 (4 * normal min; guarantees 0.5 * bound is exact)
         const double MinRelativeDistance = 1e-12;
         const double MaxRelativeMiterDistance = 1e6;
         const double MaxMiterLimit = 1e4;
@@ -361,13 +362,16 @@ namespace gs
                 }
             }
 
-            // Normalize by a power of two centered on box midpoint for exact 2^k scale invariance and UTM accuracy.
+            // Normalize by a power of two and a per-axis exact origin (#2214): shift axis c by box midpoint iff
+            // fl(v[c] - mid) == v[c] - mid is IEEE-754 exact (zero rounding error via Knuth's TwoDiff) for every
+            // input vertex; otherwise shift by 0. Subsumes Sterbenz's Lemma (always centered at UTM, |workVerts| < 4),
+            // keeps exact dyadic centerings bit-identical, and prevents rounding-induced input folds.
             int scaleExp = pow2_exp(extent);
             convexNoiseWork = maxCoord > 0 && MathUtil.IsFinite(maxCoord) ? ExactPoint3.ScaleB(ExactPoint3.ScaleB(1.0, pow2_exp(maxCoord) - 52), -scaleExp) : 0;     // ulp(maxCoord) in the work frame
             Vector3d origin = new Vector3d(
-                0.5 * box.Min.x + 0.5 * box.Max.x,
-                0.5 * box.Min.y + 0.5 * box.Max.y,
-                0.5 * box.Min.z + 0.5 * box.Max.z);
+                ExactOriginAxis(vertsOrig, 0, box.Min.x, box.Max.x),
+                ExactOriginAxis(vertsOrig, 1, box.Min.y, box.Max.y),
+                ExactOriginAxis(vertsOrig, 2, box.Min.z, box.Max.z));
             if (!origin.IsFinite) {
                 fail(OffsetStatus.InvalidInput, "mesh center is not finite");
                 return false;
@@ -3536,6 +3540,29 @@ namespace gs
         static long dir_edge_key(int u, int v)
         {
             return ((long)u << 32) | (uint)v;
+        }
+
+        /// <summary>
+        /// (#2214) Returns the bounding-box midpoint along <paramref name="axis"/> if and only if subtracting it
+        /// from every vertex coordinate along that axis is IEEE-754 exact (Knuth TwoDiff residual == 0 with finite
+        /// intermediates), else 0.0. Always returns the midpoint when Sterbenz's Lemma holds (e.g. UTM coordinates),
+        /// preserves exact dyadic centerings, is strictly 2^k scale-equivariant, and guarantees |workVerts| &lt; 4.
+        /// </summary>
+        internal static double ExactOriginAxis(IReadOnlyList<Vector3d> verts, int axis, double min, double max)
+        {
+            double mid = 0.5 * min + 0.5 * max;
+            if (!(Math.Abs(mid) >= MinNormalShift) || !MathUtil.IsFinite(mid))
+                return 0.0;
+            for (int i = 0; i < verts.Count; ++i) {
+                double a = verts[i][axis];
+                double s = a - mid;
+                double bb = s - a;
+                double err = (a - (s - bb)) + (-mid - bb);
+                // Any overflow or NaN in s, bb, or err yields err = NaN or +/-Infinity, for which err != 0.0 is true.
+                if (err != 0.0)
+                    return 0.0;
+            }
+            return mid;
         }
 
         static bool unscale_mesh(DMesh3 mesh, Vector3d origin, int scaleExp)

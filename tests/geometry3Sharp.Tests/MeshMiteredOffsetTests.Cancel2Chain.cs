@@ -69,8 +69,8 @@ namespace geometry3Sharp.Tests
         public void WorkCounter_BoxCyl_PiecesAndPatchesDropSharply_FailsOnMaster()
         {
             // Fails on master: without Approach A, box-cyl Outward generates > 50k arrangement pieces (exceeding
-            // MaxPieces = 30000) and > 8k patches. With Approach A it produces 19,150 pieces, 2,760 patches,
-            // and the exact bit-identical master hash 351EDA2783475321.
+            // MaxPieces = 30000) and > 8k patches. With Approach A it produces ~19k pieces, < 4k patches,
+            // and clean closed output (hash re-pinned after #2214 exact work-frame origin).
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(boxCyl),
@@ -84,7 +84,7 @@ namespace geometry3Sharp.Tests
                 $"expected Success within MaxPieces=30000, got {op.Status}: {op.Error}");
             Assert.True(op.BooleanPatches < 4000, $"expected < 4000 patches after 2-chain cancellation, got {op.BooleanPatches}");
             AssertCleanClosedValid(op.Result, "box-cyl Outward");
-            Assert.Equal("351EDA2783475321", MeshSha256(op.Result));
+            Assert.Equal("712B133465588229", MeshSha256(op.Result));
         }
 
         [Fact]
@@ -106,9 +106,9 @@ namespace geometry3Sharp.Tests
                 ("box_dbl_ml15", box, MeshMiteredOffset.OffsetModes.DoubleSided, 0.08, 1.5, "94E2A323BD1E9761"),
                 ("cyl16_out_ml15", cyl, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5, "E0088FCDA0490E68"),
                 ("cyl16_in_ml15", cyl, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5, "92ACAF81AFC0CBA2"),
-                ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "040C4A359D9CA736"),
-                ("wedge_in_ml15", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5, "689CF6A762AFF9D4"),
-                ("wedge_dbl_ml15", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 1.5, "0E0F926A441E7EB8"),
+                ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "2B9073F8D7C7F959"),
+                ("wedge_in_ml15", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5, "73AA107F390E2A02"),
+                ("wedge_dbl_ml15", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 1.5, "38F00B0E0B026845"),
             };
 
             foreach (var c in cases) {
@@ -147,7 +147,7 @@ namespace geometry3Sharp.Tests
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
                 ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "67E8D2CB52702322"),
-                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "351EDA2783475321"),
+                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "712B133465588229"),
             };
 
             foreach (var c in cases) {
@@ -362,8 +362,8 @@ namespace geometry3Sharp.Tests
         // Pinned SHA-256 hashes guard bit-identity against origin/master (b058681f4) and are expected to change
         // with any later legitimate change to the boolean output.
         [Theory, Trait("Category", "Nightly")]
-        [InlineData(1030101, "F128277CAE4C977F")]
-        [InlineData(1030113, "7D664144AA4E6639")]
+        [InlineData(1030101, "6F741A6F5CCD3C64")]
+        [InlineData(1030113, "E301272A6A992524")]
         public void Nightly_Seeds1030101And1030113_ReducedPiecesAndBitIdenticalToMaster(int seed, string expectedSha)
         {
             var rng = new Random(seed * 3571 + 19);

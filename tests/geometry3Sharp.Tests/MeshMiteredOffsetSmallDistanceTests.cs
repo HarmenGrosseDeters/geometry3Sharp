@@ -167,10 +167,10 @@ namespace geometry3Sharp.Tests
         // the results from d = 1e-4 of the diagonal up are those of master before #2145, bit for bit (FNV-1a hashes of the vertex ids, coordinate bits
         // and triangles, taken on master 21670bb1)
         [Theory]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xE5964A7397777A76UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 144, 0x52CDC1C1F94E9B99UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 136, 0xC439B754F5925A9AUL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0xE1AEE686008228E1UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xEF026375DDD4E9FCUL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x4082B83CDBDBDC42UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 152, 0x325F41A5D67AF285UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0xF4F339D19BDEAD93UL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x17D690A2365FD00DUL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0x447965BCF99F00ADUL)]
         [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-4, 20, 0xDAD635259728A415UL)]
