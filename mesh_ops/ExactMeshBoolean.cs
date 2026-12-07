@@ -6898,10 +6898,24 @@ namespace g3
                     SimplifyParallelComponents = simplify.ParallelComponents;
                     SimplifyKernelFallbacks = simplify.KernelFallbacks;
                 } else {
+                    // PROBE (never merged): the ear clip's simplify on its own instance first, timed, then V2 as the result
+                    {
+                        var earProbe = new ExactPlanarSimplify(arr, tris, source, flipped) { KernelEars = false };
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        earProbe.Run(inputPoints);
+                        PhaseMilliseconds["simplify_earclip"] = sw.ElapsedMilliseconds;
+                        Counts["probe_earclip_tris"] = earProbe.Result().Count;
+                        Counts["probe_earclip_removed"] = earProbe.Removed;
+                        Counts["probe_earclip_ear_tests"] = earProbe.EarTests;
+                    }
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
                     simplify.KernelEars = SimplifyKernelEars;
                     simplify.Run(inputPoints);
                     tris = simplify.Result();
+                    Counts["probe_v2_tris"] = tris.Count;
+                    Counts["probe_v2_removed"] = simplify.Removed;
+                    Counts["probe_v2_ear_tests"] = simplify.EarTests;
+                    Counts["probe_kernel_fallbacks"] = simplify.KernelFallbacks;
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
                     SimplifyKernelFallbacks = simplify.KernelFallbacks;

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <NoWarn>$(NoWarn);G3D0001;G3D0002;G3D0006;G3D0009</NoWarn>
     <Version>1.1.0</Version>
     <!-- fixed, so that CI versions (-p:Version=1.0.0-ci.N) also stay above the upstream assembly version 1.0.324.0:
          .NET (Core) refuses to load an assembly with a lower version than the one a consumer was compiled against -->
