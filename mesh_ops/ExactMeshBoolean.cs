@@ -518,7 +518,7 @@ namespace g3
         /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.PreDecideCoplanar (default true; the result is the same either way) </summary>
         internal bool ArrangementPreDecideCoplanar = true;
         /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearCoplanarPairs (Stage 5 Commit 4, default = true; bit-identical result) </summary>
-        internal bool ArrangementLinearCoplanarPairs = true;
+        internal bool ArrangementLinearCoplanarPairs = System.Environment.GetEnvironmentVariable("G3_CONE_LINEAR") == "1";   // PROBE (#2311): path off by default, so that every union and difference runs self_pairs (the 6.4 s baseline of BOOLEAN_PHASE_BOUNDS 6.2)
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
