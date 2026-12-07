@@ -3938,7 +3938,7 @@ namespace g3
                 int first = compStart[c], compCount = compStart[c + 1] - first;
                 bool tested = compCount >= ClearlyKeptFrom || check;
                 ClearlyKeptTested += tested ? 1 : 0;
-                lastClearlyKept = tested && clearly_kept(compTris, first, compCount);
+                lastClearlyKept = tested && ((ClearlyKeptForced && compCount >= ClearlyKeptFrom) || clearly_kept(compTris, first, compCount));
                 if (lastClearlyKept && check == false) {
                     ClearlyKeptSkipped++;
                     yield return null;
@@ -3949,6 +3949,9 @@ namespace g3
             }
         }
         bool lastClearlyKept;
+        /// <summary> (tests) every component of ClearlyKeptFrom triangles or more counts as clearly kept: with CheckOnThisThread the loop must throw
+        /// on the first one it decides on, or whose keep shortcut does not hold </summary>
+        internal bool ClearlyKeptForced;
 
         // the components of the triangles across edges (as connected_components finds them): compTris lists the triangles of
         // component c, by increasing id, at compStart[c] .. compStart[c + 1] - 1, and the components are in the order of their
@@ -4475,7 +4478,10 @@ namespace g3
                 }
                 bool zeroVolume = closed && numerically_zero_volume(Mesh, comp, volume, sum, largest, tripleNorms);
                 if (kept) {
-                    if (tiny || thin || zeroVolume)
+                    // (and the keep shortcut of volume_below held for the zero-volume threshold: clearly_kept certifies the shortcut,
+                    // not only its answer)
+                    double shortcutMargin = (comp.Count + 16) * 1.1102230246251565e-16 * tripleNorms;
+                    if (tiny || thin || zeroVolume || !(2 * (Math.Abs(volume) - 8 * shortcutMargin) >= ulp(largest) * sum))
                         throw new InvalidOperationException("MeshRoundingRepair: clearly_kept passed over a component that the loop decides on");
                     ClearlyKeptSkipped++;
                 }
