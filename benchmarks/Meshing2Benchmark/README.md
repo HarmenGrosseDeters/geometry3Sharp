@@ -682,3 +682,19 @@ Paired before (`origin/master` `b468f5d3`, after #2280, #2301 and #2306) vs afte
 
 Against the step 0b upper bound on `crossings` 4,000 (~1,343 ms net and 775.7 MiB in `Intersection(BigInteger)`): the double-word filter saves **1,265 ms (-28.0 %)** and **775.7 MiB (-73.3 %, 1,131 -> 302 B/tri)** with **0 fallbacks out of 486,339 crossings**. The remaining ~78 ms vs the zero-cost bound (~160 ns per crossing) is the certified `DoubleWord` evaluation itself (6 `Diff`, 6 `*`, 4 `+/-`, 1 residual-certified `Div`, 2 `RoundsTo`), with zero heap allocations. Control inputs with no crossings (`parcels`, `coastline`) are unchanged in allocations and within timer noise.
 
+## M1 `CanonicalizeTies`: proportional-to-ties small-tie path and scratch reuse (2026-12-07, #2220 M1 TieFan)
+
+```sh
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --sizes 1000000 --kinds utm,grid,uniform,clustered --repeats 5
+```
+
+Paired before (`origin/master` `64f5532f`) vs after, same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`, workstation non-concurrent GC) on the exact `Perf.cs` inputs above, using the PR 2/PR 3 paired protocol (warm-up ≥ 3 runs and 400 ms, 5 samples per process, 5 alternating rounds `master/branch` and `branch/master`; median of round medians with range, deterministic single-run current-thread allocations, full output SHA-256 hash).
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB (B/tri) | after MiB (B/tri) | mem delta | output |
+|---|---:|---:|---:|---:|---:|---:|---|
+| M1 `utm` 1M (1 tie) | 1,388 (1,337-1,432) | 1,299 (1,291-1,379) | 1.07x | 230.8 (121.0) | 192.7 (101.0) | -38.1 MiB | bit-identical |
+| M1 `grid` 1M (998k ties) | 2,340 (2,302-2,368) | 2,369 (2,330-2,386) | 0.99x | 230.7 (121.2) | 215.5 (113.2) | -15.2 MiB | bit-identical |
+| M1 `uniform` 1M (0 ties) | 1,401 (1,362-1,434) | 1,400 (1,370-1,509) | 1.00x | 192.7 (101.0) | 192.7 (101.0) | 0.0 MiB | bit-identical |
+| M1 `clustered` 1M (0 ties) | 1,406 (1,394-1,437) | 1,431 (1,404-1,476) | 0.98x | 192.7 (101.0) | 192.7 (101.0) | 0.0 MiB | bit-identical |
+
+Against the step 0b upper bound on `utm` 1M (38.1 MiB and 38.7 ms in `CanonicalizeTies` for a single cocircular tie edge): recording up to `DefaultSmallTieCap = 4096` tie edges and compacting only the participating triangles (`m <= 2 * ties`) eliminates **38.1 MiB (-16.5 %, 121.0 -> 101.0 B/tri)** and saves **89 ms (-6.4 %)** including the reduced GC pressure. On `grid` 1M (dense ties above the cap), replacing the cloned `fill` array with an in-place `+2`-offset counting sort and reusing kernel scratch arrays (`startAt`, `tmpV`, `tmpOut`) instead of allocating `nextVertex[N+1]` and `nextOutside[N+1]` saves **15.2 MiB (-6.6 %, 121.2 -> 113.2 B/tri)** with slot-for-slot identical output.
