@@ -235,7 +235,7 @@ namespace g3cli.Tests
             foreach (string[] bad in new[] {
                 new[] { "--relative-alpha", "0" }, new[] { "--relative-alpha", "1001" }, new[] { "--relative-offset", "100001" },
                 new[] { "--min-dihedral", "-1" }, new[] { "--min-dihedral", "71" }, new[] { "--max-radius-edge", "1.4" }, new[] { "--max-radius-edge", "1001" },
-                new[] { "--max-circumradius", "-1" }, new[] { "--max-circumradius", "0.001" }, new[] { "--target-edge-length", "-1" }, new[] { "--target-edge-length", "1e-9" }, new[] { "--grading-factor", "-1" }, new[] { "--grading-factor", "101" }, new[] { "--max-steiner-points", "0" }, new[] { "--max-steiner-points", "2000001" } }) {
+                new[] { "--max-circumradius", "-1" }, new[] { "--max-circumradius", "0.001" }, new[] { "--target-edge-length", "-1" }, new[] { "--target-edge-length", "1e-9" }, new[] { "--grading-factor", "-1" }, new[] { "--grading-factor", "101" }, new[] { "--curvature-sizing-factor", "-1" }, new[] { "--curvature-sizing-factor", "101" }, new[] { "--target-tet-count", "-1" }, new[] { "--target-tet-count", "10000001" }, new[] { "--max-steiner-points", "0" }, new[] { "--max-steiner-points", "2000001" } }) {
                 (e, r) = Run(new[] { "tetmesh", m.Cube, m.Path_("lim.mesh"), "--compact" }.Concat(bad).ToArray());
                 AssertError(e, r, "invalid_arguments");
                 Assert.False(File.Exists(m.Path_("lim.mesh")), string.Join(" ", bad));
@@ -267,6 +267,32 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void CurvatureAndBoundaryFollowsSize_AreAcceptedAndPreserveOffDefault()
+        {
+            string plainPath = m.Path_("p3_plain.mesh"), offPath = m.Path_("p3_off.mesh");
+            var (e0, plain) = Run(new[] { "tetmesh", m.Sphere, plainPath, "--no-markers" }.Concat(Fast).ToArray());
+            var (eOff, off) = Run(new[] { "tetmesh", m.Sphere, offPath, "--no-markers", "--curvature-sizing-factor", "0", "--target-tet-count", "0", "--boundary-follows-size=false" }.Concat(Fast).ToArray());
+            Assert.Equal(0, e0); Assert.Equal(0, eOff);
+            Assert.Equal(File.ReadAllBytes(plainPath), File.ReadAllBytes(offPath));
+
+            var (eCurv, curv) = Run(new[] { "tetmesh", m.Sphere, m.Path_("p3_curv.mesh"), "--no-markers", "--curvature-sizing-factor", "0.25" }.Concat(Fast).ToArray());
+            var (eBnd, bnd) = Run(new[] { "tetmesh", m.Sphere, m.Path_("p3_bnd.mesh"), "--no-markers", "--curvature-sizing-factor", "0.25", "--boundary-follows-size" }.Concat(Fast).ToArray());
+            Assert.Equal(0, eCurv); Assert.Equal(0, eBnd);
+            Assert.True(B(curv["valid"]) && B(bnd["valid"]));
+            Assert.True(I(curv["counts"]["tets"]) > I(plain["counts"]["tets"]));
+            Assert.True(I(bnd["steps"]["boundary_size_fine_samples"]) > 0);
+        }
+
+        [Fact]
+        public void TargetTetCount_IsAcceptedAndLandsNearTarget()
+        {
+            var (eTgt, tgt) = Run("tetmesh", m.Cube, m.Path_("p3_tgt.mesh"), "--no-markers", "--target-tet-count", "1500", "--compact");
+            Assert.Equal(0, eTgt);
+            Assert.True(B(tgt["valid"]));
+            Assert.InRange(I(tgt["counts"]["tets"]), 750, 3000);
+        }
+
+        [Fact]
         public void Help_ListsTheCommandAndItsArguments()
         {
             var (exit, r) = Run("help", "tetmesh");
@@ -275,9 +301,10 @@ namespace g3cli.Tests
             JsonNode a = r["arguments"];
             Assert.True(B(a["input"]["required"]) && B(a["output"]["required"]));
             Assert.Equal(new[] { "auto", "medit", "msh41", "msh22", "vtk" }, a["format"]["enum"].AsArray().Select(x => S(x)).ToArray());
-            foreach (string name in new[] { "relative_alpha", "relative_offset", "min_dihedral", "max_radius_edge", "max_circumradius", "target_edge_length", "grading_factor", "max_steiner_points", "improve", "markers", "deviation", "self_intersections" })
+            foreach (string name in new[] { "relative_alpha", "relative_offset", "min_dihedral", "max_radius_edge", "max_circumradius", "target_edge_length", "grading_factor", "curvature_sizing_factor", "target_tet_count", "boundary_follows_size", "max_steiner_points", "improve", "markers", "deviation", "self_intersections" })
                 Assert.NotNull(a[name]);
             Assert.Equal("boolean", S(a["markers"]["type"]));
+            Assert.Equal("boolean", S(a["boundary_follows_size"]["type"]));
             Assert.Contains("Medit", S(r["description"]));
             Assert.Contains("no reader", S(r["description"]));
             Assert.Contains("tetmesh", Run("help").result["commands"].AsArray().Select(c => S(c["name"])));
