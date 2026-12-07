@@ -494,6 +494,11 @@ def net48_summary(builds):
 
 
 def main(argv):
+    # Line ends "\n" on every platform: on Windows, Python writes a text-mode stdout with "\r\n", and the workflow steps read it
+    # with bash (`read -r project props`, `sed`), which keep the "\r". `-p:BenchNet48=true` then arrived as "true\r", the csproj
+    # condition `'$(BenchNet48)' == 'true'` was false, restore left net48 out, and `-f net48` failed with NETSDK1005 (#2341, #2346).
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(newline="\n")
     if "--net48-builds" in argv:
         builds = net48_builds(sys.stdin.read().split("\n"))
         for project, props in builds:
