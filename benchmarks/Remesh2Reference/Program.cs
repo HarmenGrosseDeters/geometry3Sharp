@@ -310,6 +310,9 @@ static class Program
             switch (part) {
                 case "default": break;
                 case "safe": r.ApplySafePreset(); break;
+                case "nocombined": typeof(Remesher).GetField("ExperimentNoCombined", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, true); break;
+                case "nosingle": typeof(Remesher).GetField("ExperimentNoSingle", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).SetValue(null, true); break;
+                case "floor0": r.ProjectionQualityFloor = 0; break;
                 case "trace": break;      // (the degenerate-triangle trace of attribute)
                 case "qp": case "qp_free": break;      // (the post-pass of step 1b, run by PostPass after the passes)
                 case "si": r.PreventSelfIntersections = true; break;
@@ -465,7 +468,7 @@ static class Program
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
             + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"s_acute\":" + sAcute + ",\"s_acute_due\":" + sAcuteDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "},\"pin_ends\":{" + string.Join(",", pinEnds.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
             + ",\"trace\":[" + string.Join(",", r.TraceLog.Select(x => "\"" + x.Replace("\"", "'") + "\"")) + "]"
-            + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + ",\"post_ms\":" + D(postMs)
+            + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + ",\"post_ms\":" + D(postMs) + ",\"probe_counts\":[" + string.Join(",", new[] { "ProbeFloorRefusedFull", "ProbeFloorReducedTaken", "ProbeFloorRefusedAll", "ProbeCombinedReverts" }.Select(n => ((long)typeof(Remesher).GetField(n, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null)).ToString())) + "]"
             + (post != null ? ",\"post\":\"" + post.Status + "\",\"post_flips\":" + post.Flips + ",\"post_collapses\":" + post.Collapses + ",\"post_splits\":" + post.Splits + ",\"post_relocations\":" + post.Relocations : "") + "}");
         return 0;
     }

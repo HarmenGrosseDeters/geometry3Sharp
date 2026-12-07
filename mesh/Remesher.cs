@@ -2082,6 +2082,10 @@ namespace g3 {
         public double ProjectionQualityFloor = DefaultProjectionQualityFloor;
 
         // the floor in force: the smaller of ProjectionQualityFloor and MinTriangleQuality; 0 (no quality check) if either is not positive (or NaN)
+        // PROBE (never merge): switches set by reflection from the benchmark, and counters
+        static bool ExperimentNoCombined, ExperimentNoSingle;
+        static long ProbeFloorRefusedFull, ProbeFloorReducedTaken, ProbeFloorRefusedAll, ProbeCombinedReverts;
+        double effective_projection_floor_single() { return ExperimentNoSingle ? 0 : effective_projection_floor(); }
         double effective_projection_floor()
         {
             return (MinTriangleQuality > 0 && ProjectionQualityFloor > 0) ? Math.Min(MinTriangleQuality, ProjectionQualityFloor) : 0;
@@ -2100,9 +2104,15 @@ namespace g3 {
             double t = 1;
             for (int k = 0; k < 4; ++k, t *= 0.5) {
                 Vector3d p = (k == 0) ? projected : Vector3d.Lerp(cur, projected, t);
-                if (move_degrades(vID, p, flipsOnly: !(MinTriangleQuality > 0), floor: effective_projection_floor()) == false)
+                bool refused = move_degrades(vID, p, flipsOnly: !(MinTriangleQuality > 0), floor: effective_projection_floor_single());
+                if (k == 0 && refused && !move_degrades(vID, p, flipsOnly: true))
+                    System.Threading.Interlocked.Increment(ref ProbeFloorRefusedFull);
+                if (refused == false) {
+                    if (k > 0 && !move_degrades(vID, projected, flipsOnly: true)) System.Threading.Interlocked.Increment(ref ProbeFloorReducedTaken);
                     return p;
+                }
             }
+            if (!move_degrades(vID, projected, flipsOnly: true)) System.Threading.Interlocked.Increment(ref ProbeFloorRefusedAll);
             OnVertexMoveRejected(vID);
             return cur;
         }
@@ -2237,11 +2247,12 @@ namespace g3 {
                     if ((nb - na).Cross(nc - na).Dot(n0) > 0) {
                         // not flipped: but the moves together can leave a sliver that each passed alone (issue #2303): a triangle from the sliver floor
                         // or above to below it
-                        if (!(MinTriangleQuality > 0))
+                        if (!(MinTriangleQuality > 0) || ExperimentNoCombined)
                             continue;
                         double qNew = TriangleQuality(ref na, ref nb, ref nc);
                         if (!(qNew < effective_projection_floor() && TriangleQuality(ref a, ref b, ref c) >= effective_projection_floor()))
                             continue;
+                        System.Threading.Interlocked.Increment(ref ProbeCombinedReverts);
                     }
                     foreach (int v in new[] { t.a, t.b, t.c })
                         if (vModifiedV[v]) {
