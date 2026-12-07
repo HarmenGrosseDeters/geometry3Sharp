@@ -293,20 +293,20 @@ namespace geometry3Sharp.Tests
 
         // the inputs of #2338 (the reduced plate, seeds 0-8), #2339 (wedge and twin-box through SafeRemesh, seeds 0-8) and the M3 inputs of
         // #2353, with the counts of master 2fc0a386 plus the probe, updated for the fallback of #2338 option A (QuadHoleFill): plate seeds 1, 2,
-        // 4, 6, 7, 8 and the two M3 inputs refused before are closed by it (fallback faces, result I2 and I3 0); every pin that was closed
+        // 4, 6, 7, 8 and the refined profile (M3) refused before are closed by it, with I3 0 on the faces it made; every pin that was closed
         // before is unchanged. Not a contract: the counts are the current state, so that a change of the
         // extraction shows here. See the PR of this test (#2338 R2 first step) for the analysis
         public static IEnumerable<object[]> Baseline()
         {
             yield return new object[] { "plate", 0, "Success splits 19234 | I1 224 (chart 48, two dirs 19, collisions 157, order 0) | I2 1 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 1 | I1 vertices 182 of 847 | closed | result I2 0 I3 0" };
-            yield return new object[] { "plate", 1, "Success splits 21703 | I1 157 (chart 21, two dirs 10, collisions 126, order 0) | I2 3 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 3 | I1 vertices 136 of 835 | closed | result I2 0 I3 0 | fallback faces 8" };
-            yield return new object[] { "plate", 2, "Success splits 18946 | I1 182 (chart 22, two dirs 16, collisions 144, order 0) | I2 4 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 4 | I1 vertices 159 of 824 | closed | result I2 0 I3 0 | fallback faces 6" };
+            yield return new object[] { "plate", 1, "Success splits 21703 | I1 157 (chart 21, two dirs 10, collisions 126, order 0) | I2 3 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 3 | I1 vertices 136 of 835 | open | Euler differs | result I2 0 I3 0 | fallback faces 8 I3 0" };
+            yield return new object[] { "plate", 2, "Success splits 18946 | I1 182 (chart 22, two dirs 16, collisions 144, order 0) | I2 4 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 4 | I1 vertices 159 of 824 | open | Euler differs | result I2 0 I3 0 | fallback faces 6 I3 0" };
             yield return new object[] { "plate", 3, "NoFaces splits 16557 | I1 182 (chart 22, two dirs 11, collisions 149, order 0) | I2 3 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 3 | I1 vertices 159 of 837 | open | Euler differs | result I2 0 I3 0" };
-            yield return new object[] { "plate", 4, "Success splits 20840 | I1 140 (chart 24, two dirs 7, collisions 109, order 0) | I2 1 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 1 | I1 vertices 124 of 819 | closed | result I2 0 I3 0 | fallback faces 4" };
+            yield return new object[] { "plate", 4, "Success splits 20840 | I1 140 (chart 24, two dirs 7, collisions 109, order 0) | I2 1 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 1 | I1 vertices 124 of 819 | open | Euler differs | result I2 0 I3 0 | fallback faces 4 I3 0" };
             yield return new object[] { "plate", 5, "Success splits 18506 | I1 137 (chart 23, two dirs 5, collisions 109, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 125 of 784 | closed | result I2 0 I3 0" };
-            yield return new object[] { "plate", 6, "Success splits 16694 | I1 163 (chart 28, two dirs 17, collisions 117, order 1) | I2 4 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 4 | I1 vertices 133 of 854 | closed | result I2 0 I3 0 | fallback faces 11" };
-            yield return new object[] { "plate", 7, "Success splits 17287 | I1 160 (chart 25, two dirs 17, collisions 118, order 0) | I2 3 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 3 | I1 vertices 136 of 818 | closed | result I2 0 I3 0 | fallback faces 5" };
-            yield return new object[] { "plate", 8, "Success splits 18269 | I1 170 (chart 22, two dirs 16, collisions 132, order 0) | I2 6 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 6 | I1 vertices 136 of 825 | closed | result I2 0 I3 0 | fallback faces 10" };
+            yield return new object[] { "plate", 6, "Success splits 16694 | I1 163 (chart 28, two dirs 17, collisions 117, order 1) | I2 4 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 4 | I1 vertices 133 of 854 | open | Euler differs | result I2 0 I3 0 | fallback faces 11 I3 0" };
+            yield return new object[] { "plate", 7, "Success splits 17287 | I1 160 (chart 25, two dirs 17, collisions 118, order 0) | I2 3 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 3 | I1 vertices 136 of 818 | open | Euler differs | result I2 0 I3 0 | fallback faces 5 I3 0" };
+            yield return new object[] { "plate", 8, "Success splits 18269 | I1 170 (chart 22, two dirs 16, collisions 132, order 0) | I2 6 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 6 | I1 vertices 136 of 825 | open | Euler differs | result I2 0 I3 0 | fallback faces 10 I3 0" };
             yield return new object[] { "wedge", 0, "Success splits 0 | I1 23 (chart 2, two dirs 5, collisions 16, order 0) | I2 1 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 1 | I1 vertices 23 of 474 | closed | result I2 0 I3 0" };
             yield return new object[] { "wedge", 1, "Success splits 3453 | I1 19 (chart 8, two dirs 4, collisions 7, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 18 of 473 | closed | result I2 0 I3 0" };
             yield return new object[] { "wedge", 2, "Success splits 3398 | I1 18 (chart 9, two dirs 1, collisions 8, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 18 of 475 | closed | result I2 0 I3 0" };
@@ -326,9 +326,9 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "twin-box", 7, "Success splits 6141 | I1 19 (chart 11, two dirs 0, collisions 8, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 19 of 587 | closed | result I2 0 I3 0" };
             yield return new object[] { "twin-box", 8, "Success splits 0 | I1 13 (chart 0, two dirs 8, collisions 5, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 12 of 597 | closed | result I2 0 I3 0" };
             yield return new object[] { "profile 16 2", 0, "NoFaces splits 0 | I1 19 (chart 0, two dirs 6, collisions 13, order 0) | I2 5 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 5 | I1 vertices 18 of 59 | open | Euler differs | result I2 0 I3 0" };
-            yield return new object[] { "profile 16 2 refined", 0, "Success splits 0 | I1 20 (chart 6, two dirs 4, collisions 10, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 16 of 61 | closed | result I2 0 I3 0 | fallback faces 2" };
+            yield return new object[] { "profile 16 2 refined", 0, "Success splits 0 | I1 20 (chart 6, two dirs 4, collisions 10, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 16 of 61 | open | result I2 0 I3 0 | fallback faces 2 I3 0" };
             yield return new object[] { "torus 4 0 refined", 0, "Success splits 234 | I1 27 (chart 15, two dirs 2, collisions 10, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 25 of 62 | closed | result I2 0 I3 0" };
-            yield return new object[] { "torus 4 1 refined", 0, "Success splits 0 | I1 114 (chart 19, two dirs 22, collisions 73, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 96 of 531 | closed | result I2 0 I3 0 | fallback faces 2" };
+            yield return new object[] { "torus 4 1 refined", 0, "Success splits 0 | I1 114 (chart 19, two dirs 22, collisions 73, order 0) | I2 0 | I3 0 | I4 0 | I2/I3 faces at I1 vertices 0 | I1 vertices 96 of 531 | open | result I2 0 I3 0 | fallback faces 2 I3 0" };
         }
 
         internal static QuadRemesher CaseOf(string name, int seed)

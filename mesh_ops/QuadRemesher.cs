@@ -414,7 +414,8 @@ namespace gs
             string open = ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed ? openOf(Result) : null;
             // (#2338 option A: only here, where the extraction, its repairs and the refined retry failed, the holes of the result are closed by
             // QuadHoleFill; a result that closed before is never touched)
-            if (open != null && HoleFallback) {
+            // (not after a pure-quad result: the fallback's faces are no quads, and PureQuadStatus would no longer describe Result)
+            if (open != null && HoleFallback && PureQuadStatus != PureQuadStatus.Success) {
                 DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added);
                 if (filled != null) { Result = filled; FallbackFaces = added; open = null; }
             }

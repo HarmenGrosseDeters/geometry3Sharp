@@ -24,6 +24,9 @@ namespace gs
         internal const int MaxMerges = 4;
         /// <summary> the largest area of a closed result over the input's area (the quads cut curved parts: 0.93 to 0.99 on the fuzzer's inputs) </summary>
         internal const double MaxAreaRatio = 1.1;
+        /// <summary> the longest hole the fallback splits, in multiples of maxSides (8: 48 sides for quads up to hexagons; a dropped face of the
+        /// extraction had 8 to 12 sides on the plate of #2338) </summary>
+        internal const int MaxHoleSides = 8;
 
         internal sealed class Faces
         {
@@ -60,6 +63,9 @@ namespace gs
                 if (holes == null) { why = "the hole edges do not form cycles after a merge"; return null; }
                 if (holes.Count == 0) break;
                 int[] hole = holes[0];
+                // (a hole longer than MaxHoleSides times maxSides is a region the extraction lost, not a dropped face; the cap also bounds the
+                // work of a split: O(n^3) per chord)
+                if (hole.Length > MaxHoleSides * maxSides) { why = "a hole of " + hole.Length + " sides, above " + MaxHoleSides * maxSides; return null; }
                 // A3 (before the split): a hole that faces away is merged with an original face across one of its edges
                 if (!SplitInto(hole, pos, maxSides, EdgeSet(faces.List), facing, out List<int[]> pieces)) {
                     // (at most MaxMerges merges in all: a hole that needs more is not a dropped face but a region the extraction lost)
@@ -88,7 +94,9 @@ namespace gs
             if (QuadRemesher.OpenReason(result) != null) { why = "still open: " + QuadRemesher.OpenReason(result); return null; }
             PolyMeshMetrics pm = PolyMeshMetrics.Compute(result);
             if (!pm.IsManifold || pm.MaxSides > maxSides) { why = "not manifold (edges " + pm.NonManifoldEdges + ", inconsistent " + pm.InconsistentEdges + ", vertices " + pm.NonManifoldVertices + ") or sides " + pm.MaxSides; return null; }
-            if (pm.EulerCharacteristic != surface.VertexCount - surface.EdgeCount + surface.TriangleCount) { why = "Euler " + pm.EulerCharacteristic; return null; }
+            // (the input's Euler characteristic of the vertices with triangles, as PolyMeshMetrics counts the result's)
+            int usedVertices = 0; foreach (int v in surface.VertexIndices()) if (surface.GetVtxEdgeCount(v) > 0) usedVertices++;
+            if (pm.EulerCharacteristic != usedVertices - surface.EdgeCount + surface.TriangleCount) { why = "Euler " + pm.EulerCharacteristic; return null; }
             for (int f = 0; f < faces.List.Count; ++f) if (faces.Added[f] && !facing(faces.List[f])) { why = "a new face faces away"; return null; }
             // no double cover and nothing eaten by the merges: every vertex of the open result is still used, and the area is at most
             // MaxAreaRatio of the input's (a merge cascade that leaves a pillow of two faces over one region fails both)
@@ -218,7 +226,8 @@ namespace gs
         {
             int n = l.Length; bi = bj = -1;
             Vector3d nw = Vector3d.Zero;
-            for (int k = 0; k < n; ++k) nw += pos(l[k]).Cross(pos(l[(k + 1) % n]));
+            Vector3d o = pos(l[0]);       // (relative to a vertex of the loop: the cross products stay small far from the origin)
+            for (int k = 0; k < n; ++k) nw += (pos(l[k]) - o).Cross(pos(l[(k + 1) % n]) - o);
             if (!(nw.LengthSquared > 0)) return false;
             Vector3d e1 = (Math.Abs(nw.x) < Math.Abs(nw.y) ? new Vector3d(1, 0, 0) : new Vector3d(0, 1, 0)).Cross(nw).Normalized, e2 = nw.Normalized.Cross(e1);
             var p = new Vector2d[n];
@@ -285,11 +294,12 @@ namespace gs
         static bool On(Vector2d a, Vector2d b, Vector2d c) =>
             Math.Min(a.x, b.x) <= c.x && c.x <= Math.Max(a.x, b.x) && Math.Min(a.y, b.y) <= c.y && c.y <= Math.Max(a.y, b.y);
 
-        // the face's Newell normal against the normal of the input surface nearest to its centroid
+        // the face's Newell normal (relative to its first vertex) against the normal of the input triangle nearest to its centroid
         static bool Facing(int[] loop, Func<int, Vector3d> pos, DMesh3 surface, DMeshAABBTree3 tree)
         {
             Vector3d nw = Vector3d.Zero, c = Vector3d.Zero;
-            for (int k = 0; k < loop.Length; ++k) { nw += pos(loop[k]).Cross(pos(loop[(k + 1) % loop.Length])); c += pos(loop[k]); }
+            Vector3d o = pos(loop[0]);
+            for (int k = 0; k < loop.Length; ++k) { nw += (pos(loop[k]) - o).Cross(pos(loop[(k + 1) % loop.Length]) - o); c += pos(loop[k]); }
             c /= loop.Length;
             int tid = tree.FindNearestTriangle(c);
             return tid >= 0 && nw.Dot(surface.GetTriNormal(tid)) > 0;

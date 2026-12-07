@@ -149,9 +149,10 @@ The owner approved option A narrowed by the checker of #2361: A2 and A3 first, t
 **Where it runs.** `QuadHoleFill` (`mesh_ops/QuadHoleFill.cs`) runs only at the backstop of the closed guard: where the extraction, its crossing and surface repairs and the refined retry all failed. It works on the open polygon result, not on the graph. A dropped face's loop is exactly a hole of the result, so this is the same split as A2 in the graph. It covers the `PreserveCreases` path too (171 of the 286 refusals), and a result that closes without it is never touched (bit for bit, by construction).
 
 **The steps.**
-- **A2:** every hole (a loop of boundary edges, opposite in direction so the fill is oriented like its neighbours) is split into faces of at most `MaxFaceSides` sides. The chord is the most balanced diagonal of the loop projected on the plane of its Newell normal, tested exactly (`AdaptivePredicates.Orient2d` on the projected coordinates). A loop that is not simple in that plane (a hole bent over an edge) takes the shortest chord whose two parts face the surface. Holes that touch at a vertex are cut apart where the walk comes back to a vertex of its loop.
+- **A2:** every hole (a loop of boundary edges, opposite in direction so the fill is oriented like its neighbours) is split into faces of at most `MaxFaceSides` sides. The chord is the most balanced diagonal of the loop projected on the plane of its Newell normal (taken relative to a vertex of the loop). The diagonal test is exact on the projected coordinates (`AdaptivePredicates.Orient2d`); the projection itself is rounded. A loop that is not simple in that plane (a hole bent over an edge) takes the shortest chord whose two parts face the surface. Holes that touch at a vertex are cut apart where the walk comes back to a vertex of its loop.
 - **A3:** a hole whose pieces would face away from the input surface (a folded face) is merged with the original face across one of its edges, at most `MaxMerges` (4) times, and split again.
 - **A4:** a face that `DPolyMesh.ToDMesh3` skips, or that it cuts along an edge of the mesh, is split by a chord that is no edge.
+- **Caps:** a hole above `MaxHoleSides` times `MaxFaceSides` (48 sides) is a region the extraction lost, not a dropped face, and is refused; that also bounds the split's O(n^3) work per chord. The fallback does not run after a successful `PureQuads` repair (its faces are no quads).
 - **A1:** not built. The checker showed that I1 breaks on about 8.6 % of the clusters of good and refused runs alike. The fallback's checks are the local guard instead.
 
 **The checks.** The result is used only if all of these hold; otherwise the refusal stays, with its reason:
@@ -163,15 +164,15 @@ The owner approved option A narrowed by the checker of #2361: A2 and A3 first, t
 - area at most `MaxAreaRatio` (1.1) of the input's;
 - coverage at least `MinOpenCoverage`.
 
-The last three exclude a double cover, such as a pillow of two faces over one region.
+The last three exclude a gross double cover, such as a pillow of two faces over one region. They do not exclude a local overlap of up to about 10 % of the area: the checks are combinatorial plus the area bound, and a new face is judged by the input normal at its centroid, not tested for overlap with its neighbours.
 
 **Termination.** Every A2/A3 round fills a hole or removes an original face, so there are at most F + H rounds (F faces, H holes) with at most 4 merges. Every A4 round splits a face into faces of fewer sides, at most F rounds. A split of a loop of n vertices makes at most n - 3 chords, each found in O(n^3).
 
 **Results (`QuadHoleFillSweepTests`, Nightly, and the checker's baseline).**
-- **The sweep of #2353:** 1360 runs; 1074 close without the fallback and are unchanged. The fallback closes 92 of the 286 refused runs, every one with the input's Euler characteristic and area of at most 1.1 of the input's. On the runs it closes, I2 and I3 on the result (and I4) are 0.
+- **The sweep of #2353:** 1360 runs; 1074 close without the fallback and are unchanged. The fallback closes 90 of the 286 refused runs, every one with the input's Euler characteristic and area of at most 1.1 of the input's. On the runs it closes, I2 and I4 on the result are 0, and so is I3 on the faces it made. The checker judges I3 independently of the fallback: a face's fan normal against the sum of the input normals near its vertices, each taken a quarter of the way to the centroid.
 - **The reduced plate of #2338:** 6 of the 7 refused seeds close (1, 2, 4, 6, 7, 8; seed 3 stays refused).
 - **The M3 cases of #2353:** the refined profile and the refined `torus 4 1` close by A4.
-- **The 194 runs still refused:**
+- **The 196 runs still refused** (the breakdown was measured on the 194 refusals of the code before the hole cap and the relative Newell normals):
   - 102 have a hole that no chord splits. These are large holes, 7 to 177 vertices with a median of about 25: regions the extraction lost, not single dropped faces.
   - 46 have a hole that still faces away after 4 merges (M2).
   - 25 keep a vertex of two fans.

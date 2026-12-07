@@ -128,6 +128,51 @@ namespace geometry3Sharp.Tests
             Assert.Equal("an edge has more than two faces", why);
         }
 
+        // a hole above the cap (MaxHoleSides x maxSides = 48 sides) is a region the extraction lost, not a dropped face: a prism of 60 sides
+        // without its top cap is refused at once (and the split's O(n^3) work per chord stays bounded)
+        [Fact]
+        public void HoleAboveTheCap_IsRefused()
+        {
+            const int n = 60;
+            var v = new List<Vector3d>();
+            for (int i = 0; i < n; ++i) v.Add(new Vector3d(Math.Cos(2 * Math.PI * i / n), Math.Sin(2 * Math.PI * i / n), 0));
+            for (int i = 0; i < n; ++i) v.Add(v[i] + new Vector3d(0, 0, 1));
+            var sides = Enumerable.Range(0, n).Select(i => new[] { i, (i + 1) % n, n + (i + 1) % n, n + i }).ToList();
+            int[] bottom = Enumerable.Range(0, n).Reverse().ToArray(), top = Enumerable.Range(n, n).ToArray();
+            DMesh3 surface = Poly(v, sides.Concat(new[] { bottom, top })).ToDMesh3(out int[] _);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Assert.Null(QuadHoleFill.TryClose(Poly(v, sides.Concat(new[] { bottom })), surface, 6, out int added, out string why));
+            Assert.Equal("a hole of 60 sides, above 48", why);
+            Assert.True(sw.Elapsed.TotalSeconds < 1);
+        }
+
+        // the input's Euler characteristic counts the vertices with triangles: an isolated vertex of the input does not make the fill differ
+        [Fact]
+        public void IsolatedInputVertex_DoesNotChangeTheEulerCharacteristic()
+        {
+            DMesh3 surface = CubeSurface();
+            surface.AppendVertex(new Vector3d(5, 5, 5));
+            DPolyMesh r = QuadHoleFill.TryClose(Cube(1), surface, 6, out int added, out string why);
+            Assert.Null(why);
+            AssertClosedResult(r, 2);
+        }
+
+        // far from the origin, small: a cube of side 2^-14 at 2^26 from the origin (2^12 ulps of its coordinates per side): the missing face is
+        // filled as at the origin (the Newell normals are taken relative to a vertex of the loop; with distinct vertices the sum from absolute
+        // positions keeps its sign too, so this is a regression check, not a mutant killer)
+        [Fact]
+        public void HoleFarFromTheOrigin_IsFilled()
+        {
+            double side = Math.Pow(2, -14); var shift = new Vector3d(Math.Pow(2, 26), 3 * Math.Pow(2, 25), Math.Pow(2, 24));
+            Func<int, Vector3d> at = i => side * Corner(i) + shift;
+            DPolyMesh open = Poly(Enumerable.Range(0, 8).Select(at), CubeFaces.Where((f, i) => i != 1));
+            DMesh3 surface = Poly(Enumerable.Range(0, 8).Select(at), CubeFaces).ToDMesh3(out int[] _);
+            DPolyMesh r = QuadHoleFill.TryClose(open, surface, 6, out int added, out string why);
+            Assert.Null(why);
+            Assert.Equal(1, added);
+            AssertClosedResult(r, 2);
+        }
+
         // a vertex with two fans that the fill does not join: two square pyramids touching at their apex, without their bases; the holes close,
         // but the apex stays a vertex of two fans: refused
         [Fact]
