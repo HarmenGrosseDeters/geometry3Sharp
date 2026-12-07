@@ -624,4 +624,21 @@ DOTNET_TieredPGO=0 dotnet run --project benchmarks/Meshing2Benchmark -c Release 
 
 Changes: linear-time 8-bit LSB radix `InsertionOrder` reusing one pair of ping-pong buffers and `ushort[]` `[0, 65535]` grid ranks (mapping `-0.0` to `+0.0` and preserving ascending index order on ties, verified element-for-element identical to `master`'s `Array.Sort` + `SortTies` order), 4-bit-per-axis 2 KB `HilbertLut`, direct `Vector2d[]` overload avoiding temporary `x`/`y` copies in `DelaunayMesh2.Compute`, deferred `"points[" + i + "]"` validation formatting (only on error), direct cavity boundary capture (`tmpU`/`tmpV`/`tmpOut`, no `boundary[]` or `% 3`), flattened union-find roots in `CanonicalizeTies`/`Fan`, and `% 3` removal in `Extract`. No changes to `ExactPredicates.cs`; `grid` remains limited by its exact cocircular `InCircle` fallbacks. All golden suites (`ci`: 28 M1, 33 M2, 60 M3, 60 M3-constrained rows) have 0 differences.
 
+## M2 exact filters: near-point prefilter and dense cover grid (2026-12-07, #2220 PR 2)
 
+Paired before (`master` `c6abb1b4`) vs after, same Linux container (.NET 10.0.15, 4 cores, x64, `Release`, workstation non-concurrent GC), `ConstrainedDelaunayMesh2.Compute` on the `Perf.cs` inputs. Each process warms up (at least 3 runs and 400 ms), takes 9 samples (5 from 100k points and for `crossings`) of at least 40 ms, and reports the median; 5 rounds alternate master/branch and branch/master; the table gives the median of the five round medians and their range. The container's timer noise is 10-30 %, the allocation columns are deterministic. The output is bit-identical (hashes of 55 pinned cases, `ConstrainedDelaunayMesh2FilterTests`).
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB | after MiB |
+|---|---:|---:|---:|---:|---:|
+| `coastline` 10k | 17.9 (14.4-20.0) | 14.1 (13.3-17.6) | 1.27x | 11.6 | 11.0 |
+| `coastline` 400k | 1 387 (1 230-1 500) | 1 101 (1 062-1 275) | 1.26x | 471.3 | 441.2 |
+| `parcels` 9,941 | 32.7 (30.7-42.3) | 25.4 (21.7-26.4) | 1.29x | 17.6 | 16.9 |
+| `parcels` 400,513 | 2 738 (2 601-3 004) | 1 989 (1 823-2 015) | 1.38x | 723.4 | 692.2 |
+| `crossings` 1,000 | 200.1 (156.9-280.3) | 185.4 (171.3-201.2) | 1.08x | 75.8 | 75.7 |
+| `crossings` 2,000 | 954.9 (890.2-1 026) | 914.1 (891.5-1 160) | 1.04x | 313.7 | 313.6 |
+
+Phase costs on `parcels` 400k (one process, median of 7 runs, a `Stopwatch` around each phase): `MergeNearPoints` 210 -> 32 ms, `BuildGrid` 252 -> 103 ms, the grid query of `CoverSubsegment` 563 -> 230 ms, its star walk 372 ms (unchanged, about 440 ms with the timer calls). On `coastline` 400k `MergeNearPoints` is 140 -> 27 ms. The two filters together save about 0.35 s on `coastline` 400k and 0.75 s on `parcels` 400k (-25 % and -27 %).
+
+What the filters are. `MergeNearPoints` takes the points in lexicographic (x, y) order, which the two radix sorts of the insertion order leave behind (the x sort starts from the y order), and looks for a pair with `|dx| <= tol` and `|dy| <= tol`; with none, the merge changes nothing and both 400k hash dictionaries are skipped, and the ranks serve the insertion order, so no sort is repeated. The cover grid is a dense array (counting sort of the traversed cells, source order within a cell) instead of a sorted key list and a `Dictionary<long, int>`; the cells and their sources are the same, and the result of the cover test is a union, so it does not depend on the order of the candidates.
+
+Not reached, and why. The step-0 estimate for `CoverSubsegment` was -2.2 s on `parcels` (all of the phase). A subsegment is skipped only when no source passes within the tube of both ends, and the cover test also walks the stars of both ends as a second chance for rounding in the traversal; neither can be proved empty without a spatial index, so the grid stays and is made cheap (dense cells, no hash probe, no `Source` copy per candidate). The remaining cost on `parcels` 400k is the star walk (about 0.4 s) and about 12 candidates per call. On `crossings` (57k calls, 27 candidates each, about 50 long segments per cell) the candidates dominate and the dense array changes nothing; cells sized by the tube instead of `sqrt(m)` would cut them, but change which candidates are looked at, so they need their own proof.

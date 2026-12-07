@@ -174,6 +174,62 @@ namespace g3
             return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist);
         }
 
+        /// <summary>
+        /// The grid ranks of a point set (the first two radix sorts of <see cref="InsertionOrderRadix(double[], double[])"/>) together with
+        /// the points in lexicographic (x, y) order, which the second sort leaves behind for free: the x sort starts from the y order and is
+        /// stable. A caller that only needs the order (the near-point prefilter of the constrained mesher) reads <see cref="Lex"/>, and when
+        /// the coordinates stay as they are, <see cref="InsertionOrder"/> finishes the insertion order without sorting again
+        /// (element for element the order of <see cref="InsertionOrder(double[], double[])"/>; the ranks do not depend on the order of ties).
+        /// After <see cref="InsertionOrder"/> the <see cref="Lex"/> array is reused as scratch.
+        /// </summary>
+        internal sealed class RankedPoints
+        {
+            internal readonly int[] Lex;
+            readonly int n;
+            readonly ushort[] gx, gy;
+            ulong[] keysA, keysB;
+            int[] idxA, idxB, hist;
+
+            internal RankedPoints(double[] x, double[] y)
+            {
+                n = x.Length;
+                keysA = new ulong[n]; keysB = new ulong[n];
+                idxA = new int[n]; idxB = new int[n];
+                hist = new int[8 * 256];
+                gx = new ushort[n]; gy = new ushort[n];
+                int[] byY = GridRanksRadix(y, gy, keysA, keysB, idxA, idxB, hist);
+                Lex = GridRanksRadixFrom(x, byY, gx, keysA, keysB, idxA, idxB, hist);
+            }
+
+            /// <summary> the insertion order of the points these ranks were computed from (they must be unchanged) </summary>
+            internal int[] InsertionOrder() => InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist);
+        }
+
+        /// <summary> true when <see cref="RankedPoints"/> applies: the radix path (<see cref="InsertionOrder(double[], double[])"/> takes it too) </summary>
+        internal static bool UsesRadixOrder(int n) => n >= RadixThreshold;
+
+        [MethodImpl(JitHints.Optimize)]
+        static int[] GridRanksRadixFrom(double[] v, int[] initial, ushort[] grid, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] hist)
+        {
+            int n = v.Length;
+            Array.Clear(hist, 0, 8 * 256);
+            for (int i = 0; i < n; ++i) {
+                int j = initial[i];   // (initial may be idxA itself: index i is read before it is written)
+                ulong k = DoubleToSortableKey(v[j]);
+                keysA[i] = k;
+                idxA[i] = j;
+                ++hist[(int)(k & 0xFF)];
+                ++hist[256 + (int)((k >> 8) & 0xFF)];
+                ++hist[512 + (int)((k >> 16) & 0xFF)];
+                ++hist[768 + (int)((k >> 24) & 0xFF)];
+                ++hist[1024 + (int)((k >> 32) & 0xFF)];
+                ++hist[1280 + (int)((k >> 40) & 0xFF)];
+                ++hist[1536 + (int)((k >> 48) & 0xFF)];
+                ++hist[1792 + (int)(k >> 56)];
+            }
+            return RadixSortAndRank(n, grid, keysA, keysB, idxA, idxB, hist);
+        }
+
         [MethodImpl(JitHints.Optimize)]
         static int[] InsertionOrderRadix(Vector2d[] points)
         {
@@ -236,7 +292,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static void GridRanksRadix(double[] v, ushort[] grid, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] hist)
+        static int[] GridRanksRadix(double[] v, ushort[] grid, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] hist)
         {
             int n = v.Length;
             Array.Clear(hist, 0, 8 * 256);
@@ -253,7 +309,7 @@ namespace g3
                 ++hist[1536 + (int)((k >> 48) & 0xFF)];
                 ++hist[1792 + (int)(k >> 56)];
             }
-            RadixSortAndRank(n, grid, keysA, keysB, idxA, idxB, hist);
+            return RadixSortAndRank(n, grid, keysA, keysB, idxA, idxB, hist);
         }
 
         [MethodImpl(JitHints.Optimize)]
@@ -294,7 +350,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static void RadixSortAndRank(int n, ushort[] grid, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] hist)
+        static int[] RadixSortAndRank(int n, ushort[] grid, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] hist)
         {
             var srcK = keysA; var dstK = keysB;
             var srcI = idxA; var dstI = idxB;
@@ -307,6 +363,7 @@ namespace g3
                 if (cur != prev) { first = i; prev = cur; }
                 grid[srcI[i]] = (ushort)((long)first * 65536 / n);
             }
+            return srcI;
         }
 
         [MethodImpl(JitHints.Optimize)]
