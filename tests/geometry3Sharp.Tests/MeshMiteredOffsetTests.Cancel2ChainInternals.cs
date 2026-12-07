@@ -140,7 +140,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void InternalCounters_AndPreCheckFallbackFlag_VerifiedAcrossModes()
+        public void InternalCounters_CleanModes_Verified()
         {
             // 1. Outward clean input: cancels > 2000 pairs, pieces < 25k, coplanar tests < 35k, no fallback.
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
@@ -152,6 +152,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(opOut.Compute() && opOut.Status == MeshMiteredOffset.OffsetStatus.Success);
             Assert.False(opOut.OutwardPreCheckFellBack);
+            Assert.False(opOut.NonPositivePolyhedronFallback);
             Assert.True(opOut.CancelledTrianglePairs > 2000, $"CancelledTrianglePairs={opOut.CancelledTrianglePairs}");
             Assert.True(opOut.BooleanPieces > 0 && opOut.BooleanPieces < 25000, $"BooleanPieces={opOut.BooleanPieces}");
             Assert.True(opOut.BooleanCoplanarTests < 35000, $"BooleanCoplanarTests={opOut.BooleanCoplanarTests}");
@@ -165,6 +166,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(opIn.Compute() && opIn.Status == MeshMiteredOffset.OffsetStatus.Success);
             Assert.False(opIn.OutwardPreCheckFellBack);
+            Assert.False(opIn.NonPositivePolyhedronFallback);
             Assert.True(opIn.CancelledTrianglePairs > 0, $"Inward CancelledTrianglePairs={opIn.CancelledTrianglePairs}");
             Assert.True(opIn.BooleanPieces > 0);
 
@@ -178,10 +180,16 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(opDbl.Compute() && opDbl.Status == MeshMiteredOffset.OffsetStatus.Success);
             Assert.False(opDbl.OutwardPreCheckFellBack);
+            Assert.False(opDbl.NonPositivePolyhedronFallback);
             Assert.True(opDbl.CancelledTrianglePairs > 500, $"DoubleSided CancelledTrianglePairs={opDbl.CancelledTrianglePairs}");
+        }
 
-            // 4. Inside-out component with positive net volume (+8 - 1 = +7) in Outward mode: passes the early volume
-            //    check, reaches the Outward pre-check, fails pre-check (OutwardPreCheckFellBack = true), and refuses as InsideOut.
+        [Fact]
+        public void InternalCounters_PreCheckFallbacksAndUndecided_Verified()
+        {
+            // 1. Inside-out component with positive net volume (+8 - 1 = +7) in Outward mode: passes the early volume
+            //    check, reaches the Outward pre-check, and refuses directly as InsideOut without running the full
+            //    two-mesh union (L2: BooleanPieces is only workMesh's 24 triangles, CancelledTrianglePairs == 0).
             DMesh3 posBox = QuadBooleanScenarioShapes.Box(Vector3d.Zero, new Vector3d(2, 2, 2), 1);
             DMesh3 revBox = QuadBooleanScenarioShapes.Box(new Vector3d(4, 0, 0), new Vector3d(5, 1, 1), 1);
             revBox.ReverseOrientation();
@@ -195,10 +203,13 @@ namespace geometry3Sharp.Tests
             };
             Assert.False(opRev.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.InsideOut, opRev.Status);
+            Assert.Equal("closed input mesh contains an inside-out shell", opRev.Error);
             Assert.True(opRev.OutwardPreCheckFellBack);
+            Assert.Equal(0, opRev.CancelledTrianglePairs);
+            Assert.True(opRev.BooleanPieces <= 48, $"InsideOut should refuse directly from pre-check without two-mesh union; BooleanPieces={opRev.BooleanPieces}");
 
-            // 5. Overlapping same-orientation shells in Outward mode: call 1 falls back (setting OutwardPreCheckFellBack)
-            //    and takes the existing self-overlap resolution path.
+            // 5. Overlapping same-orientation shells in Outward mode: call 1 detects WindingOutsideZeroOne in pre-check
+            //    and jumps straight to self-overlap resolution (setting OutwardPreCheckFellBack).
             DMesh3 a = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
             DMesh3 b = QuadBooleanScenarioShapes.Box(new Vector3d(0.5, 0, 0), new Vector3d(1.5, 1, 1), 2);
             var overlap = new DMesh3(a);
@@ -213,7 +224,7 @@ namespace geometry3Sharp.Tests
             Assert.True(opOv.OutwardPreCheckFellBack);
 
             // 6. Even negative-winding shells (large positive box +8 and two coincident reversed shells -2, net +6 > 0):
-            //    pre-check detects WindingOutsideZeroOneOfInput[0] == true, falls back, and negCheck refuses as InsideOut.
+            //    pre-check detects WindingOutsideZeroOneOfInput[0] == true and negCheck refuses as InsideOut.
             var evenNeg = new DMesh3(posBox);
             MeshEditor.Append(evenNeg, revBox);
             MeshEditor.Append(evenNeg, revBox);
@@ -226,6 +237,103 @@ namespace geometry3Sharp.Tests
             Assert.False(opEvenNeg.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.InsideOut, opEvenNeg.Status);
             Assert.True(opEvenNeg.OutwardPreCheckFellBack);
+
+            // 7. InsideOutUndecided > 0 on pre-check (L1, kills mutant M7 removing "|| pre.InsideOutUndecided > 0"):
+            //    even on a clean box, undecided pre-check rays refuse directly as InsideOut.
+            var opUndecided = new MeshMiteredOffset {
+                Mesh = new DMesh3(posBox),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 1.5,
+                OutwardPreCheckHook = pre => pre.InsideOutUndecided = 1
+            };
+            Assert.False(opUndecided.Compute());
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.InsideOut, opUndecided.Status);
+            Assert.True(opUndecided.OutwardPreCheckFellBack);
+        }
+
+        [Fact]
+        public void FoldedPrism_TopCapOrientationGuard_FlagsAndFallsBackInOutwardMode()
+        {
+            // M1 direct unit check: a valid bottom cap (Orient3d(a0,b0,c0,a1) > 0) paired with an inverted top cap
+            // (Orient3d(a1,b1,c1,a0) > 0) folds the prism into a negative-winding region. append_prism must still emit
+            // the triangles (matching master) and set nonPositivePolyhedron = true.
+            Vector3d a0 = new Vector3d(0.0, 0.0, 0.0);
+            Vector3d b0 = new Vector3d(1.0, 0.0, 0.0);
+            Vector3d c0 = new Vector3d(0.0, 1.0, 0.0);
+            Vector3d a1 = new Vector3d(0.0, 0.0, 1.0);
+            Vector3d b1 = new Vector3d(1.0, 0.0, 1.0);
+            Vector3d c1 = new Vector3d(0.0, 1.0, 1.0);
+
+            bool goodFlag = false;
+            var goodDst = new DMesh3();
+            Assert.True(MeshMiteredOffset.append_prism(goodDst, a0, b0, c0, a1, b1, c1, 0, 1, 2, ref goodFlag));
+            Assert.False(goodFlag);
+            Assert.Equal(8, goodDst.TriangleCount);
+
+            // Swapping b1 and c1 keeps Orient3d(a0,b0,c0,a1) > 0 while inverting the top cap (Orient3d(a1,c1,b1,a0) > 0).
+            bool foldedFlag = false;
+            var foldedDst = new DMesh3();
+            Assert.True(MeshMiteredOffset.append_prism(foldedDst, a0, b0, c0, a1, c1, b1, 0, 1, 2, ref foldedFlag));
+            Assert.True(foldedFlag);
+            Assert.Equal(8, foldedDst.TriangleCount);
+
+            // M1 end-to-end constructed folded prism: a fat closed triangular prism on [0.25, 0.45]^3 (all dihedral
+            // angles 45 or 90 degrees, zero thin blades) whose sloped face y + z = 0.70 contains a valid sliver
+            // triangle (sa, sb, sc) with edge 1e-6 and vertices offset by 2-3 ULP (2^-54) in y and -z, so unitN =
+            // (0, 1/sqrt(2), 1/sqrt(2)). Adding off = 0.25 * unitN moves the top cap into [0.5, 1.0) where 1 ULP =
+            // 2^-53, strictly inverting the top cap (Orient3d(a1,b1,c1,a0) > 0) while Orient3d(a0,b0,c0,a1) > 0 holds.
+            // Disjoint boxes at [-0.5,-0.45]^3 and [0.45,0.5]^3 pin the work-frame scale to exact identity (scaleExp = 0, origin = 0).
+            double ulp = 5.5511151231257827e-17; // 2^-54 (1 ULP at 0.35)
+            Vector3d sa = new Vector3d(0.30, 0.35, 0.35);
+            Vector3d sb = new Vector3d(0.30 + 1e-6, 0.35 + 3 * ulp, 0.35 - 3 * ulp);
+            Vector3d sc = new Vector3d(0.30 + 5e-7, 0.35 + 2 * ulp, 0.35 - 2 * ulp);
+            Vector3d e1 = (sb - sa) * 1e6;
+            Vector3d e2 = (sc - sa) * 1e6;
+            Vector3d nRaw = e1.Cross(e2);
+            Vector3d nUnit = nRaw / nRaw.Length;
+            Vector3d off = 0.25 * nUnit;
+            Assert.True(ExactPredicates.Orient3d(sa, sb, sc, sa + off) > 0);
+            Assert.True(ExactPredicates.Orient3d(sa + off, sb + off, sc + off, sa) > 0);
+
+            var mesh = new DMesh3();
+            int p0 = mesh.AppendVertex(new Vector3d(0.25, 0.25, 0.25));
+            int p1 = mesh.AppendVertex(new Vector3d(0.25, 0.45, 0.25));
+            int p2 = mesh.AppendVertex(new Vector3d(0.25, 0.25, 0.45));
+            int q0 = mesh.AppendVertex(new Vector3d(0.45, 0.25, 0.25));
+            int q1 = mesh.AppendVertex(new Vector3d(0.45, 0.45, 0.25));
+            int q2 = mesh.AppendVertex(new Vector3d(0.45, 0.25, 0.45));
+            int isa = mesh.AppendVertex(sa), isb = mesh.AppendVertex(sb), isc = mesh.AppendVertex(sc);
+            // Prism caps (-X and +X) and axis-aligned sides (-Z and -Y)
+            mesh.AppendTriangle(p0, p2, p1);
+            mesh.AppendTriangle(q0, q1, q2);
+            mesh.AppendTriangle(p0, p1, q1); mesh.AppendTriangle(p0, q1, q0);
+            mesh.AppendTriangle(p0, q0, q2); mesh.AppendTriangle(p0, q2, p2);
+            // Sloped face (p2, q2, q1, p1) on y + z = 0.70 triangulated cleanly (non-overlapping) around (isa, isb, isc)
+            mesh.AppendTriangle(isa, isb, isc);
+            mesh.AppendTriangle(p2, q2, isb); mesh.AppendTriangle(p2, isb, isa);
+            mesh.AppendTriangle(q2, q1, isb); mesh.AppendTriangle(q1, isc, isb);
+            mesh.AppendTriangle(q1, p1, isc); mesh.AppendTriangle(p1, isa, isc);
+            mesh.AppendTriangle(p1, p2, isa);
+            MeshEditor.Append(mesh, QuadBooleanScenarioShapes.Box(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(-0.45, -0.45, -0.45), 1));
+            MeshEditor.Append(mesh, QuadBooleanScenarioShapes.Box(new Vector3d(0.45, 0.45, 0.45), new Vector3d(0.5, 0.5, 0.5), 1));
+            Assert.True(mesh.IsClosed());
+            Assert.True(ExactMeshBoolean.IsWindingClosed(mesh));
+
+            var op = new MeshMiteredOffset {
+                Mesh = mesh,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.25,
+                MiterLimit = 1.5
+            };
+            Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, $"{op.Status}: {op.Error}");
+            Assert.True(op.NonPositivePolyhedronFallback, "folded top-cap prism must trigger NonPositivePolyhedronFallback");
+            Assert.True(op.OutwardPreCheckFellBack, "NonPositivePolyhedronFallback must send Outward to the two-mesh fallback");
+            Assert.Equal(0, op.CancelledTrianglePairs);
+            Assert.NotNull(op.Result);
+            Assert.True(op.Result.IsClosed());
+            Assert.True(op.Result.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
         }
     }
 }

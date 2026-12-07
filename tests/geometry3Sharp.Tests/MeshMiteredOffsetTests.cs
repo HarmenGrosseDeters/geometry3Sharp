@@ -1419,7 +1419,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the cone of #1806: radius 1, height 3, tip radius 0.01; an Inward inset by 0.05 makes all lateral face prisms overlap
-        // around the tip, so the pieces of the boolean grow as slices^3 (8 slices: about 25 thousand, 32: about 1.5 million)
+        // around the tip, so the pieces of the boolean grow as slices^3 (32 slices: about 384 thousand after #2114 2-chain cancellation; about 1.5 million before)
         static DMesh3 NeedleCone(int slices) =>
             new CappedCylinderGenerator { BaseRadius = 1.0f, TopRadius = 0.01f, Height = 3.0f, Slices = slices }.Generate().MakeDMesh();
 

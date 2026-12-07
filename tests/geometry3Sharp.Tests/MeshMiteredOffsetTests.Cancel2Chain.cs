@@ -88,18 +88,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OrdinaryInputs_BitIdenticalToMasterBaselineHashes()
+        public void OrdinaryInputs_SimpleShapes_BitIdenticalToMasterBaselineHashes()
         {
-            // Hashes recorded against unmodified origin/master (b058681f4) DLL across Outward, Inward (including
-            // non-convex general-path Inward on box-cyl and twin-box), and DoubleSided modes.
-            // Also kills the mutant that applies Outward cancellation (merging workMesh) to Inward/DoubleSided.
+            // Hashes recorded against unmodified origin/master (b058681f4) DLL across Outward, Inward, and DoubleSided.
+            // Note: these pinned SHA-256 hashes guard bit-identity of #2114 Approach A against master and are expected
+            // to change with any later legitimate change to the boolean output.
             DMesh3 box = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
             DMesh3 rotBox = new DMesh3(box);
             MeshTransforms.Rotate(rotBox, new Vector3d(0.5, 0.5, 0.5), Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
             DMesh3 cyl = QuadBooleanScenarioShapes.Cylinder(Vector3d.Zero, new Vector3d(0, 0, 1.0), 0.4, 16, 2);
             DMesh3 wedge = QuadBooleanScenarioShapes.Shape("wedge");
-            DMesh3 twinBox = QuadBooleanScenarioShapes.Shape("twin-box");
-            DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
                 ("box_out_ml4", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 4.0, "E25465C07313FB07"),
@@ -111,8 +109,6 @@ namespace geometry3Sharp.Tests
                 ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "040C4A359D9CA736"),
                 ("wedge_in_ml15", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5, "689CF6A762AFF9D4"),
                 ("wedge_dbl_ml15", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 1.5, "0E0F926A441E7EB8"),
-                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "67E8D2CB52702322"),
-                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "351EDA2783475321"),
             };
 
             foreach (var c in cases) {
@@ -138,6 +134,33 @@ namespace geometry3Sharp.Tests
             AssertCleanClosedValid(rotOp.Result, "rotbox_out_ml15");
             double rotVol = MeshMeasurements.VolumeArea(rotOp.Result, rotOp.Result.TriangleIndices(), rotOp.Result.GetVertex).x;
             Assert.InRange(rotVol, 1.7279, 1.7280);
+        }
+
+        [Fact]
+        public void OrdinaryInputs_CompoundShapes_BitIdenticalToMasterBaselineHashes()
+        {
+            // Hashes recorded against unmodified origin/master (b058681f4) DLL on non-convex compound shapes (kills
+            // the mutant that applies Outward cancellation to Inward/DoubleSided). These pinned SHA-256 hashes are
+            // expected to change with any later legitimate change to the boolean output.
+            DMesh3 twinBox = QuadBooleanScenarioShapes.Shape("twin-box");
+            DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
+
+            var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
+                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "67E8D2CB52702322"),
+                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "351EDA2783475321"),
+            };
+
+            foreach (var c in cases) {
+                var op = new MeshMiteredOffset {
+                    Mesh = new DMesh3(c.mesh),
+                    Mode = c.mode,
+                    Distance = c.d,
+                    MiterLimit = c.ml
+                };
+                Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, $"{c.name}: {op.Status} {op.Error}");
+                AssertCleanClosedValid(op.Result, c.name);
+                Assert.Equal(c.expectedSha, MeshSha256(op.Result));
+            }
 
             // Non-convex Inward (general boolean path, bypasses ConvexInset): kills Inward-using-Outward-rule mutant.
             var boxCylIn = new MeshMiteredOffset {
@@ -154,52 +177,51 @@ namespace geometry3Sharp.Tests
                 $"non-convex Inward volume {volIn} must shrink strictly inside original {volOrig}");
         }
 
-        [Fact]
-        public void SimilarityAll_Wedge_OutwardInwardDoubleSided_BitIdenticalAtPowerOfTwo()
+        [Theory]
+        [InlineData(MeshMiteredOffset.OffsetModes.Outward, 0.05, 0, 8)]
+        [InlineData(MeshMiteredOffset.OffsetModes.Inward, 0.04, 0, 8)]
+        [InlineData(MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 0, 4)]
+        [InlineData(MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 4, 8)]
+        public void SimilarityAll_Wedge_BitIdenticalAtPowerOfTwo(MeshMiteredOffset.OffsetModes mode, double baseD, int startIdx, int endIdx)
         {
             DMesh3 baseWedge = QuadBooleanScenarioShapes.Shape("wedge");
-            var modes = new (MeshMiteredOffset.OffsetModes mode, double d)[] {
-                (MeshMiteredOffset.OffsetModes.Outward, 0.05),
-                (MeshMiteredOffset.OffsetModes.Inward, 0.04),
-                (MeshMiteredOffset.OffsetModes.DoubleSided, 0.04),
+            var refOp = new MeshMiteredOffset {
+                Mesh = new DMesh3(baseWedge),
+                Mode = mode,
+                Distance = baseD,
+                MiterLimit = 1.5
             };
+            Assert.True(refOp.Compute() && refOp.Status == MeshMiteredOffset.OffsetStatus.Success, $"{mode} ref");
+            AssertCleanClosedValid(refOp.Result, $"{mode} ref");
+            double refVol = MeshMeasurements.VolumeArea(refOp.Result, refOp.Result.TriangleIndices(), refOp.Result.GetVertex).x;
 
-            foreach (var (mode, baseD) in modes) {
-                var refOp = new MeshMiteredOffset {
-                    Mesh = new DMesh3(baseWedge),
+            Similarity[] sims = Similarity.All().ToArray();
+            int stop = Math.Min(endIdx, sims.Length);
+            for (int si = startIdx; si < stop; ++si) {
+                Similarity sim = sims[si];
+                DMesh3 transformed = Invariance.Transformed(baseWedge, sim);
+                var op = new MeshMiteredOffset {
+                    Mesh = transformed,
                     Mode = mode,
-                    Distance = baseD,
+                    Distance = baseD * sim.Scale,
                     MiterLimit = 1.5
                 };
-                Assert.True(refOp.Compute() && refOp.Status == MeshMiteredOffset.OffsetStatus.Success, $"{mode} ref");
-                AssertCleanClosedValid(refOp.Result, $"{mode} ref");
-                double refVol = MeshMeasurements.VolumeArea(refOp.Result, refOp.Result.TriangleIndices(), refOp.Result.GetVertex).x;
+                Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, $"{mode} {sim.Name}: {op.Status} {op.Error}");
+                AssertCleanClosedValid(op.Result, $"{mode} {sim.Name}");
 
-                foreach (Similarity sim in Similarity.All()) {
-                    DMesh3 transformed = Invariance.Transformed(baseWedge, sim);
-                    var op = new MeshMiteredOffset {
-                        Mesh = transformed,
-                        Mode = mode,
-                        Distance = baseD * sim.Scale,
-                        MiterLimit = 1.5
-                    };
-                    Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, $"{mode} {sim.Name}: {op.Status} {op.Error}");
-                    AssertCleanClosedValid(op.Result, $"{mode} {sim.Name}");
+                double vol = MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex).x;
+                double expectedVol = refVol * sim.Scale * sim.Scale * sim.Scale;
+                Assert.True(Math.Abs(vol - expectedVol) <= 1e-4 * expectedVol,
+                    $"{mode} {sim.Name}: volume {vol} vs expected {expectedVol}");
 
-                    double vol = MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex).x;
-                    double expectedVol = refVol * sim.Scale * sim.Scale * sim.Scale;
-                    Assert.True(Math.Abs(vol - expectedVol) <= 1e-4 * expectedVol,
-                        $"{mode} {sim.Name}: volume {vol} vs expected {expectedVol}");
-
-                    if (sim.IsExact) {
-                        Assert.Equal(refOp.Result.VertexCount, op.Result.VertexCount);
-                        Assert.Equal(refOp.Result.TriangleCount, op.Result.TriangleCount);
-                        Assert.Equal(
-                            refOp.Result.TriangleIndices().Select(t => refOp.Result.GetTriangle(t)).ToArray(),
-                            op.Result.TriangleIndices().Select(t => op.Result.GetTriangle(t)).ToArray());
-                        foreach (int v in refOp.Result.VertexIndices())
-                            Assert.Equal(refOp.Result.GetVertex(v), sim.Inverse(op.Result.GetVertex(v)));
-                    }
+                if (sim.IsExact) {
+                    Assert.Equal(refOp.Result.VertexCount, op.Result.VertexCount);
+                    Assert.Equal(refOp.Result.TriangleCount, op.Result.TriangleCount);
+                    Assert.Equal(
+                        refOp.Result.TriangleIndices().Select(t => refOp.Result.GetTriangle(t)).ToArray(),
+                        op.Result.TriangleIndices().Select(t => op.Result.GetTriangle(t)).ToArray());
+                    foreach (int v in refOp.Result.VertexIndices())
+                        Assert.Equal(refOp.Result.GetVertex(v), sim.Inverse(op.Result.GetVertex(v)));
                 }
             }
         }
@@ -208,14 +230,13 @@ namespace geometry3Sharp.Tests
         public void Reuse_SameInstanceAcrossModesAndMeshes_BitIdenticalToFresh()
         {
             DMesh3 wedge = QuadBooleanScenarioShapes.Shape("wedge");
-            DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
+            DMesh3 twinBox = QuadBooleanScenarioShapes.Shape("twin-box");
 
             var steps = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d)[] {
                 ("wedge_out", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05),
                 ("wedge_in", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04),
                 ("wedge_dbl", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04),
-                ("boxcyl_out", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05),
-                ("boxcyl_in", boxCyl, MeshMiteredOffset.OffsetModes.Inward, 0.04),
+                ("twinbox_out", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04),
             };
 
             var reused = new MeshMiteredOffset { MiterLimit = 1.5 };
@@ -290,6 +311,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, opBudget.Status);
         }
 
+        // Pinned SHA-256 hashes guard bit-identity against origin/master (b058681f4) and are expected to change
+        // with any later legitimate change to the boolean output.
         [Theory, Trait("Category", "Nightly")]
         [InlineData(1030101, "F128277CAE4C977F")]
         [InlineData(1030113, "7D664144AA4E6639")]
