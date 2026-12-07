@@ -519,6 +519,8 @@ namespace g3
         internal bool ArrangementPreDecideCoplanar = true;
         /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearCoplanarPairs (Stage 5 Commit 4, default = true; bit-identical result) </summary>
         internal bool ArrangementLinearCoplanarPairs = true;
+        /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearProxyCostRatio (the path choice of the proxy path; 0: every plane with a large component is put up; the result is the same either way) </summary>
+        internal int ArrangementLinearProxyCostRatio = ExactMeshArrangement.DefaultLinearProxyCostRatio;
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
@@ -973,7 +975,7 @@ namespace g3
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
-                LinearCoplanarPairs = ArrangementLinearCoplanarPairs,
+                LinearCoplanarPairs = ArrangementLinearCoplanarPairs, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
@@ -1162,6 +1164,13 @@ namespace g3
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
             Counts["self_join_skipped"] = arr.SkippedSelfJoins;
+            // (the pair path choice of the Stage 5 proxy path, #2293: 0 where the proxy path was not asked for)
+            Counts["path_choice_candidate_planes"] = arr.PathChoiceCandidatePlanes;
+            Counts["path_choice_selected_planes"] = arr.PathChoiceSelectedPlanes;
+            Counts["path_choice_selected_triangles"] = arr.PathChoiceSelectedTriangles;
+            Counts["path_choice_early_exit"] = arr.PathChoiceEarlyExit ? 1 : 0;
+            Counts["path_choice_fallback"] = arr.PathChoiceFallback ? 1 : 0;
+            Counts["used_linear_coplanar_pairs"] = arr.UsedLinearCoplanarPairs ? 1 : 0;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
             Counts["intersecting_pairs"] = arr.IntersectingPairs;
@@ -1752,7 +1761,8 @@ namespace g3
                     FixedWidthPoints = owner.FixedWidthPoints, LocalTriangulationFilters = owner.LocalTriangulationFilters,
                     ArrangementHashSalt = owner.ArrangementHashSalt, ArrangementSingleShard = owner.ArrangementSingleShard,
                     ArrangementPreDecideCoplanar = owner.ArrangementPreDecideCoplanar,
-                    ArrangementLinearCoplanarPairs = owner.ArrangementLinearCoplanarPairs, Cancellation = owner.Cancellation };
+                    ArrangementLinearCoplanarPairs = owner.ArrangementLinearCoplanarPairs, ArrangementLinearProxyCostRatio = owner.ArrangementLinearProxyCostRatio,
+                    Cancellation = owner.Cancellation };
                 ExactMeshArrangement a = one.new_arrangement(one.Meshes);
                 a.TriangulateMeshes = new[] { false };
                 a.Compute();

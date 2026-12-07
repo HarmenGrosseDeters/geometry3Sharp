@@ -1520,3 +1520,18 @@ obligation has controlled SAT mutants). Executed automatically by `.github/workf
 ```sh
 python3 -m unittest discover -s tools/Z3Pilot -p test_boolean_next_phase_spikes.py -v
 ```
+
+## The pair path of a coplanar plane (`stage5_path_choice.py`, #2293, B2 lever 1)
+
+A cost model, not a proof about the code: the arrangement does not depend on the path a plane takes
+(docs/design/COPLANAR_REGION_CLIPPING.md 10.2-10.3). Per plane, legacy costs `alpha S + gamma kmin` and the proxy path
+`beta N` (S: the corner degrees of its triangles, kmin: the smaller side of two meshes' overlap on it), with the constants
+in their measured bands (alpha 0.08-0.2 us, beta 8-15 us, gamma 20-50 us). SAT: #2282's skip rules choose a path at least
+2x costlier on planes of one and of two meshes (witness: N = 1046, hub 261), and the rule without the overlap term does
+on shared planes. UNSAT: the rule of the code, `S + 300 kmin >= 100 N`, picks a path more than 4x costlier at any corner of
+the band (3.1x for planes of one mesh). The test also replays the measured crossovers and checks a source contract on the
+constants and the decision line of `ExactMeshArrangement.select_proxy_planes`. All queries take under a second.
+
+```sh
+python3 -m unittest discover -s tools/Z3Pilot -p test_stage5_path_choice.py -v
+```

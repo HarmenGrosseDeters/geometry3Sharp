@@ -55,9 +55,12 @@ namespace geometry3Sharp.Tests
             DMesh3 boxA = FineBox(0.1, 0.1, -1.0, 0.9, 0.9, 0.0, 10);
             DMesh3 boxB = Box(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
 
+            // (linear: the proxy path for every plane with a large component, ArrangementLinearProxyCostRatio = 0; the path choice of #2300
+            // leaves this small flush plane to the legacy path, and the test is about the Stage 5 bound)
             var baseline = new ExactMeshBoolean(boxA, boxB, Ops.Union) {
                 RegionClipping = true,
                 ArrangementLinearCoplanarPairs = linear,
+                ArrangementLinearProxyCostRatio = 0,
                 EnableEarlyPieceBudgetCheck = false
             };
             Assert.True(baseline.Compute(), $"baseline linear={linear}: {baseline.Error}");
@@ -75,6 +78,7 @@ namespace geometry3Sharp.Tests
                     SelfIntersections = true,
                     RegionClipping = true,
                     LinearCoplanarPairs = linear,
+                    LinearProxyCostRatio = 0,
                     EnableEarlyPieceBudgetCheck = true,
                     MaxPieces = mid
                 };
@@ -95,6 +99,7 @@ namespace geometry3Sharp.Tests
                     SelfIntersections = true,
                     RegionClipping = true,
                     LinearCoplanarPairs = linear,
+                    LinearProxyCostRatio = 0,
                     EnableEarlyPieceBudgetCheck = true,
                     MaxPieces = cap
                 };
@@ -111,6 +116,7 @@ namespace geometry3Sharp.Tests
                 var op = new ExactMeshBoolean(boxA, boxB, Ops.Union) {
                     RegionClipping = true,
                     ArrangementLinearCoplanarPairs = linear,
+                    ArrangementLinearProxyCostRatio = 0,
                     EnableEarlyPieceBudgetCheck = true,
                     MaxPieces = cap
                 };
@@ -126,6 +132,7 @@ namespace geometry3Sharp.Tests
             var atBound = new ExactMeshBoolean(boxA, boxB, Ops.Union) {
                 RegionClipping = true,
                 ArrangementLinearCoplanarPairs = linear,
+                ArrangementLinearProxyCostRatio = 0,
                 EnableEarlyPieceBudgetCheck = true,
                 MaxPieces = lRc
             };
@@ -140,6 +147,7 @@ namespace geometry3Sharp.Tests
             var belowBound = new ExactMeshBoolean(boxA, boxB, Ops.Union) {
                 RegionClipping = true,
                 ArrangementLinearCoplanarPairs = linear,
+                ArrangementLinearProxyCostRatio = 0,
                 EnableEarlyPieceBudgetCheck = true,
                 MaxPieces = lRc - 1
             };
@@ -173,6 +181,7 @@ namespace geometry3Sharp.Tests
                 var baseFree = new ExactMeshBoolean(baseInputs, Ops.Union) {
                     RegionClipping = true,
                     ArrangementLinearCoplanarPairs = linear,
+                    ArrangementLinearProxyCostRatio = 0,
                     EnableEarlyPieceBudgetCheck = false
                 };
                 Assert.True(baseFree.Compute(), baseFree.Error);
@@ -183,6 +192,7 @@ namespace geometry3Sharp.Tests
                 var baseRefuse = new ExactMeshBoolean(baseInputs, Ops.Union) {
                     RegionClipping = true,
                     ArrangementLinearCoplanarPairs = linear,
+                    ArrangementLinearProxyCostRatio = 0,
                     EnableEarlyPieceBudgetCheck = true,
                     MaxPieces = refuseCap
                 };
@@ -201,6 +211,7 @@ namespace geometry3Sharp.Tests
                         var serRefuse = new ExactMeshBoolean(baseInputs, Ops.Union) {
                             RegionClipping = true,
                             ArrangementLinearCoplanarPairs = linear,
+                            ArrangementLinearProxyCostRatio = 0,
                             EnableEarlyPieceBudgetCheck = true,
                             MaxPieces = refuseCap
                         };
@@ -211,6 +222,7 @@ namespace geometry3Sharp.Tests
                         var serAccept = new ExactMeshBoolean(baseInputs, Ops.Union) {
                             RegionClipping = true,
                             ArrangementLinearCoplanarPairs = linear,
+                            ArrangementLinearProxyCostRatio = 0,
                             EnableEarlyPieceBudgetCheck = true,
                             MaxPieces = baseExact
                         };
@@ -239,6 +251,7 @@ namespace geometry3Sharp.Tests
                 var xFree = new ExactMeshBoolean(xInputs, Ops.Union) {
                     RegionClipping = true,
                     ArrangementLinearCoplanarPairs = linear,
+                    ArrangementLinearProxyCostRatio = 0,
                     EnableEarlyPieceBudgetCheck = false
                 };
                 Assert.True(xFree.Compute(), $"{sim.Name} linear={linear}: {xFree.Error}");
@@ -248,6 +261,7 @@ namespace geometry3Sharp.Tests
                 var xRefuse = new ExactMeshBoolean(xInputs, Ops.Union) {
                     RegionClipping = true,
                     ArrangementLinearCoplanarPairs = linear,
+                    ArrangementLinearProxyCostRatio = 0,
                     EnableEarlyPieceBudgetCheck = true,
                     MaxPieces = refuseCap
                 };
@@ -261,6 +275,7 @@ namespace geometry3Sharp.Tests
                 var xAccept = new ExactMeshBoolean(xInputs, Ops.Union) {
                     RegionClipping = true,
                     ArrangementLinearCoplanarPairs = linear,
+                    ArrangementLinearProxyCostRatio = 0,
                     EnableEarlyPieceBudgetCheck = true,
                     MaxPieces = xExact
                 };
@@ -273,6 +288,7 @@ namespace geometry3Sharp.Tests
                     var baseFree = new ExactMeshBoolean(baseInputs, Ops.Union) {
                         RegionClipping = true,
                         ArrangementLinearCoplanarPairs = linear,
+                        ArrangementLinearProxyCostRatio = 0,
                         EnableEarlyPieceBudgetCheck = false
                     };
                     Assert.True(baseFree.Compute(), baseFree.Error);
@@ -280,6 +296,7 @@ namespace geometry3Sharp.Tests
                     var baseRefuse = new ExactMeshBoolean(baseInputs, Ops.Union) {
                         RegionClipping = true,
                         ArrangementLinearCoplanarPairs = linear,
+                        ArrangementLinearProxyCostRatio = 0,
                         EnableEarlyPieceBudgetCheck = true,
                         MaxPieces = baseExact / 2
                     };

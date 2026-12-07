@@ -131,7 +131,7 @@ namespace geometry3Sharp.Tests
             var lin = new ExactMeshArrangement(meshes) {
                 SelfIntersections = selfIntersections,
                 RegionClipping = true,
-                LinearCoplanarPairs = true,
+                LinearCoplanarPairs = true, LinearProxyCostRatio = 0,
                 SelfJoin = selfJoin
             };
             leg.Compute();
@@ -162,7 +162,7 @@ namespace geometry3Sharp.Tests
             };
             var lin = new ExactMeshBoolean(meshes, op) {
                 AllowOpenMeshes = allowOpen,
-                ArrangementLinearCoplanarPairs = true
+                ArrangementLinearCoplanarPairs = true, ArrangementLinearProxyCostRatio = 0
             };
             bool okLeg = leg.Compute();
             bool okLin = lin.Compute();
@@ -237,7 +237,7 @@ namespace geometry3Sharp.Tests
             bMesh.AppendTriangle(b0, b2, b3);
 
             var leg = new ExactMeshArrangement(new List<DMesh3> { cap, bMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
-            var lin = new ExactMeshArrangement(new List<DMesh3> { cap, bMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true };
+            var lin = new ExactMeshArrangement(new List<DMesh3> { cap, bMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, LinearProxyCostRatio = 0 };
             leg.Compute();
             lin.Compute();
             Assert.True(lin.UsedLinearCoplanarPairs);
@@ -257,7 +257,7 @@ namespace geometry3Sharp.Tests
             rimMesh.AppendTriangle(g[0, 0], s0, s1);
             rimMesh.AppendTriangle(g[0, 0], s1, g[1, 0]);
             var legRim = new ExactMeshArrangement(new List<DMesh3> { rimMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
-            var linRim = new ExactMeshArrangement(new List<DMesh3> { rimMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true };
+            var linRim = new ExactMeshArrangement(new List<DMesh3> { rimMesh }) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = true, LinearProxyCostRatio = 0 };
             legRim.Compute();
             linRim.Compute();
             Assert.True(linRim.UsedLinearCoplanarPairs);
@@ -528,7 +528,7 @@ namespace geometry3Sharp.Tests
 
             // Reuse: two Compute() calls on one ExactMeshBoolean instance produce identical hashes.
             var eb = new ExactMeshBoolean(a0, b0, ExactMeshBoolean.Operations.Union) {
-                ArrangementLinearCoplanarPairs = true
+                ArrangementLinearCoplanarPairs = true, ArrangementLinearProxyCostRatio = 0
             };
             Assert.True(eb.Compute());
             Assert.True(eb.Arrangement.UsedLinearCoplanarPairs);
@@ -545,7 +545,7 @@ namespace geometry3Sharp.Tests
             DMesh3 bigB = GridBox(1, 0, 0, 3, 2, 2, 2, true);
             Assert.True(bigA.MaxEdgeID > 4096);
             var ebBigPar = new ExactMeshBoolean(bigA, bigB, ExactMeshBoolean.Operations.Union) {
-                ArrangementLinearCoplanarPairs = true
+                ArrangementLinearCoplanarPairs = true, ArrangementLinearProxyCostRatio = 0
             };
             Assert.True(ebBigPar.Compute());
             Assert.True(ebBigPar.Arrangement.UsedLinearCoplanarPairs);
@@ -556,7 +556,7 @@ namespace geometry3Sharp.Tests
             try {
                 gParallel.SerialOnThisThread = true;
                 var ebSerial = new ExactMeshBoolean(a0, b0, ExactMeshBoolean.Operations.Union) {
-                    ArrangementLinearCoplanarPairs = true
+                    ArrangementLinearCoplanarPairs = true, ArrangementLinearProxyCostRatio = 0
                 };
                 Assert.True(ebSerial.Compute());
                 Assert.True(ebSerial.Arrangement.UsedLinearCoplanarPairs);
@@ -564,7 +564,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(h1, MeshHash(ebSerial.Result));
 
                 var ebBigSer = new ExactMeshBoolean(bigA, bigB, ExactMeshBoolean.Operations.Union) {
-                    ArrangementLinearCoplanarPairs = true
+                    ArrangementLinearCoplanarPairs = true, ArrangementLinearProxyCostRatio = 0
                 };
                 Assert.True(ebBigSer.Compute());
                 Assert.True(ebBigSer.Arrangement.UsedLinearCoplanarPairs);
@@ -685,7 +685,7 @@ namespace geometry3Sharp.Tests
             };
             var ebLin = new ExactMeshBoolean(ga, gb, ExactMeshBoolean.Operations.Difference) {
                 PreserveTriangleGroups = true,
-                ArrangementLinearCoplanarPairs = true
+                ArrangementLinearCoplanarPairs = true, ArrangementLinearProxyCostRatio = 0
             };
             Assert.True(ebLeg.Compute());
             Assert.True(ebLin.Compute());
