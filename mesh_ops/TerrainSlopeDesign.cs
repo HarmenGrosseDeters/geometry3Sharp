@@ -411,6 +411,42 @@ namespace gs
         public List<string> AttemptFailures = new List<string>();
         string composeThrown;
         /// <summary>
+        /// output: the extent of the design over the resolution of its coordinates: the diagonal of the toes' XY box divided by the ulp of the
+        /// largest |x| or |y| of the toes and the terrain, as the run saw them (with LocalFrame the local ones). It is unchanged by a scaling by 2^k.
+        /// From about 1e10 down the run needs more than one attempt (2 from about 5e9, 3 from about 1e9) and below about 1e8 it does not succeed in
+        /// the input's frame; the Message then names LocalFrame. NaN: no toe point
+        /// </summary>
+        public double CoordinateRatio = double.NaN;
+
+        /// <summary> the ratio below which a run that needed more than one attempt, or failed, says so in its Message (see CoordinateRatio) </summary>
+        internal const double CoordinateRatioNote = 1e10;
+
+        /// <summary> CoordinateRatio of the current inputs (NaN: no toe point or a non-finite coordinate) </summary>
+        internal double ComputeCoordinateRatio()
+        {
+            if (Toes == null) return double.NaN;
+            var box = AxisAlignedBox2d.Empty;
+            double maxAbs = 0;
+            bool any = false;
+            foreach (SlopeToe t in Toes) {
+                if (t == null || t.Points == null) continue;
+                foreach (Vector3d p in t.Points) {
+                    if (MathUtil.IsFinite(p.x) == false || MathUtil.IsFinite(p.y) == false) return double.NaN;
+                    box.Contain(p.xy); any = true;
+                    maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
+                }
+            }
+            if (any == false) return double.NaN;
+            if (Terrain != null)
+                foreach (int v in Terrain.VertexIndices()) {
+                    Vector3d p = Terrain.GetVertex(v);
+                    if (MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y)) maxAbs = Math.Max(maxAbs, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
+                }
+            // (the ulp of maxAbs: the gap to the next double)
+            double ulp = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(maxAbs) + 1) - maxAbs;
+            return box.DiagonalLength / ulp;
+        }
+        /// <summary>
         /// an upper bound of slope / spec slope over the triangles, at most 1 on success: the double ratio rounded up
         /// where an exact check confirms it, else 1 (needles, whose double ratio is unreliable, are proven by the
         /// exact check against the spec only)
@@ -438,6 +474,7 @@ namespace gs
             Replacement = null; ReplacedTerrainTriangles = new List<int>(); CompositeTerrainVertices = null; TerrainCompositeVertices = null;
             Pieces = new List<SlopePiece>(); ToeProblems = new List<Index2i>(); ProblemTriangles = new List<int>();
             AttemptFailures = new List<string>(); composeThrown = null;
+            CoordinateRatio = double.NaN;
             RampProblems = new List<Index2i>(); UsedRoadMargin = 0; rampNominal = new List<RampNominal>(); rampsIn = new List<RampIn>();
             MaxSlopeRatio = 0; UsedSlopeMargin = UsedToeLowering = UsedMinFeatureSize = FacetAngle = 0; FanTolerance = 0;
             CatchMove = 0; CatchLineBandSlack = 0;
@@ -518,6 +555,14 @@ namespace gs
                 if (m != null)
                     foreach (double h in TargetHeights)
                         TargetHeightLines.AddRange(TargetHeightLine.LevelLines(m, h));
+            }
+            // (the resolution of the coordinates against the design: said where it cost attempts or the result; an explicit LocalFrame has priority)
+            if (Toes != null) {
+                CoordinateRatio = ComputeCoordinateRatio();
+                bool failed = Status == Statuses.SlopeViolation || Status == Statuses.CompositeFailed || Status == Statuses.Failed;
+                if (LocalFrame == false && CoordinateRatio < CoordinateRatioNote && ((Status == Statuses.Success && Attempts > 1) || failed))
+                    Message = (Message.Length > 0 ? Message + "; " : "") + FormattableString.Invariant(
+                        $"the coordinates are large against the design (extent / ulp {CoordinateRatio:G3}, below 1e10): {(failed ? "the result could not be certified at this resolution" : Attempts + " attempts were needed")}; LocalFrame = true computes in a local frame near the toes (TERRAIN.md 5.8.1)");
             }
             IsComplete = Status == Statuses.Success;
             StatusKind = kind_of(Status, undercutThroughDesign);
