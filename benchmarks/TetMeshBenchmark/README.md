@@ -477,23 +477,35 @@ dotnet run -c Release --project benchmarks/TetMeshBenchmark -- curvature 12 0.15
 
 ## Mode `targetcount`: `TargetTetCount` (P3-C, 2026-12-07)
 
-`TargetCountProbe.cs` benchmarks `MeshTetrahedralization` default (`RelativeAlpha = 40`, `RelativeOffset = 600`) against `TargetTetCount` (`5,000`, `20,000`, `80,000`), warmed up with interleaved median of 3 runs.
+`TargetCountProbe.cs` benchmarks `MeshTetrahedralization` default (`RelativeAlpha = 40`, `RelativeOffset = 600`) against `TargetTetCount` across the §17.12 fit-set shapes (`box`, `sphere`, `cylinder`, `torus` × `5,000`, `20,000`, `80,000`) and out-of-sample / retry cases (`thin_plate` 10×10×0.1, `thin_torus` R=1/r=0.1, `sparse_soup`, `torus_curv` with `CurvatureSizingFactor = 0.15`, and `filleted_box_curv` with `CurvatureSizingFactor = 0.05`, `MinSizeFactor = 0.1`), warmed up with interleaved median of 3 runs. `First miss` and `Final miss` report `max(N / Target, Target / N)`.
 
 ```
 dotnet run -c Release --project benchmarks/TetMeshBenchmark -- targetcount 5000 20000 80000
 ```
 
-| Shape | Target | Default tets | Default ms | Target tets | Ratio | Target ms | Min dih | Retried | Status |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| `box` | 5,000 | 8,013 | 367.6 | 5,540 | 1.11 | 247.9 | 10.01° | 0 | Success |
-| `box` | 20,000 | 8,013 | 226.9 | 20,503 | 1.03 | 256.4 | 10.01° | 0 | Success |
-| `box` | 80,000 | 8,013 | 162.3 | 79,601 | 1.00 | 757.2 | 10.02° | 0 | Success |
-| `sphere` | 5,000 | 4,402 | 199.3 | 6,276 | 1.26 | 217.2 | 10.00° | 0 | Success |
-| `sphere` | 20,000 | 4,402 | 214.5 | 20,505 | 1.03 | 290.0 | 10.01° | 0 | Success |
-| `sphere` | 80,000 | 4,402 | 192.9 | 78,955 | 0.99 | 719.8 | 10.01° | 0 | Success |
-| `cylinder` | 5,000 | 7,934 | 224.6 | 6,027 | 1.21 | 82.2 | 10.04° | 0 | Success |
-| `cylinder` | 20,000 | 7,934 | 217.7 | 20,964 | 1.05 | 245.6 | 10.01° | 0 | Success |
-| `cylinder` | 80,000 | 7,934 | 225.9 | 78,815 | 0.99 | 700.8 | 10.00° | 0 | Success |
-| `torus` | 5,000 | 6,028 | 225.2 | 7,121 | 1.42 | 191.6 | 10.01° | 0 | Success |
-| `torus` | 20,000 | 6,028 | 227.7 | 21,157 | 1.06 | 307.8 | 10.03° | 0 | Success |
-| `torus` | 80,000 | 6,028 | 223.1 | 80,570 | 1.01 | 855.0 | 10.00° | 0 | Success |
+| Group | Shape | Target | Default tets | Default ms | First tets | First miss | Final tets | Final miss | Target ms | Min dih | Retried | Kept | Status |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| fit | `box` | 5,000 | 8,013 | 591.7 | 5,540 | 1.11× | 5,540 | 1.11× | 179.6 | 10.01° | 0 | 0 | Success |
+| fit | `box` | 20,000 | 8,013 | 208.4 | 20,503 | 1.03× | 20,503 | 1.03× | 234.8 | 10.01° | 0 | 0 | Success |
+| fit | `box` | 80,000 | 8,013 | 158.2 | 79,601 | 1.01× | 79,601 | 1.01× | 755.3 | 10.02° | 0 | 0 | Success |
+| fit | `sphere` | 5,000 | 4,402 | 209.7 | 6,276 | 1.26× | 6,276 | 1.26× | 211.6 | 10.00° | 0 | 0 | Success |
+| fit | `sphere` | 20,000 | 4,402 | 193.8 | 20,505 | 1.03× | 20,505 | 1.03× | 277.1 | 10.01° | 0 | 0 | Success |
+| fit | `sphere` | 80,000 | 4,402 | 209.2 | 78,955 | 1.01× | 78,955 | 1.01× | 741.3 | 10.01° | 0 | 0 | Success |
+| fit | `cylinder` | 5,000 | 7,934 | 231.7 | 6,027 | 1.21× | 6,027 | 1.21× | 85.0 | 10.04° | 0 | 0 | Success |
+| fit | `cylinder` | 20,000 | 7,934 | 260.0 | 20,964 | 1.05× | 20,964 | 1.05× | 229.9 | 10.01° | 0 | 0 | Success |
+| fit | `cylinder` | 80,000 | 7,934 | 220.8 | 78,815 | 1.02× | 78,815 | 1.02× | 716.7 | 10.00° | 0 | 0 | Success |
+| fit | `torus` | 5,000 | 6,028 | 220.6 | 7,121 | 1.42× | 7,121 | 1.42× | 190.4 | 10.01° | 0 | 0 | Success |
+| fit | `torus` | 20,000 | 6,028 | 219.5 | 21,157 | 1.06× | 21,157 | 1.06× | 310.2 | 10.03° | 0 | 0 | Success |
+| fit | `torus` | 80,000 | 6,028 | 225.7 | 80,570 | 1.01× | 80,570 | 1.01× | 854.8 | 10.00° | 0 | 0 | Success |
+| out | `thin_plate` | 5,000 | 5,457 | 100.1 | 6,337 | 1.27× | 6,337 | 1.27× | 134.5 | 10.01° | 0 | 0 | Success |
+| out | `thin_plate` | 20,000 | 5,457 | 101.2 | 26,090 | 1.30× | 26,090 | 1.30× | 408.8 | 10.00° | 0 | 0 | Success |
+| out | `thin_torus` | 5,000 | 5,181 | 198.7 | 7,050 | 1.41× | 7,050 | 1.41× | 225.2 | 10.00° | 0 | 0 | Success |
+| out | `thin_torus` | 20,000 | 5,181 | 192.2 | 22,085 | 1.10× | 22,085 | 1.10× | 332.0 | 10.02° | 0 | 0 | Success |
+| out | `sparse_soup` | 4,000 | 1,542 | 54.2 | 1,650 | 2.42× | 4,251 | 1.06× | 134.4 | 10.08° | 1 | 1 | Success |
+| out | `sparse_soup` | 15,000 | 1,542 | 57.4 | 1,698 | 8.83× | 14,756 | 1.02× | 211.0 | 10.03° | 1 | 1 | Success |
+| out | `torus_curv` | 4,000 | 30,684 | 594.8 | 10,478 | 2.62× | 5,889 | 1.47× | 549.8 | 10.00° | 1 | 1 | Success |
+| out | `torus_curv` | 15,000 | 30,684 | 581.6 | 25,758 | 1.72× | 25,758 | 1.72× | 487.5 | 10.00° | 0 | 0 | Success |
+| out | `filleted_box_curv` | 4,000 | 120,771 | 2109.6 | 7,322 | 1.83× | 7,322 | 1.83× | 114.8 | 10.00° | 0 | 0 | Success |
+| out | `filleted_box_curv` | 15,000 | 120,771 | 2117.6 | 18,069 | 1.20× | 18,069 | 1.20× | 256.7 | 10.01° | 0 | 0 | Success |
+
+Summary: `3 / 22 (13.6 %)` rows miss by more than `2×` before retry (`0 / 12` on the fit set, `0 / 4` on closed out-of-sample shapes `thin_plate` and `thin_torus`, `3 / 6` on sparse soup / fine curvature cases); `0 / 22 (0.0 %)` miss by more than `2×` after the single retry (`3` retries, all `3` kept).
