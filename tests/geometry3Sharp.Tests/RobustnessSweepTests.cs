@@ -332,7 +332,6 @@ namespace geometry3Sharp.Tests
             { "MeshValidation.IsBoundaryLoop|audit: boundary loop listed twice", "R55" },
             { "MeshValidation.IsEdgeLoop|audit: two-vertex loop", "R55" },
             { "MeshValidation.IsBoundaryLoop|audit: invalid vertex id", "R55" },
-            { "DGraph2Util.DisconnectJunctions|audit: junction of overlapping edges", "R56" },
             { "MeshAssembly.Decompose|audit: called twice", "R57" },
             { "SimpleHoleFiller.Fill|audit: outputs after a failed second call", "R57" },
             { "MeshIterativeSmooth.Smooth|audit: reuse with more vertices", "R57" },
