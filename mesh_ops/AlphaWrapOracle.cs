@@ -640,64 +640,6 @@ namespace gs
             return tet_rec(nd[node].Start, ref t, box, margin) || tet_rec(nd[node].Start + 1, ref t, box, margin);
         }
 
-        // Normal-range fast path for tet_rec: m2 = margin^2 is normal finite (or margin == 0), slabMargin = margin + 256 eps qMax
-        // strictly encloses #1730's ExactInterval.Up/Down slab bound, and when fastFace holds every Gap2[f] is normal finite so
-        // face_separates_fast matches face_separates bit for bit.
-        bool tet_rec_fast(int node, ref Tet t, ref AxisAlignedBox3d box, double margin, double m2, double slabMargin, bool fastFace)
-        {
-            if (box_box_apart_fast(nd[node].Min, nd[node].Max, ref box, margin, m2))
-                return false;
-            Vector3d sn = nd[node].N;
-            double t0 = sn.Dot(t.V0), t1 = sn.Dot(t.V1), t2 = sn.Dot(t.V2), t3 = sn.Dot(t.V3);
-            if (Math.Min(Math.Min(t0, t1), Math.Min(t2, t3)) > nd[node].DMax + slabMargin
-                || Math.Max(Math.Max(t0, t1), Math.Max(t2, t3)) < nd[node].DMin - slabMargin)
-                return false;
-            if (FacePruning && t.Hint >= 0
-                && (fastFace ? face_separates_fast(node, ref t, t.Hint) : face_separates(node, ref t, t.Hint, margin)))
-                return false;
-            if (nd[node].Count > 0) {
-                if (FacePruning) {
-                    for (int f = 0; f < 4; ++f)
-                        if (f != t.Hint && (fastFace ? face_separates_fast(node, ref t, f) : face_separates(node, ref t, f, margin))) { t.Hint = f; return false; }
-                }
-                int end = nd[node].Start + nd[node].Count;
-                for (int k = nd[node].Start; k < end; ++k) {
-                    int i = order[k];
-                    AxisAlignedBox3d pb = primBox[i];
-                    if (pb.Min.x - box.Max.x > margin || box.Min.x - pb.Max.x > margin || pb.Min.y - box.Max.y > margin
-                        || box.Min.y - pb.Max.y > margin || pb.Min.z - box.Max.z > margin || box.Min.z - pb.Max.z > margin)
-                        continue;
-                    t.Tests++;
-                    if (tet_primitive_touch(ref t, i, margin)) return true;
-                }
-                return false;
-            }
-            return tet_rec_fast(nd[node].Start, ref t, ref box, margin, m2, slabMargin, fastFace)
-                || tet_rec_fast(nd[node].Start + 1, ref t, ref box, margin, m2, slabMargin, fastFace);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        bool face_separates_fast(int node, ref Tet t, int f)
-        {
-            Vector3d axis = t.N(f), mn = nd[node].Min, mx = nd[node].Max;
-            double u0 = axis.x * mn.x, v0 = axis.x * mx.x, u1 = axis.y * mn.y, v1 = axis.y * mx.y, u2 = axis.z * mn.z, v2 = axis.z * mx.z;
-            double bmin = Math.Min(u0, v0) + Math.Min(u1, v1) + Math.Min(u2, v2);
-            double bmax = Math.Max(u0, v0) + Math.Max(u1, v1) + Math.Max(u2, v2);
-            double gap = Math.Max(bmin - t.TMax[f], t.TMin[f] - bmax);
-            return gap > 0 && gap * gap > t.Gap2[f];
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static bool box_box_apart_fast(Vector3d mn, Vector3d mx, ref AxisAlignedBox3d b, double margin, double m2)
-        {
-            double dx = Math.Max(0, Math.Max(mn.x - b.Max.x, b.Min.x - mx.x));
-            double dy = Math.Max(0, Math.Max(mn.y - b.Max.y, b.Min.y - mx.y));
-            double dz = Math.Max(0, Math.Max(mn.z - b.Max.z, b.Min.z - mx.z));
-            if (dx > margin || dy > margin || dz > margin)
-                return true;
-            return dx * dx + dy * dy + dz * dz > m2;
-        }
-
         /// <summary>
         /// Does face plane f of the tetrahedron separate it from every primitive in the node, as tet_primitive_touch would
         /// find with separated() on the axis N(f)? Then the node holds no touching primitive and is skipped: the query's
@@ -754,6 +696,64 @@ namespace gs
                 return false;
             double sx = dx / dmax, sy = dy / dmax, sz = dz / dmax;
             return dmax * Math.Sqrt(sx * sx + sy * sy + sz * sz) > margin;
+        }
+
+        // Normal-range fast path for tet_rec: m2 = margin^2 is normal finite (or margin == 0), slabMargin = margin + 256 eps qMax
+        // strictly encloses #1730's ExactInterval.Up/Down slab bound, and when fastFace holds every Gap2[f] is normal finite so
+        // face_separates_fast matches face_separates bit for bit.
+        bool tet_rec_fast(int node, ref Tet t, ref AxisAlignedBox3d box, double margin, double m2, double slabMargin, bool fastFace)
+        {
+            if (box_box_apart_fast(nd[node].Min, nd[node].Max, ref box, margin, m2))
+                return false;
+            Vector3d sn = nd[node].N;
+            double t0 = sn.Dot(t.V0), t1 = sn.Dot(t.V1), t2 = sn.Dot(t.V2), t3 = sn.Dot(t.V3);
+            if (Math.Min(Math.Min(t0, t1), Math.Min(t2, t3)) > nd[node].DMax + slabMargin
+                || Math.Max(Math.Max(t0, t1), Math.Max(t2, t3)) < nd[node].DMin - slabMargin)
+                return false;
+            if (FacePruning && t.Hint >= 0
+                && (fastFace ? face_separates_fast(node, ref t, t.Hint) : face_separates(node, ref t, t.Hint, margin)))
+                return false;
+            if (nd[node].Count > 0) {
+                if (FacePruning) {
+                    for (int f = 0; f < 4; ++f)
+                        if (f != t.Hint && (fastFace ? face_separates_fast(node, ref t, f) : face_separates(node, ref t, f, margin))) { t.Hint = f; return false; }
+                }
+                int end = nd[node].Start + nd[node].Count;
+                for (int k = nd[node].Start; k < end; ++k) {
+                    int i = order[k];
+                    AxisAlignedBox3d pb = primBox[i];
+                    if (pb.Min.x - box.Max.x > margin || box.Min.x - pb.Max.x > margin || pb.Min.y - box.Max.y > margin
+                        || box.Min.y - pb.Max.y > margin || pb.Min.z - box.Max.z > margin || box.Min.z - pb.Max.z > margin)
+                        continue;
+                    t.Tests++;
+                    if (tet_primitive_touch(ref t, i, margin)) return true;
+                }
+                return false;
+            }
+            return tet_rec_fast(nd[node].Start, ref t, ref box, margin, m2, slabMargin, fastFace)
+                || tet_rec_fast(nd[node].Start + 1, ref t, ref box, margin, m2, slabMargin, fastFace);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool face_separates_fast(int node, ref Tet t, int f)
+        {
+            Vector3d axis = t.N(f), mn = nd[node].Min, mx = nd[node].Max;
+            double u0 = axis.x * mn.x, v0 = axis.x * mx.x, u1 = axis.y * mn.y, v1 = axis.y * mx.y, u2 = axis.z * mn.z, v2 = axis.z * mx.z;
+            double bmin = Math.Min(u0, v0) + Math.Min(u1, v1) + Math.Min(u2, v2);
+            double bmax = Math.Max(u0, v0) + Math.Max(u1, v1) + Math.Max(u2, v2);
+            double gap = Math.Max(bmin - t.TMax[f], t.TMin[f] - bmax);
+            return gap > 0 && gap * gap > t.Gap2[f];
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool box_box_apart_fast(Vector3d mn, Vector3d mx, ref AxisAlignedBox3d b, double margin, double m2)
+        {
+            double dx = Math.Max(0, Math.Max(mn.x - b.Max.x, b.Min.x - mx.x));
+            double dy = Math.Max(0, Math.Max(mn.y - b.Max.y, b.Min.y - mx.y));
+            double dz = Math.Max(0, Math.Max(mn.z - b.Max.z, b.Min.z - mx.z));
+            if (dx > margin || dy > margin || dz > margin)
+                return true;
+            return dx * dx + dy * dy + dz * dz > m2;
         }
 
         // separating axis test with a gap: the projections onto axis are more than margin * |axis| apart
