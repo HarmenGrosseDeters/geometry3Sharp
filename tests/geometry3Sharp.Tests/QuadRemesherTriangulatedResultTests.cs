@@ -24,7 +24,8 @@ namespace geometry3Sharp.Tests
         // Success
         const double F = 0.15;
 
-        static DMesh3 Profile() => PipelineFuzzer.BuildInput(PipelineChain.Parse("profile 16 2"));
+        // (the fuzzer's "profile 16 2" with the portable sine and cosine: the same points on every platform, and on Linux the same as the fuzzer's)
+        static DMesh3 Profile() => ProfileInput.Build(16, 2, portable: true);
 
         static double TargetOf(DMesh3 m) => F * m.GetBounds().MaxDim;
 

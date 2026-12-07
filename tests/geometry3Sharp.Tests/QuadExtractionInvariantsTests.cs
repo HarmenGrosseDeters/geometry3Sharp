@@ -350,7 +350,7 @@ namespace geometry3Sharp.Tests
                 }
                 case "profile 16 2":
                 case "profile 16 2 refined": {
-                    DMesh3 p = PipelineFuzzer.BuildInput(PipelineChain.Parse("profile 16 2"));
+                    DMesh3 p = ProfileInput.Build(16, 2, portable: true);      // (the fuzzer's "profile 16 2" on Linux, the same on every platform)
                     double tp = 0.15 * p.GetBounds().MaxDim;
                     if (name.EndsWith("refined")) p = QuadRemesher.RefinedCopy(p, 0.5 * tp, out int _);
                     return new QuadRemesher(p) { TargetEdgeLength = tp, PreserveCreases = true };
