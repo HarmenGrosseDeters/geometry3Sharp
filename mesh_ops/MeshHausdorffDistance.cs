@@ -201,7 +201,7 @@ namespace gs
             }
 
             Subdivisions = 0;
-            double stopRaw = (StopAboveLowerBound > 0) ? StopAboveLowerBound : 0;
+            double stopRaw = (StopAboveLowerBound > 0 && StopAboveLowerBound < double.PositiveInfinity) ? StopAboveLowerBound : 0;
             var ab = new OneSided(meshA, spatialB, tol, 0, 0, this, Symmetric ? MaxSubdivisions - MaxSubdivisions / 2 : MaxSubdivisions, stopRaw, e);
             ab.Run();
             // (the certified lower bounds; the second direction is pruned against the first one's computed Lower, which the upper
@@ -261,7 +261,7 @@ namespace gs
         static double scale_lower_back(double lower, int e)
         {
             double lo = pow2(lower, e);
-            if (pow2(lo, -e) != lower) lo = Math.Max(0, ExactInterval.Down(lo));
+            if (!double.IsInfinity(lo) && pow2(lo, -e) != lower) lo = Math.Max(0, ExactInterval.Down(lo));
             return lo;
         }
 
@@ -479,7 +479,8 @@ namespace gs
                     slack = slack0;
                     refine(heap, Math.Min(limit, owner.Subdivisions + Math.Max(first, BatchSize)), false);
                     Upper = Math.Max(Math.Max(Lower, stuck), (heap.Count > 0) ? heap.TopKey : 0);
-                    certify();
+                    if (!StoppedAboveLowerBound)
+                        certify();
                 }
             }
 
@@ -543,7 +544,7 @@ namespace gs
                     }
                     if (exceeds_stop_bound()) {
                         stuck = Math.Max(stuck, batchTop);
-                        if (setConverged) Converged = false;
+                        Converged = false;
                         break;
                     }
                     double[] cu = new double[4 * nb];
