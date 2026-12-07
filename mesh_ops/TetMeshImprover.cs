@@ -192,7 +192,7 @@ namespace gs
 
         // an exactly non-positive tet in the objective's scale (valid tets reach below -1 there: TargetDegrees + MaxDihedralDegrees - 180)
         const double InvalidObjective = -1e9;
-        bool invalid_q(double q) { return double.IsNaN(q) || (objective_on() ? q <= InvalidObjective : q < 0); }
+        bool invalid_q(double q) { return objective_on() ? q <= InvalidObjective : q < 0; }
         /// <summary>
         /// whether a MaxDihedralDegrees value switches the objective on: no tet has a largest dihedral angle below arccos(1/3) = 70.53 degrees
         /// (the regular tet's), so below 70.6 every tet would miss the target on every pass (minutes of work for nothing); from 180 on no tet
@@ -385,6 +385,7 @@ namespace gs
             Counts.Clear(); foreach (var kv in j.counts0) Counts[kv.Key] = kv.Value;
             if (visitCapSpent) Counts["work_cap_reached"] = 1;
             guardTrips = j.guardTrips0;
+            // boundary grid is built lazily from orig on demand, so resetting cell == 0 restores the exact pre-trial state
             if (j.cell0 == 0 && cell != 0) { cell = 0; grid.Clear(); bigFaces.Clear(); }
         }
 
@@ -514,7 +515,7 @@ namespace gs
                 if (inAfter) {
                     hasAfter = true;
                     double aq = quality_at(pos[at.a], pos[at.b], pos[at.c], pos[at.d]);
-                    if (invalid_q(aq)) return false;
+                    if (double.IsNaN(aq) || invalid_q(aq)) return false;
                     afterWorst = Math.Min(afterWorst, aq);
                     if (guardOn) afterMinDih = Math.Min(afterMinDih, Quality(pos[at.a], pos[at.b], pos[at.c], pos[at.d]));
                 }
@@ -1422,7 +1423,7 @@ namespace gs
                 guardFloor = gf; long gt = guardTrips;
                 q = Math.Min(q, quality(nt.a, nt.b, nt.c, nt.d));
                 guardFloor = double.NegativeInfinity; note_guard("contract", gt);
-                if (invalid_q(q)) return false;
+                if (double.IsNaN(q) || invalid_q(q)) return false;
                 if (!(q > old) && !IgnoreQualityForTest && !allowQualityDip) return false;
             }
             lastContract = "ok";
