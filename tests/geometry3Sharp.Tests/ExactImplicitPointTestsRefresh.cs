@@ -631,21 +631,22 @@ namespace geometry3Sharp.Tests
             DMesh3[] generic = MakeDyadicGenericBoxPair();
 
             // Golden hashes, wall U / I / D then generic U / I / D. With the ear clip (SimplifyKernelEars = false, SimplifyMinDegreeOrder = false)
-            // they are the hashes pinned against unmodified master 44e1dc41e (bit-identical output, dyadic inputs): the arrangement, #2352's refresh
-            // included, is unchanged. With the default kernel ears (V2 of lever S2, #2326) and dynamic min-degree removal order (#2230 / #2257 Step B),
-            // flat regions are retriangulated differently (cocircular ties, triangle order); the triangle counts are the same and every result is clean
+            // they are the hashes pinned against master (bit-identical output, dyadic inputs, with #2355 zip_strip on wall U and wall D): the
+            // arrangement, #2352's refresh included, is unchanged. With the default kernel ears (V2 of lever S2, #2326), #2355 zip_strip, and
+            // dynamic min-degree removal order (#2230 / #2257 Step B), flat regions are retriangulated differently (cocircular ties, triangle order);
+            // the triangle counts are unchanged and every result is clean.
             var expected = new System.Collections.Generic.Dictionary<bool, string[]> {
                 [false] = new[] {
-                    "3951C23DB403243EFC7CA956B7098EEC1C0C1B4AF6CA662702EDF45DF8AFD6F6",
+                    "FDAF0F1C26FB056D3A8CD63666463DD55A1DE26D7A2E21378C0369323A0E0436",
                     "3892AD30CFB79B51F91A8115E63C5524AC9AA53A85B606AB2E7D80E8AE325DF9",
-                    "EE3F21933CD242A852B7017ADDF8CB8113734EE4C3038F4F435D4650C40DC1C0",
+                    "BFBD87719206BAA669E379263EC693B6AAF3A20C3C72E84E36447765E5092748",
                     "9CB790895A242CF13A1FF021BF460588B9FB036B35C2629160A8D4D43FF6B26F",
                     "9BF65D60C8B4D450E9BE402A2C7E84565E5E9582DD0DBECE5A2ECE804C77323C",
                     "AAABD8442A3FB664FA4162EA13ED4846C8EC368E521651F343BD382204ECF142" },
                 [true] = new[] {
-                    "5C41D1A8A1A446FB577546A06B3F6ACE70D0F5F65F2374682319FF4CF383D598",
+                    "953FA7F9C3A2C8F6C8E84D0A3D2F4980215FE4761A3CD07A1A7965BF79967E44",
                     "7C2E0D40277B33EA9BA563F911054FDC7413C3791D194D3B4EE9AC154A34D4BB",
-                    "E78C9E3ADB2C7216FB63D02BBB59202ECCA414D22980A012CF12BD6F85ED4F8A",
+                    "05B212D35031F1B549CFB682A7CDDF26B825D68997BBEFCB4A878103E52AE3A2",
                     "2092554A43A7683B0A678449B559E2CC20B9A357AFCF6C4D0A32E8775CB53B1D",
                     "FF906953C37E096E88B49B681C1D07F4D8A6974B78E9B46EAAE915C4BE024A1B",
                     "D956BD498E8EBB043650B7E3C097B05C54999682CCD02B421573822ABF41F446" },

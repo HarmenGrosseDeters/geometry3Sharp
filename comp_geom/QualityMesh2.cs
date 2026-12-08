@@ -1,8 +1,10 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using g3.CoreMathPort;
 
@@ -1131,15 +1133,27 @@ namespace g3
             void FlushChanges(int moved)
             {
                 if (coarseDirty == null) return;
+                int vc = k.VertexCount;
+                if (coarseStamp.Length < vc) Array.Resize(ref coarseStamp, Math.Max(vc, 2 * coarseStamp.Length));
+                int tick = ++coarseStampTick;
+                if (tick == 0) { Array.Clear(coarseStamp, 0, coarseStamp.Length); tick = ++coarseStampTick; }
+                var stamp = coarseStamp;
                 var touched = coarseTouched; touched.Clear();
+                void Touch(int u)
+                {
+                    if ((uint)u < (uint)vc && u != k.Infinite && stamp[u] != tick) {
+                        stamp[u] = tick;
+                        touched.Add(u);
+                    }
+                }
                 void Around(int t)
                 {
                     if (t < 0 || t >= k.TriangleSlots) return;
                     for (int j = 0; j < 3; ++j) {
                         int e = 3 * t + j;
-                        touched.Add(k.V[e]);
+                        Touch(k.V[e]);
                         int f = k.H[e];
-                        if (f >= 0) touched.Add(k.V[Prev(f)]);
+                        if (f >= 0) Touch(k.V[Prev(f)]);
                     }
                 }
                 foreach (int t in k.Dirty) Around(t);
@@ -1148,13 +1162,14 @@ namespace g3
                 byte bits = moved >= 0 && !FrontierOnlyForTests ? (byte)(DirtyReduce | DirtySift) : DirtyAll;
                 for (int i = 0; i < touched.Count; ++i) {
                     int v = touched[i];
-                    if (v < 0 || v == k.Infinite || v >= k.VertexCount) continue;
                     MarkDirty(v, bits);
                     foreach (int e in k.Star(v)) MarkDirty(k.V[Next(e)], DirtySift);
                 }
             }
 
             readonly List<int> coarseTouched = new List<int>(64);
+            int[] coarseStamp = new int[0];
+            int coarseStampTick;
 
             /// <summary> tests only (per thread): the frontier with the global smoothing (a smoothing move marks every pass); the result
             /// must be the default's bit for bit </summary>
@@ -1617,6 +1632,7 @@ namespace g3
             /// <paramref name="sw"/>): <see cref="SpecSkip"/> when v is not free, <see cref="SpecFailed"/> when no step is accepted,
             /// <see cref="SpecMove"/> with the position in <paramref name="result"/>
             /// </summary>
+            [MethodImpl(JitHints.Optimize)]
             byte OdtEvaluate(int v, SpecWorker sw, out Vector2d result)
             {
                 result = default;
@@ -1643,16 +1659,18 @@ namespace g3
                     if (options.MinAngle > 0 && s2 < sin2Min) ++oldBelow;
                 }
                 double sumA = 0, sumX = 0, sumY = 0;
+                double invEx = Pow2OrZero(-ex);
                 bool ok = true;
                 for (int i = 0; i < deg && ok; ++i) {
                     var (ux, uy, wx, wy) = off[i];
-                    ux = ExactPoint3.ScaleB(ux, -ex); uy = ExactPoint3.ScaleB(uy, -ex); wx = ExactPoint3.ScaleB(wx, -ex); wy = ExactPoint3.ScaleB(wy, -ex);
+                    if (invEx != 0.0) { ux *= invEx; uy *= invEx; wx *= invEx; wy *= invEx; }
+                    else { ux = ExactPoint3.ScaleB(ux, -ex); uy = ExactPoint3.ScaleB(uy, -ex); wx = ExactPoint3.ScaleB(wx, -ex); wy = ExactPoint3.ScaleB(wy, -ex); }
                     if (!TryLocalCircumcentreOffset(ux, uy, wx, wy, out double cx, out double cy)) { ok = false; break; }
                     double a = Math.Abs(ux * wy - uy * wx);
                     sumA += a; sumX += a * cx; sumY += a * cy;
                 }
                 if (!ok || !(sumA > 0)) return SpecFailed;
-                double tx = ExactPoint3.ScaleB(sumX / sumA, ex), ty = ExactPoint3.ScaleB(sumY / sumA, ex);
+                double tx = ScaleBFast(sumX / sumA, ex), ty = ScaleBFast(sumY / sumA, ex);
                 // (the threshold of CanMoveSteiner is strict: a star above the bound stays above it, one below it gets no worse)
                 double required = options.MinAngle > 0 ? Math.Min(oldMinSin2, sin2Min) : oldMinSin2;
                 for (double step = 1; step >= 0.25; step *= 0.5) {
@@ -1680,10 +1698,10 @@ namespace g3
             {
                 sin2 = 0;
                 if (ExactPredicates.Orient2d(a, b, c) <= 0) return false;
-                sin2 = TriMinSin2(a, b, c);
+                sin2 = TriMinSin2Local(a, b, c, out int ex, out double localArea);
                 if (options.MinAngle > 0 && sin2 < sin2Min) return false;
                 if (hasMax && maxRefine.AnyCornerAbove(a, b, c)) return false;
-                return maxArea == null || !ExceedsScaledArea(a, b, c, maxArea.Value);
+                return maxArea == null || !ExceedsScaledAreaFromLocal(localArea, ex, maxArea.Value);
             }
 
             /// <summary> the (2,1) move skips cavities with more boundary vertices than this (as the removal caps the star degree) </summary>
@@ -1702,14 +1720,14 @@ namespace g3
             {
                 internal readonly Vector2d[] Pts = new Vector2d[MaxSiftDegree + 1];
                 internal readonly Vector2d[] Loc = new Vector2d[MaxSiftDegree];
+                internal readonly int[] RawRing = new int[MaxSiftDegree], RawOuterEdge = new int[MaxSiftDegree];
+                internal readonly int[] VTris = new int[MaxSiftDegree + 4], WTris = new int[MaxSiftDegree + 4];
                 internal readonly int[] OuterH = new int[MaxSiftDegree], OuterSeg = new int[MaxSiftDegree];
                 internal readonly int[] BaseV = new int[3 * MaxSiftDegree], BaseH = new int[3 * MaxSiftDegree];
                 internal readonly int[] TV = new int[3 * MaxSiftDegree], TH = new int[3 * MaxSiftDegree];
                 internal readonly int[] BNext = new int[MaxSiftDegree], BPrev = new int[MaxSiftDegree], BEdge = new int[MaxSiftDegree];
             }
 
-            readonly HashSet<int> siftCavity = new HashSet<int>();
-            readonly Dictionary<int, int> siftNext = new Dictionary<int, int>(), siftOuter = new Dictionary<int, int>();
             readonly List<int> siftRing = new List<int>(), siftNeighbours = new List<int>();
             readonly List<Vector2d> siftCandidates = new List<Vector2d>();
 
@@ -1749,17 +1767,30 @@ namespace g3
                 return sifted;
             }
 
+            /// <summary> checks that v is a free interior Steiner vertex while collecting its star half-edges in one pass </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            bool CollectFreeStarEdges(int v, List<int> edges)
+            {
+                edges.Clear();
+                var seg = k.Seg;
+                foreach (int e in k.Star(v)) {
+                    int t = e / 3;
+                    if (k.IsGhost(t) || !InDomain(t) || seg[e] >= 0 || seg[Prev(e)] >= 0) return false;
+                    edges.Add(e);
+                }
+                return edges.Count > 0;
+            }
+
             /// <summary> the (2,1) moves of v, after the frontier took it: the first neighbour w &gt; v that succeeds; true when a move was made </summary>
             bool SiftVertex(int v)
             {
-                var cav = siftCavity; var next = siftNext; var outerOf = siftOuter; var ring = siftRing; var cands = siftCandidates; var nbrs = siftNeighbours;
-                if (!FreeSteiner(v)) return false;
-                nbrs.Clear();
-                foreach (int e in k.Star(v)) nbrs.Add(k.V[Next(e)]);
+                var ring = siftRing; var cands = siftCandidates; var nbrs = siftNeighbours;
+                if (!CollectFreeStarEdges(v, nbrs)) return false;
                 for (int ni = 0; ni < nbrs.Count; ++ni) {
-                    int w = nbrs[ni];
-                    if (w <= v || !FreeSteiner(w)) continue;
-                    if (TrySift(v, w, cav, next, outerOf, ring, cands, serialWorker.Pocket)) {
+                    int eVW = nbrs[ni];
+                    int w = k.V[Next(eVW)];
+                    if (w <= v) continue;
+                    if (TrySift(v, w, eVW, ring, cands, serialWorker.Pocket)) {
                         if (specActive) NoteSlotChanges();
                         FlushChanges(-1);
                         if (specActive) k.Dirty.Clear();
@@ -1815,8 +1846,6 @@ namespace g3
             sealed class SpecWorker
             {
                 // the (2,1) move
-                internal readonly HashSet<int> Cav = new HashSet<int>();
-                internal readonly Dictionary<int, int> Next = new Dictionary<int, int>(), Outer = new Dictionary<int, int>();
                 internal readonly List<int> Ring = new List<int>(), Nbrs = new List<int>();
                 internal readonly List<Vector2d> Cands = new List<Vector2d>();
                 internal readonly SiftPocketScratch Pocket = new SiftPocketScratch();
@@ -1836,7 +1865,7 @@ namespace g3
 
             WorkerTeam specTeam;
             SpecWorker[] specWorkers;
-            byte[] specStatus; int[] specMoveW; Vector2d[] specCand; List<int>[] specReads;
+            byte[] specStatus; int[] specMoveW, specMoveE; Vector2d[] specCand; List<int>[] specReads;
             Action<int, int> specBody;
             int specFirst; SpecPassKind specKind; List<int> specFrontier;
 
@@ -1902,7 +1931,7 @@ namespace g3
                 specTeam = new WorkerTeam(Math.Min(threads, SpecBlock));
                 specWorkers = new SpecWorker[specTeam.Threads];
                 for (int i = 0; i < specWorkers.Length; ++i) specWorkers[i] = new SpecWorker();
-                specStatus = new byte[SpecBlock]; specMoveW = new int[SpecBlock]; specCand = new Vector2d[SpecBlock];
+                specStatus = new byte[SpecBlock]; specMoveW = new int[SpecBlock]; specMoveE = new int[SpecBlock]; specCand = new Vector2d[SpecBlock];
                 specReads = new List<int>[SpecBlock];
                 for (int i = 0; i < SpecBlock; ++i) specReads[i] = new List<int>(64);
                 specBody = SpecEvaluate;
@@ -1927,7 +1956,7 @@ namespace g3
                 w.Reads = specReads[i]; w.Reads.Clear();
                 switch (specKind) {
                     case SpecPassKind.Sift:
-                        specStatus[i] = SiftSpeculate(v, w, out specMoveW[i]);
+                        specStatus[i] = SiftSpeculate(v, w, out specMoveW[i], out specMoveE[i]);
                         break;
                     case SpecPassKind.Reduce:
                         SpecRead(w, v);
@@ -1944,19 +1973,18 @@ namespace g3
             /// The tries of v on the unchanged mesh (the body of <see cref="SiftVertex"/> without the commit), and in the worker's read set
             /// the vertices of every triangle it read (those at v and at each neighbour w &gt; v, and the apexes across their edges)
             /// </summary>
-            byte SiftSpeculate(int v, SpecWorker s, out int moveW)
+            byte SiftSpeculate(int v, SpecWorker s, out int moveW, out int moveE)
             {
-                moveW = -1;
+                moveW = -1; moveE = -1;
                 SpecRead(s, v);
-                if (!FreeSteiner(v)) return SpecSkip;
-                var nbrs = s.Nbrs; nbrs.Clear();
-                foreach (int e in k.Star(v)) nbrs.Add(k.V[Next(e)]);
+                var nbrs = s.Nbrs;
+                if (!CollectFreeStarEdges(v, nbrs)) return SpecSkip;
                 for (int ni = 0; ni < nbrs.Count; ++ni) {
-                    int w = nbrs[ni];
+                    int eVW = nbrs[ni];
+                    int w = k.V[Next(eVW)];
                     if (w <= v) continue;
                     SpecRead(s, w);
-                    if (!FreeSteiner(w)) continue;
-                    if (EvaluateSift(v, w, s.Cav, s.Next, s.Outer, s.Ring, s.Cands, s.Pocket, out _, out _, out _)) { moveW = w; return SpecMove; }
+                    if (EvaluateSift(v, w, eVW, s.Ring, s.Cands, s.Pocket, out _, out _, out _)) { moveW = w; moveE = eVW; return SpecMove; }
                 }
                 return SpecFailed;
             }
@@ -2009,7 +2037,7 @@ namespace g3
                                 case SpecPassKind.Reduce: if (RemoveOne(v)) ++result; break;
                                 case SpecPassKind.Sift:
                                     if (valid) {
-                                        if (TrySift(v, specMoveW[i], siftCavity, siftNext, siftOuter, siftRing, siftCandidates, serialWorker.Pocket)) {
+                                        if (TrySift(v, specMoveW[i], specMoveE[i], siftRing, siftCandidates, serialWorker.Pocket)) {
                                             NoteSlotChanges();
                                             FlushChanges(-1);
                                             k.Dirty.Clear();
@@ -2038,6 +2066,7 @@ namespace g3
             /// strict Delaunay (a general Delaunay pocket may rescue it), 3 if orientation or minimum angle failed (a placement push may
             /// rescue it), or 0 if unusable, maximum angle, area, encroachment, or outside Delaunay failed.
             /// </summary>
+            [MethodImpl(JitHints.Optimize)]
             int EvalSiftFan(SiftPocketScratch s, int rn, Vector2d q, double? regionMaxArea, out double minS2)
             {
                 minS2 = double.MaxValue;
@@ -2045,14 +2074,41 @@ namespace g3
                 var pts = s.Pts; var outerH = s.OuterH; var outerSeg = s.OuterSeg;
                 // (orientation keeps q in the cavity's kernel and guarantees CCW (ppr, pa, q) for every InCircle call below;
                 // orientation and min-angle failures are candidates for the placement push)
-                for (int i = 0; i < rn; ++i)
-                    if (ExactPredicates.Orient2d(pts[i], pts[(i + 1) % rn], q) <= 0) return 3;
                 for (int i = 0; i < rn; ++i) {
-                    var pa = pts[i]; var pc = pts[(i + 1) % rn]; var ppr = pts[(i + rn - 1) % rn];
-                    double s2 = TriMinSin2(pa, pc, q);
-                    if (options.MinAngle > 0 && s2 < sin2Min) return 3;
+                    int nextI = i + 1 < rn ? i + 1 : 0;
+                    if (ExactPredicates.Orient2d(pts[i], pts[nextI], q) <= 0) return 3;
+                }
+                for (int i = 0; i < rn; ++i) {
+                    int nextI = i + 1 < rn ? i + 1 : 0;
+                    int prevI = i > 0 ? i - 1 : rn - 1;
+                    var pa = pts[i]; var pc = pts[nextI]; var ppr = pts[prevI];
+                    double qx = pc.x - pa.x, qy = pc.y - pa.y, rx = q.x - pa.x, ry = q.y - pa.y;
+                    int ex; double localArea, a2sq, maxProd;
+                    if (qx == 0 && qy == 0 && rx == 0 && ry == 0) {
+                        ex = 0; localArea = 0; a2sq = 0; maxProd = 1;
+                    } else {
+                        ex = ScaleOf(qx, qy, rx, ry);
+                        double inv = Pow2OrZero(-ex);
+                        double q0x, q0y, r0x, r0y;
+                        if (inv != 0.0) { q0x = qx * inv; q0y = qy * inv; r0x = rx * inv; r0y = ry * inv; }
+                        else { q0x = ExactPoint3.ScaleB(qx, -ex); q0y = ExactPoint3.ScaleB(qy, -ex); r0x = ExactPoint3.ScaleB(rx, -ex); r0y = ExactPoint3.ScaleB(ry, -ex); }
+                        localArea = 0.5 * (q0x * r0y - q0y * r0x);
+                        double area2 = 2.0 * localArea;
+                        if (!(area2 > 0)) { a2sq = 0; maxProd = 1; }
+                        else {
+                            double dx = r0x - q0x, dy = r0y - q0y;
+                            double lq = q0x * q0x + q0y * q0y;
+                            double lr = r0x * r0x + r0y * r0y;
+                            double ld = dx * dx + dy * dy;
+                            double p0 = lq * lr, p1 = ld * lq, p2 = lr * ld;
+                            maxProd = p0 >= p1 ? (p0 >= p2 ? p0 : p2) : (p1 >= p2 ? p1 : p2);
+                            a2sq = area2 * area2;
+                        }
+                    }
+                    // Defer the division a2sq / maxProd until after area/InCircle/outside checks unless near sin2Min (or subnormal rhs).
+                    if (options.MinAngle > 0 && FanAngleBelowMin(a2sq, maxProd, sin2Min)) return 3;
                     if (hasMax && maxRefine.AnyCornerAbove(pa, pc, q)) return 0;
-                    if (regionMaxArea != null && ExceedsScaledArea(pa, pc, q, regionMaxArea.Value)) return 0;
+                    if (regionMaxArea != null && ExceedsScaledAreaFromLocal(localArea, ex, regionMaxArea.Value)) return 0;
                     // the fan's inner edge q-a between (pr, a, q) and (a, c, q), strictly Delaunay: a tie or failure may be rescued by a general pocket
                     if (ExactPredicates.InCircle(ppr, pa, q, pc) >= 0) return 2;
                     // the boundary edge a-c against the triangle outside it
@@ -2062,6 +2118,7 @@ namespace g3
                         if (!LockedSeg(segId) && EncroachesOn(pa, pc, q)) return 0;
                         if (options.Conforming && outsideIn) return 0;
                     } else if (outsideIn) return 0;
+                    double s2 = a2sq / maxProd;
                     if (s2 < minS2) minS2 = s2;
                 }
                 return 1;
@@ -2235,9 +2292,9 @@ namespace g3
                 return true;
             }
 
-            bool TrySift(int v, int w, HashSet<int> cav, Dictionary<int, int> next, Dictionary<int, int> outerOf, List<int> ring, List<Vector2d> cands, SiftPocketScratch sp)
+            bool TrySift(int v, int w, int eVW, List<int> ring, List<Vector2d> cands, SiftPocketScratch sp)
             {
-                if (!EvaluateSift(v, w, cav, next, outerOf, ring, cands, sp, out Vector2d best, out double? regionMaxArea, out byte winKind)) return false;
+                if (!EvaluateSift(v, w, eVW, ring, cands, sp, out Vector2d best, out double? regionMaxArea, out byte winKind)) return false;
                 if (specActive) { SpecMarkStar(v); SpecMarkStar(w); }
                 if (winKind == 1) ++SiftPushWinsForTests;
                 else if (winKind >= 2) { ++SiftPocketWinsForTests; if (winKind == 3) ++SiftPocketEdgeSplitForTests; }
@@ -2278,85 +2335,166 @@ namespace g3
             /// candidate point <paramref name="best"/> meets every bound (<paramref name="winKind"/>: 0 fixed fan, 1 pushed fan,
             /// 2 general pocket 3-way split, 3 general pocket 4-way interior edge split).
             /// </summary>
-            bool EvaluateSift(int v, int w, HashSet<int> cav, Dictionary<int, int> next, Dictionary<int, int> outerOf, List<int> ring, List<Vector2d> cands, SiftPocketScratch sp, out Vector2d best, out double? regionMaxArea, out byte winKind)
+            [MethodImpl(JitHints.Optimize)]
+            bool EvaluateSift(int v, int w, int eVW, List<int> ring, List<Vector2d> cands, SiftPocketScratch sp, out Vector2d best, out double? regionMaxArea, out byte winKind)
             {
                 best = default; regionMaxArea = null; winKind = 0;
-                cav.Clear(); next.Clear(); outerOf.Clear(); ring.Clear();
-                int tag = int.MinValue;
-                foreach (int e in k.Star(v)) { tag = k.Tag[e / 3]; break; }
-                foreach (int e in k.Star(v)) {
+                if (w == k.Infinite) return false;
+                var H = k.H; var V = k.V; var Tag = k.Tag; var Seg = k.Seg;
+                Debug.Assert(V[eVW] == v && V[Next(eVW)] == w);
+                int fWV = H[eVW];
+                if (fWV < 0) return false;
+                // Fused FreeSteiner(w) check on the two shared triangles tL and tR (v is already verified free, so tL/tR are in-domain non-ghost and Seg[eVW]/Seg[fWV] < 0).
+                int stopW = Next(eVW), prevFWV = Prev(fWV);
+                if (Seg[stopW] >= 0 || Seg[prevFWV] >= 0) return false;
+                int tL = eVW / 3, tR = fWV / 3;
+                int tag = Tag[tL];
+                if (Tag[tR] != tag) return false;
+
+                // Direct CCW star walk around v (skipping tL and tR) then around w (skipping tR and tL):
+                // concatenates the two outer boundary chains head-to-tail into rawRing[0..rn-1] with zero HashSet/Dictionary work,
+                // while recording vTris/wTris and their canonical Star(v)/Star(w) start offsets for exact bit-identical ODT summation.
+                var vTris = sp.VTris; var wTris = sp.WTris;
+                var rawRing = sp.RawRing; var rawOuterEdge = sp.RawOuterEdge;
+                int startV = k.LeavingEdge(v), vStartIdx = 0, vDeg = 0;
+                vTris[vDeg++] = tL;
+                int rn = 0;
+                int stopV = Next(fWV);
+                for (int e = H[Prev(eVW)]; e != stopV; e = H[Prev(e)]) {
+                    if (e < 0 || vDeg > MaxSiftDegree + 2 || rn >= MaxSiftDegree) return false;
                     int t = e / 3;
-                    // Stryker disable once Statement: v is free (FreeSteiner: no constrained edge at v), so its star's triangles are joined
-                    // across unconstrained edges, and tags change only across constrained edges: one tag on v's star; a guard only
-                    if (k.Tag[t] != tag) return false;
-                    cav.Add(t);
+                    if (Tag[t] != tag) return false;
+                    if (e == startV) vStartIdx = vDeg;
+                    vTris[vDeg++] = t;
+                    int oe = Next(e);
+                    int a = V[oe];
+                    if (a == v || a == w) return false;
+                    rawRing[rn] = a;
+                    rawOuterEdge[rn] = oe;
+                    ++rn;
                 }
-                foreach (int e in k.Star(w)) { int t = e / 3; if (k.Tag[t] != tag) return false; cav.Add(t); }
-                // the cavity's boundary: the edges of its triangles with neither end v nor w, counter-clockwise
-                foreach (int t in cav)
-                    for (int e = 3 * t; e < 3 * t + 3; ++e) {
-                        int a = k.V[e], c = k.V[Next(e)];
-                        if (a == v || a == w || c == v || c == w) continue;
-                        // Stryker disable once Statement: covered by the ring checks below: if the boundary touches itself at a, two of its edges
-                        // leave a and the overwrite drops one, a -> b; b is the end of no other boundary edge, so the walk from start never
-                        // reaches b: it closes with fewer than next.Count vertices, or never closes (ring.Count > next.Count): refused
-                        if (next.ContainsKey(a)) return false;   // (the boundary touches itself: not a simple polygon)
-                        next[a] = c; outerOf[a] = e;
-                    }
-                if (next.Count < 3 || next.Count > MaxSiftDegree) return false;
-                int start = int.MaxValue;
-                foreach (int a in next.Keys) if (a < start) start = a;
-                for (int cur = start; ;) {
-                    ring.Add(cur);
-                    if (!next.TryGetValue(cur, out cur) || ring.Count > next.Count) return false;
-                    if (cur == start) break;
+                if (stopV == startV) vStartIdx = vDeg;
+                vTris[vDeg++] = tR;
+
+                int startW = k.LeavingEdge(w), wStartIdx = 0, wDeg = 0;
+                for (int e = H[prevFWV]; e != stopW; e = H[Prev(e)]) {
+                    if (e < 0 || wDeg > MaxSiftDegree + 2 || rn >= MaxSiftDegree) return false;
+                    int t = e / 3;
+                    // Fused FreeSteiner(w) check across the rest of Star(w): non-ghost, same domain tag (>= 0), no constrained edge at w.
+                    if (k.IsGhost(t) || Tag[t] != tag || Seg[e] >= 0 || Seg[Prev(e)] >= 0) return false;
+                    if (e == startW) wStartIdx = wDeg;
+                    wTris[wDeg++] = t;
+                    int oe = Next(e);
+                    int a = V[oe];
+                    if (a == v || a == w) return false;
+                    rawRing[rn] = a;
+                    rawOuterEdge[rn] = oe;
+                    ++rn;
                 }
-                if (ring.Count != next.Count) return false;
+                if (rn < 3) return false;
+
+                // Reject self-touching boundary (duplicate ring vertex) and locate canonical minimum ring vertex.
+                int minPos = 0, minV = rawRing[0];
+                for (int i = 0; i < rn; ++i) {
+                    int ri = rawRing[i];
+                    if (ri < minV) { minV = ri; minPos = i; }
+                    for (int j = i + 1; j < rn; ++j)
+                        if (rawRing[j] == ri) return false;
+                }
+
                 regionMaxArea = options.MaxArea;
                 if (tag > 0) { var ra = b.input.Regions[tag - 1].MaxArea; if (ra != null) regionMaxArea = regionMaxArea == null ? ra : Math.Min(regionMaxArea.Value, ra.Value); }
-                // the candidates in the frame at v scaled by 2^-ex (ex: the cavity's largest offset)
-                int rn = ring.Count;
+
+                // Rotate ring to start at minV and compute the 2^-ex scaling frame at v.
+                ring.Clear();
                 var pv = k.Point(v);
+                var pts = sp.Pts; var outerH = sp.OuterH; var outerSeg = sp.OuterSeg;
                 int ex = int.MinValue;
-                for (int i = 0; i < rn; ++i) { var d = k.Point(ring[i]) - pv; ex = Math.Max(ex, ScaleOf(d.x, d.y, 0, 0)); }
-                Vector2d Loc(Vector2d p) => ScaleB(p - pv, -ex);
-                Vector2d cen = Vector2d.Zero;
                 for (int i = 0; i < rn; ++i) {
-                    int ri = ring[i];
+                    int src = minPos + i;
+                    if (src >= rn) src -= rn;
+                    int ri = rawRing[src];
+                    ring.Add(ri);
                     var pi = k.Point(ri);
-                    sp.Pts[i] = pi;
-                    var li = Loc(pi);
-                    sp.Loc[i] = li;
-                    cen += li;
-                    int oe0 = outerOf[ri];
-                    sp.OuterH[i] = k.H[oe0];
-                    sp.OuterSeg[i] = k.Seg[oe0];
+                    pts[i] = pi;
+                    int e1 = ScaleOf(pi.x - pv.x, pi.y - pv.y, 0, 0);
+                    if (e1 > ex) ex = e1;
+                    int oe0 = rawOuterEdge[src];
+                    outerH[i] = H[oe0];
+                    outerSeg[i] = Seg[oe0];
                 }
-                cen /= rn;
-                var mid = Loc(k.Point(w)) * 0.5;
+
+                double invEx = Pow2OrZero(-ex);
+                var lr = sp.Loc;
+                double cenX = 0, cenY = 0;
+                for (int i = 0; i < rn; ++i) {
+                    double dx = pts[i].x - pv.x, dy = pts[i].y - pv.y;
+                    double lx, ly;
+                    if (invEx != 0.0) { lx = dx * invEx; ly = dy * invEx; }
+                    else { lx = ExactPoint3.ScaleB(dx, -ex); ly = ExactPoint3.ScaleB(dy, -ex); }
+                    lr[i] = new Vector2d(lx, ly);
+                    cenX += lx; cenY += ly;
+                }
+
+                var cen = new Vector2d(cenX / rn, cenY / rn);
+                var pw = k.Point(w);
+                var mid = new Vector2d(
+                    (invEx != 0.0 ? (pw.x - pv.x) * invEx : ExactPoint3.ScaleB(pw.x - pv.x, -ex)) * 0.5,
+                    (invEx != 0.0 ? (pw.y - pv.y) * invEx : ExactPoint3.ScaleB(pw.y - pv.y, -ex)) * 0.5);
                 cands.Clear();
                 cands.Add(cen); cands.Add(mid);
-                double sa = 0; Vector2d sc = Vector2d.Zero;
-                foreach (int t in cav) {
-                    var A = Loc(k.Point(k.V[3 * t])); var B = Loc(k.Point(k.V[3 * t + 1])); var C = Loc(k.Point(k.V[3 * t + 2]));
-                    if (!TryLocalCircumcentreOffset(B.x - A.x, B.y - A.y, C.x - A.x, C.y - A.y, out double cx, out double cy)) continue;
-                    double ar = Math.Abs((B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x));
-                    sa += ar; sc += (A + new Vector2d(cx, cy)) * ar;
+
+                // Cavity ODT point in exact canonical Star(v) + Star(w) triangle order.
+                double sa = 0, scX = 0, scY = 0;
+                void AccumOdtTri(int t)
+                {
+                    var pA = k.Point(V[3 * t]); var pB = k.Point(V[3 * t + 1]); var pC = k.Point(V[3 * t + 2]);
+                    double ax, ay, bx, by, cx0, cy0;
+                    if (invEx != 0.0) {
+                        ax = (pA.x - pv.x) * invEx; ay = (pA.y - pv.y) * invEx;
+                        bx = (pB.x - pv.x) * invEx; by = (pB.y - pv.y) * invEx;
+                        cx0 = (pC.x - pv.x) * invEx; cy0 = (pC.y - pv.y) * invEx;
+                    } else {
+                        ax = ExactPoint3.ScaleB(pA.x - pv.x, -ex); ay = ExactPoint3.ScaleB(pA.y - pv.y, -ex);
+                        bx = ExactPoint3.ScaleB(pB.x - pv.x, -ex); by = ExactPoint3.ScaleB(pB.y - pv.y, -ex);
+                        cx0 = ExactPoint3.ScaleB(pC.x - pv.x, -ex); cy0 = ExactPoint3.ScaleB(pC.y - pv.y, -ex);
+                    }
+                    double qx = bx - ax, qy = by - ay, rx = cx0 - ax, ry = cy0 - ay;
+                    if (!TryLocalCircumcentreOffset(qx, qy, rx, ry, out double ccx, out double ccy)) return;
+                    double ar = Math.Abs(qx * ry - qy * rx);
+                    sa += ar;
+                    scX += (ax + ccx) * ar;
+                    scY += (ay + ccy) * ar;
                 }
-                // O(1) area pigeonhole reject: rn replacement triangles cannot all stay within regionMaxArea if the cavity's area exceeds rn * regionMaxArea
+                for (int i = 0; i < vDeg; ++i) {
+                    int idx = vStartIdx + i;
+                    if (idx >= vDeg) idx -= vDeg;
+                    AccumOdtTri(vTris[idx]);
+                }
+                for (int i = 0; i < wDeg; ++i) {
+                    int idx = wStartIdx + i;
+                    if (idx >= wDeg) idx -= wDeg;
+                    AccumOdtTri(wTris[idx]);
+                }
+                // O(1) area pigeonhole reject: rn replacement triangles cannot all stay within regionMaxArea if the cavity's area exceeds rn * regionMaxArea.
+                // Applied verbatim on sa after the canonical ODT loop so the reject matches master bit-for-bit on every input (including obtuse slivers).
                 if (regionMaxArea != null && sa > 0) {
-                    double scaledArea = ExactPoint3.ScaleB(regionMaxArea.Value, -2 * ex);
+                    double scaledArea = ScaleBFast(regionMaxArea.Value, -2 * ex);
                     if (scaledArea > 0 && !double.IsInfinity(scaledArea) && sa > 2.0 * rn * scaledArea * 1.01) return false;
                 }
-                if (sa > 0) { var odt = sc / sa; cands.Add(odt); cands.Add((odt + cen) * 0.5); }
+                if (sa > 0) { var odt = new Vector2d(scX / sa, scY / sa); cands.Add(odt); cands.Add((odt + cen) * 0.5); }
                 cands.Add((cen + mid) * 0.5);
 
                 // 1. Evaluate the 5 fixed candidates on the fast pure-fan path (best smallest fan angle wins, ties to earlier)
+                double fwdEx = Pow2OrZero(ex);
                 double bestS2 = -1;
                 Vector2d pocketCand = default; bool hasPocketCand = false;
                 bool sawAngleOrOrient = false, sawAreaOrBound = false;
                 for (int ci = 0; ci < cands.Count; ++ci) {
-                    var q = new Vector2d(pv.x + ExactPoint3.ScaleB(cands[ci].x, ex), pv.y + ExactPoint3.ScaleB(cands[ci].y, ex));
+                    var c = cands[ci];
+                    var q = fwdEx != 0.0
+                        ? new Vector2d(pv.x + c.x * fwdEx, pv.y + c.y * fwdEx)
+                        : new Vector2d(pv.x + ExactPoint3.ScaleB(c.x, ex), pv.y + ExactPoint3.ScaleB(c.y, ex));
                     int fr = EvalSiftFan(sp, rn, q, regionMaxArea, out double ms);
                     if (fr == 1) { if (ms > bestS2) { bestS2 = ms; best = q; } }
                     else if (fr == 2) { if (!hasPocketCand) { pocketCand = q; hasPocketCand = true; } }
@@ -2367,12 +2505,12 @@ namespace g3
                 // 2. If all 5 failed on angle or orientation (and none hit area/maxAngle/boundary), run a 5-step worst-triangle push in the 2^-ex frame
                 if (bestS2 < 0 && sawAngleOrOrient && !sawAreaOrBound && rn >= 4 && (options.MinAngle <= 0 || rn * options.MinAngle < 360.0)) {
                     const double halfSqrt3 = 0.8660254037844386;
-                    var lr = sp.Loc;
                     double ScoreWorst(Vector2d p, out int worstIdx)
                     {
                         double ms = double.MaxValue; worstIdx = 0;
                         for (int i = 0; i < rn; ++i) {
-                            var A = lr[i]; var C = lr[(i + 1) % rn];
+                            int nextI = i + 1 < rn ? i + 1 : 0;
+                            var A = lr[i]; var C = lr[nextI];
                             double cr = (C.x - A.x) * (p.y - A.y) - (C.y - A.y) * (p.x - A.x);
                             double s2 = cr <= 0 ? cr - 1.0 : TriMinSin2(A, C, p);
                             if (s2 < ms) { ms = s2; worstIdx = i; }
@@ -2384,7 +2522,8 @@ namespace g3
                     if (sMid > curS) { curS = sMid; cur = cands[1]; wi = wMid; }
                     double alpha = 0.25;
                     for (int iter = 0; iter < 5; ++iter) {
-                        var A = lr[wi]; var C = lr[(wi + 1) % rn];
+                        int nextWi = wi + 1 < rn ? wi + 1 : 0;
+                        var A = lr[wi]; var C = lr[nextWi];
                         double ex2 = C.x - A.x, ey2 = C.y - A.y;
                         double tx = 0.5 * (A.x + C.x) - halfSqrt3 * ey2;
                         double ty = 0.5 * (A.y + C.y) + halfSqrt3 * ex2;
@@ -2394,7 +2533,9 @@ namespace g3
                         else alpha *= 0.5;
                     }
                     if (curS > 0 && (options.MinAngle <= 0 || curS >= sin2Min * 0.99)) {
-                        var pushed = new Vector2d(pv.x + ExactPoint3.ScaleB(cur.x, ex), pv.y + ExactPoint3.ScaleB(cur.y, ex));
+                        var pushed = fwdEx != 0.0
+                            ? new Vector2d(pv.x + cur.x * fwdEx, pv.y + cur.y * fwdEx)
+                            : new Vector2d(pv.x + ExactPoint3.ScaleB(cur.x, ex), pv.y + ExactPoint3.ScaleB(cur.y, ex));
                         int fr = EvalSiftFan(sp, rn, pushed, regionMaxArea, out double ms);
                         if (fr == 1) { bestS2 = ms; best = pushed; winKind = 1; }
                         else if (fr == 2) { pocketCand = pushed; hasPocketCand = true; }
@@ -2428,6 +2569,7 @@ namespace g3
                 return TriMinSin2(v0 == v ? pos : k.Point(v0), v1 == v ? pos : k.Point(v1), v2 == v ? pos : k.Point(v2));
             }
 
+            [MethodImpl(JitHints.Optimize)]
             bool CanMoveSteiner(int v, Vector2d oldPos, Vector2d cand, List<int> star, int oldBelow, double minRequiredSin2, out double candMinSin2)
             {
                 candMinSin2 = 0;
@@ -2593,35 +2735,104 @@ namespace g3
                 return d3x * d3x + d3y * d3y <= f2;
             }
 
-            static double TriMinSin2(Vector2d a, Vector2d b, Vector2d c)
+            /// <summary>
+            /// Exact 2^n as a normal double when n is in [-1022, 1023], or 0.0 when out of normal range.
+            /// In IEEE-754 double precision, multiplying any double x by a normal power of two 2^n is bit-identical
+            /// to <see cref="ExactPoint3.ScaleB(double, int)"/> (exact exponent shift when normal, single round-to-nearest-even
+            /// when subnormal, and sign/NaN/Inf preservation).
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static double Pow2OrZero(int n) => (uint)(n + 1022) <= 2045u
+                ? BitConverter.Int64BitsToDouble((long)(n + 1023) << 52)
+                : 0.0;
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static double ScaleBFast(double x, int n)
             {
-                double qx = b.x - a.x, qy = b.y - a.y, rx = c.x - a.x, ry = c.y - a.y;
-                if (qx == 0 && qy == 0 && rx == 0 && ry == 0) return 0;
-                int ex = ScaleOf(qx, qy, rx, ry);
-                var q0 = new Vector2d(ExactPoint3.ScaleB(qx, -ex), ExactPoint3.ScaleB(qy, -ex));
-                var r0 = new Vector2d(ExactPoint3.ScaleB(rx, -ex), ExactPoint3.ScaleB(ry, -ex));
-                double area2 = 2.0 * LocalArea(q0, r0);
-                if (!(area2 > 0)) return 0;
-                double best = double.MaxValue;
-                for (int j = 0; j < 3; ++j) {
-                    var p = Corner(j, q0, r0); var q = Corner(j + 1, q0, r0); var r = Corner(j + 2, q0, r0);
-                    double l1 = (q - p).LengthSquared, l2 = (r - p).LengthSquared;
-                    double s2 = area2 * area2 / (l1 * l2);
-                    if (s2 < best) best = s2;
-                }
-                return best;
+                double s = Pow2OrZero(n);
+                return s != 0.0 ? x * s : ExactPoint3.ScaleB(x, n);
             }
 
+            [MethodImpl(JitHints.Optimize)]
+            static double TriMinSin2(Vector2d a, Vector2d b, Vector2d c) => TriMinSin2Local(a, b, c, out _, out _);
+
+            /// <summary>
+            /// Computes the triangle's minimum corner sin^2 while returning the scaling exponent <paramref name="ex"/> and
+            /// scaled signed area <paramref name="localArea"/> so callers checking area on the same vertex order
+            /// (<see cref="ExceedsScaledAreaFromLocal"/>) do not re-scale or re-compute the cross product.
+            /// </summary>
+            [MethodImpl(JitHints.Optimize)]
+            internal static double TriMinSin2Local(Vector2d a, Vector2d b, Vector2d c, out int ex, out double localArea)
+            {
+                double qx = b.x - a.x, qy = b.y - a.y, rx = c.x - a.x, ry = c.y - a.y;
+                if (qx == 0 && qy == 0 && rx == 0 && ry == 0) { ex = 0; localArea = 0; return 0; }
+                ex = ScaleOf(qx, qy, rx, ry);
+                double inv = Pow2OrZero(-ex);
+                double q0x, q0y, r0x, r0y;
+                if (inv != 0.0) {
+                    q0x = qx * inv; q0y = qy * inv;
+                    r0x = rx * inv; r0y = ry * inv;
+                } else {
+                    q0x = ExactPoint3.ScaleB(qx, -ex); q0y = ExactPoint3.ScaleB(qy, -ex);
+                    r0x = ExactPoint3.ScaleB(rx, -ex); r0y = ExactPoint3.ScaleB(ry, -ex);
+                }
+                localArea = 0.5 * (q0x * r0y - q0y * r0x);
+                double area2 = 2.0 * localArea;
+                if (!(area2 > 0)) return 0;
+                double dx = r0x - q0x, dy = r0y - q0y;
+                double lq = q0x * q0x + q0y * q0y;
+                double lr = r0x * r0x + r0y * r0y;
+                double ld = dx * dx + dy * dy;
+                // Because C / x is monotone non-increasing in x > 0 in IEEE-754, min_j(area2^2 / prod_j) == area2^2 / max_j(prod_j) bit-for-bit.
+                double p0 = lq * lr;
+                double p1 = ld * lq;
+                double p2 = lr * ld;
+                double maxProd = p0 >= p1 ? (p0 >= p2 ? p0 : p2) : (p1 >= p2 ? p1 : p2);
+                return area2 * area2 / maxProd;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool ExceedsScaledAreaFromLocal(double localArea, int ex, double maxArea)
+            {
+                if (double.IsPositiveInfinity(maxArea)) return false;
+                double scaledBound = ScaleBFast(maxArea, -2 * ex);
+                if (double.IsPositiveInfinity(scaledBound)) return false;
+                return localArea > scaledBound * (1.0 - 1.0 / (1L << 40));
+            }
+
+            /// <summary>
+            /// Fast-path equivalent of <c>a2sq / maxProd &lt; sin2Min</c> on the <see cref="EvalSiftFan"/> scaled-triangle
+            /// domain (<c>a2sq &gt;= 0</c>, <c>0 &lt; maxProd &lt;= 256</c>, <c>0 &lt;= sin2Min &lt; 1</c>), avoiding
+            /// floating-point division whenever <paramref name="a2sq"/> lies below <c>rhs * (1 - 1e-13)</c> or above
+            /// <c>rhs = sin2Min * maxProd</c> (guarded by <c>rhs &gt;= 1e-290</c> so the guard band cannot collapse in
+            /// subnormal range). For any normal <c>a2sq &gt; rhs</c>, <c>a2sq &gt;= rhs + ulp(rhs) &gt; sin2Min * maxProd</c>
+            /// in IEEE-754 round-to-nearest-even, so <c>fl(a2sq / maxProd) &gt;= sin2Min</c> and the inequality is strictly false.
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool FanAngleBelowMin(double a2sq, double maxProd, double sin2Min)
+            {
+                Debug.Assert(a2sq >= 0 && maxProd > 0 && maxProd <= 256.0 && sin2Min >= 0 && sin2Min < 1.0);
+                double rhs = sin2Min * maxProd;
+                if (rhs >= 1e-290) {
+                    if (a2sq < rhs * (1.0 - 1e-13)) return true;
+                    if (a2sq <= rhs) return a2sq / maxProd < sin2Min;
+                    return false;
+                }
+                return a2sq / maxProd < sin2Min;
+            }
+
+            [MethodImpl(JitHints.Optimize)]
             static bool ExceedsScaledArea(Vector2d a, Vector2d b, Vector2d c, double maxArea)
             {
                 if (double.IsPositiveInfinity(maxArea)) return false;
                 double qx = b.x - a.x, qy = b.y - a.y, rx = c.x - a.x, ry = c.y - a.y;
                 if (qx == 0 && qy == 0 && rx == 0 && ry == 0) return false;
                 int ex = ScaleOf(qx, qy, rx, ry);
-                qx = ExactPoint3.ScaleB(qx, -ex); qy = ExactPoint3.ScaleB(qy, -ex);
-                rx = ExactPoint3.ScaleB(rx, -ex); ry = ExactPoint3.ScaleB(ry, -ex);
+                double inv = Pow2OrZero(-ex);
+                if (inv != 0.0) { qx *= inv; qy *= inv; rx *= inv; ry *= inv; }
+                else { qx = ExactPoint3.ScaleB(qx, -ex); qy = ExactPoint3.ScaleB(qy, -ex); rx = ExactPoint3.ScaleB(rx, -ex); ry = ExactPoint3.ScaleB(ry, -ex); }
                 double localArea = 0.5 * (qx * ry - qy * rx);
-                double scaledBound = ExactPoint3.ScaleB(maxArea, -2 * ex);
+                double scaledBound = ScaleBFast(maxArea, -2 * ex);
                 if (double.IsPositiveInfinity(scaledBound)) return false;
                 return localArea > scaledBound * (1.0 - 1.0 / (1L << 40));
             }
@@ -2631,8 +2842,8 @@ namespace g3
                 double q1x = b1.x - a1.x, q1y = b1.y - a1.y, r1x = c1.x - a1.x, r1y = c1.y - a1.y;
                 double q2x = b2.x - a2.x, q2y = b2.y - a2.y, r2x = c2.x - a2.x, r2y = c2.y - a2.y;
                 int ex = Math.Max(ScaleOf(q1x, q1y, r1x, r1y), ScaleOf(q2x, q2y, r2x, r2y));
-                double s1 = ExactPoint3.ScaleB(q1x, -ex) * ExactPoint3.ScaleB(r1y, -ex) - ExactPoint3.ScaleB(q1y, -ex) * ExactPoint3.ScaleB(r1x, -ex);
-                double s2 = ExactPoint3.ScaleB(q2x, -ex) * ExactPoint3.ScaleB(r2y, -ex) - ExactPoint3.ScaleB(q2y, -ex) * ExactPoint3.ScaleB(r2x, -ex);
+                double s1 = ScaleBFast(q1x, -ex) * ScaleBFast(r1y, -ex) - ScaleBFast(q1y, -ex) * ScaleBFast(r1x, -ex);
+                double s2 = ScaleBFast(q2x, -ex) * ScaleBFast(r2y, -ex) - ScaleBFast(q2y, -ex) * ScaleBFast(r2x, -ex);
                 return s1.CompareTo(s2);
             }
 
@@ -2642,13 +2853,14 @@ namespace g3
                 double qx = b.x - a.x, qy = b.y - a.y, rx = c.x - a.x, ry = c.y - a.y;
                 if (qx == 0 && qy == 0 && rx == 0 && ry == 0) return false;
                 int ex = ScaleOf(qx, qy, rx, ry);
-                qx = ExactPoint3.ScaleB(qx, -ex); qy = ExactPoint3.ScaleB(qy, -ex);
-                rx = ExactPoint3.ScaleB(rx, -ex); ry = ExactPoint3.ScaleB(ry, -ex);
+                double inv = Pow2OrZero(-ex);
+                if (inv != 0.0) { qx *= inv; qy *= inv; rx *= inv; ry *= inv; }
+                else { qx = ExactPoint3.ScaleB(qx, -ex); qy = ExactPoint3.ScaleB(qy, -ex); rx = ExactPoint3.ScaleB(rx, -ex); ry = ExactPoint3.ScaleB(ry, -ex); }
                 double l0 = (rx - qx) * (rx - qx) + (ry - qy) * (ry - qy);
                 double l1 = rx * rx + ry * ry;
                 double l2 = qx * qx + qy * qy;
                 double localLong2 = Math.Max(l0, Math.Max(l1, l2));
-                double sh = ExactPoint3.ScaleB(h, -ex);
+                double sh = ScaleBFast(h, -ex);
                 if (double.IsPositiveInfinity(sh)) return false;
                 double hBound = sh * sh * (1.0 - 1.0 / (1L << 40));
                 return localLong2 > hBound;
@@ -2659,28 +2871,31 @@ namespace g3
                 double q1x = b1.x - a1.x, q1y = b1.y - a1.y, r1x = c1.x - a1.x, r1y = c1.y - a1.y;
                 double q2x = b2.x - a2.x, q2y = b2.y - a2.y, r2x = c2.x - a2.x, r2y = c2.y - a2.y;
                 int ex = Math.Max(ScaleOf(q1x, q1y, r1x, r1y), ScaleOf(q2x, q2y, r2x, r2y));
-                double sq1x = ExactPoint3.ScaleB(q1x, -ex), sq1y = ExactPoint3.ScaleB(q1y, -ex), sr1x = ExactPoint3.ScaleB(r1x, -ex), sr1y = ExactPoint3.ScaleB(r1y, -ex);
-                double sq2x = ExactPoint3.ScaleB(q2x, -ex), sq2y = ExactPoint3.ScaleB(q2y, -ex), sr2x = ExactPoint3.ScaleB(r2x, -ex), sr2y = ExactPoint3.ScaleB(r2y, -ex);
+                double sq1x = ScaleBFast(q1x, -ex), sq1y = ScaleBFast(q1y, -ex), sr1x = ScaleBFast(r1x, -ex), sr1y = ScaleBFast(r1y, -ex);
+                double sq2x = ScaleBFast(q2x, -ex), sq2y = ScaleBFast(q2y, -ex), sr2x = ScaleBFast(r2x, -ex), sr2y = ScaleBFast(r2y, -ex);
                 double m1 = Math.Max((sr1x - sq1x) * (sr1x - sq1x) + (sr1y - sq1y) * (sr1y - sq1y), Math.Max(sr1x * sr1x + sr1y * sr1y, sq1x * sq1x + sq1y * sq1y));
                 double m2 = Math.Max((sr2x - sq2x) * (sr2x - sq2x) + (sr2y - sq2y) * (sr2y - sq2y), Math.Max(sr2x * sr2x + sr2y * sr2y, sq2x * sq2x + sq2y * sq2y));
                 return m1.CompareTo(m2);
             }
 
+            [MethodImpl(JitHints.Optimize)]
             static bool TryLocalCircumcentreOffset(double qx, double qy, double rx, double ry, out double ccDx, out double ccDy)
             {
                 ccDx = 0; ccDy = 0;
                 if (qx == 0 && qy == 0 && rx == 0 && ry == 0) return false;
                 int ex = ScaleOf(qx, qy, rx, ry);
-                qx = ExactPoint3.ScaleB(qx, -ex); qy = ExactPoint3.ScaleB(qy, -ex);
-                rx = ExactPoint3.ScaleB(rx, -ex); ry = ExactPoint3.ScaleB(ry, -ex);
+                double inv = Pow2OrZero(-ex);
+                if (inv != 0.0) { qx *= inv; qy *= inv; rx *= inv; ry *= inv; }
+                else { qx = ExactPoint3.ScaleB(qx, -ex); qy = ExactPoint3.ScaleB(qy, -ex); rx = ExactPoint3.ScaleB(rx, -ex); ry = ExactPoint3.ScaleB(ry, -ex); }
                 double det = 2.0 * (qx * ry - qy * rx);
                 if (Math.Abs(det) < 1e-12) return false;
                 double q2 = qx * qx + qy * qy, r2 = rx * rx + ry * ry;
                 double cx = (ry * q2 - qy * r2) / det;
                 double cy = (qx * r2 - rx * q2) / det;
                 if (cx * cx + cy * cy > 16.0) return false;
-                ccDx = ExactPoint3.ScaleB(cx, ex);
-                ccDy = ExactPoint3.ScaleB(cy, ex);
+                double fwd = Pow2OrZero(ex);
+                if (fwd != 0.0) { ccDx = cx * fwd; ccDy = cy * fwd; }
+                else { ccDx = ExactPoint3.ScaleB(cx, ex); ccDy = ExactPoint3.ScaleB(cy, ex); }
                 return !double.IsNaN(ccDx) && !double.IsInfinity(ccDx) && !double.IsNaN(ccDy) && !double.IsInfinity(ccDy);
             }
 
@@ -3090,6 +3305,7 @@ namespace g3
             // ------------------------------------------------------------ bad triangles
 
             /// <summary> floor(log2 |x|) for finite x != 0, from the bits </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static int Exponent(double x)
             {
                 long bits = BitConverter.DoubleToInt64Bits(Math.Abs(x));
@@ -3100,13 +3316,19 @@ namespace g3
             }
 
             /// <summary> the exponent that brings the largest of the values to [1, 2), 0 if all are zero </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static int ScaleOf(double a, double b, double c, double d)
             {
                 double m = Math.Max(Math.Max(Math.Abs(a), Math.Abs(b)), Math.Max(Math.Abs(c), Math.Abs(d)));
                 return m > 0 ? Exponent(m) : 0;
             }
 
-            static Vector2d ScaleB(Vector2d v, int n) => new Vector2d(ExactPoint3.ScaleB(v.x, n), ExactPoint3.ScaleB(v.y, n));
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            static Vector2d ScaleB(Vector2d v, int n)
+            {
+                double s = Pow2OrZero(n);
+                return s != 0.0 ? new Vector2d(v.x * s, v.y * s) : new Vector2d(ExactPoint3.ScaleB(v.x, n), ExactPoint3.ScaleB(v.y, n));
+            }
 
             /// <summary>
             /// The triangle's edges from its first vertex, scaled by a power of two to unit size: the products of the angle and

@@ -757,6 +757,8 @@ namespace g3
         internal long TracedMismatches;
         /// <summary> tests (VerifyTracedOpenWinding): per differing threshold, the direct value's distance to the nearest half-integer </summary>
         internal List<double> TracedMismatchMargins;
+        /// <summary> #2409 (lever 3, tests): number of patch_winding evaluations executed in classify </summary>
+        internal long PatchWindingEvaluated;
         // for tests: triangles per batch of the arrangement's candidate pair search
         internal long CandidateBatchSize = 1 << 24;
         // for tests: no floating-point filters in the arrangement
@@ -1063,6 +1065,7 @@ namespace g3
             PerPatchMismatches = 0;
             tracedCount = tracedDirect = tracedCarried = tracedExactCentroids = tracedCrossSteps = tracedCrossFallbacks = tracedCrossCandidates = tracedClusters = 0;
             TracedStatus1RaySkipped = 0;
+            PatchWindingEvaluated = 0;
             coplanarTests = tracedExactSides = 0;
             planeLimbs = null;
             TracedMismatches = 0;
@@ -2286,7 +2289,10 @@ namespace g3
             int nm = arr.Meshes.Count;
             var closedBoxes = new List<AxisAlignedBox3d>();
             var openMeshes = new List<int>();
+            bool hasClosedMesh = false;
             for (int m = 0; m < nm; ++m) {
+                if (ExactWinding[m])
+                    hasClosedMesh = true;
                 closedBoxes.Add(ExactWinding[m] ? input_bounds(m) : AxisAlignedBox3d.Empty);
                 // (a sheet has no winding number of its own: its entry is the label of a cell, label_sheets)
                 if (ExactWinding[m] == false && (sheetRole == null || sheetRole[m] == false))
@@ -2332,7 +2338,7 @@ namespace g3
                 if (built[k] != null)
                     windingTrees[openMeshes[k]] = built[k];
             steps.LapMicroseconds("classification.prep");
-            var closedTree = new TriangleBoxTree(closedBoxes);
+            var closedTree = hasClosedMesh ? new TriangleBoxTree(closedBoxes) : null;
             var patchWinding = new int[n][];
             var firsts = new List<int>();
             for (int i = 0; i < n; ++i) {
@@ -2351,17 +2357,24 @@ namespace g3
             var noOpen = new List<int>();
             // (Cancellation: the loops skip their work, and classify returns before the winding numbers are read; Compute
             // then stops)
-            if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
-                && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
-                UsedCellGraph = true;
-                classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
-            } else {
-                gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
-                    if (Cancellation.IsCancellationRequested)
-                        return;
-                    int i = firsts[k];
-                    patchWinding[find_const(parent, i)] = patch_winding(i, stack[i], closedTree, noOpen, candidates);
-                });
+            // (#2409 lever 3: when no mesh uses exact closed winding, patch_winding filters out every candidate and
+            // returns an empty array, while patchWinding[root] is already initialized to noWinding above.)
+            if (hasClosedMesh) {
+                if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
+                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
+                    UsedCellGraph = true;
+                    classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
+                    PatchWindingEvaluated = CellGraphAnchorRays;
+                } else {
+                    gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
+                        if (Cancellation.IsCancellationRequested)
+                            return;
+                        int i = firsts[k];
+                        patchWinding[find_const(parent, i)] = patch_winding(i, stack[i], closedTree, noOpen, candidates);
+                    });
+                    if (Cancellation.IsCancellationRequested == false)
+                        PatchWindingEvaluated = firsts.Count;
+                }
             }
             steps.LapMicroseconds("classification.winding");
             if (Cancellation.IsCancellationRequested)

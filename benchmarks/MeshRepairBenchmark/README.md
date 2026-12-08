@@ -1927,3 +1927,35 @@ At 12 to 108 triangles a check that is decided in the first round (5 to 17 ms) l
 the pilot's B01 -3 %); the full-sample checks lose at most 3 % (noise). Between 300 and 2000 triangles the sign of the first-round rows flips with the noise (about ±10 %),
 which is why the constant is 1000. Not measured here: the corpus split (Thingi10K, ABC, Objaverse) of the pilot, which needs a runner; the result does not depend on it
 (bit-identical), only the speed does.
+
+## Certified empty-rest solid-angle cover (`#2142` lever 2a, `VolumeEmptyRestCertificate`)
+
+`MeshRepairMetrics.sample_region` builds an outward-rounded solid-angle empty-rest certificate (`docs/design/VOLUME_EMPTY_REST_CERTIFICATE.md`): winding-closed components keep their exact triangle AABB (`r = 0`), open components get outward-rounded solid-angle halos (tightened by Stokes boundary-cap cones when smaller than surface area) verified in `ExactInterval` to keep `|w(p)| <= 0.40 < 0.50` outside the cover, and sparse scenes above `MaxSampledComponents` (64) sample the cover directly via `O(log C)` CDF sampling with exact `restWeight = 0`. Large triangle soups (> 1,024 open components) bail out before area/halo/overlap work to avoid quadratic cost.
+
+Command (Windows 11, .NET 10.0 Release, JIT-warmed best-of-3, before = `master` `a87986c5e`, after = `#2425`):
+
+    dotnet run -c Release --project benchmarks/MeshRepairBenchmark -- --empty-rest-bench --reps 3
+
+| case | metric | before (`a87986c5e`) | after lever 2a | speedup | verdict / IoU (4σ interval) |
+|---|---|---:|---:|---:|---|
+| `PlateScene(17)` (68 input comps) | whole repair | 551.6 ms (vol 464 ms) | 605.8 ms (vol 276 ms) | 0.91× (vol 1.68×) | `refused` -> `refused` |
+| `PlateScene(17)` | full repair | 3,703.7 ms | 2,873.1 ms | 1.29× | `ok` (`Solidify`, 21 clusters, IoU `0.9876 -> 0.9826`) |
+| `PlateScene(17)` | `VolumeIoUAtLeast` self | 377.3 ms (103,125 smp) | 73.1 ms (25,000 smp) | 5.16× | `True`, `1.0000` (`[0.0088, 1] -> [0.9943, 1]`) |
+| `PlateScene(17)` | `VolumeIoUAtLeast` blob | 26.0 ms (6,250 smp) | 7.3 ms (3,125 smp) | 3.56× | `False`, `0.0173 -> 0.0106` (`[0.0053, 0.0208]`) |
+| `PlateScene(18)` (72 input comps) | whole repair | 431.8 ms (vol 385 ms) | 119.5 ms (vol 78 ms) | 3.61× (vol 4.94×) | `refused` -> `refused` |
+| `PlateScene(18)` | full repair | 3,306.6 ms | 2,736.9 ms | 1.21× | `refused` (`stop=WorkCap`) |
+| `PlateScene(18)` | `VolumeIoUAtLeast` self | 423.7 ms (103,125 smp) | 85.9 ms (25,000 smp) | 4.93× | `True`, `1.0000` (`[0.0079, 1] -> [0.9942, 1]`) |
+| `PlateScene(18)` | `VolumeIoUAtLeast` blob | 41.2 ms (6,250 smp) | 9.0 ms (3,125 smp) | 4.58× | `False`, `0.0051 -> 0.0061` (`[0.0025, 0.0147]`) |
+| `PlateScene(20)` (80 input comps) | whole repair | 494.3 ms (vol 445 ms) | 132.3 ms (vol 92 ms) | 3.74× (vol 4.84×) | `refused` -> `refused` |
+| `PlateScene(20)` | full repair | 1,987.9 ms | 1,249.8 ms | 1.59× | `refused` (`stop=DegenerateInScene`) |
+| `PlateScene(20)` | `VolumeIoUAtLeast` self | 1,144.1 ms (103,125 smp) | 69.4 ms (25,000 smp) | 16.49× | `True`, `1.0000` (`[0.0064, 1] -> [0.9942, 1]`) |
+| `PlateScene(20)` | `VolumeIoUAtLeast` blob | 31.3 ms (6,250 smp) | 7.4 ms (3,125 smp) | 4.23× | `False`, `0.0105 -> 0.0080` (`[0.0037, 0.0173]`) |
+| `PlateScene(32)` (128 input comps) | whole repair | 701.0 ms (vol 694 ms) | 161.0 ms (vol 102 ms) | 4.35× (vol 6.80×) | `refused` -> `refused` |
+| `PlateScene(32)` | full repair | 1,983.3 ms | 1,283.8 ms | 1.54× | `refused` (`stop=DegenerateInScene`) |
+| `PlateScene(32)` | `VolumeIoUAtLeast` self | 594.1 ms (103,125 smp) | 97.7 ms (25,000 smp) | 6.08× | `True`, `1.0000` (`[0.0025, 1] -> [0.9943, 1]`) |
+| `PlateScene(32)` | `VolumeIoUAtLeast` blob | 63.1 ms (9,375 smp) | 10.8 ms (3,125 smp) | 5.84× | `False`, `0.0089 -> 0.0099` (`[0.0049, 0.0199]`) |
+| `CubeGrid100_half` (dense) | `VolumeIoUAtLeast` | 8.8 ms (3,125 smp, u=1446) | 9.0 ms (3,125 smp, u=3125) | 0.98× | `False`, `0.4965` `[0.4443, 0.5489]` -> `0.4870` `[0.4514, 0.5228]` |
+| `DenseSphere_closed` (dense) | `VolumeIoUAtLeast` | 5.4 ms (3,125 smp, u=1511) | 5.8 ms (3,125 smp, u=1681) | 0.93× | `False`, `0.9146` `[0.8813, 0.9392]` -> `0.9280` `[0.8986, 0.9494]` |
+| `DenseSphere_open` (dense) | `VolumeIoUAtLeast` | 5.4 ms (3,125 smp, u=1511) | 6.1 ms (3,125 smp, u=1681) | 0.89× | `False`, `0.9146` `[0.8813, 0.9392]` -> `0.9280` `[0.8986, 0.9494]` |
+| `Soup20k` (20k disjoint tris) | `sample_region` | 2.1 ms | 5.7 ms | — | `WholeBox=True` (bails out at `MaxCertifiedOpenComponents = 1024`) |
+| `Soup20k` (20k disjoint tris) | `VolumeIoU` | 344.7 ms | 330.7 ms | 1.04× | `0.0000` (identical) |
