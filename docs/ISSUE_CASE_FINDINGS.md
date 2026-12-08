@@ -433,7 +433,8 @@ test, and while listed the test checks the specific wrong outcome).
   passes: up to 25 with 64 self-intersecting pairs at pass 9, 1 at pass 18, none at 20. Pass-by-pass table in #2404.
 - Cause: resolution. The target equals the radius, the 0.039 crease edges are below the collapse length, so the rim is decimated from 16 to 7-8
   vertices; the wall triangles at its chords tilt against the cap. Edge operations and single smoothing moves make and remove the folds.
-- Fix ideas: a case at a target the rim can hold (0.05: clean from pass 17 on); opt-in sizing on feature curves. Open (#2404).
+- At a target the rim can hold (0.05: clean from pass 17 on) the strict check holds: `RemesherIssueCasesTests.ThinCylinder_AtATargetItsRimHolds_NoInvertedTriangles`;
+  the guide names the resolution limit. Open idea: opt-in sizing on feature curves (#2404).
 
 ### S3 (open, decided: kept): without feature constraints the Remesher cuts the creases of a coarse part
 
