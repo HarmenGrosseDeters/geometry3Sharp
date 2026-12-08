@@ -1684,6 +1684,11 @@ self-intersection check (the verdict, computed apart from the repair), the exact
 last round (clean, defects left, largest drift in the input's units and over its diagonal, converted from the repair's working frame; triangles removed), and the milliseconds of the
 whole repair and of its phases. The rounding has no clock of its own there: the exact resolve's time on less off bounds it. `summary`
 prints the verdicts per mode, the rounding's results, the times and the models by their pair of verdicts.
+`--rounding N@OFFSET` (the same in the input) takes N models from position OFFSET of that order: the shards `1500@0`,
+`1500@1500`, `1500@3000` are the whole sample without overlap. The run prints every rounding row into the job log as one line
+`row| <json>`, and `summary` reads such lines from saved job logs (`gh api repos/<owner>/<repo>/actions/jobs/<id>/logs > shard.log`), so
+`python3 data/certify_thingi.py summary shard0.log shard1.log shard2.log` is the summary of all shards, also where the artifact cannot be
+downloaded.
 
 The reusable entry point is `CertifyThingi.CertifyRow(a, b, op, split, noCheck, clauses)`: two meshes and an operation in, one
 verdict row out (the meshes are not changed, nothing is written). The row, one JSON object per operation (the command adds `kind`,

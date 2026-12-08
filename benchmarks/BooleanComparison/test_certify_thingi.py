@@ -352,3 +352,83 @@ class RoundingComparison(unittest.TestCase):
         self.assertIn("SafeRounding off and on", text)
         self.assertIn("| class | operations | certified", text)
         self.assertIn("| self | 1 | 1 |", text)
+
+
+class RoundingShardsAndLogRows(unittest.TestCase):
+    """--rounding N@OFFSET (shards of one sample) and the rows in the job log ("row| <json>"), read back by summary"""
+
+    def cases(self, spec):
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "cases.jsonl")
+        with contextlib.redirect_stdout(io.StringIO()):
+            ct.plan(out, 0, 0, 0, 1 << 40, None, None, *ct.rounding_slice(spec))
+        return [c["case"] for c in ct.load_cases(out)]
+
+    def test_the_slice_syntax(self):
+        self.assertEqual(ct.rounding_slice("300"), (300, 0))
+        self.assertEqual(ct.rounding_slice("1500@3000"), (1500, 3000))
+        self.assertEqual(ct.rounding_slice(0), (0, 0))
+        for bad in ("-1", "5@-2", "x", "5@y"):
+            with self.assertRaises(ValueError):
+                ct.rounding_slice(bad)
+
+    def test_shards_are_the_whole_sample_in_order_without_overlap(self):
+        whole = self.cases("90")
+        self.assertEqual(self.cases("30@0") + self.cases("30@30") + self.cases("30@60"), whole)
+        self.assertEqual(self.cases("30"), self.cases("30@0"))
+        self.assertEqual(len(self.cases("10@4520")), 2 * 4)          # (the last shard takes what is left: 4524 models)
+
+    def test_the_run_prints_each_rounding_row_into_the_log_and_summary_reads_it_back_from_logs(self):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "meshes"))
+        logs = []
+        for shard, ids in enumerate((["11", "12"], ["13"])):
+            for k in ids:
+                open(os.path.join(d, "meshes", k + ".stl"), "w").close()
+            cases = os.path.join(d, f"cases{shard}.jsonl")
+            with open(cases, "w") as f:
+                for k in ids:
+                    for m in ("off", "on"):
+                        f.write(json.dumps({"case": f"round-{k}-{m}", "args": ["rounding", k, m], "ids": [k]}) + "\n")
+            def fake(cmd, **kw):
+                row = {"kind": "rounding", "id": os.path.basename(cmd[3]).split(".")[0], "mode": cmd[4], "verdict": "clean", "not_clean": "",
+                       "path": "ExactResolve", "total_ms": 7, "ms_exact_resolve": 3}
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr="")
+            real = subprocess.run
+            subprocess.run = fake
+            log = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(log):
+                    ct.run(cases, d, os.path.join(d, f"rows{shard}.jsonl"), 10, "tool.dll")
+            finally:
+                subprocess.run = real
+            lines = [l for l in log.getvalue().splitlines() if l.startswith(ct.ROW_PREFIX)]
+            self.assertEqual(len(lines), 2 * len(ids))
+            # (as a GitHub job log has them: a timestamp before every line, and other lines between)
+            path = os.path.join(d, f"job{shard}.log")
+            with open(path, "w") as f:
+                f.write("".join(f"2026-12-08T10:53:25.4353364Z {l}\n" for l in log.getvalue().splitlines()) + "2026-12-08T10:53:26Z ##[group]Report\n")
+            logs.append(path)
+        rows = ct.load_rows(logs)
+        self.assertEqual(sorted(r["case"] for r in rows), sorted(f"round-{k}-{m}" for k in ("11", "12", "13") for m in ("off", "on")))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ct.summary(logs)
+        self.assertIn("| off | 3 | 3 | 0 |", out.getvalue())
+        self.assertIn("| clean | clean | 3 |", out.getvalue())
+
+    def test_certify_cases_print_no_row_lines(self):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "meshes")); open(os.path.join(d, "meshes", "1.stl"), "w").close()
+        cases = os.path.join(d, "cases.jsonl")
+        with open(cases, "w") as f:
+            f.write(json.dumps({"case": "self-1", "args": ["self", "1"], "ids": ["1"]}) + "\n")
+        real = subprocess.run
+        subprocess.run = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"op": "union", "verdict": "certified"}) + "\n", stderr="")
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(log):
+                ct.run(cases, d, os.path.join(d, "rows.jsonl"), 10, "tool.dll")
+        finally:
+            subprocess.run = real
+        self.assertNotIn(ct.ROW_PREFIX, log.getvalue())

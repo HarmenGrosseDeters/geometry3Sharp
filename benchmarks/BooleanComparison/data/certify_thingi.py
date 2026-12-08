@@ -6,9 +6,11 @@
 #           the cases: self-unions of the first N models of clean_models.csv in a SplitMix64 order (seed 20261125), the
 #           first N pairs of pairs.csv and N per variant of contact_pairs.csv; only models with at most T triangles
 #           --variants v1,v2 only these contact variants; --only-case name1,name2 only these cases (an unknown name is an error)
-#           --rounding N: the comparison with Valque and Lazard 2025 (rounding-thingi, RoundingThingi.cs): the first N models of
-#           selfint_models.csv (the 4524 self-intersecting ones) in a SplitMix64 order (seed 20261208) under T triangles, each twice,
-#           MeshRobustRepair with SafeRounding off (case round-<id>-off) and on (round-<id>-on)
+#           --rounding N[@OFFSET]: the comparison with Valque and Lazard 2025 (rounding-thingi, RoundingThingi.cs): N models of
+#           selfint_models.csv (the 4524 self-intersecting ones) in a SplitMix64 order (seed 20261208) under T triangles, from position
+#           OFFSET of that order (default 0; shards of one sample: 1500@0, 1500@1500, ...), each twice, MeshRobustRepair with
+#           SafeRounding off (case round-<id>-off) and on (round-<id>-on). The run prints each of their rows into the log as
+#           "row| <json>"; summary reads such lines from a saved job log too, so the logs of several shards merge into one summary
 #   python3 data/certify_thingi.py fetch <dir> <cases.jsonl>     the models of the cases -> <dir>/meshes (huggingface)
 #   python3 data/certify_thingi.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool BooleanComparison.dll]
 #           one process per case (all three operations), a timeout per case; resumes (cases in out.jsonl are skipped)
@@ -40,7 +42,15 @@ def seeded(ids, seed):
         pool[i], pool[j] = pool[j], pool[i]
     return pool
 
-def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None, n_rounding=0):
+def rounding_slice(s):
+    """--rounding: "N" or "N@OFFSET" -> (N, OFFSET)"""
+    n, _, off = str(s).partition("@")
+    n, off = int(n), int(off or 0)
+    if n < 0 or off < 0:
+        raise ValueError(f"--rounding {s}: count and offset must not be negative")
+    return n, off
+
+def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None, n_rounding=0, rounding_offset=0):
     tris = {k: n for k, n in tp.read_clean()}
     ok = lambda *ids: all(tris.get(i, 1 << 62) <= max_tris for i in ids)
     cases = []
@@ -57,7 +67,7 @@ def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None, n_
             cases.append({"case": f"contact-{r['pair']}-{v}", "args": ["contact", r["a"], r["b"], v, r["axis"], r["sign"], r["param"]], "ids": [r["a"], r["b"]]})
     if n_rounding > 0:
         si = {k: n for k, n, _ in tp.read_selfint()}
-        for k in seeded([k for k, n in si.items() if n <= max_tris], SEED_ROUNDING)[:n_rounding]:
+        for k in seeded([k for k, n in si.items() if n <= max_tris], SEED_ROUNDING)[rounding_offset:rounding_offset + n_rounding]:
             for m in ROUNDING_MODES:
                 cases.append({"case": f"round-{k}-{m}", "args": ["rounding", k, m], "ids": [k], "tris": si[k]})
     if only:                                 # (--only-case: just these cases, eg contact-0001-mirror; a name that matches none is an error, not an empty plan)
@@ -141,6 +151,9 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
                     r["stderr_tail"] = tail          # (the last lines of the process's stderr, for a failing row)
                 f.write(json.dumps(r) + "\n")
         print(c["case"], " ".join(f"{r.get('op', '-')}:{r['verdict']}" for r in got), flush=True)
+        if args[0] == "rounding":            # (the whole row in the log, one line: the artifact is not readable everywhere; summary reads these lines back)
+            for r in got:
+                print(ROW_PREFIX + json.dumps(r, separators=(",", ":")), flush=True)
         for r in got:
             if r["verdict"] not in OK_VERDICTS + ROUNDING_OK:
                 print(f"    {r.get('op', '-')} {r['verdict']}: {r.get('message', '')[:300]}" + (f" [exact {r['exact']}]" if "exact" in r else "")
@@ -157,13 +170,17 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
             return 1
     return 0
 
+ROW_PREFIX = "row| "
+
 def load_rows(paths):
+    """the rows of rows.jsonl files, and of job logs: the lines with "row| <json>" (after any prefix such as a timestamp)"""
     out = []
     for p in paths:
         with open(p) as f:
             for l in f:
+                i = l.find(ROW_PREFIX)
                 try:
-                    out.append(json.loads(l))
+                    out.append(json.loads(l[i + len(ROW_PREFIX):] if i >= 0 else l))
                 except ValueError:
                     pass
     return out
@@ -322,14 +339,14 @@ def main():
     p.add_argument("--contact", type=int, default=3); p.add_argument("--max-tris", type=int, default=20000)
     p.add_argument("--variants", default="", help="comma list: only these contact variants (default all)")
     p.add_argument("--only-case", default="", help="comma list of case names, eg contact-0001-mirror: only these cases (default all)")
-    p.add_argument("--rounding", type=int, default=0, help="self-intersecting models of selfint_models.csv, SafeRounding off and on (default 0: none)")
+    p.add_argument("--rounding", default="0", help="N or N@OFFSET: self-intersecting models of selfint_models.csv from position OFFSET of the seeded order, SafeRounding off and on (default 0: none)")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=600); p.add_argument("--command", choices=["certify", "region-compare"], default="certify")
     p.add_argument("--extra", default="", help="extra arguments of the tool for every case, one string split at spaces, eg 'ops=union clauses split=5' (default none)")
     p.add_argument("--tool", default=os.path.join(os.path.dirname(HERE), "bin", "Release", "net10.0", "BooleanComparison.dll"))
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+"); p.add_argument("--region", action="store_true")
     a = ap.parse_args()
-    if a.cmd == "plan": plan(a.out, a.self, a.pairs, a.contact, a.max_tris, [v for v in a.variants.split(',') if v], [c for c in a.only_case.split(',') if c], a.rounding)
+    if a.cmd == "plan": plan(a.out, a.self, a.pairs, a.contact, a.max_tris, [v for v in a.variants.split(',') if v], [c for c in a.only_case.split(',') if c], *rounding_slice(a.rounding))
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
     elif a.cmd == "run": sys.exit(run(a.cases, a.dir, a.out, a.timeout, a.tool, a.command, a.extra.split()))
     elif a.region: sys.exit(summary_region(a.paths))
