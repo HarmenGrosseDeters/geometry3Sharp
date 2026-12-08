@@ -287,7 +287,7 @@ namespace gs
                 finally { ActiveSet = false; }
                 Counts["rescue_passes"] = (Counts.TryGetValue("rescue_passes", out long rp) ? rp : 0) + Counts["passes"] - p;
             }
-            if (RescueCompoundPasses > 0 && !CancelF() && !stalled && !visitCapSpent && any_bad()) {
+            if (RescueCompoundPasses > 0 && !CancelF() && !stalled && !visitCapSpent && within_compound_bad_cap()) {
                 ActiveSet = true;
                 try { run_compound_rescue(); }
                 finally { ActiveSet = false; }
@@ -297,12 +297,18 @@ namespace gs
         /// <summary> passes of the rescue phase (active-set smoothing) after the main passes, if tets below the target are left </summary>
         internal int RescuePasses = 0;
         /// <summary>
-        /// opt-in rescue-only transactional compound passes after standard rescue (Klingner and Shewchuk 2007, sec. 4.2-4.3):
-        /// if tets below TargetDegrees remain after main and rescue passes, each pass tries a seed edge split (interior or in-plane
-        /// boundary) or interior edge contraction that may dip quality temporarily, followed by bounded local hill climbing, and
-        /// commits only if the modified region's worst quality strictly rises without degrading any tet below it (exact full rollback otherwise). 0 = off.
+        /// rescue-only transactional compound passes after standard rescue (Klingner and Shewchuk 2007, sec. 4.2-4.3):
+        /// if tets below TargetDegrees remain after main and rescue passes (and at most RescueCompoundMaxBadTets when positive),
+        /// each pass tries a seed edge split (interior or in-plane boundary) or interior edge contraction that may dip quality
+        /// temporarily, followed by bounded local hill climbing, and commits only if the modified region's worst quality strictly
+        /// rises without degrading any tet below it (exact full rollback otherwise). 0 or less = off.
         /// </summary>
         internal int RescueCompoundPasses = 0;
+        /// <summary>
+        /// maximum number of bad tets remaining after main and rescue passes for which compound rescue runs.
+        /// 0 or less = no cap (MeshTetrahedralization defaults this to 4).
+        /// </summary>
+        internal int RescueCompoundMaxBadTets = 0;
         /// <summary> maximum local hill-climb passes per compound rescue candidate </summary>
         internal int RescueCompoundLocalPasses = 8;
         /// <summary> maximum local bad-tet visits per compound rescue candidate (keeps per-candidate work O(1) even on large bad regions) </summary>
@@ -314,6 +320,16 @@ namespace gs
         /// <summary> smoothing of interior vertices also along the active-set direction (Freitag, Jones, Plassmann 1995) </summary>
         internal bool ActiveSet = false;
         bool any_bad() { for (int id = 0; id < tets.Count; ++id) if (alive[id] && scan_quality(id) < TargetDegrees) return true; return false; }
+        bool within_compound_bad_cap()
+        {
+            int n = 0, cap = RescueCompoundMaxBadTets;
+            for (int id = 0; id < tets.Count; ++id) {
+                if (!alive[id] || !(scan_quality(id) < TargetDegrees)) continue;
+                if (cap <= 0) return true;
+                if (++n > cap) return false;
+            }
+            return n > 0;
+        }
 
         // ---- rescue-only transactional compound pass (Klingner & Shewchuk 2007, sec. 4.2-4.3) ----
         // O(cavity) copy-on-write undo journal: records only vertices, tets, boundary faces, free-stack ops,
