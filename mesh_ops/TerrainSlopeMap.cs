@@ -340,15 +340,17 @@ namespace gs
 
         // the distance along the ray from u0 (direction d, unit) to its first crossing with a toe segment that does not
         // end at u0, or with the other ray (from w, direction e); infinity if none (approximate: it only decides where a
-        // lateral limit ends)
-        static double first_hit(Vector2d u0, Vector2d d, Vector2d w, Vector2d e, List<List<Vector3d>> toes, List<bool> closed)
+        // lateral limit ends). Computed in kernel-local coordinates so w + e keeps full precision at large offsets and
+        // trim_ray is translation-invariant (matching LocalFrame).
+        double first_hit(Vector2d u0, Vector2d d, Vector2d w, Vector2d e, List<List<Vector3d>> toes, List<bool> closed)
         {
+            Vector2d u0Loc = to_local(u0), wLoc = to_local(w);
             double best = double.PositiveInfinity;
             Func<Vector2d, Vector2d, bool, double> hit = (a, b, isRay) => {
                 Vector2d r = b - a;
                 double den = d.x * r.y - d.y * r.x;
                 if (den == 0) return double.PositiveInfinity;
-                Vector2d q = a - u0;
+                Vector2d q = a - u0Loc;
                 double t = (q.x * r.y - q.y * r.x) / den, s = (q.x * d.y - q.y * d.x) / den;
                 if (t <= 0 || s < 0 || (isRay == false && s > 1)) return double.PositiveInfinity;
                 return t;
@@ -356,12 +358,12 @@ namespace gs
             for (int k = 0; k < toes.Count; ++k) {
                 int n = toes[k].Count, m = closed[k] ? n : n - 1;
                 for (int i = 0; i < m; ++i) {
-                    Vector2d a = toes[k][i].xy, b = toes[k][(i + 1) % n].xy;
-                    if (a == u0 || b == u0) continue;
+                    Vector2d a = to_local(toes[k][i].xy), b = to_local(toes[k][(i + 1) % n].xy);
+                    if (a == u0Loc || b == u0Loc) continue;
                     best = Math.Min(best, hit(a, b, false));
                 }
             }
-            best = Math.Min(best, hit(w, w + e, true));
+            best = Math.Min(best, hit(wLoc, wLoc + e, true));
             return best;
         }
 

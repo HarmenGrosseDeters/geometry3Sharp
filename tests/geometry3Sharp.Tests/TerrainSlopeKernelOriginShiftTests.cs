@@ -229,9 +229,13 @@ namespace geometry3Sharp.Tests
                 }
             Assert.True(verts0.Count > 10);
 
-            // Side, Orient, CompareXY, IsAt, Rounded, Height (shift 0 and non-zero) all match bit-for-bit
+            // Side, Orient, CompareXY, IsAt, Approx (global), Rounded, Height (shift 0 and non-zero) all match bit-for-bit
             for (int i = 0; i < verts0.Count; ++i) {
+                // Check Approx() BEFORE Rounded() so v.rounded is false on crossings (kills M14: public Approx not redirected)
+                Vector2d a1 = k1.Approx(verts1[i]);
                 Vector2d r0 = k0.Rounded(verts0[i]);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(r0.x), BitConverter.DoubleToInt64Bits(a1.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(r0.y), BitConverter.DoubleToInt64Bits(a1.y));
                 Vector2d r1 = k1.Rounded(verts1[i]);
                 Assert.Equal(BitConverter.DoubleToInt64Bits(r0.x), BitConverter.DoubleToInt64Bits(r1.x));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(r0.y), BitConverter.DoubleToInt64Bits(r1.y));
@@ -682,6 +686,58 @@ namespace geometry3Sharp.Tests
             Assert.True(Invariance.AllFinite(o1.SlopeSurface));
         }
 
+        [Theory]
+        [InlineData(9e9)]
+        [InlineData(6e10)]
+        public void Differential_OpenVToe_At9e9And6e10_MatchesLocalFrameAndSucceeds(double offset)
+        {
+            // N1 repro: open V-toe whose converging lateral rays meet inside box2. With first_hit and trim_ray both in
+            // kernel-local coordinates, shifted matches LocalFrame and succeeds at both 9e9 and 6e10.
+            var off = new Vector2d(offset, 0.9 * offset);
+            TerrainSlopeDesign MakeVToe(bool localFrame)
+            {
+                var toe = new List<Vector3d> {
+                    new Vector3d(off.x - 20, off.y, 0),
+                    new Vector3d(off.x, off.y + 20, 2),
+                    new Vector3d(off.x + 20, off.y, 0),
+                };
+                return new TerrainSlopeDesign() {
+                    Toes = { SlopeToe.Constant(toe, false, SlopeToe.Sides.Right, SlopeSpec.Ratio(1.5)) },
+                    HeightLimit = 40.0,
+                    Tolerance = 0.1,
+                    LocalFrame = localFrame,
+                };
+            }
+
+            var shifted = MakeVToe(localFrame: false);
+            shifted.EnableKernelOriginShift = true;
+            Assert.True(shifted.Compute(), $"shifted({offset}): {shifted.Status} {shifted.Message}");
+            Assert.Equal(TerrainSlopeDesign.Statuses.Success, shifted.Status);
+            Assert.True(shifted.UsedKernelOrigin.x != 0 && shifted.UsedKernelOrigin.y != 0);
+            Assert.NotNull(shifted.SlopeSurface);
+            Assert.True(shifted.SlopeSurface.CheckValidity(true, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(shifted.SlopeSurface));
+            Assert.True(shifted.MaxSlopeRatio <= 1.0);
+
+            var local = MakeVToe(localFrame: true);
+            Assert.True(local.Compute(), $"local({offset}): {local.Status} {local.Message}");
+            Assert.Equal(TerrainSlopeDesign.Statuses.Success, local.Status);
+            Assert.Equal(Vector2d.Zero, local.UsedKernelOrigin);
+            Assert.NotNull(local.SlopeSurface);
+            Assert.True(local.SlopeSurface.CheckValidity(true, FailMode.ReturnOnly));
+            Assert.True(Invariance.AllFinite(local.SlopeSurface));
+
+            // Every shifted vertex mapped into LocalFrame's origin lies on LocalFrame's surface within Tolerance
+            var spatial = new DMeshAABBTree3(local.SlopeSurface, true);
+            foreach (Vector3d v in shifted.SlopeSurface.Vertices()) {
+                var pLoc = new Vector3d(v.x - local.UsedOrigin.x, v.y - local.UsedOrigin.y, v.z);
+                double d2;
+                int tid = spatial.FindNearestTriangle(pLoc, out d2);
+                Assert.True(tid >= 0 && Math.Sqrt(d2) <= shifted.Tolerance,
+                    $"shifted V-toe at {offset}: vertex {pLoc} is {Math.Sqrt(d2)} from LocalFrame surface (tol {shifted.Tolerance})");
+            }
+        }
+
         // ---- No double shift with LocalFrame = true, and exact-only fallback to (0, 0) ----
 
         [Fact]
@@ -759,6 +815,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Vector2d.Zero, d.UsedKernelOrigin);
             Assert.True(d.SlopeSurface.CheckValidity(true, FailMode.ReturnOnly));
             Assert.True(Invariance.AllFinite(d.SlopeSurface));
+
+            // Recompute shifted, then trigger an early InvalidInput before build() (kills M7: UsedKernelOrigin not reset in compute_here)
+            var shiftedAgain = SmallWavy(off, n: 8, heightLimit: 25.0);
+            d.Toes = shiftedAgain.Toes;
+            Assert.True(d.Compute(), d.Status + " " + d.Message);
+            Assert.True(d.UsedKernelOrigin.x != 0 && d.UsedKernelOrigin.y != 0);
+            d.Toes = new List<SlopeToe>();
+            Assert.False(d.Compute());
+            Assert.Equal(TerrainSlopeDesign.Statuses.InvalidInput, d.Status);
+            Assert.Equal(Vector2d.Zero, d.UsedKernelOrigin);
         }
 
         static Similarity ZUp(Similarity s) =>

@@ -390,9 +390,11 @@ namespace g3
         }
 
         /// <summary>
-        /// an approximation of the vertex position (for bounding boxes and heuristics): within
+        /// an approximation of the vertex position in global coordinates (for bounding boxes and heuristics): within
         /// 4e-12 (|x| + |y|) + double.Epsilon of the exact position (|x - x*| + |y - y*|), the corner error that
-        /// TerrainSlopeMap.prefilter_skips assumes (approx_position)
+        /// TerrainSlopeMap.prefilter_skips assumes (approx_position). When the kernel is shifted (Origin != (0, 0)),
+        /// this delegates to Rounded(vertex) (an exact construction) to return global coordinates; use ApproxLocal for
+        /// fast interval-based local positions.
         /// </summary>
         public Vector2d Approx(int vertex)
         {
