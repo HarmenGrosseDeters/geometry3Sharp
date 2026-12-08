@@ -77,6 +77,8 @@ static class Program
             case "thingi-pair": return ThingiPairs.Pair(args.Skip(1).ToArray());
             case "thingi-filter": return ThingiPairs.Filter(args.Skip(1).ToArray());
             case "thingi-contact": return ThingiContact.Pair(args.Skip(1).ToArray());
+            case "model-features": return Features.Model(args.Skip(1).ToArray());
+            case "pair-features": return Features.Pair(args.Skip(1).ToArray());
             case "imprint": return ImprintCompare.Run(args.Skip(1).ToArray());
             case "abc-chain-inputs": return AbcChained.Inputs(args.Skip(1).ToArray());
             case "chain-step": return AbcChained.Step(args.Skip(1).ToArray());
