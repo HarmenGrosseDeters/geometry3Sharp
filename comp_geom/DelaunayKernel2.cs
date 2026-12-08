@@ -753,41 +753,43 @@ namespace g3
             var pp = pts[p];
             double px = pp.x, py = pp.y;
             int t = hint, entry = -1;
+            int b0 = 3 * t;
+            int v0 = V[b0], v1 = V[b0 + 1], v2 = V[b0 + 2];
             uint ws = walkState;
             long steps = 0;
             long limit = 16L * TriangleSlots + 64;
             for (long step = 0; step < limit; ++step) {
                 ws ^= ws << 13; ws ^= ws >> 17; ws ^= ws << 5;
-                int start = (int)(ws % 3);
-                int b0 = 3 * t;
-                int v0 = V[b0], v1 = V[b0 + 1], v2 = V[b0 + 2];
+                int start = (int)(ws % 3u);
+                var p0 = pts[v0]; var p1 = pts[v1]; var p2 = pts[v2];
                 int moved = -1;
                 if (start == 0) {
-                    if (b0 != entry && ExactPredicates.Orient2d(pts[v0], pts[v1], pp) < 0) moved = b0;
-                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(pts[v1], pts[v2], pp) < 0) moved = b0 + 1;
-                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(pts[v2], pts[v0], pp) < 0) moved = b0 + 2;
+                    if (b0 != entry && ExactPredicates.Orient2d(p0, p1, pp) < 0) moved = b0;
+                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(p1, p2, pp) < 0) moved = b0 + 1;
+                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(p2, p0, pp) < 0) moved = b0 + 2;
                 } else if (start == 1) {
-                    if (b0 + 1 != entry && ExactPredicates.Orient2d(pts[v1], pts[v2], pp) < 0) moved = b0 + 1;
-                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(pts[v2], pts[v0], pp) < 0) moved = b0 + 2;
-                    else if (b0 != entry && ExactPredicates.Orient2d(pts[v0], pts[v1], pp) < 0) moved = b0;
+                    if (b0 + 1 != entry && ExactPredicates.Orient2d(p1, p2, pp) < 0) moved = b0 + 1;
+                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(p2, p0, pp) < 0) moved = b0 + 2;
+                    else if (b0 != entry && ExactPredicates.Orient2d(p0, p1, pp) < 0) moved = b0;
                 } else {
-                    if (b0 + 2 != entry && ExactPredicates.Orient2d(pts[v2], pts[v0], pp) < 0) moved = b0 + 2;
-                    else if (b0 != entry && ExactPredicates.Orient2d(pts[v0], pts[v1], pp) < 0) moved = b0;
-                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(pts[v1], pts[v2], pp) < 0) moved = b0 + 1;
+                    if (b0 + 2 != entry && ExactPredicates.Orient2d(p2, p0, pp) < 0) moved = b0 + 2;
+                    else if (b0 != entry && ExactPredicates.Orient2d(p0, p1, pp) < 0) moved = b0;
+                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(p1, p2, pp) < 0) moved = b0 + 1;
                 }
                 if (moved < 0) {
                     walkState = ws;
                     WalkSteps += steps;
-                    if (pts[v0].x == px && pts[v0].y == py) { duplicate = v0; return t; }
-                    if (pts[v1].x == px && pts[v1].y == py) { duplicate = v1; return t; }
-                    if (pts[v2].x == px && pts[v2].y == py) { duplicate = v2; return t; }
+                    if (p0.x == px && p0.y == py) { duplicate = v0; return t; }
+                    if (p1.x == px && p1.y == py) { duplicate = v1; return t; }
+                    if (p2.x == px && p2.y == py) { duplicate = v2; return t; }
                     return t;
                 }
                 ++steps;
                 entry = H[moved];
-                t = entry / 3;
-                int tb = 3 * t;
-                if (V[tb] == inf || V[tb + 1] == inf || V[tb + 2] == inf) { walkState = ws; WalkSteps += steps; return t; }   // stepped over a hull edge that sees p strictly
+                t = (int)((uint)entry / 3u);
+                b0 = 3 * t;
+                v0 = V[b0]; v1 = V[b0 + 1]; v2 = V[b0 + 2];
+                if ((v0 == inf) | (v1 == inf) | (v2 == inf)) { walkState = ws; WalkSteps += steps; return t; }   // stepped over a hull edge that sees p strictly
             }
             walkState = ws;
             WalkSteps += steps;
@@ -852,51 +854,56 @@ namespace g3
             stamp = rej;
             var pts = Pts; var V = this.V; var H = this.H;
             var markArr = this.mark;
+            var stk = stack; var cav = cavity;
             var tU = tmpU; var tV = tmpV; var tOut = tmpOut;
             int inf = Infinite;
             var pp = pts[p];
             int sp = 0, nc = 0, nb = 0;
             markArr[t0] = st;
-            stack[sp++] = t0;
+            stk[sp++] = t0;
             while (sp > 0) {
-                int t = stack[--sp];
-                if (nc == cavity.Length) Array.Resize(ref cavity, 2 * nc);
-                cavity[nc++] = t;
+                int t = stk[--sp];
+                if (nc + 2 >= cav.Length) { Array.Resize(ref cavity, 2 * cav.Length); cav = cavity; }
+                if (sp + 3 > stk.Length) { Array.Resize(ref stack, 2 * stk.Length); stk = stack; }
+                if (nb + 3 > tU.Length) { EnsureTemp(2 * tU.Length); tU = tmpU; tV = tmpV; tOut = tmpOut; }
+                cav[nc++] = t;
                 int b0 = 3 * t;
+                int tv0 = V[b0], tv1 = V[b0 + 1], tv2 = V[b0 + 2];
                 for (int k = 0; k < 3; ++k) {
-                    int e = b0 + k, outside = H[e], t2 = outside / 3;
+                    int outside = H[b0 + k];
+                    int t2 = (int)((uint)outside / 3u);
                     int m2 = markArr[t2];
                     if (m2 == st) continue;
                     if (m2 != rej) {
                         int i2 = 3 * t2;
                         int a = V[i2], b = V[i2 + 1], c = V[i2 + 2];
                         bool inConf;
-                        if (c == inf) inConf = GhostConflict(a, b, pp);
-                        else if (a == inf) inConf = GhostConflict(b, c, pp);
-                        else if (b == inf) inConf = GhostConflict(c, a, pp);
-                        else inConf = ExactPredicates.InCircle(pts[a], pts[b], pts[c], pp) > 0;
+                        if ((a == inf) | (b == inf) | (c == inf)) {
+                            inConf = c == inf ? GhostConflict(a, b, pp)
+                                : a == inf ? GhostConflict(b, c, pp)
+                                : GhostConflict(c, a, pp);
+                        } else {
+                            inConf = ExactPredicates.InCircle(pts[a], pts[b], pts[c], pp) > 0;
+                        }
                         if (inConf) {
                             markArr[t2] = st;
-                            if (sp == stack.Length) Array.Resize(ref stack, 2 * sp);
-                            stack[sp++] = t2;
+                            stk[sp++] = t2;
                             continue;
                         }
                         markArr[t2] = rej;
                     }
-                    if (nb == tU.Length) { EnsureTemp(2 * nb); tU = tmpU; tV = tmpV; tOut = tmpOut; }
                     // snapshot boundary vertices and outside half-edge while V and H are still read-only
-                    tU[nb] = V[e];
-                    tV[nb] = V[k == 2 ? b0 : e + 1];
+                    if (k == 0) { tU[nb] = tv0; tV[nb] = tv1; }
+                    else if (k == 1) { tU[nb] = tv1; tV[nb] = tv2; }
+                    else { tU[nb] = tv2; tV[nb] = tv0; }
                     tOut[nb] = outside;
                     ++nb;
                 }
             }
             if (nb != nc + 2) throw new InvalidOperationException("DelaunayKernel2: the cavity is not a disk");
-            if (cavity.Length < nb) Array.Resize(ref cavity, Math.Max(nb, 2 * cavity.Length));
             // new triangles: the cavity's slots, then two new ones
             int slots = TriangleSlots;
-            if (slots + 2 > V.Length / 3) { Grow(); V = this.V; H = this.H; }
-            var cav = cavity;
+            if (3 * (slots + 2) > V.Length) { Grow(); V = this.V; H = this.H; }
             cav[nc] = slots;
             cav[nc + 1] = slots + 1;
             var sAt = startAt;
