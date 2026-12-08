@@ -1601,9 +1601,9 @@ namespace gs
             UsedMergeRadius = mergeRadius; UsedBandMergeRadius = bandRadius;
             // (the reach does not depend on λ: the map is built once per margin δ)
             double dMax = (H - zMin + reachLowered + lambdaBound) / (sMin * (1 - delta) * CoreMath.Cos(theta)) * 1.01;
-            var box2 = toeBox;
-            box2.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
-            Vector2d kernelOrigin = kernel_origin(toeBox, box2, toePts);
+            var originBox = toeBox;
+            originBox.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
+            Vector2d kernelOrigin = kernel_origin(toeBox, originBox, toePts);
             UsedKernelOrigin = kernelOrigin;
             var kernel = new ExactSlopeKernel(kernelOrigin);
 
@@ -1648,6 +1648,8 @@ namespace gs
 
             phase("planes");
             // the domain, a planar map of convex faces
+            var box2 = toeBox;
+            box2.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
             var map = new SlopeMap(kernel);
             string why;
             Index2i where;
