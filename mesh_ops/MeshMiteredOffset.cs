@@ -208,6 +208,8 @@ namespace gs
         internal int SimplifySelfIntersectionRetries;
         /// <summary> (tests) called with the simplified candidate before verification; may return a corrupted mesh to exercise rollback. </summary>
         internal Func<DMesh3, DMesh3> SimplifyResultHook;
+        /// <summary> (tests) called with each attempt's simplified candidate and 0-based attempt index inside the retry loop. </summary>
+        internal Func<DMesh3, int, DMesh3> SimplifyAttemptHook;
 
         /// <summary> Result mesh on <see cref="OffsetStatus.Success"/> (empty mesh on <see cref="OffsetStatus.Empty"/>, null on failure). </summary>
         public DMesh3 Result { get; private set; }
@@ -3635,8 +3637,9 @@ namespace gs
         // smaller patch lies within planTol of the larger patch's plane), preventing cumulative drift on curved
         // surfaces. Ear clipping uses exact 2D Orient2d and intra-patch Lawson flips use exact InCircle in the
         // patch's dominant-axis projection. Every simplified candidate is verified closed, clean (when SafeRounding
-        // is enabled), volume-consistent, and within the offset distance contract; any failed check rolls back
-        // cleanly to the unsimplified boolean result.
+        // is enabled), volume-consistent, and within the offset distance contract; localized self-intersections lock
+        // the offending 1-rings and retry up to 2 times within the same work budget (#2345), and any remaining failure
+        // rolls back cleanly to the unsimplified boolean result.
         bool try_simplify_coplanar_faces(ref DMesh3 res, DMesh3 workMesh, List<(Vector3d a, Vector3d b)> boundaryEdgeSegs,
             double dWork, double diagWork)
         {
@@ -3670,6 +3673,11 @@ namespace gs
                 }
                 if (candidate == null || removed == 0)
                     break;
+                if (SimplifyAttemptHook != null) {
+                    candidate = SimplifyAttemptHook(candidate, attempt);
+                    if (candidate == null)
+                        break;
+                }
 
                 if (!SafeRounding || SimplifyResultHook != null || attempt == MaxSelfIntersectionRetries || totalWork >= budget)
                     break;
@@ -3695,12 +3703,14 @@ namespace gs
                 // (#2345) A localized self-intersection (e.g. flattening across a nearby overhang) must not
                 // discard valid simplification across the entire mesh: lock the offending triangles' vertices
                 // (and their 1-ring neighborhoods in res) and retry within the same work budget.
-                var siPairs = MeshRepairMetrics.SelfIntersectionPairs(candidate);
+                // Cap pair enumeration at SolidBooleanPipeline.FinalCheckPairCap so non-localized failures bail out
+                // deterministically (SelfIntersectionPairsAtMost returns the complete sorted set when Count <= cap).
+                var siPairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(candidate, SolidBooleanPipeline.FinalCheckPairCap);
                 if (is_cancelled()) {
                     fail(OffsetStatus.Cancelled, "cancelled during coplanar simplification verification");
                     return false;
                 }
-                if (siPairs.Count == 0) {
+                if (siPairs.Count == 0 || siPairs.Count > SolidBooleanPipeline.FinalCheckPairCap) {
                     preCheckedFailed = true;
                     break;
                 }
