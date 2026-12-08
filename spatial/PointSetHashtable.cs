@@ -14,6 +14,7 @@ namespace gs
 
 		Vector3d Origin;
 		double CellSize;
+		bool single_cell;
 
 		public PointSetHashtable(IPointSet points)
 		{
@@ -30,9 +31,20 @@ namespace gs
 		public void Build(double cellSize, Vector3d origin) {
 			Origin = origin;
 			CellSize = cellSize;
+			single_cell = (cellSize == 0);
 			indexF = new ShiftGridIndexer3(Origin, CellSize);
 
 			Grid = new DSparseGrid3<PointList>(new PointList());
+
+			if (single_cell) {
+				PointList cell = null;
+				foreach (int vid in Points.VertexIndices()) {
+					if (cell == null)
+						cell = Grid.Get(Vector3i.Zero);
+					cell.Add(vid);
+				}
+				return;
+			}
 
 			foreach ( int vid in Points.VertexIndices() ) {
 				Vector3d v = Points.GetVertex(vid);
@@ -46,6 +58,39 @@ namespace gs
 
 		public bool FindInBall(Vector3d pt, double r, int[] buffer, out int buffer_count ) {
 			buffer_count = 0;
+
+			if (single_cell) {
+				if (!(r > 0))
+					return true;
+				const double MinNormal = 2.2250738585072014e-308; // 2^-1022 (netstandard2.0 / net48 compatible)
+				double singleR2 = r * r;
+				PointList cell = Grid.Get(Vector3i.Zero, false);
+				if (cell != null) {
+					foreach (int vid in cell) {
+						Vector3d v = Points.GetVertex(vid);
+						bool inside;
+						if (singleR2 < MinNormal) {
+							double dx = (pt.x - v.x) / r;
+							double dy = (pt.y - v.y) / r;
+							double dz = (pt.z - v.z) / r;
+							inside = (dx * dx + dy * dy + dz * dz) < 1.0;
+						} else if (double.IsInfinity(singleR2)) {
+							double dx = pt.x / r - v.x / r;
+							double dy = pt.y / r - v.y / r;
+							double dz = pt.z / r - v.z / r;
+							inside = (dx * dx + dy * dy + dz * dz) < 1.0;
+						} else {
+							inside = pt.DistanceSquared(v) < singleR2;
+						}
+						if (inside) {
+							if (buffer_count == buffer.Length)
+								return false;
+							buffer[buffer_count++] = vid;
+						}
+					}
+				}
+				return true;
+			}
 
             double halfCell = CellSize * 0.5;
 			Vector3i idx = indexF.ToGrid(pt);

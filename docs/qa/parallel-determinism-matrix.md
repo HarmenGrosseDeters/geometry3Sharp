@@ -25,8 +25,11 @@ hazards found by reading the parallel sites, and the defects found by running th
   (`Invariance.Difference`, hashes, `BitConverter`), `set` = the triangles as a set (`Invariance.GeometricDifference`,
   order-blind), `tol` = a tolerance, `answers` = booleans or counts.
 - **Gap.** What is missing against the CLAUDE.md rule "parallel equals serial, repeated runs, checks the result".
-- Meshing2 (`QualityMesh2`, `ConstrainedDelaunayMesh2`, `DelaunayKernel2`) has no parallel loop; its `[ThreadStatic]` fields are
-  test hooks. Rows only. Owner-local areas (alpha wrap, robust / rounding repair, solid Boolean pipeline, `ExactMesh*`) are rows only.
+- Meshing2: `DelaunayMesh2` / `DelaunayKernel2` runs its non-`Build` phases (`Copy+Val`, `InsertionOrder`, `Perm`, `VerifyScan`,
+  `Extract`) in parallel from `n >= 16384` via `gParallel.ForRange` (or `WorkerTeam` under internal `MaxThreads > 1`), with
+  zero cross-thread floating-point reductions and deterministic block merges; `ConstrainedDelaunayMesh2` and `QualityMesh2`
+  stay serial (their `[ThreadStatic]` fields are test hooks). Owner-local areas (alpha wrap, robust / rounding repair, solid
+  Boolean pipeline, `ExactMesh*`) are rows only.
 - Probes (section 4) ran the operation with the loop order -1, 1, 2, 3 and 12 to 20 parallel runs, also under CPU load, and
   compared bits. Probe code is not committed (step 2 turns the useful ones into tests).
 
@@ -123,11 +126,12 @@ Columns: Switch (default) | Determinism test (parallel == serial, repeats) | Str
 | MeshAlphaWrap, PassageWrap, MeshTetrahedralization | `MaxThreads` (0) | AlphaWrapParallelTrialsTests; AlphaWrapTargetTests | to check | `reachedAt` CAS (H4) |
 | SolidBooleanPipeline | none | SolidBooleanPipelineTests (via `SerialOnThisThread`) | to check | |
 
-### Meshing2 (another session: rows only)
+### Meshing2
 
 | Operation | Switch | Test | Strictness | Gap |
 |---|---|---|---|---|
-| QualityMesh2, ConstrainedDelaunayMesh2, DelaunayKernel2 | none: no parallel loop; the `[ThreadStatic]` fields are test hooks | Reuse_And_Parallel_RunsAreIdentical (several classes: instances run on parallel threads) | bit | hooks are per thread: a hook set on the test thread does not reach a pool thread (H7) |
+| `DelaunayMesh2` / `DelaunayKernel2` (non-`Build` phases: `Copy+Val`, `InsertionOrder`, `Perm`, `VerifyScan`, `Extract`) | none publicly (parallel from `n >= 16384`; internal `MaxThreads` = 0 default / 1 serial / >1 `WorkerTeam`, honors `gParallel.SerialOnThisThread` / `SerialOrderOnThisThread`) | `DelaunayMesh2ParallelPhasesTests` (serial == parallel across `MaxThreads` 0/1/2/4/8, `OrderAdversary` seeds -1/0/1/2/3/42 with small blocks, earliest-error ordering, reuse, concurrent calls, `Similarity.All2D()`); `DelaunayMesh2Tests.Repeated_And_Parallel_RunsAreIdentical` | bit (slot-for-slot `Vertices`, `InputToVertex`, `Triangles`, `Neighbours`) | none; zero cross-thread floating-point reductions, per-block disjoint writes and ascending-block merges |
+| `QualityMesh2`, `ConstrainedDelaunayMesh2` | none: no parallel loop; the `[ThreadStatic]` fields are test hooks | Reuse_And_Parallel_RunsAreIdentical (several classes: instances run on parallel threads) | bit | hooks are per thread: a hook set on the test thread does not reach a pool thread (H7) |
 
 ## 3. Hazards, ranked
 
