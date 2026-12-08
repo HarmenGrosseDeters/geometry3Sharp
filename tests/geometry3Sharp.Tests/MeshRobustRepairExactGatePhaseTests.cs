@@ -134,6 +134,87 @@ namespace geometry3Sharp.Tests
             Assert.True(exactFrames >= 3);
         }
 
+        [Fact]
+        public void ExactGatePhase_SubPhasesSumWithinExactTotal_AndKillsZeroGateMutant()
+        {
+            // Pass path: all exact.* sub-phases sum to at most the enclosing "exact" phase (+ small ms rounding margin).
+            var pass = new MeshRobustRepair(MakeIntersectingBoxes()) {
+                SkipSolidifyForTests = true,
+                AlphaWrapFallback = false,
+            };
+            Assert.True(pass.Apply());
+            Assert.True(pass.UsedExactResolve);
+            Assert.True(pass.PhaseMilliseconds.ContainsKey("exact"));
+            long passExact = pass.PhaseMilliseconds["exact"];
+            long passSubSum = phase(pass.PhaseMilliseconds, "exact.orient")
+                + phase(pass.PhaseMilliseconds, "exact.closed")
+                + phase(pass.PhaseMilliseconds, "exact.gate")
+                + phase(pass.PhaseMilliseconds, "exact.resolve")
+                + phase(pass.PhaseMilliseconds, "exact.check")
+                + phase(pass.PhaseMilliseconds, "exact.volume");
+            Assert.True(passSubSum <= passExact + 5,
+                $"exact.* sub-phases ({passSubSum} ms) exceeded exact total ({passExact} ms)");
+
+            // Reject path with a subdivided pair of intersecting boxes run serially with ExactResolveMaxPairs just below
+            // the mesh's actual pair count so exact.gate traverses nearly the whole tree (> 5 ms deterministically).
+            // exact.orient + exact.closed + exact.gate must account for the bulk of "exact", killing the zero-accounting
+            // mutant add_phase("exact.gate", 0) (M3 from #2376) without flaking on fast multi-core runners.
+            DMesh3 dense = MakeDenseIntersectingBoxes(edgeVertices: 20);
+            int totalPairs = MeshRepairMetrics.SelfIntersections(dense);
+            Assert.True(totalPairs > 10);
+            var reject = new MeshRobustRepair(dense) {
+                RepairF = (x) => new DMesh3(x),
+                ExactResolveMaxPairs = totalPairs - 1,
+                SkipSolidifyForTests = true,
+                AlphaWrapFallback = false,
+            };
+            bool prevSerial = gParallel.SerialOnThisThread;
+            bool rejOk;
+            try {
+                gParallel.SerialOnThisThread = true;
+                rejOk = reject.Apply();
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+            Assert.False(rejOk);
+            Assert.False(reject.UsedExactResolve);
+            Assert.Equal("too many self-intersections", reject.ExactResolveReason);
+            Assert.True(reject.PhaseMilliseconds.ContainsKey("exact"));
+            Assert.True(reject.PhaseMilliseconds.ContainsKey("exact.gate"));
+            Assert.False(reject.PhaseMilliseconds.ContainsKey("exact.resolve"));
+
+            long rejExact = reject.PhaseMilliseconds["exact"];
+            long rejGate = reject.PhaseMilliseconds["exact.gate"];
+            long rejSubSum = phase(reject.PhaseMilliseconds, "exact.orient")
+                + phase(reject.PhaseMilliseconds, "exact.closed")
+                + rejGate;
+            Assert.True(rejGate >= 5, $"Expected exact.gate >= 5 ms on serial dense reject mesh, got {rejGate} ms (exact={rejExact} ms)");
+            Assert.True(rejSubSum <= rejExact + 5,
+                $"reject exact.* sub-phases ({rejSubSum} ms) exceeded exact total ({rejExact} ms)");
+            long gap = rejExact - rejSubSum;
+            Assert.True(gap <= Math.Max(15L, rejExact / 3),
+                $"Unaccounted gap in exact reject path: exact={rejExact} ms, orient+closed+gate={rejSubSum} ms (gate={rejGate} ms)");
+        }
+
+        static long phase(Dictionary<string, long> phases, string key)
+        {
+            return phases.TryGetValue(key, out long ms) ? ms : 0;
+        }
+
+        static DMesh3 MakeDenseIntersectingBoxes(int edgeVertices)
+        {
+            DMesh3 a = new GridBox3Generator() {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(1.0, 1.0, 1.0)),
+                EdgeVertices = edgeVertices
+            }.Generate().MakeDMesh();
+            DMesh3 b = new GridBox3Generator() {
+                Box = new Box3d(new Vector3d(0.4, 0.2, 0.3), new Vector3d(1.0, 1.0, 1.0)),
+                EdgeVertices = edgeVertices
+            }.Generate().MakeDMesh();
+            MeshEditor.Append(a, b);
+            return a;
+        }
+
         static string HashMesh(DMesh3 mesh)
         {
             var compacted = new DMesh3(mesh, true);
