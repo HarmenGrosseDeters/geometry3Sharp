@@ -39,7 +39,7 @@ namespace g3
         /// <summary> per vertex: the smallest input index with its coordinates (the identity reported to the caller) </summary>
         internal readonly int[] Representative;
 
-        int[] mark, reject, startAt, stack, cavity;
+        int[] mark, startAt, stack, cavity;
         int stamp, hint = -1;
 
         /// <summary> the triangle the next point location starts from (a live triangle near the point, eg the one that holds it): the
@@ -86,7 +86,6 @@ namespace g3
             V = new int[3 * capacity];
             H = new int[3 * capacity];
             mark = new int[capacity];
-            reject = new int[capacity];
             startAt = new int[N + 1];
             stack = new int[64];
             cavity = new int[64];
@@ -832,10 +831,12 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void Cavity(int t0, int p)
         {
-            if (++stamp == int.MaxValue) { Array.Clear(mark, 0, mark.Length); Array.Clear(reject, 0, reject.Length); stamp = 1; }
-            int st = stamp;
+            if (stamp >= int.MaxValue - 2) { Array.Clear(mark, 0, mark.Length); stamp = 0; }
+            int st = stamp + 1;
+            int rej = st + 1;
+            stamp = rej;
             var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
-            var markArr = this.mark; var rejectArr = this.reject;
+            var markArr = this.mark;
             var tU = tmpU; var tV = tmpV; var tOut = tmpOut;
             int inf = Infinite;
             var pp = new Vector2d(X[p], Y[p]);
@@ -849,8 +850,9 @@ namespace g3
                 int b0 = 3 * t;
                 for (int k = 0; k < 3; ++k) {
                     int e = b0 + k, outside = H[e], t2 = outside / 3;
-                    if (markArr[t2] == st) continue;
-                    if (rejectArr[t2] != st) {
+                    int m2 = markArr[t2];
+                    if (m2 == st) continue;
+                    if (m2 != rej) {
                         int i2 = 3 * t2;
                         int a = V[i2], b = V[i2 + 1], c = V[i2 + 2];
                         bool inConf;
@@ -864,7 +866,7 @@ namespace g3
                             stack[sp++] = t2;
                             continue;
                         }
-                        rejectArr[t2] = st;
+                        markArr[t2] = rej;
                     }
                     if (nb == tU.Length) { EnsureTemp(2 * nb); tU = tmpU; tV = tmpV; tOut = tmpOut; }
                     // snapshot boundary vertices and outside half-edge while V and H are still read-only
@@ -910,7 +912,6 @@ namespace g3
             Array.Resize(ref V, 3 * capacity);
             Array.Resize(ref H, 3 * capacity);
             Array.Resize(ref mark, capacity);
-            Array.Resize(ref reject, capacity);
         }
 
         // keeps tmp arrays large enough for the cavity boundary
@@ -925,7 +926,7 @@ namespace g3
         internal const int DefaultSmallTieCap = 4096;
         internal int SmallTieCap = DefaultSmallTieCap;
         internal bool LastCanonicalizeUsedSmallTiePath;
-        internal bool HasMarkAboveStampForTests() { for (int t = 0; t < TriangleSlots; ++t) if (mark[t] > stamp) return true; return false; }
+        internal bool HasMarkAboveStampForTests() { for (int t = 0; t < TriangleSlots; ++t) if (mark[t] < 0 || mark[t] > stamp) return true; return false; }
 
         /// <summary>
         /// Makes the result independent of the insertion order (decision D18): every Delaunay cell with more than three
@@ -1033,30 +1034,31 @@ namespace g3
             for (int root = 0; root < slots; ++root) {
                 int from = count[root], to = count[root + 1];
                 if (to - from < 2) continue;
-                Fan(parent, root, members, from, to, false, 0);
+                Fan(parent, root, members, from, to, false);
             }
         }
 
         void CanonicalizeSmallTies(int[] tieEdges, int ties)
         {
-            if (++stamp == int.MaxValue) { Array.Clear(mark, 0, mark.Length); Array.Clear(reject, 0, reject.Length); stamp = 1; }
-            int st = stamp;
-            var markArr = mark; var rejectArr = reject;
+            if (stamp >= int.MaxValue - 1) { Array.Clear(mark, 0, mark.Length); stamp = 0; }
+            int st = ++stamp;
+            var markArr = mark;
             var localTri = new int[Math.Min(TriangleSlots, 2 * ties)];
             int m = 0;
             for (int k = 0; k < ties; ++k) {
                 int a = tieEdges[2 * k], b = tieEdges[2 * k + 1];
-                if (rejectArr[a] != st) { rejectArr[a] = st; localTri[m++] = a; }
-                if (rejectArr[b] != st) { rejectArr[b] = st; localTri[m++] = b; }
+                if (markArr[a] != st) { markArr[a] = st; localTri[m++] = a; }
+                if (markArr[b] != st) { markArr[b] = st; localTri[m++] = b; }
             }
             // ascending slot order so each cell's members[] and root order match the dense path slot-for-slot
             Array.Sort(localTri, 0, m);
-            for (int i = 0; i < m; ++i) markArr[localTri[i]] = i;
+            // store bitwise-negated local index (~i < 0) in mark[] so non-participating slots stay >= 0 without a second array
+            for (int i = 0; i < m; ++i) markArr[localTri[i]] = ~i;
             try {
                 var parent = new int[m];
                 for (int i = 0; i < m; ++i) parent[i] = i;
                 for (int k = 0; k < ties; ++k)
-                    Union(parent, markArr[tieEdges[2 * k]], markArr[tieEdges[2 * k + 1]]);
+                    Union(parent, ~markArr[tieEdges[2 * k]], ~markArr[tieEdges[2 * k + 1]]);
                 var count = new int[m + 2];
                 for (int i = 0; i < m; ++i) {
                     int r = Find(parent, i);
@@ -1070,10 +1072,10 @@ namespace g3
                 for (int root = 0; root < m; ++root) {
                     int from = count[root], to = count[root + 1];
                     if (to - from < 2) continue;
-                    Fan(parent, root, members, from, to, true, st);
+                    Fan(parent, root, members, from, to, true);
                 }
             } finally {
-                // clear local indices from mark so future Cavity stamps cannot collide with them
+                // clear negative local indices from mark so future Cavity stamps cannot collide with them
                 for (int i = 0; i < m; ++i) markArr[localTri[i]] = 0;
             }
         }
@@ -1093,10 +1095,10 @@ namespace g3
             if (a < b) parent[b] = a; else parent[a] = b;
         }
 
-        void Fan(int[] parent, int root, int[] members, int from, int to, bool small, int st)
+        void Fan(int[] parent, int root, int[] members, int from, int to, bool small)
         {
             var V = this.V; var H = this.H; var rep = Representative;
-            var markArr = mark; var rejectArr = reject;
+            var markArr = mark;
             var sAt = startAt; var tV = tmpV; var tOut = tmpOut;
             int start = -1, startRep = int.MaxValue, nb = 0;
             for (int m = from; m < to; ++m) {
@@ -1104,7 +1106,7 @@ namespace g3
                 for (int k = 0; k < 3; ++k) {
                     int e = b0 + k, f = H[e];
                     int t2 = f / 3;
-                    if (small ? (rejectArr[t2] == st && parent[markArr[t2]] == root) : (parent[t2] == root)) continue;
+                    if (small ? (markArr[t2] < 0 && parent[~markArr[t2]] == root) : (parent[t2] == root)) continue;
                     int u = V[e];
                     if (nb == tV.Length) { EnsureTemp(2 * nb); tV = tmpV; tOut = tmpOut; }
                     sAt[u] = nb;
