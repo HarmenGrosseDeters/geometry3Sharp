@@ -389,7 +389,7 @@ better; 0.75 is 1.09-1.22x.
 - **Alpha-wrap pipelines (`#2226`, up to 82 s):** levers `#2332`, `#2340`, `#2356` merged; S1 (`#2423`, no heap allocations on the 1-ring and AABB paths of `Reducer`) is open, then S2, S3, C3/C4/C1 packed; the output-changing levers go to the owner after those are measured.
 - **Tet rescue (`#2362`):** `RescueCompoundPasses` (opt-in, default 0) is merged (`#2374`); owner 2026-12-08: option (b), default on and guarded to at most 4 remaining bad tetrahedra (`#2434`, open). 38781 and 282598 reach 10.0° with 4 compound passes (issue comment of 2026-12-08); `#2429` is the next item of that lane.
 - **Remesher:** `MinTriangleQuality` projection moves no longer take a triangle below `ProjectionQualityFloor` 1e-9 (`#2304`, closes `#2303`; owner 2026-12-08). `#2404` (rim folds of a thin cylinder): the test at a target its rim can hold and the guide note are merged (`#2411`, no check loosened); opt-in feature-curve sizing stays an idea in the issue.
-- **`MeshMiteredOffset`:** `#1806` option C (`#2428`) is not built (owner 2026-12-08), the cubic Inward growth is diagnosed first; `#2373` (`#2355`) merges first, then the `#2416` rework (`#2345`), `#2424` (`#2299`), `#2363` as 3 PRs after `#2416`.
+- **`MeshMiteredOffset`:** the owner asked on 2026-12-08 for a strategy review of the whole class first (`docs/design/MITERED_OFFSET_STRATEGY.md`, lane G4); single fixes pause except `#2373` and `#2416`. `#1806` option C (`#2428`) is not built (owner 2026-12-08), the cubic Inward growth is diagnosed first; `#2373` (`#2355`) merges first, then the `#2416` rework (`#2345`), `#2424` (`#2299`), `#2363` as 3 PRs after `#2416`.
 
 #### Other open items
 
