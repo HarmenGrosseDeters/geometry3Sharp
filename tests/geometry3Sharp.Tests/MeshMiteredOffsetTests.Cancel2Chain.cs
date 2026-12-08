@@ -71,7 +71,7 @@ namespace geometry3Sharp.Tests
             // Fails on master: without Approach A, box-cyl Outward generates > 50k arrangement pieces (exceeding
             // MaxPieces = 30000) and > 8k patches. With Approach A it produces ~19k pieces, < 4k patches,
             // and clean closed output (hash re-pinned after #2214 exact work-frame origin, V2 of lever S2 #2326, and
-            // #2355 zip_strip keeping unsplit outer triangle IDs; same 180 triangles, clean and closed).
+            // #2355 zip_strip keeping unsplit outer triangle IDs: 178 -> 180 triangles, vertices removed 860 -> 867, clean and closed).
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(boxCyl),
@@ -95,7 +95,8 @@ namespace geometry3Sharp.Tests
             // origin/master (b058681f4) hashes; wedge (asymmetric non-dyadic range) was re-pinned under #2214
             // exact per-axis work-frame origin; box_out, box_dbl, cyl16_out, wedge_out and wedge_dbl again under V2 of lever S2 (#2326: the
             // boolean inside breaks cocircular ties or orders its triangles differently); cyl16_out re-pinned under #2355
-            // (zip_strip keeps unsplit outer triangle IDs; same 60 triangles, clean and closed). Expected to change with any later legitimate boolean output change.
+            // (zip_strip keeps unsplit outer triangle IDs: master reverted coplanar cleanup at 1122 triangles, PR simplifies cleanly to 60 triangles,
+            // clean and closed). Expected to change with any later legitimate boolean output change.
             DMesh3 box = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
             DMesh3 rotBox = new DMesh3(box);
             MeshTransforms.Rotate(rotBox, new Vector3d(0.5, 0.5, 0.5), Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
@@ -145,7 +146,8 @@ namespace geometry3Sharp.Tests
             // Pinned SHA-256 hashes on non-convex compound shapes (kills the mutant that applies Outward cancellation
             // to Inward/DoubleSided): twin-box retains its #2114 (b058681f4) hash; box-cyl (asymmetric non-dyadic
             // cylinder coordinates) was re-pinned under #2214 exact per-axis work-frame origin; both again under V2 of lever S2
-            // (#2326) and #2355 (zip_strip keeps unsplit outer triangle IDs; same 124 / 180 triangles, clean and closed).
+            // (#2326) and #2355 (zip_strip keeps unsplit outer triangle IDs: twinbox 124 triangles, boxcyl 178 -> 180 triangles
+            // with vertices removed 860 -> 867; both clean and closed).
             DMesh3 twinBox = QuadBooleanScenarioShapes.Shape("twin-box");
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
 
