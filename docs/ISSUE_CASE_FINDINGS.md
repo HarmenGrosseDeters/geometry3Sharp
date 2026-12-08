@@ -414,7 +414,7 @@ test, and while listed the test checks the specific wrong outcome).
 - Cause: with `MinTriangleQuality = 0` (the default, the upstream behaviour) the smoothing passes
   (`Remesher.FullSmoothPass_Buffer`, mesh/Remesher.cs:1506) and the projection do not check moves for flips, and
   `PreventNormalFlips` (off by default) only guards collapses and flips. Documented as opt-in on
-  `Remesher.MinTriangleQuality`. With `MinTriangleQuality = 0.2` all three inputs pass (`_0.2` cases), except the cylinder's rim fold of S4.
+  `Remesher.MinTriangleQuality`. With `MinTriangleQuality = 0.2` all three inputs pass (`_0.2` cases).
 - Fix ideas: (a) turn on the flip check of smoothing moves (the part of MinTriangleQuality that rejects a move that
   flips an incident non-flat triangle) by default, independently of the quality threshold: changes default results
   of Remesher and RemesherPro (an UPSTREAM_CHANGES row, the RemeshQualityBenchmark A/B), low to medium risk. (b) make
@@ -427,14 +427,13 @@ test, and while listed the test checks the specific wrong outcome).
 
 ### S4 (open, #2404): with MinTriangleQuality the rim of a thin cylinder folds and unfolds between passes
 
-- Test: `RemesherIssueCasesTests.LongThinSharpParts_NoInvertedTriangles_0.2` (pinned since #2303: one fold at pass 20).
-- Input -> wrong result: the test's cylinder (radius 0.1, length 10, 16 slices, rounded rim) remeshed to 0.1 with `MinTriangleQuality = 0.2`
-  has folded rim triangles (normal against the input's nearest triangle) during the passes: up to 25 with 64 self-intersecting pairs at pass 9
-  on master, 1 at pass 18, none at 20. With the #2303 projection guard the last one falls at pass 20 and is gone at 21. Pass-by-pass table in #2404.
-- Cause: the edge operations and smoothing make and remove the folds; the rim's rounding radius is below the edge length. The test checks one
-  pass count, so its result depends on the trajectory.
-- Fix ideas: judge the property after convergence or over several pass counts; or a guard of smoothing and edge operations against the input's
-  normal (see S2). Open (#2404).
+- Test: `RemesherIssueCasesTests.LongThinSharpParts_NoInvertedTriangles_0.2` checks one pass count (20), where the cylinder happens to be clean.
+- Input -> wrong result: the test's cylinder (radius 0.1, length 10, 16 slices; coordinates rounded, the rim a sharp 90 degree crease kept as a
+  feature) remeshed to 0.1 with `MinTriangleQuality = 0.2` has folded rim triangles (normal against the input's nearest triangle) during the
+  passes: up to 25 with 64 self-intersecting pairs at pass 9, 1 at pass 18, none at 20. Pass-by-pass table in #2404.
+- Cause: resolution. The target equals the radius, the 0.039 crease edges are below the collapse length, so the rim is decimated from 16 to 7-8
+  vertices; the wall triangles at its chords tilt against the cap. Edge operations and single smoothing moves make and remove the folds.
+- Fix ideas: a case at a target the rim can hold (0.05: clean from pass 17 on); opt-in sizing on feature curves. Open (#2404).
 
 ### S3 (open, decided: kept): without feature constraints the Remesher cuts the creases of a coarse part
 

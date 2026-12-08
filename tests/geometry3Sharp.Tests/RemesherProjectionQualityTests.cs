@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
     /// The projection moves of a Remesher with MinTriangleQuality (#2303): a projection takes the largest of the full, half, quarter and eighth step
     /// that the guard accepts. The guard of a projection move was the flip test alone, so a single move could take a triangle of quality 0.9 to 1e-12
     /// (seen on a Thingi10K mesh: quality 0.93 to 1e-14 by one move, which left a "degenerate triangles" result), although the option is documented to
-    /// reject projection moves that create sliver triangles. The guard now refuses a move that leaves a triangle below Remesher.ProjectionQualityFloor (default 1e-3).
+    /// reject projection moves that create sliver triangles. The guard now refuses a move that leaves a triangle below Remesher.ProjectionQualityFloor (default 1e-9).
     /// </summary>
     public class RemesherProjectionQualityTests
     {
@@ -116,16 +116,18 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
-        // KNOWN GAP of issue #2303 (documented, not wanted): two moves that each pass the single-move check leave a sliver together. A combined
-        // check of the buffered moves closed it but made 1043471 (Thingi10K, safe, 1x) worse (4 -> 35 triangles below 0.5 deg: the revert of all
-        // three vertices cascades with the single-move floor); the gap is rare (7.4e-5 of the moves here, 0 of 3000 random trials). If this
-        // test fails the gap has been closed: update the issue and this test.
+        // the floor checks each projection move alone (against the positions before the pass): two moves that each pass are both taken, even
+        // where together they lower a triangle (here to 7.4e-5, above the floor of 1e-9 and below MinTriangleQuality). Two moves that together
+        // go below the floor are a known gap of issue #2303; none occurred on the 20 Thingi10K meshes of the Remesh2Reference probe. A combined
+        // check of the buffered moves (reverting all three vertices) cascaded with the floor and made 1043471 worse, so it is not done
         [Fact]
-        public void TwoProjectionMoves_ThatTogetherMakeASliver_KnownGap()
+        public void TwoProjectionMoves_ThatTogetherLowerAQuality_AreBothTaken()
         {
             DMesh3 mesh = TwoMovesMesh(out int a, out int b);
+            Vector3d a0 = mesh.GetVertex(a), b0 = mesh.GetVertex(b);
             MakeTwoMoves(mesh).BasicRemeshPass();
-            Assert.True(MinQuality(mesh) < Remesher.DefaultProjectionQualityFloor, "min quality " + MinQuality(mesh));
+            Assert.True(mesh.GetVertex(a) != a0 && mesh.GetVertex(b) != b0, "both moves taken");
+            Assert.InRange(MinQuality(mesh), Remesher.DefaultProjectionQualityFloor, 1e-3);
         }
 
         [Fact]

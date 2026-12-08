@@ -368,9 +368,8 @@ namespace geometry3Sharp.Tests
             if (!(RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && RuntimeInformation.ProcessArchitecture == Architecture.X64))
                 return;
             DMesh3 cyl = new CappedCylinderGenerator() { BaseRadius = 0.5f, TopRadius = 0.5f, Height = 1, Slices = 64, NoSharedVertices = false }.Generate().MakeDMesh();
-            // (re-pinned for #2303: the projection guard refuses a move that makes a sliver; master: 0CBC6EEB45D2FE43 / C19398A7DB596F4E)
-            Assert.Equal("13EB78032991BD3F", Fingerprint(Remesh(cyl, 0.03, 6)));
-            Assert.Equal("B69C759091A78AB3", Fingerprint(Remesh(StripCylinder(400), 0.05, 6)));
+            Assert.Equal("0CBC6EEB45D2FE43", Fingerprint(Remesh(cyl, 0.03, 6)));
+            Assert.Equal("C19398A7DB596F4E", Fingerprint(Remesh(StripCylinder(400), 0.05, 6)));
         }
 
         /// <summary>

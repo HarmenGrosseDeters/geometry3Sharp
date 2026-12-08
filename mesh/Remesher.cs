@@ -2067,17 +2067,16 @@ namespace g3 {
         }
 
         /// <summary> the default of ProjectionQualityFloor </summary>
-        public const double DefaultProjectionQualityFloor = 1e-3;
+        public const double DefaultProjectionQualityFloor = 1e-9;
 
         /// <summary>
-        /// With MinTriangleQuality: a projection move is refused, or taken as a
-        /// smaller step, when it takes a triangle from this quality or above to below it (TriangleQuality: 1 equilateral, about 1.7 x width / length
-        /// for a needle, so 1e-3 is a minimum angle of a few hundredths of a degree); a triangle that is below it already is not held back (a move
-        /// that makes it a little worse is still taken: holding those back left slivers unprojected, issue #2303); the effective floor is the
-        /// smaller of this and MinTriangleQuality. A sliver floor, not MinTriangleQuality itself: a projection has to follow the surface, and
-        /// the floor of 0.2 left twin boxes with a worse remesh (issue #2303). Default 1e-3 (DefaultProjectionQualityFloor); 0 (or a negative
-        /// or NaN value) switches the check off, so a projection move is checked for flips only, as before the issue. Without MinTriangleQuality
-        /// it has no effect
+        /// With MinTriangleQuality: a projection move is refused, or taken as a smaller step, when it takes a triangle from this quality or above
+        /// to below it (TriangleQuality: 1 equilateral, about 1.7 x width / length for a needle). Default 1e-9 (DefaultProjectionQualityFloor): a
+        /// floor for near-degenerate moves only (issue #2303: one move took a triangle from 0.9 to 1e-14). On the 20 Thingi10K meshes of the
+        /// Remesh2Reference benchmark (safe preset, 1 x and 2 x) the lowest quality an ordinary projection move reaches is 3.3e-7, and only one
+        /// move, from 6e-4 to 7e-16, is refused; a floor of 1e-3 changed 10 of the 40 results. A triangle that is below the floor already is not
+        /// held back. The effective floor is the smaller of this and MinTriangleQuality; 0 (or a negative or NaN value) switches the check off, so
+        /// a projection move is checked for flips only, as before the issue. Without MinTriangleQuality it has no effect
         /// </summary>
         public double ProjectionQualityFloor = DefaultProjectionQualityFloor;
 
