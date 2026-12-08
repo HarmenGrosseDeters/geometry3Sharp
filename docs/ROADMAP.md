@@ -33,40 +33,43 @@ Relation to upstream: stay public-API compatible with `1.0.324`, which existing 
 
 ## Now
 
-Status on **2026-12-05 (Berlin)**, after merges up to `#2165`. See [OPEN_TOPICS.md](OPEN_TOPICS.md) for the live item-by-item board and [roadmap/history.md](roadmap/history.md) for the November 2026 milestone log.
+Status on **2026-12-08 (Berlin)**, after merges up to `#2402`. See [OPEN_TOPICS.md](OPEN_TOPICS.md) for the live item-by-item board and [roadmap/history.md](roadmap/history.md) for the milestone log.
 
 - **Exact Boolean & Multi-Material Pipeline** (speed stop lifted 2026-11-29):
-  - Merged: attribute/provenance propagation (`#1764`), `SolidBooleanPipeline.Verification` v2 (`#1760`), `BatchUnion` (`4A-2`), agent-native `Diagnose()` / remediations & `g3cli`/MCP tools (`#1923`, `#1959`), differentiable volumetric CSG (`BooleanVolumeGradient` `M1`/`M2`/`SE(3)` + `SkipMeshOutput`: `#1755`, `#1810`, `#1900`, `#1958`), Stage 3A cell-graph DFS (`#1964`), Stage 3B `ExactMeshPartition` (`#2017`), `ToleranceBandBoolean` (`#2138`), and Stage 5 coplanar speedups (`#2111`, `#2122`, `#2133`, `#2154`).
-  - Active PRs: `ExactMeshPartition` coupled multi-sheet rounding escalation (`#2148`), `PolyhedralCutCellMesher` (`#2139`), and Stage 5 parallelization (`#2171`, `#1630`). [exact-boolean.md](roadmap/exact-boolean.md), [boolean-speed-program.md](plans/boolean-speed-program.md)
+  - Merged: attribute/provenance propagation (`#1764`), `SolidBooleanPipeline.Verification` v2 (`#1760`), `BatchUnion` (`4A-2`), `Diagnose()` and `g3cli`/MCP tools (`#1923`, `#1959`), differentiable volumetric CSG (`#1755`, `#1810`, `#1900`, `#1958`), Stage 3A/3B (`#1964`, `#2017`), `ToleranceBandBoolean` (`#2138`), `PolyhedralCutCellMesher` (`#2139`), the coupled multi-sheet rounding escalation (`#2148`), and Stage 5 (`#2171` parallel, `#2188` `LinearCoplanarPairs` on by default, `#2185`, `#2300` pair path per plane, closing `#2293`).
+  - `#1630` rounding: levers O2 (`#2372`), O3a (`#2385`), O3c (`#2394`) and the budget law (b2) (`#2402`, closes `#2380`) are merged; the output is unchanged except where a repair used to stop on the old count. Also merged: patch cell-graph classification for closed binary booleans (`#2323`), the `ExactInterval` filter and balanced `ExactRational.Sum` in `ExactMeshPartition` (`#2379`, `#2153` item 3), the once-per-mesh Antipodal winding tree (`#2384`) and the tiny-ratio exit of `CoreMath.Atan2` (`#2390`) for `#2371`, and the rescaled-path A1 proof of `ExactWindingCache` (`#2387`, `#1427`).
+  - Open PRs: `#2401` (`#2371`, redundant L2 ray), `#2398` (`#2359`, reuse the `ExactResolveMaxPairs` pair list), `#2400` and `#2395` (`ExactPlanarSimplify` levers, `#2230`, `#2257`, `#2232`), `#2378` (options note for rounding at hubs, `#1630`). [exact-boolean.md](roadmap/exact-boolean.md), [boolean-speed-program.md](plans/boolean-speed-program.md)
 - **Stabilisation, Fuzzing & Contract Audits (`#1786`):**
   - Guide-claims contract audits (`docs/qa/guide-claims.md`) merged across terrain, file formats, remeshing, contouring, geodesics, analysis, 2D/tet meshing, Clipper2, and getting started.
-  - Pipeline fuzzer and nightly metamorphic hunts are active; open 20 s / defect findings are tracked as GitHub issues (`#2114`, `#2127`, `#2134`, `#2135`, `#2142`, `#2145`) and in [OPEN_TOPICS.md](OPEN_TOPICS.md).
+  - Robustness audit batches B and C of upstream classes merged (`#2342`, `#2364`, rows R44-R58 of [ROBUSTNESS_SWEEP.md](ROBUSTNESS_SWEEP.md)). Pipeline fuzzer and nightly metamorphic hunts are active; open 20 s / defect findings are GitHub issues (`#1047`, `#2142`, `#2226`, `#2344`, `#2345`, `#2355`, `#2359`, `#2363`, `#2371`) and rows in [OPEN_TOPICS.md](OPEN_TOPICS.md).
 - **Repair, Wrapping & Offsets:**
-  - Merged: `MeshAlphaWrap.SnapToInput` (`#1988`), sharp-feature pass K corners (`#2105`), `g3cli passage_wrap` (`#2100`), `MeshMiteredOffset` convex inward inset (`#2022`), `MeshRobustRepair` cluster repair (`#1930`), open-sheet handling (`#1983`, `#2010`, `#2011`), needle volume guard (`#2001`), and capped-volume orientation (`#1994`).
-  - Active PR / open work: `PassageWrap` Steiner-capacity refusal (`#2169`); `MeshMiteredOffset` follow-ups (`#1806`, `#2062`, `#2080`, `#2114`, `#2145`). [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
-- **Polyhedral Geodesics & Meshing:**
-  - Active PRs: `PolyhedralGeodesicDistance` far-translated plane rule (`#2093`, `#1965`) and window-scan skip (`#2151`); `QualityMesh2` input-angle exemptions merged (`#2165`; docs follow-up `#2170`), coarsening frontier `#2132` merged, `#1990` open. [meshing2d.md](roadmap/meshing2d.md), [parameterization-geodesics.md](roadmap/parameterization-geodesics.md)
-- **Platform, .NET 11 & Documentation Hygiene:**
-  - `.NET 11` compatibility probed (`#2160`, [DOTNET11_COMPATIBILITY_2026-12.md](research/DOTNET11_COMPATIBILITY_2026-12.md)); decision recorded in `#2172` (library-owned correctly rounded conversion on every runtime as a Tier-L PR, then the `.NET 11` CI leg).
-  - Test-time cleanup (`#1928`) ongoing in slices (`#2124`, `#2143`, `#2162` merged).
-  - User-facing documentation currency & readability cleanup in progress (`#2034` merged; `#2036` paragraph-length ratchet, `#2166`, `#2167`, `#2168` open). [platform.md](roadmap/platform.md)
+  - Merged: `MeshMiteredOffset` seam-preserving coplanar cleanup (`#2178`), the exact 2-chain shared-wall cancellation (`#2296`), `!hasBackStop` and the work-frame origin (`#2330`, closing `#2213`, `#2214`), `EmitScaled` fan-diagonal fix (`#2368`); `MeshOffset` closing of a star prism (`#2192`); `MergeCoincidentEdges`/`MeshAutoRepair` hardening (`#2184`) and `LiepaHoleFill` (`#2181`); `MeshRobustRepair` tiny-component pass (`#2305`) and the `ExactResolveMaxPairs` gate record (`#2376`); alpha-wrap speed levers for `#2226` (`#2332`, `#2340`, `#2356`).
+  - Open PRs: `#2373` (zip-strip drift, `#2355`), `#2374` (opt-in `RescueCompoundPasses`, `#2362`), draft `#2304` (projection moves vs `MinTriangleQuality`). Open issues: `#2345`, `#2355`, `#2363`, `#2359`, `#2142`, `#2226`. [alpha-wrap-and-repair.md](roadmap/alpha-wrap-and-repair.md)
+- **Meshing, Quad & Geodesics:**
+  - 2D: the `QualityMesh2` input-angle exemptions, `halfCot` cap and (2,1) coarsening push are merged (`#2165`, `#2187`, `#2182`); the CDT speed track (`#2220`) merged M1/M2 levers (`#2306`, `#2329`, `#2337`, `#2349`, `#2358`, `#2367`); `#2366` is open and `#1990` is still open.
+  - Quad: `QuadRemesher` closes the holes where extraction fails (`QuadHoleFill`, `#2382`, option A of `#2338`; `#2338` closed) after the I1-I4 checker (`#2361`); the dependence on the ids of an equal input is documented (`#2396`, `#2339` closed). New issue `#2399`: holes of 23+ sides stay refused.
+  - Tet: the P3 follow-ups are done (`#2274`, `#2321`, `#2348`, `#2360`; `#2258` closed).
+  - Geodesics: `PolyhedralGeodesicDistance` far-translated plane rule 4' (`#2093`) and the window-scan skip (`#2151`) are merged. [meshing2d.md](roadmap/meshing2d.md), [parameterization-geodesics.md](roadmap/parameterization-geodesics.md)
+- **Platform, CI & Documentation Hygiene:**
+  - `.NET 11`: the library-owned correctly rounded conversion (`#2333`) and the `.NET 11` CI leg (`#2351`) are merged (`#2261`, `#2357` closed); `global.json` pins the SDK to 10.0.x (`#2346`).
+  - CI: Stryker retired (`#2347`); the net10.0 tests of the job `linux` run in three legs (`#2388`, rebalanced by `#2393`); the CI audit cuts are merged (`#2397`, owner 2026-12-08: `isolated` and `time-rule` only on master batches, path gates, `new-tests-on-base` only with `bugfix`; [qa/ci-and-gates.md](qa/ci-and-gates.md) 2.19); the shorter local check before ready is in CLAUDE.md (`#2386`).
+  - Test-time cleanup (`#1928`) continues in slices (`#2317`, `#2322`, `#2325`, `#2327`, `#2334`, `#2336`, `#2370`, `#2375`, `#2381`, `#2389`). User-facing documentation cleanup (`#2034`, `#2036`, `#2166`-`#2168`) is merged. [platform.md](roadmap/platform.md)
 
 ## Open decisions (owner)
 
-Checked on **2026-12-05**.
+Checked on **2026-12-08**.
 
 - **Branch deletion (decided, owner action pending; [plan #1252](plans/platform-delete-merged-branches.md)):** the coordinator lists merged/superseded remote branches and the owner deletes them (owner 2026-11-17; sessions cannot delete branches; `runs/*` data branches stay).
-- **Exact pipeline review ideas (`#2153`):** items 8–11 (rigid patch translation after `#2148`, exact-coordinate chaining, small-cell agglomeration, Steiner-free tet export) are parked pending owner go / caller demand.
-- **Who takes over `#2139` and `#2148`** (their author has no budget left): owner decision.
+- **Exact pipeline review ideas (`#2153`):** items 8–11 (rigid patch translation (`#2148` is merged), exact-coordinate chaining, small-cell agglomeration, Steiner-free tet export) are parked pending owner go / caller demand.
 - **Pilot-to-production inventory (`#1774`):** optional follow-ups (e.g., running-error-bound / parallel reduction for `BooleanVolumeGradient` moments, `SymbolicTaylor` Stage-1.5 filter) wait on owner prioritization.
 
 Standing rules (not pending): a Phase 5 item that is not small goes to the owner first (owner 2026-11-03); each port from Geogram (BSD-3, may be read and ported, owner 2026-11-03) or another permissive library is a decision with an A/B ([sources-surveys.md](roadmap/sources-surveys.md#open)). Earlier recorded decision logs (2026-11-17, 2026-11-22) live in the topic subpages and [history.md](roadmap/history.md).
 
 ## Next / queued
 
-- Land in-flight exact-pipeline PRs (`#2139`, `#2148`, `#2171`) and follow up on `#2153` items 3, 5–7 (balanced `ExactRational` sum audit, global work-budget review class, nightly fuzzing of new operations, exact-kernel cost table).
-- `.NET 11` Tier-L rounding PR + `.NET 11` CI leg (per `#2172` / [platform-dotnet-11-migration.md](plans/platform-dotnet-11-migration.md)).
-- Clear remaining `#1928` slow-test backlog and open 20 s / metamorphic defects (`#2114`, `#2127`, `#2134`, `#2135`, `#2142`, `#2145`).
+- Land the open exact-pipeline PRs (`#2401`, `#2398`, `#2400`, `#2395`; `#2378` is the options note for rounding at hubs, O3b) and the follow-ups of `#2153` (item 3 is merged with `#2379`; items 5-7 are done or merged, item 6 is the nightly fuzzing of the cut-cell mesher).
+- `.NET 11` is done (`#2333`, `#2351`); what remains is watching the `.NET 11` leg on the master batches ([platform-dotnet-11-migration.md](plans/platform-dotnet-11-migration.md)).
+- Clear remaining `#1928` slow-test backlog and open 20 s / metamorphic defects (`#2142`, `#2226`, `#2344`, `#2345`, `#2355`, `#2359`, `#2363`, `#2371`); `QuadRemesher` large lost regions (`#2399`, needs scope, literature check and an upper bound first).
 - Complete remaining user-guide readability passes (splitting `booleans-and-imprint.md` into 3 guides after `#2036` + `#2166` merge, then tightening remaining guides one per PR).
 
 ## Later / research

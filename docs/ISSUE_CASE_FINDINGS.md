@@ -425,6 +425,17 @@ test, and while listed the test checks the specific wrong outcome).
   coordinates, the UTM gear and the boundary of an open surface. A default change would be a separate item with
   those cases.
 
+### S4 (open, #2404): with MinTriangleQuality the rim of a thin cylinder folds and unfolds between passes
+
+- Test: `RemesherIssueCasesTests.LongThinSharpParts_NoInvertedTriangles_0.2` checks one pass count (20), where the cylinder happens to be clean.
+- Input -> wrong result: the test's cylinder (radius 0.1, length 10, 16 slices; coordinates rounded, the rim a sharp 90 degree crease kept as a
+  feature) remeshed to 0.1 with `MinTriangleQuality = 0.2` has folded rim triangles (normal against the input's nearest triangle) during the
+  passes: up to 25 with 64 self-intersecting pairs at pass 9, 1 at pass 18, none at 20. Pass-by-pass table in #2404.
+- Cause: resolution. The target equals the radius, the 0.039 crease edges are below the collapse length, so the rim is decimated from 16 to 7-8
+  vertices; the wall triangles at its chords tilt against the cap. Edge operations and single smoothing moves make and remove the folds.
+- At a target the rim can hold (0.05: clean from pass 17 on) the strict check holds: `RemesherIssueCasesTests.ThinCylinder_AtATargetItsRimHolds_NoInvertedTriangles`;
+  the guide names the resolution limit. Open idea: opt-in sizing on feature curves (#2404).
+
 ### S3 (open, decided: kept): without feature constraints the Remesher cuts the creases of a coarse part
 
 - Test: `RemesherIssueCasesTests.CreasedPart_BoundsKept_none`.

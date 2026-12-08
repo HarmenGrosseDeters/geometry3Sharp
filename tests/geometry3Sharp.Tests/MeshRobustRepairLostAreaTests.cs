@@ -567,12 +567,13 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void HalfTheSurface_IsHalfTheArea_ParallelEqualsSerial_AcrossBatches()
         {
-            // a flat sheet of 2 * 99^2 = 19602 triangles (4 subdivisions: 313632 samples, two batches of at most 262144 and a triangle); the result is its half x <= 0,
-            // flat, so that the queries are cheap
+            // a flat sheet of 2 * 99^2 = 19602 triangles (4 subdivisions: 313632 samples, multiple batches of at most ChunkSamples = 32768 and a triangle);
+            // the result is its exact half x <= 0 as two triangles so that every sample query hits a 2-triangle tree (#1928)
             DMesh3 input = Sheet(0, 100);
-            DMesh3 half = new DMesh3(input);
-            foreach (int t in input.TriangleIndices())
-                if (input.GetTriCentroid(t).x > 0) half.RemoveTriangle(t);
+            var half = new DMesh3();
+            int h0 = half.AppendVertex(new Vector3d(-0.5, 0, -0.5)), h1 = half.AppendVertex(new Vector3d(0, 0, -0.5));
+            int h2 = half.AppendVertex(new Vector3d(0, 0, 0.5)), h3 = half.AppendVertex(new Vector3d(-0.5, 0, 0.5));
+            half.AppendTriangle(h0, h1, h2); half.AppendTriangle(h0, h2, h3);
             var par = MeshRobustRepairLostArea.Measure(input, half, 1e-3, true);
             var ser = MeshRobustRepairLostArea.Measure(input, half, 1e-3, false);
             var again = MeshRobustRepairLostArea.Measure(input, half, 1e-3, true);

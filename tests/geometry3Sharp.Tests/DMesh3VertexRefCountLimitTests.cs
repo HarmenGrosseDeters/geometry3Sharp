@@ -380,12 +380,14 @@ namespace geometry3Sharp.Tests
 
         // ---- NTMesh3: SplitEdge (one new vertex with 1 + 2 N, each opposite vertex +1 for each of its triangles) and PokeTriangle ----
 
+        // apex vertices get ids 0 .. n - 1 and the high-valence edge ends (a, b) get the LAST ids n, n + 1 so find_edge scans
+        // the O(1)-degree apexes instead of scanning a/b quadratically during fixture setup (O(n) instead of O(n^2), #1928)
         static NTMesh3 NTEdgeWithTriangles(int n, out int a, out int b, out int[] apex)
         {
             var m = new NTMesh3();
-            a = m.AppendVertex(new Vector3d(0, 0, 0)); b = m.AppendVertex(new Vector3d(1, 0, 0));
             apex = new int[n];
             for (int i = 0; i < n; ++i) apex[i] = m.AppendVertex(new Vector3d(0.5, 1 + i * 1e-4, i * 1e-4));
+            a = m.AppendVertex(new Vector3d(0, 0, 0)); b = m.AppendVertex(new Vector3d(1, 0, 0));
             for (int i = 0; i < n; ++i) Assert.True(m.AppendTriangle(a, b, apex[i]) >= 0);
             return m;
         }

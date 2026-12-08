@@ -122,6 +122,26 @@ class Trx(unittest.TestCase):
         empty = self.write("empty.txt", "")
         self.assertEqual(t.main([fast, "--backlog", empty]), 0)
 
+    def test_by_class_sums_per_class_and_per_trx(self):
+        # (job time-rule, 2026-12-07: the sums per shard and per class go to the log, to rebalance the linux shards)
+        lines = t.by_class(t.read_trx(self.path), 5)
+        self.assertEqual(lines[0], "Summed duration per test class (2 classes), the 5 largest:")
+        self.assertRegex(lines[1], r"^ +120\.0 s +1 tests  B\+C$")             # the largest first
+        self.assertRegex(lines[2], r"^ +97\.8 s +3 tests  A$")
+        self.assertEqual(len(t.by_class(t.read_trx(self.path), 1)), 2)       # the cut at N
+        second = self.write("second.trx", TRX)
+        import contextlib, io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(t.main([self.path, second, "--by-class", "3"]), 0)
+        text = out.getvalue()
+        self.assertEqual(text.count(" 4 tests  "), 2)                         # one sum line per trx file
+        self.assertIn("8 tests, sum of durations 436 s", text)               # the rows of both files together
+        self.assertIn("Summed duration per test class (2 classes), the 3 largest:", text)
+        with contextlib.redirect_stdout(io.StringIO()) as plain:
+            t.main([self.path])
+        self.assertNotIn("Summed duration per test class", plain.getvalue())  # off by default
+
     def test_class_of(self):
         self.assertEqual(t.class_of("N.B+C.Row(x: 1.5)"), "N.B+C")
 

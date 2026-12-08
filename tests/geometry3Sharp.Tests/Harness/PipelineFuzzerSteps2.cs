@@ -165,21 +165,27 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public static class ProfileInput
     {
-        public static DMesh3 Build(int size, int variant)
+        /// <summary>
+        /// portable: the outline with the correctly rounded sine and cosine (PortableMath), the same points on every platform; false (the fuzzer's
+        /// chains) keeps the platform's Math.Sin and Math.Cos, so the fuzzer's seeds reproduce as before (on Linux the two differ only at size 19,
+        /// one outline point). Pinned tests use portable: Windows' libm gave another point and another result (#2361)
+        /// </summary>
+        public static DMesh3 Build(int size, int variant, bool portable = false)
         {
+            Func<double, double> cos = portable ? (Func<double, double>)PortableMath.Cos : Math.Cos, sin = portable ? (Func<double, double>)PortableMath.Sin : Math.Sin;
             var input = new ConstrainedMesh2Input();
             int n = size;
             double wave = 0.1 + 0.05 * (variant % 4);
             for (int i = 0; i < n; ++i) {
-                double a = 2 * Math.PI * i / n, rad = 1 + wave * Math.Cos(3 * a + variant);
-                input.Points.Add(new Vector2d(rad * Math.Cos(a), 0.7 * rad * Math.Sin(a)));
+                double a = 2 * Math.PI * i / n, rad = 1 + wave * cos(3 * a + variant);
+                input.Points.Add(new Vector2d(rad * cos(a), 0.7 * rad * sin(a)));
             }
             input.Rings.Add(new Mesh2Ring(Enumerable.Range(0, n).ToArray()));
             int h = 5 + variant % 4;
             double hr = 0.25 + 0.05 * (variant % 3), hx = 0.1 * ((variant % 5) - 2);
             for (int i = 0; i < h; ++i) {
                 double a = 2 * Math.PI * i / h;
-                input.Points.Add(new Vector2d(hx + hr * Math.Cos(a), 0.7 * hr * Math.Sin(a)));
+                input.Points.Add(new Vector2d(hx + hr * cos(a), 0.7 * hr * sin(a)));
             }
             input.Rings.Add(new Mesh2Ring(Enumerable.Range(n, h).ToArray(), true));
             ConstrainedTriangulation2Result r = new QualityMesh2 { MinAngle = 25, MaxArea = 0.05 }.Compute(input);

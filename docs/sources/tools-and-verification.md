@@ -186,6 +186,7 @@ Implemented from the papers and the book, no code taken over; Python standard li
 | The sharp relative error u / (1 + u) of one rounding | C.-P. Jeannerod, S. M. Rump, *On relative errors of floating-point operations: optimal bounds and applications*, Mathematics of Computation 87, 2018 |
 | The error stated in the computed permanent, the last rounding of a sign filter, the constants of stages A to C | J. R. Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*, Discrete & Computational Geometry 18, 1997 |
 | Rewriting an error into terms that a rule bounds (the approach only; no code of Gappa read or run) | F. de Dinechin, C. Lauter, G. Melquiond, *Certifying the floating-point implementation of an elementary function using Gappa*, IEEE Transactions on Computers 60(2), 2011; M. Daumas, G. Melquiond, *Certification of bounds on expressions involving rounded operators*, ACM TOMS 37(1), 2010 |
+| The rescaled-path angle bound A1 of `ExactWindingCache` and the audit models BT-8 and BT-9 (`bounds.py`, #2387): the same model and sources as above; the proof is the PR's own, in [EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md](../design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md) | Higham (above) for gamma_n and the standard model; no external code |
 
 ## Coverage-guided fuzzing of the readers and the mesh operations (test/tool only)
 

@@ -336,6 +336,9 @@ golden rows, the rules.
 - A loosening (a threshold lowered, a new allow-list, `SLOW_BACKLOG.txt` or suppression entry, a warning disabled, a CI job or
   test removed or disabled, a trigger narrowed) and a change of the rules (`CLAUDE.md`, `AGENTS.md`,
   `docs/AGENT_WORKFLOW.md`, this checklist) are the owner's decision: ask before the merge. In doubt, the owner.
+- Exception (owner 2026-12-08): new or changed site registrations in `DeterministicApis.txt` are the coordinator's decision. The
+  review names each new site, its justification and the tests that kill the mutants of that step (no lock, no re-check, an
+  unpublished write); a site without such tests is a Needed finding.
 - A change of a workflow or `tools/ci_scope.py` can change what `full-ci` covers: check that the PR does not make its own
   merge gate green without the tests.
 - A new gate input (a threshold, allow list or baseline file) goes into `tools/gate_files.txt` in the PR that adds it.

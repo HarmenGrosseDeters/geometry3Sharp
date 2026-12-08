@@ -251,7 +251,7 @@ an edge (`boundary_edge_angle_x`) and θ_e its exact value, the terms are:
 | the rounding of /2π and of chi + bSum (u relative each) | `4e-15 (|chi| + |bSum|)`, about 18 times too large |
 | the rounding of the margin, and of the accumulation of err (n u relative, n visited terms) | the factor 1.01, valid while n u < 0.01 |
 
-Each clause of this table has a model in `tools/ErrorBoundAudit/bounds.py` (BT-1 to BT-6; margins in [the audit note](../research/ERROR_BOUND_AUDIT_2026-11.md)), checked with exact rationals and against doubles; the model agrees with the hand table (the tight clauses: A1 against 1e-14, 1.013 with the proof's constants below, 1.30 with the sharper count of 16u in step 4; `sumOrderErr`, 1.064). The analytic remainder, the cap geometry and the coordinate term of `coordEps` are not modelled.
+Each clause of this table has a model in `tools/ErrorBoundAudit/bounds.py` (BT-1 to BT-9; margins in [the audit note](../research/ERROR_BOUND_AUDIT_2026-11.md)), checked with exact rationals and against doubles; the model agrees with the hand table (the tight clauses: A1 against 1e-14, 1.013 with the proof's constants below, 1.30 with the sharper count of 16u in step 4; `sumOrderErr`, 1.064; `coordEps`, 1.196). Only the analytic remainder `rem` and the spherical cap geometry itself remain outside the audit tool.
 
 *The error of one batch (BT-7).* A batch is w ≤ 12 weight units of factors z_j = 1 + i t_j with |t_j| ≤ 0.25, multiplied in sequence, then `Atan2(im, re)`; the reference is the sum of the edges' angles, each `boundary_edge_angle_x`, i.e. atan of the same t_j up to its own error (the leaf's, charged elsewhere). In units of u = 2^-53:
 (a) the complex products: each of the up to 11 products into a running z with |z| in [1, 1.44] has a componentwise relative error of at most (1 + u)² - 1 in each of re and im (two roundings of a difference and of a product), the angle of the running value moves by at most that over |z|; summed over 11 steps: 13.7 u in total (the sequence of angle errors adds, each below 1.25 u);
@@ -266,7 +266,7 @@ Sum: 13.7 + 2.83 + 1.5 + 2 + 2 = 22.0 u. With an Atan2 within 2 ulp instead: (c)
 What the table rests on, and the 1e-9: the rows `1e-11 + 16 coordEps` and `1e-12 (hi - lo)` rest on **A1: for every edge
 of an accepted node, and for the chord, the computed angle T_e is within 1e-14 of its exact value** (the code charges
 1e-12 per edge: a margin of 100). A1 is proved below for the edges of an accepted node, which `node_query` restricts to the fast
-path of `boundary_edge_angle_x` by a certificate (`fast_path_certificate`); a node that fails it is descended into, and the
+or rescaled path of `boundary_edge_angle_x` by a certificate (`fast_path_certificate`, `d in [2^-233, 2^233]`); a node that fails it is descended into, and the
 leaf edges below it are evaluated by `boundary_edge_angle_x`, which the full sum also uses for every edge that is not batched; the batched edges differ by the batching row of the table above, so no assumption beyond A1 is needed for them. The
 additive 1e-9 in the margin is **not part of the proof and not a term of the table**: it is a cushion on top of the proved bound
 (it covers an error of up to 1e-9 in the sum, whatever its cause), and an absolute term because a winding number is
@@ -275,7 +275,7 @@ and it falls back on the full sum, which is the reference.
 
 **Proof of A1 for the edges of an accepted node.** Let p be the query point, the node's points within r of its centre c, d
 the distance |c - p| (rounded down by 1e-15 relative), and u = a - p, v = b - p two points of the node, with la = |u|, lb = |v|.
-Accepted means r < d/4, the +x ray misses the cap of the ball by more than eps = 1e-9 (angle), d lies in [2^-97, 2^99],
+Accepted means r < d/4, the +x ray misses the cap of the ball by more than eps = 1e-9 (angle), the certificate requires d in [2^-233, 2^233] (edges with |a - p| outside [2^-100, 2^100] take the rescaled path, BT-8),
 and the yz part of c - p exceeds r by at least 1e-9 d (`fast_path_certificate`). The rounding of the yz part itself (the
 differences c - p and the square root, about 3u d) is absorbed in the 1e-9 d margin: the exact yz part exceeds r by at least 1e-9 d - 3u d.
 1. *Regime.* la, lb ∈ [0.75 d, 1.25 d], so the largest component of u and of v lies in [2^-100, 2^100]; the yz part of u and v
@@ -328,27 +328,21 @@ For p near an edge, `1 + U.V` goes to 0 and the same steps 4 and 5 give an error
 fast formula of master, and the exact zone (a sign guard) did not bound it. It is corrected by "The accuracy of the edge angle" below (`finish_edge_angle`: the rounded angle is kept only where
 hypot ≥ 0.0220 (S1 + S2), error at most 1.8e-13, else the accurate evaluation; audit model BT-6 re-derives the rounded part). The leaf edges of the tree and the unbatched edges of the full sum evaluate the same function bit for bit, and the batched ones are covered by the batching row of the margin, so the
 tree's decisions do not depend on this; it is an accuracy statement about the full sum (the value of `Evaluate`) for p near an open edge.
-*The rescaled path* (`boundary_edge_angle_x_extreme`: `rescale_diff_2d`, `scaled_d_factor`, `rescale_pow2`) has no proof of A1: the steps 1 to
-5 are for the fast formulas (rounded differences, `da`, `db`, `den = da db + dotYZ` in doubles). The rescaled path computes `da` as
-`dVal * 2^dExp` with three branches (the exact cancellation-free value, `yz2 / (2 mx)` for a relative exponent above 60, `sqrt(yz2)` below
--60, each an approximation of relative error below 2^-60 that the proof does not count), cuts the product at an exponent of 180 and the
-angle at 2^-100 (`on_vertex_angle_x`), has products that may be subnormal (the proof's underflow estimate uses `la, lb >= 0.75 * 2^-97`), and
-has an exact zone on rescaled products. A proof would have to give the error counts of those branches in the style of step 4, show that the
-cut-offs are below the 1e-14 (the angle of a cut is below 2^-100 against 1e-14: they are), and cover the subnormal range by an absolute term.
-What it would buy: a weaker certificate, without the clause `d in [2^-97, 2^99]`. Today the cost is at extreme magnitudes only. Measured on an
-open grid of 636 boundary edges (503 nodes), 40 queries per scale, scaled by 2^k (exact), counts per query (a one-off measurement; the test `TreeUse_ByScale_IsUpToAboutTwoToTheNinetyAndExactAboveAndBelow` in `ExactWindingCacheInternalTestsBoundaryTree.cs` reproduces the qualitative statement on the same grid: with 8 queries per scale, nodes accepted and no leaf edge at 2^0, 2^60, 2^90, 2^-90, no node accepted and every edge evaluated at 2^150, 2^200, 2^-100, 2^-150, no tree at 2^230, 2^500, 2^-300), counts per query: k = 0 to 90 accept 15 nodes and
-evaluate no leaf edge; k = 99: 14 accepted, 100 of 636 leaf edges; k = 100: 1 accepted, 618 leaf edges (almost every node fails the range
-clause); k = 150 and 200: 0 accepted, all 636 edges, the cost of the full sum plus the walk; k = 230 and 500: no tree (`Build` stops at
-`mMax > 1e65`); k = -90: as k = 0; k = -97: 493 leaf edges; k = -98 and -100: all 636; k = -300: no tree. So the tree is exact but of no
-use outside about 2^-97 to 2^99 of the scale of the data; the range clause is the only certificate clause that fails there (the yz clause
-did not fail in these runs). A tree below the range would also have to cover the squared-distance gates (`1e-140`, `1e140`) and `pm <= 1e70`.
+*Proof of A1 on the rescaled path (`boundary_edge_angle_x_extreme`, BT-8, #1427).* For any edge of an accepted node with `r < d/4`, `yz_c - r >= 1e-9 d`, and `d in [2^-233, 2^233]` (enclosing the full `squared_distance_range` `dd in [1e-140, 1e140]` while keeping `dy^2 + dz^2` normal):
+1. *Rescaling (`rescale_diff_2d`).* Every vertex has `|a.yz - p.yz| >= 1e-9 d - 3u d >= 2^-264`, so `rescale_diff_2d` scales `max(|ay|, |az|) in [1, 2)` by exact powers of two (`|(ay, az)| in [1, 2 sqrt(2)]`); any component subnormal after shifting contributes at most `2^-1022` against norm `>= 1`. Neither endpoint lies on the x-axis.
+2. *No exact fallback and rescaled `hypot` floor.* Because `2^(sA + sB)` cancels from every ratio in `finish_edge_angle`, step 2 above holds unchanged (`(|num| + |den|)/(S1 + S2) >= 0.32 >> 2^-5`; `|phi| >= 1e-6` gives `S1 >= |num| >= 1e-6 >> 2^-1000`, and `|phi| < 1e-6` gives `den >= 0.999 S2`). Using `s_u^2 <= 2 x_u`, `hypot_rescaled = |a_yz||b_yz| sqrt(2(1 + U·V)/((1 + U_x)(1 + V_x))) >= sqrt(2·1.875/4) >= 0.968` unconditionally, so subnormal products in `num` (`<= 2^-1074`) shift the angle by `< 2^-1073`.
+3. *Five branches of `scaled_d_factor`.* Let `rx = mx * 2^relExp` (`|mx| in [1, 2)`). Each branch satisfies `|Delta da'| / da' <= 7u` (matching step 4):
+   - `dx == 0`: `sqrt(yz2)` has `<= 2u`.
+   - `relExp > 60`: `yz2 / rx^2 < 8 / 2^122 = 2^-119`, so `yz2 / (2 mx)` (`mx > 0`) has truncation `< 2^-121` + `3u` rounding `<= 3.01u`, and `-2 mx` (`mx < 0`) has `< 2^-121`.
+   - `relExp < -60`: `|rx| < 2^-60` against `sqrt(yz2) >= 1` gives truncation `< 2^-60 + 2^-121 < 0.01u` + `2u` rounding `<= 2.01u`.
+   - `-60 <= relExp <= 60`: `rx^2 in [2^-120, 2^122]` is strictly normal with the same `<= 6.5u` rounding as the fast path.
+4. *`prodExp` cutoffs.* Across all five branches `dVal in [2^-63, 2^63]`:
+   - `prodExp > 180` (`>= 181`): one factor is Branch 3 (`>= 2`), so `da' db' >= 2^-62 · 2^181 = 2^119` while `|num|, |dotYZ| < 8` (`max(|ay|,|az|), max(|by|,|bz|) < 2`); returning `0.0` has error `<= 8 / (2^119 - 8) < 2^-115`.
+   - `prodExp < -180` (`<= -181`): one factor is Branch 2 (`<= 4`), so `prod <= 2^65 · 2^-181 = 2^-116`; by Lagrange's identity `hypot(num, dotYZ) = |a_yz||b_yz| >= 1`, setting `prod = 0` moves the angle by `< 2^-115`.
+   - `|prodExp| <= 180`: `prod in [2^-306, 2^306]` is strictly normal with the same `<= 15u` product rounding as the fast path.
+5. *Total and weakened certificate.* Combining steps 3–5 with the cutoffs and subnormal floor adds `< 2^-114` to BT-5: `9.87e-15 <= 1e-14` (`7.71e-15` with 16u; audit model `BT-8`). `fast_path_certificate` therefore widens from `[2^-97, 2^99]` to `[2^-233, 2^233]`, covering the entire `squared_distance_range` `[1e-140, 1e140]` (audit model `BT-9` also verifies `coordEps`, the `16 coordEps` dipole/cap/chord perturbations, and that any underflow in `node_query` or `Build` — including `cr.Length` square-underflow contributing `<= 5.5e-15` at `count = 2^26` — stays `<< 1e-11`). On the 636-edge open grid test (`TreeUse_ByScale_CoversFastAndRescaledPathsAcrossTheTreeRange`), the tree now accepts nodes with zero leaf-edge fallback across `k = -200 .. 200` (stopping only where `Build` stops at `mMax > 1e65` or `mMax < 1e-65`). ∎
 
-**Test power.** The oracle test of the proved bound does not fail without the certificate: outside it the edges stay accurate in
-the observed range (4000 edges behind p near the x axis and at scales 2^-130 .. 2^130, the rescaled path, have an error of at most
-3e-21, since the angles are tiny), so the certificate restricts the *proof*, not an observable error, and no oracle case can
-distinguish it. It is killed by the status asserts (`NodesOutsideTheFastPathCertificate_AreDescended_...`, a node behind p or at d
-outside [2^-97, 2^99] must descend) and the predicate's boundary test (`FastPathCertificate_Boundaries...`), which pin each
-clause. The `Math.Atan2` test is a measurement of a library function (a precondition of the proof), not a mutation target.
+**Test power.** The oracle test of the proved bound (`EdgesOfAcceptedNodes_HaveAnErrorBelowTheProvedBound` and `EdgesOfAcceptedNodes_OnRescaledPath_HaveAnErrorBelowTheProvedBound`) checks `<= 1e-14` across both the ordinary and extreme-scale (`2^±105 .. 2^±200`) regimes; because the rescaled path stays accurate outside the certificate as well, each clause of `fast_path_certificate` is pinned directly by `FastPathCertificate_BoundariesOfDistanceAndOffAxisDistance` (`2^-233`, `2^233`, and `yz - r == 1e-9 d`) and `NodesOutsideTheFastPathCertificate_AreDescended_AndTheQueryStaysExact`. The `Math.Atan2` test is a measurement of a library function (a precondition of the proof), not a mutation target.
 
 `ExactWindingCacheInternalTestsEdgeAngleOracle` checks the claim: `EdgesOfAcceptedNodes_HaveAnErrorBelowTheProvedBound` compares the angle of every
 sampled edge of accepted nodes (and the chord) with the exact one (integers over the grid 2^-1074, exact square roots, the
