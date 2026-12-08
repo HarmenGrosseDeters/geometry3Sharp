@@ -133,6 +133,75 @@ class TailTests(unittest.TestCase):
         self.assertEqual(ct.stderr_tail(b"x\ny"), "x\ny")
         self.assertEqual(ct.stderr_tail("\n".join(map(str, range(100)))).splitlines()[0], "80")
 
+
+class DefectClusterCases(unittest.TestCase):
+    """the defect-clusters cases: planned by name only (--only-case clusters-<id>-<op>[-<budget>]), run with the rotated copy, summarized"""
+
+    def plan_names(self, names):
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "cases.jsonl")
+        with contextlib.redirect_stdout(io.StringIO()):
+            ct.plan(out, 0, 0, 0, 1 << 40, None, names)
+        return ct.load_cases(out)
+
+    def test_a_name_plans_its_case_and_only_that(self):
+        cases = self.plan_names(["clusters-42327-union", "clusters-42327-difference-5000000"])
+        self.assertEqual([c["case"] for c in cases], ["clusters-42327-union", "clusters-42327-difference-5000000"])
+        self.assertEqual(cases[0]["args"], ["clusters", "42327", "union"])
+        self.assertEqual(cases[1]["args"], ["clusters", "42327", "difference", "5000000"])
+        self.assertEqual([c["ids"] for c in cases], [["42327"], ["42327"]])
+
+    def test_a_malformed_name_is_an_error(self):
+        for bad in ("clusters-42327", "clusters-x-union", "clusters-42327-xor", "clusters-42327-union-5e6", "clusters-1-union-2-3"):
+            with self.assertRaises(ValueError):
+                self.plan_names([bad])
+        self.assertIsNone(ct.clusters_case("round-1-on"))
+
+    def test_the_run_calls_defect_clusters_on_the_rotated_copy_and_prints_the_row(self):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "meshes"))
+        open(os.path.join(d, "meshes", "42327.stl"), "w").close()
+        cases = os.path.join(d, "cases.jsonl")
+        with open(cases, "w") as f:
+            f.write(json.dumps(ct.clusters_case("clusters-42327-union-5000000")) + "\n")
+        seen = []
+        row = {"kind": "clusters", "verdict": "measured"}
+        def fake(cmd, **kw):
+            seen.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr="noise\n")
+        real = subprocess.run
+        subprocess.run = fake
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(log):
+                ct.run(cases, d, os.path.join(d, "rows.jsonl"), 10, "tool.dll", extra=["ops=union"])
+        finally:
+            subprocess.run = real
+        mesh = os.path.join(d, "meshes", "42327.stl")
+        self.assertEqual(seen, [["dotnet", "tool.dll", "defect-clusters", "rotated:" + mesh, "union", "5000000"]])
+        self.assertIn(ct.ROW_PREFIX + json.dumps(dict(row, case="clusters-42327-union-5000000"), separators=(",", ":"))[:40], log.getvalue())
+        self.assertNotIn("stderr_tail", ct.load_rows([os.path.join(d, "rows.jsonl")])[0])
+
+    def test_the_summary_prints_the_cluster_table_apart(self):
+        bins = [{"max_vertices": m, "clusters": c, "triangles": 3 * c} for m, c in zip([3, 5, 10, 15, 20, 50, 100, 1000, -1], [0, 2, 5, 1, 0, 0, 0, 0, 1])]
+        r = {"case": "clusters-42327-union", "kind": "clusters", "verdict": "measured", "stopped": "pair tests", "evaluations": 15099,
+             "pair_tests": 13005500, "exact_tests": 11917628, "remaining_intersections": 104186, "remaining_degenerate": 849, "clusters": 9,
+             "bins": bins, "cluster_vertices_median": 7, "cluster_vertices_p90": 12, "cluster_vertices_max": 4000, "rounding_ms": 5414,
+             "count_rejections": 1000, "count_rejection_tests": 1201000, "count_rejection_fewest": 9000, "count_rejection_ratios": [10, 0, 0, 0, 90, 900]}
+        out = io.StringIO()
+        path = rows_file([r, {"case": "clusters-1-difference", "verdict": "timeout"}, {"case": "self-5", "op": "union", "verdict": "certified"}])
+        try:
+            with contextlib.redirect_stdout(out):
+                ct.summary([path])
+        finally:
+            os.unlink(path)
+        text = out.getvalue()
+        self.assertIn("| clusters-42327-union | measured | pair tests | 15,099 | 13,005,500 / 11,917,628 | 104,186 / 849 | 9 | 0 / 2 / 5 / 1 / 0 / 0 / 0 / 0 / 1 | 7 / 12 / 4000 | 5,414 |", text)
+        self.assertIn("| clusters-1-difference | timeout", text)
+        # (the bound of 4a: (1,201,000 - 9,000) of 11,917,628 exact tests)
+        self.assertIn("| clusters-42327-union | 1,000 | 1,201,000 | 9,000 | 10.0 % | 10 / 0 / 0 / 0 / 90 / 900 |", text)
+        self.assertIn("| self | 1 | 1 |", text)
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -375,7 +444,16 @@ class RoundingComparison(unittest.TestCase):
 
     def test_the_time_no_phase_covers(self):
         ph = ct.phases({"total_ms": 100, "ms_repair": 10, "ms_exact": 30, "ms_exact_resolve": 20, "ms_wrap": 5, "ms_wrap_fill": 4, "ms_solidify_finish": 7})
-        self.assertEqual(ph, {"repair": 10, "exact": 30, "wrap": 5, "solidify_finish": 7, "other": 48})
+        self.assertEqual(ph, {"repair": 10, "exact": 30, "wrap": 5, "wrap_fill": 4, "solidify_finish": 7, "other": 44})
+
+    def test_the_wrap_phases_are_top_level_and_the_solidify_own_are_not(self):
+        # (a row of the #2427 re-run, 101952 off: end_phase restarts one timer, so wrap.simplify follows wrap and is not inside it; the
+        # solidify's own phases are inside solidify)
+        row = {"total_ms": 31888, "ms_exact": 491, "ms_exact_resolve": 250, "ms_solidify": 2083, "ms_solidify_contour": 2040,
+               "ms_solidify_contour_octree": 793, "ms_solidify_check": 120, "ms_wrap": 17048, "ms_wrap_simplify": 11807, "ms_wrap_quality": 200}
+        ph = ct.phases(row)
+        self.assertEqual(set(ph), {"exact", "solidify", "solidify_check", "wrap", "wrap_simplify", "wrap_quality", "other"})
+        self.assertEqual(ph["other"], 31888 - (491 + 2083 + 120 + 17048 + 11807 + 200))
         self.assertEqual(ct.head("scale disparity: x; y"), "scale disparity")
         self.assertEqual(ct.head(""), "(empty)")
 

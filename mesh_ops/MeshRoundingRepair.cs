@@ -2093,6 +2093,8 @@ namespace g3
         void reset_effort()
         {
             ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
+            CountRejections = CountRejectionTests = CountRejectionFewestTests = 0;
+            Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
             enumeratedNeighbours = 0;
         }
 
@@ -2414,6 +2416,28 @@ namespace g3
         // and those of the old loop and of the added triangles among themselves; the tests of CheckOnThisThread are not counted
         // (they are counted against the budget, pairTests)
         internal long ExactPairTests, ExactPairTestsOld, ExactPairTestsAdded;
+
+        // (diagnostics, #1047 / the lever comparison of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md, 4a; no behaviour change) the
+        // evaluations that improves rejects on the count, when the added triangles' intersections pass the removed ones' (newI > oldI):
+        // how many, the exact tests of their new side (the added triangles against their box neighbours and each other), and the fewest
+        // tests that can reach that exit (oldI + 1, every test a hit). CountRejectionRatios counts them by tests made over that fewest:
+        // below 2, 4, 8, 16, 64 and from 64 on. Reset per Apply()
+        internal long CountRejections, CountRejectionTests, CountRejectionFewestTests;
+        internal readonly long[] CountRejectionRatios = new long[6];
+        long newSideStart;
+
+        // the exit of improves on the count (newI > oldI): its counters, then false
+        bool count_exit(int oldI)
+        {
+            long made = ExactPairTests - newSideStart;
+            CountRejections++;
+            CountRejectionTests += made;
+            CountRejectionFewestTests += oldI + 1;
+            double ratio = made / (double)(oldI + 1);
+            int bin = ratio < 2 ? 0 : ratio < 4 ? 1 : ratio < 8 ? 2 : ratio < 16 ? 3 : ratio < 64 ? 4 : 5;
+            CountRejectionRatios[bin]++;
+            return false;
+        }
 
         void drop_range(int tid)
         {
@@ -2983,6 +3007,7 @@ namespace g3
             if (check && addedStar != null)
                 check_added_star_pairs(tris, degen);
             batchHub = useHubBatch && useStarFilter && useCanonicalOrder ? batch_hub(tris, degen) : -1;
+            newSideStart = ExactPairTests;
             batchBuilt = false;
             for (int i = 0; i < added.Count; ++i) {
                 if (degen[i])
@@ -3036,7 +3061,7 @@ namespace g3
                     ExactPairTests++;
                     testLog?.Add(new Index2i((int)hubQueries, x));
                     if (intersects(t, ref tris[i], u, ref U)) {
-                        if (++newI > oldI) return false;
+                        if (++newI > oldI) return count_exit(oldI);
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
                     }
                 }
@@ -3048,13 +3073,13 @@ namespace g3
                         ExactPairTests++;
                         testLog?.Add(new Index2i((int)hubQueries, x));
                         if (intersects(t, ref tris[i], u, ref U)) {
-                            if (++newI > oldI) return false;
+                            if (++newI > oldI) return count_exit(oldI);
                             if (usePartners) recordPairs.Add(new Index2i(i, x));
                         }
                     }
                 }
                 if (added_pairs(i, tris, degen, ref newI, oldI) == false)
-                    return false;
+                    return count_exit(oldI);
             }
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
@@ -3804,7 +3829,10 @@ namespace g3
             var rank = new Dictionary<int, int>();
             for (int i = 0; i < merged.Count; ++i)
                 rank[merged[i]] = i;
-            // the edit: the strip and the outer triangles removed, the outer triangles split along the merged chain
+            // the edit: the strip and the split outer triangles removed, those outer triangles split along the merged
+            // chain. An outer triangle with |rank[r] - rank[p]| == 1 is not split at all; leaving it untouched avoids
+            // stamping the strip's editDrift onto it (#2355). Proof of Hausdorff(R, A) <= 2 w and (J1)-(J3):
+            // docs/design/SAFE_ROUNDING_D1_DRIFT.md section 3.6.
             begin_edit();
             removed.AddRange(strip);
             var outerSet = new HashSet<int>();
@@ -3813,9 +3841,11 @@ namespace g3
                 int x = IndexUtil.find_tri_other_vtx(p, r, Mesh.GetTriangle(o).array);
                 if (x < 0 || verts.Contains(x) || outerSet.Add(o) == false)
                     return false;
+                int ip = rank[p], ir = rank[r], step = (ir > ip) ? 1 : -1;
+                if (ir == ip + step)
+                    continue;
                 removed.Add(o);
                 int from = removed.Count - 1;
-                int ip = rank[p], ir = rank[r], step = (ir > ip) ? 1 : -1;
                 for (int i = ip; i != ir; i += step) {
                     added.Add(new Index3i(merged[i + step], merged[i], x));
                     addedFrom.Add(from);

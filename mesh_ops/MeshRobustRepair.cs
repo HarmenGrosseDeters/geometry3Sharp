@@ -544,7 +544,13 @@ namespace gs
         /// parts of it in "exact.orient", "exact.closed", "exact.gate", "exact.resolve", "exact.check", "exact.volume"),
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap) and "solidify.finish" (post-processing a solidify that was
-        /// stopped on self-intersections, if the wrap failed)
+        /// stopped on self-intersections, if the wrap failed). After the stages (#2432): "rest" (from the stages' last phase to their end),
+        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "result_iou" (ResultVolumeIoU), "nesting" (the check of
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea) when they run, and "frame" (the result scaled back from the
+        /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
+        /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
+        /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
+        /// a fallback that starts the stages again, eg after the pass-through of clean parts, clears the phases of the first attempt)
         /// </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
 
@@ -616,6 +622,7 @@ namespace gs
                 RoundingAbsoluteTolerance = roundingAbsolute;
                 map_back(1 / s, callersMesh);
                 frameScale = 1;
+                end_phase("frame");
             }
             return ok;
         }
@@ -766,10 +773,14 @@ namespace gs
             int nested;
             nesting_references(Mesh, givenWelded, out nestedReading, out nestedUnion, out nested);
             bool ok = apply_checked();
+            // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
+            end_phase("rest");
             if (ok == false && parts != null)
                 skipped = "not reached";
             LostPartCheckSkipped = skipped;
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
+            if (ok && parts != null)
+                end_phase("lost_parts");
             if (lost != null) {
                 string reason = lost.Open ? LostFarOpenPart : far ? LostFarPart : LostSeparatePart;
                 ResultReason = ResultReason == "" ? reason : reason + "; " + ResultReason;
@@ -780,8 +791,10 @@ namespace gs
                 ResultPath = UsedAlphaWrap ? ResultPaths.AlphaWrap : UsedSolidify ? ResultPaths.Solidify : UsedExactResolve ? ResultPaths.ExactResolve
                     : ok && PassedThroughTriangles > 0 && wholePassedThrough ? ResultPaths.PassThrough : ResultPaths.Repair;
             }
-            if (ok && givenInput != null && MeasureResultVolumeIoU)
+            if (ok && givenInput != null && MeasureResultVolumeIoU) {
                 ResultVolumeIoU = final_volume_iou(givenSolid, Mesh);
+                end_phase("result_iou");
+            }
             ComponentsFlippedByNesting = nested;
             // (#1566) outward shells inside others, taken for cavities: the solid differs from the union of the shells, which no reference derived the
             // same way can see
@@ -801,10 +814,14 @@ namespace gs
                         ok = false;
                     }
                 }
+                end_phase("nesting");
             }
             // (a cancel during the report is a cancel: false, as in every stage; the result stays in Mesh)
-            if (MeasureLostArea && lostAreaInput != null && (ok || ResultPath != ResultPaths.None) && measure_lost_area(lostAreaInput, Mesh) == false)
-                ok = false;
+            if (MeasureLostArea && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
+                if (measure_lost_area(lostAreaInput, Mesh) == false)
+                    ok = false;
+                end_phase("lost_area");
+            }
             return ok;
         }
 
