@@ -1644,7 +1644,7 @@ namespace gs
             // undercut against Tolerance) compare plane and toe heights, so they do not depend on λ either.
 
             ExactSlopeKernel kernel;
-            SlopeMap map;
+            SlopeMap builtMap;
             int cap;
             bool useCache = EnableModeMapCache && modeMapCache != null && RebuildForEachLowering == false
                             && AfterInsert == null && AfterSimplify == null && ReinsertAfterSimplify == false;
@@ -1652,7 +1652,7 @@ namespace gs
             CachedBuild cached = null;
             if (useCache && modeMapCache.TryGetValue(cacheKey, out cached)) {
                 kernel = cached.Kernel;
-                map = cached.Map;
+                builtMap = cached.Map;
                 cap = cached.Cap;
                 UsedRoadMargin = cached.UsedRoadMargin;
                 rampNominal = cached.RampNominal != null ? new List<RampNominal>(cached.RampNominal) : null;
@@ -1662,7 +1662,7 @@ namespace gs
                     pieces[k].Sb = ps.Sb; pieces[k].Support = ps.Support;
                 }
                 InsertSplits = cached.InsertSplits;
-                RayCount = Math.Max(RayCount, map.RayCount);
+                RayCount = Math.Max(RayCount, builtMap.RayCount);
                 UndercutCauses = new List<SlopeMap.UndercutCause>();
                 ModeMapCacheHits++;
                 sw.Restart();
@@ -1704,7 +1704,7 @@ namespace gs
                 // the domain, a planar map of convex faces
                 var box2 = toeBox;
                 box2.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
-                map = new SlopeMap(kernel);
+                var map = new SlopeMap(kernel);
                 string why;
                 Index2i where;
                 if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where) == false) {
@@ -1784,6 +1784,7 @@ namespace gs
                 }
                 // (the kernel's work of the build itself; each realization counts its own below)
                 PredicateCalls += kernel.PredicateCalls; ExactFallbacks += kernel.ExactPredicates; ExactConstructions += kernel.ExactConstructions;
+                builtMap = map;
             }
 
             // realization and the exact check, raising λ by measurement without a new build
@@ -1792,7 +1793,7 @@ namespace gs
             for (int realization = 0; ; ++realization) {
                 br = new BuildResult() { Lambda = lambda, LambdaBound = lambdaBound };
                 UsedToeLowering = lambda;
-                Statuses st = realize_and_check(map, kernel, cap, pieces, fill, lambda, lambdaBound, k => RepairLambda(ez, exy, sMax, k), WithFlipExtra(FlipShare(exy, sMax), flipExtra), minFeature, mergeRadius, bandRadius,
+                Statuses st = realize_and_check(builtMap, kernel, cap, pieces, fill, lambda, lambdaBound, k => RepairLambda(ez, exy, sMax, k), WithFlipExtra(FlipShare(exy, sMax), flipExtra), minFeature, mergeRadius, bandRadius,
                                                 (l, k) => BandRepairLambda(ez, exy, sMax, l, k), br, phase, collapsesMade, flipExtra);
                 Realizations++;
                 if (st != Statuses.SlopeViolation)
