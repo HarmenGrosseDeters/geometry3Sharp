@@ -182,11 +182,14 @@ namespace g3
         public void AddSeed(int id, float seed_dist)
         {
             if (SparseNodes != null) {
-                GraphNode g = get_node(id);
-                Debug.Assert(SparseQueue.Contains(g) == false);
+                GraphNode g = SparseNodes[id];
+                if (g != null && (g.frozen || (SparseQueue.Count > 0 && SparseQueue.Contains(g))))
+                    throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already queued or frozen", nameof(id));
+                g = get_node(id);
                 SparseQueue.Enqueue(g, seed_dist);
             } else {
-                Debug.Assert(DenseQueue.Contains(id) == false);
+                if (DenseNodes[id].frozen || DenseQueue.Contains(id))
+                    throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already queued or frozen", nameof(id));
                 enqueue_node_dense(id, seed_dist, -1);
             }
             Seeds.Add(id);
@@ -231,7 +234,7 @@ namespace g3
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
-                g.distance = max_value;
+                g.distance = idx_priority;
                 DenseNodes[idx] = g;
                 update_neighbours_dense(g.id);
             }
@@ -257,8 +260,9 @@ namespace g3
             while (SparseQueue.Count > 0) {
                 // look at the first node before taking it: a node beyond the limit stays queued, so a later
                 // call with a larger limit continues (as the dense version)
-                max_value = Math.Max(SparseQueue.FirstPriority, max_value);
-                if (max_value > fMaxDistance)
+                float first_priority = SparseQueue.FirstPriority;
+                max_value = Math.Max(first_priority, max_value);
+                if (first_priority > fMaxDistance)
                     return;
                 GraphNode g = SparseQueue.Dequeue();
                 g.frozen = true;
@@ -272,14 +276,14 @@ namespace g3
             while (DenseQueue.Count > 0) {
                 float idx_priority = DenseQueue.FirstPriority;
                 max_value = Math.Max(idx_priority, max_value);
-                if (max_value > fMaxDistance)
+                if (idx_priority > fMaxDistance)
                     return;
                 int idx = DenseQueue.Dequeue();
                 GraphNodeStruct g = DenseNodes[idx];
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
-                g.distance = max_value;
+                g.distance = idx_priority;
                 DenseNodes[idx] = g;
                 update_neighbours_dense(g.id);
             }
@@ -308,16 +312,17 @@ namespace g3
             while (SparseQueue.Count > 0) {
                 // look at the first node before taking it: a node beyond the limit stays queued, so a later
                 // call with a larger limit continues (as the dense version)
-                max_value = Math.Max(SparseQueue.FirstPriority, max_value);
-                if (max_value > fMaxDistance)
+                float first_priority = SparseQueue.FirstPriority;
+                max_value = Math.Max(first_priority, max_value);
+                if (first_priority > fMaxDistance)
                     return;
                 GraphNode g = SparseQueue.Dequeue();
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
+                update_neighbours_sparse(g);
                 if (g.id == node_id)
                     return;
-                update_neighbours_sparse(g);
             }
         }
         protected void ComputeToNode_Dense(int node_id, float fMaxDistance)
@@ -325,18 +330,18 @@ namespace g3
             while (DenseQueue.Count > 0) {
                 float idx_priority = DenseQueue.FirstPriority;
                 max_value = Math.Max(idx_priority, max_value);
-                if (max_value > fMaxDistance)
+                if (idx_priority > fMaxDistance)
                     return;
                 int idx = DenseQueue.Dequeue();
                 GraphNodeStruct g = DenseNodes[idx];
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
-                g.distance = max_value;
+                g.distance = idx_priority;
                 DenseNodes[idx] = g;
+                update_neighbours_dense(g.id);
                 if (g.id == node_id)
                     return;
-                update_neighbours_dense(g.id);
             }
         }
 
@@ -363,16 +368,17 @@ namespace g3
         protected int ComputeToNode_Sparse(Func<int, bool> terminatingNodeF, float fMaxDistance)
         {
             while (SparseQueue.Count > 0) {
-                max_value = Math.Max(SparseQueue.FirstPriority, max_value);
-                if (max_value > fMaxDistance)
+                float first_priority = SparseQueue.FirstPriority;
+                max_value = Math.Max(first_priority, max_value);
+                if (first_priority > fMaxDistance)
                     return -1;
                 GraphNode g = SparseQueue.Dequeue();
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
+                update_neighbours_sparse(g);
                 if (terminatingNodeF(g.id))
                     return g.id;
-                update_neighbours_sparse(g);
             }
             return -1;
         }
@@ -381,18 +387,18 @@ namespace g3
             while (DenseQueue.Count > 0) {
                 float idx_priority = DenseQueue.FirstPriority;
                 max_value = Math.Max(idx_priority, max_value);
-                if (max_value > fMaxDistance)
+                if (idx_priority > fMaxDistance)
                     return -1;
                 int idx = DenseQueue.Dequeue();
                 GraphNodeStruct g = DenseNodes[idx];
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
-                g.distance = max_value;
+                g.distance = idx_priority;
                 DenseNodes[idx] = g;
+                update_neighbours_dense(g.id);
                 if (terminatingNodeF(g.id))
                     return g.id;
-                update_neighbours_dense(g.id);
             }
             return -1;
         }
