@@ -94,7 +94,9 @@ namespace geometry3Sharp.Tests
             // Pinned SHA-256 hashes across Outward, Inward, and DoubleSided: box and cyl16 retain their #2114
             // origin/master (b058681f4) hashes; wedge (asymmetric non-dyadic range) was re-pinned under #2214
             // exact per-axis work-frame origin; box_out, box_dbl, cyl16_out, wedge_out and wedge_dbl again under V2 of lever S2 (#2326: the
-            // boolean inside breaks cocircular ties or orders its triangles differently). Expected to change with any later legitimate boolean output change.
+            // boolean inside breaks cocircular ties or orders its triangles differently); cyl16_out re-pinned under #2345
+            // (previously reverted all-or-nothing to 1122 tris; targeted lock-and-retry simplifies cleanly to 134 tris).
+            // Expected to change with any later legitimate boolean output change.
             DMesh3 box = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
             DMesh3 rotBox = new DMesh3(box);
             MeshTransforms.Rotate(rotBox, new Vector3d(0.5, 0.5, 0.5), Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
@@ -106,7 +108,7 @@ namespace geometry3Sharp.Tests
                 ("box_out_ml15", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 1.5, "D932099D563B23B5"),
                 ("box_in_ml4", box, MeshMiteredOffset.OffsetModes.Inward, 0.1, 4.0, "A46FF66569F6EBD6"),
                 ("box_dbl_ml15", box, MeshMiteredOffset.OffsetModes.DoubleSided, 0.08, 1.5, "0E4984DAA346FD0E"),
-                ("cyl16_out_ml15", cyl, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5, "B652D91EF6FD768C"),
+                ("cyl16_out_ml15", cyl, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5, "F8685C0D8CFFB871"),
                 ("cyl16_in_ml15", cyl, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5, "92ACAF81AFC0CBA2"),
                 ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "BE99B8F23E8D28A1"),
                 ("wedge_in_ml15", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5, "73AA107F390E2A02"),
