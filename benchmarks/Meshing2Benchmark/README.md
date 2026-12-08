@@ -837,7 +837,7 @@ dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf 
 dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --sizes 400000 --kinds coastline,parcels --repeats 5
 ```
 
-Paired before (`origin/master` `129dec11`) vs after on the same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`), 5 alternating rounds (`master/branch`, `branch/master`) with warm-up per process. All M1/M2/M3 golden rows (187 rows, 0 diffs) and 1M/400k output hashes are 100% bit-identical, and `serial == parallel` bit-for-bit.
+Paired before (`origin/master` `129dec11`) vs after on the same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`), 5 alternating rounds (`master/branch`, `branch/master`) with warm-up per process. Allocation scope: M1 rows report total process managed allocations via `GC.GetTotalAllocatedBytes(true)` (default `MaxThreads = 0`), while M2 rows report current-thread allocations via `GC.GetAllocatedBytesForCurrentThread()` (serial M2). All M1/M2/M3 golden rows (187 rows, 0 diffs) and 1M/400k output hashes are 100% bit-identical, and `serial == parallel` bit-for-bit.
 
 **Per-item paired breakdown on M1 `uniform` 1M (default `MaxThreads = 0`, median of 5 alternating rounds vs `origin/master` `129dec11`):**
 
@@ -859,5 +859,5 @@ Paired before (`origin/master` `129dec11`) vs after on the same idle Linux VM (.
 | M2 `coastline` 400,000 | 1,683 (1,658-1,699) | 1,594 (1,592-1,633) | 1.06x | 138.3 | 135.3 | -3.0 MiB | exact counts (5/5 faster) |
 | M2 `parcels` 400,000 | 1,961 (1,933-1,990) | 1,959 (1,926-1,983) | 1.00x | 253.8 | 250.8 | -3.0 MiB | exact counts |
 
-**Rejected AoS `V`/`H` probe (uncommitted 5-round paired `Build`-only measurement on 1M points):** SoA `V[]`/`H[]`/`mark[]` ran in `737.1 (723-763) ms` (`uniform`) and `1,324.4 (1,300-1,428) ms` (`grid`). Packing `V+H` into a 24-byte struct regressed to `762.2 ms` (`0.97x`) and `1,377.7 ms` (`0.96x`) due to 64-byte cache-line straddling and a 3-way twin-edge store branch. A 32-byte aligned `V+H+Mark+Pad` struct ran in `709.9 ms` (`1.04x`, -27 ms / ~2.3% end-to-end) and `1,304.0 ms` (`1.02x`), which gives back the entire +8 MB Item 1 memory win and would touch every `V`/`H` site in `QualityMesh2` and `ConstrainedDelaunayMesh2`. Keeping SoA `V`/`H` is clearly better.
+**Rejected AoS `V`/`H` probe (uncommitted 5-round paired `Build`-only measurement on 1M points):** SoA `V[]`/`H[]`/`mark[]` ran in `737.1 (723-763) ms` (`uniform`) and `1,324.4 (1,300-1,428) ms` (`grid`). Packing `V+H` into a 24-byte struct regressed to `762.2 ms` (`0.97x`) and `1,377.7 ms` (`0.96x`) due to 64-byte cache-line straddling and a 3-way twin-edge store branch. A 32-byte aligned `V+H+Mark+Pad` struct ran in `709.9 ms` (`1.04x`, -27 ms / ~2.3% end-to-end) and `1,304.0 ms` (`1.02x`), which gives back the entire `-7.6 MiB` Item 1 memory win (`+7.6 MiB` padding) and would touch every `V`/`H` site in `QualityMesh2` and `ConstrainedDelaunayMesh2`. Keeping SoA `V`/`H` is clearly better.
 

@@ -96,14 +96,19 @@ namespace geometry3Sharp.Tests
                 Assert.True(k.Build(CancellationToken.None));
                 Assert.False(k.HasMarkAboveStampForTests(), $"Build left stray marks after wraparound from {initStamp}");
 
-                // Also force wraparound right at CanonicalizeSmallTies entry (int.MaxValue - 1).
-                k.StampForTests = int.MaxValue - 1;
-                int ties = k.CanonicalizeTies(out string fail);
-                Assert.Null(fail);
-                Assert.Equal(baseTies, ties);
-                Assert.True(k.LastCanonicalizeUsedSmallTiePath);
-                Assert.False(k.HasMarkAboveStampForTests(), $"CanonicalizeSmallTies left negative or out-of-range marks (initStamp={initStamp})");
-                AssertKernelsSlotIdentical(baseline, k, $"wraparound-{initStamp}");
+                // Also force wraparound right at CanonicalizeSmallTies entry (int.MaxValue - 1 and int.MaxValue).
+                foreach (int canonStamp in new[] { int.MaxValue - 1, int.MaxValue }) {
+                    var kCopy = new DelaunayKernel2((Vector2d[])orderedPts.Clone(), order) { StampForTests = initStamp };
+                    Assert.True(kCopy.Build(CancellationToken.None));
+                    kCopy.StampForTests = canonStamp;
+                    int ties = kCopy.CanonicalizeTies(out string fail);
+                    Assert.Null(fail);
+                    Assert.Equal(baseTies, ties);
+                    Assert.True(kCopy.LastCanonicalizeUsedSmallTiePath);
+                    Assert.Equal(1, kCopy.StampForTests);
+                    Assert.False(kCopy.HasMarkAboveStampForTests(), $"CanonicalizeSmallTies left negative or out-of-range marks (initStamp={initStamp}, canonStamp={canonStamp})");
+                    AssertKernelsSlotIdentical(baseline, kCopy, $"wraparound-{initStamp}-{canonStamp}");
+                }
             }
         }
 
@@ -111,9 +116,8 @@ namespace geometry3Sharp.Tests
         public void LargeCavity_AroundAndAboveInitial64SlotBuffers_GrowsCleanlyAndMatchesCanonical()
         {
             // Build an exact integer circle of 180 points on x^2 + y^2 = 5525^2, then test inserting the center (0, 0) last
-            // for prefixes of size 62, 63, 64, 65, 66, and 180. Inserting the center into a k-gon whose vertices are cocircular
-            // forces a single Cavity call to pop nc = k - 2 triangles with nb = k boundary edges, directly hitting the 64-slot
-            // initial capacity boundary of cavity[], stack[], and tmpU/V/Out[].
+            // for prefixes of size 62, 63, 64, 65, 66, and 180 (grows cavity[] and tmpU/V/Out[] past initial 64 capacity),
+            // plus a cocircular comb triangulation where DFS pushes > 64 leaf triangles before unwinding (grows stack[]).
             const long R = 5525;
             long R2 = R * R;
             var circle = new List<Vector2d>();
@@ -162,6 +166,33 @@ namespace geometry3Sharp.Tests
                 var autoSet = resAuto.Mesh.Triangles.OrderBy(t => t.a).ThenBy(t => t.b).ThenBy(t => t.c).ToArray();
                 Assert.Equal(autoSet, directSet);
             }
+
+            // Cocircular comb triangulation: insert 72 even circle points A_0..A_71 (forming a 70-triangle fan spine T_0..T_69),
+            // then insert odd leaf points B_1..B_70 outside each spine hull edge A_j->A_{j+1}, then insert the centroid of
+            // T_0 = (A_0, A_1, A_2). Every spine triangle has leaf on edge k=1 and next spine on edge k=2, so LIFO DFS in
+            // Cavity pushes all 70 leaves onto stack[] before popping any of them (sp reaches > 64), exercising stack[] resize.
+            const int spineCount = 72;
+            var combPts = new List<Vector2d>(2 * spineCount);
+            for (int j = 0; j < spineCount; ++j) combPts.Add(circle[2 * j]);
+            for (int j = 1; j < spineCount - 1; ++j) combPts.Add(circle[2 * j + 1]);
+            Vector2d seedInsideT0 = (circle[0] + circle[2] + circle[4]) / 3.0;
+            combPts.Add(seedInsideT0);
+            var combArr = combPts.ToArray();
+            var combInput = Enumerable.Range(0, combArr.Length).ToArray();
+
+            var kComb = new DelaunayKernel2((Vector2d[])combArr.Clone(), combInput);
+            Assert.True(kComb.Build(CancellationToken.None));
+            Assert.True(kComb.CanonicalizeTies(out string combFail) >= 0, combFail);
+            Assert.False(kComb.HasMarkAboveStampForTests());
+
+            var combDirect = DelaunayMesh2.Publish(kComb, combArr, true, null);
+            var combAuto = new DelaunayMesh2().Compute(combArr);
+            Assert.Equal(Triangulation2Status.Success, combDirect.Status);
+            Assert.Equal(Triangulation2Status.Success, combAuto.Status);
+            Assert.True(combDirect.Mesh.IsValid(out string whyComb), whyComb);
+            Assert.Equal(
+                combAuto.Mesh.Triangles.OrderBy(t => t.a).ThenBy(t => t.b).ThenBy(t => t.c).ToArray(),
+                combDirect.Mesh.Triangles.OrderBy(t => t.a).ThenBy(t => t.b).ThenBy(t => t.c).ToArray());
         }
 
         [Fact]
@@ -174,7 +205,6 @@ namespace geometry3Sharp.Tests
                 new Vector2d(2.0, 0.0),
                 new Vector2d(1.0, 2.0),
             };
-            var rng = new Random(99);
             for (int ring = 1; ring <= 8; ++ring) {
                 double rad = 5.0 * ring;
                 for (int i = 0; i < 16; ++i) {
@@ -210,20 +240,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, resSer.Mesh.InputToVertex[2 * uniqueCount]);
         }
 
+        static void AssertFiniteAndPositive(ConstrainedMesh2 mesh, string context)
+        {
+            Assert.True(mesh.TriangleCount > 0, $"{context}: expected triangles");
+            for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                var v = mesh.Vertices[i];
+                Assert.True(!double.IsNaN(v.x) && !double.IsInfinity(v.x) && !double.IsNaN(v.y) && !double.IsInfinity(v.y),
+                    $"{context}: non-finite vertex {i}");
+            }
+            for (int t = 0; t < mesh.TriangleCount; ++t) {
+                var tri = mesh.Triangles[t];
+                Assert.True(ExactPredicates.Orient2d(mesh.Vertices[tri.a], mesh.Vertices[tri.b], mesh.Vertices[tri.c]) > 0,
+                    $"{context}: non-CCW triangle {t}");
+            }
+        }
+
         [Fact]
         public void InterleavedPts_SerialParallelReuseInvarianceAndM2M3EndToEnd_HoldBitIdentically()
         {
-            // M1: serial == parallel across OrderAdversary, reuse, and Similarity.All2D()
+            // M1: serial == parallel across OrderAdversary, reuse across distinct inputs A -> B, and Similarity.All2D()
             var basePts = MakeUniform(512, seed: 31).Select(p =>
                 new Vector2d(Math.Floor(p.x * (1 << 18)), Math.Floor(p.y * (1 << 18)))).ToArray();
+            var otherPts = MakeGrid(12);
 
-            var mesher = new DelaunayMesh2 { MaxThreads = 1 };
-            var ser1 = mesher.Compute(basePts);
-            var ser2 = mesher.Compute(basePts);
+            var reusedMesher = new DelaunayMesh2 { MaxThreads = 1 };
+            var serOther = reusedMesher.Compute(otherPts);
+            Assert.Equal(Triangulation2Status.Success, serOther.Status);
+            var ser1 = reusedMesher.Compute(basePts);
+            var freshBase = new DelaunayMesh2 { MaxThreads = 1 }.Compute(basePts);
             Assert.Equal(Triangulation2Status.Success, ser1.Status);
             Assert.True(ser1.Mesh.IsValid(out string why1), why1);
-            ulong hBase = HashTriangulation(ser1);
-            Assert.Equal(hBase, HashTriangulation(ser2));
+            ulong hBase = HashTriangulation(freshBase);
+            Assert.Equal(hBase, HashTriangulation(ser1));
 
             bool prevSerial = gParallel.SerialOnThisThread;
             int prevOrder = gParallel.SerialOrderOnThisThread;
@@ -241,14 +289,9 @@ namespace geometry3Sharp.Tests
             }
 
             foreach (var sim in Similarity.All2D()) {
-                var e = sim.Rotation * Vector3d.AxisX;
-                double norm = Math.Sqrt(e.x * e.x + e.y * e.y), cos = e.x / norm, sin = e.y / norm;
                 var moved = new Vector2d[basePts.Length];
-                for (int i = 0; i < basePts.Length; ++i) {
-                    moved[i] = new Vector2d(
-                        sim.Scale * (cos * basePts[i].x - sin * basePts[i].y) + sim.Translation.x,
-                        sim.Scale * (sin * basePts[i].x + cos * basePts[i].y) + sim.Translation.y);
-                }
+                for (int i = 0; i < basePts.Length; ++i)
+                    moved[i] = sim.Apply2d(basePts[i]);
                 var rSer = new DelaunayMesh2 { MaxThreads = 1 }.Compute(moved);
                 var rPar = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 1, ForceBlocksForTests = 8 }.Compute(moved);
                 Assert.Equal(Triangulation2Status.Success, rSer.Status);
@@ -276,12 +319,19 @@ namespace geometry3Sharp.Tests
 
             var cdt = new ConstrainedDelaunayMesh2().Compute(input);
             Assert.Equal(Triangulation2Status.Success, cdt.Status);
-            Assert.True(cdt.Mesh.TriangleCount > 0);
+            AssertFiniteAndPositive(cdt.Mesh, "cdt");
             Assert.True(cdt.Mesh.TryLocate(new Vector2d(1.0, 1.0), out int tidIn));
             Assert.True(tidIn >= 0);
             Assert.False(cdt.Mesh.TryLocate(new Vector2d(5.0, 4.0), out _)); // inside hole
             Assert.True(cdt.Mesh.TryLocate(new Vector2d(0.0, 0.0), out int tidVert));
             Assert.True(tidVert >= 0);
+
+            var altInput = new ConstrainedMesh2Input();
+            altInput.Points.Add(new Vector2d(0, 0));
+            altInput.Points.Add(new Vector2d(4, 0));
+            altInput.Points.Add(new Vector2d(4, 4));
+            altInput.Points.Add(new Vector2d(0, 4));
+            altInput.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, hole: false, marker: 1));
 
             var qm = new QualityMesh2 {
                 MinAngle = 25.0,
@@ -290,18 +340,25 @@ namespace geometry3Sharp.Tests
                 SmoothingPasses = 2,
                 CoarseningRounds = 3
             };
-            var qRes1 = qm.Compute(input);
-            var qRes2 = qm.Compute(input);
-            Assert.Equal(Triangulation2Status.Success, qRes1.Status);
-            Assert.True(qRes1.Mesh.TriangleCount > 0);
-            Assert.Equal(qRes1.Mesh.Triangles, qRes2.Mesh.Triangles);
-            Assert.Equal(qRes1.Mesh.Vertices, qRes2.Mesh.Vertices);
-            Assert.Equal(qRes1.Mesh.Heights, qRes2.Mesh.Heights);
+            Assert.Equal(Triangulation2Status.Success, qm.Compute(altInput).Status);
+            var qResReused = qm.Compute(input);
+            var qResFresh = new QualityMesh2 {
+                MinAngle = 25.0,
+                MaxAngle = 120.0,
+                MaxArea = 0.5,
+                SmoothingPasses = 2,
+                CoarseningRounds = 3
+            }.Compute(input);
+            Assert.Equal(Triangulation2Status.Success, qResReused.Status);
+            AssertFiniteAndPositive(qResReused.Mesh, "quality-reused");
+            Assert.Equal(qResFresh.Mesh.Triangles, qResReused.Mesh.Triangles);
+            Assert.Equal(qResFresh.Mesh.Vertices, qResReused.Mesh.Vertices);
+            Assert.Equal(qResFresh.Mesh.Heights, qResReused.Mesh.Heights);
 
             // Snap-grid QualityMesh2 exercises TrianglesNear / HasConstraintNear using k.Pts and WithInputCount (fullPts)
             var qSnap = new QualityMesh2 { MinAngle = 20.0, SnapTolerance = 0.05, SmoothingPasses = 1 }.Compute(input);
             Assert.Equal(Triangulation2Status.Success, qSnap.Status);
-            Assert.True(qSnap.Mesh.TriangleCount > 0);
+            AssertFiniteAndPositive(qSnap.Mesh, "quality-snap");
             Assert.True(qSnap.Mesh.TryLocate(new Vector2d(1.0, 1.0), out int tidSnap));
             Assert.True(tidSnap >= 0);
         }
