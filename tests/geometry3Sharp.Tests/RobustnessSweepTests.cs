@@ -317,10 +317,6 @@ namespace geometry3Sharp.Tests
             // QA 2.0 T1 (RobustnessSweepTests.GapOps.cs, .Families.cs)
             { "MarchingCubesPro.SingleLerp|extreme scale 1E+160", "R31" },
             { "MarchingCubesPro.SingleLerp|extreme scale 1E+300", "R31" },
-            // 2026-12 audit of untouched upstream classes (RobustnessSweepTests.Audit.cs)
-            { "Polygon2dBoxTree|audit: one-vertex polygon", "R60" },
-            { "CurveUtils2.SplitToTargetLength|audit: empty polygon", "R62" },
-            { "CurveUtils2.LaplacianSmooth|audit: empty open list", "R62" },
         };
 
         static readonly object ReportLock = new object();
