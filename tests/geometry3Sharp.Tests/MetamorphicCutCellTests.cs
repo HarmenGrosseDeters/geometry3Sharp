@@ -23,15 +23,17 @@ namespace geometry3Sharp.Tests
     /// <item>(C2) on Success the complex is conformal, both by the mesher's own metrics and by an independent raw audit of <see cref="PolyhedralMesh3.Faces"/> and
     /// <see cref="PolyhedralMesh3.Cells"/>: closed cells of positive exact volume, consistent <c>OwnerCell</c>/<c>NeighborCell</c>/<c>FaceReversed</c> incidence,
     /// direct forward/reverse loop traversal matching <c>GetOrientedOuterLoop</c>/<c>GetOrientedHoleLoops</c>, every directed cell edge paired 1-to-1 with its opposite,
-    /// no dangling edge, no hanging node, exactly planar faces, finite vertices, nothing dropped;</item>
+    /// no dangling edge, no hanging node, exactly planar faces, finite vertices, nothing dropped. There is no exemption: a pinch or a touching cavity that is in the exact
+    /// partition is valid output and gives a conformal complex; one that rounding made is a failure of the partition, reported as a refusal;</item>
     /// <item>(C3) volume conservation, two ways: (a) per material the exact rational sum of <c>cell.ExactVol6</c> equals the exact 6V of the rounded complex
     /// <c>Partition.ExtractMaterial(m)</c> on <c>2^ScaleExponent</c> (zero tolerance, no coordinate truncation), each <c>cell.Volume</c> equals <c>ExactVol6</c> bit for bit,
     /// and the material double equals <c>ExactReferenceVolume</c> bit for bit; (b) it lies in the exact enclosure <c>ExactMaterialVolumes</c> of the unrounded arrangement
     /// within the rounding cap of the partition (derived in <c>CellVolumeTolerance</c>);</item>
     /// <item>(C4) the modes agree: the cells of every mode partition the same exact regions, so the exact sums, and the doubles, of every material are equal bit for bit between the
     /// modes (a plane that moves a cut, a dropped face or a wrong sign changes them);</item>
-    /// <item>(C5) reuse and determinism: <c>Compute()</c> twice on one instance and serial-vs-parallel (<c>gParallel.SerialOnThisThread = true</c> with
-    /// <c>ExactMeshPartition.ArrangementSingleShard = true</c> vs default) produce bit-for-bit identical <see cref="PolyhedralMesh3"/> (<c>ScaleExponent</c>,
+    /// <item>(C5) reuse and determinism: <c>Compute()</c> twice on one instance and serial-vs-parallel (forced parallel handover via
+    /// <c>gParallel.SmallLoopBudgetTicksOnThisThread = 1</c> vs <c>gParallel.SerialOnThisThread = true</c> with <c>ExactMeshPartition.ArrangementSingleShard = true</c>
+    /// in both forward <c>0</c> and reverse <c>-1</c> <c>SerialOrderOnThisThread</c>) produce bit-for-bit identical <see cref="PolyhedralMesh3"/> (<c>ScaleExponent</c>,
     /// exact/double vertices, faces, <c>ExactPlane</c>, <c>PlaneNormal</c>, cells, <c>ExactVol6</c>, <c>FaceReversed</c>, volumes, areas, centroids) and
     /// identical deterministic <see cref="PolyhedralMeshMetrics"/>;</item>
     /// <item>(C6) <see cref="Similarity.All"/> invariance: exact <c>2^k</c> frames (<c>identity</c>, <c>scale 2^-10</c>, <c>scale 2^10</c>) are bit-for-bit identical in
@@ -122,8 +124,11 @@ namespace geometry3Sharp.Tests
                             coord = sim.Scale * refCoord;
                         else if (axisAlignedSim)
                             coord = sim.Apply(new Vector3d(refCoord, refCoord, refCoord))[axis];
-                        else
+                        else {
+                            // Rotated frames place planes at the same fractions of the transformed box (a different geometric cut),
+                            // so C4-style cell correspondence is not expected — only conformality and per-material volume conservation.
                             coord = activeBox.Min[axis] + t * (activeBox.Max[axis] - activeBox.Min[axis]);
+                        }
                         planes.Add(RationalPlane.FromDouble(axis, coord));
                     }
                     mesher.CustomPlanes = planes;
@@ -390,6 +395,8 @@ namespace geometry3Sharp.Tests
         /// <summary>Bit-for-bit equality of two <see cref="PolyhedralMesh3"/> results under an exact similarity transform (or Identity).</summary>
         static string CheckPolyhedralBitIdentical(PolyhedralMesh3 reference, PolyhedralMesh3 actual, Similarity s, string label)
         {
+            if (s == null || !s.IsExact)
+                throw new ArgumentException($"CheckPolyhedralBitIdentical requires an exact 2^k similarity (got '{s?.Name ?? "null"}').", nameof(s));
             int scaleShift = (int)Math.Round(Math.Log(s.Scale, 2.0));
             if (reference.VertexCount != actual.VertexCount)
                 return $"{label}: VertexCount {actual.VertexCount} != {reference.VertexCount}";
@@ -456,6 +463,8 @@ namespace geometry3Sharp.Tests
         /// <summary>Deterministic <see cref="PolyhedralMeshMetrics"/> equality (all counts, counters, and scaled summaries except WallMs).</summary>
         static string CheckMetricsBitIdentical(PolyhedralMeshMetrics reference, PolyhedralMeshMetrics actual, Similarity s, string label)
         {
+            if (s == null || !s.IsExact)
+                throw new ArgumentException($"CheckMetricsBitIdentical requires an exact 2^k similarity (got '{s?.Name ?? "null"}').", nameof(s));
             if (reference.CellCount != actual.CellCount || reference.PureHexCellCount != actual.PureHexCellCount
                 || reference.CutCellCount != actual.CutCellCount || reference.FaceCount != actual.FaceCount
                 || reference.InternalFaceCount != actual.InternalFaceCount
@@ -706,7 +715,20 @@ namespace geometry3Sharp.Tests
             bool stress = (unchecked((uint)seed) % 5u == 4u) && !farAndScaled;
             DMesh3[] scene = stress ? MetamorphicNewOpsTests.MakePartitionScene(seed, out _, out _, out _) : MakeScene(seed, farAndScaled ? 1000.0 : 1.0, farAndScaled);
             string label = $"cut-cell seed {seed}{(farAndScaled ? " (scaled 1000, UTM)" : "")}{(stress ? " (partition stress scene)" : "")}";
-            ExactMeshPartition part = Partition(scene, seed, out double ps, stress);
+            ExactMeshPartition part;
+            double ps;
+            if (checkSerialParallel) {
+                // Force small parallel loops to hand over to worker threads so C5b never compares serial with serial on small scenes.
+                long prevBudget = gParallel.SmallLoopBudgetTicksOnThisThread;
+                try {
+                    gParallel.SmallLoopBudgetTicksOnThisThread = 1;
+                    part = Partition(scene, seed, out ps, stress);
+                } finally {
+                    gParallel.SmallLoopBudgetTicksOnThisThread = prevBudget;
+                }
+            } else {
+                part = Partition(scene, seed, out ps, stress);
+            }
             if (ps > H.SingleOpLimitSeconds) return $"{label}: partition took {ps:F1} s";
             if (part.Status != PartitionStatus.Success || !part.RoundingClean) {
                 // the partition of the scene is not clean (honest refusal of the partition): not a scene for the mesher
@@ -725,7 +747,18 @@ namespace geometry3Sharp.Tests
                 string ml = $"{label} mode {mode}";
                 var mesher = MakeMesher(part, mode, seed, box, box);
                 var sw = Stopwatch.StartNew();
-                bool ok = mesher.Compute();
+                bool ok;
+                if (checkSerialParallel && runs.Count == 0) {
+                    long prevBudget = gParallel.SmallLoopBudgetTicksOnThisThread;
+                    try {
+                        gParallel.SmallLoopBudgetTicksOnThisThread = 1;
+                        ok = mesher.Compute();
+                    } finally {
+                        gParallel.SmallLoopBudgetTicksOnThisThread = prevBudget;
+                    }
+                } else {
+                    ok = mesher.Compute();
+                }
                 if (sw.Elapsed.TotalSeconds > H.SingleOpLimitSeconds) return $"{ml}: took {sw.Elapsed.TotalSeconds:F1} s";
                 if (!ok) {
                     bool doc = (mesher.Status == PolyhedralMesherStatus.TopologyError || mesher.Status == PolyhedralMesherStatus.BudgetExceeded || mesher.Status == PolyhedralMesherStatus.PartitionFailed)
@@ -761,31 +794,38 @@ namespace geometry3Sharp.Tests
                     if (!runs[k].vol.TryGetValue(kv.Key, out double v) || v != kv.Value)
                         return $"{label}: material {kv.Key} volume {kv.Value:R} (mode {runs[0].mode}) against {(runs[k].vol.TryGetValue(kv.Key, out double w) ? w.ToString("R") : "missing")} (mode {runs[k].mode}) (C4)";
 
-            // C5b: serial equals parallel (gParallel.SerialOnThisThread = true + ArrangementSingleShard = true vs default) bit-for-bit
+            // C5b: forced-parallel handover (SmallLoopBudgetTicksOnThisThread = 1) vs serial (SerialOnThisThread = true + ArrangementSingleShard = true)
+            // in both forward (0) and reverse (-1) loop order, bit-for-bit identical in PolyhedralMesh3 and Metrics.
             if (checkSerialParallel && runs.Count > 0) {
                 var first = runs[0];
-                ExactMeshPartition serialPart;
-                PolyhedralCutCellMesher serialMesher;
-                double sps;
-                bool serialOk;
-                bool prevSerial = gParallel.SerialOnThisThread;
-                try {
-                    gParallel.SerialOnThisThread = true;
-                    serialPart = Partition(scene, seed, out sps, stress, singleShard: true);
-                    if (sps > H.SingleOpLimitSeconds) return $"{label}: serial partition took {sps:F1} s (C5)";
-                    if (serialPart.Status != PartitionStatus.Success || !serialPart.RoundingClean)
-                        return $"{label}: serial partition status {serialPart.Status} (clean={serialPart.RoundingClean}) vs parallel Success (C5)";
-                    serialMesher = MakeMesher(serialPart, first.mode, seed, box, box);
-                    serialOk = serialMesher.Compute();
-                } finally {
-                    gParallel.SerialOnThisThread = prevSerial;
+                foreach (int serialOrder in new[] { 0, -1 }) {
+                    string orderLabel = serialOrder == 0 ? "serial(fwd)=parallel" : "serial(rev)=parallel";
+                    ExactMeshPartition serialPart;
+                    PolyhedralCutCellMesher serialMesher;
+                    double sps;
+                    bool serialOk;
+                    bool prevSerial = gParallel.SerialOnThisThread;
+                    int prevOrder = gParallel.SerialOrderOnThisThread;
+                    try {
+                        gParallel.SerialOnThisThread = true;
+                        gParallel.SerialOrderOnThisThread = serialOrder;
+                        serialPart = Partition(scene, seed, out sps, stress, singleShard: true);
+                        if (sps > H.SingleOpLimitSeconds) return $"{label}: {orderLabel} partition took {sps:F1} s (C5)";
+                        if (serialPart.Status != PartitionStatus.Success || !serialPart.RoundingClean)
+                            return $"{label}: {orderLabel} partition status {serialPart.Status} (clean={serialPart.RoundingClean}) vs parallel Success (C5)";
+                        serialMesher = MakeMesher(serialPart, first.mode, seed, box, box);
+                        serialOk = serialMesher.Compute();
+                    } finally {
+                        gParallel.SerialOrderOnThisThread = prevOrder;
+                        gParallel.SerialOnThisThread = prevSerial;
+                    }
+                    if (!serialOk || serialMesher.Status != PolyhedralMesherStatus.Success)
+                        return $"{label} mode {first.mode}: {orderLabel} Compute() failed ({serialMesher.Status} {serialMesher.Error}) (C5)";
+                    string serialDiff = CheckPolyhedralBitIdentical(first.mesh, serialMesher.Result, Similarity.Identity, $"{label} mode {first.mode} {orderLabel}");
+                    if (serialDiff != "") return serialDiff + " (C5)";
+                    string serialMetDiff = CheckMetricsBitIdentical(first.metrics, serialMesher.Metrics, Similarity.Identity, $"{label} mode {first.mode} {orderLabel}");
+                    if (serialMetDiff != "") return serialMetDiff + " (C5)";
                 }
-                if (!serialOk || serialMesher.Status != PolyhedralMesherStatus.Success)
-                    return $"{label} mode {first.mode}: serial Compute() failed ({serialMesher.Status} {serialMesher.Error}) (C5)";
-                string serialDiff = CheckPolyhedralBitIdentical(first.mesh, serialMesher.Result, Similarity.Identity, $"{label} mode {first.mode} serial=parallel");
-                if (serialDiff != "") return serialDiff + " (C5)";
-                string serialMetDiff = CheckMetricsBitIdentical(first.metrics, serialMesher.Metrics, Similarity.Identity, $"{label} mode {first.mode} serial=parallel");
-                if (serialMetDiff != "") return serialMetDiff + " (C5)";
             }
 
             // C6: Similarity invariance — full Similarity.All() when requested, or exact 2^k frame (alternating 2^10 and 2^-10)
