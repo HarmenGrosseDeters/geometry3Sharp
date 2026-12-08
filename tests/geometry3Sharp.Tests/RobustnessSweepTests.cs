@@ -318,7 +318,6 @@ namespace geometry3Sharp.Tests
             { "MarchingCubesPro.SingleLerp|extreme scale 1E+160", "R31" },
             { "MarchingCubesPro.SingleLerp|extreme scale 1E+300", "R31" },
             // 2026-12 audit of untouched upstream classes (RobustnessSweepTests.Audit.cs)
-            { "QuadraticFit2.FitCircle2|audit: circle at UTM coordinates", "R37" },
             { "GraphCells2d.FindCells|audit: figure 8 (two triangles at a pinch vertex)", "R40" },
             { "GraphCells2d.FindCells|audit: square with a dangling spur", "R40" },
             { "Polygon2dBoxTree|audit: one-vertex polygon", "R60" },

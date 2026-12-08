@@ -106,24 +106,81 @@ namespace g3
 
 
 
-		// If you think your points are nearly circular, use this.  The circle is of
-		// the form C'[0]+C'[1]*X+C'[2]*Y+C'[3]*(X^2+Y^2), where Length(C') = 1.  The
-		// function returns C = (C'[0]/C'[3],C'[1]/C'[3],C'[2]/C'[3]), so the fitted
-		// circle is C[0]+C[1]*X+C[2]*Y+X^2+Y^2.  The center is (xc,yc) =
-		// -0.5*(C[1],C[2]) and the radius is r = sqrt(xc*xc+yc*yc-C[0]).
+		// If you think your points are nearly circular, use this.  In the centred and
+		// power-of-two-scaled frame, the circle is of the form
+		// C'[0]+C'[1]*X+C'[2]*Y+C'[3]*(X^2+Y^2), where Length(C') = 1.  The function
+		// solves C = (C'[0]/C'[3],C'[1]/C'[3],C'[2]/C'[3]), so the local circle is
+		// C[0]+C[1]*X+C[2]*Y+X^2+Y^2 with local center (xc,yc) = -0.5*(C[1],C[2]) and
+		// local radius r = sqrt(|xc*xc+yc*yc-C[0]|), then maps center and radius back.
 		/// <summary>
 		/// Fit a 2D circle to <paramref name="points"/> in the algebraic least-squares sense, returning the nonnegative
-		/// smallest eigenvalue (0 for an exact fit). On failure (e.g., collinear or degenerate points producing a
-		/// non-finite center or radius), sets <paramref name="circle"/> to <c>new Circle2d(Vector2d.Zero, 0)</c> and
-		/// returns <see cref="double.MaxValue"/>.
+		/// smallest eigenvalue in the centred, power-of-two-normalized frame (0 for an exact fit). On failure (e.g.,
+		/// empty, non-finite, collinear, or degenerate points producing a non-finite center or radius), sets
+		/// <paramref name="circle"/> to <c>new Circle2d(Vector2d.Zero, 0)</c> and returns <see cref="double.MaxValue"/>.
 		/// </summary>
 		public static double FitCircle2(Vector2d[] points, out Circle2d circle )
 		{
-			DenseMatrix A = new DenseMatrix(4, 4);
 			int numPoints = points.Length;
+			if (numPoints == 0) {
+				circle = new Circle2d(Vector2d.Zero, 0);
+				return double.MaxValue;
+			}
+
+			double maxAbsX = 0.0, maxAbsY = 0.0;
 			for (int i = 0; i < numPoints; ++i) {
-				double x = points[i].x;
-				double y = points[i].y;
+				Vector2d p = points[i];
+				if (!p.IsFinite) {
+					circle = new Circle2d(Vector2d.Zero, 0);
+					return double.MaxValue;
+				}
+				double ax = Math.Abs(p.x);
+				double ay = Math.Abs(p.y);
+				if (ax > maxAbsX) maxAbsX = ax;
+				if (ay > maxAbsY) maxAbsY = ay;
+			}
+
+			// Centre at the centroid using per-axis power-of-two exponents and shifts relative to points[0],
+			// avoiding overflow near double.MaxValue, offset cancellation at UTM coordinates (R37), and
+			// underflow on mixed-exponent collinear points while keeping 2^k scaling bit-exact.
+			int coordExpX = (maxAbsX > 0.0) ? MathUtil.FloorLog2(maxAbsX) : 0;
+			int coordExpY = (maxAbsY > 0.0) ? MathUtil.FloorLog2(maxAbsY) : 0;
+			Vector2d p0 = points[0];
+			double q0x = ExactPoint3.ScaleB(p0.x, -coordExpX);
+			double q0y = ExactPoint3.ScaleB(p0.y, -coordExpY);
+			double sumDx = 0.0, sumDy = 0.0;
+			for (int i = 1; i < numPoints; ++i) {
+				sumDx += ExactPoint3.ScaleB(points[i].x, -coordExpX) - q0x;
+				sumDy += ExactPoint3.ScaleB(points[i].y, -coordExpY) - q0y;
+			}
+			double invNumPoints = 1.0 / (double)numPoints;
+			double meanDx = sumDx * invNumPoints;
+			double meanDy = sumDy * invNumPoints;
+
+			double maxUx = 0.0, maxUy = 0.0;
+			for (int i = 0; i < numPoints; ++i) {
+				double ax = Math.Abs((ExactPoint3.ScaleB(points[i].x, -coordExpX) - q0x) - meanDx);
+				double ay = Math.Abs((ExactPoint3.ScaleB(points[i].y, -coordExpY) - q0y) - meanDy);
+				if (ax > maxUx) maxUx = ax;
+				if (ay > maxUy) maxUy = ay;
+			}
+
+			if (maxUx == 0.0 && maxUy == 0.0) {
+				circle = new Circle2d(p0, 0);
+				return 0.0;
+			}
+
+			int expX = (maxUx > 0.0) ? (coordExpX + MathUtil.FloorLog2(maxUx)) : int.MinValue;
+			int expY = (maxUy > 0.0) ? (coordExpY + MathUtil.FloorLog2(maxUy)) : int.MinValue;
+			int scaleExp = Math.Max(expX, expY);
+			int normShiftX = coordExpX - scaleExp;
+			int normShiftY = coordExpY - scaleExp;
+
+			DenseMatrix A = new DenseMatrix(4, 4);
+			for (int i = 0; i < numPoints; ++i) {
+				double ux = (ExactPoint3.ScaleB(points[i].x, -coordExpX) - q0x) - meanDx;
+				double uy = (ExactPoint3.ScaleB(points[i].y, -coordExpY) - q0y) - meanDy;
+				double x = ExactPoint3.ScaleB(ux, normShiftX);
+				double y = ExactPoint3.ScaleB(uy, normShiftY);
 				double x2 = x * x;
 				double y2 = y * y;
 				double xy = x * y;
@@ -151,7 +208,6 @@ namespace g3
 				}
 			}
 
-			double invNumPoints = 1.0 / (double)numPoints;
 			for (int row = 0; row < 4; ++row) {
 				for (int col = 0; col < 4; ++col) {
 					A[row, col] *= invNumPoints;
@@ -169,8 +225,16 @@ namespace g3
 				coefficients[row] = inv * evector[row];
 			}
 
-			Vector2d center = new Vector2d(-0.5 * coefficients[1], -0.5 * coefficients[2]);
-			double r = Math.Sqrt(Math.Abs(center.LengthSquared - coefficients[0]));
+			Vector2d localCenter = new Vector2d(-0.5 * coefficients[1], -0.5 * coefficients[2]);
+			double localR = Math.Sqrt(Math.Abs(localCenter.LengthSquared - coefficients[0]));
+			double cx = (normShiftX >= 0)
+				? ExactPoint3.ScaleB(q0x + (meanDx + ExactPoint3.ScaleB(localCenter.x, -normShiftX)), coordExpX)
+				: ExactPoint3.ScaleB(ExactPoint3.ScaleB(q0x + meanDx, normShiftX) + localCenter.x, scaleExp);
+			double cy = (normShiftY >= 0)
+				? ExactPoint3.ScaleB(q0y + (meanDy + ExactPoint3.ScaleB(localCenter.y, -normShiftY)), coordExpY)
+				: ExactPoint3.ScaleB(ExactPoint3.ScaleB(q0y + meanDy, normShiftY) + localCenter.y, scaleExp);
+			Vector2d center = new Vector2d(cx, cy);
+			double r = ExactPoint3.ScaleB(localR, scaleExp);
 			if (!center.IsFinite || !MathUtil.IsFinite(r)) {
 				circle = new Circle2d(Vector2d.Zero, 0);
 				return double.MaxValue;
