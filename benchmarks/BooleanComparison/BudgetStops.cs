@@ -6,8 +6,10 @@ using gs;
 
 // The rounding budget on fan caps (#2378, #2380, #1630 O3c): per boolean, why the rounding stopped (the pair-test budget or the
 // evaluation limit), the pair tests it counted against the exact tests the evaluations made, and whether the result is clean;
-// with the filter of the added triangles' pairs (O3c) off and on, at the default budget and with the budget raised. The
-// results, evaluations and counted pair tests must be equal off and on (the mode fails otherwise); only the tests made drop.
+// with the filter of the added triangles' pairs (O3c) off and on, at the default budget and with the budget raised. Since #2380
+// (b2) the budget counts the exact tests made (plus the box neighbours / 16), so the filter lowers the count: where neither run
+// stops, the results, evaluations and clean flags must be equal; where the run without the filter stops, the one with it must
+// stop no earlier and leave no more defects (the mode fails otherwise).
 //   dotnet run --project benchmarks/BooleanComparison -c Release -- budget-stops [slices,...] [raised budget]
 static class BudgetStops
 {
@@ -71,6 +73,8 @@ static class BudgetStops
         foreach (var (name, a, b) in cases)
             foreach (long budget in new[] { 5000000L, raised }) {
               string refKey = null;
+              bool refStopped = false;
+              long refEvaluations = 0, refDefects = 0;
               foreach (bool on in new[] { false, true }) {
                 MeshRoundingRepair.NoAddedStarOnThisThread = on == false;
                 var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { RoundingMaxPairTests = budget };
@@ -81,9 +85,15 @@ static class BudgetStops
                 long ms;
                 op.PhaseMilliseconds.TryGetValue("rounding", out ms);
                 string stop = r.EvaluationLimitReached == false ? "-" : r.StoppedByPairTests ? "pair tests" : "evaluations";
-                string key = $"{op.Result.TriangleCount} {r.Evaluations} {r.PairTests} {op.RoundingClean} {Hash(op.Result)}";
-                if (refKey == null) refKey = key;
-                else if (key != refKey) { failed++; Console.WriteLine($"{name}: O3c DIFFERS ({refKey} / {key})"); }
+                string key = $"{op.Result.TriangleCount} {r.Evaluations} {op.RoundingClean} {Hash(op.Result)}";
+                long defects = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts;
+                if (refKey == null) {
+                    refKey = key; refStopped = r.EvaluationLimitReached; refEvaluations = r.Evaluations; refDefects = defects;
+                } else if (refStopped == false && (r.EvaluationLimitReached || key != refKey)) {
+                    failed++; Console.WriteLine($"{name}: O3c DIFFERS ({refKey} / {key})");
+                } else if (refStopped && (r.Evaluations < refEvaluations || defects > refDefects)) {
+                    failed++; Console.WriteLine($"{name}: O3c STOPS EARLIER OR LESS CLEAN ({refEvaluations} evaluations, {refDefects} defects / {r.Evaluations}, {defects})");
+                }
                 Console.WriteLine($"| {name} | {budget:N0} | {(on ? "on" : "off")} | {stop} | {(op.RoundingClean ? "yes" : "no")} | {op.Result.TriangleCount:N0} | {r.Evaluations:N0} / {r.MaxEvaluations:N0} | {r.PairTests:N0} | {r.ExactPairTests:N0} ({r.ExactPairTestsOld:N0} / {r.ExactPairTestsAdded:N0}) | {r.StarSkippedPairs:N0} / {r.StarSkippedAddedPairs:N0} | {ms} |");
               }
             }

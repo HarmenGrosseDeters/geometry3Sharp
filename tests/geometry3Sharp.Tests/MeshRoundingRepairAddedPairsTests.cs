@@ -16,7 +16,7 @@ namespace geometry3Sharp.Tests
         struct Run
         {
             public string Hash;
-            public long Evaluations, PairTests, Made, MadeAdded, Skipped;
+            public long Evaluations, PairTests, Made, MadeAdded, Skipped, Enumerated, Remaining;
             public bool LimitReached, Clean;
         }
 
@@ -31,7 +31,8 @@ namespace geometry3Sharp.Tests
                 var run = new Run {
                     Hash = MeshRoundingRepairPartnerListsTests.Hash(boolean.Result), Evaluations = r.Evaluations, PairTests = r.PairTests,
                     Made = r.ExactPairTests, MadeAdded = r.ExactPairTestsAdded, Skipped = r.StarSkippedAddedPairs,
-                    LimitReached = r.EvaluationLimitReached, Clean = boolean.RoundingClean
+                    LimitReached = r.EvaluationLimitReached, Clean = boolean.RoundingClean, Enumerated = r.EnumeratedNeighbours,
+                    Remaining = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts
                 };
                 if (run.LimitReached == false && boolean.Result.TriangleCount > 0)
                     Assert.Equal("", MeshRobustRepair.NotCleanReason(boolean.Result));
@@ -46,7 +47,7 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(reference.Hash, filtered.Hash);
             Assert.Equal(reference.Evaluations, filtered.Evaluations);
-            Assert.Equal(reference.PairTests, filtered.PairTests);
+            MeshRoundingRepairStarFilterTests.AssertSameEffort(reference.Enumerated, reference.Made, filtered.Enumerated, filtered.Made);
             Assert.Equal(reference.LimitReached, filtered.LimitReached);
             Assert.Equal(reference.Clean, filtered.Clean);
         }
@@ -105,15 +106,26 @@ namespace geometry3Sharp.Tests
             AssertSame(reference, Union(a, b, filter: true, check: true));
         }
 
-        // a budget that stops the repair part way: the same evaluation, the same mesh (the added pairs are not counted)
-        [Fact]
-        public void ShiftedCylinderUnion_TheEffortLimitStopsAtTheSameEvaluation()
+        // a budget that stops the repair part way: the filter makes fewer exact tests, so the stop comes no earlier and leaves no
+        // more defects (#2380 (b2))
+        // (at n = 240 a budget of 30,000 stops both runs at evaluation 480, 14 defects left; 36,000 stops the run without the filter
+        // at its last evaluation with 2 left, and the run with it finishes clean)
+        [Theory]
+        [InlineData(30000)]
+        [InlineData(36000)]
+        public void ShiftedCylinderUnion_TheEffortLimitStopsNoEarlier(long budget)
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240);
-            Run reference = Union(m[0], m[1], filter: false, maxPairTests: 60000);
-            Run filtered = Union(m[0], m[1], filter: true, maxPairTests: 60000);
+            Run reference = Union(m[0], m[1], filter: false, maxPairTests: budget);
+            Run filtered = Union(m[0], m[1], filter: true, maxPairTests: budget);
             Assert.True(reference.LimitReached);
-            AssertSame(reference, filtered);
+            Assert.Equal(budget < 33000, filtered.LimitReached);
+            if (filtered.LimitReached == false)
+                Assert.True(filtered.Clean);
+            // (a stop at the same evaluation: the same edits before it, so the same mesh)
+            if (filtered.Evaluations == reference.Evaluations && filtered.LimitReached)
+                Assert.Equal(reference.Hash, filtered.Hash);
+            MeshRoundingRepairStarFilterTests.AssertStopsNoEarlier(reference.Evaluations, reference.Remaining, filtered.Evaluations, filtered.Remaining);
         }
 
         // in every frame the filtered result is the unfiltered one; the 2^k frames give the same bits after mapping back and take

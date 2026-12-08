@@ -270,8 +270,10 @@ namespace g3
         /// </summary>
         internal int StageMaxEvaluationsPerDefect = 0;
         /// <summary>
-        /// effort budget for hopeless inputs: no edit is evaluated once the exact triangle pair tests of the evaluations
-        /// exceed it, grown with the initial defects by up to PairTestsMaxGrowth times (PairTestsDefectScale) (the last evaluation may pass it by its own tests; 0 stops once one pair test was made; see
+        /// effort budget for hopeless inputs: no edit is evaluated once the effort of the evaluations exceeds it: the exact
+        /// triangle pair tests they made plus the box neighbours they enumerated divided by 16 (#2380, owner 2026-12-07; before,
+        /// every enumerated neighbour counted as a test), grown with the initial defects by up to PairTestsMaxGrowth times
+        /// (PairTestsDefectScale) (the last evaluation may pass it by its own tests; 0 stops once one pair test was made; see
         /// MaxEvaluationsPerDefect). Measured (November 2026, after #327): 5M instead of 20M lost and gained no clean result
         /// (generated families 1340 of 1512 clean, Thingi10K self-unions 336 of 799, six rotated Thingi10K booleans 0 of
         /// 18 at 5M to 80M) and cut the time of the cases that reach it (rounding of the rotated cases 193 to 96 s).
@@ -1003,7 +1005,8 @@ namespace g3
             EvaluationLimitReached = false;
             StoppedByPairTests = false;
             pairBudget = MaxPairTests;      // (until the defects are counted; also where Apply returns before)
-            evaluations = pairTests = maxEvaluations = 0;      // (maxEvaluations too: an early return below leaves no limit of an earlier Apply, #1489)
+            evaluations = maxEvaluations = 0;      // (maxEvaluations too: an early return below leaves no limit of an earlier Apply, #1489)
+            reset_effort();
             // (the partner lists hold for no mesh yet: the caller may have changed it since the last Apply)
             partners.Clear();
             partnersAt = -1;
@@ -1016,7 +1019,6 @@ namespace g3
                 rangeHub[k] = -1;
             useStarFilter = NoStarFilterOnThisThread == false;
             StarSkippedPairs = 0;
-            ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
             useAddedStar = NoAddedStarOnThisThread == false;
             StarSkippedAddedPairs = 0;
             if (SharedPositionsTouch == false)
@@ -1095,7 +1097,8 @@ namespace g3
             List<int> bad = degenerate_triangles();
             InitialIntersections = pairs.Count;
             InitialDegenerate = bad.Count;
-            evaluations = pairTests = 0;
+            evaluations = 0;
+            reset_effort();
             if (PointIdF != null && atPosition != null)
                 InitialFalseContacts = false_contacts().Count;
             // (the contacts the rounding made are defects of their own: they count into the budget)
@@ -1528,7 +1531,7 @@ namespace g3
         }
 
         // the number of triangles near(query) finds, without the list: the same tree queries, rebuilds and scans, so the same
-        // count and the same state afterwards (improves adds it to pairTests where the old side comes from the partner lists)
+        // count and the same state afterwards (improves adds it to enumeratedNeighbours where the old side comes from the partner lists)
         int near_count(AxisAlignedBox3d query)
         {
             return near_core(query, null);
@@ -1890,8 +1893,9 @@ namespace g3
         // and kept through every accepted edit from improves' new loop, which on an accept has tested every added
         // triangle against all its box neighbours and the other added triangles (commit_partners). Any other change of
         // the mesh raises meshEdits without it: the lists are then unknown until the next pair search, and improves runs
-        // the old loop. pairTests stays the old loop's (the box neighbours are counted by near_count), so the effort
-        // limit stops at the same evaluation
+        // the old loop. The box neighbours are counted as the old loop counts them (near_count, enumeratedNeighbours); the
+        // exact tests made are fewer, and since #2380 (b2) they are part of the effort (pairTests), so on an input that
+        // reaches the budget the stop can come later (SAFE_ROUNDING.md section 5)
         readonly Dictionary<int, List<int>> partners = new Dictionary<int, List<int>>();
         long meshEdits;
         long partnersAt = -1;
@@ -2012,10 +2016,25 @@ namespace g3
             partnersAt = meshEdits;
         }
 
-        long evaluations, maxEvaluations, pairTests;
-        // (diagnostics of the effort limit, RC4a of docs/research/BOOLEAN_TRIAGE_2026-11.md: the evaluations and exact pair
-        // tests of the last Apply, the evaluation cap, and which of the two limits stopped the repair)
+        long evaluations, maxEvaluations;
+        // the box neighbours the evaluations enumerated (each evaluated triangle's near query, counted as before #2380)
+        long enumeratedNeighbours;
+        // the effort counted against the budget (#2380, owner 2026-12-07: option (b2) of docs/design/ROUNDING_HUB_STARS.md): the
+        // exact pair tests the evaluations made (ExactPairTests, without the tests of CheckOnThisThread) plus the box neighbours
+        // they enumerated divided by NeighbourWeight. Before #2380 every enumerated neighbour counted as one pair test; most are
+        // not tested since the partner lists and the star filters (O2, O3a, O3c), and the fan caps of #1630 reached the budget
+        // with work that was not done. The enumeration still counts, at 1/16, so that its time stays bounded
+        long pairTests { get { return ExactPairTests + enumeratedNeighbours / NeighbourWeight; } }
+        internal const long NeighbourWeight = 16;
+        // (diagnostics of the effort limit, RC4a of docs/research/BOOLEAN_TRIAGE_2026-11.md: the evaluations and the effort of
+        // the last Apply, the evaluation cap, and which of the two limits stopped the repair)
         internal long Evaluations { get { return evaluations; } }
+
+        void reset_effort()
+        {
+            ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
+            enumeratedNeighbours = 0;
+        }
 
         // MaxPairTests times min(max(1, defects / scale), maxGrowth), at most long.MaxValue; MaxPairTests where scale is not
         // positive or maxGrowth not above 1
@@ -2028,6 +2047,7 @@ namespace g3
         }
         internal long MaxEvaluations { get { return maxEvaluations; } }
         internal long PairTests { get { return pairTests; } }
+        internal long EnumeratedNeighbours { get { return enumeratedNeighbours; } }
         internal bool StoppedByPairTests;
         // editDrift = drift; false (and the smallest rejected drift updated) if it is beyond the bound or not a number
         bool within_bound(double drift, double bound)
@@ -2160,13 +2180,14 @@ namespace g3
         }
 
         // The added triangles' pairs among themselves (#1630, O3c): an edit that contracts a vertex onto a hub adds the hub's
-        // whole star, and every pair of it was tested (O(k^2) in one evaluation, not counted in pairTests). Where at least
+        // whole star, and every pair of it was tested (O(k^2) exact tests in one evaluation). Where at least
         // MeshRepairMetrics.HubDegree non-degenerate added triangles share a vertex h, the pairs among them are the candidates of
         // the star test (MeshStarIntersections.Candidates, #2230: no false negative; their proposed positions, which share
         // one position of h); a pair that is not a candidate shares exactly the id h (a second shared vertex puts its direction
         // into both ranges) and does not meet beyond it, which is the answer of the pair test. Candidates may answer "all
         // pairs" (null): then every pair is tested. The other pairs are tested as before. The order of the tests changes, not
-        // the count: the decision is the same, and pairTests does not count these pairs
+        // the count of intersections: the decision is the same. The tests made are charged (count_added_test, #2380 (b2)),
+        // so the filter lowers the effort
         bool[] addedStar;
         int[] addedCandStart, addedCandList;
         int addedHub = -1;
@@ -2330,8 +2351,8 @@ namespace g3
         // for tests: the pairs the star filter took from the pair test in the last Apply
         internal long StarSkippedPairs;
         // for tests and the budget measurement (#2378, #2380): the exact pair tests the evaluations made in the last Apply, in all
-        // and those of the old loop and of the added triangles among themselves (pairTests counts every box neighbour instead);
-        // with CheckOnThisThread the old loops of the check count too
+        // and those of the old loop and of the added triangles among themselves; the tests of CheckOnThisThread are not counted
+        // (they are counted against the budget, pairTests)
         internal long ExactPairTests, ExactPairTestsOld, ExactPairTestsAdded;
 
         void drop_range(int tid)
@@ -2442,9 +2463,9 @@ namespace g3
 
         // the old side of improves by box queries and pair tests, as before the partner lists (with movedV -1: the current
         // geometry): the intersecting pairs of the removed triangles with their box neighbours, a pair of two removed ones
-        // once, and the box neighbours counted (tests, added to pairTests by the caller)
+        // once, and the box neighbours counted (tests, added to enumeratedNeighbours by the caller)
         [MethodImpl(JitHints.Optimize)]
-        int old_side_loop(HashSet<int> removedSet, out long tests)
+        int old_side_loop(HashSet<int> removedSet, out long tests, bool charge = true)
         {
             int oldI = 0;
             tests = 0;
@@ -2463,7 +2484,7 @@ namespace g3
                     Triangle3d U = triangle(u);
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
                         continue;
-                    ExactPairTests++; ExactPairTestsOld++;
+                    if (charge) { ExactPairTests++; ExactPairTestsOld++; }
                     if (intersects(t, ref T, u, ref U))
                         oldI++;
                 }
@@ -2595,16 +2616,16 @@ namespace g3
                 }
                 if (check) {
                     long loopTests;
-                    int loopI = old_side_loop(removedSet, out loopTests);
+                    int loopI = old_side_loop(removedSet, out loopTests, charge: false);
                     if (loopI != oldI || loopTests != tests)
                         throw new InvalidOperationException($"MeshRoundingRepair: the partner lists give {oldI} intersections and {tests} pair tests, the old loop {loopI} and {loopTests}");
                 }
-                pairTests += tests;
+                enumeratedNeighbours += tests;
                 PartnerOldSides++;
             } else if (cached == false) {
                 long tests;
                 oldI = old_side_loop(removedSet, out tests);
-                pairTests += tests;
+                enumeratedNeighbours += tests;
                 LoopOldSides++;
             }
             cacheVersion = version; cacheOldI = oldI;
@@ -2624,7 +2645,7 @@ namespace g3
                     continue;
                 Index3i t = added[i];
                 near(box(t), scratch);
-                pairTests += scratch.Count;
+                enumeratedNeighbours += scratch.Count;
                 tHub = -1;
                 foreach (int x in scratch) {
                     if (removedSet.Contains(x))

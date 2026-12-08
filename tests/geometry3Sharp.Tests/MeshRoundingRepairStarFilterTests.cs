@@ -17,7 +17,7 @@ namespace geometry3Sharp.Tests
         struct Run
         {
             public string Hash;
-            public long Evaluations, PairTests, Skipped;
+            public long Evaluations, PairTests, Skipped, Enumerated, Made, Remaining;
             public bool LimitReached, Clean;
             public int Triangles;
         }
@@ -32,7 +32,9 @@ namespace geometry3Sharp.Tests
                 var r = new Run {
                     Hash = MeshRoundingRepairPartnerListsTests.Hash(op.Result),
                     Evaluations = op.Rounding.Evaluations, PairTests = op.Rounding.PairTests, Skipped = op.Rounding.StarSkippedPairs,
-                    LimitReached = op.Rounding.EvaluationLimitReached, Clean = op.RoundingClean, Triangles = op.Result.TriangleCount
+                    LimitReached = op.Rounding.EvaluationLimitReached, Clean = op.RoundingClean, Triangles = op.Result.TriangleCount,
+                    Enumerated = op.Rounding.EnumeratedNeighbours, Made = op.Rounding.ExactPairTests,
+                    Remaining = op.Rounding.RemainingIntersections + op.Rounding.RemainingDegenerate + op.Rounding.RemainingFalseContacts
                 };
                 if (r.LimitReached == false && r.Triangles > 0)
                     Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
@@ -47,9 +49,25 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(reference.Hash, filtered.Hash);
             Assert.Equal(reference.Evaluations, filtered.Evaluations);
-            Assert.Equal(reference.PairTests, filtered.PairTests);
+            AssertSameEffort(reference.Enumerated, reference.Made, filtered.Enumerated, filtered.Made);
             Assert.Equal(reference.LimitReached, filtered.LimitReached);
             Assert.Equal(reference.Clean, filtered.Clean);
+        }
+
+        // (b2, #2380): the budget counts the exact tests made, so a filter that makes fewer of them changes the count by design;
+        // what is independent of the filter is the box neighbours enumerated, and the filter makes no more exact tests
+        internal static void AssertSameEffort(long enumeratedOff, long madeOff, long enumeratedOn, long madeOn)
+        {
+            Assert.Equal(enumeratedOff, enumeratedOn);
+            Assert.True(madeOn <= madeOff, $"{madeOn} exact tests with the filter, {madeOff} without");
+        }
+
+        // a budget that stops the run without the filter: with it the effort counted is at most as large at every evaluation, so
+        // the stop comes at the same evaluation or later (or not at all), and the defects left are at most as many (#2380 (b2))
+        internal static void AssertStopsNoEarlier(long evaluationsOff, long remainingOff, long evaluationsOn, long remainingOn)
+        {
+            Assert.True(evaluationsOn >= evaluationsOff, $"the stop with the filter at {evaluationsOn} evaluations, without at {evaluationsOff}");
+            Assert.True(remainingOn <= remainingOff, $"{remainingOn} defects left with the filter, {remainingOff} without");
         }
 
         // the #1630 union: the same mesh, evaluations and pair tests as without the filter, which takes most of the new side's
@@ -100,15 +118,16 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, checkedRun.Skipped);
         }
 
-        // a budget that stops the repair part way: the same evaluation, the same mesh (the filter does not change the count)
+        // a budget that stops the repair part way: the filter makes fewer exact tests, so the stop comes no earlier and leaves no
+        // more defects (#2380 (b2))
         [Fact]
-        public void ShiftedCylinderUnion_TheEffortLimitStopsAtTheSameEvaluation()
+        public void ShiftedCylinderUnion_TheEffortLimitStopsNoEarlier()
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240);
             Run reference = Boolean(m[0], m[1], Ops.Union, filter: false, maxPairTests: 60000);
             Run filtered = Boolean(m[0], m[1], Ops.Union, filter: true, maxPairTests: 60000);
             Assert.True(reference.LimitReached);
-            AssertSame(reference, filtered);
+            AssertStopsNoEarlier(reference.Evaluations, reference.Remaining, filtered.Evaluations, filtered.Remaining);
         }
 
         // in every frame the filtered result is the unfiltered one (the rotated frame's union is not clean either way at this size:
