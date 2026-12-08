@@ -26,7 +26,7 @@ namespace g3
     internal sealed partial class DelaunayKernel2
     {
         /// <summary> coordinates per vertex; vertices are numbered in insertion order </summary>
-        internal double[] X, Y;
+        internal Vector2d[] Pts;
         /// <summary> per vertex: its input index </summary>
         internal readonly int[] Input;
         internal readonly int N;
@@ -70,16 +70,29 @@ namespace g3
         /// <param name="y">coordinates in insertion order</param>
         /// <param name="input">the input index of each point</param>
         internal DelaunayKernel2(double[] x, double[] y, int[] input)
-            : this(x, y, input, InitVertex(x.Length), InitRepresentative(input))
+            : this(PackPoints(x, y), input, InitVertex(x.Length), InitRepresentative(input))
         {
+        }
+
+        internal DelaunayKernel2(Vector2d[] pts, int[] input)
+            : this(pts, input, InitVertex(pts.Length), InitRepresentative(input))
+        {
+        }
+
+        static Vector2d[] PackPoints(double[] x, double[] y)
+        {
+            int n = x.Length;
+            var pts = new Vector2d[n];
+            for (int i = 0; i < n; ++i) pts[i] = new Vector2d(x[i], y[i]);
+            return pts;
         }
 
         static int[] InitVertex(int n) { var v = new int[n]; for (int i = 0; i < n; ++i) v[i] = -1; return v; }
         static int[] InitRepresentative(int[] input) { var r = new int[input.Length]; Array.Copy(input, r, input.Length); return r; }
 
-        internal DelaunayKernel2(double[] x, double[] y, int[] input, int[] vertex, int[] representative)
+        internal DelaunayKernel2(Vector2d[] pts, int[] input, int[] vertex, int[] representative)
         {
-            X = x; Y = y; Input = input; N = x.Length; Infinite = N;
+            Pts = pts; Input = input; N = pts.Length; Infinite = N;
             Vertex = vertex;
             Representative = representative;
             int capacity = Math.Max(4, 2 * N);
@@ -93,7 +106,7 @@ namespace g3
 
         internal bool IsGhost(int t) => V[3 * t] == Infinite || V[3 * t + 1] == Infinite || V[3 * t + 2] == Infinite;
 
-        int Orient(int a, int b, int c) => ExactPredicates.Orient2d(new Vector2d(X[a], Y[a]), new Vector2d(X[b], Y[b]), new Vector2d(X[c], Y[c]));
+        int Orient(int a, int b, int c) => ExactPredicates.Orient2d(Pts[a], Pts[b], Pts[c]);
 
         static int Orient(double ax, double ay, double bx, double by, double px, double py)
             => ExactPredicates.Orient2d(new Vector2d(ax, ay), new Vector2d(bx, by), new Vector2d(px, py));
@@ -668,7 +681,7 @@ namespace g3
             // the first triangle: the first point, the first one distinct from it, the first one off their line
             int a = 0, b = -1, c = -1, ib = -1, ic = -1;
             for (int p = 1; p < n; ++p) {
-                if (X[p] != X[a] || Y[p] != Y[a]) { b = p; ib = p; break; }
+                if (Pts[p].x != Pts[a].x || Pts[p].y != Pts[a].y) { b = p; ib = p; break; }
             }
             if (b < 0) return false;
             for (int p = ib + 1; p < n; ++p) {
@@ -735,10 +748,10 @@ namespace g3
         int Locate(int p, out int duplicate)
         {
             duplicate = -1;
-            var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
+            var pts = Pts; var V = this.V; var H = this.H;
             int inf = Infinite;
-            double px = X[p], py = Y[p];
-            var pp = new Vector2d(px, py);
+            var pp = pts[p];
+            double px = pp.x, py = pp.y;
             int t = hint, entry = -1;
             uint ws = walkState;
             long steps = 0;
@@ -750,24 +763,24 @@ namespace g3
                 int v0 = V[b0], v1 = V[b0 + 1], v2 = V[b0 + 2];
                 int moved = -1;
                 if (start == 0) {
-                    if (b0 != entry && ExactPredicates.Orient2d(new Vector2d(X[v0], Y[v0]), new Vector2d(X[v1], Y[v1]), pp) < 0) moved = b0;
-                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(new Vector2d(X[v1], Y[v1]), new Vector2d(X[v2], Y[v2]), pp) < 0) moved = b0 + 1;
-                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(new Vector2d(X[v2], Y[v2]), new Vector2d(X[v0], Y[v0]), pp) < 0) moved = b0 + 2;
+                    if (b0 != entry && ExactPredicates.Orient2d(pts[v0], pts[v1], pp) < 0) moved = b0;
+                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(pts[v1], pts[v2], pp) < 0) moved = b0 + 1;
+                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(pts[v2], pts[v0], pp) < 0) moved = b0 + 2;
                 } else if (start == 1) {
-                    if (b0 + 1 != entry && ExactPredicates.Orient2d(new Vector2d(X[v1], Y[v1]), new Vector2d(X[v2], Y[v2]), pp) < 0) moved = b0 + 1;
-                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(new Vector2d(X[v2], Y[v2]), new Vector2d(X[v0], Y[v0]), pp) < 0) moved = b0 + 2;
-                    else if (b0 != entry && ExactPredicates.Orient2d(new Vector2d(X[v0], Y[v0]), new Vector2d(X[v1], Y[v1]), pp) < 0) moved = b0;
+                    if (b0 + 1 != entry && ExactPredicates.Orient2d(pts[v1], pts[v2], pp) < 0) moved = b0 + 1;
+                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(pts[v2], pts[v0], pp) < 0) moved = b0 + 2;
+                    else if (b0 != entry && ExactPredicates.Orient2d(pts[v0], pts[v1], pp) < 0) moved = b0;
                 } else {
-                    if (b0 + 2 != entry && ExactPredicates.Orient2d(new Vector2d(X[v2], Y[v2]), new Vector2d(X[v0], Y[v0]), pp) < 0) moved = b0 + 2;
-                    else if (b0 != entry && ExactPredicates.Orient2d(new Vector2d(X[v0], Y[v0]), new Vector2d(X[v1], Y[v1]), pp) < 0) moved = b0;
-                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(new Vector2d(X[v1], Y[v1]), new Vector2d(X[v2], Y[v2]), pp) < 0) moved = b0 + 1;
+                    if (b0 + 2 != entry && ExactPredicates.Orient2d(pts[v2], pts[v0], pp) < 0) moved = b0 + 2;
+                    else if (b0 != entry && ExactPredicates.Orient2d(pts[v0], pts[v1], pp) < 0) moved = b0;
+                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(pts[v1], pts[v2], pp) < 0) moved = b0 + 1;
                 }
                 if (moved < 0) {
                     walkState = ws;
                     WalkSteps += steps;
-                    if (X[v0] == px && Y[v0] == py) { duplicate = v0; return t; }
-                    if (X[v1] == px && Y[v1] == py) { duplicate = v1; return t; }
-                    if (X[v2] == px && Y[v2] == py) { duplicate = v2; return t; }
+                    if (pts[v0].x == px && pts[v0].y == py) { duplicate = v0; return t; }
+                    if (pts[v1].x == px && pts[v1].y == py) { duplicate = v1; return t; }
+                    if (pts[v2].x == px && pts[v2].y == py) { duplicate = v2; return t; }
                     return t;
                 }
                 ++steps;
@@ -785,6 +798,7 @@ namespace g3
         int LocateByScan(int p, out int duplicate)
         {
             duplicate = -1;
+            var pp = Pts[p];
             for (int t = 0; t < TriangleSlots; ++t) {
                 if (IsGhost(t)) continue;
                 bool inside = true;
@@ -793,7 +807,7 @@ namespace g3
                 if (!inside) continue;
                 for (int k = 0; k < 3; ++k) {
                     int u = V[3 * t + k];
-                    if (X[u] == X[p] && Y[u] == Y[p]) { duplicate = u; break; }
+                    if (Pts[u].x == pp.x && Pts[u].y == pp.y) { duplicate = u; break; }
                 }
                 return t;
             }
@@ -811,18 +825,19 @@ namespace g3
         {
             int i = 3 * t;
             int a = V[i], b = V[i + 1], c = V[i + 2];
-            var pp = new Vector2d(X[p], Y[p]);
+            var pp = Pts[p];
             if (c == Infinite) return GhostConflict(a, b, pp);
             if (a == Infinite) return GhostConflict(b, c, pp);
             if (b == Infinite) return GhostConflict(c, a, pp);
-            return ExactPredicates.InCircle(new Vector2d(X[a], Y[a]), new Vector2d(X[b], Y[b]), new Vector2d(X[c], Y[c]), pp) > 0;
+            return ExactPredicates.InCircle(Pts[a], Pts[b], Pts[c], pp) > 0;
         }
 
         bool GhostConflict(int a, int b, Vector2d p)
         {
-            int o = ExactPredicates.Orient2d(new Vector2d(X[a], Y[a]), new Vector2d(X[b], Y[b]), p);
+            var pa = Pts[a]; var pb = Pts[b];
+            int o = ExactPredicates.Orient2d(pa, pb, p);
             if (o != 0) return o > 0;
-            return X[a] != X[b] ? Between(X[a], X[b], p.x) : Between(Y[a], Y[b], p.y);
+            return pa.x != pb.x ? Between(pa.x, pb.x, p.x) : Between(pa.y, pb.y, p.y);
         }
 
         static bool Between(double a, double b, double v) => a < b ? a < v && v < b : b < v && v < a;
@@ -835,11 +850,11 @@ namespace g3
             int st = stamp + 1;
             int rej = st + 1;
             stamp = rej;
-            var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
+            var pts = Pts; var V = this.V; var H = this.H;
             var markArr = this.mark;
             var tU = tmpU; var tV = tmpV; var tOut = tmpOut;
             int inf = Infinite;
-            var pp = new Vector2d(X[p], Y[p]);
+            var pp = pts[p];
             int sp = 0, nc = 0, nb = 0;
             markArr[t0] = st;
             stack[sp++] = t0;
@@ -859,7 +874,7 @@ namespace g3
                         if (c == inf) inConf = GhostConflict(a, b, pp);
                         else if (a == inf) inConf = GhostConflict(b, c, pp);
                         else if (b == inf) inConf = GhostConflict(c, a, pp);
-                        else inConf = ExactPredicates.InCircle(new Vector2d(X[a], Y[a]), new Vector2d(X[b], Y[b]), new Vector2d(X[c], Y[c]), pp) > 0;
+                        else inConf = ExactPredicates.InCircle(pts[a], pts[b], pts[c], pp) > 0;
                         if (inConf) {
                             markArr[t2] = st;
                             if (sp == stack.Length) Array.Resize(ref stack, 2 * sp);
@@ -943,7 +958,7 @@ namespace g3
             LastCanonicalizeUsedSmallTiePath = false;
             int slots = TriangleSlots;
             int edgeLimit = 3 * slots;
-            var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
+            var Pts = this.Pts; var V = this.V; var H = this.H;
             int inf = Infinite;
             int smallCap = Math.Min(SmallTieCap, int.MaxValue / 2);
             int[] parent = null;
@@ -957,9 +972,9 @@ namespace g3
                     ++totalGhosts;
                     continue;
                 }
-                var a = new Vector2d(X[va], Y[va]);
-                var b = new Vector2d(X[vb], Y[vb]);
-                var c = new Vector2d(X[vc], Y[vc]);
+                var a = Pts[va];
+                var b = Pts[vb];
+                var c = Pts[vc];
                 if (ExactPredicates.Orient2d(a, b, c) <= 0) { failure = "triangle " + t + " is not counter-clockwise"; FailureVertex = va; return -1; }
                 for (int k = 0; k < 3; ++k) {
                     int e = i + k, f = H[e];
@@ -975,7 +990,7 @@ namespace g3
                     // V[f] == vn != inf and V[fNext] == ve != inf are verified above, so only the opposite vertex vd can be Infinite.
                     int vd = V[fRem == 0 ? fBase + 2 : f - 1];
                     if (vd == inf) continue;
-                    int s = ExactPredicates.InCircle(a, b, c, new Vector2d(X[vd], Y[vd]));
+                    int s = ExactPredicates.InCircle(a, b, c, Pts[vd]);
                     if (s > 0) { failure = "edge " + ve + "-" + vn + " is not locally Delaunay"; FailureVertex = ve; return -1; }
                     if (s == 0) {
                         if (parent == null) {
@@ -1080,7 +1095,7 @@ namespace g3
             }
         }
 
-        Vector2d P(int v) => new Vector2d(X[v], Y[v]);
+        Vector2d P(int v) => Pts[v];
 
         static int Find(int[] parent, int x)
         {
@@ -1168,7 +1183,7 @@ namespace g3
             return true;
         }
 
-        bool Less(int u, int v) => X[u] < X[v] || (X[u] == X[v] && Y[u] < Y[v]);
+        bool Less(int u, int v) => Pts[u].x < Pts[v].x || (Pts[u].x == Pts[v].x && Pts[u].y < Pts[v].y);
 
         /// <summary> the hull edge (a, b) of a ghost, in the ghost's order (interior to the right of a -> b) </summary>
         void HullEdge(int g, out int a, out int b, out int infEdge)

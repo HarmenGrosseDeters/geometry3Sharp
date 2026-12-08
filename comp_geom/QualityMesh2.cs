@@ -1422,8 +1422,7 @@ namespace g3
                         }
 
                         if (hasBest) {
-                            k.X[v] = bestPos.x;
-                            k.Y[v] = bestPos.y;
+                            k.Pts[v] = bestPos;
                             if (grid != null) {
                                 while (pixels.Count <= v) pixels.Add((long.MinValue, long.MinValue));
                                 pixels[v] = (grid.Pixel(bestPos.x), grid.Pixel(bestPos.y));
@@ -1576,7 +1575,7 @@ namespace g3
                             best = nc; bestPos = c;
                         }
                     if (bestPos == p0) continue;
-                    k.X[v] = bestPos.x; k.Y[v] = bestPos.y;
+                    k.Pts[v] = bestPos;
                     if (b.heights != null) b.SetHeightOnReference(v);
                     // (the star's triangles changed shape, same vertex sets: a refusal of the first phase is no longer final)
                     for (int i = 0; i < star.Count; ++i) exempt.Remove(TriangleKey(star[i] / 3));
@@ -1617,7 +1616,7 @@ namespace g3
             /// <summary> moves v to <paramref name="cand"/> (a position <see cref="OdtEvaluate"/> accepted for the current mesh) </summary>
             void OdtApply(int v, Vector2d cand)
             {
-                k.X[v] = cand.x; k.Y[v] = cand.y;
+                k.Pts[v] = cand;
                 if (grid != null) {
                     while (pixels.Count <= v) pixels.Add((long.MinValue, long.MinValue));
                     pixels[v] = (grid.Pixel(cand.x), grid.Pixel(cand.y));
@@ -2919,7 +2918,8 @@ namespace g3
                         // each hull edge its own source with its coordinates, so that splits are computed on the original edge
                         // e runs along the ghost, the domain on its right: stored reversed, the domain is on the left of A -> B
                         int a0 = k.V[Next(e)], b0 = k.V[e];
-                        b.sources.Add(new ConstrainedDelaunayMesh2.Source { Ring = -1, Hull = true, AX = k.X[a0], AY = k.Y[a0], BX = k.X[b0], BY = k.Y[b0], VA = a0, VB = b0, Input = -1 });
+                        var pa0 = k.Pts[a0]; var pb0 = k.Pts[b0];
+                        b.sources.Add(new ConstrainedDelaunayMesh2.Source { Ring = -1, Hull = true, AX = pa0.x, AY = pa0.y, BX = pb0.x, BY = pb0.y, VA = a0, VB = b0, Input = -1 });
                         pieces.Add(new ConstrainedDelaunayMesh2.Builder.Piece { U = a0, W = b0, Sources = new List<int> { b.sources.Count - 1 } });
                     }
                 }
@@ -3041,7 +3041,7 @@ namespace g3
                         throw new InvalidOperationException("tag of ghost triangle " + t + " is " + k.Tag[t] + ", not -1, after operation " + operations + ": " + lastOperation);
                 for (int t = 0; t < inside.Length; ++t)
                     if (!k.IsGhost(t) && (k.Tag[t] >= 0) != inside[t])
-                        throw new InvalidOperationException("tag of triangle " + t + " (" + string.Join(" ", new[] { k.V[3 * t], k.V[3 * t + 1], k.V[3 * t + 2] }.Select(q => q + "=(" + k.X[q].ToString("R") + ", " + k.Y[q].ToString("R") + ")")) + ") is " + k.Tag[t]
+                        throw new InvalidOperationException("tag of triangle " + t + " (" + string.Join(" ", new[] { k.V[3 * t], k.V[3 * t + 1], k.V[3 * t + 2] }.Select(q => q + "=(" + k.Pts[q].x.ToString("R") + ", " + k.Pts[q].y.ToString("R") + ")")) + ") is " + k.Tag[t]
                             + ", inside " + inside[t] + ", edges constrained " + k.Seg[3 * t] + " " + k.Seg[3 * t + 1] + " " + k.Seg[3 * t + 2]
                             + ", neighbour tags " + TagOf(k.H[3 * t] / 3) + " " + TagOf(k.H[3 * t + 1] / 3) + " " + TagOf(k.H[3 * t + 2] / 3)
                             + ", after operation " + operations + ": " + lastOperation);
@@ -3603,7 +3603,8 @@ namespace g3
                     }
                     int tb = 3 * t;
                     int v0 = k.V[tb], v1 = k.V[tb + 1], v2 = k.V[tb + 2];
-                    double px0 = k.X[v0], py0 = k.Y[v0], px1 = k.X[v1], py1 = k.Y[v1], px2 = k.X[v2], py2 = k.Y[v2];
+                    var p0 = k.Pts[v0]; var p1 = k.Pts[v1]; var p2 = k.Pts[v2];
+                    double px0 = p0.x, py0 = p0.y, px1 = p1.x, py1 = p1.y, px2 = p2.x, py2 = p2.y;
                     double lx = Math.Min(px0, Math.Min(px1, px2)), hx = Math.Max(px0, Math.Max(px1, px2));
                     if (hx < x0 || lx > x1) continue;
                     double ly = Math.Min(py0, Math.Min(py1, py2)), hy = Math.Max(py0, Math.Max(py1, py2));
@@ -3652,7 +3653,8 @@ namespace g3
                     }
                     int tb = 3 * t;
                     int v0 = k.V[tb], v1 = k.V[tb + 1], v2 = k.V[tb + 2];
-                    double px0 = k.X[v0], py0 = k.Y[v0], px1 = k.X[v1], py1 = k.Y[v1], px2 = k.X[v2], py2 = k.Y[v2];
+                    var p0 = k.Pts[v0]; var p1 = k.Pts[v1]; var p2 = k.Pts[v2];
+                    double px0 = p0.x, py0 = p0.y, px1 = p1.x, py1 = p1.y, px2 = p2.x, py2 = p2.y;
                     double lx = Math.Min(px0, Math.Min(px1, px2)), hx = Math.Max(px0, Math.Max(px1, px2));
                     if (hx < x0 || lx > x1) continue;
                     double ly = Math.Min(py0, Math.Min(py1, py2)), hy = Math.Max(py0, Math.Max(py1, py2));
