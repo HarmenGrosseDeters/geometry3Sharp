@@ -3649,6 +3649,7 @@ namespace gs
             DMesh3 candidate = null;
             int removed = 0;
             bool preCheckedClean = false;
+            bool preCheckedFailed = false;
 
             const int MaxSelfIntersectionRetries = 2;
             for (int attempt = 0; attempt <= MaxSelfIntersectionRetries; ++attempt) {
@@ -3670,25 +3671,39 @@ namespace gs
                 if (candidate == null || removed == 0)
                     break;
 
-                if (!SafeRounding || SimplifyResultHook != null || attempt == MaxSelfIntersectionRetries)
+                if (!SafeRounding || SimplifyResultHook != null || attempt == MaxSelfIntersectionRetries || totalWork >= budget)
                     break;
-                if (!ExactMeshBoolean.IsWindingClosed(candidate))
+                if (!ExactMeshBoolean.IsWindingClosed(candidate)) {
+                    preCheckedFailed = true;
                     break;
+                }
 
                 string attemptReason = MeshRobustRepair.NotCleanReason(candidate, checkSelfIntersections: true);
+                if (is_cancelled()) {
+                    fail(OffsetStatus.Cancelled, "cancelled during coplanar simplification verification");
+                    return false;
+                }
                 if (attemptReason == "" || is_pure_contacts_only(candidate, attemptReason)) {
                     preCheckedClean = true;
                     break;
                 }
-                if (attemptReason != "self-intersections")
+                if (attemptReason != "self-intersections") {
+                    preCheckedFailed = true;
                     break;
+                }
 
                 // (#2345) A localized self-intersection (e.g. flattening across a nearby overhang) must not
                 // discard valid simplification across the entire mesh: lock the offending triangles' vertices
                 // (and their 1-ring neighborhoods in res) and retry within the same work budget.
                 var siPairs = MeshRepairMetrics.SelfIntersectionPairs(candidate);
-                if (siPairs.Count == 0)
+                if (is_cancelled()) {
+                    fail(OffsetStatus.Cancelled, "cancelled during coplanar simplification verification");
+                    return false;
+                }
+                if (siPairs.Count == 0) {
+                    preCheckedFailed = true;
                     break;
+                }
                 if (extraLocked == null)
                     extraLocked = new HashSet<Vector3d>();
                 int prevLocked = extraLocked.Count;
@@ -3702,8 +3717,10 @@ namespace gs
                     extraLocked.Add(canon_pos(candidate.GetVertex(fb.b)));
                     extraLocked.Add(canon_pos(candidate.GetVertex(fb.c)));
                 }
-                if (extraLocked.Count == prevLocked)
+                if (extraLocked.Count == prevLocked) {
+                    preCheckedFailed = true;
                     break;
+                }
                 SimplifySelfIntersectionRetries++;
             }
 
@@ -3718,9 +3735,10 @@ namespace gs
             if (SimplifyResultHook != null) {
                 candidate = SimplifyResultHook(candidate);
                 preCheckedClean = false;
+                preCheckedFailed = false;
             }
 
-            bool ok = candidate != null && candidate.TriangleCount > 0 && ExactMeshBoolean.IsWindingClosed(candidate);
+            bool ok = !preCheckedFailed && candidate != null && candidate.TriangleCount > 0 && ExactMeshBoolean.IsWindingClosed(candidate);
             if (ok && SafeRounding && !preCheckedClean) {
                 string reason = MeshRobustRepair.NotCleanReason(candidate, checkSelfIntersections: true);
                 ok = reason == "" || is_pure_contacts_only(candidate, reason);

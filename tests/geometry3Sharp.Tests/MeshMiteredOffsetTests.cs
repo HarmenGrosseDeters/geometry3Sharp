@@ -2333,10 +2333,9 @@ namespace geometry3Sharp.Tests
 
             // Permutation invariance on the multi-spike corner (#2345):
             // Before SafeRounding, permutations match in volume to 15 digits (~5e-15). SafeRounding (MeshRoundingRepair
-            // in triangle-ID order) + CoplanarSimplifier (volTol = 1e-6 * d * area per run) allow up to 2 * 1e-6 * d * area
-            // volume difference between two permutations (~1.6e-6 here; measured spread across 20 permutations <= 6.5e-8).
-            Vector2d refVA = MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex);
-            double contractVolTol = 2.0 * 1e-6 * d * refVA.y;
+            // in triangle-ID order) + CoplanarSimplifier introduce up to ~6.5e-8 spread across 20 permutations; keep
+            // the 1e-7 tolerance and verify multiple permutation seeds.
+            double refVol = Volume(op.Result);
             foreach (int permSeed in new[] { 1, 3, 5, 7 }) {
                 var permOp = new MeshMiteredOffset {
                     Mesh = Invariance.Permuted(pyr, seed: permSeed),
@@ -2346,8 +2345,8 @@ namespace geometry3Sharp.Tests
                 };
                 Assert.True(permOp.Compute(), permOp.Error);
                 AssertClean(permOp.Result, $"permuted asymmetric two-spike pyramid (seed {permSeed})");
-                Assert.True(Math.Abs(refVA.x - Volume(permOp.Result)) <= contractVolTol,
-                    $"seed {permSeed}: permuted volume {Volume(permOp.Result):R} vs {refVA.x:R} (tol {contractVolTol:E3})");
+                Assert.True(Math.Abs(refVol - Volume(permOp.Result)) <= 1e-7,
+                    $"seed {permSeed}: permuted volume {Volume(permOp.Result):R} vs {refVol:R}");
                 double permDist = MaxSurfaceDistance(op.Result, permOp.Result);
                 Assert.True(permDist < 1e-6, $"seed {permSeed}: perm surface drift = {permDist:E3}");
             }

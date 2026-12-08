@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using g3;
 using gs;
@@ -19,8 +18,8 @@ namespace geometry3Sharp.Tests
             foreach (var st in chain.Steps) {
                 PipelineStep impl = PipelineFuzzer.AllSteps.First(s => s.Name == st.Name);
                 FuzzStepResult r = impl.Run(new DMesh3(m), new Random(st.Seed));
-                if (r.Mesh != null)
-                    m = r.Mesh;
+                Assert.NotNull(r.Mesh);
+                m = r.Mesh;
             }
             return m;
         });
@@ -61,8 +60,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Cyl16Outward_TargetedLockAndRetry_SimplifiesCleanlyInsteadOfReverting()
         {
-            // Fast (< 0.5 s) procedural reproducer from Cancel2Chain's cyl16_out_ml15: fails on master where
-            // pass 0 hits a localized self-intersection and rolls back all-or-nothing (1122 triangles,
+            // Fast (< 0.5 s) PortableMath procedural reproducer from Cancel2Chain's cyl16_out_ml15: fails on master
+            // where pass 0 hits a localized self-intersection and rolls back all-or-nothing (1122 triangles,
             // SimplifyReverted == true). With targeted lock-and-retry, 1 retry locks only the offending 1-ring
             // and removes > 400 vertices cleanly (134 triangles, 8.4x reduction).
             DMesh3 cyl = QuadBooleanScenarioShapes.Cylinder(Vector3d.Zero, new Vector3d(0, 0, 1.0), 0.4, 16, 2);
@@ -83,6 +82,18 @@ namespace geometry3Sharp.Tests
                 $"expected > 400 redundant vertices removed, got {op.SimplifyVerticesRemoved}");
             Assert.True(op.Result.TriangleCount <= 250,
                 $"expected simplified cylinder <= 250 tris, got {op.Result.TriangleCount}");
+
+            // With SafeRounding = false, the self-intersection retry loop must not run.
+            var opNoSafe = new MeshMiteredOffset {
+                Mesh = new DMesh3(cyl),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.08,
+                MiterLimit = 1.5,
+                SafeRounding = false,
+                SimplifyFlatRegions = true
+            };
+            Assert.True(opNoSafe.Compute() && opNoSafe.Status == MeshMiteredOffset.OffsetStatus.Success, opNoSafe.Error);
+            Assert.Equal(0, opNoSafe.SimplifySelfIntersectionRetries);
         }
 
         [Fact]
@@ -171,6 +182,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(opPar.Compute() && opPar.Status == MeshMiteredOffset.OffsetStatus.Success, opPar.Error);
             AssertCleanClosedSolid(opPar.Result, "parallel");
+            Assert.True(opPar.SimplifySelfIntersectionRetries >= 1);
 
             // Serial must match parallel bit-for-bit
             gParallel.SerialOnThisThread = true;
@@ -210,19 +222,69 @@ namespace geometry3Sharp.Tests
             Assert.True(reusable.Compute() && reusable.Status == MeshMiteredOffset.OffsetStatus.Success, reusable.Error);
             Assert.Equal("", Invariance.Difference(opPar.Result, reusable.Result));
 
-            // Budget exhaustion: tiny budget stops safely with a clean solid and work <= budget
-            var budgeted = new MeshMiteredOffset {
+            // Budget exhaustion during attempt 0: stops safely with work <= budget.
+            var tinyBudget = new MeshMiteredOffset {
                 Mesh = new DMesh3(cyl),
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
                 Distance = 0.08,
                 MiterLimit = 1.5,
                 SimplifyWorkBudget = 16
             };
-            Assert.True(budgeted.Compute() && budgeted.Status == MeshMiteredOffset.OffsetStatus.Success, budgeted.Error);
-            AssertCleanClosedSolid(budgeted.Result, "budgeted");
-            Assert.True(budgeted.SimplifyWorkCount <= 16);
+            Assert.True(tinyBudget.Compute() && tinyBudget.Status == MeshMiteredOffset.OffsetStatus.Success, tinyBudget.Error);
+            AssertCleanClosedSolid(tinyBudget.Result, "tiny budget");
+            Assert.True(tinyBudget.SimplifyWorkCount <= 16);
+            Assert.Equal(0, tinyBudget.SimplifySelfIntersectionRetries);
+
+            // Mid-retry budget exhaustion: capture attempt-0 work via SimplifyResultHook (which bypasses retry),
+            // then run with budgets (a) exact attempt-0 work (must not launch retry or increment retries), and
+            // (b) attempt-0 work + 16 (enters retry 1, runs out of budget mid-retry, and cleanly sets SimplifyReverted).
+            var attempt0Probe = new MeshMiteredOffset {
+                Mesh = new DMesh3(cyl),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.08,
+                MiterLimit = 1.5,
+                SimplifyResultHook = c => c
+            };
+            Assert.True(attempt0Probe.Compute() && attempt0Probe.Status == MeshMiteredOffset.OffsetStatus.Success, attempt0Probe.Error);
+            long attempt0Work = attempt0Probe.SimplifyWorkCount;
+            Assert.True(attempt0Work > 0 && attempt0Work < opPar.SimplifyWorkCount,
+                $"expected 0 < attempt0Work ({attempt0Work}) < fullWork ({opPar.SimplifyWorkCount})");
+
+            // (a) Budget equals attempt-0 work: must break before scanning SelfIntersectionPairs or incrementing retries.
+            var exactAttempt0Budget = new MeshMiteredOffset {
+                Mesh = new DMesh3(cyl),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.08,
+                MiterLimit = 1.5,
+                SimplifyWorkBudget = attempt0Work
+            };
+            Assert.True(exactAttempt0Budget.Compute() && exactAttempt0Budget.Status == MeshMiteredOffset.OffsetStatus.Success, exactAttempt0Budget.Error);
+            AssertCleanClosedSolid(exactAttempt0Budget.Result, "exact attempt0 budget");
+            Assert.True(exactAttempt0Budget.SimplifyWorkCount <= attempt0Work);
+            Assert.Equal(0, exactAttempt0Budget.SimplifySelfIntersectionRetries);
+            Assert.True(exactAttempt0Budget.SimplifyReverted);
+            Assert.Equal(0, exactAttempt0Budget.SimplifyVerticesRemoved);
+
+            // (b) Budget allows retry 1 to start (remBudget = 16) but exhausts inside retry 1's patch build:
+            // kills remBudget = budget, totalWork = workCount, and missing SimplifyReverted rollback on retry abort.
+            long midRetryCap = attempt0Work + 16;
+            var midRetryBudget = new MeshMiteredOffset {
+                Mesh = new DMesh3(cyl),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.08,
+                MiterLimit = 1.5,
+                SimplifyWorkBudget = midRetryCap
+            };
+            Assert.True(midRetryBudget.Compute() && midRetryBudget.Status == MeshMiteredOffset.OffsetStatus.Success, midRetryBudget.Error);
+            AssertCleanClosedSolid(midRetryBudget.Result, "mid-retry budget");
+            Assert.True(midRetryBudget.SimplifyWorkCount <= midRetryCap,
+                $"work {midRetryBudget.SimplifyWorkCount} exceeded budget {midRetryCap}");
+            Assert.Equal(1, midRetryBudget.SimplifySelfIntersectionRetries);
+            Assert.True(midRetryBudget.SimplifyReverted, "retry aborting out of budget must mark SimplifyReverted");
+            Assert.Equal(0, midRetryBudget.SimplifyVerticesRemoved);
         }
 
+        // Tagged Slow because Remesh 997324 + 19k-triangle MiteredOffset runs ~5-7 s per case on 2-core CI runners.
         [Theory, Trait("Category", "Slow")]
         [InlineData(0)]
         [InlineData(1)]
@@ -233,6 +295,8 @@ namespace geometry3Sharp.Tests
             // candidate self-intersections out of ~4060 simplified triangles and rolled back all-or-nothing to
             // ~19100 triangles (4.7x swing across +-1 ULP shifts). With bounded targeted lock-and-retry, only the
             // offending 1-ring neighborhoods stay locked and the simplified mesh stays clean at ~4060-4200 triangles.
+            // (Retry count is not pinned here because ScenarioInputs.BumpySphere uses system libm trig, which can
+            // differ by 1 ULP on Windows CRT; retry count is pinned on PortableMath cyl16_out_ml15 above.)
             DMesh3 input = ShiftByUlps(Sphere3_16Input.Value, ulpShift);
             var (d, ml) = Sphere3_16Params(input);
             var op = new MeshMiteredOffset {
@@ -247,8 +311,6 @@ namespace geometry3Sharp.Tests
                 $"ulp={ulpShift}: {op.Status} {op.Error}");
             AssertCleanClosedSolid(op.Result, $"sphere3_16 ulp={ulpShift}");
             Assert.False(op.SimplifyReverted, $"ulp={ulpShift}: unexpected full rollback");
-            Assert.True(op.SimplifySelfIntersectionRetries >= 1,
-                $"ulp={ulpShift}: expected targeted lock-and-retry to fire at least once");
             Assert.True(op.SimplifyVerticesRemoved > 5000,
                 $"ulp={ulpShift}: expected > 5000 redundant vertices removed, got {op.SimplifyVerticesRemoved}");
             Assert.InRange(op.Result.TriangleCount, 3500, 5500);
