@@ -412,6 +412,11 @@ class DefectClustersTests(unittest.TestCase):
         self.assertEqual(r["clusters"], 5)
         self.assertEqual([(b["max_vertices"], b["clusters"]) for b in r["bins"] if b["clusters"]], [(10, 1), (100, 4)])
         self.assertEqual(r["cluster_vertices_max"], 56)
+        # (the counters of the evaluations rejected on the count: none on the fans, whose rejections are the degenerate and
+        # orientation checks; six bins)
+        self.assertEqual((r["count_rejections"], r["count_rejection_tests"], r["count_rejection_fewest"]), (0, 0, 0))
+        self.assertEqual(r["count_rejection_ratios"], [0] * 6)
+        self.assertEqual(r["exact_tests_old"], 0)
         self.assertEqual(len(r["bins"]), 9)
 
     def test_without_a_stop_there_are_no_clusters(self):
