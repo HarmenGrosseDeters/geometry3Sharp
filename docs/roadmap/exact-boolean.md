@@ -34,12 +34,9 @@ reasons is in #2153.
 - **Done:** the incremental exact shell volume with a global work cap (#2148, merged 2026-12-06); the review-checklist class for
   search loops without a global work budget (#2176), widened by #2194 to the bit length of exact operands; the exact-kernel
   cost table (#2179).
-- **Inside open PRs:** a deduplicated expression graph evaluated once per unique node in a deterministic order (#2138); the
-  seam-preserving coplanar merge for `MeshMiteredOffset` (#2178, #2080 (B)).
-- **In progress (2026-12-06):** nightly fuzzing of `ToleranceBandBoolean`, the coupled escalation and, once #2139 is merged,
-  the cut-cell mesher.
-- **Ready:** an audit of the `ExactRational` / `BigInteger` accumulation loops for balanced pairwise sums (after #2139, after an
-  upper-bound check with the cost table; its own PR with benchmark numbers).
+- **Merged since:** the deduplicated expression graph of `ToleranceBandBoolean` (#2138), the seam-preserving coplanar merge for `MeshMiteredOffset` (#2178, #2080 (B)), `PolyhedralCutCellMesher` (#2139), the balanced `ExactRational.Sum` and the `ExactInterval` filter at the two `ExactMeshPartition` cell-volume sites (item 3, #2379; output unchanged).
+- **In progress (2026-12-08):** nightly fuzzing of the cut-cell mesher (item 6; `ToleranceBandBoolean` and the coupled escalation are covered since 2026-12-06).
+- **Ready:** other `ExactRational` / `BigInteger` accumulation loops, only after an upper-bound check with the cost table (its own PR with benchmark numbers).
 - **Parked:** rigid patch translation (measured on the scenes the nightly fuzzing still fails; the swept check covers every
   triangle of the patch); small-cell agglomeration in `PolyhedralMesh3` (no caller yet); Steiner-free multi-material tet
   export (owner: tet P4(c)); chaining Booleans in exact coordinates (owner 2026-12-06: no-go for a materialized exact-mesh form,
@@ -54,11 +51,15 @@ overlaid coplanar fans linear and the union of the 2 ulp pair at ring 481 20 tim
 centre). Upper bound for a linear pair stage (stacks by spatial query, no clipping and recording of the pairs that cannot cut anything): about 0.9 s of the 1.4 s at ring
 481 and 3.9 s of the 5.3 s at ring 961 (probe that clips only neighbouring wedges, results invalid; benchmarks/CoplanarRegionClipping). Not built. Stage 4: the owner decides the default.
 
-**Rounding (2026-12-07):** with the other phases linear (master eb580f25), rounding was the only quadratic phase of the #1630 union
+**Rounding (2026-12-07, status 2026-12-08):** with the other phases linear (master eb580f25), rounding was the only quadratic phase of the #1630 union
 (1,450 ms of 1,959 ms at n = 1,920): every rim collapse re-tested the removed cap wedge against all n wedges, whose boxes all
-contain the hub. Lever O2 (#2372): the removed side's intersections come from maintained partner lists, with identical output and
-pair-test budget (rounding at n = 1,920: 901 to 587 ms min, against master). Next: O3, the added side via a star index, with the
-budget accounting (b) as one options note for the owner.
+contain the hub. Merged levers, none of which changes the output or the pair-test count that the budget compares:
+- O2 (#2372): the removed side's intersections come from maintained partner lists (rounding at n = 1,920: 901 to 587 ms min, against master).
+- O3a (#2385): the star filter on the new side (550 ms against 679 ms min at n = 1,920, measured on the master of that day; the code changed since in #2394).
+- O3c (#2394): the added triangles' star pairs by the star test; the exact tests made at n = 1,920 fall from 1,126,666 to 207,944.
+- Budget law (b2) (#2402, closes #2380): the budget compares the exact pair tests made plus the box neighbours enumerated / 16, so a fan cap
+  from 2,400 slices on no longer stops on work that was not done; a repair that never reaches the budget is unchanged bit for bit.
+Next: O3b (the enumeration of the box neighbours, now charged a sixteenth); the options note for the owner is PR #2378 (open).
 
 #### The result does not depend on the order of the input (#1464, merged 2026-11-24)
 

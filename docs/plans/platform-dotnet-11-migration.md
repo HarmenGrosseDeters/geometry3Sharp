@@ -1,11 +1,11 @@
 # Plan: .NET 11 migration (rounding policy, CI leg, optional target evaluation)
 
 - **Board row:** OPEN_TOPICS.md §3 "Ready to start", row "Platform/QA/CI: .NET 11 migration"
-- **Kind:** owner decision recorded 2026-12-05 (Berlin); implementation not started
+- **Kind:** owner decision recorded 2026-12-05 (Berlin); PR 1 (`#2333`) and PR 2 (`#2351`) merged 2026-12-07; `#2261` closed
 - **Tier:** L for PR 1 (exact arithmetic: `math/Exact*`, `FixedPoint3`, `DeterministicApis.txt`, error bounds); M for
   PR 2 (CI / tooling, gate files: review class 13); M for the optional PR 3
 - **Plan status:** decided policy; [initial probe](../research/DOTNET11_COMPATIBILITY_2026-12.md) recorded 2026-12-04.
-  Migration is not implemented.
+  Status 2026-12-08: the library-owned conversion is merged (`#2333`), the `.NET 11` CI leg runs on master batches and manual runs (`#2351`), and the O12 decimal-grid contract was restated (`#2377`, `#2357` closed); the optional PR 3 (a `net11.0` target) is not started. The "Current state" section below describes the state before `#2333`.
 
 ## Current state
 
