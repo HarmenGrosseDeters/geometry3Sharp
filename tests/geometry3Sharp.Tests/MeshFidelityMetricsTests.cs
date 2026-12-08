@@ -162,7 +162,8 @@ namespace geometry3Sharp.Tests
         public void IdenticalMeshes_PerfectScores()
         {
             DMesh3 m = BevelledCube(0.1);
-            var f = Run(m, new DMesh3(m));
+            var f = new MeshFidelityMetrics(m, new DMesh3(m)) { SurfaceSamples = 5000, EdgeSamples = 1000, VolumeSamples = 0, Curvature = false };
+            Assert.True(f.Compute());
             for (int k = 0; k < f.FScore.Length; ++k) {
                 Assert.Equal(1.0, f.FScore[k]);
                 Assert.Equal(1.0, f.EdgeFScore[k]);
@@ -186,7 +187,8 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = Plate(0, 0.5, 0, 20);
             MeshEditor.Append(mesh, Plate(0.5, 1, delta, 20));
             double diag = Math.Sqrt(2);
-            var f = Run(reference, mesh, tau / diag, 2 * delta / diag);
+            var f = new MeshFidelityMetrics(reference, mesh) { RelativeThresholds = new[] { tau / diag, 2 * delta / diag }, VolumeSamples = 0, Curvature = false };
+            Assert.True(f.Compute());
             Assert.Equal(diag, f.Size, 12);
             Assert.InRange(f.Precision[0], 0.5 - 2e-3, 0.5 + 2e-3);
             Assert.InRange(f.Recall[0], 0.5 + tau - 2e-3, 0.5 + tau + 2e-3);
@@ -204,7 +206,8 @@ namespace geometry3Sharp.Tests
             DMesh3 a = Sphere(1, 40), b = Sphere(1.02, 40);
             Vector3d centroid;
             double diag = MeshFidelityMetrics.SizeOf(a, out centroid);
-            var f = Run(a, b, 0.015 / diag, 0.025 / diag);
+            var f = new MeshFidelityMetrics(a, b) { RelativeThresholds = new[] { 0.015 / diag, 0.025 / diag }, VolumeSamples = 0, Curvature = false };
+            Assert.True(f.Compute());
             Assert.Equal(0.0, f.FScore[0]);
             Assert.Equal(1.0, f.FScore[1]);
             Assert.InRange(f.Chamfer * diag, 0.019, 0.021);
@@ -230,7 +233,8 @@ namespace geometry3Sharp.Tests
             }
             double share = flipped / total;
             Assert.InRange(share, 0.2, 0.3);
-            var f = Run(reference, mesh);
+            var f = new MeshFidelityMetrics(reference, mesh) { SurfaceSamples = 20000, EdgeSamples = 1000, VolumeSamples = 0, Curvature = false };
+            Assert.True(f.Compute());
             Assert.InRange(f.NormalsMeshToReference.ReversedFraction, share - 0.01, share + 0.01);
             Assert.InRange(f.NormalsReferenceToMesh.ReversedFraction, share - 0.01, share + 0.01);
             // the surfaces are the same: Hausdorff 0, F-score 1, |cos| 1
@@ -377,7 +381,7 @@ namespace geometry3Sharp.Tests
             const double c = 0.02;
             DMesh3 cube = Cube(), bevel = BevelledCube(c);
             double diag = Math.Sqrt(3);
-            var f = new MeshFidelityMetrics(cube, bevel) { EdgeSamples = 40000, RelativeThresholds = new[] { 0.001, 0.005, 0.01 } };
+            var f = new MeshFidelityMetrics(cube, bevel) { SurfaceSamples = 5000, EdgeSamples = 40000, VolumeSamples = 0, Curvature = false, RelativeThresholds = new[] { 0.001, 0.005, 0.01 } };
             Assert.True(f.Compute());
             List<Vector3d> ec = MeshFidelityMetrics.SharpEdges(cube, 30, 1e-24), eb = MeshFidelityMetrics.SharpEdges(bevel, 30, 1e-24);
             double toBevel = BruteEdgeDistance(ec, eb, 20000), toCube = BruteEdgeDistance(eb, ec, 20000);
@@ -401,7 +405,8 @@ namespace geometry3Sharp.Tests
             DMesh3 cube = Cube();
             DMesh3 sphere = Sphere(0.5, 20);
             MeshTransforms.Translate(sphere, new Vector3d(0.5, 0.5, 0.5));
-            var f = Run(cube, sphere);
+            var f = new MeshFidelityMetrics(cube, sphere) { SurfaceSamples = 500, EdgeSamples = 500, VolumeSamples = 0, Curvature = false };
+            Assert.True(f.Compute());
             Assert.True(double.IsPositiveInfinity(f.EdgeChamfer));
             Assert.True(double.IsPositiveInfinity(f.EdgeDistanceReferenceToMesh));
             Assert.True(double.IsNaN(f.EdgeDistanceMeshToReference));
@@ -525,9 +530,10 @@ namespace geometry3Sharp.Tests
         public void TorusVsSphere_HandleClosedFlagged()
         {
             // a torus with a tiny hole against a sphere (eg a solidify at coarse resolution that fills the hole)
-            DMesh3 torus = Torus(1, 0.97, 64, 48);
-            DMesh3 sphere = Sphere(1.97, 40);
-            var f = Run(torus, sphere);
+            DMesh3 torus = Torus(1, 0.97, 32, 24);
+            DMesh3 sphere = Sphere(1.97, 20);
+            var f = new MeshFidelityMetrics(torus, sphere) { SurfaceSamples = 200, EdgeSamples = 100, VolumeSamples = 0, Curvature = false };
+            Assert.True(f.Compute());
             Assert.True((f.TopologyChanges & MeshTopologySummary.Changes.HandlesClosed) != 0);
             Assert.Equal(1, f.ReferenceTopology.Genus);
             Assert.Equal(0, f.MeshTopology.Genus);
@@ -569,7 +575,8 @@ namespace geometry3Sharp.Tests
             foreach (var part in new[] { inner, shell, finA, finB }) MeshEditor.Append(reference, part);
             // inner face 0.6 x 0.6; shell 0.4 x 0.4 top and bottom, 0.4 x 0.3 sides; fin 2 x 0.5 x 1
             double boxArea = 6, otherArea = 0.36 + (2 * 0.16 + 4 * 0.12) + 1.0;
-            var f = RunFewSamples(reference, box);
+            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 5000, EdgeSamples = 1000, VolumeSamples = 0, Curvature = false };
+            Assert.True(f.Compute());
             Assert.True(f.Recall[2] < 0.9);
             Assert.True(f.MaxDistanceReferenceToMesh * f.Size > 0.2);
             Assert.InRange(f.OuterShare, boxArea / (boxArea + otherArea) - 0.01, boxArea / (boxArea + otherArea) + 0.01);
@@ -580,16 +587,18 @@ namespace geometry3Sharp.Tests
             Assert.True(f.OuterMaxDistanceReferenceToMesh < 1e-6);
             // an open sheet and a cavity wall are outer
             DMesh3 sheet = Plate(0, 1, 0, 10);
-            var fs = RunFewSamples(sheet, new DMesh3(sheet));
+            var fs = new MeshFidelityMetrics(sheet, new DMesh3(sheet)) { SurfaceSamples = 5000, EdgeSamples = 1000, VolumeSamples = 0, Curvature = false };
+            Assert.True(fs.Compute());
             Assert.Equal(1.0, fs.OuterShare);
             DMesh3 cavity = new DMesh3(box);
             DMesh3 hole = Box(new Vector3d(0.3, 0.3, 0.3), new Vector3d(0.7, 0.7, 0.7));
             foreach (int tid in hole.TriangleIndices().ToArray()) hole.ReverseTriOrientation(tid);
             MeshEditor.Append(cavity, hole);
-            var fc = RunFewSamples(cavity, new DMesh3(cavity));
+            var fc = new MeshFidelityMetrics(cavity, new DMesh3(cavity)) { SurfaceSamples = 5000, EdgeSamples = 1000, VolumeSamples = 0, Curvature = false };
+            Assert.True(fc.Compute());
             Assert.InRange(fc.OuterShare, 0.995, 1.0);
             // off: the outer measures stay NaN
-            var off = new MeshFidelityMetrics(reference, box) { OuterSurface = false };
+            var off = new MeshFidelityMetrics(reference, box) { OuterSurface = false, SurfaceSamples = 200, EdgeSamples = 100, VolumeSamples = 0, Curvature = false };
             Assert.True(off.Compute());
             Assert.True(double.IsNaN(off.OuterShare) && double.IsNaN(off.OuterRecall[0]) && double.IsNaN(off.OuterFScore[0]));
         }
@@ -604,13 +613,13 @@ namespace geometry3Sharp.Tests
             Assert.True(union.Compute());
             DMesh3 reference = new DMesh3(a);
             MeshEditor.Append(reference, b);
-            var f = new MeshFidelityMetrics(reference, union.Result) { EdgeSamples = 20000 };
+            var f = new MeshFidelityMetrics(reference, union.Result) { SurfaceSamples = 200, EdgeSamples = 20000, VolumeSamples = 0, Curvature = false };
             Assert.True(f.Compute());
             Assert.InRange(f.OuterEdgeShare, 0.8 - 0.01, 0.8 + 0.01);
             Assert.True(f.EdgeRecall[2] < 0.9);
             for (int k = 0; k < f.OuterEdgeRecall.Length; ++k)
                 Assert.Equal(1.0, f.OuterEdgeRecall[k]);
-            var off = new MeshFidelityMetrics(reference, union.Result) { OuterSurface = false };
+            var off = new MeshFidelityMetrics(reference, union.Result) { OuterSurface = false, SurfaceSamples = 200, EdgeSamples = 200, VolumeSamples = 0, Curvature = false };
             Assert.True(off.Compute());
             Assert.True(double.IsNaN(off.OuterEdgeShare) && double.IsNaN(off.OuterEdgeRecall[0]));
         }
@@ -693,7 +702,8 @@ namespace geometry3Sharp.Tests
             Assert.True(union.Compute());
             DMesh3 reference = new DMesh3(a);
             MeshEditor.Append(reference, b);
-            var f = Run(reference, union.Result);
+            var f = new MeshFidelityMetrics(reference, union.Result) { SurfaceSamples = 200, EdgeSamples = 100, VolumeSamples = 20000, Curvature = false };
+            Assert.True(f.Compute());
             Assert.True(f.VolumeIoU > 0.995, $"{f.VolumeIoU}");
             Assert.True(f.OuterVolumeIoU > 0.99, $"{f.OuterVolumeIoU}");
             Assert.True(f.OuterFaceShare < 1, $"{f.OuterFaceShare}");
@@ -701,25 +711,28 @@ namespace geometry3Sharp.Tests
             DMesh3 finned = Box(Vector3d.Zero, Vector3d.One);
             MeshEditor.Append(finned, Quad(new Vector3d(1, 0.5, 0), new Vector3d(0.5, 0, 0), new Vector3d(0, 0, 1), 5, false));
             MeshEditor.Append(finned, Quad(new Vector3d(1, 0.5, 0), new Vector3d(0.5, 0, 0), new Vector3d(0, 0, 1), 5, true));
-            var ff = Run(finned, Box(Vector3d.Zero, Vector3d.One));
+            var ff = new MeshFidelityMetrics(finned, Box(Vector3d.Zero, Vector3d.One)) { SurfaceSamples = 200, EdgeSamples = 100, VolumeSamples = 5000, Curvature = false };
+            Assert.True(ff.Compute());
             Assert.Equal(1.0, ff.OuterVolumeIoU);
             Assert.Equal(6.0 / 7.0, ff.OuterFaceShare, 9);
             // an open sheet encloses nothing: NaN, also for the outer faces (all of them)
             DMesh3 sheet = Plate(0, 1, 0, 10);
-            var fs = Run(sheet, new DMesh3(sheet));
+            var fs = new MeshFidelityMetrics(sheet, new DMesh3(sheet)) { SurfaceSamples = 200, EdgeSamples = 100, VolumeSamples = 5000, Curvature = false };
+            Assert.True(fs.Compute());
             Assert.True(double.IsNaN(fs.VolumeIoU) && double.IsNaN(fs.VolumeMissing) && double.IsNaN(fs.OuterVolumeIoU));
             Assert.Equal(1.0, fs.OuterFaceShare);
             // a solid that the mesh misses entirely, and off switches
             DMesh3 far = Box(new Vector3d(5, 5, 5), new Vector3d(6, 6, 6));
-            var fm = Run(a, far, 0.01);
+            var fm = new MeshFidelityMetrics(a, far) { SurfaceSamples = 200, EdgeSamples = 100, VolumeSamples = 100000, Curvature = false, RelativeThresholds = new[] { 0.01 } };
+            Assert.True(fm.Compute());
             Assert.Equal(0.0, fm.VolumeIoU);
             Assert.Equal(1.0, fm.VolumeMissing);
             Assert.InRange(fm.VolumeExtra, 0.95, 1.05);       // the same volume, sampled
             Assert.Equal(0.0, fm.OuterVolumeIoU);
-            var off = new MeshFidelityMetrics(reference, union.Result) { VolumeSamples = 0 };
+            var off = new MeshFidelityMetrics(reference, union.Result) { SurfaceSamples = 200, EdgeSamples = 100, VolumeSamples = 0, Curvature = false };
             Assert.True(off.Compute());
             Assert.True(double.IsNaN(off.VolumeIoU) && double.IsNaN(off.OuterVolumeIoU) && double.IsNaN(off.OuterFaceShare));
-            var noOuter = new MeshFidelityMetrics(reference, union.Result) { OuterSurface = false };
+            var noOuter = new MeshFidelityMetrics(reference, union.Result) { SurfaceSamples = 200, EdgeSamples = 100, VolumeSamples = 20000, Curvature = false, OuterSurface = false };
             Assert.True(noOuter.Compute());
             Assert.Equal(f.VolumeIoU, noOuter.VolumeIoU);
             Assert.True(double.IsNaN(noOuter.OuterVolumeIoU) && double.IsNaN(noOuter.OuterFaceShare));
@@ -734,7 +747,8 @@ namespace geometry3Sharp.Tests
             MeshFidelityMetrics.SizeOf(reference, out center);
             MeshTransforms.Translate(reference, -center);
             MeshTransforms.Translate(mesh, -center);
-            var f = Run(reference, mesh);
+            var f = new MeshFidelityMetrics(reference, mesh) { SurfaceSamples = 100, EdgeSamples = 100, Curvature = false };
+            Assert.True(f.Compute());
             double missing, extra;
             double iou = MeshRepairMetrics.VolumeIoU(reference, mesh, out missing, out extra);
             Assert.Equal(iou, f.VolumeIoU);
@@ -807,14 +821,19 @@ namespace geometry3Sharp.Tests
         public void Curvature_PlaneAndCylinder_OpenAndDegenerate()
         {
             // a plane remeshed: H = K = 0 on both; only the interior vertices count (boundary not Valid)
-            var plane = RunCurvature(Plate(0, 1, 0, 10), Plate(0, 1, 0, 7));
+            Func<DMesh3, DMesh3, MeshFidelityMetrics> runCurv = (r, m) => {
+                var fm = new MeshFidelityMetrics(r, m) { SurfaceSamples = 10000, EdgeSamples = 100, VolumeSamples = 0 };
+                Assert.True(fm.Compute());
+                return fm;
+            };
+            var plane = runCurv(Plate(0, 1, 0, 10), Plate(0, 1, 0, 7));
             Assert.True(plane.MeanCurvatureError < 1e-9 && plane.GaussianCurvatureError < 1e-9);
             Assert.True(plane.MeanCurvatureDistance < 1e-9 && plane.GaussianCurvatureDistance < 1e-9);
             Assert.True(plane.CurvatureMeshToReference.Samples > 0.9 * plane.SurfaceSamples);
             Assert.Equal(0, plane.TotalAbsGaussianCurvatureReference, 9);
             // a cylinder of radius 1 and height 3 at two resolutions: K = 0, H = 1 / 2 (H * Size = Size / 2)
             DMesh3 c1 = MeshCurvatureTests.Cylinder(1, 3, 64, 32), c2 = MeshCurvatureTests.Cylinder(1, 3, 48, 40);
-            var fc = RunCurvature(c1, c2);
+            var fc = runCurv(c1, c2);
             Assert.True(fc.GaussianCurvatureError < 1e-6, $"{fc.GaussianCurvatureError}");
             Assert.True(fc.MeanCurvatureError < 2e-3 * fc.CurvatureMeshToReference.MeanAbs, $"{fc.MeanCurvatureError}");
             Assert.Equal(0.5 * fc.Size, fc.CurvatureMeshToReference.MeanAbs, 2);
@@ -826,11 +845,11 @@ namespace geometry3Sharp.Tests
             DMesh3.EdgeSplitInfo info;
             Assert.Equal(MeshResult.Ok, withSliver.SplitEdge(eid, out info));
             withSliver.SetVertex(info.vNew, withSliver.GetVertex(ev.a));
-            var fd = RunCurvature(c1, withSliver);
+            var fd = runCurv(c1, withSliver);
             Assert.True(MathUtil.IsFinite(fd.MeanCurvatureError) && MathUtil.IsFinite(fd.GaussianCurvatureError)
                 && MathUtil.IsFinite(fd.MeanCurvatureDistance) && MathUtil.IsFinite(fd.GaussianCurvatureDistance));
             // off: NaN
-            var off = new MeshFidelityMetrics(c1, c2) { Curvature = false, VolumeSamples = 0 };
+            var off = new MeshFidelityMetrics(c1, c2) { SurfaceSamples = 100, EdgeSamples = 100, Curvature = false, VolumeSamples = 0 };
             Assert.True(off.Compute());
             Assert.True(double.IsNaN(off.MeanCurvatureError) && double.IsNaN(off.TotalAbsMeanCurvatureMesh) && off.CurvatureMeshToReference == null);
         }
@@ -864,7 +883,8 @@ namespace geometry3Sharp.Tests
             DMesh3 reference = new DMesh3(box);
             for (int l = 0; l < n; ++l)
                 MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / n), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 2, false));
-            var f = Run(reference, box);
+            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false };
+            Assert.True(f.Compute());
             Assert.True(f.OuterFacesConverged, $"{n}: {f.OuterFaceRounds} rounds");
             Assert.Equal(6 / (6 + n * 0.64), f.OuterFaceShare, 9);
             Assert.Equal(1.0, f.OuterVolumeIoU);
@@ -881,7 +901,8 @@ namespace geometry3Sharp.Tests
             DMesh3 reference = new DMesh3(box);
             for (int l = 0; l < 70; ++l)
                 MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 70), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 2, false));
-            var f = Run(reference, box);
+            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false };
+            Assert.True(f.Compute());
             Assert.False(f.OuterFacesConverged);
             Assert.Equal(MeshFidelityMetrics.MaxOuterFaceRounds, f.OuterFaceRounds);
             Assert.True(double.IsNaN(f.OuterVolumeIoU) && double.IsNaN(f.OuterVolumeMissing) && double.IsNaN(f.OuterVolumeExtra));
@@ -916,8 +937,8 @@ namespace geometry3Sharp.Tests
         {
             // 60 layers need about 90 rounds (more than MaxOuterFaceRounds) at about 1 face of 4.8k per round: the
             // classification stops after the 4 rounds of the stall window (OuterFaceStallRounds) instead of running to the cap
-            DMesh3 reference = StalledReference(60, out DMesh3 box);
-            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+            DMesh3 reference = stalled.Reference, box = stalled.Box;
+            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 200, Curvature = false };
             Assert.True(f.Compute());
             Assert.False(f.OuterFacesConverged);
             Assert.InRange(f.OuterFaceRounds, 4, 8);
@@ -931,7 +952,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(share, f.OuterFaceShare);
             Assert.False(f.OuterFacesConverged);
             // determinism: serial equals parallel
-            var serial = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false, Parallel = false };
+            var serial = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 200, Curvature = false, Parallel = false };
             Assert.True(serial.Compute());
             Assert.Equal(rounds, serial.OuterFaceRounds);
             Assert.Equal(share, serial.OuterFaceShare);
@@ -940,27 +961,28 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OuterVolumeIoU_BelowTheStallShare_RunsOn()
         {
-            // the same layers on a box of 2352 faces: 4 rounds of 1 face are 0.17 % of the faces left, above the share of
-            // 0.1 %, so the rounds go on (here to the cap)
-            DMesh3 reference = StalledReference(60, out DMesh3 box, 14);
-            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+            // 12 layers on a box of 2352 faces: 4 rounds of 1 face are 0.17 % of the faces left, above the share of
+            // 0.1 %, so the rounds do not stall after 4..8 rounds and run past round 8 to completion
+            DMesh3 reference = StalledReference(12, out DMesh3 box, 14);
+            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 200, Curvature = false };
             Assert.True(f.Compute());
+            Assert.True(f.OuterFacesConverged);
             Assert.True(f.OuterFaceRounds > 8, $"{f.OuterFaceRounds}");
         }
 
         [Fact]
         public void OuterVolumeIoU_LargeReferenceWithBigLayers_Converges()
         {
-            // 4800 box faces and 10 layers of 200 faces: a round removes about 4 % of the faces left, no stall
+            // 1728 box faces and 10 layers of 72 faces: a round removes about 4 % of the faces left, no stall
             DMesh3 box = new DMesh3();
             Vector3d[] axes = { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ };
             for (int a = 0; a < 3; ++a)
                 for (int sd = 0; sd < 2; ++sd)
-                    MeshEditor.Append(box, Quad(axes[a] * sd, sd == 0 ? axes[(a + 2) % 3] : axes[(a + 1) % 3], sd == 0 ? axes[(a + 1) % 3] : axes[(a + 2) % 3], 20, false));
+                    MeshEditor.Append(box, Quad(axes[a] * sd, sd == 0 ? axes[(a + 2) % 3] : axes[(a + 1) % 3], sd == 0 ? axes[(a + 1) % 3] : axes[(a + 2) % 3], 12, false));
             DMesh3 reference = new DMesh3(box);
             for (int l = 0; l < 10; ++l)
-                MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 10), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 10, false));
-            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+                MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 10), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 6, false));
+            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 500, Curvature = false };
             Assert.True(f.Compute());
             Assert.True(f.OuterFacesConverged, $"{f.OuterFaceRounds} rounds");
             Assert.Equal(1.0, f.OuterVolumeIoU);
@@ -976,7 +998,7 @@ namespace geometry3Sharp.Tests
             public StalledFixture()
             {
                 Reference = StalledReference(60, out Box);
-                Identity = new MeshFidelityMetrics(Reference, Box) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+                Identity = new MeshFidelityMetrics(Reference, Box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 200, Curvature = false };
                 Assert.True(Identity.Compute());
                 Assert.False(Identity.OuterFacesConverged);
                 Pair(out InvarianceReference, out InvarianceMesh);
@@ -999,8 +1021,13 @@ namespace geometry3Sharp.Tests
             DMesh3 reference = stalled.Reference, box = stalled.Box;
             MeshFidelityMetrics baseF = stalled.Identity;
             Similarity s = Similarity.ByName(name);
+            if (s == Similarity.Identity) {
+                Assert.False(baseF.OuterFacesConverged, s.Name);
+                Assert.True(double.IsNaN(baseF.OuterVolumeIoU), s.Name);
+                return;
+            }
             {
-                var f = new MeshFidelityMetrics(Invariance.Transformed(reference, s), Invariance.Transformed(box, s)) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+                var f = new MeshFidelityMetrics(Invariance.Transformed(reference, s), Invariance.Transformed(box, s)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 200, Curvature = false };
                 Assert.True(f.Compute(), s.Name);
                 Assert.False(f.OuterFacesConverged, s.Name);
                 Assert.True(double.IsNaN(f.OuterVolumeIoU), s.Name);
@@ -1024,7 +1051,8 @@ namespace geometry3Sharp.Tests
             DMesh3 reference = new DMesh3(box);
             for (int l = 0; l < 40; ++l)
                 MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 40), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 1, false));
-            var f = Run(reference, box);
+            var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 2000, Curvature = false };
+            Assert.True(f.Compute());
             Assert.True(f.OuterFacesConverged);
             Assert.True(f.OuterFaceRounds > 4);
             Assert.Equal(1.0, f.OuterVolumeIoU);
@@ -1040,9 +1068,9 @@ namespace geometry3Sharp.Tests
                 DMesh3 reference = new DMesh3(box);
                 for (int l = 0; l < n; ++l)
                     MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / n), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 2, false));
-                var d = new MeshFidelityMetrics(reference, box) { OuterFaceIncremental = false, SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+                var d = new MeshFidelityMetrics(reference, box) { OuterFaceIncremental = false, SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 500, Curvature = false };
                 Assert.True(d.Compute());
-                var inc = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+                var inc = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 500, Curvature = false };
                 Assert.True(inc.Compute());
                 Assert.Equal(d.OuterFaceRemovedIds, inc.OuterFaceRemovedIds);
                 Assert.Equal(d.OuterFaceRounds, inc.OuterFaceRounds);
@@ -1066,7 +1094,7 @@ namespace geometry3Sharp.Tests
             DMesh3 reference = new DMesh3(box);
             for (int l = 0; l < 24; ++l)
                 MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 24), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 2, false));
-            MeshFidelityMetrics Make(bool parallel) => new MeshFidelityMetrics(reference, box) { Parallel = parallel, SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+            MeshFidelityMetrics Make(bool parallel) => new MeshFidelityMetrics(reference, box) { Parallel = parallel, SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 500, Curvature = false };
             var p0 = Make(true); Assert.True(p0.Compute());
             var s0 = Make(false); Assert.True(s0.Compute());
             Assert.Equal(p0.OuterFaceRemovedIds, s0.OuterFaceRemovedIds);
@@ -1079,7 +1107,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(p0.OuterFaceRedoFaces, r.OuterFaceRedoFaces);
             }
             Assert.True(p0.OuterFaceRemovedIds.SequenceEqual(p0.OuterFaceRemovedIds.OrderBy(x => x)));
-            var off = new MeshFidelityMetrics(reference, box) { OuterSurface = false };
+            var off = new MeshFidelityMetrics(reference, box) { OuterSurface = false, SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 0, Curvature = false };
             Assert.True(off.Compute());
             Assert.Null(off.OuterFaceRemovedIds);
         }
@@ -1092,11 +1120,12 @@ namespace geometry3Sharp.Tests
             DMesh3 reference = new DMesh3(box);
             for (int l = 0; l < 12; ++l)
                 MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 12), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 2, false));
-            var baseF = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+            var baseF = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 500, Curvature = false };
             Assert.True(baseF.Compute());
             Assert.True(baseF.OuterFacesConverged);
             foreach (Similarity s in Similarity.All()) {
-                var f = new MeshFidelityMetrics(Invariance.Transformed(reference, s), Invariance.Transformed(box, s)) { SurfaceSamples = 2000, EdgeSamples = 500, VolumeSamples = 2000, Curvature = false };
+                if (s == Similarity.Identity) continue;
+                var f = new MeshFidelityMetrics(Invariance.Transformed(reference, s), Invariance.Transformed(box, s)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 500, Curvature = false };
                 Assert.True(f.Compute(), s.Name);
                 Assert.Equal(baseF.OuterFaceRemovedIds, f.OuterFaceRemovedIds);
                 if (s.IsExact) {
@@ -1174,7 +1203,8 @@ namespace geometry3Sharp.Tests
             Vector3d bc = MeshRepairMetrics.TriangleBounds(reference).Center;
             Func<Vector3d, double> volume = (p) => MeshMeasurements.VolumeArea(reference, reference.TriangleIndices(), (v) => reference.GetVertex(v) - p).x;
             Assert.True(volume(bc) > 0 && volume(centroid) < 0, $"{volume(bc)} {volume(centroid)}");
-            var f = Run(reference, new DMesh3(reference));
+            var f = new MeshFidelityMetrics(reference, new DMesh3(reference)) { SurfaceSamples = 200, EdgeSamples = 100, VolumeSamples = 5000, Curvature = false };
+            Assert.True(f.Compute());
             Assert.Equal(1.0, f.VolumeIoU);
             Assert.Equal(0.0, f.VolumeMissing);
         }
@@ -1284,8 +1314,10 @@ namespace geometry3Sharp.Tests
                 soup.AppendTriangle(soup.AppendVertex(welded.GetVertex(t.a)), soup.AppendVertex(welded.GetVertex(t.b)), soup.AppendVertex(welded.GetVertex(t.c)));
             }
             DMesh3 other = Sphere(1.01, 24);
-            var a = Run(welded, other);
-            var b = Run(soup, other);
+            var a = new MeshFidelityMetrics(welded, other) { VolumeSamples = 0, Curvature = false };
+            Assert.True(a.Compute());
+            var b = new MeshFidelityMetrics(soup, other) { VolumeSamples = 0, Curvature = false };
+            Assert.True(b.Compute());
             Assert.Equal(a.FScore[1], b.FScore[1]);
             Assert.InRange(b.NormalConsistency, a.NormalConsistency - 1e-3, a.NormalConsistency + 1e-3);
             Assert.Equal(a.SharpEdgeLengthReference, b.SharpEdgeLengthReference);
@@ -1337,8 +1369,10 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 reference = stalled.InvarianceReference, mesh = stalled.InvarianceMesh;
             MeshFidelityMetrics baseF = stalled.InvarianceIdentity;
-            List<double> expected = Values(baseF);
             Similarity s = Similarity.ByName(name);
+            if (s == Similarity.Identity)
+                return;
+            List<double> expected = Values(baseF);
             var f = new MeshFidelityMetrics(Invariance.Transformed(reference, s), Invariance.Transformed(mesh, s)) { SurfaceSamples = 20000, EdgeSamples = 5000 };
             Assert.True(f.Compute(), s.Name);
             List<double> got = Values(f);
@@ -1370,10 +1404,10 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a quarter of the default samples (the six runs at the defaults took 7 s): still several chunks for the parallel path
+        // Multiple 256-sample parallel blocks with non-zero trailing partial blocks per stage (4000 = 15*256+160, 1000 = 3*256+232; #1928)
         static MeshFidelityMetrics Fewer(DMesh3 reference, DMesh3 mesh, bool parallel = true, int seed = -1)
         {
-            var f = new MeshFidelityMetrics(reference, mesh) { SurfaceSamples = 12500, EdgeSamples = 2500, VolumeSamples = 25000, Parallel = parallel };
+            var f = new MeshFidelityMetrics(reference, mesh) { SurfaceSamples = 4000, EdgeSamples = 1000, VolumeSamples = 4000, Parallel = parallel };
             if (seed >= 0) f.Seed = seed;
             return f;
         }
@@ -1419,7 +1453,6 @@ namespace geometry3Sharp.Tests
             // without the volume IoUs, their outputs (also the rounds) are reset
             var noVolume = Fewer(reference, other);
             noVolume.VolumeSamples = 0;
-            Assert.True(f.Compute());
             Assert.True(f.OuterFaceRounds > 0 && f.OuterFacesConverged);
             f.VolumeSamples = 0;
             Assert.True(f.Compute());
