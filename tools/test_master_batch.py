@@ -23,7 +23,7 @@ def jobs(linux, **others):
     """the jobs of a run: the full stage with the given conclusion of linux (and of its shards linux-b and linux-c and of the
     netstandard shards), others as given"""
     out = {"scope": "success", "linux": linux, "linux-b": linux, "linux-c": linux, "netstandard": linux, "netstandard-b": linux, "isolated": linux,
-           "time-rule": linux, "tier-rule": linux}
+           "time-rule": linux}   # (no tier-rule job: it is a step of linux since 2026-12-08; a run before that passes tier_rule=...)
     out.update({k.replace("_", "-"): v for k, v in others.items()})
     return [{"name": k, "conclusion": v} for k, v in out.items() if v != "absent"]
 
@@ -95,9 +95,13 @@ class Decide(unittest.TestCase):
         self.assertFalse(mb.tested(jobs("success", tier_rule="cancelled")))
         self.assertFalse(mb.tested(jobs("success", tier_rule="skipped")))
         self.assertFalse(mb.tested(jobs("success", isolated="cancelled")))
-        # a tools-only batch skips isolated and time-rule; a run from before tier-rule existed has none
+        # a tools-only batch skips isolated and time-rule; a run from after the tier rule moved into `linux` (2026-12-08) has no tier-rule job
         self.assertTrue(mb.tested(jobs("success", isolated="skipped", time_rule="skipped")))
         self.assertTrue(mb.tested(jobs("success", tier_rule="absent")))
+        self.assertTrue(mb.tested(jobs("success", tier_rule="success")))
+        # (a run of the old shape that has the job still counts its failure; in the new shape the failure is a failed `linux`)
+        self.assertTrue(mb.failed(jobs("success", tier_rule="failure")))
+        self.assertTrue(mb.failed(jobs("failure", netstandard="success")))
         # net11 (the .NET 11 leg of master runs, #2261): required where a run has it, absent in runs from before it
         self.assertTrue(mb.tested(jobs("success", net11="success")))
         self.assertTrue(mb.tested(jobs("success", net11="failure")))

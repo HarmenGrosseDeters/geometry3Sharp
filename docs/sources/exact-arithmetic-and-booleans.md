@@ -89,6 +89,14 @@ M. Attene, D. Panozzo, *Exact and Efficient Polyhedral Envelope Containment Chec
 code `fast-envelope` (MIT) serves as a reference only; Geogram and the predicate libraries bundled with it were not
 read for it. Since 2026-11-03 geogram's own BSD-3 code may be read and ported under the rules in [roadmap/sources-surveys.md](../roadmap/sources-surveys.md#geogram-as-a-source-owner-2026-11-03) ("Geogram as a source").
 
+Read, not used (literature check of 2026-12-08 on 3D rounding, B2): L. Garau, G. Cherchi, *A Robust Approach to Detect
+Intersections between Triangles with Different Numerical Representations*, arXiv 2507.08478, 2025. It classifies
+triangle-triangle intersections for floating-point, rational and implicit (LPI/TPI) coordinates in one header-only C++
+library and reports the speed and robustness of the state of the art. It is related to the pair tests of
+`ExactMeshArrangement` on implicit points, which are built from the papers above. It also points to S. McCoid,
+M. J. Gander, *A provably robust algorithm for triangle-triangle intersections in floating-point arithmetic*, ACM Transactions
+on Mathematical Software, 2022. Paper only: the library's code was not read, and no method is taken.
+
 ## Rounding the exact output (`MeshRoundingRepair`, `ExactMeshBoolean.SafeRounding`, `ExactMeshBoolean.ComputeExactVertices`)
 
 Implemented from the papers, no code taken over. Read for the design (what the exact methods do with their output):
@@ -183,6 +191,8 @@ which doubled the highest polynomial term of the accurate `sin` / `cos` paths), 
 defect, found by the coverage round (#718): `asExpAccurate` tested `((ix & ~0ul) >> 12) == 0` where CORE-MATH has `(ix << 12) == 0`
 (low part of the result is a power of two), so `exp(2^-53)` was rounded to 1 instead of 1 + 2^-52; fixed to the CORE-MATH condition. A fourth, in the software FMA (not in CORE-MATH): `FastEmulation` accepted products with |round(x*y)| < 2^-969, where the Dekker error term can be inexact (its quantum ulp(x) * ulp(y) falls below 2^-1074); a tie that depends on the sign of the true error term could then round 1 ulp the wrong way (found by a tie campaign against `CoreMathReference.Fma`, `CoreMathFmaTinyProductTests`); such products now go to the integer fallback.
 
+Own addition (#2390, not in CORE-MATH): a fast exit of `CoreMath.Atan2` for `x > 0` and `|y / x| <= 2^-53` that returns `RN(y / x)`; the proof that this equals `RN(atan(y / x))` for normal results and signed zero (subnormals and `|d| = 2^-1022` keep the accurate path) is the library's own, in [COREMATH_ATAN2_TINY_RATIO.md](../design/COREMATH_ATAN2_TINY_RATIO.md); it uses the series bound `q - atan(q) < q^3 / 3`, no third-party code.
+
 Not re-derived, so "correctly rounded" is an empirical claim backed by the tests below, not a proof: the error bounds of the accurate (128-bit `Dint`) paths of the port; its `Add` truncates a shifted operand and its `Mul` drops the low cross terms, where the C code rounds (the independent review). The campaign below and the hard cases are the evidence, not a proof. Dead code of the port (`Mul11`, `MulPow`, `Add11`, `MulInt64`, `Mul21Tan` and the 128-bit division, used by none of the five functions) was removed.
 
 Verification (tests, independent of the vendored code): `CoreMathReference` computes the five functions and the FMA with
@@ -271,6 +281,7 @@ Implemented from published papers and the project's own design specification; no
 | Exact non-manifold self-contact radial pairing on rounded coordinates (`ExactPredicates.Orient3d` / `Orient2d`) | J. R. Shewchuk, *Adaptive Precision Floating-Point Arithmetic and Fast Robust Geometric Predicates*, DCG 18(3), 305–363, 1997 (existing predicates in `math/ExactPredicates.cs`) |
 | Pinches made by the rounding (#2205): the fans of a material's triangles at each vertex (corner classes joined across the paired edges, as `ExtractMaterial` splits them), compared between the rounded and the exact complex | Splitting a non-manifold vertex into its fans (umbrellas): A. Guéziec, G. Taubin, F. Lazarus, W. Horn, *Cutting and stitching: converting sets of polygons to manifold surfaces*, IEEE TVCG 7(2), 136–151, 2001 (paper only); the comparison against the exact complex is own construction |
 | Complex-aware coupled multi-sheet rounding escalation (`mesh_ops/ExactMeshPartitionCoupledRounding.cs`, [EXACT_PARTITION_COUPLED_ROUNDING.md](../design/EXACT_PARTITION_COUPLED_ROUNDING.md)): exact unrounded shell orientation ground truth, coupled edge collapses, discrete 1V/2V moves, swept-tetrahedron anti-tunneling, and shell-based cross-material nesting certification | Own construction; background and rounding/untangling invariants from V. Milenkovic, E. Sacks, *Geometric rounding and feature separation in meshes*, CAD 108, 2019; L. A. Freitag, P. Plassmann, *Local optimization-based simplicial mesh untangling and improvement*, IJNME 49, 2000; O. Devillers, S. Lazard, W. Lenhart, *Rounding meshes in 3D*, DCG 64, 2020; L. Valque, S. Lazard, *Resolving self-intersections in 3D meshes while preserving floating-point coordinates*, CGF 44(5), 2025; S. Fortune, *Vertex-rounding a three-dimensional polyhedral subdivision*, DCG 1999; A. M. Gleixner, D. E. Steffy, K. Wolter, *Iterative refinement for linear programming*, INFORMS J. Comput. 28(3), 2016 (cited for exact-certification contrast; papers only, no code read) |
+| Cell volume sign and thickness decided by an outward-rounded `ExactInterval` filter first, then a balanced pairwise `ExactRational.Sum` as the exact fallback (`ExactMeshPartition`, #2379; output unchanged) | Interval arithmetic as in the `ExactInterval` rows above; pairwise (divide-and-conquer) summation after N. J. Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002, section 4.1 (pairwise summation; used for exact operands, to balance their bit length, not to bound a rounding error); the soundness derivation is the PR's own |
 
 ## Tolerance-band / interval-solid booleans (`mesh_ops/ToleranceBandBoolean.cs`, [TOLERANCE_BAND_BOOLEAN.md](../design/TOLERANCE_BAND_BOOLEAN.md))
 

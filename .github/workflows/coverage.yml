@@ -4,7 +4,8 @@ name: Coverage
 # decision 2026-11-10: coverlet makes the suites about 3x slower, a PR run would cost more than an hour of runner time).
 # Once a week on master (owner 2026-12-03, it was nightly: a daily run was red every day on lines nobody cleared, docs/qa/ci-and-gates.md
 # 2.16) it checks the lines changed since the last evaluated run, so a week of changes; it names the pull request that introduced
-# each uncovered line and fails the run when there are any. It blocks no PR: the uncovered lines become follow-up work.
+# each uncovered line and reports them (a warning and the step summary; report only since 2026-12-08, it was red on every run: 11 of 11
+# scheduled runs). Incomplete evidence (a missing shard report) still fails the run. It blocks no PR: the uncovered lines become follow-up work.
 # On demand (workflow_dispatch, optional `ref`) it checks a branch against the last evaluated master run.
 on:
   # a change of this workflow (or of the gate) runs it once on its PR, so the workflow is tested before it reaches master
@@ -159,8 +160,15 @@ jobs:
           python3 tools/changed_line_coverage.py --base "${{ steps.base.outputs.sha }}" --attribute --expect-shards core=4 --coverage-dir test-results --json test-results/changed-line-coverage.json --summary "$GITHUB_STEP_SUMMARY"
           code=$?
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          # (the run on a pull request that changes this workflow only tests the workflow; the findings belong to other pull
-          # requests and must not turn this one red)
+          # Report only (owner 2026-12-08, CI audit): code 1 is the finding "changed lines no test covers" (the list and the pull request
+          # that introduced each line are in the step summary and the gate-result artifact). The gate has found some in every weekly and daily
+          # run since 2026-11-12 (about 5 % of the changed lines: 786 of 15,140 in the run of 2026-12-07), so a red run told nothing new and
+          # hid the runs that matter: code 2 is incomplete evidence (a shard report is missing, the diff failed), which stays red.
+          # (the run on a pull request that changes this workflow only tests the workflow; its findings belong to other pull requests)
+          if [ "$code" = 1 ]; then
+            echo "::warning::changed-line coverage: uncovered changed lines (report only, see the step summary and the artifact gate-result)"
+            exit 0
+          fi
           [ "${{ github.event_name }}" = pull_request ] && exit 0
           exit $code
       - uses: actions/upload-artifact@v4

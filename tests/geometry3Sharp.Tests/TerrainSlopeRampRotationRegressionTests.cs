@@ -126,8 +126,13 @@ namespace geometry3Sharp.Tests
         [InlineData(-1, 0)]
         [InlineData(0, -2)]
         [InlineData(0, 1)]
-        [InlineData(1, 1)]
-        public void AroundCorner_117_OneUlpNeighbours_Succeed(int cosUlps, int sinUlps)
+        public void AroundCorner_117_OneUlpNeighbours_Succeed(int cosUlps, int sinUlps) => OneUlpNeighbour117Succeeds(cosUlps, sinUlps);
+
+        // Slow: 1.8 s alone / 5.5 s CI (3 attempts, 4 realizations, 16 needle flips); pinned 1-ulp neighbour of 117 deg that kills disabling SlopeMap.FlipNeedles (#1928)
+        [Fact, Trait("Category", "Slow")]
+        public void AroundCorner_117_OneUlpNeighbour_Plus1Plus1_Succeeds() => OneUlpNeighbour117Succeeds(1, 1);
+
+        static void OneUlpNeighbour117Succeeds(int cosUlps, int sinUlps)
         {
             double angle = 117 * MathUtil.Deg2Rad;
             double cs = Ulps(PortableMath.Cos(angle), cosUlps), sn = Ulps(PortableMath.Sin(angle), sinUlps), om = 1.0 - cs;

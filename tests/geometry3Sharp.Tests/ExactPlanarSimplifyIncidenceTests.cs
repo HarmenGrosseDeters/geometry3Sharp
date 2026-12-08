@@ -284,14 +284,15 @@ namespace geometry3Sharp.Tests
                 $"Serial DelaunayScans scaled with hub degree N: N=100 -> {simp100.DelaunayScans}, N=400 -> {simp400.DelaunayScans}");
 
             // 2) Parallel path (2 disjoint plates, ParallelComponents == 2) + bit-identity vs serial.
+            //    ParallelGate = false forces component dispatch on the K=12 / N=400 hub probe (where #2395's BFS gate skips by design).
             var p100 = BuildHubPlates(2, 100, K);
-            var pSimp100 = new ExactPlanarSimplify(p100.arr, p100.tris, p100.src, p100.flp) { Parallel = true, ParallelFrom = 2 };
+            var pSimp100 = new ExactPlanarSimplify(p100.arr, p100.tris, p100.src, p100.flp) { Parallel = true, ParallelFrom = 2, ParallelGate = false };
             pSimp100.Run(p100.keep);
             Assert.Equal(2, pSimp100.ParallelComponents);
             Assert.Equal(2 * K, pSimp100.Removed);
 
             var p400 = BuildHubPlates(2, 400, K);
-            var pSimp400 = new ExactPlanarSimplify(p400.arr, p400.tris, p400.src, p400.flp) { Parallel = true, ParallelFrom = 2 };
+            var pSimp400 = new ExactPlanarSimplify(p400.arr, p400.tris, p400.src, p400.flp) { Parallel = true, ParallelFrom = 2, ParallelGate = false };
             pSimp400.Run(p400.keep);
             Assert.Equal(2, pSimp400.ParallelComponents);
             Assert.Equal(2 * K, pSimp400.Removed);

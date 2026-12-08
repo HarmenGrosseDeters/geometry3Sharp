@@ -414,6 +414,155 @@ static class Program
         }
     }
 
+    static bool MeasureSimplifyGateAB(int n, int reps)
+    {
+        // Build the N x N LongHoleGrid chain once, recording exact per-step assembly.simplify_us of the full chain,
+        // and run order-balanced in-process A/B (ParallelGate = false vs true vs Parallel = false) on ExactPlanarSimplify
+        // over (a) growing large planar plates with a localized removable patch (mirroring LongHoleGrid) and
+        // (b) a multi-component subdivided box that takes the parallel path.
+        int totalSteps = n * n;
+        int win = Math.Min(50, Math.Max(1, totalSteps / 4));
+        int skip = totalSteps >= 60 ? 5 : 0;
+        DMesh3 cur = HoleGridBox(Vector3d.Zero, new Vector3d(10 * n + 10, 10 * n + 10, 5));
+        double totalSimpMs = 0, firstSimpMs = 0, lastSimpMs = 0;
+        long totalChainMs = 0;
+        var swChain = Stopwatch.StartNew();
+        for (int idx = 0; idx < totalSteps; ++idx) {
+            int i = idx / n, j = idx % n;
+            DMesh3 cyl = HoleGridCylinder(10 + 10 * i, 10 + 10 * j, -1, 6, 2.5, 20);
+            var b = new ExactMeshBoolean(cur, cyl, ExactMeshBoolean.Operations.Difference) {
+                RegionClipping = true,
+                ArrangementLinearCoplanarPairs = true
+            };
+            if (!b.Compute())
+                throw new Exception($"Hole ({i},{j}): {b.Error}");
+            double sMs = b.PhaseMilliseconds != null && b.PhaseMilliseconds.TryGetValue("assembly.simplify_us", out long sus)
+                ? sus / 1000.0
+                : (b.PhaseMilliseconds != null && b.PhaseMilliseconds.TryGetValue("simplify", out long sms) ? sms : 0.0);
+            totalSimpMs += sMs;
+            if (idx >= skip && idx < skip + win) firstSimpMs += sMs;
+            if (idx >= totalSteps - win) lastSimpMs += sMs;
+            cur = b.Result;
+        }
+        totalChainMs = swChain.ElapsedMilliseconds;
+        string chainHash = MeshHash(cur);
+        Console.WriteLine($"\nLongHoleGrid ({n}x{n}) chain (gated): total={totalChainMs} ms, simplify={totalSimpMs:F1} ms, first{win} simp={firstSimpMs:F1} ms, last{win} simp={lastSimpMs:F1} ms (x{lastSimpMs / Math.Max(firstSimpMs, 0.1):F2}), sha256={chainHash.Substring(0, 12)}");
+        Console.WriteLine("\nExactPlanarSimplify try_run_parallel A/B (median ms over reps, fresh ExactPlanarSimplify per call):");
+        Console.WriteLine("| case | tris | ungated ms | gated ms | serial ms | speedup (ungated/gated) | bfsVisited (ungated -> gated) | gateSkipped | comps | bitIdentical |");
+        Console.WriteLine("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+
+        bool allOk = true;
+        var cases = new List<(string name, DMesh3 mesh, Func<Vector3d, bool> keepF)>();
+        foreach (int gridN in new[] { 20, 40, 60 }) {
+            // Two-sided planar slab (top z=5 + bottom z=0, each gridN x gridN quads) with removable candidates ONLY
+            // in two small localized 4x4 patches (top & bottom corner), mirroring LongHoleGrid's 2-plate localized hole.
+            var slab = new DMesh3();
+            for (int side = 0; side < 2; ++side) {
+                double z = side == 0 ? 5.0 : 0.0;
+                int vBase = slab.VertexCount;
+                for (int iy = 0; iy <= gridN; ++iy)
+                    for (int ix = 0; ix <= gridN; ++ix)
+                        slab.AppendVertex(new Vector3d(ix, iy, z));
+                for (int iy = 0; iy < gridN; ++iy)
+                    for (int ix = 0; ix < gridN; ++ix) {
+                        int a = vBase + iy * (gridN + 1) + ix;
+                        int b = a + 1;
+                        int c = a + (gridN + 1) + 1;
+                        int d = a + (gridN + 1);
+                        if (side == 0) { slab.AppendTriangle(a, b, c); slab.AppendTriangle(a, c, d); }
+                        else { slab.AppendTriangle(a, c, b); slab.AppendTriangle(a, d, c); }
+                    }
+            }
+            int gN = gridN;
+            cases.Add(($"localized_2plates_{gN}x{gN}", slab,
+                (p) => !(p.x >= 1 && p.x <= 4 && p.y >= 1 && p.y <= 4)));
+        }
+        // Multi-component parallel case: 6-face subdivided box (div=10) with interior vertices removable (6 parallel components)
+        {
+            int div = 10;
+            var box = new DMesh3();
+            var map = new Dictionary<(int, int, int), int>();
+            Func<int, int, int, int> vert = (ix, iy, iz) => {
+                var key = (ix, iy, iz);
+                if (map.TryGetValue(key, out int id)) return id;
+                id = box.AppendVertex(new Vector3d(2.0 * ix / div, 2.0 * iy / div, 2.0 * iz / div));
+                map[key] = id;
+                return id;
+            };
+            Action<int, int, int, int> quad = (a, b, c, d) => { box.AppendTriangle(a, b, c); box.AppendTriangle(a, c, d); };
+            for (int u = 0; u < div; ++u)
+                for (int v = 0; v < div; ++v) {
+                    quad(vert(u, v, 0), vert(u, v + 1, 0), vert(u + 1, v + 1, 0), vert(u + 1, v, 0));
+                    quad(vert(u, v, div), vert(u + 1, v, div), vert(u + 1, v + 1, div), vert(u, v + 1, div));
+                    quad(vert(u, 0, v), vert(u + 1, 0, v), vert(u + 1, 0, v + 1), vert(u, 0, v + 1));
+                    quad(vert(u, div, v), vert(u, div, v + 1), vert(u + 1, div, v + 1), vert(u + 1, div, v));
+                    quad(vert(0, u, v), vert(0, u, v + 1), vert(0, u + 1, v + 1), vert(0, u + 1, v));
+                    quad(vert(div, u, v), vert(div, u + 1, v), vert(div, u + 1, v + 1), vert(div, u, v + 1));
+                }
+            cases.Add(("multi_comp_6faces", box,
+                (p) => ((p.x == 0 || p.x == 2 ? 1 : 0) + (p.y == 0 || p.y == 2 ? 1 : 0) + (p.z == 0 || p.z == 2 ? 1 : 0)) >= 2));
+        }
+
+        foreach (var item in cases) {
+            DMesh3 mesh = item.mesh;
+            var arrU = new ExactMeshArrangement(new List<DMesh3> { mesh });
+            arrU.Compute();
+            var tris = new List<Index3i>(mesh.TriangleCount);
+            var src = new List<int>(mesh.TriangleCount);
+            var flp = new List<bool>(mesh.TriangleCount);
+            var keep = new bool[arrU.PointCount];
+            foreach (int vid in mesh.VertexIndices())
+                keep[arrU.Canonical(arrU.VertexPoints[0][vid])] = item.keepF(mesh.GetVertex(vid));
+            for (int t = 0; t < mesh.TriangleCount; ++t) {
+                Index3i f = mesh.GetTriangle(t);
+                tris.Add(new Index3i(arrU.Canonical(arrU.VertexPoints[0][f.a]), arrU.Canonical(arrU.VertexPoints[0][f.b]), arrU.Canonical(arrU.VertexPoints[0][f.c])));
+                src.Add(arrU.MeshTriangles[0][t]);
+                flp.Add(false);
+            }
+
+            var ungTimes = new List<double>();
+            var gatTimes = new List<double>();
+            var serTimes = new List<double>();
+            int ungBfs = 0, gatBfs = 0, gatComps = 0;
+            bool gatSkipped = false;
+            List<Index3i> refRes = null;
+            bool stepOk = true;
+
+            for (int r = 0; r < Math.Max(reps, 3) + 1; ++r) {
+                int[] order = (r % 2 == 0) ? new[] { 0, 1, 2 } : new[] { 2, 1, 0 };
+                foreach (int mode in order) {
+                    var simp = new ExactPlanarSimplify(arrU, tris, src, flp) {
+                        Parallel = mode != 2,
+                        ParallelGate = mode == 1
+                    };
+                    var sw = Stopwatch.StartNew();
+                    simp.Run(keep);
+                    double ms = sw.Elapsed.TotalMilliseconds;
+                    List<Index3i> res = simp.Result();
+                    if (refRes == null) {
+                        refRes = res;
+                    } else if (refRes.Count != res.Count) {
+                        stepOk = false;
+                    } else {
+                        for (int k = 0; k < res.Count; ++k)
+                            if (refRes[k] != res[k]) { stepOk = false; break; }
+                    }
+                    if (r == 0) continue; // warmup
+                    if (mode == 0) { ungTimes.Add(ms); ungBfs = simp.ParallelBfsVisited; }
+                    else if (mode == 1) { gatTimes.Add(ms); gatBfs = simp.ParallelBfsVisited; gatSkipped = simp.ParallelGateSkipped; gatComps = simp.ParallelComponents; }
+                    else { serTimes.Add(ms); }
+                }
+            }
+            if (!stepOk) allOk = false;
+            ungTimes.Sort(); gatTimes.Sort(); serTimes.Sort();
+            double mUng = ungTimes[ungTimes.Count / 2];
+            double mGat = gatTimes[gatTimes.Count / 2];
+            double mSer = serTimes[serTimes.Count / 2];
+            Console.WriteLine($"| {item.name} | {mesh.TriangleCount} | {mUng:F2} | {mGat:F2} | {mSer:F2} | x{mUng / Math.Max(mGat, 0.01):F2} | {ungBfs} -> {gatBfs} | {(gatSkipped ? "yes" : "no")} | {gatComps} | {(stepOk ? "OK" : "MISMATCH")} |");
+        }
+        return allOk;
+    }
+
     static bool TryParsePositiveIntList(string raw, out int[] values)
     {
         values = null;
@@ -441,6 +590,7 @@ static class Program
         bool gridOnly = args.Contains("--grid-only");
         bool sheetsOnly = args.Contains("--sheets-only");
         bool holesOnly = args.Contains("--holes-only");
+        bool simplifyGate = args.Contains("--simplify-gate");
         bool legacy961 = args.Contains("--legacy-961");
         bool fancap2230 = args.Contains("--fancap-2230");
         int[] fanSlices = { 2000, 4000, 8000, 16000 };
@@ -490,10 +640,13 @@ static class Program
             return 0;
         }
 
-        Console.WriteLine($"cores={Environment.ProcessorCount}, order-balanced A/B (+2 warmups each; reps={reps}, capped to 1 at ring>=961; full 256-bit SHA-256 checked across all reps, 12-hex prefix shown)");
+        if (simplifyGate)
+            Console.WriteLine($"cores={Environment.ProcessorCount}, order-balanced A/B (+1 warmup each; reps={Math.Max(reps, 3)})");
+        else
+            Console.WriteLine($"cores={Environment.ProcessorCount}, order-balanced A/B (+2 warmups each; reps={reps}, capped to 1 at ring>=961; full 256-bit SHA-256 checked across all reps, 12-hex prefix shown)");
 
         bool anyMismatch = false;
-        bool runAll = !spheresOnly && !gridOnly && !sheetsOnly && !holesOnly;
+        bool runAll = !spheresOnly && !gridOnly && !sheetsOnly && !holesOnly && !simplifyGate;
 
         if (runAll) {
             foreach (double dx in new[] { 0.0, 0.25 }) {
@@ -553,8 +706,15 @@ static class Program
                 anyMismatch = true;
         }
 
+        if (simplifyGate) {
+            if (!MeasureSimplifyGateAB(holes, reps))
+                anyMismatch = true;
+        }
+
         if (anyMismatch) {
-            Console.Error.WriteLine("Error: hash mismatch detected between legacy and Stage 5.");
+            Console.Error.WriteLine(simplifyGate
+                ? "Error: bit-identity mismatch detected in --simplify-gate A/B."
+                : "Error: hash mismatch detected between legacy and Stage 5.");
             return 1;
         }
         return 0;

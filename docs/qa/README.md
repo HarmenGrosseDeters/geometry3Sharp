@@ -50,8 +50,7 @@ done since and what is open.
 - **Two stages on a ready PR (owner 2026-11-23, runner load; [ci-and-gates.md](ci-and-gates.md) 2.14).** Every push runs the job
   `quick`: the library builds for net10.0 and netstandard2.0, the net10.0 test build and the net10.0 tests of the changed areas
   without `Slow` and `Nightly` (`tools/ci_scope.py --quick`; a broad change runs a smoke set and says so), about 5 minutes, a
-  signal. The **full stage** (`linux` with every net10.0 test, `netstandard` with net48: on a PR the build, the changed areas and a platform set, the full net48 suite in two shards on master ([ci-and-gates.md](ci-and-gates.md) 2.16), `isolated`, `time-rule`,
-  `tier-rule`, and the reusable workflows `new-tests-on-base`, `determinism`) runs only while the PR has the label **`full-ci`**, which the
+  signal. The **full stage** (`linux` with every net10.0 test, `netstandard` with net48: on a PR the build, the changed areas and a platform set, the full net48 suite in two shards on master ([ci-and-gates.md](ci-and-gates.md) 2.16), `windows-net10`, and the reusable workflows `new-tests-on-base` (with `bugfix`), `determinism`; `isolated` and `time-rule` only on master, [ci-and-gates.md](ci-and-gates.md) 2.19) runs only while the PR has the label **`full-ci`**, which the
   coordinator sets (like `bugfix`): setting it starts the full stage on the current head, every later push runs it again on the new
   head. The merge gate is the commit status `full-ci` (green only from a full run on the PR's final head; `docs.yml` posts it
   for a PR of Markdown that no test reads). Master: no run per merge; a scheduled run every 2 hours tests master's head when
@@ -70,7 +69,7 @@ done since and what is open.
   and F-38/d of `ExtremeScales`). Also three K checks that are runs by nature, each with a reduced variant in the PR tier
   (`Solidify_IsDeterministic_Reduced`, `InsertionOrder_Reduced_DoesNotChangeTheResult`, `RemesherPro_FullRemesh_Reduced_...`). The (retired) Stryker filters named classes of the exact arithmetic and did not
   contain these; a class that gets Nightly tests and is in a filter needs `&Category!=Nightly` there.
-- The test time rule of CLAUDE.md (5 s, up to 10 s with `Slow` and a reason, nothing above) is a ratchet over the full run: the tests tagged `Slow` and those on the backlog are judged on their time alone (CI re-runs them, below), every other test on its full-run time:
+- The test time rule of CLAUDE.md (5 s, up to 10 s with `Slow` and a reason, nothing above) is a ratchet over the full run: the tests tagged `Slow` and those on the backlog are judged on their time alone (the master batch and manual runs re-run them, below; not each PR since 2026-12-08), every other test on its full-run time:
   `tools/trx_durations.py --backlog tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt` fails for a test above 10 s, and for one of
   5 s or more without `Slow`, unless its method (`Class.Method`) is on that list. The list was made from a full run with
   every method that has a row of 4 s or more (a margin: the CI runner is not that machine) and may only shrink: the run
