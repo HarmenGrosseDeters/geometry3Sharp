@@ -60,13 +60,28 @@ namespace gs
 			buffer_count = 0;
 
 			if (single_cell) {
-				if (r < 0)
+				if (!(r > 0))
 					return true;
 				double singleR2 = r * r;
 				PointList cell = Grid.Get(Vector3i.Zero, false);
 				if (cell != null) {
 					foreach (int vid in cell) {
-						if (pt.DistanceSquared(Points.GetVertex(vid)) < singleR2) {
+						Vector3d v = Points.GetVertex(vid);
+						bool inside;
+						if (singleR2 == 0) {
+							double dx = (pt.x - v.x) / r;
+							double dy = (pt.y - v.y) / r;
+							double dz = (pt.z - v.z) / r;
+							inside = (dx * dx + dy * dy + dz * dz) < 1.0;
+						} else if (double.IsInfinity(singleR2)) {
+							double dx = pt.x / r - v.x / r;
+							double dy = pt.y / r - v.y / r;
+							double dz = pt.z / r - v.z / r;
+							inside = (dx * dx + dy * dy + dz * dz) < 1.0;
+						} else {
+							inside = pt.DistanceSquared(v) < singleR2;
+						}
+						if (inside) {
 							if (buffer_count == buffer.Length)
 								return false;
 							buffer[buffer_count++] = vid;
