@@ -163,6 +163,36 @@ namespace geometry3Sharp.Tests
                 AssertValidClosedSphere(mc.Mesh, Vector3d.Zero, 1.0, relTol: 0.35);
                 Assert.Equal(312, mc.Mesh.VertexCount);
                 Assert.Equal(620, mc.Mesh.TriangleCount);
+                foreach (int v in mc.Mesh.VertexIndices()) {
+                    Vector3d p = mc.Mesh.GetVertex(v);
+                    bool onCorner = Math.Abs((p.x + 1.2) / 0.25 - Math.Round((p.x + 1.2) / 0.25)) < 1e-9
+                                 && Math.Abs((p.y + 1.2) / 0.25 - Math.Round((p.y + 1.2) / 0.25)) < 1e-9
+                                 && Math.Abs((p.z + 1.2) / 0.25 - Math.Round((p.z + 1.2) / 0.25)) < 1e-9;
+                    Assert.False(onCorner, $"mode {mode}: vertex {v} snapped to a grid corner ({p}) instead of scaled mu");
+                }
+            }
+
+            // Symmetric +-1e308 endpoints in SingleLerp: scaled safe_mu gives exact mu = 0.5, so every vertex sits at an exact edge midpoint (kills M7).
+            var symBigGapIso = new SentinelAndInfField { PositiveValue = 1e308, NegativeValue = -1e308 };
+            var mcSymGap = new MarchingCubesPro {
+                Implicit = symBigGapIso,
+                IsoValue = 0.0,
+                Bounds = new AxisAlignedBox3d(new Vector3d(-1.2, -1.2, -1.2), new Vector3d(1.2, 1.2, 1.2)),
+                CubeSize = 0.25,
+                ParallelCompute = false,
+                RootMode = MarchingCubesPro.RootfindingModes.SingleLerp,
+            };
+            mcSymGap.Generate();
+            AssertValidClosedSphere(mcSymGap.Mesh, Vector3d.Zero, 1.0, relTol: 0.35);
+            foreach (int v in mcSymGap.Mesh.VertexIndices()) {
+                Vector3d p = mcSymGap.Mesh.GetVertex(v);
+                int intCoords = 0, halfCoords = 0;
+                foreach (double g in new[] { (p.x + 1.2) / 0.25, (p.y + 1.2) / 0.25, (p.z + 1.2) / 0.25 }) {
+                    if (Math.Abs(g - Math.Round(g)) < 1e-12) intCoords++;
+                    else if (Math.Abs(g - (Math.Floor(g) + 0.5)) < 1e-12) halfCoords++;
+                }
+                Assert.True(intCoords == 2 && halfCoords == 1,
+                    $"vertex {v} ({p}) is not at a grid edge midpoint for +-1e308 endpoints (intCoords={intCoords}, halfCoords={halfCoords})");
             }
 
             // 2. Coordinates near +9e307 (a + b overflows double in midpoint): Bisection, SingleLerp, LerpSteps stay finite & closed.
@@ -270,18 +300,23 @@ namespace geometry3Sharp.Tests
             public double Value(ref Vector3d p) { onCall(); return inner.Value(ref p); }
         }
 
-        // Ordinary inputs stay 100% bit-identical to upstream DenseGrid3f (float-rounded corner values).
-        // Kills any mutant that unconditionally replaces DenseGrid3f with double storage on ordinary inputs.
-        [Fact]
-        public void OrdinaryInputs_PreservesFloatGridBits_IdenticalToMaster()
+        // Ordinary inputs stay 100% bit-identical to upstream DenseGrid3f (float-rounded corner values)
+        // across the normal float range, including near the float range limits (2^-100 and 2^120).
+        // Kills any mutant that unconditionally switches to double or raises FloatMinNormal (M14).
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-100)]
+        [InlineData(120)]
+        public void OrdinaryInputs_PreservesFloatGridBits_IdenticalToMaster(int valueScaleExp)
         {
+            double valueScale = Math.Pow(2.0, valueScaleExp);
             // Asymmetric non-dyadic center so corner values have non-zero bits past float's 24-bit mantissa.
             var center = new Vector3d(0.137, -0.219, 0.073);
-            var mcFloat = MakeSphereMC(1.0, MarchingCubesPro.RootfindingModes.SingleLerp, parallel: false, cubeFrac: 0.25, center: center);
+            var mcFloat = MakeSphereMC(1.0, MarchingCubesPro.RootfindingModes.SingleLerp, parallel: false, cubeFrac: 0.25, center: center, valueScale: valueScale);
             mcFloat.Generate();
             AssertValidClosedSphere(mcFloat.Mesh, center, 1.0);
 
-            // Compare against an explicit float-cast oracle field (exact upstream DenseGrid3f semantics) via LinearEdges-free reference:
+            // Compare against an explicit float-cast oracle field (exact upstream DenseGrid3f semantics):
             // on SingleLerp with normal floats, casting Implicit.Value to float before MarchingCubesPro must produce the exact same bits!
             var floatOracle = new FloatRoundedImplicit(mcFloat.Implicit);
             var mcOracle = new MarchingCubesPro {
@@ -298,9 +333,108 @@ namespace geometry3Sharp.Tests
 
             // Confirm that full double corner values (LinearEdges) differ in the lower bits on this input,
             // proving the assertion above actually detects switching ordinary inputs from float to double!
-            var mcDouble = MakeSphereMC(1.0, MarchingCubesPro.RootfindingModes.LinearEdges, parallel: false, cubeFrac: 0.25, center: center);
+            var mcDouble = MakeSphereMC(1.0, MarchingCubesPro.RootfindingModes.LinearEdges, parallel: false, cubeFrac: 0.25, center: center, valueScale: valueScale);
             mcDouble.Generate();
             Assert.NotEqual(MeshBitHash(mcDouble.Mesh), MeshBitHash(mcFloat.Mesh));
+        }
+
+        // Field returning NaN in a region away from the isosurface (N2; kills M3, dropping float.IsNaN(fval) from the spill check,
+        // which would store float.NaN without a spill-map entry and throw KeyNotFoundException on shared corner reads).
+        sealed class NaNAwaySphereField : ImplicitFunction3d
+        {
+            public double Radius = 0.5;
+            public double NaNMinX = 0.7;
+
+            public double Value(ref Vector3d p)
+            {
+                if (p.x > NaNMinX)
+                    return double.NaN;
+                return p.Length - Radius;
+            }
+        }
+
+        [Fact]
+        public void FieldReturningNaN_AwayFromSurface_NoExceptionAndParallelMatchesSerial()
+        {
+            var box = new AxisAlignedBox3d(new Vector3d(-1.2, -1.2, -1.2), new Vector3d(1.2, 1.2, 1.2));
+            var serial = new MarchingCubesPro {
+                Implicit = new NaNAwaySphereField(),
+                IsoValue = 0.0,
+                Bounds = box,
+                CubeSize = 0.25,
+                ParallelCompute = false,
+                RootMode = MarchingCubesPro.RootfindingModes.SingleLerp,
+            };
+            serial.Generate();
+            AssertValidClosedSphere(serial.Mesh, Vector3d.Zero, 0.5, relTol: 0.10);
+
+            var parallel = new MarchingCubesPro {
+                Implicit = new NaNAwaySphereField(),
+                IsoValue = 0.0,
+                Bounds = box,
+                CubeSize = 0.25,
+                ParallelCompute = true,
+                RootMode = MarchingCubesPro.RootfindingModes.SingleLerp,
+            };
+            parallel.Generate();
+            AssertValidClosedSphere(parallel.Mesh, Vector3d.Zero, 0.5, relTol: 0.10);
+            Assert.Equal("", Invariance.Difference(serial.Mesh, parallel.Mesh));
+            Assert.Equal(MeshBitHash(serial.Mesh), MeshBitHash(parallel.Mesh));
+        }
+
+        // One-sided infinite endpoints in SingleLerp (O1; kills M13 and M15):
+        // (-Inf, +1.0) snaps every crossing to the finite outside endpoint (r >= 1.0);
+        // (-1.0, +Inf) snaps every crossing to the finite inside endpoint (r < 1.0).
+        [Fact]
+        public void FindIso_OneSidedInfiniteEndpoints_SnapToFiniteEndpoint()
+        {
+            var box = new AxisAlignedBox3d(new Vector3d(-1.2, -1.2, -1.2), new Vector3d(1.2, 1.2, 1.2));
+
+            // Case 1: fa = -Inf, fb = +1.0 -> safe_mu returns 1.0 -> vertex at finite outside grid corner (r >= 1.0).
+            var negInfIso = new SentinelAndInfField { NegativeValue = double.NegativeInfinity, PositiveValue = 1.0, Radius = 1.0 };
+            var mcNegInf = new MarchingCubesPro {
+                Implicit = negInfIso,
+                IsoValue = 0.0,
+                Bounds = box,
+                CubeSize = 0.25,
+                ParallelCompute = false,
+                RootMode = MarchingCubesPro.RootfindingModes.SingleLerp,
+            };
+            mcNegInf.Generate();
+            Assert.True(mcNegInf.Mesh.VertexCount > 0 && mcNegInf.Mesh.TriangleCount > 0);
+            Assert.True(mcNegInf.Mesh.IsClosed());
+            foreach (int v in mcNegInf.Mesh.VertexIndices()) {
+                Vector3d p = mcNegInf.Mesh.GetVertex(v);
+                Assert.True(MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y) && MathUtil.IsFinite(p.z), $"non-finite vertex {v}: {p}");
+                Assert.True(Math.Abs((p.x + 1.2) / 0.25 - Math.Round((p.x + 1.2) / 0.25)) < 1e-12
+                         && Math.Abs((p.y + 1.2) / 0.25 - Math.Round((p.y + 1.2) / 0.25)) < 1e-12
+                         && Math.Abs((p.z + 1.2) / 0.25 - Math.Round((p.z + 1.2) / 0.25)) < 1e-12,
+                    $"(-Inf, +1) vertex {v} ({p}) did not snap to the finite endpoint");
+                Assert.True(p.LengthSquared >= 1.0 - 1e-12, $"(-Inf, +1) vertex {v} ({p}) snapped to the infinite inside corner instead of finite outside");
+            }
+
+            // Case 2: fa = -1.0, fb = +Inf -> safe_mu returns 0.0 -> vertex at finite inside grid corner (r < 1.0).
+            var posInfIso = new SentinelAndInfField { NegativeValue = -1.0, PositiveValue = double.PositiveInfinity, Radius = 1.0 };
+            var mcPosInf = new MarchingCubesPro {
+                Implicit = posInfIso,
+                IsoValue = 0.0,
+                Bounds = box,
+                CubeSize = 0.25,
+                ParallelCompute = false,
+                RootMode = MarchingCubesPro.RootfindingModes.SingleLerp,
+            };
+            mcPosInf.Generate();
+            Assert.True(mcPosInf.Mesh.VertexCount > 0 && mcPosInf.Mesh.TriangleCount > 0);
+            Assert.True(mcPosInf.Mesh.IsClosed());
+            foreach (int v in mcPosInf.Mesh.VertexIndices()) {
+                Vector3d p = mcPosInf.Mesh.GetVertex(v);
+                Assert.True(MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y) && MathUtil.IsFinite(p.z), $"non-finite vertex {v}: {p}");
+                Assert.True(Math.Abs((p.x + 1.2) / 0.25 - Math.Round((p.x + 1.2) / 0.25)) < 1e-12
+                         && Math.Abs((p.y + 1.2) / 0.25 - Math.Round((p.y + 1.2) / 0.25)) < 1e-12
+                         && Math.Abs((p.z + 1.2) / 0.25 - Math.Round((p.z + 1.2) / 0.25)) < 1e-12,
+                    $"(-1, +Inf) vertex {v} ({p}) did not snap to the finite endpoint");
+                Assert.True(p.LengthSquared < 1.0 + 1e-12, $"(-1, +Inf) vertex {v} ({p}) snapped to the infinite outside corner instead of finite inside");
+            }
         }
 
         sealed class FloatRoundedImplicit : ImplicitFunction3d
