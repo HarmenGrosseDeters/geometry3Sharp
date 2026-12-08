@@ -101,10 +101,10 @@ namespace geometry3Sharp.Tests
             // the supplied field equals the remesher's own bit for bit where the own run did not need the second run on a refined copy (RefinementSplits 0: the field belongs to the mesh,
             // so a supplied field cannot take that second run; then the supplied run may report NoFaces where the own one succeeds, see the doc of QuadRemesher: a hole is never silent)
             // (in the identity frame the remeshed meshes need no second run: the comparison is made there, not skipped)
-            // (wedge and twin-box need the second run since V2 of lever S2 gave their Boolean results other tie-breaks / another triangle order: the
-            // refinement and its count depend on the order of an equal input, #2339; the results stay closed or refused. For them the bit-for-bit
-            // comparison of the supplied and the own field below is not made)
-            if (frame == Similarity.Identity.Name) Assert.Equal(name == "wedge" ? 3507 : (name == "twin-box" ? 6126 : 0), own.RefinementSplits);
+            // (wedge and twin-box need the second run since V2 of lever S2 and #2230 Step B gave their Boolean results other tie-breaks / another
+            // triangle order: the refinement and its count depend on the order of an equal input, #2339; the results stay closed or refused. For them
+            // the bit-for-bit comparison of the supplied and the own field below is not made)
+            if (frame == Similarity.Identity.Name) Assert.Equal(name == "wedge" ? 3659 : (name == "twin-box" ? 6178 : 0), own.RefinementSplits);
             if (own.RefinementSplits == 0) {
                 Assert.Equal(own.Status, supplied.Status);
                 if (ok) Assert.Equal(QuadBooleanScenarioShapes.Hash(own.Result), QuadBooleanScenarioShapes.Hash(supplied.Result));
@@ -180,10 +180,10 @@ namespace geometry3Sharp.Tests
                 bool suppliedOk = AssertClosedOrRefused(supplied, euler, what + (creases ? "/creases/field" : "/field"));
                 if (sim.IsExact) {
                     // pinned (the claims of the guide and of #2094, measured): twin-box and wedge, the field given on the coarse Boolean result: NoFaces at once (no second run on a refined
-                    // copy); the remesher's own field: twin-box succeeds, wedge succeeds without PreserveCreases and reports NoFaces with it (the open mesh)
+                    // copy); the remesher's own field: both twin-box and wedge succeed cleanly (under #2230 Step B's min-degree tie-break, wedge with PreserveCreases also succeeds closed)
                     if (name == "twin-box" || name == "wedge") {
                         Assert.Equal(QuadRemeshStatus.NoFaces, supplied.Status);
-                        Assert.Equal(name == "twin-box" || !creases ? QuadRemeshStatus.Success : QuadRemeshStatus.NoFaces, own.Status);
+                        Assert.Equal(QuadRemeshStatus.Success, own.Status);
                     }
                     // the 2^k frames: the status of both runs and the bits of the own run are those of the identity frame
                     var identity = new QuadRemesher(QuadBooleanScenarioShapes.Shape(name)) { TargetEdgeLength = t, PreserveCreases = creases };

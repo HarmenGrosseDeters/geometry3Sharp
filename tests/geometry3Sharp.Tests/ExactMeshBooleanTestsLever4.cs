@@ -116,13 +116,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData("plain", Ops.Union, "76552E6334371789", "3DE37721ED0BB6B0", 7790, 4252, 11663, 246)]
-        [InlineData("plain", Ops.Intersection, "E42DF0D03B042974", "3DE37721ED0BB6B0", 7790, 4252, 11663, 246)]
-        [InlineData("plain", Ops.Difference, "1ABA030B290B1A95", "3DE37721ED0BB6B0", 7790, 4252, 11663, 246)]
-        [InlineData("swapped", Ops.Union, "76552E6334371789", "EAB2057DB13D376E", 7790, 4252, 11663, 246)]
-        [InlineData("swapped", Ops.Difference, "F3F068C05DB72A6B", "EAB2057DB13D376E", 7790, 4252, 11663, 246)]
-        [InlineData("steep", Ops.Union, "7EEEA289A4853158", "44128D8F3C04F3FC", 7786, 4384, 11804, 248)]
-        [InlineData("steep", Ops.Intersection, "D147D71C757D46BF", "44128D8F3C04F3FC", 7786, 4384, 11804, 248)]
+        [InlineData("plain", Ops.Union, "EB1CB1389F646EA3", "3DE37721ED0BB6B0", 7790, 4252, 11663, 246)]
+        [InlineData("plain", Ops.Intersection, "848A7142BBD2EDE3", "3DE37721ED0BB6B0", 7790, 4252, 11663, 246)]
+        [InlineData("plain", Ops.Difference, "B1574CA656D1BEA0", "3DE37721ED0BB6B0", 7790, 4252, 11663, 246)]
+        [InlineData("swapped", Ops.Union, "EB1CB1389F646EA3", "EAB2057DB13D376E", 7790, 4252, 11663, 246)]
+        [InlineData("swapped", Ops.Difference, "F47DB23A69930170", "EAB2057DB13D376E", 7790, 4252, 11663, 246)]
+        [InlineData("steep", Ops.Union, "C4BB65E4AD8C1298", "44128D8F3C04F3FC", 7786, 4384, 11804, 248)]
+        [InlineData("steep", Ops.Intersection, "BC4200FFF42CAD7F", "44128D8F3C04F3FC", 7786, 4384, 11804, 248)]
         [InlineData("fold", Ops.Union, "14C2CE177FE29753", "73DC4763F1C8347C", 48, 0, 80, 19)]
         [InlineData("fold", Ops.Difference, "14C2CE177FE29753", "73DC4763F1C8347C", 48, 0, 80, 19)]
         public void CrossSteps_SameResultAsBeforeLever4_Pinned(string variant, Ops op, string result, string winding, long steps, long carried,
@@ -130,9 +130,9 @@ namespace geometry3Sharp.Tests
         {
             // (result hashes re-pinned for #1410: an exact vertex is now rounded to the nearest double, not toward zero; the open winding and
             // the counts do not depend on the rounding and are unchanged. Result hashes re-pinned again for V2 of lever S2, design note
-            // PLANAR_SIMPLIFY_REGIONS.md section 9: the flat regions are retriangulated by kernel ears; in 6 of the 7 changed cases the
-            // simplified triangles are the same set in another order, in one a cocircular tie is broken differently; the open winding and
-            // the counts are unchanged. The fallback to ear clipping does not run)
+            // PLANAR_SIMPLIFY_REGIONS.md section 9, and for #2230 / #2257 Step B dynamic min-degree removal order: in all 7 changed cases
+            // ExactPlanarSimplifyMinDegreeTests verifies identical RemovedVertices and TriangleCount and that every differing edge is an exact
+            // cocircular tie; the open winding and the counts are unchanged. The fallback to ear clipping does not run)
             // lever 4 is bit-identical by design: procedural open inputs (Snapped) on the path that queries the box tree from
             // steps across input-triangle edges (CrossVisit with Tris), the result mesh, the open winding of every piece and
             // the counts as the code before lever 4 gave them (master 079e8258, computed there). "plain" is the sheet and cap

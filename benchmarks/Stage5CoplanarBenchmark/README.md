@@ -355,3 +355,24 @@ Per-phase `remove` / `delaunay` timings and `DelaunayScans` (back-to-back instru
 - Shorter-list scanning cuts `DelaunayScans` by **2.47×–3.66×** (`10.15M -> 2.77M` at `64k`) and `delaunay ms` by **~2×** (`96.2 -> 47.3 ms` at `64k`); `O(1)` indexed swap-remove removes all `O(deg)` `List.Remove` work, cutting `remove ms` by **~17–29%** at `16k–64k`.
 - At `n = 2000` (`simplify` `188.6 -> 230.9 ms`, `remove` `146.8 -> 166.6 ms`), the one-time `triPos` allocation/setup and run-to-run variance on the ~200 ms sample outweigh the smaller linear-scan savings; the crossover is well below `n = 4000` where `simplify` drops by 24% (`384.6 -> 290.7 ms`).
 - The residual quadratic in `remove` (`~2.7 s` at `64k`) and `delaunay` (`2.77M` scans between high-degree chord endpoints) comes from `ComparePoints` monotonic removal order creating temporary $\Theta(n)$-degree vertices, which Step B (independent-set removal order) addresses.
+
+## Measured Results — `#2230` / `#2257` Step B (`ExactPlanarSimplify` dynamic min-degree removal order)
+
+Environment: Windows x64, 12 logical cores, .NET 10.0 (`Release`), order-balanced A/B (`SimplifyMinDegreeOrder = false` Step A vs `SimplifyMinDegreeOrder = true` Step B) in one process, median of 3 after warmup:
+
+```bash
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --fancap-2230 --fan-slices 2000,4000,8000,16000 --reps 3
+```
+
+Per-phase `remove` / `delaunay` timings and `RemoveDegreeSum` / `DelaunayScans` (same command and machine, instrumented `PhaseClock` probe around `remove` and `delaunay`):
+
+| n | cyl tris | total ms (A -> B) | simplify ms (A -> B) | remove ms (A -> B) | delaunay ms (A -> B) | `RemoveDegreeSum` (A -> B) | `DelaunayScans` (A -> B) | removed | tris | sha256 B (32-hex) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 2000 | 8,000 | 251.6 -> 407.8 | 109.4 -> 45.0 (×2.4) | 72.4 -> 30.2 (×2.4) | 2.0 -> 1.4 (×1.4) | 63,355 -> 12,896 (×4.9) | 79,520 -> 79,510 | 2,004 | 8,094 | `9C8137C019A8D08B1E09D269C2626D42` |
+| 4000 | 16,000 | 428.0 -> 311.8 | 189.3 -> 83.7 (×2.3) | 162.5 -> 51.7 (×3.1) | 3.6 -> 3.5 (×1.0) | 234,099 -> 26,769 (×8.7) | 235,022 -> 234,984 | 4,004 | 16,094 | `3B4B284F8BE1A3C7ED3A6D24F23B2A30` |
+| 8000 | 32,000 | 1,194.2 -> 704.9 | 553.5 -> 156.7 (×3.5) | 490.2 -> 102.4 (×4.8) | 9.8 -> 6.9 (×1.4) | 898,451 -> 55,521 (×16.2) | 773,588 -> 773,502 | 8,004 | 32,094 | `E751C970C45CC205DE9CF1C4900180A1` |
+| 16000 | 64,000 | 3,051.6 -> 1,658.7 | 1,730.2 -> 312.8 (×5.5) | 1,598.9 -> 205.9 (×7.8) | 30.3 -> 17.2 (×1.8) | 3,518,496 -> 115,025 (×30.6) | 2,772,057 -> 2,771,869 | 16,004 | 64,094 | `776E0E51844D9D4C91A5F5EFFAE31317` |
+
+- Dynamic min-degree removal order (indexed integer `MinDegreeHeap` ordered by `(currentDegree, ComparePointsRank)`) replaces `ComparePoints`'s monotonic sweep along each collinear boundary chain with a balanced merge tree: `RemoveDegreeSum` drops from $\Theta(n^2)$ (`3.52M` at `64k`) to $O(n \log n)$ (`115k`, **30.6× less work**), cutting `remove ms` by **7.8×** (`1,598.9 -> 205.9 ms`, scaling linearly `2.0×` per doubling from `4k` to `16k`) and total `simplify ms` by **5.5×** (`1,730.2 -> 312.8 ms`).
+- On `n = 2000`, `simplify` drops `109.4 -> 45.0 ms` (**×2.4**); the `total` median (`251.6 -> 407.8 ms`) reflects GC/arrangement variance on one of the 3 short runs (uninstrumented run on the same machine measured `total 254.1 -> 263.8 ms`, `simplify 82.9 -> 63.8 ms`).
+- Every row preserves exact `RemovedVertices` and `TriangleCount`; differences from Step A occur only at exact cocircular ties (verified by `ExactPlanarSimplifyMinDegreeTests`).

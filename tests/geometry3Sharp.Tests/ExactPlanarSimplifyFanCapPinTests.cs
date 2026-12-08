@@ -53,11 +53,11 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // the union of a fan-capped cylinder (hubs of degree n) and a small sphere on the top hub: the hash of master's result (taken on
-        // master 66657e3e4's library: the plain ear_clip and the old edge checks), at n = 1600 (link polygons of up to about 120 points: the old loop, the new edge checks) and
-        // n = 4000 (up to about 300: the indexed path with the tree)
+        // the union of a fan-capped cylinder (hubs of degree n) and a small sphere on the top hub: re-pinned for #2230 / #2257 Step B
+        // (dynamic min-degree removal order; ExactPlanarSimplifyMinDegreeTests verifies every edge difference against Step A is a cocircular tie,
+        // with identical RemovedVertices and TriangleCount).
         [Theory]
-        [InlineData(1600, "93DBE17C1D18EA204ED719A1D887CC15"), InlineData(4000, "BD405CD486CD65EA48A8DC4CE47C0E84")]
+        [InlineData(1600, "9A782DD3F9E28059A1BD457C4C26D397"), InlineData(4000, "3B4B284F8BE1A3C7ED3A6D24F23B2A30")]
         public void FanCapUnion_IsBitIdenticalToMaster(int n, string masterHash)
         {
             DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
@@ -71,7 +71,7 @@ namespace geometry3Sharp.Tests
 
         // split from FanCapUnion_IsBitIdenticalToMaster so each test row stays well under 5 s (#1928)
         [Theory]
-        [InlineData(1600, "93DBE17C1D18EA204ED719A1D887CC15"), InlineData(4000, "BD405CD486CD65EA48A8DC4CE47C0E84")]
+        [InlineData(1600, "9A782DD3F9E28059A1BD457C4C26D397"), InlineData(4000, "3B4B284F8BE1A3C7ED3A6D24F23B2A30")]
         public void FanCapUnion_Reuse_IsBitIdenticalToMaster(int n, string masterHash)
         {
             DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
 
         // serial orders against the parallel run (the simplification's components run in parallel above ParallelFrom); split (#1928)
         [Theory]
-        [InlineData(1600, "93DBE17C1D18EA204ED719A1D887CC15"), InlineData(4000, "BD405CD486CD65EA48A8DC4CE47C0E84")]
+        [InlineData(1600, "9A782DD3F9E28059A1BD457C4C26D397"), InlineData(4000, "3B4B284F8BE1A3C7ED3A6D24F23B2A30")]
         public void FanCapUnion_SerialReverseOrder_IsBitIdenticalToMaster(int n, string masterHash)
         {
             DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
