@@ -31,10 +31,14 @@ namespace geometry3Sharp.Tests
             [nameof(FlatOpenFan_BoundaryFixed_NoFlippedTriangle) + "_0_pro"] = (FindingSmoothFlip, "10 triangles not facing +z; area 1.8199, input 1.7338"),
             // the same without the guard on a long thin part: a flat triangle on a crease of the long box
             [nameof(LongThinSharpParts_NoInvertedTriangles) + "_0"] = (FindingSmoothFlip, "box: 1 inverted triangles, 3 self-intersecting pairs"),
+            // with the guard: a fold at the rounded rim of the thin cylinder after exactly 20 passes, gone at 21; master has such folds at passes
+            // 2-15 and 18 (#2404: they come and go between passes; the #2303 projection guard moves where one lands, owner decision 2026-12-08)
+            [nameof(LongThinSharpParts_NoInvertedTriangles) + "_0.2"] = (FindingRimFolds, "cylinder: 1 inverted triangles, 0 self-intersecting pairs"),
             // without feature constraints, flips and collapses across the 90 degree creases of a coarse L prism cut its
             // corners off: volume 3 -> 0.73, a leg of the L gone after 15 passes
             [nameof(CreasedPart_BoundsKept) + "_none"] = ("finding S3: without feature constraints the remesher flips and collapses across creases", "bounding box shifted by 1.000; distance to the input 1.226"),
         };
+        const string FindingRimFolds = "finding S4 (#2404): with MinTriangleQuality the rim of a thin cylinder folds and unfolds between passes";
         const string FindingSmoothFlip = "finding S2: with MinTriangleQuality = 0 (default) smoothing and projection moves can flip triangles";
 
         static void Expect(string name, List<string> problems)
