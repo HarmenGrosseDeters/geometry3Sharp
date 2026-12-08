@@ -2200,8 +2200,9 @@ namespace g3
         }
 
         // for tests: the intersecting pairs among the triangles tris (corners T), as the new loop of improves counts them (the
-        // star filter of added_star_pairs included), and the same by testing every pair
-        internal int AddedPairIntersectionsForTests(List<Index3i> tris, Triangle3d[] T, out int everyPair)
+        // star filter of added_star_pairs included), and the same by testing every pair; ok is false where the count passed
+        // limit (the early exit of improves, which then stops counting)
+        internal int AddedPairIntersectionsForTests(List<Index3i> tris, Triangle3d[] T, out int everyPair, out bool ok, int limit = int.MaxValue)
         {
             begin_edit();
             added.AddRange(tris);
@@ -2210,9 +2211,10 @@ namespace g3
                 degen[i] = ExactTriangleIntersection.IsDegenerate(ref T[i]);
             added_star_pairs(T, degen);
             int n = 0;
-            for (int i = 0; i < T.Length; ++i)
+            ok = true;
+            for (int i = 0; i < T.Length && ok; ++i)
                 if (degen[i] == false)
-                    added_pairs(i, T, degen, ref n, int.MaxValue);
+                    ok = added_pairs(i, T, degen, ref n, limit);
             everyPair = 0;
             for (int i = 0; i < T.Length; ++i)
                 for (int j = i + 1; j < T.Length; ++j)
