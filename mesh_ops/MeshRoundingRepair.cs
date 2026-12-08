@@ -2707,6 +2707,9 @@ namespace g3
         // (docs/design/SAFE_ROUNDING.md, "The tie exit with the old partners first")
         [ThreadStatic] internal static bool NoOldPartnersFirstOnThisThread;
         [ThreadStatic] internal static bool NoTieExitOnThisThread;
+        // for tests: the evaluations that may accept a tie with oldI > 0 and newB == oldB, [0] neutral contractions, [1] edits that remove a
+        // contact (counted where the array is set; the inputs that reach them are few)
+        [ThreadStatic] internal static long[] TieKindsOnThisThread;
         bool useOldPartnersFirst = true, useTieExit = true;
         // (diagnostics) the pass's exact tests, its intersecting pairs, the evaluations it rejected, and the evaluations rejected at the
         // tie exit (newI reached oldI where a tie cannot be accepted)
@@ -2724,6 +2727,13 @@ namespace g3
         internal static bool TieCannotBeAccepted(int newB, int oldB, bool removesContact, bool neutral)
         {
             return newB == oldB && removesContact == false && neutral == false;
+        }
+
+        // the decision of improves on the counts (newB > oldB was rejected before): fewer is better; an edit that removes a contact, or a
+        // neutral contraction, may keep the counts
+        internal static bool Accepts(int newI, int newB, int oldI, int oldB, bool removesContact, bool neutral)
+        {
+            return newI + newB < oldI + oldB || ((removesContact || neutral) && newI + newB <= oldI + oldB);
         }
 
         // the pass: false as soon as newI passes limit (oldI, or oldI - 1 at the tie exit; the caller exits on the count)
@@ -2759,8 +2769,9 @@ namespace g3
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
                         continue;
                     if (check) {
+                        // (the box of the added triangle taken anew, not the pass's own)
                         witnessNear.Clear();
-                        near(bt, witnessNear);
+                        near(box(added[i]), witnessNear);
                         if (witnessNear.Contains(x) == false)
                             throw new InvalidOperationException($"MeshRoundingRepair: the old partner {x} of the pass is no box neighbour of the added triangle {i}");
                     }
@@ -3369,6 +3380,14 @@ namespace g3
             // (the tie exit: where a tie cannot be accepted, the count stops at oldI - 1)
             bool tieExit = useTieExit && TieCannotBeAccepted(newB, oldB, removesContact, neutral);
             int limit = tieExit ? oldI - 1 : oldI;
+            // (CheckOnThisThread: the exit fires exactly where the decision on a tie, newI == oldI, is a rejection)
+            if (check && useTieExit && tieExit != (Accepts(oldI, newB, oldI, oldB, removesContact, neutral) == false))
+                throw new InvalidOperationException("MeshRoundingRepair check: the tie exit (" + tieExit + ") disagrees with the decision on a tie, newB "
+                    + newB + ", oldB " + oldB + ", removesContact " + removesContact + ", neutral " + neutral);
+            if (TieKindsOnThisThread != null && oldI > 0 && newB == oldB) {
+                if (neutral) TieKindsOnThisThread[0]++;
+                if (removesContact) TieKindsOnThisThread[1]++;
+            }
             if (useOldPartnersFirst && usePartners && partnersAt == meshEdits && oldI > 0
                 && witness_pass(tris, degen, removedSet, ref newI, limit) == false)
                 return count_exit(oldI, newI, tieExit);
@@ -3450,7 +3469,7 @@ namespace g3
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
             lastAcceptWasNeutral = better == false && neutral && removesContact == false && newI + newB <= oldI + oldB;
-            return better || ((removesContact || neutral) && newI + newB <= oldI + oldB);
+            return Accepts(newI, newB, oldI, oldB, removesContact, neutral);
         }
 
         // how far the corners of triangle t that are u (to pu) or w (to pw) move: a joint move turns a triangle over only as far as its own

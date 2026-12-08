@@ -121,7 +121,60 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the condition of the tie exit is that of improves' rejection of a tie: as many degenerate triangles as before, no contact removed,
+        // the evaluation cap ends the sheets (a pair-test budget that never stops them): the tie exits are many (thousands), and the result and
+        // the evaluations are those without the lever
+        [Fact]
+        public void AtTheEvaluationCap_TheResultAndTheEvaluationsAreThoseWithoutTheLever()
+        {
+            DMesh3 m = Sheets(6, 1e-3);
+            Run off = Repair(m, long.MaxValue, false, false);
+            Run on = Repair(m, long.MaxValue, true, true);
+            Assert.Equal(off.Hash, on.Hash);
+            Assert.Equal(off.Evaluations, on.Evaluations);
+            Assert.Equal(off.Remaining, on.Remaining);
+            Assert.True(on.Made < off.Made, $"{on.Made} exact tests against {off.Made}");
+            Assert.True(on.TieExits > 1000, $"{on.TieExits} tie exits");
+        }
+
+        // the ties that may be accepted with oldI > 0: a neutral contraction of the imprint's final stage and an edit that removes a false
+        // contact, both reached by the imprint of a cylinder far from the origin on its copy shifted by -5 ulps (#1489). The tie exit must
+        // not take them: in check mode every evaluation recomputes the decision on a tie (Accepts at newI == oldI) against the exit, and
+        // the result and the evaluations are those without the lever
+        [Fact]
+        public void AcceptableTies_NeutralAndContact_AreDecidedAsWithoutTheExit()
+        {
+            DMesh3 a = Invariance.Transformed(ExactMeshImprintSliverTests.Shape("cylinder"), ExactMeshImprintFarFrameTests.FarFrame("z-only"));
+            DMesh3 b = ExactMeshImprintSliverTests.Shifted(a, 0, -5);
+            var kinds = new long[2];
+            foreach (var (target, cutter) in new[] { (a, b), (b, a) }) {
+                Run off = Imprint(target, cutter, false, false);
+                MeshRoundingRepair.TieKindsOnThisThread = kinds;
+                Run on;
+                try {
+                    on = Imprint(target, cutter, true, true, check: true);
+                } finally {
+                    MeshRoundingRepair.TieKindsOnThisThread = null;
+                }
+                Assert.Equal(off.Hash, on.Hash);
+                Assert.Equal(off.Evaluations, on.Evaluations);
+                Assert.True(on.Clean && off.Clean);
+            }
+            Assert.True(kinds[0] > 0 && kinds[1] > 0, $"{kinds[0]} neutral ties, {kinds[1]} contact ties");
+        }
+
+        static Run Imprint(DMesh3 target, DMesh3 cutter, bool tieExit, bool oldPartnersFirst, bool check = false)
+        {
+            Set(tieExit, oldPartnersFirst, check);
+            try {
+                ExactMeshImprint x = ExactMeshImprintSliverTests.Run(target, cutter);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(x.Result));
+                return Of(x.Rounding, x.Result, x.RoundingClean);
+            } finally {
+                Reset();
+            }
+        }
+
+        // the decision on the counts, and the condition of the tie exit: improves' rejection of a tie: as many degenerate triangles as before, no contact removed,
         // not a neutral contraction (one degenerate triangle fewer, a contact removed or a neutral contraction accept a tie)
         [Fact]
         public void TheTieExit_IsExactlyWhereImprovesRejectsATie()
@@ -131,6 +184,16 @@ namespace geometry3Sharp.Tests
             Assert.False(MeshRoundingRepair.TieCannotBeAccepted(2, 2, true, false));     // (a contact removed: the counts may stay)
             Assert.False(MeshRoundingRepair.TieCannotBeAccepted(2, 2, false, true));     // (a neutral contraction of the final stage)
             Assert.False(MeshRoundingRepair.TieCannotBeAccepted(2, 2, true, true));
+            // (Accepts: fewer is better; a tie only with a contact removed or a neutral contraction; more never)
+            Assert.True(MeshRoundingRepair.Accepts(2, 1, 2, 2, false, false));
+            Assert.False(MeshRoundingRepair.Accepts(2, 2, 2, 2, false, false));
+            Assert.True(MeshRoundingRepair.Accepts(2, 2, 2, 2, true, false));
+            Assert.True(MeshRoundingRepair.Accepts(2, 2, 2, 2, false, true));
+            Assert.False(MeshRoundingRepair.Accepts(3, 2, 2, 2, true, true));
+            foreach (bool rc in new[] { false, true })
+                foreach (bool neutral in new[] { false, true })
+                    for (int newB = 0; newB <= 2; ++newB)
+                        Assert.Equal(MeshRoundingRepair.TieCannotBeAccepted(newB, 2, rc, neutral), MeshRoundingRepair.Accepts(3, newB, 3, 2, rc, neutral) == false);
         }
 
         // the sheets at a pair-test budget that stops the run: with the lever the stop comes later and leaves fewer defects (measured

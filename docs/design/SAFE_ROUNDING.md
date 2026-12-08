@@ -552,7 +552,8 @@ a vertex of valence 3 instead of the weld.
     then rejected after about oldI tests, not after its whole neighbourhood.
   - *Its identity.* The pass tests only pairs the loop would test (the same box overlap as `near`, the same star filter, no
     degenerate triangle), and the loop skips them. Every decision depends on the final counts only, and an accepted edit makes
-    the same tests and records the same pairs. So the result and the evaluations are those without it unless the budget stops
+    the same tests and records the same set of partner pairs (in another order, which no reader of the lists depends on). The
+    check mode recomputes the decision on a tie against the exit at every evaluation. So the result and the evaluations are those without it unless the budget stops
     the run; then the run makes more evaluations and stops later (the class of O3c).
   - *What is measured, not proved.* That a stopped run stops no earlier and leaves no more defects. The pass can test a pair the
     old order would not have reached before its exit, so no order guarantees it. Measured on 42327 at the default budget:
