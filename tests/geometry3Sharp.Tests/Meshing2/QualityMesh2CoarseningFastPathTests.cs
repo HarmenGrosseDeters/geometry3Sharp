@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using g3;
 using Xunit;
 
@@ -363,8 +365,7 @@ namespace geometry3Sharp.Tests
             QualityMesh2.Refiner.SpecMinVerticesForTests = 50;
             try {
                 // 1) Subnormal sin2Min (MinAngle = 1e-160 => sin^2 ~ 3e-324 < 2^-1022) and MinAngle = 0:
-                //    exercises the rhs < 1e-290 direct-division branch and the MinAngle == 0 path in EvalSiftFan,
-                //    plus the shoelace cancellation slack under MinAngle = 0.
+                //    exercises the rhs < 1e-290 direct-division branch and the MinAngle == 0 path in EvalSiftFan.
                 foreach (double minAng in new[] { 1e-160, 0.0 }) {
                     var rNoCoarse = new QualityMesh2 {
                         MinAngle = minAng, MaxArea = 1.0 / 400.0, Conforming = true, CoarseningRounds = 0
@@ -424,6 +425,163 @@ namespace geometry3Sharp.Tests
                 Assert.True(rPin1.Mesh.Vertices.Count < rPin0.Mesh.Vertices.Count,
                     "pinched-corridor: expected coarsening to reduce vertices");
                 AssertBitIdentical(rPin1.Mesh, rPin2.Mesh, "pinched-corridor 1T-vs-2T");
+            } finally {
+                QualityMesh2.Refiner.SpecMinVerticesForTests = prevMin;
+                Array.Clear(QualityMesh2.Refiner.SpecCountsForTests, 0, 9);
+            }
+        }
+
+        static double StepUlps(double x, int ulps)
+        {
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            if (bits < 0) bits -= ulps; else bits += ulps;
+            return bits < 0 ? 0.0 : BitConverter.Int64BitsToDouble(bits);
+        }
+
+        [Fact]
+        public void FanAngleBelowMin_MatchesDirectDivision_OnAdversarialAndSubnormalInputs()
+        {
+            // Explicit subnormal rhs counterexample (kills M3: removing rhs >= 1e-290 makes rhs*(1-1e-13) round back to rhs):
+            // 99*2^-1074 / 100.0 rounds to 2^-1074 == sin2Min (false), whereas a2sq < rhs is true.
+            double minSub = BitConverter.Int64BitsToDouble(1);
+            Assert.False(QualityMesh2.Refiner.FanAngleBelowMin(BitConverter.Int64BitsToDouble(99), 100.0, minSub));
+            Assert.True(QualityMesh2.Refiner.FanAngleBelowMin(BitConverter.Int64BitsToDouble(49), 100.0, minSub));
+
+            double[] maxProds = {
+                0.25, 0.3, 1.0, 1.0 + BitConverter.Int64BitsToDouble(0x3CB0000000000000L),
+                3.0, 7.0, 11.3, 100.0, 256.0
+            };
+            double[] sin2Mins = {
+                minSub, BitConverter.Int64BitsToDouble(3), 1e-320,
+                BitConverter.Int64BitsToDouble(0x000FFFFFFFFFFFFFL), // largest subnormal
+                BitConverter.Int64BitsToDouble(0x0010000000000000L), // 2^-1022
+                1e-292, 1e-290, 1e-288,
+                1e-12, 1.0 / 7.0, 0.25, 1.0 / 3.0, 0.5, 0.75
+            };
+
+            var rng = new Random(199003);
+            var extraPairs = new List<(double maxProd, double sin2Min)>();
+            foreach (double mp in maxProds)
+                foreach (double s2 in sin2Mins)
+                    extraPairs.Add((mp, s2));
+            for (int i = 0; i < 200; ++i) {
+                double mp = 0.25 + rng.NextDouble() * 255.75;
+                double s2 = rng.NextDouble() * 0.75;
+                if (s2 > 0) extraPairs.Add((mp, s2));
+            }
+            // Boundary around rhs == 1e-290
+            foreach (double mp in maxProds) {
+                double s2Bound = 1e-290 / mp;
+                for (int u = -4; u <= 4; ++u) extraPairs.Add((mp, StepUlps(s2Bound, u)));
+            }
+
+            int sawRoundUp = 0, sawRoundDown = 0;
+            foreach (var (mp, s2) in extraPairs) {
+                double rhs = s2 * mp;
+                if (rhs >= 1e-290) {
+                    // Check exact ulp neighbourhood around rhs (kills M8-lo / M8-hi when 1e-13 slack is dropped)
+                    for (int u = -8; u <= 8; ++u) {
+                        double a2 = StepUlps(rhs, u);
+                        bool expected = a2 / mp < s2;
+                        bool actual = QualityMesh2.Refiner.FanAngleBelowMin(a2, mp, s2);
+                        Assert.Equal(expected, actual);
+                        if (a2 < rhs && !expected) ++sawRoundUp;
+                        if (a2 >= rhs && expected) ++sawRoundDown;
+                    }
+                    // Check boundaries of the 1e-13 lower guard band
+                    for (int u = -4; u <= 4; ++u) {
+                        double a2 = StepUlps(rhs * (1.0 - 1e-13), u);
+                        Assert.Equal(a2 / mp < s2, QualityMesh2.Refiner.FanAngleBelowMin(a2, mp, s2));
+                    }
+                } else {
+                    for (int u = -8; u <= 8; ++u) {
+                        double a2 = StepUlps(rhs, u);
+                        Assert.Equal(a2 / mp < s2, QualityMesh2.Refiner.FanAngleBelowMin(a2, mp, s2));
+                    }
+                }
+            }
+            Assert.True(sawRoundUp > 0 && sawRoundDown > 0, "Expected adversarial pairs exercising both rounding directions of sin2Min * maxProd.");
+        }
+
+        static ConstrainedMesh2Input MakeUnitPolygonFuzz(int seed, int interiorCount)
+        {
+            var rng = new Random(seed);
+            var input = new ConstrainedMesh2Input();
+            input.Points.Add(new Vector2d(0.0, 0.0));
+            input.Points.Add(new Vector2d(1.0, 0.0));
+            input.Points.Add(new Vector2d(1.0, 1.0));
+            input.Points.Add(new Vector2d(0.0, 1.0));
+            input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+            for (int i = 0; i < interiorCount; ++i) {
+                double x = 0.05 + 0.90 * rng.NextDouble();
+                double y = 0.05 + 0.90 * rng.NextDouble();
+                input.Points.Add(new Vector2d(x, y));
+            }
+            return input;
+        }
+
+        static string HashCoarsenedMesh(ConstrainedMesh2 mesh)
+        {
+            using (var ms = new MemoryStream())
+            using (var bw = new BinaryWriter(ms)) {
+                bw.Write(mesh.Vertices.Count);
+                for (int i = 0; i < mesh.Vertices.Count; ++i) {
+                    bw.Write(BitConverter.DoubleToInt64Bits(mesh.Vertices[i].x));
+                    bw.Write(BitConverter.DoubleToInt64Bits(mesh.Vertices[i].y));
+                }
+                bw.Write(mesh.Triangles.Count);
+                for (int i = 0; i < mesh.Triangles.Count; ++i) {
+                    var t = mesh.Triangles[i];
+                    bw.Write(t.a); bw.Write(t.b); bw.Write(t.c);
+                }
+                bw.Write(mesh.TriangleLabels.Count);
+                for (int i = 0; i < mesh.TriangleLabels.Count; ++i) bw.Write(mesh.TriangleLabels[i]);
+                bw.Write(mesh.Neighbours.Count);
+                for (int i = 0; i < mesh.Neighbours.Count; ++i) {
+                    var nb = mesh.Neighbours[i];
+                    bw.Write(nb.a); bw.Write(nb.b); bw.Write(nb.c);
+                }
+                bw.Write(mesh.Subsegments.Count);
+                for (int i = 0; i < mesh.Subsegments.Count; ++i) {
+                    var s = mesh.Subsegments[i];
+                    bw.Write(s.A); bw.Write(s.B); bw.Write(s.Marker);
+                }
+                bw.Flush();
+                using (var sha = SHA256.Create()) {
+                    byte[] hash = sha.ComputeHash(ms.ToArray());
+                    return BitConverter.ToString(hash).Replace("-", "");
+                }
+            }
+        }
+
+        // Exact full-mesh SHA-256 digests recorded on origin/master (0e84a277) for IEEE-exact unit-polygon fuzz cases
+        // (30-200 interior points, no libm calls in the generator). Pins canonical Star(v)+Star(w) ODT summation order (kills M5a and M5b).
+        [Theory]
+        [InlineData(19901,  30,  0, 0.004,                 false, "35382DD844BB8E479597B4E1BAF77FB2965ADF7B909CC52E44E8CD137E0D437A")]
+        [InlineData(19902,  60, 20, 0.004,                 false, "2D078CE680D97FB79A91B5837E8791412C4742B2C71F8C107E28C5160B080547")]
+        [InlineData(19903, 100, 30, 0.0033333333333333335, false, "14E1E5D6BEB7ABEF959ADBCA085727E5F5718D45EE92A9ABACDE37BC5BFC83D8")]
+        [InlineData(19904, 140,  0, 0.002857142857142857,  true,  "A4A88A78E85D0943F2CB91E256CB43BF35335C47BBA7B3172260DCE7DF19D6A1")]
+        [InlineData(19905, 170, 20, 0.002857142857142857,  true,  "20A62B129761ABAA824143554A2513A3894D2F45E33B085F5413B397826B3516")]
+        [InlineData(19906, 200, 30, 0.0025,                true,  "19B8ED48054AF635362FC824C1F2044E00DE8B7D59150969AB5EF30E2BAAA10C")]
+        public void CoarseningFastPath_PinnedMasterSha256_PinsOdtSummationOrder(
+            int seed, int interiorCount, double minAngle, double maxArea, bool local, string expectedMasterSha256)
+        {
+            var input = MakeUnitPolygonFuzz(seed, interiorCount);
+            int? prevMin = QualityMesh2.Refiner.SpecMinVerticesForTests;
+            QualityMesh2.Refiner.SpecMinVerticesForTests = 50;
+            try {
+                var r1 = new QualityMesh2 {
+                    MinAngle = minAngle, MaxArea = maxArea, Conforming = true,
+                    CoarseningRounds = 40, CoarseningLocalSmoothing = local, CoarseningMaxThreads = 1
+                }.Compute(input);
+                var r2 = new QualityMesh2 {
+                    MinAngle = minAngle, MaxArea = maxArea, Conforming = true,
+                    CoarseningRounds = 40, CoarseningLocalSmoothing = local, CoarseningMaxThreads = 2
+                }.Compute(input);
+                Assert.Equal(Triangulation2Status.Success, r1.Status);
+                AssertValidMesh(r1.Mesh, $"pin-{seed}");
+                Assert.Equal(expectedMasterSha256, HashCoarsenedMesh(r1.Mesh));
+                Assert.Equal(expectedMasterSha256, HashCoarsenedMesh(r2.Mesh));
             } finally {
                 QualityMesh2.Refiner.SpecMinVerticesForTests = prevMin;
                 Array.Clear(QualityMesh2.Refiner.SpecCountsForTests, 0, 9);

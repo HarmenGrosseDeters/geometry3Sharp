@@ -762,24 +762,24 @@ Locating each crossing once from `h / 3` (instead of twice from stale `hint`) cu
 dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- angles --no-oracle --repeats 1 --seconds 300 --angles 20,30,33 --cases p/area-130000 --coarsen 100 [--coarsen-local] [--coarsen-threads T]
 ```
 
-Paired before (`origin/master` `b6cf1d7f`; `QualityMesh2` and `DelaunayKernel2` library code is unchanged through `810d6784`, only an O12 doc comment changed in `486a7ffb`) vs after on `p/area-130000` (unit square, `MaxArea = 1/130000`, `SteinerLimit = 300,000`, `Conforming = true`, ~200k input triangles before coarsening), on the same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`).
+Paired before (`origin/master` `0e84a277`) vs after on `p/area-130000` (unit square, `MaxArea = 1/130000`, `SteinerLimit = 300,000`, `Conforming = true`, ~200k input triangles before coarsening), on the same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`).
 
 Protocol: 5 alternating rounds (`master/branch`, `branch/master`, 2 warm-ups on `p/area-2000` per process, median with range), total process managed allocations via `GC.GetTotalAllocatedBytes(true)`, and full SHA-256 digest over exact vertex coordinate bits, triangle indices, and subsegments (table shows the 16-hex prefix):
 
 | Case (`--coarsen 100`) | before ms (range) | after ms (range) | speedup | before MiB | after MiB | output (SHA-256 prefix) |
 |---|---:|---:|---:|---:|---:|---|
-| `p/area-130000` 30° global 1T | 15,399 (15,221-15,654) | 9,369 (9,299-10,001) | 1.64x | 122.5 | 122.1 | bit-identical (`0FFE454346A99368`) |
-| `p/area-130000` 30° global 2T | 11,625 (11,346-12,039) | 7,513 (7,283-7,648) | 1.55x | 124.1 | 124.1 | bit-identical (`0FFE454346A99368`) |
-| `p/area-130000` 30° local 1T | 9,053 (8,931-9,076) | 5,635 (5,588-5,834) | 1.61x | 121.2 | 122.4 | bit-identical (`34FE9AB42CD1752F`) |
-| `p/area-130000` 30° local 2T | 7,452 (7,386-7,526) | 5,087 (4,987-5,256) | 1.46x | 122.8 | 123.8 | bit-identical (`34FE9AB42CD1752F`) |
-| `p/area-130000` 20° global 2T | 8,236 (8,111-8,269) | 5,444 (5,403-5,547) | 1.51x | 91.1 | 91.2 | bit-identical (`0E2FDFD9CCFB3158`) |
-| `p/area-130000` 33° global 2T | 11,333 (11,266-11,720) | 7,538 (7,300-7,644) | 1.50x | 146.1 | 146.5 | bit-identical (`8DE1EFE118328E3F`) |
+| `p/area-130000` 30° global 1T | 15,475 (15,400-15,668) | 9,474 (9,319-9,555) | 1.63x | 122.5 | 122.1 | bit-identical (`0FFE454346A99368`) |
+| `p/area-130000` 30° global 2T | 11,508 (11,430-11,656) | 7,470 (7,408-7,704) | 1.54x | 124.2 | 124.0 | bit-identical (`0FFE454346A99368`) |
+| `p/area-130000` 30° local 1T | 9,039 (8,956-9,083) | 5,814 (5,762-5,946) | 1.55x | 121.3 | 122.4 | bit-identical (`34FE9AB42CD1752F`) |
+| `p/area-130000` 30° local 2T | 7,684 (7,490-7,762) | 5,130 (5,087-5,435) | 1.50x | 122.7 | 124.3 | bit-identical (`34FE9AB42CD1752F`) |
+| `p/area-130000` 20° global 2T | 8,339 (8,295-8,529) | 5,752 (5,574-5,829) | 1.45x | 91.1 | 91.2 | bit-identical (`0E2FDFD9CCFB3158`) |
+| `p/area-130000` 33° global 2T | 11,514 (11,386-11,644) | 7,658 (7,438-7,746) | 1.50x | 146.1 | 146.5 | bit-identical (`8DE1EFE118328E3F`) |
 
-**Per-phase coarsening breakdown (`p/area-130000`, 30°, `--coarsen 100`, instrumented build vs `b6cf1d7f`):**
+**Per-phase coarsening breakdown (`p/area-130000`, 30°, `--coarsen 100`, instrumented build vs `b6cf1d7f`; `~` adjusted by the post-N1 end-to-end delta against `0e84a277`):**
 
 | Phase | before 1T -> after 1T (global) | before 2T -> after 2T (global) | before 1T -> after 1T (local) | Lower bound & remaining gap |
 |---|---:|---:|---:|---|
 | `ReduceSteiner` | 1,037 -> ~1,040 ms | 572 -> 523 ms | 438 -> 445 ms | 823k calls (`PrepareDeletion` + bounds); scales 1.8x at 2T; < 10% share |
-| `SiftPass` | 10,690 -> ~5,426 ms (**1.97x**) | 6,776 -> 3,432 ms (**1.97x**) | 5,818 -> 2,930 ms (**1.99x**) | Direct star-walk cavity (zero `HashSet`/`Dictionary`), fused `FreeSteiner(v/w)`, shoelace area pigeonhole, `ScaleBFast`, fused fan bounds, deferred `divsd`. Residual ~3.4 s (2T): ~1.52M cavities × (ODT + 5 × `EvalSiftFan` + 190k pushes) |
+| `SiftPass` | 10,690 -> ~5,530 ms (**1.93x**) | 6,776 -> ~3,450 ms (**1.96x**) | 5,818 -> ~3,050 ms (**1.91x**) | Direct star-walk cavity (zero `HashSet`/`Dictionary`), fused `FreeSteiner(v/w)`, verbatim `sa` pigeonhole with `ScaleBFast`, fused fan bounds, deferred `divsd`. Residual ~3.45 s (2T): ~1.52M cavities × (ODT + 5 × `EvalSiftFan` + 190k pushes) |
 | `OdtSmooth` | 2,140 -> 1,648 ms (**1.30x**) | 2,271 -> 1,698 ms (**1.34x**) | 1,158 -> 707 ms (**1.64x**) | `ScaleBFast` + inlined `Exponent`/`ScaleOf`; `FlushChanges` stamp dedup cuts ~450 ms on `--coarsen-local`. Residual 2T gap: adjacent vertices `v, v+1` invalidate ~35% of moves even in a `SpecBlock = 16` probe (shipped `SpecBlock` stays `256`) |
-| **Coarsen total** | **13,873 -> ~8,183 ms (1.70x)** | **9,626 -> 5,653 ms (1.70x)** | **7,417 -> 4,082 ms (1.82x)** | All configurations 5.1-9.4 s end-to-end (well below the 20 s rule; 100% bit-identical) |
+| **Coarsen total** | **13,873 -> ~8,285 ms (1.67x)** | **9,626 -> ~5,670 ms (1.70x)** | **7,417 -> ~4,200 ms (1.77x)** | All configurations 5.1-9.5 s end-to-end (well below the 20 s rule; 100% bit-identical on every input) |

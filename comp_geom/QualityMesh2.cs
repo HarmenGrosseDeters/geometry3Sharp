@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -2105,15 +2106,7 @@ namespace g3
                         }
                     }
                     // Defer the division a2sq / maxProd until after area/InCircle/outside checks unless near sin2Min (or subnormal rhs).
-                    if (options.MinAngle > 0) {
-                        double rhs = sin2Min * maxProd;
-                        if (rhs >= 1e-290) {
-                            if (a2sq < rhs * (1.0 - 1e-13)) return 3;
-                            if (a2sq <= rhs * (1.0 + 1e-13) && a2sq / maxProd < sin2Min) return 3;
-                        } else if (a2sq / maxProd < sin2Min) {
-                            return 3;
-                        }
-                    }
+                    if (options.MinAngle > 0 && FanAngleBelowMin(a2sq, maxProd, sin2Min)) return 3;
                     if (hasMax && maxRefine.AnyCornerAbove(pa, pc, q)) return 0;
                     if (regionMaxArea != null && ExceedsScaledAreaFromLocal(localArea, ex, regionMaxArea.Value)) return 0;
                     // the fan's inner edge q-a between (pr, a, q) and (a, c, q), strictly Delaunay: a tie or failure may be rescued by a general pocket
@@ -2348,6 +2341,7 @@ namespace g3
                 best = default; regionMaxArea = null; winKind = 0;
                 if (w == k.Infinite) return false;
                 var H = k.H; var V = k.V; var Tag = k.Tag; var Seg = k.Seg;
+                Debug.Assert(V[eVW] == v && V[Next(eVW)] == w);
                 int fWV = H[eVW];
                 if (fWV < 0) return false;
                 // Fused FreeSteiner(w) check on the two shared triangles tL and tR (v is already verified free, so tL/tR are in-domain non-ghost and Seg[eVW]/Seg[fWV] < 0).
@@ -2442,21 +2436,6 @@ namespace g3
                     cenX += lx; cenY += ly;
                 }
 
-                // O(1) shoelace area pigeonhole reject BEFORE computing cavity circumcentres:
-                // rn replacement triangles cannot all stay within regionMaxArea if the cavity's area exceeds rn * regionMaxArea.
-                if (regionMaxArea != null) {
-                    double scaledArea = ScaleBFast(regionMaxArea.Value, -2 * ex);
-                    if (scaledArea > 0 && !double.IsInfinity(scaledArea)) {
-                        double poly2A = 0;
-                        for (int i = 0; i < rn; ++i) {
-                            int nextI = i + 1 < rn ? i + 1 : 0;
-                            poly2A += lr[i].x * lr[nextI].y - lr[i].y * lr[nextI].x;
-                        }
-                        // lr[i] coordinates are bounded by 2, so rn shoelace terms have absolute rounding error <= rn * 2e-14 << rn * 1e-13.
-                        if (poly2A > 2.0 * rn * scaledArea * 1.01 + rn * 1e-13) return false;
-                    }
-                }
-
                 var cen = new Vector2d(cenX / rn, cenY / rn);
                 var pw = k.Point(w);
                 var mid = new Vector2d(
@@ -2496,6 +2475,12 @@ namespace g3
                     int idx = wStartIdx + i;
                     if (idx >= wDeg) idx -= wDeg;
                     AccumOdtTri(wTris[idx]);
+                }
+                // O(1) area pigeonhole reject: rn replacement triangles cannot all stay within regionMaxArea if the cavity's area exceeds rn * regionMaxArea.
+                // Applied verbatim on sa after the canonical ODT loop so the reject matches master bit-for-bit on every input (including obtuse slivers).
+                if (regionMaxArea != null && sa > 0) {
+                    double scaledArea = ScaleBFast(regionMaxArea.Value, -2 * ex);
+                    if (scaledArea > 0 && !double.IsInfinity(scaledArea) && sa > 2.0 * rn * scaledArea * 1.01) return false;
                 }
                 if (sa > 0) { var odt = new Vector2d(scX / sa, scY / sa); cands.Add(odt); cands.Add((odt + cen) * 0.5); }
                 cands.Add((cen + mid) * 0.5);
@@ -2813,6 +2798,27 @@ namespace g3
                 double scaledBound = ScaleBFast(maxArea, -2 * ex);
                 if (double.IsPositiveInfinity(scaledBound)) return false;
                 return localArea > scaledBound * (1.0 - 1.0 / (1L << 40));
+            }
+
+            /// <summary>
+            /// Fast-path equivalent of <c>a2sq / maxProd &lt; sin2Min</c> on the <see cref="EvalSiftFan"/> scaled-triangle
+            /// domain (<c>a2sq &gt;= 0</c>, <c>0 &lt; maxProd &lt;= 256</c>, <c>0 &lt;= sin2Min &lt; 1</c>), avoiding
+            /// floating-point division whenever <paramref name="a2sq"/> lies below <c>rhs * (1 - 1e-13)</c> or above
+            /// <c>rhs = sin2Min * maxProd</c> (guarded by <c>rhs &gt;= 1e-290</c> so the guard band cannot collapse in
+            /// subnormal range). For any normal <c>a2sq &gt; rhs</c>, <c>a2sq &gt;= rhs + ulp(rhs) &gt; sin2Min * maxProd</c>
+            /// in IEEE-754 round-to-nearest-even, so <c>fl(a2sq / maxProd) &gt;= sin2Min</c> and the inequality is strictly false.
+            /// </summary>
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            internal static bool FanAngleBelowMin(double a2sq, double maxProd, double sin2Min)
+            {
+                Debug.Assert(a2sq >= 0 && maxProd > 0 && maxProd <= 256.0 && sin2Min >= 0 && sin2Min < 1.0);
+                double rhs = sin2Min * maxProd;
+                if (rhs >= 1e-290) {
+                    if (a2sq < rhs * (1.0 - 1e-13)) return true;
+                    if (a2sq <= rhs) return a2sq / maxProd < sin2Min;
+                    return false;
+                }
+                return a2sq / maxProd < sin2Min;
             }
 
             [MethodImpl(JitHints.Optimize)]
