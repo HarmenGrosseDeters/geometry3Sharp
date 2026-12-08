@@ -9,7 +9,7 @@
 // MeshRobustRepair.NotCleanReason of the result with the self-intersection check, computed here apart from the repair (the verdict:
 // "clean" when it is empty); the exact resolve's reason and rounds; the rounding repairs of the last resolve round (the resolve's
 // and the one after SeparateTouchingVertices): clean, the defects left, the largest drift (absolute and over the input's
-// diagonal, both from the repair's working frame back to the input's units), the triangles removed; the milliseconds of the whole Apply() and of its phases. The rounding has no clock of its own
+// diagonal, both from the repair's working frame back to the input's units), the triangles removed; the milliseconds of the whole Apply() and of all its phases and sub-phases. The rounding has no clock of its own
 // here: the exact resolve's time with SafeRounding on less the time with it off bounds its cost (the summary of the driver).
 using System;
 using System.Collections.Generic;
@@ -60,9 +60,10 @@ static class RoundingThingi
         row["reason"] = repair.ResultReason;
         row["exact_reason"] = repair.ExactResolveReason;
         row["exact_rounds"] = repair.ExactResolveRoundsUsed;
+        // (every phase, the sub-phases too: solidify.check, solidify.finish and the wrap's are top-level phases with a dotted name,
+        // the driver's summary tells them apart)
         foreach (var kv in repair.PhaseMilliseconds)
-            if (kv.Key.IndexOf('.') < 0 || kv.Key == "exact.resolve")
-                row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
+            row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
         // (the rounding repairs' lengths stay in the repair's working frame, scaled by a power of two to an extent in [1, 2): back to the
         // caller's units by the frame scale, exactly)
         double frame = repair.LastFrameScale;

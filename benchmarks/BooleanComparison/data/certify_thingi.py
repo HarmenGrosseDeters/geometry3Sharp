@@ -18,9 +18,10 @@
 #   python3 data/certify_thingi.py summary <out.jsonl>...        the counts by verdict and clause, the cost against the size
 #   run ... --command region-compare   the gate of E' stage 4 (#1630): each operation with and without RegionClipping (RegionClippingCompare.cs); summary then
 #           counts "same" and the differences and gives the time with and without (python3 data/certify_thingi.py summary --region <out.jsonl>...)
-import argparse, csv, json, math, os, subprocess, sys, time, statistics as st
+import argparse, csv, json, math, os, re, subprocess, sys, time, statistics as st
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # (also under python3 -I)
 import thingi_pairs as tp
+from collections import Counter
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LISTS = os.path.join(os.path.dirname(HERE), "thingi-pairs")
@@ -284,10 +285,44 @@ def summary_rounding(rs):
     bad = [r for r in rs if r["verdict"] not in ("clean",)]
     if worse:
         print("\nclean with SafeRounding off, not with it on: " + ", ".join(worse))
+    failed = [r for r in rs if r["verdict"] == "failed"]
+    if failed:
+        # (Apply() false: the stage of the result and the head of its ResultReason, the part before the first ';' or ':')
+        by = Counter((r.get("path", "-"), mode(r), head(r.get("reason", ""))) for r in failed)
+        print("\n| Apply() false: result from | reason | off | on |\n|---|---|---:|---:|")
+        for path, reason in sorted({(p, q) for p, _, q in by}, key=lambda k: (-sum(by[(k[0], m, k[1])] for m in ROUNDING_MODES), k)):
+            print(f"| {path} | {reason} | {by[(path, 'off', reason)]} | {by[(path, 'on', reason)]} |")
+    slow = sorted((r for r in rs if isinstance(r.get("total_ms"), (int, float)) and r["total_ms"] > SLOW_MS), key=lambda r: -r["total_ms"])
+    if slow:
+        print(f"\nabove {SLOW_MS // 1000} s (the rule's limit for one input), off {sum(mode(r) == 'off' for r in slow)}, on {sum(mode(r) == 'on' for r in slow)}; "
+              "the slowest (case, ms, triangles, stage, the largest phase):\n")
+        for r in slow[:SLOW_LIST]:
+            ph = phases(r)
+            top = max(ph, key=ph.get) if ph else "-"
+            print(f"- {r['case']} {r['total_ms']:.0f} ms, {r.get('tris_in', '?')} triangles, {r.get('path', '-')}, {top} {ph.get(top, 0):.0f} ms")
     if bad:
-        print("\nnot clean (case, verdict, reason, stage, exact resolve reason):\n")
+        print("\nnot clean (case, verdict, stage: reason; the result's NotCleanReason; the exact resolve's reason):\n")
         for r in sorted(bad, key=lambda r: r["case"]):
-            print(f"- {r['case']} {r['verdict']}: {r.get('not_clean', r.get('message', ''))[:200]} [{r.get('path', '-')}; {r.get('exact_reason', '')[:200]}]")
+            print(f"- {r['case']} {r['verdict']} [{r.get('path', '-')}]: {(r.get('reason') or r.get('message', ''))[:200]}; "
+                  f"result: {r.get('not_clean', '') or '-'}; exact resolve: {r.get('exact_reason', '')[:200] or '-'}")
+
+SLOW_MS = 20000
+SLOW_LIST = 25
+
+def head(reason):
+    """the head of a reason: the part before the first ';' or ':' (the detail after it names the parts or the numbers)"""
+    return (re.split(r"[;:]", reason, maxsplit=1)[0].strip() or "(empty)") if reason else "(empty)"
+
+def phases(r):
+    """the top-level phases of a row (ms_<phase>, without the sub-phases of exact, solidify and wrap), and the time no phase covers"""
+    sub = ("ms_exact_", "ms_solidify_", "ms_wrap_")
+    top = {k[3:]: v for k, v in r.items() if k.startswith("ms_") and not k.startswith(sub) and isinstance(v, (int, float))}
+    for k in ("ms_solidify_check", "ms_solidify_finish"):          # (top-level phases with a dotted name)
+        if isinstance(r.get(k), (int, float)):
+            top[k[3:]] = r[k]
+    if isinstance(r.get("total_ms"), (int, float)):
+        top["other"] = max(0, r["total_ms"] - sum(top.values()))
+    return top
 
 OK_VERDICTS = ("same", "not compared (not clean)")     # (the second is counted apart: the results are not clean, so their surfaces are not compared)
 

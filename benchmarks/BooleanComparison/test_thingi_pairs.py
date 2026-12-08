@@ -204,6 +204,11 @@ class RoundingThingiTests(unittest.TestCase):
             self.assertEqual(r["path"], "ExactResolve")
             self.assertLess(r["tris_out"], r["tris_in"])         # (the parts inside the other sphere are gone)
             self.assertGreater(r["total_ms"], 0)
+            # (every phase reaches the row, the dotted ones too: the exact path's sub-phases here; solidify.check and
+            # solidify.finish are top-level phases with such a name, and without them up to 94 s of a stage 2 row had no phase)
+            self.assertIn("ms_exact", r)
+            self.assertIn("ms_exact_orient", r)
+            self.assertIn("ms_exact_check", r)
         self.assertNotIn("resolve_clean", rows["off"])           # (no rounding repair without SafeRounding)
         self.assertTrue(rows["on"]["resolve_clean"])
 

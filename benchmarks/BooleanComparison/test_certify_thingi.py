@@ -347,6 +347,38 @@ class RoundingComparison(unittest.TestCase):
         self.assertIn("| 1 of 1 | 0 | nan |", text)
         self.assertIn("| 0, 0 |", text)
 
+    def failed_rows(self):
+        base = {"kind": "rounding", "apply": False, "not_clean": "", "exact_reason": "x"}
+        return [
+            dict(base, case="round-7-off", verdict="failed", path="Repair", reason="nesting ambiguous: inner shells taken as cavities", total_ms=900),
+            dict(base, case="round-7-on", verdict="failed", path="Repair", reason="nesting ambiguous: inner shells taken as cavities", total_ms=950),
+            dict(base, case="round-8-off", verdict="failed", path="Solidify", reason="scale disparity: a part of the input is lost", total_ms=30000,
+                 tris_in=500, ms_repair=1000, ms_exact=2000, ms_exact_resolve=1500, ms_solidify=5000, ms_solidify_grid=4000, ms_solidify_check=21000),
+            dict(base, case="round-8-on", verdict="clean", path="ExactResolve", reason="", apply=True, total_ms=25000, tris_in=500, ms_exact=24000),
+        ]
+
+    def test_the_failures_are_listed_with_their_reason_not_only_the_result_check(self):
+        # (the result of an Apply() that returns false can be clean: the reason is the repair's, NotCleanReason is empty)
+        text = self.summary_text(self.failed_rows())
+        self.assertIn("- round-7-off failed [Repair]: nesting ambiguous: inner shells taken as cavities; result: -; exact resolve: x", text)
+        self.assertIn("| Repair | nesting ambiguous | 1 | 1 |", text)
+        self.assertIn("| Solidify | scale disparity | 1 | 0 |", text)
+
+    def test_the_cases_above_20_s_name_their_largest_top_level_phase(self):
+        text = self.summary_text(self.failed_rows())
+        self.assertIn("above 20 s (the rule's limit for one input), off 1, on 1", text)
+        # (solidify.check is a top-level phase with a dotted name; solidify.grid is a sub-phase of solidify and not counted again)
+        self.assertIn("- round-8-off 30000 ms, 500 triangles, Solidify, solidify_check 21000 ms", text)
+        self.assertIn("- round-8-on 25000 ms, 500 triangles, ExactResolve, exact 24000 ms", text)
+        self.assertLess(text.index("round-8-off 30000"), text.index("round-8-on 25000"))
+        self.assertNotIn("round-7-off 900", text)
+
+    def test_the_time_no_phase_covers(self):
+        ph = ct.phases({"total_ms": 100, "ms_repair": 10, "ms_exact": 30, "ms_exact_resolve": 20, "ms_wrap": 5, "ms_wrap_fill": 4, "ms_solidify_finish": 7})
+        self.assertEqual(ph, {"repair": 10, "exact": 30, "wrap": 5, "solidify_finish": 7, "other": 48})
+        self.assertEqual(ct.head("scale disparity: x; y"), "scale disparity")
+        self.assertEqual(ct.head(""), "(empty)")
+
     def test_the_summary_of_mixed_rows_prints_both_tables(self):
         text = self.summary_text(self.rows() + [{"case": "self-5", "op": "union", "verdict": "certified"}])
         self.assertIn("SafeRounding off and on", text)

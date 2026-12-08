@@ -1682,8 +1682,18 @@ first N models of `selfint_models.csv` in a SplitMix64 order (seed 20261208) und
 `RoundingThingi.cs`). The row: Apply()'s value, the stage of the result and its reason, `NotCleanReason` of the result with the
 self-intersection check (the verdict, computed apart from the repair), the exact resolve's reason and rounds, the rounding repairs of the
 last round (clean, defects left, largest drift in the input's units and over its diagonal, converted from the repair's working frame; triangles removed), and the milliseconds of the
-whole repair and of its phases. The rounding has no clock of its own there: the exact resolve's time on less off bounds it. `summary`
-prints the verdicts per mode, the rounding's results, the times and the models by their pair of verdicts.
+whole repair and of all its phases and sub-phases (`ms_<phase>`, dots as underscores). The rounding has no clock of its own there: the exact resolve's time on less off bounds it.
+
+`summary` prints:
+- the verdicts per mode;
+- the rounding's results;
+- the times;
+- the models by their pair of verdicts;
+- the refusals (`Apply()` false) by stage and reason;
+- the cases above 20 s with their largest top-level phase;
+- the list of the cases that are not clean, with their reasons.
+
+Stage 2 (all 4476 models up to 1M triangles) is in [docs/perf/SAFE_ROUNDING_THINGI10K.md](../../docs/perf/SAFE_ROUNDING_THINGI10K.md).
 `--rounding N@OFFSET` (the same in the input) takes N models from position OFFSET of that order: the shards `1500@0`,
 `1500@1500`, `1500@3000` are the whole sample without overlap. The run prints every rounding row into the job log as one line
 `row| <json>`, and `summary` reads such lines from saved job logs (`gh api repos/<owner>/<repo>/actions/jobs/<id>/logs > shard.log`), so
