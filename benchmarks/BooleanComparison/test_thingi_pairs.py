@@ -387,5 +387,44 @@ class PairOracleTests(unittest.TestCase):
         r = results(lambda l: l)    # the intact results are clean again
         self.assertEqual(analyze.outcome(r), "clean")
 
+
+@unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
+class DefectClustersTests(unittest.TestCase):
+    """the tool command defect-clusters (DefectClusters.cs): the defects the rounding leaves at its budget, as clusters"""
+
+    def run_tool(self, *args):
+        return subprocess.run(["dotnet", DLL, "defect-clusters"] + list(args), capture_output=True, text=True, timeout=120)
+
+    def test_the_fans_stopped_at_a_small_budget_leave_clusters_that_the_histogram_counts(self):
+        # (#1630 at 60 slices, a budget of 2000 pair tests: the rounding stops with degenerate triangles of the cap fans left)
+        p = self.run_tool("fans:60", "union", "2000")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        r = json.loads(p.stdout.strip().splitlines()[-1])
+        self.assertEqual((r["kind"], r["verdict"], r["op"], r["budget"], r["stopped"]), ("clusters", "measured", "union", 2000, "pair tests"))
+        self.assertGreater(r["remaining_degenerate"], 0)
+        # (every defect triangle is in one cluster, every cluster in one bin; the result's own check agrees with the rounding's count)
+        self.assertEqual(sum(b["clusters"] for b in r["bins"]), r["clusters"])
+        self.assertEqual(sum(b["triangles"] for b in r["bins"]), r["defect_triangles"])
+        self.assertEqual(r["intersecting_pairs"], 0)            # (the fans leave degenerate triangles only)
+        self.assertEqual(r["defect_triangles"], r["degenerate_triangles"])
+        self.assertEqual(r["degenerate_triangles"], r["remaining_degenerate"])
+        # (the four cap fans, two per cylinder, each one cluster of about 55 vertices, and one small cluster: the rounding is deterministic)
+        self.assertEqual(r["clusters"], 5)
+        self.assertEqual([(b["max_vertices"], b["clusters"]) for b in r["bins"] if b["clusters"]], [(10, 1), (100, 4)])
+        self.assertEqual(r["cluster_vertices_max"], 56)
+        self.assertEqual(len(r["bins"]), 9)
+
+    def test_without_a_stop_there_are_no_clusters(self):
+        p = self.run_tool("fans:60", "union")
+        r = json.loads(p.stdout.strip().splitlines()[-1])
+        self.assertEqual((r["verdict"], r["stopped"], r["clusters"], r["defect_triangles"]), ("measured", "no", 0, 0))
+
+    def test_usage_errors(self):
+        self.assertEqual(self.run_tool("fans:60").returncode, 1)
+        self.assertEqual(self.run_tool("fans:60", "xor").returncode, 1)
+        self.assertEqual(self.run_tool("cube:3", "union").returncode, 1)
+        p = self.run_tool("rotated:/nonexistent/x.stl", "union")
+        self.assertEqual(json.loads(p.stdout.strip().splitlines()[-1])["verdict"], "error")
+
 if __name__ == "__main__":
     unittest.main()

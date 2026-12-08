@@ -1694,6 +1694,16 @@ whole repair and of all its phases and sub-phases (`ms_<phase>`, dots as undersc
 - the list of the cases that are not clean, with their reasons.
 
 Stage 2 (all 4476 models up to 1M triangles) is in [docs/perf/SAFE_ROUNDING_THINGI10K.md](../../docs/perf/SAFE_ROUNDING_THINGI10K.md).
+
+**The defects left at the rounding's budget, as clusters** (the lever comparison of #1630 and #1047). `BooleanComparison defect-clusters fans:<slices>|rotated:<mesh> union|intersection|difference [budget]` (`DefectClusters.cs`) runs one boolean and writes one JSON row:
+- the rounding's stop, evaluations and pair tests (counted and exact);
+- the defects left;
+- the defect triangles of the result (intersecting pairs, and triangles below `DegenerateArea` of the squared diagonal) grouped into clusters, joined by an intersection or a common vertex;
+- the histogram of the clusters' vertex counts.
+
+`fans:<n>` is the capped cylinder with its 2-ulp shift. `rotated:<mesh>` is the mesh with its rotated, shifted copy, as `export` makes it.
+
+The Thingi10K runs take no count of their own. `--only-case clusters-<id>-<op>[-<budget>]` of `certify_thingi.py plan` (the workflow input `only_case`) plans such a case by its name, eg `clusters-42327-union`. The run writes its row into the job log (`row| `), and `summary` prints the cluster table.
 `--rounding N@OFFSET` (the same in the input) takes N models from position OFFSET of that order: the shards `1500@0`,
 `1500@1500`, `1500@3000` are the whole sample without overlap. The run prints every rounding row into the job log as one line
 `row| <json>`, and `summary` reads such lines from saved job logs (`gh api repos/<owner>/<repo>/actions/jobs/<id>/logs > shard.log`), so
