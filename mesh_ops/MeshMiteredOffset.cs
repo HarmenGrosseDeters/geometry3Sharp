@@ -44,15 +44,16 @@ namespace gs
     /// as n^3 (#1806); <see cref="MaxPieces"/> refuses such inputs early with <see cref="OffsetStatus.BudgetExceeded"/>.
     /// Exception: an Inward inset of a convex solid is computed directly, in linear time, as the intersection of its face
     /// planes moved inward by Distance (see "The convex Inward inset" in the source for the proof and the tolerance): a needle cone of 32 slices
-    /// takes milliseconds instead of 50 s. The result is the same solid with another triangulation (one face per plane, a fan of triangles); a
-    /// non-convex needle stays n^3 (#1806, known general fix: exact intermediate results in the arrangement).
+    /// takes milliseconds instead of 50 s. The result is the same solid with another triangulation (one face per plane, a fan of triangles).
+    /// Non-convex solids with sharp locally convex needle protrusions (#1806 Option C) replace each high-overlap convex cap above a safe
+    /// separating cut plane with one closed hollow shell, reducing arrangement pieces from O(n^3) to O(n) while failing closed to standard prisms.
     /// Coplanar cleanup (#2080): when <see cref="SimplifyFlatRegions"/> is true (default), redundant vertices inside flat offset faces and along
     /// straight creases between two flat faces are removed after the exact boolean under a deterministic linear work budget, keeping boundary edges,
     /// non-manifold edges, and exact touching-contact vertices/edges locked and rolling back to the unsimplified mesh if any post-check fails.
     /// Usage: set the fields, call <see cref="Compute"/>, and read <see cref="Result"/> and <see cref="Status"/>.
     /// <see cref="Compute"/> can be called repeatedly on the same instance after changing parameters.
     /// </summary>
-    public class MeshMiteredOffset
+    public partial class MeshMiteredOffset
     {
         /// <summary> Offset direction / shell mode. </summary>
         public enum OffsetModes
@@ -293,6 +294,9 @@ namespace gs
             OutwardDirectPreCheckExit = false;
             NonPositivePolyhedronFallback = false;
             ConvexInsetFellBack = false;
+            InwardCapCount = 0;
+            InwardCapFallbackCount = 0;
+            InwardCapLastFallbackReason = "";
             SimplifyWorkCount = 0;
             SimplifyVerticesRemoved = 0;
             SimplifyReverted = false;
@@ -693,6 +697,29 @@ namespace gs
             int polyCount = 0;
             bool nonPositivePolyhedron = false;
 
+            // #1806 Option C: on non-convex solids with sharp locally convex needle tips in Inward mode,
+            // replace overlapping upper prisms of each qualifying cap K with one closed hollow shell A_K \ B_K.
+            InwardCapReplacement[] inwardTriCap = null;
+            if (Mode == OffsetModes.Inward && InwardCapsEnabled) {
+                inwardTriCap = try_build_inward_caps(workVerts, tris, faceValid, faceNormal, patchId,
+                    edgeKeys, edgeInc, vertTris, workMesh, dWork, out List<InwardCapReplacement> inwardCaps);
+                if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
+                if (inwardCaps != null && inwardCaps.Count > 0) {
+                    InwardCapCount = inwardCaps.Count;
+                    for (int ci = 0; ci < inwardCaps.Count; ++ci) {
+                        DMesh3 sh = inwardCaps[ci].Shell;
+                        var vmap = new Dictionary<int, int>(sh.VertexCount);
+                        foreach (int vid in sh.VertexIndices())
+                            vmap[vid] = combined.AppendVertex(sh.GetVertex(vid));
+                        foreach (int tid in sh.TriangleIndices()) {
+                            Index3i ft = sh.GetTriangle(tid);
+                            combined.AppendTriangle(vmap[ft.a], vmap[ft.b], vmap[ft.c]);
+                        }
+                        polyCount++;
+                    }
+                }
+            }
+
             // 1. Per-triangle offset prisms with canonical per-edge diagonals so shared walls cancel exactly.
             for (int t = 0; t < nt; ++t) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
@@ -708,11 +735,43 @@ namespace gs
                     polyCount++;
                 }
                 if (doNeg) {
-                    if (!append_prism(combined, a - off, b - off, c - off, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
-                        fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
-                        return false;
+                    InwardCapReplacement cap = inwardTriCap != null ? inwardTriCap[t] : null;
+                    if (cap != null) {
+                        Vector3d a0 = a - off, b0 = b - off, c0 = c - off;
+                        double ha0 = cap.Axis.Dot(a0), hb0 = cap.Axis.Dot(b0), hc0 = cap.Axis.Dot(c0);
+                        double ha1 = cap.Axis.Dot(a), hb1 = cap.Axis.Dot(b), hc1 = cap.Axis.Dot(c);
+                        double minH = Math.Min(Math.Min(ha0, hb0), Math.Min(hc0, Math.Min(ha1, Math.Min(hb1, hc1))));
+                        double maxH = Math.Max(Math.Max(ha0, hb0), Math.Max(hc0, Math.Max(ha1, Math.Max(hb1, hc1))));
+                        double cPrism = cap.PrismCutHeight;
+                        if (minH >= cPrism - 1e-11 * dWork) {
+                            // Strictly above cap cut plane: fully covered by cap.Shell.
+                        } else if (maxH <= cPrism + 1e-11 * dWork) {
+                            if (!append_prism(combined, a0, b0, c0, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
+                                fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
+                                return false;
+                            }
+                            polyCount++;
+                        } else {
+                            Vector3d outExt = InwardCapOutwardMarginFactor * off;
+                            int clipStatus = append_clipped_prism(combined, a0, b0, c0, a + outExt, b + outExt, c + outExt, cap.Axis, cPrism, dWork, ref nonPositivePolyhedron);
+                            if (clipStatus > 0) {
+                                polyCount++;
+                            } else if (clipStatus < 0) {
+                                // Numerical clip failure: emit unclipped prism safely rather than opening a hole.
+                                if (!append_prism(combined, a0, b0, c0, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
+                                    fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
+                                    return false;
+                                }
+                                polyCount++;
+                            }
+                        }
+                    } else {
+                        if (!append_prism(combined, a - off, b - off, c - off, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
+                            fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
+                            return false;
+                        }
+                        polyCount++;
                     }
-                    polyCount++;
                 }
             }
 
@@ -757,6 +816,11 @@ namespace gs
                         record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null);
                     }
                 } else if (orient > 0 && doNeg) {
+                    if (inwardTriCap != null && inwardTriCap[e0.tri] != null && inwardTriCap[e0.tri] == inwardTriCap[e1.tri]) {
+                        InwardCapReplacement cap = inwardTriCap[e0.tri];
+                        if (cap.Axis.Dot(pa) >= cap.PrismCutHeight && cap.Axis.Dot(pb) >= cap.PrismCutHeight)
+                            continue; // Interior sub-tau crease strictly above PrismCutHeight (fully absorbed by cap shell).
+                    }
                     if (emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
                         dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
                         polyCount++;
