@@ -62,16 +62,18 @@ namespace geometry3Sharp.Tests
         // far below MinFeatureSize (2.3e-6 m). One failed the slope, one the support (by 2.84 m), δ was raised, and every
         // attempt failed again (SlopeViolation after 3). At UTM the triple points round to one position: no needles.
         // The band merge makes them one vertex near the origin too (its diagnostics: TerrainSlopeBandMergeTests)
-        // (the origin design is the shared reference, built once for the class: its Compute() is asserted there; this test builds the UTM one, #1928)
+        // (smaller wavy 16-gon of r 50 m, amp 10 m, sp 24 m: still triggers band merges near the origin and kills disabling band merge, while ~2.5x cheaper than n = 48, #1928)
         [Fact]
         public void WavyToeNearTheOrigin_SucceedsAsAtUtm()
         {
-            var origin = reference.Value;
+            var origin = WavyOnWaves(new Vector3d(0, 0, -340), n: 16, r: 50, h: 60, amp: 10, sp: 24);
+            Assert.True(origin.Compute(), origin.Status + " " + origin.Message);
             Assert.Equal(1, origin.Attempts);
+            Assert.True(origin.BandMerges > 0, "expected band merges near the origin");
             TerrainSlopeCatchLineTests.AssertCatchLines(origin, false);
             TerrainSlopeCatchLineTests.AssertComposite(origin);
 
-            var utm = WavyOnWaves(new Vector3d(327000.25, 5642000.5, -340));
+            var utm = WavyOnWaves(new Vector3d(327000.25, 5642000.5, -340), n: 16, r: 50, h: 60, amp: 10, sp: 24);
             Assert.True(utm.Compute(), utm.Status + " " + utm.Message);
             Assert.Equal(1, utm.Attempts);
             TerrainSlopeCatchLineTests.AssertCatchLines(utm, false);

@@ -72,6 +72,8 @@ namespace g3
         {
             ToMeshV = new int[Mesh.MaxVertexID];
             ToIndex = new int[Mesh.MaxVertexID];
+            for (int k = 0; k < ToIndex.Length; ++k)
+                ToIndex[k] = -1;
             N = 0;
             foreach (int vid in Mesh.VertexIndices()) {
                 ToMeshV[N] = vid;
@@ -158,6 +160,8 @@ namespace g3
             foreach ( var constraint in SoftConstraints ) {
                 int vid = constraint.Key;
                 int i = ToIndex[vid];
+                if (i < 0)
+                    continue;
                 double w = constraint.Value.Weight;
 
                 if (UseSoftConstraintNormalEquations)
@@ -243,7 +247,8 @@ namespace g3
                 foreach (var constraint in SoftConstraints) {
                     if (constraint.Value.PostFix) {
                         int vid = constraint.Key;
-                        Result[vid] = constraint.Value.Position;
+                        if (ToIndex[vid] >= 0)
+                            Result[vid] = constraint.Value.Position;
                     }
                 }
             }
@@ -294,7 +299,8 @@ namespace g3
                 foreach (var constraint in SoftConstraints) {
                     if (constraint.Value.PostFix) {
                         int vid = constraint.Key;
-                        Result[vid] = constraint.Value.Position;
+                        if (ToIndex[vid] >= 0)
+                            Result[vid] = constraint.Value.Position;
                     }
                 }
             }

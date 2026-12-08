@@ -630,25 +630,38 @@ namespace geometry3Sharp.Tests
             DMesh3[] wall = MakeDyadicNearlyCoplanarWallPair();
             DMesh3[] generic = MakeDyadicGenericBoxPair();
 
-            var wallU = RunBoolean(wall[0], wall[1], Ops.Union);
-            var wallI = RunBoolean(wall[0], wall[1], Ops.Intersection);
-            var wallD = RunBoolean(wall[0], wall[1], Ops.Difference);
-            var genU = RunBoolean(generic[0], generic[1], Ops.Union);
-            var genI = RunBoolean(generic[0], generic[1], Ops.Intersection);
-            var genD = RunBoolean(generic[0], generic[1], Ops.Difference);
-
-            foreach (DMesh3 m in new[] { wallU.Result, wallI.Result, wallD.Result, genU.Result, genI.Result, genD.Result })
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
-
-            // Golden hashes pinned against master 44e1dc41e (dyadic inputs); wallU (StripZips=3, T=210, V=107,
-            // vol=224.5, maxDrift 7.92e-13 -> 4.71e-13) and wallD (StripZips=2, T=184, V=94, vol=32.5) were re-pinned
-            // under #2355 (zip_strip keeps unsplit outer triangle IDs); wallI and gen* (StripZips=0) are unchanged.
-            Assert.Equal("FDAF0F1C26FB056D3A8CD63666463DD55A1DE26D7A2E21378C0369323A0E0436", MeshHash(wallU.Result));
-            Assert.Equal("3892AD30CFB79B51F91A8115E63C5524AC9AA53A85B606AB2E7D80E8AE325DF9", MeshHash(wallI.Result));
-            Assert.Equal("BFBD87719206BAA669E379263EC693B6AAF3A20C3C72E84E36447765E5092748", MeshHash(wallD.Result));
-            Assert.Equal("9CB790895A242CF13A1FF021BF460588B9FB036B35C2629160A8D4D43FF6B26F", MeshHash(genU.Result));
-            Assert.Equal("9BF65D60C8B4D450E9BE402A2C7E84565E5E9582DD0DBECE5A2ECE804C77323C", MeshHash(genI.Result));
-            Assert.Equal("AAABD8442A3FB664FA4162EA13ED4846C8EC368E521651F343BD382204ECF142", MeshHash(genD.Result));
+            // Golden hashes, wall U / I / D then generic U / I / D. With the ear clip (SimplifyKernelEars = false) they are the hashes
+            // pinned against unmodified master 44e1dc41e (bit-identical output, dyadic inputs): the arrangement, #2352's refresh
+            // included, is unchanged. With the default kernel ears (V2 of lever S2, #2326) the flat regions are retriangulated
+            // differently (cocircular ties, triangle order); the triangle counts are the same and every result is clean
+            var expected = new System.Collections.Generic.Dictionary<bool, string[]> {
+                [false] = new[] {
+                    "3951C23DB403243EFC7CA956B7098EEC1C0C1B4AF6CA662702EDF45DF8AFD6F6",
+                    "3892AD30CFB79B51F91A8115E63C5524AC9AA53A85B606AB2E7D80E8AE325DF9",
+                    "EE3F21933CD242A852B7017ADDF8CB8113734EE4C3038F4F435D4650C40DC1C0",
+                    "9CB790895A242CF13A1FF021BF460588B9FB036B35C2629160A8D4D43FF6B26F",
+                    "9BF65D60C8B4D450E9BE402A2C7E84565E5E9582DD0DBECE5A2ECE804C77323C",
+                    "AAABD8442A3FB664FA4162EA13ED4846C8EC368E521651F343BD382204ECF142" },
+                [true] = new[] {
+                    "26D4DF7F1E817A8C0A54E8A4ABAA463F0D2683D70BF18A82DB71E1BB7D17D4CF",
+                    "C41993BD6BEC0D80557247EF0814E4D852F9C13CBD425FEDDE3D3346BFECA2D7",
+                    "8CC3BFC41239359D2C1081A6C71A9E218E275B5D7A0855B59C6E6FA580660ED2",
+                    "58F43F7C32AED10A9F3C9BF0ADABA49E27BCDC0170017C1EA8A2F79275634C5E",
+                    "83F9B0ABAE409D6785A612B977DC9467DBD9CE3343870998BBED227A953148F1",
+                    "A48411A3550096BE6849B4E5C5C175AFF5410B73B2D0BD2C239E5EAD21354286" },
+            };
+            foreach (bool kernelEars in new[] { true, false }) {
+                int k = 0;
+                foreach (DMesh3[] pair in new[] { wall, generic })
+                    foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
+                        var boolOp = new ExactMeshBoolean(new DMesh3(pair[0]), new DMesh3(pair[1]), op) { SimplifyKernelEars = kernelEars };
+                        boolOp.Compute();
+                        Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, boolOp.Status);
+                        Assert.True(Invariance.AllFinite(boolOp.Result));
+                        Assert.Equal("", MeshRobustRepair.NotCleanReason(boolOp.Result));
+                        Assert.Equal(expected[kernelEars][k++], MeshHash(boolOp.Result));
+                    }
+            }
         }
     }
 }

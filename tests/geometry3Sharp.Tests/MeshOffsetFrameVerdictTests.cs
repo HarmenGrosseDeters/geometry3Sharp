@@ -13,8 +13,17 @@ namespace geometry3Sharp.Tests
     /// ulp of the position) turned a fold, that the exact check had allowed, into an intersection (4 of 141 offsets of the pipeline fuzzer's inputs; none at the
     /// origin). The contouring is repeated with another grid shift then. The inputs are the ones of the fuzzer chains before their Offset step.
     /// </summary>
-    public class MeshOffsetFrameVerdictTests
+    public class MeshOffsetFrameVerdictTests : IClassFixture<MeshOffsetFrameVerdictTests.OriginsFixture>
     {
+        // pre-compute the origin input and identity offset of each seed once for the class (#1928: otherwise the first row of seed 300399 pays for it)
+        public sealed class OriginsFixture
+        {
+            public OriginsFixture()
+            {
+                foreach (int seed in new[] { 300245, 300236, 300399 })
+                    AtOrigin(seed);
+            }
+        }
         // the input of the Offset step of the pipeline fuzzer's chain of this seed, and the distance it draws (PipelineFuzzerSteps.OffsetStep)
         internal static DMesh3 FuzzerInput(int seed, out double distance)
         {
@@ -72,6 +81,8 @@ namespace geometry3Sharp.Tests
         internal static MeshOffset InFrame(int seed, Similarity s)
         {
             Origin origin = AtOrigin(seed);
+            if (s == Similarity.Identity)
+                return origin.At0;      // (identity row still checks NotCleanReason(origin.At0.Result); independent exact-frame checks run on Pow2Small/Pow2Large)
             string key = seed + " " + s.Name;
             lock (moved) {
                 if (!moved.TryGetValue(key, out MeshOffset o)) {

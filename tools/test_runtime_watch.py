@@ -217,9 +217,11 @@ class WorkflowFile(unittest.TestCase):
             self.text = f.read()
         self.lines = [l for l in self.text.splitlines() if not l.lstrip().startswith("#")]
 
-    def test_daily_schedule_and_dispatch(self):
+    def test_weekly_schedule_and_dispatch(self):
+        # (owner 2026-12-08, CI audit: weekly, Mondays, at the hour of the daily run it replaced)
         code = "\n".join(self.lines)
-        self.assertIn("- cron: '17 1 * * *'", code)
+        self.assertIn("- cron: '17 1 * * 1'", code)
+        self.assertNotIn("- cron: '17 1 * * *'", code)
         self.assertIn("workflow_dispatch:", code)
 
     def test_running_run_is_not_cancelled(self):

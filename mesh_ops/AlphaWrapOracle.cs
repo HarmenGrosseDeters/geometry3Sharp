@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using g3;
 
 namespace gs
@@ -34,11 +35,22 @@ namespace gs
             public int Start, Count;
         }
         Node[] nd;
+        int[] parent;
+        double[] nodeTilt, nodeInvSin;
         int[] order;
         int nodes = 0;
+        double treeMaxAbs = 0;
+        double treeMaxTilt = 0, treeMaxInvSin = 0;
 
         /// <summary> (tests) the tetrahedron query skips nodes that a face plane of the tetrahedron separates from it </summary>
         internal bool FacePruning = true;
+
+        /// <summary> (tests) force the #1730 ExactInterval / full-range fallback path on every query </summary>
+        internal bool ForceExactPathForTests = false;
+
+        /// <summary> (tests) count fast-path queries, ancestor exact checks, and full #1730 fallbacks </summary>
+        internal bool CountStatsForTests = false;
+        internal long FastEntryCalls, FastEntryAncestorChecks, FastEntryFallbacks, FastTetCalls, FastTetFallbacks;
 
         public readonly AxisAlignedBox3d Bounds;
         public int PrimitiveCount { get { return kind.Length; } }
@@ -60,21 +72,163 @@ namespace gs
             pn = new Vector3d[n];
             primBox = new AxisAlignedBox3d[n];
             Bounds = AxisAlignedBox3d.Empty;
+            double[] primTilt = new double[n];
+            double[] primInvSin = new double[n];
             for (int k = 0; k < n; ++k) {
                 AxisAlignedBox3d b = new AxisAlignedBox3d(pa[k]);
                 b.Contain(pb[k]); b.Contain(pc[k]);
                 primBox[k] = b;
                 Bounds.Contain(b);
-                if (kind[k] == 2)
-                    pn[k] = Unit(SafeCross(pb[k] - pa[k], pc[k] - pa[k]));
+                if (kind[k] == 2) {
+                    Vector3d e1 = pb[k] - pa[k], e2 = pc[k] - pa[k], e3 = pc[k] - pb[k];
+                    pn[k] = Unit(SafeCross(e1, e2));
+                    double tilt = Math.Max(Math.Abs(e1.Dot(pn[k])), Math.Abs(e2.Dot(pn[k])));
+                    double em = Math.Max(e1.MaxAbs, Math.Max(e2.MaxAbs, e3.MaxAbs));
+                    if (em > 0 && !double.IsInfinity(em)) {
+                        if (em < SafeScaleLo || em > SafeScaleHi) {
+                            pow2_normalize(em, out double s1, out double s2);
+                            e1 = (e1 * s1) * s2; e2 = (e2 * s1) * s2; e3 = (e3 * s1) * s2;
+                        }
+                        double lmax = Math.Max(e1.LengthSquared, Math.Max(e2.LengthSquared, e3.LengthSquared));
+                        double area2 = e1.Cross(e2).Length;
+                        double invSin = area2 > 0 ? lmax / area2 : 0;
+                        primTilt[k] = tilt;
+                        primInvSin[k] = invSin;
+                        if (tilt > treeMaxTilt) treeMaxTilt = tilt;
+                        if (invSin > treeMaxInvSin) treeMaxInvSin = invSin;
+                    }
+                }
                 if (kind[k] == 0) Points++; else if (kind[k] == 1) Segments++; else Triangles++;
             }
-            if (n > 0)
-                build();
+            if (n > 0) {
+                build(primTilt, primInvSin);
+                treeMaxAbs = Math.Max(nd[0].Min.MaxAbs, nd[0].Max.MaxAbs);
+            }
         }
 
         const double SafeScaleLo = 6.2230152778611417e-61;  // 2^-200
         const double SafeScaleHi = 1.6069380442589903e60;   // 2^200
+
+        // Normal-range envelope and band margins for the fast BVH filter (no ExactInterval.Down/Up per node).
+        // Contract: bit-identical to the #1730 ExactInterval path on every query.
+        //   - For coordinates and r <= qMax in [FastScaleLo, FastScaleHi], r == 0 or r >= FastScaleLo, and every
+        //     nonzero |d_k| in [FastScaleLo, FastScaleHi]: reciprocals 1/d_k stay in [2^-200, 2^200], clip products
+        //     stay below 4 * 2^400, (512 * eps * qMax) * (qMax / r) stays in [2^-243, 2^557], and m2 = margin^2 stays
+        //     in [2^-400, 2^400] (or 0 when margin == 0). No intermediate overflows or underflows to subnormals.
+        //   - Outer slacks: BoxSlackFactor = 32 * eps (worst-case exact-outward 12.04 eps + fast-adverse 4.52 eps
+        //     = 16.56 eps on t in [0, 1]) and SlabSlackFactor = 256 * eps (> 138.5 eps) ensure fast pruning strictly
+        //     encloses #1730's pruning. Adding discBand = min(32 sqrt(eps) qMax, 512 eps qMax^2 / r) + 32 eps qMax
+        //     covers sphere_entry / cylinder_entry discriminant cancellation overshoot (<= 1024 eps qMax^2 in squared
+        //     distance). For kind == 2 triangles, slab_entry projects onto (pa, pn) and tests in_triangle, which can
+        //     overshoot the 3D triangle by at most tilt = max(|(pb-pa).pn|, |(pc-pa).pn|) plus in_triangle rounding
+        //     amplified by 1/sin(theta_min/2) <= 2 * lmax / |e1 x e2| = 2 * invSin (up to ~55 eps * invSin * qMax).
+        //     Adding 2 * tilt + 256 * eps * invSin * qMax (globally when treeMaxInvSin <= 1e7, or per-node when an
+        //     extreme sliver has invSin > 1e7) guarantees every primitive hit t <= 1 lies inside every ancestor's fast
+        //     box and slab at t: hence bestFast <= bestExact unconditionally (misses are exact with zero fallback).
+        //   - Inner band test: on a FirstEntry hit (best <= 1), win_path_certain walks the winning leaf's ancestors up
+        //     to the root checking box_entry_inner (RInner = r - BoxInnerSlackFactor * qMax, 16 * eps > 4.52 eps worst
+        //     case) and the unpadded slab [DMin - r, DMax + r] at tmax = best; passing proves #1730 reaches the same
+        //     leaf (or finds an earlier hit), so bestExact <= bestFast, hence bestFast == bestExact bit for bit. When
+        //     Stage 1 rejects (e.g., perpendicular hits on flat axis-aligned faces where z(best) == mx + r), Stage 2
+        //     (win_path_exact_reachable) runs #1730's exact box_entry and slab check on those ~depth ancestors only,
+        //     falling back to full #1730 entry_rec only when #1730 genuinely prunes an ancestor of winNode.
+        //   - On TetrahedronTouches, box_box_apart_fast and face_separates_fast (when FastGap2Ok) are bit-identical to
+        //     #1730; only a hit whose root-to-leaf path crossed the slab band [DMax + margin, DMax + slabMargin] (or
+        //     symmetric min side) falls back to untouched #1730 tet_rec.
+        const double FastScaleLo = SafeScaleLo;
+        const double FastScaleHi = SafeScaleHi;
+        const double BoxSlackFactor = 32 * MathUtil.Epsilon;
+        const double BoxInnerSlackFactor = 16 * MathUtil.Epsilon;
+        const double SlabSlackFactor = 256 * MathUtil.Epsilon;
+        const double DiscBandSqHalfFactor = 512 * MathUtil.Epsilon;
+        static readonly double DiscBandSqrtFactor = Math.Sqrt(1024.0 * MathUtil.Epsilon);
+        const double DiscLinearSlackFactor = 32 * MathUtil.Epsilon;
+        const double SlabInvSinFactor = 256 * MathUtil.Epsilon;
+        const double SliverInvSinThreshold = 1e7;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static double compute_disc_band(double qMax, double r)
+        {
+            double band = DiscBandSqrtFactor * qMax;
+            if (r > 0) {
+                double lin = (DiscBandSqHalfFactor * qMax) * (qMax / r);
+                if (lin < band) band = lin;
+            }
+            return band + DiscLinearSlackFactor * qMax;
+        }
+
+        static bool fast_dir(double d)
+        {
+            if (d == 0) return true;
+            double ad = Math.Abs(d);
+            return ad >= FastScaleLo && ad <= FastScaleHi;
+        }
+
+        bool can_use_fast_entry(Vector3d a, Vector3d b, Vector3d d, double r, out double qMax)
+        {
+            qMax = Math.Max(treeMaxAbs, Math.Max(Math.Max(a.MaxAbs, b.MaxAbs), r));
+            return !ForceExactPathForTests
+                && (r == 0 || r >= FastScaleLo)
+                && qMax >= FastScaleLo && qMax <= FastScaleHi
+                && fast_dir(d.x) && fast_dir(d.y) && fast_dir(d.z);
+        }
+
+        bool can_use_fast_tet(double tetMaxAbs, double margin, out double qMax)
+        {
+            qMax = Math.Max(treeMaxAbs, Math.Max(tetMaxAbs, margin));
+            return !ForceExactPathForTests
+                && (margin == 0 || margin >= FastScaleLo)
+                && qMax >= FastScaleLo && qMax <= FastScaleHi;
+        }
+
+        internal bool UsesFastFirstEntry(Vector3d a, Vector3d b, double r)
+        {
+            if (kind.Length == 0) return false;
+            return can_use_fast_entry(a, b, b - a, r, out _);
+        }
+
+        internal bool UsesFastTetrahedron(Vector3d a, Vector3d b, Vector3d c, Vector3d d, double margin)
+        {
+            if (kind.Length == 0) return false;
+            double tetMax = Math.Max(Math.Max(a.MaxAbs, b.MaxAbs), Math.Max(c.MaxAbs, d.MaxAbs));
+            return can_use_fast_tet(tetMax, margin, out _);
+        }
+
+        internal static bool ClipFastForTests(double mn, double mx, double r, double qMax, double o, double dir, ref double t0, ref double t1)
+        {
+            double rFast = r + BoxSlackFactor * qMax;
+            return clip_fast(mn - rFast, mx + rFast, o, dir, 1.0 / dir, ref t0, ref t1);
+        }
+
+        internal static bool ClipInnerForTests(double mn, double mx, double r, double qMax, double o, double dir, ref double t0, ref double t1)
+        {
+            double rInner = r - BoxInnerSlackFactor * qMax;
+            double mnIn = mn - rInner, mxIn = mx + rInner;
+            if (mnIn > mxIn) return false;
+            return clip_fast(mnIn, mxIn, o, dir, 1.0 / dir, ref t0, ref t1);
+        }
+
+        internal static double DiscBandForTests(double qMax, double r)
+        {
+            return compute_disc_band(qMax, r);
+        }
+
+        internal static bool ClipExactForTests(double mn, double mx, double r, double o, double dir, ref double t0, ref double t1)
+        {
+            double inv = 1.0 / dir;
+            return clip(ExactInterval.Down(mn - r), ExactInterval.Up(mx + r), o, dir, ExactInterval.Down(inv), ExactInterval.Up(inv), ref t0, ref t1);
+        }
+
+        internal static void SlabBoundsForTests(double dMin, double dMax, double r, double nodeMax, double queryMax, double qMax,
+            out double fastLo, out double fastHi, out double exactLo, out double exactHi)
+        {
+            double slabMargin = r + SlabSlackFactor * qMax;
+            fastLo = dMin - slabMargin;
+            fastHi = dMax + slabMargin;
+            double exactSlack = 64 * MathUtil.Epsilon * (nodeMax + queryMax);
+            exactLo = ExactInterval.Down(dMin - r - exactSlack);
+            exactHi = ExactInterval.Up(dMax + r + exactSlack);
+        }
 
         // exact power-of-two factor(s) bringing finite m > 0 into [1, 2): (v * s1) * s2 is bit-exact for every finite double
         static void pow2_normalize(double m, out double s1, out double s2)
@@ -153,13 +307,20 @@ namespace gs
         }
 
 
-        void build()
+        void build(double[] primTilt, double[] primInvSin)
         {
             int n = kind.Length;
             order = new int[n];
             for (int k = 0; k < n; ++k) order[k] = k;
             int maxNodes = 2 * (n / LeafSize + 1) + 1;
             nd = new Node[2 * maxNodes];
+            parent = new int[2 * maxNodes];
+            parent[0] = -1;
+            bool perNodeSliver = treeMaxInvSin > SliverInvSinThreshold;
+            if (perNodeSliver) {
+                nodeTilt = new double[2 * maxNodes];
+                nodeInvSin = new double[2 * maxNodes];
+            }
             Vector3d[] centers = new Vector3d[n];
             for (int k = 0; k < n; ++k) centers[k] = primBox[k].Center;
             nodes = 1;
@@ -169,11 +330,21 @@ namespace gs
             while (stack.Count > 0) {
                 var (node, start, count) = stack.Pop();
                 AxisAlignedBox3d box = AxisAlignedBox3d.Empty, cbox = AxisAlignedBox3d.Empty;
+                double maxTilt = 0, maxInvSin = 0;
                 for (int k = start; k < start + count; ++k) {
-                    box.Contain(primBox[order[k]]);
-                    cbox.Contain(centers[order[k]]);
+                    int idx = order[k];
+                    box.Contain(primBox[idx]);
+                    cbox.Contain(centers[idx]);
+                    if (perNodeSliver) {
+                        if (primTilt[idx] > maxTilt) maxTilt = primTilt[idx];
+                        if (primInvSin[idx] > maxInvSin) maxInvSin = primInvSin[idx];
+                    }
                 }
                 nd[node].Min = box.Min; nd[node].Max = box.Max;
+                if (perNodeSliver) {
+                    nodeTilt[node] = maxTilt;
+                    nodeInvSin[node] = maxInvSin;
+                }
                 set_slab(node, start, count, box);
                 if (count <= LeafSize) {
                     nd[node].Start = start; nd[node].Count = count;
@@ -187,6 +358,8 @@ namespace gs
                 int child = nodes;
                 nodes += 2;
                 nd[node].Start = child; nd[node].Count = 0;
+                parent[child] = node;
+                parent[child + 1] = node;
                 stack.Push((child, start, half));
                 stack.Push((child + 1, start + half, count - half));
             }
@@ -455,7 +628,22 @@ namespace gs
             AxisAlignedBox3d box = new AxisAlignedBox3d(a);
             box.Contain(b); box.Contain(c); box.Contain(d);
             Tet t = new Tet(a, b, c, d, margin);
-            bool touches = tet_rec(0, ref t, box, margin);
+            bool touches;
+            if (can_use_fast_tet(t.MaxAbs, margin, out double qMax)) {
+                if (CountStatsForTests) System.Threading.Interlocked.Increment(ref FastTetCalls);
+                double m2 = margin * margin;
+                double slabMargin = margin + SlabSlackFactor * qMax;
+                bool hitSlabBand = false;
+                touches = tet_rec_fast(0, ref t, ref box, margin, m2, slabMargin, t.FastGap2Ok, false, ref hitSlabBand);
+                if (touches && hitSlabBand) {
+                    if (CountStatsForTests) System.Threading.Interlocked.Increment(ref FastTetFallbacks);
+                    t.Hint = -1;
+                    t.Tests = 0;
+                    touches = tet_rec(0, ref t, box, margin);
+                }
+            } else {
+                touches = tet_rec(0, ref t, box, margin);
+            }
             primitiveTests = t.Tests;
             return touches;
         }
@@ -468,6 +656,7 @@ namespace gs
             // |N(f)|^2 and margin^2 |N(f)|^2 as separated() computes them, NaN for a zero normal
             public Vector4d TMin, TMax, L2, Gap2;
             public double MaxAbs;
+            public bool FastGap2Ok;
             // the face that separated the last node, -1 for none yet; the primitives tested (tests)
             public int Hint, Tests;
             public Tet(Vector3d a, Vector3d b, Vector3d c, Vector3d d, double margin)
@@ -476,8 +665,11 @@ namespace gs
                 N0 = SafeCross(c - b, d - b); N1 = SafeCross(d - a, c - a); N2 = SafeCross(b - a, d - a); N3 = SafeCross(c - a, b - a);
                 TMin = TMax = L2 = Gap2 = Vector4d.Zero;
                 MaxAbs = Math.Max(Math.Max(a.MaxAbs, b.MaxAbs), Math.Max(c.MaxAbs, d.MaxAbs));
+                FastGap2Ok = false;
                 Hint = -1; Tests = 0;
                 double m2 = margin * margin;
+                bool m2Ok = m2 >= MinNormal && !double.IsInfinity(m2);
+                bool allGap2Ok = m2Ok;
                 for (int f = 0; f < 4; ++f) {
                     Vector3d axis = N(f);
                     double l2 = axis.LengthSquared;
@@ -490,8 +682,12 @@ namespace gs
                     TMin[f] = Math.Min(Math.Min(t0, t1), Math.Min(t2, t3));
                     TMax[f] = Math.Max(Math.Max(t0, t1), Math.Max(t2, t3));
                     L2[f] = l2;
-                    Gap2[f] = (l2 >= 4 * MinNormal && !double.IsInfinity(l2) && m2 >= MinNormal && !double.IsInfinity(m2)) ? m2 * l2 : double.NaN;
+                    double g2 = (l2 >= 4 * MinNormal && !double.IsInfinity(l2) && m2Ok) ? m2 * l2 : double.NaN;
+                    Gap2[f] = g2;
+                    if (!(g2 >= MinNormal && !double.IsInfinity(g2)))
+                        allGap2Ok = false;
                 }
+                FastGap2Ok = allGap2Ok;
             }
             public Vector3d V(int i) { return i == 0 ? V0 : (i == 1 ? V1 : (i == 2 ? V2 : V3)); }
             public Vector3d N(int i) { return i == 0 ? N0 : (i == 1 ? N1 : (i == 2 ? N2 : N3)); }
@@ -602,6 +798,69 @@ namespace gs
             return dmax * Math.Sqrt(sx * sx + sy * sy + sz * sz) > margin;
         }
 
+        // Normal-range fast filter for tet_rec: m2 = margin^2 is normal finite (or margin == 0), slabMargin = margin + 256 eps qMax
+        // strictly encloses #1730's ExactInterval.Up/Down slab bound, and when fastFace holds every Gap2[f] is normal finite so
+        // face_separates_fast matches face_separates bit for bit. slabBand tracks whether an ancestor on the current root-to-leaf
+        // path fell in the slab band (between margin and slabMargin); only a hit with slabBand set falls back to #1730.
+        bool tet_rec_fast(int node, ref Tet t, ref AxisAlignedBox3d box, double margin, double m2, double slabMargin, bool fastFace,
+            bool slabBand, ref bool hitSlabBand)
+        {
+            if (box_box_apart_fast(nd[node].Min, nd[node].Max, ref box, margin, m2))
+                return false;
+            Vector3d sn = nd[node].N;
+            double t0 = sn.Dot(t.V0), t1 = sn.Dot(t.V1), t2 = sn.Dot(t.V2), t3 = sn.Dot(t.V3);
+            double minT = Math.Min(Math.Min(t0, t1), Math.Min(t2, t3));
+            double maxT = Math.Max(Math.Max(t0, t1), Math.Max(t2, t3));
+            if (minT > nd[node].DMax + slabMargin || maxT < nd[node].DMin - slabMargin)
+                return false;
+            if (!slabBand && (minT > nd[node].DMax + margin || maxT < nd[node].DMin - margin))
+                slabBand = true;
+            if (FacePruning && t.Hint >= 0
+                && (fastFace ? face_separates_fast(node, ref t, t.Hint) : face_separates(node, ref t, t.Hint, margin)))
+                return false;
+            if (nd[node].Count > 0) {
+                if (FacePruning) {
+                    for (int f = 0; f < 4; ++f)
+                        if (f != t.Hint && (fastFace ? face_separates_fast(node, ref t, f) : face_separates(node, ref t, f, margin))) { t.Hint = f; return false; }
+                }
+                int end = nd[node].Start + nd[node].Count;
+                for (int k = nd[node].Start; k < end; ++k) {
+                    int i = order[k];
+                    AxisAlignedBox3d pb = primBox[i];
+                    if (pb.Min.x - box.Max.x > margin || box.Min.x - pb.Max.x > margin || pb.Min.y - box.Max.y > margin
+                        || box.Min.y - pb.Max.y > margin || pb.Min.z - box.Max.z > margin || box.Min.z - pb.Max.z > margin)
+                        continue;
+                    t.Tests++;
+                    if (tet_primitive_touch(ref t, i, margin)) { hitSlabBand = slabBand; return true; }
+                }
+                return false;
+            }
+            return tet_rec_fast(nd[node].Start, ref t, ref box, margin, m2, slabMargin, fastFace, slabBand, ref hitSlabBand)
+                || tet_rec_fast(nd[node].Start + 1, ref t, ref box, margin, m2, slabMargin, fastFace, slabBand, ref hitSlabBand);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        bool face_separates_fast(int node, ref Tet t, int f)
+        {
+            Vector3d axis = t.N(f), mn = nd[node].Min, mx = nd[node].Max;
+            double u0 = axis.x * mn.x, v0 = axis.x * mx.x, u1 = axis.y * mn.y, v1 = axis.y * mx.y, u2 = axis.z * mn.z, v2 = axis.z * mx.z;
+            double bmin = Math.Min(u0, v0) + Math.Min(u1, v1) + Math.Min(u2, v2);
+            double bmax = Math.Max(u0, v0) + Math.Max(u1, v1) + Math.Max(u2, v2);
+            double gap = Math.Max(bmin - t.TMax[f], t.TMin[f] - bmax);
+            return gap > 0 && gap * gap > t.Gap2[f];
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool box_box_apart_fast(Vector3d mn, Vector3d mx, ref AxisAlignedBox3d b, double margin, double m2)
+        {
+            double dx = Math.Max(0, Math.Max(mn.x - b.Max.x, b.Min.x - mx.x));
+            double dy = Math.Max(0, Math.Max(mn.y - b.Max.y, b.Min.y - mx.y));
+            double dz = Math.Max(0, Math.Max(mn.z - b.Max.z, b.Min.z - mx.z));
+            if (dx > margin || dy > margin || dz > margin)
+                return true;
+            return dx * dx + dy * dy + dz * dz > m2;
+        }
+
         // separating axis test with a gap: the projections onto axis are more than margin * |axis| apart
         static bool separated(ref Tet t, Vector3d axis, Vector3d p0, Vector3d p1, Vector3d p2, double margin)
         {
@@ -658,17 +917,45 @@ namespace gs
 
         /// <summary>
         /// smallest t in [0, 1] with distance(a + t (b - a), input) less or equal r, -1 if none. 0 if a itself is
-        /// that close.
+        /// that close. The normal-range fast path acts as an exact filter over the #1730 ExactInterval path: queries in
+        /// the near-tangent band fall back to #1730, so the return value is bit-identical to #1730 everywhere.
         /// </summary>
         public double FirstEntry(Vector3d a, Vector3d b, double r)
         {
             if (kind.Length == 0)
                 return -1;
+            Vector3d d = b - a;
             double best = 2;
-            Seg sg = new Seg(a, b - a);
-            if (box_entry(0, ref sg, r, 1) < 0)
-                return -1;
-            entry_rec(0, ref sg, r, ref best);
+            if (can_use_fast_entry(a, b, d, r, out double qMax)) {
+                if (CountStatsForTests) System.Threading.Interlocked.Increment(ref FastEntryCalls);
+                double discBand = compute_disc_band(qMax, r);
+                double globalProjBand = nodeTilt == null ? (2.0 * treeMaxTilt + (SlabInvSinFactor * treeMaxInvSin) * qMax) : 0.0;
+                double rFast = r + BoxSlackFactor * qMax + discBand + globalProjBand;
+                double rInner = r - BoxInnerSlackFactor * qMax;
+                double slabMargin = r + SlabSlackFactor * qMax + discBand + globalProjBand;
+                SegFast sg = new SegFast(a, d, r, rFast, rInner, slabMargin, qMax);
+                if (box_entry_fast(0, ref sg, 1) < 0)
+                    return -1;
+                entry_rec_fast(0, ref sg, ref best);
+                if (best > 1)
+                    return -1;
+                if (win_path_certain(sg.WinNode, ref sg, best))
+                    return best;
+                if (CountStatsForTests) System.Threading.Interlocked.Increment(ref FastEntryAncestorChecks);
+                Seg exactSg = new Seg(a, d);
+                if (win_path_exact_reachable(sg.WinNode, ref exactSg, r, best))
+                    return best;
+                if (CountStatsForTests) System.Threading.Interlocked.Increment(ref FastEntryFallbacks);
+                best = 2;
+                if (box_entry(0, ref exactSg, r, 1) < 0)
+                    return -1;
+                entry_rec(0, ref exactSg, r, ref best);
+            } else {
+                Seg sg = new Seg(a, d);
+                if (box_entry(0, ref sg, r, 1) < 0)
+                    return -1;
+                entry_rec(0, ref sg, r, ref best);
+            }
             return best <= 1 ? best : -1;
         }
 
@@ -693,6 +980,136 @@ namespace gs
                 if (t >= 0 && (best < 0 || t < best)) best = t;
             }
             return best;
+        }
+
+        // Normal-range segment with pre-widened outer margins and shrunk inner margin (computed once per query, zero ExactInterval calls per node)
+        struct SegFast
+        {
+            public Vector3d A, D;
+            public double Ix, Iy, Iz, R, RFast, RInner, SlabMargin, QMax;
+            public int WinNode;
+            public SegFast(Vector3d a, Vector3d d, double r, double rFast, double rInner, double slabMargin, double qMax)
+            {
+                A = a; D = d;
+                Ix = 1.0 / d.x; Iy = 1.0 / d.y; Iz = 1.0 / d.z;
+                R = r;
+                RFast = rFast;
+                RInner = rInner;
+                SlabMargin = slabMargin;
+                QMax = qMax;
+                WinNode = -1;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        double node_slab_proj_extra(int node, double qMax)
+        {
+            return nodeTilt != null ? (2.0 * nodeTilt[node] + (SlabInvSinFactor * nodeInvSin[node]) * qMax) : 0.0;
+        }
+
+        void entry_rec_fast(int node, ref SegFast sg, ref double best)
+        {
+            double tmax = Math.Min(best, 1);
+            Vector3d sn = nd[node].N;
+            double s0 = sn.Dot(sg.A), s1 = s0 + tmax * sn.Dot(sg.D);
+            double sm = sg.SlabMargin + node_slab_proj_extra(node, sg.QMax);
+            if (Math.Min(s0, s1) > nd[node].DMax + sm
+                || Math.Max(s0, s1) < nd[node].DMin - sm)
+                return;
+            if (nd[node].Count > 0) {
+                int end = nd[node].Start + nd[node].Count;
+                for (int k = nd[node].Start; k < end; ++k) {
+                    double t = primitive_entry_once(order[k], sg.A, sg.D, sg.R, Math.Min(best, 1));
+                    if (t >= 0 && t < best) { best = t; sg.WinNode = node; }
+                }
+                return;
+            }
+            int c0 = nd[node].Start, c1 = c0 + 1;
+            double t0 = box_entry_fast(c0, ref sg, tmax), t1 = box_entry_fast(c1, ref sg, tmax);
+            if (t1 >= 0 && (t0 < 0 || t1 < t0)) { int tc = c0; c0 = c1; c1 = tc; double tt = t0; t0 = t1; t1 = tt; }
+            if (t0 >= 0 && t0 <= best) entry_rec_fast(c0, ref sg, ref best);
+            if (t1 >= 0 && t1 <= best) entry_rec_fast(c1, ref sg, ref best);
+        }
+
+        // Certify that #1730's exact traversal reaches winNode with tmax >= best: every ancestor u from winNode up to the
+        // root must pass box_entry_inner (shrunk by BoxInnerSlackFactor * qMax) and the unpadded slab [DMin - R, DMax + R]
+        // at tmax = best. Passing proves bestExact <= best; combined with best <= bestExact, fast == #1730 bit for bit.
+        bool win_path_certain(int winNode, ref SegFast sg, double best)
+        {
+            for (int u = winNode; u >= 0; u = parent[u]) {
+                if (box_entry_inner(u, ref sg, best) < 0)
+                    return false;
+                Vector3d sn = nd[u].N;
+                double s0 = sn.Dot(sg.A), s1 = s0 + best * sn.Dot(sg.D);
+                if (Math.Min(s0, s1) > nd[u].DMax + sg.R || Math.Max(s0, s1) < nd[u].DMin - sg.R)
+                    return false;
+            }
+            return true;
+        }
+
+        // Stage-2 O(depth) exact certificate when win_path_certain rejects (e.g., perpendicular hits on flat axis-aligned
+        // faces where z(best) == mx + r lies on the r-box boundary): evaluates #1730's own box_entry and slab test on
+        // the ~depth ancestors of winNode only. Passing proves #1730 reaches winNode with tmax >= best (bestExact <= best),
+        // avoiding a full BVH re-traversal unless #1730 genuinely prunes an ancestor of winNode.
+        bool win_path_exact_reachable(int winNode, ref Seg exactSg, double r, double best)
+        {
+            for (int u = winNode; u >= 0; u = parent[u]) {
+                double tBox = box_entry(u, ref exactSg, r, best);
+                if (tBox < 0 || tBox > best)
+                    return false;
+                Vector3d sn = nd[u].N;
+                double s0 = sn.Dot(exactSg.A), s1 = s0 + best * sn.Dot(exactSg.D);
+                double slabSlack = 64 * MathUtil.Epsilon * (Math.Max(nd[u].Min.MaxAbs, nd[u].Max.MaxAbs) + exactSg.MaxAbs);
+                if (Math.Min(s0, s1) > ExactInterval.Up(nd[u].DMax + r + slabSlack)
+                    || Math.Max(s0, s1) < ExactInterval.Down(nd[u].DMin - r - slabSlack))
+                    return false;
+            }
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        double box_entry_fast(int node, ref SegFast sg, double tmax)
+        {
+            double t0 = 0, t1 = tmax;
+            Vector3d mn = nd[node].Min, mx = nd[node].Max;
+            double r = sg.RFast + node_slab_proj_extra(node, sg.QMax);
+            if (!clip_fast(mn.x - r, mx.x + r, sg.A.x, sg.D.x, sg.Ix, ref t0, ref t1)) return -1;
+            if (!clip_fast(mn.y - r, mx.y + r, sg.A.y, sg.D.y, sg.Iy, ref t0, ref t1)) return -1;
+            if (!clip_fast(mn.z - r, mx.z + r, sg.A.z, sg.D.z, sg.Iz, ref t0, ref t1)) return -1;
+            return t0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        double box_entry_inner(int node, ref SegFast sg, double tmax)
+        {
+            double t0 = 0, t1 = tmax;
+            Vector3d mn = nd[node].Min, mx = nd[node].Max;
+            double r = sg.RInner;
+            double mnx = mn.x - r, mxx = mx.x + r;
+            if (mnx > mxx || !clip_fast(mnx, mxx, sg.A.x, sg.D.x, sg.Ix, ref t0, ref t1)) return -1;
+            double mny = mn.y - r, mxy = mx.y + r;
+            if (mny > mxy || !clip_fast(mny, mxy, sg.A.y, sg.D.y, sg.Iy, ref t0, ref t1)) return -1;
+            double mnz = mn.z - r, mxz = mx.z + r;
+            if (mnz > mxz || !clip_fast(mnz, mxz, sg.A.z, sg.D.z, sg.Iz, ref t0, ref t1)) return -1;
+            return t0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool clip_fast(double mn, double mx, double o, double dir, double inv, ref double t0, ref double t1)
+        {
+            if (dir == 0)
+                return !(o < mn || o > mx);
+            double ta, tb;
+            if (dir > 0) {
+                ta = (mn - o) * inv;
+                tb = (mx - o) * inv;
+            } else {
+                ta = (mx - o) * inv;
+                tb = (mn - o) * inv;
+            }
+            if (ta > t0) t0 = ta;
+            if (tb < t1) t1 = tb;
+            return !(t0 > t1);
         }
 
         // the segment a + t d with outward-bracketed reciprocals of the direction and coordinate magnitude

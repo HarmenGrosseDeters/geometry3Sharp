@@ -12,8 +12,28 @@ namespace geometry3Sharp.Tests
     /// function and an automatic one graded with the distance to the boundary, as an extra bad-tet criterion of the refinement. Interior only:
     /// the boundary keeps the wrap's spacing. Every run has its own call budget as CancelF.
     /// </summary>
-    public class TetMeshSizeControlTests
+    public class TetMeshSizeControlTests : IClassFixture<TetMeshSizeControlTests.CustomFloorFixture>
     {
+        // default-floor (MinSizeFactor = 0.25) reference run at RelativeAlpha = 12, h = diag / 40, shared across the custom-floor tests (#1928)
+        public sealed class CustomFloorFixture
+        {
+            public readonly DMesh3 Box;
+            public readonly double H;
+            public readonly MeshTetrahedralization DefFloor;
+            public CustomFloorFixture()
+            {
+                Box = TetMeshingStage2Tests.Input("box");
+                H = Diagonal(Box) / 40.0;
+                DefFloor = new MeshTetrahedralization(Box) {
+                    RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                    BoundaryFollowsSize = true, TargetEdgeLength = H, MinSizeFactor = 0.25
+                };
+                Assert.True(Go(DefFloor)); AssertGood(DefFloor);
+            }
+        }
+
+        readonly CustomFloorFixture customFloor;
+        public TetMeshSizeControlTests(CustomFloorFixture customFloor) { this.customFloor = customFloor; }
         static double Diagonal(DMesh3 m) => m.GetBounds().DiagonalLength;
 
         static MeshTetrahedralization Make(string shape, double alpha = 12)
@@ -1219,27 +1239,27 @@ namespace geometry3Sharp.Tests
         {
             // At RelativeAlpha = 12, h = diag / 40 asks for local alpha 0.6 * diag / 40 = diag / 66.7, which is below
             // the default a0 / 4 = diag / 48 floor. Lowering MinSizeFactor to 0.12 allows the boundary to follow h.
-            DMesh3 box = TetMeshingStage2Tests.Input("box");
-            double h = Diagonal(box) / 40.0;
-            var defFloor = new MeshTetrahedralization(box) {
+            var defFloor = customFloor.DefFloor;
+            var fineFloor = new MeshTetrahedralization(customFloor.Box) {
                 RelativeAlpha = 12, RescuePasses = 0, Improve = false,
-                BoundaryFollowsSize = true, TargetEdgeLength = h, MinSizeFactor = 0.25
+                BoundaryFollowsSize = true, TargetEdgeLength = customFloor.H, MinSizeFactor = 0.12
             };
-            var fineFloor = new MeshTetrahedralization(box) {
-                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
-                BoundaryFollowsSize = true, TargetEdgeLength = h, MinSizeFactor = 0.12
-            };
-            Assert.True(Go(defFloor)); AssertGood(defFloor);
             Assert.True(Go(fineFloor)); AssertGood(fineFloor);
             Assert.True(MeanBoundaryEdge(fineFloor.Result) < 0.85 * MeanBoundaryEdge(defFloor.Result),
                 $"{MeanBoundaryEdge(fineFloor.Result):F4} vs {MeanBoundaryEdge(defFloor.Result):F4}");
             Assert.True(fineFloor.Targets.TetsAboveRadiusEdge < 0.5 * defFloor.Targets.TetsAboveRadiusEdge,
                 $"{fineFloor.Targets.TetsAboveRadiusEdge} vs {defFloor.Targets.TetsAboveRadiusEdge}");
+        }
 
+        // split from BoundaryFollowsSize_CustomMinSizeFactor_FollowsFinerFloorAndReducesBadTets (#1928)
+        [Fact]
+        public void BoundaryFollowsSize_CustomMinSizeFactor_ClampsAtCustomFloor()
+        {
             // Clamping at the custom floor 0.6 * MinSizeFactor * a0 is bit-for-bit identical for sizes below it,
             // and strictly finer than a size above that floor (two-sided floor verification)
-            double a0 = defFloor.UsedAlpha;
-            double customFloor = Math.Max(MeshTetrahedralization.BoundaryAlphaPerSize * 0.12 * a0, MeshAlphaWrap.AlphaFieldFloorOffsets * defFloor.UsedOffset);
+            DMesh3 box = customFloor.Box;
+            double a0 = customFloor.DefFloor.UsedAlpha;
+            double floor = Math.Max(MeshTetrahedralization.BoundaryAlphaPerSize * 0.12 * a0, MeshAlphaWrap.AlphaFieldFloorOffsets * customFloor.DefFloor.UsedOffset);
             Func<double, MeshTetrahedralization> runFace = hFace => {
                 var tm = new MeshTetrahedralization(box) {
                     RelativeAlpha = 12, RescuePasses = 0, Improve = false,
@@ -1249,23 +1269,30 @@ namespace geometry3Sharp.Tests
                 Assert.True(Go(tm)); AssertGood(tm);
                 return tm;
             };
-            MeshTetrahedralization atFloor = runFace(customFloor * (1 - 1e-12) / MeshTetrahedralization.BoundaryAlphaPerSize);
-            MeshTetrahedralization tiny = runFace(1e-6 * customFloor);
-            MeshTetrahedralization aboveFloor = runFace(2.0 * customFloor / MeshTetrahedralization.BoundaryAlphaPerSize);
+            MeshTetrahedralization atFloor = runFace(floor * (1 - 1e-12) / MeshTetrahedralization.BoundaryAlphaPerSize);
+            MeshTetrahedralization tiny = runFace(1e-6 * floor);
+            MeshTetrahedralization aboveFloor = runFace(2.0 * floor / MeshTetrahedralization.BoundaryAlphaPerSize);
             Assert.True(atFloor.Counts["boundary_size_fine_samples"] > 0);
             Assert.Equal(atFloor.Result.Vertices, tiny.Result.Vertices);
             Assert.Equal(atFloor.Result.Tets, tiny.Result.Tets);
             Assert.True(MeanBoundaryEdge(atFloor.Result, p => p.x < 0.05) < MeanBoundaryEdge(aboveFloor.Result, p => p.x < 0.05));
+        }
 
+        // split from BoundaryFollowsSize_CustomMinSizeFactor_FollowsFinerFloorAndReducesBadTets (#1928)
+        [Theory]
+        [InlineData(2.0)]
+        [InlineData(double.PositiveInfinity)]
+        public void BoundaryFollowsSize_LargeMinSizeFactor_SkipsFollowWrap(double large)
+        {
             // Large MinSizeFactor (>= 1 / BoundaryAlphaPerSize) and +Infinity: SizeAlphaFloor >= a0, cleanly skip follow wrap
-            foreach (double large in new[] { 2.0, double.PositiveInfinity }) {
-                var coarseFloor = new MeshTetrahedralization(box) {
-                    RelativeAlpha = 12, RescuePasses = 0, Improve = false,
-                    BoundaryFollowsSize = true, TargetEdgeLength = h, MinSizeFactor = large
-                };
-                Assert.True(Go(coarseFloor)); AssertGood(coarseFloor);
-                Assert.Equal(0, coarseFloor.Counts["boundary_size_fine_samples"]);
-            }
+            DMesh3 box = TetMeshingStage2Tests.Input("box");
+            double h = Diagonal(box) / 40.0;
+            var coarseFloor = new MeshTetrahedralization(box) {
+                RelativeAlpha = 12, RescuePasses = 0, Improve = false,
+                BoundaryFollowsSize = true, TargetEdgeLength = h, MinSizeFactor = large
+            };
+            Assert.True(Go(coarseFloor)); AssertGood(coarseFloor);
+            Assert.Equal(0, coarseFloor.Counts["boundary_size_fine_samples"]);
         }
 
         [Fact]

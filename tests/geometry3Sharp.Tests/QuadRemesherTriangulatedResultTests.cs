@@ -24,7 +24,8 @@ namespace geometry3Sharp.Tests
         // Success
         const double F = 0.15;
 
-        static DMesh3 Profile() => PipelineFuzzer.BuildInput(PipelineChain.Parse("profile 16 2"));
+        // (the fuzzer's "profile 16 2" with the portable sine and cosine: the same points on every platform, and on Linux the same as the fuzzer's)
+        static DMesh3 Profile() => ProfileInput.Build(16, 2, portable: true);
 
         static double TargetOf(DMesh3 m) => F * m.GetBounds().MaxDim;
 
@@ -54,14 +55,16 @@ namespace geometry3Sharp.Tests
             Assert.False(QuadBooleanScenarioShapes.TriangulatesClosed(r), what + ": the result triangulates closed");
         }
 
-        // the backstop: the last result is closed as polygons but not as triangles, so it is NoFaces with that reason and the mesh in Result
+        // the backstop: the last result is closed as polygons but not as triangles, so it is NoFaces with that reason and the mesh in Result (the
+        // backstop alone: the fallback of #2338 option A splits the blocked face, QuadHoleFillTests.BlockedFace_IsSplitByTheFallback)
         [Fact]
         public void ClosedPolygonsThatDoNotTriangulateClosed_AreNotASuccess()
         {
             DMesh3 fine = RefinedProfile(out double target);
             Assert.True(fine.IsClosed());
             string before = PortableMath.Hash(fine);
-            QuadRemesher qr = Run(fine, target);
+            var qr = new QuadRemesher(fine) { TargetEdgeLength = target, PreserveCreases = true, HoleFallback = false };
+            qr.Compute();
             Assert.True(qr.Status == QuadRemeshStatus.NoFaces, qr.Status + " " + qr.Error);
             Assert.False(qr.Success);
             Assert.Contains("do not close up", qr.Error);

@@ -39,6 +39,8 @@ On `disjoint_3x60` the cell graph still costs about 1.5 ms more than the per-pat
 
 Windows x64, Intel Core i7-8700 @ 3.20 GHz, `.NET 10.0.401` Release, `DOTNET_PROCESSOR_COUNT=4`, `DOTNET_TieredPGO=0`, base `936a6fa5d` + `CellGraphMinMeshes = 2`.
 
+(Measured on `936a6fa5d`; the code changed since in #2372, #2385 and #2394 (rounding of the `#1630` cases), #2384 and #2390 (the winding of the `#1047` case), so the times below may be stale.)
+
 ### Command
 
 ```powershell

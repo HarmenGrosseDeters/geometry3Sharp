@@ -62,14 +62,15 @@ namespace geometry3Sharp.Tests
         }
 
         // the backstop: with a given Field the input cannot be refined (the field belongs to the mesh); a closed input whose result has a boundary
-        // is NoFaces, with the open mesh in Result and the reason in Error
+        // is NoFaces, with the open mesh in Result and the reason in Error (the backstop alone: the fallback of #2338 option A closes this result,
+        // QuadHoleFillTests.GivenFieldOpenResult_ClosesByTheFallback)
         [Fact]
         public void ClosedInputWithAGivenField_AndAnOpenResult_IsNotASuccess()
         {
             DMesh3 m = UnitBox(11);
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = T };
+            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = T, HoleFallback = false };
             Assert.Equal(QuadRemeshStatus.NoFaces, qr.Compute());
             Assert.False(qr.Success);
             Assert.Contains("do not close up", qr.Error);

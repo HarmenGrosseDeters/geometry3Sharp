@@ -223,6 +223,144 @@ namespace geometry3Sharp.Tests
             Assert.True(max <= 1e-14, $"the largest error {max:E3} of an accepted node's edge exceeds the proved 1e-14");
         }
 
+        [Fact]
+        public void EdgesOfAcceptedNodes_OnRescaledPath_HaveAnErrorBelowTheProvedBound()
+        {
+            // A1 on the rescaled path (#1427, BT-8): at extreme scales strictly outside [2^-100, 2^100] (here 2^-200,
+            // 2^-150, 2^150, 2^200), accepted nodes evaluate every edge and chord via boundary_edge_angle_x_extreme
+            // with error <= 1e-14 and never enter the exact zone.
+            DMesh3 baseMesh = ExactWindingAdoptionTests.LargeBoundaryOpenGrid(160);
+            foreach (int v in baseMesh.VertexIndices()) {
+                Vector3d q = baseMesh.GetVertex(v);
+                baseMesh.SetVertex(v, q + new Vector3d(1e3, -2e3, 5e2) + new Vector3d(1e-4 * Math.Sin(7 * v), 1e-4 * Math.Cos(3 * v), 1e-4 * Math.Sin(11 * v)));
+            }
+
+            var rnd = new Random(19);
+            double max = 0.0;
+            int totalEdges = 0, totalNodes = 0, outsideFastRangeEdges = 0;
+            double loGate = Math.Pow(2.0, -100), hiGate = Math.Pow(2.0, 100);
+            foreach (int kExp in new[] { -200, -150, 150, 200 }) {
+                double scale = Math.Pow(2.0, kExp);
+                var mesh = new DMesh3(baseMesh);
+                foreach (int v in mesh.VertexIndices())
+                    mesh.SetVertex(v, mesh.GetVertex(v) * scale);
+
+                ExactWindingCache cache = new DMeshAABBTree3(mesh, true).GetExactWindingCache();
+                cache.PrepareThresholdQueries();
+                Assert.True(cache.HasBoundaryTree, $"scale 2^{kExp}: expected BoundaryTree");
+
+                int scaleNodes = 0;
+                for (int k = 0; k < cache.BoundaryNodeCount && scaleNodes < 12; k += 17) {
+                    ExactWindingCache.NodeInfo node = cache.DescribeBoundaryNode(k, Vector3d.Zero);
+                    for (int t = 0; t < 3; ++t) {
+                        Vector3d dir = new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+                        Vector3d p = node.Center + (6 + 80 * rnd.NextDouble()) * Math.Max(node.R, scale * 1e-3) * dir.Normalized;
+                        ExactWindingCache.NodeInfo info = cache.DescribeBoundaryNode(k, p);
+                        if (info.Status != 1) continue;
+                        ++scaleNodes;
+                        ++totalNodes;
+                        var pairs = new List<(Vector3d, Vector3d)> {
+                            (info.Vertices[0], info.Vertices[info.Vertices.Length - 1]),
+                            (info.Vertices[0], info.Vertices[1])
+                        };
+                        foreach (var (a, b) in pairs) {
+                            if (a.Equals(b)) continue;
+                            double mA = Math.Max(Math.Abs(a.x - p.x), Math.Max(Math.Abs(a.y - p.y), Math.Abs(a.z - p.z)));
+                            double mB = Math.Max(Math.Abs(b.x - p.x), Math.Max(Math.Abs(b.y - p.y), Math.Abs(b.z - p.z)));
+                            if (mA < loGate || mA > hiGate || mB < loGate || mB > hiGate)
+                                ++outsideFastRangeEdges;
+                            ExactAngle(p, a, b, out double exact, out bool inZone);
+                            Assert.False(inZone, $"scale 2^{kExp}: accepted node edge must not hit exact zone");
+                            double got = ExactWindingCache.boundary_edge_angle_x(p, a, b);
+                            double invScale = Math.Pow(2.0, -kExp);
+                            double unscaled = ExactWindingCache.boundary_edge_angle_x(p * invScale, a * invScale, b * invScale);
+                            Assert.Equal(BitConverter.DoubleToInt64Bits(unscaled), BitConverter.DoubleToInt64Bits(got));
+                            double err = Math.Abs(got - exact);
+                            ++totalEdges;
+                            if (err > max) max = err;
+                        }
+                    }
+                }
+                Assert.True(scaleNodes >= 5, $"scale 2^{kExp}: expected >= 5 accepted nodes, got {scaleNodes}");
+            }
+            Assert.True(totalEdges >= 40 && totalNodes >= 20, $"{totalEdges} edges of {totalNodes} nodes");
+            Assert.Equal(totalEdges, outsideFastRangeEdges);
+            Assert.True(max <= 1e-14, $"rescaled A1 max error {max:E3} exceeds 1e-14");
+        }
+
+        [Fact]
+        public void RescaledPath_AllScaledDFactorBranchesAndProdExpCutoffs_MatchExactWithin1e14()
+        {
+            // Directly exercises all 5 branches of scaled_d_factor and both prodExp cutoffs (+-180) in
+            // boundary_edge_angle_x_extreme, checking against the exact BigInteger oracle (<= 1e-14).
+            Vector3d p = Vector3d.Zero;
+            var cases = new (string label, Vector3d a, Vector3d b)[] {
+                // Branch 1: dx == 0
+                ("dx==0", new Vector3d(0.0, 1.3e-150, 0.7e-150), new Vector3d(0.0, 1.1e-150, 0.9e-150)),
+                // Branch 2 (relExp > 60, mx > 0) + prodExp < -180 (both relExp ~ +100 => daExp + dbExp ~ -200 < -180)
+                ("relExp>60_pos_prodExp<-180",
+                    new Vector3d(Math.Pow(2, 100), 1.3, 0.7),
+                    new Vector3d(Math.Pow(2, 100), 1.1, 0.9)),
+                // Branch 3 (relExp = 91, mx < 0) + Branch 3 (relExp = 90, mx < 0): prodExp = 181 > 180 (early return 0.0)
+                ("relExp>60_neg_prodExp181",
+                    new Vector3d(-Math.Pow(2, 91), 1.3, 0.7),
+                    new Vector3d(-Math.Pow(2, 90), 1.1, 0.9)),
+                // Branch 3 (relExp = 90, mx < 0) + Branch 3 (relExp = 90, mx < 0): prodExp = 180 (inside middle branch, != 0.0)
+                ("relExp>60_neg_prodExp180",
+                    new Vector3d(-Math.Pow(2, 90), 1.3, 0.7),
+                    new Vector3d(-Math.Pow(2, 90), 1.1, 0.9)),
+                // Branch 3 (relExp > 60, mx < 0) + prodExp > 180 (both relExp ~ +100 => daExp + dbExp ~ +200 > 180)
+                ("relExp>60_neg_prodExp>180",
+                    new Vector3d(-Math.Pow(2, 100), 1.3, 0.7),
+                    new Vector3d(-Math.Pow(2, 100), 1.1, 0.9)),
+                // Branch 2 (relExp = 70, mx > 0) + Branch 3 (relExp = 70, mx < 0): prodExp = 0, prod = O(1) directly visible in den
+                ("relExp>60_pos_times_neg_prod0",
+                    new Vector3d(Math.Pow(2, 70), 1.25, 0.5),
+                    new Vector3d(-Math.Pow(2, 70), 1.1, 0.9)),
+                // Branch 2 (relExp = 70, mx > 0) + Branch 3 (relExp = 90, mx < 0): prodExp = +20 (strictly inside middle branch, angle ~ 1e-6)
+                ("relExp>60_pos_times_neg_prodPos20",
+                    new Vector3d(Math.Pow(2, 70), 1.25, 0.5),
+                    new Vector3d(-Math.Pow(2, 90), 1.1, 0.9)),
+                // Branch 2 (relExp = 90, mx > 0) + Branch 3 (relExp = 70, mx < 0): prodExp = -20 (strictly inside middle branch, prod ~ 1e-6)
+                ("relExp>60_pos_times_neg_prodNeg20",
+                    new Vector3d(Math.Pow(2, 90), 1.25, 0.5),
+                    new Vector3d(-Math.Pow(2, 70), 1.1, 0.9)),
+                // Branch 2 (relExp = 70, mx > 0) + Branch 5 (relExp = 0): middle prodExp = -70
+                ("relExp>60_pos_midProd",
+                    new Vector3d(Math.Pow(2, 70), 1.25, 0.5),
+                    new Vector3d(1.5, 1.1, 0.9)),
+                // Branch 3 (relExp = 70, mx < 0) + Branch 5 (relExp = 0): middle prodExp = +70
+                ("relExp>60_neg_midProd",
+                    new Vector3d(-Math.Pow(2, 70), 1.25, 0.5),
+                    new Vector3d(-1.5, 1.1, 0.9)),
+                // Branch 4 (relExp < -60) with both signs of x (relExp = -65)
+                ("relExp<-60",
+                    new Vector3d(Math.Pow(2, -65), 1.3, 0.7),
+                    new Vector3d(-Math.Pow(2, -65), 1.1, 0.9)),
+                // Branch 5 (-60 <= relExp <= 60) at extreme scale 2^150 and 2^-150
+                ("mid_scale_2^150",
+                    new Vector3d(1.2, 1.3, 0.7) * Math.Pow(2, 150),
+                    new Vector3d(0.9, 1.1, 0.9) * Math.Pow(2, 150)),
+                ("mid_scale_2^-150",
+                    new Vector3d(-1.2, 1.3, 0.7) * Math.Pow(2, -150),
+                    new Vector3d(-0.9, 1.1, 0.9) * Math.Pow(2, -150)),
+            };
+
+            foreach (var (label, a, b) in cases) {
+                ExactAngle(p, a, b, out double exact, out bool inZone);
+                Assert.False(inZone, $"{label}: should not be in exact zone");
+                double got = ExactWindingCache.boundary_edge_angle_x_extreme(p, a, b);
+                double err = Math.Abs(got - exact);
+                Assert.True(err <= 1e-14, $"{label}: got {got:R}, exact {exact:R}, err {err:E3} > 1e-14");
+            }
+
+            // Pin exact prodExp > 180 boundary (prodExp = 181 returns 0.0; prodExp = 180 evaluates Atan2 != 0, killing prodExp > 170).
+            Assert.Equal(0.0, ExactWindingCache.boundary_edge_angle_x_extreme(
+                p, new Vector3d(-Math.Pow(2, 91), 1.3, 0.7), new Vector3d(-Math.Pow(2, 90), 1.1, 0.9)));
+            Assert.NotEqual(0.0, ExactWindingCache.boundary_edge_angle_x_extreme(
+                p, new Vector3d(-Math.Pow(2, 90), 1.3, 0.7), new Vector3d(-Math.Pow(2, 90), 1.1, 0.9)));
+        }
+
         // ---- Math.Atan2 against an exact arctangent (the proof of A1 assumes at most 2 ulp of the result) ----
 
         const int F = 220;

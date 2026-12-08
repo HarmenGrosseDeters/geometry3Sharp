@@ -120,6 +120,20 @@ class CrossMatrixTests(unittest.TestCase):
                              cm.violations(pairs, groups, cell, differing, ["stage1", "stage2"], self.EXPECTED, self.GATE))
             self.assertEqual(1, self.run_main(root, "stage1,stage2"))
 
+    def test_skipped_configs_leave_only_their_pairs_out(self):
+        gate = [("a", "linux-net10-serial", "windows-arm64-net10-serial"), ("b", "windows-arm64-net10-parallel", "windows-arm64-net10-serial"),
+                ("c", "linux-net10-parallel", "linux-net10-serial")]
+        self.assertEqual([("c", "linux-net10-parallel", "linux-net10-serial")], cm.without_configs(gate, ["windows-arm64"]))
+        self.assertEqual(gate, cm.without_configs(gate, []))
+        # through main: a missing windows-arm64 leg fails without the option and passes with it; a missing other leg still fails
+        with tempfile.TemporaryDirectory() as root:
+            for c in ("linux-net10-parallel", "linux-net10-serial"):
+                write(root, c, ["stage1.a\t1\t1"])
+            self.assertEqual(1, cm.main(["x", root, "--require", "stage1"], gate_pairs=gate, expected={"stage1": 1}))
+            self.assertEqual(0, cm.main(["x", root, "--require", "stage1", "--skip-configs", "windows-arm64"], gate_pairs=gate, expected={"stage1": 1}))
+            self.assertEqual(1, cm.main(["x", root, "--require", "stage1", "--skip-configs", "windows-arm64"],
+                                        gate_pairs=gate + [("d", "linux-net10-serial", "linux-arm64-net10-serial")], expected={"stage1": 1}))
+
     def test_a_case_that_vanishes_everywhere_fails(self):
         with tempfile.TemporaryDirectory() as root:
             gone = ["stage1.a\t1\t1", "stage2.c\t3\t1"]      # stage1.b is in no configuration

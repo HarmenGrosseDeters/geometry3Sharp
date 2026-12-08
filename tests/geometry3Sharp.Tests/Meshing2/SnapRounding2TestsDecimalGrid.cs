@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Numerics;
 using System.Threading.Tasks;
 using g3;
 using Meshing2Acceptance;
@@ -10,7 +11,99 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Tests for the decimal output grid (m4.grid, spec O12, F-65).
+    /// Exact decimal rounding oracle in <see cref="BigInteger"/> arithmetic (independent of the running runtime's
+    /// <see cref="Math.Round(double, int)"/>, portable to .NET Framework 4.8 and .NET 10/11).
+    /// Takes the exact real value of an IEEE 754 binary64 <see cref="double"/>, rounds it to <c>d</c> decimal places
+    /// under <see cref="MidpointRounding.ToEven"/> or <see cref="MidpointRounding.AwayFromZero"/>, and returns the
+    /// nearest representable binary64 (ties to even), preserving <c>-0.0</c>.
+    /// </summary>
+    internal static class ExactDecimalRoundOracle
+    {
+        public static double Round(double x, int d, MidpointRounding mode = MidpointRounding.ToEven)
+            => Round(x, d, mode, out _);
+
+        public static double Round(double x, int d, MidpointRounding mode, out BigInteger roundedK)
+        {
+            if (d < 0) throw new ArgumentOutOfRangeException(nameof(d));
+            if (mode != MidpointRounding.ToEven && mode != MidpointRounding.AwayFromZero)
+                throw new NotSupportedException(mode.ToString());
+            if (double.IsNaN(x) || double.IsInfinity(x) || x == 0.0) {
+                roundedK = BigInteger.Zero;
+                return x;
+            }
+            long bits = BitConverter.DoubleToInt64Bits(x);
+            bool neg = bits < 0;
+            int expField = (int)((bits >> 52) & 0x7FFL);
+            long fracField = bits & ((1L << 52) - 1);
+            BigInteger mant = expField == 0 ? new BigInteger(fracField) : new BigInteger((1L << 52) | fracField);
+            int e = expField == 0 ? -1074 : expField - 1075;
+
+            // |x| * 10^d = (mant * 5^d) * 2^(e + d)
+            BigInteger n = mant * BigInteger.Pow(5, d);
+            int shift = e + d;
+            BigInteger k;
+            if (shift >= 0) {
+                k = n << shift;
+            } else {
+                int s = -shift;
+                BigInteger q = n >> s;
+                BigInteger r = n - (q << s);
+                BigInteger half = BigInteger.One << (s - 1);
+                int cmp = r.CompareTo(half);
+                if (cmp < 0) k = q;
+                else if (cmp > 0) k = q + 1;
+                else if (mode == MidpointRounding.AwayFromZero) k = q + 1;
+                else k = q.IsEven ? q : q + 1;
+            }
+            roundedK = neg ? -k : k;
+            if (k.IsZero) return neg ? -0.0 : 0.0;
+            return RationalToNearestDouble(k, BigInteger.Pow(10, d), neg);
+        }
+
+        static int PositiveBitLength(BigInteger v)
+        {
+            byte[] bytes = v.ToByteArray();
+            int len = bytes.Length;
+            while (len > 1 && bytes[len - 1] == 0) --len;
+            byte top = bytes[len - 1];
+            int bits = (len - 1) * 8;
+            while (top != 0) { ++bits; top >>= 1; }
+            return bits;
+        }
+
+        static int CompareShift(BigInteger num, BigInteger den, int p)
+            => p >= 0 ? num.CompareTo(den << p) : (num << (-p)).CompareTo(den);
+
+        static double RationalToNearestDouble(BigInteger num, BigInteger den, bool neg)
+        {
+            int p = PositiveBitLength(num) - PositiveBitLength(den);
+            while (CompareShift(num, den, p) < 0) --p;
+            while (CompareShift(num, den, p + 1) >= 0) ++p;
+
+            int be = p >= -1022 ? p - 52 : -1074;
+            BigInteger sNum = be < 0 ? (num << (-be)) : num;
+            BigInteger sDen = be > 0 ? (den << be) : den;
+            BigInteger q = BigInteger.DivRem(sNum, sDen, out BigInteger r);
+            int cmp = (r << 1).CompareTo(sDen);
+            if (cmp > 0 || (cmp == 0 && !q.IsEven)) q += 1;
+
+            // Subnormals have p < -1022 so q <= 2^52 < 2^53; normal binade carry hits q == 2^53 for any p >= -1022.
+            if (q == (BigInteger.One << 53)) {
+                q >>= 1;
+                be += 1;
+            }
+            long signBit = neg ? unchecked((long)0x8000000000000000UL) : 0L;
+            if (be > 971) return neg ? double.NegativeInfinity : double.PositiveInfinity;
+            if (be == -1074 && q < (BigInteger.One << 52))
+                return BitConverter.Int64BitsToDouble(signBit | (long)q);
+            long expField = be + 1075;
+            long fracField = (long)q & ((1L << 52) - 1);
+            return BitConverter.Int64BitsToDouble(signBit | (expField << 52) | fracField);
+        }
+    }
+
+    /// <summary>
+    /// Tests for the decimal output grid (m4.grid, spec O12, F-65, #2357).
     /// Class name matches <c>FullyQualifiedName~SnapRounding2Tests</c> in <c>stryker-mesh-snaprounding.json</c>.
     /// </summary>
     public class SnapRounding2TestsDecimalGrid
@@ -22,10 +115,14 @@ namespace geometry3Sharp.Tests
                 var p = mesh.Vertices[i];
                 Assert.False(double.IsNaN(p.x) || double.IsInfinity(p.x));
                 Assert.False(double.IsNaN(p.y) || double.IsInfinity(p.y));
-                double rx = Math.Round(p.x, decimalPlaces, MidpointRounding.ToEven);
-                double ry = Math.Round(p.y, decimalPlaces, MidpointRounding.ToEven);
+                double rx = ExactDecimalRoundOracle.Round(p.x, decimalPlaces, MidpointRounding.ToEven);
+                double ry = ExactDecimalRoundOracle.Round(p.y, decimalPlaces, MidpointRounding.ToEven);
                 Assert.Equal(BitConverter.DoubleToInt64Bits(rx), BitConverter.DoubleToInt64Bits(p.x));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(ry), BitConverter.DoubleToInt64Bits(p.y));
+                double rxAway = ExactDecimalRoundOracle.Round(p.x, decimalPlaces, MidpointRounding.AwayFromZero);
+                double ryAway = ExactDecimalRoundOracle.Round(p.y, decimalPlaces, MidpointRounding.AwayFromZero);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(rxAway), BitConverter.DoubleToInt64Bits(p.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ryAway), BitConverter.DoubleToInt64Bits(p.y));
                 double px = double.Parse(p.x.ToString(fmt, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
                 double py = double.Parse(p.y.ToString(fmt, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
                 Assert.Equal(BitConverter.DoubleToInt64Bits(px), BitConverter.DoubleToInt64Bits(p.x));
@@ -37,10 +134,10 @@ namespace geometry3Sharp.Tests
                 var b = mesh.Vertices[tri.b];
                 var c = mesh.Vertices[tri.c];
                 Assert.True(ExactPredicates.Orient2d(a, b, c) > 0, $"Triangle {t} is not strictly CCW");
-                // After decimal rounding, orientation stays strictly positive (0 flipped triangles).
-                var ra = new Vector2d(Math.Round(a.x, decimalPlaces), Math.Round(a.y, decimalPlaces));
-                var rb = new Vector2d(Math.Round(b.x, decimalPlaces), Math.Round(b.y, decimalPlaces));
-                var rc = new Vector2d(Math.Round(c.x, decimalPlaces), Math.Round(c.y, decimalPlaces));
+                // After exact decimal rounding, orientation stays strictly positive (0 flipped triangles).
+                var ra = new Vector2d(ExactDecimalRoundOracle.Round(a.x, decimalPlaces), ExactDecimalRoundOracle.Round(a.y, decimalPlaces));
+                var rb = new Vector2d(ExactDecimalRoundOracle.Round(b.x, decimalPlaces), ExactDecimalRoundOracle.Round(b.y, decimalPlaces));
+                var rc = new Vector2d(ExactDecimalRoundOracle.Round(c.x, decimalPlaces), ExactDecimalRoundOracle.Round(c.y, decimalPlaces));
                 Assert.True(ExactPredicates.Orient2d(ra, rb, rc) > 0, $"Triangle {t} flipped after decimal rounding");
             }
         }
@@ -101,9 +198,8 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(BitConverter.DoubleToInt64Bits(expected), BitConverter.DoubleToInt64Bits(c));
                     Assert.Equal(k, g.Pixel(c));
                     Assert.True(g.OnGrid(new Vector2d(c, c)));
-                    if (d <= 6 && Math.Abs(k) <= 1000) {
-                        Assert.Equal(BitConverter.DoubleToInt64Bits(Math.Round(c, d, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(c));
-                    }
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(c, d, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(c));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(c, d, MidpointRounding.AwayFromZero)), BitConverter.DoubleToInt64Bits(c));
                 }
             }
 
@@ -143,8 +239,8 @@ namespace geometry3Sharp.Tests
                 BitConverter.DoubleToInt64Bits(p.x) == BitConverter.DoubleToInt64Bits(0.57)
                 && BitConverter.DoubleToInt64Bits(p.y) == BitConverter.DoubleToInt64Bits(0.57));
             foreach (var p in snap.Result.Points) {
-                Assert.Equal(BitConverter.DoubleToInt64Bits(Math.Round(p.x, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.x));
-                Assert.Equal(BitConverter.DoubleToInt64Bits(Math.Round(p.y, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(p.x, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(p.y, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.y));
             }
             Assert.NotNull(snap.Result.Heights);
             Assert.Equal(snap.Result.Points.Count, snap.Result.Heights.Count);
@@ -156,8 +252,8 @@ namespace geometry3Sharp.Tests
                     BitConverter.DoubleToInt64Bits(p.x) == BitConverter.DoubleToInt64Bits(0.57)
                     && BitConverter.DoubleToInt64Bits(p.y) == BitConverter.DoubleToInt64Bits(0.57));
                 foreach (var p in chain) {
-                    Assert.Equal(BitConverter.DoubleToInt64Bits(Math.Round(p.x, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.x));
-                    Assert.Equal(BitConverter.DoubleToInt64Bits(Math.Round(p.y, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.y));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(p.x, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(p.y, 2, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.y));
                 }
             }
         }
@@ -323,6 +419,143 @@ namespace geometry3Sharp.Tests
                 var rm = new QualityMesh2 { MinAngle = 25, OutputDecimalPlaces = 2 }.Compute(moved);
                 Assert.Equal(Triangulation2Status.Success, rm.Status);
                 AssertExactDecimalGrid(rm.Mesh, 2);
+            }
+        }
+
+        // Guide claim: meshing-2d-and-tet#quality-meshing (#2357: O12 decimal-grid idempotence and 1-cell snap bound)
+        [Fact]
+        public void DecimalGrid_OracleSelfCheck_Idempotence_AndOneCellSnapBound()
+        {
+            // 1. Self-check the exact BigInteger decimal oracle on ties, subnormals, -0.0, and binary64 values near midpoints
+            Assert.Equal(BitConverter.DoubleToInt64Bits(0.0), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(0.5, 0, MidpointRounding.ToEven)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(1.0), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(0.5, 0, MidpointRounding.AwayFromZero)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(2.0), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(1.5, 0, MidpointRounding.ToEven)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(-2.0), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(-1.5, 0, MidpointRounding.ToEven)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(-0.0), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(-0.5, 0, MidpointRounding.ToEven)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(-1.0), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(-0.5, 0, MidpointRounding.AwayFromZero)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(-0.0), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(-0.0, 2, MidpointRounding.ToEven)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(0.0), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(5e-324, 15, MidpointRounding.ToEven)));
+            // 2.675 and 655.925 are stored slightly below the exact decimal midpoint in binary64
+            Assert.Equal(BitConverter.DoubleToInt64Bits(2.67), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(2.675, 2, MidpointRounding.ToEven)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(2.67), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(2.675, 2, MidpointRounding.AwayFromZero)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(655.92), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(655.925, 2, MidpointRounding.AwayFromZero)));
+            // 1.005 is stored slightly below the exact midpoint (1.00499999999999989... -> 1.00);
+            // 0.005 and 1.145 are stored slightly above their exact midpoints (-> 0.01 and 1.15).
+            Assert.Equal(BitConverter.DoubleToInt64Bits(1.00), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(1.005, 2, MidpointRounding.ToEven)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(0.01), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(0.005, 2, MidpointRounding.ToEven)));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(1.15), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(1.145, 2, MidpointRounding.ToEven)));
+            // Binade carry for normal exponents p in [-1022, -971] (where be = p - 52 < -1022):
+            double twoNeg1000 = Math.Pow(2.0, -1000);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(twoNeg1000), BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(twoNeg1000, 321, MidpointRounding.ToEven)));
+
+            // 2. Idempotence of exact decimal grid centres k / 10^d within O12's |k| < 2^40 limit:
+            //    unchanged by both the exact decimal oracle and the running runtime's Math.Round.
+            long maxK = (1L << 40) - 1;
+            long[] centreIndices = {
+                -maxK, -(maxK - 1), -(1L << 30) - 1, -571204329L, -57L, -1L, 0L,
+                1L, 29L, 57L, 571204329L, (1L << 30) + 1, maxK - 1, maxK
+            };
+            foreach (int d in new[] { 0, 1, 2, 3, 6, 10, 15 }) {
+                double scale = SnapGrid.Pow10(d);
+                var grid = new SnapGrid(1.0 / scale, d);
+                foreach (long k in centreIndices) {
+                    double c = grid.Centre(k);
+                    long cBits = BitConverter.DoubleToInt64Bits(c);
+                    Assert.Equal(cBits, BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(c, d, MidpointRounding.ToEven)));
+                    Assert.Equal(cBits, BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(c, d, MidpointRounding.AwayFromZero)));
+                    Assert.Equal(cBits, BitConverter.DoubleToInt64Bits(Math.Round(c, d, MidpointRounding.ToEven)));
+                    Assert.Equal(cBits, BitConverter.DoubleToInt64Bits(Math.Round(c, d, MidpointRounding.AwayFromZero)));
+                }
+            }
+
+            // 3. One-cell snap bound: inputs snap to an exact decimal centre k / 10^d whose index k differs from
+            //    exact decimal rounding of the input by at most 1 unit of 10^-d (from W = fl(10^-d) and half-up ties).
+            ulong state = 7UL;
+            double NextUnit()
+            {
+                ulong z = (state += 0x9E3779B97F4A7C15UL);
+                z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+                z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+                return ((z ^ (z >> 31)) >> 11) * (1.0 / 9007199254740992.0);
+            }
+            foreach (int d in new[] { 0, 1, 2, 3, 6, 10, 15 }) {
+                double scale = SnapGrid.Pow10(d);
+                var grid = new SnapGrid(1.0 / scale, d);
+                double limit = (1L << 39) / scale;
+                double span = Math.Min(1000.0, limit);
+                for (int i = 0; i < 220; ++i) {
+                    double x;
+                    if (i < 100)
+                        x = -span + 2.0 * span * NextUnit();
+                    else if (i < 200)
+                        x = (Math.Floor(-100000.0 + 200000.0 * NextUnit()) + 0.5) / scale;
+                    else {
+                        // Midpoint-adjacent values near the |k| < 2^40 limit (maximum fl(10^-d) drift)
+                        long kNear = (i % 2 == 0 ? 1L : -1L) * ((1L << 40) - 10 - (i - 200));
+                        x = (kNear + 0.5) / scale;
+                    }
+                    if (Math.Abs(x) * scale >= (1L << 40)) continue;
+                    long kGrid = grid.Pixel(x);
+                    double snapped = grid.Round(new Vector2d(x, 0.0)).x;
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(grid.Centre(kGrid)), BitConverter.DoubleToInt64Bits(snapped));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(ExactDecimalRoundOracle.Round(snapped, d, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(snapped));
+                    ExactDecimalRoundOracle.Round(x, d, MidpointRounding.ToEven, out BigInteger kEven);
+                    ExactDecimalRoundOracle.Round(x, d, MidpointRounding.AwayFromZero, out BigInteger kAway);
+                    Assert.True(BigInteger.Abs(new BigInteger(kGrid) - kEven) <= 1, $"d={d} x={x:G17}: kGrid={kGrid}, kEven={kEven}");
+                    Assert.True(BigInteger.Abs(new BigInteger(kGrid) - kAway) <= 1, $"d={d} x={x:G17}: kGrid={kGrid}, kAway={kAway}");
+                }
+            }
+        }
+
+        // Guide claim: meshing-2d-and-tet#quality-meshing (#2357: three pinned procedural squares near decimal midpoints)
+        [Fact]
+        public void DecimalGrid_MidpointSquares_PinnedContract_BothMeshers()
+        {
+            var cases = new[] {
+                // Probe idx=5: x = 2.675 (< 2.675 in binary64); O12 and exact oracle both give 2.67 (|k_out - k_oracle| = 0).
+                (d: 2, xIn: 2.675, expectedOut: 2.67, expectedOracle: 2.67, expectedDelta: 0L),
+                // Probe idx=2017: x = -97.354500000000002 (0xc05856b020c49ba6); fl(1e-3) > 1e-3 snaps to -97.354 while oracle gives -97.355 (delta = 1).
+                (d: 3, xIn: BitConverter.Int64BitsToDouble(unchecked((long)0xc05856b020c49ba6UL)), expectedOut: -97.354, expectedOracle: -97.355, expectedDelta: 1L),
+                // Probe idx=2028: exact binary64 midpoint 56.9375; fl(1e-3) > 1e-3 snaps to 56.937 while oracle gives 56.938 (delta = 1).
+                (d: 3, xIn: 56.9375, expectedOut: 56.937, expectedOracle: 56.938, expectedDelta: 1L),
+            };
+
+            foreach (var c in cases) {
+                double oracleVal = ExactDecimalRoundOracle.Round(c.xIn, c.d, MidpointRounding.ToEven, out BigInteger kOracle);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(c.expectedOracle), BitConverter.DoubleToInt64Bits(oracleVal));
+
+                double x0 = Math.Floor(c.xIn) - 2.0;
+                var input = new ConstrainedMesh2Input();
+                input.Points.AddRange(new[] {
+                    new Vector2d(x0, 0.0), new Vector2d(c.xIn, 0.0),
+                    new Vector2d(c.xIn, 2.0), new Vector2d(x0, 2.0)
+                });
+                input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }, hole: false));
+
+                var cdtRes = new ConstrainedDelaunayMesh2 { OutputDecimalPlaces = c.d }.Compute(input);
+                Assert.Equal(Triangulation2Status.Success, cdtRes.Status);
+                Assert.NotNull(cdtRes.Mesh);
+                Assert.True(cdtRes.Mesh.TriangleCount > 0);
+                AssertExactDecimalGrid(cdtRes.Mesh, c.d);
+
+                var qmRes = new QualityMesh2 { MinAngle = 20, OutputDecimalPlaces = c.d }.Compute(input);
+                Assert.Equal(Triangulation2Status.Success, qmRes.Status);
+                Assert.NotNull(qmRes.Mesh);
+                Assert.True(qmRes.Mesh.TriangleCount > 0);
+                AssertExactDecimalGrid(qmRes.Mesh, c.d);
+
+                long expectedOutBits = BitConverter.DoubleToInt64Bits(c.expectedOut);
+                foreach (var mesh in new[] { cdtRes.Mesh, qmRes.Mesh }) {
+                    double snappedX = mesh.Vertices[1].x;
+                    Assert.Equal(expectedOutBits, BitConverter.DoubleToInt64Bits(snappedX));
+                    ExactDecimalRoundOracle.Round(snappedX, c.d, MidpointRounding.ToEven, out BigInteger kOut);
+                    Assert.Equal(new BigInteger(c.expectedDelta), BigInteger.Abs(kOut - kOracle));
+                    // Post-export idempotence holds on both the exact oracle and the running runtime's Math.Round.
+                    foreach (var p in mesh.Vertices) {
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(Math.Round(p.x, c.d, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.x));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(Math.Round(p.y, c.d, MidpointRounding.ToEven)), BitConverter.DoubleToInt64Bits(p.y));
+                    }
+                }
             }
         }
 
