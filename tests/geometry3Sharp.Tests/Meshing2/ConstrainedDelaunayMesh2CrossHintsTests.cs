@@ -213,7 +213,7 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(ghostSlot >= 0, "expected a ghost triangle slot");
 
-            double qx = k.X[1], qy = k.Y[1];
+            double qx = k.Pts[1].x, qy = k.Pts[1].y;
             int tRef = k.LocatePoint(qx, qy, out int vRef);
             Assert.Equal(1, vRef);
 
@@ -245,8 +245,8 @@ namespace geometry3Sharp.Tests
                     int twin = k.H[e];
                     if (k.IsGhost(twin / 3)) continue;
                     int a = k.V[e], c = k.V[j == 2 ? 3 * t : e + 1];
-                    double mx = 0.5 * (k.X[a] + k.X[c]), my = 0.5 * (k.Y[a] + k.Y[c]);
-                    if (ExactPredicates.Orient2d(new Vector2d(k.X[a], k.Y[a]), new Vector2d(k.X[c], k.Y[c]), new Vector2d(mx, my)) == 0) {
+                    double mx = 0.5 * (k.Pts[a].x + k.Pts[c].x), my = 0.5 * (k.Pts[a].y + k.Pts[c].y);
+                    if (ExactPredicates.Orient2d(k.Pts[a], k.Pts[c], new Vector2d(mx, my)) == 0) {
                         interiorEdge = e;
                         int expectedEdge = Math.Min(e, twin);
                         int tFromE = k.LocatePointFromCanonical(mx, my, e / 3, out int ve, out int onE);
@@ -274,7 +274,7 @@ namespace geometry3Sharp.Tests
             var bSq = new ConstrainedDelaunayMesh2.Builder(sqInput, true, CancellationToken.None);
             Assert.Equal(Triangulation2Status.Success, bSq.Run().Status);
             var ks = bSq.k;
-            // Exterior query on a kernel with no extra vertex growth (X.Length == Infinite) guards !IsGhost(t) against X[Infinite].
+            // Exterior query on a kernel with no extra vertex growth (Pts.Length == Infinite) guards !IsGhost(t) against Pts[Infinite].
             int tOutSq = ks.LocatePointFromCanonical(1000.0, 1000.0, -1, out int vOutSq, out int onOutSq);
             Assert.True(ks.IsGhost(tOutSq));
             Assert.Equal(-1, vOutSq);
@@ -288,8 +288,8 @@ namespace geometry3Sharp.Tests
                         int twin = kernel.H[e];
                         if (!kernel.IsGhost(twin / 3) || twin >= e) continue;
                         int a = kernel.V[e], c = kernel.V[j == 2 ? 3 * t : e + 1];
-                        double mx = 0.5 * (kernel.X[a] + kernel.X[c]), my = 0.5 * (kernel.Y[a] + kernel.Y[c]);
-                        if (ExactPredicates.Orient2d(new Vector2d(kernel.X[a], kernel.Y[a]), new Vector2d(kernel.X[c], kernel.Y[c]), new Vector2d(mx, my)) != 0)
+                        double mx = 0.5 * (kernel.Pts[a].x + kernel.Pts[c].x), my = 0.5 * (kernel.Pts[a].y + kernel.Pts[c].y);
+                        if (ExactPredicates.Orient2d(kernel.Pts[a], kernel.Pts[c], new Vector2d(mx, my)) != 0)
                             continue;
                         int tHull = kernel.LocatePointFromCanonical(mx, my, t, out int vHull, out int onHull);
                         Assert.Equal(-1, vHull);
@@ -314,8 +314,8 @@ namespace geometry3Sharp.Tests
                     int e = 3 * t + j;
                     if (!ks.IsGhost(ks.H[e] / 3)) continue;
                     int a = ks.V[e], c = ks.V[j == 2 ? 3 * t : e + 1];
-                    double mx = 0.5 * (ks.X[a] + ks.X[c]), my = 0.5 * (ks.Y[a] + ks.Y[c]);
-                    if (ExactPredicates.Orient2d(new Vector2d(ks.X[a], ks.Y[a]), new Vector2d(ks.X[c], ks.Y[c]), new Vector2d(mx, my)) == 0) {
+                    double mx = 0.5 * (ks.Pts[a].x + ks.Pts[c].x), my = 0.5 * (ks.Pts[a].y + ks.Pts[c].y);
+                    if (ExactPredicates.Orient2d(ks.Pts[a], ks.Pts[c], new Vector2d(mx, my)) == 0) {
                         hullEdge = e; hmx = mx; hmy = my; break;
                     }
                 }
@@ -329,7 +329,7 @@ namespace geometry3Sharp.Tests
             for (int t = 0; t < ks.TriangleSlots; ++t) {
                 if (ks.IsGhost(t)) continue;
                 int a = ks.V[3 * t], b2 = ks.V[3 * t + 1], c = ks.V[3 * t + 2];
-                Assert.True(ExactPredicates.Orient2d(new Vector2d(ks.X[a], ks.Y[a]), new Vector2d(ks.X[b2], ks.Y[b2]), new Vector2d(ks.X[c], ks.Y[c])) > 0,
+                Assert.True(ExactPredicates.Orient2d(ks.Pts[a], ks.Pts[b2], ks.Pts[c]) > 0,
                     $"degenerate real triangle at slot {t} after InsertPointLocated on hull edge");
             }
         }

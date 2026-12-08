@@ -258,7 +258,7 @@ namespace g3
 
         /// <summary>
         /// Compact 24-byte representation of a <see cref="Source"/> inside <see cref="Builder"/>: attached sources read their
-        /// endpoint coordinates live from <see cref="DelaunayKernel2.X"/>/<see cref="DelaunayKernel2.Y"/> at <see cref="VA"/>/<see cref="VB"/>;
+        /// endpoint coordinates live from <see cref="DelaunayKernel2.Pts"/> at <see cref="VA"/>/<see cref="VB"/>;
         /// detached sources (e.g. from <see cref="Builder.PreloadedSources"/>) store their coordinates in a sparse side table.
         /// </summary>
         /// <remarks>
@@ -302,7 +302,7 @@ namespace g3
                 }
 
                 /// <summary>
-                /// Appends an attached source whose coordinates are read live from <see cref="DelaunayKernel2.X"/>/<see cref="DelaunayKernel2.Y"/>
+                /// Appends an attached source whose coordinates are read live from <see cref="DelaunayKernel2.Pts"/>
                 /// at <paramref name="va"/> and <paramref name="vb"/>. Callers must pass immutable non-Steiner kernel vertex ids
                 /// (<see cref="QualityMesh2"/> smoothing and relocation only ever move free interior Steiner vertices).
                 /// </summary>
@@ -310,8 +310,8 @@ namespace g3
                 {
                     var kernel = owner.k;
                     System.Diagnostics.Debug.Assert(kernel != null
-                        && va >= 0 && va != kernel.Infinite && va < kernel.VertexCount && va < kernel.X.Length
-                        && vb >= 0 && vb != kernel.Infinite && vb < kernel.VertexCount && vb < kernel.X.Length,
+                        && va >= 0 && va != kernel.Infinite && va < kernel.VertexCount && va < kernel.Pts.Length
+                        && vb >= 0 && vb != kernel.Infinite && vb < kernel.VertexCount && vb < kernel.Pts.Length,
                         "Attached source endpoints must be valid, finite, immutable kernel vertices.");
                     int id = Items.Count;
                     byte flags = (byte)((locked ? 1 : 0) | (hull ? 2 : 0));
@@ -325,10 +325,10 @@ namespace g3
                     byte flags = (byte)((s.Locked ? 1 : 0) | (s.Hull ? 2 : 0));
                     var kernel = owner.k;
                     bool attached = kernel != null
-                        && s.VA >= 0 && s.VA != kernel.Infinite && s.VA < kernel.VertexCount && s.VA < kernel.X.Length
-                        && s.VB >= 0 && s.VB != kernel.Infinite && s.VB < kernel.VertexCount && s.VB < kernel.X.Length
-                        && SameBits(kernel.X[s.VA], s.AX) && SameBits(kernel.Y[s.VA], s.AY)
-                        && SameBits(kernel.X[s.VB], s.BX) && SameBits(kernel.Y[s.VB], s.BY);
+                        && s.VA >= 0 && s.VA != kernel.Infinite && s.VA < kernel.VertexCount && s.VA < kernel.Pts.Length
+                        && s.VB >= 0 && s.VB != kernel.Infinite && s.VB < kernel.VertexCount && s.VB < kernel.Pts.Length
+                        && SameBits(kernel.Pts[s.VA].x, s.AX) && SameBits(kernel.Pts[s.VA].y, s.AY)
+                        && SameBits(kernel.Pts[s.VB].x, s.BX) && SameBits(kernel.Pts[s.VB].y, s.BY);
                     if (!attached) {
                         flags |= 4;
                         if (detached == null) detached = new Dictionary<int, ConstrainedMesh2.DetachedSourceCoords>();
@@ -345,9 +345,11 @@ namespace g3
                         var dc = detached[index];
                         ax = dc.AX; ay = dc.AY; bx = dc.BX; by = dc.BY;
                     } else {
-                        var kernel = owner.k;
-                        ax = kernel.X[cs.VA]; ay = kernel.Y[cs.VA];
-                        bx = kernel.X[cs.VB]; by = kernel.Y[cs.VB];
+                        var pts = owner.k.Pts;
+                        var pa = pts[cs.VA];
+                        var pb = pts[cs.VB];
+                        ax = pa.x; ay = pa.y;
+                        bx = pb.x; by = pb.y;
                     }
                 }
 
@@ -511,9 +513,9 @@ namespace g3
                 order = ranked != null ? ranked.InsertionOrder() : DelaunayKernel2.InsertionOrder(x, y);
                 ranked = null;
                 rank = new int[n];
-                var xs = new double[n]; var ys = new double[n];
-                for (int r = 0; r < n; ++r) { xs[r] = x[order[r]]; ys[r] = y[order[r]]; rank[order[r]] = r; }
-                k = new DelaunayKernel2(xs, ys, order);
+                var pts = new Vector2d[n];
+                for (int r = 0; r < n; ++r) { int idx = order[r]; pts[r] = new Vector2d(x[idx], y[idx]); rank[idx] = r; }
+                k = new DelaunayKernel2(pts, order);
                 bool area;
                 try {
                     area = k.Build(cancel);
@@ -753,8 +755,8 @@ namespace g3
                 int sc = MinOf(c);
                 double za = Along(v, sources[sa]), zc = Along(v, sources[sc]);
                 heights[v] = sa <= sc ? za : zc;
-                if (za != zc) diagnostics.Add("a crossing at (" + k.X[v].ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ", "
-                    + k.Y[v].ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ") lies on two constraints with different heights; the one given first wins");
+                if (za != zc) diagnostics.Add("a crossing at (" + k.Pts[v].x.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ", "
+                    + k.Pts[v].y.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ") lies on two constraints with different heights; the one given first wins");
             }
 
             static int MinOf(List<int> list)
@@ -776,7 +778,8 @@ namespace g3
             {
                 if (q.VA < 0 || q.VB < 0) return 0;
                 double dx = q.BX - q.AX, dy = q.BY - q.AY, l2 = dx * dx + dy * dy;
-                double t = l2 > 0 ? ((k.X[v] - q.AX) * dx + (k.Y[v] - q.AY) * dy) / l2 : 0;
+                var pv = k.Pts[v];
+                double t = l2 > 0 ? ((pv.x - q.AX) * dx + (pv.y - q.AY) * dy) / l2 : 0;
                 t = Math.Max(0, Math.Min(1, t));
                 return heights[q.VA] + t * (heights[q.VB] - heights[q.VA]);
             }
@@ -797,7 +800,8 @@ namespace g3
                 refX = new double[k.VertexCount]; refY = new double[k.VertexCount]; refZ = new double[k.VertexCount];
                 for (int v = 0; v < k.VertexCount; ++v) {
                     if (v == k.Infinite) continue;
-                    refX[v] = k.X[v]; refY[v] = k.Y[v]; refZ[v] = v < heights.Length ? heights[v] : 0;
+                    var pv = k.Pts[v];
+                    refX[v] = pv.x; refY[v] = pv.y; refZ[v] = v < heights.Length ? heights[v] : 0;
                 }
             }
 
@@ -852,8 +856,9 @@ namespace g3
                 if (heights == null) return;
                 if (v >= heights.Length) Array.Resize(ref heights, Math.Max(v + 1, 2 * heights.Length));
                 // linear along the piece u-w that v splits
-                double dx = k.X[w] - k.X[u], dy = k.Y[w] - k.Y[u], l2 = dx * dx + dy * dy;
-                double t = l2 > 0 ? ((k.X[v] - k.X[u]) * dx + (k.Y[v] - k.Y[u]) * dy) / l2 : 0;
+                var pu = k.Pts[u]; var pw = k.Pts[w]; var pv = k.Pts[v];
+                double dx = pw.x - pu.x, dy = pw.y - pu.y, l2 = dx * dx + dy * dy;
+                double t = l2 > 0 ? ((pv.x - pu.x) * dx + (pv.y - pu.y) * dy) / l2 : 0;
                 t = Math.Max(0, Math.Min(1, t));
                 heights[v] = heights[u] + t * (heights[w] - heights[u]);
             }
@@ -1009,8 +1014,9 @@ namespace g3
             bool Near(int v, int u, int w, Piece piece)
             {
                 if (!(scaledTolerance > 0)) return false;
-                double px = k.X[v], py = k.Y[v];
-                if (!WithinTolerance(px, py, k.X[u], k.Y[u], k.X[w], k.Y[w])) return false;
+                var pv = k.Pts[v]; var pu = k.Pts[u]; var pw = k.Pts[w];
+                double px = pv.x, py = pv.y;
+                if (!WithinTolerance(px, py, pu.x, pu.y, pw.x, pw.y)) return false;
                 if (piece.Sources == null) {
                     sources.GetCoords(piece.SingleSource, out double ax, out double ay, out double bx, out double by);
                     return WithinTolerance(px, py, ax, ay, bx, by);
@@ -1041,14 +1047,16 @@ namespace g3
 
             double ScaledLen2(int a, int b)
             {
-                double dx = Scaled(k.X[a] - k.X[b]), dy = Scaled(k.Y[a] - k.Y[b]);
+                var pa = k.Pts[a]; var pb = k.Pts[b];
+                double dx = Scaled(pa.x - pb.x), dy = Scaled(pa.y - pb.y);
                 return dx * dx + dy * dy;
             }
 
             /// <summary> vertices v and u are within the tolerance of each other </summary>
             bool NearPoint(int v, int u)
             {
-                double dx = Scaled(k.X[v] - k.X[u]), dy = Scaled(k.Y[v] - k.Y[u]);
+                var pv = k.Pts[v]; var pu = k.Pts[u];
+                double dx = Scaled(pv.x - pu.x), dy = Scaled(pv.y - pu.y);
                 return dx * dx + dy * dy <= scaledTolerance * scaledTolerance;
             }
 
@@ -1179,8 +1187,9 @@ namespace g3
             /// <summary> a, collinear with u-w, lies on the side of u towards w (exact: coordinate comparisons) </summary>
             bool Ahead(int u, int w, int a)
             {
-                if (k.X[w] != k.X[u]) return (k.X[w] > k.X[u]) == (k.X[a] > k.X[u]) && k.X[a] != k.X[u];
-                return (k.Y[w] > k.Y[u]) == (k.Y[a] > k.Y[u]) && k.Y[a] != k.Y[u];
+                var pu = k.Pts[u]; var pw = k.Pts[w]; var pa = k.Pts[a];
+                if (pw.x != pu.x) return (pw.x > pu.x) == (pa.x > pu.x) && pa.x != pu.x;
+                return (pw.y > pu.y) == (pa.y > pu.y) && pa.y != pu.y;
             }
 
             /// <summary> for tests &amp; profiling: crossing calls, exact BigInteger fallbacks, and flag to force the exact path </summary>
@@ -1246,7 +1255,8 @@ namespace g3
                     for (int i = 0; i < 3; ++i) {
                         int v = k.V[3 * s0 + i];
                         if (v == k.Infinite) continue;
-                        double vx = k.X[v], vy = k.Y[v];
+                        var pv = k.Pts[v];
+                        double vx = pv.x, vy = pv.y;
                         double dx = Scaled(vx - x.x), dy = Scaled(vy - x.y), d = dx * dx + dy * dy;
                         if (d > tol2 || d >= bestD) continue;
                         bool all = true;
@@ -2064,12 +2074,11 @@ namespace g3
                 int[] fullV = k.V.Length <= maxFullEdges ? k.V : CopyTrim(k.V, fullEdgeCount);
                 int[] fullH = k.H.Length <= maxFullEdges ? k.H : CopyTrim(k.H, fullEdgeCount);
                 int vCount = k.VertexCount;
-                int coordCount = Math.Min(vCount, k.X.Length);
+                int coordCount = Math.Min(vCount, k.Pts.Length);
                 long maxCoords = (long)coordCount + (coordCount >> 1);
-                double[] fullX = k.X.Length <= maxCoords ? k.X : CopyTrim(k.X, coordCount);
-                double[] fullY = k.Y.Length <= maxCoords ? k.Y : CopyTrim(k.Y, coordCount);
+                Vector2d[] fullPts = k.Pts.Length <= maxCoords ? k.Pts : CopyTrim(k.Pts, coordCount);
                 var mesh = new ConstrainedMesh2(vertices, n, mapping, triangles, neighbours, labels, subsegments, outHeights,
-                    fullV, fullH, id, fullX, fullY, slots, vCount, k.Infinite);
+                    fullV, fullH, id, fullPts, slots, vCount, k.Infinite);
                 mesh.BadTriangles = bad.AsReadOnly();
                 mesh.InputAngleExemptedTriangles = angleExempted.AsReadOnly();
                 mesh.SteinerLimitReached = SteinerLimitReached;
@@ -2132,7 +2141,8 @@ namespace g3
                 if (!gridBuilt) BuildGrid();
                 if (!gridHasSources) return;
                 ++WorkCoverCalls;
-                double ux = Scaled(k.X[u] - gridX), uy = Scaled(k.Y[u] - gridY), wx = Scaled(k.X[w] - gridX), wy = Scaled(k.Y[w] - gridY);
+                var pu = k.Pts[u]; var pw = k.Pts[w];
+                double ux = Scaled(pu.x - gridX), uy = Scaled(pu.y - gridY), wx = Scaled(pw.x - gridX), wy = Scaled(pw.y - gridY);
                 double tube2 = tube * tube;
                 double perpFactor = 4.0 * tube2;
                 // every source is in the cells it passes through; one that passes within the tube of u is in u's cell or in a cell
@@ -2272,7 +2282,8 @@ namespace g3
             {
                 double tube = 2 * scaledTolerance;
                 if (!gridBuilt) BuildGrid();
-                return (Scaled(k.X[v] - gridX), Scaled(k.Y[v] - gridY), tube, tube * tube, 4.0 * tube * tube);
+                var pv = k.Pts[v];
+                return (Scaled(pv.x - gridX), Scaled(pv.y - gridY), tube, tube * tube, 4.0 * tube * tube);
             }
 
             internal int KernelVertexCountForTests => k.VertexCount;
