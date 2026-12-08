@@ -1563,7 +1563,7 @@ namespace g3
         /// </summary>
 		public IEnumerable<int> VtxVerticesItr(int vID) {
 			if ( vertices_refcount.isValid(vID) ) {
-                foreach ( int eid in vertex_edges.Values(vID) )
+                foreach ( int eid in vertex_edges.ValueItr(vID) )
                     yield return edge_other_v(eid, vID);
 			}
 		}
@@ -1698,7 +1698,7 @@ namespace g3
         /// </summary>
 		public IEnumerable<int> VtxTrianglesItr(int vID) {
 			if ( IsVertex(vID) ) {
-				foreach (int eid in vertex_edges.Values(vID)) {
+				foreach (int eid in vertex_edges.ValueItr(vID)) {
 					int vOther = edge_other_v(eid, vID);
 					int i = 4*eid;
 					int et0 = edges[i + 2];

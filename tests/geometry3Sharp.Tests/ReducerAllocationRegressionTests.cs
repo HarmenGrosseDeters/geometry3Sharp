@@ -107,6 +107,54 @@ namespace geometry3Sharp.Tests
 #endif
         }
 
+        [Fact]
+        public void TetrahedraMeet_CentroidOnlyInsideSmallTet_ReturnsTrue()
+        {
+            // Large obstacle triangle whose 3 vertices are all outside the small tet's union box [-0.5, 1.5]^3,
+            // while its centroid (0, 0, 0) lies strictly inside the tet. With faces empty, only the centroid
+            // branch (k == 3) of TetrahedraInsideVisitor can detect the enclosure (kills mutant M7: k < 4 -> k < 3).
+            var obstacle = new DMesh3();
+            int v0 = obstacle.AppendVertex(new Vector3d(10, -5, 0));
+            int v1 = obstacle.AppendVertex(new Vector3d(-5, 10, 0));
+            int v2 = obstacle.AppendVertex(new Vector3d(-5, -5, 0));
+            obstacle.AppendTriangle(v0, v1, v2);
+            var tree = new DMeshAABBTree3(obstacle, true);
+
+            var corners = new List<Vector3d> {
+                new Vector3d(-0.5, -0.5, -0.5),
+                new Vector3d(1.5, -0.5, -0.5),
+                new Vector3d(-0.5, 1.5, -0.5),
+                new Vector3d(-0.5, -0.5, 1.5)
+            };
+            var emptyFaces = new List<Triangle3d>();
+
+            Assert.True(Reducer.TetrahedraMeet(tree, corners, emptyFaces));
+        }
+
+        [Fact]
+        public void Reducer_WrapSettings_ResultHashMatchesMaster()
+        {
+            // Wrap-settings reduction (KeepClearOf + PreventSelfIntersections) on deterministic procedural spheres
+            // (exact IEEE 754 EdgeFlipTolerance = 0.5 = cos(60 deg) so no libm dependency across runtimes).
+            DMesh3 obstacle = MakeSphere(0.90, 10, Vector3d.Zero);
+            var clearTree = new DMeshAABBTree3(obstacle, true);
+            DMesh3 m = MakeSphere(1.0, 14, Vector3d.Zero);
+            var r = new Reducer(m) {
+                KeepClearOf = clearTree,
+                PreventSelfIntersections = true,
+                AreaWeightedQuadrics = false,
+                MinCollapseTriangleQuality = MeshRobustRepair.WrapSimplifyMinQuality,
+                CollapseQualityAgainstWorst = true,
+                EdgeFlipTolerance = 0.5
+            };
+            r.ReduceToMaxQuadricError(0.002);
+
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(m, true), true));
+            Assert.Equal("", r.TriangleGridDifference());
+            // Hash recorded on origin/master (a9d0ad1bf) before S1.
+            Assert.Equal("0ACA14B24154730748C09AD9", ReducerPairedContactsTests.Hash(m));
+        }
+
         class CountingReducer : Reducer
         {
             public long Collapses;

@@ -1262,6 +1262,8 @@ namespace g3
         /// <summary>
         /// Hierarchically descend through the tree nodes using a stack-allocated struct visitor
         /// (exact same order, timestamp check, and TriangleFilterF behavior as DoTraversal(TreeTraversal)).
+        /// Note: this non-virtual overload bypasses virtual dispatch on <see cref="DoTraversal(TreeTraversal)"/>;
+        /// that is safe because it is internal and only called on internal/library trees that do not override DoTraversal.
         /// </summary>
         internal void DoTraversal<TVisitor>(ref TVisitor visitor) where TVisitor : struct, ITreeVisitor
         {
