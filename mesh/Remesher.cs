@@ -2095,8 +2095,30 @@ namespace g3 {
         /// the floor is a sliver floor, not MinTriangleQuality itself: a projection has to follow the surface, and the floor of
         /// 0.2 left twin boxes with a worse remesh); cur if none does (then OnVertexMoveRejected). The next pass gets closer.
         /// </summary>
+        // PROBE (#2303, branch claude/probe-projection-floor, never merged): full projection steps the floor refuses that the flip test
+        // alone accepts, and the lowest quality a full projection step takes any triangle to from a higher one
+        public int ProbeFloorRefusals; public double ProbeMinCrossQ = double.MaxValue, ProbeMinCrossQFrom; readonly object probeLock = new object();
+        void probe_cross(int vID, Vector3d p)
+        {
+            double lo = double.MaxValue, from = 0;
+            foreach (int tid in mesh.VtxTrianglesItr(vID)) {
+                Index3i tr = mesh.GetTriangle(tid);
+                Vector3d a = mesh.GetVertex(tr.a), b = mesh.GetVertex(tr.b), c = mesh.GetVertex(tr.c);
+                double q0 = TriangleQuality(ref a, ref b, ref c);
+                if (tr.a == vID) a = p; else if (tr.b == vID) b = p; else c = p;
+                double q1 = TriangleQuality(ref a, ref b, ref c);
+                if (q1 < q0 && q1 < lo) { lo = q1; from = q0; }
+            }
+            if (lo < double.MaxValue) lock (probeLock) if (lo < ProbeMinCrossQ) { ProbeMinCrossQ = lo; ProbeMinCrossQFrom = from; }
+        }
+
         protected Vector3d guarded_projection(int vID, Vector3d cur, Vector3d projected)
         {
+            if (MinTriangleQuality > 0 && move_degrades(vID, projected, true) == false) {
+                probe_cross(vID, projected);
+                if (move_degrades(vID, projected, flipsOnly: false, floor: effective_projection_floor()))
+                    System.Threading.Interlocked.Increment(ref ProbeFloorRefusals);
+            }
             double t = 1;
             for (int k = 0; k < 4; ++k, t *= 0.5) {
                 Vector3d p = (k == 0) ? projected : Vector3d.Lerp(cur, projected, t);

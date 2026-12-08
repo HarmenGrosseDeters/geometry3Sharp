@@ -326,6 +326,7 @@ static class Program
                 case "inv_off": r.RejectInvertingPasses = false; break;      // (the snapshot and the sign counts of RejectInvertingPasses, docs/design/INVERSION_GUARD_SNAPSHOT.md)
                 case "smooth0.25": r.SmoothSpeedT = 0.25; break;
                 case "smooth1": r.SmoothSpeedT = 1.0; break;
+                case var f when f.StartsWith("floor"): r.ProjectionQualityFloor = double.Parse(f.Substring(5), Inv); break;      // (probe #2303)
                 default: throw new ArgumentException("unknown variant part " + part);
             }
         }
@@ -465,7 +466,7 @@ static class Program
             + ",\"splits\":" + L(r.Splits) + ",\"collapses\":" + L(r.Collapses) + ",\"flips\":" + L(r.Flips)
             + ",\"p01\":" + D(mins.Count > 0 ? mins[Math.Min(mins.Count - 1, (int)(0.01 * mins.Count))] : double.NaN) + ",\"below05\":" + b05 + ",\"below5\":" + b5 + ",\"s_edge\":" + sEdge + ",\"s_vertex\":" + sVertex + ",\"s_none\":" + sNone + ",\"s_original\":" + sOriginal + ",\"c_cap\":" + cCap + ",\"c_cap_long\":" + cCapLong + ",\"c_needle\":" + cNeedle + ",\"c_needle_long\":" + cNeedleLong + ",\"c_needle_short\":" + cNeedleShort + ",\"h_fix\":" + hFix + ",\"h_improve\":" + hImprove + ",\"h_none\":" + hNone + ",\"h_split_due\":" + hSplitDue + ",\"h_collapse_due\":" + hCollapseDue + ",\"s_acute\":" + sAcute + ",\"s_acute_due\":" + sAcuteDue + ",\"blockers\":{" + string.Join(",", blockers.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "},\"pin_ends\":{" + string.Join(",", pinEnds.Select(kv => "\"" + kv.Key + "\":" + kv.Value)) + "}"
             + ",\"trace\":[" + string.Join(",", r.TraceLog.Select(x => "\"" + x.Replace("\"", "'") + "\"")) + "]"
-            + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + ",\"post_ms\":" + D(postMs)
+            + ",\"not_clean\":\"" + MeshRobustRepair.NotCleanReasons(m, false).Replace("\"", "'") + "\",\"ms\":" + D(ms) + ",\"post_ms\":" + D(postMs) + ",\"floor_refusals\":" + r.ProbeFloorRefusals + ",\"min_cross_q\":" + D(r.ProbeMinCrossQ) + ",\"min_cross_q_from\":" + D(r.ProbeMinCrossQFrom)
             + (post != null ? ",\"post\":\"" + post.Status + "\",\"post_flips\":" + post.Flips + ",\"post_collapses\":" + post.Collapses + ",\"post_splits\":" + post.Splits + ",\"post_relocations\":" + post.Relocations : "") + "}");
         return 0;
     }
