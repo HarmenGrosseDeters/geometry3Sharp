@@ -67,9 +67,9 @@ Therefore, if $U_i \le \tau_{\max}$ for every $i \in \{1, \dots, k\}$, then $|w_
 - **Large open counts ($k > 256$):** Skip the $O(k^2)$ pairwise matrix and assign $R_j = R_j^{\text{univ}}$ directly in $O(k)$ time, verified explicitly.
 - **Two meshes ($A, B$):** Certify $U_A$ and $U_B$ independently and take $U = (U_A \cup U_B) \cap \text{clip}$. Outside $U$, both $|w_A(p)| \le 0.40 < 0.50$ and $|w_B(p)| \le 0.40 < 0.50$.
 
-### Why $\tau_{\max} = 0.40 < 0.50$
+### Why $\tau_{\max} = 0.40 < 0.50$ (FastWindingNumber Assumption)
 
-`DMeshAABBTree3.FastWindingNumber` uses exact solid angles for nearby triangles and dipole/quadrupole multipole expansions ($\beta = 2.0$) for well-separated clusters (Barill et al. 2018). Keeping $\tau_{\max} = 0.40$ leaves a $0.10$ safety margin below the $0.50$ iso-threshold—matching the pre-existing `1.6 * Math.PI` ($= 4\pi \cdot 0.40$) constant of `MeshRepairMetrics.component_cover`—so neither multipole approximation error nor rounding can push $w(p)$ above $0.50$ outside $U$.
+The proofs above establish exact `restWeight = 0` for the **exact** generalized winding number $w_M(p)$. `DMeshAABBTree3.FastWindingNumber` evaluates exact solid angles for nearby triangles and dipole/quadrupole multipole expansions ($\beta = 2.0$) for well-separated clusters (Barill et al. 2018). Keeping $\tau_{\max} = 0.40$ leaves a $0.10$ safety margin below the $0.50$ iso-threshold—matching the pre-existing `1.6 * Math.PI` ($= 4\pi \cdot 0.40$) constant of `MeshRepairMetrics.component_cover`. That the multipole approximation error stays within this $0.10$ margin is an **assumption**, not a theorem.
 
 ### Theorem 5 — Floating-Point Conservatism (`ExactInterval`)
 
@@ -93,8 +93,8 @@ Thus $\text{IoU}(A, B) = \frac{\text{Vol}((A \cap B) \cap U)}{\text{Vol}((A \cup
 
 In `MeshRepairMetrics.sample_region`:
 
-1. `VolumeEmptyRestCertificate.TryBuild` builds the certified cover and removes contained/duplicate boxes via an X-sweep (`PruneContained`, $O(C \log C + C \cdot k_x)$ where $k_x$ is active X-overlap count, worst-case $O(C^2)$ when all boxes share X-extent, restoring deterministic input order).
-2. A `SampleRegion(certBoxes, indexOverlaps: true)` with `CertifiedEmptyRest = true` samples uniformly from $U$ via $O(\log C)$ binary search on the cumulative box-volume CDF plus per-box overlap rejection against only overlapping earlier boxes (`earlierOverlaps`). Above `MaxSampledComponents`, `SampleRegion.Volume()` skips $O(C^3)$ coordinate compression and returns the $O(1)$ box-volume sum upper bound.
+1. `VolumeEmptyRestCertificate.TryBuild` builds the certified cover and removes contained/duplicate boxes via a bounded X-sweep (`PruneContained`, $O(C \log C + C \cdot \min(k_x, 64))$). To prevent quadratic blowup on large triangle soups (where every triangle is an open component and halos $\propto \sqrt{k}$ overlap heavily), `TryBuild` bails out cheaply before area/Stokes/halo work if open components exceed `MaxCertifiedOpenComponents = 1024` or total boxes exceed `MaxCertifiedBoxes = 4096`.
+2. Before building any overlap index, `sample_region` checks `sumVol < 0.75 * clip.Volume` in $O(C)$ time and bails out to `WholeBox + SampleStrata` when bloated above `MaxSampledComponents`. Otherwise `SampleRegion(certBoxes, indexOverlaps: true, maxEarlierOverlaps: 32)` aborts its overlap sweep as soon as any box exceeds `32` earlier overlaps ($O(C \log C + 32 C)$ time and memory), sampling uniformly from $U$ via $O(\log C)$ binary search on the cumulative box-volume CDF. Above `MaxSampledComponents`, `SampleRegion.Volume()` skips $O(C^3)$ coordinate compression and returns the $O(1)$ box-volume sum upper bound.
 3. **Selection rule:**
    - Use `certRegion` directly when `finiteSum && MaxEarlierOverlaps <= 32 && (tighterThanClip || totalComponents <= MaxSampledComponents)` (where `tighterThanClip` means `BoxVolumeSum < 0.75 * clip.Volume`). When `certRegion` already hits the input solid on $\ge 1\%$ of pilot/evaluated samples, `volume_iou` and `volume_iou_at_least` skip redundant `SampleStrata` builds; if the hit rate is low ($< 1\%$, e.g., a tiny solid alongside a large flat open-sheet halo) or `0`, `SampleStrata` (`#1985` / `#2005`) is still consulted.
    - Use `SampleStrata.BuildCertified(clip, certBoxes)` (`EmptyRestCertified = true`, `restWeight = 0`, single-stratum Wilson at `z`) when `tighterThanClip` holds but `MaxEarlierOverlaps > 32`.
@@ -105,34 +105,46 @@ In `MeshRepairMetrics.sample_region`:
 
 ## 4. Benchmarks (Before vs. After Lever 2a)
 
-Measured on Windows 11, .NET 10.0 Release, JIT-warmed best-of-3 against `origin/master` (`a87986c5e`) via a standalone Release benchmark runner (`dotnet run -c Release`) invoking `MeshRobustRepair` and `MeshRepairMetrics.VolumeIoUAtLeast` on identical procedural scenes (`PlateScene(n)` from `VolumeIoUSparseSceneTests`, where `PlateScene(n)` has `4n` input components — 3 closed + 1 open per part — plus dense scenes `CubeGrid100_half`, `DenseSphere_closed`, `DenseSphere_open`).
+Measured on Windows 11, .NET 10.0 Release, JIT-warmed best-of-3 against `origin/master` (`a87986c5e`) via the committed benchmark command (`benchmarks/MeshRepairBenchmark/EmptyRestBench.cs`, full table also in [benchmarks/MeshRepairBenchmark/README.md](../../benchmarks/MeshRepairBenchmark/README.md)):
+
+```
+dotnet run -c Release --project benchmarks/MeshRepairBenchmark -- --empty-rest-bench --reps 3
+```
+
+`PlateScene(n)` has `4n` input components (3 closed + 1 open per part). All verdicts are unchanged; every dense IoU stays well inside the stated 4σ Wilson estimator interval.
 
 ### Sparse `PlateScene(n)` (`MeshRobustRepair` & Direct Volume Checks)
 
-| Scene | Metric | Before (`a87986c5e`) | After Lever 2a | Speedup | Verdict / IoU |
+| Scene | Metric | Before (`a87986c5e`) | After Lever 2a | Speedup | Verdict / IoU (4σ interval) |
 |---|---|---:|---:|---:|---|
-| `PlateScene(17)` (68 input comps) | Whole repair (`NoClusterRepair`) | 747.7 ms (vol 623 ms) | **291.9 ms** (vol 133 ms) | **2.56×** (vol 4.7×) | Unchanged (`Refused`) |
-| `PlateScene(17)` | Full repair (clusters) | 6,494.5 ms | **3,004.3 ms** | **2.16×** | Unchanged (`Solidify`, 21 clusters, IoU `0.9876 -> 0.9826`) |
-| `PlateScene(17)` | `VolumeIoUAtLeast` self | 617.2 ms (103,125 smp) | **78.2 ms** (≤ 25,000 smp) | **7.89×** | `true`, IoU `1.0` |
-| `PlateScene(17)` | `VolumeIoUAtLeast` blob | 55.5 ms | **8.7 ms** | **6.38×** | `false` |
-| `PlateScene(18)` (72 input comps) | Whole repair (`NoClusterRepair`) | 708.4 ms (vol 713 ms) | **119.3 ms** (vol 77 ms) | **5.94×** (vol 9.3×) | Unchanged (`Refused`) |
-| `PlateScene(18)` | Full repair (clusters) | 5,435.2 ms | **2,661.8 ms** | **2.04×** | Unchanged (`WorkCap`) |
-| `PlateScene(18)` | `VolumeIoUAtLeast` self | 630.6 ms | **73.0 ms** | **8.64×** | `true`, IoU `1.0` |
-| `PlateScene(20)` (80 input comps) | Whole repair (`NoClusterRepair`) | 537.6 ms (vol 477 ms) | **123.1 ms** (vol 83 ms) | **4.37×** (vol 5.7×) | Unchanged (`Refused`) |
-| `PlateScene(20)` | Full repair (clusters) | 3,194.4 ms | **1,408.3 ms** | **2.27×** | Unchanged (`DegenerateInScene`) |
-| `PlateScene(20)` | `VolumeIoUAtLeast` self | 631.2 ms | **90.7 ms** | **6.96×** | `true`, IoU `1.0` |
-| `PlateScene(32)` (128 input comps) | Whole repair (`NoClusterRepair`) | 920.0 ms (vol 929 ms) | **176.2 ms** (vol 117 ms) | **5.22×** (vol 7.9×) | Unchanged (`Refused`) |
-| `PlateScene(32)` | Full repair (clusters) | 3,087.6 ms | **1,497.0 ms** | **2.06×** | Unchanged (`DegenerateInScene`) |
-| `PlateScene(32)` | `VolumeIoUAtLeast` self | 878.5 ms | **113.0 ms** | **7.77×** | `true`, IoU `1.0` |
-| `PlateScene(32)` | `VolumeIoUAtLeast` blob | 95.4 ms | **12.3 ms** | **7.76×** | `false` |
+| `PlateScene(17)` (68 input comps) | Whole repair (`NoClusterRepair`) | 551.6 ms (vol 464 ms) | 605.8 ms (**vol 276 ms**) | 0.91× (vol **1.68×**) | Unchanged (`Refused`) |
+| `PlateScene(17)` | Full repair (clusters) | 3,703.7 ms | **2,873.1 ms** | **1.29×** | Unchanged (`Solidify`, 21 clusters, IoU `0.9876 -> 0.9826`) |
+| `PlateScene(17)` | `VolumeIoUAtLeast` self | 377.3 ms (103,125 smp) | **73.1 ms** (25,000 smp) | **5.16×** | `True`, `1.0000` (`[0.0088, 1] -> [0.9943, 1]`) |
+| `PlateScene(17)` | `VolumeIoUAtLeast` blob | 26.0 ms (6,250 smp) | **7.3 ms** (3,125 smp) | **3.56×** | `False`, `0.0173 -> 0.0106` (`[0.0053, 0.0208]`) |
+| `PlateScene(18)` (72 input comps) | Whole repair (`NoClusterRepair`) | 431.8 ms (vol 385 ms) | **119.5 ms** (**vol 78 ms**) | **3.61×** (vol **4.94×**) | Unchanged (`Refused`) |
+| `PlateScene(18)` | Full repair (clusters) | 3,306.6 ms | **2,736.9 ms** | **1.21×** | Unchanged (`stop=WorkCap`) |
+| `PlateScene(18)` | `VolumeIoUAtLeast` self | 423.7 ms (103,125 smp) | **85.9 ms** (25,000 smp) | **4.93×** | `True`, `1.0000` (`[0.0079, 1] -> [0.9942, 1]`) |
+| `PlateScene(18)` | `VolumeIoUAtLeast` blob | 41.2 ms (6,250 smp) | **9.0 ms** (3,125 smp) | **4.58×** | `False`, `0.0051 -> 0.0061` (`[0.0025, 0.0147]`) |
+| `PlateScene(20)` (80 input comps) | Whole repair (`NoClusterRepair`) | 494.3 ms (vol 445 ms) | **132.3 ms** (**vol 92 ms**) | **3.74×** (vol **4.84×**) | Unchanged (`Refused`) |
+| `PlateScene(20)` | Full repair (clusters) | 1,987.9 ms | **1,249.8 ms** | **1.59×** | Unchanged (`stop=DegenerateInScene`) |
+| `PlateScene(20)` | `VolumeIoUAtLeast` self | 1,144.1 ms (103,125 smp) | **69.4 ms** (25,000 smp) | **16.49×** | `True`, `1.0000` (`[0.0064, 1] -> [0.9942, 1]`) |
+| `PlateScene(20)` | `VolumeIoUAtLeast` blob | 31.3 ms (6,250 smp) | **7.4 ms** (3,125 smp) | **4.23×** | `False`, `0.0105 -> 0.0080` (`[0.0037, 0.0173]`) |
+| `PlateScene(32)` (128 input comps) | Whole repair (`NoClusterRepair`) | 701.0 ms (vol 694 ms) | **161.0 ms** (**vol 102 ms**) | **4.35×** (vol **6.80×**) | Unchanged (`Refused`) |
+| `PlateScene(32)` | Full repair (clusters) | 1,983.3 ms | **1,283.8 ms** | **1.54×** | Unchanged (`stop=DegenerateInScene`) |
+| `PlateScene(32)` | `VolumeIoUAtLeast` self | 594.1 ms (103,125 smp) | **97.7 ms** (25,000 smp) | **6.08×** | `True`, `1.0000` (`[0.0025, 1] -> [0.9943, 1]`) |
+| `PlateScene(32)` | `VolumeIoUAtLeast` blob | 63.1 ms (9,375 smp) | **10.8 ms** (3,125 smp) | **5.84×** | `False`, `0.0089 -> 0.0099` (`[0.0049, 0.0199]`) |
 
-### Dense Volume Checks (No Regression)
+### Dense Volume Checks & Triangle-Soup Guard (No Regression)
 
-| Scene | Before (`a87986c5e`) | After Lever 2a | Speedup | IoU Before -> After |
-|---|---:|---:|---:|---|
-| `CubeGrid100_half` (`VolumeIoUAtLeast`) | 34.2 ms | **12.9 ms** | **2.65×** | `0.5366 -> 0.4998` (`false`) |
-| `DenseSphere_closed` (`VolumeIoUAtLeast`) | 24.0 ms | **19.8 ms** | **1.21×** | `0.9316 -> 0.9316` (`false`) |
-| `DenseSphere_open` (`VolumeIoUAtLeast`) | 37.7 ms | **20.5 ms** | **1.84×** | `0.9146 -> 0.9280` (`false`) |
+| Scene | Metric | Before (`a87986c5e`) | After Lever 2a | IoU Before (4σ interval) | IoU After (4σ interval) |
+|---|---|---:|---:|---|---|
+| `CubeGrid100_half` (true IoU `0.50`) | `VolumeIoUAtLeast` | 8.8 ms (u=1446) | 9.0 ms (u=3125) | `0.4965` `[0.4443, 0.5489]` | `0.4870` `[0.4514, 0.5228]` |
+| `DenseSphere_closed` | `VolumeIoUAtLeast` | 5.4 ms (u=1511) | 5.8 ms (u=1681) | `0.9146` `[0.8813, 0.9392]` | `0.9280` `[0.8986, 0.9494]` |
+| `DenseSphere_open` | `VolumeIoUAtLeast` | 5.4 ms (u=1511) | 6.1 ms (u=1681) | `0.9146` `[0.8813, 0.9392]` | `0.9280` `[0.8986, 0.9494]` |
+| `Soup20k` (20k disjoint tris) | `sample_region` | 2.1 ms | 5.7 ms | `WholeBox=True` | `WholeBox=True` (bails out at 1,024 open comps) |
+| `Soup20k` (20k disjoint tris) | `VolumeIoU` | 344.7 ms | 330.7 ms | `0.0000` | `0.0000` |
+
+*Note on `CubeGrid100_half` estimator variance:* On a single 3,125-sample round-1 draw with $u = 1,446$ union hits (before) or $u = 3,125$ union hits (after, exact $R = 0$ boxes give 100% union hit rate), the 4σ Wilson interval around true $\text{IoU} = 0.5000$ has half-width $\pm 0.052$ (`[0.4443, 0.5489]`) before and $\pm 0.036$ (`[0.4514, 0.5228]`) after; both the earlier `0.5366 -> 0.4998` (`h = 0.35` cubes) and `0.4965 -> 0.4870` (`h = 0.40` cubes) estimates lie inside these intervals with identical `False` verdicts.
 
 ### Per-Cluster `volume` Share After Lever 2a (Upper Bound for Lever 2b)
 
@@ -153,6 +165,8 @@ Lever 2a cuts per-cluster volume sampling by 50–56%. After Lever 2a, 82–85% 
 
 - **Halo-halved mutant (M1, `r = 0.5 * radii[i]`):** Killed by `FourLayerOpenPlate_SolidOutsideHalvedHalo_IsContainedInCertifiedRegion` (a 4-turn manifold square helicoid of area $\approx 4$ whose winding number at $(0, 0, \pm 0.50)$ is $\approx 2/3 > 0.5$, inside the certified $k=1$ halo $R \approx 0.893$ and outside the halved halo $R/2 \approx 0.447$) and by `AdjacentOpenPlates_NearestBoxPairwiseBound_ContainsCombinedSolid`.
 - **Pairwise nearest-box disabled (M2):** Killed by `AdjacentOpenPlates_NearestBoxPairwiseBound_ContainsCombinedSolid` (6 adjacent 1-layer open plates whose individual radii $\approx 0.477$ miss $z = \pm 0.60$ where combined $w \approx 0.78 > 0.5$, while pairwise growth covers it).
+- **Box distance from centres (M3b, `(a.Center - b.Center).LengthSquared`):** Killed by `LongAdjacentStrips_BoxDistNotCenterDist_ContainsCombinedSolid` (6 adjacent 1-layer open plates with thin length-20 radial strips shifting box centres $\ge 10$ apart while pairwise box gaps remain $\le 5 \times 10^{-3}$; centre distance keeps halos at $R \approx 0.477$ and misses $z = \pm 0.60$ where combined $w \approx 0.78 > 0.5$).
 - **Orientation check dropped in `IsWindingClosedComponent` (M3):** Killed by `ClosedComponent_ZeroHalo_FlippedTriangleFallbackToOpen` (a closed cube gets $R = 0$; flipping 1 triangle keeps 0 boundary edges but non-zero $\partial C$ and forces an open halo).
 - **Certified `restWeight` set non-zero (M4):** Killed by `CertifiedSampleStrata_HasZeroRestWeight_AndEarlyStopsOnIoUOne` (`SampleStrata.BuildCertified` sets `RestVolume = 0` and early-stops in $\le 12,500$ samples on two far unit cubes where uncertified `SampleStrata.Build` exhausts all `100,000` samples).
-- **Determinism, parallelism, reuse, and invariance:** Forced parallel handover (`gParallel.SmallLoopBudgetTicksOnThisThread = 1`) matches forward (`0`) and reverse (`-1`) serial order and repeated calls bit for bit; `Similarity.All()` matches bit for bit on all exact $2^k$ frames and preserves verdicts on non-exact frames.
+- **Triangle-soup guard:** `LargeTriangleSoup_BailsOutFast_NoQuadraticBlowup` verifies 20,000 disjoint triangles bail out in `< 2 s` (`~6 ms` measured) and pins the `MaxCertifiedOpenComponents = 1024` vs `1025` boundary.
+- **Determinism, parallelism, reuse, and invariance:** Forced parallel handover (`gParallel.SmallLoopBudgetTicksOnThisThread = 1`) matches forward (`0`) and reverse (`-1`) serial order and repeated calls bit for bit; `Similarity.All()` matches bit for bit on all exact $2^k$ frames and preserves verdicts on non-exact frames for open spheres, `PlateScene(17)` (self and blob, $> 64$ components), and `SampleStrata.BuildCertified` (`certified_axis_range`).

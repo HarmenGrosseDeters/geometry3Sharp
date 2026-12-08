@@ -581,6 +581,9 @@ namespace gs
         const double UniversalTargetCap = 0.399;
         const double InitialSelfTarget = 0.35;
         const int MaxPairwiseOpen = 256;
+        internal const int MaxCertifiedOpenComponents = 1024;
+        internal const int MaxCertifiedBoxes = 4096;
+        const int MaxPruneActiveScan = 64;
 
         internal static bool IsFiniteBox(AxisAlignedBox3d b)
         {
@@ -603,23 +606,28 @@ namespace gs
         /// Builds a certified component-box cover of <paramref name="input"/> (and optional <paramref name="result"/>) clipped
         /// to <paramref name="clip"/>. Returns true iff every component of both meshes was certified with finite outward-rounded
         /// bounds so that the complement in <paramref name="clip"/> contains exact zero volume of both winding solids.
+        /// Bails out early (returning false) if open components exceed <see cref="MaxCertifiedOpenComponents"/>, total boxes
+        /// exceed <see cref="MaxCertifiedBoxes"/>, or a single clipped box already reaches <paramref name="maxSingleBoxVolume"/>.
         /// </summary>
-        internal static bool TryBuild(DMesh3 input, DMesh3 result, AxisAlignedBox3d clip, out List<AxisAlignedBox3d> boxes, out int componentCount)
+        internal static bool TryBuild(DMesh3 input, DMesh3 result, AxisAlignedBox3d clip, out List<AxisAlignedBox3d> boxes, out int componentCount,
+            double maxSingleBoxVolume = double.PositiveInfinity)
         {
             boxes = new List<AxisAlignedBox3d>();
             componentCount = 0;
             if (input == null || !IsFinitePositiveBox(clip))
                 return false;
-            if (!TryAddMesh(input, clip, boxes, ref componentCount))
+            if (!TryAddMesh(input, clip, boxes, ref componentCount, maxSingleBoxVolume))
                 return false;
-            if (result != null && result.TriangleCount > 0 && !TryAddMesh(result, clip, boxes, ref componentCount))
+            if (result != null && result.TriangleCount > 0 && !TryAddMesh(result, clip, boxes, ref componentCount, maxSingleBoxVolume))
+                return false;
+            if (boxes.Count > MaxCertifiedBoxes)
                 return false;
             if (boxes.Count > 1)
                 boxes = PruneContained(boxes);
             return true;
         }
 
-        static bool TryAddMesh(DMesh3 mesh, AxisAlignedBox3d clip, List<AxisAlignedBox3d> outBoxes, ref int componentCount)
+        static bool TryAddMesh(DMesh3 mesh, AxisAlignedBox3d clip, List<AxisAlignedBox3d> outBoxes, ref int componentCount, double maxSingleBoxVolume)
         {
             var comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
@@ -644,10 +652,17 @@ namespace gs
 
                 if (IsWindingClosedComponent(mesh, comp.Indices)) {
                     AxisAlignedBox3d clipped = box.Intersect(clip);
-                    if (IsFinitePositiveBox(clipped))
+                    if (IsFinitePositiveBox(clipped)) {
+                        if (clipped.Volume >= maxSingleBoxVolume || outBoxes.Count + openBoxes.Count >= MaxCertifiedBoxes)
+                            return false;
                         outBoxes.Add(clipped);
+                    }
                     continue;
                 }
+
+                // Cap open components before area/Stokes/halo work so large triangle soups bail out in O(MaxCertifiedOpenComponents).
+                if (openBoxes.Count >= MaxCertifiedOpenComponents)
+                    return false;
 
                 double areaHi = 0.0;
                 foreach (int tid in comp.Indices) {
@@ -668,15 +683,22 @@ namespace gs
                 // (e.g. a closed shell with a small hole), keep tight box(C) and only pad box(∂C) by Area(C̃).
                 if (TryBoundaryCapUpper(mesh, comp.Indices, out AxisAlignedBox3d bdyBox, out double capAreaHi) && capAreaHi < areaHi) {
                     AxisAlignedBox3d clippedBox = box.Intersect(clip);
-                    if (IsFinitePositiveBox(clippedBox))
+                    if (IsFinitePositiveBox(clippedBox)) {
+                        if (clippedBox.Volume >= maxSingleBoxVolume || outBoxes.Count + openBoxes.Count >= MaxCertifiedBoxes)
+                            return false;
                         outBoxes.Add(clippedBox);
+                    }
                     if (capAreaHi > 0.0) {
+                        if (openBoxes.Count >= MaxCertifiedOpenComponents || outBoxes.Count + openBoxes.Count >= MaxCertifiedBoxes)
+                            return false;
                         openBoxes.Add(bdyBox);
                         openAreasHi.Add(capAreaHi);
                     }
                     continue;
                 }
 
+                if (outBoxes.Count + openBoxes.Count >= MaxCertifiedBoxes)
+                    return false;
                 openBoxes.Add(box);
                 openAreasHi.Add(areaHi);
             }
@@ -698,8 +720,11 @@ namespace gs
                 if (!IsFiniteBox(padded))
                     return false;
                 AxisAlignedBox3d clipped = padded.Intersect(clip);
-                if (IsFinitePositiveBox(clipped))
+                if (IsFinitePositiveBox(clipped)) {
+                    if (clipped.Volume >= maxSingleBoxVolume || outBoxes.Count >= MaxCertifiedBoxes)
+                        return false;
                     outBoxes.Add(clipped);
+                }
             }
             return true;
         }
@@ -1001,9 +1026,9 @@ namespace gs
             return true;
         }
 
-        // Sweep-line pruning removing boxes contained in another box (including exact duplicates):
-        // O(C log C + C * k_x) where k_x is active X-overlap count (worst-case O(C^2) if all boxes share X-extent).
-        // Lexicographic order ensures any box B containing A appears before A; original order is restored afterward.
+        // Bounded sweep-line pruning removing boxes contained in another box (including exact duplicates):
+        // O(C log C + C * min(k_x, MaxPruneActiveScan)) strictly bounded, never O(C^2) even when all boxes share X-extent.
+        // Lexicographic order ensures exact duplicates are adjacent and any box B containing A appears before A; original order is restored afterward.
         static List<AxisAlignedBox3d> PruneContained(List<AxisAlignedBox3d> boxes)
         {
             int n = boxes.Count;
@@ -1025,16 +1050,21 @@ namespace gs
             for (int idx = 0; idx < n; ++idx) {
                 int i = order[idx];
                 AxisAlignedBox3d bi = boxes[i];
+                // Exact duplicates are adjacent in lexicographic order; drop them in O(1) even when active is large.
+                if (idx > 0 && boxes[order[idx - 1]].Contains(bi))
+                    continue;
                 active.RemoveAll(j => boxes[j].Max.x < bi.Min.x);
                 bool contained = false;
-                for (int a = 0; a < active.Count; ++a) {
+                int scanLimit = active.Count < MaxPruneActiveScan ? active.Count : MaxPruneActiveScan;
+                for (int a = 0; a < scanLimit; ++a) {
                     if (boxes[active[a]].Contains(bi)) {
                         contained = true;
                         break;
                     }
                 }
                 if (!contained) {
-                    active.Add(i);
+                    if (active.Count < MaxPruneActiveScan)
+                        active.Add(i);
                     keptIndices.Add(i);
                 }
             }

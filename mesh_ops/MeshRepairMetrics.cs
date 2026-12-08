@@ -1028,6 +1028,7 @@ namespace gs
                 // the cells are kept only if they sample less volume than the region of the components' boxes: with small
                 // components far apart, the cells at the depth the budget allows can be far larger
                 SampleRegion region = sample_region(input.Mesh, result.Mesh, certifiedWinding);
+                // Volume() is exact union volume up to MaxSampledComponents and O(1) box-volume-sum upper bound above
                 if (cells.SampledVolume > region.Volume()) {
                     sampled = region;
                     if (stats != null) {
@@ -1501,27 +1502,36 @@ namespace gs
                 clip.Contain(TriangleBounds(result));
             clip.Expand(0.01 * clip.DiagonalLength);
 
+            double clipVol = clip.Volume;
             if (allowEmptyRestCertificate && VolumeEmptyRestCertificate.TryBuild(input, result, clip, out List<AxisAlignedBox3d> certBoxes, out int totalComponents)) {
                 Func<SampleStrata> fallbackStrata = totalComponents > 1 ? strata_source(clip, input, result) : null;
                 if (certBoxes.Count == 0)
                     return new SampleRegion(clip) { StrataSource = fallbackStrata, WholeBox = totalComponents > MaxSampledComponents };
 
-                var certRegion = new SampleRegion(certBoxes, indexOverlaps: true) { CertifiedEmptyRest = true };
-                double sumVol = certRegion.BoxVolumeSum;
-                double clipVol = clip.Volume;
+                // Check total box volume BEFORE building any overlap index so bloated open covers above MaxSampledComponents
+                // bail out in O(C) without allocating earlierOverlaps lists.
+                double sumVol = 0;
+                for (int i = 0; i < certBoxes.Count; ++i)
+                    sumVol += certBoxes[i].Volume;
                 bool finiteSum = sumVol > 0 && !double.IsInfinity(sumVol);
                 bool tighterThanClip = finiteSum && clipVol > 0 && sumVol < 0.75 * clipVol;
 
-                if (finiteSum && certRegion.MaxEarlierOverlaps <= 32 && (tighterThanClip || totalComponents <= MaxSampledComponents)) {
-                    certRegion.StrataSource = fallbackStrata;
-                    return certRegion;
-                }
-                if (tighterThanClip) {
-                    return new SampleRegion(clip) {
-                        StrataSource = strata_source_certified(clip, certBoxes),
-                        WholeBox = true,
-                        CertifiedEmptyRest = true
-                    };
+                if (!tighterThanClip && totalComponents > MaxSampledComponents)
+                    return new SampleRegion(clip) { StrataSource = fallbackStrata, WholeBox = true };
+
+                if (finiteSum && (tighterThanClip || totalComponents <= MaxSampledComponents)) {
+                    var certRegion = new SampleRegion(certBoxes, indexOverlaps: true, maxEarlierOverlaps: 32) { CertifiedEmptyRest = true };
+                    if (certRegion.MaxEarlierOverlaps <= 32) {
+                        certRegion.StrataSource = fallbackStrata;
+                        return certRegion;
+                    }
+                    if (tighterThanClip) {
+                        return new SampleRegion(clip) {
+                            StrataSource = strata_source_certified(clip, certBoxes),
+                            WholeBox = true,
+                            CertifiedEmptyRest = true
+                        };
+                    }
                 }
                 if (totalComponents > MaxSampledComponents)
                     return new SampleRegion(clip) { StrataSource = fallbackStrata, WholeBox = true };
@@ -1684,12 +1694,16 @@ namespace gs
 
             public SampleRegion(AxisAlignedBox3d box) : this(new List<AxisAlignedBox3d>() { box }) { }
 
-            /// <summary> indexOverlaps: find, per box, the earlier boxes that meet it (a sweep along x), so that many boxes cost a sample only the few it can lie in </summary>
-            public SampleRegion(List<AxisAlignedBox3d> boxes, bool indexOverlaps) : this(boxes)
+            /// <summary>
+            /// indexOverlaps: find, per box, the earlier boxes that meet it (a sweep along x), so that many boxes cost a sample only the few it can lie in.
+            /// Stops early (clearing earlierOverlaps and recording MaxEarlierOverlaps = maxEarlierOverlaps + 1) as soon as any box exceeds
+            /// <paramref name="maxEarlierOverlaps"/>, keeping time and memory O(C log C + C * maxEarlierOverlaps) even on dense overlapping covers.
+            /// </summary>
+            public SampleRegion(List<AxisAlignedBox3d> boxes, bool indexOverlaps, int maxEarlierOverlaps = int.MaxValue) : this(boxes)
             {
                 if (indexOverlaps == false || boxes.Count < 2)
                     return;
-                earlierOverlaps = new List<int>[boxes.Count];
+                var overlaps = new List<int>[boxes.Count];
                 int[] order = Enumerable.Range(0, boxes.Count).OrderBy(i => boxes[i].Min.x).ThenBy(i => i).ToArray();
                 var active = new List<int>();
                 int maxOv = 0;
@@ -1698,12 +1712,19 @@ namespace gs
                     foreach (int j in active)
                         if (boxes[j].Intersects(boxes[i])) {
                             int hi = Math.Max(i, j), lo = Math.Min(i, j);
-                            var list = earlierOverlaps[hi] ?? (earlierOverlaps[hi] = new List<int>());
+                            var list = overlaps[hi] ?? (overlaps[hi] = new List<int>());
                             list.Add(lo);
-                            if (list.Count > maxOv) maxOv = list.Count;
+                            if (list.Count > maxOv) {
+                                maxOv = list.Count;
+                                if (maxOv > maxEarlierOverlaps) {
+                                    MaxEarlierOverlaps = maxOv;
+                                    return;
+                                }
+                            }
                         }
                     active.Add(i);
                 }
+                earlierOverlaps = overlaps;
                 MaxEarlierOverlaps = maxOv;
             }
 

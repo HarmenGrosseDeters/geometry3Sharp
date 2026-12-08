@@ -137,6 +137,170 @@ namespace geometry3Sharp.Tests
             Assert.True(boxes.Any(b => b.Contains(probe)), $"pairwise certificate missed combined-winding probe {probe}");
         }
 
+        // M3b killer: 6 adjacent 1-layer open plates stacked near the origin (z gap 1e-3, true box gap <= 5e-3),
+        // each with a hair-thin (1e-4-wide) strip extending to radius 20 in 6 distinct directions so every pair of
+        // AABB centres is >= 10 apart (D_center >= 10 -> (D_center/2)^2 >= 25) while box gaps are <= 5e-3.
+        // If BoxDistSqLower uses box centres (mutant M3b), cross terms stay <= 0.016, every halo stays at R0 ~= 0.477,
+        // and the certified cover misses probe (0, 0, +-0.60) where combined w ~= 0.78 > 0.5.
+        [Fact]
+        public void LongAdjacentStrips_BoxDistNotCenterDist_ContainsCombinedSolid()
+        {
+            // 6 distinct radial directions for thin length-20 strips attached to each 1x1 plate
+            var dirs = new[] {
+                new Vector3d(1, 0, 0), new Vector3d(-1, 0, 0),
+                new Vector3d(0, 1, 0), new Vector3d(0, -1, 0),
+                new Vector3d(0.7071067811865475, 0.7071067811865475, 0),
+                new Vector3d(-0.7071067811865475, -0.7071067811865475, 0)
+            };
+            var combined = new DMesh3();
+            for (int i = 0; i < 6; ++i) {
+                double z = i * 1e-3;
+                DMesh3 p = StackedOpenPlate(layers: 1, halfSide: 0.5, dz: 1e-4);
+                // Attach a hair-thin (width ~1e-4, length 20, area ~0.001) strip sharing edge (vOut[0], vOut[1])
+                // so it belongs to the same connected component and shifts the AABB centre ~10 away from the origin.
+                Vector3d d = dirs[i];
+                Vector3d perp = new Vector3d(-d.y, d.x, 0) * 5e-5;
+                int vA = 1; // vOut[0] in StackedOpenPlate
+                int vB = 3; // vOut[1] in StackedOpenPlate
+                Vector3d pA = p.GetVertex(vA), pB = p.GetVertex(vB);
+                Vector3d along = (pB - pA).Normalized;
+                int vMid = p.AppendVertex(pA + along * 1e-4 + perp);
+                int vTip = p.AppendVertex(d * 20.0 + perp + new Vector3d(0, 0, 0.5e-4));
+                // Bridge triangle (vB, vA, vMid) shares edge (vA, vB) in opposite direction -> manifold, area ~2.5e-5;
+                // thin strip triangle (vMid, vA, vTip) shares the 1e-4-long edge (vA, vMid) -> manifold, area ~0.001.
+                p.AppendTriangle(vB, vA, vMid);
+                p.AppendTriangle(vMid, vA, vTip);
+                MeshTransforms.Translate(p, new Vector3d(0, 0, z));
+                MeshEditor.Append(combined, p);
+            }
+            DMesh3 oriented = WindingContouring.OrientedCopy(combined);
+            var tree = new DMeshAABBTree3(oriented, true);
+
+            double wNeg = tree.FastWindingNumber(new Vector3d(0, 0, -0.60));
+            double wPos = tree.FastWindingNumber(new Vector3d(0, 0, 0.60));
+            Vector3d probe = new Vector3d(0, 0, wNeg >= wPos ? -0.60 : 0.60);
+            Assert.True(tree.FastWindingNumber(probe) > 0.65, $"expected combined w(probe) > 0.65, got {tree.FastWindingNumber(probe)}");
+
+            var bigClip = new AxisAlignedBox3d(new Vector3d(-25, -25, -5), new Vector3d(25, 25, 5));
+            Assert.True(VolumeEmptyRestCertificate.TryBuild(oriented, null, bigClip, out List<AxisAlignedBox3d> boxes, out int comps));
+            Assert.Equal(6, comps);
+            Assert.True(boxes.Any(b => b.Contains(probe)), $"long-strip certificate missed combined-winding probe {probe}");
+        }
+
+        // Large triangle soup (20,000 disjoint 0.05-size triangles in a 10^3 box):
+        // must bail out cheaply before PruneContained and overlap indexing (no O(C^2) blowup).
+        [Fact]
+        public void LargeTriangleSoup_BailsOutFast_NoQuadraticBlowup()
+        {
+            var rnd = new Random(42);
+            var soup = new DMesh3();
+            for (int i = 0; i < 20000; ++i) {
+                var p = new Vector3d(rnd.NextDouble() * 10.0, rnd.NextDouble() * 10.0, rnd.NextDouble() * 10.0);
+                int a = soup.AppendVertex(p);
+                int b = soup.AppendVertex(p + new Vector3d(0.05, 0, 0));
+                int c = soup.AppendVertex(p + new Vector3d(0, 0.05, 0));
+                soup.AppendTriangle(a, b, c);
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            MeshRepairMetrics.SampleRegion reg = MeshRepairMetrics.sample_region(soup, soup);
+            sw.Stop();
+            Assert.True(reg.WholeBox);
+            Assert.False(reg.CertifiedEmptyRest);
+            Assert.True(sw.ElapsedMilliseconds < 2000, $"20k-triangle soup sample_region took {sw.ElapsedMilliseconds} ms (quadratic regression)");
+
+            // Cap boundary MaxCertifiedOpenComponents = 1024 vs 1025
+            DMesh3 BuildOpenSoup(int count)
+            {
+                var m = new DMesh3();
+                for (int i = 0; i < count; ++i) {
+                    double x = i * 2.0;
+                    int a = m.AppendVertex(new Vector3d(x, 0, 0));
+                    int b = m.AppendVertex(new Vector3d(x + 0.05, 0, 0));
+                    int c = m.AppendVertex(new Vector3d(x, 0.05, 0));
+                    m.AppendTriangle(a, b, c);
+                }
+                return m;
+            }
+            DMesh3 atCap = BuildOpenSoup(VolumeEmptyRestCertificate.MaxCertifiedOpenComponents);
+            AxisAlignedBox3d clipAt = MeshRepairMetrics.TriangleBounds(atCap);
+            clipAt.Expand(1.0);
+            Assert.True(VolumeEmptyRestCertificate.TryBuild(atCap, null, clipAt, out _, out int cAt));
+            Assert.Equal(VolumeEmptyRestCertificate.MaxCertifiedOpenComponents, cAt);
+
+            DMesh3 overCap = BuildOpenSoup(VolumeEmptyRestCertificate.MaxCertifiedOpenComponents + 1);
+            AxisAlignedBox3d clipOver = MeshRepairMetrics.TriangleBounds(overCap);
+            clipOver.Expand(1.0);
+            Assert.False(VolumeEmptyRestCertificate.TryBuild(overCap, null, clipOver, out _, out _));
+        }
+
+        // Similarity.All() on PlateScene(17) (self and blob, >64 components, pairwise halos + Stokes caps) and on
+        // SampleStrata.BuildCertified (certified_axis_range): exact 2^k frames bit-identical, non-exact frames same verdicts.
+        [Fact]
+        public void SimilarityAll_PlateScene17_SelfAndBlob_AndCertifiedStrata()
+        {
+            DMesh3 scene = PlateScene(17), copy = new DMesh3(scene), blob = Blobs(17, 0.5);
+            var baseSelfSt = new MeshRepairMetrics.VolumeCheckStats();
+            bool baseSelfOk = MeshRepairMetrics.VolumeIoUAtLeast(
+                new MeshRepairMetrics.SolidReference(scene), MeshRepairMetrics.SolidReference.Unoriented(copy),
+                0.99, out double baseSelfIoU, stats: baseSelfSt, useCells: false);
+            var baseBlobSt = new MeshRepairMetrics.VolumeCheckStats();
+            bool baseBlobOk = MeshRepairMetrics.VolumeIoUAtLeast(
+                new MeshRepairMetrics.SolidReference(scene), MeshRepairMetrics.SolidReference.Unoriented(blob),
+                0.99, out double baseBlobIoU, stats: baseBlobSt, useCells: false);
+            Assert.True(baseSelfOk);
+            Assert.False(baseBlobOk);
+
+            // Two far closed cubes for SampleStrata.BuildCertified / certified_axis_range invariance
+            DMesh3 cubes = Cube(Vector3d.Zero, 1.0);
+            MeshEditor.Append(cubes, Cube(new Vector3d(50, 50, 50), 1.0));
+            AxisAlignedBox3d cubesClip = MeshRepairMetrics.TriangleBounds(cubes);
+            cubesClip.Expand(0.01 * cubesClip.DiagonalLength);
+            Assert.True(VolumeEmptyRestCertificate.TryBuild(cubes, null, cubesClip, out List<AxisAlignedBox3d> baseCertBoxes, out _));
+            SampleStrata baseStrata = SampleStrata.BuildCertified(cubesClip, baseCertBoxes);
+            var baseStrataSt = new MeshRepairMetrics.VolumeCheckStats();
+            var baseCubesRef = new MeshRepairMetrics.SolidReference(cubes);
+            bool baseStrataOk = baseStrata.VolumeIoUAtLeast(baseCubesRef.Inside, baseCubesRef.Inside, 0.99, out double baseStrataIoU, 100000, 1, 4.0, baseStrataSt, pilotAlreadyPassed: true);
+            Assert.True(baseStrataOk);
+
+            foreach (Similarity s in Similarity.All()) {
+                if (s == Similarity.Identity) continue;
+                DMesh3 ts = Invariance.Transformed(scene, s);
+                DMesh3 tc = Invariance.Transformed(copy, s);
+                DMesh3 tb = Invariance.Transformed(blob, s);
+                var refTs = new MeshRepairMetrics.SolidReference(ts);
+                var selfSt = new MeshRepairMetrics.VolumeCheckStats();
+                bool selfOk = MeshRepairMetrics.VolumeIoUAtLeast(refTs, MeshRepairMetrics.SolidReference.Unoriented(tc), 0.99, out double selfIoU, stats: selfSt, useCells: false);
+                var blobSt = new MeshRepairMetrics.VolumeCheckStats();
+                bool blobOk = MeshRepairMetrics.VolumeIoUAtLeast(refTs, MeshRepairMetrics.SolidReference.Unoriented(tb), 0.99, out double blobIoU, stats: blobSt, useCells: false);
+                Assert.Equal(baseSelfOk, selfOk);
+                Assert.Equal(baseBlobOk, blobOk);
+                if (s.IsExact) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(baseSelfIoU), BitConverter.DoubleToInt64Bits(selfIoU));
+                    Assert.Equal(baseSelfSt.Samples, selfSt.Samples);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(baseBlobIoU), BitConverter.DoubleToInt64Bits(blobIoU));
+                    Assert.Equal(baseBlobSt.Samples, blobSt.Samples);
+                }
+
+                // BuildCertified / certified_axis_range under Similarity.All()
+                DMesh3 tCubes = Invariance.Transformed(cubes, s);
+                AxisAlignedBox3d tClip = MeshRepairMetrics.TriangleBounds(tCubes);
+                tClip.Expand(0.01 * tClip.DiagonalLength);
+                Assert.True(VolumeEmptyRestCertificate.TryBuild(tCubes, null, tClip, out List<AxisAlignedBox3d> tCertBoxes, out _));
+                SampleStrata tStrata = SampleStrata.BuildCertified(tClip, tCertBoxes);
+                Assert.NotNull(tStrata);
+                Assert.Equal(0.0, tStrata.RestVolume);
+                var tStrataSt = new MeshRepairMetrics.VolumeCheckStats();
+                var tCubesRef = new MeshRepairMetrics.SolidReference(tCubes);
+                bool tStrataOk = tStrata.VolumeIoUAtLeast(tCubesRef.Inside, tCubesRef.Inside, 0.99, out double tStrataIoU, 100000, 1, 4.0, tStrataSt, pilotAlreadyPassed: true);
+                Assert.Equal(baseStrataOk, tStrataOk);
+                if (s.IsExact) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(baseStrataIoU), BitConverter.DoubleToInt64Bits(tStrataIoU));
+                    Assert.Equal(baseStrataSt.Samples, tStrataSt.Samples);
+                }
+            }
+        }
+
         // Winding-closed component gets exact r = 0 (no halo inflation);
         // an identically-shaped box with one flipped triangle has 0 boundary edges yet ∂C != 0, so it must be treated as open.
         [Fact]
