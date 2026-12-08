@@ -61,11 +61,17 @@ namespace geometry3Sharp.Tests
             public bool EulerMatches;
             /// <summary> the faces BuildFaces itself drops on the traced graph (size or facing): equals I2 + I3, the guard against drift of TraceFaces </summary>
             public int BuildFacesDropped;
+            /// <summary> on the result (#2338 option A: the fallback's faces included): faces above maxSides, faces whose Newell normal points away
+            /// from the input surface nearest to their centroid; and the faces the fallback made </summary>
+            public int ResultI2, ResultI3, FallbackFaces;
+            /// <summary> I3 among the faces the fallback made (the faces of the result that the run without the fallback does not have) </summary>
+            public int FallbackI3;
             public override string ToString() =>
                 Status + " splits " + RefinementSplits + " | I1 " + I1.Total + " (chart " + I1.ChartInconsistent + ", two dirs " + I1.TwoDirections
                 + ", collisions " + I1.Collisions + ", order " + I1.OrderMismatches + ") | I2 " + I2 + " | I3 " + I3 + " | I4 " + I4
                 + " | I2/I3 faces at I1 vertices " + FacesAtI1Vertices + " | I1 vertices " + I1.BadVertices.Count + " of " + I1.Clusters
-                + (ClosedResult ? " | closed" : " | open") + (EulerMatches ? "" : " | Euler differs");
+                + (ClosedResult ? " | closed" : " | open") + (EulerMatches ? "" : " | Euler differs")
+                + " | result I2 " + ResultI2 + " I3 " + ResultI3 + (FallbackFaces > 0 ? " | fallback faces " + FallbackFaces + " I3 " + FallbackI3 : "");
         }
 
         // ------------------------------------------------------------------------------------------------ I1 (pure: hand-built tests call it)
@@ -265,6 +271,45 @@ namespace geometry3Sharp.Tests
             return bad.Count;
         }
 
+        /// <summary>
+        /// I2 and I3 on a result: faces of more than maxSides sides, and faces that face away from the input: the normal of the face's fan from its
+        /// first vertex against the sum of the normals of the input triangles nearest to its vertices (a quarter of the way to its centroid). (A fan triangle by fan triangle test, each
+        /// against the input nearest to its centroid, flags faces of the extraction's own closed outputs at sharp creases, and so cannot judge
+        /// there; measured on the baseline, 2026-12-07)
+        /// </summary>
+        internal static void CheckResult(DPolyMesh r, DMesh3 surface, int maxSides, out int i2, out int i3, HashSet<string> only = null)
+        {
+            i2 = i3 = 0;
+            if (r == null) return;
+            var tree = new DMeshAABBTree3(surface, true);
+            int[] offs = r.FaceOffsets.ToArray(), idx = r.FaceIndices.ToArray();
+            for (int f = 0; f + 1 < offs.Length; ++f) {
+                int n = offs[f + 1] - offs[f];
+                if (only != null && !only.Contains(FaceKey(r, idx, offs[f], offs[f + 1]))) continue;
+                if (n > maxSides) i2++;
+                Vector3d p0 = r.GetVertex(idx[offs[f]]), fan = Vector3d.Zero, near = Vector3d.Zero;
+                for (int k = offs[f] + 1; k + 1 < offs[f + 1]; ++k) fan += (r.GetVertex(idx[k]) - p0).Cross(r.GetVertex(idx[k + 1]) - p0);
+                Vector3d c = Vector3d.Zero;
+                for (int k = offs[f]; k < offs[f + 1]; ++k) c += r.GetVertex(idx[k]);
+                c /= n;
+                for (int k = offs[f]; k < offs[f + 1]; ++k) { int tid = tree.FindNearestTriangle(0.75 * r.GetVertex(idx[k]) + 0.25 * c); if (tid >= 0) near += surface.GetTriNormal(tid); }
+                if (!(fan.Dot(near) > 0)) i3++;
+            }
+        }
+
+        // a face by the positions of its vertices (the result's vertex ids differ between runs with and without the fallback after the scaling)
+        static string FaceKey(DPolyMesh r, int[] idx, int a, int b) =>
+            string.Join(";", Enumerable.Range(a, b - a).Select(k => r.GetVertex(idx[k])).Select(p => p.x.ToString("R") + "," + p.y.ToString("R") + "," + p.z.ToString("R")));
+
+        static HashSet<string> FaceKeys(DPolyMesh r)
+        {
+            var s = new HashSet<string>();
+            if (r == null) return s;
+            int[] offs = r.FaceOffsets.ToArray(), idx = r.FaceIndices.ToArray();
+            for (int f = 0; f + 1 < offs.Length; ++f) s.Add(FaceKey(r, idx, offs[f], offs[f + 1]));
+            return s;
+        }
+
         // ------------------------------------------------------------------------------------------------ a whole run
 
         /// <summary> the slots of the extraction from its position field (its mismatch filter; Rot from Bq, exactly) </summary>
@@ -322,9 +367,22 @@ namespace geometry3Sharp.Tests
             CheckI2I3(run.Traced, qr.MaxFaceSides, run.I1.BadVertices, out rep.I2, out rep.I3, out rep.FacesAtI1Vertices);
             QuadRemesher.BuildFaces(QuadRemesher.CopyGraph(run.Traced), qr.MaxFaceSides, out rep.BuildFacesDropped);
             rep.I4 = CheckI4(qr.Result);
+            rep.FallbackFaces = qr.FallbackFaces;
+            CheckResult(qr.Result, qr.Mesh, qr.MaxFaceSides, out rep.ResultI2, out rep.ResultI3);
+            // (closed and Euler on the result Compute reports, the fallback's where it ran)
             DMesh3 input = qr.Mesh;
             rep.EulerMatches = qr.Result != null && PolyMeshMetrics.Compute(qr.Result).EulerCharacteristic == input.VertexCount - input.EdgeCount + input.TriangleCount;
             rep.ClosedResult = qr.Result != null && PolyMeshMetrics.Compute(qr.Result).BoundaryVertices == 0 && QuadBooleanScenarioShapes.TriangulatesClosed(qr.Result);
+            if (qr.FallbackFaces > 0) {
+                // (the run without the fallback, on the same settings: its faces are the extraction's; qr's results are restored after it)
+                DPolyMesh result = qr.Result;
+                QuadRemeshStatus status = qr.Status; string error = qr.Error; int fallbackFaces = qr.FallbackFaces;
+                qr.HoleFallback = false;
+                try { qr.Compute(); } finally { qr.HoleFallback = true; }
+                var made = FaceKeys(result); made.ExceptWith(FaceKeys(qr.Result));
+                CheckResult(result, qr.Mesh, qr.MaxFaceSides, out int _, out rep.FallbackI3, made);
+                qr.Result = result; qr.Status = status; qr.Error = error; qr.FallbackFaces = fallbackFaces;
+            }
             return rep;
         }
     }
