@@ -187,16 +187,21 @@ namespace g3
         /// <summary>
         /// Add seed point as id/distance pair.
         /// If <paramref name="id"/> is already queued as a seed, keeps the smaller distance without adding a duplicate
-        /// seed entry. Throws <see cref="ArgumentException"/> if <paramref name="id"/> is already frozen or queued
-        /// as a neighbour.
+        /// seed entry. In sparse mode, re-seeding a frozen node at a distance greater than or equal to its frozen
+        /// distance is a no-op; a smaller distance throws <see cref="ArgumentException"/>. In dense mode, any frozen
+        /// node throws <see cref="ArgumentException"/>. In both modes, a node already queued as a neighbour throws
+        /// <see cref="ArgumentException"/>.
         /// </summary>
         public void AddSeed(int id, float seed_dist)
         {
             if (SparseNodes != null) {
                 GraphNode g = SparseNodes[id];
                 if (g != null) {
-                    if (g.frozen)
-                        throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already frozen", nameof(id));
+                    if (g.frozen) {
+                        if (seed_dist < g.priority)
+                            throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already frozen", nameof(id));
+                        return;
+                    }
                     if (SparseQueue.Count > 0 && SparseQueue.Contains(g)) {
                         if (g.parent != null)
                             throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already queued as a neighbour", nameof(id));

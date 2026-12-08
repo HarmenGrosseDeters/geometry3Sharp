@@ -120,6 +120,7 @@ namespace geometry3Sharp.Tests
         public void AddSeed_TentativelyQueuedOrFrozenNode_ThrowsAndPreservesState(bool sparse)
         {
             var dj = PathGraph(4, sparse);
+            dj.TrackOrder = true;
             dj.AddSeed(0, 0f);
             dj.ComputeToMaxDistance(1.5f);
             // Frozen: 0 (dist 0), 1 (dist 1). Queued as neighbour (not frozen): 2 (prio 2). Unvisited: 3.
@@ -130,31 +131,65 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(typeof(DijkstraGraphDistance), exQueued.TargetSite?.DeclaringType);
                 Assert.False(dj.IsSeed(2));
 
-                // Nodes 0 and 1 are already frozen (both same and different distance).
-                ArgumentException exFrozen0Same = Assert.Throws<ArgumentException>(() => dj.AddSeed(0, 0f));
-                Assert.Equal(typeof(DijkstraGraphDistance), exFrozen0Same.TargetSite?.DeclaringType);
-                ArgumentException exFrozen0Diff = Assert.Throws<ArgumentException>(() => dj.AddSeed(0, 5f));
-                Assert.Equal(typeof(DijkstraGraphDistance), exFrozen0Diff.TargetSite?.DeclaringType);
+                // Node 1 is frozen at dist 1: smaller seed_dist (0f) throws in both modes.
                 ArgumentException exFrozen1 = Assert.Throws<ArgumentException>(() => dj.AddSeed(1, 0f));
                 Assert.Equal(typeof(DijkstraGraphDistance), exFrozen1.TargetSite?.DeclaringType);
                 Assert.False(dj.IsSeed(1));
+
+                if (sparse) {
+                    // Sparse N1: re-seeding a frozen node at >= frozen distance is a no-op (no throw, no Seeds/order change).
+                    dj.AddSeed(0, 0f);
+                    dj.AddSeed(0, 5f);
+                    dj.AddSeed(1, 1f);
+                    dj.AddSeed(1, 5f);
+                    Assert.False(dj.IsSeed(1));
+                } else {
+                    // Dense: any frozen node throws (same or larger distance corrupts on dense master).
+                    ArgumentException exFrozen0Same = Assert.Throws<ArgumentException>(() => dj.AddSeed(0, 0f));
+                    Assert.Equal(typeof(DijkstraGraphDistance), exFrozen0Same.TargetSite?.DeclaringType);
+                    ArgumentException exFrozen0Diff = Assert.Throws<ArgumentException>(() => dj.AddSeed(0, 5f));
+                    Assert.Equal(typeof(DijkstraGraphDistance), exFrozen0Diff.TargetSite?.DeclaringType);
+                }
 
                 // Resume must finish cleanly with untouched distances and paths.
                 dj.Compute();
             }, "AddSeed queued or frozen node");
 
             Assert.Equal(new[] { 0f, 1f, 2f, 3f }, Enumerable.Range(0, 4).Select(dj.GetDistance).ToArray());
+            Assert.Equal(new[] { 2, 3 }, dj.GetOrder());
             var path = new List<int>();
             Assert.True(dj.GetPathToSeed(3, path));
             Assert.Equal(new[] { 3, 2, 1, 0 }, path);
 
-            // Adding a seed on a frozen node after full Compute() also throws and keeps distances/paths intact.
+            // Re-seeding after full Compute(): sparse >= frozen is a no-op, sparse < frozen and dense always throw.
             AssertFinishes(() => {
-                Assert.Throws<ArgumentException>(() => dj.AddSeed(0, 0f));
-                Assert.Throws<ArgumentException>(() => dj.AddSeed(2, 9f));
+                if (sparse) {
+                    dj.AddSeed(0, 0f);
+                    dj.AddSeed(2, 2f);
+                    dj.AddSeed(2, 9f);
+                    Assert.Throws<ArgumentException>(() => dj.AddSeed(0, -1f));
+                    Assert.Throws<ArgumentException>(() => dj.AddSeed(2, 1.5f));
+                    dj.Compute();
+                    Assert.Empty(dj.GetOrder());
+                } else {
+                    Assert.Throws<ArgumentException>(() => dj.AddSeed(0, 0f));
+                    Assert.Throws<ArgumentException>(() => dj.AddSeed(2, 9f));
+                }
             }, "AddSeed after full Compute");
             Assert.Equal(2f, dj.GetDistance(2));
             Assert.False(dj.IsSeed(2));
+
+            // Exact N1 repro on sparse: Compute(); AddSeed(2, 0); Compute() keeps distances [2,1,0,1,2,3] without repeating node 2.
+            if (sparse) {
+                var djRepro = PathGraph(6, true);
+                djRepro.TrackOrder = true;
+                djRepro.AddSeed(2, 0f);
+                djRepro.Compute();
+                djRepro.AddSeed(2, 0f);
+                djRepro.Compute();
+                Assert.Equal(new[] { 2f, 1f, 0f, 1f, 2f, 3f }, Enumerable.Range(0, 6).Select(djRepro.GetDistance).ToArray());
+                Assert.Empty(djRepro.GetOrder());
+            }
 
             // Reset clears state so node 0 can be seeded again cleanly.
             dj.Reset();
