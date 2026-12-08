@@ -1049,6 +1049,7 @@ namespace g3
             perPatchDecided = perPatchSaved = 0;
             PerPatchMismatches = 0;
             tracedCount = tracedDirect = tracedCarried = tracedExactCentroids = tracedCrossSteps = tracedCrossFallbacks = tracedCrossCandidates = tracedClusters = 0;
+            TracedStatus1RaySkipped = 0;
             coplanarTests = tracedExactSides = 0;
             planeLimbs = null;
             TracedMismatches = 0;
@@ -3614,7 +3615,7 @@ namespace g3
                 sizes[c] = -sizes[c];
             }
             Array.Sort(sizes, order);
-            long traced = 0, direct = 0, carried = 0, mismatches = 0, crossSteps = 0, crossFallbacks = 0, crossCandidates = 0;
+            long traced = 0, direct = 0, carried = 0, mismatches = 0, crossSteps = 0, crossFallbacks = 0, crossCandidates = 0, status1RaySkipped = 0;
             var margins = VerifyTracedOpenWinding ? new List<double>() : null;
             var bb = new BoundaryBound[no];
             for (int j = 0; j < no; ++j)
@@ -3903,8 +3904,14 @@ namespace g3
                                         x1 = -(farM.Scaled[f] - g).Normalized;
                                         status = antipodal_value(g, pm, x1, chi[loc[q]], segs, out w, out bound);
                                     }
-                                    // (#1587: status 1, the exact centroid next to a segment, goes to the piece's own
-                                    // evaluation below, which does not read it as outside)
+                                    // (#1587 / #2371 PR 3: status 1 at the exact centroid means a segment k1 triggers
+                                    // !(tol < 0.01) or ab.Length <= tol, which depends only on (g, pm, segs) and never
+                                    // on the ray x1 or chi. Thus direct_reference's antipodal_front_winding cannot
+                                    // succeed via antipodal_tree_value (tree_term / fullBound rejects k1), the 20-ray
+                                    // loop, or the wide-bound loop, and always reaches the rim branch with usedChi = 0,
+                                    // usedFar = -1, usedBound = -1. Resolve the rim branch directly without casting
+                                    // the redundant front_crossings ray, while keeping far[loc[q]] = -1 and
+                                    // chi[loc[q]] = 0 so downstream BFS stays bit-identical to direct_reference.)
                                     if (status == 0) {
                                         double value = snap_half(w, bound);
                                         if (value != w)
@@ -3915,6 +3922,23 @@ namespace g3
                                         tr.Has[j][q] = true;
                                         System.Threading.Interlocked.Increment(ref traced);
                                         verify_traced(q, m, j, stack, segments, cq, tr, ref mismatches, margins);
+                                        continue;
+                                    }
+                                    if (status == 1) {
+                                        System.Threading.Interlocked.Increment(ref antipodalUndecided);
+                                        System.Threading.Interlocked.Increment(ref antipodalUnresolved);
+                                        double rimW = 0.5;
+                                        if (UnresolvedByFastWinding) {
+                                            System.Threading.Interlocked.Increment(ref antipodalFastWinding);
+                                            rimW = front_generalized_winding(q, m, stack[q]);
+                                        }
+                                        chi[loc[q]] = 0;
+                                        far[loc[q]] = -1;
+                                        thr[loc[q]] = threshold_generalized(rimW);
+                                        tr.Value[j][q] = thr[loc[q]];
+                                        tr.Has[j][q] = true;
+                                        System.Threading.Interlocked.Increment(ref direct);
+                                        System.Threading.Interlocked.Increment(ref status1RaySkipped);
                                         continue;
                                     }
                                 }
@@ -3933,6 +3957,7 @@ namespace g3
             tracedCrossSteps = crossSteps;
             tracedCrossFallbacks = crossFallbacks;
             tracedCrossCandidates = crossCandidates;
+            TracedStatus1RaySkipped = status1RaySkipped;
             TracedMismatches = mismatches;
             TracedMismatchMargins = margins;
             return tr;
@@ -6203,6 +6228,8 @@ namespace g3
         long perPatchDecided, perPatchSaved;
         // L2: the evaluations by a carried ray, and the direct ones of the traced input triangles (references and fallbacks)
         long tracedCount, tracedDirect, tracedCarried, tracedExactCentroids, tracedCrossSteps, tracedCrossFallbacks, tracedCrossCandidates, tracedClusters;
+        // #2371 PR 3 (test-only counter): L2 status == 1 pieces resolved directly via the rim branch without casting a redundant ray
+        internal long TracedStatus1RaySkipped;
         long coplanarTests, tracedExactSides;
         // L2: the boundary segments of the Antipodal meshes as exact grid points (antipodalSegments as doubles)
         readonly Dictionary<int, ExactPoint3[]> antipodalExact = new Dictionary<int, ExactPoint3[]>();
