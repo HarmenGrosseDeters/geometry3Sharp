@@ -52,6 +52,9 @@ namespace g3
         /// </returns>
         public virtual bool Fill(int group_id = -1)
         {
+            NewVertex = DMesh3.InvalidID;
+            NewTriangles = null;
+
             if (Loop.Vertices.Length < 3)
                 return false;
 

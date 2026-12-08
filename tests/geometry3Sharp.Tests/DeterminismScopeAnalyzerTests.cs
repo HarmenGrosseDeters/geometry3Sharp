@@ -864,30 +864,51 @@ namespace geometry3Sharp.Tests
                     Assert.DoesNotContain(id, m.Groups[2].Value);
         }
 
+        static readonly System.Text.RegularExpressions.Regex ScopeRuleSuppressionPattern =
+            new System.Text.RegularExpressions.Regex(
+                @"SuppressMessage\([^)]*G3D|#pragma\s+warning\s+disable[^\n]*G3D|<(NoWarn|WarningsNotAsErrors|WarningsAsErrors)>[^<]*G3D|dotnet_diagnostic\.G3D|G3D\d{4}\s*=|^\s*generated_code\s*=",
+                System.Text.RegularExpressions.RegexOptions.Multiline);
+
         // nothing outside the analyzer's own configuration switches the scope's rules off: no SuppressMessage, NoWarn,
         // global config or editorconfig section names them (a pragma in a kernel file is G3D0007)
         [Fact]
         public void NothingElse_SuppressesTheScopeRules()
         {
             string root = ExactCodeAnalyzerTests.RepoRoot();
-            var allowed = new[] { ".editorconfig", "DeterministicApis.txt", "tools/analyzers/G3ExactCodeAnalyzers/DeterminismAnalyzers.cs",
-                "tests/geometry3Sharp.Tests/DeterminismScopeAnalyzerTests.cs" };
-            var hits = new List<string>();
-            foreach (string f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) {
-                string rel = Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/');
-                if (rel.StartsWith(".git/") || rel.Contains("/bin/") || rel.Contains("/obj/") || rel.StartsWith("bin/") || rel.StartsWith("obj/") || rel.StartsWith("docs/"))
-                    continue;
-                string ext = Path.GetExtension(f).ToLowerInvariant();
-                if (!(ext == ".cs" || ext == ".props" || ext == ".targets" || ext == ".csproj" || ext == ".globalconfig" || ext == ".editorconfig"
-                      || ext == ".ruleset" || ext == ".json" || Path.GetFileName(f) == ".editorconfig"))
-                    continue;
-                if (allowed.Contains(rel))
-                    continue;
-                string text = File.ReadAllText(f);
-                if (System.Text.RegularExpressions.Regex.IsMatch(text, @"SuppressMessage\([^)]*G3D|#pragma\s+warning\s+disable[^\n]*G3D|<(NoWarn|WarningsNotAsErrors|WarningsAsErrors)>[^<]*G3D|dotnet_diagnostic\.G3D|G3D\d{4}\s*=|^\s*generated_code\s*=", System.Text.RegularExpressions.RegexOptions.Multiline))
-                    hits.Add(rel);
+            var allowed = new HashSet<string>(new[] { ".editorconfig", "DeterministicApis.txt", "tools/analyzers/G3ExactCodeAnalyzers/DeterminismAnalyzers.cs",
+                "tests/geometry3Sharp.Tests/DeterminismScopeAnalyzerTests.cs" }, StringComparer.Ordinal);
+            // prune .git, bin, obj and docs directories before entering them, scan files in parallel, and pre-filter on the literal substrings every regex branch needs (#1928)
+            var files = new List<(string path, string rel)>();
+            var dirs = new Stack<string>();
+            dirs.Push(root);
+            while (dirs.Count > 0) {
+                string dir = dirs.Pop();
+                foreach (string sub in Directory.EnumerateDirectories(dir)) {
+                    string name = Path.GetFileName(sub);
+                    if (name == "bin" || name == "obj" || (dir == root && (name == ".git" || name == "docs")))
+                        continue;
+                    dirs.Push(sub);
+                }
+                foreach (string f in Directory.EnumerateFiles(dir)) {
+                    string ext = Path.GetExtension(f).ToLowerInvariant();
+                    if (!(ext == ".cs" || ext == ".props" || ext == ".targets" || ext == ".csproj" || ext == ".globalconfig" || ext == ".editorconfig"
+                          || ext == ".ruleset" || ext == ".json" || Path.GetFileName(f) == ".editorconfig"))
+                        continue;
+                    string rel = Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/');
+                    if (allowed.Contains(rel))
+                        continue;
+                    files.Add((f, rel));
+                }
             }
-            Assert.True(hits.Count == 0, string.Join(", ", hits));
+            var hits = new System.Collections.Concurrent.ConcurrentBag<string>();
+            System.Threading.Tasks.Parallel.ForEach(files, item => {
+                string text = File.ReadAllText(item.path);
+                if (text.IndexOf("G3D", StringComparison.Ordinal) < 0 && text.IndexOf("generated_code", StringComparison.Ordinal) < 0)
+                    return;
+                if (ScopeRuleSuppressionPattern.IsMatch(text))
+                    hits.Add(item.rel);
+            });
+            Assert.True(hits.IsEmpty, string.Join(", ", hits.OrderBy(x => x, StringComparer.Ordinal)));
             // and nothing marks a kernel file as generated (the rules analyze generated code, but a marker would also
             // switch off G3E0001-4)
             foreach (string f in Kernel)

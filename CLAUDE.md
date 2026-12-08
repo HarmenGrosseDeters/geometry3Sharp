@@ -18,8 +18,8 @@ setup (SDK install): [docs/QA.md#5-local-setup](docs/QA.md#5-local-setup).
   a reuse test (compute twice on one instance) if it has `Compute()`, and a determinism test (parallel equals
   serial, repeated runs) if it has a parallel path. Tests of a success path check the result (closed,
   manifold, finite, eg `MeshRobustRepair.NotCleanReason`), not only the status.
-- Test time (owner 2026-11-09): a test takes at most 5 s (CI re-runs the tests tagged `Slow` and those on `SLOW_BACKLOG.txt` alone and judges them
-  on that time; every other test is judged on its duration in the full CI run's trx, linux net10.0; owner 2026-11-12). A test or a library operation on one input above 20 s in
+- Test time (owner 2026-11-09): a test takes at most 5 s (the master batch and manual runs re-run the tests tagged `Slow` and those on `SLOW_BACKLOG.txt` alone and judge them
+  on that time, not each PR; every other test is judged on its duration in the full CI run's trx, linux net10.0; owner 2026-11-12). A test or a library operation on one input above 20 s in
   any run, the full run included, is a potential defect and gets an issue with a diagnosis.
   Exceptions up to 10 s carry the `Slow` trait and a one-line reason in the test; nothing above 10 s. A check that
   needs more (a corpus, a soak or long determinism run) is made cheaper with the same power (smaller procedural
@@ -42,7 +42,7 @@ setup (SDK install): [docs/QA.md#5-local-setup](docs/QA.md#5-local-setup).
 ## Cost controls
 
 Binding for every session: [AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md) section 8 (budget rules, messaging, runner
-sessions, milestone mutation runs).
+sessions).
 
 ## Before every push
 
@@ -51,10 +51,17 @@ Docs-only changes (only `*.md` files) run `python3 tools/check_docs.py` locally 
 whose stage 0 ledger `DeterminismScopeAnalyzerTests` checks against `DeterministicApis.txt`, runs CI and those tests; and so does all
 other Markdown that a test or the tier rule reads (`tools/ci_scope.py` `CI_MARKDOWN`: the `.md` entries of `SHARED`, eg
 `docs/OPERATIONS.md`, and `docs/guides/**`). A change to existing library code, including code in `docs/examples`, runs
-the full list. A change to tools, tests or new files only runs the filtered tests of the changed areas, the builds of
+the full list if it touches exact code (the files listed in `.editorconfig`: `math/Exact*`, `math/AdaptivePredicates.cs`,
+`mesh_ops/ExactMesh*` and the exact files they call) or adds or changes a parallel path (`gParallel`, `Parallel.*`, tasks or
+threads); any other library change runs the shorter check: the builds of all targets (net10.0, netstandard2.0, the net48
+test projects), `dotnet pack` (API validation), the tests of the changed areas (`tools/ci_scope.py --quick` selection, `Slow`
+included, `Nightly` excluded) and the builds of the benchmarks whose code changed (net48 with `-p:BenchNet48=true` or
+`-p:OS=Windows_NT`), and `full-ci` runs the rest (owner 2026-12-07). A lane whose PR fails in `full-ci` on something the
+shorter check would have caught counts as overloaded (AGENT_WORKFLOW.md section 8); after two such rounds within a week it
+runs the full list for every PR for the next week. A change to tools, tests or new files only runs the filtered tests of the changed areas, the builds of
 all targets (net10.0, netstandard2.0, the net48 test projects) and `dotnet pack` (API validation); GitHub CI runs the
 rest. One PR per feature, as clean commits, not stacked sub-step PRs; hand-applied mutants for exact
-code (Stryker only at milestones, below); an upper-bound check before any performance spike; and before designing an
+code (no mutation tool: Stryker was retired 2026-12-07, below); an upper-bound check before any performance spike; and before designing an
 optimization or algorithm, a search of the library for existing building blocks and a literature check
 ([AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md) sections 2, 3 and 8); and a short prior-art check before options go to the owner
 or when a finding hits a fundamental limit (section 2).
@@ -98,21 +105,15 @@ Where documentation changes go (enforced by `tools/check_docs.py` — avoid grow
 - Performance baselines, research notes, and historical audits: `docs/perf/`, `docs/research/`, and `docs/archive/` (+ entry in their `README.md`).
 - Open topics & status tracking: `docs/OPEN_TOPICS.md` and `docs/roadmap/<domain>.md`.
 
-A new mutated file or Stryker config also needs its entry in the `paths` of `.github/workflows/mutation.yml` (test files are
-not trigger paths; a PR runs it only under the label `mutation`, owner 2026-12-03); the `changes` job of that workflow checks it (run from
-`tests/mutation`):
-
-```
-python3 test_select_shards.py && python3 test_baseline.py && python3 test_incremental.py && python3 test_suggest_split.py
-```
-
 Push discipline (owner 2026-11-15, runner load: most CI runs were cancelled by the next push): push once per finished step,
 after the local checks; collect review fixes into one push; do not push while the PR's CI runs, unless the push fixes a failure
 it showed.
 
 Draft PRs and spikes: before a push, build the library for all targets (net10.0, netstandard2.0) and the net48 test
-project, and run the tests of the changed areas (`dotnet test --filter ...`). The full list above runs before the PR
-is marked ready for review; on GitHub the full matrix runs only with the label `full-ci` (below; a draft has no CI).
+project, and run the tests of the changed areas (`dotnet test --filter ...`). Before the PR is marked ready for review it
+runs the check its change needs (the full list or the shorter check, "Before every push" above); on GitHub the full matrix
+runs only with the label `full-ci` (below; a draft has no CI). Do not start `ci.yml` by hand instead of the local check; the
+coordinator sets `full-ci`.
 
 A draft PR gets no GitHub CI, so the local checks above are the gate of a draft. For a run on GitHub, start `ci.yml` by hand
 (Actions tab, or `gh workflow run ci.yml --ref <branch>`; the checks attach to the head commit; manual runs run the full tier).
@@ -142,15 +143,9 @@ the author's reasoning, so it is not anchored on it), with [docs/REVIEW_CHECKLIS
 (the fault classes earlier reviews found): the classes whose diff trigger matches the diff, found by reading it or with
 `python3 tools/review_triggers.py <base>...<head>`; the review names the classes it checked. Fix the findings in the same PR, or say in the PR why not. Changes
 to exact arithmetic (`math/Exact*`, `math/AdaptivePredicates.cs`, implicit points, error bounds) and to
-`mesh_ops/ExactMesh*` always get this review, including a check of every new error bound. Mutation runs gate no merge
-(owner 2026-12-03, from the 30-day analysis of the mutation runs: no defect found by them, most failures their own tooling).
-The review of a PR that touches exact arithmetic (`math/Exact*`, `math/AdaptivePredicates.cs`, implicit points),
+`mesh_ops/ExactMesh*` always get this review, including a check of every new error bound. Stryker mutation testing was retired on 2026-12-07 (owner decision: in 30 days it found no defect and its shard setup cost about 11 % of all master commits; [docs/qa/mutation-and-coverage.md](docs/qa/mutation-and-coverage.md)). The hand-mutant rule stays: the review of a PR that touches exact arithmetic (`math/Exact*`, `math/AdaptivePredicates.cs`, implicit points),
 `mesh_ops/ExactMesh*` or an error bound lists the mutants it applied by hand, each with the input that kills it; a survivor
-gets a test in the same PR. Stryker runs in full on master only at milestones (a release candidate, the end of a feature or
-speed track, a new exact file: `workflow_dispatch` of `mutation.yml`); there is no scheduled run, and a PR runs it only under
-the label `mutation`, which the coordinator sets when a review asks for it. A shard below its threshold in a milestone run
-gets a follow-up PR with tests, a revert only for a real defect. A PR that edits a split file runs `resplit.py apply` when
-`resplit.py check` (or `MutationConfigTests`) asks for it; re-balancing the splits waits for a milestone run.
+gets a test in the same PR.
 
 Performance or quality claims are backed by a benchmark (`benchmarks/`), with before/after numbers in the
 benchmark README or the PR.

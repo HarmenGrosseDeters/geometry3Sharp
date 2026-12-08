@@ -605,7 +605,7 @@ namespace gs
         {
             // scale both into the double range before dividing
             int shift = (int)Math.Max(0, Math.Max(ExactPoint3.BitLength(BigInteger.Abs(num)), ExactPoint3.BitLength(den)) - 1000);
-            return (double)(num >> shift) / (double)(den >> shift);
+            return ExactPoint3.ToDoubleNearest(num >> shift) / ExactPoint3.ToDoubleNearest(den >> shift);     // (correctly rounded on every runtime, #2261)
         }
 
         static BigInteger[] reduce(BigInteger[] l)

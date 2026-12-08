@@ -782,15 +782,16 @@ PI_LO = Fraction(314159265358979323846264338327950288, 10**35)      # below pi
 
 
 @entry('RC-1 ExactPoint3.ApproxVector3d / AddPoint', 'math/ExactPoint3.cs',
-       ['double x = (double)X / w, y = (double)Y / w, z = (double)Z / w;',
+       ['double x = ToDoubleNearest(X) / w, y = ToDoubleNearest(Y) / w, z = ToDoubleNearest(Z) / w;',
         'static bool is_safe(double v) { return double.IsInfinity(v) == false && double.IsNaN(v) == false && Math.Abs(v) > 1e-290; }'],
-       '|x^ - X / W| for x^ = fl((double)X / (double)W)',
-       '(double)BigInteger is within one ulp of the integer (truncated on .NET, as FixedArith.ToDouble states and the '
-       'tests of FixedPoint3 check); the quotient normal (checked: is_safe)', 'relative error below 4 * 2^-52')
+       '|x^ - X / W| for x^ = fl(ToDoubleNearest(X) / ToDoubleNearest(W))',
+       'ToDoubleNearest rounds the integer to nearest (#2261, the same on every runtime): within u of it, relative; '
+       'the quotient normal (checked: is_safe)', 'relative error below 4 * 2^-52')
 def approx_vector(c, r):
-    # X in X^ [1 - 2u, 1 + 2u] whichever way the conversion rounds within an ulp; W alike; the quotient (1 +- u')
-    lo = (1 - 2 * U) / (1 + 2 * U) / (1 + UR)       # the exact x over the computed one, least
-    hi = (1 + 2 * U) / (1 - 2 * U) / (1 - UR)
+    # X in X^ [1 - u, 1 + u] (one rounding to nearest, #2261; before, the runtime cast truncated on .NET 10 and the model
+    # charged 2u); W alike; the quotient (1 +- u')
+    lo = (1 - U) / (1 + U) / (1 + UR)       # the exact x over the computed one, least
+    hi = (1 + U) / (1 - U) / (1 - UR)
     rel = max(1 - lo, hi - 1)
     r.add('relative error', Verdict(rel <= 8 * U, 8 * U / rel, 'at most %.3f * 2^-52 of the computed value' % float(rel / (2 * U))))
 
@@ -953,9 +954,10 @@ def exact_interval(c, r):
 # ---------------------------------------------------------------------------------------------------------------------
 # The node error of the BoundaryTree of the exact winding cache (spatial/ExactWindingCache.cs, node_query and build_node;
 # design note docs/design/EXACT_BOOLEAN_ANTIPODAL_HIERARCHICAL.md, "The decision margin"; #1427). One model per clause of the
-# node's error as the code computes it; the clause list is the margin table of the note. NOT re-derived here (the note's
-# argument stands): the analytic remainder rem = AAbs r / (d - r)^3 (a Jacobian bound), the cap geometry (cosA, the 1e-9
-# angular margin, the range test of fast_path_certificate) and the coordinate term 2.3e-16 (pm + M1) / dr of coordEps.
+# node's error as the code computes it; the clause list is the margin table of the note (BT-1..BT-7 for the ordinary path
+# and batching, BT-8 for A1 on the rescaled path, BT-9 for coordEps and the extreme-scale underflow floor). NOT re-derived
+# here (the note's argument stands): the analytic remainder rem = AAbs r / (d - r)^3 (a Jacobian bound) and the cap geometry
+# (cosA and the 1e-9 angular margin).
 # ---------------------------------------------------------------------------------------------------------------------
 WIND = 'spatial/ExactWindingCache.cs'
 PI_HI = Fraction(314159265358979323847, 10**20)                  # above pi
@@ -966,7 +968,7 @@ ONE_E14 = Fraction(1, 10**14)
 @entry('BT-1 node radius R and distance d', WIND,
        ['double rUp = r * (1.0 + 1e-14);', 'double d = dn * (1.0 - 1e-15);', 'double lv = dv.Length;', 'Vector3d dv = v - c;'],
        'R >= the largest distance of the node\'s points (exact doubles) from the stored centre c; d <= the exact distance |c - p|',
-       'no square under- or overflows (the range gates of node_query: d in [2^-97, 2^99], 1e-140 <= dd <= 1e140)',
+       'no square under- or overflows (the range gates of node_query: d in [2^-233, 2^233], 1e-140 <= dd <= 1e140)',
        'R = max |v - c| (1 + 1e-14); d = |c - p| (1 - 1e-15)')
 def node_radius_distance(c, r):
     rho = distance_rho()                                  # fl(Length of three rounded differences) >= rho |exact difference|
@@ -1012,7 +1014,7 @@ def va_error(c, r):
        ['halfOmega = 0.5 * (vx * dx + vy * dy + vz * dz) * invD3;', 'double invD3 = 1.0 / (dd * dn);',
         'double dipScale = 0.5 * (Math.Abs(vx) + Math.Abs(vy) + Math.Abs(vz)) * absDx * invD3;',
         'nodeErr = rem + vaErrTerm + (1e-12 + 16.0 * coordEps) * dipScale + 1e-11 + 16.0 * coordEps'],
-       'the computed halfOmega differs from 0.5 (A . dx) / |dx|^3 of the same doubles by at most (1e-12 + 16 coordEps) dipScale (the coordinate part, coordEps: not modelled)',
+       'the computed halfOmega differs from 0.5 (A . dx) / |dx|^3 of the same doubles by at most (1e-12 + 16 coordEps) dipScale (coordEps modelled in BT-9)',
        'no underflow',
        '(1e-12 + 16 coordEps) dipScale')
 def dipole_evaluation(c, r):
@@ -1285,6 +1287,316 @@ def edge_angle_domain(c, r):
                  'r < d / 4 puts the two unit vectors at most 2 asin(1/4) = 0.505 rad apart (`ball_is_small`); the design note: hypot >= 1.93 la lb sqrt(x_u x_v), S1 + S2 <= 6 la lb sqrt(x_u x_v), '
                  'so every edge of an accepted node keeps the rounded path, bit for bit (the concrete run counts a certified edge on the accurate path as a violation)'))
     _sample_edges(c, r, certified=False)
+
+
+RESCALED_REL_EXP = 60                       # relExp > 60 / relExp < -60 in scaled_d_factor
+RESCALED_PROD_EXP = 180                     # prodExp < -180 / prodExp > 180 in boundary_edge_angle_x_extreme
+RESCALED_CERT_EXP = 233                     # MinD = 2^-233, MaxD = 2^233 in fast_path_certificate
+COORD_EPS_CONST = Fraction(23, 10 ** 17)    # 2.3e-16 in coordEps = 2.3e-16 * (pm + tree.M1[k]) / dr
+COORD_EPS_MULT = 16                         # 16.0 * coordEps in dipScale, eps, and nodeErr
+SQ_DIST_LO = Fraction(1, 10 ** 140)         # 1e-140 in squared_distance_range
+SQ_DIST_HI = Fraction(10 ** 140)            # 1e140 in squared_distance_range
+NORMAL_MIN = Fraction(1, 2 ** 1022)         # smallest positive normal binary64
+SUBNORMAL_MIN = Fraction(1, 2 ** 1074)      # smallest positive subnormal binary64
+
+
+def _rescale_diff_2d(u1, v1, u2, v2):
+    """exact mirror of ExactWindingCache.rescale_diff_2d on binary64 doubles"""
+    d1, d2 = u1 - v1, u2 - v2
+    extra = 0
+    if not (math.isfinite(d1) and math.isfinite(d2)):
+        d1, d2 = u1 * 0.5 - v1 * 0.5, u2 * 0.5 - v2 * 0.5
+        extra = -1
+    m = max(abs(d1), abs(d2))
+    _, e_frexp = math.frexp(m)
+    # raw IEEE exponent = e_frexp - 1 + 1023 for normal, 0 for subnormal
+    if m < 2.0 ** -1022:
+        d1 *= 2.0 ** 64
+        d2 *= 2.0 ** 64
+        m = max(abs(d1), abs(d2))
+        _, e2 = math.frexp(m)
+        k = -(e2 - 1)
+        sc = math.ldexp(1.0, k)
+        return d1 * sc, d2 * sc, k + 64 + extra
+    k = -(e_frexp - 1)
+    half_k = int(k / 2)  # C# truncating integer division toward zero
+    half = math.ldexp(1.0, half_k)
+    rest = math.ldexp(1.0, k - half_k)
+    return d1 * half * rest, d2 * half * rest, k + extra
+
+
+def _scaled_d_factor(ux, vx, ry, rz, shift_yz):
+    """exact mirror of ExactWindingCache.scaled_d_factor on binary64 doubles"""
+    dx = ux - vx
+    extra_x = 0
+    if not math.isfinite(dx):
+        dx = ux * 0.5 - vx * 0.5
+        extra_x = 1
+    yz2 = ry * ry + rz * rz
+    if dx == 0.0:
+        return math.sqrt(yz2), 0
+    adx = abs(dx)
+    if adx < 2.0 ** -1022:
+        dx *= 2.0 ** 64
+        _, e2 = math.frexp(abs(dx))
+        ex = (e2 - 1) - 64 + extra_x
+        mx = dx * math.ldexp(1.0, -(e2 - 1))
+    else:
+        _, e1 = math.frexp(adx)
+        ex = (e1 - 1) + extra_x
+        s = -(e1 - 1)
+        half_s = int(s / 2)  # C# truncating integer division toward zero
+        mx = dx * math.ldexp(1.0, half_s) * math.ldexp(1.0, s - half_s)
+    rel_exp = ex + shift_yz
+    if rel_exp > RESCALED_REL_EXP:
+        if mx > 0.0:
+            return yz2 / (2.0 * mx), -rel_exp
+        return -2.0 * mx, rel_exp
+    if rel_exp < -RESCALED_REL_EXP:
+        return math.sqrt(yz2), 0
+    rx = mx * math.ldexp(1.0, rel_exp)
+    lr = math.sqrt(rx * rx + yz2)
+    return (yz2 / (lr + rx) if rx > 0.0 else lr - rx), 0
+
+
+def _rescaled_edge(p, a, b):
+    """exact mirror of ExactWindingCache.boundary_edge_angle_x_extreme + finish_edge_angle on binary64 doubles"""
+    ay, az, sA = _rescale_diff_2d(a[1], p[1], a[2], p[2])
+    by, bz, sB = _rescale_diff_2d(b[1], p[1], b[2], p[2])
+    da_val, da_exp = _scaled_d_factor(a[0], p[0], ay, az, sA)
+    db_val, db_exp = _scaled_d_factor(b[0], p[0], by, bz, sB)
+    p1, p2 = ay * bz, az * by
+    num = p2 - p1
+    dot_yz = ay * by + az * bz
+    prod_exp = da_exp + db_exp
+    if prod_exp < -RESCALED_PROD_EXP:
+        prod = 0.0
+    elif prod_exp > RESCALED_PROD_EXP:
+        return 0.0, False
+    else:
+        prod = da_val * db_val * math.ldexp(1.0, prod_exp)
+    den = prod + dot_yz
+    s1 = abs(p1) + abs(p2)
+    s2 = prod + abs(ay * by) + abs(az * bz)
+    an = abs(num)
+    accurate = an + abs(den) < FAST_ANGLE_RATIO * (s1 + s2) or (den <= 1e-12 * s2 and (an <= 1e-12 * s1 or s1 < SUBNORMAL_S1))
+    return math.atan2(num, den), accurate
+
+
+def _sample_rescaled_edges(c, r):
+    """concrete run for BT-8: accepted-node edges at extreme scales 2^-220 .. 2^220 plus explicit relExp > 60, relExp < -60, |prodExp| > 180, and dx == 0 cases"""
+    if c.concrete is None:
+        return
+    rng = c.concrete.rng
+    slack = Decimal(4) / Decimal(10 ** 16)
+    samples = []
+    for idx in range(12):
+        # span negative extreme scales (-220..-105) and positive extreme scales (105..220)
+        exp_s = rng.randint(-220, -105) if (idx % 2 == 0) else rng.randint(105, 220)
+        s = math.ldexp(1.0, exp_s)
+        case = _accepted_edge(rng, s)
+        if case is None:
+            continue
+        p, a, b = case
+        if (a[1] == p[1] and a[2] == p[2]) or (b[1] == p[1] and b[2] == p[2]):
+            continue
+        samples.append((p, a, b, True))
+    # Accepted-node geometry caps relExp <= 31 (yz_c - r >= 1e-9 d); also exercise every scaled_d_factor branch and prodExp cutoff directly.
+    p0 = (0.0, 0.0, 0.0)
+    samples.extend([
+        (p0, (0.0, 1.3e-150, 0.7e-150), (0.0, 1.1e-150, 0.9e-150), False),                          # dx == 0
+        (p0, (2.0 ** 100, 1.3, 0.7), (2.0 ** 100, 1.1, 0.9), False),                                # relExp > 60 (mx > 0), prodExp < -180
+        (p0, (-(2.0 ** 100), 1.3, 0.7), (-(2.0 ** 100), 1.1, 0.9), False),                          # relExp > 60 (mx < 0), prodExp > 180
+        (p0, (2.0 ** 70, 1.25, 0.5), (-(2.0 ** 70), 1.1, 0.9), False),                              # relExp > 60 (mx > 0) * (mx < 0), prodExp == 0
+        (p0, (2.0 ** -65, 1.3, 0.7), (-(2.0 ** -65), 1.1, 0.9), False),                             # relExp < -60
+    ])
+    for p, a, b, is_accepted in samples:
+        num, den, s1, s2 = _exact_edge(p, a, b)
+        got, accurate = _rescaled_edge(p, a, b)
+        if is_accepted and accurate:
+            c.violations.append(('CERTIFIED RESCALED EDGE LEAVES THE ROUNDED PATH', got, 0.0, 0.0))
+        # normalize num and den to O(1) before float() so Decimal -> float cannot overflow/underflow at extreme scales
+        scale = max(abs(num), abs(den))
+        exact = math.atan2(float(num / scale), float(den / scale)) if scale != 0 else 0.0
+        err = abs(got - exact)
+        # certified edge never crosses the branch cut: a 2 pi difference is a real violation
+        bound = _angle_error_bound(num, den, s1, s2) + slack
+        limit = min(bound, ONE_E14_D + slack)
+        ratio = Decimal(err) / limit
+        r.observed.append(float(ratio))
+        if ratio > 1:
+            c.violations.append(('RESCALED ERROR ABOVE BOUND', got, err, float(limit)))
+
+
+@entry('BT-8 A1 on the rescaled path (boundary_edge_angle_x_extreme, #1427)', WIND,
+       ['const double MinD = 7.24454326306137e-71;', 'const double MaxD = 1.3803492693581128e70;',
+        'if (relExp > 60) {', 'else if (relExp < -60) {',
+        'if (prodExp < -180) {', 'else if (prodExp > 180) {',
+        'prod = daVal * dbVal * pow2(prodExp);'],
+       'for every edge (a, b) of an accepted node evaluated by boundary_edge_angle_x_extreme (d in [2^-233, 2^233], covering squared_distance_range [1e-140, 1e140]): |computed angle - exact angle| <= 1e-14 (A1), with all five scaled_d_factor branches <= 7 u and both prodExp cutoffs < 2^-115',
+       'accepted node: r < d / 4, yz_c - r >= 1e-9 d, d in [2^-233, 2^233] (so max(|a.yz - p.yz|) >= 2^-264 is normal and neither endpoint lies on the x-axis)',
+       'fast_path_certificate [2^-233, 2^233]; relExp +-60; prodExp +-180')
+def edge_angle_rescaled_certified(c, r):
+    # 0. Tie the model constants to the exact C# anchors of fast_path_certificate, scaled_d_factor, and boundary_edge_angle_x_extreme.
+    anchors_ok = (
+        math.ldexp(1.0, -RESCALED_CERT_EXP) == 7.24454326306137e-71
+        and math.ldexp(1.0, RESCALED_CERT_EXP) == 1.3803492693581128e70
+        and RESCALED_REL_EXP == 60
+        and RESCALED_PROD_EXP == 180
+    )
+    r.add(*arith('model constants match C# anchors (MinD/MaxD 2^+-233, relExp +-60, prodExp +-180)', anchors_ok,
+                 'cert=%d rel=%d prod=%d' % (RESCALED_CERT_EXP, RESCALED_REL_EXP, RESCALED_PROD_EXP)))
+
+    # 1. Certificate range covers squared_distance_range [1e-140, 1e140] and keeps dy^2 + dz^2 strictly normal.
+    min_d = Fraction(1, 2 ** RESCALED_CERT_EXP)
+    max_d = Fraction(2 ** RESCALED_CERT_EXP)
+    d_lo_sq = SQ_DIST_LO * (1 - Fraction(1, 10 ** 15)) ** 2
+    r.add('certificate range [2^-%d, 2^%d] covers squared_distance_range' % (RESCALED_CERT_EXP, RESCALED_CERT_EXP),
+          Verdict(min_d * min_d < d_lo_sq and max_d * max_d > SQ_DIST_HI,
+                  min(d_lo_sq / (min_d * min_d), (max_d * max_d) / SQ_DIST_HI),
+                  'd^2 in [2^-%d, 2^%d] encloses [1e-140, 1e140]' % (2 * RESCALED_CERT_EXP, 2 * RESCALED_CERT_EXP)))
+    yz_min_sq = (Fraction(1, 10 ** 9) * min_d) ** 2
+    r.add('dy^2 + dz^2 in fast_path_certificate stays strictly normal',
+          Verdict(yz_min_sq > NORMAL_MIN and max_d * max_d < Fraction(2 ** 1024),
+                  min(yz_min_sq / NORMAL_MIN, Fraction(2 ** 1024) / (max_d * max_d)),
+                  'min yz^2 = %.2e >> 2^-1022; max d^2 = %.2e << 2^1024' % (float(yz_min_sq), float(max_d * max_d))))
+
+    # 2. All five branches of scaled_d_factor have relative error <= 7 u (matching step 4 of BT-5).
+    # Branch 2 & 3 (relExp > RESCALED_REL_EXP): yz2 < 8, |rx| >= 2^(RESCALED_REL_EXP + 1), yz2 / rx^2 < 2^(3 - 2*(REL+1)),
+    # truncation error <= (yz2 / rx^2) / 4 = 2^(1 - 2*(REL+1)); Branch 2 adds 3 u rounding (yz2 2u + div u).
+    trunc_hi = Fraction(2, 2 ** (2 * (RESCALED_REL_EXP + 1)))
+    branch2_err = 3 * U + trunc_hi
+    r.add('scaled_d_factor relExp > %d (mx > 0, mx < 0) <= 7 u' % RESCALED_REL_EXP,
+          Verdict(branch2_err <= 7 * U, (7 * U) / branch2_err,
+                  '3 u + %.2e = %.3f u against 7 u' % (float(trunc_hi), float(branch2_err / U))))
+    # Branch 4 (relExp < -RESCALED_REL_EXP): |rx| < 2^-REL against sqrt(yz2) >= 1; truncation <= 2^-REL + 2^(-2*REL - 1);
+    # rounding of sqrt(yz2) is 2 u (yz2 2u halved by sqrt + sqrt u).
+    trunc_lo = Fraction(1, 2 ** RESCALED_REL_EXP) + Fraction(1, 2 ** (2 * RESCALED_REL_EXP + 1))
+    branch4_err = 2 * U + trunc_lo
+    r.add('scaled_d_factor relExp < -%d <= 7 u' % RESCALED_REL_EXP,
+          Verdict(branch4_err <= 7 * U, (7 * U) / branch4_err,
+                  '2 u + %.2e = %.3f u against 7 u' % (float(trunc_lo), float(branch4_err / U))))
+    # Branch 5 (-REL <= relExp <= REL): rx^2 in [2^(-2*REL), 2^(2*(REL+1))], strictly normal, same 6.5 u <= 7 u as fast path.
+    rx_sq_lo = Fraction(1, 2 ** (2 * RESCALED_REL_EXP))
+    rx_sq_hi = Fraction(2 ** (2 * (RESCALED_REL_EXP + 1)))
+    r.add('scaled_d_factor middle branch rx^2 strictly normal and <= 7 u',
+          Verdict(rx_sq_lo > NORMAL_MIN and rx_sq_hi < Fraction(2 ** 1024),
+                  min(rx_sq_lo / NORMAL_MIN, Fraction(2 ** 1024) / rx_sq_hi),
+                  'rx^2 in [2^-%d, 2^%d]' % (2 * RESCALED_REL_EXP, 2 * (RESCALED_REL_EXP + 1))))
+
+    # 3. prodExp cutoffs (+-RESCALED_PROD_EXP) and middle-branch normality.
+    # For prodExp > RESCALED_PROD_EXP: at least one factor is Branch 3 (dVal >= 2), the other >= Branch 5 min (2^-(REL+3)),
+    # so da'*db' >= 2^(PROD - REL - 1); with max(|ay|,|az|), max(|by|,|bz|) < 2, |num|, |dotYZ| < 8, so |angle| <= 8 / (da'*db' - 8).
+    prod_hi_min = Fraction(2 ** (RESCALED_PROD_EXP - RESCALED_REL_EXP - 1))
+    angle_hi_cut = Fraction(8, prod_hi_min - 8) if prod_hi_min > 8 else Fraction(8)
+    r.add('prodExp > %d early return 0.0 error << 1e-14' % RESCALED_PROD_EXP,
+          Verdict(angle_hi_cut < ONE_E14 / 1000, (ONE_E14 / 1000) / angle_hi_cut,
+                  'da\' db\' >= 2^%d => |angle| <= %.2e against 1e-17' % (RESCALED_PROD_EXP - RESCALED_REL_EXP - 1, float(angle_hi_cut))))
+    # For prodExp < -RESCALED_PROD_EXP: at least one factor is Branch 2 (dVal <= 4), the other <= Branch 5 max (2^(REL+3)),
+    # so prod <= 2^(REL + 4 - PROD). By Lagrange's identity hypot(num, dotYZ) = |a_yz||b_yz| >= 1, angle shift <= (pi/2) prod / (1 - prod).
+    prod_lo_max = Fraction(2 ** (RESCALED_REL_EXP + 4), 2 ** RESCALED_PROD_EXP)
+    angle_lo_cut = (PI_HI / 2) * prod_lo_max / (1 - prod_lo_max) if prod_lo_max < 1 else PI_HI
+    r.add('prodExp < -%d drop-prod error << 1e-14' % RESCALED_PROD_EXP,
+          Verdict(angle_lo_cut < ONE_E14 / 1000, (ONE_E14 / 1000) / angle_lo_cut,
+                  'prod <= %.2e against hypot >= 1 => |Delta angle| <= %.2e' % (float(prod_lo_max), float(angle_lo_cut))))
+    # Middle branch |prodExp| <= RESCALED_PROD_EXP: prod in [2^(-2*(REL+3) - PROD), 2^(2*(REL+3) + PROD)] is strictly normal.
+    prod_mid_exp = 2 * (RESCALED_REL_EXP + 3) + RESCALED_PROD_EXP
+    r.add('middle branch |prodExp| <= %d strictly normal' % RESCALED_PROD_EXP,
+          Verdict(prod_mid_exp < 1022, Fraction(1022, prod_mid_exp),
+                  'prod in [2^-%d, 2^%d] strictly inside [2^-1022, 2^1024]' % (prod_mid_exp, prod_mid_exp)))
+
+    # 4. Rescaled hypot floor and combined A1 <= 1e-14 bound.
+    # hypot_rescaled = |a_yz||b_yz| sqrt(2 (1 + U.V) / ((1 + U_x)(1 + V_x))) >= sqrt(2 * 1.875 / 4) = sqrt(15/16) >= 0.968.
+    one_plus = 1 + (1 - Fraction(2, 16))
+    hyp_rescaled_lo = Fraction(math.sqrt(float(2 * one_plus / 4))) * (1 - Fraction(1, 10 ** 15))
+    subnormal_angle = (PI_HI / 2) * SUBNORMAL_MIN / hyp_rescaled_lo
+    # Combine with steps 3-5 of BT-5 (since every branch of scaled_d_factor has <= 7 u, giving the same <= 16 u / <= 22 u S2).
+    h = Fraction(math.sqrt(float(2 * one_plus))) * (1 - Fraction(1, 10 ** 15))
+    angle = PI_HI / 2 * (2 * U * 2 + 22 * U * 4) / h
+    sharp_angle = PI_HI / 2 * (2 * U * 2 + 16 * U * 4) / h
+    rounded_vectors = 2 * PI_HI * U
+    extra = angle_lo_cut + subnormal_angle + Fraction(2, 2 ** 1022)
+    total = angle + rounded_vectors + ULP2 + extra
+    sharp = sharp_angle + rounded_vectors + ULP2 + extra
+    r.add('A1 (rescaled): sharper count (16 u S2 + cutoffs + subnormal)',
+          Verdict(sharp <= ONE_E14 and sharp < total, ONE_E14 / sharp,
+                  '%.3e against 1e-14 (cutoffs + subnormal add %.2e)' % (float(sharp), float(extra))))
+    r.add('A1 (rescaled): full bound (22 u S2 + cutoffs + subnormal)',
+          Verdict(total <= ONE_E14, ONE_E14 / total,
+                  '%.3e against 1e-14 (charged 1e-12 margin %.0f)' % (float(total), float(Fraction(1, 10 ** 12) / total))))
+    _sample_rescaled_edges(c, r)
+
+
+@entry('BT-9 coordEps, cap margin, and extreme-scale underflow floor (#1427)', WIND,
+       ['double coordEps = 2.3e-16 * (pm + tree.M1[k]) / dr;',
+        'internal static bool coord_eps_small(double coordEps) { return coordEps < 1e-6; }',
+        'double eps = 1e-9 + 16.0 * coordEps;',
+        'if (dd > 1e140)', 'if (dd < 1e-140)',
+        'if (unit.Count < 16 || mMax > 1e65 || (mMax > 0.0 && mMax < 1e-65))'],
+       'coordEps = 2.3e-16 (pm + M1) / dr bounds |fl(c - p) - (c - p)|_2 / (d - r); 16 coordEps bounds the coordinate perturbation of the dipole (<= 4 coordEps), cap test (<= 2 coordEps), and chord (<= 2 pi coordEps); and across squared_distance_range [1e-140, 1e140], dr^3 and invD3 are normal and any query or Build (including cr.Length) underflow contributes < 5.5e-15 << 1e-11',
+       'dd in [1e-140, 1e140], r < d / 4, coordEps < 1e-6, count <= 2^26',
+       'coordEps = 2.3e-16 (pm + M1) / dr; 16 coordEps; 1e-11 floor against underflow')
+def coord_eps_and_underflow_floor(c, r):
+    # 1. coordEps >= |fl(c - p) - (c - p)|_2 / dr_exact:
+    # Component-wise |fl(c_i - p_i) - (c_i - p_i)| <= u |c_i - p_i| <= u (|c_i| + |p_i|), so L2 norm <= sqrt(3) u (|p|_1 + |c|_1).
+    # Accounting for rounding of pm (<= 2 u), M1 (<= 2 u), dr (<= 4 u), and the division (<= 2 u): factor <= (1 + 12 u).
+    sqrt3_hi = Fraction(17320508075688773, 10 ** 16)
+    need_coord = sqrt3_hi * U * (1 + 12 * U)
+    r.add('2.3e-16 bounds sqrt(3) u with rounding of pm, M1, dr',
+          Verdict(COORD_EPS_CONST >= need_coord, COORD_EPS_CONST / need_coord,
+                  'need %.4e against %.4e' % (float(need_coord), float(COORD_EPS_CONST))))
+
+    # 2. 16 coordEps bounds dipole perturbation ((1 + eps) / (1 - eps)^3 - 1 <= 4.01 eps), cap perturbation (2 eps / (1 - eps)),
+    # and chord half-solid-angle perturbation (2 pi eps / (1 - eps) <= 6.29 eps, moving both chord endpoints by <= eps / (1 - eps)).
+    eps_max = Fraction(1, 10 ** 6)
+    dip_rel = ((1 + eps_max) / (1 - eps_max) ** 3 - 1) / eps_max
+    r.add('16 coordEps covers dipole (v . dx) / |dx|^3 coordinate perturbation',
+          Verdict(COORD_EPS_MULT >= dip_rel, Fraction(COORD_EPS_MULT) / dip_rel,
+                  'dipole needs %.4f coordEps against %d coordEps (for coordEps <= 1e-6)' % (float(dip_rel), COORD_EPS_MULT)))
+    cap_rel = Fraction(2) / (1 - eps_max)
+    r.add('16 coordEps covers cap minusX1U = dx / dn perturbation',
+          Verdict(COORD_EPS_MULT >= cap_rel, Fraction(COORD_EPS_MULT) / cap_rel,
+                  'cap needs <= %.4f coordEps against %d coordEps' % (float(cap_rel), COORD_EPS_MULT)))
+    chord_rel = 2 * PI_HI / (1 - eps_max)
+    r.add('16 coordEps covers chord half-solid-angle perturbation (2 pi eps)',
+          Verdict(COORD_EPS_MULT >= chord_rel, Fraction(COORD_EPS_MULT) / chord_rel,
+                  'chord needs <= %.4f coordEps against %d coordEps' % (float(chord_rel), COORD_EPS_MULT)))
+
+    # 3. Across squared_distance_range [1e-140, 1e140], dr^3 and invD3 are strictly normal, and any subnormal underflow
+    # in rem (AAbs * r), vaErrTerm (0.5 VaErr absDx), dipScale, or BoundaryTree.Build is dwarfed by nodeErr's 1e-11 term.
+    d_lo = Fraction(math.sqrt(float(SQ_DIST_LO))) * (1 - Fraction(1, 10 ** 14))
+    d_hi = Fraction(math.sqrt(float(SQ_DIST_HI))) * (1 + Fraction(1, 10 ** 14))
+    dr_lo = Fraction(3, 4) * d_lo
+    dr3_lo = dr_lo ** 3
+    inv_d3_hi = 1 / (d_lo ** 3)
+    inv_d3_f = float(inv_d3_hi) if inv_d3_hi < Fraction(2 ** 1024) else float('inf')
+    r.add('dr^3 and invD3 stay strictly normal on [1e-140, 1e140]',
+          Verdict(dr3_lo > NORMAL_MIN and inv_d3_hi < Fraction(2 ** 1024) and d_hi ** 3 < Fraction(2 ** 1024),
+                  min(dr3_lo / NORMAL_MIN, Fraction(2 ** 1024) / inv_d3_hi),
+                  'dr^3 >= %.2e >> 2^-1022; invD3 <= %.2e << 2^1024' % (float(dr3_lo), inv_d3_f)))
+    # If AAbs * r or 0.5 VaErr absDx underflows (< NORMAL_MIN), its exact quotient by dr^3 (or product with invD3) is < NORMAL_MIN / dr3_lo.
+    underflow_term_max = NORMAL_MIN / dr3_lo
+    node_floor = Fraction(1, 10 ** 11)
+    uf_f = float(underflow_term_max) if underflow_term_max < Fraction(2 ** 1024) else float('inf')
+    r.add('query product underflow (< 2^-1022) is dwarfed by nodeErr 1e-11',
+          Verdict(underflow_term_max < node_floor / 10 ** 50, node_floor / underflow_term_max,
+                  'max lost term %.2e against 1e-11 floor' % uf_f))
+    # Build cross-product subnormal rounding (count <= 2^26, 2^-1074 per component) times 0.5 sqrt(3) / d_lo^2:
+    build_va_underflow = Fraction(2 ** 26) * Fraction(1, 2) * SUBNORMAL_MIN * sqrt3_hi / (d_lo * d_lo)
+    buf_va_f = float(build_va_underflow) if build_va_underflow < Fraction(2 ** 1024) else float('inf')
+    r.add('BoundaryTree.Build cross-product va subnormal error is dwarfed by 1e-11',
+          Verdict(build_va_underflow < node_floor / 10 ** 50, node_floor / build_va_underflow,
+                  'max Build va underflow %.2e against 1e-11 floor' % buf_va_f))
+    # Build cr.Length underflow: each cr_i^2 loses at most 0.5 * 2^-1074 = 2^-1075 when subnormal, so cr.Length loses at most
+    # sqrt(3 * 2^-1075) = sqrt(6) * 2^-538; in rem = aAbs * r / dr^3 (r < d/4, dr > 3/4 d => r / dr^3 < (16/27) / d^2),
+    # count <= 2^26 contributes at most 2^26 * 0.5 * sqrt(6) * 2^-538 * (16/27) / d_lo^2 (~5.4e-15 << 1e-11).
+    sqrt6_hi = Fraction(24494897427831781, 10 ** 16)
+    cr_len_uf = sqrt6_hi / Fraction(2 ** 538)
+    build_len_underflow = Fraction(2 ** 26) * Fraction(1, 2) * cr_len_uf * Fraction(16, 27) / (d_lo * d_lo)
+    buf_len_f = float(build_len_underflow) if build_len_underflow < Fraction(2 ** 1024) else float('inf')
+    r.add('BoundaryTree.Build cr.Length square-underflow in rem is dwarfed by 1e-11',
+          Verdict(build_len_underflow < node_floor / 1000, node_floor / build_len_underflow,
+                  'max Build cr.Length underflow %.2e against 1e-11 floor' % buf_len_f))
 
 
 # ------------------------------------------------------------------------------------------------- CertifiedTriangleBounds

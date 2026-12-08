@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     /// success that was a thin shell around the surface (1.5 % of the volume, a million wrap triangles for 2k input triangles): the alpha ball
     /// passes through the holes and wraps both sides of the sheet. Procedural input: the repro of the issue (RepairSoups.Issue: two crossing
     /// spheres, every 4th triangle flipped, 8 holes, jitter, duplicates, fins), at a coarser wrap (alpha = diagonal / 96 and no simplification, which shows the
-    /// same defect on the base and keeps the test short). Public members only (these tests run against the base library too).
+    /// same defect on the base and keeps the test short). Uses SkipSolidifyForTests to reach the alpha-wrap path directly.
     /// </summary>
     public class RobustRepairHollowWrapTests
     {
@@ -27,7 +27,8 @@ namespace geometry3Sharp.Tests
 
         static MeshRobustRepair Run(DMesh3 soup, double relativeAlpha = RelativeAlpha)
         {
-            var r = new MeshRobustRepair(soup) { SolidifyResolution = 80, SimplifyAlphaWrap = false, WrapRelativeAlpha = relativeAlpha, WrapRelativeOffset = 10 * relativeAlpha };
+            // SkipSolidifyForTests skips Stage 1 (Solidify succeeds on this soup since #2135, whereas this test exercises the AlphaWrap hole-fill path)
+            var r = new MeshRobustRepair(soup) { SolidifyResolution = 80, SkipSolidifyForTests = true, SimplifyAlphaWrap = false, WrapRelativeAlpha = relativeAlpha, WrapRelativeOffset = 10 * relativeAlpha };
             r.Apply();
             return r;
         }
@@ -86,7 +87,8 @@ namespace geometry3Sharp.Tests
             // a spherical cap with a rim far longer than any hole: both sides of it are wrapped, a thin shell of a few % of the volume under it, not a repair
             DMesh3 bowl = Bowl(8, -0.2);
             Assert.False(bowl.IsClosed());
-            var r = new MeshRobustRepair(bowl) { SolidifyResolution = 80, SimplifyAlphaWrap = false, WrapRelativeAlpha = 50, WrapRelativeOffset = 500 };
+            // SkipSolidifyForTests reaches AlphaWrap deliberately (Solidify succeeds on Bowl(8, -0.2) since #2135, even at resolution 4)
+            var r = new MeshRobustRepair(bowl) { SolidifyResolution = 80, SkipSolidifyForTests = true, SimplifyAlphaWrap = false, WrapRelativeAlpha = 50, WrapRelativeOffset = 500 };
             bool ok = r.Apply();
             double volume = RepairSoups.Volume(r.Mesh), area = RepairSoups.Area(r.Mesh);
             output.WriteLine($"ok {ok} path {r.ResultPath} reason '{r.ResultReason}' volume {volume} area {area}");

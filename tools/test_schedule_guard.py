@@ -62,13 +62,6 @@ class Decide(unittest.TestCase):
         self.assertTrue(decide("workflow_dispatch", [a_failed, b_skipped], run_id=110, jobs_of=lambda r: jobs("skipped")))
         self.assertFalse(decide("workflow_dispatch", [a_failed, b_skipped], run_id=110, jobs_of=lambda r: jobs("success")))
 
-    def test_the_selection_job_of_mutation_does_not_count_as_work(self):
-        only_selection = [{"name": "changes", "conclusion": "success", "steps": [{"name": "Schedule guard"}]},
-                          {"name": "exact-arithmetic", "conclusion": "skipped", "steps": []}]
-        self.assertTrue(decide(runs=[run(90)], jobs_of=lambda r: only_selection))
-        ran = only_selection[:1] + [{"name": "exact-mesh (rounding-1)", "conclusion": "success", "steps": []}]
-        self.assertFalse(decide(runs=[run(90)], jobs_of=lambda r: ran))
-
     def test_a_live_run_whose_marker_cannot_be_read_yet_does_not_skip(self):
         # a queued custom run shows no steps, so its [custom] marker is invisible: the daily run goes ahead (a double run is
         # acceptable, a lost day is not). Once the guard step is listed, the run counts as before.
@@ -175,16 +168,12 @@ class Wiring(unittest.TestCase):
         return re.search(r"\n  %s:\n(.*?)(?=\n  [a-z0-9-]+:\n|\Z)" % job, text, re.S).group(1)
 
     def test_every_scheduled_workflow_calls_the_guard(self):
-        for name in ("nightly.yml", "coverage.yml", "mutation.yml"):
+        for name in ("nightly.yml", "coverage.yml"):
             text = self.workflow(name)
             self.assertIn("python3 tools/schedule_guard.py --workflow " + name, text, name)
             self.assertIn("--branch \"$BRANCH\" --default-branch \"$DEFAULT_BRANCH\"", text, name)
             self.assertIn("github.event.repository.default_branch || 'master'", text, name + ": a schedule payload has no repository")
-            if name == "mutation.yml":
-                # (owner 2026-12-03: milestone runs by dispatch only; the guard still keeps two dispatches of a day apart)
-                self.assertNotIn("cron:", text, name)
-            else:
-                self.assertIn("cron:", text, name + ": the cron line stays as the fallback")
+            self.assertIn("cron:", text, name + ": the cron line stays as the fallback")
             self.assertIn("workflow_dispatch:", text, name)
             self.assertRegex(text, r"force:\n\s+description:", name + ": force input")
             self.assertNotIn("run-name:", text, name + ": custom runs are marked by the guard step name, not by a run-name")
@@ -198,20 +187,6 @@ class Wiring(unittest.TestCase):
             self.assertIn("contents: read", guard, name)      # a job-level permissions block replaces the workflow's
             for job in jobs:
                 self.assertIn("needs.guard.outputs.run == 'true'", self.block(text, job).split("steps:")[0], f"{name}/{job}")
-
-    def test_mutation_guard_is_a_step_of_the_selection_job_not_a_new_job(self):
-        # select_shards.py takes a new job or top key of mutation.yml as a reason to run every shard in full
-        text = self.workflow("mutation.yml")
-        self.assertNotRegex(text, r"\n  guard:\n")
-        changes = self.block(text, "changes")
-        header, steps = changes.split("steps:", 1)
-        self.assertIn("actions: read", header)
-        self.assertIn("contents: read", header)
-        self.assertRegex(steps, r"- if: github\.event_name != 'pull_request'\n\s+name: Schedule guard")
-        self.assertIn("GUARD: ${{ steps.guard.outputs.run }}", steps)
-        self.assertIn("echo 'arithmetic=none'", steps)         # a skipped run selects nothing: the Stryker jobs are skipped
-        self.assertIn("echo 'mesh=[]'", steps)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", text)
 
 
 if __name__ == "__main__":

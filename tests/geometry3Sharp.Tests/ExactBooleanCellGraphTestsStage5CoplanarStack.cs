@@ -9,7 +9,7 @@ using Ops = g3.ExactMeshBoolean.Operations;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Stage 5 Commit 3 coplanar_stack tests matching stryker-mesh-boolean-2's ExactBooleanCellGraphTests filter.
+    /// Stage 5 Commit 3 coplanar_stack tests tests.
     /// Exercises active-plane coplanar_stack point location (certified TrapMap + non-embedded grid tree +
     /// legacy src.Coplanar + ascending deduplicated merge_sort_ints + CoplanarBoxFilter true/false).
     /// </summary>
@@ -86,7 +86,7 @@ namespace geometry3Sharp.Tests
                     var lin = new ExactMeshBoolean(inputs, op) {
                         CoplanarBoxFilter = filter,
                         RecordStacks = true,
-                        ArrangementLinearCoplanarPairs = true
+                        ArrangementLinearCoplanarPairs = true, ArrangementLinearProxyCostRatio = 0
                     };
                     Assert.True(leg.Compute(), leg.Error);
                     Assert.True(lin.Compute(), lin.Error);
@@ -122,7 +122,7 @@ namespace geometry3Sharp.Tests
                 Box = new Box3d(new Vector3d(2.0, 2.0, 1), Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, new Vector3d(1.5, 1.5, 1)),
                 EdgeVertices = 4
             }.Generate().MakeDMesh();
-            var eb = new ExactMeshBoolean(new List<DMesh3> { a, b }, ExactMeshBoolean.Operations.Union);
+            var eb = new ExactMeshBoolean(new List<DMesh3> { a, b }, ExactMeshBoolean.Operations.Union) { ArrangementLinearProxyCostRatio = 0 };
             Assert.True(eb.ArrangementLinearCoplanarPairs);
             Assert.True(eb.Compute(), eb.Error);
             Assert.True(eb.Arrangement.UsedLinearCoplanarPairs);

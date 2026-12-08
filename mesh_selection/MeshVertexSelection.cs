@@ -284,9 +284,14 @@ namespace g3
         /// </summary>
         public void FloodFill(int[] Seeds, Func<int, bool> VertIncludedF = null)
         {
-            DVector<int> stack = new DVector<int>(Seeds);
-            for (int k = 0; k < Seeds.Length; ++k)
-                add(Seeds[k]);
+            DVector<int> stack = new DVector<int>();
+            for (int k = 0; k < Seeds.Length; ++k) {
+                int vid = Seeds[k];
+                if (Mesh.IsVertex(vid)) {
+                    stack.push_back(vid);
+                    add(vid);
+                }
+            }
             while (stack.size > 0) {
                 int vID = stack.back;
                 stack.pop_back();

@@ -33,6 +33,13 @@ Runs 47710670736 (`b2-ref-master-2282`) and 47718002018 (`b2-ref-simplify`). Bot
 volume bits on 27 of 27 operations. Runner noise between two runs is up to ±30 % on a small operation (p0051, p0979:
 every phase moves together).
 
+**Cold code in every number.** `thingi-pairs.yml` runs one boolean per process, so every code path is compiled at its
+first use in each operation (tiered JIT: tier 0 first, optimized only after many calls). A new path pays that once per
+operation. Measured on the pair path choice of #2300 (a rotated grid box of 475k triangles): 106-153 ms cold against
+about 20 ms warm, and 13 ms with tiered compilation off. That cost is real for a process that runs a single boolean (a
+CLI call), but it is absent in a long-running process. A comparison of a new path against an old one on these runs
+therefore includes it; `JitHints.Optimize` on the new loops removes most of it.
+
 ## 2. Rounding (`MeshRoundingRepair.Apply`, `SafeRounding`)
 
 ### 2.1 What it must do, and the lower bound
@@ -148,6 +155,7 @@ figures are the step's time on the set less its bound (section 2.2).
 | R2 | first search: shared-corner hits decided by orientation tests before the full test; on long thin results, a cheaper rejection of box hits (ROUNDING_COST_2026-11 section 5: split-clipped boxes lost, the axes are in); axes only for queried triangles and their hits | -110 ms | -2.5 to -3 s | identical (the same predicate answers) | M, exact review |
 | R3 | one fused parallel setup scan (anchors, boundary, finite, range, exact flags, degenerate) and `atPosition` as a sorted array of (position, vertex) | -150 ms | -2 s | identical (sets, not orders) | M |
 | R1 | tiny loop: the "clearly kept" filter (prototyped: -104 ms on the blob) plus a parallel component labelling, the DFS order kept only for the components that go to the serial loop | -160 ms | -1.3 s | identical by construction (the filter only skips what the serial loop would skip) | S-M |
+| R1b | after R1 (#2305): run the component labelling only when some component can reach `ClearlyKeptFrom` (eg skip it when no component of the first pass has 4096 triangles). R1 costs +1 to +5 % of `Apply` where none does (1024 spheres of 300 triangles: 469 to 495 ms) | 0 (the blob has a large component) | small, on inputs of many small components | identical | S |
 | R9 | the 2 s outside `Apply`: split it first | - | up to -2 s | - | diagnosis |
 | R7 | evaluations on long thin results: the separating axes in the evaluations' pair tests | - | p0138 / p0979: up to -1.5 s | identical | S-M |
 | R6 | the tree only over triangles whose box meets a non-exact one (lever 1a of EXACT_BOOLEAN_SPEED_LEVERS_2026-11) | -70 ms | -0.8 s | identical | M |
@@ -198,6 +206,7 @@ operations, and p0988 intersection takes 0.4-0.55 s. The run records no ear coun
 **Lever S1 (bounded):** the thin-ear query. At most the part of the 0.69 µs per ear that is visits: about 0.4 µs, so -1.4 s
 on the cap and -2 s on p0084's three operations. Output identical. M, exact review.
 **Lever S2:** the region-at-once retriangulation. Down to about 50 ms on the cap, but another output: the owner decides.
+Design note: [PLANAR_SIMPLIFY_REGIONS.md](../design/PLANAR_SIMPLIFY_REGIONS.md) (region CDT against cavity-at-once, measured).
 
 ## 4. Ranked gaps (rounding and simplify), by upper bound on the reference set
 
@@ -219,7 +228,7 @@ Bounds are of the reference set's 78.6-81.3 s on master. A lever "after" another
 Done or in review: the pair path choice (#2300: pairs 39.9 -> 9.75 s on 24 of the 27 operations; 4 s above the path
 off, being explained) and the indexed ear clipping (#2298: simplify 12.6 -> 8.3 s).
 
-## 5. Questions for the owner
+## 5. Questions for the owner (answered 2026-12-07: R5 accepted, after R1 as its own PR; S2 a design note first)
 
 1. **R5, the volume sums in parallel.** `VolumeBefore` and `VolumeAfter` (and the volume checks that use them) are
    serial sums today. A parallel sum over fixed blocks is deterministic, but it rounds differently, so the reported
@@ -229,3 +238,75 @@ off, being explained) and the indexed ear clipping (#2298: simplify 12.6 -> 8.3 
    removing its new points one at a time with an ear clip per removal. It gives another (equally valid) triangulation
    of every flat region, so every result hash with a simplified flat region changes. Bound: from 2.4 s to about 50 ms
    on the 64k fan cap; on p0084, several seconds per operation. Worth a design note?
+
+## 6. Pairs, assembly, and where the gap to Manifold lies
+
+The owner's question: is the remaining factor to Manifold the cost of exact arithmetic, or still a removable cost? The data
+is the path-off run (47708548618, `b2-ref-lcp-off`). It is the state that #2300 aims for, and its 27 results equal master's.
+
+### 6.1 The phases sorted by kind
+
+| kind | phases | ms (27 operations) | per input triangle |
+|---|---|---:|---:|
+| exact arithmetic proper | planes (exact planes of the triangles in pairs) 1,193, intersect (exact segment points) 128, merge crossings and predictions 370, triangulation (exact CDT) 885, classification (exact winding, stacks) 1,635 | 4,211 | 0.47 µs |
+| bookkeeping over every triangle | setup (point welding 1,939; triangles 1,140), trees 2,383, cull 463, pairs 6,370, merge points 1,299, assembly without simplify 3,459, input 1,113 | 18,176 | 2.05 µs |
+| rounding repair | rounding | 11,921 | 1.34 µs |
+| flat-region simplification | simplify | 8,188 | 0.92 µs |
+| **all** (with about 0.5 s not in these phases) | | **43,029** | **4.85 µs** |
+| Manifold (the whole boolean) | | 7,841 | 0.88 µs |
+
+The input of the 27 operations is 8.87M triangles in all (each pair's inputs, once per operation).
+
+**Answer, in short.** Exact arithmetic is not the gap. The phases that do exact arithmetic take 4.2 s, about half of
+Manifold's whole run (7.8 s). The other 38 s are passes over all triangles (welding, trees, the self-join of the pairs, assembly,
+rounding), most of which are far from the intersection and leave the boolean unchanged, and the point-by-point
+simplification of flat regions.
+
+### 6.2 Pairs (after #2300)
+
+- **What the phase does:** the candidate pairs between the two meshes and, for union and difference, the self-join of every
+  triangle (self-intersections), with the tree of each mesh from `intersections.trees`.
+- **Measured (path off):** 6.4 s. The same inputs give 0.3-0.9 s for a union and 0.04-0.3 s for an intersection, where
+  culling leaves out the triangles away from the other mesh. So most of the phase is the self-join over all triangles of a
+  union. Per input triangle: 0.07-1.1 µs on the clean meshes, 2-9 µs on p0138, p0837, p0979 and p0988 (fans of CAD
+  meshes, vertex degrees up to 604: the box pairs of a self-join around a vertex of degree d grow as d^2).
+- **Lower bound:** a self-join visits O(n log n) node pairs plus the box pairs it reports. Without hubs that is about
+  6 box neighbours per triangle, each excluded in O(1) as sharing a corner. At about 50 ns per triangle that is 0.45 s for
+  the set. The gap to the measured 6.4 s is the hub pairs (d^2 per hub vertex) and the shared-corner box pairs that are
+  tested and then skipped. The counts that would split it (box pairs per self-join, of them sharing a corner) are not in
+  the runs yet; they are the next probe.
+- **After #2300 the phase is 10.1 s on these runs, not 6.4 s.** The cost of the path choice above the path off (about
+  3.7 s) is under investigation (#2300), with two hypotheses measured and refuted. The section is updated when that is
+  closed.
+- **Levers (bounded):**
+  - P1, the self-join without the topological neighbours: skip the box pairs of triangles that share a corner before
+    the box test, from the mesh topology. Bound: most of the 6.4 s on the hub meshes.
+  - P1b, a normal-cone patch certificate (#2311; Volino & Magnenat-Thalmann 1994, Schvartzman et al. 2010, Wang et al. 2017):
+    the pairs inside one certified patch of an input mesh are skipped. Measured bound with the contour condition, on the pair
+    loop: −46 % on the path off (6.63 → 3.56 s; P1 optimistic −27 %), −40 % on the default path (16.8 → 10.1 s; P1 −23 %).
+    The patch build decides: the probe's costs 2.8 µs per triangle, break-even is about 0.35 µs (1 µs if built once per mesh).
+    The default path's proxy self-join runs serially (16.8 s against 6.6 s in parallel on the path off): its own lever.
+  - P2, the self-join only where it can find something. An input mesh certified free of self-intersections (by the
+    caller, or cached per mesh) needs no self-join. Bound: up to the 6.4 s, but it needs an API decision of the owner.
+
+### 6.3 Assembly without simplify
+
+3.5 s in all. Of it:
+- `order` 1.3 s and `vertices` 0.9 s: the output pieces are sorted into their output order, and the exact points are
+  turned into vertices;
+- `coords` 0.4 s and `edges` 0.4 s;
+- `gather` 0.2 s and `pairing` 0.2 s.
+
+It is about 0.4 µs per input triangle, and it is O(output). Bound: one pass over the output that writes the mesh, about
+0.05 µs per triangle, so a factor of about 8. The unions of the large outputs carry it: p0051 union 0.63 s, p0010 union
+0.41 s. The biggest single item is the order. It sorts all pieces, of which most are unsplit input triangles in input
+order, so only the split ones need sorting. That bound is about -1 s.
+
+### 6.4 What this changes in the ranking
+
+Next to rounding (section 2, about -8 s bounded) and simplify (S1, S2), the remaining removable cost is in passes over
+unchanged triangles: setup, trees, pairs, merge points and assembly order, 15 s on the set. An output-sensitive pipeline
+would touch the far triangles once, to copy them; that is the structural lever behind several of the levers above (R3,
+R6, P1, the assembly order). The exact phases as measured take about 0.5 µs per input triangle, about half of Manifold's
+whole run per triangle: with the bookkeeping at its bounds, the exact pipeline would be within a small factor of
+Manifold, and the factor would come from exact arithmetic only in that last part.

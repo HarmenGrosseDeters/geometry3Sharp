@@ -33,23 +33,22 @@ GitHub's `schedule` event is unreliable here. Diagnosis from the Actions run lis
 not queued late (`created_at` = `run_started_at`; the runner wait was 3 s to 47 min): `nightly.yml` (cron 02:23 UTC) created
 09:36 and 09:57 (+7 h 13 / +7 h 34), `coverage.yml` (03:41) created 11:48 (+8 h 07) and none at all for 2026-11-11,
 `mutation.yml` (Monday 03:23) created 11:25 and 11:48 (+8 h). Runner priorities or other cron times do not help against that. So
-`nightly.yml` and `coverage.yml` have two starters and run once on their day (`coverage.yml` weekly since 2026-12-03, section 2.16; `mutation.yml` has the cron lines only since 2026-11-16, see below):
+`nightly.yml` and `coverage.yml` have two starters and run once on their day (`coverage.yml` weekly since 2026-12-03, section 2.16; `mutation.yml` existed until 2026-12-07, see below):
 
 | Workflow | Dispatch (UTC, by the coordinator's scheduled tasks) | Inputs | Cron line (fallback, GitHub runs it late) |
 |---|---|---|---|
 | `nightly.yml` | 02:30 | none | `23 2 * * *` |
 | `coverage.yml` | Mondays 03:45 (the coordinator's scheduled task, weekly since 2026-12-03; it skips when the runner queue is busy) | none (a `ref` makes it a custom run) | `41 3 * * 1` (Mondays, weekly since 2026-12-03) |
-| `mutation.yml` | none since 2026-11-16 (the dispatch tasks were disabled when #958 moved the schedule into the cron lines) | `shards=all` (manual dispatches only) | `17 19 * * 1-6` (nightly group: `boolean-*`, `arrangement-*`, `rounding-*`) and `17 19 * * 0` (weekly group: the other shards), see tests/mutation/README.md "3.0 process" |
+| `mutation.yml` (retired 2026-12-07) | none since 2026-11-16 (the dispatch tasks were disabled when #958 moved the schedule into the cron lines) | `shards=all` (manual dispatches only) | `17 19 * * 1-6` (nightly group: `boolean-*`, `arrangement-*`, `rounding-*`) and `17 19 * * 0` (weekly group: the other shards), see tests/mutation/README.md "3.0 process" |
 
 The dispatch is a `workflow_dispatch` on `master` (`actions_run_trigger run_workflow` with `ref: master` and the inputs above, or
-`gh workflow run <file> --ref master -f shards=all`). The first job of `nightly.yml` and `coverage.yml`, `guard` (in `mutation.yml` a step of the `changes` job; `tools/schedule_guard.py`, tests
+`gh workflow run <file> --ref master -f shards=all`). The first job of `nightly.yml` and `coverage.yml`, `guard` (`tools/schedule_guard.py`, tests
 in `tools/test_schedule_guard.py`, run by `ci.yml`), skips the whole workflow when an earlier plain daily run of the same workflow
 is queued or running today (UTC date), or already succeeded. Rules:
 
 - Only `schedule` and a plain `workflow_dispatch` on the default branch can be skipped. Pull requests and runs on other branches never are,
   and such runs do not count for the day either.
-- A dispatch with other inputs is a **custom run**, never skipped and never counted as the day's run: `mutation.yml` with `shards`
-  other than `all`, `coverage.yml` with a `ref`. The guard step is then named `Schedule guard [custom]`, which the guard reads
+- A dispatch with other inputs is a **custom run**, never skipped and never counted as the day's run: `coverage.yml` with a `ref`. The guard step is then named `Schedule guard [custom]`, which the guard reads
   from the jobs API (the runs API does not list inputs).
 - `force: true` (input of all three) runs although the day is taken.
 - A run counts as the day's run only if its work ran: it is queued or running, or it succeeded **and** a job other than
@@ -68,10 +67,6 @@ is queued or running today (UTC date), or already succeeded. Rules:
 - It fails open: when the API cannot be read or answers anything unexpected (any exception), the run goes ahead.
 - Known gap, retry by hand: when the only running starter is cancelled or fails after the other one was skipped, nothing
   retries by itself. Dispatch the workflow again (`force` is not needed: the failed or cancelled run does not count).
-- In `mutation.yml` the guard is a step of the `changes` job, not a job of its own (`select_shards.py` takes a new job or top key
-  of that workflow as a reason to run every shard in full), and the concurrency group cancels only pull-request runs and is per kind
-  of run on master (`mutation-schedule`, `mutation-workflow_dispatch`): with a dispatched full run under way (a manual one now), a late cron starts next to it and is
-  skipped by the guard (it never cancels hours of work, and never replaces a pending dispatch).
 - `coverage.yml` looks for the previous `gate-result` in the last 60 master runs (a guard-skipped run has none).
 - Master CI runs: `ci.yml` has one concurrency group per ref without cancel-in-progress (2026-11-15: master runs queue; GitHub keeps the
   run under way and the newest pending one, so a burst of merges skips the middle commits' runs, cancelled as pending). A regression of
@@ -172,11 +167,10 @@ The quick stage is a signal; it can miss a test, the full stage cannot.
 
 **net48 builds in quick** (owner 2026-12-06, after #2270 broke the net48 build of `BooleanComparison` behind a green quick check): the job also builds, for net48, every net48-capable project the PR changes. `tools/ci_scope.py --net48-builds` reads the csproj files (a `TargetFrameworks` element that lists `net48` and whose condition a property can switch on on Linux, `BenchNet48` or `TestNet48`; a Windows-only condition does not count) and maps the changed `.cs`, `.csproj`, `.props` and `.targets` files to the projects: under the project's directory, a source it links, a project it references, the props it imports and the sources next to them, a root build file selects all. The library and the two test projects stay with the job `netstandard`; nothing is built when no such project changed (a README or a script builds nothing). `quick` does not run in the full stage, so the job `netstandard` (PR leg) runs the same selection and build, and the build is part of the gate `full-ci`; `test_ci_scope.py` pins the step in both jobs.
 
-**Full stage**: `linux` (all net10.0 tests, the CLI and Clipper2 suites, pack, smoke tests, the benchmark and tool steps),
+**Full stage**: `linux` (all net10.0 tests in three shards `linux`, `linux-b`, `linux-c`, section 2.18; leg `linux` also the CLI and Clipper2 suites, pack, smoke tests, the fuzz harness and tool steps; leg `linux-b` the benchmark steps),
 `netstandard` (net48 against netstandard2.0; on a PR one leg with the build, the changed areas and a platform set, on master the
-full suite as `netstandard` / `netstandard-b`, section 2.16), `windows-net10` (2.15), `isolated`, `time-rule`, `tier-rule` (a job of `ci.yml` on every
-full run; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
-in the PR's context: `new-tests-on-base.yml` always, `determinism.yml` when the PR changes what it runs, `tools/ci_scope.py`
+full suite as `netstandard` / `netstandard-b`, section 2.16), `windows-net10` (2.15), `isolated` and `time-rule` (master batches, manual runs and tags only since 2026-12-08, 2.19), the tier rule (a step of leg `linux` since 2026-12-08, 2.19; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
+in the PR's context: `new-tests-on-base.yml` with the label `bugfix`, `determinism.yml` when the PR changes what it runs, `tools/ci_scope.py`
 `DETERMINISM_PATHS`; neither has a `pull_request` trigger of its own any more). On a PR it runs only while the PR has the label
 `full-ci`. When the full stage starts on a PR, the job `scope` sets `full-ci` to pending on the head at once (so a re-run on a
 green head, eg after setting `bugfix`, never shows the old green while it runs). Note that `determinism` now gates: for a PR that
@@ -194,8 +188,8 @@ runner capacity rather than for a difference needs a re-run of the failed jobs.
 
 **Merge gate**: the commit status `full-ci` on the PR's head, posted by the job `full-ci-status` (`statuses: write`, `if:
 !cancelled()`: a run that a newer one cancelled posts nothing): pending ("label full-ci not set") without the label; success only
-if `linux`, `netstandard`, `tier-rule` and `new-tests-on-base` passed and `isolated`, `time-rule` and `determinism` passed or were
-skipped (a PR that does not change the library, or not what determinism runs); failure otherwise. A new push has no status until
+if `linux` (all three legs: `needs.linux.result` is the worst of them; it includes the tier rule), `netstandard` and `windows-net10` passed, `new-tests-on-base` passed when the PR has the label `bugfix` (else passed or skipped) and `isolated`, `time-rule` and `determinism` passed or were
+skipped (never run on a PR, 2.19; `determinism` only for a PR that changes what it runs); failure otherwise. A new push has no status until
 its own run ends, so an old green never stands for a new head. A PR of Markdown only that no test reads never runs `ci.yml`
 (its `paths`; the Markdown that the tests or the tier rule read, `tools/ci_scope.py` `CI_MARKDOWN`, is in them: the Markdown files
 of `SHARED` and `docs/guides/**`, kept equal by `test_ci_scope.py`), so `docs.yml` posts `full-ci` for it: success when the docs
@@ -216,14 +210,14 @@ Limits of the gate (review of #1469):
 ruleset): "Require status checks to pass before merging" with the single required check `full-ci` (a commit status, source:
 any). Remove the old job names (`linux`, `netstandard`, `netstandard-b`, `isolated`, `time-rule`) if they are required now: they
 are skipped on every push without the label, and a skipped check counts as passed. Not `quick` (a docs-only PR has none, and the
-full stage covers it), not `tier-rule`, `new-tests-on-base`, `determinism` (all in `full-ci` now). "Require branches to be up to
+full stage covers it), not `new-tests-on-base`, `determinism` (all in `full-ci` now). "Require branches to be up to
 date" stays off (it would re-run the full stage after every merge to master).
 
 **Batched master CI**: no run per merge. `ci.yml` runs on master every 2 hours (`schedule`, `41 */2 * * *` UTC) and on
 `workflow_dispatch`; tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
 tested its head among the last 30 completed master runs (events schedule, workflow_dispatch, push: a fork PR from a branch named
-master does not count): every full-stage job ran to a result, success or failure (`linux`, `netstandard`, `netstandard-b`, and
-`tier-rule` where the run has it; `isolated` and `time-rule` may also be skipped; none cancelled or timed out). It skips when
+master does not count): every full-stage job ran to a result, success or failure (`linux`, `linux-b`, `linux-c`, `netstandard`, `netstandard-b`, and
+`tier-rule` where an older run has it; `isolated` and `time-rule` may also be skipped; none cancelled or timed out). It skips when
 that run's head is master's head, or when only Markdown that no test reads changed since then (`docs_only`). A batch of tool or
 benchmark changes only runs the full stage with the library suites skipped (the suites from `tools/ci_scope.py` on the diff), so
 the tool tests, the benchmark builds and the error bound audit of `linux` run on master's head. Everything else runs the full
@@ -304,6 +298,76 @@ evaluated master run (its `gate-result`, kept 90 days, found among the last 60 m
 was 24 hours, which assumed the daily run). [mutation-and-coverage.md](mutation-and-coverage.md) 2.6. A coordinator task that
 dispatches `coverage.yml` daily (2.12) must move to Mondays as well; the schedule guard keeps one run per day, not per week.
 
+## 2.17 The .NET 11 leg (owner 2026-12-07, #2261)
+
+.NET 11 (a standard-term release) changed two runtime specifications the library met: `BigInteger` to `double` is correctly
+rounded (it truncated on .NET 10 and .NET Framework 4.8), and `Math.Round` with digits. Since PR 1 of #2261 the library converts
+with its own `ExactPoint3.ToDoubleNearest` on every runtime, so its results do not depend on the runtime's conversion; this leg
+checks that on .NET 11 itself. The owner chose option A of the scope comment on #2261: the leg runs where the full net48 suite runs.
+
+- Job `net11` of `ci.yml`: master batches, `workflow_dispatch` and tags; not in a PR's full stage (`full-ci`), not in `quick`. It
+  removes the repository's SDK 10 pin (`global.json`, #2346) and installs SDK 11: the library builds with it (the analyzers G3E / G3D
+  on the new compiler) and `dotnet pack` validates the API. `DOTNET_ROLL_FORWARD=LatestMajor` runs the net10.0 test assemblies
+  (`geometry3Sharp.Tests` without Nightly, `g3cli.Tests`, `geometry3Sharp.Clipper2.Tests`) on .NET 11, although the image also has a
+  .NET 10 runtime; `G3_EXPECT_RUNTIME_MAJOR=11` makes `ToolchainPinTests` fail if they ran on another. No net11.0 target (PR 3 of
+  #2261, optional, benchmark-gated).
+- `tools/master_batch.py` lists `net11` in `NEWER`: a tested master run has it ended (runs from before it have none), and its failure
+  makes the batch red. A .NET 11-only failure therefore shows first on master: narrow it down as in 2.14 ("A red batch").
+- Job `linux-net11` of `determinism.yml`: the net10.0 harness assembly (built with SDK 10) on .NET 11 (`DOTNET_ROLL_FORWARD=LatestMajor`,
+  serial and parallel). `cross_matrix.py` gates its stage 1 and 2 cases against `linux-net10-serial` and `windows-net48-serial`
+  (`GATE_PAIRS`); the raw runtime probes `probe.bigint-double` and `probe.round-remainder` (`RUNTIME_PROBES`) are listed per pair,
+  not counted and not gated: they record what the runtime itself does.
+- Budget: about 35 min per run, measured from the job `linux` (33 min, the same suites on .NET 10); at most 12 batches a day, and
+  batches with only Markdown that no test reads skip. To be confirmed by the first runs.
+
+## 2.18 The job `linux` in three shards (owner 2026-12-07)
+
+The job `linux` was the critical path of the full matrix: 35 min median and 46 min p90 (run 47918336549), `time-rule` waits for it. Its test step (net10.0) took about 20 min for 29,916 tests; the summed test durations were 4304 s on the 4-core runner, so the step was already fully parallel and only more jobs cut it. It is now a matrix of three legs, named `linux`, `linux-b` and `linux-c` (`tools/master_batch.py` `REQUIRED`).
+
+- **Filters**: `tools/ci_scope.py --linux a|b|c` prints the `dotnet test` filter (`LINUX_SHARD_A`, `LINUX_SHARD_B`, `linux_filter`). Shard a is the classes whose name contains a substring of `LINUX_SHARD_A`, shard b those of `LINUX_SHARD_B` that are not in a, shard c everything else, so every test runs exactly once. The tier filter is unchanged: `Category!=Nightly`, and `Category!=Slow` unless `FULL_TIER`. `test_ci_scope.py` (`LinuxShards`) checks that the shards are disjoint and complete over every test class of the project, that every listed substring matches a class, and the wiring in `ci.yml`.
+- **Balance** (first sharded full run 47934495615, PR #2388, GitHub API job steps and the `time-rule` log): leg `linux` 24.9 min (build 1.1, test step 13.2 for 2784 s summed and 7888 tests, non-test steps about 10.4: benchmark and demo builds 4.5, benchmark analysis 1.4, g3cli 1.0, mesh fuzz 1.0, reader fuzz 0.7, pack 0.5, Clipper2 0.4, CI scripts 0.3, audit and mesher gates 0.5), `linux-b` 11.2 min (2107 s, 9128 tests), `linux-c` 13.4 min (2497 s, 13188 tests), `isolated` 13.9 min. A leg's test step runs about 3.5 s of summed test time per wall second, and the build and runner setup are about 1 min per leg. The first split balanced the summed test time only, so leg `linux`, which also ran the non-test steps, was 12 to 14 min behind the others.
+- **Rebalance (owner 2026-12-07)**: the legs are balanced on test wall plus fixed steps. The benchmark steps (build of the benchmarks, predicate compiler, adversarial run and demos, error bound audit, mesher acceptance gates and the golden-row check, benchmark analysis; about 6.5 min) moved to leg `linux-b`, which also has the benchmark build they need (`--no-build`, `TERRAIN_BENCHMARK_DLL`). Leg `linux` keeps the package, CLI, Clipper2, smoke, fuzz and CI-script steps (about 4 min). `LINUX_SHARD_A` is now Terrain, Tet, Quality, Triangle, `LINUX_SHARD_B` Meshing2, Alpha, Rounding, Volume, Boolean (Solid, Polyhedral, Reducer, Robust, Scenario moved to c). Expected, from the per-test durations of the unsharded run 7526 scaled per old shard to the sums above: summed test time a 2307 s, b 1878 s, c 3201 s, so the legs end after about 16.2, 16.3 and 16.3 min (before 24.9, 11.2, 13.4) and the full matrix is about 17 to 18 min instead of 25.5, with `isolated` (about 14 min) no longer far behind. To be confirmed by the next full run; rebalance from its `--by-class` log.
+- **Other legs and jobs**: the steps that are not net10.0 shard tests (CLI and Clipper2 tests, pack and smoke tests, fuzz harnesses, the tool tests, the artifact `linux-results`) run in leg `linux` only, the benchmark steps in leg `linux-b` only. Each leg uploads its trx as `full-run-trx-a/b/c`. `time-rule` downloads the three, passes them to `tools/trx_durations.py` together (a missing shard trx is reported and the rule is not judged) and prints the summed duration per trx file and the 25 largest classes (`--by-class 25`) in its log: rebalance the lists from there when a shard drifts more than about 10 % from a third. `time-rule` and `full-ci-status` keep `needs: linux`, which covers the matrix (its result is the worst of the three legs).
+
+## 2.19 CI audit: cuts by value (owner 2026-12-08)
+
+A 30-day audit of what the CI jobs cost and caught (owner approval 2026-12-08 in the coordinator session; implemented in one PR, one
+commit per item). Last 14 days: about 51,000 Linux and 13,000 Windows runner minutes, 95 % of them on pull requests. What each cut
+removes, and what stays as the gate:
+
+| Item | Change | Audit fact |
+|---|---|---|
+| 1 | `isolated` and `time-rule` run on master batches, `workflow_dispatch` and tags, not on a PR | `isolated` was 27 % of the PR Linux minutes with no real catch in 30 days; `time-rule` ran with `RATCHET_ENFORCE=0` (report mode) |
+| 2 | Path gates on a PR (`tools/ci_scope.py` `path_gates`): benchmark analysis (`benchmarks/**`, `tools/FPTaylorPilot/**`), reader and mesh fuzz-harness tests, Clipper2 test, pack and smoke, the 2D mesher acceptance gates (its sources, the exact predicates, `benchmarks/Meshing2Benchmark/**`) | 0 failures in 30 days each |
+| 3 | `new-tests-on-base` runs only with the label `bugfix` | 23 failures in 30 days, all the `bugfix` rule itself |
+| 4 | The tier rule is a step of leg `linux` (a), not a job | 0 failures in 30 days; its own runner paid the checkout, setup and build again |
+| 5 | `runtime-watch.yml` weekly (Mondays 01:17 UTC) | the daily output was comments on the tracking issue #1462 |
+| 6 | `determinism.yml`: the `windows-arm64` leg runs on master, schedule and dispatch, not on a PR | 0 catches |
+| 7 | `quick` always runs the convention tests (`SMOKE`: `EdgeKeyHashTests`, `MeshMiteredOffsetTests_EdgeKeyHash`, `XmlDocumentationTests`) and the g3cli contract tests (`G3CLI_QUICK`: `ResultFieldsCliTests`, `McpTests`) | these scan the whole library and failed only in the full matrix |
+| 8 | A `workflow_dispatch` run of `ci.yml` posts the status `full-ci` on its head | it was skipped on dispatch (`new-tests-on-base` and `determinism` are skipped there) |
+| 9 | `coverage.yml`: findings (exit code 1) are a warning and the step summary, incomplete evidence (code 2) stays red | red on 11 of 11 scheduled runs, step "Changed-line coverage" |
+
+**Cost of item 7** (4-core container, after the library build): the three library classes are 8 tests, 1 s of test time and about 8 s of wall time with the test host; the g3cli step is 42 tests, 3 s and about 5 s of wall time plus 5 s to build `tests/g3cli.Tests`. About 20 s added to a quick run of about 5 minutes; a PR that changes no library and no `tools/g3cli` file adds nothing.
+
+**Gates that stay.** `full-ci` still requires `linux` (all three legs, with the tier rule), `netstandard`, `windows-net10`, and
+`new-tests-on-base` when `bugfix` is set; a leg skipped by design passes, a failed one does not. On a PR the steps of item 2 run when
+their area changed, on master batches, dispatch and tags always (`--all`), and a change to `ci.yml` or `tools/ci_scope.py` runs all
+of them. A PR that does not change the Clipper2 add-on still builds it (a library API break is a compile error there).
+Unchanged: the golden-row reason check, the CI-script tests, the error bound audit, the net48 Clipper2 step.
+
+**What a PR no longer checks.** The ratchet of `SLOW_BACKLOG.txt` ("a PR may not add to the base list") and the Slow-tag time rule
+are judged on the master batch; the first run that fails there is bisected with `tools/master_bisect.py` (2.14). A test above the
+rule can now reach master and is found there.
+
+**`workflow_dispatch` status (item 8).** The run posts `full-ci` on the branch head (a branch without a PR, a draft PR), so a manual
+run is a gate like a PR run. It posts nothing when the head has an open ready PR (that PR's run is the gate: a dispatch has no base,
+so it cannot run `new-tests-on-base` or the determinism comparison, and it must not turn a red PR status green). A dispatch tests
+the branch head, not the merge with the base.
+
+**Coverage (item 9).** Diagnosis (run 47838829387, job `gate`): the step ran correctly. `tools/changed_line_coverage.py` found 786 of
+15,140 changed executable lines uncovered over the week and exited 1 (its policy: report uncovered lines of merged PRs, which nobody
+had cleared). Every scheduled run since 2026-11-12 ended red for that reason. It is a finding, not a broken step, so it is a report now.
+
 ## 3.1 Micro benchmarks with regression detection
 
 BenchmarkDotNet (MIT) covers the kernels:
@@ -333,7 +397,7 @@ suite-wide concurrency change; it does not eliminate noise from unrelated proces
 ## 3.3 Runtime watch (extreme cases, nightly)
 
 `.github/workflows/runtime-watch.yml` times a fixed list of known extreme cases of the Exact Boolean and the Alpha Wrap
-daily at 01:17 UTC on master (owner 2026-11-13) and on demand (a full run is about 1 h typical, about 4 h
+weekly on Mondays at 01:17 UTC on master (daily from 2026-11-13 to 2026-12-07; weekly since the CI audit of 2026-12-08, 2.19) and on demand (a full run is about 1 h typical, about 4 h
 if every case hits its timeout; a run under way is never cancelled by the next trigger) (`tools/runtime-watch/cases.json`, run by `tools/runtime_watch.py`). Owner decision 2026-11-12: it
 watches the tail, not the median. Each case is one process per run (isolated, never two cases at once), a few repeats,
 the median counts; the machine (CPU, cores, memory, dotnet) is recorded. Procedural cases run directly; Thingi10K meshes
@@ -346,7 +410,7 @@ and made 28 of 35 cases outliers on the first run). A case is judged from 3 earl
 median of one or two runs flags any noisy first night, from three one outlier cannot set it, owner 2026-11-16, against the median of
 the runs that exist up to 10); before that the report marks it "baseline building (n of 10)" (n successful runs so far,
 until the window of 10 is full) and it gets no flag. The
-job summary lists all cases; one tracking issue, "Runtime watch: outliers", gets a comment only when something is new (none of the last 3 nights had the flag: a
+job summary lists all cases (a "night" below is a run; with the weekly cadence a baseline needs 3 weeks, a full window of 10 runs 10); one tracking issue, "Runtime watch: outliers", gets a comment only when something is new (none of the last 3 nights had the flag: a
 regression or a failure), so a known slow case is not repeated every night. Results are a workflow
 artifact; the history (`history.json`, last 60 entries per case, plus one result file per commit) is on the data branch
 `runs/runtime-watch` (never merged). A run with a case subset (`only`) does not update the history. GitHub-hosted runners

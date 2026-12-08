@@ -200,8 +200,8 @@ the call materializes all of them and runs today's `BigInteger` code (identical 
 - `ComparePoints`: `(α·p_a) W_b` vs `(α·p_b) W_a`, then per axis `x_a W_b` vs `x_b W_a`, with `α_k` the existing
   `AlphaInt` (integers, `α_k ≤ 2^53`).
 - Optional, only if step 3 shows the classification regressing: `front_winding` gets the grid doubles of a point
-  from the limbs (`GridDouble(id)`, bit-identical to today's `grid_double(Exact(id))`, which uses `(double)BigInteger`
-  truncation, and `ToDouble`, correctly rounded since #1410) and materializes the points only when `orient3d_filtered` fails.
+  from the limbs (`GridDouble(id)`, bit-identical to today's `grid_double(Exact(id))`, which used `(double)BigInteger`
+  truncation before #2261 and `ExactPoint3.ToDoubleNearest` since, and `ToDouble`, correctly rounded since #1410) and materializes the points only when `orient3d_filtered` fails.
 
 ## 5. Bit bounds (each to be reviewed independently)
 

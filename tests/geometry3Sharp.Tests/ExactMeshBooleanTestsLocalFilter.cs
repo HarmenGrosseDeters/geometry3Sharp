@@ -48,7 +48,10 @@ namespace geometry3Sharp.Tests
         [InlineData(Ops.Union, 1e-7)]
         public void LocalFilter_SameResult_AndDecidesWhereThePointsAreDense(Ops op, double angle)
         {
-            (DMesh3 a, DMesh3 b) = NearCopy(16, angle);
+            // (12 segments for the 1e-12 near-copy rows, as in LocalFilter_SerialEqualsParallel_RepeatedAndReused: ~2.5x cheaper per Boolean
+            // while still keeping l3_local_decided well above the > 5000 bound, #1928)
+            int segments = angle < 1e-9 ? 12 : 16;
+            (DMesh3 a, DMesh3 b) = NearCopy(segments, angle);
             ExactMeshBoolean on = Computed(a, b, op, true), off = Computed(a, b, op, false);
             Assert.Equal("", Invariance.Difference(off.Result, on.Result));
             Assert.Equal(off.Counts["pieces"], on.Counts["pieces"]);
@@ -133,7 +136,9 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(constructionZeros > 50, $"{constructionZeros} zeros by the constructions");
             Assert.True(zeros > 100, $"{zeros} collinear triples");
-            Assert.True(decided > tested / 10, $"{decided} of {tested} decided by the local filter");
+            // (#1047: after merge_points refreshes stale approxErr from materialized exact points, the base float
+            // filter resolves distant triples directly; ~1,250 genuinely close-point predicates still reach L3)
+            Assert.True(decided > 500, $"{decided} of {tested} decided by the local filter");
         }
 
         [Fact]
@@ -298,7 +303,9 @@ namespace geometry3Sharp.Tests
                 gParallel.SerialOnThisThread = false;
             }
             var reused = new ExactMeshBoolean(a, b, Ops.Difference) { AllowOpenMeshes = true };
-            Assert.True(serial.Counts["l3_local_decided"] > 10000, $"{serial.Counts["l3_local_decided"]} decided by the local filter");
+            // (#1047: after merge_points refreshes stale approxErr from materialized exact points, ~7,100 genuinely
+            // close-point predicates still reach L3 on NearCopy(12, 1e-12), down from 29,379 before refresh)
+            Assert.True(serial.Counts["l3_local_decided"] > 3000, $"{serial.Counts["l3_local_decided"]} decided by the local filter");
             for (int run = 0; run < 2; ++run) {
                 Assert.True(reused.Compute());
                 Assert.Equal("", Invariance.Difference(serial.Result, reused.Result));

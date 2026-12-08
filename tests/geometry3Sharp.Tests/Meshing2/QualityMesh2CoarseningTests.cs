@@ -13,8 +13,26 @@ namespace geometry3Sharp.Tests
     /// <see cref="QualityMesh2.CoarseningRounds"/>: removal (O14), the (2,1) move and ODT smoothing alternated after refinement
     /// (docs/design/MESHING2D_GRADED_SEEDING.md, route (c)). The results are judged by the oracle, not only by the status.
     /// </summary>
-    public class QualityMesh2CoarseningTests
+    public class QualityMesh2CoarseningTests : IClassFixture<QualityMesh2CoarseningTests.IdleFixture>
     {
+        // the unit-scale idle-rule baselines, built once in the class fixture (outside the time of the rows, #1928)
+        public sealed class IdleFixture
+        {
+            public readonly ConstrainedTriangulation2Result Result4000;
+            public readonly ConstrainedTriangulation2Result ScaleResult;
+            public readonly int ScaleRounds;
+            public IdleFixture()
+            {
+                Result4000 = AreaMesher(1).Compute(AreaSquare(1));
+                ScaleResult = ScaleAreaMesher(1).Compute(AreaSquare(1));
+                ScaleRounds = QualityMesh2.Refiner.CoarseningRoundsRunForTests;
+                Assert.True(ScaleRounds > 2 && ScaleRounds < 100, ScaleRounds + " rounds");
+                Assert.True(ScaleResult.Mesh.Vertices.Count > 1004, ScaleResult.Mesh.Vertices.Count + " vertices");
+            }
+        }
+
+        readonly IdleFixture idle;
+        public QualityMesh2CoarseningTests(IdleFixture idle) { this.idle = idle; }
         /// <summary> f-11's shape: three points 2^-20 apart at the centre of the unit square (grades over 20 octaves) </summary>
         static Mesh2Input Cluster(double degrees, bool constrained)
         {
@@ -396,6 +414,10 @@ namespace geometry3Sharp.Tests
 
         static QualityMesh2 AreaMesher(double scale) => new QualityMesh2 { MinAngle = 20, MaxArea = scale * scale / 4000, CoarseningRounds = 100 };
 
+        // area 1/1600 (> 1000 Steiner vertices, so ceil(S / 1000) >= 2 and the idle rule stops early; cheaper at 2^-500 where
+        // InCircle falls back to exact arithmetic, #1928)
+        static QualityMesh2 ScaleAreaMesher(double scale) => new QualityMesh2 { MinAngle = 20, MaxArea = scale * scale / 1600, CoarseningRounds = 100 };
+
         /// <summary>
         /// #1990: the rounds stop on small relative progress. The unit square refined to area 1/4000 at 20 degrees (about 2600 Steiner
         /// vertices, so a round with one or two removals is idle): fewer rounds than the 100 allowed, the counts pinned (updated
@@ -628,23 +650,33 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
-        /// The idle rule counts in integers: under 2^k (also 2^-500 and 2^200) the same rounds and the scaled mesh bit for bit; reuse;
-        /// parallel = serial
+        /// The idle rule counts in integers: under 2^k (also 2^-500 and 2^200) the same rounds and the scaled mesh bit for bit
+        /// (one row per scale, #1928)
         /// </summary>
-        [Fact]
-        public void Coarsening_IdleRule_ScaleInvariance_Reuse_AndParallelDeterminism()
+        [Theory]
+        [InlineData(-500)]
+        [InlineData(-3)]
+        [InlineData(7)]
+        [InlineData(200)]
+        public void Coarsening_IdleRule_ScaleInvariance(int k)
         {
+            var baseline = idle.ScaleResult;
+            int rounds = idle.ScaleRounds;
+            double s2 = Math.Pow(2, k);
+            var res = ScaleAreaMesher(s2).Compute(AreaSquare(s2));
+            Assert.Equal(rounds, QualityMesh2.Refiner.CoarseningRoundsRunForTests);
+            Assert.Equal(baseline.Mesh.Triangles.Count, res.Mesh.Triangles.Count);
+            for (int i = 0; i < baseline.Mesh.Vertices.Count; ++i) Assert.Equal(baseline.Mesh.Vertices[i] * s2, res.Mesh.Vertices[i]);
+            for (int i = 0; i < baseline.Mesh.Triangles.Count; ++i) Assert.Equal(baseline.Mesh.Triangles[i], res.Mesh.Triangles[i]);
+        }
+
+        /// <summary> The idle rule: reuse of the instance and parallel = serial </summary>
+        [Fact]
+        public void Coarsening_IdleRule_Reuse_AndParallelDeterminism()
+        {
+            var baseline = idle.Result4000;
             var mesher = AreaMesher(1);
-            var baseline = mesher.Compute(AreaSquare(1));
-            int rounds = QualityMesh2.Refiner.CoarseningRoundsRunForTests;
-            foreach (int k in new[] { -500, -3, 7, 200 }) {
-                double s2 = Math.Pow(2, k);
-                var res = AreaMesher(s2).Compute(AreaSquare(s2));
-                Assert.Equal(rounds, QualityMesh2.Refiner.CoarseningRoundsRunForTests);
-                Assert.Equal(baseline.Mesh.Triangles.Count, res.Mesh.Triangles.Count);
-                for (int i = 0; i < baseline.Mesh.Vertices.Count; ++i) Assert.Equal(baseline.Mesh.Vertices[i] * s2, res.Mesh.Vertices[i]);
-                for (int i = 0; i < baseline.Mesh.Triangles.Count; ++i) Assert.Equal(baseline.Mesh.Triangles[i], res.Mesh.Triangles[i]);
-            }
+            Assert.True(SameMesh(baseline.Mesh, mesher.Compute(AreaSquare(1)).Mesh), "the first run of the instance differs from the baseline");
             Assert.True(SameMesh(baseline.Mesh, mesher.Compute(AreaSquare(1)).Mesh), "reuse of the instance changed the result");
             var results = new ConstrainedMesh2[2];
             Parallel.For(0, results.Length, i => results[i] = AreaMesher(1).Compute(AreaSquare(1)).Mesh);

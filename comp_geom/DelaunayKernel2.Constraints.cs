@@ -92,11 +92,19 @@ namespace g3
         /// vertex with exactly these coordinates, if one exists.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        internal int LocatePoint(double px, double py, out int vertex)
+        internal int LocatePoint(double px, double py, out int vertex) => LocatePointFrom(px, py, hint, out vertex);
+
+        /// <summary>
+        /// Walks from <paramref name="startHint"/> (falling back to <see cref="hint"/> or the first real triangle if invalid/ghost)
+        /// to the triangle containing (px, py) (closed), or to a ghost whose hull edge sees it strictly.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal int LocatePointFrom(double px, double py, int startHint, out int vertex)
         {
             vertex = -1;
-            int t = hint;
-            if (t < 0 || IsGhost(t)) {
+            int t = startHint;
+            if (t < 0 || t >= TriangleSlots || IsGhost(t)) t = hint;
+            if (t < 0 || t >= TriangleSlots || IsGhost(t)) {
                 for (t = 0; t < TriangleSlots && IsGhost(t); ++t) { }
             }
             int entry = -1;
@@ -146,6 +154,34 @@ namespace g3
             throw new InvalidOperationException("DelaunayKernel2: a point is in no triangle");
         }
 
+        /// <summary>
+        /// Walks from <paramref name="startHint"/> to locate (px, py) and, when the point lies on a shared interior edge between two
+        /// real triangles, canonicalizes both <paramref name="onEdge"/> and the returned triangle to <c>min(e, H[e])</c> so subsequent
+        /// near-vertex checks and <see cref="SplitEdge"/> do not depend on <see cref="hint"/> or <see cref="walkState"/>.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal int LocatePointFromCanonical(double px, double py, int startHint, out int vertex, out int onEdge)
+        {
+            int t = LocatePointFrom(px, py, startHint, out vertex);
+            onEdge = -1;
+            if (vertex < 0 && !IsGhost(t)) {
+                for (int k = 0; k < 3; ++k) {
+                    int e = 3 * t + k, u = V[e], v = V[Next(e)];
+                    if (Orient(X[u], Y[u], X[v], Y[v], px, py) == 0) {
+                        int twin = H[e];
+                        if (!IsGhost(twin / 3) && twin < e) {
+                            onEdge = twin;
+                            t = twin / 3;
+                        } else {
+                            onEdge = e;
+                        }
+                        break;
+                    }
+                }
+            }
+            return t;
+        }
+
         // ---------------------------------------------------------------- point insertion
 
         /// <summary>
@@ -157,9 +193,6 @@ namespace g3
         {
             int t = LocatePoint(x, y, out int existing);
             if (existing >= 0) return existing;
-            int p = NewVertex(x, y);
-            var stack = flipStack;
-            stack.Clear();
             int onEdge = -1;
             if (!IsGhost(t)) {
                 for (int k = 0; k < 3; ++k) {
@@ -167,6 +200,19 @@ namespace g3
                     if (Orient(X[u], Y[u], X[v], Y[v], x, y) == 0) { onEdge = e; break; }
                 }
             }
+            return InsertPointLocated(x, y, t, onEdge);
+        }
+
+        /// <summary>
+        /// Inserts (x, y) into an already-located triangle <paramref name="t"/> (with precomputed <paramref name="onEdge"/> or -1)
+        /// without running a second point-location walk. Caller guarantees (x, y) is not an existing vertex.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal int InsertPointLocated(double x, double y, int t, int onEdge)
+        {
+            int p = NewVertex(x, y);
+            var stack = flipStack;
+            stack.Clear();
             if (onEdge >= 0) SplitEdge(onEdge, p, stack);
             else SplitTriangle(t, p, stack);
             Legalize(p, stack);

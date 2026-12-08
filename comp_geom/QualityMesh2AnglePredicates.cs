@@ -34,7 +34,7 @@ namespace g3
         MaxAngleBound(int kind, BigInteger num, int shift)
         {
             Kind = kind; Num = num; Shift = shift;
-            C2 = num.IsZero ? 0 : ExactPoint3.ScaleB((double)num, -shift);
+            C2 = num.IsZero ? 0 : ExactPoint3.ScaleB(ExactPoint3.ToDoubleNearest(num), -shift);     // (nearest on every runtime, #2261)
         }
 
         /// <summary> no bound (null MaxAngle, or 180 degrees) </summary>

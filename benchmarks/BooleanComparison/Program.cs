@@ -89,6 +89,10 @@ static class Program
             case "chain-ab": return ChainExact.Abc(args.Skip(1).ToArray(), "ab");
             case "chain-ab-proc": return ChainExact.Procedural(args.Skip(1).ToArray(), "ab");
             case "synth": return Synthetic.Write(args[1]);
+            case "simplify-ab": return SimplifyAB.Run(args.Skip(1).ToArray());
+            case "volume-ab": return VolumeAB.Run(args.Skip(1).ToArray());
+            case "rounding-ab": return RoundingAB.Run(args.Skip(1).ToArray());
+            case "budget-stops": return BudgetStops.Run(args.Skip(1).ToArray());
             case "nesting-cost": return NestingCost.Run(args.Skip(1).ToArray());
             case "knot": return Knot.Run(args.Skip(1).ToArray());
             case "run": return Run(args[1], args[2], args[3], args[4]);
@@ -290,6 +294,7 @@ static class Program
                 ["removed_components"] = rr.RemovedComponents, ["edits"] = rr.Collapses + rr.Flips + rr.Moves + rr.Zips + rr.VertexRemovals,
                 ["pair_tests"] = rr.PairTests, ["evaluations"] = rr.Evaluations, ["max_evaluations"] = rr.MaxEvaluations,
                 ["max_pair_tests"] = rr.MaxPairTests, ["pair_budget"] = rr.PairBudget, ["stopped_by_pair_tests"] = rr.StoppedByPairTests,
+                ["exact_pair_tests"] = rr.ExactPairTests,
                 ["triangles_in"] = boolean.Counts.TryGetValue("pieces", out long pc) ? pc : -1,
                 // the two candidate verdicts on what the removal took (#1216): the library's (RemovedResolvable: 256 ulps and
                 // 1e-3 of the thin bound) and the one by ulps alone; and the removed components themselves (the first 50)

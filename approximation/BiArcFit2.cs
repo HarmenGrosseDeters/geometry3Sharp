@@ -9,6 +9,11 @@ namespace g3
 	// 2D Biarc fitting ported from http://www.ryanjuckett.com/programming/biarc-interpolation/
 	//
 	//
+    /// <summary>
+    /// 2D biarc interpolation between two oriented points. At moderate chord lengths ([1e-3, 1e3]), decisions match
+    /// upstream 1.0.324 bit-for-bit; outside that range, tolerances scale with chord length.
+    /// 2^k invariance holds except in the thin sliver where the relative tolerance straddles Epsilon.
+    /// </summary>
     public class BiArcFit2
     {
         public Vector2d Point1;
@@ -159,6 +164,12 @@ namespace g3
         }
 
 
+        bool is_moderate_scale()
+        {
+            double vLen = (Point2 - Point1).Length;
+            return vLen >= 1e-3 && vLen <= 1e3;
+        }
+
         Arc2d get_arc(int i)
         {
             Arc a = (i == 0) ? arc1 : arc2;
@@ -174,10 +185,27 @@ namespace g3
             // [RMS] code above does not preserve CW/CCW of arcs. 
             //  It would be better to fix that. But for now, just check if
             //  we preserved start and end points, and if not reverse curves.
-            if ( i == 0 && arc.SampleT(0.0).DistanceSquared(Point1) > MathUtil.ZeroTolerance ) 
-                arc.Reverse();
-            if (i == 1 && arc.SampleT(1.0).DistanceSquared(Point2) > MathUtil.ZeroTolerance)
-                arc.Reverse();
+            if (is_moderate_scale()) {
+                if (i == 0 && arc.SampleT(0.0).DistanceSquared(Point1) > MathUtil.ZeroTolerance)
+                    arc.Reverse();
+                if (i == 1 && arc.SampleT(1.0).DistanceSquared(Point2) > MathUtil.ZeroTolerance)
+                    arc.Reverse();
+            } else {
+                if (i == 0) {
+                    Vector2d s0 = arc.SampleT(0.0), s1 = arc.SampleT(1.0);
+                    double d0 = Math.Abs(s0.x - Point1.x) + Math.Abs(s0.y - Point1.y);
+                    double d1 = Math.Abs(s1.x - Point1.x) + Math.Abs(s1.y - Point1.y);
+                    if (d0 > d1)
+                        arc.Reverse();
+                }
+                if (i == 1) {
+                    Vector2d s0 = arc.SampleT(0.0), s1 = arc.SampleT(1.0);
+                    double d0 = Math.Abs(s0.x - Point2.x) + Math.Abs(s0.y - Point2.y);
+                    double d1 = Math.Abs(s1.x - Point2.x) + Math.Abs(s1.y - Point2.y);
+                    if (d1 > d0)
+                        arc.Reverse();
+                }
+            }
 
             return arc;
         }
@@ -221,7 +249,9 @@ namespace g3
             //var equalTangents = IsEqualEps(tMagSqr, 4.0);
 
             double vDotT1 = v.Dot(t1);
-            bool perpT1 = MathUtil.EpsilonEqual(vDotT1, 0.0, Epsilon );
+            double vLen = Math.Sqrt(vMagSqr);
+            double perpTol = (vLen >= 1e-3 && vLen <= 1e3) ? Epsilon : Epsilon * vLen;
+            bool perpT1 = MathUtil.EpsilonEqual(vDotT1, 0.0, perpTol);
             if (equalTangents && perpT1) {
                 // we have two semicircles
                 //Vector2d joint = p1 + 0.5 * v;
@@ -291,8 +321,11 @@ namespace g3
 			double vDotT2 =  v.Dot(t2);
 			double t1DotT2 = t1.Dot(t2);
 			double denominator = (vDotT2 - d1*(t1DotT2 - 1.0));
+			double vLen = Math.Sqrt(vMagSqr);
+			double denomScale = Math.Max(vLen, Math.Abs(d1));
+			double denomTol = (vLen >= 1e-3 && vLen <= 1e3) ? MathUtil.ZeroTolerancef : MathUtil.ZeroTolerancef * denomScale;
 
-			if ( MathUtil.EpsilonEqual(denominator, 0.0, MathUtil.ZeroTolerancef) ) {
+			if ( MathUtil.EpsilonEqual(denominator, 0.0, denomTol) ) {
 				// the second arc is a semicircle
 
 				FitD1 = d1;
@@ -336,8 +369,9 @@ namespace g3
             Vector2d chord = p2 - p1;
 	        Vector2d n1 = new Vector2d(-t1.y, t1.x);
             double chordDotN1 = chord.Dot(n1);
+            double chordTol = is_moderate_scale() ? Epsilon : Epsilon * chord.Length;
 
-	        if (MathUtil.EpsilonEqual(chordDotN1,0,Epsilon)) {
+	        if (MathUtil.EpsilonEqual(chordDotN1, 0, chordTol)) {
 		        // straight line case
                 set_arc(i, new Arc(p1, p2));
 

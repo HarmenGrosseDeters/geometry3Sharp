@@ -12,8 +12,24 @@ namespace geometry3Sharp.Tests
     /// stage as it was, bit for bit; on, the improver also works on tets with a largest dihedral above the value, keeps every
     /// invariant of stage 2, and no operation trades the max side for a tet below the floor (the guard).
     /// </summary>
-    public class TetMeshingMaxDihedralTests
+    public class TetMeshingMaxDihedralTests : IClassFixture<TetMeshingMaxDihedralTests.StallStopFixture>
     {
+        // the stall-stop input and its first run, built once in the class fixture so invariants and determinism checks don't run it twice in one test (#1928)
+        public sealed class StallStopFixture
+        {
+            public readonly DMesh3 Input, StageOne;
+            public readonly MeshTetrahedralization Plain, Low;
+            public StallStopFixture()
+            {
+                Input = TetMeshingStage2Tests.Torus(16, 6, 1, 0.25);
+                Plain = Run(Input, 0, alpha: 12, offset: 200);
+                Low = Run(Input, 100, alpha: 12, offset: 200);
+                StageOne = TetMeshingStage2Tests.StageOne(Low);
+            }
+        }
+
+        readonly StallStopFixture stall;
+        public TetMeshingMaxDihedralTests(StallStopFixture stall) { this.stall = stall; }
         const double G = 150;
 
         static int CountAbove(TetMesh3 m, double g)
@@ -213,17 +229,21 @@ namespace geometry3Sharp.Tests
         public void LowAttainableMaximum_StopsThroughTheStallStop_AndKeepsTheInvariantsAndTheMinSide()
         {
             // a maximum the shape cannot meet keeps every tet bad; the passes then stop when they stall (not on time), Success is kept
-            DMesh3 input = TetMeshingStage2Tests.Torus(16, 6, 1, 0.25);
-            var plain = Run(input, 0, alpha: 12, offset: 200);
-            var low = Run(input, 100, alpha: 12, offset: 200);
+            var plain = stall.Plain;
+            var low = stall.Low;
             Assert.Equal(1, low.Counts["improve_maxdih_stall_stop"]);
-            TetMeshingStage2Tests.Invariants(low);
+            TetMeshingStage2Tests.Invariants(low, stall.StageOne);
             Assert.True(WorstMin(low.Result) >= Math.Min(10, WorstMin(plain.Result)) - 1e-9, WorstMin(low.Result) + " vs " + WorstMin(plain.Result));
             double maxLow = TetMeshQuality.Measure(low.Result).MaxDihedral.Worst, maxPlain = TetMeshQuality.Measure(plain.Result).MaxDihedral.Worst;
             Assert.True(maxLow < maxPlain, maxLow + " vs " + maxPlain);           // it did work before stalling: the worst largest angle fell
             Assert.True(low.Counts["improve_passes"] < 40, low.Counts["improve_passes"].ToString());
-            // deterministic: the same stop twice
-            AssertSame(low.Result, Run(input, 100, alpha: 12, offset: 200).Result);
+        }
+
+        // split from LowAttainableMaximum_StopsThroughTheStallStop_AndKeepsTheInvariantsAndTheMinSide (#1928): deterministic stall stop
+        [Fact]
+        public void LowAttainableMaximum_StopsDeterministically()
+        {
+            AssertSame(stall.Low.Result, Run(stall.Input, 100, alpha: 12, offset: 200).Result);
         }
 
         [Fact]

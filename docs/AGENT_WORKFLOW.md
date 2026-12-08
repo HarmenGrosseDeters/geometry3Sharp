@@ -2,7 +2,7 @@
 
 The goal is better results at a bounded cost, with as little process as the task allows. Two findings from the
 research and from our own PRs shape it:
-- Quality comes from **external verification**, not from the model checking itself. Compilers, tests, mutation runs,
+- Quality comes from **external verification**, not from the model checking itself. Compilers, tests, hand mutants,
   benchmarks and a reviewer that did not write the code all count as external. Self-correction without external
   feedback is unreliable (Huang et al. 2023, "Large Language Models Cannot Self-Correct Reasoning Yet").
 - **Narrow tasks** with a fixed scope, interface and acceptance criteria give far less slop than open ones
@@ -62,8 +62,9 @@ Every worker session gets a brief with these fields, and nothing open-ended:
 
 ## 3. Execution-grounded loop
 
-- The inner loop is fast: filtered `dotnet test` runs and a small benchmark subset. The full local CI steps run
-  before a push that changes existing library code; for changes to tools, tests or new files only, run the filtered
+- The inner loop is fast: filtered `dotnet test` runs and a small benchmark subset. Before a push that changes
+  existing library code, the full local CI steps run if the change touches exact code or a parallel path, otherwise the
+  shorter check of CLAUDE.md ("Before every push"; owner 2026-12-07); for changes to tools, tests or new files only, run the filtered
   tests, the builds of all targets including net48, and `dotnet pack` (its API validation against 1.0.324). GitHub
   CI runs the full suite on every push of a PR that is ready for review (a draft gets no CI; start `ci.yml` by hand with `gh workflow run ci.yml --ref <branch>` when one is needed); push once per finished step. Docs-only pushes skip all of it.
 - **Upper bound before a performance spike**: measure the share of the targeted work and multiply by the possible
@@ -151,11 +152,11 @@ from secret tests, which a public repository cannot keep.
   tolerances, envelope / `IsWithin` fidelity. If one exists: make the smallest fix that is correct on its own and
   compatible with that concept (no second, competing mechanism), say so in the PR, and leave the general solution to
   the concept; if no such small fix exists, pin the case and report it instead of building a local workaround.
-- Waiting time is work time. While a session waits (on CI, a mutation run, a long benchmark, a review, a decision of
+- Waiting time is work time. While a session waits (on CI, a long benchmark, a review, a decision of
   the owner or a merge), it uses the time for work that does not touch the branch under test and that the next step
   needs anyway: the literature and building-block search for its next item (section 3), an upper-bound measurement,
   a profile, a diagnosis of a finding, tests or test data for the next step, or a draft of the docs. It does not
-  start a second PR-sized topic, does not push to the branch whose CI or mutation run is running (a push cancels
+  start a second PR-sized topic, does not push to the branch whose CI is running (a push cancels
   it), and reports results in the same one-line way. If there is nothing useful left, it says so and waits.
 
 ## 7. Anti-slop rules for the code itself
@@ -163,24 +164,19 @@ from secret tests, which a public repository cannot keep.
 - No new abstraction, option or extension point without a current second user or a test that needs it.
 - Every new option has a test and a line in the docs. Defaults are chosen by measurement (example: SafeRounding,
   #189).
-- Prefer deleting to adding. Dead code found by mutation runs is removed (#185).
+- Prefer deleting to adding. Dead code that a review finds is removed (#185).
 - Keep diffs small. A PR that grows beyond its brief is split.
 
 ## 8. Cost controls
 
-- Mutation runs at milestones only (owner 2026-12-03, from a 30-day analysis: 3,313 runner hours, 35 % of them cancelled,
-  153 failed jobs, 1 weak real defect, none of 40 sampled bugs found by a mutation run; [qa/mutation-and-coverage.md](qa/mutation-and-coverage.md) 2.2):
-  mutation runs gate no merge. Stryker runs in full on master only at milestones (a release candidate, the end of a feature or
-  speed track, a new exact file), dispatched by the coordinator (`workflow_dispatch` of `mutation.yml`); there is no scheduled
-  run. A PR runs it only under the label `mutation`, which the coordinator sets when a review asks for it. The review of a PR
+- No mutation tool (owner 2026-12-07: Stryker was retired; in 30 days it found no defect and its shard setup was about 11 % of all
+  master commits; [qa/mutation-and-coverage.md](qa/mutation-and-coverage.md)). The hand-mutant rule stays: the review of a PR
   that touches exact arithmetic, `mesh_ops/ExactMesh*` or an error bound lists the mutants it applied by hand, each with the
-  input that kills it; a survivor gets a test in the same PR. Before a milestone run, `tests/mutation/resplit.py apply`
-  brings the shard offsets up to date (not in every PR). A shard below its threshold gets a follow-up PR with tests, a
-  revert only for a real defect. Thresholds only go up (a ratchet).
+  input that kills it; a survivor gets a test in the same PR.
 - Two-stage PR CI (owner 2026-11-23, [docs/qa/ci-and-gates.md](qa/ci-and-gates.md) 2.14): a push to a ready PR runs the quick
   stage (builds, net10.0 tests of the changed areas, about 5 min); the full matrix runs only while the PR has the label
   `full-ci`, which the coordinator sets when the PR is otherwise ready to merge (like `bugfix`). The merge rule: the status
-  `full-ci` green on the final head (it covers `tier-rule`, `new-tests-on-base` and `determinism`). Set `bugfix` before `full-ci` when known (setting
+  `full-ci` green on the final head (it covers the tier rule, `new-tests-on-base` with `bugfix` and `determinism`). Set `bugfix` before `full-ci` when known (setting
   it later re-runs the full matrix; other labels start nothing), push fixes in one
   push (each push of a `full-ci` PR is a full run). The coordinator sets `full-ci` only after `quick` is green and the
   review is done (exception: the fix of a blocking flake). Before a merge, the coordinator (its merge script, outside the repository) compares the master the last
@@ -196,9 +192,7 @@ from secret tests, which a public repository cannot keep.
   platform behaviour that other PRs can break gets its class into `NET48_PLATFORM_PREFIXES`. A net48-only red batch is bisected
   like any other. `coverage.yml` runs weekly (Mondays); its
   uncovered lines are follow-up work for the area's next PR.
-- A new shard's thresholds come from its first milestone run on master (no local Stryker run per PR). A push to a PR with
-  the label `mutation` cancels its running mutation run: collect fixes and push once. Hand mutants of generators and rules
-  stay (fast and targeted).
+- Hand mutants of generators and rules stay (fast and targeted).
 - Gate files (owner 2026-11-17, label retired 2026-12-05): a PR that changes a file of `tools/gate_files.txt` (workflows,
   thresholds, allow lists, CI scripts, the rules) gets checklist class 13 in its review ([QA.md](QA.md) 2.8a). The review
   says whether the change keeps, tightens or loosens a check. The coordinator merges a keep or a tightening (new tests in filters or
@@ -227,8 +221,7 @@ from secret tests, which a public repository cannot keep.
   coordinator starts the runner on request.
   The owner's machine (owner 2026-11-08; i7-8700K, 6 cores / 12 threads, 16 GB) can serve as a runner: the owner
   starts a Claude Code session there (desktop app in the repository folder, or `claude remote-control`), which then
-  takes runner jobs under the same rules. Good for long result-only runs (CsCheck campaigns, fuzzing, local Stryker
-  runs to set thresholds) and for relative timings with baseline and candidate in the same job; acceptance timings
+  takes runner jobs under the same rules. Good for long result-only runs (CsCheck campaigns, fuzzing) and for relative timings with baseline and candidate in the same job; acceptance timings
   stay on the cloud reference machine. Never a self-hosted GitHub runner for this public repository (fork PRs could
   run code on it).
   Hand-over to the owner's machine goes only through the repository (owner 2026-11-08): no trust cards
@@ -242,15 +235,14 @@ from secret tests, which a public repository cannot keep.
   On the owner's machine (no container recycling) a job step longer than the 2-h limit of a harness-tracked task may
   run as a detached process (owner 2026-11-08): record its PIDs and start time, keep every step resumable, and write
   `.exit` / `.end` files when it ends; the local session evaluates when the owner asks or when the step has ended.
-  For local Stryker runs, `--open-report` shows the live HTML dashboard in the owner's browser.
   **Local tasks as issues** (owner 2026-11-11): small and medium tasks for a session on the owner's machine are
   GitHub issues with the label `local`, each with the complete §2 brief. The local session works one as follows:
   (1) branch `local/<issue>-<name>` from the current master when it starts (no branch or draft PR prepared in
   advance: it would go stale); (2) `CLAUDE.md` applies; (3) the files the cloud sessions hold are locked (the files of
   open cloud-session PRs); a task that seems to need one stops
   and comments on the issue; (4) a draft PR with `Closes #<issue>`, pushed after the local checks of "Before every
-  push"; the coordinator subscribes, reviews and merges; (5) no Stryker kill measurements on the owner's machine (CI is
-  the gate). Result-only runs (fuzzing campaigns) report on the issue and put raw output on a `runs/` branch, as
+  push"; the coordinator subscribes, reviews and merges; (5) CI is
+  the gate. Result-only runs (fuzzing campaigns) report on the issue and put raw output on a `runs/` branch, as
   above; findings become `bugfix` issues.
   A job runs as a harness-tracked background task (the Bash tool's `run_in_background`, at most 2 h per chunk), not
   under `nohup`: an untracked process let the runner's machine be recycled three times in an hour (2026-11-08).

@@ -60,6 +60,27 @@ namespace g3
 			if (DistanceSquared >= 0)
 				return DistanceSquared;
 
+			bool deg0 = (segment0.Direction.LengthSquared == 0);
+			bool deg1 = (segment1.Direction.LengthSquared == 0);
+			if (deg0) {
+				double t1;
+				DistanceSquared = segment1.DistanceSquared(segment0.Center, out t1);
+				Segment1Parameter = 0;
+				Segment1Closest = segment0.Center;
+				Segment2Parameter = t1;
+				Segment2Closest = segment1.PointAt(t1);
+				return DistanceSquared;
+			}
+			if (deg1) {
+				double t0;
+				DistanceSquared = segment0.DistanceSquared(segment1.Center, out t0);
+				Segment1Parameter = t0;
+				Segment1Closest = segment0.PointAt(t0);
+				Segment2Parameter = 0;
+				Segment2Closest = segment1.Center;
+				return DistanceSquared;
+			}
+
             Vector2d diff = segment0.Center - segment1.Center;
             double a01 = -segment0.Direction.Dot(segment1.Direction);
             double b0 = diff.Dot(segment0.Direction);
@@ -279,18 +300,24 @@ namespace g3
                 // ensure symmetry of the function.  That is, dist(seg0,seg1) and
                 // dist(seg1,seg0) should produce the same number.
                 double e0pe1 = segment0.Extent + segment1.Extent;
-                double sign = (a01 > (double)0 ? (double) - 1 : (double)1);
-                double b0Avr = ((double)0.5) * (b0 - sign * b1);
-                double lambda = -b0Avr;
-                if (lambda < -e0pe1) {
-                    lambda = -e0pe1;
-                } else if (lambda > e0pe1) {
-                    lambda = e0pe1;
-                }
+                if (e0pe1 == 0) {
+                    s0 = (double)0;
+                    s1 = (double)0;
+                    sqrDist = c;
+                } else {
+                    double sign = (a01 > (double)0 ? (double) - 1 : (double)1);
+                    double b0Avr = ((double)0.5) * (b0 - sign * b1);
+                    double lambda = -b0Avr;
+                    if (lambda < -e0pe1) {
+                        lambda = -e0pe1;
+                    } else if (lambda > e0pe1) {
+                        lambda = e0pe1;
+                    }
 
-                s1 = -sign * lambda * segment1.Extent / e0pe1;
-                s0 = lambda + sign * s1;
-                sqrDist = lambda * (lambda + ((double)2) * b0Avr) + c;
+                    s1 = -sign * lambda * segment1.Extent / e0pe1;
+                    s0 = lambda + sign * s1;
+                    sqrDist = lambda * (lambda + ((double)2) * b0Avr) + c;
+                }
             }
 
             // Account for numerical round-off errors.

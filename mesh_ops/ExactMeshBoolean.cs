@@ -308,10 +308,8 @@ namespace g3
         /// For a positive MaxPieces, allow refusal before crossing preparation when distinct known vertices already
         /// certify that the arrangement exceeds the budget. On early refusal Counts["piece_lower_bound"] is a lower
         /// bound and Counts["predicted_pieces"] is absent. With this option and a positive budget, predicted_pieces
-        /// is reported only after a complete prediction. The check runs only while RegionClipping is off (region clipping
-        /// can discard endpoints of embedded regions' flat-edge clips, so an endpoint lower bound would not be sound), and
-        /// RegionClipping is on by default: with it on, the budget is enforced by the exact prediction, the same as
-        /// without this option (Counts["predicted_pieces"] is present, Counts["piece_lower_bound"] is not).
+        /// is reported only after a complete prediction. When RegionClipping is on (the default), flat-edge ghost
+        /// segments of embedded regions are excluded from the lower bound so it stays sound.
         /// Defaults to false.
         /// </summary>
         public bool EnableEarlyPieceBudgetCheck;
@@ -521,6 +519,10 @@ namespace g3
         internal bool ArrangementPreDecideCoplanar = true;
         /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearCoplanarPairs (Stage 5 Commit 4, default = true; bit-identical result) </summary>
         internal bool ArrangementLinearCoplanarPairs = true;
+        /// <summary> for tests and the benchmark A/B: ExactMeshArrangement.LinearProxyCostRatio (the path choice of the proxy path; 0: every plane with a large component is put up; the result is the same either way) </summary>
+        internal int ArrangementLinearProxyCostRatio = ExactMeshArrangement.DefaultLinearProxyCostRatio;
+        /// <summary> for tests: ExactMeshArrangement.ParallelProxySelfJoin (#2313; the result is the same either way) </summary>
+        internal bool ArrangementParallelProxySelfJoin = true;
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
@@ -544,8 +546,8 @@ namespace g3
         /// </summary>
         internal double RoundingDegenerateArea = 1e-12;
         /// <summary>
-        /// SafeRounding's effort budget (MeshRoundingRepair.MaxPairTests): no edit is evaluated once the exact triangle
-        /// pair tests of its evaluations exceed it (grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
+        /// SafeRounding's effort budget (MeshRoundingRepair.MaxPairTests): no edit is evaluated once the effort of its
+        /// evaluations exceeds it (the exact triangle pair tests made plus the box neighbours enumerated divided by 16, #2380; grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
         /// defects left counted; it bounds the time on inputs it cannot repair. Default 5M
         /// </summary>
         public long RoundingMaxPairTests = 5000000;
@@ -754,9 +756,9 @@ namespace g3
         // for tests: the triangulation's local filter (ExactMeshArrangement.LocalFilters; the same results without it)
         internal bool LocalTriangulationFilters = true;
         // 4A-1 (docs/design/EXACT_MESH_PARTITION.md §2): patch-level cell-graph DFS activation thresholds and diagnostics.
-        // Defaults to >= 3 closed meshes and >= 64 patches so binary booleans stay untouched (0% overhead); tests can lower
+        // Defaults to >= 2 closed meshes and >= 64 patches (binary < 64 patches stays on per-patch, #1047); tests can lower
         // both to exercise N >= 1 or set CellGraphMinMeshes = int.MaxValue to force per-patch ray casting.
-        internal int CellGraphMinMeshes = 3;
+        internal int CellGraphMinMeshes = 2;
         internal int CellGraphMinPatches = 64;
         internal bool CellGraphChainDedup = true;
         internal bool UsedCellGraph;
@@ -975,7 +977,8 @@ namespace g3
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
-                LinearCoplanarPairs = ArrangementLinearCoplanarPairs,
+                LinearCoplanarPairs = ArrangementLinearCoplanarPairs, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
+                ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
                 RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
@@ -1164,12 +1167,19 @@ namespace g3
                 PhaseAllocatedBytes[kv.Key] = kv.Value;
             Counts["candidate_pairs"] = arr.CandidatePairs;
             Counts["self_join_skipped"] = arr.SkippedSelfJoins;
+            // (the pair path choice of the Stage 5 proxy path, #2293: 0 where the proxy path was not asked for)
+            Counts["path_choice_candidate_planes"] = arr.PathChoiceCandidatePlanes;
+            Counts["path_choice_selected_planes"] = arr.PathChoiceSelectedPlanes;
+            Counts["path_choice_selected_triangles"] = arr.PathChoiceSelectedTriangles;
+            Counts["path_choice_early_exit"] = arr.PathChoiceEarlyExit ? 1 : 0;
+            Counts["path_choice_fallback"] = arr.PathChoiceFallback ? 1 : 0;
+            Counts["used_linear_coplanar_pairs"] = arr.UsedLinearCoplanarPairs ? 1 : 0;
             Counts["t3a_culled"] = arr.CulledCount;
             Counts["t3a_cull_tests"] = arr.CullTests;
             Counts["intersecting_pairs"] = arr.IntersectingPairs;
             Counts["points"] = arr.PointCount;
             Counts["merged_points"] = arr.MergedPoints;
-            if (!EnableEarlyPieceBudgetCheck || MaxPieces <= 0 || RegionClipping || arr.HasPiecePrediction)
+            if (!EnableEarlyPieceBudgetCheck || MaxPieces <= 0 || arr.HasPiecePrediction)
                 Counts["predicted_pieces"] = arr.PredictedPieces;
             if (arr.Stopped == ExactMeshArrangement.StopReason.Cancelled)
                 return cancelled();
@@ -1754,7 +1764,8 @@ namespace g3
                     FixedWidthPoints = owner.FixedWidthPoints, LocalTriangulationFilters = owner.LocalTriangulationFilters,
                     ArrangementHashSalt = owner.ArrangementHashSalt, ArrangementSingleShard = owner.ArrangementSingleShard,
                     ArrangementPreDecideCoplanar = owner.ArrangementPreDecideCoplanar,
-                    ArrangementLinearCoplanarPairs = owner.ArrangementLinearCoplanarPairs, Cancellation = owner.Cancellation };
+                    ArrangementLinearCoplanarPairs = owner.ArrangementLinearCoplanarPairs, ArrangementLinearProxyCostRatio = owner.ArrangementLinearProxyCostRatio,
+                    ArrangementParallelProxySelfJoin = owner.ArrangementParallelProxySelfJoin, Cancellation = owner.Cancellation };
                 ExactMeshArrangement a = one.new_arrangement(one.Meshes);
                 a.TriangulateMeshes = new[] { false };
                 a.Compute();
@@ -3044,7 +3055,7 @@ namespace g3
         // Every bound below is a computed upper bound of a real number: each sum and product is followed by a factor
         // 1 + (n + c) u, with n the roundings of the chain that can make the computed value too small and c the roundings
         // of the factor itself (the product with it, 1 + k u): the derivations are at the factors. u = 2^-53, the unit
-        // roundoff; E = 2^-52 bounds the relative error of (double)BigInteger (a truncation or a rounding: below 2^-52).
+        // roundoff; E = 2^-52 bounds the relative error of ExactPoint3.ToDoubleNearest (a rounding to nearest: at most 2^-53).
         const double U = 1.0 / 9007199254740992.0;
         const double E = 2 * U;
 
@@ -3317,7 +3328,7 @@ namespace g3
                     b.All[q + 3] = MathUtil.MaxExact(b.All[q + 3], b.Boxes[6 * t + q + 3]);
                 }
                 // The length of the true segment, between the exact grid points X, Y of which x, y are the doubles
-                // (antipodal_grid: (double)BigInteger, each coordinate off by less than 2^-52 relative, #1350):
+                // (antipodal_grid: ExactPoint3.ToDoubleNearest, each coordinate off by at most 2^-53 relative, #1350, #2261):
                 //   |X - Y| <= |x - y| + |X - x| + |Y - y|,  |X - x| <= E (1 + 3u) |x|_1  (|X_i| <= |x_i| / (1 - E)).
                 // |x - y| from Distance: the grid values are integers, so a difference is 0 or at least 1 and its square does
                 // not underflow; an overflow gives +infinity (a bound of any length, the term is then limited by the count).
@@ -4217,7 +4228,7 @@ namespace g3
             double e = 0;
             ip = iq = Vector3d.Zero;
             for (int k = 0; k < 3; ++k) {
-                double c = (double)arr.Center[k];
+                double c = ExactPoint3.ToDoubleNearest(arr.Center[k]);
                 ip[k] = ExactPoint3.ScaleB(gp[k] + c, arr.ScaleExp);
                 iq[k] = ExactPoint3.ScaleB(gq[k] + c, arr.ScaleExp);
                 e = MathUtil.MaxExact(e, MathUtil.MaxExact(ep + 3.4e-16 * (Math.Abs(gp[k]) + Math.Abs(c)), eq + 3.4e-16 * (Math.Abs(gq[k]) + Math.Abs(c))));
@@ -4609,7 +4620,7 @@ namespace g3
                         ExactPoint3 o = b.arr.Exact(triangle.Corners[0]);
                         ox = o.X; oy = o.Y; oz = o.Z;
                         hasOriginBig = true;
-                        od = new Vector3d((double)ox, (double)oy, (double)oz);
+                        od = new Vector3d(ExactPoint3.ToDoubleNearest(ox), ExactPoint3.ToDoubleNearest(oy), ExactPoint3.ToDoubleNearest(oz));
                         odIsExact = false;
                     }
                 } else {
@@ -4620,7 +4631,7 @@ namespace g3
                         throw new InvalidOperationException("ExactMeshBoolean: the origin of a local frame is not a grid point");
                     ox = o.X; oy = o.Y; oz = o.Z;
                     hasOriginBig = true;
-                    od = new Vector3d((double)ox, (double)oy, (double)oz);
+                    od = new Vector3d(ExactPoint3.ToDoubleNearest(ox), ExactPoint3.ToDoubleNearest(oy), ExactPoint3.ToDoubleNearest(oz));
                     Vector3d oe;
                     odIsExact = FixedPoint3.DoubleOf(o, out oe) && oe.x == od.x && oe.y == od.y && oe.z == od.z;
                 }
@@ -4631,8 +4642,8 @@ namespace g3
 
             /// <summary>
             /// a point given by local doubles with an absolute error bound per coordinate, in grid coordinates (+ the origin),
-            /// and the bound of the result's error per coordinate: that one, the origin's rounding (relative 2^-52: the
-            /// conversion from BigInteger is not guaranteed to round to nearest on every runtime) and the addition's
+            /// and the bound of the result's error per coordinate: that one, the origin's rounding (charged as relative 2^-52; ExactPoint3.ToDoubleNearest
+            /// rounds to nearest, at most 2^-53, #2261) and the addition's
             /// (2^-53 of the magnitudes)
             /// </summary>
             public Vector3d ToGrid(Vector3d l, double error, out double gridError)
@@ -5395,7 +5406,7 @@ namespace g3
                     rv = far.Input[j];
                 } else {
                     Rp = far_point(min, max, ext, rng);
-                    rx = (double)Rp.X; ry = (double)Rp.Y; rz = (double)Rp.Z;
+                    rx = ExactPoint3.ToDoubleNearest(Rp.X); ry = ExactPoint3.ToDoubleNearest(Rp.Y); rz = ExactPoint3.ToDoubleNearest(Rp.Z);
                     rv = Vector3d.Zero;
                 }
                 // the segment must start into the front side of the piece: the sign of n . (R - P), in doubles where the
@@ -5550,9 +5561,8 @@ namespace g3
                 }
                 set { input = value; hasInput = true; }
             }
-            Vector3d gridDouble, approx;
-            double approxError;
-            bool hasGridDouble, hasApprox;
+            Vector3d gridDouble;
+            bool hasGridDouble;
             // the grid coordinates as doubles, without the tiny-coordinate check of Grid (for the Antipodal boundary sum),
             // when first needed (L2 asks for them several times per piece)
             public Vector3d GridDouble()
@@ -5665,7 +5675,7 @@ namespace g3
             var f = new FarPoints() { R = new ExactPoint3[count], Grid = new Vector3d[count], Input = new Vector3d[count] };
             for (int j = 0; j < count; ++j) {
                 f.R[j] = far_point(min, max, ext, rng);
-                f.Grid[j] = new Vector3d((double)f.R[j].X, (double)f.R[j].Y, (double)f.R[j].Z);
+                f.Grid[j] = new Vector3d(ExactPoint3.ToDoubleNearest(f.R[j].X), ExactPoint3.ToDoubleNearest(f.R[j].Y), ExactPoint3.ToDoubleNearest(f.R[j].Z));
                 f.Input[j] = arr.ToInputVector(f.R[j]);
             }
             // (#719: the far points lie within 4001 ext of the box's centre on each axis, so every difference of the
@@ -5758,9 +5768,10 @@ namespace g3
         }
 
         readonly Dictionary<int, DMeshAABBTree3> windingTrees = new Dictionary<int, DMeshAABBTree3>();
-        // #1587: per Antipodal mesh, its fast-winding tree for the rim's branch of antipodal_front_winding, built on first use
+        // #1587 / #2371: per Antipodal mesh, its fast-winding tree for the rim's branch of antipodal_front_winding,
+        // built at most once on first use under a per-slot lock (Builds counts calls to new_winding_tree for tests)
         readonly Dictionary<int, TreeSlot> antipodalWindingTrees = new Dictionary<int, TreeSlot>();
-        sealed class TreeSlot { public DMeshAABBTree3 Tree; }
+        sealed class TreeSlot { public DMeshAABBTree3 Tree; public long Builds; }
 
         // the tree of an open mesh for its fast winding numbers: classify builds one for every open mesh off the Antipodal
         // path before its parallel loops, which only read here (#882: a lazy build inside them raced on the dictionary).
@@ -5770,13 +5781,19 @@ namespace g3
         {
             DMeshAABBTree3 tree;
             TreeSlot slot;
-            // (#1587: an Antipodal mesh's tree, for the rim's branch: built on first use; two threads that ask at once may
-            // both build it, from the mesh only, so the same tree, and the first one published is used by all)
+            // (#1587 / #2371: an Antipodal mesh's tree, for the rim's branch: built at most once on first use under a
+            // double-checked lock on slot, so concurrent threads do not build and discard duplicate trees)
             if (windingTrees.TryGetValue(mesh, out tree) == false && antipodalWindingTrees.TryGetValue(mesh, out slot)) {
                 tree = System.Threading.Volatile.Read(ref slot.Tree);
                 if (tree == null) {
-                    System.Threading.Interlocked.CompareExchange(ref slot.Tree, new_winding_tree(mesh), null);
-                    tree = System.Threading.Volatile.Read(ref slot.Tree);
+                    lock (slot) {
+                        tree = slot.Tree;
+                        if (tree == null) {
+                            slot.Builds++;
+                            tree = new_winding_tree(mesh);
+                            System.Threading.Volatile.Write(ref slot.Tree, tree);
+                        }
+                    }
                 }
                 return tree;
             }
@@ -5789,6 +5806,12 @@ namespace g3
         internal DMeshAABBTree3 StoredWindingTree(int mesh)
         {
             return windingTrees.TryGetValue(mesh, out DMeshAABBTree3 tree) ? tree : null;
+        }
+
+        // the number of lazy fast-winding tree builds for Antipodal mesh `mesh` in the last Compute (0 if never needed)
+        internal long AntipodalWindingTreeBuilds(int mesh)
+        {
+            return antipodalWindingTrees.TryGetValue(mesh, out TreeSlot slot) ? slot.Builds : 0;
         }
 
         // a tree with its fast-winding cache built (reads only the mesh: safe to call concurrently for different meshes)
@@ -6536,7 +6559,7 @@ namespace g3
         {
             var g = new Vector3d[segments.Length];
             for (int k = 0; k < segments.Length; ++k)
-                g[k] = new Vector3d((double)arr.GridValue(segments[k].x, 0), (double)arr.GridValue(segments[k].y, 1), (double)arr.GridValue(segments[k].z, 2));
+                g[k] = new Vector3d(ExactPoint3.ToDoubleNearest(arr.GridValue(segments[k].x, 0)), ExactPoint3.ToDoubleNearest(arr.GridValue(segments[k].y, 1)), ExactPoint3.ToDoubleNearest(arr.GridValue(segments[k].z, 2)));
             return g;
         }
 
@@ -6659,7 +6682,7 @@ namespace g3
         static Vector3d grid_double(ExactPoint3 p)
         {
             if (p.W.IsOne)
-                return new Vector3d((double)p.X, (double)p.Y, (double)p.Z);
+                return new Vector3d(ExactPoint3.ToDoubleNearest(p.X), ExactPoint3.ToDoubleNearest(p.Y), ExactPoint3.ToDoubleNearest(p.Z));
             return new Vector3d(grid_coord(p.X, p.W), grid_coord(p.Y, p.W), grid_coord(p.Z, p.W));
         }
 
@@ -6859,16 +6882,19 @@ namespace g3
             steps.LapMicroseconds("assembly.order");
             List<int> triGroups = null;
             SimplifyParallelComponents = 0;
+            SimplifyKernelFallbacks = 0;
             if (SimplifyFlatRegions) {
                 // new points inside flat regions and on straight edges between them are not needed
                 var clock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
                 if (TrackFaceProvenance) {
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
                     simplify.EnablePreserveSources();
+                    simplify.KernelEars = SimplifyKernelEars;
                     simplify.Run(inputPoints);
                     tris = simplify.Result(out source, out flipped);
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
+                    SimplifyKernelFallbacks = simplify.KernelFallbacks;
                 } else if (PreserveTriangleGroups) {
                     var triGroupKeys = new int[arr.Triangles.Count];
                     for (int ti = 0; ti < arr.Triangles.Count; ++ti) {
@@ -6877,16 +6903,20 @@ namespace g3
                     }
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
                     simplify.SetGroupKeys(triGroupKeys);
+                    simplify.KernelEars = SimplifyKernelEars;
                     simplify.Run(inputPoints);
                     tris = simplify.Result(out triGroups);
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
+                    SimplifyKernelFallbacks = simplify.KernelFallbacks;
                 } else {
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
+                    simplify.KernelEars = SimplifyKernelEars;
                     simplify.Run(inputPoints);
                     tris = simplify.Result();
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
+                    SimplifyKernelFallbacks = simplify.KernelFallbacks;
                 }
                 clock.Lap("simplify");
                 steps.LapMicroseconds("assembly.simplify");
@@ -8913,5 +8943,10 @@ namespace g3
 
         /// <summary> internal diagnostic: parallel components merged by ExactPlanarSimplify in the last Compute </summary>
         internal int SimplifyParallelComponents;
+        /// <summary> internal diagnostic: holes of ExactPlanarSimplify that kernel_ears left to ear_clip in the last Compute (0 for a
+        /// valid arrangement, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9) </summary>
+        internal long SimplifyKernelFallbacks;
+        /// <summary> tests and benchmarks: false runs ExactPlanarSimplify as before V2 (ear_clip) </summary>
+        internal bool SimplifyKernelEars = true;
     }
 }

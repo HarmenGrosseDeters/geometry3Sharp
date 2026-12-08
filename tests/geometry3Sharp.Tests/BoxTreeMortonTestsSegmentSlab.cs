@@ -9,7 +9,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// (named for the box tree shards of tests/mutation, whose filter takes BoxTreeMortonTests*) TriangleBoxTree.QuerySegment
+    /// TriangleBoxTree.QuerySegment
     /// is conservative (#1673): every box that the segment meets exactly (a rational oracle in
     /// BigInteger, closed boxes) is reported, also for near-parallel segments (|q - p| &lt; 1e-300 along an axis, the slab
     /// rule of the ends) and over the whole exponent range; under Similarity.All() and far 2^k scales the exact hits stay

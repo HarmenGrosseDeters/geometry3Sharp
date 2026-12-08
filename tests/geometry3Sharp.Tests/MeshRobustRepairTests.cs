@@ -276,7 +276,7 @@ namespace geometry3Sharp.Tests
 
         // copies of one box rotated and shifted by tiny amounts: the resolve's intersection curves nearly meet,
         // which leaves slivers after the safe rounding
-        static DMesh3 NearlyCoincidentBoxes(int seed, int n)
+        internal static DMesh3 NearlyCoincidentBoxes(int seed, int n)
         {
             var rnd = new Random(seed);
             DMesh3 m = new DMesh3();
@@ -300,8 +300,9 @@ namespace geometry3Sharp.Tests
             // (scene 9, 6 gave it while the orientation took boxes crossing others for cavities and flipped them, finding
             // R1; with the crossing boxes kept outward, scene 4, 7 did; with the drift charged to the apex of an edit,
             // which repairs more slivers there, scene 22, 9 does; with the position search the rounding leaves no sliver
-            // in any of 3200 scenes, so its effort budget is cut here: it stops early and leaves them)
-            var r = new MeshRobustRepair(NearlyCoincidentBoxes(22, 9)) { RepairF = (m) => new DMesh3(m), AlphaWrapFallback = false, RoundingMaxPairTests = 30000 };
+            // in any of 3200 scenes, so its effort budget is cut here: it stops early and leaves them; 10000 since #2380 (b2), which counts less per evaluation: the
+            // scenario holds from 6000 to 12000)
+            var r = new MeshRobustRepair(NearlyCoincidentBoxes(22, 9)) { RepairF = (m) => new DMesh3(m), AlphaWrapFallback = false, RoundingMaxPairTests = 10000 };
             Assert.True(r.Apply());
             // the scenario: resolved exactly, after a round whose cleaned result had intersections (if a later change
             // to the resolve or the rounding no longer gives it, this test must be given a new scene)
@@ -1231,14 +1232,13 @@ namespace geometry3Sharp.Tests
             Assert.True(SameMesh(without.Mesh, failed.Mesh));
         }
 
-        [Trait("Category", "Slow")]
         [Fact]
         public void CancelledDuringWrap_NoFinish()
         {
             // cancelled once the wrap has started: Apply() returns false without post-processing the solidify
             MeshRobustRepair r = null;
             r = new MeshRobustRepair(ThinPlates(6)) {
-                RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = 64,
+                RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = 16,
                 CancelF = () => r.AlphaWrap != null
             };
             Assert.False(WithUnrepairedContour(() => r.Apply()));
@@ -1247,18 +1247,20 @@ namespace geometry3Sharp.Tests
             Assert.False(r.PhaseMilliseconds.ContainsKey("solidify.finish"));
         }
 
-        // Slow: one repair whose solidify contours and reduces before the wrap fails, up to 4.6 s alone on CI (#2035)
-        [Trait("Category", "Slow")]
+        // (SolidifyResolution 16 as in SolidifyNotClean_AlphaWrapped: at 64 the solidify's contour and reduction before the wrap fails took
+        // 5 to 8 s alone, #1928; the contour still self-intersects, which both tests need)
         [Fact]
         public void WrapFailed_ReasonReported()
         {
             // the wrap fails (alpha 0: invalid parameters): the unclean solidify result is used, and why the wrap was
             // not is said
-            var r = new MeshRobustRepair(ThinPlates(6)) { RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = 64, WrapRelativeAlpha = 0 };
+            var r = new MeshRobustRepair(ThinPlates(6)) { RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = 16, WrapRelativeAlpha = 0 };
             Assert.True(WithUnrepairedContour(() => r.Apply()));
             Assert.True(r.UsedSolidify);
             Assert.False(r.UsedAlphaWrap);
             Assert.StartsWith("InvalidParameters", r.WrapReason);
+            // (the premise: the finished solidify is not clean, as the unrepaired contour leaves it)
+            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(r.Mesh));
             // an unclean result is allowed here, but it must be reported as such
             Assert.Equal(MeshRobustRepair.NotCleanReason(r.Mesh), r.ResultReason);
             Assert.True(r.Mesh.IsClosed());

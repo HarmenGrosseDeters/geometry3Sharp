@@ -34,18 +34,18 @@ namespace g3cli.Tests
             Assert.Equal(4.0, D(r["boolean"]["rounding_max_growth"]));
             Assert.True(B(r["boolean"]["rounding_clean"]));
 
-            // a budget of 8000 without growth stops at the limit; the growth of the defaults is too small at this scale
-            (exit, r) = Run("boolean", s[0], s[1], m.Path_("o1.stl"), "--op", "union", "--rounding-max-pair-tests", "8000", "--rounding-defect-scale", "0");
+            // a budget of 3000 (an effort of 7113 to finish, #2380 (b2)) without growth stops at the limit; the growth of the defaults is too small at this scale
+            (exit, r) = Run("boolean", s[0], s[1], m.Path_("o1.stl"), "--op", "union", "--rounding-max-pair-tests", "3000", "--rounding-defect-scale", "0");
             Assert.Equal(0, exit);
             Assert.Equal(0.0, D(r["boolean"]["rounding_defect_scale"]));
             Assert.True(B(r["boolean"]["rounding"]["evaluation_limit_reached"]));
             Assert.False(B(r["boolean"]["rounding_clean"]));
             // a scale of 100 grows it to 3.18 times and finishes clean; a ceiling of 1 forbids the growth
-            (exit, r) = Run("boolean", s[0], s[1], m.Path_("o2.stl"), "--op", "union", "--rounding-max-pair-tests", "8000", "--rounding-defect-scale", "100");
+            (exit, r) = Run("boolean", s[0], s[1], m.Path_("o2.stl"), "--op", "union", "--rounding-max-pair-tests", "3000", "--rounding-defect-scale", "100");
             Assert.Equal(0, exit);
             Assert.False(B(r["boolean"]["rounding"]["evaluation_limit_reached"]));
             Assert.True(B(r["boolean"]["rounding_clean"]));
-            (exit, r) = Run("boolean", s[0], s[1], m.Path_("o3.stl"), "--op", "union", "--rounding-max-pair-tests", "8000", "--rounding-defect-scale", "100", "--rounding-max-growth", "1");
+            (exit, r) = Run("boolean", s[0], s[1], m.Path_("o3.stl"), "--op", "union", "--rounding-max-pair-tests", "3000", "--rounding-defect-scale", "100", "--rounding-max-growth", "1");
             Assert.Equal(0, exit);
             Assert.Equal(1.0, D(r["boolean"]["rounding_max_growth"]));
             Assert.True(B(r["boolean"]["rounding"]["evaluation_limit_reached"]));
@@ -67,15 +67,15 @@ namespace g3cli.Tests
             Assert.Equal(0, exit);
             Assert.Equal(123.0, D(r["robust_options"]["rounding_defect_scale"]));
             Assert.Equal(3.0, D(r["robust_options"]["rounding_max_growth"]));
-            // the budget of the exact stage's rounding follows them (spheres at 8000: stopped without growth, finished with it)
+            // the budget of the exact stage's rounding follows them (spheres at 3000, #2380 (b2): stopped without growth, finished with it)
             var s = Spheres("rep");
             var both = new DMesh3(StandardMeshReader.ReadMesh(s[0]));
             new MeshEditor(both).AppendMesh(StandardMeshReader.ReadMesh(s[1]));
             string input = m.Path_("rep_both.g3mesh");
             Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(input, both, WriteOptions.Defaults).code);
-            (exit, r) = Run("repair", input, m.Path_("r2.obj"), "--rounding-max-pair-tests", "8000", "--rounding-defect-scale", "0", "--no-alpha-wrap", "--exact-resolve-rounds", "1");
+            (exit, r) = Run("repair", input, m.Path_("r2.obj"), "--rounding-max-pair-tests", "3000", "--rounding-defect-scale", "0", "--no-alpha-wrap", "--exact-resolve-rounds", "1");
             Assert.True(B(r["exact_resolve_rounding"]["evaluation_limit_reached"]));
-            (exit, r) = Run("repair", input, m.Path_("r3.obj"), "--rounding-max-pair-tests", "8000", "--rounding-defect-scale", "100", "--no-alpha-wrap", "--exact-resolve-rounds", "1");
+            (exit, r) = Run("repair", input, m.Path_("r3.obj"), "--rounding-max-pair-tests", "3000", "--rounding-defect-scale", "100", "--no-alpha-wrap", "--exact-resolve-rounds", "1");
             Assert.False(B(r["exact_resolve_rounding"]["evaluation_limit_reached"]));
         }
 

@@ -62,14 +62,15 @@ namespace geometry3Sharp.Tests
         }
 
         // the backstop: with a given Field the input cannot be refined (the field belongs to the mesh); a closed input whose result has a boundary
-        // is NoFaces, with the open mesh in Result and the reason in Error
+        // is NoFaces, with the open mesh in Result and the reason in Error (the backstop alone: the fallback of #2338 option A closes this result,
+        // QuadHoleFillTests.GivenFieldOpenResult_ClosesByTheFallback)
         [Fact]
         public void ClosedInputWithAGivenField_AndAnOpenResult_IsNotASuccess()
         {
             DMesh3 m = UnitBox(11);
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = T };
+            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = T, HoleFallback = false };
             Assert.Equal(QuadRemeshStatus.NoFaces, qr.Compute());
             Assert.False(qr.Success);
             Assert.Contains("do not close up", qr.Error);
@@ -78,18 +79,37 @@ namespace geometry3Sharp.Tests
             Assert.True(qr.DroppedFaces > 0);
         }
 
-        // a Reducer result with degenerate triangles (the plate of the scenario reduced to a third): refined without a vertex the cross field
-        // refuses, closed (NoFaces on master)
-        [Fact]
-        public void ReducedPlateWithDegenerateTriangles_GivesAClosedResult()
+        // a Reducer result with degenerate triangles (the plate of the scenario reduced to a third), and the same plate under other valid tie-breaks
+        // of the Boolean's flat faces (seeds 1 to 8: interior edges flipped where their quad is strictly convex and exactly cocircular, the same
+        // exact faces and the same quality). #2338 (known limit, owner 2026-12-07): the extraction's result depends on that tie-break (on master
+        // 2026-12-07 seeds 0 and 5 close, seeds 1-4 and 6-8 do not: faces of 8 to 12 sides dropped, faces folded against the normals). The
+        // contract is closed as polygons and as triangles, or NoFaces with the reason and the open mesh, never an open Success (a contract test:
+        // which seeds close is not pinned, since #2326 changes the plate's tie-breaks and owner 2026-12-07 accepts NoFaces for every seed). One case per seed
+        // (the 5 s rule: each run refines the copy by 16k to 22k splits)
+        public static IEnumerable<object[]> PlateSeeds() => Enumerable.Range(0, 9).Select(seed => new object[] { seed });
+
+        [Theory, MemberData(nameof(PlateSeeds))]
+        public void ReducedPlateWithDegenerateTriangles_IsClosedOrRefusedWithAReason(int seed)
         {
             DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
+            if (seed > 0) m = QuadBooleanScenarioShapes.RandomTieFlips(m, seed);
             new Reducer(m).ReduceToTriangleCount(m.TriangleCount / 3);
             m = new DMesh3(m, true);
+            Assert.True(m.IsClosed());
             Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(m));
             var qr = new QuadRemesher(m) { TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate") };
             qr.Compute();
-            QuadBooleanScenarioShapes.AssertClosed(qr, -2, "reduced plate");
+            string what = "reduced plate, seed " + seed;
+            if (qr.Status == QuadRemeshStatus.Success) {
+                QuadBooleanScenarioShapes.AssertClosed(qr, -2, what);
+                return;
+            }
+            Assert.True(qr.Status == QuadRemeshStatus.NoFaces, what + ": " + qr.Status + " " + qr.Error);
+            // (an open result, or a closed one that covers too little of the input, #2227)
+            Assert.True(qr.Error.Contains("do not close up") || qr.Error.Contains("below MinOpenCoverage"), what + ": " + qr.Error);
+            Assert.True(qr.Result != null && qr.Result.FaceCount > 0, what);
+            if (qr.Error.Contains("do not close up"))
+                Assert.True(PolyMeshMetrics.Compute(qr.Result).BoundaryVertices > 0 || !QuadBooleanScenarioShapes.TriangulatesClosed(qr.Result), what + ": NoFaces with a closed result");
         }
     }
 }

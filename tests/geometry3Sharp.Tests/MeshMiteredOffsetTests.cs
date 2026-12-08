@@ -1419,7 +1419,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the cone of #1806: radius 1, height 3, tip radius 0.01; an Inward inset by 0.05 makes all lateral face prisms overlap
-        // around the tip, so the pieces of the boolean grow as slices^3 (8 slices: about 25 thousand, 32: about 1.5 million)
+        // around the tip, so the pieces of the boolean grow as slices^3 (32 slices: about 384 thousand after #2114 2-chain cancellation; about 1.5 million before)
         static DMesh3 NeedleCone(int slices) =>
             new CappedCylinderGenerator { BaseRadius = 1.0f, TopRadius = 0.01f, Height = 3.0f, Slices = slices }.Generate().MakeDMesh();
 
@@ -1432,10 +1432,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
             Assert.Null(op.Result);
             Assert.Contains("MaxPieces = 300000", op.Error);
-            // the predicted count is named, and it is far above the budget
+            // the predicted count is named, and it is above the budget (383,886 after #2114 2-chain cancellation vs ~1.5M before)
             var m = System.Text.RegularExpressions.Regex.Match(op.Error, @"would have (\d+) pieces");
             Assert.True(m.Success, op.Error);
-            Assert.True(long.Parse(m.Groups[1].Value) > 1000000, op.Error);
+            Assert.True(long.Parse(m.Groups[1].Value) > 350000, op.Error);
 
             op.MaxPieces = -1;
             Assert.False(op.Compute());
@@ -1465,7 +1465,7 @@ namespace geometry3Sharp.Tests
             Assert.True(plain.RoundingClean);
 
             // one instance: refused, then with a budget above the count (the result of no budget, bit for bit), then refused again
-            var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 12000, ConvexInsetEnabled = false };
+            var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 3000, ConvexInsetEnabled = false };
             Assert.False(op.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
             Assert.Null(op.Result);
@@ -1476,7 +1476,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(plain.Result, op.Result));
             Assert.Equal("", op.Error);
             Assert.Equal(plain.PolyhedraCount, op.PolyhedraCount);
-            op.MaxPieces = 12000;
+            op.MaxPieces = 3000;
             Assert.False(op.Compute());
             Assert.Null(op.Result);
             Assert.Equal(refusal, op.Error);
@@ -1492,7 +1492,7 @@ namespace geometry3Sharp.Tests
             foreach (Similarity sim in Similarity.All()) {
                 var op = new MeshMiteredOffset {
                     Mesh = Invariance.Transformed(cone, sim), Mode = MeshMiteredOffset.OffsetModes.Inward,
-                    Distance = sim.ApplyLength(0.05), MaxPieces = 12000, ConvexInsetEnabled = false
+                    Distance = sim.ApplyLength(0.05), MaxPieces = 3000, ConvexInsetEnabled = false
                 };
                 Assert.False(op.Compute(), sim.Name);
                 Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
@@ -2340,7 +2340,11 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(permOp.Compute(), permOp.Error);
             AssertClean(permOp.Result, "permuted asymmetric two-spike pyramid");
-            Assert.Equal(Volume(op.Result), Volume(permOp.Result), 7);
+            // (an absolute tolerance of 1e-7, not 7 decimals, owner 2026-12-07: the offset's result depends on the input order, #2345,
+            // https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2345#issuecomment-7482743153; over 20 permutations of this pyramid
+            // master's volumes spread by up to 5.8e-8, and the 7-decimal compare failed at a rounding boundary for 1.95e-9 with V2 of lever S2.
+            // The fix of #2345 tightens it again; the other assertions of this test are unchanged)
+            Assert.True(Math.Abs(Volume(op.Result) - Volume(permOp.Result)) <= 1e-7, $"permuted volume {Volume(permOp.Result):R} vs {Volume(op.Result):R}");
             double permDist = MaxSurfaceDistance(op.Result, permOp.Result);
             Assert.True(permDist < 1e-6, $"perm surface drift = {permDist:E3}");
         }

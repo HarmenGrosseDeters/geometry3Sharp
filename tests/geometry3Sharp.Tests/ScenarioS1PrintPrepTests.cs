@@ -141,8 +141,11 @@ namespace geometry3Sharp.Tests
             return c;
         }
 
-        // the identity chain's volumes (measured 2026-11-29); a frame must be within 1e-3 of them
-        const double IdentityShellVolume = 1663.5023385961558, IdentityPartVolume = 1997.4238004414558;
+        // the identity chain's volumes (measured 2026-11-29; re-measured 2026-12-07 for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md
+        // section 9: the booleans retriangulate flat faces by kernel ears, other cocircular tie-breaks, and the inset depends on that
+        // triangulation by 7.5e-6 relative, while the repaired solid is the same bit for bit; master's rotated frame alone differs by 8.2e-4);
+        // a frame must be within 1e-3 of them
+        const double IdentityShellVolume = 1663.5137495151637, IdentityPartVolume = 1997.4290417398354;
 
         static readonly Lazy<Chain> Identity = new Lazy<Chain>(() => Run(Similarity.Identity));
 

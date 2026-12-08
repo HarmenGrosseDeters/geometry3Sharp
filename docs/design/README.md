@@ -27,6 +27,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [CHEAPER_CONSTRUCTIONS.md](CHEAPER_CONSTRUCTIONS.md) / [`cheaper_constructions.spec`](cheaper_constructions.spec) | Cheaper exact constructions, pair tests, and predicate spec in the arrangement |
 | [PAIR_SEARCH.md](PAIR_SEARCH.md) | Candidate triangle pair search in the exact arrangement |
 | [COPLANAR_PROPAGATION.md](COPLANAR_PROPAGATION.md) | Coplanar stacks and front winding numbers propagated in one walk per source triangle (design, #1630) |
+| [PLANAR_SIMPLIFY_REGIONS.md](PLANAR_SIMPLIFY_REGIONS.md) | Planar simplify per region instead of per point (lever S2): region CDT against cavity-at-once, quality theory, exactness, determinism, hosted measurements and pinned tests (design, no code) |
 | [COPLANAR_FAN_DIAGNOSIS.md](COPLANAR_FAN_DIAGNOSIS.md) | Coplanar fan overlays (#1630): re-measurement, per-stage counts, upper bound and options (build the stack walk first) |
 | [COPLANAR_REGION_CLIPPING.md](COPLANAR_REGION_CLIPPING.md) | Option E' of #1630: clip coplanar fans only against region boundaries (O(n) pieces, changes the cluster triangulation); profile, upper bounds, obligations, staged plan, owner decision |
 | [TRI3TRI3_DOUBLE_WORD.md](TRI3TRI3_DOUBLE_WORD.md) | Certified double-word arithmetic: correctly rounded end points of a triangle crossing (derived error bounds, certificate, fallback) |
@@ -101,6 +102,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [QUADTREE2D_SPEC.md](QUADTREE2D_SPEC.md) | Clean-room behavioral specification for `LooseQuadtree2d` & typed adapters |
 | [MESHING2D_SPEC.md](MESHING2D_SPEC.md) | Clean-room behavioral specification for 2D meshing |
 | [MESHING2D_PLAN.md](MESHING2D_PLAN.md) | 2D meshing staged implementation plan and handover |
+| [CDT_M2_COVER_CERTIFICATE.md](CDT_M2_COVER_CERTIFICATE.md) | Cover certificate of `ConstrainedDelaunayMesh2` (#2220 PR 3): per-vertex near lists, the rule that skips `CoverSubsegment`, proof of equivalence |
+| [CDT_M2_INTERSECTION_FILTER.md](CDT_M2_INTERSECTION_FILTER.md) | Certified double-word crossing filter of `ConstrainedDelaunayMesh2.Builder.Intersection` (#2220 Lever A): error-bound chain, rounding certificate, bit-identity with `RatioToDouble` |
 | [MESHING2D_CATALOGUE.md](MESHING2D_CATALOGUE.md) | **Test-coupled:** 2D meshing failure catalogue |
 | [Q3_MAX_ANGLE.md](Q3_MAX_ANGLE.md) | `QualityMesh2.MaxAngle`: contract, exact predicate and its error bounds, joint area floor |
 | [MESHING2D_GOLDEN_FORMAT.md](MESHING2D_GOLDEN_FORMAT.md) | **Test-coupled:** 2D meshing golden-master format specification |
@@ -163,6 +166,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TET_MESHING.md](TET_MESHING.md) | Tetrahedral meshing (`MeshTetrahedralization`, `TetMeshWriter`, stages P1–P5) |
 | [POLYHEDRAL_CUT_CELL_MESHING.md](POLYHEDRAL_CUT_CELL_MESHING.md) | Exact symbolic polyhedral & cut-cell volumetric meshing from `ExactMeshPartition` (`PolyhedralMesh3`, `PolyhedralCutCellMesher`) |
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
+| [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |
@@ -178,6 +182,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [DETERMINISM_PROOF.md](DETERMINISM_PROOF.md) | **Gate-file:** Determinism proof methodology and stage-0 scope ledger |
 | [DETERMINISM.md](DETERMINISM.md) | Cross-runtime (`net48` vs. `net10.0`) bit-for-bit determinism causes & fixes |
 | [DMATH.md](DMATH.md) | Portable `CoreMath` / `DMath` for intrinsic and geodesic operations |
+| [COREMATH_ATAN2_TINY_RATIO.md](COREMATH_ATAN2_TINY_RATIO.md) | Correct-rounding proof and tightness counterexamples for `CoreMath.Atan2` tiny-ratio fast exit (`x > 0`, `|y / x| <= 2^-53`, `#2371`) |
 | [BATCH_QUERIES.md](BATCH_QUERIES.md) | Parallel batch ray and point queries (`MeshBatchQueries`) |
 | [CCD.md](CCD.md) | Continuous collision detection (`ContinuousCollision`, `MeshSweepCollision`) |
 | [ACCEPTANCE_STRATEGY.md](ACCEPTANCE_STRATEGY.md) | Acceptance strategy against independent references (oracles, differential, golden masters) |
