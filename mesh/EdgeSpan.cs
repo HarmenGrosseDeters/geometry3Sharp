@@ -42,6 +42,8 @@ namespace g3
         /// </summary>
         public static EdgeSpan FromEdges(DMesh3 mesh, IList<int> edges)
         {
+            if (edges.Count == 0)
+                throw new ArgumentException("EdgeSpan.FromEdges: edge list is empty", nameof(edges));
             int[] Edges = new int[edges.Count];
             for (int i = 0; i < Edges.Length; ++i)
                 Edges[i] = edges[i];
@@ -69,6 +71,8 @@ namespace g3
         public static EdgeSpan FromVertices(DMesh3 mesh, IList<int> vertices)
         {
             int NV = vertices.Count;
+            if (NV == 0)
+                throw new ArgumentException("EdgeSpan.FromVertices: vertex list is empty", nameof(vertices));
             int[] Vertices = new int[NV];
             for (int i = 0; i < NV; ++i)
                 Vertices[i] = vertices[i];
@@ -120,7 +124,8 @@ namespace g3
             int NV = Vertices.Length;
             for (int i = 0; i < NV-1; ++i ) {
                 int eid = Mesh.FindEdge(Vertices[i], Vertices[i + 1]);
-                Debug.Assert(eid != DMesh3.InvalidID);
+                if (eid == DMesh3.InvalidID)
+                    return false;
                 if (Mesh.IsBoundaryEdge(eid))
                     return false;
             }
@@ -135,7 +140,8 @@ namespace g3
             int NV = Vertices.Length;
             for (int i = 0; i < NV-1; ++i ) {
                 int eid = useMesh.FindEdge(Vertices[i], Vertices[i + 1]);
-                Debug.Assert(eid != DMesh3.InvalidID);
+                if (eid == DMesh3.InvalidID)
+                    return false;
                 if (useMesh.IsBoundaryEdge(eid) == false)
                     return false;
             }

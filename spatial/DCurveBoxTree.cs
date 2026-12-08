@@ -30,18 +30,24 @@ namespace g3
 
 
         public double DistanceSquared(Vector3d pt) {
+            if (Curve.VertexCount == 1 && Curve.Closed == false)
+                return pt.DistanceSquared(Curve[0]);
             int iSeg; double segT;
             double distSqr = SquaredDistance(pt, out iSeg, out segT);
             return distSqr;
         }
         public double Distance(Vector3d pt)
         {
+            if (Curve.VertexCount == 1 && Curve.Closed == false)
+                return pt.Distance(Curve[0]);
             int iSeg; double segT;
             double distSqr = SquaredDistance(pt, out iSeg, out segT);
             return Math.Sqrt(distSqr);
         }
         public Vector3d NearestPoint(Vector3d pt)
         {
+            if (Curve.VertexCount == 1 && Curve.Closed == false)
+                return Curve[0];
             int iSeg; double segT;
             SquaredDistance(pt, out iSeg, out segT);
             return Curve.PointAt(iSeg, segT);

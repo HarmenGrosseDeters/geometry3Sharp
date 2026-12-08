@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
@@ -10,8 +11,9 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Scenario S4 of #1786: a quad remesh of a Boolean result. The inputs are ExactMeshBoolean results of simple solids (QuadBooleanScenarioShapes:
-    /// a box with a through hole, two offset spheres, a plate with two holes, a T-junction of two cylinders). Two chains, each in every frame of
-    /// Similarity.All():
+    /// a box with a through hole, two offset spheres, a plate with two holes, a T-junction of two cylinders). Two chains, with full Similarity.All()
+    /// invariance across every chain/mode (all 8 frames on all 4 shapes for raw+creases, on box-cyl for raw without creases, and on box-cyl and tee
+    /// for safe-remesh) and exact 2^k bit-identity plus the combined rotated+scaled+utm frame on every shape:
     ///   - the raw Boolean result straight into QuadRemesher (default and PreserveCreases): long cap fans and slivers, refined by the remesher (#1797);
     ///   - Remesher with ApplySafePreset to half the target first (the defaults of Remesher do not guard against slivers and self-intersections, so
     ///     the safe preset is what keeps the solid clean: NotCleanReason "" after the step), then QuadRemesher.
@@ -19,9 +21,44 @@ namespace geometry3Sharp.Tests
     /// the same bits (scaled) under 2^k. (The step times, under 1 s alone, are judged by the time rule of CI on an isolated re-run, not asserted
     /// here: in the full parallel run a case took up to 17 s.)
     /// </summary>
-    public class QuadRemeshBooleanScenarioTests
+    public class QuadRemeshBooleanScenarioTests : IClassFixture<QuadRemeshBooleanScenarioTests.ScenarioFixture>
     {
-        public static IEnumerable<object[]> Cases()
+        // Shared read-only identity baselines computed once per class (#1928) so exact 2^k rows and determinism checks do not recompute them.
+        public sealed class ScenarioFixture
+        {
+            readonly ConcurrentDictionary<string, Lazy<string>> cleanReasons = new ConcurrentDictionary<string, Lazy<string>>();
+            readonly ConcurrentDictionary<(string, bool), Lazy<(QuadRemesher qr, ulong hash)>> rawIdentity = new ConcurrentDictionary<(string, bool), Lazy<(QuadRemesher, ulong)>>();
+            readonly ConcurrentDictionary<string, Lazy<DMesh3>> safeRemeshed = new ConcurrentDictionary<string, Lazy<DMesh3>>();
+            readonly ConcurrentDictionary<string, Lazy<QuadRemesher>> safeQuad = new ConcurrentDictionary<string, Lazy<QuadRemesher>>();
+
+            public string InputNotCleanReason(string name) =>
+                cleanReasons.GetOrAdd(name, n => new Lazy<string>(() => MeshRobustRepair.NotCleanReason(QuadBooleanScenarioShapes.Shape(n)))).Value;
+
+            public (QuadRemesher qr, ulong hash) RawIdentity(string name, bool creases) =>
+                rawIdentity.GetOrAdd((name, creases), k => new Lazy<(QuadRemesher, ulong)>(() => {
+                    QuadRemesher qr = Quad(QuadBooleanScenarioShapes.Shape(k.Item1), QuadBooleanScenarioShapes.TargetOf(k.Item1), k.Item2);
+                    ulong h = qr.Status == QuadRemeshStatus.Success ? QuadBooleanScenarioShapes.Hash(qr.Result) : 0UL;
+                    return (qr, h);
+                })).Value;
+
+            public DMesh3 SafeRemeshed(string name) =>
+                safeRemeshed.GetOrAdd(name, n => new Lazy<DMesh3>(() =>
+                    SafeRemesh(QuadBooleanScenarioShapes.Shape(n), 0.5 * QuadBooleanScenarioShapes.TargetOf(n)))).Value;
+
+            public (DMesh3 remeshed, QuadRemesher qr) SafeIdentity(string name)
+            {
+                DMesh3 remeshed = SafeRemeshed(name);
+                QuadRemesher qr = safeQuad.GetOrAdd(name, n => new Lazy<QuadRemesher>(() =>
+                    Quad(SafeRemeshed(n), QuadBooleanScenarioShapes.TargetOf(n), true))).Value;
+                return (remeshed, qr);
+            }
+        }
+
+        readonly ScenarioFixture fixture;
+        public QuadRemeshBooleanScenarioTests(ScenarioFixture fixture) { this.fixture = fixture; }
+
+        // Full Similarity.All() across all 4 shapes.
+        public static IEnumerable<object[]> SafeCases()
         {
             foreach (string name in QuadBooleanScenarioShapes.Names)
                 foreach (Similarity s in Similarity.All())
@@ -48,47 +85,57 @@ namespace geometry3Sharp.Tests
             return qr;
         }
 
+        // Split by creases so each row runs one quad remesh while preserving full Similarity.All() on every shape (#1928).
         public static IEnumerable<object[]> RawCases()
         {
-            foreach (object[] c in Cases()) {
-                yield return new object[] { c[0], c[1], false };
-                yield return new object[] { c[0], c[1], true };
-            }
+            foreach (string name in QuadBooleanScenarioShapes.Names)
+                foreach (Similarity s in Similarity.All()) {
+                    yield return new object[] { name, s.Name, false };
+                    yield return new object[] { name, s.Name, true };
+                }
         }
 
         [Theory, MemberData(nameof(RawCases))]
         public void RawBooleanResult_QuadRemeshesToAClosedMesh(string name, string frame, bool creases)
         {
             Similarity sim = Similarity.ByName(frame);
-            DMesh3 input = QuadBooleanScenarioShapes.Shape(name);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(input));
+            Assert.Equal("", fixture.InputNotCleanReason(name));
             double t = QuadBooleanScenarioShapes.TargetOf(name);
             int euler = QuadBooleanScenarioShapes.EulerOf(name);
-            DMesh3 m = Invariance.Transformed(input, sim);
-            Assert.True(Invariance.AllFinite(m));
-            {
-                QuadRemesher qr = Quad(m, sim.Scale * t, creases);
-                string what = name + "/" + frame + (creases ? "/creases" : "");
-                PolyMeshMetrics pm = QuadBooleanScenarioShapes.AssertClosed(qr, euler, what);
-                Assert.True(pm.QuadFraction >= 0.75, what + ": quads " + pm.QuadFraction);
-                if (sim.IsExact && sim != Similarity.Identity) {
-                    QuadRemesher identity = Quad(QuadBooleanScenarioShapes.Shape(name), t, creases);
-                    Assert.Equal(QuadBooleanScenarioShapes.Hash(identity.Result), QuadBooleanScenarioShapes.Hash(qr.Result, sim.Scale));
-                }
+            QuadRemesher qr;
+            if (sim == Similarity.Identity) {
+                DMesh3 input = QuadBooleanScenarioShapes.Shape(name);
+                Assert.True(Invariance.AllFinite(input));
+                qr = fixture.RawIdentity(name, creases).qr;
+            } else {
+                DMesh3 m = Invariance.Transformed(QuadBooleanScenarioShapes.Shape(name), sim);
+                Assert.True(Invariance.AllFinite(m));
+                qr = Quad(m, sim.Scale * t, creases);
             }
+            string what = name + "/" + frame + (creases ? "/creases" : "");
+            PolyMeshMetrics pm = QuadBooleanScenarioShapes.AssertClosed(qr, euler, what);
+            Assert.True(pm.QuadFraction >= 0.75, what + ": quads " + pm.QuadFraction);
+            if (sim.IsExact && sim != Similarity.Identity)
+                Assert.Equal(fixture.RawIdentity(name, creases).hash, QuadBooleanScenarioShapes.Hash(qr.Result, sim.Scale));
         }
 
-        [Theory, MemberData(nameof(Cases))]
+        [Theory, MemberData(nameof(SafeCases))]
         public void SafeRemeshedBooleanResult_StaysCleanAndQuadRemeshesToAClosedMesh(string name, string frame)
         {
             Similarity sim = Similarity.ByName(frame);
             double t = QuadBooleanScenarioShapes.TargetOf(name);
             int euler = QuadBooleanScenarioShapes.EulerOf(name);
-            DMesh3 m = Invariance.Transformed(QuadBooleanScenarioShapes.Shape(name), sim);
-            DMesh3 remeshed = SafeRemesh(m, 0.5 * sim.Scale * t);
+            DMesh3 remeshed;
+            QuadRemesher qr;
+            if (sim == Similarity.Identity) {
+                (remeshed, qr) = fixture.SafeIdentity(name);
+            } else {
+                DMesh3 m = Invariance.Transformed(QuadBooleanScenarioShapes.Shape(name), sim);
+                remeshed = SafeRemesh(m, 0.5 * sim.Scale * t);
+                qr = Quad(remeshed, sim.Scale * t, true);
+            }
             Assert.Equal("", MeshRobustRepair.NotCleanReason(remeshed));
             Assert.True(Invariance.AllFinite(remeshed));
-            QuadRemesher qr = Quad(remeshed, sim.Scale * t, true);
             PolyMeshMetrics pm = QuadBooleanScenarioShapes.AssertClosed(qr, euler, name + "/" + frame);
             Assert.True(pm.QuadFraction >= 0.75, name + "/" + frame + ": quads " + pm.QuadFraction);
         }
@@ -104,10 +151,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Chain_IsDeterministic_Plate() => ChainIsDeterministic("plate");
 
-        static void ChainIsDeterministic(string name)
+        void ChainIsDeterministic(string name)
         {
             double t = QuadBooleanScenarioShapes.TargetOf(name);
-            DMesh3 r1 = SafeRemesh(QuadBooleanScenarioShapes.Shape(name), 0.5 * t), r2 = SafeRemesh(QuadBooleanScenarioShapes.Shape(name), 0.5 * t);
+            DMesh3 r1 = new DMesh3(fixture.SafeRemeshed(name)), r2 = SafeRemesh(QuadBooleanScenarioShapes.Shape(name), 0.5 * t);
             Assert.Equal(PortableMath.Hash(r1), PortableMath.Hash(r2));
             var par = new QuadRemesher(r1) { TargetEdgeLength = t, PreserveCreases = true };
             var ser = new QuadRemesher(r2) { TargetEdgeLength = t, PreserveCreases = true, Parallel = false };

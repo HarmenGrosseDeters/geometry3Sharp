@@ -526,6 +526,16 @@ namespace g3
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
+        /// per mesh (null: none): caller-supplied superset of raw (ta, tb) self-intersecting non-degenerate triangle
+        /// ID pairs of the corresponding input mesh, forwarded to ExactMeshArrangement only when prepare_inputs kept
+        /// the same mesh instance (inputs[m] == prepared[m].Source, reference equality). Persists across repeated
+        /// Compute() calls on the same instance; the caller must ensure each supplied list matches the current
+        /// contents of the corresponding input mesh (update or clear PrecomputedSelfPairs if the mesh is mutated).
+        /// </summary>
+        internal IReadOnlyList<Index2i>[] PrecomputedSelfPairs;
+        /// <summary> diagnostic for tests: number of meshes whose self-pairs came from PrecomputedSelfPairs in the last Compute() </summary>
+        internal int ArrangementUsedPrecomputedSelfPairs;
+        /// <summary>
         /// SafeRounding's tolerance far from the origin (MeshRoundingRepair.UlpFactor, AbsoluteTolerance): beyond
         /// RoundingMaxDisplacement of the diagonal, up to this many units in the last place of the largest coordinate, or this absolute
         /// distance (docs/design/SAFE_ROUNDING.md section 5)
@@ -1006,6 +1016,7 @@ namespace g3
             currentPrepared = null;
             // (the meshes or the operation may have changed since the last call)
             IntersectingPairs = SelfIntersectingPairs = NonManifoldEdges = NonManifoldTriangles = DroppedTriangles = SplitNonManifoldEdges = ConflictEdges = Patches = RemovedVertices = 0;
+            ArrangementPreDecidedPairs = ArrangementUsedPrecomputedSelfPairs = 0;
             UsedCellGraph = false;
             CellGraphPatches = CellGraphCells = CellGraphAnchorRays = CellGraphChainReused = CellGraphFastCase1 = CellGraphFastCase2 = CellGraphRadialFallbacks = 0;
             fullVertexCopies = null;
@@ -1142,6 +1153,17 @@ namespace g3
             if (Cancellation.IsCancellationRequested)
                 return cancelled();
             arr = new_arrangement(inputs);
+            if (PrecomputedSelfPairs != null) {
+                IReadOnlyList<Index2i>[] forwarded = null;
+                for (int m = 0; m < inputs.Count && m < PrecomputedSelfPairs.Length; ++m) {
+                    if (PrecomputedSelfPairs[m] != null && inputs[m] == prepared[m].Source) {
+                        if (forwarded == null)
+                            forwarded = new IReadOnlyList<Index2i>[inputs.Count];
+                        forwarded[m] = PrecomputedSelfPairs[m];
+                    }
+                }
+                arr.PrecomputedSelfPairs = forwarded;
+            }
             arr.EnableEarlyPieceBudgetCheck = EnableEarlyPieceBudgetCheck;
             // (the built-in Difference and Intersection only: a WindingPredicate may keep points outside the first mesh;
             // the first mesh closed, so that the exact ray decides inside and outside)
@@ -1160,6 +1182,7 @@ namespace g3
             }
             arr.Compute();
             ArrangementPreDecidedPairs = arr.PreDecidedPairs;
+            ArrangementUsedPrecomputedSelfPairs = arr.UsedPrecomputedSelfPairs;
             IntersectingPairs = arr.IntersectingPairs - arr.SelfIntersectingPairs;
             SelfIntersectingPairs = arr.SelfIntersectingPairs;
             foreach (var kv in arr.PhaseMilliseconds)
