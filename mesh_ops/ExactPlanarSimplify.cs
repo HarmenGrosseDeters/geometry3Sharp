@@ -44,6 +44,7 @@ namespace g3
         int[] vtStart, vtTris;
         List<int>[] vtList;
         bool[] vtRemoved;
+        List<int> triPos;
 
         /// <summary> number of points removed </summary>
         public int Removed;
@@ -72,6 +73,8 @@ namespace g3
         internal int ParallelComponents;
         /// <summary> true if the parallel component pass detected a cross-component border-edge conflict and fell back to serial </summary>
         internal bool ParallelConflictFallback;
+        /// <summary> triangles scanned while looking up edge-adjacent pairs in delaunay / local_delaunay (for tests) </summary>
+        internal long DelaunayScans;
         /// <summary> triangles visited by the patch BFS in try_run_parallel on the last Run() (0 if skipped before BFS) </summary>
         internal int ParallelBfsVisited;
         /// <summary> vertex-star scan probes executed by the patch BFS in try_run_parallel on the last Run() (0 if skipped before BFS) </summary>
@@ -240,7 +243,36 @@ namespace g3
             }
         }
 
-        // the triangles at p, as a list that can be changed
+        // record or update triangle t's slot inside vertex p's incidence list (matching expectedPos handles any
+        // degenerate triangle repeating vertex p)
+        [MethodImpl(JitHints.Optimize)]
+        static void set_tri_pos(List<int> pos, List<Index3i> tris, int t, int p, int expectedPos, int newPos)
+        {
+            Index3i f = tris[t];
+            int b = 3 * t;
+            if (f.a == p && pos[b] == expectedPos) pos[b] = newPos;
+            else if (f.b == p && pos[b + 1] == expectedPos) pos[b + 1] = newPos;
+            else if (f.c == p && pos[b + 2] == expectedPos) pos[b + 2] = newPos;
+            else throw new InvalidOperationException("ExactPlanarSimplify.set_tri_pos: triangle does not contain vertex at expected slot.");
+        }
+
+        // O(1) swap-remove of triangle t (at corner) from vertex p's incidence list l; order of l is not preserved
+        // (fan, has_edge and remove are order-independent; delaunay orders its pair by triStamp)
+        [MethodImpl(JitHints.Optimize)]
+        static void swap_remove(List<int> l, List<Index3i> tris, List<int> pos, int t, int corner, int p)
+        {
+            int idx = pos[3 * t + corner];
+            pos[3 * t + corner] = -1;
+            int lastIdx = l.Count - 1;
+            if (idx != lastIdx) {
+                int lastT = l[lastIdx];
+                l[idx] = lastT;
+                set_tri_pos(pos, tris, lastT, p, lastIdx, idx);
+            }
+            l.RemoveAt(lastIdx);
+        }
+
+        // the triangles at p, as a list that can be changed (unordered once swap-remove runs; see triPos)
         [MethodImpl(JitHints.Optimize)]
         List<int> incident(int p)
         {
@@ -250,11 +282,28 @@ namespace g3
                 if (vtRemoved[p])
                     vtRemoved[p] = false;       // (a removed point gets triangles again: none of the old ones)
                 else
-                    for (int k = vtStart[p]; k < vtStart[p + 1]; ++k)
-                        l.Add(vtTris[k]);
+                    for (int k = vtStart[p]; k < vtStart[p + 1]; ++k) {
+                        int t = vtTris[k];
+                        set_tri_pos(triPos, Tris, t, p, -1, l.Count);
+                        l.Add(t);
+                    }
                 vtList[p] = l;
             }
             return l;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void add_incident(int t, int corner, int p)
+        {
+            List<int> l = incident(p);
+            triPos[3 * t + corner] = l.Count;
+            l.Add(t);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        void remove_incident(int t, int corner, int p)
+        {
+            swap_remove(incident(p), Tris, triPos, t, corner, p);
         }
 
         // the number of triangles at p (p has incidence)
@@ -379,6 +428,7 @@ namespace g3
         {
             ParallelComponents = 0;
             ParallelConflictFallback = false;
+            DelaunayScans = 0;
             ParallelBfsVisited = 0;
             ParallelBfsProbes = 0;
             ParallelGateSkipped = false;
@@ -508,6 +558,9 @@ namespace g3
             vtList = new List<int>[np];
             vtRemoved = new bool[np];
             int first = Tris.Count;
+            triPos = new List<int>((first + candidates.Count * 4) * 3);
+            for (int i = 0; i < first * 3; ++i)
+                triPos.Add(-1);
             foreach (int v in candidates)
                 remove(v);
             // the edges of the new triangles that remain (directed as in their first triangle: an EdgeKey puts the
@@ -805,6 +858,7 @@ namespace g3
                 EarTests += res.EarTests;
                 EarExactOrients += res.EarExactOrients;
                 KernelFallbacks += res.KernelFallbacks;
+                DelaunayScans += res.DelaunayScans;
             }
             // append new triangles in exact global candidate order (candIdx, localAddIdx)
             for (int ci = 0; ci < candCount; ++ci) {
@@ -837,6 +891,7 @@ namespace g3
             public long EarTests;
             public long EarExactOrients;
             public long KernelFallbacks;
+            public long DelaunayScans;
         }
 
         sealed class ComponentWorker
@@ -844,6 +899,7 @@ namespace g3
             readonly ExactPlanarSimplify owner;
             readonly int compId;
             readonly int nOrig;
+            readonly List<int> origTris;
             readonly List<int> candVerts;
             readonly int[] triComp;
             readonly int[] triLocalIdx;
@@ -851,6 +907,7 @@ namespace g3
             readonly List<Index3i> tris;
             readonly List<int> grp;
             readonly List<bool> alive;
+            readonly List<int> triPos;
 
             readonly Dictionary<int, int> ptMap = new Dictionary<int, int>();
             readonly List<List<int>> lvTris = new List<List<int>>();
@@ -867,23 +924,28 @@ namespace g3
             long earTests;
             long earExactOrients;
             long kernelFallbacks;
+            long delaunayScans;
 
             public ComponentWorker(ExactPlanarSimplify owner, int compId, List<int> origTris, List<int> candVerts, int[] triComp, int[] triLocalIdx)
             {
                 this.owner = owner;
                 this.compId = compId;
                 this.nOrig = origTris.Count;
+                this.origTris = origTris;
                 this.candVerts = candVerts;
                 this.triComp = triComp;
                 this.triLocalIdx = triLocalIdx;
-                tris = new List<Index3i>(nOrig + candVerts.Count * 4);
-                grp = new List<int>(nOrig + candVerts.Count * 4);
-                alive = new List<bool>(nOrig + candVerts.Count * 4);
+                int cap = nOrig + candVerts.Count * 4;
+                tris = new List<Index3i>(cap);
+                grp = new List<int>(cap);
+                alive = new List<bool>(cap);
+                triPos = new List<int>(cap * 3);
                 for (int i = 0; i < nOrig; ++i) {
                     int t = origTris[i];
                     tris.Add(owner.Tris[t]);
                     grp.Add(owner.group[t]);
                     alive.Add(true);
+                    triPos.Add(-1); triPos.Add(-1); triPos.Add(-1);
                 }
             }
 
@@ -900,10 +962,13 @@ namespace g3
                 bool border = false;
                 for (int k = s; k < e; ++k) {
                     int t = owner.vtTris[k];
-                    if (triComp[t] == compId)
-                        list.Add(triLocalIdx[t]);
-                    else
+                    if (triComp[t] == compId) {
+                        int lt = triLocalIdx[t];
+                        set_tri_pos(triPos, tris, lt, p, -1, list.Count);
+                        list.Add(lt);
+                    } else {
                         border = true;
+                    }
                 }
                 lvTris.Add(list);
                 lvBorder.Add(border);
@@ -922,6 +987,20 @@ namespace g3
                     lvTris[lv] = l;
                 }
                 return l;
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            void local_add_incident(int lt, int corner, int p)
+            {
+                List<int> l = local_incident(p);
+                triPos[3 * lt + corner] = l.Count;
+                l.Add(lt);
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            void local_remove_incident(int lt, int corner, int p)
+            {
+                swap_remove(local_incident(p), tris, triPos, lt, corner, p);
             }
 
             [MethodImpl(JitHints.Optimize)]
@@ -955,12 +1034,16 @@ namespace g3
             bool has_external_edge(int a, int b)
             {
                 int sa = owner.vtStart[a], ea = owner.vtStart[a + 1];
-                for (int k = sa; k < ea; ++k) {
+                int sb = owner.vtStart[b], eb = owner.vtStart[b + 1];
+                int s = sa, e = ea, other = b;
+                // Perf-only choice (output-equivalent): scanning the shorter CSR range checks the same external edges.
+                if (eb - sb < ea - sa) { s = sb; e = eb; other = a; }
+                for (int k = s; k < e; ++k) {
                     int t = owner.vtTris[k];
                     if (triComp[t] == compId)
                         continue;
                     Index3i f = owner.Tris[t];
-                    if (f.a == b || f.b == b || f.c == b)
+                    if (f.a == other || f.b == other || f.c == other)
                         return true;
                 }
                 return false;
@@ -1129,25 +1212,27 @@ namespace g3
                     }
                 }
                 int lvv = local_vert(v);
-                int[] oldFan = local_incident(v).ToArray();
-                for (int i = 0; i < oldFan.Length; ++i) {
-                    int lt = oldFan[i];
+                List<int> lv = local_incident(v);
+                for (int i = 0; i < lv.Count; ++i) {
+                    int lt = lv[i];
                     alive[lt] = false;
                     Index3i f = tris[lt];
-                    for (int k = 0; k < 3; ++k)
-                        if (f[k] != v)
-                            local_incident(f[k]).Remove(lt);
+                    if (f.a != v) local_remove_incident(lt, 0, f.a);
+                    if (f.b != v) local_remove_incident(lt, 1, f.b);
+                    if (f.c != v) local_remove_incident(lt, 2, f.c);
                 }
                 lvTris[lvv] = null;
                 lvRemoved[lvv] = true;
                 for (int i = 0; i < add.Count; ++i) {
                     int lt = tris.Count;
-                    tris.Add(add[i]);
+                    Index3i f = add[i];
+                    tris.Add(f);
                     grp.Add(addGroup[i]);
                     alive.Add(true);
-                    Index3i f = add[i];
-                    for (int k = 0; k < 3; ++k)
-                        local_incident(f[k]).Add(lt);
+                    triPos.Add(-1); triPos.Add(-1); triPos.Add(-1);
+                    local_add_incident(lt, 0, f.a);
+                    local_add_incident(lt, 1, f.b);
+                    local_add_incident(lt, 2, f.c);
                 }
                 removed++;
                 return add.Count;
@@ -1156,6 +1241,14 @@ namespace g3
             [MethodImpl(JitHints.Optimize)]
             void local_delaunay()
             {
+                long nGlobalOrig = owner.Tris.Count;
+                var triStamp = new long[tris.Count];
+                for (int lt = 0; lt < nOrig; ++lt)
+                    triStamp[lt] = origTris[lt];
+                for (int lt = nOrig; lt < tris.Count; ++lt)
+                    triStamp[lt] = nGlobalOrig + (lt - nOrig);
+                long stampClock = nGlobalOrig + (tris.Count - nOrig);
+
                 var flipQueue = new List<long>();
                 var queued = new HashSet<long>(EdgeKeyComparer.Instance);
                 for (int lt = nOrig; lt < tris.Count; ++lt)
@@ -1179,17 +1272,27 @@ namespace g3
                     int lvx = local_vert(x);
                     if (lvRemoved[lvx])
                         continue;
-                    List<int> lx = local_incident(x);
+                    int lvy = local_vert(y);
+                    if (lvRemoved[lvy])
+                        continue;
+                    List<int> lx = lvTris[lvx], ly = lvTris[lvy];
+                    List<int> lscan = (ly.Count < lx.Count) ? ly : lx;
+                    int other = (ly.Count < lx.Count) ? x : y;
+                    delaunayScans += lscan.Count;
                     two.Clear();
-                    for (int i = 0; i < lx.Count; ++i) {
-                        int lt = lx[i];
+                    for (int i = 0; i < lscan.Count; ++i) {
+                        int lt = lscan[i];
                         Index3i f = tris[lt];
-                        if (f.a == y || f.b == y || f.c == y)
+                        if (f.a == other || f.b == other || f.c == other)
                             two.Add(lt);
                     }
-                    if (two.Count != 2 || grp[two[0]] != grp[two[1]])
+                    if (two.Count != 2)
                         continue;
-                    bool xyBorder = lvBorder[lvx] && is_border(y);
+                    int ia = two[0], ib = two[1];
+                    if (triStamp[ia] > triStamp[ib]) { int tmp = ia; ia = ib; ib = tmp; }
+                    if (grp[ia] != grp[ib])
+                        continue;
+                    bool xyBorder = lvBorder[lvx] && lvBorder[lvy];
                     if (xyBorder) {
                         // Defensive read-set record: if has_external_edge(x, y) is true, another component also holds
                         // border edge (x, y) and cannot remove it (neither border endpoint can be removed, and
@@ -1200,8 +1303,8 @@ namespace g3
                         if (has_external_edge(x, y))
                             continue;
                     }
-                    int g = grp[two[0]];
-                    Index3i t1 = local_at(two[0], x), t2 = local_at(two[1], x);
+                    int g = grp[ia];
+                    Index3i t1 = local_at(ia, x), t2 = local_at(ib, x);
                     if (t1.b != y) { Index3i tmp = t1; t1 = t2; t2 = tmp; }
                     if (t1.b != y || t2.c != y)
                         continue;
@@ -1214,15 +1317,15 @@ namespace g3
                         record_changed_border(ExactMeshArrangement.EdgeKey(x, y));
                     if (is_border(p) && is_border(q))
                         record_changed_border(ExactMeshArrangement.EdgeKey(p, q));
-                    int ia = two[0], ib = two[1];
                     Index3i fa = tris[ia], fb = tris[ib];
-                    for (int k = 0; k < 3; ++k) local_incident(fa[k]).Remove(ia);
-                    for (int k = 0; k < 3; ++k) local_incident(fb[k]).Remove(ib);
+                    local_remove_incident(ia, 0, fa.a); local_remove_incident(ia, 1, fa.b); local_remove_incident(ia, 2, fa.c);
+                    local_remove_incident(ib, 0, fb.a); local_remove_incident(ib, 1, fb.b); local_remove_incident(ib, 2, fb.c);
                     tris[ia] = new Index3i(p, x, q);
                     tris[ib] = new Index3i(q, y, p);
-                    fa = tris[ia]; fb = tris[ib];
-                    for (int k = 0; k < 3; ++k) local_incident(fa[k]).Add(ia);
-                    for (int k = 0; k < 3; ++k) local_incident(fb[k]).Add(ib);
+                    local_add_incident(ia, 0, p); local_add_incident(ia, 1, x); local_add_incident(ia, 2, q);
+                    local_add_incident(ib, 0, q); local_add_incident(ib, 1, y); local_add_incident(ib, 2, p);
+                    triStamp[ia] = ++stampClock;
+                    triStamp[ib] = ++stampClock;
                     flips++;
                     long e0 = directed(x, q), e1 = directed(q, y), e2 = directed(y, p), e3 = directed(p, x);
                     if (pending.Add(ExactMeshArrangement.EdgeKey(x, q))) work.Enqueue(e0);
@@ -1254,7 +1357,8 @@ namespace g3
                     Flips = flips,
                     EarTests = earTests,
                     EarExactOrients = earExactOrients,
-                    KernelFallbacks = kernelFallbacks
+                    KernelFallbacks = kernelFallbacks,
+                    DelaunayScans = delaunayScans
                 };
             }
         }
@@ -1484,22 +1588,27 @@ namespace g3
                     if (has_edge(a, b) && linkEdges.Contains(ExactMeshArrangement.EdgeKey(a, b)) == false)
                         return;
                 }
-            foreach (int t in incident(v).ToArray()) {
+            List<int> lv = incident(v);
+            for (int i = 0; i < lv.Count; ++i) {
+                int t = lv[i];
                 alive[t] = false;
                 Index3i f = Tris[t];
-                for (int k = 0; k < 3; ++k)
-                    if (f[k] != v)
-                        incident(f[k]).Remove(t);
+                if (f.a != v) remove_incident(t, 0, f.a);
+                if (f.b != v) remove_incident(t, 1, f.b);
+                if (f.c != v) remove_incident(t, 2, f.c);
             }
             vtList[v] = null;
             vtRemoved[v] = true;
             for (int i = 0; i < add.Count; ++i) {
                 int t = Tris.Count;
-                Tris.Add(add[i]);
+                Index3i f = add[i];
+                Tris.Add(f);
                 group.Add(addGroup[i]);
                 alive.Add(true);
-                for (int k = 0; k < 3; ++k)
-                    incident(add[i][k]).Add(t);
+                triPos.Add(-1); triPos.Add(-1); triPos.Add(-1);
+                add_incident(t, 0, f.a);
+                add_incident(t, 1, f.b);
+                add_incident(t, 2, f.c);
             }
             Removed++;
         }
@@ -1944,6 +2053,17 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void delaunay(List<long> queue)
         {
+            // Every triangle starts with its creation index as its timestamp, matching the strictly increasing order
+            // of incident() on master before any flips; each flip stamps ia then ib with strictly larger values,
+            // matching master's Remove + Add-at-end order on all three vertices of each flipped triangle. Ordering
+            // the pair by triStamp keeps Tris[ia]/Tris[ib] slots and group_of call order bit-identical to master
+            // under O(1) swap-remove and shorter-list scanning.
+            int nTris = Tris.Count;
+            var triStamp = new long[nTris];
+            for (int i = 0; i < nTris; ++i)
+                triStamp[i] = i;
+            long stampClock = nTris;
+
             var pending = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (long d in queue)
                 pending.Add(ExactMeshArrangement.EdgeKey((int)(d >> 32), (int)(d & 0xFFFFFFFF)));
@@ -1953,20 +2073,28 @@ namespace g3
                 long e = work.Dequeue();
                 int x = (int)(e >> 32), y = (int)(e & 0xFFFFFFFF);
                 pending.Remove(ExactMeshArrangement.EdgeKey(x, y));
-                if (has_incidence(x) == false)
+                if (has_incidence(x) == false || has_incidence(y) == false)
                     continue;
-                List<int> lx = incident(x);
+                List<int> lx = incident(x), ly = incident(y);
+                List<int> lscan = (ly.Count < lx.Count) ? ly : lx;
+                int other = (ly.Count < lx.Count) ? x : y;
+                DelaunayScans += lscan.Count;
                 two.Clear();
-                foreach (int t in lx) {
+                for (int i = 0; i < lscan.Count; ++i) {
+                    int t = lscan[i];
                     Index3i f = Tris[t];
-                    if (f.a == y || f.b == y || f.c == y)
+                    if (f.a == other || f.b == other || f.c == other)
                         two.Add(t);
                 }
-                if (two.Count != 2 || group_of(two[0]) != group_of(two[1]))
+                if (two.Count != 2)
                     continue;
-                int g = group_of(two[0]);
+                int ia = two[0], ib = two[1];
+                if (triStamp[ia] > triStamp[ib]) { int tmp = ia; ia = ib; ib = tmp; }
+                if (group_of(ia) != group_of(ib))
+                    continue;
+                int g = group_of(ia);
                 // t1 = (x, y, p), t2 = (y, x, q)
-                Index3i t1 = at(two[0], x), t2 = at(two[1], x);
+                Index3i t1 = at(ia, x), t2 = at(ib, x);
                 if (t1.b != y) { Index3i tmp = t1; t1 = t2; t2 = tmp; }
                 if (t1.b != y || t2.c != y)
                     continue;
@@ -1976,23 +2104,21 @@ namespace g3
                 // the quad x, q, y, p must be strictly convex at x and y
                 if (orient(g, p, x, q) <= 0 || orient(g, q, y, p) <= 0 || has_edge(p, q))
                     continue;
-                int ia = two[0], ib = two[1];
-                foreach (int t in new[] { ia, ib }) {
-                    Index3i f = Tris[t];
-                    for (int k = 0; k < 3; ++k)
-                        incident(f[k]).Remove(t);
-                }
+                Index3i fa = Tris[ia], fb = Tris[ib];
+                remove_incident(ia, 0, fa.a); remove_incident(ia, 1, fa.b); remove_incident(ia, 2, fa.c);
+                remove_incident(ib, 0, fb.a); remove_incident(ib, 1, fb.b); remove_incident(ib, 2, fb.c);
                 Tris[ia] = new Index3i(p, x, q);
                 Tris[ib] = new Index3i(q, y, p);
-                foreach (int t in new[] { ia, ib }) {
-                    Index3i f = Tris[t];
-                    for (int k = 0; k < 3; ++k)
-                        incident(f[k]).Add(t);
-                }
+                add_incident(ia, 0, p); add_incident(ia, 1, x); add_incident(ia, 2, q);
+                add_incident(ib, 0, q); add_incident(ib, 1, y); add_incident(ib, 2, p);
+                triStamp[ia] = ++stampClock;
+                triStamp[ib] = ++stampClock;
                 Flips++;
-                foreach (long k in new[] { directed(x, q), directed(q, y), directed(y, p), directed(p, x) })
-                    if (pending.Add(ExactMeshArrangement.EdgeKey((int)(k >> 32), (int)(k & 0xFFFFFFFF))))
-                        work.Enqueue(k);
+                long e0 = directed(x, q), e1 = directed(q, y), e2 = directed(y, p), e3 = directed(p, x);
+                if (pending.Add(ExactMeshArrangement.EdgeKey(x, q))) work.Enqueue(e0);
+                if (pending.Add(ExactMeshArrangement.EdgeKey(q, y))) work.Enqueue(e1);
+                if (pending.Add(ExactMeshArrangement.EdgeKey(y, p))) work.Enqueue(e2);
+                if (pending.Add(ExactMeshArrangement.EdgeKey(p, x))) work.Enqueue(e3);
             }
         }
     }

@@ -27,6 +27,25 @@ namespace g3
         /// <summary> Coordinates with a larger absolute value are rejected: beyond it the exact predicates could overflow. </summary>
         public const double CoordinateLimit = 1e70;
 
+        /// <summary> Default point count from which the non-Build phases run in parallel. </summary>
+        internal const int DefaultParallelMinPoints = 16384;
+
+        /// <summary>
+        /// Internal thread control for tests and benchmarks: 0 = default (<see cref="gParallel.ForRange(int, Action{int})"/>
+        /// when n &gt;= <see cref="ParallelMinPoints"/> and ProcessorCount &gt; 1), 1 = serial, &gt; 1 = fixed
+        /// <see cref="WorkerTeam"/> of at most this many threads. Ignored when <see cref="gParallel.SerialOnThisThread"/> is set.
+        /// </summary>
+        internal int MaxThreads;
+
+        /// <summary> Internal threshold override for tests (defaults to <see cref="DefaultParallelMinPoints"/>). </summary>
+        internal int ParallelMinPoints = DefaultParallelMinPoints;
+
+        /// <summary> Internal block count override for tests (0 = automatic). </summary>
+        internal int ForceBlocksForTests;
+
+        /// <summary> Diagnostic for tests: whether the last <see cref="Compute"/> call on this thread took the parallel non-Build phases. </summary>
+        [ThreadStatic] internal static bool LastComputeUsedParallelPhasesOnThisThread;
+
         /// <summary> Triangulates the points. </summary>
         /// <param name="points">The input points; index i is the identity of point i.</param>
         /// <param name="cancellationToken">Checked during the insertion; cancelling throws and leaves no state behind.</param>
@@ -37,7 +56,53 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         public Triangulation2Result Compute(IReadOnlyList<Vector2d> points, CancellationToken cancellationToken = default(CancellationToken))
         {
+            LastComputeUsedParallelPhasesOnThisThread = false;
             if (points == null) throw new ArgumentNullException(nameof(points));
+            int n = points.Count;
+            int minPts = Math.Max(2, ParallelMinPoints);
+            bool useParallel = n >= minPts && MaxThreads != 1 && (gParallel.SerialOnThisThread || Environment.ProcessorCount > 1 || MaxThreads > 1);
+            LastComputeUsedParallelPhasesOnThisThread = useParallel;
+            if (!useParallel) return ComputeSerial(points, cancellationToken);
+
+            using (var runner = new DelaunayKernel2.ParallelRunner(MaxThreads, ForceBlocksForTests)) {
+                var vertices = CopyAndValidateParallel(points, runner);
+                cancellationToken.ThrowIfCancellationRequested();
+                var order = DelaunayKernel2.InsertionOrderParallel(vertices, runner);
+                PermuteParallel(vertices, order, runner, out var xs, out var ys, out var vertexInit, out var repInit);
+                var kernel = new DelaunayKernel2(xs, ys, order, vertexInit, repInit);
+                bool area;
+                try {
+                    area = kernel.Build(cancellationToken);
+                } catch (InvalidOperationException e) {
+                    return Publish(kernel, vertices, false, e.Message, runner);
+                }
+                return Publish(kernel, vertices, area, null, runner);
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static Triangulation2Result ComputeSerial(IReadOnlyList<Vector2d> points, CancellationToken cancellationToken)
+        {
+            int n = points.Count;
+            var vertices = CopyAndValidateSerial(points);
+            cancellationToken.ThrowIfCancellationRequested();
+            var order = DelaunayKernel2.InsertionOrder(vertices);
+            var xs = new double[n];
+            var ys = new double[n];
+            for (int r = 0; r < n; ++r) { var q = vertices[order[r]]; xs[r] = q.x; ys[r] = q.y; }
+            var kernel = new DelaunayKernel2(xs, ys, order);
+            bool area;
+            try {
+                area = kernel.Build(cancellationToken);
+            } catch (InvalidOperationException e) {
+                return Publish(kernel, vertices, false, e.Message, null);
+            }
+            return Publish(kernel, vertices, area, null, null);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static Vector2d[] CopyAndValidateSerial(IReadOnlyList<Vector2d> points)
+        {
             int n = points.Count;
             var vertices = new Vector2d[n];
             if (points is Vector2d[] arr) {
@@ -63,19 +128,91 @@ namespace g3
                     vertices[i] = new Vector2d(px, py);
                 }
             }
-            cancellationToken.ThrowIfCancellationRequested();
-            var order = DelaunayKernel2.InsertionOrder(vertices);
-            var xs = new double[n];
-            var ys = new double[n];
-            for (int r = 0; r < n; ++r) { var q = vertices[order[r]]; xs[r] = q.x; ys[r] = q.y; }
-            var kernel = new DelaunayKernel2(xs, ys, order);
-            bool area;
-            try {
-                area = kernel.Build(cancellationToken);
-            } catch (InvalidOperationException e) {
-                return Publish(kernel, vertices, false, e.Message);
+            return vertices;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        internal static Vector2d[] CopyAndValidateParallel(IReadOnlyList<Vector2d> points, DelaunayKernel2.ParallelRunner runner)
+        {
+            // Only parallelize reads over known thread-safe random-access collections (Vector2d[] and List<Vector2d>).
+            var arr = points as Vector2d[];
+            var list = arr == null ? points as List<Vector2d> : null;
+            if (arr == null && list == null) return CopyAndValidateSerial(points);
+
+            int n = points.Count;
+            var vertices = new Vector2d[n];
+            int blocks = runner.Blocks(n, 4096);
+            var firstBad = new int[blocks];
+            var firstBadCoord = new Vector2d[blocks];
+            for (int b = 0; b < blocks; ++b) firstBad[b] = int.MaxValue;
+
+            if (arr != null) {
+                runner.For(blocks, b => {
+                    DelaunayKernel2.ParallelRunner.BlockRange(b, blocks, n, out int lo, out int hi);
+                    for (int i = lo; i < hi; ++i) {
+                        var p = arr[i];
+                        double px = p.x, py = p.y;
+                        if (!(Math.Abs(px) <= CoordinateLimit) || !(Math.Abs(py) <= CoordinateLimit)) {
+                            firstBad[b] = i;
+                            firstBadCoord[b] = new Vector2d(px, py);
+                            return;
+                        }
+                        if (px == 0) px = 0.0;
+                        if (py == 0) py = 0.0;
+                        vertices[i] = new Vector2d(px, py);
+                    }
+                });
+            } else {
+                runner.For(blocks, b => {
+                    DelaunayKernel2.ParallelRunner.BlockRange(b, blocks, n, out int lo, out int hi);
+                    for (int i = lo; i < hi; ++i) {
+                        var p = list[i];
+                        double px = p.x, py = p.y;
+                        if (!(Math.Abs(px) <= CoordinateLimit) || !(Math.Abs(py) <= CoordinateLimit)) {
+                            firstBad[b] = i;
+                            firstBadCoord[b] = new Vector2d(px, py);
+                            return;
+                        }
+                        if (px == 0) px = 0.0;
+                        if (py == 0) py = 0.0;
+                        vertices[i] = new Vector2d(px, py);
+                    }
+                });
             }
-            return Publish(kernel, vertices, area, null);
+
+            for (int b = 0; b < blocks; ++b) {
+                int bad = firstBad[b];
+                if (bad < int.MaxValue) {
+                    var p = firstBadCoord[b];
+                    CheckCoordinate(p.x, p.y, "points[" + bad + "]");
+                    throw new InvalidOperationException("points[" + bad + "] failed coordinate validation.");
+                }
+            }
+            return vertices;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        internal static void PermuteParallel(Vector2d[] vertices, int[] order, DelaunayKernel2.ParallelRunner runner,
+            out double[] xs, out double[] ys, out int[] vertexInit, out int[] repInit)
+        {
+            int n = vertices.Length;
+            var xOut = new double[n];
+            var yOut = new double[n];
+            var vOut = new int[n];
+            var rOut = new int[n];
+            int blocks = runner.Blocks(n, 4096);
+            runner.For(blocks, b => {
+                DelaunayKernel2.ParallelRunner.BlockRange(b, blocks, n, out int lo, out int hi);
+                for (int r = lo; r < hi; ++r) {
+                    int idx = order[r];
+                    var q = vertices[idx];
+                    xOut[r] = q.x;
+                    yOut[r] = q.y;
+                    vOut[r] = -1;
+                    rOut[r] = idx;
+                }
+            });
+            xs = xOut; ys = yOut; vertexInit = vOut; repInit = rOut;
         }
 
         /// <summary>
@@ -83,10 +220,16 @@ namespace g3
         /// without area, Success otherwise. (Separate from Compute so that a test can hand it a corrupted kernel.)
         /// </summary>
         internal static Triangulation2Result Publish(DelaunayKernel2 kernel, Vector2d[] vertices, bool area, string failure)
+            => Publish(kernel, vertices, area, failure, null);
+
+        static Triangulation2Result Publish(DelaunayKernel2 kernel, Vector2d[] vertices, bool area, string failure, DelaunayKernel2.ParallelRunner runner)
         {
             int n = vertices.Length;
             var order = kernel.Input;
-            if (failure == null && area && kernel.CanonicalizeTies(out failure) < 0) area = false;
+            if (failure == null && area) {
+                int ties = runner != null ? kernel.CanonicalizeTies(runner, out failure) : kernel.CanonicalizeTies(out failure);
+                if (ties < 0) area = false;
+            }
             if (failure != null) {
                 int v = kernel.FailureVertex;
                 return new Triangulation2Result(Triangulation2Status.Failed, Triangulation2FailureKind.InvalidTopology, null,
@@ -103,8 +246,13 @@ namespace g3
                 var empty = new TriangulationMesh2(vertices, mapping, new Index3i[0], new Index3i[0]);
                 return new Triangulation2Result(Triangulation2Status.Empty, Triangulation2FailureKind.None, empty);
             }
-            for (int r = 0; r < n; ++r) mapping[order[r]] = kernel.Representative[kernel.Vertex[r]];
-            Extract(kernel, out var triangles, out var neighbours);
+            Index3i[] triangles, neighbours;
+            if (runner != null) {
+                ExtractParallel(kernel, mapping, runner, out triangles, out neighbours);
+            } else {
+                for (int r = 0; r < n; ++r) mapping[order[r]] = kernel.Representative[kernel.Vertex[r]];
+                Extract(kernel, out triangles, out neighbours);
+            }
             var mesh = new TriangulationMesh2(vertices, mapping, triangles, neighbours);
             return new Triangulation2Result(Triangulation2Status.Success, Triangulation2FailureKind.None, mesh);
         }
@@ -151,6 +299,94 @@ namespace g3
                 // the edge opposite output vertex j starts at output vertex j + 1
                 neighbours[i] = new Index3i(id[H[e1] / 3], id[H[e2] / 3], id[H[e0] / 3]);
             }
+        }
+
+        /// <summary>
+        /// Parallel <see cref="Extract"/> + <c>InputToVertex</c> mapping: two disjoint block passes separated by an
+        /// exact integer prefix sum over block counts, producing slot-for-slot identical triangles and neighbours.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static void ExtractParallel(DelaunayKernel2 k, int[] mapping, DelaunayKernel2.ParallelRunner runner,
+            out Index3i[] triangles, out Index3i[] neighbours)
+        {
+            int n = mapping.Length;
+            var order = k.Input;
+            var rep = k.Representative;
+            var ver = k.Vertex;
+            int nBlocks = runner.Blocks(n, 4096);
+            runner.For(nBlocks, b => {
+                DelaunayKernel2.ParallelRunner.BlockRange(b, nBlocks, n, out int lo, out int hi);
+                for (int r = lo; r < hi; ++r) mapping[order[r]] = rep[ver[r]];
+            });
+
+            int slots = k.TriangleSlots;
+            if (slots == 0) {
+                triangles = new Index3i[0];
+                neighbours = new Index3i[0];
+                return;
+            }
+            var V = k.V; var H = k.H;
+            int inf = k.Infinite;
+            var id = new int[slots];
+            var rotation = new byte[slots];
+            int blocks = runner.Blocks(slots, 4096);
+            var blockCount = new int[blocks];
+
+            // Pass 1: per-block real triangle count, local id, and smallest-vertex rotation.
+            runner.For(blocks, b => {
+                DelaunayKernel2.ParallelRunner.BlockRange(b, blocks, slots, out int lo, out int hi);
+                int local = 0;
+                for (int s = lo, b0 = 3 * lo; s < hi; ++s, b0 += 3) {
+                    int a = V[b0], bb = V[b0 + 1], c = V[b0 + 2];
+                    if (a == inf || bb == inf || c == inf) { id[s] = -1; continue; }
+                    a = rep[a]; bb = rep[bb]; c = rep[c];
+                    rotation[s] = (byte)(a < bb && a < c ? 0 : bb < c ? 1 : 2);
+                    id[s] = local++;
+                }
+                blockCount[b] = local;
+            });
+
+            // Serial prefix sum over block counts -> exact global output offsets.
+            var blockStart = new int[blocks];
+            int count = 0;
+            for (int b = 0; b < blocks; ++b) {
+                blockStart[b] = count;
+                count += blockCount[b];
+            }
+
+            // Pass 1.5: add blockStart[b] so id[s] holds final global output indices before Pass 2 reads neighbours.
+            if (blocks > 1) {
+                runner.For(blocks, b => {
+                    int off = blockStart[b];
+                    if (off == 0) return;
+                    DelaunayKernel2.ParallelRunner.BlockRange(b, blocks, slots, out int lo, out int hi);
+                    for (int s = lo; s < hi; ++s) {
+                        int cur = id[s];
+                        if (cur >= 0) id[s] = cur + off;
+                    }
+                });
+            }
+
+            var tris = new Index3i[count];
+            var nbs = new Index3i[count];
+
+            // Pass 2: parallel scatter into disjoint [blockStart[b], blockStart[b] + blockCount[b]) slices.
+            runner.For(blocks, b => {
+                DelaunayKernel2.ParallelRunner.BlockRange(b, blocks, slots, out int lo, out int hi);
+                for (int s = lo, b0 = 3 * lo; s < hi; ++s, b0 += 3) {
+                    int i = id[s];
+                    if (i < 0) continue;
+                    int r = rotation[s], e0, e1, e2;
+                    if (r == 0) { e0 = b0; e1 = b0 + 1; e2 = b0 + 2; }
+                    else if (r == 1) { e0 = b0 + 1; e1 = b0 + 2; e2 = b0; }
+                    else { e0 = b0 + 2; e1 = b0; e2 = b0 + 1; }
+                    tris[i] = new Index3i(rep[V[e0]], rep[V[e1]], rep[V[e2]]);
+                    nbs[i] = new Index3i(id[(int)((uint)H[e1] / 3u)], id[(int)((uint)H[e2] / 3u)], id[(int)((uint)H[e0] / 3u)]);
+                }
+            });
+
+            triangles = tris;
+            neighbours = nbs;
         }
 
         /// <summary>

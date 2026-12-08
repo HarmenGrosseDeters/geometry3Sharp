@@ -35,7 +35,17 @@ namespace gs
         /// </summary>
         public static int SelfIntersectionsAtMost(DMesh3 mesh, int limit)
         {
-            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1).Count;
+            return SelfIntersectionPairsAtMost(mesh, limit).Count;
+        }
+
+        /// <summary>
+        /// SelfIntersectionPairs(mesh), but stops once more than limit pairs are found (then returns a list with
+        /// Count &gt; limit, not the full set): when Count &lt;= limit, the returned sorted list is the complete set
+        /// of self-intersecting non-degenerate triangle pairs of mesh.
+        /// </summary>
+        internal static List<Index2i> SelfIntersectionPairsAtMost(DMesh3 mesh, int limit)
+        {
+            return self_intersection_pairs(mesh, limit >= int.MaxValue - 1 ? int.MaxValue : Math.Max(limit, 0) + 1);
         }
 
         /// <summary> the intersecting triangle pairs (see SelfIntersections), each once, sorted </summary>
