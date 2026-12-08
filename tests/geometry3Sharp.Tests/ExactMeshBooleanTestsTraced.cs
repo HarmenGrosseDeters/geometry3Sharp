@@ -141,10 +141,13 @@ namespace geometry3Sharp.Tests
             // triangles only: 14179, 55097, 5054). Since #1464 the constraints of a triangle are inserted from their smaller
             // end, which triangulates one triangle of the knot another way: one piece is carried that was traced (before:
             // 14617, 55503; the sum and the other counts are the same)
-            Assert.Equal(14616, serial.Counts["l2_traced"]);
-            Assert.Equal(55504, serial.Counts["l2_carried"]);
+            // Since #2409 lever 1 (TracedSurfaceCarry), safe interior edges carry via the midpoint-to-centroid surface bound
+            // before carried_crossings (before: 14616 traced, 55504 carried, 1246 cross_steps; the sum 70120, l2_direct,
+            // l2_cross_fallbacks, l2_exact_centroids, and the result mesh are unchanged)
+            Assert.Equal(14531, serial.Counts["l2_traced"]);
+            Assert.Equal(55589, serial.Counts["l2_carried"]);
             Assert.Equal(4916, serial.Counts["l2_direct"]);
-            Assert.Equal(1246, serial.Counts["l2_cross_steps"]);
+            Assert.Equal(953, serial.Counts["l2_cross_steps"]);
             Assert.Equal(0, serial.Counts["l2_cross_fallbacks"]);
             Assert.Equal(2458, serial.Counts["l2_exact_centroids"]);
         }

@@ -116,13 +116,13 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData("plain", Ops.Union, "76552E6334371789", "3DE37721ED0BB6B0", 7790, 4252, 11663, 246)]
-        [InlineData("plain", Ops.Intersection, "E42DF0D03B042974", "3DE37721ED0BB6B0", 7790, 4252, 11663, 246)]
-        [InlineData("plain", Ops.Difference, "1ABA030B290B1A95", "3DE37721ED0BB6B0", 7790, 4252, 11663, 246)]
-        [InlineData("swapped", Ops.Union, "76552E6334371789", "EAB2057DB13D376E", 7790, 4252, 11663, 246)]
-        [InlineData("swapped", Ops.Difference, "F3F068C05DB72A6B", "EAB2057DB13D376E", 7790, 4252, 11663, 246)]
-        [InlineData("steep", Ops.Union, "7EEEA289A4853158", "44128D8F3C04F3FC", 7786, 4384, 11804, 248)]
-        [InlineData("steep", Ops.Intersection, "D147D71C757D46BF", "44128D8F3C04F3FC", 7786, 4384, 11804, 248)]
+        [InlineData("plain", Ops.Union, "76552E6334371789", "3DE37721ED0BB6B0", 6673, 4357, 11141, 246)]
+        [InlineData("plain", Ops.Intersection, "E42DF0D03B042974", "3DE37721ED0BB6B0", 6673, 4357, 11141, 246)]
+        [InlineData("plain", Ops.Difference, "1ABA030B290B1A95", "3DE37721ED0BB6B0", 6673, 4357, 11141, 246)]
+        [InlineData("swapped", Ops.Union, "76552E6334371789", "EAB2057DB13D376E", 6673, 4357, 11141, 246)]
+        [InlineData("swapped", Ops.Difference, "F3F068C05DB72A6B", "EAB2057DB13D376E", 6673, 4357, 11141, 246)]
+        [InlineData("steep", Ops.Union, "7EEEA289A4853158", "44128D8F3C04F3FC", 6307, 4508, 10960, 248)]
+        [InlineData("steep", Ops.Intersection, "D147D71C757D46BF", "44128D8F3C04F3FC", 6307, 4508, 10960, 248)]
         [InlineData("fold", Ops.Union, "14C2CE177FE29753", "73DC4763F1C8347C", 48, 0, 80, 19)]
         [InlineData("fold", Ops.Difference, "14C2CE177FE29753", "73DC4763F1C8347C", 48, 0, 80, 19)]
         public void CrossSteps_SameResultAsBeforeLever4_Pinned(string variant, Ops op, string result, string winding, long steps, long carried,
@@ -153,6 +153,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(result, AlphaWrapManifoldStepTests.Hash(s.Result));
             Assert.Equal(0, s.SimplifyKernelFallbacks);
             Assert.Equal(winding, OpenWindingHash(s));
+            // Counts steps/carried/candidates re-pinned for #2409 lever 1 (TracedSurfaceCarry): safe interior edges skip
+            // carried_crossings (before: plain/swapped 7790/4252/11663, steep 7786/4384/11804; result hashes, open-winding
+            // hashes, direct counts, and fold are unchanged).
             Assert.Equal(steps, s.Counts["l2_cross_steps"]);
             Assert.Equal(carried, s.Counts["l2_carried"]);
             Assert.Equal(candidates, s.Counts["l2_cross_candidates"]);

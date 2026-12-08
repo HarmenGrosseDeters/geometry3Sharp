@@ -17,10 +17,21 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         public static bool Intersects(ref Triangle3d a, ref Triangle3d b)
         {
-            Vector3d p1 = a.V0, q1 = a.V1, r1 = a.V2, p2 = b.V0, q2 = b.V1, r2 = b.V2;
-            bool degA = is_degenerate(p1, q1, r1), degB = is_degenerate(p2, q2, r2);
+            return Intersects(ref a, IsDegenerate(ref a), ref b, IsDegenerate(ref b));
+        }
+
+        /// <summary>
+        /// Exact closed triangle-triangle intersection when the caller already knows exact degeneracy
+        /// (<see cref="IsDegenerate"/>) of <paramref name="a"/> and <paramref name="b"/>.
+        /// Produces the same exact answer as <see cref="Intersects(ref Triangle3d, ref Triangle3d)"/>.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static bool Intersects(ref Triangle3d a, bool degA, ref Triangle3d b, bool degB)
+        {
             if (degA || degB)
                 return degenerate_case(ref a, ref b, degA, degB);
+
+            Vector3d p1 = a.V0, q1 = a.V1, r1 = a.V2, p2 = b.V0, q2 = b.V1, r2 = b.V2;
 
             int dp1 = ExactPredicates.Orient3d(p2, q2, r2, p1);
             int dq1 = ExactPredicates.Orient3d(p2, q2, r2, q1);
