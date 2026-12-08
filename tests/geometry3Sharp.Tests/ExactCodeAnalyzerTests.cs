@@ -220,10 +220,11 @@ namespace geometry3Sharp.Tests
                 string id = Regex.Replace(e.Groups[3].Value, "~[^~]*$", "");    // without the return type
                 ISymbol s = DocumentationCommentId.GetSymbolsForDeclarationId(id, c).FirstOrDefault();
                 Assert.True(s != null, "no member for " + e.Groups[3].Value);
-                // (TriangleBoxTree: the box tree of ExactMeshArrangement.cs, an exact file; ContouringTopologyCertificate: the
-                // exact tests of the contouring's topology certificate, an exact file; ExactPlanarSimplify: exact planar
-                // triangulation simplification of mesh_ops/ExactPlanarSimplify.cs, an exact file)
+                // (TriangleBoxTree and OutlierBoxPartition: the box tree and outlier partition of ExactMeshArrangement.cs, an
+                // exact file; ContouringTopologyCertificate: the exact tests of the contouring's topology certificate, an exact
+                // file; ExactPlanarSimplify: exact planar triangulation simplification of mesh_ops/ExactPlanarSimplify.cs, an exact file)
                 Assert.True(s.ContainingType.Name.StartsWith("ExactMesh") || s.ContainingType.Name == "TriangleBoxTree"
+                    || s.ContainingType.Name == "OutlierBoxPartition"
                     || s.ContainingType.Name == "ContouringTopologyCertificate"
                     || s.ContainingType.Name == "ExactPlanarSimplify", s.ContainingType.Name);
             }
