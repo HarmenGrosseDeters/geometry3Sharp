@@ -538,6 +538,12 @@ a vertex of valence 3 instead of the weld.
     where the count reaches neither threshold; on an input that reaches one it can move the stop, either way, once. Measured:
     on the #1630 unions (130 to 480 slices, with and without the star filter) and the degenerate families the tests made
     are equal in both orders: their rejected edits do not exit inside a hub query.
+  - *The hub contraction in one query* (O3b step 1, #1630). An edit that contracts a vertex onto a hub h adds about deg(h)
+    triangles at h, and each of their box queries returned the whole star of h. The evaluation now queries once with the
+    union of their boxes. Per added triangle at h it charges |star(h)| plus its hits in a tree of the rest: the count of
+    its own query, so the effort is unchanged. It lists the star triangles that the star filter may not take (wide
+    ranges, a shared second corner, ranges in a window around the triangle's own). The same tests are made, in the same
+    order: the run is identical, counts included, and 42 % faster at 7680 slices. A triangle at two hubs queries alone.
   - *Tests and measurement.* `RoundingEffortBudgetTests` (the #1630 union at four budgets: evaluations and M in order, a
     stop at the same evaluation the same mesh, the largest budget clean; 2400 and 3840 slices clean at the default
     budget), the effort-limit tests of the partner lists, star filter and added pairs (filter on: no earlier stop, no more
