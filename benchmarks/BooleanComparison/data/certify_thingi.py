@@ -71,6 +71,13 @@ def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None, n_
         for k in seeded([k for k, n in si.items() if n <= max_tris], SEED_ROUNDING)[rounding_offset:rounding_offset + n_rounding]:
             for m in ROUNDING_MODES:
                 cases.append({"case": f"round-{k}-{m}", "args": ["rounding", k, m], "ids": [k], "tris": si[k]})
+    # the defect clusters the rounding leaves at its budget (BooleanComparison defect-clusters, the lever comparison of #1630 / #1047):
+    # no count of their own, only by name in --only-case, clusters-<id>-<op> or clusters-<id>-<op>-<budget> (the model and its rotated,
+    # shifted copy, as export; the operation union, intersection or difference; the pair-test budget, default the boolean's)
+    for n in only or ():
+        c = clusters_case(n)
+        if c:
+            cases.append(c)
     if only:                                 # (--only-case: just these cases, eg contact-0001-mirror; a name that matches none is an error, not an empty plan)
         missing = [n for n in only if n not in {c["case"] for c in cases}]
         if missing:
@@ -79,6 +86,17 @@ def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None, n_
     with open(out, "w") as f:
         f.write("".join(json.dumps(c) + "\n" for c in cases))
     print(len(cases), "cases,", len({i for c in cases for i in c["ids"]}), "models, at most", max_tris, "triangles per model")
+
+CLUSTER_OPS = ("union", "intersection", "difference")
+
+def clusters_case(name):
+    """the case of a name clusters-<id>-<op>[-<budget>], None for any other name; a malformed clusters name is an error"""
+    if not name.startswith("clusters-"):
+        return None
+    parts = name.split("-")[1:]
+    if len(parts) not in (2, 3) or not parts[0].isdigit() or parts[1] not in CLUSTER_OPS or (len(parts) == 3 and not parts[2].isdigit()):
+        raise ValueError(f"plan: {name} is not clusters-<id>-<union|intersection|difference>[-<budget>]")
+    return {"case": name, "args": ["clusters"] + parts, "ids": [parts[0]]}
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))     # the repository root
 
@@ -125,13 +143,15 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
         if c["case"] in done:
             continue
         args = list(c["args"])
-        n_ids = 1 if args[0] in ("self", "rounding") else 2
+        n_ids = 1 if args[0] in ("self", "rounding", "clusters") else 2
         for i in range(1, 1 + n_ids):
             args[i] = mesh_path(d, args[i])
         t0 = time.time()
         try:
             if args[0] == "rounding":        # (rounding-thingi <mesh> off|on: one row, no extra arguments)
                 cmd = ["dotnet", tool, "rounding-thingi"] + args[1:]
+            elif args[0] == "clusters":      # (defect-clusters rotated:<mesh> <op> [budget]: one row, no extra arguments)
+                cmd = ["dotnet", tool, "defect-clusters", "rotated:" + args[1]] + args[2:]
             else:
                 cmd = ["dotnet", tool] + (["region-compare", "thingi"] if command == "region-compare" else ["certify", "thingi"]) + args + list(extra)
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -148,15 +168,15 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
             for r in got:
                 r["case"] = c["case"]
                 r["wall_s"] = round(time.time() - t0, 1)
-                if r["verdict"] not in OK_VERDICTS + ROUNDING_OK and tail:
+                if r["verdict"] not in OK_VERDICTS + ROUNDING_OK + CLUSTERS_OK and tail:
                     r["stderr_tail"] = tail          # (the last lines of the process's stderr, for a failing row)
                 f.write(json.dumps(r) + "\n")
         print(c["case"], " ".join(f"{r.get('op', '-')}:{r['verdict']}" for r in got), flush=True)
-        if args[0] == "rounding":            # (the whole row in the log, one line: the artifact is not readable everywhere; summary reads these lines back)
+        if args[0] in ("rounding", "clusters"):     # (the whole row in the log, one line: the artifact is not readable everywhere; summary reads these lines back)
             for r in got:
                 print(ROW_PREFIX + json.dumps(r, separators=(",", ":")), flush=True)
         for r in got:
-            if r["verdict"] not in OK_VERDICTS + ROUNDING_OK:
+            if r["verdict"] not in OK_VERDICTS + ROUNDING_OK + CLUSTERS_OK:
                 print(f"    {r.get('op', '-')} {r['verdict']}: {r.get('message', '')[:300]}" + (f" [exact {r['exact']}]" if "exact" in r else "")
                       + (f" [uncovered {r['uncovered']}, pieces {r['pieces']}, checker {r['t_check_ms']} ms]" if "uncovered" in r and "pieces" in r and "t_check_ms" in r else ""), flush=True)
                 for l in r.get("stderr_tail", "").splitlines():
@@ -188,6 +208,14 @@ def load_rows(paths):
 
 def summary(paths):
     rs = load_rows(paths)
+    is_clusters = lambda r: r.get("case", "").startswith("clusters-")
+    clusters = [r for r in rs if is_clusters(r)]
+    if clusters:
+        summary_clusters(clusters)
+        rs = [r for r in rs if not is_clusters(r)]
+        if not rs:
+            return
+        print()
     is_round = lambda r: r.get("case", "").startswith("round-")
     rounding = [r for r in rs if is_round(r)]
     if rounding:
@@ -219,6 +247,7 @@ def summary(paths):
                 print(f"| {lo}-{hi if hi < 1 << 40 else ''} | {len(sel)} | {st.median(r['t_bool_ms'] for r in sel):.0f} | {st.median(r['t_check_ms'] for r in sel):.0f} | "
                       f"{max(r['t_check_ms'] for r in sel):.0f} | {st.median(r['t_check_ms'] / max(r['t_bool_ms'], 1e-3) for r in sel):.1f} |")
 
+CLUSTERS_OK = ("measured",)                         # (a row of defect-clusters: the boolean ran and its defects were counted)
 ROUNDING_OK = ("clean", "not clean", "failed")   # (rows of rounding-thingi that need no stderr tail: the verdicts of a finished repair)
 ROUNDING_VERDICTS = ["clean", "not clean", "failed", "exception", "error", "timeout", "process failed"]
 
@@ -228,6 +257,23 @@ def pct(x, q):
     if not x:
         return float("nan")
     return st.median(x) if q == 0.5 else x[min(len(x) - 1, int(q * len(x)))]
+
+def summary_clusters(rs):
+    """the defect clusters at the rounding's stop: per case the stop, the defects left and the histogram of the clusters' vertex counts"""
+    rs = list({r["case"]: r for r in rs}.values())
+    print("**The defects the rounding leaves, as clusters** (defect-clusters: intersecting pairs and degenerate triangles of the result; "
+          "a cluster is the defect triangles joined by an intersection or a common vertex)\n")
+    print("| case | verdict | stopped | evaluations | pair tests counted / exact | defects left (intersections / degenerate) | clusters "
+          "| clusters by vertices (<=3, <=5, <=10, <=15, <=20, <=50, <=100, <=1000, more) | vertices median / p90 / max | rounding ms |")
+    print("|---|---|---|---:|---|---|---:|---|---|---:|")
+    for r in sorted(rs, key=lambda r: r["case"]):
+        if r.get("verdict") != "measured":
+            print(f"| {r['case']} | {r.get('verdict')}: {r.get('message', '')[:100]} | | | | | | | | |")
+            continue
+        bins = " / ".join(str(b["clusters"]) for b in r.get("bins", []))
+        sizes = f"{r.get('cluster_vertices_median', '-')} / {r.get('cluster_vertices_p90', '-')} / {r.get('cluster_vertices_max', '-')}"
+        print(f"| {r['case']} | measured | {r['stopped']} | {r['evaluations']:,} | {r['pair_tests']:,} / {r['exact_tests']:,} | "
+              f"{r['remaining_intersections']:,} / {r['remaining_degenerate']:,} | {r['clusters']:,} | {bins} | {sizes} | {r['rounding_ms']:,} |")
 
 def summary_rounding(rs):
     """the comparison with Valque and Lazard 2025: per mode the verdicts, the result's stage, the defects the rounding left, the drift,
@@ -307,6 +353,7 @@ def summary_rounding(rs):
                   f"result: {r.get('not_clean', '') or '-'}; exact resolve: {r.get('exact_reason', '')[:200] or '-'}")
 
 SLOW_MS = 20000
+TOP_DOTTED = ("solidify_check", "solidify_finish")     # (the wrap.* phases are top-level by the rule of phases())
 SLOW_LIST = 25
 
 def head(reason):
@@ -314,12 +361,12 @@ def head(reason):
     return (re.split(r"[;:]", reason, maxsplit=1)[0].strip() or "(empty)") if reason else "(empty)"
 
 def phases(r):
-    """the top-level phases of a row (ms_<phase>, without the sub-phases of exact, solidify and wrap), and the time no phase covers"""
-    sub = ("ms_exact_", "ms_solidify_", "ms_wrap_")
-    top = {k[3:]: v for k, v in r.items() if k.startswith("ms_") and not k.startswith(sub) and isinstance(v, (int, float))}
-    for k in ("ms_solidify_check", "ms_solidify_finish"):          # (top-level phases with a dotted name)
-        if isinstance(r.get(k), (int, float)):
-            top[k[3:]] = r[k]
+    """the top-level phases of a row (ms_<phase>) and the time no phase covers. MeshRobustRepair's end_phase restarts one timer, so
+    every name it records is top-level, the dotted ones too (solidify.check, solidify.finish, wrap.fill, wrap.features,
+    wrap.simplify, wrap.target, wrap.quality); the sub-phases are the exact path's (exact.*, timed apart inside exact) and the
+    solidify's own (solidify.<name> from MeshWindingNumberSolidify, inside solidify)"""
+    top = {k[3:]: v for k, v in r.items() if k.startswith("ms_") and isinstance(v, (int, float))
+           and (k[3:] in TOP_DOTTED or not k.startswith(("ms_exact_", "ms_solidify_")))}
     if isinstance(r.get("total_ms"), (int, float)):
         top["other"] = max(0, r["total_ms"] - sum(top.values()))
     return top
