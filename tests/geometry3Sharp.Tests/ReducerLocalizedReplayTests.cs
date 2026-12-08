@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Defaults_AreOff_AndBitIdenticalToBaseline()
+        public void Defaults_AreOff_AndLeaveDefaultPathUnchanged()
         {
             DMesh3 m = MakeSphere(1.0, 8, Vector3d.Zero);
             var r = new Reducer(m);
@@ -63,10 +63,12 @@ namespace geometry3Sharp.Tests
             Assert.Null(r.LocalizedDeviationVertices);
             Assert.False(WindingContouring.UseLocalizedReplay);
             Assert.False(MeshRobustRepair.UseLocalizedReplay);
+            Assert.False(new PartitionedReduction().UseLocalizedReplay);
 
-            // Running with defaults produces null CollapseLog
+            // Running with defaults produces null CollapseLog and a clean deterministic mesh
             r.ReduceToTriangleCount(m.TriangleCount / 2);
             Assert.Null(r.CollapseLog);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(m, true), true));
         }
 
         [Fact]
@@ -438,7 +440,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ReducerPairedContactsTests.Hash(m1), ReducerPairedContactsTests.Hash(m4));
             Assert.NotNull(p1.LastReplayStats);
             Assert.True(p1.LastReplayStats.InitialSelfIntersections > 0, "At least one slab must produce Pass-1 SI to exercise slab replay");
-            Assert.True(p1.LastReplayStats.Rounds >= 1);
+            Assert.True(p1.SlabReplayRounds >= 1, $"Expected per-slab replay rounds >= 1, got {p1.SlabReplayRounds}");
+            Assert.True(p1.LastReplayStats.Rounds > 1, $"Expected total replay rounds > 1 across 4 slabs, got {p1.LastReplayStats.Rounds}");
             Assert.Equal(0, p1.LastReplayStats.FinalSelfIntersections);
         }
 
@@ -634,7 +637,184 @@ namespace geometry3Sharp.Tests
             rDrift.ReduceToTriangleCount(24);
             Assert.True(rDrift.LocalSiGridExpansions > 0, "Propagated collapses must trigger ensure_local_si_covers");
             Assert.True(rDrift.LocalSiGridExpansions <= 9, $"Expansion cap must bound scans, got {rDrift.LocalSiGridExpansions}");
+            Assert.Equal("", rDrift.CheckLocalTriangleGridInvariant());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(drift, true), true));
+        }
+
+        // N1 (kills M13): thin obstacle hovering strictly inside the swept region of a dome collapse (touching neither
+        // the old dome nor the flat base). Empty-mask localized replay with KeepClearOfSwept=true must match baseline
+        // bit-for-bit, while KeepClearOfSwept=false jumps over the obstacle and produces a different mesh.
+        [Fact]
+        public void LocalizedSelfIntersection_EmptyMask_SweptObstacle_MatchesBaselineAndDiffersFromSweptFalse()
+        {
+            // Flat 4x4 sheet in z = 0 with a single raised center apex at (0, 0, 0.12).
+            // Collapsing an edge from the apex onto a z = 0 neighbor flattens the apex onto z = 0 in ONE collapse,
+            // jumping straight over a tiny floating triangle at z = 0.06 without any new z = 0 triangle touching it.
+            DMesh3 src = new DMesh3();
+            int N = 4;
+            int[,] vid = new int[N + 1, N + 1];
+            for (int iy = 0; iy <= N; ++iy) {
+                for (int ix = 0; ix <= N; ++ix) {
+                    double x = -1.0 + 2.0 * ix / N;
+                    double y = -1.0 + 2.0 * iy / N;
+                    double z = (ix == N / 2 && iy == N / 2) ? 0.12 : 0.0;
+                    vid[ix, iy] = src.AppendVertex(new Vector3d(x, y, z));
+                }
+            }
+            for (int iy = 0; iy < N; ++iy) {
+                for (int ix = 0; ix < N; ++ix) {
+                    src.AppendTriangle(vid[ix, iy], vid[ix + 1, iy], vid[ix + 1, iy + 1]);
+                    src.AppendTriangle(vid[ix, iy], vid[ix + 1, iy + 1], vid[ix, iy + 1]);
+                }
+            }
+
+            // Tiny horizontal obstacle triangle hovering at z = 0.06 strictly inside the apex pyramid (clear of both
+            // the old pyramid faces and the flattened z = 0 plane)
+            DMesh3 obstacle = new DMesh3();
+            int o0 = obstacle.AppendVertex(new Vector3d(-0.02, -0.02, 0.06));
+            int o1 = obstacle.AppendVertex(new Vector3d( 0.02, -0.02, 0.06));
+            int o2 = obstacle.AppendVertex(new Vector3d( 0.00,  0.02, 0.06));
+            obstacle.AppendTriangle(o0, o1, o2);
+            var clearTree = new DMeshAABBTree3(obstacle, true);
+
+            DMesh3 RunCase(bool emptyMask, bool swept)
+            {
+                DMesh3 m = new DMesh3(src);
+                var r = new Reducer(m) {
+                    KeepClearOf = clearTree,
+                    KeepClearOfSwept = swept,
+                    PreventSelfIntersections = true,
+                    LocalizedSelfIntersectionVertices = emptyMask ? new bool[0] : null,
+                    AreaWeightedQuadrics = false,
+                    EdgeFlipTolerance = 0.5,
+                    MinCollapseTriangleQuality = 0.05
+                };
+                r.ReduceToMaxQuadricError(0.25);
+                return new DMesh3(m, true);
+            }
+
+            DMesh3 baseSwept = RunCase(emptyMask: false, swept: true);
+            DMesh3 replaySwept = RunCase(emptyMask: true, swept: true);
+            DMesh3 replayUnswept = RunCase(emptyMask: true, swept: false);
+
+            Assert.Equal(ReducerPairedContactsTests.Hash(baseSwept), ReducerPairedContactsTests.Hash(replaySwept));
+            Assert.NotEqual(ReducerPairedContactsTests.Hash(replaySwept), ReducerPairedContactsTests.Hash(replayUnswept));
+            Assert.True(replayUnswept.TriangleCount < replaySwept.TriangleCount,
+                $"Expected unswept ({replayUnswept.TriangleCount}) to jump obstacle and collapse further than swept ({replaySwept.TriangleCount})");
+        }
+
+        // N2 (kills M10): after a partial-mask reduction with many unmarked collapses adjacent to the marked region,
+        // every live triangle touching localSiBoxes must be in triangleGrid with its exact current box and no dead entries.
+        [Fact]
+        public void LocalizedSelfIntersection_PartialMask_MaintainsExactLocalTriangleGridInvariant()
+        {
+            DMesh3 m = MakeSphere(1.0, 12, Vector3d.Zero);
+            int initialTris = m.TriangleCount;
+            bool[] partial = new bool[m.MaxVertexID];
+            int marked = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (m.GetVertex(v).x > 0.75) { partial[v] = true; marked++; }
+            }
+            Assert.True(marked > 0 && marked < m.VertexCount / 4);
+
+            var r = new Reducer(m) {
+                PreventSelfIntersections = true,
+                LocalizedSelfIntersectionVertices = partial,
+                AreaWeightedQuadrics = false,
+                EdgeFlipTolerance = 0.5,
+                MinCollapseTriangleQuality = 0.05
+            };
+            r.ReduceToMaxQuadricError(0.05 * 0.05);
+
+            Assert.True(m.TriangleCount < initialTris / 2, "Reduction must perform many unmarked collapses");
+            Assert.Equal("", r.CheckLocalTriangleGridInvariant());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(m, true), true));
+        }
+
+        // O1 (kills M12): empty SI mask with KeepClearOf must still enforce SelfIntersectionValenceLimit on flat lattices (#1975).
+        [Fact]
+        public void LocalizedSelfIntersection_EmptyMask_KeepClearOf_EnforcesValenceLimitOnFlatLattice()
+        {
+            DMesh3 m = new DMesh3();
+            int N = 22;
+            int[,] vid = new int[N + 1, N + 1];
+            for (int iy = 0; iy <= N; ++iy)
+                for (int ix = 0; ix <= N; ++ix)
+                    vid[ix, iy] = m.AppendVertex(new Vector3d(ix, iy, 0));
+            for (int iy = 0; iy < N; ++iy) {
+                for (int ix = 0; ix < N; ++ix) {
+                    m.AppendTriangle(vid[ix, iy], vid[ix + 1, iy], vid[ix + 1, iy + 1]);
+                    m.AppendTriangle(vid[ix, iy], vid[ix + 1, iy + 1], vid[ix, iy + 1]);
+                }
+            }
+            DMesh3 farObs = MakeSphere(0.5, 4, new Vector3d(0, 0, -50));
+            var clearTree = new DMeshAABBTree3(farObs, true);
+
+            int limit = 16;
+            var r = new Reducer(m) {
+                KeepClearOf = clearTree,
+                PreventSelfIntersections = true,
+                LocalizedSelfIntersectionVertices = new bool[0],
+                SelfIntersectionValenceLimit = limit,
+                AreaWeightedQuadrics = false,
+                EdgeFlipTolerance = 0.5
+            };
+            r.ReduceToMaxQuadricError(1e-2);
+
+            int maxValence = 0;
+            foreach (int v in m.VertexIndices())
+                maxValence = Math.Max(maxValence, m.GetVtxTriangleCount(v));
+            Assert.True(maxValence <= limit, $"Valence limit {limit} violated under KeepClearOf + empty SI mask: got {maxValence}");
+            Assert.True(m.TriangleCount < 2 * N * N / 4);
+        }
+
+        // O2 (kills M9): PairCoincidentVertices with partial LocalizedSelfIntersectionVertices propagates marks
+        // across twin vertices on coincident contact sheets and keeps the result self-intersection free.
+        [Fact]
+        public void LocalizedSelfIntersection_PairCoincidentVertices_PropagatesMarksAndStaysClean()
+        {
+            // Two flat coincident open sheets with matching vertex coordinates in z = 0 (reversed orientation)
+            DMesh3 MakeSheet(bool reverse)
+            {
+                DMesh3 s = new DMesh3();
+                int N = 6;
+                int[,] v = new int[N + 1, N + 1];
+                for (int j = 0; j <= N; ++j)
+                    for (int i = 0; i <= N; ++i)
+                        v[i, j] = s.AppendVertex(new Vector3d(i, j, 0.05 * Math.Sin(i) * Math.Cos(j)));
+                for (int j = 0; j < N; ++j) {
+                    for (int i = 0; i < N; ++i) {
+                        if (reverse) {
+                            s.AppendTriangle(v[i, j], v[i + 1, j + 1], v[i + 1, j]);
+                            s.AppendTriangle(v[i, j], v[i, j + 1], v[i + 1, j + 1]);
+                        } else {
+                            s.AppendTriangle(v[i, j], v[i + 1, j], v[i + 1, j + 1]);
+                            s.AppendTriangle(v[i, j], v[i + 1, j + 1], v[i, j + 1]);
+                        }
+                    }
+                }
+                return s;
+            }
+            DMesh3 a = MakeSheet(false);
+            int sheetAVertLimit = a.MaxVertexID;
+            new MeshEditor(a).AppendMesh(MakeSheet(true));
+
+            // Mark only vertices on sheet A (x >= 2), leaving sheet B unmarked
+            bool[] mask = new bool[a.MaxVertexID];
+            for (int v = 0; v < sheetAVertLimit; ++v)
+                if (a.IsVertex(v) && a.GetVertex(v).x >= 2.0) mask[v] = true;
+
+            var r = new Reducer(a) {
+                PairCoincidentVertices = true,
+                PreventSelfIntersections = true,
+                LocalizedSelfIntersectionVertices = mask,
+                AreaWeightedQuadrics = false,
+                EdgeFlipTolerance = 0.5
+            };
+            r.ReduceToMaxQuadricError(0.05);
+            Assert.True(r.PairedCollapses > 0, "Test must exercise paired twin collapses");
+            Assert.Equal("", r.CheckLocalTriangleGridInvariant());
+            Assert.True(a.TriangleCount < 2 * 6 * 6 * 2);
         }
 
         [Fact]

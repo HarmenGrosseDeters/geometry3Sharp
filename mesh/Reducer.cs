@@ -452,6 +452,9 @@ namespace g3
         ///    touching the marked region (deterministic, zero seams).
         /// 3. Repeats up to maxReplayRounds (widening the marked region on any residual SI pair), falling back to a full
         ///    PreventSelfIntersections pass if needed.
+        /// When <paramref name="cancelF"/> is non-null, it is also wired into each pass's <see cref="MeshRefinerBase.Progress"/>
+        /// (if not already set by <paramref name="configure"/>) so cancellation halts inside the reduction loop and
+        /// sets <see cref="LocalizedReplayStats.FinalSelfIntersections"/> to -1.
         /// </summary>
         internal static LocalizedReplayStats ReduceToMaxQuadricErrorWithLocalizedReplay(
             DMesh3 mesh,
@@ -1393,37 +1396,67 @@ namespace g3
             return TetrahedraMeet(KeepClearOf, sweptCorners, sweptFaces);
         }
 
-        // KeepClearOf-only check when localized self-intersection skips si_grid on an unmarked collapse
-        bool collapse_meets_obstacle_only(int a, int b, int vKeep, Vector3d newPos, int a2 = -1, int b2 = -1, int vKeep2 = -1)
+        /// <summary>
+        /// (tests) Checks the exact invariant of the localized triangle grid after a partial-mask reduction:
+        /// every live triangle touching localSiBoxes is present in triangleGrid with its exact current box,
+        /// triInGrid agrees with triangleGrid, and no dead triangle remains in triangleGrid. Returns "" when valid.
+        /// </summary>
+        internal string CheckLocalTriangleGridInvariant()
         {
+            if (triangleGrid == null || triInGrid == null)
+                return "triangleGrid or triInGrid is null";
+            int limit = Math.Max(mesh.MaxTriangleID, triInGrid.Length);
+            int livePresent = 0;
+            for (int tid = 0; tid < limit; ++tid) {
+                bool present = triangleGrid.TryGetBox(tid, out AxisAlignedBox3d stored);
+                bool flag = (uint)tid < (uint)triInGrid.Length && triInGrid[tid];
+                if (!mesh.IsTriangle(tid)) {
+                    if (present) return "dead triangle " + tid + " still in triangleGrid";
+                    if (flag) return "dead triangle " + tid + " still marked in triInGrid";
+                    continue;
+                }
+                AxisAlignedBox3d cur = tri_box(tid);
+                bool touches = box_touches_local_si(ref cur);
+                if (touches && !present)
+                    return "live triangle " + tid + " touching localSiBoxes missing from triangleGrid";
+                if (present != flag)
+                    return "triInGrid/triangleGrid mismatch for triangle " + tid;
+                if (present) {
+                    if (stored.Min != cur.Min || stored.Max != cur.Max)
+                        return "stale box in triangleGrid for triangle " + tid;
+                    livePresent++;
+                }
+            }
+            if (triangleGrid.Count != livePresent)
+                return "triangleGrid.Count=" + triangleGrid.Count + " != livePresent=" + livePresent;
+            return "";
+        }
+
+        // KeepClearOf-only check when localized self-intersection skips si_grid on an unmarked collapse.
+        // Note: PairCoincidentVertices throws InvalidOperationException when KeepClearOf != null (ensure_vertex_pairs).
+        bool collapse_meets_obstacle_only(int a, int b, int vKeep, Vector3d newPos)
+        {
+            Debug.Assert(PairCoincidentVertices == false, "collapse_meets_obstacle_only assumes no twin ring (PairCoincidentVertices forbids KeepClearOf)");
             gridRingTris.Clear();
             foreach (int tid in mesh.VtxTrianglesFast(a)) gridRingTris.Add(tid);
             foreach (int tid in mesh.VtxTrianglesFast(b)) gridRingTris.Add(tid);
-            if (a2 >= 0) {
-                foreach (int tid in mesh.VtxTrianglesFast(a2)) gridRingTris.Add(tid);
-                foreach (int tid in mesh.VtxTrianglesFast(b2)) gridRingTris.Add(tid);
-            }
             List<Triangle3d> newTris = siNewTris;
             newTris.Clear();
             foreach (int tid in gridRingTris) {
                 Index3i t = mesh.GetTriangle(tid);
                 bool hasA = t.a == a || t.b == a || t.c == a, hasB = t.a == b || t.b == b || t.c == b;
                 if (hasA && hasB) continue;
-                if (a2 >= 0 && (t.a == a2 || t.b == a2 || t.c == a2) && (t.a == b2 || t.b == b2 || t.c == b2)) continue;
                 Index3i nt = t;
                 for (int k = 0; k < 3; ++k)
                     if (nt[k] == a || nt[k] == b) nt[k] = vKeep;
-                    else if (a2 >= 0 && (nt[k] == a2 || nt[k] == b2)) nt[k] = vKeep2;
                 Triangle3d tri = new Triangle3d(
-                    nt.a == vKeep || nt.a == vKeep2 ? newPos : mesh.GetVertex(nt.a),
-                    nt.b == vKeep || nt.b == vKeep2 ? newPos : mesh.GetVertex(nt.b),
-                    nt.c == vKeep || nt.c == vKeep2 ? newPos : mesh.GetVertex(nt.c));
+                    nt.a == vKeep ? newPos : mesh.GetVertex(nt.a),
+                    nt.b == vKeep ? newPos : mesh.GetVertex(nt.b),
+                    nt.c == vKeep ? newPos : mesh.GetVertex(nt.c));
                 if (is_finite(ref tri) == false || ExactTriangleIntersection.IsDegenerate(ref tri)) continue;
                 newTris.Add(tri);
             }
-            if (new_triangles_touch_obstacle(newTris)) return true;
-            if (!KeepClearOfSwept) return false;
-            return collapse_sweeps_obstacle(a, b, newPos) || (a2 >= 0 && collapse_sweeps_obstacle(a2, b2, newPos));
+            return new_triangles_touch_obstacle(newTris) || (KeepClearOfSwept && collapse_sweeps_obstacle(a, b, newPos));
         }
 
         // the triangles around a and b after collapsing to vKeep at newPos: does one of them intersect a
@@ -2682,10 +2715,7 @@ namespace g3
                     goto skip_to_end;
                 }
             } else if (PreventSelfIntersections && KeepClearOf != null) {
-                bool meetsObs = twinEdge >= 0
-                    ? collapse_meets_obstacle_only(a, b, iKeep, vNewPos, ta, tb, iKeep == b ? tb : ta)
-                    : collapse_meets_obstacle_only(a, b, iKeep, vNewPos);
-                if (meetsObs) {
+                if (collapse_meets_obstacle_only(a, b, iKeep, vNewPos)) {
                     retVal = ProcessResult.Ignored_CreatesIntersection;
                     goto skip_to_end;
                 }

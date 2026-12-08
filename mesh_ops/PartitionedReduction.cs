@@ -69,6 +69,8 @@ namespace gs
         internal bool UseLocalizedReplay = false;
         /// <summary> Aggregated localized-replay stats across slabs and last pass when UseLocalizedReplay is true. </summary>
         internal Reducer.LocalizedReplayStats LastReplayStats;
+        /// <summary> Replay rounds executed inside parallel slab regions (excluding the serial last pass). </summary>
+        internal int SlabReplayRounds;
         /// <summary> cancel: checked after every round; the mesh so far is returned </summary>
         public Func<bool> CancelF = () => false;
 
@@ -249,7 +251,7 @@ namespace gs
                         red.SetExternalConstraints(cons);
                     },
                     MeshRepairMetrics.SelfIntersectionPairs,
-                    baselineSelfIntersections: 0,
+                    baselineSelfIntersections: -1,
                     marginRings: 3,
                     maxReplayRounds: 2,
                     cancelF: cancelF,
@@ -444,7 +446,10 @@ namespace gs
             }
             foreach (long c in collapses) RegionCollapses += c;
             if (slabStats != null) {
-                for (int k = 0; k < K; ++k) accumulate_replay_stats(LastReplayStats, slabStats[k]);
+                for (int k = 0; k < K; ++k) {
+                    accumulate_replay_stats(LastReplayStats, slabStats[k]);
+                    if (slabStats[k] != null) SlabReplayRounds += slabStats[k].Rounds;
+                }
             }
 
             int frozenVertCount;
@@ -499,6 +504,7 @@ namespace gs
             Round0 = null;
             Round1 = null;
             LastReplayStats = UseLocalizedReplay ? new Reducer.LocalizedReplayStats() : null;
+            SlabReplayRounds = 0;
             SetupMs = sw.ElapsedMilliseconds; sw.Restart();
             DMesh3 res = m;
             QuadricError[] resQ = q;
@@ -669,7 +675,7 @@ namespace gs
                         red.SetExternalConstraints(cons);
                     },
                     MeshRepairMetrics.SelfIntersectionPairs,
-                    baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2, cancelF: CancelF,
+                    baselineSelfIntersections: -1, marginRings: 3, maxReplayRounds: 2, cancelF: CancelF,
                     createReducer: (dm) => new SeededReducer(dm, sq, snap.Origin, snap.Scale) {
                         Box = outerBox, LimitToBox = true, SeedReferenceNormals = sn, SeedReferenceLengths = sl
                     });
