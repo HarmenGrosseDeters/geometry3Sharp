@@ -10,7 +10,7 @@ using g3;
 // on Case S (2 ulp shift), Case R (0.25 shift) for rings 61..961, crossing spheres (n = 30, 60, 120),
 // many meshes on one plane (K x K touching FineBox(n = 3) + 1 slab, Union), disjoint-sheet allocations,
 // and the LongHoleGrid sequential hole chain (N x N 20-gon cylinder holes in a plate, Difference).
-//   dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- [--rings 61,121,241,481,961] [--grid 4,16,22] [--sheets 2048] [--holes 15] [--reps 3] [--spheres-only] [--grid-only] [--sheets-only] [--holes-only] [--legacy-961]
+//   dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- [--rings 61,121,241,481,961] [--grid 4,16,22] [--sheets 2048] [--holes 15] [--reps 3] [--spheres-only] [--grid-only] [--sheets-only] [--holes-only] [--legacy-961] [--fancap-2230] [--fan-slices 2000,4000,8000,16000]
 static class Program
 {
     static DMesh3 Cylinder(int K, double r = 0.5, double h = 1.0)
@@ -349,6 +349,71 @@ static class Program
         return ok;
     }
 
+    static DMesh3 FanCylinder(int n)
+    {
+        var m = new DMesh3();
+        int bc = m.AppendVertex(new Vector3d(0, 0, 0)), tc = m.AppendVertex(new Vector3d(0, 0, 10));
+        var lo = new int[n];
+        var hi = new int[n];
+        for (int i = 0; i < n; ++i) {
+            double a = 2 * Math.PI * i / n;
+            lo[i] = m.AppendVertex(new Vector3d(50 * g3.CoreMathPort.CoreMath.Cos(a), 50 * g3.CoreMathPort.CoreMath.Sin(a), 0));
+            hi[i] = m.AppendVertex(new Vector3d(50 * g3.CoreMathPort.CoreMath.Cos(a), 50 * g3.CoreMathPort.CoreMath.Sin(a), 10));
+        }
+        for (int i = 0; i < n; ++i) {
+            int j = (i + 1) % n;
+            m.AppendTriangle(lo[i], hi[j], hi[i]); m.AppendTriangle(lo[i], lo[j], hi[j]);
+            m.AppendTriangle(tc, hi[i], hi[j]); m.AppendTriangle(bc, lo[j], lo[i]);
+        }
+        return m;
+    }
+
+    static void MeasureFanCap2230(int[] fanSlices, int reps)
+    {
+        Console.WriteLine($"\nFan-capped cylinder union with sphere on top cap hub (#2230 / #2257, reps={reps}):");
+        Console.WriteLine("| n | cyl tris | total ms | simplify ms | removed | par comps | sha256 (32-hex) |");
+        Console.WriteLine("| ---: | ---: | ---: | ---: | ---: | ---: | --- |");
+        DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
+        MeshTransforms.Translate(ball, new Vector3d(0, 0, 10));
+
+        // warmup
+        var warm = new ExactMeshBoolean(FanCylinder(500), ball, ExactMeshBoolean.Operations.Union);
+        if (!warm.Compute())
+            throw new Exception(warm.Error);
+
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        foreach (int n in fanSlices) {
+            DMesh3 cyl = FanCylinder(n);
+            var totList = new List<double>(reps);
+            var simpList = new List<double>(reps);
+            int removed = 0;
+            int parComps = 0;
+            string hash = null;
+            for (int r = 0; r < reps; ++r) {
+                var b = new ExactMeshBoolean(cyl, ball, ExactMeshBoolean.Operations.Union);
+                var sw = Stopwatch.StartNew();
+                if (!b.Compute())
+                    throw new Exception(b.Error);
+                double totMs = sw.Elapsed.TotalMilliseconds;
+                double simpMs = b.PhaseMilliseconds != null && b.PhaseMilliseconds.TryGetValue("assembly.simplify_us", out long us)
+                    ? us / 1000.0
+                    : (b.PhaseMilliseconds != null && b.PhaseMilliseconds.TryGetValue("simplify", out long ms) ? ms : 0);
+                string h = MeshHash(b.Result).Substring(0, 32);
+                if (hash != null && hash != h)
+                    throw new Exception($"Non-deterministic hash at n={n}: {h} != {hash}");
+                hash = h;
+                removed = b.RemovedVertices;
+                parComps = b.SimplifyParallelComponents;
+                totList.Add(totMs);
+                simpList.Add(simpMs);
+            }
+            totList.Sort();
+            simpList.Sort();
+            Console.WriteLine(string.Format(inv, "| {0} | {1} | {2:F1} | {3:F1} | {4} | {5} | `{6}` |",
+                n, 4 * n, totList[reps / 2], simpList[reps / 2], removed, parComps, hash));
+        }
+    }
+
     static bool MeasureSimplifyGateAB(int n, int reps)
     {
         // Build the N x N LongHoleGrid chain once, recording exact per-step assembly.simplify_us of the full chain,
@@ -527,11 +592,19 @@ static class Program
         bool holesOnly = args.Contains("--holes-only");
         bool simplifyGate = args.Contains("--simplify-gate");
         bool legacy961 = args.Contains("--legacy-961");
+        bool fancap2230 = args.Contains("--fancap-2230");
+        int[] fanSlices = { 2000, 4000, 8000, 16000 };
 
         for (int i = 0; i < args.Length; ++i) {
             if (args[i] == "--reps") {
                 if (i + 1 >= args.Length || !int.TryParse(args[i + 1], out reps) || reps < 1) {
                     Console.Error.WriteLine("Error: --reps must be an integer >= 1.");
+                    return 1;
+                }
+                i++;
+            } else if (args[i] == "--fan-slices") {
+                if (i + 1 >= args.Length || !TryParsePositiveIntList(args[i + 1], out fanSlices) || fanSlices.Any(v => v < 3)) {
+                    Console.Error.WriteLine("Error: --fan-slices requires a comma-separated list of integers >= 3.");
                     return 1;
                 }
                 i++;
@@ -560,6 +633,11 @@ static class Program
                 }
                 i++;
             }
+        }
+
+        if (fancap2230) {
+            MeasureFanCap2230(fanSlices, reps);
+            return 0;
         }
 
         if (simplifyGate)
