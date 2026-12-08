@@ -503,7 +503,10 @@ a vertex of valence 3 instead of the weld.
   enumerated neighbour counted as one test, whether a test was made or not. Since the partner lists (#2372) and the star
   tests (#2385, #2394) settle most neighbours of a hub's star without a test, the old count stopped the #1630 fan caps from
   2400 slices; the enumeration itself, which stays, is charged a sixteenth. The tests of `CheckOnThisThread` are charged
-  nothing. A repair that does not reach the budget is unchanged bit for bit.
+  nothing. A repair whose count reaches neither the budget nor, in the joint stage, 15/16 of it is unchanged bit for bit.
+  Per evaluation the new count can in principle exceed the old one (by up to about 1/16 on the old-loop path: the tests
+  made plus a sixteenth of the neighbours); on the measured sets it stays below it (PairTests / old count 0.11-0.60 on the
+  public path, at most 0.958 without the partner lists), so there a repair that reached the budget stops later or not at all.
   - *Consequence.* A filter that makes fewer exact tests (O2, O3a, O3c, and any later one) lowers the count, so on an input
     that reaches the budget it can move the stop, only to a later evaluation or none. The filters are test-only switches
     (`[ThreadStatic]`); the public path is one deterministic function of the input.

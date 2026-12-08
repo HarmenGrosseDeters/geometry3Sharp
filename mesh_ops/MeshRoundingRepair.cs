@@ -1531,7 +1531,7 @@ namespace g3
         }
 
         // the number of triangles near(query) finds, without the list: the same tree queries, rebuilds and scans, so the same
-        // count and the same state afterwards (improves adds it to pairTests where the old side comes from the partner lists)
+        // count and the same state afterwards (improves adds it to enumeratedNeighbours where the old side comes from the partner lists)
         int near_count(AxisAlignedBox3d query)
         {
             return near_core(query, null);
@@ -1893,8 +1893,9 @@ namespace g3
         // and kept through every accepted edit from improves' new loop, which on an accept has tested every added
         // triangle against all its box neighbours and the other added triangles (commit_partners). Any other change of
         // the mesh raises meshEdits without it: the lists are then unknown until the next pair search, and improves runs
-        // the old loop. pairTests stays the old loop's (the box neighbours are counted by near_count), so the effort
-        // limit stops at the same evaluation
+        // the old loop. The box neighbours are counted as the old loop counts them (near_count, enumeratedNeighbours); the
+        // exact tests made are fewer, and since #2380 (b2) they are part of the effort (pairTests), so on an input that
+        // reaches the budget the stop can come later (SAFE_ROUNDING.md section 5)
         readonly Dictionary<int, List<int>> partners = new Dictionary<int, List<int>>();
         long meshEdits;
         long partnersAt = -1;
@@ -2179,13 +2180,14 @@ namespace g3
         }
 
         // The added triangles' pairs among themselves (#1630, O3c): an edit that contracts a vertex onto a hub adds the hub's
-        // whole star, and every pair of it was tested (O(k^2) in one evaluation, not counted in pairTests). Where at least
+        // whole star, and every pair of it was tested (O(k^2) exact tests in one evaluation). Where at least
         // MeshRepairMetrics.HubDegree non-degenerate added triangles share a vertex h, the pairs among them are the candidates of
         // the star test (MeshStarIntersections.Candidates, #2230: no false negative; their proposed positions, which share
         // one position of h); a pair that is not a candidate shares exactly the id h (a second shared vertex puts its direction
         // into both ranges) and does not meet beyond it, which is the answer of the pair test. Candidates may answer "all
         // pairs" (null): then every pair is tested. The other pairs are tested as before. The order of the tests changes, not
-        // the count: the decision is the same, and pairTests does not count these pairs
+        // the count of intersections: the decision is the same. The tests made are charged (count_added_test, #2380 (b2)),
+        // so the filter lowers the effort
         bool[] addedStar;
         int[] addedCandStart, addedCandList;
         int addedHub = -1;
@@ -2461,7 +2463,7 @@ namespace g3
 
         // the old side of improves by box queries and pair tests, as before the partner lists (with movedV -1: the current
         // geometry): the intersecting pairs of the removed triangles with their box neighbours, a pair of two removed ones
-        // once, and the box neighbours counted (tests, added to pairTests by the caller)
+        // once, and the box neighbours counted (tests, added to enumeratedNeighbours by the caller)
         [MethodImpl(JitHints.Optimize)]
         int old_side_loop(HashSet<int> removedSet, out long tests, bool charge = true)
         {
