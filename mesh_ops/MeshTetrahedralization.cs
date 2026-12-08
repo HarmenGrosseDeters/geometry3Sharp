@@ -227,12 +227,13 @@ namespace gs
         /// <summary>
         /// stage 2 (TET_MESHING.md section 17.21): opt-in rescue-only transactional compound passes after standard rescue
         /// (Klingner and Shewchuk 2007, sec. 4.2-4.3). If tets below SliverDihedralDegrees remain after ImprovePasses and
-        /// RescuePasses, each compound pass tries a seed edge split (interior or in-plane boundary) or interior edge contraction
-        /// that may dip quality temporarily, followed by bounded cavity-scoped hill climbing, and commits only if the modified
-        /// region's worst quality strictly rises without degrading any tet below it (O(cavity) bit-for-bit rollback otherwise).
-        /// Respects MaxImproveVisitsPerVertex and MaxDihedralGuard; with MaxDihedralStaged runs at the end of each phase if bad
-        /// tets remain; runs independently of StallStopPasses. Adds zero work when standard rescue already reaches
-        /// SliverDihedralDegrees. 0 or less: off (default, bit-identical to without it).
+        /// RescuePasses (also runs when RescuePasses is 0), and the run was not cancelled, did not hit MaxImproveVisitsPerVertex,
+        /// and did not stall under MaxDihedralStallPasses, each compound pass tries a seed edge split (interior or in-plane
+        /// boundary) or interior edge contraction that may dip quality temporarily, followed by bounded cavity-scoped hill climbing,
+        /// and commits only if the modified region's worst quality strictly rises without degrading any tet below it (O(cavity)
+        /// bit-for-bit rollback otherwise). Respects MaxImproveVisitsPerVertex and MaxDihedralGuard; with MaxDihedralStaged runs
+        /// at the end of each phase if bad tets remain; runs independently of StallStopPasses. Adds zero work when standard rescue
+        /// already reaches SliverDihedralDegrees. 0 or less: off (default, bit-identical to without it).
         /// </summary>
         public int RescueCompoundPasses = 0;
         /// <summary>

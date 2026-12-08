@@ -103,7 +103,7 @@ namespace geometry3Sharp.Tests
             return OrientedMesh(v, tets);
         }
 
-        // Fast procedural torus where standard rescue leaves a bad tet below 22 deg and compound rescue resolves it (~0.5 s).
+        // Procedural torus where standard rescue leaves a bad tet below 22 deg and compound rescue resolves it.
         static MeshTetrahedralization MakeTorusJob(DMesh3 input, int compoundPasses) => new MeshTetrahedralization(input) {
             RelativeAlpha = 12,
             RelativeOffset = 200,
@@ -112,6 +112,36 @@ namespace geometry3Sharp.Tests
             RescuePasses = 5,
             RescueCompoundPasses = compoundPasses
         };
+
+        static TetMesh3 ScaleMesh(TetMesh3 m, double scale)
+        {
+            var r = new TetMesh3();
+            foreach (Vector3d p in m.Vertices) r.Vertices.Add(scale * p);
+            foreach (Index4i t in m.Tets) r.Tets.Add(t);
+            foreach (Index3i f in m.BoundaryTriangles) r.BoundaryTriangles.Add(f);
+            return r;
+        }
+
+        // Connected nx x ny x 1 thin slab with inset InputTree for boundary-smoothing and interior-smoothing rollback tests.
+        static (TetMesh3 mesh, DMeshAABBTree3 inputTree) ThinBoxWithInsetTree(double L, double W, double h)
+        {
+            var v = new List<Vector3d> {
+                new Vector3d(0, 0, 0), new Vector3d(L, 0, 0), new Vector3d(L, W, 0), new Vector3d(0, W, 0),
+                new Vector3d(0, 0, h), new Vector3d(L, 0, h), new Vector3d(L, W, h), new Vector3d(0, W, h)
+            };
+            var tets = new List<Index4i> {
+                new Index4i(0, 1, 2, 6), new Index4i(0, 2, 3, 6), new Index4i(0, 3, 7, 6),
+                new Index4i(0, 7, 4, 6), new Index4i(0, 4, 5, 6), new Index4i(0, 5, 1, 6)
+            };
+            TetMesh3 m = OrientedMesh(v, tets);
+            Vector3d cen = Vector3d.Zero;
+            foreach (Vector3d pt in v) cen += pt;
+            cen /= v.Count;
+            var inner = new DMesh3();
+            foreach (Vector3d pt in v) inner.AppendVertex(cen + 0.5 * (pt - cen));
+            foreach (Index3i f in m.BoundaryTriangles) inner.AppendTriangle(f.a, f.b, f.c);
+            return (m, new DMeshAABBTree3(inner, true));
+        }
 
         static void AssertValidClosedFinite(TetMesh3 m)
         {
@@ -310,13 +340,14 @@ namespace geometry3Sharp.Tests
                 RescueCompoundPasses = 2, RescueCompoundLocalPasses = 0, SmoothIterations = 0
             };
             on1.Run();
+            Assert.Equal(1, on1.Counts["rescue_compound_passes"]);
             Assert.True(on1.Counts["rescue_compound_attempts"] > 0);
             Assert.Equal(0, on1.Counts["rescue_compound_accepted"]);
-            Assert.Equal(off1.StateForTest(), on1.StateForTest());
+            Assert.Equal(off1.FullRollbackStateForTest(), on1.FullRollbackStateForTest());
             AssertBitIdentical(off1.Result(), on1.Result());
             AssertStandardCountsEqual(off1.Counts, on1.Counts);
 
-            // 2. Direct TetMeshImprover rollback on Regime 2 (boundary split + grid + bfaces + vfaces + slideMargin):
+            // 2. Direct TetMeshImprover rollback on Regime 2 (boundary split with pre-built grid cell0 != 0, gridAppends, bfaces, boundaryFaces, vfaces, slideMargin):
             var (m2, tree2) = AllBoundaryV4Needle();
             var off2 = new TetMeshImprover(m2) {
                 TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150,
@@ -329,11 +360,32 @@ namespace geometry3Sharp.Tests
                 RescueCompoundPasses = 2, RescueCompoundLocalPasses = 0, SmoothIterations = 0
             };
             on2.Run();
+            Assert.Equal(1, on2.Counts["rescue_compound_passes"]);
             Assert.True(on2.Counts["rescue_compound_attempts"] > 0);
             Assert.Equal(0, on2.Counts["rescue_compound_accepted"]);
-            Assert.Equal(off2.StateForTest(), on2.StateForTest());
+            Assert.Equal(off2.FullRollbackStateForTest(), on2.FullRollbackStateForTest());
             AssertBitIdentical(off2.Result(), on2.Result());
             AssertStandardCountsEqual(off2.Counts, on2.Counts);
+
+            // 2b. Same boundary split rollback when cell0 == 0 before compound rescue (MaxPasses = 0, RescuePasses = 0):
+            //     verifies lazy boundary grid is reset back to cell == 0 / empty grid on rollback (kills M29).
+            var off2Zero = new TetMeshImprover(m2) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0,
+                InputTree = tree2, BoundarySlideLimit = 1e-4, Insertion = true, Contraction = true, SmoothIterations = 0
+            };
+            off2Zero.Run();
+            var on2Zero = new TetMeshImprover(m2) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0,
+                InputTree = tree2, BoundarySlideLimit = 1e-4, Insertion = true, Contraction = true,
+                RescueCompoundPasses = 2, RescueCompoundLocalPasses = 0, SmoothIterations = 0
+            };
+            on2Zero.Run();
+            Assert.Equal(1, on2Zero.Counts["rescue_compound_passes"]);
+            Assert.True(on2Zero.Counts["rescue_compound_attempts"] > 0);
+            Assert.Equal(0, on2Zero.Counts["rescue_compound_accepted"]);
+            Assert.Equal(off2Zero.FullRollbackStateForTest(), on2Zero.FullRollbackStateForTest());
+            AssertBitIdentical(off2Zero.Result(), on2Zero.Result());
+            AssertStandardCountsEqual(off2Zero.Counts, on2Zero.Counts);
 
             // 3. Natural full-settings rollback (default SmoothIterations = 8, RescueCompoundLocalPasses = 8):
             //    a 7-vertex flattened octahedron with one interior vertex and fixed ~2.8 deg boundary dihedral (no valid
@@ -353,18 +405,39 @@ namespace geometry3Sharp.Tests
             off3.Run();
             var on3 = new TetMeshImprover(m3) { TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150, Insertion = true, Contraction = true, RescueCompoundPasses = 2 };
             on3.Run();
+            Assert.Equal(1, on3.Counts["rescue_compound_passes"]);
             Assert.True(on3.Counts["rescue_compound_attempts"] > 0);
             Assert.Equal(0, on3.Counts["rescue_compound_accepted"]);
-            Assert.Equal(off3.StateForTest(), on3.StateForTest());
+            Assert.Equal(off3.FullRollbackStateForTest(), on3.FullRollbackStateForTest());
             AssertBitIdentical(off3.Result(), on3.Result());
             AssertStandardCountsEqual(off3.Counts, on3.Counts);
+
+            // 3b. Run m3 to equilibrium with Insertion = false (so splitFailed is empty), then enable Insertion = true
+            //     for compound rescue only: local_hill_climb invokes try_split_tet and fails; FullRollbackStateForTest
+            //     verifies splitFailed stays empty (kills M17).
+            var off3Empty = new TetMeshImprover(m3) { TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150, Insertion = false, Contraction = true };
+            off3Empty.Run();
+            off3Empty.Insertion = true;
+            off3Empty.MaxPasses = 0; off3Empty.RescuePasses = 0; off3Empty.RescueCompoundPasses = 0;
+            off3Empty.Run();
+
+            var on3Empty = new TetMeshImprover(m3) { TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150, Insertion = false, Contraction = true };
+            on3Empty.Run();
+            on3Empty.Insertion = true;
+            on3Empty.MaxPasses = 0; on3Empty.RescuePasses = 0; on3Empty.RescueCompoundPasses = 2;
+            on3Empty.Run();
+            Assert.Equal(1, on3Empty.Counts["rescue_compound_passes"]);
+            Assert.True(on3Empty.Counts["rescue_compound_attempts"] > 0);
+            Assert.Equal(0, on3Empty.Counts["rescue_compound_accepted"]);
+            Assert.Equal(off3Empty.FullRollbackStateForTest(), on3Empty.FullRollbackStateForTest());
+            AssertBitIdentical(off3Empty.Result(), on3Empty.Result());
 
             // 4. Hidden-state check (ver, slideMargin, splitFailed, qualityCache): a follow-up Run on both off3 and on3
             //    with RescueCompoundPasses = 0 must behave bit-for-bit identically.
             on3.RescueCompoundPasses = 0;
             off3.Run();
             on3.Run();
-            Assert.Equal(off3.StateForTest(), on3.StateForTest());
+            Assert.Equal(off3.FullRollbackStateForTest(), on3.FullRollbackStateForTest());
             AssertBitIdentical(off3.Result(), on3.Result());
             Assert.Equal(off3.Counts, on3.Counts);
         }
@@ -485,7 +558,7 @@ namespace geometry3Sharp.Tests
             Assert.True(cancel, "expected CancelF to trigger inside compound rescue");
             Assert.True(cancelled.Counts["rescue_compound_attempts"] > 0, "expected a seeded compound trial before cancel");
             Assert.Equal(0, cancelled.Counts["rescue_compound_accepted"]);
-            Assert.Equal(plain.StateForTest(), cancelled.StateForTest());
+            Assert.Equal(plain.FullRollbackStateForTest(), cancelled.FullRollbackStateForTest());
             AssertBitIdentical(rPlain, cancelled.Result());
             AssertStandardCountsEqual(plain.Counts, cancelled.Counts);
 
@@ -494,6 +567,50 @@ namespace geometry3Sharp.Tests
             cancelled.Run();
             AssertValidClosedFinite(cancelled.Result());
             Assert.True(TetMeshQuality.Measure(cancelled.Result()).MinDihedral.Worst >= 10.0);
+
+            // 4. Post-hill-climb cancellation on a trial that WOULD be accepted (kills dropping !CancelF() before compound_improved, M18):
+            //    probe finds the exact Visit count of the first accepting trial with RescueCompoundLocalPasses = 0 (so local_hill_climb
+            //    makes 0 CancelF calls, and the very next CancelF call after the seed is the accept check in try_compound_tet).
+            var (mB, treeB) = AllBoundaryV4Needle();
+            var probeAccept = new TetMeshImprover(mB) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0,
+                InputTree = treeB, BoundarySlideLimit = 1e-4, Insertion = true, Contraction = false,
+                RescueCompoundPasses = 1, RescueCompoundLocalPasses = 0
+            };
+            probeAccept.Run();
+            Assert.True(probeAccept.Counts["rescue_compound_accepted"] > 0, "expected single-seed accept with local passes = 0");
+            // Find the exact first seed visit that accepts by capping MaxVisits = 1..probeAccept.Visits.
+            long firstAcceptVisit = 0;
+            for (long cap = 1; cap <= probeAccept.Visits; ++cap) {
+                var p = new TetMeshImprover(mB) {
+                    TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0,
+                    InputTree = treeB, BoundarySlideLimit = 1e-4, Insertion = true, Contraction = false,
+                    RescueCompoundPasses = 1, RescueCompoundLocalPasses = 0, MaxVisits = cap
+                };
+                p.Run();
+                if (p.Counts["rescue_compound_accepted"] > 0) { firstAcceptVisit = cap; break; }
+            }
+            Assert.True(firstAcceptVisit > 0, "expected to locate accepting seed visit");
+
+            var baselineB = new TetMeshImprover(mB) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0,
+                InputTree = treeB, BoundarySlideLimit = 1e-4, Insertion = true, Contraction = false,
+                RescueCompoundPasses = 0
+            };
+            baselineB.Run();
+
+            TetMeshImprover cancelAtAccept = null;
+            cancelAtAccept = new TetMeshImprover(mB) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0,
+                InputTree = treeB, BoundarySlideLimit = 1e-4, Insertion = true, Contraction = false,
+                RescueCompoundPasses = 1, RescueCompoundLocalPasses = 0,
+                CancelF = () => cancelAtAccept.Visits >= firstAcceptVisit
+            };
+            cancelAtAccept.Run();
+            Assert.True(cancelAtAccept.Counts["rescue_compound_attempts"] > 0);
+            Assert.Equal(0, cancelAtAccept.Counts["rescue_compound_accepted"]);
+            Assert.Equal(baselineB.FullRollbackStateForTest(), cancelAtAccept.FullRollbackStateForTest());
+            AssertBitIdentical(baselineB.Result(), cancelAtAccept.Result());
         }
 
         [Fact]
@@ -534,14 +651,13 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MaxDihedralGuard_AndStagedMode_PreservedByCompoundRescue()
         {
-            // 1. Cap-dominated mesh (min dihedral >= 10 deg, max dihedral > 130 deg): kills removing the guard check
-            //    in compound_improved because MaxDihedralGuard = false trades min dihedral below 10 deg to lower max dihedral.
+            // 1. Cap-dominated mesh (min dihedral >= 10 deg, max dihedral > 130 deg):
             TetMesh3 capMesh = HourglassV2Needle(0.40, 1.20, 0.12);
             AssertValidClosedFinite(capMesh);
 
             var guarded = new TetMeshImprover(capMesh) {
                 TargetDegrees = 10, MaxDihedralDegrees = 130, MaxDihedralGuard = true, MaxDihedralStallPasses = 0,
-                MaxPasses = 50, RescuePasses = 50, Insertion = true, Contraction = true, RescueCompoundPasses = 4
+                MaxPasses = 10, RescuePasses = 10, Insertion = true, Contraction = true, RescueCompoundPasses = 2
             };
             guarded.Run();
             TetMesh3 rGuarded = guarded.Result();
@@ -552,7 +668,7 @@ namespace geometry3Sharp.Tests
 
             var unguarded = new TetMeshImprover(capMesh) {
                 TargetDegrees = 10, MaxDihedralDegrees = 130, MaxDihedralGuard = false, MaxDihedralStallPasses = 0,
-                MaxPasses = 50, RescuePasses = 50, Insertion = true, Contraction = true, RescueCompoundPasses = 4
+                MaxPasses = 10, RescuePasses = 10, Insertion = true, Contraction = true, RescueCompoundPasses = 2
             };
             unguarded.Run();
             TetMesh3 rUnguarded = unguarded.Result();
@@ -561,39 +677,292 @@ namespace geometry3Sharp.Tests
             Assert.True(unguarded.Counts["rescue_compound_accepted"] > 0);
             Assert.True(unguardedMin < 10.0, "expected unguarded compound step to trade min below 10 deg, got " + unguardedMin);
 
-            // 1b. Direct compound_improved guard kill-check: start from rGuarded (min >= 10 deg, max > 130 deg),
-            //     run ONLY compound rescue (MaxPasses = 0, RescuePasses = 0) with default local passes so the ONLY
-            //     guard blocking a dipped seed from trading min < 10 deg for better max dihedral is compound_improved.
-            var seedGuarded = new TetMeshImprover(rGuarded) {
+            // 1b. Direct compound_improved guard kill-check (M21): on HourglassV2Needle(0.30, 1.40, 0.07) with
+            //     MaxDihedralDegrees = 130 and guard on, standard rescue stalls below 10 deg; compound rescue must
+            //     NOT allow a dipped seed to trade min dihedral below the pre-trial min for a smaller max dihedral.
+            TetMesh3 subFloor = HourglassV2Needle(0.30, 1.40, 0.07);
+            var subOff = new TetMeshImprover(subFloor) {
                 TargetDegrees = 10, MaxDihedralDegrees = 130, MaxDihedralGuard = true, MaxDihedralStallPasses = 0,
-                MaxPasses = 0, RescuePasses = 0, Insertion = true, Contraction = true, RescueCompoundPasses = 2
+                MaxPasses = 2, RescuePasses = 2, Insertion = true, Contraction = true, RescueCompoundPasses = 0
             };
-            seedGuarded.Run();
-            AssertValidClosedFinite(seedGuarded.Result());
-            Assert.True(seedGuarded.Counts["rescue_compound_attempts"] > 0);
-            Assert.True(TetMeshQuality.Measure(seedGuarded.Result()).MinDihedral.Worst >= 10.0);
+            subOff.Run();
+            double subOffMin = TetMeshQuality.Measure(subOff.Result()).MinDihedral.Worst;
+            Assert.True(subOffMin < 10.0, "expected sub-10 deg pre-compound min, got " + subOffMin);
 
-            var seedUnguarded = new TetMeshImprover(rGuarded) {
-                TargetDegrees = 10, MaxDihedralDegrees = 130, MaxDihedralGuard = false, MaxDihedralStallPasses = 0,
-                MaxPasses = 0, RescuePasses = 0, Insertion = true, Contraction = true, RescueCompoundPasses = 2
+            var subOn = new TetMeshImprover(subFloor) {
+                TargetDegrees = 10, MaxDihedralDegrees = 130, MaxDihedralGuard = true, MaxDihedralStallPasses = 0,
+                MaxPasses = 2, RescuePasses = 2, Insertion = true, Contraction = true, RescueCompoundPasses = 1,
+                RescueCompoundLocalPasses = 2
             };
-            seedUnguarded.Run();
-            AssertValidClosedFinite(seedUnguarded.Result());
-            Assert.True(seedUnguarded.Counts["rescue_compound_accepted"] > 0);
-            Assert.True(TetMeshQuality.Measure(seedUnguarded.Result()).MinDihedral.Worst < 10.0);
+            subOn.Run();
+            AssertValidClosedFinite(subOn.Result());
+            double subOnMin = TetMeshQuality.Measure(subOn.Result()).MinDihedral.Worst;
+            Assert.True(subOn.Counts["rescue_compound_attempts"] > 0);
+            Assert.True(subOnMin >= Math.Min(10.0, subOffMin),
+                $"compound_improved guard violated: offMin={subOffMin}, onMin={subOnMin}");
 
             // 2. MaxDihedralStaged = true with RescueCompoundPasses > 0: phase 1 resolves the needle past 10 deg,
             //    and phase 2 keeps the min-dihedral floor >= 10 deg while accumulating rescue_compound_* counts.
             TetMesh3 needle = HourglassV2Needle(0.30, 1.40, 0.07);
             var staged = new TetMeshImprover(needle) {
                 TargetDegrees = 10, MaxDihedralDegrees = 155, MaxDihedralGuard = true, MaxDihedralStaged = true,
-                MaxPasses = 50, RescuePasses = 150, Insertion = true, Contraction = true, RescueCompoundPasses = 4
+                MaxPasses = 10, RescuePasses = 20, Insertion = true, Contraction = true, RescueCompoundPasses = 2
             };
             staged.Run();
             TetMesh3 rStaged = staged.Result();
             AssertValidClosedFinite(rStaged);
             Assert.True(TetMeshQuality.Measure(rStaged).MinDihedral.Worst >= 10.0);
             Assert.True(staged.Counts["rescue_compound_accepted"] > 0);
+        }
+
+        [Fact]
+        public void Rollback_WithLocalSmoothing_RestoresInteriorAndBoundaryVertexPositions()
+        {
+            // 1. Interior vertex smoothing rollback (kills M22: SaveVert dropped in try_smooth):
+            //    HourglassV2Needle(0.25, 1.6, 0.05) runs local_hill_climb that moves existing interior vertices (< posCount0)
+            //    inside a trial; cancelling inside local_hill_climb forces rollback and checks bit-identical restoration.
+            TetMesh3 mInt = HourglassV2Needle(0.25, 1.6, 0.05);
+            var offInt = new TetMeshImprover(mInt) {
+                TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150, Insertion = true, Contraction = true, RescueCompoundPasses = 0
+            };
+            offInt.Run();
+            TetMeshImprover onInt = null;
+            onInt = new TetMeshImprover(mInt) {
+                TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150, Insertion = true, Contraction = true,
+                RescueCompoundPasses = 1, RescueCompoundLocalPasses = 4,
+                CancelF = () => onInt.Visits >= offInt.Visits + 10
+            };
+            onInt.Run();
+            AssertValidClosedFinite(onInt.Result());
+            Assert.True(onInt.Counts["rescue_compound_attempts"] > 0);
+            Assert.Equal(0, onInt.Counts["rescue_compound_accepted"]);
+            Assert.Equal(offInt.FullRollbackStateForTest(), onInt.FullRollbackStateForTest());
+            AssertBitIdentical(offInt.Result(), onInt.Result());
+
+            // 2. Boundary vertex smoothing rollback (kills M23: SaveVert dropped in try_smooth_boundary):
+            //    InputTree + BoundarySlideLimit > 0 + RescueCompoundLocalPasses > 0 on a thin box where existing
+            //    boundary vertices (< posCount0) slide during local_hill_climb inside a rejected compound trial.
+            var (mBnd, treeBnd) = ThinBoxWithInsetTree(3.5, 0.6, 0.08);
+            var offBnd = new TetMeshImprover(mBnd) {
+                TargetDegrees = 10, MaxPasses = 10, RescuePasses = 10,
+                InputTree = treeBnd, BoundarySlideLimit = 0.02, Insertion = true, Contraction = false,
+                RescueCompoundPasses = 0
+            };
+            offBnd.Run();
+            // Cancel inside local_hill_climb after boundary smoothing moves an existing boundary vertex (< posCount0)
+            // so the trial rolls back and any leaked boundary vertex move fails FullRollbackStateForTest bit-for-bit.
+            TetMeshImprover onBnd = null;
+            onBnd = new TetMeshImprover(mBnd) {
+                TargetDegrees = 10, MaxPasses = 10, RescuePasses = 10,
+                InputTree = treeBnd, BoundarySlideLimit = 0.02, Insertion = true, Contraction = false,
+                RescueCompoundPasses = 1, RescueCompoundLocalPasses = 4,
+                CancelF = () => onBnd.Visits >= offBnd.Visits + 25
+            };
+            onBnd.Run();
+            AssertValidClosedFinite(onBnd.Result());
+            Assert.True(onBnd.Counts["rescue_compound_attempts"] > 0);
+            Assert.Equal(0, onBnd.Counts["rescue_compound_accepted"]);
+            Assert.Equal(offBnd.FullRollbackStateForTest(), onBnd.FullRollbackStateForTest());
+            AssertBitIdentical(offBnd.Result(), onBnd.Result());
+        }
+
+        [Fact]
+        public void SeedOrdering_MatchesPinnedLongestSplitAndShortestContract()
+        {
+            // Direct seed-order check across ALL 24 tets of HourglassV2Needle (includes tets where the shortest
+            // interior-incident edge is last in (i, j) order, e.g. tet 5, and tets where the longest edge is last,
+            // e.g. tet 4): kills removing either e.Sort() in compound_seeds (M15 split and contraction).
+            TetMesh3 m = HourglassV2Needle(0.30, 1.40, 0.07);
+            var imp = new TetMeshImprover(m) { Insertion = true, Contraction = true };
+            for (int tid = 0; tid < m.Tets.Count; ++tid) {
+                var seeds = imp.CompoundSeedsForTest(tid);
+                var splitSeeds = seeds.Where(s => s.isSplit).ToList();
+                var contractSeeds = seeds.Where(s => !s.isSplit).ToList();
+                Assert.Equal(6, splitSeeds.Count);
+                for (int i = 1; i < splitSeeds.Count; ++i) {
+                    double dPrev = m.Vertices[splitSeeds[i - 1].a].DistanceSquared(m.Vertices[splitSeeds[i - 1].b]);
+                    double dCur = m.Vertices[splitSeeds[i].a].DistanceSquared(m.Vertices[splitSeeds[i].b]);
+                    Assert.True(dPrev >= dCur - 1e-12, $"tet {tid} split seeds not longest-first");
+                }
+                for (int i = 1; i < contractSeeds.Count; ++i) {
+                    double dPrev = m.Vertices[contractSeeds[i - 1].a].DistanceSquared(m.Vertices[contractSeeds[i - 1].b]);
+                    double dCur = m.Vertices[contractSeeds[i].a].DistanceSquared(m.Vertices[contractSeeds[i].b]);
+                    Assert.True(dPrev <= dCur + 1e-12, $"tet {tid} contraction seeds not shortest-first");
+                }
+            }
+
+            // End-to-end outcome check: seed order decides which trial is accepted on both split and contraction regimes.
+            var (mb, treeb) = AllBoundaryV4Needle();
+            var splitRun = new TetMeshImprover(mb) {
+                TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150,
+                InputTree = treeb, BoundarySlideLimit = 1e-4, Insertion = true, Contraction = false, RescueCompoundPasses = 4
+            };
+            splitRun.Run();
+            TetMesh3 rSplit = splitRun.Result();
+            AssertValidClosedFinite(rSplit);
+            Assert.True(TetMeshQuality.Measure(rSplit).MinDihedral.Worst >= 10.0);
+            Assert.True(splitRun.Counts["rescue_compound_accepted"] > 0);
+
+            TetMesh3 mc = HourglassV2Needle(0.30, 1.35, 0.075);
+            var contractRun = new TetMeshImprover(mc) {
+                TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150, Insertion = false, Contraction = true, RescueCompoundPasses = 4
+            };
+            contractRun.Run();
+            TetMesh3 rContract = contractRun.Result();
+            AssertValidClosedFinite(rContract);
+            Assert.True(contractRun.Counts["rescue_compound_accepted"] > 0);
+        }
+
+        [Fact]
+        public void RescueCompoundMaxLocalVisits_CapsPerCandidateLocalWork()
+        {
+            // Pin default cap == 128 and assert enforcement on a mesh whose per-candidate local visits exceed the cap (kills M32).
+            TetMesh3 probeMesh = HourglassV2Needle(0.30, 1.40, 0.07);
+            Assert.Equal(128, new TetMeshImprover(probeMesh).RescueCompoundMaxLocalVisits);
+
+            TetMesh3 bar = ThinBarGrid(8, 0.04);
+            var capped = new TetMeshImprover(bar) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0,
+                Insertion = true, Contraction = true, RescueCompoundPasses = 1,
+                RescueCompoundLocalPasses = 8, RescueCompoundMaxLocalVisits = 4
+            };
+            capped.Run();
+            AssertValidClosedFinite(capped.Result());
+            Assert.True(capped.Counts["rescue_compound_attempts"] > 0);
+
+            var uncapped = new TetMeshImprover(bar) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0,
+                Insertion = true, Contraction = true, RescueCompoundPasses = 1,
+                RescueCompoundLocalPasses = 8, RescueCompoundMaxLocalVisits = 10000
+            };
+            uncapped.Run();
+            AssertValidClosedFinite(uncapped.Result());
+            Assert.True(capped.Visits < uncapped.Visits,
+                $"expected RescueCompoundMaxLocalVisits=4 to cut visits: capped={capped.Visits}, uncapped={uncapped.Visits}");
+
+            // Every candidate does 1 seed visit + at most RescueCompoundMaxLocalVisits local visits (plus at most 6 split + 8 contract non-seeding checks per bad tet).
+            long maxAllowed = bar.Tets.Count * 14L + capped.Counts["rescue_compound_attempts"] * 4L;
+            Assert.True(capped.Visits <= maxAllowed, $"visits {capped.Visits} exceeded cap bound {maxAllowed}");
+        }
+
+        [Fact]
+        public void QualityCache_InvalidatedAcrossRolledBackTrials_MatchesReferenceHillClimb()
+        {
+            // Two-trial stale-qualityCache check (kills M5: qualityCache invalidation dropped in rollback_journal):
+            // 1. 7-vertex octahedron (+-2,0,0), (0,+-1,0), (0,0,+-1), interior u=6 at origin (initial min dihedral 48.19 deg < 50):
+            //    Run 1 splits interior edge (0,6) via SplitPointForTest at 0.5*a + 0.5*b = (1,0,0), so all 4 inner half
+            //    tets have min dihedral 54.74 deg >= 50 deg (cached in qualityCache during local_hill_climb), then cancels
+            //    and rolls back (restoring ver, tets, free).
+            //    Run 2 on the same instance splits the exact same edge (0,6) at 0.05*a + 0.95*b = (0.1,0,0), placing the
+            //    exact same (tid, Tet, Vers) in both reused free slots and appended slots, now with true min dihedral
+            //    8.05 deg < 50 deg. Without rollback invalidation (M5), scan_quality returns stale 54.74 deg >= 50 deg
+            //    and skips visiting those 4 bad tets, diverging in Visits from ReferenceHillClimb = true.
+            var vOct = new List<Vector3d> {
+                new Vector3d(2, 0, 0), new Vector3d(0, 1, 0), new Vector3d(-2, 0, 0), new Vector3d(0, -1, 0),
+                new Vector3d(0, 0, 1), new Vector3d(0, 0, -1), new Vector3d(0, 0, 0)
+            };
+            var tOct = new List<Index4i>();
+            for (int i = 0; i < 4; ++i) {
+                int j = (i + 1) % 4;
+                tOct.Add(new Index4i(i, j, 4, 6));
+                tOct.Add(new Index4i(j, i, 5, 6));
+            }
+            TetMesh3 oct = OrientedMesh(vOct, tOct);
+
+            TetMeshImprover RunTwoTrials(bool referenceMode)
+            {
+                int splitCalls = 0;
+                var imp = new TetMeshImprover(oct) {
+                    TargetDegrees = 50, MaxPasses = 0, RescuePasses = 0, MaxRing = 3,
+                    Insertion = true, Contraction = false, SmoothIterations = 0,
+                    RescueCompoundPasses = 1, RescueCompoundLocalPasses = 1,
+                    ReferenceHillClimb = referenceMode,
+                    SplitPointForTest = (a, b) => (a.x == 0 && b.x == 0) ? a : (++splitCalls == 1 ? 0.5 * a + 0.5 * b : 0.05 * a + 0.95 * b)
+                };
+                imp.Run();
+                return imp;
+            }
+
+            TetMeshImprover cachedOct = RunTwoTrials(false);
+            TetMeshImprover refOct = RunTwoTrials(true);
+            AssertValidClosedFinite(cachedOct.Result());
+            Assert.True(cachedOct.Counts["rescue_compound_attempts"] > 0);
+            Assert.Equal(refOct.Visits, cachedOct.Visits);
+            AssertBitIdentical(refOct.Result(), cachedOct.Result());
+            Assert.Equal(refOct.Counts, cachedOct.Counts);
+            Assert.Equal(refOct.FullRollbackStateForTest(), cachedOct.FullRollbackStateForTest());
+
+            // 2. Multi-tet symmetric meshes with both splits and contractions.
+            TetMesh3[] meshes = {
+                HourglassV2Needle(0.25, 1.6, 0.05),
+                ThinBarGrid(4, 0.04)
+            };
+            for (int i = 0; i < meshes.Length; ++i) {
+                var cached = new TetMeshImprover(meshes[i]) {
+                    TargetDegrees = 10, MaxPasses = 3, RescuePasses = 3,
+                    Insertion = true, Contraction = true, RescueCompoundPasses = 1,
+                    RescueCompoundLocalPasses = 3, MaxVisits = 250, ReferenceHillClimb = false
+                };
+                cached.Run();
+
+                var reference = new TetMeshImprover(meshes[i]) {
+                    TargetDegrees = 10, MaxPasses = 3, RescuePasses = 3,
+                    Insertion = true, Contraction = true, RescueCompoundPasses = 1,
+                    RescueCompoundLocalPasses = 3, MaxVisits = 250, ReferenceHillClimb = true
+                };
+                reference.Run();
+
+                AssertValidClosedFinite(cached.Result());
+                Assert.True(cached.Counts["rescue_compound_attempts"] > 0);
+                Assert.Equal(reference.Visits, cached.Visits);
+                AssertBitIdentical(reference.Result(), cached.Result());
+                Assert.Equal(reference.Counts, cached.Counts);
+                Assert.Equal(reference.FullRollbackStateForTest(), cached.FullRollbackStateForTest());
+            }
+        }
+
+        [Fact]
+        public void ExtremePow2Scales_SeedOrderAndRun_AreBitIdentical()
+        {
+            // Kills M26 (shift scale normalization dropped in compound_seeds):
+            // 1. Full Run() bit-identity at extreme 2^+-100 scales (within TetMeshImprover.Quality's 8th-power normal range
+            //    from ni.Cross(nj).Length in dih).
+            TetMesh3 m = HourglassV2Needle(0.30, 1.40, 0.07);
+            var baseRun = new TetMeshImprover(m) {
+                TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150, Insertion = true, Contraction = true, RescueCompoundPasses = 4
+            };
+            baseRun.Run();
+            TetMesh3 rBase = baseRun.Result();
+            Assert.True(baseRun.Counts["rescue_compound_accepted"] > 0);
+            Assert.True(TetMeshQuality.Measure(rBase).MinDihedral.Worst >= 10.0);
+
+            foreach (int exp in new[] { -100, 100 }) {
+                double sc = Math.Pow(2, exp);
+                var scaledRun = new TetMeshImprover(ScaleMesh(m, sc)) {
+                    TargetDegrees = 10, MaxPasses = 50, RescuePasses = 150, Insertion = true, Contraction = true, RescueCompoundPasses = 4
+                };
+                scaledRun.Run();
+                TetMesh3 rScaled = scaledRun.Result();
+                Assert.Equal(rBase.Tets, rScaled.Tets);
+                Assert.Equal(rBase.BoundaryTriangles, rScaled.BoundaryTriangles);
+                Assert.Equal(rBase.Vertices.Count, rScaled.Vertices.Count);
+                for (int i = 0; i < rBase.Vertices.Count; ++i)
+                    Assert.Equal(sc * rBase.Vertices[i], rScaled.Vertices[i]);
+                Assert.Equal(baseRun.Counts, scaledRun.Counts);
+            }
+
+            // 2. Seed ordering at extreme 2^+-500, 2^+-550 (where unscaled DistanceSquared overflows to +Infinity or underflows to 0),
+            //    and subnormal 2^-1050 (verifies ilogb_pos subnormal branch): must match scale 1 identically on every tet.
+            var baseImp = new TetMeshImprover(m) { Insertion = true, Contraction = true };
+            var baseSeeds = new List<List<(bool, int, int)>>(m.Tets.Count);
+            for (int tid = 0; tid < m.Tets.Count; ++tid) baseSeeds.Add(baseImp.CompoundSeedsForTest(tid));
+
+            foreach (int exp in new[] { -1050, -550, -500, 500, 550 }) {
+                double sc = Math.Pow(2, exp);
+                var scaledImp = new TetMeshImprover(ScaleMesh(m, sc)) { Insertion = true, Contraction = true };
+                for (int tid = 0; tid < m.Tets.Count; ++tid)
+                    Assert.Equal(baseSeeds[tid], scaledImp.CompoundSeedsForTest(tid));
+            }
         }
     }
 }

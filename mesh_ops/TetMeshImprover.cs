@@ -364,12 +364,10 @@ namespace gs
                     for (int i = 0; i < vfacesSnap.Count; ++i) if (vfacesSnap[i].Item1 == x) { oldVf = vfacesSnap[i].Item2; break; }
                     savedVerts[x] = new VertBackup { pos = imp.pos[x], ver = oldVer, vtets = oldVtets, vfaces = oldVf ?? new List<int>(imp.vfaces[x]) };
                 }
-                foreach (var (x, oldVf) in vfacesSnap)
-                    if (x < posCount0 && !savedVerts.ContainsKey(x))
-                        savedVerts[x] = new VertBackup { pos = imp.pos[x], ver = x < imp.ver.Count ? imp.ver[x] : 0, vtets = new List<int>(imp.vtets[x]), vfaces = oldVf };
                 foreach (var (f, oldFace) in faceLog) if (f < bfaceCount0 && !savedBfaces.ContainsKey(f)) savedBfaces[f] = oldFace;
                 foreach (var (id, t, added, fromFree) in splitTetLog) {
                     if (!added) { if (id < tetCount0 && !savedTets.ContainsKey(id)) savedTets[id] = (t, true); freeOps.Add((false, id)); }
+                    // dead free-list slot: its old Index4i is never read while alive[id] == false
                     else if (fromFree) { if (id < tetCount0 && !savedTets.ContainsKey(id)) savedTets[id] = (default(Index4i), false); freeOps.Add((true, id)); }
                 }
                 if (cell0 != 0) gridAppends.AddRange(splitGridLog);
@@ -483,7 +481,7 @@ namespace gs
             }
         }
 
-        bool compound_improved(CompoundJournal j, Index4i seedTet)
+        bool compound_improved(CompoundJournal j)
         {
             var touched = new HashSet<int>();
             foreach (int tid in j.savedTets.Keys) touched.Add(tid);
@@ -492,7 +490,6 @@ namespace gs
                 foreach (int tid in kv.Value.vtets) touched.Add(tid);
                 if (kv.Key < vtets.Count) foreach (int tid in vtets[kv.Key]) touched.Add(tid);
             }
-            for (int i = 0; i < 4; ++i) { int v = seedTet[i]; if (v < vtets.Count) foreach (int tid in vtets[v]) touched.Add(tid); }
             for (int v = j.posCount0; v < pos.Count; ++v) foreach (int tid in vtets[v]) touched.Add(tid);
 
             Vector3d posBefore(int u) { return j.savedVerts.TryGetValue(u, out VertBackup sv) ? sv.pos : pos[u]; }
@@ -525,7 +522,7 @@ namespace gs
             return afterWorst > beforeWorst;
         }
 
-        bool try_compound_tet(int id, ref long attempts)
+        List<(bool isSplit, int a, int b)> compound_seeds(int id)
         {
             Index4i t = tets[id];
             double maxDelta = 0;
@@ -548,6 +545,13 @@ namespace gs
                 e.Sort();
                 foreach (var (_, a, b) in e) { if (!boundaryVertex[a]) seeds.Add((false, a, b)); if (!boundaryVertex[b]) seeds.Add((false, b, a)); }
             }
+            return seeds;
+        }
+
+        bool try_compound_tet(int id, ref long attempts)
+        {
+            Index4i t = tets[id];
+            var seeds = compound_seeds(id);
             if (seeds.Count == 0) return false;
 
             foreach (var (isSplit, a, b) in seeds) {
@@ -567,7 +571,7 @@ namespace gs
                     foreach (int v in journal.savedVerts.Keys) localVerts.Add(v);
                     for (int v = journal.posCount0; v < pos.Count; ++v) localVerts.Add(v);
                     local_hill_climb(localVerts, RescueCompoundLocalPasses);
-                    if (!CancelF() && compound_improved(journal, t)) return true;
+                    if (!CancelF() && compound_improved(journal)) return true;
                     rollback_journal(journal);
                 } finally { compoundJournal = null; ignoreSplitFailed = false; }
             }
@@ -924,14 +928,46 @@ namespace gs
         internal int VertexCount => pos.Count;
         /// <summary> (tests) the alive tets </summary>
         internal List<Index4i> AliveTets() { var r = new List<Index4i>(); for (int id = 0; id < tets.Count; ++id) if (alive[id]) r.Add(tets[id]); return r; }
-        /// <summary> (tests) the improver's internal state, in order: per vertex its tet ids and boundary face ids, the free tet ids </summary>
+        /// <summary> (tests) the improver's internal state, in order: per vertex its tet ids and boundary face ids, the free tet ids, vertex position bits, bfaces, and sorted boundaryFaces </summary>
         internal string StateForTest()
         {
             var sb = new System.Text.StringBuilder();
             for (int v = 0; v < vtets.Count; ++v) { sb.Append(string.Join(",", vtets[v])).Append('|').Append(string.Join(",", vfaces[v])).Append(';'); }
             sb.Append('#').Append(string.Join(",", free)).Append('#').Append(tets.Count).Append('#').Append(pos.Count);
+            sb.Append("#P:");
+            for (int v = 0; v < pos.Count; ++v)
+                sb.Append(BitConverter.DoubleToInt64Bits(pos[v].x)).Append(',').Append(BitConverter.DoubleToInt64Bits(pos[v].y)).Append(',').Append(BitConverter.DoubleToInt64Bits(pos[v].z)).Append(';');
+            sb.Append("#BF:");
+            for (int f = 0; f < bfaces.Count; ++f) sb.Append(bfaces[f].a).Append(',').Append(bfaces[f].b).Append(',').Append(bfaces[f].c).Append(';');
+            var bfs = new List<(int, int, int)>(boundaryFaces);
+            bfs.Sort();
+            sb.Append("#BFS:");
+            foreach (var bf in bfs) sb.Append(bf.Item1).Append(',').Append(bf.Item2).Append(',').Append(bf.Item3).Append(';');
             return sb.ToString();
         }
+        /// <summary> (tests) full rollback state including lazy boundary grid, ver, slideMargin, sorted splitFailed memo, and guardTrips </summary>
+        internal string FullRollbackStateForTest()
+        {
+            var sb = new System.Text.StringBuilder(StateForTest());
+            sb.Append("#C:").Append(BitConverter.DoubleToInt64Bits(cell)).Append("#BIG:").Append(string.Join(",", bigFaces));
+            var gkeys = new List<(long, long, long)>();
+            foreach (var kv in grid) if (kv.Value.Count > 0) gkeys.Add(kv.Key);
+            gkeys.Sort();
+            sb.Append("#G:");
+            foreach (var k in gkeys) sb.Append(k.Item1).Append(',').Append(k.Item2).Append(',').Append(k.Item3).Append(':').Append(string.Join(",", grid[k])).Append(';');
+            sb.Append("#V:").Append(string.Join(",", ver));
+            sb.Append("#M:");
+            for (int i = 0; i < slideMargin.Count; ++i) sb.Append(BitConverter.DoubleToInt64Bits(slideMargin[i])).Append(',');
+            var sf = new List<(int a, int b, int c, int d, long sig)>(splitFailed.Count);
+            foreach (var kv in splitFailed) sf.Add((kv.Key.a, kv.Key.b, kv.Key.c, kv.Key.d, kv.Value));
+            sf.Sort();
+            sb.Append("#SF:");
+            foreach (var e in sf) sb.Append(e.a).Append(',').Append(e.b).Append(',').Append(e.c).Append(',').Append(e.d).Append('=').Append(e.sig).Append(';');
+            sb.Append("#GT:").Append(guardTrips);
+            return sb.ToString();
+        }
+        /// <summary> (tests) ordered compound rescue seed list for tet id </summary>
+        internal List<(bool isSplit, int a, int b)> CompoundSeedsForTest(int id) { return compound_seeds(id); }
         /// <summary> (tests) the neighbours of v </summary>
         internal SortedSet<int> Neighbours(int v) { var r = new SortedSet<int>(); foreach (int id in vtets[v]) { Index4i t = tets[id]; for (int i = 0; i < 4; ++i) if (t[i] != v) r.Add(t[i]); } return r; }
 

@@ -531,3 +531,29 @@ dotnet run -c Release --project benchmarks/TetMeshBenchmark -- boundarycurv 12
 | `h=diag/48, min=0.12` | `cylinder` | 174,664 | 179,880 | 5,978 | 20 | 26.26 | 3.41 | 10.00° | 0.1019 → 0.0376 | 0.1478 → 0.0377 | 2115.4 | 2636.4 | 1.25× |
 
 All 9 rows finish `Success` with `0` `local_alpha_retry` and `min_dih >= 10.00°`. Total `r-e > 2` tets drop `1,225 → 170` (-86%) at `curv=0.15, min=0.25`, `6,768 → 119` (-98.2%) at `curv=0.08, min=0.12`, and `26,763 → 100` (-99.6%) at `h=diag/48, min=0.12`.
+
+## Mode `rescuecompound`: `RescueCompoundPasses` (#2362, 2026-12-08)
+
+`RescueCompoundProbe.cs` benchmarks `MeshTetrahedralization` with `RescueCompoundPasses = 0` vs `4` (`MaxThreads = 1`, warmed up, interleaved median of 3 runs) on procedural controls (`box(a40,f10)`, `sphere(a40,f10)`, `torus(a12,f22)` at `ImprovePasses = 5, RescuePasses = 5`) and optional mesh files at `RelativeAlpha = 40, RelativeOffset = 600, SliverDihedralDegrees = 10` (Thingi10K STLs fetched separately, not committed).
+
+```
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- rescuecompound
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- rescuecompound <38781.stl> <282598.stl> <138102.stl> <763398.stl> <83719.stl> <50656.stl> <100033.stl> <1004825.stl>
+```
+
+| Mesh | Off min dih | On (`4`) min dih | Off tets | On tets | Off ms | On ms | Delta | Bit-identical | Valid | `p/a/k` |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|
+| `box(a40,f10)` | 10.0075° | 10.0075° | 8,013 | 8,013 | 315.3 | 265.7 | -15.7% | yes | yes | `0/0/0` |
+| `sphere(a40,f10)` | 10.0609° | 10.0609° | 6,920 | 6,920 | 173.0 | 203.4 | +17.6% | yes | yes | `0/0/0` |
+| `torus(a12,f22)` | 20.5032° | **22.0307°** | 1,410 | 1,418 | 111.6 | 124.2 | +11.3% | no | yes | `1/1/1` |
+| `38781.stl` | 9.4316° | **10.0014°** | 20,735 | 20,784 | 1715.2 | 1735.8 | +1.2% | no | yes | `3/3/3` |
+| `282598.stl` | 9.5317° | **10.0047°** | 18,563 | 18,561 | 2033.6 | 2119.4 | +4.2% | no | yes | `1/1/1` |
+| `138102.stl` | 10.0111° | 10.0111° | 10,731 | 10,731 | 392.9 | 383.3 | -2.4% | yes | yes | `0/0/0` |
+| `763398.stl` | 10.0062° | 10.0062° | 10,935 | 10,935 | 409.2 | 464.3 | +13.5% | yes | yes | `0/0/0` |
+| `83719.stl` | 10.0016° | 10.0016° | 12,914 | 12,914 | 1267.3 | 1268.6 | +0.1% | yes | yes | `0/0/0` |
+| `50656.stl` | 10.0221° | 10.0221° | 10,523 | 10,523 | 275.1 | 286.8 | +4.3% | yes | yes | `0/0/0` |
+| `100033.stl` | 10.1196° | 10.1196° | 2,181 | 2,181 | 66.1 | 63.0 | -4.8% | yes | yes | `0/0/0` |
+| `1004825.stl` | 10.0053° | 10.0053° | 4,664 | 4,664 | 196.1 | 198.6 | +1.3% | yes | yes | `0/0/0` |
+
+Both stalled Thingi10K meshes (`38781.stl`, `282598.stl`) and procedural `torus(a12,f22)` reach the target floor with valid closed meshes, while all passing/rescued controls execute `0` compound passes/attempts and remain bit-for-bit identical.
+
