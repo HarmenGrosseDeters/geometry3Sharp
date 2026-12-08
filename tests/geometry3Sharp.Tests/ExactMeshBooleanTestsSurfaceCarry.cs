@@ -317,6 +317,49 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0L, onStackCut.TracedSurfaceCarried);
             Assert.Equal(0L, onStackCut.TracedMismatches);
 
+            // 3b. Condition 3/4 mismatch (M3b killer: stack mismatch on a flat non-constraint seam):
+            // 2-triangle flat square flatA sharing interior diagonal e = (0,0,0)-(1,1,0) with opposite half-edge
+            // directions, plus copyOneB consisting of an exact coplanar copy of one triangle of flatA, plus distant
+            // open triangle farTriB (0 interior edges, tiny finite G at flatA). In ExactMeshArrangement,
+            // meets_only_at_shared leaves e out of ConstraintEdges, so at e: s1 - s0 == 2 for flatA, dirA != dirB,
+            // stack[a] == null, stack[bb] != null, same_stack == false. Marking e safe despite the stack mismatch
+            // (M3b) would carry farTriB's winding across e (TracedSurfaceCarried >= 1); valid code carries 0.
+            var flatA = new DMesh3();
+            int fa0 = flatA.AppendVertex(new Vector3d(0, 0, 0));
+            int fa1 = flatA.AppendVertex(new Vector3d(1, 0, 0));
+            int fa2 = flatA.AppendVertex(new Vector3d(1, 1, 0));
+            int fa3 = flatA.AppendVertex(new Vector3d(0, 1, 0));
+            flatA.AppendTriangle(fa0, fa1, fa2);
+            flatA.AppendTriangle(fa0, fa2, fa3);
+            var copyOneB = new DMesh3();
+            int cb0 = copyOneB.AppendVertex(new Vector3d(0, 0, 0));
+            int cb1 = copyOneB.AppendVertex(new Vector3d(1, 1, 0));
+            int cb2 = copyOneB.AppendVertex(new Vector3d(0, 1, 0));
+            copyOneB.AppendTriangle(cb0, cb1, cb2);
+            var onStackMismatch = new ExactMeshBoolean(new[] { new DMesh3(flatA), new DMesh3(copyOneB), new DMesh3(farTriB) }, Ops.Union) {
+                AllowOpenMeshes = true,
+                AntipodalMaxBoundarySegments = 20000,
+                PerPatchOpenWinding = true,
+                TracedOpenWinding = true,
+                TracedAcrossEdges = true,
+                TracedSurfaceCarry = true,
+                VerifyTracedOpenWinding = true
+            };
+            Assert.True(onStackMismatch.Compute(), onStackMismatch.Error);
+            Assert.Equal(0L, onStackMismatch.TracedSurfaceCarried);
+            Assert.Equal(0L, onStackMismatch.TracedMismatches);
+
+            var offStackMismatch = new ExactMeshBoolean(new[] { new DMesh3(flatA), new DMesh3(copyOneB), new DMesh3(farTriB) }, Ops.Union) {
+                AllowOpenMeshes = true,
+                AntipodalMaxBoundarySegments = 20000,
+                PerPatchOpenWinding = true,
+                TracedOpenWinding = true,
+                TracedAcrossEdges = true,
+                TracedSurfaceCarry = false
+            };
+            Assert.True(offStackMismatch.Compute(), offStackMismatch.Error);
+            Assert.Equal("", Invariance.Difference(offStackMismatch.Result, onStackMismatch.Result));
+
             DMesh3 copA = OpenBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1), 5, openTop: true);
 
             DMesh3 copB = OpenBox(new Vector3d(0.3, 0.3, 0), new Vector3d(1.0, 1.3, 0.8), 5, openTop: true);
@@ -346,6 +389,47 @@ namespace geometry3Sharp.Tests
             ExactMeshBoolean offCulled = NewOp(closedA, farOpenB, Ops.Difference, surfaceCarry: false);
             Assert.True(offCulled.Compute(), offCulled.Error);
             Assert.Equal("", Invariance.Difference(offCulled.Result, onCulled.Result));
+
+            // 5. Boundary segment-count guard (SurfaceCarryMaxBoundarySegments): default is 20000 (Class 6 pin),
+            // surface carry runs per open mesh j when segments.Length / 2 <= cap, and is disabled when > cap.
+            DMesh3 capSmall = OpenBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1), 4, openTop: true);
+            DMesh3 capLarge = OpenBox(new Vector3d(0.35, 0.3, 0.25), new Vector3d(1.35, 1.3, 1.25), 7, openTop: false);
+            Assert.Equal(20000, new ExactMeshBoolean(new DMesh3(capSmall), new DMesh3(capLarge), Ops.Union).SurfaceCarryMaxBoundarySegments);
+
+            ExactMeshBoolean capRef = NewOp(capSmall, capLarge, Ops.Union, surfaceCarry: false);
+            Assert.True(capRef.Compute(), capRef.Error);
+            int smallSegs = capRef.OpenBoundarySegments[0], largeSegs = capRef.OpenBoundarySegments[1];
+            Assert.True(smallSegs > 0 && smallSegs < largeSegs, $"expected 0 < smallSegs < largeSegs, got {smallSegs} vs {largeSegs}");
+
+            ExactMeshBoolean bothEnabled = NewOp(capSmall, capLarge, Ops.Union, surfaceCarry: true);
+            bothEnabled.SurfaceCarryMaxBoundarySegments = largeSegs;
+            Assert.True(bothEnabled.Compute(), bothEnabled.Error);
+            Assert.True(bothEnabled.TracedSurfaceCarried > 0, $"expected carries at exact large cap {largeSegs}");
+            Assert.Equal("", Invariance.Difference(capRef.Result, bothEnabled.Result));
+
+            ExactMeshBoolean bothDisabled = NewOp(capSmall, capLarge, Ops.Union, surfaceCarry: true);
+            bothDisabled.SurfaceCarryMaxBoundarySegments = smallSegs - 1;
+            Assert.True(bothDisabled.Compute(), bothDisabled.Error);
+            Assert.Equal(0L, bothDisabled.TracedSurfaceCarried);
+            Assert.Equal(0L, bothDisabled.TracedSurfaceReplayed);
+            Assert.Equal("", Invariance.Difference(capRef.Result, bothDisabled.Result));
+
+            // Mixed per-mesh useSurfaceJ transitions in both orders (true -> false and false -> true)
+            foreach (bool smallFirst in new[] { true, false }) {
+                DMesh3 firstMesh = smallFirst ? capSmall : capLarge;
+                DMesh3 secondMesh = smallFirst ? capLarge : capSmall;
+                ExactMeshBoolean mixed = NewOp(firstMesh, secondMesh, Ops.Union, surfaceCarry: true);
+                mixed.SurfaceCarryMaxBoundarySegments = smallSegs;
+                mixed.VerifyTracedOpenWinding = true;
+                Assert.True(mixed.Compute(), $"mixed smallFirst={smallFirst}: {mixed.Error}");
+                Assert.Equal(0L, mixed.TracedMismatches);
+                Assert.True(mixed.TracedSurfaceCarried > 0 && mixed.TracedSurfaceCarried < bothEnabled.TracedSurfaceCarried,
+                    $"mixed smallFirst={smallFirst}: expected 0 < {mixed.TracedSurfaceCarried} < {bothEnabled.TracedSurfaceCarried}");
+
+                ExactMeshBoolean mixedRef = NewOp(firstMesh, secondMesh, Ops.Union, surfaceCarry: false);
+                Assert.True(mixedRef.Compute(), $"mixedRef smallFirst={smallFirst}: {mixedRef.Error}");
+                Assert.Equal("", Invariance.Difference(mixedRef.Result, mixed.Result));
+            }
         }
 
         [Fact]

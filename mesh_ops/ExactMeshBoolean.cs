@@ -729,6 +729,12 @@ namespace g3
         /// far points/re-seeds and bit-identical output; off: carried_crossings on every step, for A/B tests)
         /// </summary>
         internal bool TracedSurfaceCarry = true;
+        /// <summary>
+        /// #2409 lever 1: surface carry is disabled for an open mesh whose boundary segment count exceeds this cap
+        /// (defaults to 20000, matching AntipodalMaxBoundarySegments, so raising AntipodalMaxBoundarySegments cannot
+        /// push surface carry past the ns &lt;= 20000 regime where the non-hypot summation bound stays well below 1e-6)
+        /// </summary>
+        internal int SurfaceCarryMaxBoundarySegments = 20000;
         /// <summary> T5: a cluster is closed once it holds this many pieces (the unit of parallel work) </summary>
         internal int TraceClusterPieces = 1 << 10;
         /// <summary> T5: a step across an edge only into a block of at most this many pieces (larger ones: their own reference) </summary>
@@ -3605,23 +3611,6 @@ namespace g3
             return e;
         }
 
-        /// <summary>
-        /// L2 (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 3). For an open mesh M on the Antipodal path and a far
-        /// point R outside the box of all meshes, the generalized winding number just in front of a piece is
-        /// w = chi_R + Omega_R / (4 pi): chi_R the signed crossings of the segment from the point (displaced to the
-        /// piece's front side) to R, Omega_R the boundary sum with x1 the direction away from R (antipodal_value). For two
-        /// pieces p, q, the closed polygon p -> q -> R -> p crosses M as often (signed) as M's boundary pierces the triangle
-        /// (p, q, R) (the linking number of the polygon with the boundary), so
-        ///     chi_R(q) = chi_R(p) - I(p -> q) + N(p, q, R)
-        /// with I the signed crossings of the short segment and N the signed pierces, both exact. Within each input
-        /// triangle (its pieces are consecutive in the output and adjacent across their edges), the first piece is
-        /// evaluated with its own ray (antipodal_front_winding) and the others, in breadth-first order across their
-        /// edges, with the far point of the piece they are reached from: each value is that of an Antipodal evaluation
-        /// with that ray, with the same error bound and snap. A degenerate test (a segment through an edge or vertex, a
-        /// boundary segment touching the triangle) or a ray without a value within the bound falls back to the piece's
-        /// own evaluation, which then carries its ray on. Pieces decided per patch (L1) are traced through but not
-        /// evaluated. Deterministic: the input triangles are independent, each traced serially in a fixed order.
-        /// </summary>
         struct AdjEdge
         {
             public int Piece;
@@ -3639,6 +3628,23 @@ namespace g3
             public bool Safe;
         }
 
+        /// <summary>
+        /// L2 (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 3). For an open mesh M on the Antipodal path and a far
+        /// point R outside the box of all meshes, the generalized winding number just in front of a piece is
+        /// w = chi_R + Omega_R / (4 pi): chi_R the signed crossings of the segment from the point (displaced to the
+        /// piece's front side) to R, Omega_R the boundary sum with x1 the direction away from R (antipodal_value). For two
+        /// pieces p, q, the closed polygon p -> q -> R -> p crosses M as often (signed) as M's boundary pierces the triangle
+        /// (p, q, R) (the linking number of the polygon with the boundary), so
+        ///     chi_R(q) = chi_R(p) - I(p -> q) + N(p, q, R)
+        /// with I the signed crossings of the short segment and N the signed pierces, both exact. Within each input
+        /// triangle (its pieces are consecutive in the output and adjacent across their edges), the first piece is
+        /// evaluated with its own ray (antipodal_front_winding) and the others, in breadth-first order across their
+        /// edges, with the far point of the piece they are reached from: each value is that of an Antipodal evaluation
+        /// with that ray, with the same error bound and snap. A degenerate test (a segment through an edge or vertex, a
+        /// boundary segment touching the triangle) or a ray without a value within the bound falls back to the piece's
+        /// own evaluation, which then carries its ray on. Pieces decided per patch (L1) are traced through but not
+        /// evaluated. Deterministic: the input triangles are independent, each traced serially in a fixed order.
+        /// </summary>
         [MethodImpl(JitHints.Optimize)]
         Traced trace_open_winding(List<int> openMeshes, List<int>[] stack, bool[] representative, PatchOpen po)
         {
@@ -3787,8 +3793,9 @@ namespace g3
                         continue;
                     int m = openMeshes[j];
                     Vector3d[] segments = antipodalSegments[m];
+                    bool useSurfaceJ = useSurface && segments.Length / 2 <= SurfaceCarryMaxBoundarySegments;
                     Array.Clear(seen, 0, len);
-                    if (useSurface)
+                    if (useSurfaceJ)
                         for (int idx = 0; idx < len; ++idx)
                             pieceGrad[idx] = -1;
                     // (the triangles of m that the segments between an input triangle's centroids can cross: those whose
@@ -3818,7 +3825,7 @@ namespace g3
                     };
                     // (T5: the boundary's terms split at the box of the cluster's pieces, when first needed)
                     ClusterBound cbj = null;
-                    Func<ClusterBound> clusterBound = () => ensure_cluster_bound(ref cbj, pcs, boxes, edgeDists, hasBox, loc, bb[j]);
+                    Func<ClusterBound> clusterBound = () => ensure_cluster_bound(ref cbj, pcs, boxes, useSurfaceJ ? edgeDists : null, hasBox, loc, bb[j]);
                     for (int x = 0; x < len; ++x) {
                         int r = pcs[x];
                         if (seen[loc[r]])
@@ -3826,7 +3833,7 @@ namespace g3
                         // a reference: its own ray
                         seen[loc[r]] = true;
                         direct_reference(r, m, j, stack, segments, center(r), representative, po, tr, chi, far, thr, rem, loc, ref direct);
-                        if (useSurface) {
+                        if (useSurfaceJ) {
                             hasChi[loc[r]] = true;
                             stepParent[loc[r]] = -1;
                         }
@@ -3882,7 +3889,7 @@ namespace g3
                                 // Biot-Savart bound along that path we carry thr without running carried_crossings, and
                                 // defer chi to be materialized from the nearest materialized ancestor only if a later
                                 // step needs it)
-                                if (useSurface && isSafe && far[loc[p]] >= 0 && rem[loc[p]] > 0) {
+                                if (useSurfaceJ && isSafe && far[loc[p]] >= 0 && rem[loc[p]] > 0) {
                                     double sStep = surface_step_bound(p, kp, q, kq, pcs, boxes, edgeDists, hasBox, pieceGrad, loc, bb[j], ref cbj);
                                     if (rem[loc[p]] - sStep > 0) {
                                         far[loc[q]] = far[loc[p]];
@@ -3906,7 +3913,7 @@ namespace g3
                                 }
                                 int cur = p;
                                 int replayCount = 0;
-                                if (useSurface && hasChi[loc[p]] == false) {
+                                if (useSurfaceJ && hasChi[loc[p]] == false) {
                                     replayChain.Clear();
                                     while (hasChi[loc[cur]] == false) {
                                         replayChain.Add(cur);
@@ -3943,7 +3950,7 @@ namespace g3
                                             break;
                                         }
                                     }
-                                    if (useSurface) {
+                                    if (useSurfaceJ) {
                                         hasChi[loc[sq]] = true;
                                         stepParent[loc[sq]] = -1;
                                     }
