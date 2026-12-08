@@ -2,6 +2,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -300,24 +301,51 @@ namespace g3
         /// Flips the edge of half-edge e: triangles (a, b, c) and (b, a, d), e = a -> b, become (c, a, d) and (d, b, c). n1 and n2
         /// are the half-edges a -> d and d -> b, the former outer edges of the second triangle (opposite c).
         /// </summary>
+        [MethodImpl(JitHints.Optimize)]
         void Flip(int e, out int n1, out int n2)
         {
-            int t = e / 3, f = H[e], t2 = f / 3;
-            int a = V[e], b = V[Next(e)], c = V[Next(Next(e))], d = V[Next(Next(f))];
-            int hbc = H[Next(e)], hca = H[Next(Next(e))], had = H[Next(f)], hdb = H[Next(Next(f))];
-            int sbc = Seg[Next(e)], sca = Seg[Next(Next(e))], sad = Seg[Next(f)], sdb = Seg[Next(Next(f))];
-            SetTriangle(t, c, a, d);
-            SetTriangle(t2, d, b, c);
-            Join(3 * t, hca, sca);          // c-a
-            Join(3 * t + 1, had, sad);      // a-d
-            Join(3 * t + 2, 3 * t2 + 2, -1);// d-c with c-d
-            Join(3 * t2, hdb, sdb);         // d-b
-            Join(3 * t2 + 1, hbc, sbc);     // b-c
+            var V = this.V; var H = this.H; var Seg = this.Seg; var leaving = this.leaving;
+            Debug.Assert(e >= 0);
+            int t = (int)((uint)e / 3u), tb = 3 * t, r = e - tb;
+            int e1 = r == 2 ? tb : e + 1;
+            int e2 = r == 0 ? tb + 2 : e - 1;
+            int f = H[e];
+            Debug.Assert(f >= 0);
+            int t2 = (int)((uint)f / 3u), tb2 = 3 * t2, r2 = f - tb2;
+            int f1 = r2 == 2 ? tb2 : f + 1;
+            int f2 = r2 == 0 ? tb2 + 2 : f - 1;
+
+            int a = V[e], b = V[e1], c = V[e2], d = V[f2];
+            int hbc = H[e1], hca = H[e2], had = H[f1], hdb = H[f2];
+            int sbc = Seg[e1], sca = Seg[e2], sad = Seg[f1], sdb = Seg[f2];
+
+            V[tb] = c; V[tb + 1] = a; V[tb + 2] = d;
+            V[tb2] = d; V[tb2 + 1] = b; V[tb2 + 2] = c;
+
+            // Join(tb, hca, sca);        // c-a
+            H[tb] = hca; H[hca] = tb; Seg[tb] = sca; Seg[hca] = sca;
+            // Join(tb + 1, had, sad);    // a-d
+            H[tb + 1] = had; H[had] = tb + 1; Seg[tb + 1] = sad; Seg[had] = sad;
+            // Join(tb + 2, tb2 + 2, -1); // d-c with c-d
+            H[tb + 2] = tb2 + 2; H[tb2 + 2] = tb + 2; Seg[tb + 2] = -1; Seg[tb2 + 2] = -1;
+            // Join(tb2, hdb, sdb);       // d-b
+            H[tb2] = hdb; H[hdb] = tb2; Seg[tb2] = sdb; Seg[hdb] = sdb;
+            // Join(tb2 + 1, hbc, sbc);   // b-c
+            H[tb2 + 1] = hbc; H[hbc] = tb2 + 1; Seg[tb2 + 1] = sbc; Seg[hbc] = sbc;
+
+            // Exact final leaving[] writes of Touch(t); Touch(t2) (a, b, c, d are 4 distinct quad vertices;
+            // Touch(t2) overwrites leaving[c] -> tb2 + 2 and leaving[d] -> tb2).
             // the flipped edge is unconstrained, so the tags of the two triangles stay as they were; while a split has lifted a
             // constraint, a flip may cross the boundary and leave a wrong tag, which the refiner's Collect assigns anew
-            Touch(t); Touch(t2);
-            if (Dirty != null) { Dirty.Add(t); Dirty.Add(t2); }
-            n1 = 3 * t + 1; n2 = 3 * t2;
+            int inf = Infinite;
+            if (a != inf) leaving[a] = tb + 1;
+            if (b != inf) leaving[b] = tb2 + 1;
+            if (c != inf) leaving[c] = tb2 + 2;
+            if (d != inf) leaving[d] = tb2;
+
+            var dirty = Dirty;
+            if (dirty != null) { dirty.Add(t); dirty.Add(t2); }
+            n1 = tb + 1; n2 = tb2;
         }
 
         // ---------------------------------------------------------------- edges and segments
