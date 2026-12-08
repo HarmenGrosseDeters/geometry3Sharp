@@ -307,6 +307,7 @@ def summary_rounding(rs):
                   f"result: {r.get('not_clean', '') or '-'}; exact resolve: {r.get('exact_reason', '')[:200] or '-'}")
 
 SLOW_MS = 20000
+TOP_DOTTED = ("solidify_check", "solidify_finish")     # (the wrap.* phases are top-level by the rule of phases())
 SLOW_LIST = 25
 
 def head(reason):
@@ -314,12 +315,12 @@ def head(reason):
     return (re.split(r"[;:]", reason, maxsplit=1)[0].strip() or "(empty)") if reason else "(empty)"
 
 def phases(r):
-    """the top-level phases of a row (ms_<phase>, without the sub-phases of exact, solidify and wrap), and the time no phase covers"""
-    sub = ("ms_exact_", "ms_solidify_", "ms_wrap_")
-    top = {k[3:]: v for k, v in r.items() if k.startswith("ms_") and not k.startswith(sub) and isinstance(v, (int, float))}
-    for k in ("ms_solidify_check", "ms_solidify_finish"):          # (top-level phases with a dotted name)
-        if isinstance(r.get(k), (int, float)):
-            top[k[3:]] = r[k]
+    """the top-level phases of a row (ms_<phase>) and the time no phase covers. MeshRobustRepair's end_phase restarts one timer, so
+    every name it records is top-level, the dotted ones too (solidify.check, solidify.finish, wrap.fill, wrap.features,
+    wrap.simplify, wrap.target, wrap.quality); the sub-phases are the exact path's (exact.*, timed apart inside exact) and the
+    solidify's own (solidify.<name> from MeshWindingNumberSolidify, inside solidify)"""
+    top = {k[3:]: v for k, v in r.items() if k.startswith("ms_") and isinstance(v, (int, float))
+           and (k[3:] in TOP_DOTTED or not k.startswith(("ms_exact_", "ms_solidify_")))}
     if isinstance(r.get("total_ms"), (int, float)):
         top["other"] = max(0, r["total_ms"] - sum(top.values()))
     return top

@@ -375,7 +375,16 @@ class RoundingComparison(unittest.TestCase):
 
     def test_the_time_no_phase_covers(self):
         ph = ct.phases({"total_ms": 100, "ms_repair": 10, "ms_exact": 30, "ms_exact_resolve": 20, "ms_wrap": 5, "ms_wrap_fill": 4, "ms_solidify_finish": 7})
-        self.assertEqual(ph, {"repair": 10, "exact": 30, "wrap": 5, "solidify_finish": 7, "other": 48})
+        self.assertEqual(ph, {"repair": 10, "exact": 30, "wrap": 5, "wrap_fill": 4, "solidify_finish": 7, "other": 44})
+
+    def test_the_wrap_phases_are_top_level_and_the_solidify_own_are_not(self):
+        # (a row of the #2427 re-run, 101952 off: end_phase restarts one timer, so wrap.simplify follows wrap and is not inside it; the
+        # solidify's own phases are inside solidify)
+        row = {"total_ms": 31888, "ms_exact": 491, "ms_exact_resolve": 250, "ms_solidify": 2083, "ms_solidify_contour": 2040,
+               "ms_solidify_contour_octree": 793, "ms_solidify_check": 120, "ms_wrap": 17048, "ms_wrap_simplify": 11807, "ms_wrap_quality": 200}
+        ph = ct.phases(row)
+        self.assertEqual(set(ph), {"exact", "solidify", "solidify_check", "wrap", "wrap_simplify", "wrap_quality", "other"})
+        self.assertEqual(ph["other"], 31888 - (491 + 2083 + 120 + 17048 + 11807 + 200))
         self.assertEqual(ct.head("scale disparity: x; y"), "scale disparity")
         self.assertEqual(ct.head(""), "(empty)")
 
