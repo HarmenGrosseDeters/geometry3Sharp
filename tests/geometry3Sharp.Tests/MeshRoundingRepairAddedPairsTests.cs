@@ -182,9 +182,29 @@ namespace geometry3Sharp.Tests
         {
             var r = new MeshRoundingRepair(new DMesh3());
             int every;
-            int counted = r.AddedPairIntersectionsForTests(tris, T.ToArray(), out every);
+            bool ok;
+            int counted = r.AddedPairIntersectionsForTests(tris, T.ToArray(), out every, out ok);
             Assert.True(every > 0, "the case has no intersecting pair");
+            Assert.True(ok);
             Assert.Equal(every, counted);
+        }
+
+        // the folded star: 80 wedges in z = 0 and 10 fins over them that cross them in azimuth
+        static void FoldedStar(List<Index3i> tris, List<Triangle3d> T, ref int next)
+        {
+            Fan(tris, T, ref next, 80, k => Ring(4.5 * k), k => Ring(4.5 * (k + 1)));
+            Fan(tris, T, ref next, 10, k => Ring(36 * k + 1, 0.3), k => Ring(36 * k + 30, -0.3));
+        }
+
+        // 5 triangles that do not touch the hub and pierce the wedges
+        static void Piercing(List<Index3i> tris, List<Triangle3d> T, ref int next)
+        {
+            for (int k = 0; k < 5; ++k) {
+                Vector3d c = Ring(72 * k + 10) * 0.5;
+                tris.Add(new Index3i(next, next + 1, next + 2));
+                T.Add(new Triangle3d(c + new Vector3d(0, 0, -0.2), c + new Vector3d(0.05, 0, 0.2), c + new Vector3d(0, 0.05, 0.2)));
+                next += 3;
+            }
         }
 
         // a folded star: 80 wedges, and 10 more over them tilted out of the plane, crossing the wedges below in azimuth: the
@@ -195,9 +215,87 @@ namespace geometry3Sharp.Tests
             var tris = new List<Index3i>();
             var T = new List<Triangle3d>();
             int next = 1;
-            Fan(tris, T, ref next, 80, k => Ring(4.5 * k), k => Ring(4.5 * (k + 1)));
-            Fan(tris, T, ref next, 10, k => Ring(36 * k + 1, 0.3), k => Ring(36 * k + 30, -0.3));
+            FoldedStar(tris, T, ref next);
             AssertCountedAsEveryPair(tris, T);
+        }
+
+        // the star not first in the added order: 5 piercing triangles, then the folded star. The star's triangles have local
+        // indices that are not their added indices; the candidates are read in added indices, and a triangle outside the star
+        // tests every star triangle (review of #2394, mutants A and I)
+        [Fact]
+        public void PiercingTrianglesBeforeAFoldedStar_CountsEveryIntersectingPair()
+        {
+            var tris = new List<Index3i>();
+            var T = new List<Triangle3d>();
+            int next = 1;
+            Piercing(tris, T, ref next);
+            FoldedStar(tris, T, ref next);
+            AssertCountedAsEveryPair(tris, T);
+        }
+
+        // a degenerate added triangle at the hub (a segment from the hub in the plane of the wedges, inside one, and one below them) is
+        // not a triangle of the star: its pairs are not tested, as in the loop without the filter (review of #2394, mutant H)
+        [Fact]
+        public void DegenerateTriangleAtTheHub_IsNotInTheStar()
+        {
+            var tris = new List<Index3i>();
+            var T = new List<Triangle3d>();
+            int next = 1;
+            FoldedStar(tris, T, ref next);
+            tris.Add(new Index3i(0, next, next + 1));
+            T.Add(new Triangle3d(Vector3d.Zero, new Vector3d(0.3, 0.2, 0), new Vector3d(0.6, 0.4, 0)));
+            next += 2;
+            tris.Add(new Index3i(0, next, next + 1));
+            T.Add(new Triangle3d(Vector3d.Zero, new Vector3d(0.2, 0.3, -0.1), new Vector3d(0.4, 0.6, -0.2)));
+            next += 2;
+            for (int q = T.Count - 2; q < T.Count; ++q) {
+                Triangle3d d = T[q];
+                Assert.True(ExactTriangleIntersection.IsDegenerate(ref d));
+            }
+            AssertCountedAsEveryPair(tris, T);
+        }
+
+        // the early exit in the candidate loop: a limit one below the count stops it, the count itself does not (the folded star's
+        // intersecting pairs are all pairs of the star; review of #2394, mutant L)
+        [Fact]
+        public void FoldedStar_TheLimitOfTheCandidateLoop()
+        {
+            var tris = new List<Index3i>();
+            var T = new List<Triangle3d>();
+            int next = 1;
+            FoldedStar(tris, T, ref next);
+            var r = new MeshRoundingRepair(new DMesh3());
+            int every;
+            bool ok;
+            r.AddedPairIntersectionsForTests(tris, T.ToArray(), out every, out ok);
+            Assert.True(ok);
+            Assert.True(every > 1);
+            r.AddedPairIntersectionsForTests(tris, T.ToArray(), out every, out ok, every - 1);
+            Assert.False(ok);
+            int counted = r.AddedPairIntersectionsForTests(tris, T.ToArray(), out every, out ok, every);
+            Assert.True(ok);
+            Assert.Equal(every, counted);
+        }
+
+        // one instance, Apply again: the counters of the added pairs start at 0 (a fan of 70 float-exact wedges, clean: Apply
+        // makes no edit; review of #2394, mutants D and E)
+        [Fact]
+        public void ApplyAgain_StartsTheCountersOfTheAddedPairsAtZero()
+        {
+            var m = new DMesh3();
+            int hub = m.AppendVertex(Vector3d.Zero);
+            Func<double, Vector3d> at = (deg) => new Vector3d((float)Math.Cos(deg * Math.PI / 180), (float)Math.Sin(deg * Math.PI / 180), 0);
+            var rim = new int[71];
+            for (int k = 0; k <= 70; ++k) rim[k] = m.AppendVertex(at(4.5 * k));
+            for (int k = 0; k < 70; ++k) m.AppendTriangle(hub, rim[k], rim[k + 1]);
+            var r = new MeshRoundingRepair(m);
+            r.StarSkippedAddedPairs = 5;
+            r.ExactPairTests = 5;
+            r.ExactPairTestsAdded = 5;
+            r.Apply();
+            Assert.Equal(0, r.StarSkippedAddedPairs);
+            Assert.Equal(0, r.ExactPairTests);
+            Assert.Equal(0, r.ExactPairTestsAdded);
         }
 
         // a clean star of 80 wedges and 5 triangles that do not touch the hub but pierce the wedges: those pairs are not pairs of
@@ -209,12 +307,7 @@ namespace geometry3Sharp.Tests
             var T = new List<Triangle3d>();
             int next = 1;
             Fan(tris, T, ref next, 80, k => Ring(4.5 * k), k => Ring(4.5 * (k + 1)));
-            for (int k = 0; k < 5; ++k) {
-                Vector3d c = Ring(72 * k + 10) * 0.5;
-                tris.Add(new Index3i(next, next + 1, next + 2));
-                T.Add(new Triangle3d(c + new Vector3d(0, 0, -0.2), c + new Vector3d(0.05, 0, 0.2), c + new Vector3d(0, 0.05, 0.2)));
-                next += 3;
-            }
+            Piercing(tris, T, ref next);
             AssertCountedAsEveryPair(tris, T);
         }
 

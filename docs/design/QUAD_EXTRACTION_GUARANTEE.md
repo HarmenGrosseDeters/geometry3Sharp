@@ -1,6 +1,6 @@
 # Quad extraction with a closure guarantee: design note (R2 of #2338, 2026-12-07)
 
-Status: design only, no code. The owner decides after this note (owner decision 2026-12-07 on #2338). Scope: the face extraction of
+Status: option A (narrowed) implemented as a fallback, section 8 (owner decision 2026-12-07); the design below is unchanged. Scope: the face extraction of
 `QuadRemesher` (stage 2, `Extract`, `BuildFaces` and its repairs), issues #2338 and #2339.
 
 ## 1. The problem
@@ -141,6 +141,43 @@ rate drops, or if pure quads become the main product.
 How others solve it: field-aligned extraction (Jakob et al. 2015) is heuristic with clean-up; guaranteed extraction comes from
 integer-grid maps (QEx 2013, Ebke et al. 2016). Option A borrows the closure argument of rotation systems (Mohar and Thomassen) and
 keeps the field-aligned pipeline.
+
+## 8. Implemented: the fallback (owner decision 2026-12-07)
+
+The owner approved option A narrowed by the checker of #2361: A2 and A3 first, then A4, and A1 only locally, never as a global rule at linking.
+
+**Where it runs.** `QuadHoleFill` (`mesh_ops/QuadHoleFill.cs`) runs only at the backstop of the closed guard: where the extraction, its crossing and surface repairs and the refined retry all failed. It works on the open polygon result, not on the graph. A dropped face's loop is exactly a hole of the result, so this is the same split as A2 in the graph. It covers the `PreserveCreases` path too (171 of the 286 refusals on the inputs before #2326), and a result that closes without it is never touched (bit for bit, by construction).
+
+**The steps.**
+- **A2:** every hole (a loop of boundary edges, opposite in direction so the fill is oriented like its neighbours) is split into faces of at most `MaxFaceSides` sides. The chord is the most balanced diagonal of the loop projected on the plane of its Newell normal (taken relative to a vertex of the loop). The diagonal test is exact on the projected coordinates (`ExactPredicates.Orient2d`: the adaptive predicate inside its range `Expansion.InRange`, the double one outside); the projection itself is rounded. A loop that is not simple in that plane (a hole bent over an edge) takes the shortest chord whose two parts face the surface. Holes that touch at a vertex are cut apart where the walk comes back to a vertex of its loop.
+- **A3:** a hole whose pieces would face away from the input surface (a folded face) is merged with the original face across one of its edges, at most `MaxMerges` (4) times, and split again.
+- **A4:** a face that `DPolyMesh.ToDMesh3` skips, or that it cuts along an edge of the mesh, is split by a chord that is no edge.
+- **Caps:** a hole above `MaxHoleSides` times `MaxFaceSides` (48 sides) is a region the extraction lost, not a dropped face, and is refused; that also bounds the split's O(n^3) work per chord. Above 64 holes or 64 A4 splits the result is refused as well (the work budget, below). The fallback does not run after a successful `PureQuads` repair (its faces are no quads).
+- **A1:** not built. The checker showed that I1 breaks on about 8.6 % of the clusters of good and refused runs alike. The fallback's checks are the local guard instead.
+
+**The checks.** The result is used only if all of these hold; otherwise the refusal stays, with its reason:
+- closed as polygons and as triangles;
+- manifold, with at most `MaxFaceSides` sides;
+- the input's Euler characteristic;
+- every new face faces the input surface nearest to its centroid;
+- every vertex of the open result still used;
+- area at most `MaxAreaRatio` (1.1) of the input's;
+- coverage at least `MinOpenCoverage`.
+
+The last three exclude a gross double cover, such as a pillow of two faces over one region. They do not exclude a local overlap of up to about 10 % of the area: the checks are combinatorial plus the area bound, and a new face is judged by the input normal at its centroid, not tested for overlap with its neighbours.
+
+**Termination and work.** A result with more than `MaxHoles` (64) holes is refused before the first round. Every A2/A3 round fills a hole or merges it with one original face (at most 4 merges; a merge can cut a hole that passes a vertex twice into at most `MaxFaceSides` + 2 holes), so there are at most H + 4 (`MaxFaceSides` + 3) rounds for H holes. Every A4 round splits a face into faces of fewer sides, at most `MaxBlockedSplits` (64) rounds. Each round costs O(F) for F faces, and a split of a loop of n <= 48 vertices makes at most n - 3 chords, each found in O(n^3): the work is linear in F. On the sweep the fills that close used at most 5 holes and no A4 split.
+
+**Results (`QuadHoleFillSweepTests`, Nightly, and the checker's baseline).**
+- **The sweep of #2353:** 1360 runs; 1068 close without the fallback and are unchanged. The fallback closes 77 of the 292 refused runs (on the inputs before #2326, which changed the boolean output and with it the tie-flip inputs: 90 of 286), every one with the input's Euler characteristic and area of at most 1.1 of the input's. On the runs it closes, I2 and I4 on the result are 0, and so is I3 on the faces it made. The checker judges I3 independently of the fallback: a face's fan normal against the sum of the input normals near its vertices, each taken a quarter of the way to the centroid.
+- **The reduced plate of #2338:** 4 of the 7 refused seeds close (0, 3, 4, 7; seeds 1, 2 and 5 stay refused). The #2339 wedge seeds 3 and 8 close too.
+- **The M3 cases of #2353:** the refined profile and the refined `torus 4 1` close by A4.
+- **The 215 runs still refused** (the breakdown was measured on the 194 refusals of the code before the hole cap and the relative Newell normals, on the inputs before #2326):
+  - 102 have a hole that no chord splits. These are large holes, 7 to 177 vertices with a median of about 25: regions the extraction lost, not single dropped faces.
+  - 46 have a hole that still faces away after 4 merges (M2).
+  - 25 keep a vertex of two fans.
+  - 12 would drop vertices, 5 would change the Euler characteristic, 3 have a face that cannot be split, and 1 is below the coverage bound.
+- **Cost:** about 280 library lines. The fallback runs only on refused runs; the longest run of the sweep with it took 5 s under load.
 
 ## Sources
 

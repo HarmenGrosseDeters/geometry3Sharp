@@ -3537,7 +3537,11 @@ namespace gs
                     for (int i = 1; i < face.Count - 1; ++i) {
                         int v1 = get_dst_vert(dst, vmap, face[i], origin, scale);
                         int v2 = get_dst_vert(dst, vmap, face[i + 1], origin, scale);
-                        dst.AppendTriangle(v0, v1, v2);
+                        // Two clipped faces that share >= 3 vertices can fan-triangulate across the same chord,
+                        // hitting DMesh3.NonManifoldID; keep every triangle in the closed 2-cycle by falling back
+                        // to fresh vertices (ExactMeshBoolean welds by exact position, #2355).
+                        if (dst.AppendTriangle(v0, v1, v2) < 0)
+                            append_raw_triangle(dst, dst.GetVertex(v0), dst.GetVertex(v1), dst.GetVertex(v2));
                     }
                 }
                 Vector3d vSum = Vector3d.Zero;

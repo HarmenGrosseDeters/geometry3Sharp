@@ -547,6 +547,7 @@ namespace geometry3Sharp.Tests
             // canonical partition (TERRAIN_1C_PLAN.md, section 9) makes no such fan here; flips, where a realization
             // needs them, need the lowering of a repair (2 sMax (r + e_xy) above S̃)
             var d = WavyHambach(130);
+            d.Tolerance = 0.25;     // (keeps the 48-gon at 130 m UTM and 2-realization MaxExcess lowering while ~4.5x cheaper than Tolerance 0.05, #1928)
             Assert.True(d.Compute(), d.Status + " " + d.Message);
             AssertO1(d);
             AssertSurface(d);

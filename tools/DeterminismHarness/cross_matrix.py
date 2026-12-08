@@ -2,7 +2,8 @@
 # Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 """The cross-runtime matrix of docs/research/DETERMINISM_CROSS_RUNTIME_2026-11.md from the traces of a determinism
 workflow run: for every group of cases and every pair of configurations, how many cases have the same hash, and the
-names of those that do not. With --require, the exit status is 1 when a case of a named group differs, is missing or failed in any pair
+names of those that do not (`--skip-configs a,b` as the last argument pair leaves the gate pairs of configurations named a..., b...
+out: legs the workflow does not run by design). With --require, the exit status is 1 when a case of a named group differs, is missing or failed in any pair
 of GATE_PAIRS (the comparisons of the determinism workflow's default legs: every pair must have both trace directories), when the
 group does not have exactly its expected number of cases (EXPECTED_CASES) in a pair, or when the group has no case; an empty list is
 refused (status 2). Those groups are claims (the stage 1 and 2 cases of the determinism proof), the rest is measurement."""
@@ -175,8 +176,18 @@ def violations(pairs, groups, cell, differing, required, expected, pair_defs):
     return out
 
 
+def without_configs(gate_pairs, prefixes):
+    """the gate pairs without those that compare a configuration named by one of the prefixes (a leg the workflow did not run by
+    design, eg windows-arm64 on a pull request since 2026-12-08); a leg that should have run still fails as missing"""
+    return [p for p in gate_pairs if not any(c.startswith(x) for c in p[1:] for x in prefixes)]
+
+
 def main(argv, gate_pairs=None, expected=None):
     args = argv[1:]
+    skip = []
+    while len(args) >= 2 and args[-2] == "--skip-configs":
+        skip += [x for x in args[-1].split(",") if x]
+        args = args[:-2]
     required = None
     if len(args) == 3 and args[1] == "--require":
         required = [g for g in args[2].split(",") if g]
@@ -188,6 +199,8 @@ def main(argv, gate_pairs=None, expected=None):
         sys.stderr.write(__doc__)
         return 2
     gate_pairs = GATE_PAIRS if gate_pairs is None else gate_pairs
+    if skip:
+        gate_pairs = without_configs(gate_pairs, skip)
     expected = EXPECTED_CASES if expected is None else expected
     pairs, groups, cell, differing = matrix(args[0])
     print(render(pairs, groups, cell, differing))

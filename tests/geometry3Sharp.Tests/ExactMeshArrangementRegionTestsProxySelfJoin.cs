@@ -255,6 +255,146 @@ namespace geometry3Sharp.Tests
             Assert.Equal(OutputHash(on.Arrangement), OutputHash(off.Arrangement));
         }
 
+        // #2314: commit_self_leaf records non-coplanar cuts via record_cut(pa, idB) and record_cut(pb, idA) for kept
+        // same-mesh leaf pairs on different plane groups. Construct two disjoint active planes on Mesh 0 (z = 10 and x = 65,
+        // each proxied by a 600-tri fan cap activated by Mesh 1 / Mesh 2) plus two small leaf plates P1 (on z = 10) and P2
+        // (on x = 65) belonging to Mesh 0 that cross each other strictly outside both cap proxies and both other meshes, plus
+        // a small Mesh 0 leaf triangle W (not on any active plane) crossing a third leaf plate P3 on z = 10.
+        // Because P1, P2, P3, and W are leaves of Mesh 0 completely disjoint from every proxy and every other mesh, only
+        // commit_self_leaf can record P2 and W in ActivePlaneCutLists[z=10] and P1 in ActivePlaneCutLists[x=65].
+        // Kills M6 (both record_cut dropped), M6a/M6b (either dropped), M9 (both swapped to record_cut(pa, idA)/record_cut(pb, idB)),
+        // and M9a/M9b (either swapped).
+        [Fact]
+        public void SelfLeafCuts_OnActivePlanes_AppearInActivePlaneCutLists_AndMatchExpectation()
+        {
+            // Mesh 0: FanCylinder A with top cap on z = 10 (x,y in [-50, 50]), plus FanCylinder B rotated so its top cap
+            // lies on x = 65 (y in [40, 140], z in [-50, 50]), strictly disjoint from A's caps and from the leaf plates.
+            DMesh3 m0 = FanCylinder(600, 50, 10, Vector3d.Zero);
+            DMesh3 cylB = FanCylinder(600, 50, 10, Vector3d.Zero);
+            foreach (int v in cylB.VertexIndices()) {
+                Vector3d q = cylB.GetVertex(v);
+                // map local z = 10 (top cap) -> x = 65, local z = 0 (bottom cap) -> x = 75, local (x, y) -> (y + 90, z)
+                cylB.SetVertex(v, new Vector3d(75.0 - q.z, q.x + 90.0, q.y));
+            }
+            MeshEditor.Append(m0, cylB);
+
+            // Clean 2-tri leaf plate P2 on x = 65 (x = 65, y in [-3, 3], z in [8, 12]), appended before P1 so (P2, P1)
+            // has pa = pX65 (> 0), pb = pZ10 (== 0), while (P3, W) below has pa = pZ10 (== 0), pb = -1 — covering both
+            // pa == 0 and pb == 0 boundary guards in commit_self_leaf as well as M6/M6a/M6b/M9/M9a/M9b.
+            int b0 = m0.AppendVertex(new Vector3d(65, -3, 8)), b1 = m0.AppendVertex(new Vector3d(65, 3, 8));
+            int b2 = m0.AppendVertex(new Vector3d(65, 3, 12)), b3 = m0.AppendVertex(new Vector3d(65, -3, 12));
+            int tP2a = m0.AppendTriangle(b0, b1, b2);
+            int tP2b = m0.AppendTriangle(b0, b2, b3);
+
+            // Clean 2-tri leaf plate P1 on z = 10 (x in [60, 70], y in [-5, 5], z = 10), crossing P2 along y in [-3, 3], z = 10.
+            int a0 = m0.AppendVertex(new Vector3d(60, -5, 10)), a1 = m0.AppendVertex(new Vector3d(70, -5, 10));
+            int a2 = m0.AppendVertex(new Vector3d(70, 5, 10)), a3 = m0.AppendVertex(new Vector3d(60, 5, 10));
+            int tP1a = m0.AppendTriangle(a0, a1, a2);
+            int tP1b = m0.AppendTriangle(a0, a2, a3);
+
+            // Third leaf plate P3 on z = 10 (x in [85, 95], y in [-5, 5], z = 10) crossed by a single non-active-plane
+            // Mesh 0 triangle W (covers pa >= 0 with pb == -1).
+            int c0 = m0.AppendVertex(new Vector3d(85, -5, 10)), c1 = m0.AppendVertex(new Vector3d(95, -5, 10));
+            int c2 = m0.AppendVertex(new Vector3d(95, 5, 10)), c3 = m0.AppendVertex(new Vector3d(85, 5, 10));
+            m0.AppendTriangle(c0, c1, c2);
+            m0.AppendTriangle(c0, c2, c3);
+            int w0 = m0.AppendVertex(new Vector3d(90, -2, 8)), w1 = m0.AppendVertex(new Vector3d(91, 2, 8)), w2 = m0.AppendVertex(new Vector3d(89, 0, 12));
+            int tW = m0.AppendTriangle(w0, w1, w2);
+
+            // Mesh 1 activates z = 10 coplanarly (a small quad on z = 10 overlapping cylA's top cap) and cuts z = 10 via Blob.
+            DMesh3 m1 = Blob(6, 6, new Vector3d(0, 0, 10));
+            int q10 = m1.AppendVertex(new Vector3d(-4, -4, 10)), q11 = m1.AppendVertex(new Vector3d(4, -4, 10));
+            int q12 = m1.AppendVertex(new Vector3d(4, 4, 10)), q13 = m1.AppendVertex(new Vector3d(-4, 4, 10));
+            m1.AppendTriangle(q10, q11, q12);
+            m1.AppendTriangle(q10, q12, q13);
+
+            // Mesh 2 activates x = 65 coplanarly (a small quad on x = 65 overlapping cylB's cap) and cuts x = 65 via Blob.
+            DMesh3 m2 = Blob(6, 6, new Vector3d(65, 90, 0));
+            int q20 = m2.AppendVertex(new Vector3d(65, 86, -4)), q21 = m2.AppendVertex(new Vector3d(65, 94, -4));
+            int q22 = m2.AppendVertex(new Vector3d(65, 94, 4)), q23 = m2.AppendVertex(new Vector3d(65, 86, 4));
+            m2.AppendTriangle(q20, q21, q22);
+            m2.AppendTriangle(q20, q22, q23);
+            var inputs = new List<DMesh3> { m0, m1, m2 };
+
+            ExactMeshArrangement par = Run(inputs, true);
+            ExactMeshArrangement ser = Run(inputs, false);
+            Assert.True(par.UsedLinearCoplanarPairs, "expected linear coplanar pairs path");
+            Assert.True(par.SelfIntersectingPairs > 0, "expected kept same-mesh leaf pairs");
+            Assert.NotNull(par.ActivePlaneCutLists);
+            Assert.NotNull(ser.ActivePlaneCutLists);
+            Assert.Equal(ser.ActivePlaneCutLists.Length, par.ActivePlaneCutLists.Length);
+            for (int ap = 0; ap < par.ActivePlaneCutLists.Length; ++ap)
+                Assert.Equal(ser.ActivePlaneCutLists[ap], par.ActivePlaneCutLists[ap]);
+
+            // Map Mesh 0 local triangle ids to global ExactMeshArrangement.Triangles indices.
+            int gP1a = -1, gP1b = -1, gP2a = -1, gP2b = -1, gW = -1;
+            for (int ti = 0; ti < par.Triangles.Count; ++ti) {
+                var tri = par.Triangles[ti];
+                if (tri.Mesh != 0) continue;
+                if (tri.Tid == tP1a) gP1a = ti;
+                else if (tri.Tid == tP1b) gP1b = ti;
+                else if (tri.Tid == tP2a) gP2a = ti;
+                else if (tri.Tid == tP2b) gP2b = ti;
+                else if (tri.Tid == tW) gW = ti;
+            }
+            Assert.True(gP1a >= 0 && gP1b >= 0 && gP2a >= 0 && gP2b >= 0 && gW >= 0, "failed to locate constructed leaf triangles");
+
+            // Identify active plane z = 10 (unique plane cut by Mesh 1) and x = 65 (unique plane cut by Mesh 2).
+            int apZ10 = -1, apX65 = -1;
+            for (int ap = 0; ap < par.ActivePlaneCutLists.Length; ++ap) {
+                int[] cuts = par.ActivePlaneCutLists[ap];
+                if (cuts == null) continue;
+                for (int i = 1; i < cuts.Length; ++i)
+                    Assert.True(cuts[i - 1] < cuts[i], $"plane {ap} cut list must be strictly ascending");
+                if (cuts.Any(ti => par.Triangles[ti].Mesh == 1)) {
+                    Assert.Equal(-1, apZ10);
+                    apZ10 = ap;
+                }
+                if (cuts.Any(ti => par.Triangles[ti].Mesh == 2)) {
+                    Assert.Equal(-1, apX65);
+                    apX65 = ap;
+                }
+            }
+            Assert.True(apZ10 >= 0 && apX65 >= 0 && apZ10 != apX65, $"expected distinct active planes for z=10 ({apZ10}) and x=65 ({apX65})");
+
+            // Independent exact expectation on z = 10: P2 (both tris) and W must be recorded; P1 (coplanar with z = 10) must not.
+            var cutsZ10 = new HashSet<int>(par.ActivePlaneCutLists[apZ10]);
+            Assert.Contains(gP2a, cutsZ10);
+            Assert.Contains(gP2b, cutsZ10);
+            Assert.Contains(gW, cutsZ10);
+            Assert.DoesNotContain(gP1a, cutsZ10);
+            Assert.DoesNotContain(gP1b, cutsZ10);
+            foreach (int ti in par.ActivePlaneCutLists[apZ10]) {
+                var tri = par.Triangles[ti];
+                Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+                inputs[tri.Mesh].GetTriVertices(tri.Tid, ref v0, ref v1, ref v2);
+                double minZ = Math.Min(v0.z, Math.Min(v1.z, v2.z)), maxZ = Math.Max(v0.z, Math.Max(v1.z, v2.z));
+                Assert.True(minZ <= 10.0 && maxZ >= 10.0 && !(minZ == 10.0 && maxZ == 10.0),
+                    $"cut tri {ti} on z=10 must genuinely cross z=10 (z range [{minZ}, {maxZ}])");
+            }
+
+            // Independent exact expectation on x = 65: P1 (both tris) must be recorded; P2 (coplanar with x = 65) and W must not.
+            var cutsX65 = new HashSet<int>(par.ActivePlaneCutLists[apX65]);
+            Assert.Contains(gP1a, cutsX65);
+            Assert.Contains(gP1b, cutsX65);
+            Assert.DoesNotContain(gP2a, cutsX65);
+            Assert.DoesNotContain(gP2b, cutsX65);
+            Assert.DoesNotContain(gW, cutsX65);
+            foreach (int ti in par.ActivePlaneCutLists[apX65]) {
+                var tri = par.Triangles[ti];
+                Vector3d v0 = Vector3d.Zero, v1 = Vector3d.Zero, v2 = Vector3d.Zero;
+                inputs[tri.Mesh].GetTriVertices(tri.Tid, ref v0, ref v1, ref v2);
+                double minX = Math.Min(v0.x, Math.Min(v1.x, v2.x)), maxX = Math.Max(v0.x, Math.Max(v1.x, v2.x));
+                Assert.True(minX <= 65.0 && maxX >= 65.0 && !(minX == 65.0 && maxX == 65.0),
+                    $"cut tri {ti} on x=65 must genuinely cross x=65 (x range [{minX}, {maxX}])");
+            }
+
+            // Legacy pair path must produce the exact same arrangement output.
+            var legacy = new ExactMeshArrangement(inputs) { SelfIntersections = true, RegionClipping = true, LinearCoplanarPairs = false };
+            legacy.Compute();
+            Assert.Equal(OutputHash(legacy), OutputHash(par));
+        }
+
         static string ScenarioHash(DMesh3 m)
         {
             var buf = new List<byte>();

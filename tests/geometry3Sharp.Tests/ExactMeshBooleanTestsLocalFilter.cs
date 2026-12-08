@@ -48,7 +48,10 @@ namespace geometry3Sharp.Tests
         [InlineData(Ops.Union, 1e-7)]
         public void LocalFilter_SameResult_AndDecidesWhereThePointsAreDense(Ops op, double angle)
         {
-            (DMesh3 a, DMesh3 b) = NearCopy(16, angle);
+            // (12 segments for the 1e-12 near-copy rows, as in LocalFilter_SerialEqualsParallel_RepeatedAndReused: ~2.5x cheaper per Boolean
+            // while still keeping l3_local_decided well above the > 5000 bound, #1928)
+            int segments = angle < 1e-9 ? 12 : 16;
+            (DMesh3 a, DMesh3 b) = NearCopy(segments, angle);
             ExactMeshBoolean on = Computed(a, b, op, true), off = Computed(a, b, op, false);
             Assert.Equal("", Invariance.Difference(off.Result, on.Result));
             Assert.Equal(off.Counts["pieces"], on.Counts["pieces"]);

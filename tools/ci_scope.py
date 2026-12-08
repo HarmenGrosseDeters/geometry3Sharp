@@ -12,6 +12,11 @@ Prints key=value lines for $GITHUB_OUTPUT:
     library=true|false    the library test suites run (net10.0, net48, Clipper2)
     g3cli=true|false      the g3cli tests run (the library changed, or tools/g3cli did)
     determinism=true|false  the PR part of determinism.yml runs (the harness, the reach tool, the doc examples, the core math benchmark)
+    bench=true|false      the Python tests of the benchmarks (benchmarks/**, tools/FPTaylorPilot/**) run on a PR (owner 2026-12-08, item 2 of the CI audit)
+    reader_fuzz=true|false, mesh_fuzz=true|false   the unit tests of tools/ReaderFuzzPilot / tools/MeshFuzzPilot run on a PR
+    clipper2=true|false   the Clipper2 test step, pack and package smoke test run on a PR (addons/geometry3Sharp.Clipper2/**, tests/geometry3Sharp.Clipper2.Tests/**)
+    mesher2d=true|false   the acceptance gates of the 2D mesher run on a PR (its sources, benchmarks/Meshing2Benchmark/**)
+                          (a scheduled master batch, workflow_dispatch and tags run all of them: ci.yml)
     ps1=true|false        the benchmark checks of the net48 job run: the reporting regression (benchmarks/MeshRepairBenchmark changed) and
                           the net48 / net10.0 smoke run of benchmarks/net48-compare (that directory or one of its three benchmarks changed)
 
@@ -37,6 +42,7 @@ Usage:
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py
     python3 tools/ci_scope.py --all        # push to master, manual runs: everything
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --quick [--summary <file>]
+    python3 tools/ci_scope.py --quick-g3cli    # the filter of the g3cli contract tests of the job quick
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --platform [--summary <file>]
     git diff --name-only HEAD^1 HEAD | python3 tools/ci_scope.py --net48 pr [--summary <file>]
     python3 tools/ci_scope.py --net48 a < /dev/null
@@ -106,6 +112,32 @@ def affects_library_tests(path):
     return True
 
 
+# --- the path gates of steps that had no failure in 30 days (owner 2026-12-08, CI audit, docs/qa/ci-and-gates.md 2.19): on a pull
+# request each runs only when its area changed; a master batch, workflow_dispatch and tags run all of them (ci.yml reads the outputs
+# only on a PR). A change to ci.yml or to this file runs all of them (the gates themselves changed).
+GATE_FILES = (".github/workflows/ci.yml", "tools/ci_scope.py")
+BENCH_PATHS = ("benchmarks/", "tools/FPTaylorPilot/")
+READER_FUZZ_PATHS = ("tools/ReaderFuzzPilot/",)
+MESH_FUZZ_PATHS = ("tools/MeshFuzzPilot/",)
+CLIPPER2_PATHS = ("addons/geometry3Sharp.Clipper2/", "tests/geometry3Sharp.Clipper2.Tests/")
+# the 2D mesher: the sources the acceptance gates of benchmarks/Meshing2Benchmark (`ci`) test, and that benchmark
+MESHER2D_PATHS = ("benchmarks/Meshing2Benchmark/", "comp_geom/ConstrainedDelaunayMesh2.cs", "comp_geom/ConstrainedMesh2",
+                  "comp_geom/DelaunayKernel2", "comp_geom/DelaunayMesh2.cs", "comp_geom/QualityMesh2", "comp_geom/TriangulationMesh2.cs",
+                  "math/Exact", "math/AdaptivePredicates.cs")   # (the exact predicates the mesher decides with)
+
+
+def path_gates(paths):
+    """{output: bool} of the path-gated steps for the changed paths; every gate is true when a gate file (ci.yml, this file) changed"""
+    all_on = any(p in GATE_FILES for p in paths)
+    return {
+        "bench": all_on or any(p.startswith(BENCH_PATHS) for p in paths),
+        "reader_fuzz": all_on or any(p.startswith(READER_FUZZ_PATHS) for p in paths),
+        "mesh_fuzz": all_on or any(p.startswith(MESH_FUZZ_PATHS) for p in paths),
+        "clipper2": all_on or any(p.startswith(CLIPPER2_PATHS) for p in paths),
+        "mesher2d": all_on or any(p.startswith(MESHER2D_PATHS) for p in paths),
+    }
+
+
 def scope(paths):
     paths = [p.strip() for p in paths if p.strip()]
     library = any(affects_library_tests(p) for p in paths)
@@ -115,6 +147,7 @@ def scope(paths):
         "ps1": library or any(p.startswith(PS1_DIRS) for p in paths),
         # (the cross-runtime comparison, determinism.yml: only for a PR that changes what it runs)
         "determinism": any(p.startswith(DETERMINISM_PATHS) for p in paths),
+        **path_gates(paths),
     }
 
 
@@ -126,7 +159,14 @@ HARNESS = TEST_DIR + "Harness/"
 MAX_CLASSES = 30
 # a few fast classes over the core types, run for every library change (and alone for a broad one)
 SMOKE = ("DMesh3PropertyTests", "MeshEditOpsPropertyTests", "VectorIsFiniteTests", "Frame3dQueryTests",
-         "PolygonSignedAreaTests", "MeshNormalsScaleTests")
+         "PolygonSignedAreaTests", "MeshNormalsScaleTests",
+         # the repo-wide convention tests (owner 2026-12-08, CI audit item 7): they scan the whole library, so any library change can break
+         # them; the full matrix found their failures only after the quick stage had passed (the EdgeKeyHash comparers, the XML
+         # documentation of the public API)
+         "EdgeKeyHashTests", "MeshMiteredOffsetTests_EdgeKeyHash", "XmlDocumentationTests")
+# the same idea for tools/g3cli: the contract tests of the CLI result fields and of the MCP server, run by the job `quick` as a second step
+# (tests/g3cli.Tests) whenever the library or tools/g3cli changed (the scope output g3cli)
+G3CLI_QUICK = ("ResultFieldsCliTests", "McpTests")
 # files that the tests read by path and the classes that read them
 READ_BY = {
     "docs/OPERATIONS.md": ("DocExamplesTests",),
@@ -366,11 +406,15 @@ def net48_filter(shard, classes=(), in_global=()):
 # counts): a 1996 s (33.1 %), b 2031 s (33.7 %), c 1995 s (33.1 %), each within 1 % of a third. The substrings are whole families
 # (Terrain, Tet, ... also match the other classes and methods that contain them). The job time-rule prints the sums per shard and
 # per class from the CI trx (trx_durations.py --by-class): rebalance from there when a shard drifts above ~10 % of a third.
+# Rebalance 2026-12-07 (first sharded full run 47934495615, summed trx a 2784 s, b 2107 s, c 2497 s; a runner does about 3.5 s of
+# summed test time per wall second): the benchmark steps (about 6.5 min) moved to leg b, so the legs are balanced on
+# test wall + fixed steps, not on test time alone. Estimated sums now a 2307 s, b 1878 s, c 3201 s (the per-test durations of
+# the unsharded run 7526, scaled per old shard to the sums above), about 16.2 / 16.3 / 16.3 min per leg.
 LINUX_SHARD_A = (
-    "Terrain", "Tet", "Solid", "Quality", "Polyhedral", "Triangle"
+    "Terrain", "Tet", "Quality", "Triangle"
 )
 LINUX_SHARD_B = (
-    "Meshing2", "Alpha", "Reducer", "Rounding", "Volume", "Robust", "Scenario", "Boolean"
+    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean"
 )
 LINUX_FILTER_TAIL = "Category!=Nightly"
 
@@ -389,6 +433,11 @@ def linux_filter(shard):
     else:
         raise ValueError(f"unknown linux shard {shard!r} (a, b or c)")
     return terms + "&" + LINUX_FILTER_TAIL
+
+
+def g3cli_quick_filter():
+    """the dotnet test filter of the g3cli step of the job quick: the contract classes G3CLI_QUICK (not Slow, not Nightly)"""
+    return "(" + "|".join(f"FullyQualifiedName~.{c}." for c in G3CLI_QUICK) + ")&" + QUICK_FILTER_TAIL
 
 
 def quick_summary(result):
@@ -575,6 +624,9 @@ def main(argv):
             with open(argv[argv.index("--summary") + 1], "a", encoding="utf-8") as f:
                 f.write(f"### linux: shard {shard} of the full net10.0 suite\n")
         return 0
+    if "--quick-g3cli" in argv:
+        print("filter=" + g3cli_quick_filter())
+        return 0
     if "--quick" in argv:
         result = quick_tests(sys.stdin.read().split("\n"))
         print("filter=" + quick_filter(result["classes"], result["global"]))
@@ -585,7 +637,7 @@ def main(argv):
         return 0
     if "--all" in argv or not paths_available():
         # (determinism.yml is not part of master CI: it has its own dispatch)
-        result = {"library": True, "g3cli": True, "ps1": True, "determinism": False}
+        result = {"library": True, "g3cli": True, "ps1": True, "determinism": False, **{k: True for k in path_gates([])}}
     else:
         result = scope(sys.stdin.read().split("\n"))
     for k, v in result.items():
