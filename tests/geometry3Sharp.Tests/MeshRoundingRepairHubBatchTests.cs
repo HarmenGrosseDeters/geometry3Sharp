@@ -171,16 +171,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ATriangleAtTwoHubs_QueriesAlone_AndTheCountersStartAtZero()
         {
-            var m = new DMesh3();
-            int h1 = m.AppendVertex(new Vector3d(-1, 0, 0)), h2 = m.AppendVertex(new Vector3d(1, 0, 0));
-            var top = new int[71];
-            for (int k = 0; k <= 70; ++k)
-                top[k] = m.AppendVertex(new Vector3d(-1 + 2 * Math.Cos(Math.PI * (k + 0.5) / 71.0), 2 * Math.Sin(Math.PI * (k + 0.5) / 71.0), 0));
-            for (int k = 0; k < 70; ++k) {
-                m.AppendTriangle(h1, top[k + 1], top[k]);
-                m.AppendTriangle(h2, top[k], top[k + 1]);
-            }
-            m.AppendTriangle(h1, h2, top[0]);
+            int h1, h2;
+            int[] top;
+            DMesh3 m = TwoFans(out h1, out h2, out top);
             var r = new MeshRoundingRepair(m);
             r.HubBatchQueries = r.HubBatchEvaluations = r.HubBatchSkippedStar = r.HubBatchTwoHubQueries = 5;
             r.Apply();
@@ -194,6 +187,55 @@ namespace geometry3Sharp.Tests
             Assert.True(r.BatchQueryForTests(new Index3i(h1, top[3], top[2]), h1));
             Assert.False(r.BatchQueryForTests(new Index3i(h2, top[3], top[2]), h1));
             Assert.Equal(1, r.HubBatchTwoHubQueries);
+        }
+
+        // two fans sharing the edge of their centres h1, h2 (both hubs of the Apply), with their rims on one arc
+        static DMesh3 TwoFans(out int h1, out int h2, out int[] top)
+        {
+            var m = new DMesh3();
+            h1 = m.AppendVertex(new Vector3d(-1, 0, 0));
+            h2 = m.AppendVertex(new Vector3d(1, 0, 0));
+            top = new int[71];
+            for (int k = 0; k <= 70; ++k)
+                top[k] = m.AppendVertex(new Vector3d(-1 + 2 * Math.Cos(Math.PI * (k + 0.5) / 71.0), 2 * Math.Sin(Math.PI * (k + 0.5) / 71.0), 0));
+            for (int k = 0; k < 70; ++k) {
+                m.AppendTriangle(h1, top[k + 1], top[k]);
+                m.AppendTriangle(h2, top[k], top[k + 1]);
+            }
+            m.AppendTriangle(h1, h2, top[0]);
+            return m;
+        }
+
+        // the two fans repaired with the batch, checked, and without it: the same mesh and counts. The repair contracts a centre
+        // there, so a batch at a hub the edit moves would give a wrong count (review of #2412, optional a: the moved-hub
+        // condition by behaviour)
+        [Fact]
+        public void TwoFans_TheBatchIsTheRunWithoutIt()
+        {
+            int h1, h2;
+            int[] top;
+            var runs = new List<MeshRoundingRepair>();
+            var meshes = new List<DMesh3>();
+            foreach (bool batch in new[] { false, true }) {
+                DMesh3 m = TwoFans(out h1, out h2, out top);
+                var r = new MeshRoundingRepair(m);
+                MeshRoundingRepair.NoHubBatchOnThisThread = batch == false;
+                MeshRoundingRepair.CheckOnThisThread = batch;
+                try {
+                    r.Apply();
+                } finally {
+                    MeshRoundingRepair.NoHubBatchOnThisThread = false;
+                    MeshRoundingRepair.CheckOnThisThread = false;
+                }
+                runs.Add(r);
+                meshes.Add(m);
+            }
+            Assert.True(runs[0].Evaluations > 0);
+            Assert.Equal(MeshRoundingRepairPartnerListsTests.Hash(meshes[0]), MeshRoundingRepairPartnerListsTests.Hash(meshes[1]));
+            Assert.Equal(runs[0].Evaluations, runs[1].Evaluations);
+            Assert.Equal(runs[0].ExactPairTests, runs[1].ExactPairTests);
+            Assert.Equal(runs[0].EnumeratedNeighbours, runs[1].EnumeratedNeighbours);
+            Assert.Equal(runs[0].PairTests, runs[1].PairTests);
         }
 
         // ---- constructed stars, checked (HubBatchCheckForTests: every batched query against near and the star filter) ----
