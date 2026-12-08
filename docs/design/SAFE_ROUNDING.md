@@ -544,6 +544,24 @@ a vertex of valence 3 instead of the weld.
     its own query, so the effort is unchanged. It lists the star triangles that the star filter may not take (wide
     ranges, a shared second corner, ranges in a window around the triangle's own). The same tests are made, in the same
     order: the run is identical, counts included, and 42 % faster at 7680 slices. A triangle at two hubs queries alone.
+  - *The tie exit with the old partners first* (H1 + 4a of `docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md`, owner 2026-12-08,
+    #1047). An edit with as many degenerate triangles as before, that removes no contact and is no neutral contraction, is
+    accepted only with fewer intersections: a tie (newI == oldI) is rejected. The count of its added triangles therefore stops
+    at oldI − 1 (the tie exit). Before the box neighbours, the added triangles are tested against the removed triangles' old
+    intersecting partners, in ascending id: the likely intersections of a small move. A tie whose old intersections persist is
+    then rejected after about oldI tests, not after its whole neighbourhood.
+  - *Its identity.* The pass tests only pairs the loop would test (the same box overlap as `near`, the same star filter, no
+    degenerate triangle), and the loop skips them. Every decision depends on the final counts only, and an accepted edit makes
+    the same tests and records the same pairs. So the result and the evaluations are those without it unless the budget stops
+    the run; then the run makes more evaluations and stops later (the class of O3c).
+  - *What is measured, not proved.* That a stopped run stops no earlier and leaves no more defects. The pass can test a pair the
+    old order would not have reached before its exit, so no order guarantees it. Measured on 42327 at the default budget:
+    - evaluations 2.6× (difference) and 4.7× (union);
+    - 22 % and 14 % fewer intersections left;
+    - exact tests per evaluation 720 → 154 on the union.
+
+    On the near-coplanar sheets of `MeshRoundingRepairTieExitTests`: about 2.8× the evaluations and up to 44 % fewer defects. The
+    duplicate cache and the early link check of the same diagnosis were not taken (owner).
   - *Tests and measurement.* `RoundingEffortBudgetTests` (the #1630 union at four budgets: evaluations and M in order, a
     stop at the same evaluation the same mesh, the largest budget clean; 2400 and 3840 slices clean at the default
     budget), the effort-limit tests of the partner lists, star filter and added pairs (filter on: no earlier stop, no more
