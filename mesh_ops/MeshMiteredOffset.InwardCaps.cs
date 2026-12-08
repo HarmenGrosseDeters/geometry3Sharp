@@ -152,8 +152,11 @@ namespace gs
                 }
             }
 
-            if (!debit_inward_cap_work(edgeKeys.Count))
+            if (!debit_inward_cap_work(edgeKeys.Count)) {
+                InwardCapFallbackCount++;
+                InwardCapLastFallbackReason = "work_budget";
                 return null;
+            }
 
             // Group valid faces by component root in deterministic order, and bucket reflex cut edges by component root.
             var compFacesMap = new Dictionary<int, List<int>>();
@@ -800,7 +803,7 @@ namespace gs
                     innerPts.Add((nid, capB.Verts[vi]));
                 }
                 if (!emit_annular_bottom(shell, outerPts, innerPts, axis, dWork))
-                    return Fail("emit_annulus");
+                    return InwardCapLastFallbackReason == "work_budget" ? false : Fail("emit_annulus");
             }
 
             // Step 10: Verify shell cleanliness, positive anchored volume, and inset vertex distances.
@@ -917,15 +920,17 @@ namespace gs
         // O(nO + nI) advancing-front triangulation of the planar annulus on plane a . x = c (outward normal -axis)
         // between a strictly convex CCW outer loop and a strictly nested convex CCW inner loop, reusing the exact
         // vertex IDs already emitted in dst.
-        bool emit_annular_bottom(DMesh3 dst, List<(int vid, Vector3d pos)> outerPts, List<(int vid, Vector3d pos)> innerPts,
+        internal bool emit_annular_bottom(DMesh3 dst, List<(int vid, Vector3d pos)> outerPts, List<(int vid, Vector3d pos)> innerPts,
             Vector3d axis, double dWork)
         {
             int nO = outerPts.Count;
             int nI = innerPts.Count;
             if (nO < 3 || nI < 3)
                 return false;
-            if (!debit_inward_cap_work((long)nO * nI + nO + nI))
+            if (!debit_inward_cap_work((long)nO * nI + nO + nI)) {
+                InwardCapLastFallbackReason = "work_budget";
                 return false;
+            }
 
             Vector3d nPlane = -axis;
             Vector3d u = Math.Abs(nPlane.x) < 0.9 ? nPlane.Cross(Vector3d.AxisX).Normalized : nPlane.Cross(Vector3d.AxisY).Normalized;
@@ -1017,14 +1022,16 @@ namespace gs
                 int iiPrev = (iiCur - 1 + nI) % nI;
 
                 // Inner advance: emit (O[oiCur], I[iiNext], I[iiCur]), valid iff O[oiCur] lies strictly outside I's edge I[iiCur]->I[iiNext].
-                bool canI = remI > 0 && Cross2(i2[iiCur], i2[iiNext], o2[oiCur]) < -areaEps;
+                double curNext = Cross2(i2[iiCur], i2[iiNext], o2[oiCur]);
+                bool canI = remI > 0 && curNext < -areaEps;
 
                 // Outer advance: emit (O[oiCur], O[oiNext], I[iiCur]), valid iff I[iiCur] is left of O's edge AND
-                // the new diagonal I[iiCur]--O[oiNext] stays strictly outside the convex inner loop I.
+                // the new diagonal I[iiCur]--O[oiNext] stays strictly outside I without sweeping across I[iiNext]
+                // (the iiPrev exterior half-space is only valid while O[oiCur] has not passed I[iiCur]->I[iiNext]).
                 bool canO = remO > 0
                     && Cross2(o2[oiCur], o2[oiNext], i2[iiCur]) > areaEps
                     && (Cross2(i2[iiCur], i2[iiNext], o2[oiNext]) < -areaEps
-                        || Cross2(i2[iiPrev], i2[iiCur], o2[oiNext]) < -areaEps);
+                        || (curNext >= 0 && Cross2(i2[iiPrev], i2[iiCur], o2[oiNext]) < -areaEps));
 
                 if (!canI && !canO)
                     return false;
@@ -1182,7 +1189,7 @@ namespace gs
         // mutating dst, and falls back to append_raw_triangle if AppendTriangle hits a shared-chord non-manifold ID (#2355).
         static bool emit_canonical_poly(DMesh3 dst, List<Vector3d> verts, List<List<int>> faces, ref bool nonPositivePolyhedron)
         {
-            if (faces.Count < 4) return false;
+            if (faces.Count < 4 || faces[0].Count < 3) return false;
 
             var edgeBalance = new Dictionary<long, int>(faces.Count * 4, PairKeys.Comparer);
             var usedFlags = new bool[verts.Count];

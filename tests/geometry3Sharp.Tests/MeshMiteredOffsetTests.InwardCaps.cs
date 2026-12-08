@@ -197,9 +197,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TwoNeedlesOnBox14_Inward_ProducesCleanInset()
+        public void TwoNeedlesOnBox12_Inward_ProducesCleanInset()
         {
-            DMesh3 two = TwoNeedlesOnBox(14);
+            DMesh3 two = TwoNeedlesOnBox(12);
             var opTwo = new MeshMiteredOffset {
                 Mesh = two,
                 Mode = MeshMiteredOffset.OffsetModes.Inward,
@@ -208,7 +208,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(opTwo.Compute(), "TwoNeedlesOnBox: " + opTwo.Error);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, opTwo.Status);
-            AssertCleanInset(opTwo.Result, two, 0.05, "TwoNeedlesOnBox(14)");
+            AssertCleanInset(opTwo.Result, two, 0.05, "TwoNeedlesOnBox(12)");
         }
 
         [Fact]

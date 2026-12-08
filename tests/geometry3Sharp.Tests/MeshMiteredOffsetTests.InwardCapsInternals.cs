@@ -397,8 +397,8 @@ namespace geometry3Sharp.Tests
             Assert.True(SameMeshBitForBit(baseline, op.Result), "post-mid-run-cancel reuse must be bit-identical");
         }
 
-        // Class 14 global work budget test + kills M5: checks 3 growing sizes stay far under default budget and
-        // verifies hitting InwardCapWorkBudget fails closed cleanly.
+        // Class 14 global work budget test + kills M5: pins shipped default, checks sub-cubic growth across 3 sizes,
+        // and verifies exact work[0] (succeeds) vs work[0] - 1 (fails closed with "work_budget").
         [Fact]
         [Trait("Category", "Slow")]
         public void GlobalWorkBudget_ScalesAcrossThreeSizes_AndFailsClosedAtBoundary()
@@ -410,6 +410,7 @@ namespace geometry3Sharp.Tests
                 var op = new MeshMiteredOffset {
                     Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 120_000
                 };
+                Assert.Equal(4_000_000L, op.InwardCapWorkBudget);
                 Assert.True(op.Compute(), $"slices={sizes[i]}: " + op.Error);
                 Assert.Equal(1, op.InwardCapCount);
                 Assert.Equal(0, op.InwardCapFallbackCount);
@@ -419,23 +420,75 @@ namespace geometry3Sharp.Tests
             }
             output.WriteLine($"InwardCapWorkCount: 12->{work[0]}, 24->{work[1]}, 48->{work[2]}");
             Assert.True(work[0] < work[1] && work[1] < work[2]);
+            // Doubling slices from 24 to 48 must stay well below cubic (8x) growth.
+            Assert.True(work[2] <= 5 * work[1], $"expected sub-cubic work growth, got 24->{work[1]}, 48->{work[2]}");
 
-            // Boundary: budget set just below work[0] forces clean fail-closed fallback on 12 slices.
+            // Exact boundary: budget == work[0] succeeds; budget == work[0] - 1 fails closed with "work_budget".
             DMesh3 m12 = FlangedNeedleCone(12);
-            var opCap = new MeshMiteredOffset {
+            var opExact = new MeshMiteredOffset {
                 Mesh = m12, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05,
-                InwardCapWorkBudget = Math.Max(1, work[0] / 2)
+                InwardCapWorkBudget = work[0]
+            };
+            Assert.True(opExact.Compute(), opExact.Error);
+            Assert.Equal(1, opExact.InwardCapCount);
+            Assert.Equal(0, opExact.InwardCapFallbackCount);
+
+            var opBelow = new MeshMiteredOffset {
+                Mesh = m12, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05,
+                InwardCapWorkBudget = work[0] - 1
             };
             var opOff = new MeshMiteredOffset {
                 Mesh = m12, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05,
                 InwardCapsEnabled = false
             };
-            Assert.True(opCap.Compute(), opCap.Error);
+            Assert.True(opBelow.Compute(), opBelow.Error);
             Assert.True(opOff.Compute(), opOff.Error);
-            Assert.Equal(0, opCap.InwardCapCount);
-            Assert.True(opCap.InwardCapFallbackCount >= 1);
-            Assert.Equal("work_budget", opCap.InwardCapLastFallbackReason);
-            Assert.True(SameMeshBitForBit(opCap.Result, opOff.Result), "budget fallback must match legacy bit-for-bit");
+            Assert.Equal(0, opBelow.InwardCapCount);
+            Assert.True(opBelow.InwardCapFallbackCount >= 1);
+            Assert.Equal("work_budget", opBelow.InwardCapLastFallbackReason);
+            Assert.True(SameMeshBitForBit(opBelow.Result, opOff.Result), "budget fallback must match legacy bit-for-bit");
+        }
+
+        // Regression test for delta-review C1: eccentric nested convex triangles where the advancing-front outer step
+        // would swallow the inner hole without the curNext >= 0 guard.
+        [Fact]
+        public void EmitAnnularBottom_EccentricNestedTriangles_ProducesCleanNonOverlappingAnnulus()
+        {
+            var mesh = new DMesh3();
+            // Plane z = 0, axis = (0, 0, -1) so nPlane = -axis = (0, 0, +1).
+            var outerCoords = new[] {
+                new Vector3d(0.0, -0.25, 0.0),
+                new Vector3d(0.20, 0.05, 0.0),
+                new Vector3d(-0.10, 0.09, 0.0)
+            };
+            var innerCoords = new[] {
+                new Vector3d(0.0, 0.0, 0.0),
+                new Vector3d(0.01, 0.06, 0.0),
+                new Vector3d(-0.01, 0.06, 0.0)
+            };
+            var outerPts = new List<(int vid, Vector3d pos)>();
+            foreach (var p in outerCoords) outerPts.Add((mesh.AppendVertex(p), p));
+            var innerPts = new List<(int vid, Vector3d pos)>();
+            foreach (var p in innerCoords) innerPts.Add((mesh.AppendVertex(p), p));
+
+            var op = new MeshMiteredOffset();
+            Assert.True(op.emit_annular_bottom(mesh, outerPts, innerPts, new Vector3d(0, 0, -1), 0.05));
+            Assert.Equal(outerCoords.Length + innerCoords.Length, mesh.TriangleCount);
+
+            // Verify every triangle has positive +Z orientation and exact total area == Area(O) - Area(I).
+            double totalArea = 0;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
+                double zCross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                Assert.True(zCross > 0, $"annulus triangle {tid} has non-positive orientation ({zCross:E2})");
+                totalArea += 0.5 * zCross;
+            }
+            double areaO = 0.5 * Math.Abs((outerCoords[1].x - outerCoords[0].x) * (outerCoords[2].y - outerCoords[0].y)
+                - (outerCoords[1].y - outerCoords[0].y) * (outerCoords[2].x - outerCoords[0].x));
+            double areaI = 0.5 * Math.Abs((innerCoords[1].x - innerCoords[0].x) * (innerCoords[2].y - innerCoords[0].y)
+                - (innerCoords[1].y - innerCoords[0].y) * (innerCoords[2].x - innerCoords[0].x));
+            Assert.InRange(totalArea, (areaO - areaI) * (1 - 1e-12), (areaO - areaI) * (1 + 1e-12));
         }
     }
 }
