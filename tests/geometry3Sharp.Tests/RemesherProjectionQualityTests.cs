@@ -77,6 +77,45 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.InvertingPassesRejected);
         }
 
+        // a floor for near-degenerate moves only: a full step that takes a triangle from 0.9 to about 2e-5 (between the floor of 1e-9 and 1e-3) is
+        // taken in full, as on master (a default floor of 1e-3 would take a half step)
+        [Fact]
+        public void ProjectionMove_AboveTheFloor_IsTakenInFull()
+        {
+            DMesh3 mesh = Fan(out int v);
+            Remesher r = Make(mesh, Plane(1e-5), 0.2);
+            r.BasicRemeshPass();
+            Assert.Equal(1e-5, mesh.GetVertex(v).y);
+            Assert.InRange(MinQuality(mesh), Floor, 1e-3);
+        }
+
+        // the floor is for projection moves only: smoothing keeps its MinTriangleQuality check. Uniform smoothing of the free vertex of this
+        // fan would take its worst triangle from 0.222 to 0.071 (above the floor, below 0.2): refused with MinTriangleQuality = 0.2, as on master
+        [Fact]
+        public void SmoothingMove_BelowMinTriangleQuality_IsStillRefused()
+        {
+            Vector2d[] ring = { new Vector2d(0.3775714334990256, -0.0421347941703519), new Vector2d(0.6793371421389416, 1.5684144873935546),
+                new Vector2d(-0.13410639224213103, 0.30301081600695334), new Vector2d(-1.551018074149386, 0.09768646724383007),
+                new Vector2d(-0.2150368886886072, -0.2794015160989686), new Vector2d(0.16808068751536961, -0.3459602474329421) };
+            Vector3d v0 = new Vector3d(-0.043961009496804794, 0.030311338524479092, 0);
+            foreach (double minQuality in new[] { 0.2, 0.0 }) {
+                var m = new DMesh3();
+                int c = m.AppendVertex(v0);
+                int[] r = ring.Select(p => m.AppendVertex(new Vector3d(p.x, p.y, 0))).ToArray();
+                for (int i = 0; i < r.Length; ++i) m.AppendTriangle(c, r[i], r[(i + 1) % r.Length]);
+                var rm = new Remesher(m) { EnableFlips = false, EnableCollapses = false, EnableSplits = false, MinTriangleQuality = minQuality, SmoothSpeedT = 1.0 };
+                rm.SetTargetEdgeLength(1);
+                rm.SetExternalConstraints(new MeshConstraints());
+                foreach (int k in r) rm.Constraints.SetOrUpdateVertexConstraint(k, VertexConstraint.Pinned);
+                rm.BasicRemeshPass();
+                if (minQuality > 0) {
+                    Assert.Equal(v0, m.GetVertex(c));       // refused: the worst triangle would fall below 0.2
+                    Assert.True(MinQuality(m) > 0.2, "min quality " + MinQuality(m));
+                } else
+                    Assert.InRange(MinQuality(m), Floor, 0.2);      // (without the option the move is taken: the case does degrade)
+            }
+        }
+
         [Fact]
         public void ProjectionMove_ThatMakesASliver_RemesherPro()
         {

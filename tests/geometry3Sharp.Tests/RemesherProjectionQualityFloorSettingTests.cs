@@ -16,6 +16,7 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(Remesher.DefaultProjectionQualityFloor, Floor);
             Assert.Equal(Remesher.DefaultProjectionQualityFloor, new Remesher(new DMesh3()).ProjectionQualityFloor);
+            Assert.Equal(1e-9, new Remesher(new DMesh3()).ProjectionQualityFloor);
         }
 
         [Fact]
