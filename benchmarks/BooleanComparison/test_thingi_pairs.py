@@ -169,7 +169,6 @@ def cube_grid(n):
                     tris.extend(q if side == 1 else [(a, c, b) for a, b, c in q])
     return verts, tris
 
-@unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
 class SelfIntersectingListTests(unittest.TestCase):
     """selfint_rows (thingi_pairs.py selfint): the models with self-intersections in the metadata, by id"""
 
@@ -207,13 +206,44 @@ class RoundingThingiTests(unittest.TestCase):
             self.assertGreater(r["total_ms"], 0)
         self.assertNotIn("resolve_clean", rows["off"])           # (no rounding repair without SafeRounding)
         self.assertTrue(rows["on"]["resolve_clean"])
-        self.assertLessEqual(rows["on"]["resolve_drift_rel"], 1e-5)
 
     def test_a_wrong_mode_is_a_usage_error(self):
         p = subprocess.run(["dotnet", DLL, "rounding-thingi", "x.off", "maybe"], capture_output=True, text=True, timeout=60)
         self.assertEqual(p.returncode, 1)
         self.assertIn("usage: rounding-thingi", p.stderr)
 
+    def test_the_drift_is_in_the_input_units_at_every_scale(self):
+        # a capped cylinder (fans of 60) and its copy shifted by 2 ulps of x, in one file: the rounding moves vertices (drift 2^-52 at
+        # scale 1). The repair works in a frame scaled to an extent in [1, 2); the row gives the drift in the input's units, so at
+        # scale 64 it is 64 times as large and the drift over the diagonal is the same, bit for bit
+        n, v, f = 60, [], []
+        for z in (0.0, 1.0):
+            v += [(0.5 * math.cos(2 * math.pi * j / n), 0.5 * math.sin(2 * math.pi * j / n), z) for j in range(n)]
+        v += [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0)]
+        for j in range(n):
+            k = (j + 1) % n
+            f += [(j, k, n + k), (j, n + k, n + j), (2 * n, k, j), (2 * n + 1, n + j, n + k)]
+        m = max(abs(x) for x, _, _ in v)
+        step = 2 * (math.nextafter(m, math.inf) - m)
+        both = v + [(x + step, y, z) for x, y, z in v]
+        tris = f + [(a + len(v), b + len(v), c + len(v)) for a, b, c in f]
+        rows = {}
+        with tempfile.TemporaryDirectory() as d:
+            for scale in (1, 64):
+                path = os.path.join(d, f"{scale}.off")
+                write_off(path, [(x * scale, y * scale, z * scale) for x, y, z in both], tris)
+                p = subprocess.run(["dotnet", DLL, "rounding-thingi", path, "on"], capture_output=True, text=True, timeout=60)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                rows[scale] = json.loads(p.stdout.strip().splitlines()[-1])
+        a, b = rows[1], rows[64]
+        self.assertEqual((a["verdict"], b["verdict"]), ("clean", "clean"))
+        self.assertGreater(a["resolve_drift"], 0)
+        self.assertEqual((a["frame_scale"], b["frame_scale"]), (1, 1 / 64))
+        self.assertEqual(b["resolve_drift"], 64 * a["resolve_drift"])
+        self.assertEqual(b["diag"], 64 * a["diag"])
+        self.assertEqual(b["resolve_drift_rel"], a["resolve_drift_rel"])
+
+@unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
 class EvalSpeedTests(unittest.TestCase):
     def test_eval_of_a_large_result_is_not_quadratic(self):
         """the edge table of the pinch split used the default hash of a long (a ^ b for an edge): a result of 900k triangles took

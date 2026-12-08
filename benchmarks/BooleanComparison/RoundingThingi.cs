@@ -9,7 +9,7 @@
 // MeshRobustRepair.NotCleanReason of the result with the self-intersection check, computed here apart from the repair (the verdict:
 // "clean" when it is empty); the exact resolve's reason and rounds; the rounding repairs of the last resolve round (the resolve's
 // and the one after SeparateTouchingVertices): clean, the defects left, the largest drift (absolute and over the input's
-// diagonal), the triangles removed; the milliseconds of the whole Apply() and of its phases. The rounding has no clock of its own
+// diagonal, both from the repair's working frame back to the input's units), the triangles removed; the milliseconds of the whole Apply() and of its phases. The rounding has no clock of its own
 // here: the exact resolve's time with SafeRounding on less the time with it off bounds its cost (the summary of the driver).
 using System;
 using System.Collections.Generic;
@@ -39,7 +39,8 @@ static class RoundingThingi
         DMesh3 mesh = Program.Load(args[0]);
         if (mesh == null) { row["verdict"] = "error"; row["message"] = "load failed"; Emit(row); return 0; }
         row["tris_in"] = mesh.TriangleCount;
-        double diag = mesh.CachedBounds.DiagonalLength;
+        // (the diagonal of the triangles: Apply() drops unused vertices first)
+        double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
         row["diag"] = diag;
         var repair = new MeshRobustRepair(mesh) { SafeRounding = on };
         var sw = Stopwatch.StartNew();
@@ -62,8 +63,12 @@ static class RoundingThingi
         foreach (var kv in repair.PhaseMilliseconds)
             if (kv.Key.IndexOf('.') < 0 || kv.Key == "exact.resolve")
                 row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
-        Rounding(row, "resolve", repair.ExactResolveRounding, diag);
-        Rounding(row, "separated", repair.SeparatedRounding, diag);
+        // (the rounding repairs' lengths stay in the repair's working frame, scaled by a power of two to an extent in [1, 2): back to the
+        // caller's units by the frame scale, exactly)
+        double frame = repair.LastFrameScale;
+        row["frame_scale"] = frame;
+        Rounding(row, "resolve", repair.ExactResolveRounding, diag, frame);
+        Rounding(row, "separated", repair.SeparatedRounding, diag, frame);
         DMesh3 result = repair.Mesh;
         row["tris_out"] = result?.TriangleCount ?? 0;
         // (the verdict is computed here, with the self-intersection check, not taken from the repair's own reason)
@@ -74,7 +79,7 @@ static class RoundingThingi
         return 0;
     }
 
-    static void Rounding(Dictionary<string, object> row, string name, MeshRoundingRepair r, double diag)
+    static void Rounding(Dictionary<string, object> row, string name, MeshRoundingRepair r, double diag, double frame)
     {
         if (r == null)
             return;
@@ -82,8 +87,9 @@ static class RoundingThingi
         row[name + "_intersections"] = r.RemainingIntersections;
         row[name + "_degenerate"] = r.RemainingDegenerate;
         row[name + "_contacts"] = r.RemainingFalseContacts;
-        row[name + "_drift"] = r.MaxDrift;
-        row[name + "_drift_rel"] = diag > 0 ? r.MaxDrift / diag : double.NaN;
+        double drift = r.MaxDrift / frame;            // (in the caller's units)
+        row[name + "_drift"] = drift;
+        row[name + "_drift_rel"] = diag > 0 ? drift / diag : double.NaN;
         row[name + "_removed_tris"] = r.RemovedTriangles;
         row[name + "_limit"] = r.EvaluationLimitReached;
     }

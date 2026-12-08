@@ -16,7 +16,7 @@
 #   python3 data/certify_thingi.py summary <out.jsonl>...        the counts by verdict and clause, the cost against the size
 #   run ... --command region-compare   the gate of E' stage 4 (#1630): each operation with and without RegionClipping (RegionClippingCompare.cs); summary then
 #           counts "same" and the differences and gives the time with and without (python3 data/certify_thingi.py summary --region <out.jsonl>...)
-import argparse, csv, json, os, subprocess, sys, time, statistics as st
+import argparse, csv, json, math, os, subprocess, sys, time, statistics as st
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # (also under python3 -I)
 import thingi_pairs as tp
 
@@ -170,10 +170,11 @@ def load_rows(paths):
 
 def summary(paths):
     rs = load_rows(paths)
-    rounding = [r for r in rs if r.get("case", "").startswith("round-")]
+    is_round = lambda r: r.get("case", "").startswith("round-")
+    rounding = [r for r in rs if is_round(r)]
     if rounding:
         summary_rounding(rounding)
-        rs = [r for r in rs if r not in rounding]
+        rs = [r for r in rs if not is_round(r)]
         if not rs:
             return
         print()
@@ -204,21 +205,31 @@ ROUNDING_OK = ("clean", "not clean", "failed")   # (rows of rounding-thingi that
 ROUNDING_VERDICTS = ["clean", "not clean", "failed", "exception", "error", "timeout", "process failed"]
 
 def pct(x, q):
-    x = sorted(x)
-    return x[min(len(x) - 1, int(q * len(x)))] if x else float("nan")
+    """the q quantile by nearest rank, the median (q = 0.5) the usual one; NaN values left out, NaN for none"""
+    x = sorted(v for v in x if not math.isnan(v))
+    if not x:
+        return float("nan")
+    return st.median(x) if q == 0.5 else x[min(len(x) - 1, int(q * len(x)))]
 
 def summary_rounding(rs):
     """the comparison with Valque and Lazard 2025: per mode the verdicts, the result's stage, the defects the rounding left, the drift,
     the triangles removed and the times; then the models by their pair of verdicts (off, on)"""
     mode = lambda r: r["case"].rsplit("-", 1)[1]
     model = lambda r: r["case"].split("-")[1]
+    first = {}
+    for r in rs:                     # (a run with several extra-argument sets runs the rounding cases once per set: the first row counts)
+        first.setdefault(r["case"], r)
+    rs = list(first.values())
     print("**MeshRobustRepair on self-intersecting Thingi10K models, SafeRounding off and on** (rounding-thingi; verdict: NotCleanReason of the result with the self-intersection check)\n")
     print("| SafeRounding | models | " + " | ".join(ROUNDING_VERDICTS) + " |")
     print("|---|---:|" + "---:|" * len(ROUNDING_VERDICTS))
     for m in ROUNDING_MODES:
         sel = [r for r in rs if mode(r) == m]
         print(f"| {m} | {len(sel)} | " + " | ".join(str(sum(1 for r in sel if r["verdict"] == v)) for v in ROUNDING_VERDICTS) + " |")
-    print("\n| SafeRounding | result from | not clean, by reason | rounding clean (last round) | rounding left defects | drift / diagonal max | p99 | triangles removed (models, sum) | total ms median | p95 | max | exact resolve ms median | p95 |")
+    print("\nThe rounding columns count the models whose result is the exact resolve's (the rounding of a stage whose result was not used says"
+          " nothing); the drift is the larger of the two rounding passes of the last round (the resolve's and the one after the separation),"
+          " in the input's units over its diagonal: a lower bound of the total movement, which is at most their sum.\n")
+    print("| SafeRounding | result from | not clean, by reason | rounding clean (last round) | rounding left defects | largest pass drift / diagonal max | p99 | triangles removed (models, sum) | total ms median | p95 | max | exact resolve ms median | p95 |")
     print("|---|---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|")
     for m in ROUNDING_MODES:
         sel = [r for r in rs if mode(r) == m]
@@ -226,14 +237,15 @@ def summary_rounding(rs):
         for r in sel:
             if "path" in r: paths[r["path"]] = paths.get(r["path"], 0) + 1
             if r["verdict"] == "not clean": reasons[r["not_clean"]] = reasons.get(r["not_clean"], 0) + 1
-        last = [(r.get("separated_clean", r.get("resolve_clean")), r) for r in sel if "resolve_clean" in r or "separated_clean" in r]
+        exact = [r for r in sel if r.get("path") == "ExactResolve"]
+        last = [(r.get("separated_clean", r.get("resolve_clean")), r) for r in exact if "resolve_clean" in r or "separated_clean" in r]
         left = sum(1 for c, _ in last if c is False)
-        drift = [max(float(r.get("resolve_drift_rel", 0)), float(r.get("separated_drift_rel", 0))) for r in sel if "resolve_drift_rel" in r or "separated_drift_rel" in r]
-        removed = [r.get("resolve_removed_tris", 0) + r.get("separated_removed_tris", 0) for r in sel]
+        drift = [max(float(r.get("resolve_drift_rel", 0)), float(r.get("separated_drift_rel", 0))) for r in exact if "resolve_drift_rel" in r or "separated_drift_rel" in r]
+        removed = [r.get("resolve_removed_tris", 0) + r.get("separated_removed_tris", 0) for r in exact]
         tot = [r["total_ms"] for r in sel if "total_ms" in r and r["verdict"] in ROUNDING_OK]
         ex = [r["ms_exact_resolve"] for r in sel if "ms_exact_resolve" in r]
         print(f"| {m} | {', '.join(f'{k} {v}' for k, v in sorted(paths.items())) or '-'} | {', '.join(f'{k} {v}' for k, v in sorted(reasons.items())) or '-'} | "
-              f"{sum(1 for c, _ in last if c)} of {len(last)} | {left} | {max(drift, default=float('nan')):.3g} | {pct(drift, 0.99):.3g} | "
+              f"{sum(1 for c, _ in last if c)} of {len(last)} | {left} | {pct(drift, 1.0):.3g} | {pct(drift, 0.99):.3g} | "
               f"{sum(1 for x in removed if x > 0)}, {sum(removed)} | {pct(tot, 0.5):.0f} | {pct(tot, 0.95):.0f} | {max(tot, default=float('nan')):.0f} | {pct(ex, 0.5):.0f} | {pct(ex, 0.95):.0f} |")
     both = {}
     for r in rs:

@@ -1681,7 +1681,7 @@ first N models of `selfint_models.csv` in a SplitMix64 order (seed 20261208) und
 `SafeRounding` off (`round-<id>-off`) and on (`round-<id>-on`), one process each (`BooleanComparison rounding-thingi <mesh> off|on`,
 `RoundingThingi.cs`). The row: Apply()'s value, the stage of the result and its reason, `NotCleanReason` of the result with the
 self-intersection check (the verdict, computed apart from the repair), the exact resolve's reason and rounds, the rounding repairs of the
-last round (clean, defects left, largest drift absolute and over the input's diagonal, triangles removed), and the milliseconds of the
+last round (clean, defects left, largest drift in the input's units and over its diagonal, converted from the repair's working frame; triangles removed), and the milliseconds of the
 whole repair and of its phases. The rounding has no clock of its own there: the exact resolve's time on less off bounds it. `summary`
 prints the verdicts per mode, the rounding's results, the times and the models by their pair of verdicts.
 

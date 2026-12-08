@@ -334,7 +334,18 @@ class RoundingComparison(unittest.TestCase):
         # on: model 2's last round is the separated one (not clean), model 1's the resolve's (clean); the drift is the larger of the two
         self.assertIn("| 1 of 2 | 1 | 3e-08 |", text)
         self.assertIn("| 1, 6 |", text)
-        self.assertIn("over 2 models: median 30 ms", text)
+        self.assertIn("over 2 models: median -35 ms", text)      # (the deltas -100 and 30: the mean of the two middle values)
+
+    def test_rows_of_a_second_extra_argument_set_count_once(self):
+        self.assertIn("| off | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 0 |", self.summary_text(self.rows() + self.rows()))
+
+    def test_the_rounding_columns_count_the_exact_resolve_results_only_and_skip_nan(self):
+        rows = self.rows()
+        rows[3] = dict(rows[3], path="Solidify")                 # (model 2 on: its rounding is that of a result not used)
+        rows[1] = dict(rows[1], resolve_drift_rel="NaN")
+        text = self.summary_text(rows)
+        self.assertIn("| 1 of 1 | 0 | nan |", text)
+        self.assertIn("| 0, 0 |", text)
 
     def test_the_summary_of_mixed_rows_prints_both_tables(self):
         text = self.summary_text(self.rows() + [{"case": "self-5", "op": "union", "verdict": "certified"}])
