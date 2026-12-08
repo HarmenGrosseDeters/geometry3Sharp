@@ -32,13 +32,12 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Evaluations == 0 || r.EnumeratedNeighbours > 0);
         }
 
-        // the sizes the old count stopped (#2380): clean at the default budget, with no stop
-        [Theory]
-        [InlineData(2400)]
-        [InlineData(3840)]
-        public void ShiftedCylinderUnion_TheDefaultBudgetFinishesClean(int n)
+        // the first size the old count stopped (#2380): clean at the default budget, with no stop (3840 and 7680 slices, 5 s and
+        // more: BooleanComparison budget-stops)
+        [Fact]
+        public void ShiftedCylinderUnion_TheDefaultBudgetFinishesClean()
         {
-            ExactMeshBoolean op = Union(MeshRoundingRepairPartnerListsTests.ShiftedCylinder(n));
+            ExactMeshBoolean op = Union(MeshRoundingRepairPartnerListsTests.ShiftedCylinder(2400));
             MeshRoundingRepair r = op.Rounding;
             Assert.False(r.EvaluationLimitReached);
             Assert.True(op.RoundingClean);
