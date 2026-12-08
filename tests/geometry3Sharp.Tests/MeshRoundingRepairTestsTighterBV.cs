@@ -156,5 +156,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal(refR.InitialIntersections, serR.InitialIntersections);
             Assert.Equal(refR.InitialIntersections, revR.InitialIntersections);
         }
+
+        [Fact]
+        public void QueryOutliers_EscMultiSubBoxHit_ExactVertexF_MatchesReferenceAndNoDuplicates()
+        {
+            // O > 512 rotated cylinder side strips (ESC OutBoxOwner != null) marked exact via ExactVertexF, while the
+            // 8 cross-cutting strips (last 24 vertices) are non-exact and slice across multiple ESC sub-boxes of each
+            // intersected side strip. Exercises OutlierBoxPartition.QueryOutliers seenStamp deduplication (kills M10).
+            DMesh3 cyl = ExactBooleanPairSearchTests.MakeRotatedThinCylinder(320, addCrossStrip: true);
+            int exactCutoff = cyl.MaxVertexID - 24;
+            Func<int, bool> exactF = (v) => v < exactCutoff;
+
+            MeshRoundingRepair refSkip, gotSkip;
+            OutlierBoxPartition.DisableOnThisThread = true;
+            try {
+                refSkip = new MeshRoundingRepair(new DMesh3(cyl)) {
+                    MaxPasses = 1, MaxPairTests = 20000, PairTestsDefectScale = 0,
+                    SharedPositionsTouch = true, ExactVertexF = exactF
+                };
+                refSkip.Apply();
+            } finally {
+                OutlierBoxPartition.DisableOnThisThread = false;
+            }
+
+            long actBefore = OutlierBoxPartition.LastActivations;
+            gotSkip = new MeshRoundingRepair(new DMesh3(cyl)) {
+                MaxPasses = 1, MaxPairTests = 20000, PairTestsDefectScale = 0,
+                SharedPositionsTouch = true, ExactVertexF = exactF
+            };
+            gotSkip.Apply();
+
+            Assert.True(OutlierBoxPartition.LastActivations > actBefore);
+            Assert.True(OutlierBoxPartition.LastOutlierCount > OutlierBoxPartition.EscSplitFrom,
+                $"expected ESC outliers > {OutlierBoxPartition.EscSplitFrom}, got {OutlierBoxPartition.LastOutlierCount}");
+            Assert.True(refSkip.InitialIntersections >= 20, $"expected cross-strip intersections, got {refSkip.InitialIntersections}");
+            Assert.Equal(refSkip.InitialIntersections, gotSkip.InitialIntersections);
+            Assert.Equal(refSkip.RemainingIntersections, gotSkip.RemainingIntersections);
+            Assert.Equal(refSkip.SkippedExactQueries, gotSkip.SkippedExactQueries);
+            Assert.Equal(Print(refSkip.Mesh), Print(gotSkip.Mesh));
+        }
     }
 }

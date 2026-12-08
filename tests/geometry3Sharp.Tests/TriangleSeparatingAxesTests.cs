@@ -625,6 +625,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void BoxApart_EachOfFourAxesSeparatesIndependently()
+        {
+            // Triangle in z = 0 with edges v0->v1 (y=0), v1->v2 (x+y=2), v2->v0 (x=0).
+            // Each box below is separated strictly along exactly ONE axis k in {0, 1, 2, 3} and overlaps on the other 3,
+            // killing any mutant that drops any axis (including the last edge axis k = 3, M5).
+            var t = new Triangle3d(new Vector3d(0, 0, 0), new Vector3d(2, 0, 0), new Vector3d(0, 2, 0));
+            double[] d = Data(t);
+            var boxes = new AxisAlignedBox3d[] {
+                new AxisAlignedBox3d(new Vector3d(0.2, 0.2, 0.5), new Vector3d(0.4, 0.4, 0.6)),     // k = 0: face normal only
+                new AxisAlignedBox3d(new Vector3d(0.5, -0.5, -0.1), new Vector3d(0.7, -0.3, 0.1)),  // k = 1: edge v0->v1 only
+                new AxisAlignedBox3d(new Vector3d(1.2, 1.2, -0.1), new Vector3d(1.4, 1.4, 0.1)),    // k = 2: edge v1->v2 only
+                new AxisAlignedBox3d(new Vector3d(-0.5, 0.5, -0.1), new Vector3d(-0.3, 0.7, 0.1)),  // k = 3: edge v2->v0 only
+            };
+            for (int k = 0; k < 4; ++k) {
+                AxisAlignedBox3d b = boxes[k];
+                for (int j = 0; j < 4; ++j) {
+                    bool sep = TriangleSeparatingAxes.BoxApartAlong(d, 0, j, b.Min.x, b.Min.y, b.Min.z, b.Max.x, b.Max.y, b.Max.z);
+                    Assert.Equal(j == k, sep);
+                }
+                Assert.True(TriangleSeparatingAxes.BoxApart(d, 0, BoxArr(b), 0), $"axis {k} must separate");
+            }
+        }
+
+        [Fact]
         public void BoxApart_TouchingOrIntersectingBox_IsNeverApart()
         {
             var r = new Random(31);

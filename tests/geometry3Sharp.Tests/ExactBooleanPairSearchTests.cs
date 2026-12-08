@@ -428,6 +428,22 @@ namespace geometry3Sharp.Tests
             OutlierBoxPartition.SplitTriangleBox(infSpan0, infSpan1, infSpan2, infSpanFull, 16, 4, outB, outO);
             Assert.Single(outB); Assert.Equal(infSpanFull, outB[0]);
 
+            // Pin SplitPad = 32*u (u = 2^-53) and SplitTiny = 2^-1070, and verify emitted slab boxes apply the full pad
+            // (kills M7: scaling SplitPad or pad down by 0.25x below the ~13u*M crossing error bound).
+            const double ExpectedU = 1.1102230246251565e-16; // 2^-53
+            Assert.Equal(32.0 * ExpectedU, OutlierBoxPartition.SplitPad);
+            Assert.Equal(BitConverter.Int64BitsToDouble(16L), OutlierBoxPartition.SplitTiny);
+            Vector3d diag0 = new Vector3d(0, 0, 0), diag1 = new Vector3d(1, 1, 1), diag2 = new Vector3d(1, 1, 1);
+            var diagFull = new AxisAlignedBox3d(diag0, diag1);
+            outB.Clear(); outO.Clear();
+            OutlierBoxPartition.SplitTriangleBox(diag0, diag1, diag2, diagFull, 2, 9, outB, outO);
+            Assert.Equal(2, outB.Count);
+            // At split x = 0.5, exact crossing is (0.5, 0.5, 0.5) so slab 0's Max.y = 0.5 + SplitPad (exact for maxAbs = 1)
+            Assert.True(outB[0].Max.y - 0.5 >= 0.99 * OutlierBoxPartition.SplitPad,
+                $"expected outward pad >= {OutlierBoxPartition.SplitPad:R}, got {outB[0].Max.y - 0.5:R}");
+            Assert.True(0.5 - outB[1].Min.y >= 0.99 * OutlierBoxPartition.SplitPad,
+                $"expected outward pad >= {OutlierBoxPartition.SplitPad:R}, got {0.5 - outB[1].Min.y:R}");
+
             // Exact rational (BigInteger) boundary verification:
             // (a) UTM high-offset needles (kills SplitPad = 0) and (b) subnormal needles ~2^-1060 (kills SplitTiny = 0)
             double sub = BitConverter.Int64BitsToDouble(1L << 14); // 2^-1060 (subnormal)
@@ -688,6 +704,78 @@ namespace geometry3Sharp.Tests
             Assert.Equal(parGate, revGate);
             Assert.Equal(parArr, serArr);
             Assert.Equal(parArr, revArr);
+
+            // Gate hub_join Kind=1 with partN (O > 512 ESC sub-boxes -> exercises QueryOutliers seenStamp dedup, M10):
+            // attach a 10-triangle hub fan cutting through multiple ESC sub-boxes of the rotated cylinder walls.
+            DMesh3 cylHub = new DMesh3(cyl);
+            int hubV = cylHub.AppendVertex(StripRotation * (new Vector3d(-1.5, -1.5, 1.0) - new Vector3d(0, 0, 10.0)) + new Vector3d(0, 0, 10.0));
+            for (int k = 0; k < 10; ++k) {
+                double z = 2.0 + 1.6 * k;
+                Vector3d p1 = StripRotation * (new Vector3d(1.5, 1.5, z) - new Vector3d(0, 0, 10.0)) + new Vector3d(0, 0, 10.0);
+                Vector3d p2 = StripRotation * (new Vector3d(1.5, 1.4, z + 0.5) - new Vector3d(0, 0, 10.0)) + new Vector3d(0, 0, 10.0);
+                int a = cylHub.AppendVertex(p1), b = cylHub.AppendVertex(p2);
+                cylHub.AppendTriangle(hubV, a, b);
+            }
+            MeshRepairMetrics.HubDegree = 8;
+            try {
+                List<Index2i> refHubGate, gotHubGate;
+                OutlierBoxPartition.DisableOnThisThread = true;
+                refHubGate = MeshRepairMetrics.SelfIntersectionPairsAtMost(cylHub, int.MaxValue);
+                OutlierBoxPartition.DisableOnThisThread = false;
+                gotHubGate = MeshRepairMetrics.SelfIntersectionPairsAtMost(cylHub, int.MaxValue);
+                Assert.True(MeshRepairMetrics.LastJoinHubs > 0, "expected hub_join to activate");
+                Assert.True(OutlierBoxPartition.LastOutlierCount > OutlierBoxPartition.EscSplitFrom,
+                    $"expected ESC outliers in hub_join partN, got {OutlierBoxPartition.LastOutlierCount}");
+                Assert.Equal(gotHubGate.Count, gotHubGate.Distinct().Count());
+                Assert.Equal(refHubGate, gotHubGate);
+            } finally {
+                MeshRepairMetrics.HubDegree = 0;
+                OutlierBoxPartition.DisableOnThisThread = false;
+            }
+        }
+
+        [Fact]
+        public void TighterBV_QueryAgainstAxes_PrunesAtNodeLevel()
+        {
+            // All 8,192 leaf boxes lie in [0.8, 0.9] x [0.1, 0.2] x [0.1, 0.2], so the root node's AABB overlaps
+            // the diagonal query triangle's AABB [0, 1]^3 while BoxApart(triangle, rootBox) is true.
+            // With node-level BoxApart, QueryAgainstAxes exits at the root in O(1); without it (M6), it descends
+            // every internal node and evaluates BoxApart on all 8,192 leaves (slower than plain Query).
+            const int N = 8192;
+            var boxes = new List<AxisAlignedBox3d>(N);
+            var r = new Random(2359);
+            for (int i = 0; i < N; ++i) {
+                double x = 0.8 + 0.09 * r.NextDouble();
+                double y = 0.1 + 0.09 * r.NextDouble();
+                double z = 0.1 + 0.09 * r.NextDouble();
+                boxes.Add(new AxisAlignedBox3d(new Vector3d(x, y, z), new Vector3d(x + 0.005, y + 0.005, z + 0.005)));
+            }
+            var tree = new TriangleBoxTree(boxes);
+            Vector3d v0 = new Vector3d(0, 0, 0), v1 = new Vector3d(1, 1, 1), v2 = new Vector3d(0.001, 0, 0);
+            var qBox = new AxisAlignedBox3d(v0); qBox.Contain(v1); qBox.Contain(v2);
+            var axes = new double[TriangleSeparatingAxes.Stride];
+            TriangleSeparatingAxes.Compute(v0, v1, v2, axes, 0);
+
+            var hits = new List<int>();
+            // Warmup JIT
+            tree.Query(qBox, hits);
+            Assert.Equal(N, hits.Count);
+            hits.Clear();
+            tree.QueryAgainstAxes(qBox, axes, 0, hits);
+            Assert.Empty(hits);
+
+            const int Reps = 200;
+            var swPlain = System.Diagnostics.Stopwatch.StartNew();
+            for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.Query(qBox, hits); }
+            swPlain.Stop();
+
+            var swAxes = System.Diagnostics.Stopwatch.StartNew();
+            for (int rep = 0; rep < Reps; ++rep) { hits.Clear(); tree.QueryAgainstAxes(qBox, axes, 0, hits); }
+            swAxes.Stop();
+
+            Assert.Empty(hits);
+            Assert.True(swAxes.ElapsedTicks * 10 < swPlain.ElapsedTicks,
+                $"expected node-level BoxApart pruning to be >10x faster than full AABB Query (axes={swAxes.ElapsedTicks} ticks, plain={swPlain.ElapsedTicks} ticks)");
         }
 
         [Fact]
