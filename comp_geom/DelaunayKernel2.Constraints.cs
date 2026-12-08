@@ -452,8 +452,19 @@ namespace g3
         [ThreadStatic] internal static bool SkipEarcutRestoreForTests;
         const int DefaultCavityEarcutThreshold = 64;
 
-        readonly Queue<int> sloanHe = new Queue<int>();
-        readonly Queue<long> sloanKey = new Queue<long>();
+        int[] sloanHeBuf = new int[64];
+        int[] sloanABuf = new int[64];
+        int[] sloanBBuf = new int[64];
+
+        void EnsureSloanCapacity(int needed)
+        {
+            if (sloanHeBuf.Length >= needed) return;
+            int cap = sloanHeBuf.Length;
+            while (cap < needed) cap <<= 1;
+            sloanHeBuf = new int[cap];
+            sloanABuf = new int[cap];
+            sloanBBuf = new int[cap];
+        }
 
         /// <summary>
         /// Makes u-w an edge, given that every edge it crosses is unconstrained, then restores the constrained Delaunay property
@@ -472,44 +483,105 @@ namespace g3
             return RecoverEdgeCavity(u, w, crossed);
         }
 
+        [MethodImpl(JitHints.Optimize)]
         int RecoverEdgeSloan(int u, int w, List<int> crossed)
         {
-            sloanHe.Clear(); sloanKey.Clear();
-            restoreHe.Clear(); restoreU.Clear(); restoreV.Clear();
-            for (int i = 0; i < crossed.Count; ++i) {
-                int h = crossed[i];
-                sloanHe.Enqueue(h);
-                sloanKey.Enqueue(Key(V[h], V[Next(h)]));
-            }
-            long guard = 0, limit = 64L * (crossed.Count + 4) * (crossed.Count + 4);
-            int uwHe = -1;
-            while (sloanKey.Count > 0) {
-                if (++guard > limit) throw new InvalidOperationException("DelaunayKernel2: segment recovery does not terminate");
-                int he = sloanHe.Dequeue();
-                long key = sloanKey.Dequeue();
-                int a0 = (int)(key >> 32), b0 = (int)(key & 0xffffffff);
-                int e = he;
-                if (e < 0 || e >= 3 * TriangleSlots || V[e] != a0 || V[Next(e)] != b0) {
-                    e = FindEdge(a0, b0);
-                    if (e < 0) continue;   // flipped away meanwhile
+            int k = crossed.Count;
+            var V = this.V; var H = this.H; var Pts = this.Pts;
+            int maxHe = 3 * TriangleSlots;
+
+            // Fast path for a single crossed edge (k == 1): one convex flip yields u -> w with empty restore queue.
+            if (k == 1) {
+                int e = crossed[0];
+                if ((uint)e < (uint)maxHe) {
+                    int t = (int)((uint)e / 3u), tb = 3 * t, r = e - tb;
+                    int e1 = r == 2 ? tb : e + 1;
+                    int e2 = r == 0 ? tb + 2 : e - 1;
+                    int f = H[e];
+                    int t2 = (int)((uint)f / 3u), tb2 = 3 * t2, r2 = f - tb2;
+                    int f2 = r2 == 0 ? tb2 + 2 : f - 1;
+                    int c = V[e2], d = V[f2];
+                    if ((c == u && d == w) || (c == w && d == u)) {
+                        int a = V[e], b = V[e1];
+                        var pc = Pts[c]; var pd = Pts[d];
+                        if (ExactPredicates.Orient2d(pc, pd, Pts[a]) < 0
+                            && ExactPredicates.Orient2d(pc, pd, Pts[b]) > 0) {
+                            Flip(e, out _, out _);
+                            int newHe = tb2 + 2;
+                            return c == u ? newHe : H[newHe];
+                        }
+                    }
                 }
+            }
+
+            // Every loop iteration dequeues 1 entry and enqueues at most 1, so the ring occupancy never exceeds k.
+            EnsureSloanCapacity(k);
+            var qHe = sloanHeBuf; var qA = sloanABuf; var qB = sloanBBuf;
+            int mask = qHe.Length - 1;
+            restoreHe.Clear(); restoreU.Clear(); restoreV.Clear();
+            for (int i = 0; i < k; ++i) {
+                int h = crossed[i];
+                int ht = (int)((uint)h / 3u), htb = 3 * ht;
+                int h1 = h - htb == 2 ? htb : h + 1;
+                qHe[i] = h;
+                qA[i] = V[h];
+                qB[i] = V[h1];
+            }
+            int qHead = 0, qTail = k & mask, qCount = k;
+            var pu = Pts[u]; var pw = Pts[w];
+            long guard = 0, limit = 64L * (k + 4) * (k + 4);
+            int uwHe = -1;
+            while (qCount > 0) {
+                if (++guard > limit) throw new InvalidOperationException("DelaunayKernel2: segment recovery does not terminate");
+                int e = qHe[qHead], a0 = qA[qHead], b0 = qB[qHead];
+                qHead = (qHead + 1) & mask;
+                --qCount;
+
+                int t, tb, r, e1;
+                if ((uint)e < (uint)maxHe) {
+                    t = (int)((uint)e / 3u); tb = 3 * t; r = e - tb;
+                    e1 = r == 2 ? tb : e + 1;
+                    if (V[e] != a0 || V[e1] != b0) {
+                        e = FindEdge(a0, b0);
+                        if (e < 0) continue;   // flipped away meanwhile
+                        t = (int)((uint)e / 3u); tb = 3 * t; r = e - tb;
+                        e1 = r == 2 ? tb : e + 1;
+                    }
+                } else {
+                    e = FindEdge(a0, b0);
+                    if (e < 0) continue;       // flipped away meanwhile
+                    t = (int)((uint)e / 3u); tb = 3 * t; r = e - tb;
+                    e1 = r == 2 ? tb : e + 1;
+                }
+                int e2 = r == 0 ? tb + 2 : e - 1;
                 int f = H[e];
-                int a = V[e], b = V[Next(e)], c = V[Next(Next(e))], d = V[Next(Next(f))];
+                int t2 = (int)((uint)f / 3u), tb2 = 3 * t2, r2 = f - tb2;
+                int f2 = r2 == 0 ? tb2 + 2 : f - 1;
+                int a = V[e], b = V[e1], c = V[e2], d = V[f2];
                 // the quadrilateral a, d, b, c is strictly convex iff c and d lie on opposite sides of a-b (given) and a, b on
                 // opposite sides of c-d
-                if (Orient(c, d, a) >= 0 || Orient(c, d, b) <= 0) { sloanHe.Enqueue(e); sloanKey.Enqueue(key); continue; }
-                int t2 = f / 3;
+                var pc = Pts[c]; var pd = Pts[d];
+                if (ExactPredicates.Orient2d(pc, pd, Pts[a]) >= 0 || ExactPredicates.Orient2d(pc, pd, Pts[b]) <= 0) {
+                    qHe[qTail] = e; qA[qTail] = a0; qB[qTail] = b0;
+                    qTail = (qTail + 1) & mask;
+                    ++qCount;
+                    continue;
+                }
                 Flip(e, out _, out _);
                 // after Flip(e): 3*t2 + 2 is c -> d (twin 3*t + 2 is d -> c)
-                int newHe = 3 * t2 + 2;
+                int newHe = tb2 + 2;
                 if (c == u && d == w) { uwHe = newHe; continue; }
                 if (c == w && d == u) { uwHe = H[newHe]; continue; }
-                if (c != u && c != w && d != u && d != w && Orient(u, w, c) * Orient(u, w, d) < 0) {
-                    sloanHe.Enqueue(newHe);
-                    sloanKey.Enqueue(Key(c, d));
-                } else {
-                    restoreHe.Add(newHe); restoreU.Add(c); restoreV.Add(d);
+                if (c != u && c != w && d != u && d != w) {
+                    int oc = ExactPredicates.Orient2d(pu, pw, pc);
+                    if (oc != 0 && oc * ExactPredicates.Orient2d(pu, pw, pd) < 0) {
+                        qHe[qTail] = newHe; qA[qTail] = c; qB[qTail] = d;
+                        qTail = (qTail + 1) & mask;
+                        ++qCount;
+                        continue;
+                    }
                 }
+                restoreHe.Add(newHe); restoreU.Add(c); restoreV.Add(d);
             }
             if (uwHe < 0 || V[uwHe] != u || V[Next(uwHe)] != w) {
                 uwHe = FindEdge(u, w);
