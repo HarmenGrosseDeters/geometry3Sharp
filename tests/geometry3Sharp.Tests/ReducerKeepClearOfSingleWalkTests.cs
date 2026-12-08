@@ -606,5 +606,121 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // Kills M5 (AllUnion omitting newPos): tent vertices lie in z in [0, 1], newPos = (0, 0, -1) lies strictly
+        // below both one-ring boxes, and the obstacle sits at z = -0.5 where only the swept region / new triangles meet it.
+        [Fact]
+        public void SingleWalk_NewPosOutsideOneRingBoxes_StillRejectsObstacle()
+        {
+            var (mesh, a, b) = MakeTentMesh();
+            Vector3d newPos = new Vector3d(0, 0, -1);
+            DMesh3 obs = MakeSingleTriangleMesh(
+                new Vector3d(-1.2, -1.2, -0.5),
+                new Vector3d(1.2, -1.2, -0.5),
+                new Vector3d(0.0, 1.2, -0.5));
+            var tree = new DMeshAABBTree3(obs, true);
+
+            foreach (bool swept in new[] { true, false }) {
+                var rSingle = new ProbeReducer(mesh) { KeepClearOf = tree, KeepClearOfSwept = swept, KeepClearOfSingleWalk = true };
+                var rRef = new ProbeReducer(mesh) { KeepClearOf = tree, KeepClearOfSwept = swept, KeepClearOfSingleWalk = false };
+                Assert.True(rRef.TestCollapse(a, b, a, newPos), $"ref swept={swept}");
+                Assert.True(rSingle.TestCollapse(a, b, a, newPos), $"single swept={swept}");
+            }
+        }
+
+        // Kills M7 (Check 3 omitting the obstacle centroid, k < 3 instead of k < 4):
+        // Single-triangle mesh (a=(1,0,0), b=(0,1,0), w=(0,0,1)) collapsing (a,b) to newPos=(0,0,0) has empty newTris
+        // and swept side faces on x=0, y=0, z=0. The obstacle vertices p0=(0.5,0.25,0.25), p1=(0.25,0.5,0.25),
+        // p2=(0.25,0.25,0.5) all satisfy x+y+z == 1 exactly (on the old triangle boundary, NOT strictly inside the tet)
+        // and stay strictly >= 0.25 away from x=0, y=0, z=0 (no face contact). In IEEE-754 double, (p0+p1+p2)/3 =
+        // (1/3, 1/3, 1/3) rounds down by 1/3 ulp per coordinate so its sum is 1 - 2^-54 < 1 (strictly inside the tet).
+        [Fact]
+        public void SingleWalk_Check3CentroidOnly_RejectsCollapse()
+        {
+            var mesh = new DMesh3();
+            int a = mesh.AppendVertex(new Vector3d(1, 0, 0));
+            int b = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int w = mesh.AppendVertex(new Vector3d(0, 0, 1));
+            Assert.True(mesh.AppendTriangle(a, b, w) >= 0);
+            Vector3d newPos = Vector3d.Zero;
+
+            DMesh3 obs = MakeSingleTriangleMesh(
+                new Vector3d(0.5, 0.25, 0.25),
+                new Vector3d(0.25, 0.5, 0.25),
+                new Vector3d(0.25, 0.25, 0.5));
+            var tree = new DMeshAABBTree3(obs, true);
+
+            // Confirm no vertex is strictly inside the tet, while the floating-point centroid IS strictly inside
+            Vector3d va = mesh.GetVertex(a), vb = mesh.GetVertex(b), vw = mesh.GetVertex(w);
+            int s = ExactPredicates.Orient3d(va, vb, vw, newPos);
+            Assert.NotEqual(0, s);
+            Vector3d p0 = obs.GetVertex(0), p1 = obs.GetVertex(1), p2 = obs.GetVertex(2);
+            Assert.Equal(0, ExactPredicates.Orient3d(va, vb, vw, p0));
+            Assert.Equal(0, ExactPredicates.Orient3d(va, vb, vw, p1));
+            Assert.Equal(0, ExactPredicates.Orient3d(va, vb, vw, p2));
+            Vector3d centroid = (p0 + p1 + p2) / 3.0;
+            Assert.Equal(s, ExactPredicates.Orient3d(va, vb, vw, centroid));
+
+            var rRef = new ProbeReducer(mesh) { KeepClearOf = tree, KeepClearOfSwept = true, KeepClearOfSingleWalk = false };
+            var rSingle = new ProbeReducer(mesh) { KeepClearOf = tree, KeepClearOfSwept = true, KeepClearOfSingleWalk = true };
+            Assert.True(rRef.TestCollapse(a, b, a, newPos));
+            Assert.True(rSingle.TestCollapse(a, b, a, newPos));
+        }
+
+        // Kills M18 (new-triangle cull checking NewBoxes[0] instead of NewBoxes[i]):
+        // 1. Surgical: on MakeTentMesh (4 new triangles, one per XY quadrant in z=0), test a small obstacle in each
+        //    quadrant so at least 3 of the 4 hit newTris[i>0] strictly outside NewBoxes[0].
+        // 2. Seeded near-contact randomized toggle-identity checks across multiple perturbed meshes.
+        [Fact]
+        public void SingleWalk_NewTriangleCullEveryIndex_AndNearContactToggleIdentity()
+        {
+            var (mesh, a, b) = MakeTentMesh();
+            Vector3d newPos = Vector3d.Zero;
+            var quadrants = new[] {
+                new Vector3d(-0.6,  0.6, 0),
+                new Vector3d(-0.6, -0.6, 0),
+                new Vector3d( 0.6, -0.6, 0),
+                new Vector3d( 0.6,  0.6, 0)
+            };
+            foreach (Vector3d q in quadrants) {
+                DMesh3 obs = MakeSingleTriangleMesh(
+                    q,
+                    q + new Vector3d(0.05 * Math.Sign(q.x), 0, -0.2),
+                    q + new Vector3d(0, 0.05 * Math.Sign(q.y), -0.2));
+                var tree = new DMeshAABBTree3(obs, true);
+                var rRef = new ProbeReducer(mesh) { KeepClearOf = tree, KeepClearOfSwept = false, KeepClearOfSingleWalk = false };
+                var rSingle = new ProbeReducer(mesh) { KeepClearOf = tree, KeepClearOfSwept = false, KeepClearOfSingleWalk = true };
+                Assert.True(rRef.TestCollapse(a, b, a, newPos));
+                Assert.True(rSingle.TestCollapse(a, b, a, newPos));
+            }
+
+            // Seeded near-contact randomized differential check (single-walk vs 3-walk)
+            var rnd = new Random(2450);
+            for (int seed = 0; seed < 6; ++seed) {
+                DMesh3 obs = MakeSphere(0.95, 8, Vector3d.Zero);
+                DMesh3 src = MakeSphere(1.0, 10, Vector3d.Zero);
+                foreach (int v in src.VertexIndices()) {
+                    Vector3d p = src.GetVertex(v);
+                    src.SetVertex(v, p * (1.0 + 0.03 * (rnd.NextDouble() - 0.5)));
+                }
+                var tree = new DMeshAABBTree3(obs, true);
+                foreach (bool swept in new[] { true, false }) {
+                    DMesh3 mOn = new DMesh3(src), mOff = new DMesh3(src);
+                    var rOn = new Reducer(mOn) {
+                        KeepClearOf = tree, KeepClearOfSwept = swept, KeepClearOfSingleWalk = true,
+                        PreventSelfIntersections = true, AreaWeightedQuadrics = false,
+                        MinCollapseTriangleQuality = 0.05, EdgeFlipTolerance = 0.5
+                    };
+                    var rOff = new Reducer(mOff) {
+                        KeepClearOf = tree, KeepClearOfSwept = swept, KeepClearOfSingleWalk = false,
+                        PreventSelfIntersections = true, AreaWeightedQuadrics = false,
+                        MinCollapseTriangleQuality = 0.05, EdgeFlipTolerance = 0.5
+                    };
+                    rOn.ReduceToMaxQuadricError(0.01);
+                    rOff.ReduceToMaxQuadricError(0.01);
+                    Assert.Equal(ReducerPairedContactsTests.Hash(mOff), ReducerPairedContactsTests.Hash(mOn));
+                }
+            }
+        }
     }
 }

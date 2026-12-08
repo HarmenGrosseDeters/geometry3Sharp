@@ -1171,8 +1171,11 @@ namespace g3
 
         // Combined KeepClearOf check: new triangles touching obstacle, plus (when KeepClearOfSwept) swept side faces
         // touching obstacle and obstacle vertices/centroids strictly inside swept tetrahedra — in one AABB tree walk.
+        // Note: PairCoincidentVertices throws InvalidOperationException when KeepClearOf != null (ensure_vertex_pairs),
+        // so AllUnion covers a single edge (a, b) with no twin ring.
         bool collapse_meets_obstacle(int a, int b, Vector3d newPos, List<Triangle3d> newTris)
         {
+            Debug.Assert(PairCoincidentVertices == false, "collapse_meets_obstacle assumes no twin ring (PairCoincidentVertices forbids KeepClearOf)");
             if (KeepClearOfSingleWalk == false)
                 return new_triangles_touch_obstacle(newTris) || (KeepClearOfSwept && collapse_sweeps_obstacle(a, b, newPos));
 
