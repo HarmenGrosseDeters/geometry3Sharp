@@ -186,7 +186,8 @@ class DefectClusterCases(unittest.TestCase):
         bins = [{"max_vertices": m, "clusters": c, "triangles": 3 * c} for m, c in zip([3, 5, 10, 15, 20, 50, 100, 1000, -1], [0, 2, 5, 1, 0, 0, 0, 0, 1])]
         r = {"case": "clusters-42327-union", "kind": "clusters", "verdict": "measured", "stopped": "pair tests", "evaluations": 15099,
              "pair_tests": 13005500, "exact_tests": 11917628, "remaining_intersections": 104186, "remaining_degenerate": 849, "clusters": 9,
-             "bins": bins, "cluster_vertices_median": 7, "cluster_vertices_p90": 12, "cluster_vertices_max": 4000, "rounding_ms": 5414}
+             "bins": bins, "cluster_vertices_median": 7, "cluster_vertices_p90": 12, "cluster_vertices_max": 4000, "rounding_ms": 5414,
+             "count_rejections": 1000, "count_rejection_tests": 1201000, "count_rejection_fewest": 9000, "count_rejection_ratios": [10, 0, 0, 0, 90, 900]}
         out = io.StringIO()
         path = rows_file([r, {"case": "clusters-1-difference", "verdict": "timeout"}, {"case": "self-5", "op": "union", "verdict": "certified"}])
         try:
@@ -197,6 +198,8 @@ class DefectClusterCases(unittest.TestCase):
         text = out.getvalue()
         self.assertIn("| clusters-42327-union | measured | pair tests | 15,099 | 13,005,500 / 11,917,628 | 104,186 / 849 | 9 | 0 / 2 / 5 / 1 / 0 / 0 / 0 / 0 / 1 | 7 / 12 / 4000 | 5,414 |", text)
         self.assertIn("| clusters-1-difference | timeout", text)
+        # (the bound of 4a: (1,201,000 - 9,000) of 11,917,628 exact tests)
+        self.assertIn("| clusters-42327-union | 1,000 | 1,201,000 | 9,000 | 10.0 % | 10 / 0 / 0 / 0 / 90 / 900 |", text)
         self.assertIn("| self | 1 | 1 |", text)
 
 if __name__ == "__main__":
