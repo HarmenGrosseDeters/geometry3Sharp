@@ -66,12 +66,16 @@ namespace g3
         internal bool ParallelGate = true;
         /// <summary> BFS visit budget per candidate-star triangle (0 disables the budget cap, for tests) </summary>
         internal int ParallelBfsBudgetFactor = DefaultParallelBfsBudgetFactor;
+        /// <summary> optional absolute BFS probe cap for tests (0 uses the default 16 * bfsBudget) </summary>
+        internal long ParallelBfsProbeLimit;
         /// <summary> number of connected components dispatched in parallel in Run() (0 if the direct serial path ran) </summary>
         internal int ParallelComponents;
         /// <summary> true if the parallel component pass detected a cross-component border-edge conflict and fell back to serial </summary>
         internal bool ParallelConflictFallback;
         /// <summary> triangles visited by the patch BFS in try_run_parallel on the last Run() (0 if skipped before BFS) </summary>
         internal int ParallelBfsVisited;
+        /// <summary> vertex-star scan probes executed by the patch BFS in try_run_parallel on the last Run() (0 if skipped before BFS) </summary>
+        internal long ParallelBfsProbes;
         /// <summary> true if try_run_parallel bailed out early (single local candidate component or BFS budget exceeded) </summary>
         internal bool ParallelGateSkipped;
 
@@ -376,6 +380,7 @@ namespace g3
             ParallelComponents = 0;
             ParallelConflictFallback = false;
             ParallelBfsVisited = 0;
+            ParallelBfsProbes = 0;
             ParallelGateSkipped = false;
             bool any = false;
             for (int i = 0; i < Tris.Count; ++i) {
@@ -605,9 +610,9 @@ namespace g3
             long bfsBudget = ParallelGate && ParallelBfsBudgetFactor > 0
                 ? (long)ParallelBfsBudgetFactor * candStarCount
                 : (long)first;
-            long probeBudget = ParallelGate && ParallelBfsBudgetFactor > 0
-                ? bfsBudget * 16
-                : long.MaxValue;
+            long probeBudget = ParallelGate && ParallelBfsProbeLimit > 0
+                ? ParallelBfsProbeLimit
+                : (ParallelGate && ParallelBfsBudgetFactor > 0 ? bfsBudget * 16 : long.MaxValue);
             long normBudget = ParallelGate && ParallelBfsBudgetFactor > 0
                 ? Math.Max(64L, (long)baseSrcGroups * 2)
                 : long.MaxValue;
@@ -633,11 +638,6 @@ namespace g3
                     triPatch[seed] = pid;
                     bfs.Enqueue(seed);
                     bfsVisited++;
-                    if (bfsVisited > bfsBudget) {
-                        ParallelBfsVisited = bfsVisited;
-                        ParallelGateSkipped = true;
-                        return false;
-                    }
                     while (bfs.Count > 0) {
                         int u = bfs.Dequeue();
                         pList.Add(u);
@@ -653,6 +653,7 @@ namespace g3
                                 bfsProbes++;
                                 if (bfsProbes > probeBudget) {
                                     ParallelBfsVisited = bfsVisited;
+                                    ParallelBfsProbes = bfsProbes;
                                     ParallelGateSkipped = true;
                                     return false;
                                 }
@@ -669,6 +670,7 @@ namespace g3
                                 }
                                 if (bfsVisited > bfsBudget || (srcGroup.Count - baseSrcGroups) > normBudget) {
                                     ParallelBfsVisited = bfsVisited;
+                                    ParallelBfsProbes = bfsProbes;
                                     ParallelGateSkipped = true;
                                     return false;
                                 }
@@ -678,6 +680,7 @@ namespace g3
                 }
             }
             ParallelBfsVisited = bfsVisited;
+            ParallelBfsProbes = bfsProbes;
 
             int numPatches = patchTris.Count;
             if (numPatches < 2)

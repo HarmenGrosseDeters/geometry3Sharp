@@ -354,7 +354,37 @@ namespace geometry3Sharp.Tests
             serP.Run(keepP);
             Assert.True(gatedP.ParallelGateSkipped);
             Assert.Equal(0, gatedP.ParallelComponents);
+            Assert.True(gatedP.ParallelBfsProbes > 768);
             AssertBitIdentical(serP, gatedP, serP.Result(), gatedP.Result());
+
+            // 3. Exact probeBudget boundary sweep (B - 1 / B / B + 1) using ParallelBfsProbeLimit:
+            // asserts try_run_parallel skips iff bfsProbes > B (kills M14: `bfsProbes > probeBudget` -> `>=`).
+            var meshB = new DMesh3();
+            AppendFlatGrid(meshB, 2, 0.0, 0.0, false);
+            AppendFlatGrid(meshB, 2, 10.0, 0.0, false);
+            BuildSimplifyInput(meshB, p => !((p.x == 1 && p.y == 1) || (p.x == 11 && p.y == 1)),
+                out var arrB, out var trisB, out var srcB, out var flpB, out var keepB);
+            var baseB = new ExactPlanarSimplify(arrB, trisB, srcB, flpB) { ParallelFrom = 2 };
+            baseB.Run(keepB);
+            Assert.False(baseB.ParallelGateSkipped);
+            Assert.Equal(2, baseB.ParallelComponents);
+            long exactProbes = baseB.ParallelBfsProbes;
+            Assert.True(exactProbes > 10, $"Expected > 10 BFS probes, got {exactProbes}");
+            var serB = new ExactPlanarSimplify(arrB, trisB, srcB, flpB) { Parallel = false };
+            serB.Run(keepB);
+
+            foreach (long limit in new[] { exactProbes - 1, exactProbes, exactProbes + 1 }) {
+                var runB = new ExactPlanarSimplify(arrB, trisB, srcB, flpB) {
+                    ParallelFrom = 2,
+                    ParallelBfsProbeLimit = limit
+                };
+                runB.Run(keepB);
+                bool expectSkip = exactProbes > limit;
+                Assert.Equal(expectSkip, runB.ParallelGateSkipped);
+                Assert.Equal(expectSkip ? 0 : 2, runB.ParallelComponents);
+                Assert.Equal(exactProbes, runB.ParallelBfsProbes);
+                AssertBitIdentical(serB, runB, serB.Result(), runB.Result());
+            }
         }
 
         [Fact]
@@ -436,11 +466,13 @@ namespace geometry3Sharp.Tests
             simp.Run(keep);
             Assert.True(simp.ParallelGateSkipped);
             Assert.True(simp.ParallelBfsVisited > 0);
+            Assert.True(simp.ParallelBfsProbes > 0);
 
             var keepAll = Enumerable.Repeat(true, keep.Length).ToArray();
             simp.Run(keepAll);
             Assert.False(simp.ParallelGateSkipped);
             Assert.Equal(0, simp.ParallelBfsVisited);
+            Assert.Equal(0, simp.ParallelBfsProbes);
             Assert.Equal(0, simp.ParallelComponents);
         }
 

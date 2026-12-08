@@ -311,15 +311,21 @@ Crossovers at 4 threads (`ExactMeshArrangement` alone, median of 3 after a warmu
 
 ## Measured Results — `#2232` (`ExactPlanarSimplify.try_run_parallel` gate)
 
-Environment: Windows x64, 12 logical cores, .NET 10.0 (`Release`). Compares ungated `try_run_parallel` (`ParallelGate = false`, master `ac893ca94` behaviour) against the gated path (`ParallelGate = true`, default) and serial (`Parallel = false`), alternating order in one process after warmup (`--reps 5`). Every result is bit-identical.
+Environment: Windows x64, 12 logical cores, .NET 10.0 (`Release`). Compares ungated `try_run_parallel` (`ParallelGate = false`, master `ac893ca94` behaviour) against the gated path (`ParallelGate = true`, default) and serial (`Parallel = false`), alternating order in one process after warmup (`--reps 5`). Every result is bit-identical to master `ac893ca94`.
 
 ```bash
 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --simplify-gate --holes 15 --reps 5
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --grid-only --grid 4,16 --reps 3
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --sheets-only --sheets 2048
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --holes-only --holes 15
 ```
 
-- **`LongHoleGrid` (`15 x 15 = 225` sequential holes, `Difference`, `assembly.simplify_us`):**
-  - Master (`7b00f223d`, ungated whole-mesh BFS): `first50 = 459 ms`, `last50 = 3,033 ms` (`x6.61`), step 224 `58.8 ms` (`18,784` triangles flooded, `4,282` planes normalized, `comps = 0`).
-  - Branch (`perf/2232-simplify-parallel-gate`, gated): total chain `16,163 ms`, total `simplify = 562.7 ms`, `first50 = 99.0 ms`, `last50 = 150.3 ms` (**`x1.52`**, **20.2x faster** in `last50`), SHA-256 `BEAEF4EE4F21` (identical to master `ac893ca94`).
+- **`LongHoleGrid` (`15 x 15 = 225` sequential holes, `Difference`):**
+  - Master `ac893ca94` (`--holes-only --holes 15`): total `43,152 ms` (`stage5`), `33,055 ms` (`legacy`), SHA-256 `BEAEF4EE4F21` (`assembly.simplify_us` on ungated whole-mesh BFS: `first50 = 459 ms`, `last50 = 3,033 ms`, `x6.61`, step 224 `58.8 ms` with `18,784` triangles flooded and `4,282` planes normalized).
+  - Branch (`perf/2232-simplify-parallel-gate`, gated): `--holes-only --holes 15` total `11,296 ms` (`stage5`, **3.8x faster**), `12,238 ms` (`legacy`), SHA-256 `BEAEF4EE4F21`; `--simplify-gate --holes 15`: total `simplify = 562.7 ms`, `first50 = 99.0 ms`, `last50 = 150.3 ms` (**`x1.52`**, **20.2x faster** in `last50`).
+- **Multi-component regression check (master `ac893ca94` → branch, bit-identical SHA-256):**
+  - `--grid-only --grid 4,16 --reps 3`: `K = 16` (`257` meshes) `262 → 238 ms` (`6A2A7061F725`), `K = 4` (`17` meshes) `7D182BF26820` — no regression.
+  - `--sheets-only --sheets 2048`: `268.4 → 217.2 ms` (`8.45 → 8.45 MiB`) — no regression.
 
 | case | tris | ungated ms | gated ms | serial ms | speedup (ungated/gated) | bfsVisited (ungated -> gated) | gateSkipped | comps | bitIdentical |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
