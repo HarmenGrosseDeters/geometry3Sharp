@@ -272,12 +272,170 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(op.Compute(), op.Error);
             Assert.Equal(1, op.InwardCapCount);
+            Assert.True(op.InwardCapWorkCount > 0);
 
             op.Mesh = blunt;
             Assert.True(op.Compute(), op.Error);
             Assert.Equal(0, op.InwardCapCount);
             Assert.Equal(0, op.InwardCapFallbackCount);
             Assert.Equal("", op.InwardCapLastFallbackReason);
+        }
+
+        // Regression test for review Needed #1: a mushroom/umbrella cap whose convex component includes a flat
+        // downward-facing underside ring (n . axis = -1) overhanging a narrower stem. Without the upward-plane guard,
+        // the shifted underside plane slices horizontally through the entire stem. Must fail closed and match legacy.
+        [Fact]
+        public void MushroomCapWithDownwardUnderside_FailsClosedAndMatchesLegacyBitForBit()
+        {
+            var cap = new CappedCylinderGenerator {
+                BaseRadius = 1.0f, TopRadius = 0.01f, Height = 3.0f, Slices = 12
+            }.Generate().MakeDMesh();
+            // Narrower stem attached under the cap's bottom face (y = -1.2..0.05, radius 0.5 < cap base 1.0),
+            // creating a reflex undercut ring at r = 0.5, y = 0 while leaving the cap's flat underside r in [0.5, 1.0] in K.
+            var stem = new CappedCylinderGenerator {
+                BaseRadius = 0.5f, TopRadius = 0.5f, Height = 1.25f, Slices = 12
+            }.Generate().MakeDMesh();
+            MeshTransforms.Translate(stem, new Vector3d(0, -1.2, 0));
+            var eb = new ExactMeshBoolean(cap, stem, ExactMeshBoolean.Operations.Union);
+            Assert.True(eb.Compute() && eb.Status == ExactMeshBoolean.BooleanStatus.Success, eb.Error);
+            DMesh3 mushroom = eb.Result;
+
+            double d = 0.05;
+            var opOn = new MeshMiteredOffset {
+                Mesh = mushroom, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = d, InwardCapsEnabled = true
+            };
+            var opOff = new MeshMiteredOffset {
+                Mesh = mushroom, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = d, InwardCapsEnabled = false
+            };
+            Assert.True(opOn.Compute(), opOn.Error);
+            Assert.True(opOff.Compute(), opOff.Error);
+
+            Assert.Equal(0, opOn.InwardCapCount);
+            Assert.True(opOn.InwardCapFallbackCount >= 1);
+            Assert.Equal("downward_cap_plane", opOn.InwardCapLastFallbackReason);
+            Assert.True(SameMeshBitForBit(opOn.Result, opOff.Result), "downward-plane mushroom cap must fall back bit-identically");
+        }
+
+        // Kills M4 (withinTau quad-diagonal linking), M7 (near-coplanar plane merging), and verifies extreme 2^k scales
+        // (Class 2) fire InwardCaps cleanly without silent fallback.
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void FramesAndExtremePow2Scales_FireInwardCapsWithoutFallback()
+        {
+            DMesh3 baseMesh = FlangedNeedleCone(12);
+            double d = 0.05;
+
+            var baseOp = new MeshMiteredOffset { Mesh = baseMesh, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = d };
+            Assert.True(baseOp.Compute(), baseOp.Error);
+            Assert.Equal(1, baseOp.InwardCapCount);
+            Assert.Equal(0, baseOp.InwardCapFallbackCount);
+            double baseVol = Invariance.Volume(baseOp.Result);
+
+            foreach (string frameName in new[] { "rotated", "utm", "rotated, scale 1e-3, utm" }) {
+                Similarity sim = Similarity.ByName(frameName);
+                DMesh3 tr = Invariance.Transformed(baseMesh, sim);
+                var op = new MeshMiteredOffset {
+                    Mesh = tr, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = sim.ApplyLength(d)
+                };
+                Assert.True(op.Compute(), $"{frameName}: " + op.Error);
+                Assert.Equal(1, op.InwardCapCount);
+                Assert.Equal(0, op.InwardCapFallbackCount);
+                double volMapped = Invariance.Volume(Invariance.MappedBack(op.Result, sim));
+                double relErr = Math.Abs(volMapped - baseVol) / baseVol;
+                Assert.True(relErr < 1e-4, $"{frameName}: vol relErr={relErr:E2}");
+            }
+
+            // Extreme 2^k scales (2^-300 and 2^+300): exact scale bit-identity with InwardCapCount == 1.
+            foreach (int exp in new[] { -300, 300 }) {
+                double s = ExactPoint3.ScaleB(1.0, exp);
+                DMesh3 scaled = new DMesh3(baseMesh);
+                foreach (int vid in scaled.VertexIndices())
+                    scaled.SetVertex(vid, scaled.GetVertex(vid) * s);
+                var opS = new MeshMiteredOffset {
+                    Mesh = scaled, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = d * s
+                };
+                Assert.True(opS.Compute(), $"scale 2^{exp}: " + opS.Error);
+                Assert.Equal(1, opS.InwardCapCount);
+                Assert.Equal(0, opS.InwardCapFallbackCount);
+                Assert.Equal(baseOp.Result.VertexCount, opS.Result.VertexCount);
+                foreach (int vid in baseOp.Result.VertexIndices()) {
+                    Vector3d expected = baseOp.Result.GetVertex(vid) * s;
+                    Vector3d actual = opS.Result.GetVertex(vid);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(expected.x), BitConverter.DoubleToInt64Bits(actual.x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(expected.y), BitConverter.DoubleToInt64Bits(actual.y));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(expected.z), BitConverter.DoubleToInt64Bits(actual.z));
+                }
+            }
+        }
+
+        // Kills M16 (mid-run cancellation inside try_build_inward_caps) and verifies post-cancel recovery.
+        [Fact]
+        public void MidRunCancellationInsideInwardCaps_CancelsCleanlyAndRecoversOnReuse()
+        {
+            DMesh3 needle = FlangedNeedleCone(12);
+            double d = 0.05;
+
+            var op = new MeshMiteredOffset { Mesh = needle, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = d };
+            Assert.True(op.Compute(), op.Error);
+            DMesh3 baseline = op.Result;
+
+            using (var cts = new System.Threading.CancellationTokenSource()) {
+                bool hookFired = false;
+                op.Cancellation = cts.Token;
+                op.InwardCapProgressHook = () => { hookFired = true; cts.Cancel(); };
+                Assert.False(op.Compute());
+                Assert.True(hookFired, "expected mid-run cancellation hook inside try_build_inward_caps to fire");
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.Cancelled, op.Status);
+                Assert.Null(op.Result);
+            }
+
+            // Recover cleanly on reuse and match baseline bit-for-bit.
+            op.InwardCapProgressHook = null;
+            op.Cancellation = System.Threading.CancellationToken.None;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(1, op.InwardCapCount);
+            Assert.True(SameMeshBitForBit(baseline, op.Result), "post-mid-run-cancel reuse must be bit-identical");
+        }
+
+        // Class 14 global work budget test + kills M5: checks 3 growing sizes stay far under default budget and
+        // verifies hitting InwardCapWorkBudget fails closed cleanly.
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void GlobalWorkBudget_ScalesAcrossThreeSizes_AndFailsClosedAtBoundary()
+        {
+            long[] work = new long[3];
+            int[] sizes = new[] { 12, 24, 48 };
+            for (int i = 0; i < sizes.Length; ++i) {
+                DMesh3 m = FlangedNeedleCone(sizes[i]);
+                var op = new MeshMiteredOffset {
+                    Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 120_000
+                };
+                Assert.True(op.Compute(), $"slices={sizes[i]}: " + op.Error);
+                Assert.Equal(1, op.InwardCapCount);
+                Assert.Equal(0, op.InwardCapFallbackCount);
+                work[i] = op.InwardCapWorkCount;
+                Assert.True(work[i] > 0 && work[i] < op.InwardCapWorkBudget / 10,
+                    $"slices={sizes[i]}: work={work[i]} vs budget={op.InwardCapWorkBudget}");
+            }
+            output.WriteLine($"InwardCapWorkCount: 12->{work[0]}, 24->{work[1]}, 48->{work[2]}");
+            Assert.True(work[0] < work[1] && work[1] < work[2]);
+
+            // Boundary: budget set just below work[0] forces clean fail-closed fallback on 12 slices.
+            DMesh3 m12 = FlangedNeedleCone(12);
+            var opCap = new MeshMiteredOffset {
+                Mesh = m12, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05,
+                InwardCapWorkBudget = Math.Max(1, work[0] / 2)
+            };
+            var opOff = new MeshMiteredOffset {
+                Mesh = m12, Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05,
+                InwardCapsEnabled = false
+            };
+            Assert.True(opCap.Compute(), opCap.Error);
+            Assert.True(opOff.Compute(), opOff.Error);
+            Assert.Equal(0, opCap.InwardCapCount);
+            Assert.True(opCap.InwardCapFallbackCount >= 1);
+            Assert.Equal("work_budget", opCap.InwardCapLastFallbackReason);
+            Assert.True(SameMeshBitForBit(opCap.Result, opOff.Result), "budget fallback must match legacy bit-for-bit");
         }
     }
 }

@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
             foreach (int vid in res.VertexIndices()) {
                 Vector3d p = res.GetVertex(vid);
                 tree.FindNearestTriangleByClosestPoint(p, out double dist);
-                Assert.True(dist >= 0.90 * d - 1e-6, $"{label}: vertex too close to input ({dist / d:F4}*d)");
+                Assert.True(dist >= 0.90 * d - 1e-6 * d, $"{label}: vertex too close to input ({dist / d:F4}*d)");
             }
         }
 
@@ -197,9 +197,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TwoNeedlesOnBox16_Inward_ProducesCleanInset()
+        public void TwoNeedlesOnBox14_Inward_ProducesCleanInset()
         {
-            DMesh3 two = TwoNeedlesOnBox(16);
+            DMesh3 two = TwoNeedlesOnBox(14);
             var opTwo = new MeshMiteredOffset {
                 Mesh = two,
                 Mode = MeshMiteredOffset.OffsetModes.Inward,
@@ -208,7 +208,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(opTwo.Compute(), "TwoNeedlesOnBox: " + opTwo.Error);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, opTwo.Status);
-            AssertCleanInset(opTwo.Result, two, 0.05, "TwoNeedlesOnBox(16)");
+            AssertCleanInset(opTwo.Result, two, 0.05, "TwoNeedlesOnBox(14)");
         }
 
         [Fact]

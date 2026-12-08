@@ -294,6 +294,7 @@ namespace gs
             OutwardDirectPreCheckExit = false;
             NonPositivePolyhedronFallback = false;
             ConvexInsetFellBack = false;
+            InwardCapWorkCount = 0;
             InwardCapCount = 0;
             InwardCapFallbackCount = 0;
             InwardCapLastFallbackReason = "";

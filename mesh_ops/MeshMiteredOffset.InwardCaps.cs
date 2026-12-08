@@ -15,17 +15,21 @@ namespace gs
         //
         // For any locally convex cap K subset F separated from F \ K by manifold reflex edges and containing an interior
         // high-overlap tip cluster (>= InwardCapMinClusterPatches distinct patches within 2 * dWork of an interior vertex),
-        // we find a separating plane a . x = c strictly above the boundary collar dK and all collar prisms/wedges, and
-        // replace the upper prisms of K (above c) with ONE closed 2-manifold hollow shell capShell = A_K \ B_K:
+        // we find a separating plane a . x = c strictly above the boundary collar dK and all collar prisms/wedges, require
+        // every cap plane to face upward relative to a (n_p . a >= -1e-6, so nearest projections onto cap planes never
+        // escape below the collar and B_K cannot sever a wider stem), and replace the upper prisms of K above c with
+        // ONE closed 2-manifold hollow shell capShell = A_K \ B_K:
         //   A_K = intersection_{p in K} { n_p . x <= base_p + 0.25 * dWork }  cap  { a . x >= c }
         //   B_K = intersection_{p in K} { n_p . x <= base_p - dWork }         cap  { a . x >= c }
         // (or solid A_K when B_K is empty with safety margin, as in try_convex_inset).
-        // Lower prisms of K that reach below cPrism = c + InwardCapOverlapFactor * dWork are clipped to a . x <= cPrism;
+        // Lower prisms of K that reach below cPrism = c + InwardCapOverlapFactor * dWork are clipped to a . x <= cPrism
+        // and extended outward by +0.25 * dWork (strictly outside S_inward, eliminating 1-ULP split grazing on workMesh);
         // faces of K completely above cPrism are skipped.
         //
         // Every non-needle mesh fails the high-overlap cluster trigger immediately (zero output change, bit-identical).
-        // Every geometric check is strictly fail-closed: if any convexity, non-interference, manifoldness, or distance
-        // check fails, K falls back to standard per-face prisms.
+        // Every geometric check is strictly fail-closed under a global deterministic work budget (InwardCapWorkBudget):
+        // if any convexity, upward-normal, non-interference, manifoldness, distance, or budget check fails, K falls back
+        // to standard per-face prisms.
 
         /// <summary> Internal A/B switch for local convex-cap hollow-shell replacement in Inward mode (#1806). </summary>
         internal bool InwardCapsEnabled = true;
@@ -36,6 +40,12 @@ namespace gs
         /// <summary> Overlap of clipped lower prisms past the cap cut plane, as a multiple of dWork (default 0.25). </summary>
         internal double InwardCapOverlapFactor = 0.25;
 
+        /// <summary> Global deterministic work budget across all candidate cap probes/checks in one Compute() call. </summary>
+        internal long InwardCapWorkBudget = 4_000_000;
+
+        /// <summary> Total work units debited by local convex-cap detection/construction in the last Compute() call. </summary>
+        internal long InwardCapWorkCount { get; private set; }
+
         /// <summary> Number of locally convex caps replaced by hollow shells in the last Compute() call. </summary>
         internal int InwardCapCount { get; private set; }
 
@@ -45,9 +55,11 @@ namespace gs
         /// <summary> Diagnostic reason for the last convex-cap candidate fallback (empty if none). </summary>
         internal string InwardCapLastFallbackReason { get; private set; } = "";
 
+        /// <summary> Test hook invoked inside try_build_inward_caps to exercise mid-run cancellation. </summary>
+        internal Action InwardCapProgressHook;
+
         const double InwardCapOutwardMarginFactor = 0.25;
         const double InwardCapCollarMarginFactor = 0.5;
-        const long InwardCapClusterPairBudget = 2_000_000;
 
         sealed class InwardCapReplacement
         {
@@ -55,6 +67,12 @@ namespace gs
             public double CutHeight;
             public double PrismCutHeight;
             public DMesh3 Shell;
+        }
+
+        bool debit_inward_cap_work(long units)
+        {
+            InwardCapWorkCount += units;
+            return InwardCapWorkBudget <= 0 || InwardCapWorkCount <= InwardCapWorkBudget;
         }
 
         // Attempts to detect high-overlap locally convex caps in Inward mode and build their hollow replacement shells.
@@ -74,16 +92,16 @@ namespace gs
             double tau = Math.Min(ConvexInsetMaxToleranceFactor * dWork, Math.Max(ConvexInsetTolerance * dWork, ConvexInsetUlps * convexNoiseWork));
 
             // Step 1: Partition valid faces into connected components across convex or coplanar manifold edges.
-            // Strictly reflex edges (orient > 0 with distinct patchId), non-manifold edges, and open edges act as cuts.
+            // Strictly reflex edges (beyond tau or razor folds), non-manifold edges, and open edges act as cuts.
             var parent = new int[nt];
             for (int t = 0; t < nt; ++t) parent[t] = t;
 
-            // Also track edges incident to each face that are NOT convex-linked (boundary / reflex / non-manifold).
             var faceHasBadEdge = new bool[nt];
             var reflexCutEdges = new List<(int t0, int t1, int u, int v)>();
 
-            foreach (long key in edgeKeys) {
-                var inc = edgeInc[key];
+            for (int ei = 0; ei < edgeKeys.Count; ++ei) {
+                if ((ei & 255) == 0 && is_cancelled()) return null;
+                var inc = edgeInc[edgeKeys[ei]];
                 if (inc.Count != 2 || !(inc[0].u == inc[1].v && inc[0].v == inc[1].u)) {
                     for (int i = 0; i < inc.Count; ++i)
                         faceHasBadEdge[inc[i].tri] = true;
@@ -101,25 +119,31 @@ namespace gs
                     continue;
                 }
                 Vector3d pa = workVerts[e0.u], pb = workVerts[e0.v], pc0 = workVerts[e0.opp], pc1 = workVerts[e1.opp];
+                double nDot = faceNormal[e0.tri].Dot(faceNormal[e1.tri]);
                 int orient = ExactPredicates.Orient3d(pa, pb, pc0, pc1);
                 if (orient <= 0) {
-                    // Convex or flat manifold edge: link into same convex-edge component.
-                    // Note: exact 180-degree razor fold (orient == 0 && n0.n1 < -0.5) emits an inward wedge on master,
-                    // so do not link across a razor fold.
-                    if (orient < 0 || faceNormal[e0.tri].Dot(faceNormal[e1.tri]) >= -0.5)
+                    // Do not link across an exact 180-degree razor fold (emits an inward wedge on master).
+                    if (orient < 0 || nDot >= -0.5)
                         dsu_union(parent, e0.tri, e1.tri);
                     else
                         reflexCutEdges.Add((e0.tri, e1.tri, e0.u, e0.v));
                 } else {
                     // Nearly flat quad diagonal under UTM/rotation rounding (same tau bound as is_convex_sphere):
-                    // link into the convex component so UTM coordinate noise cannot fracture a convex cap.
+                    // require nDot >= -0.5 so a near-180-degree reflex razor slit is never linked into K.
                     bool withinTau = false;
-                    if (tau > 0) {
-                        Vector3d nn = (pb - pa).Cross(pc0 - pa);
-                        double len = nn.Length;
-                        Vector3d va = pc1 - pa;
-                        if (len > 0 && nn.Dot(va) / len + 8 * 1.1102230246251565e-16 * va.Length <= tau)
-                            withinTau = true;
+                    if (tau > 0 && nDot >= -0.5) {
+                        Vector3d eA = pb - pa, eB = pc0 - pa;
+                        double sMax = Math.Max(max_abs(eA), max_abs(eB));
+                        if (sMax > 0) {
+                            int eExp = -pow2_exp(sMax);
+                            Vector3d seA = scale_pow2(eA, eExp);
+                            Vector3d seB = scale_pow2(eB, eExp);
+                            Vector3d nn = seA.Cross(seB);
+                            double len = nn.Length;
+                            Vector3d va = pc1 - pa;
+                            if (len > 0 && nn.Dot(va) / len + 8 * 1.1102230246251565e-16 * va.Length <= tau)
+                                withinTau = true;
+                        }
                     }
                     if (withinTau)
                         dsu_union(parent, e0.tri, e1.tri);
@@ -128,12 +152,17 @@ namespace gs
                 }
             }
 
-            // Group valid faces by component root in deterministic order.
+            if (!debit_inward_cap_work(edgeKeys.Count))
+                return null;
+
+            // Group valid faces by component root in deterministic order, and bucket reflex cut edges by component root.
             var compFacesMap = new Dictionary<int, List<int>>();
             var compRoots = new List<int>();
+            var triRoot = new int[nt];
             for (int t = 0; t < nt; ++t) {
-                if (!faceValid[t]) continue;
+                if (!faceValid[t]) { triRoot[t] = -1; continue; }
                 int r = dsu_find(parent, t);
+                triRoot[t] = r;
                 if (!compFacesMap.TryGetValue(r, out List<int> list)) {
                     compFacesMap[r] = list = new List<int>();
                     compRoots.Add(r);
@@ -143,7 +172,22 @@ namespace gs
             if (compRoots.Count < 2)
                 return null; // Whole mesh is one component (try_convex_inset already handled convex solids).
 
-            // Precompute global maxCoord (homogeneous in work coords) and per-triangle AABBs only if a component qualifies.
+            var compReflexEdges = new Dictionary<int, List<(int t0, int t1, int u, int v)>>();
+            for (int i = 0; i < reflexCutEdges.Count; ++i) {
+                var e = reflexCutEdges[i];
+                int r0 = triRoot[e.t0], r1 = triRoot[e.t1];
+                if (r0 == r1) continue;
+                if (r0 >= 0) {
+                    if (!compReflexEdges.TryGetValue(r0, out var l0)) compReflexEdges[r0] = l0 = new List<(int, int, int, int)>();
+                    l0.Add(e);
+                }
+                if (r1 >= 0) {
+                    if (!compReflexEdges.TryGetValue(r1, out var l1)) compReflexEdges[r1] = l1 = new List<(int, int, int, int)>();
+                    l1.Add(e);
+                }
+            }
+
+            // Precompute global maxCoord (homogeneous in work coords).
             double maxCoord = 0;
             for (int v = 0; v < nv; ++v) {
                 if (vertTris[v].Count == 0) continue;
@@ -153,22 +197,33 @@ namespace gs
 
             InwardCapReplacement[] triCap = null;
             DMeshAABBTree3 inputTree = null;
+            // Reusable O(nt) stamp array (avoids O(C * nt) bool[] allocations across components).
+            var faceStamp = new int[nt];
+            int stamp = 0;
 
             for (int ci = 0; ci < compRoots.Count; ++ci) {
                 if (is_cancelled()) return null;
+                InwardCapProgressHook?.Invoke();
+                if (is_cancelled()) return null;
+
                 int root = compRoots[ci];
                 var compFaces = compFacesMap[root];
                 if (compFaces.Count < InwardCapMinClusterPatches || compFaces.Count >= nt)
                     continue;
 
-                // Reject if any face of K touches a non-manifold, open, or invalid edge.
+                if (!debit_inward_cap_work(compFaces.Count)) {
+                    InwardCapFallbackCount++;
+                    InwardCapLastFallbackReason = "work_budget";
+                    break;
+                }
+
+                stamp++;
                 bool badEdge = false;
-                var inK = new bool[nt];
                 var patchSet = new HashSet<int>();
                 for (int i = 0; i < compFaces.Count; ++i) {
                     int t = compFaces[i];
                     if (faceHasBadEdge[t]) { badEdge = true; break; }
-                    inK[t] = true;
+                    faceStamp[t] = stamp;
                     patchSet.Add(patchId[t]);
                 }
                 if (badEdge || patchSet.Count < InwardCapMinClusterPatches)
@@ -183,33 +238,26 @@ namespace gs
                     capVertSet.Add(f.c);
                 }
                 var capVerts = new List<int>(capVertSet);
-                capVerts.Sort();
+                capVerts.Sort((u, v) => compare_vec3(workVerts[u], workVerts[v]));
 
                 var bndVerts = new List<int>();
                 var intVerts = new List<int>();
-                var isBndVert = new bool[nv];
                 for (int i = 0; i < capVerts.Count; ++i) {
                     int v = capVerts[i];
                     bool touchesOutside = false;
                     var vt = vertTris[v];
                     for (int j = 0; j < vt.Count; ++j) {
-                        if (!inK[vt[j]]) { touchesOutside = true; break; }
+                        if (faceStamp[vt[j]] != stamp) { touchesOutside = true; break; }
                     }
-                    if (touchesOutside) {
+                    if (touchesOutside)
                         bndVerts.Add(v);
-                        isBndVert[v] = true;
-                    } else {
+                    else
                         intVerts.Add(v);
-                    }
                 }
                 if (bndVerts.Count < 3 || intVerts.Count == 0)
                     continue;
 
-                // Step 2: Rotation-invariant high-overlap tip trigger.
-                // Find strictly interior vertices of K within distance 2 * dWork of >= InwardCapMinClusterPatches distinct patches.
-                if ((long)intVerts.Count * compFaces.Count > InwardCapClusterPairBudget)
-                    continue;
-
+                // Step 2: Rotation-invariant high-overlap tip trigger under the global work budget.
                 var patchToLocal = new Dictionary<int, int>(patchSet.Count);
                 var patchBoxes = new List<AxisAlignedBox3d>(patchSet.Count);
                 var patchFaceLists = new List<List<int>>(patchSet.Count);
@@ -235,8 +283,10 @@ namespace gs
                 double rClusterSq = rCluster * rCluster;
                 var hotVerts = new List<int>();
                 var candidatePatches = new List<int>(patchBoxes.Count);
+                bool budgetHit = false;
                 for (int i = 0; i < intVerts.Count; ++i) {
-                    if ((i & 63) == 0 && is_cancelled()) return null;
+                    if ((i & 31) == 0 && is_cancelled()) return null;
+                    if (!debit_inward_cap_work(patchBoxes.Count)) { budgetHit = true; break; }
                     Vector3d vp = workVerts[intVerts[i]];
                     candidatePatches.Clear();
                     for (int lp = 0; lp < patchBoxes.Count; ++lp) {
@@ -248,6 +298,7 @@ namespace gs
                     int nearPatches = 0;
                     for (int cp = 0; cp < candidatePatches.Count; ++cp) {
                         var pfaces = patchFaceLists[candidatePatches[cp]];
+                        if (!debit_inward_cap_work(pfaces.Count)) { budgetHit = true; break; }
                         bool hit = false;
                         for (int fi = 0; fi < pfaces.Count; ++fi) {
                             Index3i f = tris[pfaces[fi]];
@@ -263,19 +314,29 @@ namespace gs
                                 break;
                         }
                     }
+                    if (budgetHit) break;
                     if (nearPatches >= InwardCapMinClusterPatches)
                         hotVerts.Add(intVerts[i]);
+                }
+                if (budgetHit) {
+                    InwardCapFallbackCount++;
+                    InwardCapLastFallbackReason = "work_budget";
+                    break;
                 }
                 if (hotVerts.Count == 0)
                     continue;
 
+                compReflexEdges.TryGetValue(root, out var capReflexEdges);
+
                 // Triggered! From here on, any failure counts as a fail-closed fallback.
                 if (!try_build_single_inward_cap(
-                    workVerts, tris, faceValid, faceNormal, patchId, compFaces, inK,
-                    capVerts, bndVerts, hotVerts, reflexCutEdges, vertTris,
+                    workVerts, tris, faceValid, faceNormal, patchId, compFaces, faceStamp, stamp,
+                    capVerts, bndVerts, hotVerts, capReflexEdges, vertTris,
                     workMesh, ref inputTree, dWork, tau, maxCoord, out InwardCapReplacement rep)) {
                     if (is_cancelled()) return null;
                     InwardCapFallbackCount++;
+                    if (InwardCapLastFallbackReason == "work_budget")
+                        break;
                     continue;
                 }
 
@@ -298,10 +359,20 @@ namespace gs
             return triCap;
         }
 
+        struct CapPlane
+        {
+            public Vector3d Normal;
+            public double Base;
+            public double Most;
+            public double Span;
+            public int[] SrcVerts;
+            public Vector3d RefPos;
+        }
+
         bool try_build_single_inward_cap(
             Vector3d[] workVerts, List<Index3i> tris, bool[] faceValid, Vector3d[] faceNormal, int[] patchId,
-            List<int> compFaces, bool[] inK, List<int> capVerts, List<int> bndVerts, List<int> hotVerts,
-            List<(int t0, int t1, int u, int v)> reflexCutEdges, List<int>[] vertTris,
+            List<int> compFaces, int[] faceStamp, int stamp, List<int> capVerts, List<int> bndVerts, List<int> hotVerts,
+            List<(int t0, int t1, int u, int v)> capReflexEdges, List<int>[] vertTris,
             DMesh3 workMesh, ref DMeshAABBTree3 inputTree, double dWork, double tau, double maxCoord,
             out InwardCapReplacement rep)
         {
@@ -309,17 +380,8 @@ namespace gs
             int nt = tris.Count;
             bool Fail(string reason) { InwardCapLastFallbackReason = reason; return false; }
 
-            // Step 3: Collect canonical planes of K (same patch-flatness rule as try_convex_inset) before checking
-            // convexity so tiny coplanar sub-triangles inside a flat patch use the patch's area-weighted normal
-            // rather than amplifying UTM coordinate rounding by 1 / edgeLen.
-            if ((long)compFaces.Count * capVerts.Count > ConvexInsetCheckBudget)
-                return Fail("convexity_budget");
-
-            var planeNormal = new List<Vector3d>();
-            var planeBase = new List<double>();
-            var planeMost = new List<double>();
-            var planeMinSpan = new List<double>();
-            var planeSrc = new List<int[]>();
+            // Step 3: Collect canonical planes of K (same patch-flatness rule as try_convex_inset).
+            var planes = new List<CapPlane>();
             var patchTris = new Dictionary<int, List<int>>();
             var patchOrder = new List<int>();
             for (int i = 0; i < compFaces.Count; ++i) {
@@ -332,128 +394,133 @@ namespace gs
                 list.Add(t);
             }
             for (int pi = 0; pi < patchOrder.Count; ++pi) {
+                if ((pi & 31) == 0 && is_cancelled()) return false;
                 var list = patchTris[patchOrder[pi]];
                 Vector3d n = faceNormal[list[0]];
                 double least = double.MaxValue, most = double.MinValue;
                 double maxTriH = 0;
-                var srcVerts = new HashSet<int>();
+                var srcSet = new HashSet<int>();
                 for (int j = 0; j < list.Count; ++j) {
                     Index3i f = tris[list[j]];
                     Vector3d va = workVerts[f.a], vb = workVerts[f.b], vc = workVerts[f.c];
-                    double area2 = (vb - va).Cross(vc - va).Length;
-                    double maxE = Math.Max((vb - va).Length, Math.Max((vc - vb).Length, (va - vc).Length));
-                    if (maxE > 0) {
-                        double hTri = area2 / maxE;
-                        if (hTri > maxTriH) maxTriH = hTri;
-                    }
-                    int[] vs = new[] { f.a, f.b, f.c };
-                    for (int k = 0; k < 3; ++k) {
-                        int v = vs[k];
-                        srcVerts.Add(v);
-                        double h = n.Dot(workVerts[v]);
-                        if (h < least) least = h;
-                        if (h > most) most = h;
-                    }
+                    if (try_scaled_tri_normal(va, vb, vc, out _, out double hTri) && hTri > maxTriH)
+                        maxTriH = hTri;
+                    srcSet.Add(f.a);
+                    srcSet.Add(f.b);
+                    srcSet.Add(f.c);
+                }
+                var srcList = new List<int>(srcSet);
+                srcList.Sort((u, v) => compare_vec3(workVerts[u], workVerts[v]));
+                for (int k = 0; k < srcList.Count; ++k) {
+                    double h = n.Dot(workVerts[srcList[k]]);
+                    if (h < least) least = h;
+                    if (h > most) most = h;
                 }
                 if (most - least <= tau) {
-                    planeNormal.Add(n);
-                    planeBase.Add(least);
-                    planeMost.Add(most);
-                    planeMinSpan.Add(maxTriH);
-                    var sa = new int[srcVerts.Count];
-                    srcVerts.CopyTo(sa);
-                    planeSrc.Add(sa);
+                    planes.Add(new CapPlane {
+                        Normal = n, Base = least, Most = most, Span = maxTriH,
+                        SrcVerts = srcList.ToArray(), RefPos = workVerts[srcList[0]]
+                    });
                 } else {
                     for (int j = 0; j < list.Count; ++j) {
                         Index3i f = tris[list[j]];
                         Vector3d va = workVerts[f.a], vb = workVerts[f.b], vc = workVerts[f.c];
-                        Vector3d cr = (vb - va).Cross(vc - va);
-                        double area2 = cr.Length;
-                        double maxE = Math.Max((vb - va).Length, Math.Max((vc - vb).Length, (va - vc).Length));
-                        double hTri = maxE > 0 ? area2 / maxE : 0;
-                        Vector3d nt1 = cr.Normalized;
+                        if (!try_scaled_tri_normal(va, vb, vc, out Vector3d nt1, out double hTri))
+                            return Fail("degenerate_cap_tri");
                         double da = nt1.Dot(va), db = nt1.Dot(vb), dc = nt1.Dot(vc);
-                        planeNormal.Add(nt1);
-                        planeBase.Add(Math.Min(da, Math.Min(db, dc)));
-                        planeMost.Add(Math.Max(da, Math.Max(db, dc)));
-                        planeMinSpan.Add(hTri);
-                        planeSrc.Add(new[] { f.a, f.b, f.c });
+                        int[] vs = new[] { f.a, f.b, f.c };
+                        Array.Sort(vs, (u, v) => compare_vec3(workVerts[u], workVerts[v]));
+                        planes.Add(new CapPlane {
+                            Normal = nt1,
+                            Base = Math.Min(da, Math.Min(db, dc)),
+                            Most = Math.Max(da, Math.Max(db, dc)),
+                            Span = hTri,
+                            SrcVerts = vs,
+                            RefPos = workVerts[vs[0]]
+                        });
                     }
                 }
             }
-            if (planeNormal.Count < 4)
+            if (planes.Count < 4)
                 return Fail("too_few_planes");
+
+            // Sort planes canonically before merging (largest span first, then lexicographic normal/base/refPos)
+            // so near-duplicate merge groups and retained normals are 100% independent of input triangle permutation.
+            planes.Sort((p, q) => {
+                int cSpan = q.Span.CompareTo(p.Span);
+                if (cSpan != 0) return cSpan;
+                int cN = compare_vec3(p.Normal, q.Normal);
+                if (cN != 0) return cN;
+                int cB = p.Base.CompareTo(q.Base);
+                if (cB != 0) return cB;
+                return compare_vec3(p.RefPos, q.RefPos);
+            });
 
             // Merge near-duplicate planes (e.g. two halves of a flat quad split by UTM coordinate rounding
             // whose normals differ by ~1e-5 rad): keeping both creates hair-thin degenerate facets on capA/capB.
             // Two planes merge only if 1 - n1.n2 <= 1e-7 (far tighter than a 128-slice cone's 1.2e-3) and every
             // vertex of both planes lies within tau of the merged plane (verified again by convex_planes_not_too_deep).
-            if (tau > 0 && planeNormal.Count > 4) {
-                var mNorm = new List<Vector3d>(planeNormal.Count);
-                var mBase = new List<double>(planeBase.Count);
-                var mMost = new List<double>(planeMost.Count);
-                var mSpan = new List<double>(planeMinSpan.Count);
-                var mSrc = new List<int[]>(planeSrc.Count);
-                for (int i = 0; i < planeNormal.Count; ++i) {
-                    Vector3d ni = planeNormal[i];
-                    int[] si = planeSrc[i];
+            if (tau > 0 && planes.Count > 4) {
+                var merged = new List<CapPlane>(planes.Count);
+                for (int i = 0; i < planes.Count; ++i) {
+                    if ((i & 31) == 0 && is_cancelled()) return false;
+                    if (!debit_inward_cap_work(merged.Count + 1))
+                        return Fail("work_budget");
+                    CapPlane pi = planes[i];
                     int mergedInto = -1;
-                    for (int j = 0; j < mNorm.Count; ++j) {
-                        if (ni.Dot(mNorm[j]) < 1.0 - 1e-7) continue;
-                        // Check if all vertices of plane i lie within tau of plane j's [base, most] band.
-                        double lo = mBase[j], hi = mMost[j];
-                        for (int k = 0; k < si.Length; ++k) {
-                            double h = mNorm[j].Dot(workVerts[si[k]]);
+                    for (int j = 0; j < merged.Count; ++j) {
+                        CapPlane pj = merged[j];
+                        if (pi.Normal.Dot(pj.Normal) < 1.0 - 1e-7) continue;
+                        double lo = pj.Base, hi = pj.Most;
+                        for (int k = 0; k < pi.SrcVerts.Length; ++k) {
+                            double h = pj.Normal.Dot(workVerts[pi.SrcVerts[k]]);
                             if (h < lo) lo = h;
                             if (h > hi) hi = h;
                         }
                         if (hi - lo <= tau) {
-                            mBase[j] = lo;
-                            mMost[j] = hi;
-                            if (planeMinSpan[i] > mSpan[j]) mSpan[j] = planeMinSpan[i];
-                            var combinedSrc = new HashSet<int>(mSrc[j]);
-                            for (int k = 0; k < si.Length; ++k) combinedSrc.Add(si[k]);
-                            var arr = new int[combinedSrc.Count];
-                            combinedSrc.CopyTo(arr);
-                            mSrc[j] = arr;
+                            var combinedSrc = new HashSet<int>(pj.SrcVerts);
+                            for (int k = 0; k < pi.SrcVerts.Length; ++k) combinedSrc.Add(pi.SrcVerts[k]);
+                            var arr = new List<int>(combinedSrc);
+                            arr.Sort((u, v) => compare_vec3(workVerts[u], workVerts[v]));
+                            pj.Base = lo;
+                            pj.Most = hi;
+                            if (pi.Span > pj.Span) pj.Span = pi.Span;
+                            pj.SrcVerts = arr.ToArray();
+                            pj.RefPos = workVerts[arr[0]];
+                            merged[j] = pj;
                             mergedInto = j;
                             break;
                         }
                     }
-                    if (mergedInto < 0) {
-                        mNorm.Add(ni);
-                        mBase.Add(planeBase[i]);
-                        mMost.Add(planeMost[i]);
-                        mSpan.Add(planeMinSpan[i]);
-                        mSrc.Add(si);
-                    }
+                    if (mergedInto < 0)
+                        merged.Add(pi);
                 }
-                planeNormal = mNorm;
-                planeBase = mBase;
-                planeMost = mMost;
-                planeMinSpan = mSpan;
-                planeSrc = mSrc;
-                if (planeNormal.Count < 4)
+                planes = merged;
+                if (planes.Count < 4)
                     return Fail("too_few_planes");
             }
 
-            // Step 4: Exact local convexity of K against every cap plane within tau (plus bounded normal-tilt
+            // Step 4: Local convexity of K against every cap plane within tau (plus bounded normal-tilt
             // uncertainty from input coordinate quantization convexNoiseWork on small sub-triangles, capped at
-            // ConvexInsetMaxToleranceFactor * dWork).
+            // ConvexInsetMaxToleranceFactor * dWork), debited against the global work budget.
+            if (!debit_inward_cap_work((long)planes.Count * capVerts.Count))
+                return Fail("work_budget");
             double maxPlaneTol = ConvexInsetMaxToleranceFactor * dWork;
-            for (int pi = 0; pi < planeNormal.Count; ++pi) {
+            for (int pi = 0; pi < planes.Count; ++pi) {
                 if ((pi & 31) == 0 && is_cancelled()) return false;
-                Vector3d pn = planeNormal[pi];
-                double pMost = planeMost[pi];
-                double span = planeMinSpan[pi];
-                Vector3d refP = workVerts[planeSrc[pi][0]];
+                CapPlane pl = planes[pi];
+                Vector3d pn = pl.Normal;
+                double pMost = pl.Most;
+                double span = pl.Span;
+                Vector3d refP = pl.RefPos;
                 for (int vi = 0; vi < capVerts.Count; ++vi) {
                     Vector3d vp = workVerts[capVerts[vi]];
                     double over = pn.Dot(vp) - pMost;
                     if (over > 0) {
                         if (!(tau > 0)) return Fail("not_convex_zero_tau");
                         double distRef = (vp - refP).Length;
-                        double errBound = 8 * 1.1102230246251565e-16 * distRef;
+                        // Absolute subtraction pn.Dot(vp) - pMost carries O(ulp(maxCoord)) error (Class 5).
+                        double errBound = 8 * 1.1102230246251565e-16 * Math.Max(maxCoord, distRef);
                         double tiltNoise = (convexNoiseWork > 0 && span > 0) ? 4.0 * convexNoiseWork * distRef / span : 0.0;
                         double tol = Math.Min(maxPlaneTol, Math.Max(tau, tiltNoise));
                         if (over + errBound > tol)
@@ -463,10 +530,7 @@ namespace gs
             }
 
             // Step 5: Choose separating axis a (from boundary centroid to hot-tip centroid) and safe cut height c.
-            // Sort vertices by 3D position before summing so cBnd, cHot, and axis are permutation-invariant.
-            bndVerts.Sort((u, v) => compare_vec3(workVerts[u], workVerts[v]));
-            hotVerts.Sort((u, v) => compare_vec3(workVerts[u], workVerts[v]));
-
+            // capVerts (and therefore bndVerts and hotVerts) are already sorted by 3D position for permutation invariance.
             Vector3d cBnd = Vector3d.Zero;
             for (int i = 0; i < bndVerts.Count; ++i) cBnd += workVerts[bndVerts[i]];
             cBnd /= bndVerts.Count;
@@ -481,8 +545,16 @@ namespace gs
                 return Fail("axis_too_short");
             Vector3d axis = axisDir / axisLen;
 
+            // Soundness precondition: every cap plane must face non-downward relative to axis (n_p . a >= -1e-6).
+            // A downward-facing overhang/umbrella underside plane would project points above c back down across the
+            // collar or chop horizontally through a wider stem.
+            for (int pi = 0; pi < planes.Count; ++pi) {
+                if (planes[pi].Normal.Dot(axis) < -1e-6)
+                    return Fail("downward_cap_plane");
+            }
+
             // Safe lower bound for the cut plane: above every boundary vertex, above any external prism touching dK,
-            // and above any reflex wedge along dK.
+            // and above all face-offset and miter-tip vertices of every reflex wedge along dK.
             double hSafe = double.MinValue;
             for (int i = 0; i < bndVerts.Count; ++i) {
                 int v = bndVerts[i];
@@ -491,32 +563,41 @@ namespace gs
                 var vt = vertTris[v];
                 for (int j = 0; j < vt.Count; ++j) {
                     int gt = vt[j];
-                    if (inK[gt] || !faceValid[gt]) continue;
-                    // External face g touching boundary vertex v: its inward prism reaches v - dWork * n_g.
+                    if (faceStamp[gt] == stamp || !faceValid[gt]) continue;
                     double hExt = axis.Dot(workVerts[v] - dWork * faceNormal[gt]);
                     if (hExt > hSafe) hSafe = hExt;
                 }
             }
-            for (int i = 0; i < reflexCutEdges.Count; ++i) {
-                var e = reflexCutEdges[i];
-                if (inK[e.t0] == inK[e.t1]) continue;
-                Vector3d m0 = -faceNormal[e.t0], m1 = -faceNormal[e.t1];
-                Vector3d sum = m0 + m1;
-                double sl = sum.Length;
-                double reach = dWork * MiterLimit;
-                if (sl > 1e-12) {
-                    Vector3d mid = sum / sl;
-                    double cosA = MathUtil.Clamp(mid.Dot(m0), 1e-15, 1.0);
-                    double r = Math.Min(MiterLimit, 1.0 / cosA) * dWork;
-                    double hu = axis.Dot(workVerts[e.u] + r * mid);
-                    double hv = axis.Dot(workVerts[e.v] + r * mid);
-                    if (hu > hSafe) hSafe = hu;
-                    if (hv > hSafe) hSafe = hv;
-                } else {
-                    double hu = axis.Dot(workVerts[e.u]) + reach;
-                    double hv = axis.Dot(workVerts[e.v]) + reach;
-                    if (hu > hSafe) hSafe = hu;
-                    if (hv > hSafe) hSafe = hv;
+            if (capReflexEdges != null) {
+                for (int i = 0; i < capReflexEdges.Count; ++i) {
+                    var e = capReflexEdges[i];
+                    Vector3d m0 = -faceNormal[e.t0], m1 = -faceNormal[e.t1];
+                    Vector3d pu = workVerts[e.u], pv = workVerts[e.v];
+                    // Include both face-offset vertices and miter tip of the reflex edge wedge.
+                    double hu0 = axis.Dot(pu + dWork * m0), hv0 = axis.Dot(pv + dWork * m0);
+                    double hu1 = axis.Dot(pu + dWork * m1), hv1 = axis.Dot(pv + dWork * m1);
+                    if (hu0 > hSafe) hSafe = hu0;
+                    if (hv0 > hSafe) hSafe = hv0;
+                    if (hu1 > hSafe) hSafe = hu1;
+                    if (hv1 > hSafe) hSafe = hv1;
+
+                    Vector3d sum = m0 + m1;
+                    double sl = sum.Length;
+                    if (sl > 1e-12) {
+                        Vector3d mid = sum / sl;
+                        double cosA = MathUtil.Clamp(mid.Dot(m0), 1e-15, 1.0);
+                        double r = Math.Min(MiterLimit, 1.0 / cosA) * dWork;
+                        double hum = axis.Dot(pu + r * mid);
+                        double hvm = axis.Dot(pv + r * mid);
+                        if (hum > hSafe) hSafe = hum;
+                        if (hvm > hSafe) hSafe = hvm;
+                    } else {
+                        double reach = dWork * MiterLimit;
+                        double hum = axis.Dot(pu) + reach;
+                        double hvm = axis.Dot(pv) + reach;
+                        if (hum > hSafe) hSafe = hum;
+                        if (hvm > hSafe) hSafe = hvm;
+                    }
                 }
             }
 
@@ -532,42 +613,50 @@ namespace gs
             if (!(hHotMax > cPrism + 0.5 * dWork))
                 return Fail("hot_below_cut");
 
-            // Sort planes in deterministic angular order around axis (permutation-invariant and keeps adjacent
-            // lateral facets consecutive during sequential clipping & apex welding).
+            // Sort planes in deterministic cross-platform azimuthal order around axis (algebraic half-plane + cross
+            // comparator, avoiding transcendental Math.Atan2 cross-runtime variance, with full tie-breakers).
             {
                 Vector3d bu = Math.Abs(axis.x) < 0.9 ? axis.Cross(Vector3d.AxisX).Normalized : axis.Cross(Vector3d.AxisY).Normalized;
                 Vector3d bv = axis.Cross(bu).Normalized;
-                var order = new int[planeNormal.Count];
-                var angles = new double[planeNormal.Count];
-                var dots = new double[planeNormal.Count];
-                for (int i = 0; i < order.Length; ++i) {
-                    order[i] = i;
-                    Vector3d pn = planeNormal[i];
-                    dots[i] = pn.Dot(axis);
+                var keys = new (int idx, bool isPolar, int half, double px, double py, double dot, double baseVal, Vector3d norm)[planes.Count];
+                for (int i = 0; i < planes.Count; ++i) {
+                    Vector3d pn = planes[i].Normal;
                     double px = pn.Dot(bu), py = pn.Dot(bv);
-                    angles[i] = (px * px + py * py > 1e-16) ? Math.Atan2(py, px) : 10.0;
+                    bool isPolar = (px * px + py * py) <= 1e-16;
+                    int half = isPolar ? 2 : (py > 0 || (py == 0 && px >= 0) ? 0 : 1);
+                    keys[i] = (i, isPolar, half, px, py, pn.Dot(axis), planes[i].Base, pn);
                 }
-                Array.Sort(order, (i, j) => {
-                    int c1 = angles[i].CompareTo(angles[j]);
-                    if (c1 != 0) return c1;
-                    int c2 = dots[i].CompareTo(dots[j]);
-                    if (c2 != 0) return c2;
-                    return planeBase[i].CompareTo(planeBase[j]);
+                Array.Sort(keys, (a, b) => {
+                    int ch = a.half.CompareTo(b.half);
+                    if (ch != 0) return ch;
+                    if (!a.isPolar) {
+                        // In the same half-plane, CCW angle order is sign of b.px * a.py - a.px * b.py (a before b iff a x b > 0).
+                        double cr = a.px * b.py - a.py * b.px;
+                        if (cr > 0) return -1;
+                        if (cr < 0) return 1;
+                    }
+                    int cd = a.dot.CompareTo(b.dot);
+                    if (cd != 0) return cd;
+                    int cb = a.baseVal.CompareTo(b.baseVal);
+                    if (cb != 0) return cb;
+                    int cn = compare_vec3(a.norm, b.norm);
+                    if (cn != 0) return cn;
+                    return a.idx.CompareTo(b.idx);
                 });
-                var sn = new List<Vector3d>(order.Length);
-                var sb = new List<double>(order.Length);
-                var ss = new List<int[]>(order.Length);
-                for (int i = 0; i < order.Length; ++i) {
-                    sn.Add(planeNormal[order[i]]);
-                    sb.Add(planeBase[order[i]]);
-                    ss.Add(planeSrc[order[i]]);
-                }
-                planeNormal = sn;
-                planeBase = sb;
-                planeSrc = ss;
+                var sorted = new List<CapPlane>(planes.Count);
+                for (int i = 0; i < keys.Length; ++i) sorted.Add(planes[keys[i].idx]);
+                planes = sorted;
             }
-            var normals = planeNormal.ToArray();
-            var bases = planeBase.ToArray();
+
+            var normals = new Vector3d[planes.Count];
+            var bases = new double[planes.Count];
+            var planeSrc = new List<int[]>(planes.Count);
+            for (int i = 0; i < planes.Count; ++i) {
+                normals[i] = planes[i].Normal;
+                bases[i] = planes[i].Base;
+                planeSrc.Add(planes[i].SrcVerts);
+            }
+
             double slack = tau + ConvexInsetWeldFactor * dWork;
             if (!convex_planes_not_too_deep(workVerts, normals, bases, planeSrc, dWork, slack))
                 return Fail("planes_too_deep");
@@ -585,6 +674,8 @@ namespace gs
                 return Fail("capA_clip_bot");
             for (int k = 0; k < normals.Length; ++k) {
                 if ((k & 31) == 0 && is_cancelled()) return false;
+                if (!debit_inward_cap_work(capA.Faces.Count + 1))
+                    return Fail("work_budget");
                 if (!capA.Clip(normals[k], bases[k] + outMargin, eps))
                     return Fail("capA_clip_plane_" + k);
                 weld_close_vertices(capA, rho);
@@ -598,8 +689,11 @@ namespace gs
             var usedA = capA.CollectUsedVertexIndices();
             for (int i = 0; i < usedA.Count; ++i) boxA.Contain(capA.Verts[usedA[i]]);
             double sepEps = 1e-9 * dWork;
+            if (!debit_inward_cap_work(nt))
+                return Fail("work_budget");
             for (int t = 0; t < nt; ++t) {
-                if (inK[t] || !faceValid[t]) continue;
+                if ((t & 255) == 0 && is_cancelled()) return false;
+                if (faceStamp[t] == stamp || !faceValid[t]) continue;
                 Index3i f = tris[t];
                 Vector3d va = workVerts[f.a], vb = workVerts[f.b], vc = workVerts[f.c];
                 // Fast check 1: strictly below cut plane a . x = c.
@@ -611,6 +705,8 @@ namespace gs
                 if (!boxA.Intersects(tb))
                     continue;
                 // Fast check 3: separated by any plane of A_K.
+                if (!debit_inward_cap_work(normals.Length))
+                    return Fail("work_budget");
                 bool separated = false;
                 for (int k = 0; k < normals.Length; ++k) {
                     double rhs = bases[k] + outMargin + sepEps;
@@ -634,6 +730,8 @@ namespace gs
             if (!bEmpty) {
                 for (int k = 0; k < normals.Length; ++k) {
                     if ((k & 31) == 0 && is_cancelled()) return false;
+                    if (!debit_inward_cap_work(capB.Faces.Count + 1))
+                        return Fail("work_budget");
                     if (!capB.Clip(normals[k], bases[k] - dWork, eps)) {
                         if (!capB.LastClipAllOutside)
                             return Fail("capB_clip_plane_" + k);
@@ -643,20 +741,12 @@ namespace gs
                     weld_close_vertices(capB, rho);
                 }
             }
-            bool bTouchesCut = false;
             int botFaceIdxB = -1;
             if (!bEmpty) {
+                // Since every cap plane satisfies n_p . axis >= -1e-6, any non-empty B_K must intersect a . x = c.
                 botFaceIdxB = find_unique_plane_face(capB, axis, c, eps * 64.0);
-                if (botFaceIdxB >= 0) {
-                    bTouchesCut = true;
-                } else {
-                    // Confirm B_K lies strictly above the cut plane (closed inner cavity) rather than grazing it.
-                    var usedBCheck = capB.CollectUsedVertexIndices();
-                    for (int i = 0; i < usedBCheck.Count; ++i) {
-                        if (axis.Dot(capB.Verts[usedBCheck[i]]) <= c + eps * 64.0)
-                            return Fail("capB_bot_face");
-                    }
-                }
+                if (botFaceIdxB < 0)
+                    return Fail("capB_bot_face");
             }
             if (bEmpty) {
                 // Confirm emptiness with margin (same rule as try_convex_inset).
@@ -669,6 +759,9 @@ namespace gs
                 }
                 if (!lessEmpty) {
                     for (int k = 0; k < normals.Length; ++k) {
+                        if ((k & 31) == 0 && is_cancelled()) return false;
+                        if (!debit_inward_cap_work(capBCheck.Faces.Count + 1))
+                            return Fail("work_budget");
                         if (!capBCheck.Clip(normals[k], bases[k] - (dWork - margin), eps)) {
                             if (capBCheck.LastClipAllOutside) lessEmpty = true;
                             else return Fail("capB_empty_check_clip");
@@ -686,12 +779,6 @@ namespace gs
             if (bEmpty) {
                 if (!capA.EmitScaled(shell, Vector3d.Zero, 1.0, 0.0))
                     return Fail("emit_capA_solid");
-            } else if (!bTouchesCut) {
-                // B_K is a closed cavity strictly inside A_K above the cut plane.
-                if (!emit_poly_faces_to_mesh(capA, shell, flip: false, skipFaceIdx: -1, out _))
-                    return Fail("emit_capA_cavity");
-                if (!emit_poly_faces_to_mesh(capB, shell, flip: true, skipFaceIdx: -1, out _))
-                    return Fail("emit_capB_cavity");
             } else {
                 if (!emit_poly_faces_to_mesh(capA, shell, flip: false, skipFaceIdx: botFaceIdxA, out var mapA))
                     return Fail("emit_capA_open");
@@ -716,13 +803,13 @@ namespace gs
                     return Fail("emit_annulus");
             }
 
-            // Step 10: Verify shell cleanliness, positive volume, and inset vertex distances.
+            // Step 10: Verify shell cleanliness, positive anchored volume, and inset vertex distances.
             if (shell.TriangleCount < 4)
                 return Fail("shell_too_few_tris");
             string shellReason = MeshRobustRepair.NotCleanReason(shell, checkSelfIntersections: true);
             if (shellReason != "")
                 return Fail("shell_not_clean:" + shellReason);
-            if (signed_volume_dmesh(shell) <= 0)
+            if (anchored_signed_volume_dmesh(shell) <= 0)
                 return Fail("shell_non_positive");
 
             if (!bEmpty) {
@@ -730,12 +817,12 @@ namespace gs
                     inputTree = new DMeshAABBTree3(workMesh, autoBuild: true);
                 var usedB = capB.CollectUsedVertexIndices();
                 for (int i = 0; i < usedB.Count; ++i) {
+                    if ((i & 31) == 0 && is_cancelled()) return false;
                     Vector3d v = capB.Verts[usedB[i]];
-                    // Every vertex of B_K (including on the cut plane c) must lie at distance ~dWork from workMesh.
                     inputTree.FindNearestTriangleByClosestPoint(v, out double dist);
                     double ulpSlack = ExactPoint3.ScaleB(1.0, pow2_exp(Math.Max(1.0, max_abs(v))) - 46);
                     if (!(dist <= dWork + slack + ulpSlack) || !(dist >= dWork - slack - ulpSlack))
-                        return Fail($"capB_dist:{dist/dWork:F4}*d");
+                        return Fail($"capB_dist:{dist / dWork:F4}*d");
                 }
             }
 
@@ -747,6 +834,34 @@ namespace gs
             };
             return true;
         }
+
+        // Power-of-two rescaled triangle normal and minimum altitude (avoids underflow/zero normal on tiny valid
+        // triangles whose raw cross-product magnitude falls below MathUtil.Epsilon).
+        static bool try_scaled_tri_normal(Vector3d a, Vector3d b, Vector3d c, out Vector3d normal, out double minHeight)
+        {
+            normal = Vector3d.Zero;
+            minHeight = 0;
+            Vector3d e1 = b - a, e2 = c - a, e3 = c - b;
+            double sMax = Math.Max(max_abs(e1), Math.Max(max_abs(e2), max_abs(e3)));
+            if (!(sMax > 0) || !MathUtil.IsFinite(sMax))
+                return false;
+            int eExp = -pow2_exp(sMax);
+            Vector3d se1 = scale_pow2(e1, eExp);
+            Vector3d se2 = scale_pow2(e2, eExp);
+            Vector3d cr = se1.Cross(se2);
+            double area2Scaled = cr.Length;
+            if (!(area2Scaled > 0) || !MathUtil.IsFinite(area2Scaled))
+                return false;
+            normal = cr / area2Scaled;
+            if (!normal.IsFinite)
+                return false;
+            double maxEdgeScaled = Math.Max(se1.Length, Math.Max(se2.Length, scale_pow2(e3, eExp).Length));
+            minHeight = maxEdgeScaled > 0 ? ExactPoint3.ScaleB(area2Scaled / maxEdgeScaled, -eExp) : 0;
+            return true;
+        }
+
+        static Vector3d scale_pow2(Vector3d v, int exp) =>
+            new Vector3d(ExactPoint3.ScaleB(v.x, exp), ExactPoint3.ScaleB(v.y, exp), ExactPoint3.ScaleB(v.z, exp));
 
         static int find_unique_plane_face(ConvexPolyhedron poly, Vector3d axis, double c, double tol)
         {
@@ -799,18 +914,27 @@ namespace gs
             return true;
         }
 
-        // Triangulates the planar annulus on plane a . x = c (outward normal -axis) between convex outer loop
-        // and strictly nested convex inner loop, reusing the exact vertex IDs already emitted in dst.
-        static bool emit_annular_bottom(DMesh3 dst, List<(int vid, Vector3d pos)> outerPts, List<(int vid, Vector3d pos)> innerPts,
+        // O(nO + nI) advancing-front triangulation of the planar annulus on plane a . x = c (outward normal -axis)
+        // between a strictly convex CCW outer loop and a strictly nested convex CCW inner loop, reusing the exact
+        // vertex IDs already emitted in dst.
+        bool emit_annular_bottom(DMesh3 dst, List<(int vid, Vector3d pos)> outerPts, List<(int vid, Vector3d pos)> innerPts,
             Vector3d axis, double dWork)
         {
-            if (outerPts.Count < 3 || innerPts.Count < 3)
+            int nO = outerPts.Count;
+            int nI = innerPts.Count;
+            if (nO < 3 || nI < 3)
+                return false;
+            if (!debit_inward_cap_work((long)nO * nI + nO + nI))
                 return false;
 
             Vector3d nPlane = -axis;
             Vector3d u = Math.Abs(nPlane.x) < 0.9 ? nPlane.Cross(Vector3d.AxisX).Normalized : nPlane.Cross(Vector3d.AxisY).Normalized;
             Vector3d v = nPlane.Cross(u).Normalized;
+
+            // Anchor projection origin at lexicographically smallest outer vertex (permutation-invariant).
             Vector3d org = outerPts[0].pos;
+            for (int i = 1; i < nO; ++i)
+                if (compare_vec3(outerPts[i].pos, org) < 0) org = outerPts[i].pos;
             Vector2d Proj(Vector3d p) { Vector3d r = p - org; return new Vector2d(r.Dot(u), r.Dot(v)); }
 
             double Area2(List<(int vid, Vector3d pos)> pts)
@@ -825,110 +949,124 @@ namespace gs
             }
             double areaO = Area2(outerPts);
             double areaI = Area2(innerPts);
-            if (!(Math.Abs(areaO) > 1e-12 * dWork * dWork) || !(Math.Abs(areaI) > 1e-12 * dWork * dWork))
+            // Scale-invariant area thresholds (works down to extreme 2^-400 and up to 2^+400 scales).
+            double dScale = dWork * dWork;
+            if (!(Math.Abs(areaO) > 1e-12 * dScale) || !(Math.Abs(areaI) > 1e-12 * dScale))
                 return false;
+            // Orient BOTH loops CCW in (u, v) for clean advancing-front predicates.
             if (areaO < 0) outerPts.Reverse();
-            if (areaI > 0) innerPts.Reverse();
+            if (areaI < 0) innerPts.Reverse();
 
-            // Verify every inner vertex lies strictly inside the convex outer loop (positive cross product with every outer edge).
-            double strictEps = 1e-9 * dWork * dWork;
-            var outer2 = new Vector2d[outerPts.Count];
-            for (int i = 0; i < outerPts.Count; ++i) outer2[i] = Proj(outerPts[i].pos);
-            for (int ii = 0; ii < innerPts.Count; ++ii) {
-                Vector2d pi = Proj(innerPts[ii].pos);
-                for (int oi = 0; oi < outer2.Length; ++oi) {
-                    Vector2d a = outer2[oi];
-                    Vector2d b = outer2[(oi + 1) % outer2.Length];
-                    double cr = (b.x - a.x) * (pi.y - a.y) - (b.y - a.y) * (pi.x - a.x);
-                    if (!(cr > strictEps))
+            var o2 = new Vector2d[nO];
+            var i2 = new Vector2d[nI];
+            for (int i = 0; i < nO; ++i) o2[i] = Proj(outerPts[i].pos);
+            for (int i = 0; i < nI; ++i) i2[i] = Proj(innerPts[i].pos);
+
+            double Cross2(Vector2d a, Vector2d b, Vector2d c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+
+            // Verify both loops are convex CCW and every inner vertex lies strictly inside the outer loop.
+            double strictEps = 1e-9 * dScale;
+            for (int oi = 0; oi < nO; ++oi) {
+                if (Cross2(o2[(oi - 1 + nO) % nO], o2[oi], o2[(oi + 1) % nO]) <= 0)
+                    return false;
+            }
+            for (int ii = 0; ii < nI; ++ii) {
+                if (Cross2(i2[(ii - 1 + nI) % nI], i2[ii], i2[(ii + 1) % nI]) <= 0)
+                    return false;
+            }
+            for (int ii = 0; ii < nI; ++ii) {
+                if ((ii & 31) == 0 && is_cancelled()) return false;
+                Vector2d pi = i2[ii];
+                for (int oi = 0; oi < nO; ++oi) {
+                    if (!(Cross2(o2[oi], o2[(oi + 1) % nO], pi) > strictEps))
                         return false;
                 }
             }
 
-            // For two strictly nested convex polygons, the closest vertex pair (bestO, bestI) is guaranteed to be
-            // mutually visible without crossing either boundary.
+            // Pick the globally closest pair (bestO, bestI) with deterministic lexicographic 3D tie-breaking.
             int bestO = 0, bestI = 0;
             double bestD2 = double.MaxValue;
-            for (int oi = 0; oi < outerPts.Count; ++oi) {
-                for (int ii = 0; ii < innerPts.Count; ++ii) {
+            for (int oi = 0; oi < nO; ++oi) {
+                if ((oi & 31) == 0 && is_cancelled()) return false;
+                for (int ii = 0; ii < nI; ++ii) {
                     double d2 = outerPts[oi].pos.DistanceSquared(innerPts[ii].pos);
-                    if (d2 < bestD2) { bestD2 = d2; bestO = oi; bestI = ii; }
+                    if (d2 < bestD2
+                        || (d2 == bestD2 && (compare_vec3(outerPts[oi].pos, outerPts[bestO].pos) < 0
+                            || (compare_vec3(outerPts[oi].pos, outerPts[bestO].pos) == 0
+                                && compare_vec3(innerPts[ii].pos, innerPts[bestI].pos) < 0)))) {
+                        bestD2 = d2;
+                        bestO = oi;
+                        bestI = ii;
+                    }
                 }
             }
-            if (!(bestD2 > 1e-14 * dWork * dWork))
+            if (!(bestD2 > 1e-14 * dScale))
                 return false;
 
-            var poly = new List<(int vid, Vector3d pos)>(outerPts.Count + innerPts.Count + 2);
-            for (int k = 0; k <= outerPts.Count; ++k) poly.Add(outerPts[(bestO + k) % outerPts.Count]);
-            for (int k = 0; k <= innerPts.Count; ++k) poly.Add(innerPts[(bestI + k) % innerPts.Count]);
+            // Advance two pointers around O and I from (bestO, bestI) in exactly nO + nI steps (O(nO + nI)).
+            // Outer boundary is traversed CCW; inner hole boundary is traversed CCW while keeping the annulus on its right,
+            // so outer-step triangle (O[oi], O[oi+1], I[ii]) and inner-step triangle (O[oi], I[ii+1], I[ii]) are both CCW.
+            double areaEps = 1e-14 * dScale;
+            int oiCur = bestO, iiCur = bestI;
+            int remO = nO, remI = nI;
+            int totalSteps = nO + nI;
+            for (int step = 0; step < totalSteps; ++step) {
+                if ((step & 63) == 0 && is_cancelled()) return false;
+                int oiNext = (oiCur + 1) % nO;
+                int iiNext = (iiCur + 1) % nI;
+                int iiPrev = (iiCur - 1 + nI) % nI;
 
-            int n = poly.Count;
-            var p2 = new Vector2d[n];
-            for (int i = 0; i < n; ++i) p2[i] = Proj(poly[i].pos);
+                // Inner advance: emit (O[oiCur], I[iiNext], I[iiCur]), valid iff O[oiCur] lies strictly outside I's edge I[iiCur]->I[iiNext].
+                bool canI = remI > 0 && Cross2(i2[iiCur], i2[iiNext], o2[oiCur]) < -areaEps;
 
-            double areaEps = 1e-14 * dWork * dWork;
-            double Cross2(Vector2d a, Vector2d b, Vector2d c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                // Outer advance: emit (O[oiCur], O[oiNext], I[iiCur]), valid iff I[iiCur] is left of O's edge AND
+                // the new diagonal I[iiCur]--O[oiNext] stays strictly outside the convex inner loop I.
+                bool canO = remO > 0
+                    && Cross2(o2[oiCur], o2[oiNext], i2[iiCur]) > areaEps
+                    && (Cross2(i2[iiCur], i2[iiNext], o2[oiNext]) < -areaEps
+                        || Cross2(i2[iiPrev], i2[iiCur], o2[oiNext]) < -areaEps);
 
-            var idx = new List<int>(n);
-            for (int i = 0; i < n; ++i) idx.Add(i);
+                if (!canI && !canO)
+                    return false;
 
-            while (idx.Count > 3) {
-                int m = idx.Count;
-                int best = -1;
-                double bestScore = -1.0;
-                for (int i = 0; i < m; ++i) {
-                    int ia = idx[(i - 1 + m) % m];
-                    int ib = idx[i];
-                    int ic = idx[(i + 1) % m];
-                    if (poly[ia].vid == poly[ib].vid || poly[ib].vid == poly[ic].vid || poly[ic].vid == poly[ia].vid)
-                        continue;
-                    double cr = Cross2(p2[ia], p2[ib], p2[ic]);
-                    if (!(cr > areaEps)) continue;
-
-                    bool hit = false;
-                    for (int j = 0; j < m; ++j) {
-                        int k = idx[j];
-                        if (k == ia || k == ib || k == ic) continue;
-                        if (poly[k].vid == poly[ia].vid || poly[k].vid == poly[ib].vid || poly[k].vid == poly[ic].vid)
-                            continue;
-                        if (Cross2(p2[ia], p2[ib], p2[k]) >= -areaEps
-                            && Cross2(p2[ib], p2[ic], p2[k]) >= -areaEps
-                            && Cross2(p2[ic], p2[ia], p2[k]) >= -areaEps) {
-                            hit = true;
-                            break;
-                        }
-                    }
-                    if (hit) continue;
-
-                    double per = p2[ia].Distance(p2[ib]) + p2[ib].Distance(p2[ic]) + p2[ic].Distance(p2[ia]);
-                    double sc = cr / (per * per);
-                    if (sc > bestScore) { bestScore = sc; best = i; }
+                bool stepO;
+                if (canO && !canI) {
+                    stepO = true;
+                } else if (canI && !canO) {
+                    stepO = false;
+                } else {
+                    double dO = outerPts[oiNext].pos.DistanceSquared(innerPts[iiCur].pos);
+                    double dI = outerPts[oiCur].pos.DistanceSquared(innerPts[iiNext].pos);
+                    stepO = dO <= dI;
                 }
-                if (best < 0)
-                    return false;
-                int ea = idx[(best - 1 + m) % m];
-                int eb = idx[best];
-                int ec = idx[(best + 1) % m];
-                if (dst.AppendTriangle(poly[ea].vid, poly[eb].vid, poly[ec].vid) < 0)
-                    return false;
-                idx.RemoveAt(best);
+
+                if (stepO) {
+                    if (dst.AppendTriangle(outerPts[oiCur].vid, outerPts[oiNext].vid, innerPts[iiCur].vid) < 0)
+                        return false;
+                    oiCur = oiNext;
+                    remO--;
+                } else {
+                    if (dst.AppendTriangle(outerPts[oiCur].vid, innerPts[iiNext].vid, innerPts[iiCur].vid) < 0)
+                        return false;
+                    iiCur = iiNext;
+                    remI--;
+                }
             }
-            if (idx.Count == 3) {
-                int ea = idx[0], eb = idx[1], ec = idx[2];
-                if (poly[ea].vid == poly[eb].vid || poly[eb].vid == poly[ec].vid || poly[ec].vid == poly[ea].vid)
-                    return false;
-                if (dst.AppendTriangle(poly[ea].vid, poly[eb].vid, poly[ec].vid) < 0)
-                    return false;
-            }
-            return true;
+            return remO == 0 && remI == 0 && oiCur == bestO && iiCur == bestI;
         }
 
-        static double signed_volume_dmesh(DMesh3 m)
+        // Anchored signed volume (immune to catastrophic cancellation when a small cap lies off the work-frame origin).
+        static double anchored_signed_volume_dmesh(DMesh3 m)
         {
+            if (m.TriangleCount == 0) return 0;
+            bool hasAnchor = false;
+            Vector3d anchor = Vector3d.Zero;
             double vol6 = 0;
             foreach (int tid in m.TriangleIndices()) {
                 Index3i t = m.GetTriangle(tid);
-                vol6 += m.GetVertex(t.a).Dot(m.GetVertex(t.b).Cross(m.GetVertex(t.c)));
+                Vector3d a = m.GetVertex(t.a);
+                if (!hasAnchor) { anchor = a; hasAnchor = true; }
+                vol6 += (a - anchor).Dot((m.GetVertex(t.b) - anchor).Cross(m.GetVertex(t.c) - anchor));
             }
             return vol6 / 6.0;
         }
@@ -1040,9 +1178,42 @@ namespace gs
             return emit_canonical_poly(dst, verts, nextFaces, ref nonPositivePolyhedron) ? 1 : -1;
         }
 
+        // Validates exact closed edge balance, >= 4 distinct used vertices, and positive anchored volume BEFORE
+        // mutating dst, and falls back to append_raw_triangle if AppendTriangle hits a shared-chord non-manifold ID (#2355).
         static bool emit_canonical_poly(DMesh3 dst, List<Vector3d> verts, List<List<int>> faces, ref bool nonPositivePolyhedron)
         {
             if (faces.Count < 4) return false;
+
+            var edgeBalance = new Dictionary<long, int>(faces.Count * 4, PairKeys.Comparer);
+            var usedFlags = new bool[verts.Count];
+            int usedCount = 0;
+            Vector3d anchor = verts[faces[0][0]];
+            double vol6 = 0;
+
+            for (int fi = 0; fi < faces.Count; ++fi) {
+                var f = faces[fi];
+                int m = f.Count;
+                if (m < 3) return false;
+                for (int i = 0; i < m; ++i) {
+                    int a = f[i], b = f[(i + 1) % m];
+                    if (a == b) return false;
+                    if (!usedFlags[a]) { usedFlags[a] = true; usedCount++; }
+                    long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+                    edgeBalance.TryGetValue(key, out int bal);
+                    edgeBalance[key] = bal + (a < b ? 1 : -1);
+                }
+                Vector3d p0 = verts[f[0]] - anchor;
+                for (int k = 1; k + 1 < m; ++k)
+                    vol6 += p0.Cross(verts[f[k]] - anchor).Dot(verts[f[k + 1]] - anchor);
+            }
+            if (usedCount < 4 || !(vol6 > 0))
+                return false;
+            foreach (var kv in edgeBalance) {
+                if (kv.Value != 0)
+                    return false;
+            }
+
+            // All invariants verified: safe to emit atomically into dst.
             int firstTri = dst.MaxTriangleID;
             var vmap = new int[verts.Count];
             for (int i = 0; i < vmap.Length; ++i) vmap[i] = -1;
@@ -1051,12 +1222,11 @@ namespace gs
                 if (vmap[vi] < 0) vmap[vi] = dst.AppendVertex(verts[vi]);
                 return vmap[vi];
             }
+
             Vector3d mid = Vector3d.Zero;
-            int usedCount = 0;
             for (int fi = 0; fi < faces.Count; ++fi) {
                 var f = faces[fi];
                 int m = f.Count;
-                if (m < 3) continue;
                 // Anchor fan at the lexicographically smallest 3D vertex position so opposite shared walls
                 // pick the exact same fan diagonals and cancel bit-for-bit.
                 int best = 0;
@@ -1067,13 +1237,13 @@ namespace gs
                     int i1 = Map(f[(best + k) % m]);
                     int i2 = Map(f[(best + k + 1) % m]);
                     if (i0 == i1 || i1 == i2 || i2 == i0) continue;
-                    dst.AppendTriangle(i0, i1, i2);
+                    if (dst.AppendTriangle(i0, i1, i2) < 0)
+                        append_raw_triangle(dst, dst.GetVertex(i0), dst.GetVertex(i1), dst.GetVertex(i2));
                 }
             }
             for (int i = 0; i < vmap.Length; ++i) {
-                if (vmap[i] >= 0) { mid += verts[i]; usedCount++; }
+                if (vmap[i] >= 0) mid += verts[i];
             }
-            if (usedCount < 4) return false;
             mid /= usedCount;
             if (!is_strictly_positive_polyhedron(dst, firstTri, mid))
                 nonPositivePolyhedron = true;

@@ -32,9 +32,11 @@ class Program
         var c2 = new CappedCylinderGenerator { BaseRadius = 0.65f, TopRadius = 0.01f, Height = 2.6f, Slices = slices }.Generate().MakeDMesh();
         MeshTransforms.Translate(c2, new Vector3d(1.0, 0.0, 0));
         var u1 = new ExactMeshBoolean(box, c1, ExactMeshBoolean.Operations.Union);
-        u1.Compute();
+        if (!u1.Compute() || u1.Status != ExactMeshBoolean.BooleanStatus.Success)
+            throw new InvalidOperationException("two-needles union1 failed: " + u1.Error);
         var u2 = new ExactMeshBoolean(u1.Result, c2, ExactMeshBoolean.Operations.Union);
-        u2.Compute();
+        if (!u2.Compute() || u2.Status != ExactMeshBoolean.BooleanStatus.Success)
+            throw new InvalidOperationException("two-needles union2 failed: " + u2.Error);
         return u2.Result;
     }
 
@@ -44,7 +46,8 @@ class Program
         var cone = new CappedCylinderGenerator { BaseRadius = 0.6f, TopRadius = 0.01f, Height = 2.8f, Slices = slices }.Generate().MakeDMesh();
         MeshTransforms.Translate(cone, new Vector3d(0, 0.8, 0));
         var eb = new ExactMeshBoolean(sph, cone, ExactMeshBoolean.Operations.Union);
-        eb.Compute();
+        if (!eb.Compute() || eb.Status != ExactMeshBoolean.BooleanStatus.Success)
+            throw new InvalidOperationException("sphere+needle union failed: " + eb.Error);
         return eb.Result;
     }
 
@@ -179,7 +182,7 @@ class Program
                 double medOff = offTimes[offTimes.Count / 2];
                 double relVol = Math.Abs(rOn.Vol - rOff.Vol) / Math.Max(1e-12, Math.Abs(rOff.Vol));
                 Console.WriteLine($"{name,-18} | {rOff.Pieces,9} | {rOn.Pieces,8} | {(double)rOff.Pieces / Math.Max(1, rOn.Pieces),5:F2}x | {medOff,8:F1} | {medOn,8:F1} | {medOff / Math.Max(0.1, medOn),5:F2}x | {relVol,9:E2} | '{rOn.Clean}'");
-                if (!rOn.Ok || rOn.Clean != "") return 1;
+                if (!rOn.Ok || rOn.Clean != "" || !rOff.Ok || rOff.Clean != "" || !(relVol < 1e-5)) return 1;
             } else {
                 Console.WriteLine($"{name,-18} | {"(O(n^3))",9} | {rOn.Pieces,8} | {"-",6} | {"-",8} | {medOn,8:F1} | {"-",6} | {"-",9} | '{rOn.Clean}'");
                 if (!rOn.Ok || rOn.Clean != "") return 1;
