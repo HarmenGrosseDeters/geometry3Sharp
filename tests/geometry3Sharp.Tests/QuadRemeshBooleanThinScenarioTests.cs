@@ -80,8 +80,6 @@ namespace geometry3Sharp.Tests
         readonly ThinFixture fixture;
         public QuadRemeshBooleanThinScenarioTests(ThinFixture fixture) { this.fixture = fixture; }
 
-        static bool IsCoreFrame(Similarity s) => s.IsExact || s.Name == "rotated, scale 1e-3, utm";
-
         public static IEnumerable<object[]> Cases()
         {
             foreach (string name in QuadBooleanScenarioShapes.ThinNames)
@@ -89,13 +87,12 @@ namespace geometry3Sharp.Tests
                     yield return new object[] { name, s.Name };
         }
 
-        // Split by creases so no single row runs 4 quad remeshes (#1928: twin-box/utm exceeded 10 s); full Similarity.All() for creases=true on every shape and for twin-box with creases=false, exact 2^k + combined frame for wedge/strip with creases=false.
+        // Split by creases so no single row runs 4 quad remeshes (#1928: twin-box/utm exceeded 10 s), preserving full Similarity.All() across every shape and mode.
         public static IEnumerable<object[]> RawCases()
         {
             foreach (string name in QuadBooleanScenarioShapes.ThinNames)
                 foreach (Similarity s in Similarity.All()) {
-                    if (name == "twin-box" || IsCoreFrame(s))
-                        yield return new object[] { name, s.Name, false };
+                    yield return new object[] { name, s.Name, false };
                     yield return new object[] { name, s.Name, true };
                 }
         }
@@ -173,10 +170,12 @@ namespace geometry3Sharp.Tests
                 cf = Field(remeshed, true);
                 supplied = new QuadRemesher(remeshed) { TargetEdgeLength = sim.Scale * t, PreserveCreases = true, Field = cf };
                 supplied.Compute();
-                // wedge and twin-box need a refined copy (RefinementSplits > 0, pinned on identity below) so own vs supplied is skipped for them (#2339); strip has RefinementSplits == 0 and compares own vs supplied on every frame.
+                // wedge and twin-box need a refined copy (RefinementSplits > 0, checked below) so own vs supplied is skipped for them (#2339); strip has RefinementSplits == 0 and compares own vs supplied on every frame.
                 if (name == "strip") {
                     own = new QuadRemesher(remeshed) { TargetEdgeLength = sim.Scale * t, PreserveCreases = true };
                     own.Compute();
+                } else {
+                    Assert.True(fixture.RemeshedOwn(name).RefinementSplits > 0);
                 }
             }
             Assert.Equal("", MeshRobustRepair.NotCleanReason(remeshed));

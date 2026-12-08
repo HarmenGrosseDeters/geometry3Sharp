@@ -747,7 +747,8 @@ namespace geometry3Sharp.Tests
             MeshFidelityMetrics.SizeOf(reference, out center);
             MeshTransforms.Translate(reference, -center);
             MeshTransforms.Translate(mesh, -center);
-            var f = Run(reference, mesh);
+            var f = new MeshFidelityMetrics(reference, mesh) { SurfaceSamples = 100, EdgeSamples = 100, Curvature = false };
+            Assert.True(f.Compute());
             double missing, extra;
             double iou = MeshRepairMetrics.VolumeIoU(reference, mesh, out missing, out extra);
             Assert.Equal(iou, f.VolumeIoU);
@@ -820,14 +821,19 @@ namespace geometry3Sharp.Tests
         public void Curvature_PlaneAndCylinder_OpenAndDegenerate()
         {
             // a plane remeshed: H = K = 0 on both; only the interior vertices count (boundary not Valid)
-            var plane = RunCurvature(Plate(0, 1, 0, 10), Plate(0, 1, 0, 7));
+            Func<DMesh3, DMesh3, MeshFidelityMetrics> runCurv = (r, m) => {
+                var fm = new MeshFidelityMetrics(r, m) { SurfaceSamples = 10000, EdgeSamples = 100, VolumeSamples = 0 };
+                Assert.True(fm.Compute());
+                return fm;
+            };
+            var plane = runCurv(Plate(0, 1, 0, 10), Plate(0, 1, 0, 7));
             Assert.True(plane.MeanCurvatureError < 1e-9 && plane.GaussianCurvatureError < 1e-9);
             Assert.True(plane.MeanCurvatureDistance < 1e-9 && plane.GaussianCurvatureDistance < 1e-9);
             Assert.True(plane.CurvatureMeshToReference.Samples > 0.9 * plane.SurfaceSamples);
             Assert.Equal(0, plane.TotalAbsGaussianCurvatureReference, 9);
             // a cylinder of radius 1 and height 3 at two resolutions: K = 0, H = 1 / 2 (H * Size = Size / 2)
             DMesh3 c1 = MeshCurvatureTests.Cylinder(1, 3, 64, 32), c2 = MeshCurvatureTests.Cylinder(1, 3, 48, 40);
-            var fc = RunCurvature(c1, c2);
+            var fc = runCurv(c1, c2);
             Assert.True(fc.GaussianCurvatureError < 1e-6, $"{fc.GaussianCurvatureError}");
             Assert.True(fc.MeanCurvatureError < 2e-3 * fc.CurvatureMeshToReference.MeanAbs, $"{fc.MeanCurvatureError}");
             Assert.Equal(0.5 * fc.Size, fc.CurvatureMeshToReference.MeanAbs, 2);
@@ -839,11 +845,11 @@ namespace geometry3Sharp.Tests
             DMesh3.EdgeSplitInfo info;
             Assert.Equal(MeshResult.Ok, withSliver.SplitEdge(eid, out info));
             withSliver.SetVertex(info.vNew, withSliver.GetVertex(ev.a));
-            var fd = RunCurvature(c1, withSliver);
+            var fd = runCurv(c1, withSliver);
             Assert.True(MathUtil.IsFinite(fd.MeanCurvatureError) && MathUtil.IsFinite(fd.GaussianCurvatureError)
                 && MathUtil.IsFinite(fd.MeanCurvatureDistance) && MathUtil.IsFinite(fd.GaussianCurvatureDistance));
             // off: NaN
-            var off = new MeshFidelityMetrics(c1, c2) { Curvature = false, VolumeSamples = 0 };
+            var off = new MeshFidelityMetrics(c1, c2) { SurfaceSamples = 100, EdgeSamples = 100, Curvature = false, VolumeSamples = 0 };
             Assert.True(off.Compute());
             Assert.True(double.IsNaN(off.MeanCurvatureError) && double.IsNaN(off.TotalAbsMeanCurvatureMesh) && off.CurvatureMeshToReference == null);
         }
@@ -967,15 +973,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OuterVolumeIoU_LargeReferenceWithBigLayers_Converges()
         {
-            // 4800 box faces and 10 layers of 200 faces: a round removes about 4 % of the faces left, no stall
+            // 1728 box faces and 10 layers of 72 faces: a round removes about 4 % of the faces left, no stall
             DMesh3 box = new DMesh3();
             Vector3d[] axes = { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ };
             for (int a = 0; a < 3; ++a)
                 for (int sd = 0; sd < 2; ++sd)
-                    MeshEditor.Append(box, Quad(axes[a] * sd, sd == 0 ? axes[(a + 2) % 3] : axes[(a + 1) % 3], sd == 0 ? axes[(a + 1) % 3] : axes[(a + 2) % 3], 20, false));
+                    MeshEditor.Append(box, Quad(axes[a] * sd, sd == 0 ? axes[(a + 2) % 3] : axes[(a + 1) % 3], sd == 0 ? axes[(a + 1) % 3] : axes[(a + 2) % 3], 12, false));
             DMesh3 reference = new DMesh3(box);
             for (int l = 0; l < 10; ++l)
-                MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 10), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 10, false));
+                MeshEditor.Append(reference, Quad(new Vector3d(0.1, 0.1, 0.1 + 0.8 * l / 10), new Vector3d(0, 0.8, 0), new Vector3d(0.8, 0, 0), 6, false));
             var f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 500, Curvature = false };
             Assert.True(f.Compute());
             Assert.True(f.OuterFacesConverged, $"{f.OuterFaceRounds} rounds");

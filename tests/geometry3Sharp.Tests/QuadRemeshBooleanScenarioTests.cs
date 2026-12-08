@@ -57,15 +57,12 @@ namespace geometry3Sharp.Tests
         readonly ScenarioFixture fixture;
         public QuadRemeshBooleanScenarioTests(ScenarioFixture fixture) { this.fixture = fixture; }
 
-        static bool IsCoreFrame(Similarity s) => s.IsExact || s.Name == "rotated, scale 1e-3, utm";
-
-        // Full Similarity.All() on box-cyl and tee; exact 2^k frames plus the combined rotated+scaled+utm frame on spheres and plate (#1928).
+        // Full Similarity.All() across all 4 shapes.
         public static IEnumerable<object[]> SafeCases()
         {
             foreach (string name in QuadBooleanScenarioShapes.Names)
                 foreach (Similarity s in Similarity.All())
-                    if (name == "box-cyl" || name == "tee" || IsCoreFrame(s))
-                        yield return new object[] { name, s.Name };
+                    yield return new object[] { name, s.Name };
         }
 
         // the remesh step: Remesher with the safe preset (MinTriangleQuality, PreventSelfIntersections), creases kept, projected onto the input
@@ -88,13 +85,12 @@ namespace geometry3Sharp.Tests
             return qr;
         }
 
-        // Full Similarity.All() on all 4 shapes for creases=true and on box-cyl for creases=false; exact 2^k + combined frame on the other shapes for creases=false (#1928).
+        // Split by creases so each row runs one quad remesh while preserving full Similarity.All() on every shape (#1928).
         public static IEnumerable<object[]> RawCases()
         {
             foreach (string name in QuadBooleanScenarioShapes.Names)
                 foreach (Similarity s in Similarity.All()) {
-                    if (name == "box-cyl" || IsCoreFrame(s))
-                        yield return new object[] { name, s.Name, false };
+                    yield return new object[] { name, s.Name, false };
                     yield return new object[] { name, s.Name, true };
                 }
         }

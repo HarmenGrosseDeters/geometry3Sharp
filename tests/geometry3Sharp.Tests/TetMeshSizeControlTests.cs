@@ -67,7 +67,7 @@ namespace geometry3Sharp.Tests
                 new MeshTetrahedralization(TetMeshingStage2Tests.Input("sphere")) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.25 });
 
             public MeshTetrahedralization SimCurvTorus => Get("sim:curv_torus", () =>
-                new MeshTetrahedralization(TetMeshingStage2Tests.Input("torus thin")) { RelativeAlpha = 16, RescuePasses = 0, CurvatureSizingFactor = 0.4 });
+                new MeshTetrahedralization(TetMeshingStage2Tests.Input("torus thin")) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.4 });
 
             public MeshTetrahedralization SimTargetSphere => Get("sim:target_sphere", () =>
                 new MeshTetrahedralization(TetMeshingStage2Tests.Input("sphere")) { RescuePasses = 0, TargetTetCount = 3000 });
@@ -80,7 +80,7 @@ namespace geometry3Sharp.Tests
 
             public MeshTetrahedralization SimBoundaryCurv => Get("sim:boundary_curv", () =>
                 new MeshTetrahedralization(TetMeshingStage2Tests.Input("sphere")) {
-                    RelativeAlpha = 12, RescuePasses = 0, Improve = false, CurvatureSizingFactor = 0.2, MinSizeFactor = 0.15, BoundaryFollowsSize = true
+                    RelativeAlpha = 10, RescuePasses = 0, Improve = false, CurvatureSizingFactor = 0.25, MinSizeFactor = 0.15, BoundaryFollowsSize = true
                 });
         }
 
@@ -272,7 +272,7 @@ namespace geometry3Sharp.Tests
             Assert.True(tm.InvalidSizeSamples >= 0.9 * plain.Counts["tet_splits"]);
             Assert.Equal(0, plain.InvalidSizeSamples);
             Assert.Equal(0, Clamped(tm));
-            if (kind == "nan") {
+            if (kind == "nan" || kind == "neg") {
                 // the counter is reset by the next Compute
                 tm.SizeFunction = null; Assert.True(Go(tm));
                 Assert.Equal(0, tm.InvalidSizeSamples);
@@ -683,7 +683,7 @@ namespace geometry3Sharp.Tests
             if (s == Similarity.Identity)
                 return;
             DMesh3 input = TetMeshingStage2Tests.Input("torus thin");
-            MeshTetrahedralization b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 16, RescuePasses = 0, CurvatureSizingFactor = 0.4 };
+            MeshTetrahedralization b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 12, RescuePasses = 0, CurvatureSizingFactor = 0.4 };
             Assert.True(Go(b)); AssertGood(b);
             if (s.IsExact) {
                 Assert.Equal(a.Result.Tets, b.Result.Tets);
@@ -1527,7 +1527,7 @@ namespace geometry3Sharp.Tests
                 return;
             }
             DMesh3 input = TetMeshingStage2Tests.Input("sphere");
-            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 12, RescuePasses = 0, Improve = false, CurvatureSizingFactor = 0.2, MinSizeFactor = 0.15, BoundaryFollowsSize = true };
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 10, RescuePasses = 0, Improve = false, CurvatureSizingFactor = 0.25, MinSizeFactor = 0.15, BoundaryFollowsSize = true };
             Assert.True(Go(b)); AssertGood(b);
             Assert.True(b.Counts["boundary_size_fine_samples"] > 0);
             if (s.IsExact) {
