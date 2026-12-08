@@ -62,7 +62,7 @@ namespace g3
 
                 int start_vid = idx.a;
                 int wid = idx.b;
-                int e0 = wedges[start_vid][wid].a; e0 = e0+1-1;   // get rid of unused variable warning, want to keep this for debugging
+                int e0 = wedges[start_vid][wid].a;
                 int e1 = wedges[start_vid][wid].b;
 
                 loopv.Clear();
@@ -78,7 +78,7 @@ namespace g3
                     Index2i ev = Graph.GetEdgeV(outgoing_e);
                     int next_v = (ev.a == cur_v) ? ev.b : ev.a;
 
-                    if ( next_v == start_vid ) {
+                    if ( next_v == start_vid && outgoing_e == e0 ) {
                         done = true;
                         continue;
                     }
