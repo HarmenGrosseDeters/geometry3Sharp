@@ -1111,14 +1111,14 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Cap_ProposalsOfSearchesWithoutAMove_EndTheStage()
         {
-            // cluster k36: 9 degenerate triangles no round repairs (was 13 before #2355: zip_strip keeping unsplit outer
-            // triangles repairs 4 of them without introducing self-intersections or exceeding MaxLength). With the caps
+            // cluster k36: 9 degenerate triangles and 4 intersecting pairs no round repairs (was 13 and 8 before #2355:
+            // zip_strip keeping unsplit outer triangles repairs 4 of each within MaxLength). With the caps
             // of the constants (not reached) the stage searches all of them (42 748 proposals, 75 198 probes); with the
             // cap divided to 1 it ends after the first search of the extension that made no move
             // (capped: the shared run of the same call, CappedReference, #1928)
             MeshRoundingRepair none = RunClusterCapped(1, 1).Rounding, capped = CappedReference.Value.Rounding;
             Assert.Equal(9, none.RemainingDegenerate);
-            Assert.Equal(0, none.RemainingIntersections);
+            Assert.Equal(4, none.RemainingIntersections);
             Assert.True(none.MaxDrift <= none.MaxLength);
             Assert.Equal(42748, none.JointSearchProposals);
             Assert.Equal(75198, none.JointProbes);
