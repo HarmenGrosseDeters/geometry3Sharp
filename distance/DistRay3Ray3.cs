@@ -67,8 +67,9 @@ namespace g3
             double c = diff.LengthSquared;
             double det = Math.Abs(1.0 - a01 * a01);
             double b1, s0, s1, sqrDist;
+            bool usedGte = false;
 
-            if (det >= MathUtil.ZeroTolerance) {
+            if (det >= NearParallelDistance.SmallDetThreshold) {
                 // Rays are not parallel.
                 b1 = -diff.Dot(ray2.Direction);
                 s0 = a01 * b1 - b0;
@@ -119,11 +120,21 @@ namespace g3
                         }
                     }
                 }
-            } else if (NearParallelDistance.TryFind(
+
+                if (c > NearParallelDistance.CancelFactor * sqrDist &&
+                    NearParallelDistance.TryFind3D(
+                        ray1.Origin, ray1.Direction, 0, double.PositiveInfinity,
+                        ray2.Origin, ray2.Direction, 0, double.PositiveInfinity,
+                        out double gteS0, out double gteS1, out Ray1Closest, out Ray2Closest, out double gteSqrDist)) {
+                    s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
+                    usedGte = true;
+                }
+            } else if (NearParallelDistance.TryFind3D(
                            ray1.Origin, ray1.Direction, 0, double.PositiveInfinity,
                            ray2.Origin, ray2.Direction, 0, double.PositiveInfinity,
-                           false, out s0, out s1, out sqrDist)) {
-                // Nearly parallel (an angle below about 1e-4) but not parallel: s0, s1 and sqrDist are set.
+                           out s0, out s1, out Ray1Closest, out Ray2Closest, out sqrDist)) {
+                // Small angle (det < SmallDetThreshold) but not parallel: solved via GTE method (R65).
+                usedGte = true;
             } else {
                 // Rays are parallel.
                 if (a01 > 0) {
@@ -149,10 +160,18 @@ namespace g3
                         sqrDist = b0 * s0 + c;
                     }
                 }
+                if (NearParallelDistance.TryRecomputeCancelled3D(
+                        c, sqrDist, ray1.Origin, ray1.Direction, s0, ray2.Origin, ray2.Direction, s1,
+                        out Ray1Closest, out Ray2Closest, out double directSqrDist)) {
+                    sqrDist = directSqrDist;
+                    usedGte = true;
+                }
             }
 
-            Ray1Closest = ray1.Origin + s0 * ray1.Direction;
-            Ray2Closest = ray2.Origin + s1 * ray2.Direction;
+            if (!usedGte) {
+                Ray1Closest = ray1.Origin + s0 * ray1.Direction;
+                Ray2Closest = ray2.Origin + s1 * ray2.Direction;
+            }
             Ray1Parameter = s0;
             Ray2Parameter = s1;
 

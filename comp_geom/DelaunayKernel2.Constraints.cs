@@ -36,7 +36,7 @@ namespace g3
             for (int i = 0; i < Seg.Length; ++i) Seg[i] = -1;
             Tag = new int[V.Length / 3];
             VertexCount = N + 1;
-            leaving = new int[Math.Max(16, X.Length + 1)];
+            leaving = new int[Math.Max(16, Pts.Length + 1)];
             for (int i = 0; i < leaving.Length; ++i) leaving[i] = -1;
             for (int t = 0; t < TriangleSlots; ++t) Touch(t);
         }
@@ -54,17 +54,16 @@ namespace g3
         int NewVertex(double x, double y)
         {
             int id = VertexCount++;
-            if (id >= X.Length) {
-                int capacity = Math.Max(16, 2 * X.Length);
-                Array.Resize(ref X, capacity);
-                Array.Resize(ref Y, capacity);
+            if (id >= Pts.Length) {
+                int capacity = Math.Max(16, 2 * Pts.Length);
+                Array.Resize(ref Pts, capacity);
             }
             if (id >= leaving.Length) {
                 int old = leaving.Length;
                 Array.Resize(ref leaving, Math.Max(id + 1, 2 * old));
                 for (int i = old; i < leaving.Length; ++i) leaving[i] = -1;
             }
-            X[id] = x; Y[id] = y;
+            Pts[id] = new Vector2d(x, y);
             return id;
         }
 
@@ -107,6 +106,7 @@ namespace g3
             if (t < 0 || t >= TriangleSlots || IsGhost(t)) {
                 for (t = 0; t < TriangleSlots && IsGhost(t); ++t) { }
             }
+            var p = new Vector2d(px, py);
             int entry = -1;
             long limit = 16L * TriangleSlots + 64;
             for (long step = 0; step < limit; ++step) {
@@ -117,12 +117,12 @@ namespace g3
                     int e = 3 * t + (start + j) % 3;
                     if (e == entry) continue;
                     int u = V[e], v = V[Next(e)];
-                    if (Orient(X[u], Y[u], X[v], Y[v], px, py) < 0) { moved = e; break; }
+                    if (ExactPredicates.Orient2d(Pts[u], Pts[v], p) < 0) { moved = e; break; }
                 }
                 if (moved < 0) {
                     for (int k = 0; k < 3; ++k) {
                         int u = V[3 * t + k];
-                        if (X[u] == px && Y[u] == py) { vertex = u; break; }
+                        if (Pts[u].x == px && Pts[u].y == py) { vertex = u; break; }
                     }
                     return t;
                 }
@@ -136,16 +136,15 @@ namespace g3
                 bool inside = true;
                 for (int k = 0; k < 3 && inside; ++k) {
                     int u = V[3 * t + k], v = V[3 * t + (k + 1) % 3];
-                    if (Orient(X[u], Y[u], X[v], Y[v], px, py) < 0) inside = false;
+                    if (ExactPredicates.Orient2d(Pts[u], Pts[v], p) < 0) inside = false;
                 }
                 if (!inside) continue;
                 for (int k = 0; k < 3; ++k) {
                     int u = V[3 * t + k];
-                    if (X[u] == px && Y[u] == py) { vertex = u; break; }
+                    if (Pts[u].x == px && Pts[u].y == py) { vertex = u; break; }
                 }
                 return t;
             }
-            var p = new Vector2d(px, py);
             for (t = 0; t < TriangleSlots; ++t) {
                 if (!IsGhost(t)) continue;
                 int i = 3 * t, k = V[i] == Infinite ? 0 : V[i + 1] == Infinite ? 1 : 2;
@@ -165,9 +164,10 @@ namespace g3
             int t = LocatePointFrom(px, py, startHint, out vertex);
             onEdge = -1;
             if (vertex < 0 && !IsGhost(t)) {
+                var p = new Vector2d(px, py);
                 for (int k = 0; k < 3; ++k) {
                     int e = 3 * t + k, u = V[e], v = V[Next(e)];
-                    if (Orient(X[u], Y[u], X[v], Y[v], px, py) == 0) {
+                    if (ExactPredicates.Orient2d(Pts[u], Pts[v], p) == 0) {
                         int twin = H[e];
                         if (!IsGhost(twin / 3) && twin < e) {
                             onEdge = twin;
@@ -195,9 +195,10 @@ namespace g3
             if (existing >= 0) return existing;
             int onEdge = -1;
             if (!IsGhost(t)) {
+                var p = new Vector2d(x, y);
                 for (int k = 0; k < 3; ++k) {
                     int e = 3 * t + k, u = V[e], v = V[Next(e)];
-                    if (Orient(X[u], Y[u], X[v], Y[v], x, y) == 0) { onEdge = e; break; }
+                    if (ExactPredicates.Orient2d(Pts[u], Pts[v], p) == 0) { onEdge = e; break; }
                 }
             }
             return InsertPointLocated(x, y, t, onEdge);
@@ -394,7 +395,7 @@ namespace g3
             public void Dispose() { }
         }
 
-        internal Vector2d Point(int v) => new Vector2d(X[v], Y[v]);
+        internal Vector2d Point(int v) => Pts[v];
         internal int OrientV(int a, int b, int c) => Orient(a, b, c);
 
         // reusable scratch buffers for RecoverEdge and RestoreDelaunay (no per-call heap churn)

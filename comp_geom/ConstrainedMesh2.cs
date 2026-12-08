@@ -18,7 +18,7 @@ namespace g3
         readonly Index3i[] triangles, neighbours;
         // the full triangulation of the hull behind the mesh, for point location: slots, twins, slot -> triangle id
         readonly int[] fullV, fullH, slotId;
-        readonly double[] fullX, fullY;
+        readonly Vector2d[] fullPts;
         readonly int fullSlots, fullVertexCount, infinite;
         int[] leaving; // built lazily on first vertex hit in TryLocate*
 
@@ -95,17 +95,17 @@ namespace g3
         internal ConstrainedMesh2(Vector2d[] vertices, int inputCount, int[] inputToVertex, Index3i[] triangles, Index3i[] neighbours,
             int[] labels, Mesh2Subsegment[] subsegments, double[] heights, int[] fullV, int[] fullH, int[] slotId, Vector2d[] fullP, int infinite)
             : this(vertices, inputCount, inputToVertex, triangles, neighbours, labels, subsegments, heights,
-                fullV, fullH, slotId, ExtractX(fullP), ExtractY(fullP), fullV.Length / 3, fullP.Length, infinite)
+                fullV, fullH, slotId, fullP, fullV.Length / 3, fullP.Length, infinite)
         {
         }
 
         internal ConstrainedMesh2(Vector2d[] vertices, int inputCount, int[] inputToVertex, Index3i[] triangles, Index3i[] neighbours,
             int[] labels, Mesh2Subsegment[] subsegments, double[] heights, int[] fullV, int[] fullH, int[] slotId,
-            double[] fullX, double[] fullY, int fullSlots, int fullVertexCount, int infinite)
+            Vector2d[] fullPts, int fullSlots, int fullVertexCount, int infinite)
         {
             this.vertices = vertices; this.triangles = triangles; this.neighbours = neighbours;
             this.fullV = fullV; this.fullH = fullH; this.slotId = slotId;
-            this.fullX = fullX; this.fullY = fullY; this.fullSlots = fullSlots; this.fullVertexCount = fullVertexCount; this.infinite = infinite;
+            this.fullPts = fullPts; this.fullSlots = fullSlots; this.fullVertexCount = fullVertexCount; this.infinite = infinite;
             InputCount = inputCount;
             Vertices = new ReadOnlyCollection<Vector2d>(vertices);
             InputToVertex = new ReadOnlyCollection<int>(inputToVertex);
@@ -114,22 +114,6 @@ namespace g3
             TriangleLabels = new ReadOnlyCollection<int>(labels);
             Subsegments = new ReadOnlyCollection<Mesh2Subsegment>(subsegments);
             Heights = heights == null ? null : new ReadOnlyCollection<double>(heights);
-        }
-
-        static double[] ExtractX(Vector2d[] p)
-        {
-            if (p.Length == 0) return Array.Empty<double>();
-            var r = new double[p.Length];
-            for (int i = 0; i < p.Length; ++i) r[i] = p[i].x;
-            return r;
-        }
-
-        static double[] ExtractY(Vector2d[] p)
-        {
-            if (p.Length == 0) return Array.Empty<double>();
-            var r = new double[p.Length];
-            for (int i = 0; i < p.Length; ++i) r[i] = p[i].y;
-            return r;
         }
 
         static int[][] MaterializeJagged(ref int[][] cache, int[] offsets, int[] data)
@@ -247,7 +231,7 @@ namespace g3
             for (int v = 0; v < vertices.Length; ++v) newId[v] = keep[v] ? count++ : -1;
             if (count == vertices.Length) {
                 var same = new ConstrainedMesh2(vertices, inputCount, map, triangles, neighbours, TriangleLabels.ToArray(), Subsegments.ToArray(),
-                    Heights?.ToArray(), fullV, fullH, slotId, fullX, fullY, fullSlots, fullVertexCount, infinite) {
+                    Heights?.ToArray(), fullV, fullH, slotId, fullPts, fullSlots, fullVertexCount, infinite) {
                     BadTriangles = BadTriangles, InputAngleExemptedTriangles = InputAngleExemptedTriangles, SteinerLimitReached = SteinerLimitReached,
                     DroppedInputPoints = DroppedInputPoints, DroppedInputSegments = DroppedInputSegments
                 };
@@ -271,7 +255,7 @@ namespace g3
             var subs = Subsegments.ToArray();
             for (int i = 0; i < subs.Length; ++i) { subs[i].A = newId[subs[i].A]; subs[i].B = newId[subs[i].B]; }
             var compacted = new ConstrainedMesh2(kept, inputCount, map, tris, neighbours, TriangleLabels.ToArray(), subs,
-                keptHeights, fullV, fullH, slotId, fullX, fullY, fullSlots, fullVertexCount, infinite) {
+                keptHeights, fullV, fullH, slotId, fullPts, fullSlots, fullVertexCount, infinite) {
                 BadTriangles = BadTriangles, InputAngleExemptedTriangles = InputAngleExemptedTriangles, SteinerLimitReached = SteinerLimitReached,
                 DroppedInputPoints = DroppedInputPoints, DroppedInputSegments = DroppedInputSegments
             };
@@ -316,7 +300,7 @@ namespace g3
         static int Next(int e) => e % 3 == 2 ? e - 2 : e + 1;
         static int Prev(int e) => e % 3 == 0 ? e + 2 : e - 1;
         bool Ghost(int s) => fullV[3 * s] == infinite || fullV[3 * s + 1] == infinite || fullV[3 * s + 2] == infinite;
-        Vector2d FullPoint(int v) => new Vector2d(fullX[v], fullY[v]);
+        Vector2d FullPoint(int v) => fullPts[v];
 
         /// <summary>
         /// Locates a point in the closed triangles of the mesh, including points on edges and vertices. Of several triangles that
@@ -387,7 +371,7 @@ namespace g3
             Consider(t);
             for (int k = 0; k < 3; ++k) {
                 int e = 3 * t + k, v = fullV[e];
-                if (fullX[v] == point.x && fullY[v] == point.y) {
+                if (fullPts[v].x == point.x && fullPts[v].y == point.y) {
                     int start = EnsureLeaving()[v], h = start;
                     do { Consider(h / 3); h = fullH[Prev(h)]; } while (h != start);
                 }
