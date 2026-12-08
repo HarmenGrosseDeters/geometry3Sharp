@@ -223,3 +223,34 @@ range candidates are about 3-4 per added triangle, and the outside hits are the 
   of its edit.
 - **Size:** about 350-450 library lines (the counters, the bucket index, the per-hub structures, the query split, the
   cross-check), Tier L, exact review.
+
+### 7.6 Outcome (2026-12-08): what was built, and the rest parked
+
+Only part of the design of 7.1-7.5 was built:
+- **#2407 (option (A) of the owner, 2026-12-08):** a query from an added triangle with a hub corner tests its neighbours in
+  ascending id. The effort, which since #2380 (b2) counts the exact tests made, then no longer depends on the search order.
+- **#2412 (O3b step 1):** the hub contraction in one query per evaluation. The upper-bound check before it found 83 % of the
+  new side's enumerated neighbours at 3840 slices in the 2 evaluations of the hub contraction. The added triangles at the
+  kept hub share one box query, |star(h)| is counted, and only the star triangles the filter may not take are listed. The
+  run is identical, counts included. Rounding at 7680 slices: 5382 to 3121 ms (min, interleaved, -42 %); the boolean end
+  to end: 9.58 to 8.45 s.
+
+The persistent per-hub structure of 7.2 was not built. Profile of #2412's code (per-query time by kind, two warm runs):
+
+| n | total ms | rounding ms | batched queries (neighbours listed, ms) | hub queries of small evaluations (neighbours, ms) | other queries (neighbours, ms) |
+|---:|---:|---:|---|---|---|
+| 3840 | 2800-2846 | 1399-1533 | 3,840 (7.4M, 129-197) | 1,310 (2.55M, 164-290) | 28,032 (0.49M, 223-273) |
+| 7680 | 6178-6930 | 3771-4515 | 7,680 (29.6M, 589-824) | 2,596 (10.0M, 768-806) | 55,388 (0.96M, 463-501) |
+
+Two levers are left, each worth at most 12-13 % end to end at 7680 slices:
+- **Step 1b, about 0.6-0.8 s at 7680:** the batched queries still list the removed star of the contracted hub. Its triangles
+  are not at the kept hub, so they sit in the rest, and about half of their boxes overlap each added box. They are counted
+  correctly and then skipped as removed. Leaving them out of the listing needs their overlap count without enumerating them.
+  For instance: all of them where box(t) holds the contracted vertex's position, the others enumerated.
+- **Step 2, about 0.8 s at 7680:** the hub queries of the small evaluations (the wedge collapses beside a hub) still return
+  the whole star. That is the persistent per-hub index of 7.2.
+
+A further 2.5 s of the rounding at 7680 lies outside the new side's queries (the old side, commits, passes, tree rebuilds).
+
+**Parked** (coordinator, 2026-12-08). Reopen only if fan caps beyond 7680 slices matter; then step 1b first, and a profile of
+the 2.5 s. The Thingi10K lists and the reference set never reach these sizes.
