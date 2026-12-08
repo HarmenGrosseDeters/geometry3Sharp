@@ -45,7 +45,12 @@ Measured by G1 (comment 7507573966; the #2402 data): master after #2402, 4 cores
 - **About 430-519 exact tests per evaluation, and 31-41 evaluations per accepted edit.** So about 97 % of the evaluations are rejections.
 - **Union** would need about 330-450M tests to reach M = 0 (170-250 s on one core), and its drift is close to the bound.
 - **Difference** would need about 85-100M tests (about 50 s).
-- **The cluster sizes** of the defects left at ×1 are measured by a hosted run of `defect-clusters` (#2436, `only_case clusters-42327-union,clusters-42327-difference`). They go into section 3 when the run is in.
+- **The hosted run at ×1.** `defect-clusters` (#2436) with the counters of #2439: certify-thingi run 48125009429, master after #2439, 2-core hosted runner. Both operations stop on the pair-test count.
+
+  | op | evaluations | exact tests | defects left (intersections / degenerate) | defect triangles | clusters | largest cluster (vertices, triangles) | rounding ms | total ms |
+  |---|---:|---:|---|---:|---:|---|---:|---:|
+  | union | 16,648 | 11,992,742 | 103,813 / 816 | 43,463 | 16 | 24,474, 41,408 | 3,702 | 11,445 |
+  | difference | 15,340 | 4,594,802 | 17,290 / 399 | 7,960 | 21 | 4,016, 6,677 | 1,730 | 10,752 |
 
 ### How an evaluation decides (code reading, `MeshRoundingRepair.improves`)
 
@@ -60,7 +65,7 @@ Measured by G1 (comment 7507573966; the #2402 data): master after #2402, 4 cores
 
 **What it fixes.** The time of the exact tests, but only where they are the time: 42327, not the fans (2-4 % there). It changes no count and no result: the same evaluations, the same tests, the same stop, so the same output, and no owner decision.
 
-**Upper bound.** It speeds up only the share of the rounding that is exact tests (about 100 % on 42327).
+**Upper bound.** It speeds up only the share of the rounding that is exact tests (about 100 % on 42327). At the default budget (×1), 42327 is not above 20 s on the hosted run (union 11.4 s total, rounding 3.7 s), so lever 1 matters only for a raised budget, that is for a clean result.
 
 | input | 1 core | 4 cores | 2 cores (hosted) | 12 cores |
 |---|---:|---:|---:|---:|
@@ -105,7 +110,16 @@ This is the direction of Valque and Lazard 2025: move the vertices of a region a
 
 `CLUSTER_ROUNDING_AS_LABELING_2026-12.md` treats a cluster's vertices as variables with candidate float positions, solved jointly by tree decomposition or ILP. That is feasible for about 5-15 vertices.
 
-**What it fixes.** Clusters that local moves cannot fix but a joint move of 3-5 vertices can. It cannot fix the fans: their clusters are whole cap fans of about 4,900 vertices. The size on 42327 waits for the hosted histogram, and the bound is the share of defects in clusters of at most 15 vertices.
+**What it fixes.** Clusters that local moves cannot fix but a joint move of 3-5 vertices can. It cannot fix the fans: their clusters are whole cap fans of about 4,900 vertices.
+
+**It cannot fix 42327 either** (the hosted run of section 1, at ×1):
+
+| op | defect triangles | in clusters of ≤ 15 vertices | in the largest cluster |
+|---|---:|---:|---:|
+| union | 43,463 | 32 (0.07 %, 10 clusters) | 41,408 (95 %, 24,474 vertices) |
+| difference | 7,960 | 75 (0.9 %, 14 clusters) | 6,677 (84 %, 4,016 vertices) |
+
+The defects are one dense region, not many small clusters.
 
 **Effort.** About 2-3 weeks (a solver, candidates, the check of a joint solution).
 
@@ -139,7 +153,19 @@ Locally, on master with #2439:
 - **Most rejections happen before any pair test.** They come from the degenerate and orientation checks; rejections on the count are 0-3 % of the evaluations.
 - **When an evaluation is rejected on the count, `oldI` is almost always 0.** So the first intersection is the exit, after 20-45 tests.
 - **The fans have none.**
-- **42327 decides** (section 3, the hosted run).
+- **42327 is different** (the hosted run of section 1, at ×1):
+
+  | op | rejections on the count (of the evaluations) | mean oldI | their tests | fewest | bound, share of the exact tests | made / fewest (<2, <4, <8, <16, <64, more) |
+  |---|---:|---:|---:|---:|---:|---|
+  | union | 10,207 (61 %) | 15.8 | 3,016,031 | 171,433 | 23.7 % | 176 / 652 / 2,041 / 3,085 / 3,802 / 451 |
+  | difference | 10,384 (68 %) | 16.5 | 2,511,280 | 181,278 | 50.7 % | 360 / 998 / 2,296 / 3,717 / 2,844 / 169 |
+
+  In the dense region, most evaluations are rejected on the count. They make about 240-300 tests each, against about 17 that can reach the exit, and most make 8 to 64 times the fewest.
+
+  The bound is optimistic: it assumes the old partners are all new intersections too, so that the exit is reached after `oldI + 1` tests. But it is large.
+- **What 4a then buys.** The count is mostly exact tests here: 11.99M of 13.02M for the union. So up to 24 % (union) or 51 % (difference) fewer exact tests per evaluation means up to about 1.3 or 2 times the evaluations within the same budget. That is a later stop with fewer defects, and the same factor less time on the way to a clean result.
+  - **Difference:** clean needs about 85-100M tests now (section 1), so about 42-76M with 4a.
+  - **Union:** it would still need about 250-340M tests, far from clean.
 
 **Effort.** About 50-100 lines and 1-2 days, after the counter.
 
@@ -175,21 +201,19 @@ O3b step 1b and step 2 of #2378 (parked, section 6.1) list fewer neighbours but 
 
 | rank | lever | fixes | inputs | upper bound | effort | risk | output |
 |---:|---|---|---|---|---|---|---|
-| 1 | 4a old partners first (the counter: #2439) | time and defects at the stop | 42327 (dense clusters) | 0-4.5 % of the exact tests on the local cases; 42327 open | 1-2 days (+ counter) | low | identical without a stop, later stop with |
+| 1 | 4a old partners first (the counter: #2439) | time and defects at the stop | 42327 (dense regions) | 23.7 % (union) and 50.7 % (difference) of the exact tests on 42327; 0-4.5 % on the local cases, 0 on the fans | 1-2 days | low | identical without a stop, later stop with |
 | 2 | 1 parallel exact tests | time only | 42327 | ≤ cores × on the rounding; 42327 union stays > 20 s even at 4 cores | 1-2 weeks | medium (count identity, wasted speculation) | identical |
-| 3 | 3 joint labelling | cleanness of small clusters | 42327 (if its clusters are small) | the defects in clusters of ≤ 15 vertices (hosted histogram) | 2-3 weeks | medium | changes |
-| 4 | 4b the enumeration term | the stop of the fans | #1630 beyond 7680 | the fans at 15360 clean at 5M | small | low | changes at the stop |
-| 5 | 2 region-at-once | cleanness of dense clusters and fans | both | not measurable from counters | weeks | high | changes |
+| 3 | 4b the enumeration term | the stop of the fans | #1630 beyond 7680 | the fans at 15360 clean at 5M | small | low | changes at the stop |
+| 4 | 2 region-at-once | cleanness of dense regions and fans | both | not measurable from counters; the only lever for one region of 24k vertices | weeks | high | changes |
+| 5 | 3 joint labelling | cleanness of small clusters | neither | 0.07 % (union) and 0.9 % (difference) of 42327's defect triangles, none of the fans' | 2-3 weeks | medium | changes |
 
-**Recommendation.** The diagnostic counter is #2439. 4a only if 42327's bound is large. On the local cases it is at most 4.5 % of the exact tests, and the fans have none. If it is large, 4a is cheap, deterministic, and changes output only at a stop, under the rule the owner accepted for O3c.
+**Recommendation.**
 
-Lever 1 only after 4a, because 4a shrinks the very work lever 1 parallelizes, and lever 1 cannot reach 20 s on the 42327 union.
-
-Lever 3 is decided on the hosted histogram. It is not worth building for the fans.
-
-Lever 4b only if fans beyond 7680 slices matter.
-
-Lever 2 stays the owner's topic. It is the only one that addresses both dense clusters and whole-fan clusters at once, at the highest cost.
+1. **4a (the old partners first) next.** The counter (#2439) bounds it at 24 % (union) and 51 % (difference) of 42327's exact tests at ×1. It is cheap (1-2 days) and deterministic. It is identical where no run stops. Where a run stops, the stop comes later with fewer defects: the rule the owner accepted for O3c (#2394). Whether that is the coordinator's call or the owner's is open.
+2. **Lever 1 after 4a.** 4a shrinks the very work lever 1 parallelizes, and lever 1 matters only for a raised budget. Even then the 42327 union stays above 20 s.
+3. **4b** only if fans beyond 7680 slices matter.
+4. **Lever 2** stays the owner's topic. The measurements make it the only lever for what is left: one dense region of 24k vertices on the 42327 union, whole cap fans on #1630.
+5. **Lever 3 is ruled out** by the measurements on both inputs. It is not worth building for these.
 
 ## 6. Carried over from #2378 (closed, superseded)
 
