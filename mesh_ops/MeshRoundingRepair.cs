@@ -3804,7 +3804,10 @@ namespace g3
             var rank = new Dictionary<int, int>();
             for (int i = 0; i < merged.Count; ++i)
                 rank[merged[i]] = i;
-            // the edit: the strip and the outer triangles removed, the outer triangles split along the merged chain
+            // the edit: the strip and the split outer triangles removed, those outer triangles split along the merged
+            // chain. An outer triangle with |rank[r] - rank[p]| == 1 is not split at all; leaving it untouched avoids
+            // stamping the strip's editDrift onto it (#2355). Proof of Hausdorff(R, A) <= 2 w and (J1)-(J3):
+            // docs/design/SAFE_ROUNDING_D1_DRIFT.md section 3.6.
             begin_edit();
             removed.AddRange(strip);
             var outerSet = new HashSet<int>();
@@ -3813,9 +3816,11 @@ namespace g3
                 int x = IndexUtil.find_tri_other_vtx(p, r, Mesh.GetTriangle(o).array);
                 if (x < 0 || verts.Contains(x) || outerSet.Add(o) == false)
                     return false;
+                int ip = rank[p], ir = rank[r], step = (ir > ip) ? 1 : -1;
+                if (ir == ip + step)
+                    continue;
                 removed.Add(o);
                 int from = removed.Count - 1;
-                int ip = rank[p], ir = rank[r], step = (ir > ip) ? 1 : -1;
                 for (int i = ip; i != ir; i += step) {
                     added.Add(new Index3i(merged[i + step], merged[i], x));
                     addedFrom.Add(from);

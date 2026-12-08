@@ -215,6 +215,68 @@ The induction step (one generic edit) is the obligation `chain_step_higham_2_5` 
 roundings, because their distances are computed anew from the anchors every time instead of being added to a stored
 sum; in a patch of contractions K = 0 and the bound is `max B̂ (1 + u)^5 + ε0`.
 
+### 3.6 Unsplit outer triangles in `zip_strip` (#2355)
+
+In `zip_strip`, the strip `strip` is a disk of triangles whose simple boundary cycle `loop` has `n >= 3` distinct
+vertices, every vertex of `strip` lies within `w` of the line through `e0` and `e1`, and `loop` splits at `e0` and `e1`
+into two chains `chainA` and `chainB` (built from `e0` to `e1` in the code, so loop edges `p -> next[p]` walk `chainA`
+forward from `e0` to `e1` and `chainB` backward from `e1` to `e0`). Both chains increase strictly in their projection
+parameter `param[v] in [0, 1]` along `e0 -> e1` and are disjoint except at `{e0, e1}`. Sorting `loop` by `param`
+(ties broken by vertex id) gives `merged[0..n-1]`, so `rank` is a bijection from `loop` onto `{0, ..., n - 1}` with
+`rank[e0] = 0` and `rank[e1] = n - 1`.
+
+Each boundary edge `(p, r)` of `loop` has a unique outer triangle `o = (r, p, x)` (`x` outside `verts`, `outerSet`
+checked before the skip). Because `p != r` and `rank` is a bijection, `ip != ir` and `step = (ir > ip) ? 1 : -1`, so
+`ir == ip + step` holds iff `|ir - ip| == 1`. Let `O_unsplit` be the outer triangles with `|ir - ip| == 1` and
+`O_split` those with `|ir - ip| >= 2`. Skipping `O_unsplit` sets `R = strip ∪ O_split` and `A = split(O_split)`, while
+every triangle of `O_unsplit` stays untouched with its id, anchors and `refCarry` unchanged (preventing carry from a
+far strip vertex from exhausting its drift room).
+
+**Claim (segment coverage).** Every consecutive segment `(merged[k], merged[k + 1])` for `0 <= k <= n - 2` — including
+the end segments at `e0` (`k = 0`) and `e1` (`k = n - 2`) and the case where one chain has length 1 — belongs to at
+least one split triangle in `A`; in particular `|A| >= n - 1 >= 2`.
+
+*Proof.* Fix any `k` with `0 <= k <= n - 2`. Since `chainA` increases strictly in `rank` from `0` to `n - 1` along loop
+edges `p -> next[p]`, there is a unique loop edge `(pA, rA)` of `chainA` with `rank[pA] <= k < k + 1 <= rank[rA]`.
+Symmetrically, loop edges `p -> next[p]` traverse `chainB` strictly decreasing in `rank` from `n - 1` to `0`, giving a
+unique loop edge `(pB, rB)` of `chainB` with `rank[rB] <= k < k + 1 <= rank[pB]`.
+
+Suppose both outer triangles were in `O_unsplit`: `rank[rA] - rank[pA] = 1` and `rank[pB] - rank[rB] = 1`. Then
+`rank[pA] = k = rank[rB]` and `rank[rA] = k + 1 = rank[pB]`. Since `rank` is a bijection, `pA = rB = merged[k]` and
+`rA = pB = merged[k + 1]`, so both vertices lie in `chainA ∩ chainB = {e0, e1}`. That forces `k = 0` and
+`k + 1 = n - 1`, hence `n = 2`, contradicting `n >= 3`.
+
+The case of a chain of length 1 (a single loop edge directly linking `e0` and `e1`, e.g. `(e1, e0)` on `chainB`)
+follows the same rule: that edge has `|rank[e1] - rank[e0]| = n - 1 >= 2` and straddles every `k in {0, ..., n - 2}`,
+so its outer triangle is in `O_split` and splits into `n - 1 >= 2` triangles covering every segment (including the
+minimal `n = 3` case where `chainA` has two unsplit loop edges `(e0, c)`, `(c, e1)` and `chainB`'s edge `(e1, e0)`
+splits into two triangles). Therefore at least one of `(pA, rA)` or `(pB, rB)` has `|ir - ip| >= 2`, and its split
+puts a triangle containing `(merged[k], merged[k + 1])` into `A`. ∎
+
+**Claim (`Hausdorff(R, A) <= 2 w`, i.e. (E1) and (E2)).** Define `π(v) = e0 + param[v] * (e1 - e0)` for each vertex
+`v` of `strip` (matching the distance check `|v - π(v)| <= w` in `zip_strip`, extended affinely on each triangle while
+fixing outer apices `x`). Because `merged` is sorted by `param`, `π` preserves the order of `merged` weakly along the
+segment `e0 e1` (two opposite-chain vertices with equal `param` map to the same point on `e0 e1`, making that split
+triangle's `π`-image a degenerate segment `[π(a), x] ⊂ π(o)`).
+
+- **(E1) `dist(A, R) <= 2 w`:** Every `t' in A` is a split triangle of some `o = (r, p, x) in O_split`. Under `π`, the
+  images `π(t')` of the split triangles of `o` cover `π(o)` exactly (with disjoint interiors, plus any degenerate
+  segment `[π(a), x] ⊂ π(o)` at a `param` tie). Each point of `t'` lies within `w` of its `π`-image in `π(o)` by
+  convexity, and that point lies within `w` of `o ⊂ R`, so `dist(t', R) <= 2 w`.
+- **(E2) `dist(R, A) <= 2 w`:** Each `o in O_split` has `π(o)` covered by the `π`-images of its split triangles in `A`,
+  giving `dist(o, A) <= 2 w`. Each triangle `s in strip` lies in the convex hull of `verts`, so `π(s) ⊆ e0 e1`. By the
+  coverage claim above, every segment `(merged[k], merged[k + 1])` lies on some triangle of `A`, so their `π`-images
+  cover `e0 e1`. Every point of `s` is within `w` of its `π`-image on `e0 e1`, which is within `w` of the
+  corresponding edge in `A`, giving `dist(s, A) <= 2 w`. ∎
+
+**Invariant (J1)–(J3), ghosts and assumption A3.** Every `o in O_unsplit` stays in `S'` with unchanged corners, anchors
+and `refCarry`, preserving (J1) and its (J2) witnesses. Every removed vertex (interior to `strip`) and every removed
+edge (interior to `strip` or a split boundary edge of `O_split`) is a face of a triangle in `R`, so assumption A3 holds:
+ghosts on removed faces are lost (`editLost`), enter `N`, and their (J2) witnesses transfer to `A` via (E2). Ghosts on
+`loop` vertices and on unsplit boundary edges `(p, r)` stay on surviving vertices/edges of `S'` without inflating `N`.
+With `improves(0, 2 * w, true)` enforcing `N <= L` and `commit_drift` setting `refCarry = N` on every `t' in A`, the
+one-edit lemma (section 3.2) holds unchanged.
+
 ## 4. The Z3 check
 
 `tools/Z3Pilot/drift_reference.py`, run by `tools/Z3Pilot/test_drift_reference.py` in the `Z3 pilot` workflow as the
