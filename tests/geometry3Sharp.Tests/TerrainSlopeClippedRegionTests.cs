@@ -80,14 +80,14 @@ namespace geometry3Sharp.Tests
         // "rotated, scale 1e-3, utm", where the design (20 cm across) is near the frame's MinFeatureSize and the composite
         // fails honestly (CompositeFailed); the local frame succeeds there
         [Theory]
-        // (near the origin and at UTM only, to keep the suite's time: the other frames are the retuned tests')
+        // (near the origin and at UTM only, to keep the suite's time: the other frames are the retuned tests'; sp: 32 keeps the band-merge repair and composite checks while cutting terrain grid size 16x, #1928)
         [InlineData("identity")]
         [InlineData("utm")]
         public void WavyToe32_Succeeds(string name)
         {
             Similarity s = Similarity.ByName(name);
             if (s.IsRotated) s = new Similarity(s.Name + " (about z)", s.Scale, Matrix3d.AxisAngleD(Vector3d.AxisZ, 31), s.Translation);
-            var d = TerrainSlopeBandRepairTests.WavyOnWaves(s, new Vector3d(0, 0, -340), n: 32, r: 100, amp: 30, sp: 8);
+            var d = TerrainSlopeBandRepairTests.WavyOnWaves(s, new Vector3d(0, 0, -340), n: 32, r: 100, amp: 30, sp: 32);
             if (name == Similarity.RotatedUtmMillimetre.Name) {
                 if (d.Compute() == false) Assert.Equal(TerrainSlopeDesign.Statuses.CompositeFailed, d.Status);
                 d = TerrainSlopeBandRepairTests.WavyOnWaves(s, new Vector3d(0, 0, -340), n: 32, r: 100, amp: 30, sp: 8);
