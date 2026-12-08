@@ -84,12 +84,14 @@ namespace geometry3Sharp.Tests
                 // Node 2 is currently queued as a tentative neighbour.
                 ArgumentException exQueued = Assert.Throws<ArgumentException>(() => dj.AddSeed(2, 0f));
                 Assert.Equal(typeof(DijkstraGraphDistance), exQueued.TargetSite?.DeclaringType);
+                Assert.False(dj.IsSeed(2));
 
                 // Nodes 0 and 1 are already frozen.
                 ArgumentException exFrozen0 = Assert.Throws<ArgumentException>(() => dj.AddSeed(0, 5f));
                 Assert.Equal(typeof(DijkstraGraphDistance), exFrozen0.TargetSite?.DeclaringType);
                 ArgumentException exFrozen1 = Assert.Throws<ArgumentException>(() => dj.AddSeed(1, 0f));
                 Assert.Equal(typeof(DijkstraGraphDistance), exFrozen1.TargetSite?.DeclaringType);
+                Assert.False(dj.IsSeed(1));
 
                 // Resume must finish cleanly with untouched distances and paths.
                 dj.Compute();
@@ -105,6 +107,7 @@ namespace geometry3Sharp.Tests
                 Assert.Throws<ArgumentException>(() => dj.AddSeed(2, 9f));
             }, "AddSeed after full Compute");
             Assert.Equal(2f, dj.GetDistance(2));
+            Assert.False(dj.IsSeed(2));
 
             // Reset clears state so node 0 can be seeded again cleanly.
             dj.Reset();
@@ -113,21 +116,53 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 0f, 1f, 2f, 3f }, Enumerable.Range(0, 4).Select(dj.GetDistance).ToArray());
         }
 
-        [Fact]
-        public void AddSeed_SparseNodeTouchedByBlockedEdge_CanStillBeSeeded()
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AddSeed_NodeTouchedByBlockedEdge_WithNonEmptyQueueAndAfterReset_Succeeds(bool sparse)
         {
-            // Node 1 is allocated in SparseNodes by update_neighbours_sparse via a blocked edge (InvalidValue),
-            // without being frozen or queued; adding it later as a seed must succeed (not falsely rejected).
-            Func<int, IEnumerable<int>> nbrs = id => id == 0 ? new[] { 1 } : new[] { 0 };
-            var dj = new DijkstraGraphDistance(2, true, id => true, (a, b) => Invalid, nbrs);
-            dj.AddSeed(0, 0f);
-            dj.Compute();
-            Assert.Equal(0f, dj.GetDistance(0));
-            Assert.Equal(Invalid, dj.GetDistance(1));
+            // Edge 0-1 is blocked (InvalidValue), edge 0-2 has weight 10.
+            // ComputeToMaxDistance(5) leaves node 2 queued (SparseQueue.Count > 0) while node 1 was allocated
+            // in SparseNodes without being frozen or queued; adding node 1 as a seed must succeed both on a
+            // fresh instance and after Reset() (recycled pooled GraphNode with stale index).
+            Func<int, IEnumerable<int>> nbrs = id => id == 0 ? new[] { 1, 2 } : new[] { 0 };
+            Func<int, int, float> dist = (a, b) => (a == 1 || b == 1) ? Invalid : 10f;
+            var dj = new DijkstraGraphDistance(3, sparse, id => true, dist, nbrs);
 
-            dj.AddSeed(1, 0.5f);
+            for (int round = 0; round < 2; ++round) {
+                if (round > 0)
+                    dj.Reset();
+                dj.AddSeed(0, 0f);
+                dj.ComputeToMaxDistance(5f);
+                Assert.Equal(0f, dj.GetDistance(0));
+                Assert.Equal(Invalid, dj.GetDistance(1));
+                Assert.Equal(Invalid, dj.GetDistance(2));
+
+                dj.AddSeed(1, 0.5f);
+                dj.Compute();
+                Assert.Equal(0.5f, dj.GetDistance(1));
+                Assert.Equal(10f, dj.GetDistance(2));
+            }
+        }
+
+        [Fact]
+        public void AddSeed_DictionaryBackedSparseList_RejectsDuplicateAndAllowsBlockedEdgeNode()
+        {
+            // nMaxID = 2000 switches SparseObjectList from array-backed to dictionary-backed (>= 1024).
+            Func<int, IEnumerable<int>> nbrs = id => id == 10 ? new[] { 1500 } : new[] { 10 };
+            var dj = new DijkstraGraphDistance(2000, true, id => true, (a, b) => Invalid, nbrs);
+            dj.AddSeed(10, 0f);
+            AssertFinishes(() => {
+                Assert.Throws<ArgumentException>(() => dj.AddSeed(10, 0f));
+                dj.Compute();
+            }, "Dictionary-backed duplicate seed");
+            Assert.Equal(0f, dj.GetDistance(10));
+            Assert.Equal(Invalid, dj.GetDistance(1500));
+
+            dj.AddSeed(1500, 1.25f);
             dj.Compute();
-            Assert.Equal(0.5f, dj.GetDistance(1));
+            Assert.Equal(1.25f, dj.GetDistance(1500));
+            Assert.Throws<ArgumentException>(() => dj.AddSeed(1500, 0f));
         }
 
         // ---- R66: ComputeToNode resume (both overloads, both modes) ----
@@ -159,13 +194,23 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public void ComputeToNode_Predicate_ThenResume_ComputesRemainingNodes(bool sparse)
+        public void ComputeToNode_Predicate_ThenResume_AndCallbackOrderPreserved(bool sparse)
         {
-            var dj = PathGraph(4, sparse);
+            var events = new List<string>();
+            Func<int, IEnumerable<int>> nbrs = id => {
+                events.Add("nbrs:" + id);
+                return new[] { id - 1, id + 1 }.Where(x => x >= 0 && x < 4);
+            };
+            var dj = new DijkstraGraphDistance(4, sparse, id => true, (a, b) => 1.0f, nbrs);
             dj.TrackOrder = true;
             dj.AddSeed(0, 0f);
-            int hit = dj.ComputeToNode(id => id == 1);
+            int hit = dj.ComputeToNode(id => {
+                events.Add("term:" + id);
+                return id == 1;
+            });
             Assert.Equal(1, hit);
+            // terminatingNodeF(id) must still run before NeighboursF(id) for every dequeued node (upstream callback order).
+            Assert.Equal(new[] { "term:0", "nbrs:0", "term:1", "nbrs:1" }, events);
             Assert.Equal(new[] { 0f, 1f, Invalid, Invalid }, Enumerable.Range(0, 4).Select(dj.GetDistance).ToArray());
             Assert.Equal(new[] { 0, 1 }, dj.GetOrder());
 
@@ -175,6 +220,16 @@ namespace geometry3Sharp.Tests
             var path = new List<int>();
             Assert.True(dj.GetPathToSeed(3, path));
             Assert.Equal(new[] { 3, 2, 1, 0 }, path);
+
+            // If terminatingNodeF throws, NeighboursF must not have been invoked for that node.
+            int nbrsCalled = 0;
+            var djThrow = new DijkstraGraphDistance(4, sparse, id => true, (a, b) => 1.0f, id => {
+                nbrsCalled++;
+                return new[] { id - 1, id + 1 }.Where(x => x >= 0 && x < 4);
+            });
+            djThrow.AddSeed(0, 0f);
+            Assert.Throws<InvalidOperationException>(() => djThrow.ComputeToNode(id => throw new InvalidOperationException("stop")));
+            Assert.Equal(0, nbrsCalled);
         }
 
         // ---- R67: dense late seed and bounded limit checks ----
@@ -238,7 +293,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 0f, 1f, 1f, 0f }, Enumerable.Range(0, 4).Select(d4.GetDistance).ToArray());
         }
 
-        // ---- Similarity.All() invariance, reuse, determinism, and sparse == dense bit identity ----
+        // ---- Similarity.All() invariance, reuse vs fresh instance, determinism, and sparse == dense bit identity ----
 
         static DMesh3 MakeGrid(Similarity s)
         {
@@ -248,31 +303,67 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        static void AssertInstancesBitIdentical(int n, DijkstraGraphDistance expected, DijkstraGraphDistance actual)
+        {
+            Assert.Equal(FloatBits(expected.MaxDistance), FloatBits(actual.MaxDistance));
+            Assert.Equal(expected.GetOrder(), actual.GetOrder());
+            for (int v = 0; v < n; ++v) {
+                Assert.Equal(FloatBits(expected.GetDistance(v)), FloatBits(actual.GetDistance(v)));
+                var pExp = new List<int>();
+                var pAct = new List<int>();
+                Assert.Equal(expected.GetPathToSeed(v, pExp), actual.GetPathToSeed(v, pAct));
+                Assert.Equal(pExp, pAct);
+            }
+        }
+
         static float[] RunResumeAndLateSeed(Similarity s, bool sparse, out List<int> order)
         {
             DMesh3 m = MakeGrid(s);
-            int lastV = m.MaxVertexID - 1;
-            int midV = m.MaxVertexID / 2;
+            int n = m.MaxVertexID;
+            int lastV = n - 1;
+            int midV = n / 2;
 
+            // Step A: ComputeToNode(midV) then resume Compute() must match a fresh single Compute() bit-for-bit.
             var dj = DijkstraGraphDistance.MeshVertices(m, sparse);
             dj.TrackOrder = true;
             dj.AddSeed(0, 0f);
             dj.ComputeToNode(midV);
             dj.Compute();
-            float[] afterNodeResume = Enumerable.Range(0, m.MaxVertexID).Select(v => dj.GetDistance(v)).ToArray();
-            Assert.DoesNotContain(Invalid, afterNodeResume);
 
-            // Reset and run late-seed scenario
+            var freshSingle = DijkstraGraphDistance.MeshVertices(m, sparse);
+            freshSingle.TrackOrder = true;
+            freshSingle.AddSeed(0, 0f);
+            freshSingle.Compute();
+            for (int v = 0; v < n; ++v) {
+                Assert.Equal(FloatBits(freshSingle.GetDistance(v)), FloatBits(dj.GetDistance(v)));
+                var pFresh = new List<int>();
+                var pResumed = new List<int>();
+                Assert.True(freshSingle.GetPathToSeed(v, pFresh));
+                Assert.True(dj.GetPathToSeed(v, pResumed));
+                Assert.Equal(pFresh, pResumed);
+            }
+
+            // Step B: Reset and run late-seed sequence; must match a fresh instance running Step B bit-for-bit.
+            float limit = (float)(0.6 * s.Scale);
             dj.Reset();
             dj.AddSeed(0, 0f);
-            float limit = (float)(0.6 * s.Scale);
             dj.ComputeToMaxDistance(limit);
             dj.AddSeed(lastV, 0f);
             dj.ComputeToMaxDistance(limit);
             dj.Compute();
+
+            var freshLate = DijkstraGraphDistance.MeshVertices(m, sparse);
+            freshLate.TrackOrder = true;
+            freshLate.AddSeed(0, 0f);
+            freshLate.ComputeToMaxDistance(limit);
+            freshLate.AddSeed(lastV, 0f);
+            freshLate.ComputeToMaxDistance(limit);
+            freshLate.Compute();
+            AssertInstancesBitIdentical(n, freshLate, dj);
+
             order = new List<int>(dj.GetOrder());
 
-            return Enumerable.Range(0, m.MaxVertexID)
+            return Enumerable.Range(0, n)
                 .Select(v => {
                     float d = dj.GetDistance(v);
                     return d == Invalid ? Invalid : (float)(d / s.Scale);

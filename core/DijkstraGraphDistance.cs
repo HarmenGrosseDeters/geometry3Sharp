@@ -177,7 +177,8 @@ namespace g3
 
 
         /// <summary>
-        /// Add seed point as id/distance pair
+        /// Add seed point as id/distance pair.
+        /// Throws <see cref="ArgumentException"/> if <paramref name="id"/> is already queued or frozen.
         /// </summary>
         public void AddSeed(int id, float seed_dist)
         {
@@ -376,8 +377,9 @@ namespace g3
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
+                bool done = terminatingNodeF(g.id);
                 update_neighbours_sparse(g);
-                if (terminatingNodeF(g.id))
+                if (done)
                     return g.id;
             }
             return -1;
@@ -396,8 +398,9 @@ namespace g3
                     order.Add(g.id);
                 g.distance = idx_priority;
                 DenseNodes[idx] = g;
+                bool done = terminatingNodeF(g.id);
                 update_neighbours_dense(g.id);
-                if (terminatingNodeF(g.id))
+                if (done)
                     return g.id;
             }
             return -1;
