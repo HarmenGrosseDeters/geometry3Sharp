@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using g3;
 using gs;
 using Xunit;
@@ -12,6 +13,13 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshMiteredOffsetTests_CoplanarStability
     {
+        static readonly FieldInfo RetryCountField =
+            typeof(MeshMiteredOffset).GetField("SimplifySelfIntersectionRetries", BindingFlags.Instance | BindingFlags.NonPublic);
+
+        // Read via FieldInfo so this file compiles cleanly against base master in new_tests_on_base.py
+        // (returning 0 when the field does not exist on base, and the exact field value on head).
+        static int RetryCount(MeshMiteredOffset op) => RetryCountField != null ? (int)RetryCountField.GetValue(op) : 0;
+
         static readonly Lazy<DMesh3> Sphere3_16Input = new Lazy<DMesh3>(() => {
             var chain = PipelineChain.Parse("sphere 3 16 | Remesh 997324");
             DMesh3 m = PipelineFuzzer.BuildInput(chain);
@@ -76,8 +84,8 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
             AssertCleanClosedSolid(op.Result, "cyl16_out_ml15");
             Assert.False(op.SimplifyReverted, "cyl16_out_ml15 should recover via targeted lock-and-retry");
-            Assert.True(op.SimplifySelfIntersectionRetries >= 1,
-                $"expected targeted lock-and-retry to fire, got {op.SimplifySelfIntersectionRetries}");
+            Assert.True(RetryCount(op) >= 1,
+                $"expected targeted lock-and-retry to fire, got {RetryCount(op)}");
             Assert.True(op.SimplifyVerticesRemoved > 400,
                 $"expected > 400 redundant vertices removed, got {op.SimplifyVerticesRemoved}");
             Assert.True(op.Result.TriangleCount <= 250,
@@ -93,7 +101,7 @@ namespace geometry3Sharp.Tests
                 SimplifyFlatRegions = true
             };
             Assert.True(opNoSafe.Compute() && opNoSafe.Status == MeshMiteredOffset.OffsetStatus.Success, opNoSafe.Error);
-            Assert.Equal(0, opNoSafe.SimplifySelfIntersectionRetries);
+            Assert.Equal(0, RetryCount(opNoSafe));
         }
 
         [Fact]
@@ -182,7 +190,7 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(opPar.Compute() && opPar.Status == MeshMiteredOffset.OffsetStatus.Success, opPar.Error);
             AssertCleanClosedSolid(opPar.Result, "parallel");
-            Assert.True(opPar.SimplifySelfIntersectionRetries >= 1);
+            Assert.True(RetryCount(opPar) >= 1);
 
             // Serial must match parallel bit-for-bit
             gParallel.SerialOnThisThread = true;
@@ -198,7 +206,7 @@ namespace geometry3Sharp.Tests
                 gParallel.SerialOnThisThread = false;
             }
             Assert.Equal("", Invariance.Difference(opPar.Result, opSer.Result));
-            Assert.Equal(opPar.SimplifySelfIntersectionRetries, opSer.SimplifySelfIntersectionRetries);
+            Assert.Equal(RetryCount(opPar), RetryCount(opSer));
 
             // Reuse same instance across cyl -> box (retries reset to 0) -> cyl (bit-identical)
             var reusable = new MeshMiteredOffset {
@@ -214,7 +222,7 @@ namespace geometry3Sharp.Tests
             reusable.Distance = 0.1;
             Assert.True(reusable.Compute() && reusable.Status == MeshMiteredOffset.OffsetStatus.Success, reusable.Error);
             AssertCleanClosedSolid(reusable.Result, "reused box");
-            Assert.Equal(0, reusable.SimplifySelfIntersectionRetries);
+            Assert.Equal(0, RetryCount(reusable));
             Assert.False(reusable.SimplifyReverted);
 
             reusable.Mesh = new DMesh3(cyl);
@@ -233,7 +241,7 @@ namespace geometry3Sharp.Tests
             Assert.True(tinyBudget.Compute() && tinyBudget.Status == MeshMiteredOffset.OffsetStatus.Success, tinyBudget.Error);
             AssertCleanClosedSolid(tinyBudget.Result, "tiny budget");
             Assert.True(tinyBudget.SimplifyWorkCount <= 16);
-            Assert.Equal(0, tinyBudget.SimplifySelfIntersectionRetries);
+            Assert.Equal(0, RetryCount(tinyBudget));
 
             // Mid-retry budget exhaustion: capture attempt-0 work via SimplifyResultHook (which bypasses retry),
             // then run with budgets (a) exact attempt-0 work (must not launch retry or increment retries), and
@@ -261,7 +269,7 @@ namespace geometry3Sharp.Tests
             Assert.True(exactAttempt0Budget.Compute() && exactAttempt0Budget.Status == MeshMiteredOffset.OffsetStatus.Success, exactAttempt0Budget.Error);
             AssertCleanClosedSolid(exactAttempt0Budget.Result, "exact attempt0 budget");
             Assert.True(exactAttempt0Budget.SimplifyWorkCount <= attempt0Work);
-            Assert.Equal(0, exactAttempt0Budget.SimplifySelfIntersectionRetries);
+            Assert.Equal(0, RetryCount(exactAttempt0Budget));
             Assert.True(exactAttempt0Budget.SimplifyReverted);
             Assert.Equal(0, exactAttempt0Budget.SimplifyVerticesRemoved);
 
@@ -279,7 +287,7 @@ namespace geometry3Sharp.Tests
             AssertCleanClosedSolid(midRetryBudget.Result, "mid-retry budget");
             Assert.True(midRetryBudget.SimplifyWorkCount <= midRetryCap,
                 $"work {midRetryBudget.SimplifyWorkCount} exceeded budget {midRetryCap}");
-            Assert.Equal(1, midRetryBudget.SimplifySelfIntersectionRetries);
+            Assert.Equal(1, RetryCount(midRetryBudget));
             Assert.True(midRetryBudget.SimplifyReverted, "retry aborting out of budget must mark SimplifyReverted");
             Assert.Equal(0, midRetryBudget.SimplifyVerticesRemoved);
         }
