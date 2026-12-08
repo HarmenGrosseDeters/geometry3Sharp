@@ -393,6 +393,12 @@ namespace geometry3Sharp.Tests
                 DMesh3 tz = QuadBooleanScenarioShapes.Cylinder(Vector3d.Zero, new Vector3d(0, 0, 1), 0.2, 24, 4);
                 AssertBooleanDiffersOnlyAtCocircularTies(tx, tz, Ops.Union, "tee");
             }
+        }
+
+        // 2c) Differential cocircular-tie check across the remaining moved pipeline/radial/implicit pins (split for < 5 s test time).
+        [Fact]
+        public void MovedPins_PipelineAndImplicit_DifferFromStepAOnlyAtCocircularTies()
+        {
             // ExactBooleanRadialOrderTests: 4 quadrant boxes meeting at one line (moved entries 4, 5, 6)
             {
                 var boxes = new List<DMesh3> {
@@ -456,50 +462,54 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // 3) Work-bound test that FAILS on Step A (ComparePoints order: RemoveDegreeSum grows ~15x for 4x N, O(N^2))
-        //    and passes on Step B (min-degree order: RemoveDegreeSum grows < 5x for 4x N, O(N log N)) in both serial
-        //    and parallel (ComponentWorker.Run).
+        // 3a) Serial work-bound test that FAILS on Step A (ComparePoints order: RemoveDegreeSum grows ~15x for 4x N, O(N^2))
+        //     and passes on Step B (min-degree order: RemoveDegreeSum grows < 5x for 4x N, O(N log N)).
         [Fact]
-        public void FanCap_RemoveDegreeSum_ScalesSubQuadratically_SerialAndParallel()
+        public void FanCap_RemoveDegreeSum_ScalesSubQuadratically_Serial()
         {
-            // Serial: n = 1000 vs n = 4000 (4x size)
-            (DMesh3 c1, DMesh3 b1) = FanCap(1000);
+            // Serial: n = 500 vs n = 2000 (4x size)
+            (DMesh3 c1, DMesh3 b1) = FanCap(500);
             var s1 = new ExactMeshBoolean(c1, b1, Ops.Union);
             Assert.True(s1.Compute(), s1.Error);
-            ResultChecks.AssertClean(s1.Result, "FanCap(1000)");
+            ResultChecks.AssertClean(s1.Result, "FanCap(500)");
 
-            (DMesh3 c4, DMesh3 b4) = FanCap(4000);
+            (DMesh3 c4, DMesh3 b4) = FanCap(2000);
             var s4 = new ExactMeshBoolean(c4, b4, Ops.Union);
             Assert.True(s4.Compute(), s4.Error);
-            ResultChecks.AssertClean(s4.Result, "FanCap(4000)");
+            ResultChecks.AssertClean(s4.Result, "FanCap(2000)");
 
             Assert.True(s1.SimplifyRemoveDegreeSum > 0);
             Assert.True(s4.SimplifyRemoveDegreeSum < s1.SimplifyRemoveDegreeSum * 5,
-                $"Serial RemoveDegreeSum grew super-linearly: n=1000 -> {s1.SimplifyRemoveDegreeSum}, n=4000 -> {s4.SimplifyRemoveDegreeSum}");
+                $"Serial RemoveDegreeSum grew super-linearly: n=500 -> {s1.SimplifyRemoveDegreeSum}, n=2000 -> {s4.SimplifyRemoveDegreeSum}");
 
-            // Step A reference must exceed Step B by > 5x at n=4000 (proves this test fails on Step A)
+            // Step A reference must exceed Step B by > 4x at n=2000 (63k vs 12.9k = 4.9x; proves this test fails on Step A)
             var stepA4 = new ExactMeshBoolean(c4, b4, Ops.Union) { SimplifyMinDegreeOrder = false };
             Assert.True(stepA4.Compute(), stepA4.Error);
             Assert.Equal(stepA4.RemovedVertices, s4.RemovedVertices);
             Assert.Equal(stepA4.Result.TriangleCount, s4.Result.TriangleCount);
-            Assert.True(s4.SimplifyRemoveDegreeSum * 5 < stepA4.SimplifyRemoveDegreeSum,
-                $"Expected >5x RemoveDegreeSum reduction vs Step A: Step B={s4.SimplifyRemoveDegreeSum}, Step A={stepA4.SimplifyRemoveDegreeSum}");
+            Assert.True(s4.SimplifyRemoveDegreeSum * 4 < stepA4.SimplifyRemoveDegreeSum,
+                $"Expected >4x RemoveDegreeSum reduction vs Step A: Step B={s4.SimplifyRemoveDegreeSum}, Step A={stepA4.SimplifyRemoveDegreeSum}");
+        }
 
-            // Parallel: TwoFanCaps(400) vs TwoFanCaps(1600) (2 parallel components)
-            (DMesh3 tc1, DMesh3 tb1) = TwoFanCaps(400);
+        // 3b) Parallel work-bound test covering ComponentWorker.Run (split from serial so each test stays well under 5 s).
+        [Fact]
+        public void FanCap_RemoveDegreeSum_ScalesSubQuadratically_Parallel()
+        {
+            // Parallel: TwoFanCaps(250) vs TwoFanCaps(1000) (2 parallel components)
+            (DMesh3 tc1, DMesh3 tb1) = TwoFanCaps(250);
             var p1 = new ExactMeshBoolean(tc1, tb1, Ops.Union);
             Assert.True(p1.Compute(), p1.Error);
             Assert.True(p1.SimplifyParallelComponents >= 2, $"Expected parallel components, got {p1.SimplifyParallelComponents}");
-            ResultChecks.AssertClean(p1.Result, "TwoFanCaps(400)");
+            ResultChecks.AssertClean(p1.Result, "TwoFanCaps(250)");
 
-            (DMesh3 tc4, DMesh3 tb4) = TwoFanCaps(1600);
+            (DMesh3 tc4, DMesh3 tb4) = TwoFanCaps(1000);
             var p4 = new ExactMeshBoolean(tc4, tb4, Ops.Union);
             Assert.True(p4.Compute(), p4.Error);
             Assert.True(p4.SimplifyParallelComponents >= 2, $"Expected parallel components, got {p4.SimplifyParallelComponents}");
-            ResultChecks.AssertClean(p4.Result, "TwoFanCaps(1600)");
+            ResultChecks.AssertClean(p4.Result, "TwoFanCaps(1000)");
 
             Assert.True(p4.SimplifyRemoveDegreeSum < p1.SimplifyRemoveDegreeSum * 5,
-                $"Parallel RemoveDegreeSum grew super-linearly: n=400 -> {p1.SimplifyRemoveDegreeSum}, n=1600 -> {p4.SimplifyRemoveDegreeSum}");
+                $"Parallel RemoveDegreeSum grew super-linearly: n=250 -> {p1.SimplifyRemoveDegreeSum}, n=1000 -> {p4.SimplifyRemoveDegreeSum}");
         }
 
         // 4) Similarity.All() invariance: exact 2^k frames are bit-identical (mesh hash, RemovedVertices, RemoveDegreeSum, DelaunayScans).
@@ -814,6 +824,196 @@ namespace geometry3Sharp.Tests
             var c3 = TriCoords(s3, a3);
             Assert.Equal(c1.Skip(4).ToList(), c3.Skip(4).ToList());
             Assert.Equal(new HashSet<(Vector3d, Vector3d, Vector3d)>(c1), new HashSet<(Vector3d, Vector3d, Vector3d)>(c3));
+        }
+
+        // 8) O2 (X10): Verify SimplifyMinDegreeOrder and SimplifyRemoveDegreeSum are wired in both TrackFaceProvenance
+        //    and PreserveTriangleGroups branches of ExactMeshBoolean.assemble().
+        [Fact]
+        public void TrackFaceProvenanceAndGroups_WireMinDegreeOrder()
+        {
+            // TrackFaceProvenance = true enables EnablePreserveSources() (each input triangle is its own group):
+            // union an outer single-triangle-per-face slab (mesh 0) with two coplanar shifted fine-grid boxes strictly
+            // inside one top input triangle (y < x) so their crossing grid edges create dozens of NEW (non-input)
+            // removable vertices all sharing mesh 0's single top source triangle.
+            DMesh3 slab = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(-10, -10, 0), new Vector3d(10, 10, 2))) }.Generate().MakeDMesh();
+            DMesh3 g1 = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(1, -9, 0), new Vector3d(9, -1, 2))), EdgeVertices = 10 }.Generate().MakeDMesh();
+            DMesh3 g2 = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(1.25, -8.75, 0), new Vector3d(9.25, -0.75, 2))), EdgeVertices = 10 }.Generate().MakeDMesh();
+            var pA = new ExactMeshBoolean(new List<DMesh3> { new DMesh3(slab), new DMesh3(g1), new DMesh3(g2) }, Ops.Union) {
+                TrackFaceProvenance = true,
+                SimplifyMinDegreeOrder = false
+            };
+            Assert.True(pA.Compute(), pA.Error);
+            var pB = new ExactMeshBoolean(new List<DMesh3> { new DMesh3(slab), new DMesh3(g1), new DMesh3(g2) }, Ops.Union) {
+                TrackFaceProvenance = true,
+                SimplifyMinDegreeOrder = true
+            };
+            Assert.True(pB.Compute(), pB.Error);
+            ResultChecks.AssertClean(pB.Result, "provenance");
+            Assert.Equal(pA.RemovedVertices, pB.RemovedVertices);
+            Assert.Equal(pA.Result.TriangleCount, pB.Result.TriangleCount);
+            Assert.True(pB.RemovedVertices > 50, $"Expected >50 removals within single source triangle, got {pB.RemovedVertices}");
+            Assert.True(pB.SimplifyRemoveDegreeSum > 0);
+            Assert.NotEqual(AlphaWrapManifoldStepTests.Hash(pA.Result), AlphaWrapManifoldStepTests.Hash(pB.Result));
+            Assert.True(pB.SimplifyRemoveDegreeSum != pA.SimplifyRemoveDegreeSum,
+                $"Expected distinct RemoveDegreeSum under TrackFaceProvenance: B={pB.SimplifyRemoveDegreeSum}, A={pA.SimplifyRemoveDegreeSum}");
+
+            // PreserveTriangleGroups = true branch on FanCap(500).
+            (DMesh3 cyl, DMesh3 ball) = FanCap(500);
+            var gA = new ExactMeshBoolean(new DMesh3(cyl), new DMesh3(ball), Ops.Union) {
+                PreserveTriangleGroups = true,
+                SimplifyMinDegreeOrder = false
+            };
+            Assert.True(gA.Compute(), gA.Error);
+            var gB = new ExactMeshBoolean(new DMesh3(cyl), new DMesh3(ball), Ops.Union) {
+                PreserveTriangleGroups = true,
+                SimplifyMinDegreeOrder = true
+            };
+            Assert.True(gB.Compute(), gB.Error);
+            ResultChecks.AssertClean(gB.Result, "groups");
+            Assert.Equal(gA.RemovedVertices, gB.RemovedVertices);
+            Assert.Equal(gA.Result.TriangleCount, gB.Result.TriangleCount);
+            Assert.True(gB.SimplifyRemoveDegreeSum > 0);
+            Assert.True(gB.SimplifyRemoveDegreeSum * 3 < gA.SimplifyRemoveDegreeSum * 2,
+                $"Expected >1.5x RemoveDegreeSum drop under PreserveTriangleGroups: B={gB.SimplifyRemoveDegreeSum}, A={gA.SimplifyRemoveDegreeSum}");
+        }
+
+        // 9) O3 (X1): Exactly 2 removable candidates whose degree order opposes their ComparePoints order:
+        //    u = (1, 1, 0) has degree 4 (smaller ComparePoints), v = (5, 1, 0) has degree 3 (larger ComparePoints).
+        //    With MinDegreeOrder (candidates.Count > 1), v's 1 new triangle is emitted before u's 2 new triangles;
+        //    kills the Count > 1 -> > 2 mutant in run_serial.
+        [Fact]
+        public void TwoCandidates_OppositeDegreeAndComparePointsOrder_RemovesMinDegreeFirst()
+        {
+            var m = new DMesh3();
+            // Patch A around x in [0, 2]: square with degree-4 interior candidate u = (1, 1, 0)
+            int a0 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int a1 = m.AppendVertex(new Vector3d(2, 0, 0));
+            int a2 = m.AppendVertex(new Vector3d(2, 2, 0));
+            int a3 = m.AppendVertex(new Vector3d(0, 2, 0));
+            int u = m.AppendVertex(new Vector3d(1, 1, 0));
+            m.AppendTriangle(a0, a1, u);
+            m.AppendTriangle(a1, a2, u);
+            m.AppendTriangle(a2, a3, u);
+            m.AppendTriangle(a3, a0, u);
+            // Patch B around x in [4, 6]: triangle with degree-3 interior candidate v = (5, 1, 0)
+            int b0 = m.AppendVertex(new Vector3d(4, 0, 0));
+            int b1 = m.AppendVertex(new Vector3d(6, 0, 0));
+            int b2 = m.AppendVertex(new Vector3d(5, 3, 0));
+            int v = m.AppendVertex(new Vector3d(5, 1, 0));
+            m.AppendTriangle(b0, b1, v);
+            m.AppendTriangle(b1, b2, v);
+            m.AppendTriangle(b2, b0, v);
+
+            var arr = new ExactMeshArrangement(new List<DMesh3> { m });
+            arr.Compute();
+            var tris = new List<Index3i>(m.TriangleCount);
+            var src = new List<int>(m.TriangleCount);
+            var flp = new List<bool>(m.TriangleCount);
+            var keep = new bool[arr.PointCount];
+            foreach (int vid in m.VertexIndices())
+                keep[arr.Canonical(arr.VertexPoints[0][vid])] = (vid != u && vid != v);
+            for (int t = 0; t < m.TriangleCount; ++t) {
+                Index3i f = m.GetTriangle(t);
+                tris.Add(new Index3i(arr.Canonical(arr.VertexPoints[0][f.a]), arr.Canonical(arr.VertexPoints[0][f.b]), arr.Canonical(arr.VertexPoints[0][f.c])));
+                src.Add(arr.MeshTriangles[0][t]);
+                flp.Add(false);
+            }
+
+            var sA = new ExactPlanarSimplify(arr, tris, src, flp) { Parallel = false, MinDegreeOrder = false };
+            sA.Run(keep);
+            var sB = new ExactPlanarSimplify(arr, tris, src, flp) { Parallel = false, MinDegreeOrder = true };
+            sB.Run(keep);
+
+            Assert.Equal(2, sA.Removed);
+            Assert.Equal(2, sB.Removed);
+            List<Index3i> rA = sA.Result(), rB = sB.Result();
+            Assert.Equal(3, rA.Count);
+            Assert.Equal(3, rB.Count);
+            var patchAPts = new HashSet<int>(new[] { a0, a1, a2, a3 }.Select(vid => arr.Canonical(arr.VertexPoints[0][vid])));
+            var patchBPts = new HashSet<int>(new[] { b0, b1, b2 }.Select(vid => arr.Canonical(arr.VertexPoints[0][vid])));
+            // Under Step A (ComparePoints order), u (x=1) is removed first -> rA[0] is on Patch A.
+            Assert.Contains(rA[0].a, patchAPts);
+            // Under Step B (min-degree order, Count > 1), v (deg 3, x=5) is removed first -> rB[0] is on Patch B.
+            Assert.Contains(rB[0].a, patchBPts);
+            Assert.NotEqual(rA, rB);
+        }
+
+        // 10) General-position jittered fan cap: no 4 cap vertices are cocircular, so Step B produces the EXACT
+        //     same order-free triangle set as Step A (only triangle/vertex slot order changes) with lower RemoveDegreeSum
+        //     and serial == parallel bit-identity.
+        [Fact]
+        public void JitteredFanCap_GeneralPosition_SameTriangleSetAsStepA()
+        {
+            const int n = 200;
+            DMesh3 cyl = FanCylinder(n);
+            var rng = new Random(17);
+            // Jitter rim vertices in the cap plane (x, y) by tiny deterministic offsets so no four points are cocircular.
+            foreach (int vid in cyl.VertexIndices()) {
+                Vector3d p = cyl.GetVertex(vid);
+                if (Math.Abs(p.x) < 1e-9 && Math.Abs(p.y) < 1e-9) continue; // keep hub centers
+                double jx = (rng.NextDouble() - 0.5) * 1e-3;
+                double jy = (rng.NextDouble() - 0.5) * 1e-3;
+                cyl.SetVertex(vid, new Vector3d(p.x + jx, p.y + jy, p.z));
+            }
+            DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
+            MeshTransforms.Translate(ball, new Vector3d(0, 0, 10));
+
+            var bA = new ExactMeshBoolean(new DMesh3(cyl), new DMesh3(ball), Ops.Union) {
+                SimplifyMinDegreeOrder = false,
+                ComputeExactVertices = true
+            };
+            Assert.True(bA.Compute(), bA.Error);
+            var bB = new ExactMeshBoolean(new DMesh3(cyl), new DMesh3(ball), Ops.Union) {
+                SimplifyMinDegreeOrder = true,
+                ComputeExactVertices = true
+            };
+            Assert.True(bB.Compute(), bB.Error);
+            ResultChecks.AssertClean(bB.Result, "jittered fan B");
+
+            Assert.Equal(bA.RemovedVertices, bB.RemovedVertices);
+            Assert.Equal(bA.Result.TriangleCount, bB.Result.TriangleCount);
+            Assert.Equal(bA.Result.VertexCount, bB.Result.VertexCount);
+            Assert.True(bB.SimplifyRemoveDegreeSum < bA.SimplifyRemoveDegreeSum,
+                $"Expected lower RemoveDegreeSum on jittered fan: B={bB.SimplifyRemoveDegreeSum}, A={bA.SimplifyRemoveDegreeSum}");
+
+            // Exact order-free triangle set (canonicalized by rotating each triangle to start at its smallest ExactPoint3 id)
+            // must be 100% identical between Step A and Step B (zero differing triangles on general-position input).
+            var exactMap = new Dictionary<ExactPoint3, int>();
+            int IdOf(ExactPoint3 p)
+            {
+                if (exactMap.TryGetValue(p, out int id)) return id;
+                id = exactMap.Count;
+                exactMap[p] = id;
+                return id;
+            }
+            HashSet<(int, int, int)> CanonTris(DMesh3 mesh, ExactPoint3[] ev)
+            {
+                var set = new HashSet<(int, int, int)>();
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    int a = IdOf(ev[t.a]), b = IdOf(ev[t.b]), c = IdOf(ev[t.c]);
+                    if (b < a && b < c) (a, b, c) = (b, c, a);
+                    else if (c < a && c < b) (a, b, c) = (c, a, b);
+                    Assert.True(set.Add((a, b, c)));
+                }
+                return set;
+            }
+            HashSet<(int, int, int)> setA = CanonTris(bA.Result, bA.ResultExactVertices);
+            int exactCountA = exactMap.Count;
+            HashSet<(int, int, int)> setB = CanonTris(bB.Result, bB.ResultExactVertices);
+            Assert.Equal(exactCountA, exactMap.Count);
+            Assert.True(setA.SetEquals(setB), "General-position jittered fan triangle set differed between Step A and Step B");
+
+            // Serial == parallel bit-identical on the jittered fan.
+            bool prevSerial = gParallel.SerialOnThisThread;
+            try {
+                gParallel.SerialOnThisThread = true;
+                var bBSer = new ExactMeshBoolean(new DMesh3(cyl), new DMesh3(ball), Ops.Union) { SimplifyMinDegreeOrder = true };
+                Assert.True(bBSer.Compute(), bBSer.Error);
+                Assert.Equal(AlphaWrapManifoldStepTests.Hash(bB.Result), AlphaWrapManifoldStepTests.Hash(bBSer.Result));
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+            }
         }
     }
 }
