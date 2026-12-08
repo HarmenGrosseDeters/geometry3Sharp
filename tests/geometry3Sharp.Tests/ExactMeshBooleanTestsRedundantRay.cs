@@ -53,7 +53,8 @@ namespace geometry3Sharp.Tests
         }
 
         // L2-reached rim slivers (status == 1) resolve directly without casting direct_reference's redundant ray,
-        // matching VerifyTracedOpenWinding with zero mismatches and keeping downstream counts identical.
+        // matching direct per-piece Antipodal evaluation bit-for-bit (both with farM.Tree == null and with the
+        // hierarchical tree active) and keeping VerifyTracedOpenWinding clean on all carried/status==0 pieces.
         [Fact]
         public void RimPiecesReachedByL2_SkipRedundantRay_AndVerifyClean()
         {
@@ -69,6 +70,51 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r.Counts["antipodal_unresolved"], r.Counts["antipodal_undecided"]);
             Assert.Equal(0L, r.TracedMismatches);
             Assert.Equal(1L, r.AntipodalWindingTreeBuilds(0));
+
+            ExactMeshBoolean plain = NewOp(open, rim, Ops.Intersection);
+            plain.PerPatchOpenWinding = false;
+            plain.TracedOpenWinding = false;
+            Assert.True(plain.Compute(), plain.Error);
+            Assert.Equal("", Invariance.Difference(plain.Result, r.Result));
+
+            // Exercise farM.Tree != null alongside the status == 1 skip branch
+            ExactMeshBoolean rTree = NewOp(open, rim, Ops.Intersection);
+            rTree.AntipodalTreeMinSegments = 8;
+            Assert.True(rTree.Compute(), rTree.Error);
+            AssertValidOpenResult(rTree, "RimBox(4) hierarchical");
+            Assert.True(rTree.TracedStatus1RaySkipped > 0);
+            Assert.Equal("", Invariance.Difference(plain.Result, rTree.Result));
+            Assert.Equal(r.TracedStatus1RaySkipped, rTree.TracedStatus1RaySkipped);
+        }
+
+        // Open mesh in MeshB (m = 1, j = 0) with a closed MeshA face coplanar to MeshB's wall: moving MeshB's
+        // z = 2/3 ring to z = 1 - 1e-15 splits MeshA's coplanar x = 1 face into a large piece p (far from the rim,
+        // status == 0) and a coplanar 1e-15 rim sliver q (reached by L2 with status == 1 and stack[q] containing
+        // MeshB's oppositely oriented wall). Kills swapping m <-> j and dropping stack[q] -> null in
+        // front_generalized_winding (w = 0.25 + 0.5 = 0.75 vs 0.25).
+        [Fact]
+        public void OpenMeshB_CoplanarRimSliver_PreservesMeshIndexAndStack()
+        {
+            DMesh3 closedA = ExactMeshBooleanTestsIssue1587.ClosedBox(
+                new Vector3d(1, 0.4, 0.5), new Vector3d(1.5, 0.6, 1.0), 2);
+            DMesh3 openB = ExactMeshBooleanTestsIssue1587.OpenUnitBox();
+            foreach (int vid in openB.VertexIndices()) {
+                Vector3d v = openB.GetVertex(vid);
+                if (Math.Abs(v.z - 2.0 / 3.0) < 1e-6)
+                    openB.SetVertex(vid, new Vector3d(v.x, v.y, 1.0 - 1e-15));
+            }
+
+            ExactMeshBoolean r = NewOp(closedA, openB, Ops.Union);
+            Assert.True(r.Compute(), r.Error);
+            AssertValidOpenResult(r, "OpenMeshB coplanar rim sliver");
+            Assert.True(r.TracedStatus1RaySkipped > 0, $"expected status==1 skips, got {r.TracedStatus1RaySkipped}");
+            Assert.Equal(r.Counts["antipodal_unresolved"], r.Counts["antipodal_fast_winding"]);
+
+            ExactMeshBoolean plain = NewOp(closedA, openB, Ops.Union);
+            plain.PerPatchOpenWinding = false;
+            plain.TracedOpenWinding = false;
+            Assert.True(plain.Compute(), plain.Error);
+            Assert.Equal("", Invariance.Difference(plain.Result, r.Result));
         }
 
         // Sliver INSIDE the open box on the rim, reached by L2 (status == 1) from an outside neighbour in the same
@@ -256,9 +302,15 @@ namespace geometry3Sharp.Tests
 
             int exactFrames = 0;
             foreach (Similarity sim in Similarity.All()) {
-                ExactMeshBoolean r = NewOp(Invariance.Transformed(a, sim), Invariance.Transformed(b, sim), Ops.Intersection);
+                DMesh3 sa = Invariance.Transformed(a, sim), sb = Invariance.Transformed(b, sim);
+                ExactMeshBoolean r = NewOp(sa, sb, Ops.Intersection);
                 Assert.True(r.Compute(), $"{sim.Name}: {r.Error}");
                 AssertValidOpenResult(r, sim.Name);
+                ExactMeshBoolean direct = NewOp(sa, sb, Ops.Intersection);
+                direct.PerPatchOpenWinding = false;
+                direct.TracedOpenWinding = false;
+                Assert.True(direct.Compute(), $"{sim.Name} direct: {direct.Error}");
+                Assert.Equal("", Invariance.Difference(direct.Result, r.Result));
                 if (sim.IsExact) {
                     exactFrames++;
                     Assert.Equal("", Invariance.Difference(plain.Result, Invariance.MappedBack(r.Result, sim)));
