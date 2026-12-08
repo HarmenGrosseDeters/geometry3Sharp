@@ -3037,6 +3037,7 @@ namespace g3
                 return 0;
             if (count < keys.Length)
                 Array.Resize(ref keys, count);
+            // sort brings equal normalized keys together so the adjacent dedup below removes non-adjacent duplicates
             ExactMeshEdgeGroups.SortByKey(keys, new int[count]);
             int self = 0;
             for (int k = 0; k < count; ++k) {

@@ -529,6 +529,8 @@ namespace gs
         public string ExactResolveReason = "";
         /// <summary> resolves done by the exact stage (0 if not tried) </summary>
         public int ExactResolveRoundsUsed;
+        /// <summary> diagnostic for tests: number of meshes whose Round-0 self-pairs came from the ExactResolveMaxPairs gate list </summary>
+        internal int ExactResolvePrecomputedSelfPairsUsed;
         /// <summary> per resolve round: self-intersecting triangle pairs of its result (diagnostics) </summary>
         public List<int> ExactResolveSelfIntersections = new List<int>();
         /// <summary>
@@ -1248,6 +1250,7 @@ namespace gs
             TopologyChanged = false;
             GenusBefore = GenusAfter = double.NaN;
             ExactResolveRoundsUsed = 0;
+            ExactResolvePrecomputedSelfPairsUsed = 0;
             ThinComponentsRemoved = 0;
             ThinComponentsArea = 0;
             provenance = null;
@@ -2681,6 +2684,7 @@ namespace gs
                 SeparatedRounding = null;
                 add_phase("exact.resolve", timer.ElapsedMilliseconds); timer.Restart();
                 ExactResolveRoundsUsed++;
+                ExactResolvePrecomputedSelfPairsUsed += resolve.ArrangementUsedPrecomputedSelfPairs;
                 // (a rounding that kept components only because their removal would have emptied a thin input's result,
                 // #985: not clean, as an empty result was before; the wrap fallback takes it, as it did then)
                 if (res == null || res.TriangleCount == 0 || (resolve.Rounding != null && resolve.Rounding.KeptWhenEmptied > 0)) {

@@ -528,7 +528,9 @@ namespace g3
         /// <summary>
         /// per mesh (null: none): caller-supplied superset of raw (ta, tb) self-intersecting non-degenerate triangle
         /// ID pairs of the corresponding input mesh, forwarded to ExactMeshArrangement only when prepare_inputs kept
-        /// the same mesh instance (inputs[m] == prepared[m].Source, reference equality).
+        /// the same mesh instance (inputs[m] == prepared[m].Source, reference equality). Persists across repeated
+        /// Compute() calls on the same instance; the caller must ensure each supplied list matches the current
+        /// contents of the corresponding input mesh (update or clear PrecomputedSelfPairs if the mesh is mutated).
         /// </summary>
         internal IReadOnlyList<Index2i>[] PrecomputedSelfPairs;
         /// <summary> diagnostic for tests: number of meshes whose self-pairs came from PrecomputedSelfPairs in the last Compute() </summary>

@@ -218,6 +218,8 @@ namespace geometry3Sharp.Tests
             Assert.True(rGate.Apply());
             Assert.True(rNoGate.Apply());
             Assert.True(rGate.UsedExactResolve);
+            Assert.Equal(1, rGate.ExactResolvePrecomputedSelfPairsUsed);
+            Assert.Equal(0, rNoGate.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rGate.Mesh, true));
             Assert.Equal(HashMesh(rNoGate.Mesh), HashMesh(rGate.Mesh));
         }
@@ -291,6 +293,9 @@ namespace geometry3Sharp.Tests
             Assert.True(withGate.UsedExactResolve);
             Assert.True(withGate.ExactResolveRoundsUsed >= 2, $"Expected >= 2 rounds, got {withGate.ExactResolveRoundsUsed}");
             Assert.Equal(withoutGate.ExactResolveRoundsUsed, withGate.ExactResolveRoundsUsed);
+            // Round 0 only: count is 1 even when multiple resolve rounds run (kills wrong-index M7 and round > 0 reuse).
+            Assert.Equal(1, withGate.ExactResolvePrecomputedSelfPairsUsed);
+            Assert.Equal(0, withoutGate.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(withGate.Mesh, true));
             Assert.Equal(HashMesh(withoutGate.Mesh), HashMesh(withGate.Mesh));
         }
@@ -347,9 +352,19 @@ namespace geometry3Sharp.Tests
             Assert.True(rZero.Apply());
             Assert.True(rExact.Apply());
             Assert.True(rDefault.Apply());
+            Assert.Equal(0, rZero.ExactResolvePrecomputedSelfPairsUsed);
+            Assert.Equal(1, rExact.ExactResolvePrecomputedSelfPairsUsed);
+            Assert.Equal(1, rDefault.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rExact.Mesh, true));
             string hZero = HashMesh(rZero.Mesh);
             Assert.Equal(hZero, HashMesh(rExact.Mesh));
+            Assert.Equal(hZero, HashMesh(rDefault.Mesh));
+
+            // Reuse on one MeshRobustRepair instance resets ExactResolvePrecomputedSelfPairsUsed when gate is disabled.
+            rDefault.Mesh = new DMesh3(m);
+            rDefault.ExactResolveMaxPairs = 0;
+            Assert.True(rDefault.Apply());
+            Assert.Equal(0, rDefault.ExactResolvePrecomputedSelfPairsUsed);
             Assert.Equal(hZero, HashMesh(rDefault.Mesh));
 
             // Repair at ExactResolveMaxPairs = k - 1: must reject at the gate.
@@ -526,10 +541,13 @@ namespace geometry3Sharp.Tests
             dirty.Add(new Index2i(firstLiveTid, m.MaxTriangleID + 5));
             dirty.Add(new Index2i(removedTid, firstLiveTid));
             dirty.Add(new Index2i(firstLiveTid, removedTid));
-            foreach (Index2i pr in gatePairs) {
+            // Interleave passes so duplicates are non-adjacent in the input (kills dropping SortByKey, M13).
+            foreach (Index2i pr in gatePairs)
                 dirty.Add(new Index2i(pr.b, pr.a)); // reversed (ti > ui)
-                dirty.Add(new Index2i(pr.a, pr.b)); // forward duplicate of reversed
-                dirty.Add(new Index2i(pr.a, pr.b)); // exact duplicate
+            for (int i = gatePairs.Count - 1; i >= 0; --i)
+                dirty.Add(new Index2i(gatePairs[i].a, gatePairs[i].b)); // non-adjacent forward duplicate of reversed
+            foreach (Index2i pr in gatePairs) {
+                dirty.Add(new Index2i(pr.a, pr.b)); // non-adjacent exact duplicate
                 dirty.Add(new Index2i(pr.a, pr.a)); // self-pair (ti == ui)
             }
 
