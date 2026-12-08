@@ -89,6 +89,7 @@ namespace gs
             // mesh scaled by a power of two to an extent of about 1 (exact) and scale it back, with the reference
             // diagonal; a 2^k scale then gives the unit-scale result times 2^k
             double s = MeshRepairMetrics.unit_scale_for_mesh(Mesh);
+            LastUnitScale = s;
             if (s == 1) {
                 apply_unit();
                 return;
@@ -128,7 +129,7 @@ namespace gs
             MeshEditor.RemoveIsolatedTriangles(Mesh);
             DisconnectedBowties = MeshIterators.BowtieVertices(Mesh).Count();
             new MeshEditor(Mesh).DisconnectAllBowties();
-            FlippedComponents = fix_inverted_components(Mesh);
+            FlippedComponents = fix_inverted_components(Mesh, InvertedCache);
         }
 
         double areaEps, foldCos, creaseCos, refDiag;
@@ -146,6 +147,10 @@ namespace gs
         public int RefusedVolumeCollapses;
         // tests: if set, every interior needle collapse that reaches the guard appends 2 |dV| / (L A), the guard's ratio (refused above 1)
         internal List<double> VolumeGuardRatios;
+        /// <summary> per-Apply cache for FindInvertedComponents (null: no cache, default) </summary>
+        internal InvertedComponentsCache InvertedCache;
+        /// <summary> the power-of-two unit scale used by the last Apply() (1: mesh was not scaled) </summary>
+        internal double LastUnitScale = 1;
 
 
         // Two triangles with the same vertex set must be oppositely oriented (otherwise the edges
@@ -494,6 +499,81 @@ namespace gs
 
 
         /// <summary>
+        /// Per-Apply reuse cache for FindInvertedComponents: keyed on (mesh reference, ShapeTimestamp),
+        /// storing only the resulting inverted-components list so repeated checks skip rebuilding component
+        /// submeshes, AABB trees and FastWindingNumber caches without retaining those large structures in memory.
+        /// Never shared across Apply() calls.
+        /// </summary>
+        internal sealed class InvertedComponentsCache
+        {
+            sealed class RefComparer : IEqualityComparer<DMesh3>
+            {
+                public static readonly RefComparer Instance = new RefComparer();
+                public bool Equals(DMesh3 x, DMesh3 y) { return ReferenceEquals(x, y); }
+                public int GetHashCode(DMesh3 obj) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj); }
+            }
+
+            internal sealed class Entry
+            {
+                public int ShapeTimestamp;
+                public List<int[]> Inverted;
+            }
+
+            readonly Dictionary<DMesh3, Entry> entries = new Dictionary<DMesh3, Entry>(RefComparer.Instance);
+            internal int Hits;
+            internal int Misses;
+
+            internal bool TryGet(DMesh3 mesh, out Entry entry)
+            {
+                if (mesh != null && entries.TryGetValue(mesh, out entry) && entry.ShapeTimestamp == mesh.ShapeTimestamp) {
+                    Hits++;
+                    return true;
+                }
+                entry = null;
+                return false;
+            }
+
+            internal void Store(DMesh3 mesh, List<int[]> inverted)
+            {
+                if (mesh == null)
+                    return;
+                entries[mesh] = new Entry {
+                    ShapeTimestamp = mesh.ShapeTimestamp,
+                    Inverted = inverted
+                };
+            }
+
+            internal void SeedEmpty(DMesh3 mesh)
+            {
+                if (mesh == null)
+                    return;
+                entries[mesh] = new Entry {
+                    ShapeTimestamp = mesh.ShapeTimestamp,
+                    Inverted = new List<int[]>(0)
+                };
+            }
+
+            // Alias an exact copy (e.g. new DMesh3(source), same vertex/triangle IDs and coordinates) so it
+            // inherits cached FindInvertedComponents results without recomputing them.
+            internal void CopyEntry(DMesh3 source, DMesh3 exactCopy)
+            {
+                if (source == null || exactCopy == null)
+                    return;
+                if (entries.TryGetValue(source, out Entry src) && src.ShapeTimestamp == source.ShapeTimestamp) {
+                    entries[exactCopy] = new Entry {
+                        ShapeTimestamp = exactCopy.ShapeTimestamp,
+                        Inverted = new List<int[]>(src.Inverted)
+                    };
+                }
+            }
+
+            internal void Clear()
+            {
+                entries.Clear();
+            }
+        }
+
+        /// <summary>
         /// Closed components whose orientation contradicts their nesting: an outer shell (inside an even
         /// number of other components) must have positive volume, a cavity (odd) negative volume. So
         /// inverted solids, and the cavities of a hollow solid that was inverted as a whole, are found. An
@@ -511,6 +591,16 @@ namespace gs
         /// </summary>
         public static List<int[]> FindInvertedComponents(DMesh3 mesh)
         {
+            return FindInvertedComponents(mesh, null);
+        }
+
+        internal static List<int[]> FindInvertedComponents(DMesh3 mesh, InvertedComponentsCache cache)
+        {
+            if (cache != null && cache.TryGet(mesh, out InvertedComponentsCache.Entry hit))
+                return new List<int[]>(hit.Inverted);
+            if (cache != null)
+                cache.Misses++;
+
             var result = new List<int[]>();
             var comps = new MeshConnectedComponents(mesh);
             comps.FindConnectedT();
@@ -522,8 +612,10 @@ namespace gs
             var open = new List<int[]>();
             foreach (var c in comps.Components)
                 (isClosed(c.Indices) ? closed : open).Add(c.Indices);
-            if (closed.Count == 0)
+            if (closed.Count == 0) {
+                cache?.Store(mesh, new List<int[]>(result));
                 return result;
+            }
             var openBodies = new OpenBodies(mesh, open);
 
             // (GetBounds, not the cached CachedBounds: the mesh is the caller's input, which a read must not write to, #1661)
@@ -538,6 +630,7 @@ namespace gs
             if (closed.Count == 1) {
                 if (inverted[0] && openBodies.Encloses(closed[0], vols[0], volAreas[0].y) == false)
                     result.Add(closed[0]);
+                cache?.Store(mesh, new List<int[]>(result));
                 return result;
             }
             var boxes = closed.Select(c => {
@@ -582,6 +675,7 @@ namespace gs
                     continue;
                 result.Add(closed[i]);
             }
+            cache?.Store(mesh, new List<int[]>(result));
             return result;
         }
 
@@ -771,7 +865,7 @@ namespace gs
         /// volume is not reversed for lying inside another; the nonzero winding number), count the components that differ (flagged although outward by their
         /// own volume). Both null and 0 if there is none (no shell can lie inside another, MayHaveNestedShells, or no flagged component is outward)
         /// </summary>
-        internal static void NestingReadings(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count)
+        internal static void NestingReadings(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, InvertedComponentsCache cache = null)
         {
             reading = union = null;
             count = 0;
@@ -780,7 +874,7 @@ namespace gs
             // (a shell can only be taken for a cavity inside another: no closed shell whose box lies in another's, no flip)
             if (MayHaveNestedShells(b) == false)
                 return;
-            var flagged = FindInvertedComponents(b);
+            var flagged = FindInvertedComponents(b, cache);
             if (flagged.Count == 0)
                 return;
             DMesh3 plain = new DMesh3(b, true);
@@ -1020,9 +1114,9 @@ namespace gs
             return result;
         }
 
-        static int fix_inverted_components(DMesh3 mesh)
+        static int fix_inverted_components(DMesh3 mesh, InvertedComponentsCache cache)
         {
-            var inverted = FindInvertedComponents(mesh);
+            var inverted = FindInvertedComponents(mesh, cache);
             foreach (var c in inverted)
                 foreach (int tid in c)
                     mesh.ReverseTriOrientation(tid);
