@@ -43,7 +43,29 @@ namespace g3
             public int L1 = -1, L2 = -1;            // crossing of two lines, or
             public double x, y;                     // a double point (L1 = -1)
             public bool rounded;
-            public double rx, ry;                   // rounded position
+            public double rx, ry;                   // rounded global position
+            public bool localRounded;
+            public double lrx, lry;                 // rounded local position (when shifted)
+        }
+
+        /// <summary> internal XY origin subtracted from coordinates inside the kernel (docs/design/TERRAIN.md 5.8) </summary>
+        public readonly Vector2d Origin;
+        readonly ExactInterval iOx, iOy;
+        readonly ExactDyadic eOx, eOy;
+        readonly bool shifted;
+
+        public ExactSlopeKernel() : this(new Vector2d(0.0, 0.0)) { }
+
+        public ExactSlopeKernel(Vector2d origin)
+        {
+            if (MathUtil.IsFinite(origin.x) == false || MathUtil.IsFinite(origin.y) == false)
+                throw new ArgumentException("ExactSlopeKernel: non-finite origin");
+            Origin = origin;
+            shifted = origin.x != 0 || origin.y != 0;
+            if (shifted) {
+                iOx = I(origin.x); iOy = I(origin.y);
+                eOx = E(origin.x); eOy = E(origin.y);
+            }
         }
 
         readonly List<Plane> planes = new List<Plane>();
@@ -71,6 +93,30 @@ namespace g3
         static ExactDyadic E(double x) { return ExactDyadic.Of(x); }
         static long key(int a, int b) { return ((long)a << 32) | (uint)b; }
 
+        // x - o is exact in binary64 (TwoSum, Knuth: s + e = a + b exactly)
+        internal static bool ExactDifference(double x, double o)
+        {
+            double a = x, b = -o, s = a + b;
+            if (MathUtil.IsFinite(s) == false) return false;
+            double bb = s - a;
+            return (a - (s - bb)) + (b - bb) == 0;
+        }
+
+        ExactInterval shift_x(double x)
+        {
+            if (shifted == false) return I(x);
+            return ExactDifference(x, Origin.x) ? I(x - Origin.x) : I(x) - iOx;
+        }
+
+        ExactInterval shift_y(double y)
+        {
+            if (shifted == false) return I(y);
+            return ExactDifference(y, Origin.y) ? I(y - Origin.y) : I(y) - iOy;
+        }
+
+        ExactDyadic exact_shift_x(double x) { return shifted ? E(x) - eOx : E(x); }
+        ExactDyadic exact_shift_y(double y) { return shifted ? E(y) - eOy : E(y); }
+
         /// <summary> the plane through three points, not vertical (their XY not collinear); returns its id </summary>
         public int AddPlane(Vector3d p, Vector3d q, Vector3d r)
         {
@@ -90,7 +136,7 @@ namespace g3
                 pl.P = p; pl.Q = r; pl.R = q;
                 pl.Nx = -pl.Nx; pl.Ny = -pl.Ny; pl.Nz = -pl.Nz;
             }
-            pl.D = pl.Nx * I(pl.P.x) + pl.Ny * I(pl.P.y) + pl.Nz * I(pl.P.z);
+            pl.D = pl.Nx * shift_x(pl.P.x) + pl.Ny * shift_y(pl.P.y) + pl.Nz * I(pl.P.z);
             // (the exact values, if the orientation needed them, are computed again from the reordered points)
             pl.exact = false;
             planes.Add(pl);
@@ -114,7 +160,16 @@ namespace g3
         /// <summary> the horizontal plane z = h </summary>
         public int AddHorizontalPlane(double h)
         {
-            return AddPlane(new Vector3d(0, 0, h), new Vector3d(1, 0, h), new Vector3d(0, 1, h));
+            if (shifted == false)
+                return AddPlane(new Vector3d(0, 0, h), new Vector3d(1, 0, h), new Vector3d(0, 1, h));
+            var pl = new Plane() {
+                P = new Vector3d(0, 0, h), Q = new Vector3d(1, 0, h), R = new Vector3d(0, 1, h),
+                Nx = I(0), Ny = I(0), Nz = I(1), D = I(h),
+                eNx = E(0), eNy = E(0), eNz = E(1), eD = E(h),
+                exact = true
+            };
+            planes.Add(pl);
+            return planes.Count - 1;
         }
 
         void exact_plane(Plane pl)
@@ -123,7 +178,7 @@ namespace g3
             ExactDyadic ux = E(pl.Q.x) - E(pl.P.x), uy = E(pl.Q.y) - E(pl.P.y), uz = E(pl.Q.z) - E(pl.P.z);
             ExactDyadic vx = E(pl.R.x) - E(pl.P.x), vy = E(pl.R.y) - E(pl.P.y), vz = E(pl.R.z) - E(pl.P.z);
             pl.eNx = uy * vz - uz * vy; pl.eNy = uz * vx - ux * vz; pl.eNz = ux * vy - uy * vx;
-            pl.eD = pl.eNx * E(pl.P.x) + pl.eNy * E(pl.P.y) + pl.eNz * E(pl.P.z);
+            pl.eD = pl.eNx * exact_shift_x(pl.P.x) + pl.eNy * exact_shift_y(pl.P.y) + pl.eNz * E(pl.P.z);
             pl.exact = true;
         }
 
@@ -149,7 +204,7 @@ namespace g3
         {
             var l = new Line() { U = u, W = w };
             ExactInterval dx = I(w.x) - I(u.x), dy = I(w.y) - I(u.y);
-            l.A = -dy; l.B = dx; l.C = dy * I(u.x) - dx * I(u.y);
+            l.A = -dy; l.B = dx; l.C = dy * shift_x(u.x) - dx * shift_y(u.y);
             lines.Add(l);
             return lines.Count - 1;
         }
@@ -165,7 +220,7 @@ namespace g3
                 l.eC = pb.eNz * pa.eD - pa.eNz * pb.eD;
             } else {
                 ExactDyadic dx = E(l.W.x) - E(l.U.x), dy = E(l.W.y) - E(l.U.y);
-                l.eA = -dy; l.eB = dx; l.eC = dy * E(l.U.x) - dx * E(l.U.y);
+                l.eA = -dy; l.eB = dx; l.eC = dy * exact_shift_x(l.U.x) - dx * exact_shift_y(l.U.y);
             }
             l.exact = true;
         }
@@ -173,7 +228,12 @@ namespace g3
         /// <summary> the double point p as a vertex </summary>
         public int PointVertex(Vector2d p)
         {
-            var v = new Vertex() { x = p.x, y = p.y, X = I(p.x), Y = I(p.y), W = I(1), rounded = true, rx = p.x, ry = p.y };
+            var v = new Vertex() { x = p.x, y = p.y, X = shift_x(p.x), Y = shift_y(p.y), W = I(1), rounded = true, rx = p.x, ry = p.y };
+            if (shifted && ExactDifference(p.x, Origin.x) && ExactDifference(p.y, Origin.y)) {
+                v.localRounded = true;
+                v.lrx = p.x - Origin.x;
+                v.lry = p.y - Origin.y;
+            }
             vertices.Add(v);
             return vertices.Count - 1;
         }
@@ -212,7 +272,7 @@ namespace g3
         {
             if (v.exact) return;
             if (v.L1 < 0) {
-                v.eX = E(v.x); v.eY = E(v.y); v.eW = E(1);
+                v.eX = exact_shift_x(v.x); v.eY = exact_shift_y(v.y); v.eW = E(1);
             } else {
                 Line a = lines[v.L1], b = lines[v.L2];
                 exact_line(a); exact_line(b);
@@ -288,8 +348,13 @@ namespace g3
             if (v.rounded == false) {
                 ExactConstructions++;
                 exact_vertex(v);
-                v.rx = ExactDyadic.Quotient(v.eX, v.eW);
-                v.ry = ExactDyadic.Quotient(v.eY, v.eW);
+                if (shifted) {
+                    v.rx = ExactDyadic.Quotient(v.eX + eOx * v.eW, v.eW);
+                    v.ry = ExactDyadic.Quotient(v.eY + eOy * v.eW, v.eW);
+                } else {
+                    v.rx = ExactDyadic.Quotient(v.eX, v.eW);
+                    v.ry = ExactDyadic.Quotient(v.eY, v.eW);
+                }
                 v.rounded = true;
             }
             return new Vector2d(v.rx, v.ry);
@@ -321,7 +386,7 @@ namespace g3
             Vertex v = vertices[vertex];
             if (v.L1 < 0) return v.x == p.x && v.y == p.y;
             exact_vertex(v);
-            return (v.eX - E(p.x) * v.eW).Sign == 0 && (v.eY - E(p.y) * v.eW).Sign == 0;
+            return (v.eX - exact_shift_x(p.x) * v.eW).Sign == 0 && (v.eY - exact_shift_y(p.y) * v.eW).Sign == 0;
         }
 
         /// <summary>
@@ -331,12 +396,35 @@ namespace g3
         /// </summary>
         public Vector2d Approx(int vertex)
         {
+            if (shifted) return Rounded(vertex);
             Vertex v = vertices[vertex];
             if (v.rounded) return new Vector2d(v.rx, v.ry);
             double x, y;
             if (approx_position(v.X, v.Y, v.W, out x, out y))
                 return new Vector2d(x, y);
             return Rounded(vertex);
+        }
+
+        /// <summary>
+        /// an approximation of the vertex position in the kernel's local coordinates (position minus Origin): within
+        /// 4e-12 (|x| + |y|) + double.Epsilon of the exact local position (|x - x*| + |y - y*|), the corner error that
+        /// TerrainSlopeMap.prefilter_skips assumes (tools/Z3Pilot/slope_approx.py)
+        /// </summary>
+        public Vector2d ApproxLocal(int vertex)
+        {
+            if (shifted == false) return Approx(vertex);
+            Vertex v = vertices[vertex];
+            if (v.localRounded) return new Vector2d(v.lrx, v.lry);
+            double x, y;
+            if (approx_position(v.X, v.Y, v.W, out x, out y))
+                return new Vector2d(x, y);
+            // (fallback when the local enclosures are too wide: exact local rounding, within 0.5 ulp per coordinate)
+            ExactConstructions++;
+            exact_vertex(v);
+            v.lrx = ExactDyadic.Quotient(v.eX, v.eW);
+            v.lry = ExactDyadic.Quotient(v.eY, v.eW);
+            v.localRounded = true;
+            return new Vector2d(v.lrx, v.lry);
         }
 
         /// <summary> the smallest positive normal double, 2^-1022 </summary>
@@ -385,7 +473,7 @@ namespace g3
             Plane pl = planes[plane];
             ExactConstructions++;
             exact_plane(pl);
-            ExactDyadic num = pl.eD - pl.eNx * E(x) - pl.eNy * E(y);
+            ExactDyadic num = pl.eD - pl.eNx * exact_shift_x(x) - pl.eNy * exact_shift_y(y);
             if (shift != 0) num = num - E(shift) * pl.eNz;
             return ExactDyadic.Quotient(num, pl.eNz);
         }
@@ -396,6 +484,19 @@ namespace g3
             Plane pl = planes[plane];
             double nx = 0.5 * (pl.Nx.Lo + pl.Nx.Hi), ny = 0.5 * (pl.Ny.Lo + pl.Ny.Hi), nz = 0.5 * (pl.Nz.Lo + pl.Nz.Hi);
             return pl.P.z - (nx * (x - pl.P.x) + ny * (y - pl.P.y)) / nz;
+        }
+
+        /// <summary>
+        /// an approximation of the plane's height at the local point (xLocal, yLocal) = (x, y) - Origin, for heuristics only
+        /// </summary>
+        public double ApproxHeightLocal(int plane, double xLocal, double yLocal)
+        {
+            if (shifted == false) return ApproxHeight(plane, xLocal, yLocal);
+            Plane pl = planes[plane];
+            double nx = 0.5 * (pl.Nx.Lo + pl.Nx.Hi), ny = 0.5 * (pl.Ny.Lo + pl.Ny.Hi), nz = 0.5 * (pl.Nz.Lo + pl.Nz.Hi);
+            if (nx == 0 && ny == 0) return pl.P.z;
+            double px = pl.P.x - Origin.x, py = pl.P.y - Origin.y;
+            return pl.P.z - (nx * (xLocal - px) + ny * (yLocal - py)) / nz;
         }
     }
 }
