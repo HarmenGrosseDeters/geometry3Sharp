@@ -699,7 +699,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FastPathCertificate_BoundariesOfDistanceAndOffAxisDistance()
         {
-            double lo = Math.Pow(2, -97), hi = Math.Pow(2, 99);
+            double lo = Math.Pow(2, -233), hi = Math.Pow(2, 233);
             Assert.True(ExactWindingCache.fast_path_certificate(lo, 0.0, lo, 0.0));
             Assert.False(ExactWindingCache.fast_path_certificate(Down(lo), 0.0, Down(lo), 0.0));
             Assert.True(ExactWindingCache.fast_path_certificate(hi, 0.0, hi, 0.0));
@@ -731,7 +731,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void NodesOutsideTheFastPathCertificate_AreDescended_AndTheQueryStaysExact()
         {
-            // behind p along the x axis (every point of the root's chain near the axis), far away (d above 2^99): descend
+            // behind p along the x axis (every point of the root's chain near the axis): descend;
+            // far away inside squared_distance_range (d ~ 1e35 in [2^-233, 2^233], rescaled A1 BT-8): accepted;
+            // beyond squared_distance_range (d ~ 1e71 > 1e70): out of range (-1) and falls back to full sum.
             DMesh3 mesh = Grid(160);
             ExactWindingCache cache = Cache(mesh);
             Assert.Equal(1, cache.DescribeBoundaryNode(0, new Vector3d(0.3, 30.0, 20.0)).Status);       // accepted off the axis
@@ -739,17 +741,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, root.Status);                                                               // the axis behind: not accepted
             Assert.False(root.Query.Accepted);
             foreach (Vector3d far in new[] { new Vector3d(1e35, 7e34, 3e34), new Vector3d(-1e35, 7e34, 3e34) }) {
-                for (int k = 0; k < Math.Min(cache.BoundaryNodeCount, 30); ++k)
-                    Assert.Equal(0, cache.DescribeBoundaryNode(k, far).Status);                         // d above 2^99
-                Assert.True(cache.TryEvaluateTreeBoundarySumX(far, out double bSum, out double bErr));  // leaves only: the full sum
+                Assert.Equal(1, cache.DescribeBoundaryNode(0, far).Status);                             // d ~ 1.26e35: now accepted via rescaled A1 (BT-8)
+                Assert.True(cache.TryEvaluateTreeBoundarySumX(far, out double bSum, out double bErr));
                 double w = cache.Evaluate(far);
                 Assert.True(Math.Abs((w - Math.Round(w)) - (bSum - Math.Round(bSum))) < bErr + 1e-9);
             }
-            // and too near: d below 2^-97
-            ExactWindingCache.NodeInfo near = cache.DescribeBoundaryNode(0, root.Center + new Vector3d(1e-30, 0, 0));
+            // beyond squared_distance_range (dd > 1e140): node_query returns -1 and threshold falls back to full sum
+            Vector3d tooFar = new Vector3d(1e71, 7e70, 3e70);
+            Assert.Equal(-1, cache.DescribeBoundaryNode(0, tooFar).Status);
+            // and too near: dd < 1e-140
+            ExactWindingCache.NodeInfo near = cache.DescribeBoundaryNode(0, root.Center + new Vector3d(1e-71, 0, 0));
             Assert.Equal(0, near.Status);
             // thresholds decided at those points are still exact
-            foreach (Vector3d p in new[] { new Vector3d(5, 0, 0), new Vector3d(-5, 0, 0), new Vector3d(1e35, 7e34, 3e34) }) {
+            foreach (Vector3d p in new[] { new Vector3d(5, 0, 0), new Vector3d(-5, 0, 0), new Vector3d(1e35, 7e34, 3e34), tooFar }) {
                 double w = cache.Evaluate(p);
                 Assert.Equal(w > 0.5, cache.EvaluateAbove(p, 0.5));
                 Assert.Equal(Math.Abs(w) > 0.25, cache.EvaluateAbsAbove(p, 0.25));
@@ -891,9 +895,10 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // How much of an open grid the tree decides at the scale 2^k (design note "Scope of A1": the range clause d in [2^-97, 2^99] is the only
-        // certificate clause that fails at extreme scales): per query the accepted nodes, the leaf edges evaluated directly, and the nodes
-        // with status < 0 (outside the certified range, the query falls back on the full sum). The mesh and the points are scaled by 2^k (exact).
+        // How much of an open grid the tree decides at the scale 2^k (design note "Scope of A1": with BT-8 proving A1 for
+        // boundary_edge_angle_x_extreme, fast_path_certificate covers d in [2^-233, 2^233], enclosing squared_distance_range
+        // [1e-140, 1e140]): per query the accepted nodes, the leaf edges evaluated directly, and the nodes with status < 0
+        // (outside the certified range, the query falls back on the full sum). The mesh and the points are scaled by 2^k (exact).
         static void TreeUse(int k, int queries, out int accepted, out int leafEdges, out int outOfRange, out bool hasTree, out int boundaryEdges)
         {
             double f = Math.Pow(2.0, k);
@@ -925,29 +930,74 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TreeUse_ByScale_IsUpToAboutTwoToTheNinetyAndExactAboveAndBelow()
+        public void TreeUse_ByScale_CoversFastAndRescaledPathsAcrossTheTreeRange()
         {
-            // the measurement quoted in the design note, "Scope of A1" (636 boundary edges; counts here are totals over 8 queries)
+            // #1427 (A1 proved for boundary_edge_angle_x_extreme, BT-8): BoundaryTree now accepts nodes with exact
+            // 2^k scale invariance across the full [1e-65, 1e65] build range (k = -200 .. 200), not just [-90, 90].
             const int Queries = 8;
-            foreach (int k in new[] { 0, 60, 90, -90 }) {
-                TreeUse(k, Queries, out int acc, out int leaf, out int oor, out bool tree, out int edges);
-                Assert.True(tree);
-                Assert.Equal(636, edges);
-                Assert.True(acc > 0, $"k = {k}: accepted {acc}");
-                Assert.Equal(0, oor);
-                Assert.True(leaf < Queries * 636 / 4, $"k = {k}: leaf edges {leaf} (the tree decides most of the boundary)");
-            }
-            foreach (int k in new[] { 150, 200, -100, -150 }) {
+            TreeUse(0, Queries, out int baseAcc, out int baseLeaf, out int baseOor, out bool baseTree, out int baseEdges);
+            Assert.True(baseTree);
+            Assert.Equal(636, baseEdges);
+            Assert.True(baseAcc > 0, $"k = 0: accepted {baseAcc}");
+            Assert.Equal(0, baseOor);
+            Assert.True(baseLeaf < Queries * 636 / 4, $"k = 0: leaf edges {baseLeaf}");
+
+            foreach (int k in new[] { -200, -150, -100, 90, 150, 200 }) {
                 TreeUse(k, Queries, out int acc, out int leaf, out int oor, out bool tree, out int edges);
                 Assert.True(tree, $"k = {k}");
-                Assert.Equal(0, acc);                                      // the range clause fails for every node
+                Assert.Equal(636, edges);
+                Assert.Equal(baseAcc, acc);
+                Assert.Equal(baseLeaf, leaf);
                 Assert.Equal(0, oor);
-                Assert.Equal(Queries * 636, leaf);                         // every edge is evaluated directly (the cost of the full sum plus the walk)
             }
             foreach (int k in new[] { 230, 500, -300 }) {
                 TreeUse(k, 1, out _, out _, out _, out bool tree, out _);
-                Assert.False(tree, $"k = {k}: Build stops at mMax > 1e65, and below the range the tree is not built");
+                Assert.False(tree, $"k = {k}: Build stops at mMax > 1e65 or mMax < 1e-65");
             }
+        }
+
+        static readonly Lazy<(DMesh3 Mesh, ExactWindingCache Cache)> s_simBaseGrid =
+            new Lazy<(DMesh3, ExactWindingCache)>(() => {
+                DMesh3 m = Grid(160);
+                return (m, Cache(m));
+            });
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TreeThresholdQueries_SimilarityAll_AgreeWithFullSum_And2kBitForBit(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            var (baseMesh, baseCache) = s_simBaseGrid.Value;
+            DMesh3 tMesh = Invariance.Transformed(baseMesh, sim);
+            ExactWindingCache tCache = Cache(tMesh);
+            Assert.True(tCache.HasBoundaryTree, $"frame {name}: expected BoundaryTree");
+
+            var queries = new[] {
+                new Vector3d(0.0, 0.0, 0.0),      // below center of patch: w > +0.3
+                new Vector3d(0.0, 0.0, 0.6),      // above center of patch: w < -0.2
+                new Vector3d(0.3, 30.0, 20.0),    // far away: |w| << 0.1
+                new Vector3d(-12.0, 18.0, -9.0)   // far away, other octant
+            };
+            bool sawAbove = false, sawBelow = false, sawAbsAbove = false, sawAbsBelow = false;
+            foreach (Vector3d q in queries) {
+                Vector3d tq = sim.Apply(q);
+                double w = tCache.Evaluate(tq);
+                bool above = tCache.EvaluateAbove(tq, 0.1);
+                bool absAbove = tCache.EvaluateAbsAbove(tq, 0.1);
+                Assert.Equal(w > 0.1, above);
+                Assert.Equal(Math.Abs(w) > 0.1, absAbove);
+                sawAbove |= above;
+                sawBelow |= !above;
+                sawAbsAbove |= absAbove;
+                sawAbsBelow |= !absAbove;
+                if (sim.IsExact) {
+                    Assert.Equal(baseCache.Evaluate(q), w);
+                    Assert.Equal(baseCache.EvaluateAbove(q, 0.1), above);
+                    Assert.Equal(baseCache.EvaluateAbsAbove(q, 0.1), absAbove);
+                }
+            }
+            Assert.True(sawAbove && sawBelow && sawAbsAbove && sawAbsBelow,
+                $"frame {name}: expected both true and false outcomes for EvaluateAbove and EvaluateAbsAbove");
         }
     }
 }
