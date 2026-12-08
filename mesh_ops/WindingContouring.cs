@@ -1281,14 +1281,16 @@ namespace gs
 
 
         /// <summary>
-        /// (opt-in prototype, #2429) When true, PostProcess uses Reducer's localized self-intersection replay
-        /// (mark ancestor vertices of Pass-1 SI pairs + margin rings, replay from contour with PreventSelfIntersections
+        /// (opt-in prototype, #2429) When true on the current thread, PostProcess uses Reducer's localized self-intersection
+        /// replay (mark ancestor vertices of Pass-1 SI pairs + margin rings, replay from contour with PreventSelfIntersections
         /// active only for collapses touching the marked region) instead of re-reducing the entire mesh with
         /// PreventSelfIntersections. Default false (unchanged).
         /// </summary>
-        internal static bool UseLocalizedReplay = false;
+        [ThreadStatic]
+        internal static bool UseLocalizedReplay;
 
-        /// <summary> Diagnostics of the last PostProcess localized-replay run (benchmarks/tests). </summary>
+        /// <summary> Diagnostics of the last PostProcess localized-replay run on the current thread (benchmarks/tests). </summary>
+        [ThreadStatic]
         internal static Reducer.LocalizedReplayStats LastReplayStats;
 
         /// <summary>

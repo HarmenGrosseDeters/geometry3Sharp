@@ -2076,14 +2076,16 @@ namespace gs
         }
 
         /// <summary>
-        /// (opt-in prototype, #2226 / #2429) When true, SimplifyWithin uses Reducer's localized replay
-        /// (Pass 1 with KeepClearOf active and no si_grid, localized SI replay only around SI ancestors,
+        /// (opt-in prototype, #2226 / #2429) When true on the current thread, SimplifyWithin uses Reducer's localized
+        /// replay (Pass 1 with KeepClearOf active and no si_grid, localized SI replay only around SI ancestors,
         /// plus localized deviation replay via LocalizedDeviationVertices on certification failure — zero seams).
         /// Default false (unchanged).
         /// </summary>
-        internal static bool UseLocalizedReplay = false;
+        [ThreadStatic]
+        internal static bool UseLocalizedReplay;
 
-        /// <summary> Diagnostics of the last SimplifyWithin localized-replay run (benchmarks/tests). </summary>
+        /// <summary> Diagnostics of the last SimplifyWithin localized-replay run on the current thread (benchmarks/tests). </summary>
+        [ThreadStatic]
         internal static Reducer.LocalizedReplayStats LastWrapReplayStats;
 
         /// <summary> the retry of SimplifyWithin bounds every collapse to this fraction of maxDistance (Reducer.MaxDeviation) </summary>
@@ -2380,6 +2382,7 @@ namespace gs
                     if (within || cancelF())
                         return within ? retryCompact : null;
                     bool[] newBad = find_violating_triangles(retryM, rawCompact, rawTree, maxDistance, maxThreads, cancelF);
+                    if (cancelF()) return null;
                     if (newBad != null) {
                         var badList = new List<int>();
                         for (int t = 0; t < newBad.Length; ++t) if (newBad[t]) badList.Add(t);

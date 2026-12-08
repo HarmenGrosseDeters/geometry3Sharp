@@ -144,13 +144,15 @@ namespace geometry3Sharp.Tests
             Assert.True(stats1.InitialSelfIntersections > 0);
             Assert.Equal(0, stats1.FinalSelfIntersections);
             Assert.True(stats1.Rounds >= 1);
+            Assert.False(stats1.UsedFullFallback);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(m1, true), true));
             Assert.True(m1.TriangleCount < src.TriangleCount);
             Assert.Equal(ReducerPairedContactsTests.Hash(m1), ReducerPairedContactsTests.Hash(m2));
             Assert.Equal(stats1.Rounds, stats2.Rounds);
             Assert.Equal(stats1.MarkedVertices, stats2.MarkedVertices);
 
-            // Reuse check: caller's LocalizedSelfIntersectionVertices mask is never mutated by Reducer
+            // Reuse check: caller's LocalizedSelfIntersectionVertices mask is never mutated, and reusing one Reducer
+            // across sequential calls matches fresh Reducers (including toggling RecordCollapseLog and mask off/on).
             bool[] callerMask = (bool[])stats1.MarkedSiVertices.Clone();
             bool[] snapshot = (bool[])callerMask.Clone();
             DMesh3 mReuse = new DMesh3(src);
@@ -163,10 +165,20 @@ namespace geometry3Sharp.Tests
             rReuse.ReduceToMaxQuadricError(maxErr * 0.25);
             Assert.Equal(snapshot, callerMask);
             Assert.NotNull(rReuse.CollapseLog);
-            int firstLogCount = rReuse.CollapseLog.Count;
+            DMesh3 midReuse = new DMesh3(mReuse);
+
+            // Toggle off RecordCollapseLog & localized mask on the same instance, then verify fresh Reducer matches
+            rReuse.RecordCollapseLog = false;
+            rReuse.LocalizedSelfIntersectionVertices = null;
             rReuse.ReduceToMaxQuadricError(maxErr);
+            Assert.Null(rReuse.CollapseLog);
             Assert.Equal(snapshot, callerMask);
-            Assert.True(rReuse.CollapseLog.Count <= firstLogCount || rReuse.CollapseLog.Count >= 0);
+
+            DMesh3 mFresh = new DMesh3(midReuse);
+            var rFresh = new Reducer(mFresh) { PreventSelfIntersections = true };
+            cfg(rFresh);
+            rFresh.ReduceToMaxQuadricError(maxErr);
+            Assert.Equal(ReducerPairedContactsTests.Hash(new DMesh3(mFresh, true)), ReducerPairedContactsTests.Hash(new DMesh3(mReuse, true)));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(mReuse, true), true));
         }
 
@@ -184,6 +196,8 @@ namespace geometry3Sharp.Tests
 
             output.WriteLine($"TwoCluster: initSI={stats.InitialSelfIntersections}, finalSI={stats.FinalSelfIntersections}, rounds={stats.Rounds}, fallback={stats.UsedFullFallback}");
             Assert.True(stats.InitialSelfIntersections > 0);
+            Assert.True(stats.Rounds >= 1);
+            Assert.False(stats.UsedFullFallback);
             Assert.Equal(0, stats.FinalSelfIntersections);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(m, true), true));
             Assert.True(m.TriangleCount < src.TriangleCount);
@@ -192,10 +206,35 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void LocalizedSelfIntersection_EmptyMask_StillEnforcesKeepClearOf()
         {
-            DMesh3 obstacle = MakeSphere(0.92, 10, Vector3d.Zero);
+            DMesh3 obstacle = MakeSphere(0.988, 10, Vector3d.Zero);
             var clearTree = new DMeshAABBTree3(obstacle, true);
-            DMesh3 m = MakeSphere(1.0, 12, Vector3d.Zero);
+            DMesh3 src = MakeSphere(1.0, 12, Vector3d.Zero);
+            int initialCount = src.TriangleCount;
 
+            List<Triangle3d> CollectTris(DMesh3 mesh)
+            {
+                var tris = new List<Triangle3d>(mesh.TriangleCount);
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    tris.Add(new Triangle3d(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c)));
+                }
+                return tris;
+            }
+
+            // Control without KeepClearOf: must actually penetrate the obstacle so removing collapse_meets_obstacle_only fails
+            DMesh3 mControl = new DMesh3(src);
+            var rControl = new Reducer(mControl) {
+                PreventSelfIntersections = false,
+                AreaWeightedQuadrics = false,
+                EdgeFlipTolerance = 0.5,
+                MinCollapseTriangleQuality = MeshRobustRepair.WrapSimplifyMinQuality,
+                CollapseQualityAgainstWorst = true
+            };
+            rControl.ReduceToMaxQuadricError(0.05);
+            Assert.True(Reducer.TrianglesTouch(clearTree, CollectTris(mControl)), "Control without KeepClearOf must touch obstacle");
+
+            // Empty SI mask with KeepClearOf: skips si_grid but enforces KeepClearOf on every collapse
+            DMesh3 m = new DMesh3(src);
             var r = new Reducer(m) {
                 KeepClearOf = clearTree,
                 PreventSelfIntersections = true,
@@ -205,16 +244,10 @@ namespace geometry3Sharp.Tests
                 MinCollapseTriangleQuality = MeshRobustRepair.WrapSimplifyMinQuality,
                 CollapseQualityAgainstWorst = true
             };
-            r.ReduceToMaxQuadricError(0.01);
+            r.ReduceToMaxQuadricError(0.05);
 
-            Assert.True(m.TriangleCount < 12 * 12 * 12);
-            // Every output triangle must stay strictly clear of the obstacle even with empty SI mask
-            var outTris = new List<Triangle3d>(m.TriangleCount);
-            foreach (int tid in m.TriangleIndices()) {
-                Index3i t = m.GetTriangle(tid);
-                outTris.Add(new Triangle3d(m.GetVertex(t.a), m.GetVertex(t.b), m.GetVertex(t.c)));
-            }
-            Assert.False(Reducer.TrianglesTouch(clearTree, outTris));
+            Assert.True(m.TriangleCount < initialCount);
+            Assert.False(Reducer.TrianglesTouch(clearTree, CollectTris(m)));
         }
 
         [Fact]
@@ -227,6 +260,25 @@ namespace geometry3Sharp.Tests
             bool[] mask = new bool[src.MaxVertexID];
             foreach (int v in src.VertexIndices())
                 if (src.GetVertex(v).x > 0) mask[v] = true;
+            bool[] maskSnap = (bool[])mask.Clone();
+
+            double MaxVertexDistInRegion(DMesh3 mesh, bool positiveX)
+            {
+                double maxD = 0;
+                foreach (int v in mesh.VertexIndices()) {
+                    Vector3d p = mesh.GetVertex(v);
+                    if (positiveX ? p.x <= 0.25 : p.x >= -0.25) continue;
+                    int t = refTree.FindNearestTriangle(p);
+                    if (t >= 0) maxD = Math.Max(maxD, Math.Sqrt(MeshQueries.TriDistanceSqr(refTree.Mesh, t, p)));
+                }
+                return maxD;
+            }
+
+            // Unconstrained control violates MaxDeviation=1e-4 on x > 0.25
+            DMesh3 mFree = new DMesh3(src);
+            var rFree = new Reducer(mFree) { AreaWeightedQuadrics = false, EdgeFlipTolerance = 0.5 };
+            rFree.ReduceToMaxQuadricError(0.05);
+            Assert.True(MaxVertexDistInRegion(mFree, true) > 1e-3, "Control must exceed 1e-4 on marked region");
 
             DMesh3 mLocal = new DMesh3(src);
             var rLocal = new Reducer(mLocal) {
@@ -237,6 +289,7 @@ namespace geometry3Sharp.Tests
             };
             rLocal.SetDeviationReference(refTree);
             rLocal.ReduceToMaxQuadricError(0.05);
+            Assert.Equal(maskSnap, mask); // caller mask never mutated
 
             DMesh3 mGlobal = new DMesh3(src);
             var rGlobal = new Reducer(mGlobal) {
@@ -247,10 +300,26 @@ namespace geometry3Sharp.Tests
             rGlobal.SetDeviationReference(refTree);
             rGlobal.ReduceToMaxQuadricError(0.05);
 
-            // Localized deviation allows much more reduction on the unmarked x <= 0 hemisphere
+            // Marked hemisphere stays within MaxDeviation, while unmarked hemisphere reduces freely
+            Assert.True(MaxVertexDistInRegion(mLocal, true) <= 1.1e-4, $"Marked region exceeded MaxDeviation: {MaxVertexDistInRegion(mLocal, true)}");
+            Assert.True(MaxVertexDistInRegion(mLocal, false) > 1e-3, "Unmarked region should reduce beyond 1e-4");
             Assert.True(mLocal.TriangleCount < mGlobal.TriangleCount,
                 $"Expected localized ({mLocal.TriangleCount}) < global ({mGlobal.TriangleCount})");
             Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(mLocal, true), false));
+
+            // SampleDeviation also respects LocalizedDeviationVertices
+            DMesh3 mSampleLocal = new DMesh3(src);
+            var rSampleLocal = new Reducer(mSampleLocal) {
+                SampleDeviation = 1e-4,
+                SampleReference = refTree,
+                LocalizedDeviationVertices = mask,
+                AreaWeightedQuadrics = false,
+                EdgeFlipTolerance = 0.5
+            };
+            rSampleLocal.ReduceToMaxQuadricError(0.05);
+            Assert.Equal(maskSnap, mask);
+            Assert.True(MaxVertexDistInRegion(mSampleLocal, true) <= 1.5e-4);
+            Assert.True(MaxVertexDistInRegion(mSampleLocal, false) > 1e-3);
         }
 
         [Fact]
@@ -304,6 +373,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(post, true));
                 Assert.True(post.TriangleCount < shell.TriangleCount);
                 Assert.NotNull(WindingContouring.LastReplayStats);
+                Assert.True(WindingContouring.LastReplayStats.InitialSelfIntersections > 0);
+                Assert.False(WindingContouring.LastReplayStats.UsedFullFallback);
                 Assert.Equal(0, WindingContouring.LastReplayStats.FinalSelfIntersections);
             } finally {
                 WindingContouring.UseLocalizedReplay = prevSolid;
@@ -478,6 +549,121 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(hPar, hSer);
                     Assert.Equal(hBase, hPar);
                 }
+            } finally {
+                MeshRobustRepair.UseLocalizedReplay = prev;
+            }
+        }
+
+        [Fact]
+        public void LocalizedReplay_EdgeCases_EmptyNonCompactPreExistingSiCancelAndUnionQueryOff()
+        {
+            // 1. Empty mesh: no crash, zero stats
+            DMesh3 empty = new DMesh3();
+            var stEmpty = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                empty, 0.01, null, MeshRepairMetrics.SelfIntersectionPairs);
+            Assert.Equal(0, stEmpty.Rounds);
+            Assert.Equal(0, stEmpty.FinalSelfIntersections);
+
+            // 2. Non-compact mesh with vertex/triangle ID gaps
+            DMesh3 gapped = MakeThinShell(8, 0.99);
+            int extraV = gapped.AppendVertex(new Vector3d(50, 50, 50));
+            gapped.RemoveVertex(extraV, false);
+            var stGap = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                gapped, 0.08 * 0.08,
+                (r) => { r.AreaWeightedQuadrics = false; r.EdgeFlipTolerance = 0.5; r.MinCollapseTriangleQuality = 0.05; },
+                MeshRepairMetrics.SelfIntersectionPairs, baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2);
+            Assert.Equal(0, stGap.FinalSelfIntersections);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(gapped, true), true));
+
+            // 3. Pre-existing self-intersections with baselineSelfIntersections = -1: stops without needless fallback if SI does not worsen
+            DMesh3 preSi = MakeSphere(1.0, 8, Vector3d.Zero);
+            DMesh3 overlapping = MakeSphere(1.0, 8, new Vector3d(0.5, 0, 0));
+            new MeshEditor(preSi).AppendMesh(overlapping);
+            int baseSi = MeshRepairMetrics.SelfIntersections(preSi);
+            Assert.True(baseSi > 0);
+            var stPre = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                preSi, 1e-6,
+                (r) => { r.AreaWeightedQuadrics = false; r.EdgeFlipTolerance = 0.5; },
+                MeshRepairMetrics.SelfIntersectionPairs, baselineSelfIntersections: -1, marginRings: 2, maxReplayRounds: 2);
+            Assert.True(stPre.FinalSelfIntersections <= baseSi);
+
+            // 4. Mid-run cancellation: returns promptly with FinalSelfIntersections == -1 and no crash
+            DMesh3 cancelMesh = MakeThinShell(10, 0.99);
+            int checks = 0;
+            bool CancelAfterFew() => ++checks > 20;
+            var stCancel = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                cancelMesh, 0.08 * 0.08,
+                (r) => { r.AreaWeightedQuadrics = false; r.EdgeFlipTolerance = 0.5; r.MinCollapseTriangleQuality = 0.05; },
+                MeshRepairMetrics.SelfIntersectionPairs, baselineSelfIntersections: 0, marginRings: 2, maxReplayRounds: 2,
+                cancelF: CancelAfterFew);
+            Assert.Equal(-1, stCancel.FinalSelfIntersections);
+
+            // 5. SelfIntersectionUnionQuery = false with LocalizedSelfIntersectionVertices + AreaWeightedQuadrics = true at scale 2^10
+            DMesh3 baseShell = MakeThinShell(8, 0.99);
+            DMesh3 scaled = new DMesh3(baseShell);
+            double s = 1024.0;
+            MeshTransforms.Scale(scaled, s);
+            double errAw = 0.08 * 0.08 * 0.01; // area-weighted quadric error scales as s^4
+            DMesh3 mUnionOn = new DMesh3(scaled);
+            var stOn = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                mUnionOn, errAw * s * s * s * s,
+                (r) => { r.AreaWeightedQuadrics = true; r.EdgeFlipTolerance = 0.5; r.MinCollapseTriangleQuality = 0.05; r.SelfIntersectionUnionQuery = true; },
+                MeshRepairMetrics.SelfIntersectionPairs, baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2);
+            DMesh3 mUnionOff = new DMesh3(scaled);
+            var stOff = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                mUnionOff, errAw * s * s * s * s,
+                (r) => { r.AreaWeightedQuadrics = true; r.EdgeFlipTolerance = 0.5; r.MinCollapseTriangleQuality = 0.05; r.SelfIntersectionUnionQuery = false; },
+                MeshRepairMetrics.SelfIntersectionPairs, baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2);
+            Assert.Equal(0, stOn.FinalSelfIntersections);
+            Assert.Equal(0, stOff.FinalSelfIntersections);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(mUnionOn, true), true));
+            Assert.Equal(ReducerPairedContactsTests.Hash(new DMesh3(mUnionOn, true)), ReducerPairedContactsTests.Hash(new DMesh3(mUnionOff, true)));
+
+            // 6. Localized SI grid expansion cap: mark a single vertex on a dense grid box and reduce aggressively so
+            // propagated marks walk outside the initial padded cluster box, exercising ensure_local_si_covers + cap.
+            DMesh3 drift = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)), EdgeVertices = 16 }.Generate().MakeDMesh();
+            bool[] oneVert = new bool[drift.MaxVertexID];
+            oneVert[0] = true;
+            var rDrift = new Reducer(drift) {
+                PreventSelfIntersections = true,
+                LocalizedSelfIntersectionVertices = oneVert,
+                AreaWeightedQuadrics = false,
+                EdgeFlipTolerance = 0.5,
+                MinCollapseTriangleQuality = 0.05
+            };
+            rDrift.ReduceToTriangleCount(24);
+            Assert.True(rDrift.LocalSiGridExpansions > 0, "Propagated collapses must trigger ensure_local_si_covers");
+            Assert.True(rDrift.LocalSiGridExpansions <= 9, $"Expansion cap must bound scans, got {rDrift.LocalSiGridExpansions}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(drift, true), true));
+        }
+
+        [Fact]
+        public void SimplifyWithin_DeviationRetryPaths_BothSerialLocalizedAndPartitionedRetrySlabs()
+        {
+            DMesh3 wrap = MakeSphere(1.0, 12, Vector3d.Zero);
+            bool prev = MeshRobustRepair.UseLocalizedReplay;
+            try {
+                MeshRobustRepair.UseLocalizedReplay = true;
+                // Force deviation retry: quadricDistance >> maxDistance so Pass 1 fails certified_within and triggers retry
+                var phasesSerial = new Dictionary<string, long>();
+                DMesh3 resSerial = MeshRobustRepair.SimplifyWithin(
+                    wrap, quadricDistance: 0.15, maxDistance: 0.004, checkSelfIntersections: true,
+                    cancelF: () => false, out _, minQuality: MeshRobustRepair.WrapSimplifyMinQuality,
+                    qualityAgainstWorst: true, slabs: 0, maxThreads: 1, phases: phasesSerial, keepClearOf: null);
+                Assert.NotNull(resSerial);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(resSerial, true));
+                Assert.True(phasesSerial.ContainsKey("retry") || phasesSerial.ContainsKey("retry2"),
+                    "Serial localized SimplifyWithin must exercise deviation retry");
+
+                var phasesSlabs = new Dictionary<string, long>();
+                DMesh3 resSlabs = MeshRobustRepair.SimplifyWithin(
+                    wrap, quadricDistance: 0.15, maxDistance: 0.004, checkSelfIntersections: true,
+                    cancelF: () => false, out _, minQuality: MeshRobustRepair.WrapSimplifyMinQuality,
+                    qualityAgainstWorst: true, slabs: 4, maxThreads: 2, phases: phasesSlabs, keepClearOf: null);
+                Assert.NotNull(resSlabs);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(resSlabs, true));
+                Assert.True(phasesSlabs.ContainsKey("retry") || phasesSlabs.ContainsKey("retry2"),
+                    "Partitioned localized SimplifyWithin must exercise RetrySlabs deviation retry");
             } finally {
                 MeshRobustRepair.UseLocalizedReplay = prev;
             }

@@ -49,7 +49,10 @@ def main(argv):
         print("| Model | SafeRound | Base total | Replay total | Delta | Base reduce | Replay reduce | Reduce delta | Init->Final SI | Rounds | Marked verts | Fallback | NotClean | Deviation (sym HD / diag) |")
         print("|---|---|---:|---:|---:|---:|---:|---:|---|---:|---:|---|---|---|")
         bt_sum = rt_sum = br_sum = rr_sum = 0
-        for r in sorted(solid, key=lambda x: int(x["file"].split(".")[0])):
+        def sort_key(x):
+            stem = x["file"].split(".")[0]
+            return (0, int(stem)) if stem.isdigit() else (1, stem)
+        for r in sorted(solid, key=sort_key):
             mid = r["file"].split(".")[0]
             sr = "on" if r.get("safe_rounding", True) else "off"
             bt, rt = r.get("base_total_ms", -1), r.get("replay_total_ms", -1)

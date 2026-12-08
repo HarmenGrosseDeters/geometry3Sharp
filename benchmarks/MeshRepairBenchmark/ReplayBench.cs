@@ -37,7 +37,7 @@ namespace MeshRepairBenchmark
                     return 0;
                 }
                 r["input_tris"] = input.TriangleCount;
-                r["input_diag"] = input.CachedBounds.DiagonalLength;
+                r["input_diag"] = MeshRepairMetrics.TriangleBounds(input).DiagonalLength;
 
                 if (mode == "solidify")
                     RunSolidify(input, r);
@@ -138,7 +138,7 @@ namespace MeshRepairBenchmark
                 WindingContouring.UseLocalizedReplay = prev;
             }
 
-            AddDeviation(baseRes, replayRes, input.CachedBounds.DiagonalLength, 0, r);
+            AddDeviation(baseRes, replayRes, MeshRepairMetrics.TriangleBounds(input).DiagonalLength, 0, r);
         }
 
         static void WarmupWrap()
@@ -226,7 +226,7 @@ namespace MeshRepairBenchmark
                 MeshRobustRepair.UseLocalizedReplay = prev;
             }
 
-            AddDeviation(baseRes, replayRes, input.CachedBounds.DiagonalLength, wrap.UsedOffset, r);
+            AddDeviation(baseRes, replayRes, MeshRepairMetrics.TriangleBounds(input).DiagonalLength, wrap.UsedOffset, r);
         }
 
         static long Phase(Dictionary<string, long> phases, string key)

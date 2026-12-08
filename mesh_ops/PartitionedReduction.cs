@@ -189,6 +189,14 @@ namespace gs
             dst.ReplayMs += src.ReplayMs;
         }
 
+        static bool config_prevents_si(Action<Reducer> cfg)
+        {
+            if (cfg == null) return false;
+            var p = new Reducer(new DMesh3());
+            cfg(p);
+            return p.PreventSelfIntersections;
+        }
+
         // run one region k of a round into results[k] (pure wrt other slabs, thread-safe)
         static void run_region(int k, DMesh3 m, QuadricError[] q, Vector3d[] rn, double[] rl, Vector3d origin, double scale, double maxError,
             AxisAlignedBox3d box, int[] owner, AxisAlignedBox3d[] triBox, Action<Reducer> regionConfigure,
@@ -232,7 +240,7 @@ namespace gs
             var sl = new double[sub.MaxVertexID];
             for (int sv = 0; sv < s2g.Count; ++sv) { sq[sv] = q[s2g[sv]]; sn[sv] = rn[s2g[sv]]; sl[sv] = rl[s2g[sv]]; }
             SeededReducer r;
-            if (localizedReplay) {
+            if (localizedReplay && config_prevents_si(regionConfigure)) {
                 var st = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
                     sub, maxError,
                     (red) => {
@@ -524,7 +532,7 @@ namespace gs
             RegionMs = sw.ElapsedMilliseconds; sw.Restart();
             StitchMs = sw.ElapsedMilliseconds; sw.Restart();
             // the last pass, serial, on the whole mesh, with the carried quadrics
-            if (UseLocalizedReplay) {
+            if (UseLocalizedReplay && probe.PreventSelfIntersections) {
                 var lastSt = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
                     res, maxError, configure, MeshRepairMetrics.SelfIntersectionPairs,
                     baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2, cancelF: CancelF,
@@ -651,21 +659,38 @@ namespace gs
                         cons.SetOrUpdateEdgeConstraint(eid, EdgeConstraint.FullyConstrained);
                 }
             }
-            var last = new SeededReducer(cur, sq, snap.Origin, snap.Scale) {
-                Box = outerBox, LimitToBox = true, SeedReferenceNormals = sn, SeedReferenceLengths = sl
-            };
-            retryConfigure?.Invoke(last);
-            last.PreserveBoundaryShape = false;
-            last.SetExternalConstraints(cons);
-            last.ReduceToMaxQuadricError(snap.MaxError);
+            SeededReducer last;
+            if (UseLocalizedReplay && config_prevents_si(retryConfigure)) {
+                var lastSt = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                    cur, snap.MaxError,
+                    (red) => {
+                        retryConfigure?.Invoke(red);
+                        red.PreserveBoundaryShape = false;
+                        red.SetExternalConstraints(cons);
+                    },
+                    MeshRepairMetrics.SelfIntersectionPairs,
+                    baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2, cancelF: CancelF,
+                    createReducer: (dm) => new SeededReducer(dm, sq, snap.Origin, snap.Scale) {
+                        Box = outerBox, LimitToBox = true, SeedReferenceNormals = sn, SeedReferenceLengths = sl
+                    });
+                last = lastSt.FinalReducer as SeededReducer;
+            } else {
+                last = new SeededReducer(cur, sq, snap.Origin, snap.Scale) {
+                    Box = outerBox, LimitToBox = true, SeedReferenceNormals = sn, SeedReferenceLengths = sl
+                };
+                retryConfigure?.Invoke(last);
+                last.PreserveBoundaryShape = false;
+                last.SetExternalConstraints(cons);
+                last.ReduceToMaxQuadricError(snap.MaxError);
+            }
 
             results[k] = cur;
             subToGlobal[k] = curS2G;
-            subQuadrics[k] = last.VertexQuadrics;
-            subNormals[k] = last.ReferenceNormals;
-            subLengths[k] = last.ReferenceLengths;
+            subQuadrics[k] = last != null ? last.VertexQuadrics : sq;
+            subNormals[k] = last != null ? last.ReferenceNormals : sn;
+            subLengths[k] = last != null ? last.ReferenceLengths : sl;
             subFrozenTris[k] = curFrozen;
-            collapses[k] = last.Collapses;
+            collapses[k] = last != null ? last.Collapses : 0;
         }
 
         /// <summary>
@@ -946,8 +971,6 @@ namespace gs
                     // Clean slabs' Round-1 seam strips: reduce with fast cleanConfigure while pinning vertices inside
                     // any failing slab [Cut[k], Cut[k+1]] or padded badBox, keeping the MaxDeviation-certified region
                     // protected while letting the seam strip around lastBoxes' outer boundary collapse cleanly.
-                    var cleanLast = new SeededReducer(res, resQ, snap.Origin, snap.Scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl };
-                    cleanConfigure?.Invoke(cleanLast);
                     var cons = new MeshConstraints();
                     bool hasBadBoxLast = badBox.Min.x <= badBox.Max.x;
                     AxisAlignedBox3d paddedBadLast = hasBadBoxLast
@@ -973,9 +996,22 @@ namespace gs
                         if (cons.GetVertexConstraint(ev.a).Fixed && cons.GetVertexConstraint(ev.b).Fixed)
                             cons.SetOrUpdateEdgeConstraint(eid, EdgeConstraint.FullyConstrained);
                     }
-                    cleanLast.SetExternalConstraints(cons);
-                    cleanLast.ReduceToMaxQuadricError(snap.MaxError);
-                    LastCollapses += cleanLast.Collapses;
+                    if (UseLocalizedReplay && config_prevents_si(cleanConfigure)) {
+                        var clSt = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                            res, snap.MaxError,
+                            (red) => { cleanConfigure?.Invoke(red); red.SetExternalConstraints(cons); },
+                            MeshRepairMetrics.SelfIntersectionPairs,
+                            baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2, cancelF: CancelF,
+                            createReducer: (dm) => new SeededReducer(dm, resQ, snap.Origin, snap.Scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl });
+                        var clR = clSt.FinalReducer as SeededReducer;
+                        LastCollapses += clR != null ? clR.Collapses : 0;
+                    } else {
+                        var cleanLast = new SeededReducer(res, resQ, snap.Origin, snap.Scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl };
+                        cleanConfigure?.Invoke(cleanLast);
+                        cleanLast.SetExternalConstraints(cons);
+                        cleanLast.ReduceToMaxQuadricError(snap.MaxError);
+                        LastCollapses += cleanLast.Collapses;
+                    }
                     LocalizedLast = true;
                     LastMs = sw.ElapsedMilliseconds;
                     if (CancelF()) return null;
@@ -983,7 +1019,7 @@ namespace gs
                 }
             }
 
-            if (UseLocalizedReplay) {
+            if (UseLocalizedReplay && config_prevents_si(retryConfigure)) {
                 var lastSt = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
                     res, snap.MaxError, retryConfigure, MeshRepairMetrics.SelfIntersectionPairs,
                     baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2, cancelF: CancelF,
