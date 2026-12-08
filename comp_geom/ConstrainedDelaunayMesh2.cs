@@ -1,8 +1,10 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Threading;
 
 namespace g3
@@ -447,6 +449,7 @@ namespace g3
                 ranked = null;
                 tolerance = 0;
                 shift = 0;
+                scaleFactor = 1.0;
                 scaledTolerance = 0;
                 heights = null;
                 refV = null; refH = null; refX = null; refY = null; refZ = null;
@@ -505,6 +508,9 @@ namespace g3
                 if (magnitude > 0) {
                     ExactPoint3.Decompose(magnitude, out var mant, out int exp);
                     shift = -(int)(exp + ExactPoint3.BitLength(mant) - 1);
+                    scaleFactor = (shift >= -1022 && shift <= 1023)
+                        ? BitConverter.Int64BitsToDouble((long)(shift + 1023) << 52)
+                        : 0.0;
                     scaledTolerance = ExactPoint3.ScaleB(magnitude, shift) * AutoToleranceFactor;
                 }
                 cancel.ThrowIfCancellationRequested();
@@ -1017,6 +1023,11 @@ namespace g3
                 var pv = k.Pts[v]; var pu = k.Pts[u]; var pw = k.Pts[w];
                 double px = pv.x, py = pv.y;
                 if (!WithinTolerance(px, py, pu.x, pu.y, pw.x, pw.y)) return false;
+                return NearSources(px, py, piece);
+            }
+
+            bool NearSources(double px, double py, Piece piece)
+            {
                 if (piece.Sources == null) {
                     sources.GetCoords(piece.SingleSource, out double ax, out double ay, out double bx, out double by);
                     return WithinTolerance(px, py, ax, ay, bx, by);
@@ -1027,6 +1038,16 @@ namespace g3
                     if (!WithinTolerance(px, py, ax, ay, bx, by)) return false;
                 }
                 return true;
+            }
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            bool WithinPieceTolerance(double px, double py, double ux, double uy, double uwDx, double uwDy, double uwL2, double tol2)
+            {
+                double qx = Scaled(px - ux), qy = Scaled(py - uy);
+                double t = (qx * uwDx + qy * uwDy) / uwL2;
+                if (!(t > 0 && t < 1)) return false;
+                double cx = t * uwDx - qx, cy = t * uwDy - qy;
+                return cx * cx + cy * cy <= tol2;
             }
 
             /// <summary>
@@ -1061,8 +1082,13 @@ namespace g3
             }
 
             int shift;
+            double scaleFactor = 1.0;
             double scaledTolerance;
-            double Scaled(double d) => ExactPoint3.ScaleB(d, shift);
+
+            // Exact IEEE-754 power-of-two scaling: multiplying any binary64 by a normal power of two 2^shift (-1022 <= shift <= 1023)
+            // matches ExactPoint3.ScaleB(d, shift) bit-for-bit on all normals, subnormals, signed zeros, infinities, and NaNs.
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            double Scaled(double d) => scaleFactor != 0.0 ? d * scaleFactor : ExactPoint3.ScaleB(d, shift);
 
             /// <summary> squared distance of p to segment a-b in scaled units; inside: the projection falls in the open segment </summary>
             double ScaledDist2(double px, double py, double ax, double ay, double bx, double by, out bool inside)
@@ -1110,6 +1136,7 @@ namespace g3
                 }
             }
 
+            [MethodImpl(JitHints.Optimize)]
             internal ConstrainedTriangulation2Result InsertPiece(Piece piece, Stack<Piece> pending)
             {
                 int u = piece.U, w = piece.W;
@@ -1144,35 +1171,89 @@ namespace g3
                     nodingConsecutiveSplits = 0;
                     return null;
                 }
-                // the triangle at u whose wedge holds the direction to w
+                // the triangle at u whose wedge holds the direction to w; consecutive real CCW star triangles share spoke b_i == a_{i+1}
+                var V = k.V; var H = k.H; var Seg = k.Seg; var Pts = k.Pts;
+                int inf = k.Infinite;
+                var pu = Pts[u]; var pw = Pts[w];
                 int h = -1;
-                foreach (int e in k.Star(u)) {
-                    if (k.IsGhost(e / 3)) continue;
-                    int a = k.V[Next(e)], b = k.V[Next(Next(e))];
-                    int oa = k.OrientV(u, w, a), ob = k.OrientV(u, w, b);
-                    if (oa == 0 && Ahead(u, w, a)) { Split(a, piece, pending); return null; }
-                    if (ob == 0 && Ahead(u, w, b)) { Split(b, piece, pending); return null; }
-                    if (oa < 0 && ob > 0) { h = Next(e); break; }
+                int start = k.LeavingEdge(u);
+                if (start >= 0) {
+                    int e = start;
+                    bool hasPrev = false;
+                    int prevO = 0;
+                    #if DEBUG
+                    int prevV = -1;
+                    #endif
+                    do {
+                        int t = (int)((uint)e / 3u), tb = 3 * t, r = e - tb;
+                        int e1 = r == 2 ? tb : e + 1;
+                        int e2 = r == 0 ? tb + 2 : e - 1;
+                        int nextE = H[e2];
+                        int a = V[e1], b = V[e2];
+                        if ((u == inf) | (a == inf) | (b == inf)) {
+                            hasPrev = false;
+                        } else {
+                            int oa;
+                            if (hasPrev) {
+                                #if DEBUG
+                                Debug.Assert(a == prevV);
+                                #endif
+                                oa = prevO;
+                            } else {
+                                oa = ExactPredicates.Orient2d(pu, pw, Pts[a]);
+                            }
+                            int ob = ExactPredicates.Orient2d(pu, pw, Pts[b]);
+                            if (oa == 0 && Ahead(pu, pw, Pts[a])) { Split(a, piece, pending); return null; }
+                            if (ob == 0 && Ahead(pu, pw, Pts[b])) { Split(b, piece, pending); return null; }
+                            if (oa < 0 && ob > 0) { h = e1; break; }
+                            prevO = ob;
+                            hasPrev = true;
+                            #if DEBUG
+                            prevV = b;
+                            #endif
+                        }
+                        e = nextE;
+                    } while (e != start);
                 }
                 if (h < 0) throw new InvalidOperationException("ConstrainedDelaunayMesh2: no triangle at a segment's end point");
-                {
-                    int a = k.V[h], b = k.V[Next(h)];
+                double uwDx = 0, uwDy = 0, uwL2 = 0, tol2 = 0;
+                bool checkTol = false;
+                if (scaledTolerance > 0) {
+                    uwDx = Scaled(pw.x - pu.x);
+                    uwDy = Scaled(pw.y - pu.y);
+                    uwL2 = uwDx * uwDx + uwDy * uwDy;
+                    tol2 = scaledTolerance * scaledTolerance;
+                    checkTol = uwL2 > 0;
+                }
+                if (checkTol) {
+                    int ht = (int)((uint)h / 3u), htb = 3 * ht;
+                    int h1 = h - htb == 2 ? htb : h + 1;
+                    int a = V[h], b = V[h1];
                     // (the tolerance splits here and in the walk shorten too, as in the existing-edge case: otherwise u-v and v-w could
                     // bring back u-w by the same mutual nearness; the exact splits, collinear or ov == 0, need no such guard)
-                    if (Near(a, u, w, piece) && Shortens(a, u, w)) { Split(a, piece, pending); return null; }
-                    if (Near(b, u, w, piece) && Shortens(b, u, w)) { Split(b, piece, pending); return null; }
+                    var pa = Pts[a];
+                    if (WithinPieceTolerance(pa.x, pa.y, pu.x, pu.y, uwDx, uwDy, uwL2, tol2) && NearSources(pa.x, pa.y, piece) && Shortens(a, u, w)) { Split(a, piece, pending); return null; }
+                    var pb = Pts[b];
+                    if (WithinPieceTolerance(pb.x, pb.y, pu.x, pu.y, uwDx, uwDy, uwL2, tol2) && NearSources(pb.x, pb.y, piece) && Shortens(b, u, w)) { Split(b, piece, pending); return null; }
                 }
                 var crossed = crossedHalfEdges;
                 crossed.Clear();
                 while (true) {
-                    if (k.Seg[h] >= 0) return Cross(piece, h, pending);
+                    if (Seg[h] >= 0) return Cross(piece, h, pending);
                     crossed.Add(h);
-                    int g = k.H[h];
-                    int v = k.V[Next(Next(g))];
+                    int g = H[h];
+                    int gt = (int)((uint)g / 3u), gtb = 3 * gt, gr = g - gtb;
+                    int g1 = gr == 2 ? gtb : g + 1;
+                    int g2 = gr == 0 ? gtb + 2 : g - 1;
+                    int v = V[g2];
                     if (v == w) break;
-                    int ov = k.OrientV(u, w, v);
-                    if (ov == 0 || (Near(v, u, w, piece) && Shortens(v, u, w))) { Split(v, piece, pending); return null; }
-                    h = ov > 0 ? Next(g) : Next(Next(g));
+                    var pv = Pts[v];
+                    int ov = ExactPredicates.Orient2d(pu, pw, pv);
+                    if (ov == 0 || (checkTol && WithinPieceTolerance(pv.x, pv.y, pu.x, pu.y, uwDx, uwDy, uwL2, tol2) && NearSources(pv.x, pv.y, piece) && Shortens(v, u, w))) {
+                        Split(v, piece, pending);
+                        return null;
+                    }
+                    h = ov > 0 ? g1 : g2;
                 }
                 int edge = k.RecoverEdge(u, w, crossed);
                 k.SetConstraint(edge, piece.Sources == null ? k.NewConstraint(piece.SingleSource) : k.NewConstraint(piece.Sources));
@@ -1185,9 +1266,9 @@ namespace g3
             static int Next(int e) => e % 3 == 2 ? e - 2 : e + 1;
 
             /// <summary> a, collinear with u-w, lies on the side of u towards w (exact: coordinate comparisons) </summary>
-            bool Ahead(int u, int w, int a)
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            static bool Ahead(Vector2d pu, Vector2d pw, Vector2d pa)
             {
-                var pu = k.Pts[u]; var pw = k.Pts[w]; var pa = k.Pts[a];
                 if (pw.x != pu.x) return (pw.x > pu.x) == (pa.x > pu.x) && pa.x != pu.x;
                 return (pw.y > pu.y) == (pa.y > pu.y) && pa.y != pu.y;
             }
