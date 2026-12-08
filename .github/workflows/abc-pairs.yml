@@ -165,6 +165,7 @@ jobs:
           echo "clean list $(sha256sum clean_raw.csv.clean | cut -c1-16)" >> lib_sha.txt
       - name: Model features (numbers per model id; the stratified benchmark)
         if: ${{ matrix.lo == 0 }}
+        continue-on-error: true      # (the features are a by-product: they never fail a shard)
         run: |
           # (once per run, in the first job: the models are the same in every job)
           dotnet frozen/BooleanComparison.dll model-features model_features.csv data/meshes/*.off

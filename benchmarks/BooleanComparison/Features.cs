@@ -9,8 +9,9 @@ using gs;
 
 // The cheap features of the stratified boolean benchmark (docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md): numbers computed before a
 // run and without a boolean, per model and per placed pair, from which data/strata.py assigns the strata of the eight axes. Everything
-// here is O(T log T) plus the candidate pairs of the box sweep (capped); no exact triangle-triangle test is made. Exact predicates are
-// used only for coplanarity (Orient3d of a vertex against a triangle's plane).
+// here is O(T log T) plus the box sweep (capped by MaxSweepTests box comparisons and MaxCandidatePairs candidates); no exact
+// triangle-triangle test is made. Exact predicates are used only for coplanarity: Orient3d of a vertex against a triangle's plane, once
+// per mesh edge (the coplanar patches) and up to three times per candidate pair.
 //
 //   model-features <out.csv> <mesh>...   one line per mesh (resumes: ids already in the file are skipped): id and the model features
 //   pair-features <dir>                  the features of the placed pair <dir>/A.off, <dir>/B.off as one JSON line
@@ -20,6 +21,9 @@ static class Features
 
     // the candidate pairs the sweep enumerates at most (a face-amplified pair can have very many); beyond it the counts are lower bounds
     internal const long MaxCandidatePairs = 50_000_000;
+    // the box comparisons of the sweep at most (the candidates are a part of them; a long active list can make many more comparisons than
+    // candidates); beyond it the counts are lower bounds and candidates_truncated is set
+    internal const long MaxSweepTests = 500_000_000;
     // the cell of the cluster hash, relative to the diagonal of the box considered
     internal const double ClusterCell = 1e-5;
     // near-coincident: candidate triangles that are not exactly coplanar, with normals within this angle and planes this close (x diagonal)
@@ -197,12 +201,15 @@ static class Features
         foreach (string path in args.Skip(1)) {
             string id = Path.GetFileNameWithoutExtension(path);
             if (done.Contains(id)) continue;
-            DMesh3 m = Program.Load(path);
-            if (m == null) {
-                File.AppendAllText(outPath, id + ",0,0,0,0,0,load failed" + new string(',', ModelColumns.Length - 7) + "\n");
-                continue;
+            DMesh3 m = null;
+            string row;
+            try {
+                m = Program.Load(path);
+                row = m == null ? null : Row(id, OfMesh(m));
+            } catch (Exception ex) {        // (a mesh the features cannot measure is a row with its reason, the others go on)
+                row = id + ",0,0,0,0,0," + ("features failed: " + ex.GetType().Name).Replace(',', ';') + new string(',', ModelColumns.Length - 7);
             }
-            File.AppendAllText(outPath, Row(id, OfMesh(m)) + "\n");
+            File.AppendAllText(outPath, (row ?? id + ",0,0,0,0,0,load failed" + new string(',', ModelColumns.Length - 7)) + "\n");
         }
         return 0;
     }
@@ -251,7 +258,7 @@ static class Features
         var tb = overlaps ? BoxesIn(b, o) : new List<(int t, AxisAlignedBox3d b)>();
         r["overlap_fraction"] = (ta.Count + tb.Count) / (double)Math.Max(1, fa.Tris + fb.Tris);
         // the box candidates: sort both lists by min x, sweep
-        long pairs = 0, coplanar = 0, near = 0;
+        long pairs = 0, coplanar = 0, near = 0, tests = 0;
         bool truncated = false;
         var perA = new Dictionary<int, int>(); var perB = new Dictionary<int, int>();
         if (ta.Count > 0 && tb.Count > 0) {
@@ -261,6 +268,7 @@ static class Features
                 var other = x.side == 0 ? activeB : activeA;
                 other.RemoveAll(y => y.b.Max.x < x.b.Min.x);
                 foreach (var y in other) {
+                    if (++tests > MaxSweepTests) { truncated = true; break; }
                     if (y.b.Max.y < x.b.Min.y || x.b.Max.y < y.b.Min.y || y.b.Max.z < x.b.Min.z || x.b.Max.z < y.b.Min.z) continue;
                     int tA = x.side == 0 ? x.t : y.t, tB = x.side == 0 ? y.t : x.t;
                     pairs++;
