@@ -176,7 +176,7 @@ namespace g3
             var keysB = new ulong[n];
             var idxA = new int[n];
             var idxB = new int[n];
-            var countBuf = new int[9 * 256];
+            var countBuf = new int[MsdCountBufLength];
             var offsetBuf = new int[256];
             var gx = new ushort[n];
             var gy = new ushort[n];
@@ -184,6 +184,12 @@ namespace g3
             GridRanksMsd(y, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
             return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
         }
+
+        /// <summary>
+        /// Count-buffer length for 64-bit MSD radix sorting (level 0 holds BRIO round counts; recursion levels 1..8 use
+        /// 256 slots each since every level lowers maxTopBit by at least 8).
+        /// </summary>
+        internal const int MsdCountBufLength = 9 * 256;
 
         /// <summary>
         /// The grid ranks of a point set (the first two radix sorts of <see cref="InsertionOrderRadix(double[], double[])"/>) together with
@@ -206,7 +212,7 @@ namespace g3
                 n = x.Length;
                 keysA = new ulong[n]; keysB = new ulong[n];
                 idxA = new int[n]; idxB = new int[n];
-                hist = new int[9 * 256];
+                hist = new int[MsdCountBufLength];
                 gx = new ushort[n]; gy = new ushort[n];
                 int[] byY = GridRanksRadix(y, gy, keysA, keysB, idxA, idxB, hist);
                 Lex = GridRanksRadixFrom(x, byY, gx, keysA, keysB, idxA, idxB, hist);
@@ -249,7 +255,7 @@ namespace g3
             var keysB = new ulong[n];
             var idxA = new int[n];
             var idxB = new int[n];
-            var countBuf = new int[9 * 256];
+            var countBuf = new int[MsdCountBufLength];
             var offsetBuf = new int[256];
             var gx = new ushort[n];
             var gy = new ushort[n];

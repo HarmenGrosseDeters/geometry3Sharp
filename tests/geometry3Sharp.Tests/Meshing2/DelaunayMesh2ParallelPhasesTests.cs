@@ -185,7 +185,7 @@ namespace geometry3Sharp.Tests
         [InlineData("duplicates")]
         public void OrderAdversary_AllSchedulesAndSmallBlocks_BitIdenticalToSerial(string kind)
         {
-            // 512 points with ForceBlocksForTests = 64 => 8-element blocks so equal-key runs straddle dozens of borders
+            // 512 points with ForceBlocksForTests in {64, 2}: 8-element blocks straddle dozens of borders and blocks=2 pins Pass 1.5
             var pts = MakePoints(kind, 512);
             var serial = new DelaunayMesh2 { MaxThreads = 1 }.Compute(pts);
             Assert.Equal(Triangulation2Status.Success, serial.Status);
@@ -195,12 +195,14 @@ namespace geometry3Sharp.Tests
             int prevOrder = gParallel.SerialOrderOnThisThread;
             try {
                 gParallel.SerialOnThisThread = true;
-                foreach (int seed in new[] { 0, -1, 1, 2, 3, 42 }) {
-                    gParallel.SerialOrderOnThisThread = seed;
-                    var m = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 1, ForceBlocksForTests = 64 };
-                    var adv = m.Compute(pts);
-                    Assert.True(DelaunayMesh2.LastComputeUsedParallelPhasesOnThisThread);
-                    AssertBitIdentical(serial, adv, $"{kind}-orderSeed={seed}");
+                foreach (int blocks in new[] { 64, 2 }) {
+                    foreach (int seed in new[] { 0, -1, 1, 2, 3, 42 }) {
+                        gParallel.SerialOrderOnThisThread = seed;
+                        var m = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 1, ForceBlocksForTests = blocks };
+                        var adv = m.Compute(pts);
+                        Assert.True(DelaunayMesh2.LastComputeUsedParallelPhasesOnThisThread);
+                        AssertBitIdentical(serial, adv, $"{kind}-blocks={blocks}-orderSeed={seed}");
+                    }
                 }
             } finally {
                 gParallel.SerialOnThisThread = prevSerial;
@@ -310,7 +312,8 @@ namespace geometry3Sharp.Tests
         {
             // Directly exercise worst-case depth-8 recursion in MsdSortUlong: levels 1-7 consume bits 63..8
             // (top bits 63, 55, 47, 39, 31, 23, 15), leaving the deepest bucket (> 48 cutoff) with topBit <= 7
-            // (0..63 gives topBit = 5), which reaches depth 8 and requires a 9 * 256 countBuf.
+            // (0..63 gives topBit = 5), which reaches depth 8 and requires MsdCountBufLength == 9 * 256.
+            Assert.Equal(9 * 256, DelaunayKernel2.MsdCountBufLength);
             var keys = new List<ulong>();
             ulong prefix = 0UL;
             for (int lvl = 0; lvl < 7; ++lvl) {
@@ -322,12 +325,12 @@ namespace geometry3Sharp.Tests
             var b = new ulong[a.Length];
             var expectedSorted = (ulong[])a.Clone();
             Array.Sort(expectedSorted);
-            var countBuf = new int[9 * 256];
+            var countBuf = new int[DelaunayKernel2.MsdCountBufLength];
             var offsetBuf = new int[256];
             DelaunayKernel2.MsdSortUlong(a, b, 0, a.Length, 63, true, 1, countBuf, offsetBuf);
             Assert.Equal(expectedSorted, a);
             bool depth8Used = false;
-            for (int i = 8 * 256; i < 9 * 256; ++i) if (countBuf[i] > 0) { depth8Used = true; break; }
+            for (int i = 8 * 256; i < DelaunayKernel2.MsdCountBufLength; ++i) if (countBuf[i] > 0) { depth8Used = true; break; }
             Assert.True(depth8Used, "expected MsdSortUlong to reach recursion depth 8");
 
             // Compare Commit 1 MSD InsertionOrderRadix and Commit 2 InsertionOrderParallel directly against
@@ -411,6 +414,22 @@ namespace geometry3Sharp.Tests
             } finally {
                 gParallel.SerialOnThisThread = prevSerial;
                 gParallel.SerialOrderOnThisThread = prevOrder;
+            }
+
+            // Same-block earliest invalid coordinate (kills mutant MG where a block records its last bad point instead of first):
+            // 70,000 uniform points with NaN x at 40013 and +Inf y at 40020 (both inside the same block).
+            var ptsSameBlock = MakePoints("uniform", 70000);
+            ptsSameBlock[40013] = new Vector2d(double.NaN, ptsSameBlock[40013].y);
+            ptsSameBlock[40020] = new Vector2d(ptsSameBlock[40020].x, double.PositiveInfinity);
+            var sbSerEx = Assert.Throws<ArgumentException>(() => new DelaunayMesh2 { MaxThreads = 1 }.Compute(ptsSameBlock));
+            Assert.Contains("points[40013]", sbSerEx.Message);
+            foreach (int forceBlocks in new[] { 0, 1, 8 }) {
+                var sbArrEx = Assert.Throws<ArgumentException>(() =>
+                    new DelaunayMesh2 { MaxThreads = 4, ForceBlocksForTests = forceBlocks }.Compute(ptsSameBlock));
+                Assert.Equal(sbSerEx.Message, sbArrEx.Message);
+                var sbListEx = Assert.Throws<ArgumentException>(() =>
+                    new DelaunayMesh2 { MaxThreads = 4, ForceBlocksForTests = forceBlocks }.Compute(new List<Vector2d>(ptsSameBlock)));
+                Assert.Equal(sbSerEx.Message, sbListEx.Message);
             }
         }
 
@@ -529,6 +548,32 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(kDelSer.FailureVertex, kDelAdv.FailureVertex);
                 }
 
+                // 3b) Multiple non-locally-Delaunay edges inside a single block (kills mutant MX where VerifyScan
+                //     continues after recording "not locally Delaunay" instead of returning immediately).
+                gParallel.SerialOnThisThread = false;
+                var rng3 = new Random(3);
+                var pts400 = Enumerable.Range(0, 400).Select(_ => new Vector2d(rng3.NextDouble(), rng3.NextDouble())).ToArray();
+                DelaunayKernel2 BuildMoved400()
+                {
+                    int[] ord = DelaunayKernel2.InsertionOrder(pts400);
+                    var xs = ord.Select(i => pts400[i].x).ToArray();
+                    var ys = ord.Select(i => pts400[i].y).ToArray();
+                    var k = new DelaunayKernel2(xs, ys, ord);
+                    Assert.True(k.Build(CancellationToken.None));
+                    k.X[200] += 0.01;
+                    k.Y[200] += 0.01;
+                    return k;
+                }
+                var kMxSer = BuildMoved400();
+                Assert.Equal(-1, kMxSer.CanonicalizeTies(out string mxSerFail));
+                Assert.Contains("not locally Delaunay", mxSerFail);
+                using (var runner = new DelaunayKernel2.ParallelRunner(0, forceBlocks: 1)) {
+                    var kMxPar = BuildMoved400();
+                    Assert.Equal(-1, kMxPar.CanonicalizeTies(runner, out string mxParFail));
+                    Assert.Equal(mxSerFail, mxParFail);
+                    Assert.Equal(kMxSer.FailureVertex, kMxPar.FailureVertex);
+                }
+
                 // 4) Non-empty mesh with corrupted ghost-to-ghost hull link (all real triangles pass VerifyScan,
                 //    then HullIsConvex rejects using the merged firstGhostAll / totalGhosts across 16 blocks).
                 gParallel.SerialOnThisThread = false;
@@ -564,6 +609,102 @@ namespace geometry3Sharp.Tests
             } finally {
                 gParallel.SerialOnThisThread = prevSerial;
                 gParallel.SerialOrderOnThisThread = prevOrder;
+            }
+        }
+
+        [Fact]
+        public void VerifyScan_FusedFirstGhostSeed_MatchesSerialAndKillsLastGhostMutants()
+        {
+            // Pin the first-ghost seed fused into both serial (MS) and parallel (MH) VerifyScan:
+            // moving two convex-hull vertices inward along their chord normal by 1.001x their distance to their neighbours' chord
+            // creates two non-convex hull vertices while keeping interior triangles valid; the reported vertex depends on
+            // starting HullIsConvex at the first ghost slot (not the last ghost slot).
+            var rng = new Random(3);
+            var pts = Enumerable.Range(0, 2000).Select(_ => new Vector2d(rng.NextDouble(), rng.NextDouble())).ToArray();
+            int[] ord = DelaunayKernel2.InsertionOrder(pts);
+            var xs = ord.Select(i => pts[i].x).ToArray();
+            var ys = ord.Select(i => pts[i].y).ToArray();
+
+            var k = new DelaunayKernel2((double[])xs.Clone(), (double[])ys.Clone(), ord);
+            Assert.True(k.Build(CancellationToken.None));
+
+            // Collect hull vertices along the hull cycle from firstGhost, recording lastGhost's position in that cycle.
+            int firstGhost = Enumerable.Range(0, k.TriangleSlots).First(t => k.IsGhost(t));
+            int lastGhost = Enumerable.Range(0, k.TriangleSlots).Last(t => k.IsGhost(t));
+            var hullVerts = new List<int>();
+            int hiLast = -1;
+            int cur = firstGhost;
+            do {
+                if (cur == lastGhost) hiLast = hullVerts.Count;
+                int b0 = 3 * cur;
+                int infIdx = k.V[b0] == k.Infinite ? 0 : k.V[b0 + 1] == k.Infinite ? 1 : 2;
+                hullVerts.Add(k.V[b0 + (infIdx + 2) % 3]);
+                cur = k.H[b0 + (infIdx + 2) % 3] / 3;
+            } while (cur != firstGhost);
+            Assert.True(hiLast > 0, "Expected lastGhost to differ from firstGhost along the hull cycle.");
+
+            // Keep hull vertices whose inward 1.001x-chord dent leaves all interior triangles CCW and locally Delaunay
+            // (so VerifyScan reaches HullIsConvex and returns -1 without modifying V/H).
+            int m = hullVerts.Count;
+            var dentable = new List<(int hi, int v, double nx, double ny)>();
+            for (int hi = 0; hi < m; ++hi) {
+                int va = hullVerts[(hi + m - 1) % m];
+                int vb = hullVerts[hi];
+                int vc = hullVerts[(hi + 1) % m];
+                double ax = xs[va], ay = ys[va], bx = xs[vb], by = ys[vb], cx = xs[vc], cy = ys[vc];
+                double dx = cx - ax, dy = cy - ay;
+                double len2 = dx * dx + dy * dy;
+                double t = ((bx - ax) * dx + (by - ay) * dy) / len2;
+                double fx = ax + t * dx, fy = ay + t * dy;
+                double nx = bx + 1.001 * (fx - bx), ny = by + 1.001 * (fy - by);
+                k.X[vb] = nx; k.Y[vb] = ny;
+                try {
+                    if (k.CanonicalizeTies(out string f) == -1 && f == "hull is not convex at vertex " + vb)
+                        dentable.Add((hi, vb, nx, ny));
+                } finally {
+                    k.X[vb] = bx; k.Y[vb] = by;
+                }
+            }
+            Assert.True(dentable.Count >= 3, "Expected at least 3 dentable hull vertices, found " + dentable.Count);
+
+            // Reuse one ParallelRunner per forceBlocks value (1 pins MH-within-block; 2, 3, 16 pin MH-across-blocks).
+            var blockCounts = new[] { 1, 2, 3, 16 };
+            var runners = blockCounts.Select(fb => new DelaunayKernel2.ParallelRunner(4, forceBlocks: fb)).ToArray();
+            try {
+                // Test every non-adjacent pair among the dentable hull vertices: starting HullIsConvex from firstGhost
+                // must report the earlier vertex along the hull cycle from firstGhost, matching serial and killing MS
+                // (serial last-ghost) and MH (parallel last-ghost within a block and across blocks).
+                int testedPairs = 0, straddledLastGhost = 0;
+                for (int a = 0; a < dentable.Count; ++a) {
+                    for (int b = a + 1; b < dentable.Count; ++b) {
+                        int diff = (dentable[b].hi - dentable[a].hi + m) % m;
+                        if (diff == 1 || diff == m - 1) continue;
+                        int va = dentable[a].v, vb = dentable[b].v;
+                        k.X[va] = dentable[a].nx; k.Y[va] = dentable[a].ny;
+                        k.X[vb] = dentable[b].nx; k.Y[vb] = dentable[b].ny;
+                        try {
+                            Assert.Equal(-1, k.CanonicalizeTies(out string serFail));
+                            if (!serFail.StartsWith("hull is not convex at vertex ", StringComparison.Ordinal)) continue;
+                            string expected = "hull is not convex at vertex " + va;
+                            Assert.Equal(expected, serFail);
+                            Assert.Equal(va, k.FailureVertex);
+                            for (int r = 0; r < runners.Length; ++r) {
+                                Assert.Equal(-1, k.CanonicalizeTies(runners[r], out string parFail));
+                                Assert.Equal(expected, parFail);
+                                Assert.Equal(va, k.FailureVertex);
+                            }
+                            if (dentable[a].hi < hiLast && hiLast <= dentable[b].hi) ++straddledLastGhost;
+                            ++testedPairs;
+                        } finally {
+                            k.X[va] = xs[va]; k.Y[va] = ys[va];
+                            k.X[vb] = xs[vb]; k.Y[vb] = ys[vb];
+                        }
+                    }
+                }
+                Assert.True(testedPairs >= 3, "Expected at least 3 valid hull-dent pairs, got " + testedPairs);
+                Assert.True(straddledLastGhost > 0, "Expected at least one tested pair to straddle lastGhost's hull index.");
+            } finally {
+                foreach (var runner in runners) runner.Dispose();
             }
         }
 

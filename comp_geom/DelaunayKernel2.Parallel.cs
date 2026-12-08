@@ -77,7 +77,7 @@ namespace g3
 
         sealed class MsdScratch
         {
-            public readonly int[] Count = new int[9 * 256];
+            public readonly int[] Count = new int[MsdCountBufLength];
             public readonly int[] Offset = new int[256];
         }
 
