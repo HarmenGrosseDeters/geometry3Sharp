@@ -67,7 +67,6 @@ namespace g3
             double c = diff.LengthSquared;
             double det = Math.Abs(1.0 - a01 * a01);
             double b1, s0, s1, sqrDist;
-            bool usedGte = false;
 
             if (det >= NearParallelDistance.SmallDetThreshold) {
                 // Rays are not parallel.
@@ -125,16 +124,14 @@ namespace g3
                     NearParallelDistance.TryFind3D(
                         ray1.Origin, ray1.Direction, 0, double.PositiveInfinity,
                         ray2.Origin, ray2.Direction, 0, double.PositiveInfinity,
-                        out double gteS0, out double gteS1, out Ray1Closest, out Ray2Closest, out double gteSqrDist)) {
+                        out double gteS0, out double gteS1, out double gteSqrDist)) {
                     s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
-                    usedGte = true;
                 }
             } else if (NearParallelDistance.TryFind3D(
                            ray1.Origin, ray1.Direction, 0, double.PositiveInfinity,
                            ray2.Origin, ray2.Direction, 0, double.PositiveInfinity,
-                           out s0, out s1, out Ray1Closest, out Ray2Closest, out sqrDist)) {
-                // Small angle (det < SmallDetThreshold) but not parallel: solved via GTE method (R65).
-                usedGte = true;
+                           out s0, out s1, out sqrDist)) {
+                // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
                 // Rays are parallel.
                 if (a01 > 0) {
@@ -162,16 +159,13 @@ namespace g3
                 }
                 if (NearParallelDistance.TryRecomputeCancelled3D(
                         c, sqrDist, ray1.Origin, ray1.Direction, s0, ray2.Origin, ray2.Direction, s1,
-                        out Ray1Closest, out Ray2Closest, out double directSqrDist)) {
+                        out double directSqrDist)) {
                     sqrDist = directSqrDist;
-                    usedGte = true;
                 }
             }
 
-            if (!usedGte) {
-                Ray1Closest = ray1.Origin + s0 * ray1.Direction;
-                Ray2Closest = ray2.Origin + s1 * ray2.Direction;
-            }
+            Ray1Closest = ray1.Origin + s0 * ray1.Direction;
+            Ray2Closest = ray2.Origin + s1 * ray2.Direction;
             Ray1Parameter = s0;
             Ray2Parameter = s1;
 

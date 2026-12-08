@@ -8,7 +8,7 @@ namespace g3
     /// The 2D WildMagic distance classes (<see cref="DistSegment2Segment2"/>, <see cref="DistLine2Line2"/>) switch
     /// to <see cref="TryFind"/> once <c>1 - (d0.d1)^2</c> is below <see cref="MathUtil.ZeroTolerance"/> (R38).
     /// The 3D classes (<see cref="DistLine3Ray3"/>, <see cref="DistLine3Segment3"/>, <see cref="DistRay3Ray3"/>,
-    /// <see cref="DistRay3Segment3"/>) switch to <see cref="TryFind3D"/> (GTE method) below
+    /// <see cref="DistRay3Segment3"/>) switch to <see cref="TryFind3D"/> (after GTE) below
     /// <see cref="SmallDetThreshold"/> or when <c>c &gt; CancelFactor * sqrDist</c> (R65).
     /// Idea: the squared distance is a convex quadratic in the two parameters; if its unconstrained minimum lies
     /// in the parameter box it is the answer, otherwise the minimum is on the box boundary, where one parameter is at an
@@ -26,7 +26,7 @@ namespace g3
 
         /// <summary>
         /// Small-angle threshold on <c>|1 - (d0·d1)^2|</c> (an angle of 1e-2 rad ≈ 0.57°) below which the 3D linear
-        /// distance classes use the compensated cross-product GTE method (<see cref="TryFind3D"/>) instead of
+        /// distance classes use the compensated cross-product solver (<see cref="TryFind3D"/>, after GTE) instead of
         /// WildMagic5's <c>1 - a01^2</c> determinant and expanded <c>+ c</c> quadratic form (R65).
         /// </summary>
         internal const double SmallDetThreshold = 1e-4;
@@ -34,7 +34,7 @@ namespace g3
         /// <summary>
         /// Cancellation factor (exact power of two, 2^16 = 65536, for exact 2^k scale invariance): when
         /// <c>c &gt; CancelFactor * sqrDist</c>, the expanded <c>+ c</c> quadratic form lost at least 16 bits to
-        /// cancellation, so the 3D classes fall back to the GTE method and <c>|closest0 - closest1|^2</c> (R65).
+        /// cancellation, so the 3D classes fall back to <see cref="TryFind3D"/> and <c>|p0 - p1|^2</c> (R65).
         /// </summary>
         internal const double CancelFactor = 65536.0;
 
@@ -79,22 +79,19 @@ namespace g3
         }
 
         /// <summary>
-        /// GTE-style 3D distance between two linear objects <c>c0 + s0 * d0</c> (<c>s0 in [lo0, hi0]</c>) and
+        /// 3D distance (after GTE) between two linear objects <c>c0 + s0 * d0</c> (<c>s0 in [lo0, hi0]</c>) and
         /// <c>c1 + s1 * d1</c> (<c>s1 in [lo1, hi1]</c>): computes <c>det = |d0 x d1|^2</c> with compensated cross
         /// products, applies constrained boundary clamping when the unconstrained minimum falls outside the parameter
         /// box (minimizing the convex quadratic over each finite boundary edge without dividing by <c>det</c>), and
-        /// evaluates squared distance directly as <c>|closest0 - closest1|^2</c> (Geometric Tools Engine, Boost
-        /// Software License 1.0). Returns false when <c>|d0 x d1|^2 &lt; MinSinSquared</c> (parallel within rounding)
-        /// or on non-finite / overflowing inputs, leaving the caller's parallel or legacy branch in charge.
+        /// evaluates squared distance directly as <c>|p0 - p1|^2</c>. Returns false when
+        /// <c>|d0 x d1|^2 &lt; MinSinSquared</c> (parallel within rounding) or on non-finite / overflowing inputs,
+        /// leaving the caller's parallel or legacy branch in charge.
         /// </summary>
         internal static bool TryFind3D(Vector3d c0, Vector3d d0, double lo0, double hi0,
                                        Vector3d c1, Vector3d d1, double lo1, double hi1,
-                                       out double s0, out double s1,
-                                       out Vector3d closest0, out Vector3d closest1,
-                                       out double sqrDist)
+                                       out double s0, out double s1, out double sqrDist)
         {
             s0 = s1 = sqrDist = 0;
-            closest0 = closest1 = Vector3d.Zero;
 
             Vector3d n = Cross(d0, d1);
             double n2 = n.LengthSquared;
@@ -112,7 +109,6 @@ namespace g3
                 double d2 = (p0 - p1).LengthSquared;
                 if (d2 < double.PositiveInfinity) {
                     s0 = t0; s1 = t1;
-                    closest0 = p0; closest1 = p1;
                     sqrDist = d2;
                     return true;
                 }
@@ -120,22 +116,21 @@ namespace g3
             }
 
             sqrDist = double.PositiveInfinity;
-            if (!double.IsInfinity(lo0)) Candidate3D(c0, d0, lo0, c1, d1, lo1, hi1, false, ref s0, ref s1, ref closest0, ref closest1, ref sqrDist);
-            if (!double.IsInfinity(hi0)) Candidate3D(c0, d0, hi0, c1, d1, lo1, hi1, false, ref s0, ref s1, ref closest0, ref closest1, ref sqrDist);
-            if (!double.IsInfinity(lo1)) Candidate3D(c1, d1, lo1, c0, d0, lo0, hi0, true, ref s0, ref s1, ref closest0, ref closest1, ref sqrDist);
-            if (!double.IsInfinity(hi1)) Candidate3D(c1, d1, hi1, c0, d0, lo0, hi0, true, ref s0, ref s1, ref closest0, ref closest1, ref sqrDist);
+            if (!double.IsInfinity(lo0)) Candidate3D(c0, d0, lo0, c1, d1, lo1, hi1, false, ref s0, ref s1, ref sqrDist);
+            if (!double.IsInfinity(hi0)) Candidate3D(c0, d0, hi0, c1, d1, lo1, hi1, false, ref s0, ref s1, ref sqrDist);
+            if (!double.IsInfinity(lo1)) Candidate3D(c1, d1, lo1, c0, d0, lo0, hi0, true, ref s0, ref s1, ref sqrDist);
+            if (!double.IsInfinity(hi1)) Candidate3D(c1, d1, hi1, c0, d0, lo0, hi0, true, ref s0, ref s1, ref sqrDist);
             return sqrDist < double.PositiveInfinity;
         }
 
         /// <summary>
         /// When the expanded <c>+ c</c> quadratic form in a parallel 3D branch cancels (<c>c &gt; CancelFactor * sqrDist</c>),
-        /// recomputes squared distance directly as <c>|closest0 - closest1|^2</c> while keeping the parallel parameters.
+        /// recomputes squared distance directly as <c>|p0 - p1|^2</c> while keeping the parallel parameters.
         /// Returns false (leaving the caller's result unchanged) when there is no cancellation or on overflow / NaN.
         /// </summary>
         internal static bool TryRecomputeCancelled3D(double c, double sqrDist,
                                                      Vector3d c0, Vector3d d0, double s0,
                                                      Vector3d c1, Vector3d d1, double s1,
-                                                     out Vector3d closest0, out Vector3d closest1,
                                                      out double directSqrDist)
         {
             if (c > CancelFactor * sqrDist) {
@@ -143,13 +138,10 @@ namespace g3
                 Vector3d p1 = c1 + s1 * d1;
                 double d2 = (p0 - p1).LengthSquared;
                 if (d2 < double.PositiveInfinity) {
-                    closest0 = p0;
-                    closest1 = p1;
                     directSqrDist = d2;
                     return true;
                 }
             }
-            closest0 = closest1 = Vector3d.Zero;
             directSqrDist = sqrDist;
             return false;
         }
@@ -190,11 +182,9 @@ namespace g3
             }
         }
 
-        // 3D boundary candidate: forms (ca - cb) before adding e * da to preserve projection accuracy at UTM offsets,
-        // clamps t to [lob, hib], and evaluates squared distance directly as |pa - pb|^2.
+        // 3D boundary candidate: projects (ca - cb) + e * da onto db, clamps t to [lob, hib], and evaluates |pa - pb|^2.
         static void Candidate3D(Vector3d ca, Vector3d da, double e, Vector3d cb, Vector3d db, double lob, double hib,
-                                bool aIsSecond, ref double s0, ref double s1,
-                                ref Vector3d bestC0, ref Vector3d bestC1, ref double best)
+                                bool aIsSecond, ref double s0, ref double s1, ref double best)
         {
             double t = db.Dot((ca - cb) + e * da);
             if (t < lob) t = lob; else if (t > hib) t = hib;
@@ -203,13 +193,7 @@ namespace g3
             double d2 = (pa - pb).LengthSquared;
             if (d2 < best) {
                 best = d2;
-                if (aIsSecond) {
-                    s1 = e; s0 = t;
-                    bestC1 = pa; bestC0 = pb;
-                } else {
-                    s0 = e; s1 = t;
-                    bestC0 = pa; bestC1 = pb;
-                }
+                if (aIsSecond) { s1 = e; s0 = t; } else { s0 = e; s1 = t; }
             }
         }
     }
