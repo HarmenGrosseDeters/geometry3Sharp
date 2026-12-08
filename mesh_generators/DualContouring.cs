@@ -1480,6 +1480,18 @@ namespace g3
         {
             HashSet<long> deltaKeys = new HashSet<long>(EdgeKeyComparer.Instance);
             HashSet<long> dirtyZone = new HashSet<long>(EdgeKeyComparer.Instance);
+            var invalidatedFaces = new HashSet<EdgeKey>();
+            Action<Vector3i, int> invalidateFace = (P, faceAxis) => {
+                EdgeKey fk = new EdgeKey() { Node = node_key(P), Code = faceAxis };
+                if (!invalidatedFaces.Add(fk))
+                    return;
+                faceDecisions.TryRemove(fk, out _);
+                int fu = (faceAxis + 1) % 3, fv = (faceAxis + 2) % 3;
+                Vector3i fn0 = F * P;
+                for (int j = 1; j < F; ++j)
+                    for (int i = 1; i < F; ++i)
+                        sparseValues.TryRemove(node_key(fn0 + axis_vec(fu, i) + axis_vec(fv, j)), out _);
+            };
             foreach (Vector3i c in delta) {
                 deltaKeys.Add(node_key(c));
                 for (int dz = -1; dz <= 1; ++dz)
@@ -1488,7 +1500,9 @@ namespace g3
                             if (Math.Abs(dx) + Math.Abs(dy) + Math.Abs(dz) <= 2)
                                 dirtyZone.Add(node_key(new Vector3i(c.x + dx, c.y + dy, c.z + dz)));
 
-                // invalidate interface decisions and interior fine node values on the 12 coarse edges and 6 coarse faces of c
+                // invalidate interface decisions and interior fine node values on the 12 coarse edges of c
+                // and all 4 coarse faces incident to each edge (the 6 faces of c plus the adjacent interface faces
+                // whose face_decision may have been the sole caller of edge_decision for that edge)
                 for (int le = 0; le < 12; ++le) {
                     Index2i ce = cube_edge_corners[le];
                     Vector3i E = c + local_offset(ce.a);
@@ -1497,16 +1511,11 @@ namespace g3
                     Vector3i n0 = F * E;
                     for (int t = 1; t < F; ++t)
                         sparseValues.TryRemove(node_key(n0 + axis_vec(axis, t)), out _);
-                }
-                for (int f = 0; f < 6; ++f) {
-                    int axis = f / 2, side = f % 2;
-                    Vector3i P = c + axis_vec(axis, side);
-                    faceDecisions.TryRemove(new EdgeKey() { Node = node_key(P), Code = axis }, out _);
-                    int fu = (axis + 1) % 3, fv = (axis + 2) % 3;
-                    Vector3i n0 = F * P;
-                    for (int j = 1; j < F; ++j)
-                        for (int i = 1; i < F; ++i)
-                            sparseValues.TryRemove(node_key(n0 + axis_vec(fu, i) + axis_vec(fv, j)), out _);
+                    int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                    invalidateFace(E, u);
+                    invalidateFace(E - axis_vec(v, 1), u);
+                    invalidateFace(E, v);
+                    invalidateFace(E - axis_vec(u, 1), v);
                 }
             }
 
@@ -1532,12 +1541,19 @@ namespace g3
                 long bk = node_key(blk);
                 long ck = cell_key(cell);
                 if (!dirtyZone.Contains(bk)) {
-                    bool isCleanCand = incCandidateKeys != null && incCandidateKeys.Contains(ck)
-                        && (cell.Coarse || newFineCandKeys.Contains(ck));
-                    if (isCleanCand && cleanVisited.Add(ck)) {
-                        visited.Add(ck);
-                        candidateKeys.Add(ck);
-                        allCells.Add(cell);
+                    if (incCandidateKeys != null && incCandidateKeys.Contains(ck)) {
+                        if (!cell.Coarse && !newFineCandKeys.Contains(ck)) {
+                            // caller dropped a fine candidate in a clean block: its surviving interface decisions may be stale
+                            sparseValues = new ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
+                            edgeDecisions = new ConcurrentDictionary<EdgeKey, EdgeDecision>();
+                            faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
+                            return find_crossings();
+                        }
+                        if (cleanVisited.Add(ck)) {
+                            visited.Add(ck);
+                            candidateKeys.Add(ck);
+                            allCells.Add(cell);
+                        }
                     }
                 } else if (!deltaKeys.Contains(bk) && dirty_cell_needs_visit_check(cell, blk, deltaKeys, dirtyZone)) {
                     prevDirtyBoundary.Add(ck);

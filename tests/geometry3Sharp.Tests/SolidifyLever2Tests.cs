@@ -500,10 +500,13 @@ namespace geometry3Sharp.Tests
         public void MeshRobustRepair_SolidifyPath_SetsSkipFinalGapCheck_BitIdentical()
         {
             DMesh3 input = WideThinPlatesStandIn(0.5);
+            // Add an intersecting box so MeshRobustRepair (with ExactResolve = false) must take the Solidify path
+            MeshEditor.Append(input, Box(new Vector3d(-0.5, -0.5, -0.8), new Vector3d(0.5, 0.5, 0.8)));
             var rr = new MeshRobustRepair(new DMesh3(input)) {
                 ExactResolve = false, AlphaWrapFallback = false, SolidifyResolution = 16
             };
             rr.Apply();
+            Assert.True(rr.UsedSolidify);
             Assert.NotNull(rr.Solidify);
             Assert.True(rr.Solidify.SkipFinalGapCheck);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh, true));
@@ -558,6 +561,265 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(s.Result, true));
                 Assert.Equal("", Invariance.Difference(s0.Result, Invariance.MappedBack(s.Result, sim)));
             }
+        }
+
+        // --- Review regression tests ---
+
+        // Finding 1: growing delta must also invalidate adjacent outward interface faces incident to delta's 12 coarse edges,
+        // so a surviving adjacent interface face recomputes and restores edgeDecisions[(E, axis)]
+        [Fact]
+        public void IncrementalFindCrossings_AdjacentInterfaceFace_RestoresEdgeDecision()
+        {
+            var bounds = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(10, 10, 10));
+            var candidates = new List<Vector3i>();
+            Func<Vector3i, double> coarseVal = _ => 1.0;
+            Func<Vector3i, double> fineVal = n => (n.x == 4 && n.y == 4 && n.z == 5) ? -1.0 : 1.0;
+            var fineCands = new List<Vector3i> { new Vector3i(2, 4, 4) };
+
+            var dcInc = new DualContouring() {
+                IsoValue = 0, InsideIsLess = true, CellSize = 1.0, Bounds = bounds,
+                CandidateCells = candidates, NodeValueF = coarseVal
+            };
+            dcInc.SetRefinement(2, new[] { new Vector3i(1, 2, 2) }, fineCands, fineVal);
+            dcInc.FindCrossings();
+            Assert.Equal(1, dcInc.ImposedEdges);
+
+            var grownRegion = new[] { new Vector3i(1, 2, 2), new Vector3i(2, 2, 2) };
+            dcInc.SetRefinement(2, grownRegion, fineCands, fineVal);
+            dcInc.FindCrossings();
+            Assert.True(dcInc.LastFindCrossingsIncremental);
+
+            var dcFresh = new DualContouring() {
+                IsoValue = 0, InsideIsLess = true, CellSize = 1.0, Bounds = bounds,
+                CandidateCells = candidates, NodeValueF = coarseVal
+            };
+            dcFresh.SetRefinement(2, grownRegion, fineCands, fineVal);
+            dcFresh.FindCrossings();
+
+            Assert.Equal(1, dcFresh.ImposedEdges);
+            Assert.Equal(dcFresh.ImposedEdges, dcInc.ImposedEdges);
+            Assert.Equal(dcFresh.ImposedFaces, dcInc.ImposedFaces);
+            Assert.Equal(dcFresh.ImposedCells, dcInc.ImposedCells);
+        }
+
+        // Finding 2: dropping a previously-present fine candidate in a clean block must fall back to full search
+        // instead of leaking stale edge/face decisions from the clean block
+        [Fact]
+        public void IncrementalFindCrossings_DroppedCleanFineCandidate_FallsBackAndMatchesFresh()
+        {
+            var bounds = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(12, 12, 12));
+            var candidates = new List<Vector3i>();
+            Func<Vector3i, double> coarseVal = _ => 1.0;
+            // Midpoint of edge (1,1,1)-(1,1,2) in fine coords is (2,2,3) -> triggers an imposed edge on block (1,1,1)
+            Func<Vector3i, double> fineVal = n => (n.x == 2 && n.y == 2 && n.z == 3) ? -1.0 : 1.0;
+            var cleanFine = new Vector3i(2, 2, 2);
+
+            var dcInc = new DualContouring() {
+                IsoValue = 0, InsideIsLess = true, CellSize = 1.0, Bounds = bounds,
+                CandidateCells = candidates, NodeValueF = coarseVal
+            };
+            dcInc.SetRefinement(2, new[] { new Vector3i(1, 1, 1), new Vector3i(7, 7, 7) }, new[] { cleanFine }, fineVal);
+            dcInc.FindCrossings();
+            Assert.Equal(1, dcInc.ImposedEdges);
+
+            // Grow refined far away from (1,1,1) while dropping cleanFine
+            var grownRegion = new[] { new Vector3i(1, 1, 1), new Vector3i(7, 7, 7), new Vector3i(8, 7, 7) };
+            dcInc.SetRefinement(2, grownRegion, new Vector3i[0], fineVal);
+            dcInc.FindCrossings();
+            Assert.False(dcInc.LastFindCrossingsIncremental);
+            Assert.Equal(0, dcInc.ImposedEdges);
+            Assert.Empty(dcInc.ImposedCells);
+        }
+
+        // Finding 4A: one-shot CancelF that fires during the jumped global contour_adaptive must not retry
+        [Fact]
+        public void TooLarge_OneShotCancelAfterJump_ReturnsNullWithoutRetry()
+        {
+            double cell = 0.4;
+            DMesh3 input = WideThinPlatesStandIn(cell);
+            int cancelAtOctree = 2; // 1 = coarse in contour_local, 2 = jumped global refined octree
+            bool fired = false;
+            var octrees = new List<WindingNumberOctree>();
+            var wc = new WindingContouring(new DMesh3[] { input }, null, 1.5, false) {
+                LocalRefinement = true, MaxLocalFraction = 0.0, OctreesForTests = octrees
+            };
+            wc.CancelF = () => {
+                // One-shot: returns true exactly once when the jumped refined octree starts building, then false afterwards
+                if (!fired && octrees.Count >= cancelAtOctree - 1 && wc.WindingNodes > 0) {
+                    fired = true;
+                    return true;
+                }
+                return false;
+            };
+            double c = cell;
+            DMesh3 res = wc.ContourRefined(ref c, 2, 1);
+            Assert.True(fired, "one-shot cancel must have fired");
+            Assert.Null(res);
+            Assert.Equal(2, octrees.Count);
+        }
+
+        // Finding 4B: mid-run CancelF inside FineNodeValueF must keep incValid false so the next call does a full search
+        [Fact]
+        public void IncrementalFindCrossings_MidRunCancel_DoesNotReusePartialState()
+        {
+            double cell = 0.25;
+            var (candidates, bounds, f) = SubCellBumpsScene(cell, seed: 14);
+            var region = new HashSet<Vector3i>(candidates.Where(LocalRefinementTests.RandomRegion(14, 0.35)));
+            var fine = FineCandidatesFor(bounds, cell, 2, region, f);
+            bool cancelled = false;
+            int fineCalls = 0;
+            Func<Vector3i, double> coarseVal = v => f(bounds.Min + cell * new Vector3d(v.x, v.y, v.z));
+            Func<Vector3i, double> fineVal = v => {
+                if (System.Threading.Interlocked.Increment(ref fineCalls) == 5)
+                    cancelled = true;
+                return f(bounds.Min + (cell / 2) * new Vector3d(v.x, v.y, v.z));
+            };
+
+            var dc = new DualContouring() {
+                Implicit = new LambdaImplicit() { F = f }, IsoValue = 0, InsideIsLess = true, CellSize = cell, Bounds = bounds,
+                CandidateCells = candidates, NodeValueF = coarseVal, ParallelCompute = false, CancelF = () => cancelled
+            };
+            dc.SetRefinement(2, region, fine, fineVal);
+            dc.FindCrossings();
+            Assert.True(cancelled, "cancel must have triggered mid-run");
+
+            // Reset cancel and run again with the same region: must NOT treat cancelled run as valid incremental state
+            cancelled = false;
+            fineCalls = 1000;
+            dc.SetRefinement(2, region, fine, fineVal);
+            dc.FindCrossings();
+            Assert.False(dc.LastFindCrossingsIncremental);
+            dc.Generate();
+
+            var fresh = new DualContouring() {
+                Implicit = new LambdaImplicit() { F = f }, IsoValue = 0, InsideIsLess = true, CellSize = cell, Bounds = bounds,
+                CandidateCells = candidates, NodeValueF = coarseVal, ParallelCompute = false
+            };
+            fresh.SetRefinement(2, region, fine, v => f(bounds.Min + (cell / 2) * new Vector3d(v.x, v.y, v.z)));
+            fresh.Generate();
+            Assert.Equal(MeshHash(fresh.Mesh), MeshHash(dc.Mesh));
+        }
+
+        // Helper: two tetrahedra sharing a single bowtie vertex at `corner`. Before cleanup SelfIntersections == 0
+        // (shared vertex id); DisconnectAllBowties splits the vertex into two distinct ids at the same point,
+        // introducing modified-vs-modified intersecting triangle pairs (all 6 triangles at the bowtie are in ModifiedTriangles).
+        static void AppendBowtieTetraPair(DMesh3 mesh, Vector3d corner, double s)
+        {
+            int c = mesh.AppendVertex(corner);
+            int a1 = mesh.AppendVertex(corner + s * new Vector3d(1, 0, 0));
+            int a2 = mesh.AppendVertex(corner + s * new Vector3d(0, 1, 0));
+            int a3 = mesh.AppendVertex(corner + s * new Vector3d(0, 0, 1));
+            mesh.AppendTriangle(c, a2, a1);
+            mesh.AppendTriangle(c, a3, a2);
+            mesh.AppendTriangle(c, a1, a3);
+            mesh.AppendTriangle(a1, a2, a3);
+
+            int b1 = mesh.AppendVertex(corner + s * new Vector3d(-1, 0, 0));
+            int b2 = mesh.AppendVertex(corner + s * new Vector3d(0, -1, 0));
+            int b3 = mesh.AppendVertex(corner + s * new Vector3d(0, 0, -1));
+            mesh.AppendTriangle(c, b1, b2);
+            mesh.AppendTriangle(c, b2, b3);
+            mesh.AppendTriangle(c, b3, b1);
+            mesh.AppendTriangle(b1, b3, b2);
+        }
+
+        // Finding 3: nonempty modified-vs-modified intersection hits on both <= 32 (linear) and > 32 (AABB-tree) paths,
+        // covering both after <= before (stopAt hit, Pass 2 skipped) and after > before (Pass 2 runs, kills deduplication mutant)
+        [Theory]
+        [InlineData(false, false)] // <= 32 modified, after == before (stopAt hit, Pass 2 skipped)
+        [InlineData(false, true)]  // <= 32 modified, after > before (Pass 2 runs; double-counting before would wrongly skip Pass 2)
+        [InlineData(true, false)]  // > 32 modified (tree path), after == before (stopAt hit)
+        [InlineData(true, true)]   // > 32 modified (tree path), after > before (Pass 2 runs, kills tree deduplication mutant)
+        public void PostProcess_CleanupIntroducesModifiedVsModifiedSI_MatchesFull(bool manyModified, bool addSphereReductionSI)
+        {
+            DMesh3 mesh = addSphereReductionSI ? ReduceSelfIntersectingMesh() : new DMesh3();
+            // Place bowtie pair well clear of the concentric spheres so only the bowtie creates pre-reduce SIs (9 pairs: 3x3)
+            AppendBowtieTetraPair(mesh, new Vector3d(5, 0, 0), 0.3);
+            if (manyModified) {
+                // Add extra bowtie pairs or degenerate needles so ModifiedTriangles.Count > 32 (exercises AABB-tree branch)
+                for (int k = 1; k <= 5; ++k)
+                    AppendBowtieTetraPair(mesh, new Vector3d(5 + 2 * k, 0, 0), 0.3);
+            }
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(mesh));
+            var probe = new MeshPostRepairCleanup(new DMesh3(mesh)) { ModifiedTriangles = new HashSet<int>() };
+            probe.Apply();
+            int beforeSI = MeshRepairMetrics.SelfIntersections(probe.Mesh);
+            Assert.True(beforeSI > 0, "bowtie disconnection must introduce modified-vs-modified SIs");
+            if (manyModified)
+                Assert.True(probe.ModifiedTriangles.Count > 32, $"expected > 32 modified, got {probe.ModifiedTriangles.Count}");
+            else
+                Assert.InRange(probe.ModifiedTriangles.Count, 1, 32);
+
+            double cellSize = 0.5;
+            double reduceTol = 0.6;
+            DMesh3 rFull = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
+            int modeFull = WindingContouring.LastPostProcessContourSICheck;
+            DMesh3 rFast = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
+            int modeFast = WindingContouring.LastPostProcessContourSICheck;
+
+            Assert.Equal(3, modeFull);
+            Assert.Equal(2, modeFast);
+            Assert.Equal(MeshHash(rFull), MeshHash(rFast));
+            Assert.Equal("", Invariance.Difference(rFull, rFast));
+        }
+
+        // Suggestion 6: stable_edge_key includes `wall` so an imposed edge flipping from outside-outside to inside-inside
+        // across grow rounds does not reuse a cached HiddenWallF hit as a HiddenGapF hit
+        [Fact]
+        public void IncrementalFindCrossings_ImposedEdgeSignFlip_DoesNotCollideGapAndWallCache()
+        {
+            var bounds = new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(10, 10, 10));
+            var candidates = new List<Vector3i>();
+            // Coarse nodes all outside (+1). Fine node (4,4,4) is coarse (2,2,2)=+1; fine node (4,4,5) is interior of coarse edge
+            // ((2,2,2), axis=2). Wait: make coarse nodes (2,2,2) and (2,2,3) BOTH outside (+1), and fine interior (4,4,5) = -1:
+            // on round 0 with only (2,2,2) refined, edge ((2,2,2), axis=2) is an interface edge -> imposed to +1 (+1 -> +1, wall check runs).
+            // Actually to flip an edge from both-outside to both-inside, use F=4 so two interior fine nodes (8,8,9) and (8,8,10) are BOTH
+            // imposed to +1 on round 0 (outside-outside -> HiddenWallF runs), then un-imposed to -1 on round 1 when all 4 blocks around the
+            // edge are refined (inside-inside -> HiddenGapF runs)!
+            Func<Vector3i, double> coarseVal = _ => 1.0;
+            Func<Vector3i, double> fineVal = n => (n.x == 8 && n.y == 8 && (n.z == 9 || n.z == 10)) ? -1.0 : 1.0;
+            var fineCands = new List<Vector3i> { new Vector3i(8, 8, 9) };
+            // Wall callback always returns true, Gap callback always returns false: if cache collides, round 1 wrongly reports HiddenGapEdges > 0
+            Func<Vector3d, Vector3d, bool> gapF = (_, __) => false;
+            Func<Vector3d, Vector3d, bool> wallF = (_, __) => true;
+
+            var dcInc = new DualContouring() {
+                IsoValue = 0, InsideIsLess = true, CellSize = 1.0, Bounds = bounds,
+                CandidateCells = candidates, NodeValueF = coarseVal, HiddenGapF = gapF, HiddenWallF = wallF
+            };
+            dcInc.SetRefinement(4, new[] { new Vector3i(2, 2, 2) }, fineCands, fineVal);
+            dcInc.FindCrossings();
+            Assert.True(dcInc.HiddenWallEdges > 0);
+            Assert.Equal(0, dcInc.HiddenGapEdges);
+
+            // Refine all 4 blocks around edge (2,2,2), axis=2 so fine nodes (8,8,9) and (8,8,10) take their real inside (-1) values
+            var allFour = new[] { new Vector3i(2, 2, 2), new Vector3i(1, 2, 2), new Vector3i(2, 1, 2), new Vector3i(1, 1, 2) };
+            dcInc.SetRefinement(4, allFour, fineCands, fineVal);
+            dcInc.FindCrossings();
+            Assert.True(dcInc.LastFindCrossingsIncremental);
+            Assert.Equal(0, dcInc.HiddenGapEdges);
+
+            var dcFresh = new DualContouring() {
+                IsoValue = 0, InsideIsLess = true, CellSize = 1.0, Bounds = bounds,
+                CandidateCells = candidates, NodeValueF = coarseVal, HiddenGapF = gapF, HiddenWallF = wallF
+            };
+            dcFresh.SetRefinement(4, allFour, fineCands, fineVal);
+            dcFresh.FindCrossings();
+            Assert.Equal(dcFresh.HiddenGapEdges, dcInc.HiddenGapEdges);
+            Assert.Equal(dcFresh.HiddenWallEdges, dcInc.HiddenWallEdges);
+        }
+
+        // Suggestion 6: MeshWindingNumberBoolean passes wc.SelfIntersectionFree into PostProcess
+        [Fact]
+        public void WindingBoolean_Union_WithPostProcessCertifiedContour_Clean()
+        {
+            DMesh3 a = Box(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1));
+            DMesh3 b = Box(new Vector3d(0, 0, 0), new Vector3d(2, 2, 2));
+            var op = new MeshWindingNumberBoolean(a, b, MeshWindingNumberBoolean.Operations.Union) {
+                CellSize = 0.25, ReduceTolerance = 0.05
+            };
+            Assert.True(op.Compute());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
         }
     }
 }

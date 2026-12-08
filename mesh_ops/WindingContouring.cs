@@ -384,7 +384,7 @@ namespace gs
             var timer = System.Diagnostics.Stopwatch.StartNew();
             octree.Build();
             add_phase("octree", timer.ElapsedMilliseconds);
-            return CancelF() ? null : octree;
+            return (octree.Cancelled || CancelF()) ? null : octree;
         }
 
         // the distance of two points without squaring the components (which is zero below 1e-162 and infinity above 1e154)
@@ -890,11 +890,13 @@ namespace gs
                 GapEdgesPerLevel.Add(coarseGapEdges);
                 FixableEdges = coarseFixableEdges;
                 MinFixableFound = coarseMinFixableFound;
+                bool jumped = false;
                 if (FixableEdges >= Math.Max(1, minEdges) && used < maxLevels) {
                     int need = MathUtil.CeilLog2Saturating(2 * cellSize / MinFixableFound);
                     int k = Math.Max(1, Math.Min(need, maxLevels - used));
                     double next = cellSize / Math.Pow(2, k);
                     if (WindingNumberOctree.RequiredDepth(WindingNumberOctree.Bounds(Meshes), next) <= WindingNumberOctree.MaxSupportedDepth) {
+                        jumped = true;
                         cellSize = next;
                         used += k;
                         contour = contour_adaptive(cellSize, !SkipFinalGapCheck || used < maxLevels);
@@ -903,7 +905,7 @@ namespace gs
                         GapEdgesPerLevel.Add(HiddenGapEdges + HiddenWallEdges);
                     }
                 }
-                if (contour == null && !CancelF()) {
+                if (!jumped && !CancelF()) {
                     contour = contour_adaptive(cellSize, !SkipFinalGapCheck || used < maxLevels);
                     evaluations += WindingEvaluations;
                     nodes += WindingNodes;
@@ -1353,7 +1355,13 @@ namespace gs
         /// (no degenerate triangles). Returns a compacted copy.
         /// </summary>
         public static DMesh3 PostProcess(DMesh3 mesh, bool cleanup, double reduceTolerance, double cellSize,
-            Func<bool> cancelF, Action<string> endPhase, bool contourSelfIntersectionFree = false)
+            Func<bool> cancelF, Action<string> endPhase)
+        {
+            return PostProcess(mesh, cleanup, reduceTolerance, cellSize, cancelF, endPhase, false);
+        }
+
+        internal static DMesh3 PostProcess(DMesh3 mesh, bool cleanup, double reduceTolerance, double cellSize,
+            Func<bool> cancelF, Action<string> endPhase, bool contourSelfIntersectionFree)
         {
             LastPostProcessContourSICheck = 0;
             HashSet<int> cleanupModified = null;
