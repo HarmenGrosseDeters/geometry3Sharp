@@ -66,9 +66,12 @@ namespace geometry3Sharp.Tests
             return Boolean(a, b, Ops.Union, lists, check, maxPairTests);
         }
 
+        // (the old partners first, which needs the lists, is off in both runs: these tests compare the lists with the old loop, effort
+        // included; the old partners first has its own tests, MeshRoundingRepairTieExitTests)
         static Run Boolean(DMesh3 a, DMesh3 b, Ops operation, bool lists, bool check = false, long maxPairTests = 5000000)
         {
             MeshRoundingRepair.NoPartnerListsOnThisThread = lists == false;
+            MeshRoundingRepair.NoOldPartnersFirstOnThisThread = true;
             MeshRoundingRepair.CheckOnThisThread = check;
             try {
                 var op = new ExactMeshBoolean(a, b, operation) { RoundingMaxPairTests = maxPairTests };
@@ -87,6 +90,7 @@ namespace geometry3Sharp.Tests
                 return r;
             } finally {
                 MeshRoundingRepair.NoPartnerListsOnThisThread = false;
+                MeshRoundingRepair.NoOldPartnersFirstOnThisThread = false;
                 MeshRoundingRepair.CheckOnThisThread = false;
             }
         }

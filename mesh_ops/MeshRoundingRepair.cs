@@ -1020,6 +1020,8 @@ namespace g3
             useStarFilter = NoStarFilterOnThisThread == false;
             StarSkippedPairs = 0;
             useAddedStar = NoAddedStarOnThisThread == false;
+            useOldPartnersFirst = NoOldPartnersFirstOnThisThread == false;
+            useTieExit = NoTieExitOnThisThread == false;
             StarSkippedAddedPairs = 0;
             useHubBatch = NoHubBatchOnThisThread == false;
             HubBatchEvaluations = HubBatchQueries = HubBatchSkippedStar = HubBatchTwoHubQueries = 0;
@@ -2356,6 +2358,7 @@ namespace g3
         {
             ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
             CountRejections = CountRejectionTests = CountRejectionFewestTests = 0;
+            WitnessTests = WitnessHits = WitnessExits = TieExits = 0;
             Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
             enumeratedNeighbours = 0;
         }
@@ -2688,9 +2691,111 @@ namespace g3
         internal readonly long[] CountRejectionRatios = new long[6];
         long newSideStart;
 
-        // the exit of improves on the count (newI > oldI): its counters, then false
-        bool count_exit(int oldI)
+        // The tie exit with the old partners first (H1 + 4a of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md; owner 2026-12-08; #1047,
+        // 42327). improves accepts an edit only if it removes a defect: where it removes no degenerate triangle (newB == oldB), removes no
+        // contact and is not a neutral contraction, only newI < oldI is accepted, so a tie (newI == oldI) is rejected like newI > oldI and
+        // the new side's count can stop at oldI - 1 instead of oldI (the tie exit). Before the added triangles are tested against their box
+        // neighbours, they are tested against the old intersecting partners of the removed triangles (the partner lists): an edit moves a
+        // few vertices by at most the bound, so these are its likely intersections, and an edit that keeps them reaches the exit after
+        // about oldI tests instead of after the neighbours tested before them. The pass tests only pairs the loop after it would test (the
+        // same box overlap as near, the same star filter, no degenerate triangle; check mode asserts the first), in ascending id, and the
+        // loop skips the pairs it tested. The decision of every evaluation is the same (it depends on the final counts only, not on the
+        // order or the point of the exit), and an accepted edit makes the same tests once each and records the same pairs: the result and
+        // the evaluations are the same unless the run stops on the pair-test budget. The budget counts fewer tests, so a run that stops
+        // makes more evaluations and stops later (the class of O3c, #2394). That it stops no earlier and leaves no more defects is
+        // measured, not proved: the pass can test a pair the old order would not have reached before its exit
+        // (docs/design/SAFE_ROUNDING.md, "The tie exit with the old partners first")
+        [ThreadStatic] internal static bool NoOldPartnersFirstOnThisThread;
+        [ThreadStatic] internal static bool NoTieExitOnThisThread;
+        // for tests: the evaluations that may accept a tie with oldI > 0 and newB == oldB, [0] neutral contractions, [1] edits that remove a
+        // contact (counted where the array is set; the inputs that reach them are few)
+        [ThreadStatic] internal static long[] TieKindsOnThisThread;
+        bool useOldPartnersFirst = true, useTieExit = true;
+        // (diagnostics) the pass's exact tests, its intersecting pairs, the evaluations it rejected, and the evaluations rejected at the
+        // tie exit (newI reached oldI where a tie cannot be accepted)
+        internal long WitnessTests, WitnessHits, WitnessExits, TieExits;
+        readonly List<int> witnesses = new List<int>();
+        readonly HashSet<int> witnessSet = new HashSet<int>();
+        readonly List<int> witnessNear = new List<int>();
+        readonly HashSet<long> witnessTested = new HashSet<long>(g3.EdgeKeyComparer.Instance);
+
+        static long witness_key(int i, int x) => ((long)i << 32) | (uint)x;
+
+        // whether improves rejects a tie (newI == oldI) of an edit: only with as many degenerate triangles as before (newB == oldB; one
+        // fewer is better, see the end of improves_core), when it removes no contact and is not a neutral contraction (those accept
+        // newI + newB <= oldI + oldB)
+        internal static bool TieCannotBeAccepted(int newB, int oldB, bool removesContact, bool neutral)
         {
+            return newB == oldB && removesContact == false && neutral == false;
+        }
+
+        // the decision of improves on the counts (newB > oldB was rejected before): fewer is better; an edit that removes a contact, or a
+        // neutral contraction, may keep the counts
+        internal static bool Accepts(int newI, int newB, int oldI, int oldB, bool removesContact, bool neutral)
+        {
+            return newI + newB < oldI + oldB || ((removesContact || neutral) && newI + newB <= oldI + oldB);
+        }
+
+        // the pass: false as soon as newI passes limit (oldI, or oldI - 1 at the tie exit; the caller exits on the count)
+        bool witness_pass(Triangle3d[] tris, bool[] degen, HashSet<int> removedSet, ref int newI, int limit)
+        {
+            witnesses.Clear();
+            witnessSet.Clear();
+            foreach (int r in removed) {
+                List<int> list;
+                if (partners.TryGetValue(r, out list))
+                    foreach (int x in list)
+                        if (removedSet.Contains(x) == false && Mesh.IsTriangle(x) && witnessSet.Add(x))
+                            witnesses.Add(x);
+            }
+            if (witnesses.Count == 0)
+                return true;
+            witnesses.Sort();
+            for (int i = 0; i < added.Count; ++i) {
+                if (degen[i])
+                    continue;
+                Index3i t = added[i];
+                AxisAlignedBox3d bt = box(t);
+                tHub = -1;
+                foreach (int x in witnesses) {
+                    Index3i u = Mesh.GetTriangle(x);
+                    // (the pairs the loop after the pass tests: x is a box neighbour of t (near: the closed boxes overlap), the star
+                    // filter does not take it, and it is not degenerate)
+                    if (closed_overlap(box(u), bt) == false)
+                        continue;
+                    if (useStarFilter && star_apart(t, ref tris[i], x, u))
+                        continue;
+                    Triangle3d U = triangle(u);
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    if (check) {
+                        // (the box of the added triangle taken anew, not the pass's own)
+                        witnessNear.Clear();
+                        near(box(added[i]), witnessNear);
+                        if (witnessNear.Contains(x) == false)
+                            throw new InvalidOperationException($"MeshRoundingRepair: the old partner {x} of the pass is no box neighbour of the added triangle {i}");
+                    }
+                    ExactPairTests++;
+                    WitnessTests++;
+                    witnessTested.Add(witness_key(i, x));
+                    if (intersects(t, ref tris[i], u, ref U)) {
+                        WitnessHits++;
+                        if (++newI > limit) {
+                            WitnessExits++;
+                            return false;
+                        }
+                        if (usePartners) recordPairs.Add(new Index2i(i, x));
+                    }
+                }
+            }
+            return true;
+        }
+
+        // the exit of improves on the count (newI > oldI, or newI == oldI at the tie exit): its counters, then false
+        bool count_exit(int oldI, int newI, bool tieExit)
+        {
+            if (tieExit && newI == oldI)
+                TieExits++;
             long made = ExactPairTests - newSideStart;
             CountRejections++;
             CountRejectionTests += made;
@@ -3271,6 +3376,21 @@ namespace g3
             batchHub = useHubBatch && useStarFilter && useCanonicalOrder ? batch_hub(tris, degen) : -1;
             newSideStart = ExactPairTests;
             batchBuilt = false;
+            witnessTested.Clear();
+            // (the tie exit: where a tie cannot be accepted, the count stops at oldI - 1)
+            bool tieExit = useTieExit && TieCannotBeAccepted(newB, oldB, removesContact, neutral);
+            int limit = tieExit ? oldI - 1 : oldI;
+            // (CheckOnThisThread: the exit fires exactly where the decision on a tie, newI == oldI, is a rejection)
+            if (check && useTieExit && tieExit != (Accepts(oldI, newB, oldI, oldB, removesContact, neutral) == false))
+                throw new InvalidOperationException("MeshRoundingRepair check: the tie exit (" + tieExit + ") disagrees with the decision on a tie, newB "
+                    + newB + ", oldB " + oldB + ", removesContact " + removesContact + ", neutral " + neutral);
+            if (TieKindsOnThisThread != null && oldI > 0 && newB == oldB) {
+                if (neutral) TieKindsOnThisThread[0]++;
+                if (removesContact) TieKindsOnThisThread[1]++;
+            }
+            if (useOldPartnersFirst && usePartners && partnersAt == meshEdits && oldI > 0
+                && witness_pass(tris, degen, removedSet, ref newI, limit) == false)
+                return count_exit(oldI, newI, tieExit);
             for (int i = 0; i < added.Count; ++i) {
                 if (degen[i])
                     continue;
@@ -3300,6 +3420,9 @@ namespace g3
                 foreach (int x in scratch) {
                     if (removedSet.Contains(x))
                         continue;
+                    // (tested by the pass of the old partners: counted there, once)
+                    if (witnessTested.Count > 0 && witnessTested.Contains(witness_key(i, x)))
+                        continue;
                     Index3i u = Mesh.GetTriangle(x);
                     // (a wedge of a hub's star that t shares only the hub with, apart from t in azimuth: not intersecting, the
                     // answer of the test below, degenerate or not; with CheckOnThisThread the test confirms it)
@@ -3323,7 +3446,7 @@ namespace g3
                     ExactPairTests++;
                     testLog?.Add(new Index2i((int)hubQueries, x));
                     if (intersects(t, ref tris[i], u, ref U)) {
-                        if (++newI > oldI) return count_exit(oldI);
+                        if (++newI > limit) return count_exit(oldI, newI, tieExit);
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
                     }
                 }
@@ -3335,18 +3458,18 @@ namespace g3
                         ExactPairTests++;
                         testLog?.Add(new Index2i((int)hubQueries, x));
                         if (intersects(t, ref tris[i], u, ref U)) {
-                            if (++newI > oldI) return count_exit(oldI);
+                            if (++newI > limit) return count_exit(oldI, newI, tieExit);
                             if (usePartners) recordPairs.Add(new Index2i(i, x));
                         }
                     }
                 }
-                if (added_pairs(i, tris, degen, ref newI, oldI) == false)
-                    return count_exit(oldI);
+                if (added_pairs(i, tris, degen, ref newI, limit) == false)
+                    return count_exit(oldI, newI, tieExit);
             }
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
             lastAcceptWasNeutral = better == false && neutral && removesContact == false && newI + newB <= oldI + oldB;
-            return better || ((removesContact || neutral) && newI + newB <= oldI + oldB);
+            return Accepts(newI, newB, oldI, oldB, removesContact, neutral);
         }
 
         // how far the corners of triangle t that are u (to pu) or w (to pw) move: a joint move turns a triangle over only as far as its own
