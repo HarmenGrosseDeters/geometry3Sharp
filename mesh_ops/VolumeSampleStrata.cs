@@ -55,12 +55,15 @@ namespace gs
         /// (cx cy cz is 2^-2700) and rounds differently from one scale to the next, so the estimates use the counts, which a 2^k scaled scene has the same
         /// </summary>
         readonly double coreWeight, restWeight;
+        /// <summary> true when the core covers a certified empty-rest box cover so restWeight is provably 0 (not statistical) </summary>
+        internal readonly bool EmptyRestCertified;
         /// <summary> strata built on this thread (Build runs on the caller's thread, in the Lazy of SampleRegion): for tests of the sharing in has_solid </summary>
         [ThreadStatic] internal static int BuildsOnThisThread;
 
-        SampleStrata(AxisAlignedBox3d box, List<AxisAlignedBox3d> parts)
+        SampleStrata(AxisAlignedBox3d box, List<AxisAlignedBox3d> parts, bool emptyRestCertified = false)
         {
             this.box = box;
+            EmptyRestCertified = emptyRestCertified;
             // the cell: the median of the parts' largest extents (a part meets a few cells), rounded up to a power of two (exact under 2^k
             // scales), doubled until the grid has at most MaxCells cells
             var sizes = new List<double>();
@@ -80,10 +83,22 @@ namespace gs
             HashSet<long> sparse = null;
             while ((double)nx * ny * nz > MaxCells) {
                 double ranges = 0;
-                foreach (var b in parts)
-                    ranges += (double)(index(b.Max.x, box.Min.x, box.Width / nx, nx) - index(b.Min.x, box.Min.x, box.Width / nx, nx) + 1)
-                        * (index(b.Max.y, box.Min.y, box.Height / ny, ny) - index(b.Min.y, box.Min.y, box.Height / ny, ny) + 1)
-                        * (index(b.Max.z, box.Min.z, box.Depth / nz, nz) - index(b.Min.z, box.Min.z, box.Depth / nz, nz) + 1);
+                double dx = box.Width / nx, dy = box.Height / ny, dz = box.Depth / nz;
+                foreach (var b in parts) {
+                    int x0, x1, y0, y1, z0, z1;
+                    if (emptyRestCertified) {
+                        certified_axis_range(b.Min.x, b.Max.x, box.Min.x, dx, nx, out x0, out x1);
+                        certified_axis_range(b.Min.y, b.Max.y, box.Min.y, dy, ny, out y0, out y1);
+                        certified_axis_range(b.Min.z, b.Max.z, box.Min.z, dz, nz, out z0, out z1);
+                    } else {
+                        x0 = index(b.Min.x, box.Min.x, dx, nx); x1 = index(b.Max.x, box.Min.x, dx, nx);
+                        y0 = index(b.Min.y, box.Min.y, dy, ny); y1 = index(b.Max.y, box.Min.y, dy, ny);
+                        z0 = index(b.Min.z, box.Min.z, dz, nz); z1 = index(b.Max.z, box.Min.z, dz, nz);
+                    }
+                    ranges += (double)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+                    if (ranges > MaxCells)
+                        break;
+                }
                 if (ranges <= MaxCells) {
                     sparse = sparse_core(parts, nx, ny, nz);
                     if (2.0 * sparse.Count <= (double)nx * ny * nz)
@@ -102,18 +117,25 @@ namespace gs
                 restCells = null;
                 double cellVol = cx * cy * cz;
                 CoreVolume = coreCells.Length * cellVol;
-                RestVolume = Math.Max(0, ((double)nx * ny * nz - coreCells.Length) * cellVol);
+                RestVolume = emptyRestCertified ? 0 : Math.Max(0, ((double)nx * ny * nz - coreCells.Length) * cellVol);
                 coreWeight = coreCells.Length;
-                restWeight = Math.Max(0, (double)nx * ny * nz - coreCells.Length);
+                restWeight = emptyRestCertified ? 0 : Math.Max(0, (double)nx * ny * nz - coreCells.Length);
                 return;
             }
             // the cells each part meets: +1 / -1 at the corners of its cell range (a 3D difference array), then the prefix sums
             int sx = nx + 1, sy = ny + 1, sz = nz + 1;
             var diff = new int[(long)sx * sy * sz];
             foreach (var b in parts) {
-                int x0 = index(b.Min.x, box.Min.x, cx, nx), x1 = index(b.Max.x, box.Min.x, cx, nx) + 1;
-                int y0 = index(b.Min.y, box.Min.y, cy, ny), y1 = index(b.Max.y, box.Min.y, cy, ny) + 1;
-                int z0 = index(b.Min.z, box.Min.z, cz, nz), z1 = index(b.Max.z, box.Min.z, cz, nz) + 1;
+                int x0, x1, y0, y1, z0, z1;
+                if (emptyRestCertified) {
+                    certified_axis_range(b.Min.x, b.Max.x, box.Min.x, cx, nx, out x0, out x1); ++x1;
+                    certified_axis_range(b.Min.y, b.Max.y, box.Min.y, cy, ny, out y0, out y1); ++y1;
+                    certified_axis_range(b.Min.z, b.Max.z, box.Min.z, cz, nz, out z0, out z1); ++z1;
+                } else {
+                    x0 = index(b.Min.x, box.Min.x, cx, nx); x1 = index(b.Max.x, box.Min.x, cx, nx) + 1;
+                    y0 = index(b.Min.y, box.Min.y, cy, ny); y1 = index(b.Max.y, box.Min.y, cy, ny) + 1;
+                    z0 = index(b.Min.z, box.Min.z, cz, nz); z1 = index(b.Max.z, box.Min.z, cz, nz) + 1;
+                }
                 for (int c = 0; c < 8; ++c) {
                     int x = (c & 1) == 0 ? x0 : x1, y = (c & 2) == 0 ? y0 : y1, z = (c & 4) == 0 ? z0 : z1;
                     int sign = (((c & 1) ^ ((c >> 1) & 1) ^ ((c >> 2) & 1)) == 0) ? 1 : -1;
@@ -150,9 +172,9 @@ namespace gs
             restCells = rest.ToArray();
             double cellVolume = cx * cy * cz;
             CoreVolume = coreCells.Length * cellVolume;
-            RestVolume = Math.Max(0, (double)(core.Length - coreCells.Length) * cellVolume);
+            RestVolume = emptyRestCertified ? 0 : Math.Max(0, (double)(core.Length - coreCells.Length) * cellVolume);
             coreWeight = coreCells.Length;
-            restWeight = Math.Max(0, (double)(core.Length - coreCells.Length));
+            restWeight = emptyRestCertified ? 0 : Math.Max(0, (double)(core.Length - coreCells.Length));
         }
 
         // the cells the parts meet, as keys (the ranges are those of index() on the grid nx x ny x nz)
@@ -161,15 +183,65 @@ namespace gs
             double sx = box.Width / gx, sy = box.Height / gy, sz = box.Depth / gz;
             var set = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (var b in parts) {
-                int x0 = index(b.Min.x, box.Min.x, sx, gx), x1 = index(b.Max.x, box.Min.x, sx, gx);
-                int y0 = index(b.Min.y, box.Min.y, sy, gy), y1 = index(b.Max.y, box.Min.y, sy, gy);
-                int z0 = index(b.Min.z, box.Min.z, sz, gz), z1 = index(b.Max.z, box.Min.z, sz, gz);
+                int x0, x1, y0, y1, z0, z1;
+                if (EmptyRestCertified) {
+                    certified_axis_range(b.Min.x, b.Max.x, box.Min.x, sx, gx, out x0, out x1);
+                    certified_axis_range(b.Min.y, b.Max.y, box.Min.y, sy, gy, out y0, out y1);
+                    certified_axis_range(b.Min.z, b.Max.z, box.Min.z, sz, gz, out z0, out z1);
+                } else {
+                    x0 = index(b.Min.x, box.Min.x, sx, gx); x1 = index(b.Max.x, box.Min.x, sx, gx);
+                    y0 = index(b.Min.y, box.Min.y, sy, gy); y1 = index(b.Max.y, box.Min.y, sy, gy);
+                    z0 = index(b.Min.z, box.Min.z, sz, gz); z1 = index(b.Max.z, box.Min.z, sz, gz);
+                }
                 for (int z = z0; z <= z1; ++z)
                     for (int y = y0; y <= y1; ++y)
                         for (int x = x0; x <= x1; ++x)
                             set.Add(key(x, y, z));
             }
             return set;
+        }
+
+        // Outward-safe inclusive cell range [i0, i1] so no grid cell outside [i0, i1] can contain any point of [lo, hi]
+        // under binary64 rounding of box.Min + (i + u) * cell (u in [0, 1)). Uses O(1) fast path + O(log n) binary search
+        // so large-offset / UTM inputs where ulp(min) >> cell never scan O(n) cells linearly.
+        static void certified_axis_range(double lo, double hi, double min, double cell, int n, out int i0, out int i1)
+        {
+            i0 = index(lo, min, cell, n);
+            if (i0 > 0 && ExactInterval.Up(min + ExactInterval.Up(i0 * cell)) >= lo) {
+                if (i0 == 1 || ExactInterval.Up(min + ExactInterval.Up((i0 - 1) * cell)) < lo) {
+                    --i0;
+                } else if (ExactInterval.Up(min + ExactInterval.Up(0.0)) >= lo) {
+                    i0 = 0;
+                } else {
+                    int a = 0, b = i0 - 1;
+                    while (a < b) {
+                        int mid = a + ((b - a + 1) >> 1);
+                        if (ExactInterval.Up(min + ExactInterval.Up(mid * cell)) < lo)
+                            a = mid;
+                        else
+                            b = mid - 1;
+                    }
+                    i0 = a;
+                }
+            }
+            i1 = index(hi, min, cell, n);
+            if (i1 < n - 1 && ExactInterval.Down(min + ExactInterval.Down((i1 + 1) * cell)) <= hi) {
+                if (i1 == n - 2 || ExactInterval.Down(min + ExactInterval.Down((i1 + 2) * cell)) > hi) {
+                    ++i1;
+                } else if (ExactInterval.Down(min + ExactInterval.Down((double)n * cell)) <= hi) {
+                    i1 = n - 1;
+                } else {
+                    int a = i1 + 1, b = n - 1;
+                    while (a < b) {
+                        int mid = a + ((b - a) >> 1);
+                        if (ExactInterval.Down(min + ExactInterval.Down((mid + 1) * cell)) > hi)
+                            b = mid;
+                        else
+                            a = mid + 1;
+                    }
+                    i1 = a;
+                }
+            }
         }
 
         static long key(int x, int y, int z) { return ((long)z << 42) | ((long)y << 21) | (long)x; }
@@ -208,6 +280,31 @@ namespace gs
                 return null;
             BuildsOnThisThread++;
             return new SampleStrata(box, parts);
+        }
+
+        /// <summary>
+        /// Strata whose core covers a solid-angle-certified box cover (<see cref="VolumeEmptyRestCertificate"/>):
+        /// every point of both solids in <paramref name="box"/> is proven to lie inside the core, so the rest
+        /// stratum has exact zero weight (<c>restWeight = 0</c>) and receives no samples (#2142 lever 2a).
+        /// </summary>
+        internal static SampleStrata BuildCertified(AxisAlignedBox3d box, List<AxisAlignedBox3d> certifiedBoxes)
+        {
+            if (certifiedBoxes == null || certifiedBoxes.Count == 0 || !VolumeEmptyRestCertificate.IsFinitePositiveBox(box))
+                return null;
+            var parts = new List<AxisAlignedBox3d>(certifiedBoxes.Count);
+            for (int i = 0; i < certifiedBoxes.Count; ++i) {
+                AxisAlignedBox3d b = certifiedBoxes[i];
+                if (!VolumeEmptyRestCertificate.IsFiniteBox(b))
+                    return null;
+                b = new AxisAlignedBox3d(Math.Max(b.Min.x, box.Min.x), Math.Max(b.Min.y, box.Min.y), Math.Max(b.Min.z, box.Min.z),
+                    Math.Min(b.Max.x, box.Max.x), Math.Min(b.Max.y, box.Max.y), Math.Min(b.Max.z, box.Max.z));
+                if (b.Max.x - b.Min.x >= 0 && b.Max.y - b.Min.y >= 0 && b.Max.z - b.Min.z >= 0)
+                    parts.Add(b);
+            }
+            if (parts.Count == 0)
+                return null;
+            BuildsOnThisThread++;
+            return new SampleStrata(box, parts, emptyRestCertified: true);
         }
 
         static void add_components(DMesh3 mesh, AxisAlignedBox3d clip, List<AxisAlignedBox3d> parts)
@@ -392,7 +489,7 @@ namespace gs
             var c1 = new Counts(); var c2 = new Counts();
             int done = 0, round = Math.Max(1, samples / 32);
             double maxShare = 1 - minIoU, pLow = 0, pHigh = 1;
-            double zEach = MeshRepairMetrics.BonferroniZ(z, 4);
+            double zEach = restWeight > 0 ? MeshRepairMetrics.BonferroniZ(z, 4) : z;
             while (done < samples) {
                 int count = Math.Min(samples, done + round) - done;
                 split(count, out int n1, out int n2);
@@ -400,8 +497,14 @@ namespace gs
                 done += count;
                 round = done;
                 bool decidable = c1.Input + c2.Input > 0;
-                if (decidable)
-                    interval(c1, c2, zEach, out pLow, out pHigh);
+                if (decidable) {
+                    if (restWeight > 0)
+                        interval(c1, c2, zEach, out pLow, out pHigh);
+                    else if (c1.Union > 0) {
+                        MeshRepairMetrics.wilson(c1.OnlyOne, c1.Union, z, out pLow, out pHigh);
+                        pLow = Math.Max(0, pLow); pHigh = Math.Min(1, pHigh);
+                    }
+                }
                 if (done < samples && decidable && (pHigh < maxShare || pLow > maxShare))
                     break;
             }
@@ -450,6 +553,526 @@ namespace gs
                 MeshRepairMetrics.wilson(c.OnlyOne, c.Union, z, out qLo, out qHi);
                 qLo = Math.Max(0, qLo); qHi = Math.Min(1, qHi);
             }
+        }
+    }
+
+    /// <summary>
+    /// Exact empty-rest certificate and conservative component-box cover for generalized winding solids (#2142 lever 2a;
+    /// proof note in <c>docs/design/VOLUME_EMPTY_REST_CERTIFICATE.md</c>).
+    /// <para>
+    /// Every winding-closed component (all edges interior manifold with opposite triangle traversal, <c>∂C = 0</c>) has
+    /// exact winding number <c>0</c> outside its triangle AABB (halo radius <c>0</c>). Every open component <c>i</c> of
+    /// upward-rounded area <c>A_i^hi</c> receives a conservative outward-rounded halo radius <c>R_i</c> certified by the
+    /// nearest-box solid-angle bound: for every point <c>p</c> outside all padded open boxes <c>B_j^+</c>, letting
+    /// <c>i = argmin_j d(p, box_j)</c>, triangle inequality gives <c>d(p, box_j) &gt;= max(R_j, d(box_i, box_j) / 2)</c>,
+    /// and every <c>i</c> is verified in outward-rounded floating point (<see cref="ExactInterval"/>) to satisfy
+    /// <c>sum_j A_j^hi / (4 pi_lo d_ij^2) &lt;= 0.40 &lt; 0.50</c>. Thus the rest of the scene box outside the returned
+    /// boxes contains exact zero volume of both solids.
+    /// </para>
+    /// </summary>
+    internal static class VolumeEmptyRestCertificate
+    {
+        static readonly double PiLo = ExactInterval.Down(Math.PI);
+        static readonly double FourPiLo = ExactInterval.Down(4.0 * PiLo);
+        static readonly double Sqrt2Up = ExactInterval.Up(Math.Sqrt(2.0));
+
+        /// <summary> Certified solid-angle winding cap (&lt; 0.5, leaving a 0.10 margin for FastWindingNumber approximation). </summary>
+        internal const double WindingCap = 0.4;
+        const double UniversalTargetCap = 0.399;
+        const double InitialSelfTarget = 0.35;
+        const int MaxPairwiseOpen = 256;
+        internal const int MaxCertifiedOpenComponents = 1024;
+        internal const int MaxCertifiedBoxes = 4096;
+        const int MaxPruneActiveScan = 64;
+
+        internal static bool IsFiniteBox(AxisAlignedBox3d b)
+        {
+            return b.Min.IsFinite && b.Max.IsFinite
+                && b.Min.x <= b.Max.x && b.Min.y <= b.Max.y && b.Min.z <= b.Max.z
+                && b.Width >= 0.0 && !double.IsInfinity(b.Width)
+                && b.Height >= 0.0 && !double.IsInfinity(b.Height)
+                && b.Depth >= 0.0 && !double.IsInfinity(b.Depth);
+        }
+
+        internal static bool IsFinitePositiveBox(AxisAlignedBox3d b)
+        {
+            return b.Min.IsFinite && b.Max.IsFinite
+                && b.Width > 0.0 && !double.IsInfinity(b.Width)
+                && b.Height > 0.0 && !double.IsInfinity(b.Height)
+                && b.Depth > 0.0 && !double.IsInfinity(b.Depth);
+        }
+
+        /// <summary>
+        /// Builds a certified component-box cover of <paramref name="input"/> (and optional <paramref name="result"/>) clipped
+        /// to <paramref name="clip"/>. Returns true iff every component of both meshes was certified with finite outward-rounded
+        /// bounds so that the complement in <paramref name="clip"/> contains exact zero volume of both winding solids.
+        /// Bails out early (returning false) if open components exceed <see cref="MaxCertifiedOpenComponents"/>, total boxes
+        /// exceed <see cref="MaxCertifiedBoxes"/>, or a single clipped box already reaches <paramref name="maxSingleBoxVolume"/>.
+        /// </summary>
+        internal static bool TryBuild(DMesh3 input, DMesh3 result, AxisAlignedBox3d clip, out List<AxisAlignedBox3d> boxes, out int componentCount,
+            double maxSingleBoxVolume = double.PositiveInfinity)
+        {
+            boxes = new List<AxisAlignedBox3d>();
+            componentCount = 0;
+            if (input == null || !IsFinitePositiveBox(clip))
+                return false;
+            if (!TryAddMesh(input, clip, boxes, ref componentCount, maxSingleBoxVolume))
+                return false;
+            if (result != null && result.TriangleCount > 0 && !TryAddMesh(result, clip, boxes, ref componentCount, maxSingleBoxVolume))
+                return false;
+            if (boxes.Count > MaxCertifiedBoxes)
+                return false;
+            if (boxes.Count > 1)
+                boxes = PruneContained(boxes);
+            return true;
+        }
+
+        static bool TryAddMesh(DMesh3 mesh, AxisAlignedBox3d clip, List<AxisAlignedBox3d> outBoxes, ref int componentCount, double maxSingleBoxVolume)
+        {
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            componentCount += comps.Count;
+
+            var openBoxes = new List<AxisAlignedBox3d>();
+            var openAreasHi = new List<double>();
+
+            foreach (var comp in comps.Components) {
+                var box = AxisAlignedBox3d.Empty;
+                foreach (int tid in comp.Indices) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    Vector3d v0 = mesh.GetVertex(t.a), v1 = mesh.GetVertex(t.b), v2 = mesh.GetVertex(t.c);
+                    if (!v0.IsFinite || !v1.IsFinite || !v2.IsFinite)
+                        return false;
+                    box.Contain(v0);
+                    box.Contain(v1);
+                    box.Contain(v2);
+                }
+                if (!IsFiniteBox(box))
+                    return false;
+
+                if (IsWindingClosedComponent(mesh, comp.Indices)) {
+                    AxisAlignedBox3d clipped = box.Intersect(clip);
+                    if (IsFinitePositiveBox(clipped)) {
+                        if (clipped.Volume >= maxSingleBoxVolume || outBoxes.Count + openBoxes.Count >= MaxCertifiedBoxes)
+                            return false;
+                        outBoxes.Add(clipped);
+                    }
+                    continue;
+                }
+
+                // Cap open components before area/Stokes/halo work so large triangle soups bail out in O(MaxCertifiedOpenComponents).
+                if (openBoxes.Count >= MaxCertifiedOpenComponents)
+                    return false;
+
+                double areaHi = 0.0;
+                foreach (int tid in comp.Indices) {
+                    double ta = TriangleAreaUpper(mesh, tid);
+                    if (!(ta >= 0.0) || double.IsInfinity(ta))
+                        return false;
+                    if (ta > 0.0)
+                        areaHi = ExactInterval.Up(areaHi + ta);
+                    if (double.IsInfinity(areaHi))
+                        return false;
+                }
+                if (!(areaHi > 0.0))
+                    continue;       // zero-area degenerate triangles contribute 0 solid angle everywhere
+
+                // Stokes / boundary-cap bound: for any open component C with boundary 1-chain ∂C, the cone
+                // C̃ = q * (-∂C) from apex q ∈ box(∂C) ⊆ box(C) satisfies ∂(C + C̃) = 0, so outside box(C),
+                // w_C(p) = -w_{C̃}(p) and |w_C(p)| <= Area(C̃) / (4π d(p, box(∂C))^2). When Area(C̃) < Area(C)
+                // (e.g. a closed shell with a small hole), keep tight box(C) and only pad box(∂C) by Area(C̃).
+                if (TryBoundaryCapUpper(mesh, comp.Indices, out AxisAlignedBox3d bdyBox, out double capAreaHi) && capAreaHi < areaHi) {
+                    AxisAlignedBox3d clippedBox = box.Intersect(clip);
+                    if (IsFinitePositiveBox(clippedBox)) {
+                        if (clippedBox.Volume >= maxSingleBoxVolume || outBoxes.Count + openBoxes.Count >= MaxCertifiedBoxes)
+                            return false;
+                        outBoxes.Add(clippedBox);
+                    }
+                    if (capAreaHi > 0.0) {
+                        if (openBoxes.Count >= MaxCertifiedOpenComponents || outBoxes.Count + openBoxes.Count >= MaxCertifiedBoxes)
+                            return false;
+                        openBoxes.Add(bdyBox);
+                        openAreasHi.Add(capAreaHi);
+                    }
+                    continue;
+                }
+
+                if (outBoxes.Count + openBoxes.Count >= MaxCertifiedBoxes)
+                    return false;
+                openBoxes.Add(box);
+                openAreasHi.Add(areaHi);
+            }
+
+            if (openBoxes.Count == 0)
+                return true;
+
+            if (!TryComputeCertifiedHalos(openBoxes, openAreasHi, out double[] radii))
+                return false;
+
+            for (int i = 0; i < openBoxes.Count; ++i) {
+                AxisAlignedBox3d b = openBoxes[i];
+                double r = radii[i];
+                if (!(r > 0.0) || double.IsInfinity(r))
+                    return false;
+                var padded = new AxisAlignedBox3d(
+                    ExactInterval.Down(b.Min.x - r), ExactInterval.Down(b.Min.y - r), ExactInterval.Down(b.Min.z - r),
+                    ExactInterval.Up(b.Max.x + r), ExactInterval.Up(b.Max.y + r), ExactInterval.Up(b.Max.z + r));
+                if (!IsFiniteBox(padded))
+                    return false;
+                AxisAlignedBox3d clipped = padded.Intersect(clip);
+                if (IsFinitePositiveBox(clipped)) {
+                    if (clipped.Volume >= maxSingleBoxVolume || outBoxes.Count >= MaxCertifiedBoxes)
+                        return false;
+                    outBoxes.Add(clipped);
+                }
+            }
+            return true;
+        }
+
+        // Sufficient O(|T_c|) check for ∂C = 0: every edge of the component has two incident triangles in C
+        // traversing the edge in opposite directions. Any boundary or inconsistently oriented edge falls back to open.
+        static bool IsWindingClosedComponent(DMesh3 mesh, int[] tris)
+        {
+            if (tris.Length < 4)
+                return false;
+            for (int i = 0; i < tris.Length; ++i) {
+                Index3i te = mesh.GetTriEdges(tris[i]);
+                for (int e = 0; e < 3; ++e) {
+                    int eid = te[e];
+                    Index2i et = mesh.GetEdgeT(eid);
+                    if (et.b == DMesh3.InvalidID)
+                        return false;
+                    // Check each interior edge once (when visiting its lower-id triangle).
+                    if (et.a != tris[i])
+                        continue;
+                    Index2i ev = mesh.GetEdgeV(eid);
+                    Index3i ta = mesh.GetTriangle(et.a), tb = mesh.GetTriangle(et.b);
+                    if (EdgeForward(ta, ev.a, ev.b) == EdgeForward(tb, ev.a, ev.b))
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        static bool EdgeForward(Index3i tri, int a, int b)
+        {
+            return (tri.a == a && tri.b == b) || (tri.b == a && tri.c == b) || (tri.c == a && tri.a == b);
+        }
+
+        // Outward-rounded upper bound on the exact area of triangle (v0, v1, v2) using ExactInterval.
+        static double TriangleAreaUpper(Vector3d v0, Vector3d v1, Vector3d v2)
+        {
+            if (v0 == v1 || v1 == v2 || v2 == v0)
+                return 0.0;
+            ExactInterval ex = ExactInterval.Of(v1.x) - ExactInterval.Of(v0.x);
+            ExactInterval ey = ExactInterval.Of(v1.y) - ExactInterval.Of(v0.y);
+            ExactInterval ez = ExactInterval.Of(v1.z) - ExactInterval.Of(v0.z);
+            ExactInterval fx = ExactInterval.Of(v2.x) - ExactInterval.Of(v0.x);
+            ExactInterval fy = ExactInterval.Of(v2.y) - ExactInterval.Of(v0.y);
+            ExactInterval fz = ExactInterval.Of(v2.z) - ExactInterval.Of(v0.z);
+            ExactInterval cx = ey * fz - ez * fy;
+            ExactInterval cy = ez * fx - ex * fz;
+            ExactInterval cz = ex * fy - ey * fx;
+            double sqHi = (cx * cx + cy * cy + cz * cz).Hi;
+            if (!(sqHi >= 0.0) || double.IsInfinity(sqHi))
+                return double.PositiveInfinity;
+            if (sqHi == 0.0)
+                return 0.0;
+            double lenHi = ExactInterval.Up(Math.Sqrt(sqHi));
+            return ExactInterval.Up(0.5 * lenHi);
+        }
+
+        static double TriangleAreaUpper(DMesh3 mesh, int tid)
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            return TriangleAreaUpper(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c));
+        }
+
+        // Computes an outward-rounded upper bound on the area of the cone cap C̃ = q * (-∂C) closing the net
+        // boundary 1-chain ∂C of component tris, with apex q = 0.5*min + 0.5*max ∈ bdyBox ⊆ box(C).
+        static bool TryBoundaryCapUpper(DMesh3 mesh, int[] tris, out AxisAlignedBox3d bdyBox, out double capAreaHi)
+        {
+            bdyBox = AxisAlignedBox3d.Empty;
+            capAreaHi = double.PositiveInfinity;
+            var netEdges = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+            for (int i = 0; i < tris.Length; ++i) {
+                Index3i t = mesh.GetTriangle(tris[i]);
+                AddDirectedEdge(netEdges, t.a, t.b);
+                AddDirectedEdge(netEdges, t.b, t.c);
+                AddDirectedEdge(netEdges, t.c, t.a);
+            }
+
+            var bdyEdges = new List<long>();
+            foreach (var kv in netEdges) {
+                if (kv.Value != 0)
+                    bdyEdges.Add(kv.Key);
+            }
+            if (bdyEdges.Count == 0) {
+                capAreaHi = 0.0;
+                return true;
+            }
+
+            bdyEdges.Sort();
+            for (int i = 0; i < bdyEdges.Count; ++i) {
+                long key = bdyEdges[i];
+                int lo = (int)(key >> 32), hi = (int)(key & 0xFFFFFFFF);
+                bdyBox.Contain(mesh.GetVertex(lo));
+                bdyBox.Contain(mesh.GetVertex(hi));
+            }
+            if (!IsFiniteBox(bdyBox))
+                return false;
+
+            // 0.5*Min + 0.5*Max never overflows and scales bit-exact under 2^k in the normal range;
+            // clamping to [Min, Max] is a no-op for normals and preserves q ∈ bdyBox even for subnormals.
+            var q = new Vector3d(
+                SafeMidpoint(bdyBox.Min.x, bdyBox.Max.x),
+                SafeMidpoint(bdyBox.Min.y, bdyBox.Max.y),
+                SafeMidpoint(bdyBox.Min.z, bdyBox.Max.z));
+            if (!q.IsFinite)
+                return false;
+
+            double sumHi = 0.0;
+            for (int i = 0; i < bdyEdges.Count; ++i) {
+                long key = bdyEdges[i];
+                int lo = (int)(key >> 32), hi = (int)(key & 0xFFFFFFFF);
+                long mult = Math.Abs((long)netEdges[key]);
+                double ta = TriangleAreaUpper(q, mesh.GetVertex(lo), mesh.GetVertex(hi));
+                if (!(ta >= 0.0) || double.IsInfinity(ta))
+                    return false;
+                if (ta > 0.0) {
+                    double term = mult == 1 ? ta : ExactInterval.Up(mult * ta);
+                    if (double.IsInfinity(term))
+                        return false;
+                    sumHi = ExactInterval.Up(sumHi + term);
+                    if (double.IsInfinity(sumHi))
+                        return false;
+                }
+            }
+            capAreaHi = sumHi;
+            return true;
+        }
+
+        static double SafeMidpoint(double lo, double hi)
+        {
+            double m = 0.5 * lo + 0.5 * hi;
+            if (m < lo) return lo;
+            if (m > hi) return hi;
+            return m;
+        }
+
+        static void AddDirectedEdge(Dictionary<long, int> netEdges, int u, int v)
+        {
+            if (u == v) return;
+            bool fwd = u < v;
+            long key = fwd ? (((long)u << 32) | (uint)v) : (((long)v << 32) | (uint)u);
+            netEdges[key] = (netEdges.TryGetValue(key, out int cur) ? cur : 0) + (fwd ? 1 : -1);
+        }
+
+        static double AxisGapLower(double aMin, double aMax, double bMin, double bMax)
+        {
+            if (aMax < bMin) {
+                double g = ExactInterval.Down(bMin - aMax);
+                return g > 0.0 ? g : 0.0;
+            }
+            if (bMax < aMin) {
+                double g = ExactInterval.Down(aMin - bMax);
+                return g > 0.0 ? g : 0.0;
+            }
+            return 0.0;
+        }
+
+        // Conservative lower bound on the squared Euclidean distance between two closed boxes.
+        internal static double BoxDistSqLower(AxisAlignedBox3d a, AxisAlignedBox3d b)
+        {
+            double gx = AxisGapLower(a.Min.x, a.Max.x, b.Min.x, b.Max.x);
+            double gy = AxisGapLower(a.Min.y, a.Max.y, b.Min.y, b.Max.y);
+            double gz = AxisGapLower(a.Min.z, a.Max.z, b.Min.z, b.Max.z);
+            double sx = gx > 0.0 ? Math.Max(0.0, ExactInterval.Down(gx * gx)) : 0.0;
+            double sy = gy > 0.0 ? Math.Max(0.0, ExactInterval.Down(gy * gy)) : 0.0;
+            double sz = gz > 0.0 ? Math.Max(0.0, ExactInterval.Down(gz * gz)) : 0.0;
+            double sxy = (sx > 0.0 && sy > 0.0) ? Math.Max(0.0, ExactInterval.Down(sx + sy)) : (sx + sy);
+            return (sxy > 0.0 && sz > 0.0) ? Math.Max(0.0, ExactInterval.Down(sxy + sz)) : (sxy + sz);
+        }
+
+        static double CertifiedRadius(double areaHi, double tauLo)
+        {
+            if (!(areaHi > 0.0) || !(tauLo > 0.0))
+                return double.PositiveInfinity;
+            double denomLo = ExactInterval.Down(FourPiLo * tauLo);
+            if (!(denomLo > 0.0))
+                return double.PositiveInfinity;
+            double r2Hi = ExactInterval.Up(areaHi / denomLo);
+            if (!(r2Hi > 0.0) || double.IsInfinity(r2Hi))
+                return double.PositiveInfinity;
+            return ExactInterval.Up(Math.Sqrt(r2Hi));
+        }
+
+        // Computes conservative halo radii radii[0..k-1] for k open components and verifies in outward-rounded
+        // floating point that for every nearest-box case i, the solid-angle upper bound U_i <= WindingCap (0.40).
+        static bool TryComputeCertifiedHalos(List<AxisAlignedBox3d> boxes, List<double> areasHi, out double[] radii)
+        {
+            int k = boxes.Count;
+            radii = new double[k];
+            double tauUniv = ExactInterval.Down(UniversalTargetCap / k);
+            var rUniv = new double[k];
+            for (int i = 0; i < k; ++i) {
+                double ru = CertifiedRadius(areasHi[i], tauUniv);
+                if (!(ru > 0.0) || double.IsInfinity(ru))
+                    return false;
+                rUniv[i] = ru;
+            }
+
+            if (k == 1) {
+                radii[0] = rUniv[0];
+                double r2Lo = ExactInterval.Down(radii[0] * radii[0]);
+                double denomLo = ExactInterval.Down(FourPiLo * r2Lo);
+                if (!(denomLo > 0.0))
+                    return false;
+                return ExactInterval.Up(areasHi[0] / denomLo) <= WindingCap;
+            }
+
+            if (k > MaxPairwiseOpen) {
+                double total = 0.0;
+                for (int i = 0; i < k; ++i) {
+                    radii[i] = rUniv[i];
+                    double r2Lo = ExactInterval.Down(radii[i] * radii[i]);
+                    double denomLo = ExactInterval.Down(FourPiLo * r2Lo);
+                    if (!(denomLo > 0.0))
+                        return false;
+                    double term = ExactInterval.Up(areasHi[i] / denomLo);
+                    total = ExactInterval.Up(total + term);
+                    if (!(total <= WindingCap))
+                        return false;
+                }
+                return true;
+            }
+
+            // Pairwise nearest-box refinement: start at a single-component halo (tau = 0.35) and only grow
+            // components whose nearest-box solid-angle sum exceeds 0.40 (capped at the guaranteed universal radius).
+            for (int i = 0; i < k; ++i) {
+                double r0 = CertifiedRadius(areasHi[i], InitialSelfTarget);
+                radii[i] = r0 < rUniv[i] ? r0 : rUniv[i];
+            }
+
+            var halfD2Lo = new double[k * k];
+            for (int i = 0; i < k; ++i) {
+                for (int j = i + 1; j < k; ++j) {
+                    double hd2 = Math.Max(0.0, ExactInterval.Down(0.25 * BoxDistSqLower(boxes[i], boxes[j])));
+                    halfD2Lo[i * k + j] = hd2;
+                    halfD2Lo[j * k + i] = hd2;
+                }
+            }
+
+            var r2LoArr = new double[k];
+            var grow = new bool[k];
+            for (int iter = 0; iter < 16; ++iter) {
+                for (int i = 0; i < k; ++i)
+                    r2LoArr[i] = ExactInterval.Down(radii[i] * radii[i]);
+
+                bool allOk = true;
+                Array.Clear(grow, 0, k);
+                for (int i = 0; i < k; ++i) {
+                    double denomI = ExactInterval.Down(FourPiLo * r2LoArr[i]);
+                    if (!(denomI > 0.0))
+                        return false;
+                    double sum = ExactInterval.Up(areasHi[i] / denomI);
+                    int row = i * k;
+                    for (int j = 0; j < k; ++j) {
+                        if (j == i) continue;
+                        double d2Lo = r2LoArr[j] >= halfD2Lo[row + j] ? r2LoArr[j] : halfD2Lo[row + j];
+                        double denomJ = ExactInterval.Down(FourPiLo * d2Lo);
+                        if (!(denomJ > 0.0))
+                            return false;
+                        sum = ExactInterval.Up(sum + ExactInterval.Up(areasHi[j] / denomJ));
+                    }
+                    if (!(sum <= WindingCap)) {
+                        allOk = false;
+                        grow[i] = true;
+                        for (int j = 0; j < k; ++j) {
+                            if (j != i && r2LoArr[j] >= halfD2Lo[row + j])
+                                grow[j] = true;
+                        }
+                    }
+                }
+                if (allOk)
+                    return true;
+
+                bool changed = false;
+                for (int i = 0; i < k; ++i) {
+                    if (!grow[i] || radii[i] >= rUniv[i]) continue;
+                    double next = ExactInterval.Up(radii[i] * Sqrt2Up);
+                    if (!(next < rUniv[i])) next = rUniv[i];
+                    if (next > radii[i]) {
+                        radii[i] = next;
+                        changed = true;
+                    }
+                }
+                if (!changed)
+                    break;
+            }
+
+            // Final fallback: universal radii with explicit outward-rounded verification.
+            double checkSum = 0.0;
+            for (int i = 0; i < k; ++i) {
+                radii[i] = rUniv[i];
+                double r2Lo = ExactInterval.Down(radii[i] * radii[i]);
+                double denomLo = ExactInterval.Down(FourPiLo * r2Lo);
+                if (!(denomLo > 0.0))
+                    return false;
+                checkSum = ExactInterval.Up(checkSum + ExactInterval.Up(areasHi[i] / denomLo));
+                if (!(checkSum <= WindingCap))
+                    return false;
+            }
+            return true;
+        }
+
+        // Bounded sweep-line pruning removing boxes contained in another box (including exact duplicates):
+        // O(C log C + C * min(k_x, MaxPruneActiveScan)) strictly bounded, never O(C^2) even when all boxes share X-extent.
+        // Lexicographic order ensures exact duplicates are adjacent and any box B containing A appears before A; original order is restored afterward.
+        static List<AxisAlignedBox3d> PruneContained(List<AxisAlignedBox3d> boxes)
+        {
+            int n = boxes.Count;
+            int[] order = new int[n];
+            for (int i = 0; i < n; ++i) order[i] = i;
+            Array.Sort(order, (i, j) => {
+                AxisAlignedBox3d a = boxes[i], b = boxes[j];
+                int c = a.Min.x.CompareTo(b.Min.x); if (c != 0) return c;
+                c = b.Max.x.CompareTo(a.Max.x); if (c != 0) return c;
+                c = a.Min.y.CompareTo(b.Min.y); if (c != 0) return c;
+                c = b.Max.y.CompareTo(a.Max.y); if (c != 0) return c;
+                c = a.Min.z.CompareTo(b.Min.z); if (c != 0) return c;
+                c = b.Max.z.CompareTo(a.Max.z); if (c != 0) return c;
+                return i.CompareTo(j);
+            });
+
+            var active = new List<int>();
+            var keptIndices = new List<int>(n);
+            for (int idx = 0; idx < n; ++idx) {
+                int i = order[idx];
+                AxisAlignedBox3d bi = boxes[i];
+                // Exact duplicates are adjacent in lexicographic order; drop them in O(1) even when active is large.
+                if (idx > 0 && boxes[order[idx - 1]].Contains(bi))
+                    continue;
+                active.RemoveAll(j => boxes[j].Max.x < bi.Min.x);
+                bool contained = false;
+                int scanLimit = active.Count < MaxPruneActiveScan ? active.Count : MaxPruneActiveScan;
+                for (int a = 0; a < scanLimit; ++a) {
+                    if (boxes[active[a]].Contains(bi)) {
+                        contained = true;
+                        break;
+                    }
+                }
+                if (!contained) {
+                    if (active.Count < MaxPruneActiveScan)
+                        active.Add(i);
+                    keptIndices.Add(i);
+                }
+            }
+            keptIndices.Sort();
+            var kept = new List<AxisAlignedBox3d>(keptIndices.Count);
+            for (int i = 0; i < keptIndices.Count; ++i)
+                kept.Add(boxes[keptIndices[i]]);
+            return kept;
         }
     }
 }

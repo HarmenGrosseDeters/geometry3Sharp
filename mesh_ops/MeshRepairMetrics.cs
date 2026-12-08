@@ -1018,6 +1018,7 @@ namespace gs
             var timer = System.Diagnostics.Stopwatch.StartNew();
             bool atLeast;
             bool sort = stats?.SortSamplesByMorton ?? SortsSamplesByMorton(input.Mesh.TriangleCount, result.Mesh.TriangleCount);
+            bool certifiedWinding = input.Tree != null && (result.Mesh.TriangleCount == 0 || result.Tree != null);
             SampleRegion sampled = null;        // (the region the estimate sampled, if any: its strata are shared with has_solid)
             if (useCells && result.Mesh.TriangleCount > 0 && input.WindingClosed && result.WindingClosed) {
                 AxisAlignedBox3d root = TriangleBounds(input.Mesh);
@@ -1026,7 +1027,8 @@ namespace gs
                 var cells = new VolumeSampleCells(input.Mesh, input.Tree, result.Mesh, result.Tree, root, childBudget);
                 // the cells are kept only if they sample less volume than the region of the components' boxes: with small
                 // components far apart, the cells at the depth the budget allows can be far larger
-                SampleRegion region = sample_region(input.Mesh, result.Mesh);
+                SampleRegion region = sample_region(input.Mesh, result.Mesh, certifiedWinding);
+                // Volume() is exact union volume up to MaxSampledComponents and O(1) box-volume-sum upper bound above
                 if (cells.SampledVolume > region.Volume()) {
                     sampled = region;
                     if (stats != null) {
@@ -1052,7 +1054,7 @@ namespace gs
                 timer.Restart();
                 atLeast = volume_iou_at_least(input.Inside, null, cells, result.Inside, minIoU, out iou, samples, seed, z, stats, sort);
             } else {
-                SampleRegion region = sample_region(input.Mesh, result.Mesh);
+                SampleRegion region = sample_region(input.Mesh, result.Mesh, certifiedWinding);
                 sampled = region;
                 if (stats != null)
                     stats.BuildTicks = timer.ElapsedTicks;
@@ -1063,7 +1065,7 @@ namespace gs
             if (stats != null)
                 stats.SampleTicks = timer.ElapsedTicks;
             if (double.IsNaN(iou)) {
-                if (has_solid(input.Inside, input.Mesh, seed, sampled)) {
+                if (has_solid(input.Inside, input.Mesh, seed, sampled, certifiedWinding)) {
                     iou = 0;
                     return iou >= minIoU;
                 }
@@ -1259,7 +1261,8 @@ namespace gs
             }
             if (cells == null) {
                 // (all the samples were used and the region's hits are fewer per sample than the strata's: they decide, as in volume_iou, #2005)
-                SampleStrata moreHits = done == samples ? region?.Strata : null;
+                // When the region is a certified tight component-box cover that already hits the input solid at >= 1%, skip redundant strata pilot.
+                SampleStrata moreHits = (done == samples && region != null && !(region.CertifiedEmptyRest && !region.WholeBox && (long)inputSolid * 100 >= done)) ? region.Strata : null;
                 if (moreHits != null) {
                     double pilotRate = strataPilotChecked ? strataPilotRate : moreHits.PilotHitRate(referenceInside, seed);
                     if (pilotRate > (double)inputSolid / done)
@@ -1313,21 +1316,29 @@ namespace gs
                 pts[k] = region.Next(rnd);
             int[] cls = new int[samples];
             // (the reference's test first, on its own, and a pilot of the region's first samples before the rest: the strata may take over, and then neither the
-            // rest of the region's points nor the result's test on them is evaluated)
-            SampleStrata strata = region.Strata;
-            int pilot = strata == null ? 0 : Math.Min(samples, SampleStrata.PilotSamples);
+            // rest of the region's points nor the result's test on them is evaluated; when region is already a certified tight component-box cover whose
+            // pilot already hits the solid at >= 1%, skip the redundant strata build and pilot; never suppress strata when hit rate is low or 0, #1985/#2005)
+            SampleStrata strata = null;
+            bool hasStrata = region.StrataSource != null;
+            int pilot = hasStrata ? Math.Min(samples, SampleStrata.PilotSamples) : 0;
             double strataPilotRate = -1;
             if (pilot > 0) {
                 classify_reference(referenceInside, pts, cls, 0, pilot, serial);
                 int pilotHits = 0;
                 for (int k = 0; k < pilot; ++k)
                     pilotHits += cls[k];
-                // the strata sample the cells at the components: where they hit the reference's solid more often per sample than the region did (#2005: a few hits
-                // in a region far larger than the parts see a lost part by chance, 100 boxes and a far sheet read IoU 1 with a tenth of them missing; the solid may be
-                // too small a share of the region to be hit at all, parts far apart, #1985). Both are unbiased; the one that puts more samples in the solid decides
-                strataPilotRate = strata.PilotHitRate(referenceInside, seed);
-                if (strataPilotRate > (double)pilotHits / pilot)
-                    return strata.VolumeIoU(referenceInside, resultInside, out missing, out extra, samples, seed, serial, pilotAlreadyPassed: true);
+                bool skipStrataPilot = region.CertifiedEmptyRest && !region.WholeBox && (long)pilotHits * 100 >= pilot;
+                if (!skipStrataPilot) {
+                    strata = region.Strata;
+                    if (strata != null) {
+                        // the strata sample the cells at the components: where they hit the reference's solid more often per sample than the region did (#2005: a few hits
+                        // in a region far larger than the parts see a lost part by chance, 100 boxes and a far sheet read IoU 1 with a tenth of them missing; the solid may be
+                        // too small a share of the region to be hit at all, parts far apart, #1985). Both are unbiased; the one that puts more samples in the solid decides
+                        strataPilotRate = strata.PilotHitRate(referenceInside, seed);
+                        if (strataPilotRate > (double)pilotHits / pilot)
+                            return strata.VolumeIoU(referenceInside, resultInside, out missing, out extra, samples, seed, serial, pilotAlreadyPassed: true);
+                    }
+                }
             }
             classify_reference(referenceInside, pts, cls, pilot, samples, serial);
             int inputSolid = 0;
@@ -1335,6 +1346,8 @@ namespace gs
                 inputSolid += c;
             if (inputSolid == 0) {
                 // no sample in the reference's solid: the strata (NaN if they find none either, eg a single open sheet: not defined)
+                if (strata == null && hasStrata)
+                    strata = region.Strata;
                 if (strata != null) {
                     if (strataPilotRate == 0)
                         return double.NaN;
@@ -1395,9 +1408,9 @@ namespace gs
         // shared: the region the caller's estimate sampled (of input and its result), whose strata, if built, are taken here instead of building
         // those of input alone again (#1985: the components and a grid of up to 2^21 cells). Their core holds input's components (and the
         // result's), so its samples reach input's solids as those of input's own strata; the first loop, on input's own region, is as before
-        internal static bool has_solid(Func<Vector3d, bool> inside, DMesh3 input, int seed, SampleRegion shared = null)
+        internal static bool has_solid(Func<Vector3d, bool> inside, DMesh3 input, int seed, SampleRegion shared = null, bool allowEmptyRestCertificate = true)
         {
-            SampleRegion region = sample_region(input, null);
+            SampleRegion region = sample_region(input, null, allowEmptyRestCertificate);
             var rnd = new Random(seed);
             for (int k = 0; k < 4096; ++k)
                 if (inside(region.Next(rnd)))
@@ -1466,26 +1479,65 @@ namespace gs
         }
 
         /// <summary>
-        /// VolumeIoU and VolumeIoUAtLeast sample only near the components if each mesh has at most this many
-        /// connected components (more: in the bounds of all triangles)
+        /// Component-count threshold for the uncertified component-box cover fallback (above this many components,
+        /// uncertified sampling falls back to the scene bounds + SampleStrata; when the empty-rest solid-angle certificate
+        /// succeeds and is tighter than the scene box with bounded box overlap, certified component-box sampling handles
+        /// arbitrary component counts).
         /// </summary>
         public const int MaxSampledComponents = 64;
 
         // The region the samples are taken from: the bounds of the triangles (not the vertices: unused ones far away
-        // would leave the solid without samples) of both meshes, expanded by 1%. For meshes with at most
-        // MaxSampledComponents connected components, only the part of it near the components: around a component of
-        // area A, its box expanded by r with A / (4 pi r^2) = 0.4 / N for N components. The winding number of a
-        // surface of area A at distance at least r from a point is at most A / (4 pi r^2) (solid angle <= area /
-        // distance^2), so outside all expanded boxes the winding number of the mesh is below 0.4 (margin for the
-        // approximation of the fast winding number): no point there is in either solid, and leaving it out does not
-        // change the IoU, only concentrates the samples (components far apart, eg parts of an assembly or buildings
-        // of a city model, are then hit as often as a single one).
-        internal static SampleRegion sample_region(DMesh3 input, DMesh3 result)
+        // would leave the solid without samples) of both meshes, expanded by 1%.
+        // With #2142 lever 2a (docs/design/VOLUME_EMPTY_REST_CERTIFICATE.md), VolumeEmptyRestCertificate builds a
+        // conservative component-box cover for any component count: winding-closed components keep their exact triangle
+        // AABB (r = 0), and open components get outward-rounded solid-angle halos certified to keep |w(p)| <= 0.40 < 0.50
+        // everywhere outside the cover (rest stratum volume = 0 exactly). Above MaxSampledComponents, the certified
+        // component-box cover is used directly via O(log C) CDF sampling when it is tighter than clip and box overlaps
+        // are bounded; if heavily overlapping boxes still sit inside a much larger clip, SampleStrata uses the certified
+        // boxes with restWeight = 0; otherwise the standard WholeBox + SampleStrata fallback is used.
+        internal static SampleRegion sample_region(DMesh3 input, DMesh3 result, bool allowEmptyRestCertificate = true)
         {
             AxisAlignedBox3d clip = TriangleBounds(input);
             if (result != null && result.TriangleCount > 0)
                 clip.Contain(TriangleBounds(result));
             clip.Expand(0.01 * clip.DiagonalLength);
+
+            double clipVol = clip.Volume;
+            if (allowEmptyRestCertificate && VolumeEmptyRestCertificate.TryBuild(input, result, clip, out List<AxisAlignedBox3d> certBoxes, out int totalComponents)) {
+                Func<SampleStrata> fallbackStrata = totalComponents > 1 ? strata_source(clip, input, result) : null;
+                if (certBoxes.Count == 0)
+                    return new SampleRegion(clip) { StrataSource = fallbackStrata, WholeBox = totalComponents > MaxSampledComponents };
+
+                // Check total box volume BEFORE building any overlap index so bloated open covers above MaxSampledComponents
+                // bail out in O(C) without allocating earlierOverlaps lists.
+                double sumVol = 0;
+                for (int i = 0; i < certBoxes.Count; ++i)
+                    sumVol += certBoxes[i].Volume;
+                bool finiteSum = sumVol > 0 && !double.IsInfinity(sumVol);
+                bool tighterThanClip = finiteSum && clipVol > 0 && sumVol < 0.75 * clipVol;
+
+                if (!tighterThanClip && totalComponents > MaxSampledComponents)
+                    return new SampleRegion(clip) { StrataSource = fallbackStrata, WholeBox = true };
+
+                if (finiteSum && (tighterThanClip || totalComponents <= MaxSampledComponents)) {
+                    var certRegion = new SampleRegion(certBoxes, indexOverlaps: true, maxEarlierOverlaps: 32) { CertifiedEmptyRest = true };
+                    if (certRegion.MaxEarlierOverlaps <= 32) {
+                        certRegion.StrataSource = fallbackStrata;
+                        return certRegion;
+                    }
+                    if (tighterThanClip) {
+                        return new SampleRegion(clip) {
+                            StrataSource = strata_source_certified(clip, certBoxes),
+                            WholeBox = true,
+                            CertifiedEmptyRest = true
+                        };
+                    }
+                }
+                if (totalComponents > MaxSampledComponents)
+                    return new SampleRegion(clip) { StrataSource = fallbackStrata, WholeBox = true };
+                return new SampleRegion(clip) { StrataSource = fallbackStrata };
+            }
+
             var boxes = new List<AxisAlignedBox3d>();
             int components = 0;
             if (component_cover(input, clip, boxes, ref components) == false || (result != null && component_cover(result, clip, boxes, ref components) == false))
@@ -1512,6 +1564,12 @@ namespace gs
         static Func<SampleStrata> strata_source(AxisAlignedBox3d clip, DMesh3 input, DMesh3 result)
         {
             var lazy = new Lazy<SampleStrata>(() => SampleStrata.Build(clip, input, result));
+            return () => lazy.Value;
+        }
+
+        static Func<SampleStrata> strata_source_certified(AxisAlignedBox3d clip, List<AxisAlignedBox3d> certifiedBoxes)
+        {
+            var lazy = new Lazy<SampleStrata>(() => SampleStrata.BuildCertified(clip, certifiedBoxes));
             return () => lazy.Value;
         }
 
@@ -1625,26 +1683,49 @@ namespace gs
             internal SampleStrata Strata => StrataSource?.Invoke();
             /// <summary> the region is the whole box of both meshes (above MaxSampledComponents components), not the boxes around the components </summary>
             internal bool WholeBox;
+            /// <summary> true when VolumeEmptyRestCertificate proved that the complement in clip contains exact zero solid volume (#2142 lever 2a) </summary>
+            internal bool CertifiedEmptyRest;
+            /// <summary> number of boxes in this region </summary>
+            internal int BoxCount => boxes.Count;
+            /// <summary> sum of individual box volumes (exact union volume when boxes are disjoint, O(1) upper bound otherwise) </summary>
+            internal double BoxVolumeSum => cumulative.Length > 0 ? cumulative[cumulative.Length - 1] : 0;
+            /// <summary> maximum number of earlier boxes overlapping any single box (populated when indexOverlaps is true) </summary>
+            internal int MaxEarlierOverlaps { get; private set; }
 
             public SampleRegion(AxisAlignedBox3d box) : this(new List<AxisAlignedBox3d>() { box }) { }
 
-            /// <summary> indexOverlaps: find, per box, the earlier boxes that meet it (a sweep along x), so that many boxes cost a sample only the few it can lie in </summary>
-            public SampleRegion(List<AxisAlignedBox3d> boxes, bool indexOverlaps) : this(boxes)
+            /// <summary>
+            /// indexOverlaps: find, per box, the earlier boxes that meet it (a sweep along x), so that many boxes cost a sample only the few it can lie in.
+            /// Stops early (clearing earlierOverlaps and recording MaxEarlierOverlaps = maxEarlierOverlaps + 1) as soon as any box exceeds
+            /// <paramref name="maxEarlierOverlaps"/>, keeping time and memory O(C log C + C * maxEarlierOverlaps) even on dense overlapping covers.
+            /// </summary>
+            public SampleRegion(List<AxisAlignedBox3d> boxes, bool indexOverlaps, int maxEarlierOverlaps = int.MaxValue) : this(boxes)
             {
                 if (indexOverlaps == false || boxes.Count < 2)
                     return;
-                earlierOverlaps = new List<int>[boxes.Count];
+                var overlaps = new List<int>[boxes.Count];
                 int[] order = Enumerable.Range(0, boxes.Count).OrderBy(i => boxes[i].Min.x).ThenBy(i => i).ToArray();
                 var active = new List<int>();
+                int maxOv = 0;
                 foreach (int i in order) {
                     active.RemoveAll(j => boxes[j].Max.x < boxes[i].Min.x);
                     foreach (int j in active)
                         if (boxes[j].Intersects(boxes[i])) {
                             int hi = Math.Max(i, j), lo = Math.Min(i, j);
-                            (earlierOverlaps[hi] ?? (earlierOverlaps[hi] = new List<int>())).Add(lo);
+                            var list = overlaps[hi] ?? (overlaps[hi] = new List<int>());
+                            list.Add(lo);
+                            if (list.Count > maxOv) {
+                                maxOv = list.Count;
+                                if (maxOv > maxEarlierOverlaps) {
+                                    MaxEarlierOverlaps = maxOv;
+                                    return;
+                                }
+                            }
                         }
                     active.Add(i);
                 }
+                earlierOverlaps = overlaps;
+                MaxEarlierOverlaps = maxOv;
             }
 
             public SampleRegion(List<AxisAlignedBox3d> boxes)
@@ -1658,12 +1739,17 @@ namespace gs
 
             /// <summary>
             /// the volume of the union of the boxes, exactly up to rounding (coordinate compression in x and y, the z
-            /// intervals merged per cell)
+            /// intervals merged per cell; O(1) when disjoint; above MaxSampledComponents returns the O(1) box-volume
+            /// sum upper bound rather than O(C^3) coordinate compression)
             /// </summary>
             public double Volume()
             {
                 if (boxes.Count == 1)
                     return boxes[0].Volume;
+                if (earlierOverlaps != null && MaxEarlierOverlaps == 0)
+                    return BoxVolumeSum;
+                if (boxes.Count > MaxSampledComponents)
+                    return BoxVolumeSum;
                 var xs = boxes.SelectMany(b => new[] { b.Min.x, b.Max.x }).Distinct().OrderBy(v => v).ToArray();
                 var ys = boxes.SelectMany(b => new[] { b.Min.y, b.Max.y }).Distinct().OrderBy(v => v).ToArray();
                 double volume = 0;
