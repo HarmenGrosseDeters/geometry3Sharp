@@ -1,0 +1,209 @@
+# Levers for the inputs where the rounding stops at its budget (B2, 2026-12-08)
+
+The owner asked for a comparison of the remaining levers for the inputs where `MeshRoundingRepair` stops at its pair-test
+budget: the fan caps of #1630 and Thingi10K 42327 with its rotated copy (#1047). This is measurement and analysis only, with
+no library code. Each lever is given with:
+- what it fixes, and on which inputs;
+- an upper bound;
+- its effort and risk;
+- whether it changes output.
+
+The ranked recommendation is in section 5.
+
+## 1. What stops, and why
+
+### The #1630 fans (master after #2412/#2415, 4 cores, here)
+
+Measured with `BooleanComparison budget-stops` and `defect-clusters`.
+
+| slices (triangles per input) | budget | O3c | stopped | clean | evaluations | pair tests counted | exact tests made | rounding ms |
+|---|---:|---|---|---|---:|---:|---:|---:|
+| 3840 (15,360) | 5M | on (default) | - | yes | 7,686 | 2,196,677 | 417,832 | 1,429 |
+| 7680 (30,720) | 5M | on | - | yes | 15,366 | 7,766,743 | 828,360 | 4,011 |
+| 7680 | 5M | off | pair tests | no | 15,366 | 12,336,820 | 8,168,518 | 3,682 |
+| 15360 (61,440) | 5M | on | pair tests | no | 20,919 | 6,145,227 | 1,010,939 | 6,350 |
+| 15360 | 100M | on | - | yes | 30,726 | 29,016,259 | 1,615,944 | 12,863 |
+
+- **3840 and 7680 slices.** The fans no longer stop since O3c (#2394): the #1630 union is clean at both sizes.
+- **15360 slices: the count, not the tests.** The fans first stop there, at the default budget. At the stop, only 1.0M of the 6.1M counted are exact tests. The rest is the enumeration term of the (b2) count: the box neighbours / 16, about 40M star-filtered neighbours and more.
+- **The defects at that stop** (`defect-clusters fans:15360 union 5000000`): 19,616 degenerate triangles, no intersection, in 7 clusters. 4 of the clusters hold 19,592 triangles at about 4,900 vertices each: the four cap fans. The other 3 are 2 clusters of 4-5 vertices and 1 of 16-20.
+- **Exact tests are 2-4 % of the fans' rounding time.** The cost per test is about 156 ns: the O3c off/on difference at 7680 slices and a 100M budget is 2.3 s for 14.7M tests. The time is the hub enumeration (the star-filtered pairs and the hub-batch lists: 29.5M at 7680, 118M at 15360), the commits and the tree rebuilds (section 6.1).
+
+### 42327 with its rotated copy (#1047)
+
+Measured by G1 (comment 7507573966; the #2402 data): master after #2402, 4 cores, Windows.
+
+| op | budget | defects left M (initial) | evaluations | edits | exact tests | rounding ms |
+|---|---|---:|---:|---:|---:|---:|
+| union | ×1 (13.0M) | 105,123 (130,055) | 15,099 | 2,089 | 11.9M | 5,414 quiet |
+| union | ×4 | 89,627 | 88,470 | 4,229 | 48.2M | 41,057 |
+| union | ×16 | 44,482 | 372,488 | 11,888 | 193.4M | 163,921 (about 105 s CPU) |
+| difference | ×1 (5.0M) | 18,194 (25,676) | 13,636 | 1,087 | 4.6M | 2,373 quiet |
+| difference | ×16 | 1,333 | 173,143 | 4,183 | 74.4M | 39,076 |
+
+- **Exact tests are about all of the rounding's CPU time here:** at ×16, 93 % of the counted budget, at about 1.8M per second on one core.
+- **About 430-519 exact tests per evaluation, and 31-41 evaluations per accepted edit.** So about 97 % of the evaluations are rejections.
+- **Union** would need about 330-450M tests to reach M = 0 (170-250 s on one core), and its drift is close to the bound.
+- **Difference** would need about 85-100M tests (about 50 s).
+- **The cluster sizes** of the defects left at ×1 are measured by a hosted run of `defect-clusters` (#2436, `only_case clusters-42327-union,clusters-42327-difference`). They go into section 3 when the run is in.
+
+### How an evaluation decides (code reading, `MeshRoundingRepair.improves`)
+
+- **The rule.** An edit is accepted when it adds no defect and removes one. The removed triangles' intersections `oldI` are read from the partner lists.
+- **Testing the added triangles.** Each added triangle is tested against its box neighbours. The evaluation is rejected as soon as `++newI > oldI`.
+- **The cost of a rejection.** It makes at least `oldI + 1` exact tests, plus every non-intersecting neighbour tested before them. In a dense cluster `oldI` is large, and the neighbours are tested in tree order, or in ascending id at a hub (#2407).
+- **What fixes the decision.** Accept or reject depends only on the final count, not on the order. An accepted edit tests every neighbour anyway.
+
+## 2. Levers 1 and 2
+
+### Lever 1: deterministic parallel exact pair tests
+
+**What it fixes.** The time of the exact tests, but only where they are the time: 42327, not the fans (2-4 % there). It changes no count and no result: the same evaluations, the same tests, the same stop, so the same output, and no owner decision.
+
+**Upper bound.** It speeds up only the share of the rounding that is exact tests (about 100 % on 42327).
+
+| input | 1 core | 4 cores | 2 cores (hosted) | 12 cores |
+|---|---:|---:|---:|---:|
+| 42327 union, clean (330-450M tests) | 170-250 s | 45-60 s | | 15-21 s |
+| 42327 difference, clean (85-100M tests) | about 50 s | about 13 s | about 25 s | |
+
+These are perfect-scaling figures, so the union at 4 cores stays above 20 s even then. At the default budget (×1), 42327's rounding is 2.4-5.4 s. Lever 1 makes it faster but no cleaner, because the stop is a count.
+
+**Effort.** About 300-500 lines and 1-2 weeks.
+
+**Risk.**
+- **The count has to stay the same.** It counts the exact tests made in order up to the rejection. A parallel batch tests beyond the first `oldI + 1` intersections, so its count must be the prefix a serial run would have made, and the extra tests are wasted work. With about 97 % of evaluations rejected, that waste can eat the gain unless batches are small.
+- **No useful parallel grain inside an evaluation.** Each holds about 500 tests of about 0.55 µs: a few hundred µs per evaluation. That is close to the overhead of a parallel dispatch.
+- **Parallelism across evaluations is not possible.** Each depends on the commit of the one before.
+- **Review.** `MeshRoundingRepair` is outside the exact-file list, but its tests use exact predicates, so a parallel loop needs the determinism review of the exact rules.
+
+**Changes output.** No.
+
+### Lever 2: region-at-once retriangulation (owner topic; described, not designed)
+
+**What it is.** Replace a whole defect cluster at once, instead of up to 41 local evaluations per accepted edit:
+- cut out the region around the cluster;
+- rebuild it from the exact arrangement's surface, with float vertices chosen for the whole region together;
+- check the region against its surroundings in one pass.
+
+This is the direction of Valque and Lazard 2025: move the vertices of a region and resolve it again, keeping floats.
+
+**What it fixes.** Cleanness on the dense clusters (42327) and on the whole-fan clusters (#1630 beyond 7680 slices), where a sequence of local edits makes slow progress: 31-41 evaluations per edit and drift near the bound. It would also remove most of the exact tests, because a region is checked once.
+
+**Upper bound.** Not measurable from the counters. A region's work is its own arrangement and one check, linear in its size, against about 900 box neighbours per evaluation now (R7 of BOOLEAN_PHASE_BOUNDS.md).
+
+**Effort.** Weeks: a new stage with its own exact review. The open questions:
+- the region's boundary must stay fixed;
+- a region may contain a handle;
+- what to do when no float solution exists in the region.
+
+**Risk.** High: new exact code, a new failure mode, and its own tests and mutants.
+
+**Changes output.** Yes, everywhere it runs: the owner decides.
+
+## 3. Lever 3: rounding a cluster as a joint labelling
+
+`CLUSTER_ROUNDING_AS_LABELING_2026-12.md` treats a cluster's vertices as variables with candidate float positions, solved jointly by tree decomposition or ILP. That is feasible for about 5-15 vertices.
+
+**What it fixes.** Clusters that local moves cannot fix but a joint move of 3-5 vertices can. It cannot fix the fans: their clusters are whole cap fans of about 4,900 vertices. The size on 42327 waits for the hosted histogram, and the bound is the share of defects in clusters of at most 15 vertices.
+
+**Effort.** About 2-3 weeks (a solver, candidates, the check of a joint solution).
+
+**Risk.** Medium:
+- the candidate positions must stay within the drift bound;
+- the solver's time per cluster needs a bound;
+- the result depends on the solver, which must be deterministic.
+
+**Changes output.** Yes, where it runs: the owner decides.
+
+## 4. Lever 4: the literature and library check
+
+### 4a. The old partners first (witness ordering)
+
+**The idea.** In `improves`, test each added triangle first against the old intersecting partners of the triangles it replaces (the partner lists already hold them), then the rest. A rejected evaluation reaches `newI > oldI` after about `oldI + 1` tests instead of after the non-intersecting neighbours between them.
+
+**Prior art.** Temporal coherence in collision detection: Lin and Canny 1991 (closest features kept from the last step), Baraff 1990 (cached separating planes). An edit moves vertices by at most the drift bound, so the old partners are the likely new ones.
+
+**What it fixes.** Fewer exact tests per rejected evaluation, so more evaluations within the same budget: fewer defects left at the stop (42327) and less time per evaluation. It does nothing for the fans, whose count is enumeration.
+
+**Upper bound.** Depends on how many tests a rejected evaluation makes now before its rejection, against `oldI + 1`. That needs an internal diagnostic counter: per rejected evaluation, its `oldI` and its tests. The counter is no behaviour change and could be its own small PR.
+- If rejections now test about half their neighbours, the saving is up to about half of the exact tests.
+- If they find the intersections first already, it is nothing.
+
+**Effort.** About 50-100 lines and 1-2 days, after the counter.
+
+**Risk.** Low:
+- the order is a function of the partner lists, so it is deterministic;
+- accepted edits make the same tests, so accept or reject is unchanged.
+
+**Changes output.**
+- Where no run stops: identical (the same rule as O3c, #2394).
+- At a stop: a later stop with fewer defects. That is the condition the owner accepted for O3c.
+
+### 4b. The enumeration term of the count (the fans)
+
+**The idea.** At 15360 slices, the (b2) count is mostly box neighbours / 16. A count of the star-filtered neighbours that does not enumerate them, or a lower weight for them, moves the stop.
+
+O3b step 1b and step 2 of #2378 (parked, section 6.1) list fewer neighbours but keep the count, by the identity condition. A change of what is counted changes output at the stop, so the owner decides.
+
+**Upper bound.** At 15360 the 5M run counts 6.1M, against 1.0M exact tests. A count of only the exact tests would not have stopped: the clean run at 100M counts 29M, 1.6M of them exact.
+
+**Effort.** Small (the weight) to medium (step 1b).
+
+**Risk.** Low.
+
+**Who needs it.** Only fans beyond 7680 slices, which the Thingi10K lists and the reference set never reach.
+
+### 4c. Snap rounding in 3D (no lever)
+
+**What it is.** Fortune 1999 (vertex rounding of a polyhedral subdivision) and Devillers, Lazard and Lenhart 2018 (3D snap rounding) guarantee a rounded, intersection-free result. They refine the subdivision, with polynomial but high bounds.
+
+**Why not.** Not practical at these sizes and not a local lever. It is the guarantee a region-at-once stage (lever 2) could aim for.
+
+## 5. Ranking and recommendation
+
+| rank | lever | fixes | inputs | upper bound | effort | risk | output |
+|---:|---|---|---|---|---|---|---|
+| 1 | 4a old partners first, after a diagnostic counter | time and defects at the stop | 42327 (dense clusters) | up to the share of tests before the rejection (open: the counter) | 1-2 days (+ counter) | low | identical without a stop, later stop with |
+| 2 | 1 parallel exact tests | time only | 42327 | ≤ cores × on the rounding; 42327 union stays > 20 s even at 4 cores | 1-2 weeks | medium (count identity, wasted speculation) | identical |
+| 3 | 3 joint labelling | cleanness of small clusters | 42327 (if its clusters are small) | the defects in clusters of ≤ 15 vertices (hosted histogram) | 2-3 weeks | medium | changes |
+| 4 | 4b the enumeration term | the stop of the fans | #1630 beyond 7680 | the fans at 15360 clean at 5M | small | low | changes at the stop |
+| 5 | 2 region-at-once | cleanness of dense clusters and fans | both | not measurable from counters | weeks | high | changes |
+
+**Recommendation.** First the diagnostic counter (rejected evaluations: `oldI` and the tests made), a small PR without behaviour change. If rejections test far more than `oldI + 1` neighbours, then 4a. It is cheap, deterministic, and changes output only at a stop, under the rule the owner accepted for O3c.
+
+Lever 1 only after 4a, because 4a shrinks the very work lever 1 parallelizes, and lever 1 cannot reach 20 s on the 42327 union.
+
+Lever 3 is decided on the hosted histogram. It is not worth building for the fans.
+
+Lever 4b only if fans beyond 7680 slices matter.
+
+Lever 2 stays the owner's topic. It is the only one that addresses both dense clusters and whole-fan clusters at once, at the highest cost.
+
+## 6. Carried over from #2378 (closed, superseded)
+
+### 6.1 The profile after O3b step 1 (#2412) and the parked steps
+
+| n | total ms | rounding ms | batched queries (neighbours listed, ms) | hub queries of small evaluations (neighbours, ms) | other queries (neighbours, ms) |
+|---:|---:|---:|---|---|---|
+| 3840 | 2800-2846 | 1399-1533 | 3,840 (7.4M, 129-197) | 1,310 (2.55M, 164-290) | 28,032 (0.49M, 223-273) |
+| 7680 | 6178-6930 | 3771-4515 | 7,680 (29.6M, 589-824) | 2,596 (10.0M, 768-806) | 55,388 (0.96M, 463-501) |
+
+Two levers are left, each worth at most 12-13 % end to end at 7680 slices.
+
+- **Step 1b, about 0.6-0.8 s at 7680.** The batched queries still list the removed star of the contracted hub. Its triangles are not at the kept hub, and about half of their boxes overlap each added box. Leaving them out needs their overlap count without enumerating them.
+- **Step 2, about 0.8 s at 7680.** The hub queries of the small evaluations still return the whole star: the persistent per-hub index of #2378 section 7.2.
+
+A further 2.5 s of the rounding at 7680 lies outside the new side's queries (the old side, commits, passes, tree rebuilds). These levers are parked (coordinator, 2026-12-08): reopen only if fan caps beyond 7680 slices matter, then step 1b first and a profile of the 2.5 s.
+
+### 6.2 Prior art on adjacency culling (from #2378 section 6)
+
+- The star test and its bound are this library's (#2230, SELF_JOIN_STARS.md). The azimuth sweep is the plane sweep of Shamos and Hoey 1976 on the circle of directions.
+- Adjacency culling in collision detection:
+  - Volino and Magnenat-Thalmann 1994: normal cones over surface regions;
+  - Curtis, Tamstorf and Manocha 2008: representative triangles;
+  - Tang, Curtis, Yoon and Manocha 2009: ICCD, connectivity-based culling of adjacent pairs.
+
+  Each avoids testing pairs that share mesh features by local geometric arguments, as the star test does.
+
+Papers only; no code was read for this note.
