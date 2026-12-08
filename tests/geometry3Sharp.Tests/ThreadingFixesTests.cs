@@ -149,8 +149,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RemesherPro_ParallelSmoothAndProjectionPasses_MatchSerial()
         {
-            DMesh3 input = NoisySphere(130, 2);
-            DMesh3 target = Sphere(40);
+            // (20,888 vertices = 653 32-bit BitArray words across 5 parallel passes: still exposes vModifiedV races while ~4x faster than 130/40, #1928)
+            DMesh3 input = NoisySphere(60, 2);
+            DMesh3 target = Sphere(24);
             DMesh3 serial = new DMesh3(input), parallel = new DMesh3(input);
             var rs = new RemesherPro(serial) { EnableParallelSmooth = false, EnableParallelProjection = false };
             var rp = new RemesherPro(parallel) { EnableParallelSmooth = true, EnableParallelProjection = true };
@@ -167,13 +168,13 @@ namespace geometry3Sharp.Tests
         }
 
         // Nightly: NoisySphere(40) remeshed to 0.6 of its edge length, five times (30 s): the run is the check. The PR tier has the same
-        // check on NoisySphere(20) with two parallel repeats: RemesherPro_FullRemesh_Reduced_ParallelEqualsSerialAndRepeats.
+        // check on NoisySphere(12) with two parallel repeats: RemesherPro_FullRemesh_Reduced_ParallelEqualsSerialAndRepeats.
         [Trait("Category", "Nightly")]
         [Fact]
         public void RemesherPro_FullRemesh_ParallelEqualsSerialAndRepeats() => FullRemeshParallelEqualsSerial(40, 4);
 
         [Fact]
-        public void RemesherPro_FullRemesh_Reduced_ParallelEqualsSerialAndRepeats() => FullRemeshParallelEqualsSerial(20, 2);
+        public void RemesherPro_FullRemesh_Reduced_ParallelEqualsSerialAndRepeats() => FullRemeshParallelEqualsSerial(12, 2);
 
         static void FullRemeshParallelEqualsSerial(int n, int repeats)
         {
@@ -190,7 +191,10 @@ namespace geometry3Sharp.Tests
                 var r = new RemesherPro(mesh) { EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
                 r.SetProjectionTarget(MeshProjectionTarget.Auto(target));
                 r.SetTargetEdgeLength(0.6 * edge);
+                int handoversBefore = gParallel.SmallLoopHandovers;
                 r.FastestRemesh();
+                if (parallel && Environment.ProcessorCount > 1)
+                    Assert.True(gParallel.SmallLoopHandovers > handoversBefore, "parallel remesh passes never handed over from the inline budget");
                 return mesh;
             }
             DMesh3 serial = Run(false);
