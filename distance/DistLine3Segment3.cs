@@ -70,7 +70,6 @@ namespace g3
             double c = diff.LengthSquared;
             double det = Math.Abs(1 - a01 * a01);
             double b1, s0, s1, sqrDist, extDet;
-            bool usedGte = false;
 
             if (det >= NearParallelDistance.SmallDetThreshold) {
                 // The line and segment are not parallel.
@@ -106,16 +105,14 @@ namespace g3
                     NearParallelDistance.TryFind3D(
                         line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
                         segment.Center, segment.Direction, -segment.Extent, segment.Extent,
-                        out double gteS0, out double gteS1, out LineClosest, out SegmentClosest, out double gteSqrDist)) {
+                        out double gteS0, out double gteS1, out double gteSqrDist)) {
                     s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
-                    usedGte = true;
                 }
             } else if (NearParallelDistance.TryFind3D(
                            line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
                            segment.Center, segment.Direction, -segment.Extent, segment.Extent,
-                           out s0, out s1, out LineClosest, out SegmentClosest, out sqrDist)) {
-                // Small angle (det < SmallDetThreshold) but not parallel: solved via GTE method (R65).
-                usedGte = true;
+                           out s0, out s1, out sqrDist)) {
+                // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
                 // The line and segment are parallel.  Choose the closest pair so that
                 // one point is at segment center.
@@ -124,16 +121,13 @@ namespace g3
                 sqrDist = b0 * s0 + c;
                 if (NearParallelDistance.TryRecomputeCancelled3D(
                         c, sqrDist, line.Origin, line.Direction, s0, segment.Center, segment.Direction, s1,
-                        out LineClosest, out SegmentClosest, out double directSqrDist)) {
+                        out double directSqrDist)) {
                     sqrDist = directSqrDist;
-                    usedGte = true;
                 }
             }
 
-            if (!usedGte) {
-                LineClosest = line.Origin + s0 * line.Direction;
-                SegmentClosest = segment.Center + s1 * segment.Direction;
-            }
+            LineClosest = line.Origin + s0 * line.Direction;
+            SegmentClosest = segment.Center + s1 * segment.Direction;
             LineParameter = s0;
             SegmentParameter = s1;
 

@@ -72,7 +72,6 @@ namespace g3
             double c = diff.LengthSquared;
             double det = Math.Abs(1 - a01 * a01);
             double s0, s1, sqrDist, extDet;
-            bool usedGte = false;
 
             if (det >= NearParallelDistance.SmallDetThreshold) {
                 // The Ray and Segment are not parallel.
@@ -162,16 +161,14 @@ namespace g3
                     NearParallelDistance.TryFind3D(
                         ray.Origin, ray.Direction, 0, double.PositiveInfinity,
                         segment.Center, segment.Direction, -segment.Extent, segment.Extent,
-                        out double gteS0, out double gteS1, out RayClosest, out SegmentClosest, out double gteSqrDist)) {
+                        out double gteS0, out double gteS1, out double gteSqrDist)) {
                     s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
-                    usedGte = true;
                 }
             } else if (NearParallelDistance.TryFind3D(
                            ray.Origin, ray.Direction, 0, double.PositiveInfinity,
                            segment.Center, segment.Direction, -segment.Extent, segment.Extent,
-                           out s0, out s1, out RayClosest, out SegmentClosest, out sqrDist)) {
-                // Small angle (det < SmallDetThreshold) but not parallel: solved via GTE method (R65).
-                usedGte = true;
+                           out s0, out s1, out sqrDist)) {
+                // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
                 // Ray and Segment are parallel.
                 if (a01 > 0) {
@@ -191,16 +188,13 @@ namespace g3
                 }
                 if (NearParallelDistance.TryRecomputeCancelled3D(
                         c, sqrDist, ray.Origin, ray.Direction, s0, segment.Center, segment.Direction, s1,
-                        out RayClosest, out SegmentClosest, out double directSqrDist)) {
+                        out double directSqrDist)) {
                     sqrDist = directSqrDist;
-                    usedGte = true;
                 }
             }
 
-            if (!usedGte) {
-                RayClosest = ray.Origin + s0 * ray.Direction;
-                SegmentClosest = segment.Center + s1 * segment.Direction;
-            }
+            RayClosest = ray.Origin + s0 * ray.Direction;
+            SegmentClosest = segment.Center + s1 * segment.Direction;
             RayParameter = s0;
             SegmentParameter = s1;
 
@@ -319,14 +313,14 @@ namespace g3
                     NearParallelDistance.TryFind3D(
                         ray.Origin, ray.Direction, 0, double.PositiveInfinity,
                         segment.Center, segment.Direction, -segment.Extent, segment.Extent,
-                        out double gteS0, out double gteS1, out _, out _, out double gteSqrDist)) {
+                        out double gteS0, out double gteS1, out double gteSqrDist)) {
                     s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
                 }
             } else if (NearParallelDistance.TryFind3D(
                            ray.Origin, ray.Direction, 0, double.PositiveInfinity,
                            segment.Center, segment.Direction, -segment.Extent, segment.Extent,
-                           out s0, out s1, out _, out _, out sqrDist)) {
-                // Small angle (det < SmallDetThreshold) but not parallel: solved via GTE method (R65).
+                           out s0, out s1, out sqrDist)) {
+                // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
                 // Ray and Segment are parallel.
                 if (a01 > 0) {
@@ -346,7 +340,7 @@ namespace g3
                 }
                 if (NearParallelDistance.TryRecomputeCancelled3D(
                         c, sqrDist, ray.Origin, ray.Direction, s0, segment.Center, segment.Direction, s1,
-                        out _, out _, out double directSqrDist)) {
+                        out double directSqrDist)) {
                     sqrDist = directSqrDist;
                 }
             }
