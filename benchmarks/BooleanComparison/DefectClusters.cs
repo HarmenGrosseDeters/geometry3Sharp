@@ -95,6 +95,11 @@ static class DefectClusters
             ["initial_intersections"] = r.InitialIntersections, ["initial_degenerate"] = r.InitialDegenerate,
             ["remaining_intersections"] = r.RemainingIntersections, ["remaining_degenerate"] = r.RemainingDegenerate,
             ["remaining_false_contacts"] = r.RemainingFalseContacts,
+            // (the evaluations rejected on the count, newI > oldI: their new-side exact tests against the fewest, oldI + 1, and the histogram
+            // of made over fewest below 2, 4, 8, 16, 64 and above; the bound of lever 4a)
+            ["count_rejections"] = r.CountRejections, ["count_rejection_tests"] = r.CountRejectionTests,
+            ["count_rejection_fewest"] = r.CountRejectionFewestTests, ["count_rejection_ratios"] = r.CountRejectionRatios.ToArray(),
+            ["exact_tests_old"] = r.ExactPairTestsOld,
             ["max_drift"] = double.IsNaN(r.MaxDrift) || double.IsInfinity(r.MaxDrift) ? (object)r.MaxDrift.ToString(System.Globalization.CultureInfo.InvariantCulture) : r.MaxDrift,
         };
 

@@ -274,6 +274,15 @@ def summary_clusters(rs):
         sizes = f"{r.get('cluster_vertices_median', '-')} / {r.get('cluster_vertices_p90', '-')} / {r.get('cluster_vertices_max', '-')}"
         print(f"| {r['case']} | measured | {r['stopped']} | {r['evaluations']:,} | {r['pair_tests']:,} / {r['exact_tests']:,} | "
               f"{r['remaining_intersections']:,} / {r['remaining_degenerate']:,} | {r['clusters']:,} | {bins} | {sizes} | {r['rounding_ms']:,} |")
+    # (the bound of lever 4a: the exact tests of the evaluations rejected on the count, against the fewest that reach that exit)
+    rej = [r for r in rs if r.get("verdict") == "measured" and "count_rejections" in r]
+    if rej:
+        print("\n| case | rejections on the count | their new-side exact tests | fewest (oldI + 1) | saving bound, share of the exact tests "
+              "| made / fewest (<2, <4, <8, <16, <64, more) |\n|---|---:|---:|---:|---:|---|")
+        for r in sorted(rej, key=lambda r: r["case"]):
+            share = (r["count_rejection_tests"] - r["count_rejection_fewest"]) / r["exact_tests"] if r["exact_tests"] else 0
+            print(f"| {r['case']} | {r['count_rejections']:,} | {r['count_rejection_tests']:,} | {r['count_rejection_fewest']:,} | {100 * share:.1f} % "
+                  f"| {' / '.join(str(x) for x in r.get('count_rejection_ratios', []))} |")
 
 def summary_rounding(rs):
     """the comparison with Valque and Lazard 2025: per mode the verdicts, the result's stage, the defects the rounding left, the drift,
