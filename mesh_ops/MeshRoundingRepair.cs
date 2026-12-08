@@ -2096,6 +2096,8 @@ namespace g3
             ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
             CountRejections = CountRejectionTests = CountRejectionFewestTests = 0;
             WitnessTests = WitnessHits = WitnessExits = 0;
+            Array.Clear(DiagEvals, 0, 5); Array.Clear(DiagTests, 0, 5);
+            DiagTieTestsToReach = DiagDupEvals = DiagDupTests = DiagLinkFailEvals = DiagLinkFailTests = 0; diagEpoch = -1; diagSeen.Clear();
             Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
             enumeratedNeighbours = 0;
         }
@@ -2501,11 +2503,33 @@ namespace g3
                 }
             }
             return true;
+        // (DIAGNOSTIC DRAFT) outcome per evaluation: 0 rejected before the new side's loop, 1 on the count, 2 a tie (the loop
+        // completed, newI == oldI, newB == oldB, no contact removed, not neutral), 3 accepted, 4 another rejection after the loop
+        internal readonly long[] DiagEvals = new long[5], DiagTests = new long[5];
+        internal long DiagTieTestsToReach, DiagDupEvals, DiagDupTests, DiagLinkFailEvals, DiagLinkFailTests;
+        int diagOutcome; long diagReachedOldIAt; long lastEvalTests; long diagEpoch = -1;
+        [LongKeyDefaultHash("FNV-1a hashes, not pair keys")] readonly HashSet<ulong> diagSeen = new HashSet<ulong>();
+        ulong diag_key()
+        {
+            ulong h = 1469598103934665603UL;
+            void Mix(long v) { h = (h ^ (ulong)v) * 1099511628211UL; }
+            foreach (int t in removed) Mix(t);
+            Mix(-1);
+            foreach (Index3i t in added) { Mix(t.a); Mix(t.b); Mix(t.c); }
+            Mix(movedV); Mix(movedV2); Mix(vanishing);
+            Mix(BitConverter.DoubleToInt64Bits(movedPos.x)); Mix(BitConverter.DoubleToInt64Bits(movedPos.y)); Mix(BitConverter.DoubleToInt64Bits(movedPos.z));
+            Mix(BitConverter.DoubleToInt64Bits(movedPos2.x)); Mix(BitConverter.DoubleToInt64Bits(movedPos2.y)); Mix(BitConverter.DoubleToInt64Bits(movedPos2.z));
+            return h;
+        }
+        void diag_hit(int newI, int oldI)
+        {
+            if (newI == oldI && diagReachedOldIAt < 0) diagReachedOldIAt = ExactPairTests - newSideStart;
         }
 
         // the exit of improves on the count (newI > oldI): its counters, then false
         bool count_exit(int oldI)
         {
+            diagOutcome = 1;
             long made = ExactPairTests - newSideStart;
             CountRejections++;
             CountRejectionTests += made;
@@ -2941,7 +2965,18 @@ namespace g3
             recordPending = false;
             recordPairs.Clear();
             lastEvalCached = false;
+            // (DIAGNOSTIC DRAFT, H1/H2 of the dense-cluster brainstorming: the evaluations and their exact tests by outcome)
+            long diagT0 = ExactPairTests;
+            diagOutcome = 0; diagReachedOldIAt = -1;
+            ulong dupKey = diag_key();
+            if (meshEdits != diagEpoch) { diagSeen.Clear(); diagEpoch = meshEdits; }
+            bool duplicate = diagSeen.Add(dupKey) == false;
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            long diagD = ExactPairTests - diagT0;
+            lastEvalTests = diagD;
+            DiagEvals[diagOutcome]++; DiagTests[diagOutcome] += diagD;
+            if (diagOutcome == 2 && diagReachedOldIAt >= 0) DiagTieTestsToReach += diagReachedOldIAt;
+            if (duplicate) { DiagDupEvals++; DiagDupTests += diagD; }
             if (accepted && lastEvalCached)
                 CachedAccepts++;
             if (accepted && usePartners && Script == null) {
@@ -3146,6 +3181,7 @@ namespace g3
                     testLog?.Add(new Index2i((int)hubQueries, x));
                     if (intersects(t, ref tris[i], u, ref U)) {
                         if (++newI > oldI) return count_exit(oldI);
+                        diag_hit(newI, oldI);
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
                     }
                 }
@@ -3158,17 +3194,21 @@ namespace g3
                         testLog?.Add(new Index2i((int)hubQueries, x));
                         if (intersects(t, ref tris[i], u, ref U)) {
                             if (++newI > oldI) return count_exit(oldI);
+                            diag_hit(newI, oldI);
                             if (usePartners) recordPairs.Add(new Index2i(i, x));
                         }
                     }
                 }
                 if (added_pairs(i, tris, degen, ref newI, oldI) == false)
                     return count_exit(oldI);
+                diag_hit(newI, oldI);
             }
             // (an edit that removes a contact may keep the counts)
             bool better = newI + newB < oldI + oldB;
             lastAcceptWasNeutral = better == false && neutral && removesContact == false && newI + newB <= oldI + oldB;
-            return better || ((removesContact || neutral) && newI + newB <= oldI + oldB);
+            bool acc = better || ((removesContact || neutral) && newI + newB <= oldI + oldB);
+            diagOutcome = acc ? 3 : (newI == oldI && newB == oldB && removesContact == false && neutral == false) ? 2 : 4;
+            return acc;
         }
 
         // how far the corners of triangle t that are u (to pu) or w (to pw) move: a joint move turns a triangle over only as far as its own
@@ -3550,8 +3590,10 @@ namespace g3
                 foreach (int x in Mesh.VtxVerticesItr(a))
                     if (x != b && RuleLockedEdges.Contains(LockedKey(a, x))) (ruleLockedAtA ?? (ruleLockedAtA = new List<int>())).Add(x);
             }
-            if (Mesh.CollapseEdge(b, a, out info) != MeshResult.Ok)
+            if (Mesh.CollapseEdge(b, a, out info) != MeshResult.Ok) {
+                DiagLinkFailEvals++; DiagLinkFailTests += lastEvalTests;
                 return false;
+            }
             if (ruleLockedAtA != null) {
                 if (RuleLockedEdges.Contains(LockedKey(a, b)) == false) {
                     if (FixedVertexF != null && FixedVertexF(b)) RuleLocksReroutedThroughFixed++;

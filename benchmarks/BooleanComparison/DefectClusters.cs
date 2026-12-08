@@ -102,6 +102,10 @@ static class DefectClusters
             ["exact_tests_old"] = r.ExactPairTestsOld,
             // (the pass of the old partners, lever 4a: its exact tests, the intersecting pairs it found and the evaluations it rejected)
             ["witness_tests"] = r.WitnessTests, ["witness_hits"] = r.WitnessHits, ["witness_exits"] = r.WitnessExits,
+            // (DIAGNOSTIC DRAFT, H1/H2: evaluations and exact tests by outcome: before the loop, on the count, tie, accepted, other)
+            ["diag_evals"] = r.DiagEvals.ToArray(), ["diag_tests"] = r.DiagTests.ToArray(), ["diag_tie_tests_to_reach"] = r.DiagTieTestsToReach,
+            ["diag_dup_evals"] = r.DiagDupEvals, ["diag_dup_tests"] = r.DiagDupTests,
+            ["diag_linkfail_evals"] = r.DiagLinkFailEvals, ["diag_linkfail_tests"] = r.DiagLinkFailTests,
             ["max_drift"] = double.IsNaN(r.MaxDrift) || double.IsInfinity(r.MaxDrift) ? (object)r.MaxDrift.ToString(System.Globalization.CultureInfo.InvariantCulture) : r.MaxDrift,
         };
 
