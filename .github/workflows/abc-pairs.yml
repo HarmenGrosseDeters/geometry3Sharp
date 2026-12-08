@@ -1,0 +1,261 @@
+name: ABC pairwise booleans
+
+# The abc-pairs class of benchmarks/BooleanComparison (README.md, "Pairwise booleans on ABC models", owner decision 2026-12-08): union,
+# intersection and difference of pairs of ABC models (Koch et al., CVPR 2019, CAD models from public Onshape documents) in three
+# placements: generic (the EMBER placement of thingi-pairs), exact contact (the transforms of thingi-contact) and a copy of the model
+# rotated by a small angle (data/abc_pairs.py). Manual only (workflow_dispatch, no schedule). The data rules are those of abc-chained
+# (owner decision 2026-11-16): the chunk is downloaded at run time on GitHub-hosted runners, a seeded sample of its files is extracted
+# and welded, snapped and filtered as in abc-chained (data/abc_chained.py select, prepare), and neither a model nor a derived mesh is
+# committed, uploaded as an artifact or pushed anywhere: only result rows and model ids leave a job. No fetch happens in a PR-tier test.
+# Methods: ours, manifold (the Python package manifold3d, Apache-2.0) and CGAL EPECK, each as a black box on the runner (cgal_bool.cpp,
+# the repo's own driver, is built against the runner's libcgal-dev; GPL, the binary is not distributed; no CGAL source is read or ported),
+# all run by compare.py with the oracle and the row format of thingi-pairs. One job per shard of the pair list; every job downloads
+# the chunk and prepares the same models (a pure function of the chunk and the seeds; the hash of the clean list is checked across the
+# jobs). Rows go to the data branch runs/abc-pairs (directory run-<run id>-<label>) and, as `ABCPAIR {json}` lines, into the job log.
+on:
+  workflow_dispatch:
+    inputs:
+      library_ref:
+        description: 'Ref of the library and benchmark tool to measure (must contain the thingi-pair, thingi-contact, run and eval commands; the scripts come from the ref the workflow is run on)'
+        default: 'master'
+      label:
+        description: 'Name of the run in the data branch'
+        default: 'first'
+      chunk:
+        description: 'ABC chunk number (4 digits) of the obj format, 10000 models per chunk'
+        default: '0000'
+      candidates:
+        description: 'Obj files extracted from the chunk (the seeded sample of abc-chained, then filtered with NotCleanReason)'
+        default: '400'
+      generic:
+        description: 'Pairs with the generic placement (a prefix of the seeded list)'
+        default: '300'
+      contact:
+        description: 'Pairs with an exact contact placement'
+        default: '200'
+      self:
+        description: 'Models against a copy rotated by a small angle'
+        default: '100'
+      shard:
+        description: 'Pairs per job'
+        default: '50'
+      max_parallel:
+        description: 'Jobs at a time (each downloads the chunk, about 8 GB)'
+        default: '4'
+      timeout_s:
+        description: 'Timeout per boolean in seconds'
+        default: '300'
+      budget_min:
+        description: 'Minutes after which a job stops running pairs (the job limit is 350 minutes; finished pairs are kept and reported)'
+        default: '290'
+      methods:
+        description: 'Methods, comma-separated (ours, manifold, cgal_epeck)'
+        default: 'ours,manifold,cgal_epeck'
+      only_jobs:
+        description: 'Only these jobs of the plan, eg pairs-3,pairs-7 (empty: all); to rerun shards with the same sizes and another label'
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GENERIC: ${{ inputs.generic }}
+          CONTACT: ${{ inputs.contact }}
+          SELF: ${{ inputs.self }}
+          SHARD: ${{ inputs.shard }}
+          ONLY: ${{ inputs.only_jobs }}
+          LABEL: ${{ inputs.label }}
+          CHUNK: ${{ inputs.chunk }}
+          METHODS: ${{ inputs.methods }}
+        run: |
+          [[ "$LABEL" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "label: letters, digits, . _ - only"; exit 1; }
+          [[ "$CHUNK" =~ ^[0-9]{4}$ ]] || { echo "chunk must be 4 digits"; exit 1; }
+          for n in "$GENERIC" "$CONTACT" "$SELF" "$SHARD"; do [[ "$n" =~ ^[0-9]+$ ]] || { echo "counts and shard: whole numbers"; exit 1; }; done
+          for m in ${METHODS//,/ }; do case "$m" in (ours|manifold|cgal_epeck) ;; (*) echo "unknown method $m"; exit 1;; esac; done
+          m=$(python3 benchmarks/BooleanComparison/data/abc_pairs.py plan --count "$((GENERIC + CONTACT + SELF))" --shard "$SHARD" --only "$ONLY")
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          echo "$m" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["include"]), "jobs")' | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$(echo "$m" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["include"]))')" -gt 0 ] || { echo "no job"; exit 1; }
+
+  measure:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.max_parallel) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.library_ref }}
+          path: lib
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Install 7-Zip, build cgal_bool (CGAL from apt, used as a black box), install manifold3d
+        env:
+          METHODS: ${{ inputs.methods }}
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q p7zip-full
+          if [[ ",$METHODS," == *",cgal_epeck,"* ]]; then
+            sudo apt-get install -y -q libcgal-dev libgmp-dev libmpfr-dev
+            g++ -O2 -std=c++17 -DNDEBUG -DCGAL_NDEBUG lib/benchmarks/BooleanComparison/external/cgal_bool.cpp -o cgal_bool -lgmp -lmpfr
+          fi
+          if [[ ",$METHODS," == *",manifold,"* ]]; then python3 -m pip install numpy manifold3d==3.0.1; fi
+      - name: Build the benchmark tool
+        run: |
+          dotnet build lib/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release
+          cp -r lib/benchmarks/BooleanComparison/bin/Release/net10.0 frozen
+          git -C lib rev-parse HEAD > lib_sha.txt
+          git -C scripts rev-parse HEAD >> lib_sha.txt
+          nproc >> lib_sha.txt
+          if [ -x cgal_bool ]; then dpkg -s libcgal-dev | grep '^Version' >> lib_sha.txt; fi
+          if python3 -m pip show manifold3d > /dev/null 2>&1; then python3 -m pip show manifold3d | grep '^Version' >> lib_sha.txt; fi
+          # the commands the run calls must exist in the tool of the ref under test
+          for c in thingi-pair thingi-contact thingi-filter run eval; do grep -q "case \"$c\"" lib/benchmarks/BooleanComparison/Program.cs || { echo "library_ref has no command $c"; exit 1; }; done
+      - name: Download the chunk
+        env:
+          CHUNK: ${{ inputs.chunk }}
+        run: |
+          curl -fsSL https://deep-geometry.github.io/abc-dataset/data/obj_v00.txt -o obj_list.txt
+          URL=$(tr -d '\r' < obj_list.txt | awk -v f="abc_${CHUNK}_obj_v00.7z" '$2==f {print $1}')
+          [ -n "$URL" ] || { echo "chunk $CHUNK not in the list of the dataset page"; exit 1; }
+          echo "chunk URL host: $(echo "$URL" | cut -d/ -f3)"
+          sudo mkdir -p /mnt/abc && sudo chown "$USER" /mnt/abc
+          curl -fL --retry 6 --retry-delay 30 --retry-all-errors -C - -o /mnt/abc/chunk.7z "$URL"
+          7z l -slt /mnt/abc/chunk.7z > listing.txt
+      - name: Select, extract and filter the models (as abc-chained)
+        env:
+          CANDIDATES: ${{ inputs.candidates }}
+        run: |
+          S=scripts/benchmarks/BooleanComparison
+          python3 $S/data/abc_chained.py select listing.txt selected.txt --count "$CANDIDATES"
+          7z x -y /mnt/abc/chunk.7z -o/mnt/abc/x @selected.txt > extract.log || { tail -n 20 extract.log; exit 1; }
+          rm -f /mnt/abc/chunk.7z
+          mkdir -p data/meshes
+          while read -r p; do cp "/mnt/abc/x/$p" "data/meshes/$(basename "$p" .obj).obj"; done < selected.txt
+          BOOLCMP_TOOL="$GITHUB_WORKSPACE/frozen/BooleanComparison.dll" python3 $S/data/abc_chained.py prepare data clean_raw.csv
+          cp data/weld_tol.txt weld_tol.txt
+          echo "clean list $(sha256sum clean_raw.csv.clean | cut -c1-16)" >> lib_sha.txt
+      - name: Pair list and the cases of the shard
+        env:
+          GENERIC: ${{ inputs.generic }}
+          CONTACT: ${{ inputs.contact }}
+          SELF: ${{ inputs.self }}
+          LO: ${{ matrix.lo }}
+          HI: ${{ matrix.hi }}
+        run: |
+          S=scripts/benchmarks/BooleanComparison
+          python3 $S/data/abc_pairs.py generate clean_raw.csv.clean pairs.csv --generic "$GENERIC" --contact "$CONTACT" --self "$SELF"
+          python3 $S/data/abc_pairs.py manifest data pairs.csv cases.jsonl --lo "$LO" --hi "$HI"
+      - name: Run the methods
+        env:
+          CGAL_BOOL: ${{ github.workspace }}/cgal_bool
+          BOOLCMP_TOOL: ${{ github.workspace }}/frozen/BooleanComparison.dll
+          TIMEOUT: ${{ inputs.timeout_s }}
+          BUDGET_MIN: ${{ inputs.budget_min }}
+          METHODS: ${{ inputs.methods }}
+          JOB: ${{ matrix.id }}
+        run: |
+          # (the budget: the run is stopped after budget_min minutes; compare.py writes a row per finished case, so those are kept)
+          rc=0
+          timeout -k 60 "$((BUDGET_MIN * 60))" python3 scripts/benchmarks/BooleanComparison/compare.py cases.jsonl "results-$JOB.jsonl" --methods "$METHODS" --timeout "$TIMEOUT" -j 1 --resume || rc=$?
+          if [ "$rc" = 124 ]; then echo "::warning::budget of $BUDGET_MIN minutes reached: the pairs not run are missing from the rows"; rc=0; fi
+          exit $rc
+      - name: Report
+        if: always()
+        env:
+          JOB: ${{ matrix.id }}
+        run: |
+          [ -f "results-$JOB.jsonl" ] || { echo "no results (an earlier step failed)"; exit 0; }
+          S=scripts/benchmarks/BooleanComparison
+          python3 $S/data/abc_pairs.py summary "results-$JOB.jsonl" | tee "report-$JOB.md" >> "$GITHUB_STEP_SUMMARY"
+          python3 $S/data/abc_pairs.py rows "results-$JOB.jsonl"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pairs-${{ matrix.id }}
+          # result rows, the report, the sampled model ids and the pair list: no mesh, no derived mesh
+          path: |
+            results-${{ matrix.id }}.jsonl
+            report-${{ matrix.id }}.md
+            lib_sha.txt
+            clean_raw.csv
+            weld_tol.txt
+            pairs.csv
+
+  publish:
+    needs: measure
+    if: ${{ !cancelled() && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: abc-pairs-data-branch
+      cancel-in-progress: false
+    permissions:
+      contents: write   # the data branch runs/abc-pairs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true      # the measure jobs may have failed before they uploaded anything
+        with:
+          path: art
+      - name: Table of the whole run
+        run: |
+          set -o pipefail
+          shopt -s nullglob
+          files=(art/pairs-*/results-*.jsonl)
+          [ ${#files[@]} -gt 0 ] || { echo "no result rows"; exit 0; }
+          python3 benchmarks/BooleanComparison/data/abc_pairs.py summary "${files[@]}" | tee table.md >> "$GITHUB_STEP_SUMMARY"
+          # every job must have prepared the same models
+          n=$(cat art/pairs-*/lib_sha.txt | grep '^clean list ' | sort -u | wc -l)
+          if [ "$n" -gt 1 ]; then echo "::error::the jobs prepared $n different clean lists"; exit 1; fi
+      - name: Rows to runs/abc-pairs
+        env:
+          LABEL: ${{ inputs.label }}
+          LIB_REF: ${{ inputs.library_ref }}
+          CHUNK: ${{ inputs.chunk }}
+        run: |
+          [[ "$LABEL" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "label: letters, digits, . _ - only"; exit 1; }
+          d=$(mktemp -d)
+          git worktree add -q --detach "$d"
+          [ -f table.md ] && cp table.md "$RUNNER_TEMP/table.md"
+          cd "$d"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin runs/abc-pairs > /dev/null; then
+            git fetch -q --depth=1 origin runs/abc-pairs:refs/remotes/origin/runs/abc-pairs
+            git checkout -q -B runs/abc-pairs origin/runs/abc-pairs
+          else
+            git checkout -q --orphan runs/abc-pairs
+            git rm -rqf .
+          fi
+          r="run-$GITHUB_RUN_ID-$LABEL"
+          mkdir -p "$r"
+          shopt -s nullglob
+          for a in "$GITHUB_WORKSPACE"/art/pairs-*; do mkdir -p "$r/$(basename "$a")" && cp "$a"/* "$r/$(basename "$a")/"; done
+          [ -f "$RUNNER_TEMP/table.md" ] && cp "$RUNNER_TEMP/table.md" "$r/table.md"
+          printf 'library_ref %s\nchunk %s\n' "$LIB_REF" "$CHUNK" > "$r/run.txt"
+          git add .
+          git diff --cached --quiet && exit 0
+          git commit -q -m "ABC pairwise booleans run $GITHUB_RUN_ID ($LABEL)"
+          git push origin runs/abc-pairs

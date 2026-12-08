@@ -533,6 +533,33 @@ Reading the table (one run, one runner: the times are indicative; `clean` is `No
 - **Time of the chosen operation**: ours about 100 to 230 ms at step 1 and 1.9 to 2.4 s at step 3 (the inputs grow: results of earlier steps with many more triangles), manifold 34 / 37 / 65 ms (`ucd`), CGAL EPECK 20 to 50 ms at step 1 and 0.9 to 1.3 s at step 3.
 
 
+## Pairwise booleans on ABC models
+
+The class `abc-pairs` (owner decision 2026-12-08) runs **single booleans** (union, intersection, difference) on pairs of the ABC models of [`abc-chained`](#chained-booleans-on-abc-models). The models are the same: the seeded sample of one chunk, snapped to single precision, welded and filtered by `abc_chained.py select` and `prepare`. The dataset terms are those of `abc-chained`: run-time fetching on GitHub-hosted runners only, and no model or derived mesh is committed, redistributed or uploaded. Only result rows, the model ids and the pair list leave a job, and no PR-tier test fetches anything.
+
+**Three placements** (`data/abc_pairs.py generate`; the counts are inputs of the workflow; each class has its own SplitMix64 stream, seed 20261208, so a shorter list is a prefix):
+
+| class | placement | default count | compare.py case |
+|---|---|---|---|
+| `abc-pairs-generic` | the EMBER placement of `thingi-pairs`: both models normalized to the unit box, B rotated uniformly at random (Shoemake) and translated uniformly in [-0.5, 0.5]^3 | 300 | `thingi_pair` |
+| `abc-pairs-contact` | the exact contact placements of `thingi-contact` (face contact, partial overlap, ulp shift, a few ulps, mirror; the last three against a copy of A), every sum checked exact | 200 | `thingi_contact` |
+| `abc-pairs-self` | the model against a copy rotated about the centre of its bounding box by an angle log-uniform in [1e-6, 0.2] rad about a uniformly random axis, no translation: nearly coincident surfaces everywhere | 100 | `thingi_pair` |
+
+**Methods and oracle.** Ours, manifold (manifold3d 3.0.1) and CGAL EPECK, each as a black box run by `compare.py`, with the oracle and the row format of `thingi-pairs`: status, `NotCleanReason` of each result, the volume identities against the inputs (class tolerance 1e-7), time, and for ours the components the rounding removed. `abc_pairs.py summary` prints one line per class and method, and for `abc-pairs-contact` one per placement. "Empty, removed by rounding" counts results that are empty only because the rounding removed components.
+
+**Runs** (`.github/workflows/abc-pairs.yml`, `workflow_dispatch` only). One job per shard of the pair list (default 50 pairs, 4 jobs at a time). Every job downloads the chunk and prepares the same models, and the publish job checks that all jobs saw the same clean list (a hash in `lib_sha.txt`). A job stops starting pairs after `budget_min` minutes and keeps the finished ones. The rows go to the data branch `runs/abc-pairs` (`run-<run id>-<label>`, with `table.md` of the whole run), and the job log has them as `ABCPAIR {json}` lines.
+
+```
+python3 data/abc_pairs.py generate clean_raw.csv.clean pairs.csv --generic 300 --contact 200 --self 100
+python3 data/abc_pairs.py manifest data pairs.csv cases.jsonl --lo 0 --hi 50
+python3 compare.py cases.jsonl results.jsonl --methods ours,manifold,cgal_epeck --timeout 300 -j 1 --resume
+python3 data/abc_pairs.py summary results.jsonl
+```
+
+The tests (`test_abc_pairs.py`) cover the pair list (determinism, prefixes, ranges, the three classes), the plan, the manifest and the summary, and they run one pair of each class end to end on procedural meshes.
+
+**Results.** None yet: the first full run follows the review of the workflow.
+
 ## Open Boolean Benchmark runner
 
 The [Open Boolean Benchmark](https://github.com/Open-Boolean-Benchmark/boolean-benchmark-runners) compares
