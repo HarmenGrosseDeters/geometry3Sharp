@@ -315,8 +315,6 @@ namespace geometry3Sharp.Tests
             { "Reducer.TriangleCount|rotated, scale 1e-3, utm", "R7" },
             { "Reducer.TriangleCount|utm", "R7" },
             // QA 2.0 T1 (RobustnessSweepTests.GapOps.cs, .Families.cs)
-            { "MarchingCubesPro.SingleLerp|extreme scale 1E+160", "R31" },
-            { "MarchingCubesPro.SingleLerp|extreme scale 1E+300", "R31" },
             // 2026-12 audit of untouched upstream classes (RobustnessSweepTests.Audit.cs)
             { "GraphCells2d.FindCells|audit: figure 8 (two triangles at a pinch vertex)", "R40" },
             { "GraphCells2d.FindCells|audit: square with a dangling spur", "R40" },
