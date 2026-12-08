@@ -13,6 +13,9 @@ name: Certify Thingi10K operations
 # self_count / pairs_count add the self-unions and the thingi-pairs pairs of the note's sample (20 each) for the complete table.
 # only_case / extra_args (#1712, the mirror union of model 591248): a single case of the plan, with extra arguments of the tool (clauses, split=N, ops=...), one run per ;-separated
 # set; empty (the defaults) keeps the run above. The log of a case that is not certified prints the counts of its row (uncovered, pieces, checker time) and the last 20 lines of stderr.
+# rounding_count (the comparison with Valque and Lazard 2025, owner approval 2026-12-08): MeshRobustRepair with SafeRounding off and on, one process each, on the first N of
+# thingi-pairs/selfint_models.csv (the 4524 models the metadata reports self-intersecting) in a seeded order under max_tris (`rounding-thingi`, RoundingThingi.cs); the
+# summary has its own tables for them. For this run alone set contact_count to 0. The library must contain the rounding-thingi command of BooleanComparison.
 on:
   workflow_dispatch:
     inputs:
@@ -40,6 +43,9 @@ on:
       only_case:
         description: 'Only these cases of the plan (comma list of case names, eg contact-0001-mirror; empty: all; an unknown name fails the plan)'
         default: ''
+      rounding_count:
+        description: 'Self-intersecting Thingi10K models, MeshRobustRepair with SafeRounding off and on (the first N of selfint_models.csv in the seeded order; 0: none; set contact_count to 0 for this run alone)'
+        default: '0'
       extra_args:
         description: 'Arguments of the tool added to every case, one run per set, sets separated by ; (eg "ops=union clauses split=3;ops=union clauses split=5": clauses = the time of each clause on stderr, split=N = SplitDepth; empty: one run, no extra argument, as before). The rows of the first set are in rows.jsonl, of the others in rows-1.jsonl, ...'
         default: ''
@@ -83,9 +89,10 @@ jobs:
           VARIANTS: ${{ inputs.contact_variants }}
           MAX_TRIS: ${{ inputs.max_tris }}
           ONLY: ${{ inputs.only_case }}
+          ROUNDING: ${{ inputs.rounding_count }}
         run: |
           S=scripts/benchmarks/BooleanComparison/data/certify_thingi.py
-          python3 $S plan cases.jsonl --self "$SELF" --pairs "$PAIRS" --contact "$CONTACT" --max-tris "$MAX_TRIS" --variants "$VARIANTS" --only-case "$ONLY"
+          python3 $S plan cases.jsonl --self "$SELF" --pairs "$PAIRS" --contact "$CONTACT" --max-tris "$MAX_TRIS" --variants "$VARIANTS" --only-case "$ONLY" --rounding "$ROUNDING"
           python3 $S fetch data cases.jsonl
       - name: Certify each case (union, intersection, difference)
         env:

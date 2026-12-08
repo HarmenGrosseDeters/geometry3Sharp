@@ -210,3 +210,134 @@ class OnlyCaseAndExtraArgs(unittest.TestCase):
         lines = [l for l in out.getvalue().splitlines() if l.strip().startswith("uncovered|")]
         self.assertEqual(len(lines), 2)
         self.assertEqual(json.loads(lines[1].split("uncovered| ", 1)[1])["index"], 8)       # the counts of the row are in the log (the artifact cannot be read from every environment)
+
+
+class RoundingComparison(unittest.TestCase):
+    """--rounding of plan, the rounding-thingi cases of run and their summary (the comparison with Valque and Lazard 2025)"""
+
+    def plan_cases(self, n, max_tris=1 << 40, **kw):
+        d = tempfile.mkdtemp()
+        out = os.path.join(d, "cases.jsonl")
+        with contextlib.redirect_stdout(io.StringIO()):
+            ct.plan(out, kw.get("n_self", 0), 0, 0, max_tris, None, None, n)
+        return ct.load_cases(out)
+
+    def test_two_cases_per_model_off_then_on_from_the_committed_list(self):
+        cases = self.plan_cases(5)
+        self.assertEqual(len(cases), 10)
+        si = {k: n for k, n, _ in ct.tp.read_selfint()}
+        for off, on in zip(cases[::2], cases[1::2]):
+            k = off["ids"][0]
+            self.assertEqual((off["case"], on["case"]), (f"round-{k}-off", f"round-{k}-on"))
+            self.assertEqual((off["args"], on["args"]), (["rounding", k, "off"], ["rounding", k, "on"]))
+            self.assertEqual(off["tris"], si[k])
+
+    def test_the_order_is_seeded_and_a_prefix_does_not_depend_on_the_count(self):
+        a, b = self.plan_cases(40), self.plan_cases(10)
+        self.assertEqual([c["case"] for c in a[:20]], [c["case"] for c in b])
+        ids = [c["ids"][0] for c in a[::2]]
+        self.assertEqual(len(set(ids)), 40)
+        self.assertNotEqual(ids, sorted(ids, key=int))       # (shuffled, not the list's order)
+        self.assertEqual(ids, ct.seeded([k for k, _, _ in ct.tp.read_selfint()], ct.SEED_ROUNDING)[:40])
+
+    def test_max_tris_bounds_the_models(self):
+        cases = self.plan_cases(50, max_tris=5000)
+        self.assertEqual(len(cases), 100)
+        self.assertTrue(all(c["tris"] <= 5000 for c in cases))
+
+    def test_the_self_unions_keep_their_order(self):
+        # (seeded() replaced the inline shuffle of the self-unions: the same cases as before)
+        tris = {k: n for k, n in ct.tp.read_clean()}
+        pool = sorted((k for k in tris if tris[k] <= 20000), key=int)
+        rng = ct.tp.SplitMix64(ct.SEED)
+        for i in range(len(pool) - 1, 0, -1):
+            j = rng.below(i + 1)
+            pool[i], pool[j] = pool[j], pool[i]
+        cases = self.plan_cases(0, max_tris=20000, n_self=25)
+        self.assertEqual([c["case"] for c in cases], [f"self-{k}" for k in pool[:25]])
+
+    def test_the_committed_list_is_the_metadata_set(self):
+        rows = ct.tp.read_selfint()
+        self.assertEqual(len(rows), 4524)                    # (Valque and Lazard 2025: 4524 self-intersecting models)
+        self.assertTrue(all(c > 0 and n > 0 for _, n, c in rows))
+        self.assertEqual([k for k, _, _ in rows], sorted((k for k, _, _ in rows), key=int))
+
+    def run_rounding(self, fake):
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "meshes"))
+        open(os.path.join(d, "meshes", "34783.stl"), "w").close()
+        cases = os.path.join(d, "cases.jsonl")
+        with open(cases, "w") as f:
+            for m in ("off", "on"):
+                f.write(json.dumps({"case": f"round-34783-{m}", "args": ["rounding", "34783", m], "ids": ["34783"]}) + "\n")
+        seen = []
+        def wrap(cmd, **kw):
+            seen.append(cmd)
+            return fake(cmd, **kw)
+        real = subprocess.run
+        subprocess.run = wrap
+        log = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(log):
+                code = ct.run(cases, d, os.path.join(d, "rows.jsonl"), 10, "tool.dll", extra=["ops=union"])
+        finally:
+            subprocess.run = real
+        with open(os.path.join(d, "rows.jsonl")) as f:
+            return code, seen, [json.loads(l) for l in f if l.strip()], log.getvalue(), d
+
+    def test_run_calls_rounding_thingi_with_the_mesh_and_the_mode_and_no_extra_arguments(self):
+        row = {"kind": "rounding", "verdict": "clean"}
+        code, seen, rows, log, d = self.run_rounding(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr="noise\n"))
+        self.assertEqual(code, 0)
+        mesh = os.path.join(d, "meshes", "34783.stl")
+        self.assertEqual(seen, [["dotnet", "tool.dll", "rounding-thingi", mesh, "off"], ["dotnet", "tool.dll", "rounding-thingi", mesh, "on"]])
+        self.assertEqual([r["case"] for r in rows], ["round-34783-off", "round-34783-on"])
+        self.assertTrue(all("stderr_tail" not in r for r in rows))   # (a finished repair needs no tail)
+
+    def test_an_exception_row_keeps_the_tail_and_is_printed(self):
+        row = {"kind": "rounding", "verdict": "exception", "message": "InvalidOperationException: x"}
+        code, seen, rows, log, d = self.run_rounding(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr="trace\n"))
+        self.assertEqual(rows[0]["stderr_tail"], "trace")
+        self.assertIn("exception: InvalidOperationException: x", log)
+
+    def summary_text(self, rows):
+        out = io.StringIO()
+        path = rows_file(rows)
+        try:
+            with contextlib.redirect_stdout(out):
+                ct.summary([path])
+        finally:
+            os.unlink(path)
+        return out.getvalue()
+
+    def rows(self):
+        base = {"kind": "rounding", "apply": True, "path": "ExactResolve", "exact_reason": "", "tris_in": 100, "tris_out": 90}
+        return [
+            dict(base, case="round-1-off", verdict="clean", not_clean="", total_ms=100, ms_exact_resolve=40),
+            dict(base, case="round-1-on", verdict="clean", not_clean="", total_ms=120, ms_exact_resolve=70, resolve_clean=True, resolve_drift_rel=1e-9, resolve_removed_tris=0),
+            dict(base, case="round-2-off", verdict="not clean", not_clean="self-intersections", total_ms=300, ms_exact_resolve=200),
+            dict(base, case="round-2-on", verdict="clean", not_clean="", total_ms=200, ms_exact_resolve=100, resolve_clean=True, separated_clean=False,
+                 resolve_drift_rel=2e-8, separated_drift_rel=3e-8, resolve_removed_tris=4, separated_removed_tris=2),
+            dict(base, case="round-3-off", verdict="clean", not_clean="", total_ms=50, ms_exact_resolve=10),
+            {"case": "round-3-on", "verdict": "timeout", "timeout_s": 10},
+        ]
+
+    def test_the_summary_counts_per_mode_and_pairs_the_verdicts(self):
+        text = self.summary_text(self.rows())
+        self.assertIn("| off | 3 | 2 | 1 | 0 | 0 | 0 | 0 | 0 |", text)
+        self.assertIn("| on | 3 | 2 | 0 | 0 | 0 | 0 | 1 | 0 |", text)
+        self.assertIn("| not clean | clean | 1 |", text)
+        self.assertIn("| clean | timeout | 1 |", text)
+        self.assertIn("| clean | clean | 1 |", text)
+        self.assertIn("clean with SafeRounding off, not with it on: 3", text)
+        self.assertIn("self-intersections 1", text)
+        # on: model 2's last round is the separated one (not clean), model 1's the resolve's (clean); the drift is the larger of the two
+        self.assertIn("| 1 of 2 | 1 | 3e-08 |", text)
+        self.assertIn("| 1, 6 |", text)
+        self.assertIn("over 2 models: median 30 ms", text)
+
+    def test_the_summary_of_mixed_rows_prints_both_tables(self):
+        text = self.summary_text(self.rows() + [{"case": "self-5", "op": "union", "verdict": "certified"}])
+        self.assertIn("SafeRounding off and on", text)
+        self.assertIn("| class | operations | certified", text)
+        self.assertIn("| self | 1 | 1 |", text)

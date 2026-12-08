@@ -6,6 +6,9 @@
 #           the cases: self-unions of the first N models of clean_models.csv in a SplitMix64 order (seed 20261125), the
 #           first N pairs of pairs.csv and N per variant of contact_pairs.csv; only models with at most T triangles
 #           --variants v1,v2 only these contact variants; --only-case name1,name2 only these cases (an unknown name is an error)
+#           --rounding N: the comparison with Valque and Lazard 2025 (rounding-thingi, RoundingThingi.cs): the first N models of
+#           selfint_models.csv (the 4524 self-intersecting ones) in a SplitMix64 order (seed 20261208) under T triangles, each twice,
+#           MeshRobustRepair with SafeRounding off (case round-<id>-off) and on (round-<id>-on)
 #   python3 data/certify_thingi.py fetch <dir> <cases.jsonl>     the models of the cases -> <dir>/meshes (huggingface)
 #   python3 data/certify_thingi.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool BooleanComparison.dll]
 #           one process per case (all three operations), a timeout per case; resumes (cases in out.jsonl are skipped)
@@ -20,21 +23,28 @@ import thingi_pairs as tp
 HERE = os.path.dirname(os.path.abspath(__file__))
 LISTS = os.path.join(os.path.dirname(HERE), "thingi-pairs")
 SEED = 20261125
+SEED_ROUNDING = 20261208          # (the day of the owner's approval of the comparison)
+ROUNDING_MODES = ("off", "on")
 OPS = ["union", "intersection", "difference"]
 
 def rows(name):
     with open(os.path.join(LISTS, name)) as f:
         return list(csv.DictReader(l for l in f if not l.startswith("#")))
 
-def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None):
+def seeded(ids, seed):
+    """ids in a SplitMix64 Fisher-Yates order of their ascending order (a prefix does not depend on how many are taken)"""
+    pool = sorted(ids, key=int)
+    rng = tp.SplitMix64(seed)
+    for i in range(len(pool) - 1, 0, -1):
+        j = rng.below(i + 1)
+        pool[i], pool[j] = pool[j], pool[i]
+    return pool
+
+def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None, n_rounding=0):
     tris = {k: n for k, n in tp.read_clean()}
     ok = lambda *ids: all(tris.get(i, 1 << 62) <= max_tris for i in ids)
     cases = []
-    pool = sorted((k for k in tris if ok(k)), key=int)
-    rng = tp.SplitMix64(SEED)
-    for i in range(len(pool) - 1, 0, -1):            # Fisher-Yates
-        j = rng.below(i + 1)
-        pool[i], pool[j] = pool[j], pool[i]
+    pool = seeded([k for k in tris if ok(k)], SEED)
     for k in pool[:n_self]:
         cases.append({"case": f"self-{k}", "args": ["self", k], "ids": [k]})
     for r in [r for r in rows("pairs.csv") if ok(r["a"], r["b"])][:n_pairs]:
@@ -45,6 +55,11 @@ def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None):
             continue
         for r in [r for r in contact if r["variant"] == v and ok(r["a"], r["b"])][:n_contact]:
             cases.append({"case": f"contact-{r['pair']}-{v}", "args": ["contact", r["a"], r["b"], v, r["axis"], r["sign"], r["param"]], "ids": [r["a"], r["b"]]})
+    if n_rounding > 0:
+        si = {k: n for k, n, _ in tp.read_selfint()}
+        for k in seeded([k for k, n in si.items() if n <= max_tris], SEED_ROUNDING)[:n_rounding]:
+            for m in ROUNDING_MODES:
+                cases.append({"case": f"round-{k}-{m}", "args": ["rounding", k, m], "ids": [k], "tris": si[k]})
     if only:                                 # (--only-case: just these cases, eg contact-0001-mirror; a name that matches none is an error, not an empty plan)
         missing = [n for n in only if n not in {c["case"] for c in cases}]
         if missing:
@@ -99,12 +114,16 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
         if c["case"] in done:
             continue
         args = list(c["args"])
-        n_ids = 1 if args[0] == "self" else 2
+        n_ids = 1 if args[0] in ("self", "rounding") else 2
         for i in range(1, 1 + n_ids):
             args[i] = mesh_path(d, args[i])
         t0 = time.time()
         try:
-            p = subprocess.run(["dotnet", tool] + (["region-compare", "thingi"] if command == "region-compare" else ["certify", "thingi"]) + args + list(extra), capture_output=True, text=True, timeout=timeout)
+            if args[0] == "rounding":        # (rounding-thingi <mesh> off|on: one row, no extra arguments)
+                cmd = ["dotnet", tool, "rounding-thingi"] + args[1:]
+            else:
+                cmd = ["dotnet", tool] + (["region-compare", "thingi"] if command == "region-compare" else ["certify", "thingi"]) + args + list(extra)
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
             lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
             got = [json.loads(l) for l in lines]
             tail = stderr_tail(p.stderr)
@@ -118,12 +137,12 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
             for r in got:
                 r["case"] = c["case"]
                 r["wall_s"] = round(time.time() - t0, 1)
-                if r["verdict"] not in OK_VERDICTS and tail:
+                if r["verdict"] not in OK_VERDICTS + ROUNDING_OK and tail:
                     r["stderr_tail"] = tail          # (the last lines of the process's stderr, for a failing row)
                 f.write(json.dumps(r) + "\n")
         print(c["case"], " ".join(f"{r.get('op', '-')}:{r['verdict']}" for r in got), flush=True)
         for r in got:
-            if r["verdict"] not in OK_VERDICTS:
+            if r["verdict"] not in OK_VERDICTS + ROUNDING_OK:
                 print(f"    {r.get('op', '-')} {r['verdict']}: {r.get('message', '')[:300]}" + (f" [exact {r['exact']}]" if "exact" in r else "")
                       + (f" [uncovered {r['uncovered']}, pieces {r['pieces']}, checker {r['t_check_ms']} ms]" if "uncovered" in r and "pieces" in r and "t_check_ms" in r else ""), flush=True)
                 for l in r.get("stderr_tail", "").splitlines():
@@ -151,6 +170,13 @@ def load_rows(paths):
 
 def summary(paths):
     rs = load_rows(paths)
+    rounding = [r for r in rs if r.get("case", "").startswith("round-")]
+    if rounding:
+        summary_rounding(rounding)
+        rs = [r for r in rs if r not in rounding]
+        if not rs:
+            return
+        print()
     cls = lambda r: r["case"].split("-")[0] + ("-" + r["case"].split("-", 2)[2] if r["case"].startswith("contact") else "")
     classes = sorted({cls(r) for r in rs})
     verdicts = ["certified", "uncovered", "removed parts", "rejected", "not applicable", "boolean failed", "boolean exception", "checker exception", "error", "timeout", "process failed"]
@@ -173,6 +199,66 @@ def summary(paths):
             if sel:
                 print(f"| {lo}-{hi if hi < 1 << 40 else ''} | {len(sel)} | {st.median(r['t_bool_ms'] for r in sel):.0f} | {st.median(r['t_check_ms'] for r in sel):.0f} | "
                       f"{max(r['t_check_ms'] for r in sel):.0f} | {st.median(r['t_check_ms'] / max(r['t_bool_ms'], 1e-3) for r in sel):.1f} |")
+
+ROUNDING_OK = ("clean", "not clean", "failed")   # (rows of rounding-thingi that need no stderr tail: the verdicts of a finished repair)
+ROUNDING_VERDICTS = ["clean", "not clean", "failed", "exception", "error", "timeout", "process failed"]
+
+def pct(x, q):
+    x = sorted(x)
+    return x[min(len(x) - 1, int(q * len(x)))] if x else float("nan")
+
+def summary_rounding(rs):
+    """the comparison with Valque and Lazard 2025: per mode the verdicts, the result's stage, the defects the rounding left, the drift,
+    the triangles removed and the times; then the models by their pair of verdicts (off, on)"""
+    mode = lambda r: r["case"].rsplit("-", 1)[1]
+    model = lambda r: r["case"].split("-")[1]
+    print("**MeshRobustRepair on self-intersecting Thingi10K models, SafeRounding off and on** (rounding-thingi; verdict: NotCleanReason of the result with the self-intersection check)\n")
+    print("| SafeRounding | models | " + " | ".join(ROUNDING_VERDICTS) + " |")
+    print("|---|---:|" + "---:|" * len(ROUNDING_VERDICTS))
+    for m in ROUNDING_MODES:
+        sel = [r for r in rs if mode(r) == m]
+        print(f"| {m} | {len(sel)} | " + " | ".join(str(sum(1 for r in sel if r["verdict"] == v)) for v in ROUNDING_VERDICTS) + " |")
+    print("\n| SafeRounding | result from | not clean, by reason | rounding clean (last round) | rounding left defects | drift / diagonal max | p99 | triangles removed (models, sum) | total ms median | p95 | max | exact resolve ms median | p95 |")
+    print("|---|---|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|")
+    for m in ROUNDING_MODES:
+        sel = [r for r in rs if mode(r) == m]
+        paths, reasons = {}, {}
+        for r in sel:
+            if "path" in r: paths[r["path"]] = paths.get(r["path"], 0) + 1
+            if r["verdict"] == "not clean": reasons[r["not_clean"]] = reasons.get(r["not_clean"], 0) + 1
+        last = [(r.get("separated_clean", r.get("resolve_clean")), r) for r in sel if "resolve_clean" in r or "separated_clean" in r]
+        left = sum(1 for c, _ in last if c is False)
+        drift = [max(float(r.get("resolve_drift_rel", 0)), float(r.get("separated_drift_rel", 0))) for r in sel if "resolve_drift_rel" in r or "separated_drift_rel" in r]
+        removed = [r.get("resolve_removed_tris", 0) + r.get("separated_removed_tris", 0) for r in sel]
+        tot = [r["total_ms"] for r in sel if "total_ms" in r and r["verdict"] in ROUNDING_OK]
+        ex = [r["ms_exact_resolve"] for r in sel if "ms_exact_resolve" in r]
+        print(f"| {m} | {', '.join(f'{k} {v}' for k, v in sorted(paths.items())) or '-'} | {', '.join(f'{k} {v}' for k, v in sorted(reasons.items())) or '-'} | "
+              f"{sum(1 for c, _ in last if c)} of {len(last)} | {left} | {max(drift, default=float('nan')):.3g} | {pct(drift, 0.99):.3g} | "
+              f"{sum(1 for x in removed if x > 0)}, {sum(removed)} | {pct(tot, 0.5):.0f} | {pct(tot, 0.95):.0f} | {max(tot, default=float('nan')):.0f} | {pct(ex, 0.5):.0f} | {pct(ex, 0.95):.0f} |")
+    both = {}
+    for r in rs:
+        both.setdefault(model(r), {})[mode(r)] = r
+    pairs = {}
+    for k, d in both.items():
+        key = (d.get("off", {}).get("verdict", "missing"), d.get("on", {}).get("verdict", "missing"))
+        pairs[key] = pairs.get(key, 0) + 1
+    print("\n| verdict off | verdict on | models |")
+    print("|---|---|---:|")
+    for (a, b), n in sorted(pairs.items(), key=lambda x: -x[1]):
+        print(f"| {a} | {b} | {n} |")
+    dt = [(d["on"]["ms_exact_resolve"] - d["off"]["ms_exact_resolve"], k) for k, d in both.items()
+          if "ms_exact_resolve" in d.get("on", {}) and "ms_exact_resolve" in d.get("off", {})]
+    if dt:
+        print(f"\nexact resolve, on less off (the cost of the rounding and of the rounds it saves), over {len(dt)} models: median {pct([x for x, _ in dt], 0.5):.0f} ms, "
+              f"p95 {pct([x for x, _ in dt], 0.95):.0f} ms, max {max(dt)[0]:.0f} ms ({max(dt)[1]})")
+    worse = sorted(k for k, d in both.items() if d.get("off", {}).get("verdict") == "clean" and d.get("on", {}).get("verdict") != "clean")
+    bad = [r for r in rs if r["verdict"] not in ("clean",)]
+    if worse:
+        print("\nclean with SafeRounding off, not with it on: " + ", ".join(worse))
+    if bad:
+        print("\nnot clean (case, verdict, reason, stage, exact resolve reason):\n")
+        for r in sorted(bad, key=lambda r: r["case"]):
+            print(f"- {r['case']} {r['verdict']}: {r.get('not_clean', r.get('message', ''))[:200]} [{r.get('path', '-')}; {r.get('exact_reason', '')[:200]}]")
 
 OK_VERDICTS = ("same", "not compared (not clean)")     # (the second is counted apart: the results are not clean, so their surfaces are not compared)
 
@@ -224,13 +310,14 @@ def main():
     p.add_argument("--contact", type=int, default=3); p.add_argument("--max-tris", type=int, default=20000)
     p.add_argument("--variants", default="", help="comma list: only these contact variants (default all)")
     p.add_argument("--only-case", default="", help="comma list of case names, eg contact-0001-mirror: only these cases (default all)")
+    p.add_argument("--rounding", type=int, default=0, help="self-intersecting models of selfint_models.csv, SafeRounding off and on (default 0: none)")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=600); p.add_argument("--command", choices=["certify", "region-compare"], default="certify")
     p.add_argument("--extra", default="", help="extra arguments of the tool for every case, one string split at spaces, eg 'ops=union clauses split=5' (default none)")
     p.add_argument("--tool", default=os.path.join(os.path.dirname(HERE), "bin", "Release", "net10.0", "BooleanComparison.dll"))
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+"); p.add_argument("--region", action="store_true")
     a = ap.parse_args()
-    if a.cmd == "plan": plan(a.out, a.self, a.pairs, a.contact, a.max_tris, [v for v in a.variants.split(',') if v], [c for c in a.only_case.split(',') if c])
+    if a.cmd == "plan": plan(a.out, a.self, a.pairs, a.contact, a.max_tris, [v for v in a.variants.split(',') if v], [c for c in a.only_case.split(',') if c], a.rounding)
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
     elif a.cmd == "run": sys.exit(run(a.cases, a.dir, a.out, a.timeout, a.tool, a.command, a.extra.split()))
     elif a.region: sys.exit(summary_region(a.paths))

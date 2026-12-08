@@ -170,6 +170,50 @@ def cube_grid(n):
     return verts, tris
 
 @unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
+class SelfIntersectingListTests(unittest.TestCase):
+    """selfint_rows (thingi_pairs.py selfint): the models with self-intersections in the metadata, by id"""
+
+    def test_only_models_with_self_intersections_sorted_by_id(self):
+        g = [{"file_id": "200", "num_faces": "10", "num_self_intersections": "3"}, {"file_id": "31", "num_faces": "7", "num_self_intersections": "0"},
+             {"file_id": "1000", "num_faces": "5", "num_self_intersections": "1"}, {"file_id": "99", "num_faces": "8", "num_self_intersections": "12"}]
+        self.assertEqual(tp.selfint_rows(g), [("99", 8, 12), ("200", 10, 3), ("1000", 5, 1)])
+
+    def test_the_committed_list_reads_back(self):
+        rows = tp.read_selfint()
+        self.assertEqual(len(rows), 4524)
+        self.assertEqual(len({k for k, _, _ in rows}), 4524)
+
+@unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
+class RoundingThingiTests(unittest.TestCase):
+    """the tool command rounding-thingi (RoundingThingi.cs) on a procedural self-intersecting mesh: two overlapping spheres in one file"""
+
+    def test_both_modes_give_a_clean_row(self):
+        v1, f1 = sphere(1.0)
+        v2, f2 = sphere(0.9)
+        v2 = [(x + 0.7, y + 0.31, z + 0.17) for x, y, z in v2]
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "77.off")
+            write_off(path, v1 + v2, f1 + [(a + len(v1), b + len(v1), c + len(v1)) for a, b, c in f2])
+            rows = {}
+            for m in ("off", "on"):
+                p = subprocess.run(["dotnet", DLL, "rounding-thingi", path, m], capture_output=True, text=True, timeout=60)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                rows[m] = json.loads(p.stdout.strip().splitlines()[-1])
+        for m, r in rows.items():
+            self.assertEqual((r["id"], r["mode"], r["tris_in"]), ("77", m, len(f1) + len(f2)))
+            self.assertEqual((r["verdict"], r["not_clean"], r["apply"]), ("clean", "", True), r)
+            self.assertEqual(r["path"], "ExactResolve")
+            self.assertLess(r["tris_out"], r["tris_in"])         # (the parts inside the other sphere are gone)
+            self.assertGreater(r["total_ms"], 0)
+        self.assertNotIn("resolve_clean", rows["off"])           # (no rounding repair without SafeRounding)
+        self.assertTrue(rows["on"]["resolve_clean"])
+        self.assertLessEqual(rows["on"]["resolve_drift_rel"], 1e-5)
+
+    def test_a_wrong_mode_is_a_usage_error(self):
+        p = subprocess.run(["dotnet", DLL, "rounding-thingi", "x.off", "maybe"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("usage: rounding-thingi", p.stderr)
+
 class EvalSpeedTests(unittest.TestCase):
     def test_eval_of_a_large_result_is_not_quadratic(self):
         """the edge table of the pinch split used the default hash of a long (a ^ b for an edge): a result of 900k triangles took

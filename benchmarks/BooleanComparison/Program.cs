@@ -93,6 +93,7 @@ static class Program
             case "volume-ab": return VolumeAB.Run(args.Skip(1).ToArray());
             case "rounding-ab": return RoundingAB.Run(args.Skip(1).ToArray());
             case "budget-stops": return BudgetStops.Run(args.Skip(1).ToArray());
+            case "rounding-thingi": return RoundingThingi.Run(args.Skip(1).ToArray());
             case "nesting-cost": return NestingCost.Run(args.Skip(1).ToArray());
             case "knot": return Knot.Run(args.Skip(1).ToArray());
             case "run": return Run(args[1], args[2], args[3], args[4]);
