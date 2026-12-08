@@ -240,7 +240,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Guide_LargeCoordinates_UlpTable()
         {
-            double Ulp(double x) => Math.BitIncrement(x) - x;
+            double Ulp(double x) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1) - x;   // (positive finite x; Math.BitIncrement does not exist on .NET Framework)
             Assert.InRange(Ulp(1.0), 2.2e-16, 2.3e-16);
             Assert.InRange(Ulp(1000.0), 1.1e-13, 1.2e-13);
             Assert.InRange(Ulp(5.6e6), 9.3e-10, 9.4e-10);
