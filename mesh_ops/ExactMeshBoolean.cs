@@ -745,6 +745,14 @@ namespace g3
         internal bool AntipodalHierarchical = true;
         internal double AntipodalTheta = 0.25;
         internal int AntipodalTreeMinSegments = 1000;
+        /// <summary>
+        /// #2409 lever 2: exit the 20-ray retry loop of antipodal_front_winding early where antipodal_min_bound
+        /// proves no ray direction can meet the 1e-6 bound (and skip WideBound where no ray can meet tol &lt;= 0.4 hypot
+        /// or WideBound); bit-identical output and antipodal_undecided / antipodal_wide / antipodal_unresolved /
+        /// antipodal_fast_winding / antipodal_snapped / antipodal_hierarchical counters (only skipped-work counters
+        /// antipodal_hierarchical_fallbacks and winding_plane_sides decrease; off: always cast all 20 rays, for A/B tests)
+        /// </summary>
+        internal bool AntipodalEarlyExit = true;
         /// <summary> T5: blocks of few pieces share the frame of the triangle they are reached from (off: one per triangle, for tests) </summary>
         internal bool TraceShareFrames = true;
         /// <summary>
@@ -770,6 +778,8 @@ namespace g3
         internal long TracedMismatches;
         /// <summary> tests (VerifyTracedOpenWinding): per differing threshold, the direct value's distance to the nearest half-integer </summary>
         internal List<double> TracedMismatchMargins;
+        /// <summary> #2409 (lever 3, tests): number of patch_winding evaluations executed in classify </summary>
+        internal long PatchWindingEvaluated;
         // for tests: triangles per batch of the arrangement's candidate pair search
         internal long CandidateBatchSize = 1 << 24;
         // for tests: no floating-point filters in the arrangement
@@ -1077,6 +1087,8 @@ namespace g3
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
+            AntipodalEarlyExits = 0;
+            PatchWindingEvaluated = 0;
             coplanarTests = tracedExactSides = 0;
             planeLimbs = null;
             TracedMismatches = 0;
@@ -2047,6 +2059,7 @@ namespace g3
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
+            AntipodalEarlyExits = 0;
             return fail(BooleanStatus.Cancelled, "cancelled");
         }
 
@@ -2304,7 +2317,10 @@ namespace g3
             int nm = arr.Meshes.Count;
             var closedBoxes = new List<AxisAlignedBox3d>();
             var openMeshes = new List<int>();
+            bool hasClosedMesh = false;
             for (int m = 0; m < nm; ++m) {
+                if (ExactWinding[m])
+                    hasClosedMesh = true;
                 closedBoxes.Add(ExactWinding[m] ? input_bounds(m) : AxisAlignedBox3d.Empty);
                 // (a sheet has no winding number of its own: its entry is the label of a cell, label_sheets)
                 if (ExactWinding[m] == false && (sheetRole == null || sheetRole[m] == false))
@@ -2350,7 +2366,7 @@ namespace g3
                 if (built[k] != null)
                     windingTrees[openMeshes[k]] = built[k];
             steps.LapMicroseconds("classification.prep");
-            var closedTree = new TriangleBoxTree(closedBoxes);
+            var closedTree = hasClosedMesh ? new TriangleBoxTree(closedBoxes) : null;
             var patchWinding = new int[n][];
             var firsts = new List<int>();
             for (int i = 0; i < n; ++i) {
@@ -2369,17 +2385,24 @@ namespace g3
             var noOpen = new List<int>();
             // (Cancellation: the loops skip their work, and classify returns before the winding numbers are read; Compute
             // then stops)
-            if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
-                && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
-                UsedCellGraph = true;
-                classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
-            } else {
-                gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
-                    if (Cancellation.IsCancellationRequested)
-                        return;
-                    int i = firsts[k];
-                    patchWinding[find_const(parent, i)] = patch_winding(i, stack[i], closedTree, noOpen, candidates);
-                });
+            // (#2409 lever 3: when no mesh uses exact closed winding, patch_winding filters out every candidate and
+            // returns an empty array, while patchWinding[root] is already initialized to noWinding above.)
+            if (hasClosedMesh) {
+                if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
+                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
+                    UsedCellGraph = true;
+                    classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
+                    PatchWindingEvaluated = CellGraphAnchorRays;
+                } else {
+                    gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
+                        if (Cancellation.IsCancellationRequested)
+                            return;
+                        int i = firsts[k];
+                        patchWinding[find_const(parent, i)] = patch_winding(i, stack[i], closedTree, noOpen, candidates);
+                    });
+                    if (Cancellation.IsCancellationRequested == false)
+                        PatchWindingEvaluated = firsts.Count;
+                }
             }
             steps.LapMicroseconds("classification.winding");
             if (Cancellation.IsCancellationRequested) {
@@ -6231,51 +6254,82 @@ namespace g3
             int[] rays = null;
             int tried = 0;
             bool onSegment = false;
+            bool earlyWide = false;
             for (int attempt = 0; attempt < 20; ++attempt) {
                 int j;
                 // (attempts continue the hash sequence of front_crossings: a new far point each time)
                 int chi = front_crossings(i, mesh, arr.Trees[mesh], null, stack, center, false, far, out j, 200 * attempt);
                 Vector3d x1 = -(far.Scaled[j] - p).Normalized;
-                double w, bound;
-                // (lever 1: the hierarchical sum first, taken where its interval decides the threshold of the full sum,
-                // which then does not snap: design note section 2)
-                if (far.Tree != null) {
-                    double wh, bh, fb;
-                    if (antipodal_tree_value(p, pm, x1, chi, far.Segments, far.Tree, AntipodalTheta, 0, 0, out wh, out bh, out fb) == 0 && tree_decides(wh, bh, fb)) {
-                        System.Threading.Interlocked.Increment(ref hierUsed);
-                        usedBound = bh;
+                if (earlyWide == false) {
+                    double w, bound;
+                    // (lever 1: the hierarchical sum first, taken where its interval decides the threshold of the full sum,
+                    // which then does not snap: design note section 2)
+                    if (far.Tree != null) {
+                        double wh, bh, fb;
+                        if (antipodal_tree_value(p, pm, x1, chi, far.Segments, far.Tree, AntipodalTheta, 0, 0, out wh, out bh, out fb) == 0 && tree_decides(wh, bh, fb)) {
+                            System.Threading.Interlocked.Increment(ref hierUsed);
+                            usedBound = bh;
+                            usedChi = chi;
+                            usedFar = j;
+                            return wh;
+                        }
+                        System.Threading.Interlocked.Increment(ref hierFallbacks);
+                    }
+                    int status = antipodal_value(p, pm, x1, chi, segments, out w, out bound);
+                    if (status == 1) {
+                        // (the centroid on or next to a segment: undecided whatever the ray; #1587: within about 1.2 tol of
+                        // the angle, no ray and no wider bound decides it: straight to the rim's branch below)
+                        onSegment = true;
+                        break;
+                    }
+                    if (status == 0) {
+                        // a value within the error of a half-integer is that half-integer: just in front of a flat part of an
+                        // open sheet the winding number is exactly k + 1/2, and the rounding of the sum must not decide the
+                        // threshold (ceil(w - 1/2) reads k + 1/2 as k, whatever the ray)
+                        double snapped = snap_half(w, bound);
+                        if (snapped != w)
+                            System.Threading.Interlocked.Increment(ref antipodalSnapped);
+                        else
+                            usedBound = bound;
                         usedChi = chi;
                         usedFar = j;
-                        return wh;
+                        return snapped;
                     }
-                    System.Threading.Interlocked.Increment(ref hierFallbacks);
+                    // (status == 2: #2409 lever 2 checks once on attempt 0 whether any ray can meet 1e-6 or WideBound)
+                    if (attempt == 0 && AntipodalEarlyExit) {
+                        bool wideImpossible;
+                        double minBound = antipodal_min_bound(p, pm, segments, out wideImpossible);
+                        if (wideImpossible || minBound > WideBound) {
+                            System.Threading.Interlocked.Increment(ref AntipodalEarlyExits);
+                            tried = 0;
+                            break;
+                        }
+                        if (minBound > 1e-6)
+                            earlyWide = true;
+                    }
+                    if (earlyWide == false) {
+                        if (rays == null)
+                            rays = new int[40];
+                        rays[2 * tried] = chi;
+                        rays[2 * tried + 1] = j;
+                        tried++;
+                        continue;
+                    }
                 }
-                int status = antipodal_value(p, pm, x1, chi, segments, out w, out bound);
-                if (status == 1) {
-                    // (the centroid on or next to a segment: undecided whatever the ray; #1587: within about 1.2 tol of
-                    // the angle, no ray and no wider bound decides it: straight to the rim's branch below)
+                // (#2409 lever 2: minBound > 1e-6 proves all 20 attempts fail 1e-6, so test WideBound in exact order k = 0..19)
+                double rw, rbound, rrb;
+                int rstatus = antipodal_value(p, pm, x1, chi, segments, out rw, out rbound, out rrb, 0, 0, WideBound);
+                if (rstatus == 1) {
                     onSegment = true;
                     break;
                 }
-                if (status == 2) {
-                    if (rays == null)
-                        rays = new int[40];
-                    rays[2 * tried] = chi;
-                    rays[2 * tried + 1] = j;
-                    tried++;
-                    continue;
+                if (rstatus == 0 && Math.Abs(rw - (Math.Floor(rw) + 0.5)) > rbound) {
+                    if (attempt < 19)
+                        System.Threading.Interlocked.Increment(ref AntipodalEarlyExits);
+                    System.Threading.Interlocked.Increment(ref antipodalUndecided);
+                    System.Threading.Interlocked.Increment(ref antipodalWide);
+                    return rw;
                 }
-                // a value within the error of a half-integer is that half-integer: just in front of a flat part of an
-                // open sheet the winding number is exactly k + 1/2, and the rounding of the sum must not decide the
-                // threshold (ceil(w - 1/2) reads k + 1/2 as k, whatever the ray)
-                double snapped = snap_half(w, bound);
-                if (snapped != w)
-                    System.Threading.Interlocked.Increment(ref antipodalSnapped);
-                else
-                    usedBound = bound;
-                usedChi = chi;
-                usedFar = j;
-                return snapped;
             }
             // (no usable ray: undecided. #1587: not read as outside. The same rays once more with the wide bound, taken
             // only where it decides the threshold: the value farther than its bound from every half-integer, so no snap;
@@ -6308,6 +6362,71 @@ namespace g3
                 return front_generalized_winding(i, mesh, stack);
             }
             return 0.5;
+        }
+
+        /// <summary>
+        /// #2409 lever 2: ray-independent lower bound on the error bound of antipodal_sum(p, pm, x1, chi, segments)
+        /// across all unit ray directions x1 (and x1 == Zero), plus wideImpossible = true where some segment fails
+        /// tol &lt;= 0.4 * hypot for every ray.
+        /// Derivation: la, lb, ea, eb, tol, a, b, ab = a + b and abLen = ab.Length depend only on (p, pm, segments).
+        /// Requiring normal norms la, lb &gt;= 2^-1022 guarantees computed unit vectors satisfy |a|, |b| in [1 - 4u, 1 + 4u]
+        /// (subnormal norms from scaled_norm round to 2^-1074 and can violate |a|, |b| &lt;= 1 + 4u, so we conservatively
+        /// return 0, wideImpossible = false there), and either x1 == 0 or |x1| in [1 - 5u, 1 + 5u] (u = 2^-53).
+        /// For exact unit vectors ua, ub, ux (or ux == 0), A = |ua + ub| in [0, 2]:
+        ///   num_*^2 + den_*^2 = 2 (1 + ua.ub)(1 + ua.ux)(1 + ub.ux) = A^2 (1 + ua.ux)(1 + ub.ux) &lt;= A^2 (1 + A / 2)^2
+        /// by AM-GM (and for ux == 0, den_* = A^2 / 2 &lt;= A (1 + A / 2)), so hypot_* &lt;= A (1 + A / 2).
+        /// Perturbation and floating-point rounding bounds:
+        ///   |fl(num) - num_*| &lt;= 20u, |fl(den) - den_*| &lt;= 45u, sqrt rounding &lt;= 6.1u =&gt; fl(hypot) &lt;= hypot_* + 56u;
+        ///   A &lt;= abLen + 16u with f'(A) = 1 + A &lt;= 3 =&gt; hypot_* &lt;= abLen (1 + abLen / 2) + 49u;
+        ///   together fl(hypot) &lt;= abLen (1 + abLen / 2) + 105u.
+        /// Computing h0 = fl(abLen * (1 + 0.5 * abLen)) loses at most 8.1u; adding 128u (exact 2^-46) loses at most 4.1u,
+        /// leaving maxHypot &gt;= abLen (1 + abLen / 2) + 115.8u &gt; fl(hypot) for every ray x1.
+        /// By IEEE-754 monotonicity of *, / and +, (1) !(tol &lt;= 0.4 * maxHypot) implies !(tol &lt;= 0.4 * hypot) for every x1,
+        /// and (2) accumulating err += 4 * tol / maxHypot + 2 * PortableAtan2Error in the same order as antipodal_sum
+        /// yields err / FourPI &lt;= bound(x1) for every ray x1 and any segment count without an extra summation factor.
+        /// Returns 0 (wideImpossible = false) on NaN, subnormal norms, empty segments, or status-1 terms (conservative).
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static double antipodal_min_bound(Vector3d p, double pm, Vector3d[] segments, out bool wideImpossible)
+        {
+            wideImpossible = false;
+            if (segments == null || segments.Length == 0)
+                return 0;
+            double err = 0;
+            for (int k = 0; k < segments.Length; k += 2) {
+                Vector3d a = segments[k] - p, b = segments[k + 1] - p;
+                double sa = a.x * a.x + a.y * a.y + a.z * a.z, sb = b.x * b.x + b.y * b.y + b.z * b.z;
+                double la = sa >= 1e-200 && sa <= 1e300 ? Math.Sqrt(sa) : scaled_norm(a.x, a.y, a.z);
+                double lb = sb >= 1e-200 && sb <= 1e300 ? Math.Sqrt(sb) : scaled_norm(b.x, b.y, b.z);
+                if (!(la >= 2.2250738585072014E-308 && lb >= 2.2250738585072014E-308)) {
+                    wideImpossible = false;
+                    return 0;
+                }
+                double ea = (2.3e-16 * (pm + Math.Abs(segments[k].x) + Math.Abs(segments[k].y) + Math.Abs(segments[k].z))) / la;
+                double eb = (2.3e-16 * (pm + Math.Abs(segments[k + 1].x) + Math.Abs(segments[k + 1].y) + Math.Abs(segments[k + 1].z))) / lb;
+                double tol = 16 * (ea + eb + 1e-15);
+                if (double.IsNaN(tol) || !(tol < 0.01)) {
+                    wideImpossible = false;
+                    return 0;
+                }
+                a /= la;
+                b /= lb;
+                double abLen = (a + b).Length;
+                if (double.IsNaN(abLen) || abLen <= tol) {
+                    wideImpossible = false;
+                    return 0;
+                }
+                double maxHypot = abLen * (1 + 0.5 * abLen) + 128 * U;
+                if (!(tol <= 0.4 * maxHypot))
+                    wideImpossible = true;
+                err += 4 * tol / maxHypot + 2 * PortableAtan2Error;
+            }
+            double minBound = err / MathUtil.FourPI;
+            if (double.IsNaN(minBound)) {
+                wideImpossible = false;
+                return 0;
+            }
+            return minBound;
         }
 
         // #1587: the rim's branch of antipodal_front_winding: true (owner decision 2026-11-25) takes the fast winding number
@@ -6523,6 +6642,8 @@ namespace g3
         internal long[] TracedSurfaceCarriedPerMesh;
         // #2409 lever 1: per-(piece, localEdge 0..2) flag written race-free in join_pieces and consumed by trace_open_winding
         byte[] safeSurfaceEdges;
+        // #2409 lever 2 (test-only counter): antipodal_front_winding calls that exited the 20-ray retry loop early via antipodal_min_bound
+        internal long AntipodalEarlyExits;
         long coplanarTests, tracedExactSides;
         // L2: the boundary segments of the Antipodal meshes as exact grid points (antipodalSegments as doubles)
         readonly Dictionary<int, ExactPoint3[]> antipodalExact = new Dictionary<int, ExactPoint3[]>();

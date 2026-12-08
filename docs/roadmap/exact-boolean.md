@@ -34,7 +34,7 @@ reasons is in #2153.
 - **Done:** the incremental exact shell volume with a global work cap (#2148, merged 2026-12-06); the review-checklist class for
   search loops without a global work budget (#2176), widened by #2194 to the bit length of exact operands; the exact-kernel
   cost table (#2179).
-- **Merged since:** the deduplicated expression graph of `ToleranceBandBoolean` (#2138), the seam-preserving coplanar merge for `MeshMiteredOffset` (#2178, #2080 (B)), `PolyhedralCutCellMesher` (#2139), the balanced `ExactRational.Sum` and the `ExactInterval` filter at the two `ExactMeshPartition` cell-volume sites (item 3, #2379; output unchanged).
+- **Merged since:** the deduplicated expression graph of `ToleranceBandBoolean` (#2138), the seam-preserving coplanar merge for `MeshMiteredOffset` (#2178, #2080 (B)), `PolyhedralCutCellMesher` (#2139), the balanced `ExactRational.Sum` and the `ExactInterval` filter at the two `ExactMeshPartition` cell-volume sites (item 3, #2379; output unchanged), the cut-cell checks `MetamorphicCutCellTests` with `Similarity.All()`, serial = parallel and a raw half-face audit (#2410; PR-tier checks toward item 6).
 - **In progress (2026-12-08):** nightly fuzzing of the cut-cell mesher (item 6; `ToleranceBandBoolean` and the coupled escalation are covered since 2026-12-06).
 - **Ready:** other `ExactRational` / `BigInteger` accumulation loops, only after an upper-bound check with the cost table (its own PR with benchmark numbers).
 - **Parked:** rigid patch translation (measured on the scenes the nightly fuzzing still fails; the swept check covers every
@@ -59,7 +59,14 @@ contain the hub. Merged levers, none of which changes the output or the pair-tes
 - O3c (#2394): the added triangles' star pairs by the star test; the exact tests made at n = 1,920 fall from 1,126,666 to 207,944.
 - Budget law (b2) (#2402, closes #2380): the budget compares the exact pair tests made plus the box neighbours enumerated / 16, so a fan cap
   from 2,400 slices on no longer stops on work that was not done; a repair that never reaches the budget is unchanged bit for bit.
-Next: O3b (the enumeration of the box neighbours, now charged a sixteenth); the options note for the owner is PR #2378 (open).
+- Option A, the canonical order (#2407): a query from an added triangle with a hub corner tests its neighbours in ascending id, so the effort no longer depends on the search order.
+- O3b step 1 (#2412, follow-up #2415): the added triangles at a hub are answered by one query per evaluation; the run is identical, counts included; rounding at 7680 slices 5.38 to 3.12 s (-42 %).
+- **Decided (owner 2026-12-08):** O3b option (A); the O3b track is parked after step 1 (reopen only if fan caps beyond 7680 slices matter; the parked levers are worth about 0.6-0.8 s (step 1b) and about 0.8 s (step 2) at 7680 slices, recorded in the #2378 closing comment). The options note (PR #2378) is closed as superseded; what it held beyond that goes into the research note on the levers for inputs where the rounding stops at its budget.
+- Rounding at the budget (#1047, #1630; no new decision revokes the 2026-11-19 documented tail of #1047; the owner asked on 2026-12-08 for a lever comparison, analysis only): `BooleanComparison defect-clusters` (#2436) groups the defect triangles the rounding leaves into clusters (histogram of their vertex counts), to bound a joint labelling per cluster ([research note](../research/CLUSTER_ROUNDING_AS_LABELING_2026-12.md)). B2 runs it hosted on 42327, then writes the lever note; the lever is the owner's choice.
+
+**Boolean speed on the 20 s cases (#2409, status 2026-12-08).** Diagnosis of Thingi10K 55928 (about 412 s) and 1087141 (about 26 s) with ranked levers; the coordinator builds them one PR each, bit-identical (an output-changing lever is the owner's decision). Lever 3, skip `patch_winding` when no input mesh uses exact closed winding (#2420), is merged (9.6 s on 55928); lever 1, the strict same-patch carry (#2426), is in review; then levers 2, 5, 4. The size exception for 55928 goes to the owner after levers 1-4. #2371 (`boolean-thingi-1087141-union` +25-28 %) is closed (#2384, #2390, #2401). #1427 is closed (A1 for the rescaled path, #2387).
+
+**SafeRounding on the self-intersecting Thingi10K models (#2414, owner 2026-12-08: all 4,476 models).** With `SafeRounding` on, `MeshRobustRepair` cleans 4,439 of the 4,474 loaded models (off: 4,411) and no accepted result has defects; the 35 failures are refusals with a reason ([perf/SAFE_ROUNDING_THINGI10K.md](../perf/SAFE_ROUNDING_THINGI10K.md)). The 20 s cases of this run are #2427 and #2429-#2432.
 
 #### The result does not depend on the order of the input (#1464, merged 2026-11-24)
 
@@ -83,9 +90,7 @@ the correctly rounded `ExactPoint3.ToDouble` (#1445, #1484), the input-order ind
   were wrong next to open edges); the PR computes it accurately. The semantics on the surface itself are the principal value: 0.5 on
   a face, 0.25 on an edge, 0.125 at a corner. Open: review, CI and the exact-code gates.
 - **Mutation shards retired 2026-12-07:** Stryker was removed, so every open mutation-shard survivor item on this page is obsolete; the hand-mutant rule of the review stays.
-- **Exact winding, shard survivors (#1500, draft PR; issue #1427).** Perturbed-oracle tests for the edge-angle paths (tests only);
-  the `exact-winding` mutation shard still has survivors to kill; A1 (error <= 1e-12) does not hold close to the plane of an edge
-  with |x| much smaller than |yz| (the owner is handling that, #1427).
+- **Exact winding, shard survivors (#1500, draft PR; issue #1427, closed 2026-12-08).** Obsolete since Stryker was retired; A1 for the rescaled path and the audit models BT-8 / BT-9 are merged (#2387).
 - **A second `ExactMeshArrangement.Compute()` throws (#1518 draft PR, fixes #1512).** The run state of the first run was kept, so
   merged points were added again. The fix resets the state before every run after the first; tests over `Similarity.All()`.
   Open: review, CI, merge.

@@ -68,11 +68,28 @@ namespace gs
             return c;
         }
 
+        Vector2d to_local(Vector2d p)
+        {
+            Vector2d o = K.Origin;
+            return (o.x == 0 && o.y == 0) ? p : new Vector2d(p.x - o.x, p.y - o.y);
+        }
+
+        internal AxisAlignedBox2d to_local_outward(AxisAlignedBox2d b)
+        {
+            Vector2d o = K.Origin;
+            if (o.x == 0 && o.y == 0) return b;
+            double minX = ExactSlopeKernel.ExactDifference(b.Min.x, o.x) ? b.Min.x - o.x : ExactInterval.Down(b.Min.x - o.x);
+            double minY = ExactSlopeKernel.ExactDifference(b.Min.y, o.y) ? b.Min.y - o.y : ExactInterval.Down(b.Min.y - o.y);
+            double maxX = ExactSlopeKernel.ExactDifference(b.Max.x, o.x) ? b.Max.x - o.x : ExactInterval.Up(b.Max.x - o.x);
+            double maxY = ExactSlopeKernel.ExactDifference(b.Max.y, o.y) ? b.Max.y - o.y : ExactInterval.Up(b.Max.y - o.y);
+            return new AxisAlignedBox2d(minX, minY, maxX, maxY);
+        }
+
         AxisAlignedBox2d face_box(int f)
         {
             var b = AxisAlignedBox2d.Empty;
             int h0 = fEdge[f], h = h0, guard = 0;
-            do { b.Contain(K.Approx(hOrig[h])); h = hNext[h]; if (++guard > 100000) throw new InvalidOperationException("SlopeMap: broken cycle"); } while (h != h0);
+            do { b.Contain(K.ApproxLocal(hOrig[h])); h = hNext[h]; if (++guard > 100000) throw new InvalidOperationException("SlopeMap: broken cycle"); } while (h != h0);
             b.Expand(1e-9 * (b.MaxDim + Math.Max(Math.Max(Math.Abs(b.Min.x), Math.Abs(b.Max.x)), Math.Max(Math.Abs(b.Min.y), Math.Abs(b.Max.y)))));
             return b;
         }
@@ -262,7 +279,7 @@ namespace gs
                 int o = new_half_edge(kv[b], -1, hLine[e.Value]);
                 hTwin[e.Value] = o; hTwin[o] = e.Value;
             }
-            qt = new LooseQuadtree2d(new AxisAlignedBox2d[] { box }, false);
+            qt = new LooseQuadtree2d(new AxisAlignedBox2d[] { to_local_outward(box) }, false);
             qt.Remove(0);
             qtFace.Add(-1);
             for (int f = 0; f < fEdge.Count; ++f) qt_update(f);
@@ -323,15 +340,17 @@ namespace gs
 
         // the distance along the ray from u0 (direction d, unit) to its first crossing with a toe segment that does not
         // end at u0, or with the other ray (from w, direction e); infinity if none (approximate: it only decides where a
-        // lateral limit ends)
-        static double first_hit(Vector2d u0, Vector2d d, Vector2d w, Vector2d e, List<List<Vector3d>> toes, List<bool> closed)
+        // lateral limit ends). Computed in kernel-local coordinates so w + e keeps full precision at large offsets and
+        // trim_ray is translation-invariant (matching LocalFrame).
+        double first_hit(Vector2d u0, Vector2d d, Vector2d w, Vector2d e, List<List<Vector3d>> toes, List<bool> closed)
         {
+            Vector2d u0Loc = to_local(u0), wLoc = to_local(w);
             double best = double.PositiveInfinity;
             Func<Vector2d, Vector2d, bool, double> hit = (a, b, isRay) => {
                 Vector2d r = b - a;
                 double den = d.x * r.y - d.y * r.x;
                 if (den == 0) return double.PositiveInfinity;
-                Vector2d q = a - u0;
+                Vector2d q = a - u0Loc;
                 double t = (q.x * r.y - q.y * r.x) / den, s = (q.x * d.y - q.y * d.x) / den;
                 if (t <= 0 || s < 0 || (isRay == false && s > 1)) return double.PositiveInfinity;
                 return t;
@@ -339,12 +358,12 @@ namespace gs
             for (int k = 0; k < toes.Count; ++k) {
                 int n = toes[k].Count, m = closed[k] ? n : n - 1;
                 for (int i = 0; i < m; ++i) {
-                    Vector2d a = toes[k][i].xy, b = toes[k][(i + 1) % n].xy;
-                    if (a == u0 || b == u0) continue;
+                    Vector2d a = to_local(toes[k][i].xy), b = to_local(toes[k][(i + 1) % n].xy);
+                    if (a == u0Loc || b == u0Loc) continue;
                     best = Math.Min(best, hit(a, b, false));
                 }
             }
-            best = Math.Min(best, hit(w, w + e, true));
+            best = Math.Min(best, hit(wLoc, wLoc + e, true));
             return best;
         }
 
@@ -352,10 +371,11 @@ namespace gs
         void trim_ray(int bar, Vector2d u0, Vector2d d, double tStop)
         {
             if (double.IsInfinity(tStop)) return;
-            double eps = 1e-9 * (tStop + u0.Length);
+            Vector2d u0Loc = to_local(u0);
+            double eps = 1e-9 * (tStop + u0Loc.Length);
             for (int h = 0; h < hOrig.Count; ++h) {
                 if (hAlive[h] == false || hBar[h] != bar) continue;
-                double ta = (K.Approx(hOrig[h]) - u0).Dot(d), tb = (K.Approx(hOrig[hTwin[h]]) - u0).Dot(d);
+                double ta = (K.ApproxLocal(hOrig[h]) - u0Loc).Dot(d), tb = (K.ApproxLocal(hOrig[hTwin[h]]) - u0Loc).Dot(d);
                 if (Math.Max(ta, tb) > tStop + eps) { hBar[h] = -1; hBarSide[h] = 0; }
             }
         }
@@ -419,9 +439,11 @@ namespace gs
             foreach (int p in fanB) owner[p] = k;
             // (the labels a face can have: the cap and the planes of the pieces inserted so far, this one's included)
             bound_gradients(strip); bound_gradients(fanA); bound_gradients(fanB);
+            AxisAlignedBox2d reachLoc = to_local_outward(reach);
+            Vector2d aLoc = to_local(A.xy), bLoc = to_local(B.xy);
             var hits = hitBuffer;
             hits.Clear();
-            qt.QueryRectangle(reach, hits);
+            qt.QueryRectangle(reachLoc, hits);
             // (the live domain faces of the hits, each once, in ascending id: a stamp per face instead of Distinct and OrderBy)
             if (faceStamp.Length < fEdge.Count) Array.Resize(ref faceStamp, 2 * fEdge.Count);
             ++stampNow;
@@ -443,8 +465,8 @@ namespace gs
                 {
                     AxisAlignedBox2d bb = fBox[f];
                     double upperB = double.MinValue;
-                    for (int i = 0; i < 4; ++i) { Vector2d q = bb.GetCorner(i); upperB = Math.Max(upperB, K.ApproxHeight(label, q.x, q.y)); }
-                    double dminB = box_segment_distance(bb, A.xy, B.xy);
+                    for (int i = 0; i < 4; ++i) { Vector2d q = bb.GetCorner(i); upperB = Math.Max(upperB, K.ApproxHeightLocal(label, q.x, q.y)); }
+                    double dminB = box_segment_distance(bb, aLoc, bLoc);
                     double lowerB = zmin + slb * dminB;
                     double sizeB = bb.Diagonal.Length;
                     if (NoPrefilters == false && lowerB > upperB + 1e-9 * (Math.Abs(upperB) + Math.Abs(lowerB) + slb * (sizeB + dminB)))
@@ -452,11 +474,11 @@ namespace gs
                 }
                 var pos = prefilterPos;
                 pos.Clear(); prefilterVerts.Clear();
-                { int h0 = fEdge[f], h = h0; do { pos.Add(K.Approx(hOrig[h])); prefilterVerts.Add(hOrig[h]); h = hNext[h]; } while (h != h0); }
+                { int h0 = fEdge[f], h = h0; do { pos.Add(K.ApproxLocal(hOrig[h])); prefilterVerts.Add(hOrig[h]); h = hNext[h]; } while (h != h0); }
                 // prefilter (conservative): F_k over the face is at least zmin + slb * dmin, with the corners' error
                 double upper = double.MinValue;
-                foreach (var q in pos) upper = Math.Max(upper, K.ApproxHeight(label, q.x, q.y));
-                if (NoPrefilters == false && prefilter_skips(pos, upper, zmin, slb, A.xy, B.xy, MaxGradient))
+                foreach (var q in pos) upper = Math.Max(upper, K.ApproxHeightLocal(label, q.x, q.y));
+                if (NoPrefilters == false && prefilter_skips(pos, upper, zmin, slb, aLoc, bLoc, MaxGradient))
                     continue;
                 relevant.Clear();
                 relevant.AddRange(strip);
@@ -471,7 +493,7 @@ namespace gs
         /// the second prefilter of InsertPiece (conservative): a face with the approximate corners pos, whose label is at
         /// most 'upper' at them, is skipped if the piece (at least zmin + slb x the distance to the segment AB) is higher
         /// everywhere on it. The corners are within e = 4e-12 (|x| + |y|) (+ the smallest double) of the exact ones
-        /// (ExactSlopeKernel.Approx): the distance is taken e shorter, and the label's height at a corner may be off by
+        /// (ExactSlopeKernel.Approx / ApproxLocal): the distance is taken e shorter, and the label's height at a corner may be off by
         /// maxGradient x e. Without both, a face smaller than e (at an apex where many planes meet) was skipped by its
         /// approximate distance alone, although the piece is lower there, and differently at different scales
         /// </summary>
@@ -512,9 +534,19 @@ namespace gs
             foreach (var l in fans) foreach (int p in l) owner[p] = wallOwner;
             // (the labels a face can have include these planes from now on)
             bound_gradients(new List<int> { roadPlane }); bound_gradients(walls); foreach (var l in fans) bound_gradients(l);
+            AxisAlignedBox2d reachLoc = to_local_outward(reach);
+            AxisAlignedBox2d polyBoxLoc = to_local_outward(polyBox);
+            List<Vector2d> polygonLoc = null;
+            if (polygon != null) {
+                if (K.Origin.x == 0 && K.Origin.y == 0) polygonLoc = polygon;
+                else {
+                    polygonLoc = new List<Vector2d>(polygon.Count);
+                    for (int i = 0; i < polygon.Count; ++i) polygonLoc.Add(to_local(polygon[i]));
+                }
+            }
             var hits = hitBuffer;
             hits.Clear();
-            qt.QueryRectangle(reach, hits);
+            qt.QueryRectangle(reachLoc, hits);
             if (faceStamp.Length < fEdge.Count) Array.Resize(ref faceStamp, 2 * fEdge.Count);
             ++stampNow;
             var faces = faceBuffer;
@@ -529,28 +561,28 @@ namespace gs
                 int label = fLabel[f];
                 AxisAlignedBox2d bb = fBox[f];
                 double upperB = double.MinValue;
-                for (int i = 0; i < 4; ++i) { Vector2d q = bb.GetCorner(i); upperB = Math.Max(upperB, K.ApproxHeight(label, q.x, q.y)); }
+                for (int i = 0; i < 4; ++i) { Vector2d q = bb.GetCorner(i); upperB = Math.Max(upperB, K.ApproxHeightLocal(label, q.x, q.y)); }
                 // (the distance of the boxes is at most the distance of the face to the polygon)
-                double dx = Math.Max(Math.Max(polyBox.Min.x - bb.Max.x, bb.Min.x - polyBox.Max.x), 0);
-                double dy = Math.Max(Math.Max(polyBox.Min.y - bb.Max.y, bb.Min.y - polyBox.Max.y), 0);
+                double dx = Math.Max(Math.Max(polyBoxLoc.Min.x - bb.Max.x, bb.Min.x - polyBoxLoc.Max.x), 0);
+                double dy = Math.Max(Math.Max(polyBoxLoc.Min.y - bb.Max.y, bb.Min.y - polyBoxLoc.Max.y), 0);
                 double dminB = Math.Sqrt(dx * dx + dy * dy);
                 double lowerB = zmin + slb * dminB;
-                if (NoPrefilters == false && lowerB > upperB + 1e-9 * (Math.Abs(upperB) + Math.Abs(lowerB) + slb * (bb.Diagonal.Length + polyBox.Diagonal.Length + dminB)))
+                if (NoPrefilters == false && lowerB > upperB + 1e-9 * (Math.Abs(upperB) + Math.Abs(lowerB) + slb * (bb.Diagonal.Length + polyBoxLoc.Diagonal.Length + dminB)))
                     continue;
                 var pos = prefilterPos;
                 pos.Clear(); prefilterVerts.Clear();
-                { int h0 = fEdge[f], h = h0; do { pos.Add(K.Approx(hOrig[h])); prefilterVerts.Add(hOrig[h]); h = hNext[h]; } while (h != h0); }
-                if (polygon != null && NoPrefilters == false) {
+                { int h0 = fEdge[f], h = h0; do { pos.Add(K.ApproxLocal(hOrig[h])); prefilterVerts.Add(hOrig[h]); h = hNext[h]; } while (h != h0); }
+                if (polygonLoc != null && NoPrefilters == false) {
                     // the prefilter on the face's approximate corners (as InsertPiece's): the distance of the face to the
                     // polygon taken e shorter, the label's heights at the corners off by at most MaxGradient e
                     double upper = double.MinValue, e = 0;
-                    foreach (var q in pos) { upper = Math.Max(upper, K.ApproxHeight(label, q.x, q.y)); e = Math.Max(e, Math.Abs(q.x) + Math.Abs(q.y)); }
+                    foreach (var q in pos) { upper = Math.Max(upper, K.ApproxHeightLocal(label, q.x, q.y)); e = Math.Max(e, Math.Abs(q.x) + Math.Abs(q.y)); }
                     e = 4e-12 * e + double.Epsilon;
-                    double dmin = poly_poly_distance(pos, polygon);
+                    double dmin = poly_poly_distance(pos, polygonLoc);
                     double lowerF = zmin + slb * Math.Max(0, dmin - e);
                     double size = 0;
                     foreach (var q in pos) size = Math.Max(size, q.Distance(pos[0]));
-                    if (lowerF > upper + MaxGradient * e + 1e-9 * (Math.Abs(upper) + Math.Abs(lowerF) + slb * (size + polyBox.Diagonal.Length + dmin)))
+                    if (lowerF > upper + MaxGradient * e + 1e-9 * (Math.Abs(upper) + Math.Abs(lowerF) + slb * (size + polyBoxLoc.Diagonal.Length + dmin)))
                         continue;
                 }
                 relevant.Clear();
@@ -598,15 +630,16 @@ namespace gs
         {
             if (fan.Count == 0) return;
             if (NoPrefilters) { relevant.AddRange(fan); return; }
+            Vector2d apexLoc = to_local(apex);
             double refAngle = double.NaN, lo = 0, hi = 0;
             for (int i = 0; i < pos.Count; ++i) {
                 Vector2d q = pos[i];
-                Vector2d d = q - apex;
+                Vector2d d = q - apexLoc;
                 // (a corner at the apex (exact) has no direction: the corners next to it bound the face's. A corner near
-                // it: its approximate position (within 1e-12 of its coordinates, Approx) gives its direction within
+                // it: its approximate position (within 1e-12 of its coordinates, ApproxLocal) gives its direction within
                 // 0.1 theta only from a distance of 1e-11 / theta of the coordinates; nearer, all of the fan)
                 if (d.x == 0 && d.y == 0 && K.IsAt(prefilterVerts[i], apex)) continue;
-                double near = 1e-11 * (Math.Abs(q.x) + Math.Abs(q.y) + Math.Abs(apex.x) + Math.Abs(apex.y)) / theta;
+                double near = 1e-11 * (Math.Abs(q.x) + Math.Abs(q.y) + Math.Abs(apexLoc.x) + Math.Abs(apexLoc.y)) / theta;
                 if (d.Length < near) { relevant.AddRange(fan); return; }
                 double a = CoreMath.Atan2(d.y, d.x);
                 if (double.IsNaN(refAngle)) { refAngle = a; continue; }
@@ -718,7 +751,7 @@ namespace gs
             if (allowed.TryGetValue(g, out set) == false) {
                 var pos = prefilterPos;
                 pos.Clear(); prefilterVerts.Clear();
-                { int h0 = fEdge[g], h = h0; do { pos.Add(K.Approx(hOrig[h])); prefilterVerts.Add(hOrig[h]); h = hNext[h]; } while (h != h0); }
+                { int h0 = fEdge[g], h = h0; do { pos.Add(K.ApproxLocal(hOrig[h])); prefilterVerts.Add(hOrig[h]); h = hNext[h]; } while (h != h0); }
                 partPlanes.Clear();
                 partPlanes.AddRange(sectorFixed);
                 foreach (var fa in sectorFans) add_sector(partPlanes, fa.fan, fa.ang, fa.apex, pos, sectorTheta);

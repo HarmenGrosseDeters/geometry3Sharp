@@ -76,6 +76,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [ROBUST_REPAIR_SCALE_FREE.md](ROBUST_REPAIR_SCALE_FREE.md) | Scale-free `MeshRobustRepair` design note |
 | [ROBUST_REPAIR_SCALE_FREE_STUDY.md](ROBUST_REPAIR_SCALE_FREE_STUDY.md) | Scale-free robust repair feasibility & go/no-go study |
 | [VOLUME_CHECK_SAMPLING.md](VOLUME_CHECK_SAMPLING.md) | Tighter sampling region for repair volume checks |
+| [VOLUME_EMPTY_REST_CERTIFICATE.md](VOLUME_EMPTY_REST_CERTIFICATE.md) | Certified empty-rest solid-angle cover (`VolumeEmptyRestCertificate`) and $O(\log C)$ component-box sampling for volume IoU checks (`#2142` lever 2a) |
 | [BOUNDED_SIMPLIFICATION.md](BOUNDED_SIMPLIFICATION.md) | Simplification with certified two-sided Hausdorff bounds |
 | [ENVELOPE.md](ENVELOPE.md) | Polyhedral envelope containment (`MeshEnvelope`) |
 | [REDUCER_REMESHER_20.md](REDUCER_REMESHER_20.md) | Reducer / Remesher 2.0 baseline and target proposal |

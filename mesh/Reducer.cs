@@ -98,7 +98,7 @@ namespace g3
             double d2max = SampleDeviation * SampleDeviation;
             for (int k = 0; k < 2; ++k) {
                 int v = k == 0 ? a : b, o = k == 0 ? b : a;
-                foreach (int t in mesh.VtxTrianglesItr(v)) {
+                foreach (int t in mesh.VtxTrianglesFast(v)) {
                     Index3i tv = mesh.GetTriangle(t);
                     if (tv.a == o || tv.b == o || tv.c == o) continue;
                     mesh.GetTriVertices(t, ref va, ref vb, ref vc);
@@ -710,13 +710,13 @@ namespace g3
                     return false;
             }
             int edgesA = 0;
-            foreach (int eid in mesh.VtxEdgesItr(a)) {
+            foreach (int eid in mesh.VtxEdgesFast(a)) {
                 edgesA++;
                 Index2i ev = mesh.GetEdgeV(eid);
                 int vax = ev.a == a ? ev.b : ev.a;
                 if (vax == c || vax == d || vax == b)
                     continue;
-                foreach (int eidB in mesh.VtxEdgesItr(b)) {
+                foreach (int eidB in mesh.VtxEdgesFast(b)) {
                     Index2i evb = mesh.GetEdgeV(eidB);
                     if ((evb.a == b ? evb.b : evb.a) == vax)
                         return false;
@@ -781,6 +781,34 @@ namespace g3
             return a.Min.x <= b.Max.x && a.Max.x >= b.Min.x && a.Min.y <= b.Max.y && a.Max.y >= b.Min.y && a.Min.z <= b.Max.z && a.Max.z >= b.Min.z;
         }
 
+        struct TrianglesTouchVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 Obstacle;
+            public IList<Triangle3d> Tris;
+            public AxisAlignedBox3d Union;
+            public bool Hit;
+
+            public bool NextBox(ref AxisAlignedBox3d bx, int depth)
+            {
+                return !Hit && BoxesTouch(bx, Union);
+            }
+
+            public void NextTriangle(int tid)
+            {
+                if (Hit) return;
+                Index3i ot = Obstacle.GetTriangle(tid);
+                Triangle3d O = new Triangle3d(Obstacle.GetVertex(ot.a), Obstacle.GetVertex(ot.b), Obstacle.GetVertex(ot.c));
+                var ob = new AxisAlignedBox3d(O.V0); ob.Contain(O.V1); ob.Contain(O.V2);
+                // (degenerate obstacle triangles too: ExactTriangleIntersection takes a collinear one as its segment, a
+                // point one as its point; the wrap's input may have them, and the wrap must keep them enclosed)
+                if (BoxesTouch(ob, Union) == false) return;
+                for (int i = 0; i < Tris.Count; ++i) {
+                    Triangle3d A = Tris[i];
+                    if (ExactTriangleIntersection.Intersects(ref A, ref O)) { Hit = true; return; }
+                }
+            }
+        }
+
         /// <summary> does one of the triangles intersect or touch a triangle of the tree's mesh, degenerate ones included (exact predicates)? Only reads the tree. </summary>
         internal static bool TrianglesTouch(DMeshAABBTree3 tree, IList<Triangle3d> tris)
         {
@@ -790,25 +818,14 @@ namespace g3
                 var box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
                 if (i == 0) union = box; else union.Contain(box);
             }
-            DMesh3 obstacle = tree.Mesh;
-            bool hit = false;
-            tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                NextBoxDF = (bx, depth) => !hit && BoxesTouch(bx, union),
-                NextTriangleF = (tid) => {
-                    if (hit) return;
-                    Index3i ot = obstacle.GetTriangle(tid);
-                    Triangle3d O = new Triangle3d(obstacle.GetVertex(ot.a), obstacle.GetVertex(ot.b), obstacle.GetVertex(ot.c));
-                    var ob = new AxisAlignedBox3d(O.V0); ob.Contain(O.V1); ob.Contain(O.V2);
-                    // (degenerate obstacle triangles too: ExactTriangleIntersection takes a collinear one as its segment, a
-                    // point one as its point; the wrap's input may have them, and the wrap must keep them enclosed)
-                    if (BoxesTouch(ob, union) == false) return;
-                    for (int i = 0; i < tris.Count; ++i) {
-                        Triangle3d A = tris[i];
-                        if (ExactTriangleIntersection.Intersects(ref A, ref O)) { hit = true; return; }
-                    }
-                }
-            });
-            return hit;
+            var visitor = new TrianglesTouchVisitor {
+                Obstacle = tree.Mesh,
+                Tris = tris,
+                Union = union,
+                Hit = false
+            };
+            tree.DoTraversal(ref visitor);
+            return visitor.Hit;
         }
 
         /// <summary>
@@ -833,6 +850,33 @@ namespace g3
             return TetrahedraMeet(tree, corners, faces);
         }
 
+        struct TetrahedraInsideVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 Obstacle;
+            public IList<Vector3d> Corners;
+            public int Nt;
+            public AxisAlignedBox3d Union;
+            public bool Inside;
+
+            public bool NextBox(ref AxisAlignedBox3d bx, int depth)
+            {
+                return !Inside && BoxesTouch(bx, Union);
+            }
+
+            public void NextTriangle(int tid)
+            {
+                if (Inside) return;
+                Index3i it = Obstacle.GetTriangle(tid);
+                Vector3d p0 = Obstacle.GetVertex(it.a), p1 = Obstacle.GetVertex(it.b), p2 = Obstacle.GetVertex(it.c);
+                for (int k = 0; k < 4 && !Inside; ++k) {
+                    Vector3d p = k == 0 ? p0 : k == 1 ? p1 : k == 2 ? p2 : (p0 + p1 + p2) / 3;
+                    if (!Union.Contains(p)) continue;
+                    for (int i = 0; i < Nt; ++i)
+                        if (strictly_inside(Corners[4 * i], Corners[4 * i + 1], Corners[4 * i + 2], Corners[4 * i + 3], p)) { Inside = true; break; }
+                }
+            }
+        }
+
         /// <summary>
         /// TetrahedraMeet with the faces to test given: the caller may leave out faces it knows to be clear of the tree's
         /// mesh (the old surface, kept clear of it; the new triangles, tested on their own) and list a face shared by two
@@ -845,23 +889,15 @@ namespace g3
             AxisAlignedBox3d union = new AxisAlignedBox3d(corners[0]);
             for (int i = 1; i < corners.Count; ++i) union.Contain(corners[i]);
             if (faces.Count > 0 && TrianglesTouch(tree, faces)) return true;
-            DMesh3 obstacle = tree.Mesh;
-            bool inside = false;
-            tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                NextBoxDF = (bx, depth) => !inside && BoxesTouch(bx, union),
-                NextTriangleF = (tid) => {
-                    if (inside) return;
-                    Index3i it = obstacle.GetTriangle(tid);
-                    Vector3d p0 = obstacle.GetVertex(it.a), p1 = obstacle.GetVertex(it.b), p2 = obstacle.GetVertex(it.c);
-                    for (int k = 0; k < 4 && !inside; ++k) {
-                        Vector3d p = k == 0 ? p0 : k == 1 ? p1 : k == 2 ? p2 : (p0 + p1 + p2) / 3;
-                        if (!union.Contains(p)) continue;
-                        for (int i = 0; i < nt; ++i)
-                            if (strictly_inside(corners[4 * i], corners[4 * i + 1], corners[4 * i + 2], corners[4 * i + 3], p)) { inside = true; break; }
-                    }
-                }
-            });
-            return inside;
+            var visitor = new TetrahedraInsideVisitor {
+                Obstacle = tree.Mesh,
+                Corners = corners,
+                Nt = nt,
+                Union = union,
+                Inside = false
+            };
+            tree.DoTraversal(ref visitor);
+            return visitor.Inside;
         }
 
         static bool strictly_inside(Vector3d a, Vector3d b, Vector3d c, Vector3d d, Vector3d p)
@@ -888,7 +924,7 @@ namespace g3
                 sweptCorners.Add(va); sweptCorners.Add(vb); sweptCorners.Add(vc); sweptCorners.Add(newPos);
             }
             for (int k = 0; k < 2; ++k)
-                foreach (int eid in mesh.VtxEdgesItr(k == 0 ? a : b)) {
+                foreach (int eid in mesh.VtxEdgesFast(k == 0 ? a : b)) {
                     if (!sweptEdges.Add(eid)) continue;
                     Index2i ev = mesh.GetEdgeV(eid);
                     sweptFaces.Add(new Triangle3d(mesh.GetVertex(ev.a), mesh.GetVertex(ev.b), newPos));
@@ -916,11 +952,11 @@ namespace g3
             if (SelfIntersectionUnionQuery == false && a2 < 0)
                 return collapse_creates_intersection_per_triangle(a, b, vKeep, newPos);
             gridRingTris.Clear();
-            foreach (int tid in mesh.VtxTrianglesItr(a)) gridRingTris.Add(tid);
-            foreach (int tid in mesh.VtxTrianglesItr(b)) gridRingTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(a)) gridRingTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(b)) gridRingTris.Add(tid);
             if (a2 >= 0) {
-                foreach (int tid in mesh.VtxTrianglesItr(a2)) gridRingTris.Add(tid);
-                foreach (int tid in mesh.VtxTrianglesItr(b2)) gridRingTris.Add(tid);
+                foreach (int tid in mesh.VtxTrianglesFast(a2)) gridRingTris.Add(tid);
+                foreach (int tid in mesh.VtxTrianglesFast(b2)) gridRingTris.Add(tid);
             }
             // (the lists and the query's callback are kept between collapses: this runs for every collapse)
             List<Index3i> newIds = siNewIds;
@@ -1038,8 +1074,8 @@ namespace g3
         bool collapse_creates_intersection_per_triangle(int a, int b, int vKeep, Vector3d newPos)
         {
             gridRingTris.Clear();
-            foreach (int tid in mesh.VtxTrianglesItr(a)) gridRingTris.Add(tid);
-            foreach (int tid in mesh.VtxTrianglesItr(b)) gridRingTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(a)) gridRingTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(b)) gridRingTris.Add(tid);
             var newIds = new List<Index3i>();
             var newTris = new List<Triangle3d>();
             foreach (int tid in gridRingTris) {
@@ -1093,7 +1129,7 @@ namespace g3
         {
             foreach (int tid in gridRingTris)
                 triangleGrid.Remove(tid);
-            foreach (int tid in mesh.VtxTrianglesItr(vKeep))
+            foreach (int tid in mesh.VtxTrianglesFast(vKeep))
                 triangleGrid.Insert(tid, tri_box(tid));
         }
 
@@ -1199,7 +1235,7 @@ namespace g3
             Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
             Vector3d merged = refNormals[vid] + refNormals[vother];
             double mergedLength = refLengths[vid] + refLengths[vother];
-            foreach (int tid in mesh.VtxTrianglesItr(vid)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vid)) {
                 if (tid == tc || tid == td)
                     continue;
                 Index3i t = mesh.GetTriangle(tid);
@@ -1255,7 +1291,7 @@ namespace g3
             Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
             Vector3d merged = refNormals[vid] + refNormals[vother];
             double mergedLength = refLengths[vid] + refLengths[vother];
-            foreach (int tid in mesh.VtxTrianglesItr(vid)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vid)) {
                 if (tid == tc || tid == td)
                     continue;
                 Index3i curt = mesh.GetTriangle(tid);
@@ -1341,9 +1377,10 @@ namespace g3
                 cache.Put(newPos, newPosTri, newPosSqr);
             }
             List<Triangle3d> tris = new List<Triangle3d>();
-            foreach (int v in new int[] { a, b }) {
-                int other = (v == a) ? b : a;
-                foreach (int tid in mesh.VtxTrianglesItr(v)) {
+            for (int side = 0; side < 2; ++side) {
+                int v = side == 0 ? a : b;
+                int other = side == 0 ? b : a;
+                foreach (int tid in mesh.VtxTrianglesFast(v)) {
                     Index3i t = mesh.GetTriangle(tid);
                     if (t.a == other || t.b == other || t.c == other)
                         continue;      // removed by the collapse
@@ -1531,7 +1568,7 @@ namespace g3
                 for (int vid = start_vid; vid <= end_vid; vid++) {
                     vertQuadrics[vid] = QuadricError.Zero;
                     if (mesh.IsVertex(vid)) {
-                        foreach (int tid in mesh.VtxTrianglesItr(vid)) {
+                        foreach (int tid in mesh.VtxTrianglesFast(vid)) {
                             vertQuadrics[vid].Add(AreaWeightedQuadrics ? triAreas[tid] : 1.0, ref triQuadrics[tid]);
                         }
                         //Util.gDevAssert(MathUtil.EpsilonEqual(0, vertQuadrics[i].Evaluate(mesh.GetVertex(i)), MathUtil.Epsilon * 10));
@@ -1745,7 +1782,7 @@ namespace g3
 		// update queue weight for each edge in vertex one-ring
 		protected virtual void UpdateNeighbours(int vid) 
 		{
-			foreach (int eid in mesh.VtxEdgesItr(vid)) {
+			foreach (int eid in mesh.VtxEdgesFast(vid)) {
 				Index2i nev = mesh.GetEdgeV(eid);
 				QuadricError Q = edge_quadric(nev.a, nev.b);
 				Vector3d opt = OptimalPoint(eid, ref Q, nev.a, nev.b);
@@ -1870,7 +1907,7 @@ namespace g3
                 return;
             forget_bowtie_state(vKeep);
             forget_bowtie_state(vRemoved);
-            foreach (int v in mesh.VtxVerticesItr(vKeep))
+            foreach (int v in mesh.VtxVerticesFast(vKeep))
                 forget_bowtie_state(v);
             bowtieStamp = mesh.ShapeTimestamp;
         }
@@ -1901,7 +1938,7 @@ namespace g3
         static double angle_defect_of(DMesh3 mesh, int v)
         {
             double sum = 0;
-            foreach (int t in mesh.VtxTrianglesItr(v)) {
+            foreach (int t in mesh.VtxTrianglesFast(v)) {
                 Index3i tv = mesh.GetTriangle(t);
                 int k = tv.a == v ? 0 : (tv.b == v ? 1 : 2);
                 Vector3d p = mesh.GetVertex(tv[k]), q = mesh.GetVertex(tv[(k + 1) % 3]), r = mesh.GetVertex(tv[(k + 2) % 3]);
@@ -2261,9 +2298,9 @@ skip_to_end:
         {
             foreach (int tid in gridRingTris)
                 triangleGrid.Remove(tid);
-            foreach (int tid in mesh.VtxTrianglesItr(vKeep))
+            foreach (int tid in mesh.VtxTrianglesFast(vKeep))
                 triangleGrid.Insert(tid, tri_box(tid));
-            foreach (int tid in mesh.VtxTrianglesItr(vKeep2))
+            foreach (int tid in mesh.VtxTrianglesFast(vKeep2))
                 triangleGrid.Insert(tid, tri_box(tid));
         }
 

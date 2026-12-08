@@ -532,28 +532,31 @@ dotnet run -c Release --project benchmarks/TetMeshBenchmark -- boundarycurv 12
 
 All 9 rows finish `Success` with `0` `local_alpha_retry` and `min_dih >= 10.00°`. Total `r-e > 2` tets drop `1,225 → 170` (-86%) at `curv=0.15, min=0.25`, `6,768 → 119` (-98.2%) at `curv=0.08, min=0.12`, and `26,763 → 100` (-99.6%) at `h=diag/48, min=0.12`.
 
-## Mode `rescuecompound`: `RescueCompoundPasses` (#2362, 2026-12-08)
+## Mode `rescuecompound`: `RescueCompoundPasses` and `RescueCompoundMaxBadTets` (#2362, 2026-12-08)
 
-`RescueCompoundProbe.cs` benchmarks `MeshTetrahedralization` with `RescueCompoundPasses = 0` vs `4` (`MaxThreads = 1`, warmed up, interleaved median of 3 runs) on procedural controls (`box(a40,f10)`, `sphere(a40,f10)`, `torus(a12,f22)` at `ImprovePasses = 5, RescuePasses = 5`) and optional mesh files at `RelativeAlpha = 40, RelativeOffset = 600, SliverDihedralDegrees = 10` (Thingi10K STLs fetched separately, not committed).
+`RescueCompoundProbe.cs` benchmarks `MeshTetrahedralization` with `RescueCompoundPasses = 0` vs the guarded default (`RescueCompoundPasses = 4`, `RescueCompoundMaxBadTets = 4`, `MaxThreads = 1`, warmed up, interleaved median of 3 runs) on procedural controls (`box(a40,f10)`, `sphere(a40,f10)`, `torus(a12,f22)` at `ImprovePasses = 5, RescuePasses = 5`) and optional mesh files at `RelativeAlpha = 40, RelativeOffset = 600, SliverDihedralDegrees = 10` (Thingi10K STLs fetched separately, not committed).
 
 ```
 dotnet run -c Release --project benchmarks/TetMeshBenchmark -- rescuecompound
-dotnet run -c Release --project benchmarks/TetMeshBenchmark -- rescuecompound <38781.stl> <282598.stl> <138102.stl> <763398.stl> <83719.stl> <50656.stl> <100033.stl> <1004825.stl>
+dotnet run -c Release --project benchmarks/TetMeshBenchmark -- rescuecompound <38781.stl> <282598.stl> ...
 ```
 
-| Mesh | Off min dih | On (`4`) min dih | Off tets | On tets | Off ms | On ms | Delta | Bit-identical | Valid | `p/a/k` |
-|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|
-| `box(a40,f10)` | 10.0075° | 10.0075° | 8,013 | 8,013 | 315.3 | 265.7 | -15.7% | yes | yes | `0/0/0` |
-| `sphere(a40,f10)` | 10.0609° | 10.0609° | 6,920 | 6,920 | 173.0 | 203.4 | +17.6% | yes | yes | `0/0/0` |
-| `torus(a12,f22)` | 20.5032° | **22.0307°** | 1,410 | 1,418 | 111.6 | 124.2 | +11.3% | no | yes | `1/1/1` |
-| `38781.stl` | 9.4316° | **10.0014°** | 20,735 | 20,784 | 1715.2 | 1735.8 | +1.2% | no | yes | `3/3/3` |
-| `282598.stl` | 9.5317° | **10.0047°** | 18,563 | 18,561 | 2033.6 | 2119.4 | +4.2% | no | yes | `1/1/1` |
-| `138102.stl` | 10.0111° | 10.0111° | 10,731 | 10,731 | 392.9 | 383.3 | -2.4% | yes | yes | `0/0/0` |
-| `763398.stl` | 10.0062° | 10.0062° | 10,935 | 10,935 | 409.2 | 464.3 | +13.5% | yes | yes | `0/0/0` |
-| `83719.stl` | 10.0016° | 10.0016° | 12,914 | 12,914 | 1267.3 | 1268.6 | +0.1% | yes | yes | `0/0/0` |
-| `50656.stl` | 10.0221° | 10.0221° | 10,523 | 10,523 | 275.1 | 286.8 | +4.3% | yes | yes | `0/0/0` |
-| `100033.stl` | 10.1196° | 10.1196° | 2,181 | 2,181 | 66.1 | 63.0 | -4.8% | yes | yes | `0/0/0` |
-| `1004825.stl` | 10.0053° | 10.0053° | 4,664 | 4,664 | 196.1 | 198.6 | +1.3% | yes | yes | `0/0/0` |
+Procedural controls (`dotnet run -c Release --project benchmarks/TetMeshBenchmark -- rescuecompound`, guarded default `4` / `4`):
 
-Both stalled Thingi10K meshes (`38781.stl`, `282598.stl`) and procedural `torus(a12,f22)` reach the target floor with valid closed meshes, while all passing/rescued controls execute `0` compound passes/attempts and remain bit-for-bit identical.
+| Mesh | Off min dih | Default (`4`, cap `4`) min dih | Off tets | Default tets | Off ms | Default ms | Delta | Bit-identical | Valid | `p/a/k` |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|
+| `box(a40,f10)` | 10.0075° | 10.0075° | 8,013 | 8,013 | 274.3 | 274.5 | +0.1% | yes | yes | `0/0/0` |
+| `sphere(a40,f10)` | 10.0609° | 10.0609° | 6,920 | 6,920 | 189.1 | 225.2 | +19.1% | yes | yes | `0/0/0` |
+| `torus(a12,f22)` | 20.5032° | **22.0307°** | 1,410 | 1,418 | 122.8 | 137.8 | +12.3% | no | yes | `1/1/1` |
+
+Full 540-row Thingi10K re-measurement (`compare/thingi-sample-ids.txt` [500] + `compare/thingi-subset-ids.txt` [40], `RelativeAlpha = 40, RelativeOffset = 600, SliverDihedralDegrees = 10, MaxThreads = 1`, interleaved A/B `RescueCompoundPasses = 0` vs guarded default `4` with `RescueCompoundMaxBadTets = 4`, median-of-3 recheck on every changed, `< 10°`, or `> 8%` row): `530` `Success`, `10` `CavityInput`, `0` invalid, `0` rows worse, `0` rows slower `> 10%` where compound ran. Only the `2` rows with `1..4` bad tets change (`538 / 540` bit-identical with `0/0/0` compound work); the `3` rows with `> 4` bad tets (`201957`, `46528`, `75915`) are skipped by the guard, eliminating all three unguarded `+143%..+327%` slowdowns. Total time across all 540 rows: `320.47 s -> 320.17 s` (`-0.09%`; `sample500`: `290.78 s -> 289.84 s`, `-0.32%`, median `-0.15%`; `subset40`: `29.69 s -> 30.33 s`, `+2.17%`, `Success` rows `17.35 s -> 16.88 s`, `-2.72%`).
+
+| Mesh (all `< 10°` off rows of 540) | Set | Bad tets (off → default) | Min dih (off → default) | Tets (off → default) | Off ms | Default ms | Delta | Bit-identical | `p/a/k` |
+|---|---|---:|---|---|---:|---:|---:|---|---|
+| `38781.stl` | sample500 | `1 → 0` | 9.4316° → **10.0014°** | 20,735 → 20,784 | 1895.7 | 1940.3 | +2.4% | no | `3/3/3` |
+| `282598.stl` | sample500 | `1 → 0` | 9.5317° → **10.0047°** | 18,563 → 18,561 | 2360.2 | 2397.5 | +1.6% | no | `1/1/1` |
+| `201957.stl` | sample500 | `10 → 10` | 7.0320° → 7.0320° | 8,032 → 8,032 | 462.8 | 459.4 | -0.7% | yes | `0/0/0` |
+| `46528.stl` | sample500 | `23 → 23` | 5.4009° → 5.4009° | 9,063 → 9,063 | 608.8 | 612.3 | +0.6% | yes | `0/0/0` |
+| `75915.stl` | subset40 | `45 → 45` | 5.7692° → 5.7692° | 6,022 → 6,022 | 1991.4 | 2031.3 | +2.0% | yes | `0/0/0` |
+
 
