@@ -177,6 +177,42 @@ Locally, on master with #2439:
 - Where no run stops: identical (the same rule as O3c, #2394).
 - At a stop: a later stop with fewer defects. That is the condition the owner accepted for O3c.
 
+**Built and measured, then parked (owner, 2026-12-08).** The implementation is draft #2444, closed; its branch `claude/rounding-old-partners-first` is kept.
+
+What it does:
+- Before the added triangles are tested against their box neighbours, a pass tests them against the removed triangles' old partners. It uses the same box overlap as `near`, the same star and degenerate filters, and ascending ids.
+- The main loop skips the pairs the pass tested.
+- Where no run stops, the result is identical: the rounding suites pass, and the blobs and fans are bit-identical because their `oldI` is 0.
+
+On 42327 (hosted, ×1; run 48125009429 on master against run 48133990871 on the draft):
+
+| | difference, master | difference, 4a | union, master | union, 4a |
+|---|---:|---:|---:|---:|
+| evaluations within the budget | 15,340 | 18,199 (+18.6 %) | 16,648 | 20,077 (+20.6 %) |
+| exact tests | 4,594,802 | 4,621,487 | 11,992,742 | 12,005,829 |
+| tests of the rejections on the count | 2,511,280 | 1,690,235 (−33 %) | 3,016,031 | 1,775,721 (−41 %) |
+| intersections left | 17,290 | 16,570 (−4.2 %) | 103,813 | 103,332 (−0.5 %) |
+| degenerate triangles left | 399 | 399 | 816 | 813 |
+| pass: tests / hits / exits | - | 807,251 / 247,232 / 3,023 | - | 826,180 / 250,304 / 4,137 |
+| rounding share of the total time | 16.1 % | 16.8 % | 32.3 % | 32.4 % |
+
+- **The 4a runner was about 50 % slower in every phase, including those 4a does not touch.** Normalized by its share of the total, the rounding took the same time for about 20 % more evaluations.
+- **On the local near-coplanar sheets the gain is 0-6 % more evaluations per budget.**
+
+Two findings:
+1. **The realized gain is below the counter's bound.**
+   - 4a gives about 20 % more evaluations per budget on 42327, against a bound of 24-51 % of the exact tests.
+   - The bound assumed that a rejected evaluation exits after `oldI + 1` tests.
+   - The pass mostly brings `newI` up to about `oldI`: about a third of its tests hit, and only 3-4k of about 12k rejections exit inside it.
+   - The decisive (`oldI + 1`)-th intersection is still found at a random position among the other neighbours.
+   - At ×1 the extra evaluations remove few defects: 4.2 % (difference) and 0.5 % (union) of the intersections.
+2. **"The stop comes no earlier" holds only empirically.**
+   - The pass can test old-partner pairs that the old order would not have reached before its exit.
+   - On 16 sheets at a 200k budget, 4a makes more exact tests at the same evaluation.
+   - No test order guarantees a later stop; on the measured cases the stop was never earlier and the defects never more.
+
+Lever 1 (parallel exact tests) is parked too: at ×1 neither operation of 42327 is above 20 s.
+
 ### 4b. The enumeration term of the count (the fans)
 
 **The idea.** At 15360 slices, the (b2) count is mostly box neighbours / 16. A count of the star-filtered neighbours that does not enumerate them, or a lower weight for them, moves the stop.
@@ -201,7 +237,7 @@ O3b step 1b and step 2 of #2378 (parked, section 6.1) list fewer neighbours but 
 
 | rank | lever | fixes | inputs | upper bound | effort | risk | output |
 |---:|---|---|---|---|---|---|---|
-| 1 | 4a old partners first (the counter: #2439) | time and defects at the stop | 42327 (dense regions) | 23.7 % (union) and 50.7 % (difference) of the exact tests on 42327; 0-4.5 % on the local cases, 0 on the fans | 1-2 days | low | identical without a stop, later stop with |
+| 1 | 4a old partners first (the counter: #2439; built, measured, parked 2026-12-08, section 4a) | time and defects at the stop | 42327 (dense regions) | 23.7 % (union) and 50.7 % (difference) of the exact tests on 42327; 0-4.5 % on the local cases, 0 on the fans | 1-2 days | low | identical without a stop, later stop with |
 | 2 | 1 parallel exact tests | time only | 42327 | ≤ cores × on the rounding; 42327 union stays > 20 s even at 4 cores | 1-2 weeks | medium (count identity, wasted speculation) | identical |
 | 3 | 4b the enumeration term | the stop of the fans | #1630 beyond 7680 | the fans at 15360 clean at 5M | small | low | changes at the stop |
 | 4 | 2 region-at-once | cleanness of dense regions and fans | both | not measurable from counters; the only lever for one region of 24k vertices | weeks | high | changes |
@@ -209,7 +245,7 @@ O3b step 1b and step 2 of #2378 (parked, section 6.1) list fewer neighbours but 
 
 **Recommendation.**
 
-1. **4a (the old partners first) next.** The counter (#2439) bounds it at 24 % (union) and 51 % (difference) of 42327's exact tests at ×1. It is cheap (1-2 days) and deterministic. It is identical where no run stops. Where a run stops, the stop comes later with fewer defects: the rule the owner accepted for O3c (#2394). Whether that is the coordinator's call or the owner's is open.
+1. **4a (the old partners first): built, measured and parked by the owner (2026-12-08).** About 20 % more evaluations per budget on 42327, but at ×1 only 0.5-4.2 % fewer intersections (section 4a). The text below is the recommendation before the measurement. The counter (#2439) bounds it at 24 % (union) and 51 % (difference) of 42327's exact tests at ×1. It is cheap (1-2 days) and deterministic. It is identical where no run stops. Where a run stops, the stop comes later with fewer defects: the rule the owner accepted for O3c (#2394). Whether that is the coordinator's call or the owner's is open.
 2. **Lever 1 after 4a.** 4a shrinks the very work lever 1 parallelizes, and lever 1 matters only for a raised budget. Even then the 42327 union stays above 20 s.
 3. **4b** only if fans beyond 7680 slices matter.
 4. **Lever 2** stays the owner's topic. The measurements make it the only lever for what is left: one dense region of 24k vertices on the 42327 union, whole cap fans on #1630.
