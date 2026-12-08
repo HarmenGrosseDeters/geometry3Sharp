@@ -1130,15 +1130,43 @@ namespace g3
             return merged;
         }
 
+        // Certified 3D coordinate-box disjointness (#2409 lever 4): given |p_c - a_c| <= ea and |q_c - b_c| <= eb
+        // on every axis c in {x, y, z}, equality p == q requires |a_c - b_c| <= ea + eb on all three axes.
+        // Accounting for IEEE-754 round-to-nearest-even (u = 2^-53):
+        // - For normal ea + eb >= 2^-1022: fl(ea + eb) >= (1 - u) (ea + eb) and
+        //   fl(1.01 * fl(ea + eb)) >= (1 - u)^2 * 1.01 * (ea + eb) > (1 + u) (ea + eb), whereas
+        //   |fl(a_c - b_c)| <= (1 + u) |a_c - b_c|. Thus |fl(a_c - b_c)| > bound implies |a_c - b_c| > ea + eb
+        //   (even if a_c - b_c overflows to +/-Infinity, finite bound <= double.MaxValue guarantees
+        //   ea + eb <= double.MaxValue / 1.01 < double.MaxValue < |a_c - b_c|).
+        // - For subnormal ea + eb < 2^-1022: fl(ea + eb) = ea + eb is exact, fl(1.01 * sum) >= sum by monotonicity,
+        //   and any pair with |a_c - b_c| <= ea + eb < 2^-1022 is either both subnormal, on the [2^-1022, 2^-1021)
+        //   2^-1074 grid, or within a factor of 2 (Sterbenz), so fl(a_c - b_c) = a_c - b_c is exact.
+        // - Non-finite a, b, ea, eb, negative ea/eb, or overflowing bound conservatively return false.
+        [MethodImpl(JitHints.Optimize)]
+        internal static bool boxes_disjoint(Vector3d a, double ea, Vector3d b, double eb)
+        {
+            double sum = ea + eb;
+            double bound = 1.01 * sum;
+            if (!(bound <= double.MaxValue) || !(ea >= 0) || !(eb >= 0) || finite(a) == false || finite(b) == false)
+                return false;
+            return Math.Abs(a.x - b.x) > bound || Math.Abs(a.y - b.y) > bound || Math.Abs(a.z - b.z) > bound;
+        }
+
         // the points ids[order[k0..k1-1]] (a cluster of overlapping order key intervals with lower ends lo, in their
         // order): equal points get the id with the smallest key (next); returns the number of points merged. The points
         // are grouped by their exact (canonical) points, so that each is computed once instead of in every comparison
-        // of a sort; two points are compared (the filter may separate them without the exact points)
+        // of a sort; two points are checked by their certified 3D boxes before exact comparison
         [MethodImpl(JitHints.Optimize)]
-        int merge_cluster(List<int> ids, int[] order, double[] lo, int k0, int k1, int[] next)
+        int merge_cluster(List<int> ids, int[] order, double[] lo, int k0, int k1, int[] next, out bool pairBoxRejected)
         {
+            pairBoxRejected = false;
             if (k1 - k0 == 2) {
                 int a = ids[order[k0]], b = ids[order[k0 + 1]];
+                if (DisableFilters == false && MergePairBoxGuard
+                    && boxes_disjoint(approx[a], approxErr[a], approx[b], approxErr[b])) {
+                    pairBoxRejected = true;
+                    return 0;
+                }
                 if (ComparePoints(a, b) != 0)
                     return 0;
                 int best = (keys[a].CompareTo(keys[b]) <= 0) ? a : b;
@@ -1225,9 +1253,28 @@ namespace g3
             int m = ids.Count;
             double[] lo = new double[m], hi = new double[m];
             int[] order = new int[m];
+            int preTightened = 0;
+            double wideFactor = (PreTightenWideMerge && MergeWideErrorFactor > 0) ? MergeWideErrorFactor : 0;
             gParallel.ForRange(m, (k) => {
+                int id = ids[k];
+                Vector3d a = approx[id];
+                double ea = approxErr[id];
+                if (wideFactor > 0 && !(ea <= wideFactor * exact_approx_error(a, false))) {
+                    int r = exact_ref(id);
+                    Vector3d ta;
+                    bool wIsOne;
+                    if (r > 0) {
+                        ta = approx_of(ref fixedPoints[r - 1], out wIsOne);
+                    } else {
+                        ExactPoint3 ep = exactPoints[id].P;
+                        ta = ep.ApproxVector3d();
+                        wIsOne = ep.W.IsOne;
+                    }
+                    if (try_tighten_approx(ref a, ref ea, ta, wIsOne))
+                        System.Threading.Interlocked.Add(ref preTightened, 1);
+                }
                 double e;
-                double key = order_key(approx[ids[k]], approxErr[ids[k]], out e);
+                double key = order_key(a, ea, out e);
                 e = 1.01 * e + U * Math.Abs(key);
                 lo[k] = key - e;
                 hi[k] = key + e;
@@ -1239,6 +1286,7 @@ namespace g3
                 }
                 order[k] = k;
             });
+            MergeWidePreTightened += preTightened;
             double[] sortLo = (double[])lo.Clone();
             Array.Sort(sortLo, order);
             if (TieOrderSeed != 0)
@@ -1254,16 +1302,23 @@ namespace g3
                     top = MathUtil.MaxExact(top, hi[order[e]]);
                     e++;
                 }
-                if (e - s > 1)
+                if (e - s > 1) {
                     clusters.Add(new KeyValuePair<int, int>(s, e));
+                    if (e - s > MergeMaxClusterSize)
+                        MergeMaxClusterSize = e - s;
+                }
                 s = e;
             }
-            int merged = 0;
+            int merged = 0, pairBoxRejected = 0;
             gParallel.ForRange(clusters.Count, (ci) => {
-                int c = merge_cluster(ids, order, lo, clusters[ci].Key, clusters[ci].Value, next);
+                bool boxRej;
+                int c = merge_cluster(ids, order, lo, clusters[ci].Key, clusters[ci].Value, next, out boxRej);
                 if (c > 0)
                     System.Threading.Interlocked.Add(ref merged, c);
+                if (boxRej)
+                    System.Threading.Interlocked.Add(ref pairBoxRejected, 1);
             });
+            MergePairBoxRejected += pairBoxRejected;
             // points merged before follow their (possibly merged) canonical point
             for (int id = 0; id < n; ++id)
                 next[id] = next[next[id]];
@@ -1275,6 +1330,34 @@ namespace g3
 
         /// <summary> for tests: refresh stale approx / approxErr from already-materialized exact points at the end of merge_points </summary>
         internal bool RefreshExactApprox = true;
+
+        /// <summary>
+        /// #2409 lever 4: before clustering in merge_points(), tighten local key-interval enclosures of points whose
+        /// approxErr exceeds MergeWideErrorFactor * exact_approx_error(approx, false) via exact_ref + try_tighten_approx,
+        /// preventing a tiny set of degenerate wide-error points from bridging unrelated points into mega-clusters (off: for A/B tests).
+        /// </summary>
+        internal bool PreTightenWideMerge = true;
+
+        /// <summary>
+        /// #2409 lever 4: threshold ratio for wide-point pre-tightening in merge_points(); default 2^20 = 1048576 (~1.05e6),
+        /// an exact power of two (zero rounding / bit-exact under 2^k scaling) sitting in the empty bimodal valley between
+        /// normal implicit bounds (&lt;= 1e3) and degenerate dt = 1 / near-parallel bridges (&gt; 1e9), avoiding unnecessary
+        /// pre-tightening of ~7.3k non-bridging points on 55928 vs 1e4 while shattering the same mega-clusters.
+        /// Values &lt;= 0 disable pre-tightening.
+        /// </summary>
+        internal double MergeWideErrorFactor = 1048576.0;
+
+        /// <summary> #2409 lever 4: check certified 3D coordinate-box disjointness on size-2 clusters before ComparePoints (off: for A/B tests) </summary>
+        internal bool MergePairBoxGuard = true;
+
+        /// <summary> for tests (#2409 lever 4): wide points pre-tightened before clustering across merge_points() calls in Compute() </summary>
+        internal long MergeWidePreTightened;
+
+        /// <summary> for tests (#2409 lever 4): maximum 1D cluster size formed across merge_points() calls in Compute() </summary>
+        internal int MergeMaxClusterSize;
+
+        /// <summary> for tests (#2409 lever 4): size-2 clusters rejected by boxes_disjoint before ComparePoints across merge_points() calls </summary>
+        internal long MergePairBoxRejected;
 
         /// <summary> for tests: record per-merge_points refresh counts in <see cref="RefreshCounts"/> </summary>
         internal bool RecordRefreshCounts = false;
@@ -1459,6 +1542,7 @@ namespace g3
             Trees = null;
             CandidateTests = 0; LocalFilterDecided = 0; LocalFilterPoints = 0; ConstructionZeros = 0;
             RefreshCounts = null;
+            MergeWidePreTightened = 0; MergeMaxClusterSize = 0; MergePairBoxRejected = 0;
         }
 
         /// <summary>
@@ -1482,6 +1566,7 @@ namespace g3
             PieceLowerBound = 0;
             HasPiecePrediction = false;
             TiedRuns = 0;
+            MergeWidePreTightened = 0; MergeMaxClusterSize = 0; MergePairBoxRejected = 0;
             if (cancelled())
                 return;
             build_points();

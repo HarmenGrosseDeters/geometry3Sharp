@@ -561,3 +561,23 @@ anyway.
   - each test under 5 s.
 - **Benchmark:** 55928 in `benchmarks/BooleanComparison` (the case directory fetched by `runs/final/fetch_thingi.py`,
   not committed), before and after per lever, Difference and Union. A procedural knot workload runs in CI time.
+
+## 7. Follow-up (#2409, 2026-12-08): Lever 5 (`AntipodalTreeMinSegments`) — measured and dropped
+
+Lever 5 proposed lowering `ExactMeshBoolean.AntipodalTreeMinSegments` from `1000` to `64–128` so open meshes with
+64–999 boundary segments (`55928`: `[130, 130]`; `112798`: `[156, 156]`) use `AntipodalTree` (`1087141` has
+`[1196, 1196]` and already uses it). Measured locally on 4 cores (`DOTNET_PROCESSOR_COUNT=4`, per-thread `Stopwatch`
+ticks around `antipodal_value` and `antipodal_tree_value`, tree OFF `1000` vs tree ON `1` which matches `64` and
+`128` on `ns = 130, 156`):
+
+- **`55928` (`[130, 130]`, 6 chains / 142 nodes, 3.1 ms build):** total `antipodal_value` cost is `52,415 ms`
+  thread-time across `3,622,830` calls (**`13.1 s` 4-core wall upper bound**, ~2.9–3.4% of `classification.open`;
+  ~`11.5 s` after `#2449` removes ~445k retry rays). With the tree ON, `antipodal_tree_value` + fallback
+  `antipodal_value` took `48,761 + 5,473 = 54,234 ms` (**`+3.5%` slower** on sums) at an **`83.6%`** decision rate
+  (`2,995,588` hier / `588,147` fallbacks), because per-call cost is `13.6 us` (tree) vs `14.5 us` (scalar loop at
+  `ns = 130`). Even in the zero-fallback ceiling after `#2449`, the gain stays below `1 s` wall on 4 cores.
+- **`112798` (`[156, 156]`, 74 chains avg 4.2 segs / 90 nodes, 2.4 ms build):** total `antipodal_value` cost is
+  `3,804 ms` thread-time (**`0.95 s` 4-core wall upper bound**); tree ON took `3,472 + 15 = 3,487 ms` at `99.76%`
+  decision rate (**`-0.08 s` wall**), because 37 tiny chains per mesh barely collapse above `LeafSegments = 4`.
+- **Decision (2026-12-08):** **dropped** — keep `AntipodalTreeMinSegments = 1000`.
+
