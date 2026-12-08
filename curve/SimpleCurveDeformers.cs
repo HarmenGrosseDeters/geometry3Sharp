@@ -199,11 +199,19 @@ namespace g3
             if (check_roi_valid())
                 return;
 
+            int N = Curve.VertexCount;
+            if (N == 0) {
+                roi_index = Array.Empty<int>();
+                roi_weights = Array.Empty<double>();
+                roi_valid = true;
+                curve_timestamp = Curve.Timestamp;
+                return;
+            }
+
             int iStart = nNearVertexHint;
             if ( nNearVertexHint < 0 ) {
                 iStart = CurveUtils.FindNearestIndex(Curve, Handle);
             }
-            int N = Curve.VertexCount;
 
             // walk forward and backward to figure out how many verts we have in ROI
             int nTotal = 1;

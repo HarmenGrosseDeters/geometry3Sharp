@@ -702,3 +702,18 @@ B2 has the same problem with breaklines (the crease locking is part of the share
 
 So the node guarantee of greedy does not bound the surface: its surface error is 1.8-15x the node error, and on the cliffs it does not shrink with eps at all (1.5 m). The surface
 guarantee costs +10 % vertices over the node guarantee on the gentle terrains (4997 against 4554; 6562 against 6051) and +33 % on the cliff terrain (10 748 against 8096).
+
+### SlopeMap mode cache across realization reruns (#2344, 2026-12-08)
+
+Inside `TerrainSlopeDesign.attempts_modes`, the simplified `SlopeMap` and its `ExactSlopeKernel` do not depend on `realizationMode` (plain, strict, zip), so caching them by `(delta, flipScale)` avoids rebuilding the map on a strict or zip rerun. Entries are stored only on retryable failures in modes 0 and 1 (never on `Success` or `NoDaylight`, never in mode 2), evicted immediately on a mode-2 hit, and cleared in `attempts_modes`'s `finally` block.
+
+Setup: Release, `.NET 10.0.15`, 2 cores, one fresh process per run, 2 interleaved rounds (`EnableModeMapCache = false` vs `true`); peak memory is kernel `VmHWM` (`/proc/self/status`), allocations are `GC.GetTotalAllocatedBytes(true)`.
+
+| Case | Status (attempts, hits) | Time before / after | Peak memory (`VmHWM`) before / after | Allocated before / after |
+|---|---:|---:|---:|---:|
+| `wavy` 64-gon r 100 m, h 30 m, UTM (normal 1-attempt path) | `Success` (1, 0) | 5.98, 5.83 s / 5.86, 5.91 s | 235.4, 226.3 MiB / 226.8, 235.4 MiB | 982.4 / 982.4 MiB |
+| `AroundCorner` rotated 238° (mode-2 zip rerun) | `Success` (2, 1) | 2.95, 2.95 s / 2.45, 2.22 s | 99.0, 98.9 MiB / 81.2, 80.5 MiB | 546.3 / 406.2 MiB |
+| `WavyOnWaves` 32-gon at offset `2e10`, rotated 31° (#2344 mode-1 rerun) | `SlopeViolation` (6, 3) | 65.06, 64.94 s / 35.85, 35.97 s | 561.5, 562.7 MiB / 893.5, 893.0 MiB | 10 166 / 5 836 MiB |
+
+Normal `Success` runs store no cache entry and add 0 MiB peak memory. Single-margin mode-2 reruns (`AroundCorner` 238°) evict on hit and lower peak RSS by 18 MiB because the second build is skipped. Multi-margin mode-1 reruns (`WavyOnWaves` at `2e10`) retain the 3 mode-0 builds until `attempts_modes` exits (in case `crackAfterStrict` triggers mode 2): runtime drops 1.81× (65.0 → 35.9 s) and total allocations drop 43 % (10 166 → 5 836 MiB), while peak RSS rises by 331 MiB (562 → 893 MiB).
+

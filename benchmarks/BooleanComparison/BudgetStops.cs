@@ -10,6 +10,8 @@ using gs;
 // (b2) the budget counts the exact tests made (plus the box neighbours / 16), so the filter lowers the count: where neither run
 // stops, the results, evaluations and clean flags must be equal; where the run without the filter stops, the one with it must
 // stop no earlier and leave no more defects (the mode fails otherwise).
+// The star-filtered pairs count the neighbours the star filter (O3a) took. Since O3b step 1 (#2412) the hub contraction lists
+// only the star triangles the filter may not take, so the ones it leaves out are counted in their own column.
 //   dotnet run --project benchmarks/BooleanComparison -c Release -- budget-stops [slices,...] [raised budget]
 static class BudgetStops
 {
@@ -68,8 +70,8 @@ static class BudgetStops
         cases.Add(("blob 48, 2-ulp shift", blob, ShiftX(blob, x => 2 * (NextUp(Math.Abs(x) + 1) - (Math.Abs(x) + 1)))));
         cases.Add(("two blobs 64 that cross", Blob(Vector3d.Zero, 64), Blob(new Vector3d(0.7, 0.1, 0.05), 64)));
         int failed = 0;
-        Console.WriteLine("| case | budget | O3c | stopped by | clean | result triangles | evaluations / limit | pair tests counted | exact pair tests made (old loop / added pairs) | star-filtered pairs (new side / added pairs) | rounding ms |");
-        Console.WriteLine("|---|---:|---|---|---|---:|---:|---:|---:|---:|---:|");
+        Console.WriteLine("| case | budget | O3c | stopped by | clean | result triangles | evaluations / limit | pair tests counted | exact pair tests made (old loop / added pairs) | star-filtered pairs (new side / added pairs) | hub batch: star triangles left out | rounding ms |");
+        Console.WriteLine("|---|---:|---|---|---|---:|---:|---:|---:|---:|---:|---:|");
         foreach (var (name, a, b) in cases)
             foreach (long budget in new[] { 5000000L, raised }) {
               string refKey = null;
@@ -94,7 +96,7 @@ static class BudgetStops
                 } else if (refStopped && (r.Evaluations < refEvaluations || defects > refDefects)) {
                     failed++; Console.WriteLine($"{name}: O3c STOPS EARLIER OR LESS CLEAN ({refEvaluations} evaluations, {refDefects} defects / {r.Evaluations}, {defects})");
                 }
-                Console.WriteLine($"| {name} | {budget:N0} | {(on ? "on" : "off")} | {stop} | {(op.RoundingClean ? "yes" : "no")} | {op.Result.TriangleCount:N0} | {r.Evaluations:N0} / {r.MaxEvaluations:N0} | {r.PairTests:N0} | {r.ExactPairTests:N0} ({r.ExactPairTestsOld:N0} / {r.ExactPairTestsAdded:N0}) | {r.StarSkippedPairs:N0} / {r.StarSkippedAddedPairs:N0} | {ms} |");
+                Console.WriteLine($"| {name} | {budget:N0} | {(on ? "on" : "off")} | {stop} | {(op.RoundingClean ? "yes" : "no")} | {op.Result.TriangleCount:N0} | {r.Evaluations:N0} / {r.MaxEvaluations:N0} | {r.PairTests:N0} | {r.ExactPairTests:N0} ({r.ExactPairTestsOld:N0} / {r.ExactPairTestsAdded:N0}) | {r.StarSkippedPairs:N0} / {r.StarSkippedAddedPairs:N0} | {r.HubBatchSkippedStar:N0} | {ms} |");
               }
             }
         return failed == 0 ? 0 : 1;

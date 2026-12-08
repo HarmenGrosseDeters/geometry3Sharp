@@ -333,3 +333,25 @@ dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --holes-on
 | `localized_2plates_40x40` | 6,400 | 2.59 | 0.41 | 0.34 | x6.32 | 6,400 -> 241 | yes | 0 | OK |
 | `localized_2plates_60x60` | 14,400 | 5.50 | 0.90 | 0.72 | x6.14 | 14,400 -> 241 | yes | 0 | OK |
 | `multi_comp_6faces` | 1,200 | 2.38 | 1.93 | 3.65 | x1.23 | 1,200 -> 1,200 | no | 6 | OK |
+
+## Measured Results — `#2230` / `#2257` Step A (`ExactPlanarSimplify` incidence: shorter-list `delaunay` + `O(1)` swap-remove)
+
+Environment: Windows x64, 12 logical cores, .NET 10.0 (`Release`), median of 3 after warmup, back-to-back `origin/master (2ba74c72d)` vs `perf/2230-incidence`:
+
+```bash
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --fancap-2230 --fan-slices 2000,4000,8000,16000 --reps 3
+```
+
+Per-phase `remove` / `delaunay` timings and `DelaunayScans` (back-to-back instrumented probe on `2ba74c72d` vs `perf/2230-incidence`, same command and machine):
+
+| n | cyl tris | total ms (master -> branch) | simplify ms (master -> branch) | remove ms (master -> branch) | delaunay ms (master -> branch) | `DelaunayScans` (master -> branch) | sha256 (32-hex) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 2000 | 8,000 | 762.6 -> 745.4 | 188.6 -> 230.9 | 146.8 -> 166.6 | 7.1 -> 6.4 (×1.11) | 196,187 -> 79,520 (×2.47) | `91B8377CB9DDA8D57326592969EA1419` (bit-identical) |
+| 4000 | 16,000 | 823.6 -> 662.7 | 384.6 -> 290.7 | 345.7 -> 243.9 | 11.0 -> 5.8 (×1.90) | 698,859 -> 235,022 (×2.97) | `BD405CD486CD65EA48A8DC4CE47C0E84` (bit-identical) |
+| 8000 | 32,000 | 2,001.0 -> 1,545.0 | 1,044.5 -> 793.7 | 936.4 -> 712.1 | 29.9 -> 14.2 (×2.11) | 2,618,131 -> 773,588 (×3.38) | `B7E83AB07C1C460A8E81A821AA227A54` (bit-identical) |
+| 16000 | 64,000 | 5,948.6 -> 5,006.4 | 3,495.2 -> 2,881.5 | 3,254.4 -> 2,715.1 | 96.2 -> 47.3 (×2.03) | 10,149,514 -> 2,772,057 (×3.66) | `9D9D243AF2933719E81DA68DC561E5DA` (bit-identical) |
+
+- Every output across `8k / 16k / 32k / 64k` (plus `n = 1600` and double-cap parallel `n = 400`) is 100% bit-identical to `origin/master`.
+- Shorter-list scanning cuts `DelaunayScans` by **2.47×–3.66×** (`10.15M -> 2.77M` at `64k`) and `delaunay ms` by **~2×** (`96.2 -> 47.3 ms` at `64k`); `O(1)` indexed swap-remove removes all `O(deg)` `List.Remove` work, cutting `remove ms` by **~17–29%** at `16k–64k`.
+- At `n = 2000` (`simplify` `188.6 -> 230.9 ms`, `remove` `146.8 -> 166.6 ms`), the one-time `triPos` allocation/setup and run-to-run variance on the ~200 ms sample outweigh the smaller linear-scan savings; the crossover is well below `n = 4000` where `simplify` drops by 24% (`384.6 -> 290.7 ms`).
+- The residual quadratic in `remove` (`~2.7 s` at `64k`) and `delaunay` (`2.77M` scans between high-degree chord endpoints) comes from `ComparePoints` monotonic removal order creating temporary $\Theta(n)$-degree vertices, which Step B (independent-set removal order) addresses.

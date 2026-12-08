@@ -167,11 +167,12 @@ namespace geometry3Sharp.Tests
         // Pinned FNV-1a hashes of vertex IDs, coordinate bits, and triangles from d = 1e-4 of the diagonal up:
         // star (asymmetric non-dyadic X range) was re-pinned under #2214 exact per-axis work-frame origin (clean, closed, same triangle counts
         // and bounds); all rows again under V2 of lever S2 (#2326: the boolean inside breaks cocircular ties of its flat regions differently,
-        // or orders the same triangles differently; status, triangle counts and clean unchanged).
+        // or orders the same triangles differently; status, triangle counts and clean unchanged); star Outward 1e-2 re-pinned under #2355
+        // (zip_strip keeps unsplit outer triangle IDs; same 152 triangles, clean and closed).
         [Theory]
         [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0x6A4FC40286A57846UL)]
         [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x71BF05D2D8288730UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 152, 0x4E9049765A639C69UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 152, 0x83ABADD6D7F00169UL)]
         [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0x1BFA94CD004566BFUL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x8E118E757A83CE41UL)]
         [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0x518C81D94D414A5DUL)]

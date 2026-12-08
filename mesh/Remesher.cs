@@ -2014,11 +2014,11 @@ namespace g3 {
         /// True if moving vertex vID to newPos flips one of its (not flat) triangles, or leaves one below
         /// MinTriangleQuality and below the worst quality around vID before the move.
         /// </summary>
-        protected bool move_degrades(int vID, Vector3d newPos, bool flipsOnly = false)
+        protected bool move_degrades(int vID, Vector3d newPos, bool flipsOnly = false, double floor = -1)
         {
             double qOld = double.MaxValue, qNew = double.MaxValue;
             Vector3d ring = Vector3d.Zero;      // the summed normals of the triangles that are not flat
-            bool anyFlat = false;
+            bool anyFlat = false, crossed = false;
             foreach (int tid in mesh.VtxTrianglesItr(vID)) {
                 Index3i t = mesh.GetTriangle(tid);
                 Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
@@ -2033,13 +2033,20 @@ namespace g3 {
                     ring += n0;
                 } else
                     anyFlat = true;
-                qNew = Math.Min(qNew, TriangleQuality(ref a, ref b, ref c));
+                double q1 = TriangleQuality(ref a, ref b, ref c);
+                qNew = Math.Min(qNew, q1);
+                if (floor >= 0 && q0 >= floor && q1 < floor)
+                    crossed = true;     // (floor given: a projection move; see guarded_projection)
             }
             // a flat triangle has no orientation to keep (the move may be the one that repairs it), but if it does not
             // stay flat it must face the way its neighbours around vID did, not fold over
             if (anyFlat && folds_flat_triangle(vID, newPos, ref ring))
                 return true;
-            return flipsOnly == false && qNew < MinTriangleQuality && qNew < qOld;
+            if (flipsOnly)
+                return false;
+            if (floor >= 0)
+                return crossed;     // a projection move: no triangle may go from the floor or above to below it (a sliver that is one already is not held back)
+            return qNew < MinTriangleQuality && qNew < qOld;
         }
 
         // moving vID to newPos turns one of its flat triangles into one facing against ring
@@ -2059,17 +2066,40 @@ namespace g3 {
             return false;
         }
 
+        /// <summary> the default of ProjectionQualityFloor </summary>
+        public const double DefaultProjectionQualityFloor = 1e-9;
+
         /// <summary>
-        /// MinTriangleQuality: the projection of vertex vID from cur towards projected, or the largest of the half,
-        /// quarter and eighth of that step that flips none of its triangles (the next pass gets closer); cur if none
-        /// does (then OnVertexMoveRejected).
+        /// With MinTriangleQuality: a projection move is refused, or taken as a smaller step, when it takes a triangle from this quality or above
+        /// to below it (TriangleQuality: 1 equilateral, about 1.7 x width / length for a needle). Default 1e-9 (DefaultProjectionQualityFloor): a
+        /// floor for near-degenerate moves only (issue #2303: one move took a triangle from 0.9 to 1e-14). On the 20 Thingi10K meshes of the
+        /// Remesh2Reference benchmark (safe preset, 1 x and 2 x) the lowest quality an ordinary projection move reaches is 3.3e-7, and only one
+        /// move, from 6e-4 to 7e-16, is refused; a floor of 1e-3 changed 10 of the 40 results. A triangle that is below the floor already is not
+        /// held back. The effective floor is the smaller of this and MinTriangleQuality; 0 (or a negative or NaN value) switches the check off, so
+        /// a projection move is checked for flips only, as before the issue. Without MinTriangleQuality it has no effect
+        /// </summary>
+        public double ProjectionQualityFloor = DefaultProjectionQualityFloor;
+
+        // the floor in force: the smaller of ProjectionQualityFloor and MinTriangleQuality; 0 (no quality check) if either is not positive (or NaN)
+        double effective_projection_floor()
+        {
+            return (MinTriangleQuality > 0 && ProjectionQualityFloor > 0) ? Math.Min(MinTriangleQuality, ProjectionQualityFloor) : 0;
+        }
+
+        /// <summary>
+        /// PreventNormalFlips / MinTriangleQuality: the projection of vertex vID from cur towards projected, or the largest of the
+        /// half, quarter and eighth of that step that flips none of its triangles and, with MinTriangleQuality, leaves none below
+        /// ProjectionQualityFloor (or MinTriangleQuality if that is smaller) that was at or above it before the move
+        /// (issue #2303: a single projection move took a triangle of quality 0.93 to 1e-14, the flip test alone accepted it;
+        /// the floor is a sliver floor, not MinTriangleQuality itself: a projection has to follow the surface, and the floor of
+        /// 0.2 left twin boxes with a worse remesh); cur if none does (then OnVertexMoveRejected). The next pass gets closer.
         /// </summary>
         protected Vector3d guarded_projection(int vID, Vector3d cur, Vector3d projected)
         {
             double t = 1;
             for (int k = 0; k < 4; ++k, t *= 0.5) {
                 Vector3d p = (k == 0) ? projected : Vector3d.Lerp(cur, projected, t);
-                if (move_degrades(vID, p, true) == false)
+                if (move_degrades(vID, p, flipsOnly: !(MinTriangleQuality > 0), floor: effective_projection_floor()) == false)
                     return p;
             }
             OnVertexMoveRejected(vID);
@@ -2203,6 +2233,8 @@ namespace g3 {
                                 n0 += (q - p).Cross(r - p);
                         }
                     }
+                    // (only a flip is reverted here: a sliver that the moves together leave, each passed alone, is a known gap of issue #2303,
+                    // rare: 7.4e-5 of the moves of a procedural case, 0 of 3000 random trials; reverting it as well made 1043471 worse, see the issue)
                     if ((nb - na).Cross(nc - na).Dot(n0) > 0)
                         continue;
                     foreach (int v in new[] { t.a, t.b, t.c })

@@ -526,6 +526,16 @@ namespace g3
         /// <summary> coplanar pairs the arrangement decided without clipping (ExactMeshArrangement.PreDecidedPairs) </summary>
         internal int ArrangementPreDecidedPairs;
         /// <summary>
+        /// per mesh (null: none): caller-supplied superset of raw (ta, tb) self-intersecting non-degenerate triangle
+        /// ID pairs of the corresponding input mesh, forwarded to ExactMeshArrangement only when prepare_inputs kept
+        /// the same mesh instance (inputs[m] == prepared[m].Source, reference equality). Persists across repeated
+        /// Compute() calls on the same instance; the caller must ensure each supplied list matches the current
+        /// contents of the corresponding input mesh (update or clear PrecomputedSelfPairs if the mesh is mutated).
+        /// </summary>
+        internal IReadOnlyList<Index2i>[] PrecomputedSelfPairs;
+        /// <summary> diagnostic for tests: number of meshes whose self-pairs came from PrecomputedSelfPairs in the last Compute() </summary>
+        internal int ArrangementUsedPrecomputedSelfPairs;
+        /// <summary>
         /// SafeRounding's tolerance far from the origin (MeshRoundingRepair.UlpFactor, AbsoluteTolerance): beyond
         /// RoundingMaxDisplacement of the diagonal, up to this many units in the last place of the largest coordinate, or this absolute
         /// distance (docs/design/SAFE_ROUNDING.md section 5)
@@ -747,6 +757,8 @@ namespace g3
         internal long TracedMismatches;
         /// <summary> tests (VerifyTracedOpenWinding): per differing threshold, the direct value's distance to the nearest half-integer </summary>
         internal List<double> TracedMismatchMargins;
+        /// <summary> #2409 (lever 3, tests): number of patch_winding evaluations executed in classify </summary>
+        internal long PatchWindingEvaluated;
         // for tests: triangles per batch of the arrangement's candidate pair search
         internal long CandidateBatchSize = 1 << 24;
         // for tests: no floating-point filters in the arrangement
@@ -1006,6 +1018,7 @@ namespace g3
             currentPrepared = null;
             // (the meshes or the operation may have changed since the last call)
             IntersectingPairs = SelfIntersectingPairs = NonManifoldEdges = NonManifoldTriangles = DroppedTriangles = SplitNonManifoldEdges = ConflictEdges = Patches = RemovedVertices = 0;
+            ArrangementPreDecidedPairs = ArrangementUsedPrecomputedSelfPairs = 0;
             UsedCellGraph = false;
             CellGraphPatches = CellGraphCells = CellGraphAnchorRays = CellGraphChainReused = CellGraphFastCase1 = CellGraphFastCase2 = CellGraphRadialFallbacks = 0;
             fullVertexCopies = null;
@@ -1050,6 +1063,7 @@ namespace g3
             PerPatchMismatches = 0;
             tracedCount = tracedDirect = tracedCarried = tracedExactCentroids = tracedCrossSteps = tracedCrossFallbacks = tracedCrossCandidates = tracedClusters = 0;
             TracedStatus1RaySkipped = 0;
+            PatchWindingEvaluated = 0;
             coplanarTests = tracedExactSides = 0;
             planeLimbs = null;
             TracedMismatches = 0;
@@ -1142,6 +1156,17 @@ namespace g3
             if (Cancellation.IsCancellationRequested)
                 return cancelled();
             arr = new_arrangement(inputs);
+            if (PrecomputedSelfPairs != null) {
+                IReadOnlyList<Index2i>[] forwarded = null;
+                for (int m = 0; m < inputs.Count && m < PrecomputedSelfPairs.Length; ++m) {
+                    if (PrecomputedSelfPairs[m] != null && inputs[m] == prepared[m].Source) {
+                        if (forwarded == null)
+                            forwarded = new IReadOnlyList<Index2i>[inputs.Count];
+                        forwarded[m] = PrecomputedSelfPairs[m];
+                    }
+                }
+                arr.PrecomputedSelfPairs = forwarded;
+            }
             arr.EnableEarlyPieceBudgetCheck = EnableEarlyPieceBudgetCheck;
             // (the built-in Difference and Intersection only: a WindingPredicate may keep points outside the first mesh;
             // the first mesh closed, so that the exact ray decides inside and outside)
@@ -1160,6 +1185,7 @@ namespace g3
             }
             arr.Compute();
             ArrangementPreDecidedPairs = arr.PreDecidedPairs;
+            ArrangementUsedPrecomputedSelfPairs = arr.UsedPrecomputedSelfPairs;
             IntersectingPairs = arr.IntersectingPairs - arr.SelfIntersectingPairs;
             SelfIntersectingPairs = arr.SelfIntersectingPairs;
             foreach (var kv in arr.PhaseMilliseconds)
@@ -2261,7 +2287,10 @@ namespace g3
             int nm = arr.Meshes.Count;
             var closedBoxes = new List<AxisAlignedBox3d>();
             var openMeshes = new List<int>();
+            bool hasClosedMesh = false;
             for (int m = 0; m < nm; ++m) {
+                if (ExactWinding[m])
+                    hasClosedMesh = true;
                 closedBoxes.Add(ExactWinding[m] ? input_bounds(m) : AxisAlignedBox3d.Empty);
                 // (a sheet has no winding number of its own: its entry is the label of a cell, label_sheets)
                 if (ExactWinding[m] == false && (sheetRole == null || sheetRole[m] == false))
@@ -2307,7 +2336,7 @@ namespace g3
                 if (built[k] != null)
                     windingTrees[openMeshes[k]] = built[k];
             steps.LapMicroseconds("classification.prep");
-            var closedTree = new TriangleBoxTree(closedBoxes);
+            var closedTree = hasClosedMesh ? new TriangleBoxTree(closedBoxes) : null;
             var patchWinding = new int[n][];
             var firsts = new List<int>();
             for (int i = 0; i < n; ++i) {
@@ -2326,17 +2355,24 @@ namespace g3
             var noOpen = new List<int>();
             // (Cancellation: the loops skip their work, and classify returns before the winding numbers are read; Compute
             // then stops)
-            if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
-                && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
-                UsedCellGraph = true;
-                classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
-            } else {
-                gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
-                    if (Cancellation.IsCancellationRequested)
-                        return;
-                    int i = firsts[k];
-                    patchWinding[find_const(parent, i)] = patch_winding(i, stack[i], closedTree, noOpen, candidates);
-                });
+            // (#2409 lever 3: when no mesh uses exact closed winding, patch_winding filters out every candidate and
+            // returns an empty array, while patchWinding[root] is already initialized to noWinding above.)
+            if (hasClosedMesh) {
+                if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
+                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
+                    UsedCellGraph = true;
+                    classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
+                    PatchWindingEvaluated = CellGraphAnchorRays;
+                } else {
+                    gParallel.ForRange(firsts.Count, () => new List<int>(), (k, candidates) => {
+                        if (Cancellation.IsCancellationRequested)
+                            return;
+                        int i = firsts[k];
+                        patchWinding[find_const(parent, i)] = patch_winding(i, stack[i], closedTree, noOpen, candidates);
+                    });
+                    if (Cancellation.IsCancellationRequested == false)
+                        PatchWindingEvaluated = firsts.Count;
+                }
             }
             steps.LapMicroseconds("classification.winding");
             if (Cancellation.IsCancellationRequested)

@@ -32,6 +32,7 @@ static class Program
         if (mode == "curvature") return CurvatureProbe.Run(args); // curvature [relativeAlpha] [factor]: CurvatureSizingFactor before/after + curvature/BVH phase cost (CurvatureProbe.cs)
         if (mode == "targetcount") return TargetCountProbe.Run(args); // targetcount [target ...]: TargetTetCount before/after + ratio/retry table (TargetCountProbe.cs)
         if (mode == "boundarycurv") return BoundaryCurvatureProbe.Run(args); // boundarycurv [relativeAlpha]: BoundaryFollowsSize with CurvatureSizingFactor and MinSizeFactor (BoundaryCurvatureProbe.cs)
+        if (mode == "rescuecompound") return RescueCompoundProbe.Run(args, Procedural()); // rescuecompound [file ...]: RescueCompoundPasses 0 vs 4 interleaved median-of-3 probe (RescueCompoundProbe.cs)
         if (mode == "refinerscale") return RefinerScalingProbe.Run(args); // refinerscale [all] [ra ...]: Stage-1 refinement scaling on L-shape (#2120, RefinerScalingProbe.cs)
         if (mode == "insert") {
             foreach (int n in args.Length > 1 ? args.Skip(1).Select(int.Parse) : new[] { 20000, 100000, 400000 })
