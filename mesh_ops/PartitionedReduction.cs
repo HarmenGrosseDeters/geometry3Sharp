@@ -61,6 +61,14 @@ namespace gs
         /// <summary> Round-0 and Round-1 snapshots captured when CaptureRound0 is true and Reduce() did not fall back to serial </summary>
         internal Round0Snapshot Round0;
         internal Round0Snapshot Round1;
+        /// <summary>
+        /// (opt-in prototype, #2226 / #2429) When true, each slab and the serial final pass use
+        /// Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay (KeepClearOf active on Pass 1 with no si_grid,
+        /// localized SI replay only on slabs with Pass-1 self-intersections). Default false (unchanged).
+        /// </summary>
+        internal bool UseLocalizedReplay = false;
+        /// <summary> Aggregated localized-replay stats across slabs and last pass when UseLocalizedReplay is true. </summary>
+        internal Reducer.LocalizedReplayStats LastReplayStats;
         /// <summary> cancel: checked after every round; the mesh so far is returned </summary>
         public Func<bool> CancelF = () => false;
 
@@ -168,11 +176,25 @@ namespace gs
                 && a.Min.z <= b.Max.z && b.Min.z <= a.Max.z;
         }
 
+        static void accumulate_replay_stats(Reducer.LocalizedReplayStats dst, Reducer.LocalizedReplayStats src)
+        {
+            if (dst == null || src == null) return;
+            dst.InitialSelfIntersections += src.InitialSelfIntersections;
+            dst.FinalSelfIntersections += src.FinalSelfIntersections;
+            dst.Rounds += src.Rounds;
+            dst.MarkedVertices += src.MarkedVertices;
+            dst.UsedFullFallback |= src.UsedFullFallback;
+            dst.Pass1Ms += src.Pass1Ms;
+            dst.DetectMs += src.DetectMs;
+            dst.ReplayMs += src.ReplayMs;
+        }
+
         // run one region k of a round into results[k] (pure wrt other slabs, thread-safe)
         static void run_region(int k, DMesh3 m, QuadricError[] q, Vector3d[] rn, double[] rl, Vector3d origin, double scale, double maxError,
             AxisAlignedBox3d box, int[] owner, AxisAlignedBox3d[] triBox, Action<Reducer> regionConfigure,
             DMesh3[] results, int[][] subToGlobal, QuadricError[][] subQuadrics, Vector3d[][] subNormals, double[][] subLengths,
-            HashSet<int>[] subFrozenTris, long[] collapses)
+            HashSet<int>[] subFrozenTris, long[] collapses,
+            bool localizedReplay = false, Func<bool> cancelF = null, Reducer.LocalizedReplayStats[] slabStats = null)
         {
             int NT = m.MaxTriangleID;
             var sub = new DMesh3();
@@ -209,17 +231,36 @@ namespace gs
             var sn = new Vector3d[sub.MaxVertexID];
             var sl = new double[sub.MaxVertexID];
             for (int sv = 0; sv < s2g.Count; ++sv) { sq[sv] = q[s2g[sv]]; sn[sv] = rn[s2g[sv]]; sl[sv] = rl[s2g[sv]]; }
-            var r = new SeededReducer(sub, sq, origin, scale) { Box = box, LimitToBox = true, SeedReferenceNormals = sn, SeedReferenceLengths = sl };
-            regionConfigure?.Invoke(r);
-            r.PreserveBoundaryShape = false;
-            r.SetExternalConstraints(cons);
-            r.ReduceToMaxQuadricError(maxError);
+            SeededReducer r;
+            if (localizedReplay) {
+                var st = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                    sub, maxError,
+                    (red) => {
+                        regionConfigure?.Invoke(red);
+                        red.PreserveBoundaryShape = false;
+                        red.SetExternalConstraints(cons);
+                    },
+                    MeshRepairMetrics.SelfIntersectionPairs,
+                    baselineSelfIntersections: 0,
+                    marginRings: 3,
+                    maxReplayRounds: 2,
+                    cancelF: cancelF,
+                    createReducer: (dm) => new SeededReducer(dm, sq, origin, scale) { Box = box, LimitToBox = true, SeedReferenceNormals = sn, SeedReferenceLengths = sl });
+                if (slabStats != null) slabStats[k] = st;
+                r = st.FinalReducer as SeededReducer;
+            } else {
+                r = new SeededReducer(sub, sq, origin, scale) { Box = box, LimitToBox = true, SeedReferenceNormals = sn, SeedReferenceLengths = sl };
+                regionConfigure?.Invoke(r);
+                r.PreserveBoundaryShape = false;
+                r.SetExternalConstraints(cons);
+                r.ReduceToMaxQuadricError(maxError);
+            }
             results[k] = sub;
             subToGlobal[k] = s2g.ToArray();
-            subQuadrics[k] = r.VertexQuadrics;
-            subNormals[k] = r.ReferenceNormals; subLengths[k] = r.ReferenceLengths;
+            subQuadrics[k] = r != null ? r.VertexQuadrics : sq;
+            subNormals[k] = r != null ? r.ReferenceNormals : sn; subLengths[k] = r != null ? r.ReferenceLengths : sl;
             subFrozenTris[k] = frozenSub;
-            collapses[k] = r.Collapses;
+            collapses[k] = r != null ? r.Collapses : 0;
         }
 
         // stitch frozen triangles of m with reduced regions results[0..K-1] in exact region order
@@ -377,12 +418,14 @@ namespace gs
             var subLengths = new double[K][];
             var subFrozenTris = new HashSet<int>[K];
             long[] collapses = new long[K];
+            var slabStats = UseLocalizedReplay ? new Reducer.LocalizedReplayStats[K] : null;
             Action<int> region = (k) => {
                 double slabLo = (k == 0) ? double.NegativeInfinity : cut[k];
                 double slabHi = (k == K - 1) ? double.PositiveInfinity : cut[k + 1];
                 Action<Reducer> cfg = configureForSlab != null ? configureForSlab(axis, slabLo, slabHi) : configure;
                 run_region(k, m, q, rn, rl, origin, scale, maxError, boxes[k], owner, triBox, cfg,
-                    results, subToGlobal, subQuadrics, subNormals, subLengths, subFrozenTris, collapses);
+                    results, subToGlobal, subQuadrics, subNormals, subLengths, subFrozenTris, collapses,
+                    UseLocalizedReplay, CancelF, slabStats);
             };
             if (MaxThreads == 1) {
                 for (int k = 0; k < K; ++k) region(k);
@@ -392,6 +435,9 @@ namespace gs
                 Parallel.For(0, K, opt, region);
             }
             foreach (long c in collapses) RegionCollapses += c;
+            if (slabStats != null) {
+                for (int k = 0; k < K; ++k) accumulate_replay_stats(LastReplayStats, slabStats[k]);
+            }
 
             int frozenVertCount;
             int[] stitchVertStart;
@@ -444,6 +490,7 @@ namespace gs
             RegionTriangles = FrozenTriangles = 0; RegionCollapses = 0; SerialFallbacks = 0;
             Round0 = null;
             Round1 = null;
+            LastReplayStats = UseLocalizedReplay ? new Reducer.LocalizedReplayStats() : null;
             SetupMs = sw.ElapsedMilliseconds; sw.Restart();
             DMesh3 res = m;
             QuadricError[] resQ = q;
@@ -477,10 +524,20 @@ namespace gs
             RegionMs = sw.ElapsedMilliseconds; sw.Restart();
             StitchMs = sw.ElapsedMilliseconds; sw.Restart();
             // the last pass, serial, on the whole mesh, with the carried quadrics
-            var last = new SeededReducer(res, resQ, origin, scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl };
-            configure(last);
-            last.ReduceToMaxQuadricError(maxError);
-            LastCollapses = last.Collapses;
+            if (UseLocalizedReplay) {
+                var lastSt = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                    res, maxError, configure, MeshRepairMetrics.SelfIntersectionPairs,
+                    baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2, cancelF: CancelF,
+                    createReducer: (dm) => new SeededReducer(dm, resQ, origin, scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl });
+                accumulate_replay_stats(LastReplayStats, lastSt);
+                var lastR = lastSt.FinalReducer as SeededReducer;
+                LastCollapses = lastR != null ? lastR.Collapses : 0;
+            } else {
+                var last = new SeededReducer(res, resQ, origin, scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl };
+                configure(last);
+                last.ReduceToMaxQuadricError(maxError);
+                LastCollapses = last.Collapses;
+            }
             LastMs = sw.ElapsedMilliseconds;
             return new DMesh3(res, true);
         }
@@ -520,7 +577,8 @@ namespace gs
             if (sub.TriangleCount < 2000 || Slabs < 2) {
                 run_region(k, snap.Input, snap.InputQ, snap.InputN, snap.InputL, snap.Origin, snap.Scale, snap.MaxError,
                     outerBox, snap.Owner, snap.TriBox, retryConfigure,
-                    results, subToGlobal, subQuadrics, subNormals, subLengths, subFrozenTris, collapses);
+                    results, subToGlobal, subQuadrics, subNormals, subLengths, subFrozenTris, collapses,
+                    UseLocalizedReplay, CancelF);
                 return;
             }
             var sq = new QuadricError[sub.MaxVertexID];
@@ -564,7 +622,8 @@ namespace gs
             if (!subOk) {
                 run_region(k, snap.Input, snap.InputQ, snap.InputN, snap.InputL, snap.Origin, snap.Scale, snap.MaxError,
                     outerBox, snap.Owner, snap.TriBox, retryConfigure,
-                    results, subToGlobal, subQuadrics, subNormals, subLengths, subFrozenTris, collapses);
+                    results, subToGlobal, subQuadrics, subNormals, subLengths, subFrozenTris, collapses,
+                    UseLocalizedReplay, CancelF);
                 return;
             }
 
@@ -653,7 +712,8 @@ namespace gs
                     int k = toRun[idx];
                     run_region(k, snap.Input, snap.InputQ, snap.InputN, snap.InputL, snap.Origin, snap.Scale, snap.MaxError,
                         snap.Boxes[k], snap.Owner, snap.TriBox, retryConfigure,
-                        results, subToGlobal, subQuadrics, subNormals, subLengths, subFrozenTris, collapses);
+                        results, subToGlobal, subQuadrics, subNormals, subLengths, subFrozenTris, collapses,
+                        UseLocalizedReplay, CancelF);
                 };
                 if (MaxThreads == 1 || toRun.Count <= 1) {
                     for (int i = 0; i < toRun.Count; ++i) runOne(i);
@@ -776,7 +836,8 @@ namespace gs
                         int j = dirtySlabs1[idx];
                         run_region(j, res, resQ, rn, rl, snap.Origin, snap.Scale, snap.MaxError,
                             snap1.Boxes[j], owner1, triBox1, retryConfigure,
-                            results1, subToGlobal1, subQuadrics1, subNormals1, subLengths1, subFrozenTris1, collapses1);
+                            results1, subToGlobal1, subQuadrics1, subNormals1, subLengths1, subFrozenTris1, collapses1,
+                            UseLocalizedReplay, CancelF);
                     };
                     if (MaxThreads == 1 || dirtySlabs1.Count <= 1) {
                         for (int i = 0; i < dirtySlabs1.Count; ++i) runDirty1(i);
@@ -874,7 +935,8 @@ namespace gs
                     for (int i = 0; i < M; ++i) {
                         run_region(i, res, resQ, rn, rl, snap.Origin, snap.Scale, snap.MaxError,
                             lastBoxes[i], ownerL, triBoxL, retryConfigure,
-                            resultsL, s2gL, qL, nL, lL, fL, cL);
+                            resultsL, s2gL, qL, nL, lL, fL, cL,
+                            UseLocalizedReplay, CancelF);
                         if (CancelF()) return null;
                     }
                     LastCollapses = 0;
@@ -921,10 +983,19 @@ namespace gs
                 }
             }
 
-            var last = new SeededReducer(res, resQ, snap.Origin, snap.Scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl };
-            retryConfigure?.Invoke(last);
-            last.ReduceToMaxQuadricError(snap.MaxError);
-            LastCollapses = last.Collapses;
+            if (UseLocalizedReplay) {
+                var lastSt = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                    res, snap.MaxError, retryConfigure, MeshRepairMetrics.SelfIntersectionPairs,
+                    baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2, cancelF: CancelF,
+                    createReducer: (dm) => new SeededReducer(dm, resQ, snap.Origin, snap.Scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl });
+                var lastR = lastSt.FinalReducer as SeededReducer;
+                LastCollapses = lastR != null ? lastR.Collapses : 0;
+            } else {
+                var last = new SeededReducer(res, resQ, snap.Origin, snap.Scale) { SeedReferenceNormals = rn, SeedReferenceLengths = rl };
+                retryConfigure?.Invoke(last);
+                last.ReduceToMaxQuadricError(snap.MaxError);
+                LastCollapses = last.Collapses;
+            }
             LastMs = sw.ElapsedMilliseconds;
             if (CancelF()) return null;
             return new DMesh3(res, true);

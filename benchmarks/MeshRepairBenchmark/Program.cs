@@ -89,6 +89,8 @@ class Program
     {
         if (args.Length > 0 && args[0] == "--empty-rest-bench")
             return EmptyRestBench.Run(args.Skip(1).ToArray());
+        if (args.Length > 0 && args[0] == "--replay-bench")
+            return ReplayBench.Run(args.Skip(1).ToArray());
         // an unknown transform name (a typo) must not run untransformed under a wrong label: refuse before anything is read or printed
         if (args.Length > 2 && Array.IndexOf(Transforms, args[2]) < 0) {
             Console.Error.WriteLine("unknown transform '" + args[2] + "' (expected " + string.Join("|", Transforms) + ")");

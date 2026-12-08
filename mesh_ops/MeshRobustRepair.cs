@@ -2075,6 +2075,17 @@ namespace gs
                 WrapSimplifyMinQuality, true, slabs, maxThreads);
         }
 
+        /// <summary>
+        /// (opt-in prototype, #2226 / #2429) When true, SimplifyWithin uses Reducer's localized replay
+        /// (Pass 1 with KeepClearOf active and no si_grid, localized SI replay only around SI ancestors,
+        /// plus localized deviation replay via LocalizedDeviationVertices on certification failure — zero seams).
+        /// Default false (unchanged).
+        /// </summary>
+        internal static bool UseLocalizedReplay = false;
+
+        /// <summary> Diagnostics of the last SimplifyWithin localized-replay run (benchmarks/tests). </summary>
+        internal static Reducer.LocalizedReplayStats LastWrapReplayStats;
+
         /// <summary> the retry of SimplifyWithin bounds every collapse to this fraction of maxDistance (Reducer.MaxDeviation) </summary>
         internal const double RetryDeviationFraction = 0.8;
         /// <summary> the first retry of SimplifyWithin keeps sample points of every new triangle within this fraction of maxDistance (Reducer.SampleDeviation) </summary>
@@ -2085,6 +2096,11 @@ namespace gs
             Dictionary<string, long> phases = null, DMesh3 keepClearOf = null, bool retryWithDeviation = true,
             bool retrySampled = true)
         {
+            if (UseLocalizedReplay && slabs <= 0) {
+                return simplify_within_localized_replay(mesh, quadricDistance, maxDistance, checkSelfIntersections, cancelF,
+                    out hausdorffSubdivisions, minQuality, qualityAgainstWorst, maxThreads, phases, keepClearOf,
+                    retryWithDeviation, retrySampled);
+            }
             hausdorffSubdivisions = 0;
             Stopwatch timer = Stopwatch.StartNew();
             // (the wrap's input, read only: no collapse creates a triangle that touches it)
@@ -2255,9 +2271,11 @@ namespace gs
             if (slabs > 0) {
                 var partitioned = new PartitionedReduction() {
                     Slabs = slabs, MaxThreads = maxThreads, Configure = configure, CancelF = cancelF,
-                    CaptureRound0 = captureRound0
+                    CaptureRound0 = captureRound0, UseLocalizedReplay = UseLocalizedReplay
                 };
                 m = partitioned.Reduce(m, quadricDistance * quadricDistance);
+                if (UseLocalizedReplay && prefix == "")
+                    LastWrapReplayStats = partitioned.LastReplayStats;
                 round0 = partitioned.Round0;
                 round1 = partitioned.Round1;
                 // (benchmarks: the parts of the reduction; the rounds run the slabs in parallel, setup and the last pass are serial)
@@ -2282,7 +2300,7 @@ namespace gs
             Dictionary<string, long> phases, string prefix, bool pinCleanInLastPass)
         {
             var partitioned = new PartitionedReduction() {
-                Slabs = slabs, MaxThreads = maxThreads, CancelF = cancelF
+                Slabs = slabs, MaxThreads = maxThreads, CancelF = cancelF, UseLocalizedReplay = UseLocalizedReplay
             };
             DMesh3 m = partitioned.RetrySlabs(snap, snap1, badSlabs, badBox, pad, retryConfigure, cleanConfigure, pinCleanInLastPass);
             if (m != null && phases != null) {
@@ -2293,16 +2311,126 @@ namespace gs
             return m;
         }
 
-        // Conservative, deterministic identification of which Round-0 slabs contain triangles of m that exceed (or cannot be
-        // quickly bounded within) maxDistance of rawCompact (#2226 B2). Returns null outside the plain floating-point range
-        // or on cancel (caller falls back to full-mesh retry). Independent of thread count.
-        static bool[] find_violating_slabs(DMesh3 m, DMesh3 rawCompact, DMeshAABBTree3 rawTree, double maxDistance,
-            int axis, double[] cut, double pad, int maxThreads, Func<bool> cancelF, out int badCount, out AxisAlignedBox3d badBox)
+        // Opt-in localized replay path for SimplifyWithin (#2226 / #2429):
+        // Uses Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay (KeepClearOf active on every collapse, si_grid only on
+        // collapses touching SI ancestors + margin) and, if global Hausdorff certification fails, marks ancestor vertices
+        // of the violating triangles and replays with LocalizedDeviationVertices (zero seams, deterministic).
+        static DMesh3 simplify_within_localized_replay(DMesh3 mesh, double quadricDistance, double maxDistance,
+            bool checkSelfIntersections, Func<bool> cancelF, out int hausdorffSubdivisions, double minQuality,
+            bool qualityAgainstWorst, int maxThreads, Dictionary<string, long> phases, DMesh3 keepClearOf,
+            bool retryWithDeviation, bool retrySampled)
         {
-            badCount = 0;
-            badBox = AxisAlignedBox3d.Empty;
-            int K = cut.Length - 1;
-            if (K <= 1 || !(maxDistance > 0) || !MathUtil.IsFinite(maxDistance) || m.TriangleCount == 0 || rawCompact.TriangleCount == 0)
+            hausdorffSubdivisions = 0;
+            Stopwatch timer = Stopwatch.StartNew();
+            DMeshAABBTree3 clearTree = keepClearOf != null ? new DMeshAABBTree3(keepClearOf, true) : null;
+            Action<Reducer> configure = wrap_reducer(clearTree, cancelF, minQuality, qualityAgainstWorst);
+
+            DMesh3 rawCompact = mesh.IsCompact ? mesh : new DMesh3(mesh, true);
+            DMesh3 m = new DMesh3(rawCompact);
+            double qErr = quadricDistance * quadricDistance;
+
+            Reducer.LocalizedReplayStats stats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                m, qErr, configure, MeshRepairMetrics.SelfIntersectionPairs,
+                baselineSelfIntersections: 0, marginRings: 2, maxReplayRounds: 2, cancelF: cancelF);
+            LastWrapReplayStats = stats;
+            lap(phases, "reduce", timer);
+            if (cancelF()) return null;
+
+            DMesh3 compact = new DMesh3(m, true);
+            if (NotCleanReason(compact, checkSelfIntersections) != "")
+                return null;
+            lap(phases, "check", timer);
+
+            var rawTree = new DMeshAABBTree3(rawCompact, true);
+            bool within = certified_within(compact, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
+            lap(phases, "certify", timer);
+            if (within || !retryWithDeviation || cancelF())
+                return within ? compact : null;
+
+            // Deviation localized replay (#2226 B2 without seams): mark ancestors of violating triangles from last collapse log
+            bool[] badTri = find_violating_triangles(m, rawCompact, rawTree, maxDistance, maxThreads, cancelF);
+            lap(phases, "retry/find_bad", timer);
+            if (cancelF()) return null;
+
+            bool[] devMarked = null;
+            if (badTri != null) {
+                var badList = new List<int>();
+                for (int t = 0; t < badTri.Length; ++t) if (badTri[t]) badList.Add(t);
+                if (badList.Count > 0)
+                    devMarked = Reducer.MarkAncestorRegion(rawCompact, stats.FinalCollapseLog, m, badList, marginRings: 2);
+            }
+
+            if (retrySampled) {
+                DMesh3 retryM = new DMesh3(rawCompact);
+                Action<Reducer> sampled = (r) => {
+                    configure(r);
+                    r.SampleDeviation = RetrySampleFraction * maxDistance;
+                    r.SampleReference = rawTree;
+                    if (devMarked != null) r.LocalizedDeviationVertices = devMarked;
+                };
+                var retryStats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                    retryM, qErr, sampled, MeshRepairMetrics.SelfIntersectionPairs,
+                    baselineSelfIntersections: 0, marginRings: 2, maxReplayRounds: 2, cancelF: cancelF);
+                lap(phases, "retry", timer);
+                if (cancelF()) return null;
+                DMesh3 retryCompact = new DMesh3(retryM, true);
+                if (NotCleanReason(retryCompact, checkSelfIntersections) == "") {
+                    within = certified_within(retryCompact, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
+                    lap(phases, "retry/certify", timer);
+                    if (within || cancelF())
+                        return within ? retryCompact : null;
+                    bool[] newBad = find_violating_triangles(retryM, rawCompact, rawTree, maxDistance, maxThreads, cancelF);
+                    if (newBad != null) {
+                        var badList = new List<int>();
+                        for (int t = 0; t < newBad.Length; ++t) if (newBad[t]) badList.Add(t);
+                        if (badList.Count > 0)
+                            devMarked = Reducer.MarkAncestorRegion(rawCompact, retryStats.FinalCollapseLog, retryM, badList, marginRings: 2, existing: devMarked);
+                        else
+                            devMarked = null;
+                    } else {
+                        devMarked = null;
+                    }
+                } else {
+                    devMarked = null;
+                }
+            }
+
+            // Localized MaxDeviation replay (falling back to global MaxDeviation if still not certified)
+            for (int pass = 0; pass < 2; ++pass) {
+                bool useLocalDev = (pass == 0 && devMarked != null);
+                if (pass == 0 && !useLocalDev) continue;
+                DMesh3 m2 = new DMesh3(rawCompact);
+                Action<Reducer> bounded = (r) => {
+                    configure(r);
+                    r.MaxDeviation = RetryDeviationFraction * maxDistance;
+                    r.SetDeviationReference(rawTree);
+                    if (useLocalDev) r.LocalizedDeviationVertices = devMarked;
+                };
+                Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                    m2, qErr, bounded, MeshRepairMetrics.SelfIntersectionPairs,
+                    baselineSelfIntersections: 0, marginRings: 2, maxReplayRounds: 2, cancelF: cancelF);
+                lap(phases, "retry2", timer);
+                if (cancelF()) return null;
+                DMesh3 c2 = new DMesh3(m2, true);
+                if (NotCleanReason(c2, checkSelfIntersections) == "") {
+                    within = certified_within(c2, rawCompact, maxDistance, cancelF, ref hausdorffSubdivisions, rawTree);
+                    lap(phases, "retry2/certify", timer);
+                    if (within) {
+                        if (phases != null) phases["retry2/localized"] = useLocalDev ? 1 : 0;
+                        return c2;
+                    }
+                    if (cancelF()) return null;
+                }
+            }
+            return null;
+        }
+
+        // Conservative, deterministic identification of triangles of m that exceed (or cannot be quickly bounded within)
+        // maxDistance of rawCompact. Shared by find_violating_slabs (#2226 B2) and simplify_within_localized_replay.
+        static bool[] find_violating_triangles(DMesh3 m, DMesh3 rawCompact, DMeshAABBTree3 rawTree, double maxDistance,
+            int maxThreads, Func<bool> cancelF)
+        {
+            if (!(maxDistance > 0) || !MathUtil.IsFinite(maxDistance) || m.TriangleCount == 0 || rawCompact.TriangleCount == 0)
                 return null;
             // Same plain-range guard as MeshHausdorffDistance (extents in [2^-32, 2^65), coordinates within 2^24 * extent):
             // outside that range, fall back to full-mesh retry so MeshHausdorffDistance handles scaling/shifting.
@@ -2426,6 +2554,24 @@ namespace gs
             }
             if (cancelF())
                 return null;
+            return badTri;
+        }
+
+        // Conservative, deterministic identification of which Round-0 slabs contain triangles of m that exceed (or cannot be
+        // quickly bounded within) maxDistance of rawCompact (#2226 B2). Returns null outside the plain floating-point range
+        // or on cancel (caller falls back to full-mesh retry). Independent of thread count.
+        static bool[] find_violating_slabs(DMesh3 m, DMesh3 rawCompact, DMeshAABBTree3 rawTree, double maxDistance,
+            int axis, double[] cut, double pad, int maxThreads, Func<bool> cancelF, out int badCount, out AxisAlignedBox3d badBox)
+        {
+            badCount = 0;
+            badBox = AxisAlignedBox3d.Empty;
+            int K = cut.Length - 1;
+            if (K <= 1)
+                return null;
+            bool[] badTri = find_violating_triangles(m, rawCompact, rawTree, maxDistance, maxThreads, cancelF);
+            if (badTri == null)
+                return null;
+            int NT = m.MaxTriangleID;
 
             bool[] badSlabs = new bool[K];
             for (int t = 0; t < NT; ++t) {
