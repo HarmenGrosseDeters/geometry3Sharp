@@ -126,9 +126,20 @@ This is the direction of Valque and Lazard 2025: move the vertices of a region a
 
 **What it fixes.** Fewer exact tests per rejected evaluation, so more evaluations within the same budget: fewer defects left at the stop (42327) and less time per evaluation. It does nothing for the fans, whose count is enumeration.
 
-**Upper bound.** Depends on how many tests a rejected evaluation makes now before its rejection, against `oldI + 1`. That needs an internal diagnostic counter: per rejected evaluation, its `oldI` and its tests. The counter is no behaviour change and could be its own small PR.
-- If rejections now test about half their neighbours, the saving is up to about half of the exact tests.
-- If they find the intersections first already, it is nothing.
+**Upper bound.** 4a can save only the exact tests of the evaluations that `improves` rejects on the count, less the fewest that reach that exit (`oldI + 1`). #2439 counts them (`CountRejections`, `CountRejectionTests`, `CountRejectionFewestTests`; internal, no behaviour change).
+
+Locally, on master with #2439:
+
+| input | evaluations | exact tests | rejections on the count | their tests | fewest | bound, share of the exact tests |
+|---|---:|---:|---:|---:|---:|---:|
+| #1630 fans, 240 slices | 486 | 26,089 | 0 | 0 | 0 | 0 % |
+| bumpy blob (16), 2-ulp shift | 877 | 27,964 | 34 | 685 | 34 | 2.3 % |
+| bumpy blob (24), rotated 1e-6 | 2,986 | 93,854 | 98 | 4,306 | 98 | 4.5 % |
+
+- **Most rejections happen before any pair test.** They come from the degenerate and orientation checks; rejections on the count are 0-3 % of the evaluations.
+- **When an evaluation is rejected on the count, `oldI` is almost always 0.** So the first intersection is the exit, after 20-45 tests.
+- **The fans have none.**
+- **42327 decides** (section 3, the hosted run).
 
 **Effort.** About 50-100 lines and 1-2 days, after the counter.
 
@@ -164,13 +175,13 @@ O3b step 1b and step 2 of #2378 (parked, section 6.1) list fewer neighbours but 
 
 | rank | lever | fixes | inputs | upper bound | effort | risk | output |
 |---:|---|---|---|---|---|---|---|
-| 1 | 4a old partners first, after a diagnostic counter | time and defects at the stop | 42327 (dense clusters) | up to the share of tests before the rejection (open: the counter) | 1-2 days (+ counter) | low | identical without a stop, later stop with |
+| 1 | 4a old partners first (the counter: #2439) | time and defects at the stop | 42327 (dense clusters) | 0-4.5 % of the exact tests on the local cases; 42327 open | 1-2 days (+ counter) | low | identical without a stop, later stop with |
 | 2 | 1 parallel exact tests | time only | 42327 | ≤ cores × on the rounding; 42327 union stays > 20 s even at 4 cores | 1-2 weeks | medium (count identity, wasted speculation) | identical |
 | 3 | 3 joint labelling | cleanness of small clusters | 42327 (if its clusters are small) | the defects in clusters of ≤ 15 vertices (hosted histogram) | 2-3 weeks | medium | changes |
 | 4 | 4b the enumeration term | the stop of the fans | #1630 beyond 7680 | the fans at 15360 clean at 5M | small | low | changes at the stop |
 | 5 | 2 region-at-once | cleanness of dense clusters and fans | both | not measurable from counters | weeks | high | changes |
 
-**Recommendation.** First the diagnostic counter (rejected evaluations: `oldI` and the tests made), a small PR without behaviour change. If rejections test far more than `oldI + 1` neighbours, then 4a. It is cheap, deterministic, and changes output only at a stop, under the rule the owner accepted for O3c.
+**Recommendation.** The diagnostic counter is #2439. 4a only if 42327's bound is large. On the local cases it is at most 4.5 % of the exact tests, and the fans have none. If it is large, 4a is cheap, deterministic, and changes output only at a stop, under the rule the owner accepted for O3c.
 
 Lever 1 only after 4a, because 4a shrinks the very work lever 1 parallelizes, and lever 1 cannot reach 20 s on the 42327 union.
 
