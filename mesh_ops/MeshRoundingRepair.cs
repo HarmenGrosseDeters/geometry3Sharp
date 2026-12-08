@@ -1896,14 +1896,21 @@ namespace g3
         // for tests: where set, every exact test of a query with a hub corner appends (the query's number in the Apply, the
         // neighbour's id), in the order the tests are made
         [ThreadStatic] internal static List<Index2i> HubQueryTestsOnThisThread;
+        // for tests: where set, every ordered query appends its added triangle's corners
+        [ThreadStatic] internal static List<Index3i> OrderedQueriesOnThisThread;
+
+        // for tests: the hubs of the canonical order on this thread are the vertices with at least this many edges (0: HubDegree);
+        // the star filter and the added pairs keep HubDegree
+        [ThreadStatic] internal static int OrderHubDegreeOnThisThread;
 
         // the vertices with at least HubDegree edges, or null if there is none
         bool[] hub_vertices()
         {
             bool[] hub = null;
             int n = Mesh.MaxVertexID;
+            int degree = OrderHubDegreeOnThisThread > 0 ? OrderHubDegreeOnThisThread : gs.MeshRepairMetrics.HubDegree;
             for (int v = 0; v < n; ++v)
-                if (Mesh.IsVertex(v) && Mesh.GetVtxEdgeCount(v) >= gs.MeshRepairMetrics.HubDegree) {
+                if (Mesh.IsVertex(v) && Mesh.GetVtxEdgeCount(v) >= degree) {
                     if (hub == null)
                         hub = new bool[n];
                     hub[v] = true;
@@ -2993,8 +3000,10 @@ namespace g3
                 if (hubQuery)
                     hubQueries++;
                 bool ordered = useCanonicalOrder && hubQuery;
-                if (ordered)
+                if (ordered) {
                     CanonicalOrderQueries++;
+                    OrderedQueriesOnThisThread?.Add(t);
+                }
                 List<Index2i> testLog = hubQuery ? HubQueryTestsOnThisThread : null;
                 tHub = -1;
                 // (ordered: the neighbours that pass the filters below are collected first and tested in ascending id; the

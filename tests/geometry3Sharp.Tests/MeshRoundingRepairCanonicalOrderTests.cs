@@ -54,6 +54,8 @@ namespace geometry3Sharp.Tests
 
         // the #1630 union (hubs at the caps' centres): the neighbours of a hub query reversed before they are ordered give the
         // same exact tests, effort, evaluations and mesh, also where the budget stops the repair
+        // (on these inputs no rejected evaluation exits inside a hub query, so this alone does not show the order; the order
+        // itself is pinned by ShiftedCylinderUnion_HubQueriesTestInAscendingId; review of #2407, O2)
         [Theory]
         [InlineData(240, 5000000)]
         [InlineData(480, 5000000)]
@@ -195,6 +197,104 @@ namespace geometry3Sharp.Tests
                 if (plain[k].a == plain[k - 1].a)
                     Assert.True(plain[k].b > plain[k - 1].b, $"query {plain[k].a}: {plain[k - 1].b} before {plain[k].b}");
             Assert.Equal(plain, reversed);
+        }
+
+        // a closed fan of k wedges: its centre has k edges
+        static DMesh3 ClosedFan(int k, out int hub)
+        {
+            var m = new DMesh3();
+            hub = m.AppendVertex(Vector3d.Zero);
+            var rim = new int[k];
+            for (int i = 0; i < k; ++i)
+                rim[i] = m.AppendVertex(new Vector3d(Math.Cos(2 * Math.PI * i / k), Math.Sin(2 * Math.PI * i / k), 0));
+            for (int i = 0; i < k; ++i)
+                m.AppendTriangle(hub, rim[i], rim[(i + 1) % k]);
+            return m;
+        }
+
+        // the hub threshold is inclusive: a vertex with exactly HubDegree edges is a hub, one with HubDegree - 1 is not (review of
+        // #2407, N1)
+        [Fact]
+        public void AVertexWithExactlyHubDegreeEdges_IsAHub()
+        {
+            int hub;
+            DMesh3 m = ClosedFan(MeshRepairMetrics.HubDegree, out hub);
+            Assert.Equal(MeshRepairMetrics.HubDegree, m.GetVtxEdgeCount(hub));
+            var r = new MeshRoundingRepair(m);
+            r.Apply();
+            Assert.True(r.IsHubOfThisApplyForTests(hub));
+            m = ClosedFan(MeshRepairMetrics.HubDegree - 1, out hub);
+            r = new MeshRoundingRepair(m);
+            r.Apply();
+            Assert.False(r.IsHubOfThisApplyForTests(hub));
+        }
+
+        // every vertex a hub of the order (OrderHubDegreeOnThisThread = 2): every query takes the ordered path, and with
+        // CheckOnThisThread every evaluation's old side from the partner lists is compared with the old loop. The ordered path must
+        // record the intersecting pairs of an accepted edit, or the lists go stale (review of #2407, N2). The result is the one of
+        // the box-tree order
+        [Theory]
+        [InlineData("cylinder 30")]
+        [InlineData("blob difference")]
+        [InlineData("cluster 12")]
+        public void EveryVertexAHub_ThePartnerListsAgreeWithTheOldLoop(string shape)
+        {
+            DMesh3 a, b;
+            Ops op = Ops.Union;
+            if (shape == "cylinder 30") {
+                DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(30);
+                a = m[0]; b = m[1];
+            } else if (shape == "blob difference") {
+                a = MeshRoundingRepairPartnerListsTests.Blob(Vector3d.Zero, 8);
+                b = MeshRoundingRepairPartnerListsTests.Shifted(a, 2);
+                op = Ops.Difference;
+            } else {
+                a = DegenerateFamilies.Make(DegenerateFamilies.Family.Cluster, 12, 1, 8);
+                b = new DMesh3();
+            }
+            var plain = new ExactMeshBoolean(a, b, op);
+            Assert.True(plain.Compute(), plain.Error);
+            MeshRoundingRepair.OrderHubDegreeOnThisThread = 2;
+            MeshRoundingRepair.CheckOnThisThread = true;
+            ExactMeshBoolean ordered;
+            try {
+                ordered = new ExactMeshBoolean(a, b, op);
+                Assert.True(ordered.Compute(), ordered.Error);
+            } finally {
+                MeshRoundingRepair.OrderHubDegreeOnThisThread = 0;
+                MeshRoundingRepair.CheckOnThisThread = false;
+            }
+            Assert.True(ordered.Rounding.CanonicalOrderQueries > 0);
+            Assert.True(ordered.Rounding.PartnerOldSides > 0);
+            Assert.False(plain.Rounding.EvaluationLimitReached);
+            Assert.Equal(MeshRoundingRepairPartnerListsTests.Hash(plain.Result), MeshRoundingRepairPartnerListsTests.Hash(ordered.Result));
+            Assert.Equal(plain.Rounding.Evaluations, ordered.Rounding.Evaluations);
+        }
+
+        // the same rule where degrees grow: the difference of a bumpy blob and its 2-ulp shift with the order's threshold at 7 edges.
+        // Its contractions raise vertices from 6 to 7 and more during the Apply; every ordered query has a corner that had 7 edges
+        // when Apply started, and there are queries at vertices that reached 7 later (review of #2407, N3)
+        [Fact]
+        public void TheOrderedQueries_AreThoseAtTheHubsOfTheStart()
+        {
+            DMesh3 a = MeshRoundingRepairPartnerListsTests.Blob(Vector3d.Zero, 8);
+            DMesh3 b = MeshRoundingRepairPartnerListsTests.Shifted(a, 2);
+            var ordered = new List<Index3i>();
+            var all = new List<Index3i>();
+            ExactMeshBoolean op;
+            MeshRoundingRepair.OrderHubDegreeOnThisThread = 7;
+            MeshRoundingRepair.OrderedQueriesOnThisThread = ordered;
+            try {
+                op = new ExactMeshBoolean(a, b, Ops.Difference);
+                Assert.True(op.Compute(), op.Error);
+            } finally {
+                MeshRoundingRepair.OrderHubDegreeOnThisThread = 0;
+                MeshRoundingRepair.OrderedQueriesOnThisThread = null;
+            }
+            MeshRoundingRepair r = op.Rounding;
+            Assert.True(ordered.Count > 0);
+            foreach (Index3i t in ordered)
+                Assert.True(r.IsHubOfThisApplyForTests(t.a) || r.IsHubOfThisApplyForTests(t.b) || r.IsHubOfThisApplyForTests(t.c), $"ordered query {t} has no hub of the start");
         }
     }
 }
