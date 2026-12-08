@@ -23,7 +23,59 @@ namespace geometry3Sharp.Tests
         internal static DMesh3 LShape() => LShared.Value;
 
         // a slot (0.2 wide, 0.2 deep) in the top of a plate: two re-entrant edges at its bottom; after the flips edges are still missing (they need Steiner points on edges)
-        static readonly Lazy<DMesh3> SlotShared = new Lazy<DMesh3>(() => ExactMeshBoolean.Union(new List<DMesh3> { Box(0, 0, 0, 1.2, 0.8, 0.2), Box(0, 0, 0, 1.2, 0.3, 0.4), Box(0, 0.5, 0, 1.2, 0.8, 0.4) }));
+        // CanonicalOrder normalizes vertex/triangle numbering (compact, vertices lexicographically x/y/z, triangles by sorted vertex ids)
+        // so the test does not depend on the boolean's internal id numbering (#2442)
+        static DMesh3 BuildSlotUnion(bool minDegreeOrder = true)
+        {
+            var op = new ExactMeshBoolean(new List<DMesh3> { Box(0, 0, 0, 1.2, 0.8, 0.2), Box(0, 0, 0, 1.2, 0.3, 0.4), Box(0, 0.5, 0, 1.2, 0.8, 0.4) }, ExactMeshBoolean.Operations.Union) {
+                SimplifyMinDegreeOrder = minDegreeOrder
+            };
+            Assert.True(op.Compute());
+            return op.Result;
+        }
+
+        static DMesh3 CanonicalOrder(DMesh3 mesh)
+        {
+            var compact = new DMesh3(mesh, true);
+            int nv = compact.VertexCount;
+            var verts = new int[nv];
+            for (int i = 0; i < nv; ++i) verts[i] = i;
+            Array.Sort(verts, (u, v) => {
+                Vector3d a = compact.GetVertex(u), b = compact.GetVertex(v);
+                int c = (a.x + 0.0).CompareTo(b.x + 0.0);
+                if (c != 0) return c;
+                c = (a.y + 0.0).CompareTo(b.y + 0.0);
+                if (c != 0) return c;
+                c = (a.z + 0.0).CompareTo(b.z + 0.0);
+                return c != 0 ? c : u.CompareTo(v);
+            });
+            var remap = new int[nv];
+            var ordered = new DMesh3();
+            for (int i = 0; i < nv; ++i)
+                remap[verts[i]] = ordered.AppendVertex(compact.GetVertex(verts[i]));
+            var tris = new List<(Index3i key, Index3i tri)>(compact.TriangleCount);
+            foreach (int t in compact.TriangleIndices()) {
+                Index3i tv = compact.GetTriangle(t);
+                int a = remap[tv.a], b = remap[tv.b], c = remap[tv.c];
+                int s0 = a, s1 = b, s2 = c;
+                if (s0 > s1) { int w = s0; s0 = s1; s1 = w; }
+                if (s1 > s2) { int w = s1; s1 = s2; s2 = w; }
+                if (s0 > s1) { int w = s0; s0 = s1; s1 = w; }
+                tris.Add((new Index3i(s0, s1, s2), new Index3i(a, b, c)));
+            }
+            tris.Sort((x, y) => {
+                int c = x.key.a.CompareTo(y.key.a);
+                if (c != 0) return c;
+                c = x.key.b.CompareTo(y.key.b);
+                if (c != 0) return c;
+                return x.key.c.CompareTo(y.key.c);
+            });
+            foreach (var item in tris)
+                ordered.AppendTriangle(item.tri);
+            return ordered;
+        }
+
+        static readonly Lazy<DMesh3> SlotShared = new Lazy<DMesh3>(() => CanonicalOrder(BuildSlotUnion()));
 
         static MeshTetrahedralization Make(DMesh3 m, double crease = 30, double alpha = 40) => new MeshTetrahedralization(m) { RelativeAlpha = alpha, CreaseAngleDegrees = crease };
         static void Run(MeshTetrahedralization tm) { Assert.True(tm.Compute(), tm.Status.ToString()); Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); }
@@ -288,6 +340,52 @@ namespace geometry3Sharp.Tests
             var big = new DMesh3(LShape(), true);
             foreach (int v in big.VertexIndices()) big.SetVertex(v, big.GetVertex(v) * 1.1);
             Assert.Null(TetFeatureSurface.Recover(new DMesh3(s, true), floor, 1000, null, big));
+        }
+
+        [Fact]
+        public void CanonicalOrder_NormalizesSlotUnion_ForBothMasterAndMinDegreeOrder()
+        {
+            DMesh3 masterRaw = BuildSlotUnion(minDegreeOrder: false);
+            DMesh3 stepBRaw = BuildSlotUnion(minDegreeOrder: true);
+            DMesh3 masterCanon = CanonicalOrder(masterRaw);
+            DMesh3 stepBCanon = CanonicalOrder(stepBRaw);
+            // Vertex lists are bit-identical (same 24 vertices in lexicographic x/y/z order)
+            Assert.Equal(masterCanon.VertexCount, stepBCanon.VertexCount);
+            Assert.Equal(masterCanon.TriangleCount, stepBCanon.TriangleCount);
+            for (int v = 0; v < masterCanon.VertexCount; ++v)
+                Assert.Equal(masterCanon.GetVertex(v), stepBCanon.GetVertex(v));
+            // Any vertex/triangle ID permutation produces the bit-identical canonical mesh
+            DMesh3 perm = new DMesh3();
+            var vmap = new Dictionary<int, int>();
+            for (int v = stepBRaw.MaxVertexID - 1; v >= 0; --v)
+                if (stepBRaw.IsVertex(v)) vmap[v] = perm.AppendVertex(stepBRaw.GetVertex(v));
+            for (int t = stepBRaw.MaxTriangleID - 1; t >= 0; --t)
+                if (stepBRaw.IsTriangle(t)) { Index3i tv = stepBRaw.GetTriangle(t); perm.AppendTriangle(vmap[tv.a], vmap[tv.b], vmap[tv.c]); }
+            DMesh3 permCanon = CanonicalOrder(perm);
+            Assert.Equal(stepBCanon.VertexCount, permCanon.VertexCount);
+            Assert.Equal(stepBCanon.TriangleCount, permCanon.TriangleCount);
+            for (int v = 0; v < stepBCanon.VertexCount; ++v)
+                Assert.Equal(stepBCanon.GetVertex(v), permCanon.GetVertex(v));
+            for (int t = 0; t < stepBCanon.TriangleCount; ++t)
+                Assert.Equal(stepBCanon.GetTriangle(t), permCanon.GetTriangle(t));
+            // 42 of 44 oriented triangles match identically (same cyclic triple); the only diff is the 1 cocircular 0.2x0.2 square diagonal on x = 1.2
+            Func<Index3i, Index3i> cyclicMin = tv =>
+                (tv.a < tv.b && tv.a < tv.c) ? tv : (tv.b < tv.c ? new Index3i(tv.b, tv.c, tv.a) : new Index3i(tv.c, tv.a, tv.b));
+            var masterSet = new HashSet<Index3i>();
+            foreach (int t in masterCanon.TriangleIndices()) masterSet.Add(cyclicMin(masterCanon.GetTriangle(t)));
+            var stepBSet = new HashSet<Index3i>();
+            foreach (int t in stepBCanon.TriangleIndices()) stepBSet.Add(cyclicMin(stepBCanon.GetTriangle(t)));
+            int sameTris = 0;
+            foreach (Index3i tv in stepBSet)
+                if (masterSet.Contains(tv)) sameTris++;
+            Assert.Equal(42, sameTris);
+            // The 2 differing triangles on each side partition the same cocircular square on x = 1.2
+            var diffM = new HashSet<int>();
+            var diffB = new HashSet<int>();
+            foreach (Index3i tv in masterSet) if (!stepBSet.Contains(tv)) { diffM.Add(tv.a); diffM.Add(tv.b); diffM.Add(tv.c); }
+            foreach (Index3i tv in stepBSet) if (!masterSet.Contains(tv)) { diffB.Add(tv.a); diffB.Add(tv.b); diffB.Add(tv.c); }
+            Assert.Equal(4, diffM.Count);
+            Assert.Equal(diffM, diffB);
         }
 
         [Fact]

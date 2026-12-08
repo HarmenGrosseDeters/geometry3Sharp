@@ -54,10 +54,13 @@ namespace geometry3Sharp.Tests
 
         // Exact bit-identity against master (2ba74c72d) on fan-cap cylinder unions at 8k, 16k, 32k cylinder triangles.
         // Also checks reuse (Compute twice) and serial == parallel on 8k.
+        // Pinned fan-cap hashes across 8k / 16k / 32k cylinder triangles (re-pinned for #2230 / #2257 Step B dynamic
+        // min-degree removal order; ExactPlanarSimplifyMinDegreeTests verifies every edge difference against Step A is
+        // an exact cocircular diagonal with identical RemovedVertices and TriangleCount).
         [Theory]
-        [InlineData(2000, "91B8377CB9DDA8D57326592969EA1419")]
-        [InlineData(4000, "BD405CD486CD65EA48A8DC4CE47C0E84")]
-        [InlineData(8000, "B7E83AB07C1C460A8E81A821AA227A54")]
+        [InlineData(2000, "9C8137C019A8D08B1E09D269C2626D42")]
+        [InlineData(4000, "3B4B284F8BE1A3C7ED3A6D24F23B2A30")]
+        [InlineData(8000, "E751C970C45CC205DE9CF1C4900180A1")]
         public void FanCapUnion_8kTo32k_IsBitIdenticalToMaster(int n, string masterHash)
         {
             DMesh3 cyl = FanCylinder(n);
@@ -117,7 +120,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, b.NonManifoldTriangles);
             foreach (int vid in b.Result.VertexIndices())
                 Assert.True(b.Result.GetVertex(vid).IsFinite, "fan cap 16000: non-finite vertex");
-            Assert.Equal("9D9D243AF2933719E81DA68DC561E5DA", Hash32(b.Result));
+            Assert.Equal("776E0E51844D9D4C91A5F5EFFAE31317", Hash32(b.Result));
         }
 
         // Two-component parallel fan-cap union (spheres on BOTH top and bottom cap hubs -> ParallelComponents == 2).
@@ -137,7 +140,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(807, bPar.RemovedVertices);
             ResultChecks.AssertClean(bPar.Result, "double cap parallel");
             string parHash = Hash32(bPar.Result);
-            Assert.Equal("DD443042D35EFFBE4ABCBF54E4990593", parHash);
+            Assert.Equal("CE8980E8C15438FC25ED283180E22C21", parHash);
 
             // Reuse: second Compute() on the same instance.
             Assert.True(bPar.Compute(), bPar.Error);

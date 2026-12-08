@@ -630,12 +630,11 @@ namespace geometry3Sharp.Tests
             DMesh3[] wall = MakeDyadicNearlyCoplanarWallPair();
             DMesh3[] generic = MakeDyadicGenericBoxPair();
 
-            // Golden hashes, wall U / I / D then generic U / I / D. With the ear clip (SimplifyKernelEars = false) they are the hashes
-            // pinned against unmodified master 44e1dc41e (bit-identical output, dyadic inputs): the arrangement, #2352's refresh
-            // included, is unchanged. With the default kernel ears (V2 of lever S2, #2326) the flat regions are retriangulated
-            // differently (cocircular ties, triangle order); wall U (StripZips = 3, maxDrift 7.92e-13 -> 4.71e-13) and wall D
-            // (StripZips = 2) re-pinned under #2355 (zip_strip keeps unsplit outer triangle IDs); all StripZips == 0 rows stay
-            // bit-identical and triangle counts / cleanliness are unchanged.
+            // Golden hashes, wall U / I / D then generic U / I / D. With the ear clip (SimplifyKernelEars = false, SimplifyMinDegreeOrder = false)
+            // they are the hashes pinned against master (bit-identical output, dyadic inputs, with #2355 zip_strip on wall U and wall D): the
+            // arrangement, #2352's refresh included, is unchanged. With the default kernel ears (V2 of lever S2, #2326), #2355 zip_strip, and
+            // dynamic min-degree removal order (#2230 / #2257 Step B), flat regions are retriangulated differently (cocircular ties, triangle order);
+            // the triangle counts are unchanged and every result is clean.
             var expected = new System.Collections.Generic.Dictionary<bool, string[]> {
                 [false] = new[] {
                     "FDAF0F1C26FB056D3A8CD63666463DD55A1DE26D7A2E21378C0369323A0E0436",
@@ -645,18 +644,18 @@ namespace geometry3Sharp.Tests
                     "9BF65D60C8B4D450E9BE402A2C7E84565E5E9582DD0DBECE5A2ECE804C77323C",
                     "AAABD8442A3FB664FA4162EA13ED4846C8EC368E521651F343BD382204ECF142" },
                 [true] = new[] {
-                    "C7557462FCDF268FFC5CE5DF0229ABC64A8B3FA421DA2F38C61B9921E809FFB0",
-                    "C41993BD6BEC0D80557247EF0814E4D852F9C13CBD425FEDDE3D3346BFECA2D7",
-                    "8B11DC2EC9E058EDCC9B80F6E41BA4F36D25506E9C27D22A2EFC5654C3F0050E",
-                    "58F43F7C32AED10A9F3C9BF0ADABA49E27BCDC0170017C1EA8A2F79275634C5E",
-                    "83F9B0ABAE409D6785A612B977DC9467DBD9CE3343870998BBED227A953148F1",
-                    "A48411A3550096BE6849B4E5C5C175AFF5410B73B2D0BD2C239E5EAD21354286" },
+                    "953FA7F9C3A2C8F6C8E84D0A3D2F4980215FE4761A3CD07A1A7965BF79967E44",
+                    "7C2E0D40277B33EA9BA563F911054FDC7413C3791D194D3B4EE9AC154A34D4BB",
+                    "05B212D35031F1B549CFB682A7CDDF26B825D68997BBEFCB4A878103E52AE3A2",
+                    "2092554A43A7683B0A678449B559E2CC20B9A357AFCF6C4D0A32E8775CB53B1D",
+                    "FF906953C37E096E88B49B681C1D07F4D8A6974B78E9B46EAAE915C4BE024A1B",
+                    "D956BD498E8EBB043650B7E3C097B05C54999682CCD02B421573822ABF41F446" },
             };
             foreach (bool kernelEars in new[] { true, false }) {
                 int k = 0;
                 foreach (DMesh3[] pair in new[] { wall, generic })
                     foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
-                        var boolOp = new ExactMeshBoolean(new DMesh3(pair[0]), new DMesh3(pair[1]), op) { SimplifyKernelEars = kernelEars };
+                        var boolOp = new ExactMeshBoolean(new DMesh3(pair[0]), new DMesh3(pair[1]), op) { SimplifyKernelEars = kernelEars, SimplifyMinDegreeOrder = kernelEars };
                         boolOp.Compute();
                         Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, boolOp.Status);
                         Assert.True(Invariance.AllFinite(boolOp.Result));

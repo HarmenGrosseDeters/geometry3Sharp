@@ -370,47 +370,60 @@ static class Program
 
     static void MeasureFanCap2230(int[] fanSlices, int reps)
     {
-        Console.WriteLine($"\nFan-capped cylinder union with sphere on top cap hub (#2230 / #2257, reps={reps}):");
-        Console.WriteLine("| n | cyl tris | total ms | simplify ms | removed | par comps | sha256 (32-hex) |");
-        Console.WriteLine("| ---: | ---: | ---: | ---: | ---: | ---: | --- |");
+        Console.WriteLine($"\nFan-capped cylinder union with sphere on top cap hub (#2230 / #2257 A/B: Step A vs Step B, reps={reps}):");
+        Console.WriteLine("| n | cyl tris | total ms (A -> B) | simplify ms (A -> B) | speedup | RemoveDegreeSum (A -> B) | DelaunayScans (A -> B) | removed (A -> B) | tris (A -> B) | sha256 B (32-hex) |");
+        Console.WriteLine("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
         DMesh3 ball = new Sphere3Generator_NormalizedCube() { Radius = 6, EdgeVertices = 4 }.Generate().MakeDMesh();
         MeshTransforms.Translate(ball, new Vector3d(0, 0, 10));
 
-        // warmup
-        var warm = new ExactMeshBoolean(FanCylinder(500), ball, ExactMeshBoolean.Operations.Union);
-        if (!warm.Compute())
-            throw new Exception(warm.Error);
+        // warmup both modes
+        foreach (bool md in new[] { false, true }) {
+            var warm = new ExactMeshBoolean(FanCylinder(500), ball, ExactMeshBoolean.Operations.Union) { SimplifyMinDegreeOrder = md };
+            if (!warm.Compute())
+                throw new Exception(warm.Error);
+        }
 
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         foreach (int n in fanSlices) {
             DMesh3 cyl = FanCylinder(n);
-            var totList = new List<double>(reps);
-            var simpList = new List<double>(reps);
-            int removed = 0;
-            int parComps = 0;
-            string hash = null;
+            var totA = new List<double>(reps); var totB = new List<double>(reps);
+            var simpA = new List<double>(reps); var simpB = new List<double>(reps);
+            long degA = 0, degB = 0, scanA = 0, scanB = 0;
+            int remA = 0, remB = 0, triA = 0, triB = 0;
+            string hashB = null;
             for (int r = 0; r < reps; ++r) {
-                var b = new ExactMeshBoolean(cyl, ball, ExactMeshBoolean.Operations.Union);
-                var sw = Stopwatch.StartNew();
-                if (!b.Compute())
-                    throw new Exception(b.Error);
-                double totMs = sw.Elapsed.TotalMilliseconds;
-                double simpMs = b.PhaseMilliseconds != null && b.PhaseMilliseconds.TryGetValue("assembly.simplify_us", out long us)
-                    ? us / 1000.0
-                    : (b.PhaseMilliseconds != null && b.PhaseMilliseconds.TryGetValue("simplify", out long ms) ? ms : 0);
-                string h = MeshHash(b.Result).Substring(0, 32);
-                if (hash != null && hash != h)
-                    throw new Exception($"Non-deterministic hash at n={n}: {h} != {hash}");
-                hash = h;
-                removed = b.RemovedVertices;
-                parComps = b.SimplifyParallelComponents;
-                totList.Add(totMs);
-                simpList.Add(simpMs);
+                bool[] order = (r % 2 == 0) ? new[] { false, true } : new[] { true, false };
+                foreach (bool md in order) {
+                    var b = new ExactMeshBoolean(cyl, ball, ExactMeshBoolean.Operations.Union) { SimplifyMinDegreeOrder = md };
+                    var sw = Stopwatch.StartNew();
+                    if (!b.Compute())
+                        throw new Exception(b.Error);
+                    double totMs = sw.Elapsed.TotalMilliseconds;
+                    double simpMs = b.PhaseMilliseconds != null && b.PhaseMilliseconds.TryGetValue("assembly.simplify_us", out long us)
+                        ? us / 1000.0
+                        : (b.PhaseMilliseconds != null && b.PhaseMilliseconds.TryGetValue("simplify", out long ms) ? ms : 0);
+                    string h = MeshHash(b.Result).Substring(0, 32);
+                    if (md) {
+                        if (hashB != null && hashB != h)
+                            throw new Exception($"Non-deterministic hash at n={n}: {h} != {hashB}");
+                        hashB = h;
+                        totB.Add(totMs); simpB.Add(simpMs);
+                        degB = b.SimplifyRemoveDegreeSum; scanB = b.SimplifyDelaunayScans;
+                        remB = b.RemovedVertices; triB = b.Result.TriangleCount;
+                    } else {
+                        totA.Add(totMs); simpA.Add(simpMs);
+                        degA = b.SimplifyRemoveDegreeSum; scanA = b.SimplifyDelaunayScans;
+                        remA = b.RemovedVertices; triA = b.Result.TriangleCount;
+                    }
+                }
             }
-            totList.Sort();
-            simpList.Sort();
-            Console.WriteLine(string.Format(inv, "| {0} | {1} | {2:F1} | {3:F1} | {4} | {5} | `{6}` |",
-                n, 4 * n, totList[reps / 2], simpList[reps / 2], removed, parComps, hash));
+            totA.Sort(); totB.Sort(); simpA.Sort(); simpB.Sort();
+            double mTotA = totA[reps / 2], mTotB = totB[reps / 2];
+            double mSimpA = simpA[reps / 2], mSimpB = simpB[reps / 2];
+            Console.WriteLine(string.Format(inv,
+                "| {0} | {1} | {2:F1} -> {3:F1} | {4:F1} -> {5:F1} | x{6:F1} | {7:N0} -> {8:N0} | {9:N0} -> {10:N0} | {11} -> {12} | {13} -> {14} | `{15}` |",
+                n, 4 * n, mTotA, mTotB, mSimpA, mSimpB, mSimpA / Math.Max(mSimpB, 0.01),
+                degA, degB, scanA, scanB, remA, remB, triA, triB, hashB));
         }
     }
 
