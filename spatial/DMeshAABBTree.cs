@@ -1248,6 +1248,61 @@ namespace g3
             }
         }
 
+        /// <summary>
+        /// Zero-allocation value-type visitor interface for <see cref="DoTraversal{TVisitor}"/>.
+        /// Mirrors <see cref="TreeTraversal.NextBoxDF"/> and <see cref="TreeTraversal.NextTriangleF"/> in the exact
+        /// same traversal order without allocating a TreeTraversal object, closure, or delegates.
+        /// </summary>
+        internal interface ITreeVisitor
+        {
+            bool NextBox(ref AxisAlignedBox3d box, int depth);
+            void NextTriangle(int tID);
+        }
+
+        /// <summary>
+        /// Hierarchically descend through the tree nodes using a stack-allocated struct visitor
+        /// (exact same order, timestamp check, and TriangleFilterF behavior as DoTraversal(TreeTraversal)).
+        /// </summary>
+        internal void DoTraversal<TVisitor>(ref TVisitor visitor) where TVisitor : struct, ITreeVisitor
+        {
+            if (mesh_timestamp != mesh.ShapeTimestamp)
+                throw new Exception("DMeshAABBTree3.DoTraversal: mesh has been modified since tree construction");
+
+            tree_traversal_visitor(root_index, 0, ref visitor);
+        }
+
+        void tree_traversal_visitor<TVisitor>(int iBox, int depth, ref TVisitor visitor) where TVisitor : struct, ITreeVisitor
+        {
+            int idx = box_to_index[iBox];
+
+            if ( idx < triangles_end ) {
+                int n = index_list[idx];
+                for ( int i = 1; i <= n; ++i ) {
+                    int ti = index_list[idx + i];
+                    if (TriangleFilterF != null && TriangleFilterF(ti) == false)
+                        continue;
+                    visitor.NextTriangle(ti);
+                }
+            } else {
+                int i0 = index_list[idx];
+                if ( i0 < 0 ) {
+                    i0 = (-i0) - 1;
+                    AxisAlignedBox3d bx0 = get_boxd(i0);
+                    if ( visitor.NextBox(ref bx0, depth + 1) )
+                        tree_traversal_visitor(i0, depth + 1, ref visitor);
+                } else {
+                    i0 = i0 - 1;
+                    AxisAlignedBox3d bx0 = get_boxd(i0);
+                    if ( visitor.NextBox(ref bx0, depth + 1) )
+                        tree_traversal_visitor(i0, depth + 1, ref visitor);
+                    int i1 = index_list[idx + 1] - 1;
+                    AxisAlignedBox3d bx1 = get_boxd(i1);
+                    if ( visitor.NextBox(ref bx1, depth + 1) )
+                        tree_traversal_visitor(i1, depth + 1, ref visitor);
+                }
+            }
+        }
+
 
 
 
