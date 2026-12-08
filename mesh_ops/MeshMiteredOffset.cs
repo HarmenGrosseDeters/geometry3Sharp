@@ -52,7 +52,7 @@ namespace gs
     /// Usage: set the fields, call <see cref="Compute"/>, and read <see cref="Result"/> and <see cref="Status"/>.
     /// <see cref="Compute"/> can be called repeatedly on the same instance after changing parameters.
     /// </summary>
-    public class MeshMiteredOffset
+    public partial class MeshMiteredOffset
     {
         /// <summary> Offset direction / shell mode. </summary>
         public enum OffsetModes
@@ -296,6 +296,7 @@ namespace gs
             SimplifyWorkCount = 0;
             SimplifyVerticesRemoved = 0;
             SimplifyReverted = false;
+            BisectorCapVertexCount = 0;
 
             if (is_cancelled()) {
                 fail(OffsetStatus.Cancelled, "cancelled");
@@ -689,15 +690,49 @@ namespace gs
                 }
             }
 
+            // Optional exact distributive-law bisector-cap decomposition (#2299) in DoubleSided mode:
+            // replaces overlapping face prisms + edge wedges + vertex corners inside qualifying smooth regions
+            // with shared-wall core bisector cells whose internal walls cancel bit-for-bit in CancelExactOppositeTriangles.
+            BisectorCapData bisectorCaps = null;
+            if (BisectorCapsEnabled && Mode == OffsetModes.DoubleSided) {
+                bisectorCaps = build_bisector_caps(workVerts, tris, faceValid, faceNormal, patchId, edgeInc,
+                    vertTris, vertUmbrellas, vertTriToUmb, vertBoundaryEdges, dWork, MiterLimit, doPos, doNeg);
+                if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
+                if (bisectorCaps != null && bisectorCaps.InteriorCoreVertCount == 0)
+                    bisectorCaps = null;
+                BisectorCapVertexCount = bisectorCaps != null ? bisectorCaps.InteriorCoreVertCount : 0;
+            }
+
             var combined = new DMesh3();
             int polyCount = 0;
             bool nonPositivePolyhedron = false;
 
-            // 1. Per-triangle offset prisms with canonical per-edge diagonals so shared walls cancel exactly.
+            // 1. Per-triangle offset prisms (or exact bisector-cap cells for core faces)
+            //    with canonical per-edge diagonals so shared walls cancel exactly.
             for (int t = 0; t < nt; ++t) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (!faceValid[t]) continue;
                 Index3i f = tris[t];
+                if (bisectorCaps != null && bisectorCaps.IsCoreFace[t]) {
+                    if (doPos) {
+                        if (!emit_core_bisector_face_cell(combined, t, f, workVerts, faceNormal[t],
+                            bisectorCaps.PosCaps, dWork, isPos: true, ref nonPositivePolyhedron)) {
+                            fail(OffsetStatus.Failed, "failed to emit outward bisector offset cell for a valid face");
+                            return false;
+                        }
+                        polyCount++;
+                    }
+                    if (doNeg) {
+                        if (!emit_core_bisector_face_cell(combined, t, f, workVerts, faceNormal[t],
+                            bisectorCaps.NegCaps, dWork, isPos: false, ref nonPositivePolyhedron)) {
+                            fail(OffsetStatus.Failed, "failed to emit inward bisector offset cell for a valid face");
+                            return false;
+                        }
+                        polyCount++;
+                    }
+                    continue;
+                }
+
                 Vector3d a = workVerts[f.a], b = workVerts[f.b], c = workVerts[f.c];
                 Vector3d off = dWork * faceNormal[t];
                 if (doPos) {
@@ -732,6 +767,8 @@ namespace gs
                 if (patchId[e0.tri] == patchId[e1.tri])
                     continue;
 
+                bool absorbedByBisector = bisectorCaps != null && bisectorCaps.IsCoreFace[e0.tri] && bisectorCaps.IsCoreFace[e1.tri];
+
                 Vector3d pa = workVerts[e0.u], pb = workVerts[e0.v], pc0 = workVerts[e0.opp], pc1 = workVerts[e1.opp];
                 int orient = ExactPredicates.Orient3d(pa, pb, pc0, pc1);
                 if (orient == 0) {
@@ -751,13 +788,19 @@ namespace gs
                 }
 
                 if (orient < 0 && doPos) {
-                    if (emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
+                    if (absorbedByBisector) {
+                        // Edge wedge is already absorbed into the two adjacent core bisector cells; still record
+                        // the convex edge so any border (non-interior-core) endpoint still emits its corner polyhedron.
+                        record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane: null, partnerNormal: null);
+                    } else if (emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
                         dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
                         polyCount++;
                         record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null);
                     }
                 } else if (orient > 0 && doNeg) {
-                    if (emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
+                    if (absorbedByBisector) {
+                        record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane: null, partnerNormal: null);
+                    } else if (emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
                         dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
                         polyCount++;
                         record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null);
@@ -809,6 +852,8 @@ namespace gs
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra via exact indexed half-space clipping.
             for (int v = 0; v < nv; ++v) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
+                if (bisectorCaps != null && bisectorCaps.IsInteriorCoreVert[v])
+                    continue;
                 var umbrellas = vertUmbrellas[v];
                 if (umbrellas == null)
                     continue;
