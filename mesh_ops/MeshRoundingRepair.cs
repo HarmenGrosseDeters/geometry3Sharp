@@ -1020,6 +1020,7 @@ namespace g3
             useStarFilter = NoStarFilterOnThisThread == false;
             StarSkippedPairs = 0;
             useAddedStar = NoAddedStarOnThisThread == false;
+            useOldPartnersFirst = NoOldPartnersFirstOnThisThread == false;
             StarSkippedAddedPairs = 0;
             useHubBatch = NoHubBatchOnThisThread == false;
             HubBatchEvaluations = HubBatchQueries = HubBatchSkippedStar = HubBatchTwoHubQueries = 0;
@@ -2094,6 +2095,7 @@ namespace g3
         {
             ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
             CountRejections = CountRejectionTests = CountRejectionFewestTests = 0;
+            WitnessTests = WitnessHits = WitnessExits = 0;
             Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
             enumeratedNeighbours = 0;
         }
@@ -2425,6 +2427,81 @@ namespace g3
         internal long CountRejections, CountRejectionTests, CountRejectionFewestTests;
         internal readonly long[] CountRejectionRatios = new long[6];
         long newSideStart;
+
+        // The old partners first (lever 4a of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md, owner 2026-12-08): before the added
+        // triangles are tested against their box neighbours, they are tested against the old intersecting partners of the removed
+        // triangles (the partner lists), the likely new partners of an edit that moves a few vertices by at most the bound. improves
+        // rejects an edit as soon as the added triangles' intersections pass the removed ones' (newI > oldI), so an edit that keeps
+        // its intersections is rejected after about oldI + 1 tests instead of after the neighbours tested before them. The pass tests
+        // only pairs the loop after it would test (the same box overlap as near, the same star filter, no degenerate triangle), and
+        // the loop skips the pairs it tested: an accepted edit makes the same tests, once each, and records the same pairs; the
+        // decision (the final count) is the same, so the result and the evaluations are the same unless the run stops on the
+        // budget, which counts fewer tests and so stops later (the rule of O3c). The witnesses are taken in ascending id: the order of
+        // the partner lists does not matter
+        [ThreadStatic] internal static bool NoOldPartnersFirstOnThisThread;
+        bool useOldPartnersFirst = true;
+        // (diagnostics) the pass's exact tests, its intersecting pairs and the evaluations it rejected
+        internal long WitnessTests, WitnessHits, WitnessExits;
+        readonly List<int> witnesses = new List<int>();
+        readonly HashSet<int> witnessSet = new HashSet<int>();
+        readonly List<int> witnessNear = new List<int>();
+        readonly HashSet<long> witnessTested = new HashSet<long>(g3.EdgeKeyComparer.Instance);
+
+        static long witness_key(int i, int x) => ((long)i << 32) | (uint)x;
+
+        // the pass: false as soon as newI passes oldI (the caller exits on the count)
+        bool witness_pass(Triangle3d[] tris, bool[] degen, HashSet<int> removedSet, ref int newI, int oldI)
+        {
+            witnesses.Clear();
+            witnessSet.Clear();
+            foreach (int r in removed) {
+                List<int> list;
+                if (partners.TryGetValue(r, out list))
+                    foreach (int x in list)
+                        if (removedSet.Contains(x) == false && Mesh.IsTriangle(x) && witnessSet.Add(x))
+                            witnesses.Add(x);
+            }
+            if (witnesses.Count == 0)
+                return true;
+            witnesses.Sort();
+            for (int i = 0; i < added.Count; ++i) {
+                if (degen[i])
+                    continue;
+                Index3i t = added[i];
+                AxisAlignedBox3d bt = box(t);
+                tHub = -1;
+                foreach (int x in witnesses) {
+                    Index3i u = Mesh.GetTriangle(x);
+                    // (the pairs the loop after the pass tests: x is a box neighbour of t (near: the closed boxes overlap), the star
+                    // filter does not take it, and it is not degenerate)
+                    if (closed_overlap(box(u), bt) == false)
+                        continue;
+                    if (useStarFilter && star_apart(t, ref tris[i], x, u))
+                        continue;
+                    Triangle3d U = triangle(u);
+                    if (ExactTriangleIntersection.IsDegenerate(ref U))
+                        continue;
+                    if (check) {
+                        witnessNear.Clear();
+                        near(bt, witnessNear);
+                        if (witnessNear.Contains(x) == false)
+                            throw new InvalidOperationException($"MeshRoundingRepair: the old partner {x} of the pass is no box neighbour of the added triangle {i}");
+                    }
+                    ExactPairTests++;
+                    WitnessTests++;
+                    witnessTested.Add(witness_key(i, x));
+                    if (intersects(t, ref tris[i], u, ref U)) {
+                        WitnessHits++;
+                        if (++newI > oldI) {
+                            WitnessExits++;
+                            return false;
+                        }
+                        if (usePartners) recordPairs.Add(new Index2i(i, x));
+                    }
+                }
+            }
+            return true;
+        }
 
         // the exit of improves on the count (newI > oldI): its counters, then false
         bool count_exit(int oldI)
@@ -3009,6 +3086,10 @@ namespace g3
             batchHub = useHubBatch && useStarFilter && useCanonicalOrder ? batch_hub(tris, degen) : -1;
             newSideStart = ExactPairTests;
             batchBuilt = false;
+            witnessTested.Clear();
+            if (useOldPartnersFirst && usePartners && partnersAt == meshEdits && oldI > 0
+                && witness_pass(tris, degen, removedSet, ref newI, oldI) == false)
+                return count_exit(oldI);
             for (int i = 0; i < added.Count; ++i) {
                 if (degen[i])
                     continue;
@@ -3037,6 +3118,9 @@ namespace g3
                 toTest.Clear();
                 foreach (int x in scratch) {
                     if (removedSet.Contains(x))
+                        continue;
+                    // (tested by the pass of the old partners: counted there, once)
+                    if (witnessTested.Count > 0 && witnessTested.Contains(witness_key(i, x)))
                         continue;
                     Index3i u = Mesh.GetTriangle(x);
                     // (a wedge of a hub's star that t shares only the hub with, apart from t in azimuth: not intersecting, the
