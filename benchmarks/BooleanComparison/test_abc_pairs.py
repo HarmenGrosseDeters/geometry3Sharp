@@ -64,7 +64,7 @@ class PairListTests(unittest.TestCase):
             self.assertEqual(r[2], r[3])
             q = [float(x) for x in r[8:12]]
             self.assertAlmostEqual(sum(x * x for x in q), 1.0, places=12)
-            angles.append(2 * math.acos(min(1.0, q[3])))
+            angles.append(2 * math.asin(min(1.0, math.sqrt(q[0] ** 2 + q[1] ** 2 + q[2] ** 2))))     # (asin: accurate for small angles)
             self.assertEqual(r[12:15], ["0", "0", "0"])
         lo, hi = ap.SELF_ANGLE
         self.assertTrue(all(lo * 0.99 <= a <= hi * 1.01 for a in angles), (min(angles), max(angles)))

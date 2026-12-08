@@ -48,8 +48,8 @@ on:
         description: 'Timeout per boolean in seconds'
         default: '300'
       budget_min:
-        description: 'Minutes after which a job stops running pairs (the job limit is 350 minutes; finished pairs are kept and reported)'
-        default: '290'
+        description: 'Minutes after which a job stops running pairs (counted from the start of the run step, after the CGAL build, the ~8 GB download and the extraction; the job limit is 350 minutes; finished pairs are kept and reported)'
+        default: '240'
       methods:
         description: 'Methods, comma-separated (ours, manifold, cgal_epeck)'
         default: 'ours,manifold,cgal_epeck'
@@ -80,10 +80,14 @@ jobs:
           LABEL: ${{ inputs.label }}
           CHUNK: ${{ inputs.chunk }}
           METHODS: ${{ inputs.methods }}
+          TIMEOUT: ${{ inputs.timeout_s }}
+          BUDGET: ${{ inputs.budget_min }}
+          PARALLEL: ${{ inputs.max_parallel }}
         run: |
           [[ "$LABEL" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "label: letters, digits, . _ - only"; exit 1; }
           [[ "$CHUNK" =~ ^[0-9]{4}$ ]] || { echo "chunk must be 4 digits"; exit 1; }
-          for n in "$GENERIC" "$CONTACT" "$SELF" "$SHARD"; do [[ "$n" =~ ^[0-9]+$ ]] || { echo "counts and shard: whole numbers"; exit 1; }; done
+          for n in "$GENERIC" "$CONTACT" "$SELF" "$SHARD" "$TIMEOUT" "$BUDGET" "$PARALLEL"; do [[ "$n" =~ ^[0-9]+$ ]] || { echo "counts, shard, timeout_s, budget_min, max_parallel: whole numbers"; exit 1; }; done
+          [ "$PARALLEL" -ge 1 ] || { echo "max_parallel: at least 1"; exit 1; }
           for m in ${METHODS//,/ }; do case "$m" in (ours|manifold|cgal_epeck) ;; (*) echo "unknown method $m"; exit 1;; esac; done
           m=$(python3 benchmarks/BooleanComparison/data/abc_pairs.py plan --count "$((GENERIC + CONTACT + SELF))" --shard "$SHARD" --only "$ONLY")
           echo "matrix=$m" >> "$GITHUB_OUTPUT"
@@ -216,7 +220,7 @@ jobs:
 
   publish:
     needs: measure
-    if: ${{ !cancelled() && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    if: ${{ !cancelled() && needs.measure.result != 'skipped' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
     runs-on: ubuntu-latest
     concurrency:
       group: abc-pairs-data-branch

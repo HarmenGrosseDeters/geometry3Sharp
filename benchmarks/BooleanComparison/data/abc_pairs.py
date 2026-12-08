@@ -30,7 +30,7 @@ import abc_chained as ac   # noqa: E402
 SEED = 20261208                     # the day of the owner's decision
 CLASSES = {"generic": "abc-pairs-generic", "contact": "abc-pairs-contact", "self": "abc-pairs-self"}
 COUNTS = {"generic": 300, "contact": 200, "self": 100}
-SELF_ANGLE = (1e-6, 0.2)            # radians, log-uniform: from a few ulps of motion at the rim to a clear rotation
+SELF_ANGLE = (1e-6, 0.2)            # radians, log-uniform: from a motion of about 5e-7 at the rim of the unit box (some 1e9 ulps there) to a clear rotation
 HEADER = ["pair", "kind", "a", "b", "variant", "axis", "sign", "param", "qx", "qy", "qz", "qw", "tx", "ty", "tz"]
 OPS = ["union", "intersection", "difference"]
 
