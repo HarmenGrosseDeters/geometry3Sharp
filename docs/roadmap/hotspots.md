@@ -12,7 +12,7 @@ Part of the [roadmap](../ROADMAP.md).
 - `ExactMeshBoolean.coplanar_stack`: the worst-case latency fix (flood fill over the piece adjacency) was not built,
   closed (owner 2026-11-01; CHEAPER_CONSTRUCTIONS.md section 10a). Issue #1047 (42327 with its rotated copy, 18-26 s per
   operation, the time is in the classification) is reduced by PR #1064 (merged 2026-11-17; box prefilter for the coplanar stacks and a memo of L2's
-  exact sides, bit-identical, -7 to -14 % on 42327); the further levers are not built under the speed stop; #1047 is dropped as a documented tail (owner 2026-11-19).
+  exact sides, bit-identical, -7 to -14 % on 42327); the further levers are not built under the speed stop; #1047 is dropped as a documented tail (owner 2026-11-19); on 2026-12-07/08 its three operations are all below 20 s (warm best of 3, 4 and 12 cores), the 2026-11-19 decision stands; the owner asked on 2026-12-08 for a lever comparison for the rounding at its pair-test budget (analysis only, [exact-boolean.md](exact-boolean.md)).
 - `Reducer` `MaxDeviation`: shared BVH queries per collapse were tried and merged in #275 (2026-11-01, 1.03-1.12x,
   bit-identical); the envelope stopped (owner 2026-11-01).
 - Leads in the second table: four are answered (wall-thickness sizing `RemeshSizing.FromWallThickness`, CCD stage 2

@@ -1,6 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
-// Mode "rescuecompound": interleaved before/after probe for RescueCompoundPasses (0 vs 4) on procedural
-// controls (box, sphere, torus_22) and optional STL/OBJ/OFF mesh files at RelativeAlpha = 40, RelativeOffset = 600.
+// Mode "rescuecompound": interleaved before/after probe for RescueCompoundPasses (0 vs default 4, RescueCompoundMaxBadTets = 4)
+// on procedural controls (box, sphere, torus_22) and optional STL/OBJ/OFF mesh files at RelativeAlpha = 40, RelativeOffset = 600.
 //
 //   dotnet run -c Release --project benchmarks/TetMeshBenchmark -- rescuecompound [file1.stl file2.stl ...]
 using System;
@@ -101,7 +101,7 @@ static class RescueCompoundProbe
 
     public static int Run(string[] args, IEnumerable<KeyValuePair<string, DMesh3>> procedural)
     {
-        Console.WriteLine("RescueCompoundPasses A/B (0 vs 4, MaxThreads=1, warmed up, interleaved median of 3):");
+        Console.WriteLine("RescueCompoundPasses A/B (0 vs default 4, RescueCompoundMaxBadTets=4, MaxThreads=1, warmed up, interleaved median of 3):");
         var procMap = new Dictionary<string, DMesh3>();
         foreach (var kv in procedural) procMap[kv.Key] = kv.Value;
 

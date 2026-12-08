@@ -341,11 +341,13 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OpenSheetsOnly_FacingOutward_AreAsOnMaster()
         {
-            // the pair as given the other way round (normals away from the gap): kept as given, as on master (its flux was positive, not reversed); the
-            // sample next to a sheet has winding number 0.5, which has_solid takes for a solid: refused with 0, as before (a has_solid artifact, not touched here)
+            // the pair as given the other way round (normals away from the gap): kept as given, as on master (its flux was positive, not reversed);
+            // right next to the x=0 sheet (0 < x < ~2e-4 inside BoxAt(0,1)) w = 0.5 + w(sheet60) > 0.5 (true IoU ~1e-4), so the pair is refused
+            // with iou near 0 (before #2142 lever 2a the coarser region missed the wafer and has_solid set iou = 0; with the tighter closed-box cover
+            // sampling can hit that wafer directly, giving iou ~= 3.6e-4 and the same refuse verdict)
             DMesh3 sheets = Join(Sheet(0, false), Sheet(60, true));
             Assert.False(MeshRepairMetrics.VolumeIoUAtLeast(sheets, BoxAt(Vector3d.Zero, 1), 0.99, out double iou));
-            Assert.Equal(0, iou);
+            Assert.InRange(iou, 0, 0.01);
         }
 
         [Fact]

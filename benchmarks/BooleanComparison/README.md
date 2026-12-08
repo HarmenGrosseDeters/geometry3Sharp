@@ -93,6 +93,7 @@ huggingface into a directory outside the repository (individual licences, mostly
 | `pairs.csv` | 1000 pairs, seed 20261104: model ids a and b, quaternion q (x y z w) and translation t of B |
 | `pairs_cgal_sample.csv` | 100 of the 1000 pairs (same rows and pair numbers), seed 20261106, partial Fisher-Yates over the list: the pairs CGAL EPECK runs on |
 | `pairs_size.csv` | the size class, 100 pairs, seed 20261105, models with 100 001-1 000 000 triangles |
+| `selfint_models.csv` | the 4524 models whose metadata (`geometry_data.csv`) reports self-intersections, the set of Valque and Lazard 2025: id, triangles and that count; `python3 data/thingi_pairs.py selfint <dir>` rebuilds it from the metadata alone (no mesh). Used by the rounding comparison of `certify-thingi.yml` ([below](#the-checker-on-thingi10k-certify-thingi-2026-11-25)) |
 
 **Filter** (which models may be drawn): Thingi10K's own metadata first (`geometry_data.csv`, `input_summary.csv`:
 closed, edge manifold, vertex manifold, no degenerate faces, no duplicated faces, PWN, zero self-intersections, 1k-1M
@@ -1674,6 +1675,40 @@ dotnet run -c Release -- certify thingi contact <a.stl> <b.stl> ulp-shift-few 0 
 ```
 
 On GitHub: `.github/workflows/certify-thingi.yml` (`workflow_dispatch` only, GitHub-hosted `ubuntu-latest`; plan, fetch at run time, run, summary; the artifact holds rows only, no mesh). The defaults are the contact variants ulp-shift, ulp-shift-few and mirror, 3 pairs each under 20000 triangles (the cases of the note's four uncovered operations, #1712); `self_count` and `pairs_count` add the self-unions and pairs of the note's sample. `only_case` (eg `contact-0001-mirror`) plans a single case and `extra_args` adds arguments of the tool, one run per `;`-separated set (`ops=union clauses split=5`: the clause times on stderr and a deeper `SplitDepth`); both empty keep the run above. The tool argument `dump-uncovered` (eg in `extra_args`) adds `uncovered_triangles` to a row that is not certified: at most 20 triangles that stayed uncovered, each with its corners (doubles), area and the 6 nearest candidates (corners, distance of each corner and of the centroid; Delta is the bound); the log prints one `uncovered|` line per triangle. Without it rows are as before.
+
+**Rounding comparison with Valque and Lazard 2025** (owner approval 2026-12-08). `--rounding N` of `plan` (the workflow input `rounding_count`) adds, for the
+first N models of `selfint_models.csv` in a SplitMix64 order (seed 20261208) under `--max-tris`, two cases each: `MeshRobustRepair` with
+`SafeRounding` off (`round-<id>-off`) and on (`round-<id>-on`), one process each (`BooleanComparison rounding-thingi <mesh> off|on`,
+`RoundingThingi.cs`). The row: Apply()'s value, the stage of the result and its reason, `NotCleanReason` of the result with the
+self-intersection check (the verdict, computed apart from the repair), the exact resolve's reason and rounds, the rounding repairs of the
+last round (clean, defects left, largest drift in the input's units and over its diagonal, converted from the repair's working frame; triangles removed), and the milliseconds of the
+whole repair and of all its phases and sub-phases (`ms_<phase>`, dots as underscores). The rounding has no clock of its own there: the exact resolve's time on less off bounds it.
+
+`summary` prints:
+- the verdicts per mode;
+- the rounding's results;
+- the times;
+- the models by their pair of verdicts;
+- the refusals (`Apply()` false) by stage and reason;
+- the cases above 20 s with their largest top-level phase;
+- the list of the cases that are not clean, with their reasons.
+
+Stage 2 (all 4476 models up to 1M triangles) is in [docs/perf/SAFE_ROUNDING_THINGI10K.md](../../docs/perf/SAFE_ROUNDING_THINGI10K.md).
+
+**The defects left at the rounding's budget, as clusters** (the lever comparison of #1630 and #1047). `BooleanComparison defect-clusters fans:<slices>|rotated:<mesh> union|intersection|difference [budget]` (`DefectClusters.cs`) runs one boolean and writes one JSON row:
+- the rounding's stop, evaluations and pair tests (counted and exact);
+- the defects left;
+- the defect triangles of the result (intersecting pairs, and triangles below `DegenerateArea` of the squared diagonal) grouped into clusters, joined by an intersection or a common vertex;
+- the histogram of the clusters' vertex counts.
+
+`fans:<n>` is the capped cylinder with its 2-ulp shift. `rotated:<mesh>` is the mesh with its rotated, shifted copy, as `export` makes it.
+
+The Thingi10K runs take no count of their own. `--only-case clusters-<id>-<op>[-<budget>]` of `certify_thingi.py plan` (the workflow input `only_case`) plans such a case by its name, eg `clusters-42327-union`. The run writes its row into the job log (`row| `), and `summary` prints the cluster table.
+`--rounding N@OFFSET` (the same in the input) takes N models from position OFFSET of that order: the shards `1500@0`,
+`1500@1500`, `1500@3000` are the whole sample without overlap. The run prints every rounding row into the job log as one line
+`row| <json>`, and `summary` reads such lines from saved job logs (`gh api repos/<owner>/<repo>/actions/jobs/<id>/logs > shard.log`), so
+`python3 data/certify_thingi.py summary shard0.log shard1.log shard2.log` is the summary of all shards, also where the artifact cannot be
+downloaded.
 
 The reusable entry point is `CertifyThingi.CertifyRow(a, b, op, split, noCheck, clauses)`: two meshes and an operation in, one
 verdict row out (the meshes are not changed, nothing is written). The row, one JSON object per operation (the command adds `kind`,

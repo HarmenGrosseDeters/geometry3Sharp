@@ -1035,20 +1035,23 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FailedPairsOfTheFreeRounds_AreForgottenWhereAMoveChangedTheirStars()
         {
-            // search case 598 of seed 14 (tiny): three moves of the free pairs. A pair that failed and has a vertex at the star of a move is
-            // searched again (M15a: only the set of the first tier of round 0, which round 0 does not use, was cleared: the last triangle
-            // then stayed degenerate, 2 moves and 9 627 proposals)
-            ExactMeshBoolean op = RunPlatesStrict("wave", 2, 2, 0.002, 1.2129819912757208E-09, 0.3, 100.0, false, 0);
+            // wave (2,2) t=0.002 e=1.0805100430404022E-09 ratio=0.3 shift=10000: two moves of the free pairs (0 fixed).
+            // A pair that failed and has a vertex at the star of a move is searched again (M15a: only the set of the first
+            // tier of round 0, which round 0 does not use, was cleared: RoundingNotClean, 1 degenerate triangle left,
+            // 1 move and 6 063 proposals). Replaced seed 14 case 598 after #2355 (zip_strip keeping unsplit outer triangles
+            // moved case 598 to 4 moves with 1 fixed corner).
+            ExactMeshBoolean op = RunPlatesStrict("wave", 2, 2, 0.002, 1.0805100430404022E-09, 0.3, 10000.0, false, 0);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, op.Status);
             MeshRoundingRepair r = op.Rounding;
             Assert.True(r.IsClean);
-            Assert.Equal(3, r.JointMoves);
-            Assert.Equal(5529, r.JointSearchProposals);
+            Assert.Equal(2, r.JointMoves);
+            Assert.Equal(0, r.JointMovesWithFixedCorner);
+            Assert.Equal(2759, r.JointSearchProposals);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, false));
             Assert.True(r.MaxDrift <= r.MaxLength);
-            // (the stage of before makes the same three moves: the extension is not reached)
-            ExactMeshBoolean old = RunPlatesStrict("wave", 2, 2, 0.002, 1.2129819912757208E-09, 0.3, 100.0, false, SkipExtension);
-            Assert.Equal(3, old.Rounding.JointMoves);
+            // (the stage of before makes the same two moves: the extension is not reached)
+            ExactMeshBoolean old = RunPlatesStrict("wave", 2, 2, 0.002, 1.0805100430404022E-09, 0.3, 10000.0, false, SkipExtension);
+            Assert.Equal(2, old.Rounding.JointMoves);
             Assert.Equal("", Invariance.Difference(old.Result, op.Result));
         }
 
@@ -1108,17 +1111,21 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Cap_ProposalsOfSearchesWithoutAMove_EndTheStage()
         {
-            // cluster k36: 13 degenerate triangles no round repairs. With the caps of the constants (not reached) the stage searches all of them
-            // (33 408 proposals, 49 764 probes); with the cap divided to 1 it ends after the first search of the extension that made no move
+            // cluster k36: 9 degenerate triangles and 4 intersecting pairs no round repairs (was 13 and 8 before #2355:
+            // zip_strip keeping unsplit outer triangles repairs 4 of each within MaxLength). With the caps
+            // of the constants (not reached) the stage searches all of them (42 748 proposals, 75 198 probes); with the
+            // cap divided to 1 it ends after the first search of the extension that made no move
             // (capped: the shared run of the same call, CappedReference, #1928)
             MeshRoundingRepair none = RunClusterCapped(1, 1).Rounding, capped = CappedReference.Value.Rounding;
-            Assert.Equal(13, none.RemainingDegenerate);
-            Assert.Equal(33408, none.JointSearchProposals);
-            Assert.Equal(49764, none.JointProbes);
-            Assert.Equal(13, capped.RemainingDegenerate);
+            Assert.Equal(9, none.RemainingDegenerate);
+            Assert.Equal(4, none.RemainingIntersections);
+            Assert.True(none.MaxDrift <= none.MaxLength);
+            Assert.Equal(42748, none.JointSearchProposals);
+            Assert.Equal(75198, none.JointProbes);
+            Assert.Equal(9, capped.RemainingDegenerate);
             Assert.Equal(0, capped.JointMoves);
-            Assert.Equal(29900, capped.JointSearchProposals);
-            Assert.Equal(46125, capped.JointProbes);
+            Assert.Equal(20708, capped.JointSearchProposals);
+            Assert.Equal(31525, capped.JointProbes);
             Assert.False(capped.EvaluationLimitReached);
         }
 
@@ -1126,9 +1133,9 @@ namespace geometry3Sharp.Tests
         public void Cap_ProbesOfSearchesWithoutAMove_EndTheStage()
         {
             MeshRoundingRepair capped = RunClusterCapped(0, ProbesToOne).Rounding;
-            Assert.Equal(13, capped.RemainingDegenerate);
-            Assert.Equal(29900, capped.JointSearchProposals);
-            Assert.Equal(46125, capped.JointProbes);
+            Assert.Equal(9, capped.RemainingDegenerate);
+            Assert.Equal(20708, capped.JointSearchProposals);
+            Assert.Equal(31525, capped.JointProbes);
         }
 
         // (one run for all frames: the reference of the frames is made once)
