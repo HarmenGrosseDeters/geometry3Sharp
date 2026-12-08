@@ -47,9 +47,10 @@ namespace geometry3Sharp.Tests
             return !ok || mn < f;
         });
 
-        static MeshTetrahedralization Run(DMesh3 input, double maxDihedral, bool guard = true, bool staged = true, double alpha = 40, double offset = 600, bool improve = true)
+        static MeshTetrahedralization Run(DMesh3 input, double maxDihedral, bool guard = true, bool staged = true, double alpha = 40, double offset = 600, bool improve = true, int? compoundPasses = null)
         {
             var tm = new MeshTetrahedralization(input) { RelativeAlpha = alpha, RelativeOffset = offset, MaxDihedralDegrees = maxDihedral, MaxDihedralGuard = guard, MaxDihedralStaged = staged, Improve = improve };
+            if (compoundPasses.HasValue) tm.RescueCompoundPasses = compoundPasses.Value;
             Assert.True(tm.Compute(), tm.Status.ToString());
             return tm;
         }
@@ -197,11 +198,12 @@ namespace geometry3Sharp.Tests
         public void Guard_StopsTradesOfTheMaxSideForTetsBelowTheFloor()
         {
             // the thin torus is where the measurement lost meshes on the min side: without the guard a tet falls below the floor that the
-            // master pipeline reaches
+            // master pipeline reaches (disable default compound rescue so the hill-climb guard A/B stays isolated; compound rescue's own
+            // guard check is covered in TetRescueCompoundTests.MaxDihedralGuard_AndStagedMode_PreservedByCompoundRescue)
             DMesh3 input = TetMeshingStage2Tests.Input("torus thin");
-            var plain = Run(input, 0);
-            var guarded = Run(input, G, staged: false);
-            var unguarded = Run(input, G, guard: false, staged: false);
+            var plain = Run(input, 0, compoundPasses: 0);
+            var guarded = Run(input, G, staged: false, compoundPasses: 0);
+            var unguarded = Run(input, G, guard: false, staged: false, compoundPasses: 0);
             double floor = Math.Min(10, WorstMin(plain.Result));
             Assert.True(WorstMin(guarded.Result) >= floor - 1e-9, WorstMin(guarded.Result) + " vs " + floor);
             Assert.True(WorstMin(unguarded.Result) < floor - 1e-9, "the unguarded objective keeps the floor here: " + WorstMin(unguarded.Result));

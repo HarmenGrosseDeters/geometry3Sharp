@@ -1442,6 +1442,7 @@ namespace g3
             triangleCount = 0;
             triMesh = null; triTid = null; triCorners = null; triDegenerate = null; triPlanes = null; triTouch = null; RegionOf = null; flatMask = null; regionClipped = null; activeCoplanar = null;
             UsedLinearCoplanarPairs = false;
+            UsedPrecomputedSelfPairs = 0;
             reset_stage5_diagnostics();
             touchedPoints = null;
             planeRep = null;
@@ -2546,6 +2547,16 @@ namespace g3
         internal bool skip_self_pairs(int mesh) { return SkipSelfPairs != null && mesh < SkipSelfPairs.Length && SkipSelfPairs[mesh]; }
         /// <summary> the number of times a certified mesh's self-join was skipped (for tests; a mesh counts once in each pair-finding path that asks: self_pairs and the same-mesh proxy loop of the regions. The candidates() path with SelfJoin == false also skips the mesh's own pairs, but does not count: it runs in the pair search's parallel part, and the count would have to be summed there) </summary>
         internal int SkippedSelfJoins;
+        /// <summary>
+        /// per mesh (null: none): caller-supplied superset of raw (ta, tb) self-intersecting non-degenerate triangle
+        /// ID pairs of Meshes[m] (e.g. from MeshRepairMetrics.SelfIntersectionPairsAtMost on Round 0 of MeshRobustRepair).
+        /// Filtered here by !Degenerate, !Culled and !touch_only (recovering the exact arrangement self-pair set even
+        /// for unwelded coincident vertices).
+        /// </summary>
+        internal IReadOnlyList<Index2i>[] PrecomputedSelfPairs;
+        internal bool has_precomputed_self_pairs(int mesh) { return PrecomputedSelfPairs != null && mesh < PrecomputedSelfPairs.Length && PrecomputedSelfPairs[mesh] != null; }
+        /// <summary> diagnostic for tests: number of meshes whose self-pairs came from PrecomputedSelfPairs in the last Compute() </summary>
+        internal int UsedPrecomputedSelfPairs;
         /// <summary> per mesh: box tree of its triangles (in the order of MeshTriangles), after Compute() (ExactMeshBoolean releases them after its classification) </summary>
         public TriangleBoxTree[] Trees;
 
@@ -2563,6 +2574,7 @@ namespace g3
         {
             checkPrefilter = CheckPrefilterOnThisThread;
             UsedLinearCoplanarPairs = false;
+            UsedPrecomputedSelfPairs = 0;
             activeCoplanar = null;
             reset_stage5_diagnostics();
             // boxes of the exact input coordinates
@@ -2585,7 +2597,19 @@ namespace g3
             LinearCoplanarState linearState = null;
             List<AxisAlignedBox3d> meshBoxes = null;
             TriangleBoxTree meshTree = null;
-            bool usedLinear = LinearCoplanarPairs && RegionClipping && SelfIntersections
+            bool skipLinearForPrecomputed = false;
+            if (PrecomputedSelfPairs != null) {
+                int nonEmpty = 0, covered = 0;
+                for (int mi = 0; mi < Meshes.Count; ++mi) {
+                    if (boxes[mi].Count == 0)
+                        continue;
+                    nonEmpty++;
+                    if (has_precomputed_self_pairs(mi))
+                        covered++;
+                }
+                skipLinearForPrecomputed = nonEmpty <= 1 && covered == nonEmpty;
+            }
+            bool usedLinear = LinearCoplanarPairs && RegionClipping && SelfIntersections && skipLinearForPrecomputed == false
                 && find_intersections_linear(boxes, trees, pairs, out self, out extraNeeded, out extraPoints, out extraIntersecting, out linearState, out meshBoxes, out meshTree);
             UsedLinearCoplanarPairs = usedLinear;
             if (usedLinear == false) {
@@ -2608,7 +2632,7 @@ namespace g3
                         continue;
                     near.Clear();
                     meshTree.Query(meshBoxes[ma], (mb) => {
-                        if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false && skip_self_pairs(ma) == false))
+                        if (mb > ma || (mb == ma && SelfIntersections && SelfJoin == false && skip_self_pairs(ma) == false && has_precomputed_self_pairs(ma) == false))
                             near.Add(mb);
                     });
                     near.Sort();
@@ -2640,8 +2664,15 @@ namespace g3
                         if (list != null)
                             pairs.AddRange(list);
                 }
-                if (SelfIntersections && SelfJoin)
-                    self += self_pairs(boxes, trees, pairs);
+                if (SelfIntersections) {
+                    if (SelfJoin)
+                        self += self_pairs(boxes, trees, pairs);
+                    else if (PrecomputedSelfPairs != null) {
+                        for (int m = 0; m < Meshes.Count; ++m)
+                            if (has_precomputed_self_pairs(m) && MeshTriangles[m].Count >= 2)
+                                self += precomputed_self_pairs(m, pairs);
+                    }
+                }
             }
             SelfIntersectingPairs += self;
             clock.Lap("intersections.pairs");
@@ -2916,6 +2947,10 @@ namespace g3
                     SkippedSelfJoins++;
                     continue;
                 }
+                if (has_precomputed_self_pairs(m)) {
+                    self += precomputed_self_pairs(m, pairs);
+                    continue;
+                }
                 TriangleBoxTree tree = trees[m];
                 // (map: the indices into tris of the kept triangles, increasing; null if none of the mesh is culled)
                 int[] map = null;
@@ -2956,6 +2991,64 @@ namespace g3
                         pairs.AddRange(list);
                         self += list.Count;
                     }
+            }
+            return self;
+        }
+
+        // filter a caller-supplied superset of raw (ta, tb) self-pairs for mesh m into exact arrangement self-pairs
+        // (ti < ui, non-degenerate, not culled, deduplicated, !touch_only)
+        int precomputed_self_pairs(int m, List<long> pairs)
+        {
+            if (skip_self_pairs(m)) {
+                SkippedSelfJoins++;
+                return 0;
+            }
+            UsedPrecomputedSelfPairs++;
+            IReadOnlyList<Index2i> raw = PrecomputedSelfPairs[m];
+            if (raw.Count == 0)
+                return 0;
+            DMesh3 mesh = Meshes[m];
+            int maxTid = mesh.MaxTriangleID;
+            var tidToIdx = new int[maxTid];
+            for (int t = 0; t < maxTid; ++t)
+                tidToIdx[t] = -1;
+            List<int> tris = MeshTriangles[m];
+            for (int k = 0; k < tris.Count; ++k) {
+                int ti = tris[k];
+                tidToIdx[triTid[ti]] = ti;
+            }
+            var keys = new long[raw.Count];
+            int count = 0;
+            for (int k = 0; k < raw.Count; ++k) {
+                Index2i pr = raw[k];
+                if (pr.a < 0 || pr.a >= maxTid || pr.b < 0 || pr.b >= maxTid)
+                    continue;
+                int ti = tidToIdx[pr.a], ui = tidToIdx[pr.b];
+                if (ti < 0 || ui < 0 || ti == ui)
+                    continue;
+                if (ti > ui) {
+                    int tmp = ti; ti = ui; ui = tmp;
+                }
+                if (Triangles[ti].Degenerate || Triangles[ui].Degenerate || Culled[ti] || Culled[ui])
+                    continue;
+                keys[count++] = ((long)ti << 32) | (uint)ui;
+            }
+            if (count == 0)
+                return 0;
+            if (count < keys.Length)
+                Array.Resize(ref keys, count);
+            // sort brings equal normalized keys together so the adjacent dedup below removes non-adjacent duplicates
+            ExactMeshEdgeGroups.SortByKey(keys, new int[count]);
+            int self = 0;
+            for (int k = 0; k < count; ++k) {
+                long key = keys[k];
+                if (k > 0 && key == keys[k - 1])
+                    continue;
+                int ti = (int)(key >> 32), ui = (int)(key & 0xFFFFFFFF);
+                if (touch_only(Triangles[ti], Triangles[ui]))
+                    continue;
+                pairs.Add(key);
+                self++;
             }
             return self;
         }

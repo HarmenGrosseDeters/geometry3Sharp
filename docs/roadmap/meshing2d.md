@@ -98,6 +98,8 @@ Research or not scheduled (not built without a new decision):
   +205 %). Coarsening: the idle rule (#2019); the opt-in `CoarseningLocalSmoothing` with a frontier across rounds (#1990): about 30-40 % less time on 200k for 0.7-0.8 % more triangles.
   The original #1990 29.5 s regression no longer reproduces on current master: the 200k/100-round command takes
   7.4-7.7 s at 20/30/33° with the global path unchanged. The remaining local-by-default decision is separate optional work.
+  2026-12-08: the coarsening fast paths of `QualityMesh2` (direct star-walk cavity, `ScaleBFast`, fused fan bounds, `FlushChanges` dedup; #2413) cut the 200k / 100-round run by 1.46-1.64x end to end with bit-identical output; #1990 is closed (2026-12-08).
+  CDT speed track (#2220): M1 serial `MSD` / `VerifyScan` levers and the parallel non-Build phases of `DelaunayMesh2` (#2366, option A) are merged, slot-for-slot identical; option C (fixed-K D&C, a different triangle slot order above 16,384 points) waits for the owner.
 - **<= 2x the fork's mesher-only time: closed (owner 2026-11-16)**, like the boolean's 2x target (80 % rule): after #384
   about 2.7-2.8x on cq 373600 q30 and about 3.4x on q20; the SplitTriangle breakdown (#909, 2026-11-15) shows only 6-9 %
   left without changing the output, and more needs output changes. Fewer triangles stay the route if a use case asks.

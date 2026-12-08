@@ -529,6 +529,8 @@ namespace gs
         public string ExactResolveReason = "";
         /// <summary> resolves done by the exact stage (0 if not tried) </summary>
         public int ExactResolveRoundsUsed;
+        /// <summary> diagnostic for tests: number of meshes whose Round-0 self-pairs came from the ExactResolveMaxPairs gate list </summary>
+        internal int ExactResolvePrecomputedSelfPairsUsed;
         /// <summary> per resolve round: self-intersecting triangle pairs of its result (diagnostics) </summary>
         public List<int> ExactResolveSelfIntersections = new List<int>();
         /// <summary>
@@ -542,7 +544,13 @@ namespace gs
         /// parts of it in "exact.orient", "exact.closed", "exact.gate", "exact.resolve", "exact.check", "exact.volume"),
         /// "solidify", "solidify." + the phases of MeshWindingNumberSolidify, "solidify.check" (cleanness of
         /// its result), "wrap" (alpha wrap fallback), "wrap.simplify" (SimplifyAlphaWrap) and "solidify.finish" (post-processing a solidify that was
-        /// stopped on self-intersections, if the wrap failed)
+        /// stopped on self-intersections, if the wrap failed). After the stages (#2432): "rest" (from the stages' last phase to their end),
+        /// "lost_parts" (the final lost-part check, MeshRobustRepairLostParts), "result_iou" (ResultVolumeIoU), "nesting" (the check of
+        /// outward shells read as cavities, #1566), "lost_area" (MeasureLostArea) when they run, and "frame" (the result scaled back from the
+        /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
+        /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
+        /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
+        /// a fallback that starts the stages again, eg after the pass-through of clean parts, clears the phases of the first attempt)
         /// </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
 
@@ -614,6 +622,7 @@ namespace gs
                 RoundingAbsoluteTolerance = roundingAbsolute;
                 map_back(1 / s, callersMesh);
                 frameScale = 1;
+                end_phase("frame");
             }
             return ok;
         }
@@ -764,10 +773,14 @@ namespace gs
             int nested;
             nesting_references(Mesh, givenWelded, out nestedReading, out nestedUnion, out nested);
             bool ok = apply_checked();
+            // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
+            end_phase("rest");
             if (ok == false && parts != null)
                 skipped = "not reached";
             LostPartCheckSkipped = skipped;
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
+            if (ok && parts != null)
+                end_phase("lost_parts");
             if (lost != null) {
                 string reason = lost.Open ? LostFarOpenPart : far ? LostFarPart : LostSeparatePart;
                 ResultReason = ResultReason == "" ? reason : reason + "; " + ResultReason;
@@ -778,8 +791,10 @@ namespace gs
                 ResultPath = UsedAlphaWrap ? ResultPaths.AlphaWrap : UsedSolidify ? ResultPaths.Solidify : UsedExactResolve ? ResultPaths.ExactResolve
                     : ok && PassedThroughTriangles > 0 && wholePassedThrough ? ResultPaths.PassThrough : ResultPaths.Repair;
             }
-            if (ok && givenInput != null && MeasureResultVolumeIoU)
+            if (ok && givenInput != null && MeasureResultVolumeIoU) {
                 ResultVolumeIoU = final_volume_iou(givenSolid, Mesh);
+                end_phase("result_iou");
+            }
             ComponentsFlippedByNesting = nested;
             // (#1566) outward shells inside others, taken for cavities: the solid differs from the union of the shells, which no reference derived the
             // same way can see
@@ -799,10 +814,14 @@ namespace gs
                         ok = false;
                     }
                 }
+                end_phase("nesting");
             }
             // (a cancel during the report is a cancel: false, as in every stage; the result stays in Mesh)
-            if (MeasureLostArea && lostAreaInput != null && (ok || ResultPath != ResultPaths.None) && measure_lost_area(lostAreaInput, Mesh) == false)
-                ok = false;
+            if (MeasureLostArea && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
+                if (measure_lost_area(lostAreaInput, Mesh) == false)
+                    ok = false;
+                end_phase("lost_area");
+            }
             return ok;
         }
 
@@ -1248,6 +1267,7 @@ namespace gs
             TopologyChanged = false;
             GenusBefore = GenusAfter = double.NaN;
             ExactResolveRoundsUsed = 0;
+            ExactResolvePrecomputedSelfPairsUsed = 0;
             ThinComponentsRemoved = 0;
             ThinComponentsArea = 0;
             provenance = null;
@@ -2162,8 +2182,6 @@ namespace gs
             if (round0 != null && badSlabs != null && badCount > 0 && badCount < round0.Boxes.Length) {
                 if (phases != null)
                     phases["retry2/slabs"] = badCount;
-                // Note (#2356 O-a): vertices inside the pad band outside failing slabs can collapse without MaxDeviation
-                // during the clean last pass; global certification then falls back safely to the full retry2 below.
                 DMesh3 loc2 = retry_slabs(round0, round1, badSlabs, badBox, retryPad, slabs, maxThreads, bounded, configure, cancelF, phases, "retry2/", pinCleanInLastPass: true);
                 lap(phases, "retry2", timer);
                 if (cancelF())
@@ -2652,10 +2670,11 @@ namespace gs
                 notClosedFrom = from;
                 return null;
             }
+            List<Index2i> gatePairs = null;
             if (ExactResolveMaxPairs > 0) {
-                bool tooMany = MeshRepairMetrics.SelfIntersectionsAtMost(m, ExactResolveMaxPairs) > ExactResolveMaxPairs;
+                gatePairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs);
                 add_phase("exact.gate", timer.ElapsedMilliseconds); timer.Restart();
-                if (tooMany) {
+                if (gatePairs.Count > ExactResolveMaxPairs) {
                     ExactResolveReason = "too many self-intersections";
                     return null;
                 }
@@ -2672,13 +2691,17 @@ namespace gs
                     // (every round's mesh is closed: the first by the IsWindingClosed check above, a later one because the round
                     // before continues only with a result whose NotCleanReason, without the self-intersection check, is empty. The
                     // opt-in is kept as a guard, as before the default of AllowOpenMeshes changed)
-                    AllowOpenMeshes = true
+                    AllowOpenMeshes = true,
+                    // Round 0 only: gatePairs is the complete sorted superset G(m) of m's self-pairs (U(m) <= G(m)) when
+                    // gatePairs.Count <= ExactResolveMaxPairs; later rounds resolve modified res whose triangle IDs and pairs differ.
+                    PrecomputedSelfPairs = (round == 0 && gatePairs != null) ? new IReadOnlyList<Index2i>[] { gatePairs, null } : null
                 };
                 DMesh3 res = resolve.Compute() ? resolve.Result : null;
                 ExactResolveRounding = resolve.Rounding;
                 SeparatedRounding = null;
                 add_phase("exact.resolve", timer.ElapsedMilliseconds); timer.Restart();
                 ExactResolveRoundsUsed++;
+                ExactResolvePrecomputedSelfPairsUsed += resolve.ArrangementUsedPrecomputedSelfPairs;
                 // (a rounding that kept components only because their removal would have emptied a thin input's result,
                 // #985: not clean, as an empty result was before; the wrap fallback takes it, as it did then)
                 if (res == null || res.TriangleCount == 0 || (resolve.Rounding != null && resolve.Rounding.KeptWhenEmptied > 0)) {

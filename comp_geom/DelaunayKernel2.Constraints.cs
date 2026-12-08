@@ -336,6 +336,9 @@ namespace g3
             return -1;
         }
 
+        /// <summary> the canonical first half-edge leaving u (matches the start of <see cref="Star(int)"/>), or -1 </summary>
+        internal int LeavingEdge(int u) => leaving[u];
+
         /// <summary> the half-edges leaving u, counter-clockwise (struct enumerator: zero allocation in foreach) </summary>
         internal StarEnumerable Star(int u) => new StarEnumerable(H, leaving[u]);
 

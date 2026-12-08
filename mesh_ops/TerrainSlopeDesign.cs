@@ -488,6 +488,7 @@ namespace gs
             undercutThroughDesign = false;
             RayCount = 0; CanonicalProblem = ""; UndercutCauses = new List<SlopeMap.UndercutCause>();
             ModeMapCacheHits = 0;
+            UsedKernelOrigin = Vector2d.Zero;
             CapRounds = 0;
             IllConditionedCatchLine = new List<Index2i>(); TangentialContact = new List<Index2i>(); CatchLineBandWithoutLine = new List<AxisAlignedBox2d>();
             double givenTolerance = Tolerance;
@@ -696,7 +697,8 @@ namespace gs
                 BuildComposite = BuildComposite, CompositeKind = CompositeKinds.Replacement,
                 InsertionOrder = InsertionOrder, InsertionSeed = InsertionSeed, CheckCanonical = CheckCanonical,
                 CompactDuringInsert = CompactDuringInsert, PartSectors = PartSectors, NoPrefilters = NoPrefilters, AfterSimplify = AfterSimplify,
-                CapEstimateRounds = CapEstimateRounds, RebuildForEachLowering = RebuildForEachLowering, EnableModeMapCache = EnableModeMapCache
+                CapEstimateRounds = CapEstimateRounds, RebuildForEachLowering = RebuildForEachLowering, EnableModeMapCache = EnableModeMapCache,
+                EnableKernelOriginShift = EnableKernelOriginShift && LocalFrame == false && UsedOrigin == Vector2d.Zero
             };
         }
 
@@ -717,6 +719,8 @@ namespace gs
             foreach (TerrainSlopeDesign r in new[] { c, f }) {
                 checkCancel();
                 r.Compute();
+                if (UsedKernelOrigin == Vector2d.Zero && r.UsedKernelOrigin != Vector2d.Zero)
+                    UsedKernelOrigin = r.UsedKernelOrigin;
                 foreach (var kv in r.PhaseSeconds) {
                     double t0;
                     PhaseSeconds.TryGetValue(kv.Key, out t0);
@@ -1655,6 +1659,7 @@ namespace gs
                 if (realizationMode == 2)
                     modeMapCache.Remove(cacheKey);
                 kernel = cached.Kernel;
+                UsedKernelOrigin = kernel.Origin;
                 builtMap = cached.Map;
                 cap = cached.Cap;
                 UsedRoadMargin = cached.UsedRoadMargin;
@@ -1670,7 +1675,11 @@ namespace gs
                 ModeMapCacheHits++;
                 sw.Restart();
             } else {
-                kernel = new ExactSlopeKernel();
+                var originBox = toeBox;
+                originBox.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
+                Vector2d kernelOrigin = kernel_origin(toeBox, originBox, toePts);
+                UsedKernelOrigin = kernelOrigin;
+                kernel = new ExactSlopeKernel(kernelOrigin);
                 // planes of the pieces: the strips first, then the cone tangents, which know the strips at their apex
                 double rFan = 1;
                 while (rFan < dMax) rFan *= 2;
@@ -1846,6 +1855,58 @@ namespace gs
         internal bool EnableModeMapCache = true;
         /// <summary> tests: number of simplified SlopeMap cache hits across realizationMode reruns in the last Compute </summary>
         internal int ModeMapCacheHits;
+        /// <summary> tests: internal exact XY origin shift in ExactSlopeKernel (docs/design/TERRAIN.md 5.8; default true) </summary>
+        internal bool EnableKernelOriginShift = true;
+        /// <summary> tests: the internal exact XY origin used by ExactSlopeKernel on the last build ((0, 0) when unshifted) </summary>
+        internal Vector2d UsedKernelOrigin;
+
+        // Internal exact XY origin for ExactSlopeKernel (docs/design/TERRAIN.md 5.8): per axis, shifts by toeBox.Center
+        // only when the entire domain box (and ramp corner reach, toe points, and ramp path points) lies in the Sterbenz
+        // band [0.5 o, 2 o] (or [2 o, 0.5 o] for o < 0) and passes ExactDifference; otherwise uses 0. Never shifts when
+        // LocalFrame is active so coordinates are never shifted twice.
+        Vector2d kernel_origin(AxisAlignedBox2d toeBox, AxisAlignedBox2d box2, List<List<Vector3d>> toePts)
+        {
+            if (EnableKernelOriginShift == false || LocalFrame || UsedOrigin != Vector2d.Zero)
+                return Vector2d.Zero;
+            Vector2d c = toeBox.Center;
+            double ox = axis_origin(c.x, box2.Min.x, box2.Max.x, toePts, true);
+            double oy = axis_origin(c.y, box2.Min.y, box2.Max.y, toePts, false);
+            return new Vector2d(ox, oy);
+        }
+
+        double axis_origin(double o, double lo, double hi, List<List<Vector3d>> toePts, bool isX)
+        {
+            if (o == 0 || MathUtil.IsFinite(o) == false || MathUtil.IsFinite(lo) == false || MathUtil.IsFinite(hi) == false)
+                return 0;
+            if (rampsIn != null) {
+                foreach (RampIn ri in rampsIn) {
+                    double grow = 1.1 * Math.Max(ri.R.Width * ri.MiterFactor, ri.Extend.Max());
+                    if (MathUtil.IsFinite(grow) == false) return 0;
+                    foreach (Vector2d p in ri.P) {
+                        double v = isX ? p.x : p.y;
+                        lo = Math.Min(lo, v - grow);
+                        hi = Math.Max(hi, v + grow);
+                    }
+                }
+                if (MathUtil.IsFinite(lo) == false || MathUtil.IsFinite(hi) == false)
+                    return 0;
+            }
+            if (o > 0) {
+                if (!(lo >= 0.5 * o && hi <= 2.0 * o)) return 0;
+            } else {
+                if (!(hi <= 0.5 * o && lo >= 2.0 * o)) return 0;
+            }
+            if (ExactSlopeKernel.ExactDifference(lo, o) == false || ExactSlopeKernel.ExactDifference(hi, o) == false)
+                return 0;
+            foreach (var pts in toePts)
+                foreach (var p in pts)
+                    if (ExactSlopeKernel.ExactDifference(isX ? p.x : p.y, o) == false) return 0;
+            if (rampsIn != null)
+                foreach (RampIn ri in rampsIn)
+                    foreach (Vector2d p in ri.P)
+                        if (ExactSlopeKernel.ExactDifference(isX ? p.x : p.y, o) == false) return 0;
+            return o;
+        }
         /// <summary> tests: the order in which the pieces are inserted (a permutation of 0 .. n-1), instead of the seeded shuffle </summary>
         internal Func<int, int[]> InsertionOrder;
         internal ulong InsertionSeed = 0x5EED5EEDUL;

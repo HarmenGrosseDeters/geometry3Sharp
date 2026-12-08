@@ -71,6 +71,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(expected.UsedRoadMargin, actual.UsedRoadMargin);
             Assert.Equal(expected.UsedMergeRadius, actual.UsedMergeRadius);
             Assert.Equal(expected.UsedBandMergeRadius, actual.UsedBandMergeRadius);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected.UsedKernelOrigin.x), BitConverter.DoubleToInt64Bits(actual.UsedKernelOrigin.x));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(expected.UsedKernelOrigin.y), BitConverter.DoubleToInt64Bits(actual.UsedKernelOrigin.y));
             Assert.Equal(expected.MergedPositions, actual.MergedPositions);
             Assert.Equal(expected.NeedleFlips, actual.NeedleFlips);
             Assert.Equal(expected.BandMerges, actual.BandMerges);
@@ -109,6 +111,11 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.Difference(expected.SlopeSurface, actual.SlopeSurface));
                 Assert.Equal(FullMeshHash(expected.SlopeSurface), FullMeshHash(actual.SlopeSurface));
             }
+            Assert.Equal(expected.LastRealized == null, actual.LastRealized == null);
+            if (expected.LastRealized != null) {
+                Assert.Equal("", Invariance.Difference(expected.LastRealized, actual.LastRealized));
+                Assert.Equal(FullMeshHash(expected.LastRealized), FullMeshHash(actual.LastRealized));
+            }
         }
 
         static Similarity ZUp(Similarity s) =>
@@ -131,6 +138,54 @@ namespace geometry3Sharp.Tests
             AssertDesignsBitIdentical(uncached, cached);
             TerrainSlopeRampTests.AssertRamps(cached);
             Assert.Equal(MeshRobustRepair.Defects.NotClosed, MeshRobustRepair.FindDefects(cached.SlopeSurface));
+        }
+
+        // Integration of #2422 (exact XY origin shift) and #2417 (SlopeMap mode cache) at UTM coordinates (Success path):
+        // builds in the shifted frame (UsedKernelOrigin != 0) and produces bit-identical output with cache on and off.
+        [Fact]
+        public void AtUtm_ShiftedKernel_CachedMatchesUncached_BitForBit()
+        {
+            Similarity utm = Similarity.ByName("utm");
+            var uncached = TerrainSlopeRampRotationRegressionTests.Make(238, utm);
+            uncached.EnableModeMapCache = false;
+            Assert.True(uncached.Compute(), uncached.Status + " " + uncached.Message);
+
+            var cached = TerrainSlopeRampRotationRegressionTests.Make(238, utm);
+            cached.EnableModeMapCache = true;
+            Assert.True(cached.Compute(), cached.Status + " " + cached.Message);
+
+            Assert.True(cached.UsedKernelOrigin.x != 0 && cached.UsedKernelOrigin.y != 0,
+                $"expected shifted kernel origin at UTM, got {cached.UsedKernelOrigin}");
+            Assert.Equal(0, uncached.ModeMapCacheHits);
+            Assert.True(cached.rampNominal.Count > 0, "expected non-empty rampNominal at UTM");
+            AssertDesignsBitIdentical(uncached, cached);
+            TerrainSlopeDesignTests.AssertSurface(cached);
+            Assert.Equal(MeshRobustRepair.Defects.NotClosed, MeshRobustRepair.FindDefects(cached.SlopeSurface));
+        }
+
+        // Slow: runs both cached and uncached cm-scale UTM AroundCorner(238) (~5 s alone, up to 8 s loaded).
+        // Integration of #2422 + #2417 with active cache hits in the shifted UTM frame: mode 0 builds 3 shifted maps
+        // (UsedKernelOrigin != 0), mode 1 hits all 3 cached shifted maps (ModeMapCacheHits == 3), and cached == uncached bit-for-bit
+        // including LastRealized mesh vertices, Status, Attempts, Message, InsertSplits, UsedKernelOrigin, and rampNominal.
+        [Fact, Trait("Category", "Slow")]
+        public void ModeRerun_AtUtm_CacheHitInShiftedFrame_MatchesUncached_BitForBit()
+        {
+            Similarity utmSmall = new Similarity("utm scale 0.005", 0.005, Matrix3d.Identity, new Vector3d(327000.25, 5642000.5, 80));
+            var uncached = TerrainSlopeRampRotationRegressionTests.Make(238, utmSmall);
+            uncached.EnableModeMapCache = false;
+            bool okOff = uncached.Compute();
+
+            var cached = TerrainSlopeRampRotationRegressionTests.Make(238, utmSmall);
+            cached.EnableModeMapCache = true;
+            bool okOn = cached.Compute();
+
+            Assert.Equal(okOff, okOn);
+            Assert.True(cached.UsedKernelOrigin.x != 0 && cached.UsedKernelOrigin.y != 0,
+                $"expected shifted kernel origin at UTM, got {cached.UsedKernelOrigin}");
+            Assert.Equal(0, uncached.ModeMapCacheHits);
+            Assert.True(cached.ModeMapCacheHits > 0, $"expected cache hit in shifted UTM frame, got {cached.ModeMapCacheHits}");
+            Assert.True(cached.rampNominal.Count > 0, "expected non-empty rampNominal in shifted UTM frame");
+            AssertDesignsBitIdentical(uncached, cached);
         }
 
         // Slow: runs both cached and uncached oracle on zip rerun angles 236, 244 and 278 (2-5 s alone, up to 8 s loaded).
