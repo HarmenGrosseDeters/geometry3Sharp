@@ -487,6 +487,7 @@ namespace gs
             reachedCap = capMayGrow = false;
             undercutThroughDesign = false;
             RayCount = 0; CanonicalProblem = ""; UndercutCauses = new List<SlopeMap.UndercutCause>();
+            ModeMapCacheHits = 0;
             CapRounds = 0;
             IllConditionedCatchLine = new List<Index2i>(); TangentialContact = new List<Index2i>(); CatchLineBandWithoutLine = new List<AxisAlignedBox2d>();
             double givenTolerance = Tolerance;
@@ -695,7 +696,7 @@ namespace gs
                 BuildComposite = BuildComposite, CompositeKind = CompositeKinds.Replacement,
                 InsertionOrder = InsertionOrder, InsertionSeed = InsertionSeed, CheckCanonical = CheckCanonical,
                 CompactDuringInsert = CompactDuringInsert, PartSectors = PartSectors, NoPrefilters = NoPrefilters, AfterSimplify = AfterSimplify,
-                CapEstimateRounds = CapEstimateRounds, RebuildForEachLowering = RebuildForEachLowering
+                CapEstimateRounds = CapEstimateRounds, RebuildForEachLowering = RebuildForEachLowering, EnableModeMapCache = EnableModeMapCache
             };
         }
 
@@ -721,7 +722,7 @@ namespace gs
                     PhaseSeconds.TryGetValue(kv.Key, out t0);
                     PhaseSeconds[kv.Key] = t0 + kv.Value;
                 }
-                Attempts += r.Attempts; Realizations += r.Realizations; CapRounds += r.CapRounds;
+                Attempts += r.Attempts; Realizations += r.Realizations; CapRounds += r.CapRounds; ModeMapCacheHits += r.ModeMapCacheHits;
                 PredicateCalls += r.PredicateCalls; ExactFallbacks += r.ExactFallbacks; ExactConstructions += r.ExactConstructions;
                 if (r.Status == Statuses.Cancelled) throw new OperationCanceledException();
                 // (a run's own composite that fails does not stop the mixed one, which is built from both overlays)
@@ -1277,10 +1278,43 @@ namespace gs
         internal const int MinFlipScaleLog2 = 10, MaxFlipScaleLog2 = 20, MaxFlipReruns = 2;
         internal static readonly double MaxFlipScale = CoreMath.Ldexp(1, MaxFlipScaleLog2);
 
+        // cache key for the simplified SlopeMap across realizationMode reruns inside one attempts_modes call (#2344):
+        // realizationMode is only read by realize_and_check, so the simplified map for a given (delta, flipScale) is identical
+        internal readonly struct MapCacheKey : IEquatable<MapCacheKey>
+        {
+            public readonly double Delta, FlipScale;
+            public MapCacheKey(double delta, double flipScale) { Delta = delta; FlipScale = flipScale; }
+            public bool Equals(MapCacheKey o) { return Delta == o.Delta && FlipScale == o.FlipScale; }
+            public override bool Equals(object obj) { return obj is MapCacheKey k && Equals(k); }
+            public override int GetHashCode() { unchecked { return Delta.GetHashCode() * 31 + FlipScale.GetHashCode(); } }
+        }
+
+        struct PieceBuildState
+        {
+            public Vector3d A, B, A1, B1;
+            public double Sb;
+            public Vector3d[] Support;
+        }
+
+        sealed class CachedBuild
+        {
+            public SlopeMap Map;
+            public ExactSlopeKernel Kernel;
+            public int Cap;
+            public long InsertSplits;
+            public double UsedRoadMargin;
+            public List<RampNominal> RampNominal;
+            public PieceBuildState[] PieceStates;
+        }
+
+        Dictionary<MapCacheKey, CachedBuild> modeMapCache;
+
         // the plain, strict and zip realizations (see realizationMode)
         Statuses attempts_modes(List<InPiece> pieces, List<List<Vector3d>> toePts, double H, bool fill)
         {
             Statuses st;
+            var cache = new Dictionary<MapCacheKey, CachedBuild>();
+            modeMapCache = cache;
             try {
                 realizationMode = 0;
                 for (; ; ) {
@@ -1291,7 +1325,11 @@ namespace gs
                     if (realizationMode == 0 && st == Statuses.SlopeViolation && sawTurnedOver) { realizationMode = 1; AttemptProblemAltitudes = new List<List<double>>(); ProblemTriangles = new List<int>(); continue; }
                     return st;
                 }
-            } finally { realizationMode = 0; }
+            } finally {
+                realizationMode = 0;
+                cache.Clear();
+                modeMapCache = null;
+            }
         }
 
         // (a triangle with Orient2d <= 0 counts: a collinear one as well as a clockwise one)
@@ -1481,7 +1519,6 @@ namespace gs
                 PhaseSeconds[name] = t + sw.Elapsed.TotalSeconds;
                 sw.Restart();
             };
-            var kernel = new ExactSlopeKernel();
 
             // extent and numerical resolution of the output
             double sMin = pieces.Min(p => p.S), sMax = pieces.Max(p => p.S);
@@ -1606,111 +1643,151 @@ namespace gs
             // ends at H - λ, never above H. The checks at construction (slope, support of a plane at its piece's ends,
             // undercut against Tolerance) compare plane and toe heights, so they do not depend on λ either.
 
-            // planes of the pieces: the strips first, then the cone tangents, which know the strips at their apex
-            double rFan = 1;
-            while (rFan < dMax) rFan *= 2;
-            while (rFan > 2 * dMax) rFan *= 0.5;
-            var stripsAt = new Dictionary<Vector3d, List<StripRef>>();
-            foreach (var pc in pieces) {
-                checkCancel();
-                if (pc.Kind != 0) continue;
-                // (a new build: no planes of an earlier attempt, whose kernel is gone)
-                pc.Strip.Clear(); pc.FanA.Clear(); pc.FanB.Clear(); pc.AngA.Clear(); pc.AngB.Clear();
-                pc.A1 = pc.A; pc.B1 = pc.B;
-                pc.Sb = pc.S * (1 - delta);
-                Statuses ps = make_strips(kernel, pc, stripsAt);
-                if (ps != Statuses.Success)
-                    return ps;
-            }
-            if (rampNominal != null) rampNominal.Clear();
-            if (pieces.Any(p => p.Kind != 0)) {
-                Statuses rs = build_ramps(kernel, pieces, delta, sMin, theta, nTheta, rFan, H, dMax, minFeatureMax);
-                if (rs != Statuses.Success)
-                    return rs;
-            }
-            foreach (var pc in pieces) {
-                if (pc.Kind != 0) continue;
-                make_fans(kernel, pc, theta, nTheta, rFan, stripsAt);
-                double r = (H - Math.Min(pc.A1.z, pc.B1.z)) / pc.Slb * 1.01 + 1e-9 * dMax;
-                var box = new AxisAlignedBox2d(pc.A.xy, pc.A.xy);
-                box.Contain(pc.B.xy);
-                box.Expand(r);
-                pc.Reach = box;
-            }
-
-            phase("planes");
-            // the domain, a planar map of convex faces
-            var box2 = toeBox;
-            box2.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
-            var map = new SlopeMap(kernel);
-            string why;
-            Index2i where;
-            if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where) == false) {
-                ToeProblems.Add(where);
-                return fail(Statuses.InvalidInput, why);
-            }
-            int cap = kernel.AddHorizontalPlane(H);
-            map.LabelDomain(cap);
-            map.Compacting = CompactDuringInsert;
-            map.PartSectors = PartSectors;
-            map.NoPrefilters = NoPrefilters;
-
-            phase("domain");
-            // insert the pieces, in a random order (the expected work of an incremental envelope; the result does not
-            // depend on the order: ties go to the lower plane id, and Simplify makes the canonical partition)
-            int[] order = InsertionOrder != null ? InsertionOrder(pieces.Count) : shuffled(pieces.Count, InsertionSeed);
-            foreach (int k in order) {
-                checkCancel();
-                if (pieces[k].Kind == 2) continue;
-                if (pieces[k].Kind == 1) {
-                    RampUnit u = pieces[k].Unit;
-                    map.InsertPolygonPiece(k, k + 1, u.RoadPlane, u.Walls, u.Apexes, u.Fans, u.Angles, u.Box, u.ZMin, u.Slb, u.Reach, theta, u.Apexes);
-                    if (CompactDuringInsert) map.Compact();
-                    if (AfterInsert != null) AfterInsert(map);
-                    continue;
+            ExactSlopeKernel kernel;
+            SlopeMap map;
+            int cap;
+            bool useCache = EnableModeMapCache && modeMapCache != null && RebuildForEachLowering == false
+                            && AfterInsert == null && AfterSimplify == null && ReinsertAfterSimplify == false;
+            var cacheKey = new MapCacheKey(delta, flipScale);
+            CachedBuild cached = null;
+            if (useCache && modeMapCache.TryGetValue(cacheKey, out cached)) {
+                kernel = cached.Kernel;
+                map = cached.Map;
+                cap = cached.Cap;
+                UsedRoadMargin = cached.UsedRoadMargin;
+                rampNominal = cached.RampNominal != null ? new List<RampNominal>(cached.RampNominal) : null;
+                for (int k = 0; k < pieces.Count; ++k) {
+                    PieceBuildState ps = cached.PieceStates[k];
+                    pieces[k].A = ps.A; pieces[k].B = ps.B; pieces[k].A1 = ps.A1; pieces[k].B1 = ps.B1;
+                    pieces[k].Sb = ps.Sb; pieces[k].Support = ps.Support;
                 }
-                map.InsertPiece(k, pieces[k].Strip, pieces[k].FanA, pieces[k].AngA, pieces[k].FanB, pieces[k].AngB,
-                    pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta);
-                if (CompactDuringInsert) map.Compact();
-                if (AfterInsert != null) AfterInsert(map);
-            }
+                InsertSplits = cached.InsertSplits;
+                RayCount = Math.Max(RayCount, map.RayCount);
+                UndercutCauses = new List<SlopeMap.UndercutCause>();
+                ModeMapCacheHits++;
+                sw.Restart();
+            } else {
+                kernel = new ExactSlopeKernel();
+                // planes of the pieces: the strips first, then the cone tangents, which know the strips at their apex
+                double rFan = 1;
+                while (rFan < dMax) rFan *= 2;
+                while (rFan > 2 * dMax) rFan *= 0.5;
+                var stripsAt = new Dictionary<Vector3d, List<StripRef>>();
+                foreach (var pc in pieces) {
+                    checkCancel();
+                    if (pc.Kind != 0) continue;
+                    // (a new build: no planes of an earlier attempt, whose kernel is gone)
+                    pc.Strip.Clear(); pc.FanA.Clear(); pc.FanB.Clear(); pc.AngA.Clear(); pc.AngB.Clear();
+                    pc.A1 = pc.A; pc.B1 = pc.B;
+                    pc.Sb = pc.S * (1 - delta);
+                    Statuses ps = make_strips(kernel, pc, stripsAt);
+                    if (ps != Statuses.Success)
+                        return ps;
+                }
+                if (rampNominal != null) rampNominal.Clear();
+                if (pieces.Any(p => p.Kind != 0)) {
+                    Statuses rs = build_ramps(kernel, pieces, delta, sMin, theta, nTheta, rFan, H, dMax, minFeatureMax);
+                    if (rs != Statuses.Success)
+                        return rs;
+                }
+                foreach (var pc in pieces) {
+                    if (pc.Kind != 0) continue;
+                    make_fans(kernel, pc, theta, nTheta, rFan, stripsAt);
+                    double r = (H - Math.Min(pc.A1.z, pc.B1.z)) / pc.Slb * 1.01 + 1e-9 * dMax;
+                    var box = new AxisAlignedBox2d(pc.A.xy, pc.A.xy);
+                    box.Contain(pc.B.xy);
+                    box.Expand(r);
+                    pc.Reach = box;
+                }
 
-            InsertSplits = map.SplitCalls;
-            phase("insert");
-            map.Simplify();
-            RayCount = Math.Max(RayCount, map.RayCount);
-            if (CheckCanonical && CanonicalProblem == "") CanonicalProblem = map.CanonicalProblem();
-            if (AfterSimplify != null) AfterSimplify(map);
-            if (ReinsertAfterSimplify) {
-                // (the upper-bound probe of SLOPE_ENVELOPE_CANONICAL.md section 4: every piece again into the final map, the least
-                // work an incremental construction can do; the labels do not change)
-                long s0 = map.SplitCalls;
-                var reSw = System.Diagnostics.Stopwatch.StartNew();
+                phase("planes");
+                // the domain, a planar map of convex faces
+                var box2 = toeBox;
+                box2.Expand(1.05 * dMax + 1e-6 * toeBox.MaxDim);
+                map = new SlopeMap(kernel);
+                string why;
+                Index2i where;
+                if (map.BuildDomain(toePts, Toes.Select(t => t.Closed).ToList(), Toes.Select(t => t.Side).ToList(), box2, out why, out where) == false) {
+                    ToeProblems.Add(where);
+                    return fail(Statuses.InvalidInput, why);
+                }
+                cap = kernel.AddHorizontalPlane(H);
+                map.LabelDomain(cap);
+                map.Compacting = CompactDuringInsert;
+                map.PartSectors = PartSectors;
+                map.NoPrefilters = NoPrefilters;
+
+                phase("domain");
+                // insert the pieces, in a random order (the expected work of an incremental envelope; the result does not
+                // depend on the order: ties go to the lower plane id, and Simplify makes the canonical partition)
+                int[] order = InsertionOrder != null ? InsertionOrder(pieces.Count) : shuffled(pieces.Count, InsertionSeed);
                 foreach (int k in order) {
-                    if (pieces[k].Kind != 0) continue;
+                    checkCancel();
+                    if (pieces[k].Kind == 2) continue;
+                    if (pieces[k].Kind == 1) {
+                        RampUnit u = pieces[k].Unit;
+                        map.InsertPolygonPiece(k, k + 1, u.RoadPlane, u.Walls, u.Apexes, u.Fans, u.Angles, u.Box, u.ZMin, u.Slb, u.Reach, theta, u.Apexes);
+                        if (CompactDuringInsert) map.Compact();
+                        if (AfterInsert != null) AfterInsert(map);
+                        continue;
+                    }
                     map.InsertPiece(k, pieces[k].Strip, pieces[k].FanA, pieces[k].AngA, pieces[k].FanB, pieces[k].AngB,
                         pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta);
+                    if (CompactDuringInsert) map.Compact();
+                    if (AfterInsert != null) AfterInsert(map);
                 }
-                ReinsertSeconds = reSw.Elapsed.TotalSeconds; ReinsertSplits = map.SplitCalls - s0;
-                map.Simplify();
-            }
-            phase("simplify");
 
-            // toe undercut: a face on a toe segment labelled by another piece, lower than the toe by more than Tolerance
-            List<SlopeMap.UndercutCause> causes;
-            var undercut = map.Undercuts(pieces.Select(p => new Vector3d[] { p.A1, p.B1 }).ToList(), Tolerance, out causes);
-            UndercutCauses = causes;
-            if (undercut.Count > 0) {
-                foreach (int k in undercut) ToeProblems.Add(new Index2i(pieces[k].Toe, pieces[k].Segment));
-                // (UnsupportedByMethod if any of them is caused through the design area)
-                undercutThroughDesign = causes.Any(uc => through_design_area(pieces, uc));
-                return fail(Statuses.ToeUndercut, FormattableString.Invariant($"{undercut.Count} toe segments are undercut by the cones of other parts of the toe"));
+                InsertSplits = map.SplitCalls;
+                phase("insert");
+                map.Simplify();
+                RayCount = Math.Max(RayCount, map.RayCount);
+                if (CheckCanonical && CanonicalProblem == "") CanonicalProblem = map.CanonicalProblem();
+                if (AfterSimplify != null) AfterSimplify(map);
+                if (ReinsertAfterSimplify) {
+                    // (the upper-bound probe of SLOPE_ENVELOPE_CANONICAL.md section 4: every piece again into the final map, the least
+                    // work an incremental construction can do; the labels do not change)
+                    long s0 = map.SplitCalls;
+                    var reSw = System.Diagnostics.Stopwatch.StartNew();
+                    foreach (int k in order) {
+                        if (pieces[k].Kind != 0) continue;
+                        map.InsertPiece(k, pieces[k].Strip, pieces[k].FanA, pieces[k].AngA, pieces[k].FanB, pieces[k].AngB,
+                            pieces[k].A1, pieces[k].B1, Math.Min(pieces[k].A1.z, pieces[k].B1.z), pieces[k].Slb, pieces[k].Reach, theta);
+                    }
+                    ReinsertSeconds = reSw.Elapsed.TotalSeconds; ReinsertSplits = map.SplitCalls - s0;
+                    map.Simplify();
+                }
+                phase("simplify");
+
+                // toe undercut: a face on a toe segment labelled by another piece, lower than the toe by more than Tolerance
+                List<SlopeMap.UndercutCause> causes;
+                var undercut = map.Undercuts(pieces.Select(p => new Vector3d[] { p.A1, p.B1 }).ToList(), Tolerance, out causes);
+                UndercutCauses = causes;
+                if (undercut.Count > 0) {
+                    foreach (int k in undercut) ToeProblems.Add(new Index2i(pieces[k].Toe, pieces[k].Segment));
+                    // (UnsupportedByMethod if any of them is caused through the design area)
+                    undercutThroughDesign = causes.Any(uc => through_design_area(pieces, uc));
+                    return fail(Statuses.ToeUndercut, FormattableString.Invariant($"{undercut.Count} toe segments are undercut by the cones of other parts of the toe"));
+                }
+
+                if (useCache) {
+                    var states = new PieceBuildState[pieces.Count];
+                    for (int k = 0; k < pieces.Count; ++k)
+                        states[k] = new PieceBuildState() {
+                            A = pieces[k].A, B = pieces[k].B, A1 = pieces[k].A1, B1 = pieces[k].B1,
+                            Sb = pieces[k].Sb, Support = pieces[k].Support
+                        };
+                    modeMapCache[cacheKey] = new CachedBuild() {
+                        Map = map, Kernel = kernel, Cap = cap, InsertSplits = InsertSplits, UsedRoadMargin = UsedRoadMargin,
+                        RampNominal = rampNominal != null ? new List<RampNominal>(rampNominal) : null,
+                        PieceStates = states
+                    };
+                }
+                // (the kernel's work of the build itself; each realization counts its own below)
+                PredicateCalls += kernel.PredicateCalls; ExactFallbacks += kernel.ExactPredicates; ExactConstructions += kernel.ExactConstructions;
             }
 
             // realization and the exact check, raising λ by measurement without a new build
             Attempts++;
-            // (the kernel's work of the build itself; each realization counts its own below)
-            PredicateCalls += kernel.PredicateCalls; ExactFallbacks += kernel.ExactPredicates; ExactConstructions += kernel.ExactConstructions;
             var collapsesMade = new CollapseRecord() { RegionNeedles = regionNeedles };
             for (int realization = 0; ; ++realization) {
                 br = new BuildResult() { Lambda = lambda, LambdaBound = lambdaBound };
@@ -1751,6 +1828,10 @@ namespace gs
 
         /// <summary> tests: build the map again for every new toe lowering instead of realizing it again </summary>
         internal bool RebuildForEachLowering;
+        /// <summary> tests: reuse the simplified SlopeMap across realizationMode reruns inside one attempts_modes call (default true; #2344) </summary>
+        internal bool EnableModeMapCache = true;
+        /// <summary> tests: number of simplified SlopeMap cache hits across realizationMode reruns in the last Compute </summary>
+        internal int ModeMapCacheHits;
         /// <summary> tests: the order in which the pieces are inserted (a permutation of 0 .. n-1), instead of the seeded shuffle </summary>
         internal Func<int, int[]> InsertionOrder;
         internal ulong InsertionSeed = 0x5EED5EEDUL;
