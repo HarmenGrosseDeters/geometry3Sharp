@@ -77,6 +77,12 @@ namespace g3
 
         List<int> order;
 
+        // Terminating node frozen by ComputeToNode whose neighbours have not yet been relaxed.
+        // Relaxing lazily at the start of the next Compute* keeps ComputeToNode's callback log
+        // identical to upstream while allowing resumption (R66).
+        GraphNode pending_relax_sparse;
+        int pending_relax_dense = -1;
+
         /// <summary>
         /// Constructor configures the graph as well. Graph is not specified
         /// explicitly, is provided via functions, for maximum flexibility.
@@ -173,24 +179,48 @@ namespace g3
 
             Seeds = new List<int>();
             max_value = float.MinValue;
+            pending_relax_sparse = null;
+            pending_relax_dense = -1;
         }
 
 
         /// <summary>
         /// Add seed point as id/distance pair.
-        /// Throws <see cref="ArgumentException"/> if <paramref name="id"/> is already queued or frozen.
+        /// If <paramref name="id"/> is already queued as a seed, keeps the smaller distance without adding a duplicate
+        /// seed entry. Throws <see cref="ArgumentException"/> if <paramref name="id"/> is already frozen or queued
+        /// as a neighbour.
         /// </summary>
         public void AddSeed(int id, float seed_dist)
         {
             if (SparseNodes != null) {
                 GraphNode g = SparseNodes[id];
-                if (g != null && (g.frozen || (SparseQueue.Count > 0 && SparseQueue.Contains(g))))
-                    throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already queued or frozen", nameof(id));
+                if (g != null) {
+                    if (g.frozen)
+                        throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already frozen", nameof(id));
+                    if (SparseQueue.Count > 0 && SparseQueue.Contains(g)) {
+                        if (g.parent != null)
+                            throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already queued as a neighbour", nameof(id));
+                        if (seed_dist < g.priority)
+                            SparseQueue.Update(g, seed_dist);
+                        return;
+                    }
+                }
                 g = get_node(id);
                 SparseQueue.Enqueue(g, seed_dist);
             } else {
-                if (DenseNodes[id].frozen || DenseQueue.Contains(id))
-                    throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already queued or frozen", nameof(id));
+                GraphNodeStruct g = DenseNodes[id];
+                if (g.frozen)
+                    throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already frozen", nameof(id));
+                if (DenseQueue.Contains(id)) {
+                    if (g.parent != -1)
+                        throw new ArgumentException("DijkstraGraphDistance.AddSeed: node is already queued as a neighbour", nameof(id));
+                    if (seed_dist < g.distance) {
+                        g.distance = seed_dist;
+                        DenseNodes[id] = g;
+                        DenseQueue.Update(id, seed_dist);
+                    }
+                    return;
+                }
                 enqueue_node_dense(id, seed_dist, -1);
             }
             Seeds.Add(id);
@@ -201,6 +231,20 @@ namespace g3
         }
 
 
+        void flush_pending_relax()
+        {
+            if (pending_relax_sparse != null) {
+                GraphNode g = pending_relax_sparse;
+                pending_relax_sparse = null;
+                update_neighbours_sparse(g);
+            } else if (pending_relax_dense != -1) {
+                int id = pending_relax_dense;
+                pending_relax_dense = -1;
+                update_neighbours_dense(id);
+            }
+        }
+
+
         /// <summary>
         /// Compute distances from seeds to all other ids.
         /// </summary>
@@ -208,6 +252,8 @@ namespace g3
         {
             if (TrackOrder == true)
                 order = new List<int>();
+
+            flush_pending_relax();
 
             if (SparseNodes != null)
                 Compute_Sparse();
@@ -250,6 +296,8 @@ namespace g3
         {
             if (TrackOrder == true)
                 order = new List<int>();
+
+            flush_pending_relax();
 
             if (SparseNodes != null)
                 ComputeToMaxDistance_Sparse(fMaxDistance);
@@ -303,6 +351,8 @@ namespace g3
             if (TrackOrder == true)
                 order = new List<int>();
 
+            flush_pending_relax();
+
             if (SparseNodes != null)
                 ComputeToNode_Sparse(node_id, fMaxDistance);
             else
@@ -321,9 +371,11 @@ namespace g3
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
-                update_neighbours_sparse(g);
-                if (g.id == node_id)
+                if (g.id == node_id) {
+                    pending_relax_sparse = g;
                     return;
+                }
+                update_neighbours_sparse(g);
             }
         }
         protected void ComputeToNode_Dense(int node_id, float fMaxDistance)
@@ -340,9 +392,11 @@ namespace g3
                     order.Add(g.id);
                 g.distance = idx_priority;
                 DenseNodes[idx] = g;
-                update_neighbours_dense(g.id);
-                if (g.id == node_id)
+                if (g.id == node_id) {
+                    pending_relax_dense = g.id;
                     return;
+                }
+                update_neighbours_dense(g.id);
             }
         }
 
@@ -361,6 +415,8 @@ namespace g3
             if (TrackOrder == true)
                 order = new List<int>();
 
+            flush_pending_relax();
+
             if (SparseNodes != null)
                 return ComputeToNode_Sparse(terminatingNodeF, fMaxDistance);
             else
@@ -377,10 +433,11 @@ namespace g3
                 g.frozen = true;
                 if (TrackOrder)
                     order.Add(g.id);
-                bool done = terminatingNodeF(g.id);
-                update_neighbours_sparse(g);
-                if (done)
+                if (terminatingNodeF(g.id)) {
+                    pending_relax_sparse = g;
                     return g.id;
+                }
+                update_neighbours_sparse(g);
             }
             return -1;
         }
@@ -398,10 +455,11 @@ namespace g3
                     order.Add(g.id);
                 g.distance = idx_priority;
                 DenseNodes[idx] = g;
-                bool done = terminatingNodeF(g.id);
-                update_neighbours_dense(g.id);
-                if (done)
+                if (terminatingNodeF(g.id)) {
+                    pending_relax_dense = g.id;
                     return g.id;
+                }
+                update_neighbours_dense(g.id);
             }
             return -1;
         }
