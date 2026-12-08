@@ -829,3 +829,35 @@ Protocol: 5 alternating rounds (`master/branch`, `branch/master`, 2 warm-ups on 
 | `SiftPass` | 10,690 -> ~5,530 ms (**1.93x**) | 6,776 -> ~3,450 ms (**1.96x**) | 5,818 -> ~3,050 ms (**1.91x**) | Direct star-walk cavity (zero `HashSet`/`Dictionary`), fused `FreeSteiner(v/w)`, verbatim `sa` pigeonhole with `ScaleBFast`, fused fan bounds, deferred `divsd`. Residual ~3.45 s (2T): ~1.52M cavities × (ODT + 5 × `EvalSiftFan` + 190k pushes) |
 | `OdtSmooth` | 2,140 -> 1,648 ms (**1.30x**) | 2,271 -> 1,698 ms (**1.34x**) | 1,158 -> 707 ms (**1.64x**) | `ScaleBFast` + inlined `Exponent`/`ScaleOf`; `FlushChanges` stamp dedup cuts ~450 ms on `--coarsen-local`. Residual 2T gap: adjacent vertices `v, v+1` invalidate ~35% of moves even in a `SpecBlock = 16` probe (shipped `SpecBlock` stays `256`) |
 | **Coarsen total** | **13,873 -> ~8,285 ms (1.67x)** | **9,626 -> ~5,670 ms (1.70x)** | **7,417 -> ~4,200 ms (1.77x)** | All configurations 5.1-9.5 s end-to-end (well below the 20 s rule; 100% bit-identical on every input) |
+
+## M1/M2 serial `Build` cache-locality & hot-loop levers (2026-12-08, #2220 Lever B)
+
+```sh
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --sizes 1000000 --kinds uniform,utm,grid,clustered --repeats 5
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --sizes 400000 --kinds coastline,parcels --repeats 5
+```
+
+Paired before (`origin/master` `129dec11`) vs after on the same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`), 5 alternating rounds (`master/branch`, `branch/master`) with warm-up per process. All M1/M2/M3 golden rows (187 rows, 0 diffs) and 1M/400k output hashes are 100% bit-identical, and `serial == parallel` bit-for-bit.
+
+**Per-item paired breakdown on M1 `uniform` 1M (default `MaxThreads = 0`, median of 5 alternating rounds vs `origin/master` `129dec11`):**
+
+| Item | Upper bound | before ms (range) | after ms (range) | before -> after MiB (B/tri) | Status & finding |
+|---|---|---:|---:|---:|---|
+| 1. Single stamp array (drop `reject[]`, `stamp += 2`, `~i` small-tie marks) | -7.63 MiB (-4.0 B/tri); ~1-2% time | 1,195 (1,193-1,224) | 1,212 (1,207-1,227) | 192.8 -> 185.2 (101.1 -> 97.1) | **Kept** (-7.6 MiB exact; cavity boundary already L3-warm) |
+| 2. + Interleaved `Vector2d[] Pts` (replacing separate `double[] X, Y`) | 1 cache-line fetch per vertex instead of 2 | 1,195 (1,187-1,212) | 1,180 (1,162-1,187) | 192.8 -> 185.2 (97.1) | **Kept** (-32 ms vs Item 1; 5/5 rounds faster than master) |
+| 3. + Lazy `startAt` + L1 `O(nb^2)` small-cavity scan (`<= 24`) | -3.81 MiB (-2.0 B/tri) | 1,213 (1,197-1,236) | 1,248 (1,214-1,269) | 192.8 -> 181.3 (95.1) | **Reverted** (+36 ms regression; L3-warm `startAt` beats `O(nb^2)` branches) |
+| 4. + `Locate` & `Cavity` inner-loop tightening (unsigned `/ 3u`, hoisted loads & capacity checks, 1-branch ghost check) | ~30-60 ms over ~10M walk + ~12M cavity steps | 1,193 (1,190-1,207) | 1,161 (1,145-1,170) | 192.8 -> 185.2 (97.1) | **Kept** (5/5 rounds faster; `grid` 2,144 -> 2,090 ms) |
+
+**Final paired summary (Items 1 + 2 + 4 vs `origin/master` `129dec11`, 5 alternating rounds):**
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB (B/tri) | after MiB (B/tri) | mem delta | output |
+|---|---:|---:|---:|---:|---:|---:|---|
+| M1 `uniform` 1,000,000 | 1,192 (1,171-1,224) | 1,165 (1,146-1,173) | 1.02x | 192.8 (101.1) | 185.2 (97.1) | -7.6 MiB | bit-identical (`E641ADC628EC1EA1`) |
+| M1 `utm` 1,000,000 | 1,148 (1,129-1,163) | 1,139 (1,127-1,146) | 1.01x | 192.8 (101.1) | 185.2 (97.1) | -7.6 MiB | bit-identical (`81D162702ABA97F8`) |
+| M1 `grid` 1,000,000 | 2,107 (2,088-2,134) | 2,090 (2,062-2,132) | 1.01x | 223.3 (117.3) | 215.7 (113.3) | -7.6 MiB | bit-identical (`698AADB688CFEEAE`) |
+| M1 `clustered` 1,000,000 | 1,201 (1,186-1,219) | 1,197 (1,181-1,290) | 1.00x | 192.8 (101.1) | 185.2 (97.1) | -7.6 MiB | bit-identical (`63901299E91FE409`) |
+| M2 `coastline` 400,000 | 1,683 (1,658-1,699) | 1,594 (1,592-1,633) | 1.06x | 138.3 | 135.3 | -3.0 MiB | exact counts (5/5 faster) |
+| M2 `parcels` 400,000 | 1,961 (1,933-1,990) | 1,959 (1,926-1,983) | 1.00x | 253.8 | 250.8 | -3.0 MiB | exact counts |
+
+**Rejected AoS `V`/`H` probe (uncommitted 5-round paired `Build`-only measurement on 1M points):** SoA `V[]`/`H[]`/`mark[]` ran in `737.1 (723-763) ms` (`uniform`) and `1,324.4 (1,300-1,428) ms` (`grid`). Packing `V+H` into a 24-byte struct regressed to `762.2 ms` (`0.97x`) and `1,377.7 ms` (`0.96x`) due to 64-byte cache-line straddling and a 3-way twin-edge store branch. A 32-byte aligned `V+H+Mark+Pad` struct ran in `709.9 ms` (`1.04x`, -27 ms / ~2.3% end-to-end) and `1,304.0 ms` (`1.02x`), which gives back the entire +8 MB Item 1 memory win and would touch every `V`/`H` site in `QualityMesh2` and `ConstrainedDelaunayMesh2`. Keeping SoA `V`/`H` is clearly better.
+

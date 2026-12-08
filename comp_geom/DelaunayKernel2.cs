@@ -108,9 +108,6 @@ namespace g3
 
         int Orient(int a, int b, int c) => ExactPredicates.Orient2d(Pts[a], Pts[b], Pts[c]);
 
-        static int Orient(double ax, double ay, double bx, double by, double px, double py)
-            => ExactPredicates.Orient2d(new Vector2d(ax, ay), new Vector2d(bx, by), new Vector2d(px, py));
-
         // ---------------------------------------------------------------- insertion order
 
         const int RadixThreshold = 128;
@@ -949,6 +946,7 @@ namespace g3
         internal int SmallTieCap = DefaultSmallTieCap;
         internal bool LastCanonicalizeUsedSmallTiePath;
         internal bool HasMarkAboveStampForTests() { for (int t = 0; t < TriangleSlots; ++t) if (mark[t] < 0 || mark[t] > stamp) return true; return false; }
+        internal int StampForTests { get => stamp; set => stamp = value; }
 
         /// <summary>
         /// Makes the result independent of the insertion order (decision D18): every Delaunay cell with more than three
