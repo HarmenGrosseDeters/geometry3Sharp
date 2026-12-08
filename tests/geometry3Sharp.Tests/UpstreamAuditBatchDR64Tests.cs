@@ -475,6 +475,26 @@ namespace geometry3Sharp.Tests
             Assert.Empty(mgr.Components);
         }
 
+        [Theory]
+        [InlineData(2)]
+        [InlineData(1)]
+        [InlineData(0)]
+        public void MeshDecomposition_BuildLinear_EmptyMeshWithNonNegativeSmallSize_ReturnsCleanly(int maxSize)
+        {
+            var mgr = new RecordingComponentManager();
+            new MeshDecomposition(new DMesh3(), mgr) { MaxComponentSize = maxSize }.BuildLinear();
+            Assert.Empty(mgr.Components);
+        }
+
+        [Fact]
+        public void MeshDecomposition_BuildLinear_EmptyMeshWithNegativeSize_ThrowsArgumentException()
+        {
+            var mgr = new RecordingComponentManager();
+            var decomp = new MeshDecomposition(new DMesh3(), mgr) { MaxComponentSize = -1 };
+            ArgumentException ex = Assert.Throws<ArgumentException>(() => decomp.BuildLinear());
+            Assert.Equal(typeof(MeshDecomposition), ex.TargetSite?.DeclaringType);
+        }
+
         [Fact]
         public void MeshDecomposition_BuildLinear_MaxComponentSize3_ReuseAndDeterminism_Succeeds()
         {
@@ -565,6 +585,20 @@ namespace geometry3Sharp.Tests
         {
             int[] buf = new int[8];
 
+            // Subnormal r * r band (r = 1e-161, r*r ~ 1e-322 != 0 but subnormal): 0.99*r must hit, 1.01*r must miss.
+            var subPts = new DMesh3();
+            subPts.AppendVertex(Vector3d.Zero);
+            subPts.AppendVertex(Vector3d.Zero);
+            var hSub = new PointSetHashtable(subPts);
+            hSub.Build();
+
+            double rSub = 1e-161;
+            Assert.True(hSub.FindInBall(new Vector3d(0.99 * rSub, 0, 0), rSub, buf, out int n));
+            Assert.Equal(2, n);
+            Assert.Equal(new[] { 0, 1 }, buf.Take(n).OrderBy(x => x).ToArray());
+            Assert.True(hSub.FindInBall(new Vector3d(1.01 * rSub, 0, 0), rSub, buf, out n));
+            Assert.Equal(0, n);
+
             // Underflow of r * r to 0: r = 1e-200 must still find coincident point and reject outside point.
             var tinyPts = new DMesh3();
             var pTiny = new Vector3d(1e-200, 0, 0);
@@ -573,7 +607,7 @@ namespace geometry3Sharp.Tests
             var hTiny = new PointSetHashtable(tinyPts);
             hTiny.Build();
 
-            Assert.True(hTiny.FindInBall(pTiny, 1e-200, buf, out int n));
+            Assert.True(hTiny.FindInBall(pTiny, 1e-200, buf, out n));
             Assert.Equal(2, n);
             Assert.Equal(new[] { 0, 1 }, buf.Take(n).OrderBy(x => x).ToArray());
             Assert.True(hTiny.FindInBall(new Vector3d(1.5e-200, 0, 0), 1e-200, buf, out n));

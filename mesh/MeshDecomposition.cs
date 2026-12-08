@@ -58,7 +58,7 @@ namespace g3
 
         public void BuildLinear()
         {
-            if (MaxComponentSize < 3)
+            if (MaxComponentSize < 0 || (MaxComponentSize < 3 && mesh.TriangleCount > 0))
                 throw new ArgumentException("MeshDecomposition.BuildLinear: MaxComponentSize must be at least 3");
 
             int NV = mesh.MaxVertexID;

@@ -62,13 +62,14 @@ namespace gs
 			if (single_cell) {
 				if (!(r > 0))
 					return true;
+				const double MinNormal = 2.2250738585072014e-308; // 2^-1022 (netstandard2.0 / net48 compatible)
 				double singleR2 = r * r;
 				PointList cell = Grid.Get(Vector3i.Zero, false);
 				if (cell != null) {
 					foreach (int vid in cell) {
 						Vector3d v = Points.GetVertex(vid);
 						bool inside;
-						if (singleR2 == 0) {
+						if (singleR2 < MinNormal) {
 							double dx = (pt.x - v.x) / r;
 							double dy = (pt.y - v.y) / r;
 							double dz = (pt.z - v.z) / r;
