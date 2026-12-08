@@ -8,11 +8,12 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// Opt-in rescue-only transactional compound passes (MeshTetrahedralization.RescueCompoundPasses, default 0 = off;
-    /// Klingner and Shewchuk 2007, sec. 4.2-4.3; issue #2362, TET_MESHING.md section 17.21).
-    /// Covers: off-value bit-identity (including negative when bad tets remain), zero work when standard rescue already
-    /// reaches the target, exact full rollback when no compound step improves (including hidden-state check via second Run),
-    /// procedural reproducers for both regimes (interior needle with 2-vertex saddle v2 and all-boundary v4 needle),
+    /// Rescue-only transactional compound passes (MeshTetrahedralization.RescueCompoundPasses, default 4, guarded by
+    /// RescueCompoundMaxBadTets, default 4; Klingner and Shewchuk 2007, sec. 4.2-4.3; issue #2362, TET_MESHING.md section 17.21).
+    /// Covers: default/off-value bit-identity (including negative when bad tets remain), zero work when standard rescue already
+    /// reaches the target, exact guard boundary (4 vs 5 bad tets, plus opt-in 0/-1 above 4 and public MeshTetrahedralization
+    /// tests on both sides of the guard), exact full rollback when no compound step improves (including hidden-state check via
+    /// second Run), procedural reproducers for both regimes (interior needle with 2-vertex saddle v2 and all-boundary v4 needle),
     /// contraction-seed path, Similarity.All() invariance with 2^k bit-identity, reuse, determinism across MaxThreads,
     /// deterministic mid-trial CancelF rollback + post-cancel reuse, MaxVisits bounds, 3-size non-super-linear work growth
     /// (Class 14), and MaxDihedralGuard + MaxDihedralStaged preservation.
@@ -54,6 +55,46 @@ namespace geometry3Sharp.Tests
                 tets.Add(new Index4i(m0, r1, r0, w));
             }
             return OrientedMesh(v, tets);
+        }
+
+        // Dyadic k-gon (k = 4 or 5) hourglass double-frustum with k central interior v2 needle tets (u, w, m_i, m_{i+1}).
+        // Exact binary coordinates avoid libm trig differences across platforms.
+        static TetMesh3 HourglassV2NeedleN(int k, double hx = 0.90, double s = 1.40, double dx = 0.07)
+        {
+            (double y, double z)[] ring = k == 4
+                ? new[] { (-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0) }
+                : new[] { (1.375, 0.0), (0.375, 1.375), (-1.125, 0.875), (-1.125, -0.875), (0.375, -1.375) };
+            Assert.Equal(k, ring.Length);
+            var v = new List<Vector3d>(3 * k + 2);
+            for (int i = 0; i < k; ++i) v.Add(new Vector3d(-hx, s * ring[i].y, s * ring[i].z));
+            for (int i = 0; i < k; ++i) v.Add(new Vector3d(hx, s * ring[i].y, s * ring[i].z));
+            for (int i = 0; i < k; ++i) v.Add(new Vector3d(0, ring[i].y, ring[i].z));
+            int u = 3 * k, w = 3 * k + 1;
+            v.Add(new Vector3d(-dx, 0, 0));
+            v.Add(new Vector3d(dx, 0, 0));
+            var tets = new List<Index4i>(7 * k - 4);
+            for (int i = 1; i < k - 1; ++i) {
+                tets.Add(new Index4i(0, i, i + 1, u));
+                tets.Add(new Index4i(k, k + i + 1, k + i, w));
+            }
+            for (int i = 0; i < k; ++i) {
+                int j = (i + 1) % k;
+                int l0 = i, l1 = j, r0 = k + i, r1 = k + j, m0 = 2 * k + i, m1 = 2 * k + j;
+                tets.Add(new Index4i(u, w, m0, m1));
+                tets.Add(new Index4i(l0, l1, m1, u));
+                tets.Add(new Index4i(l0, m1, m0, u));
+                tets.Add(new Index4i(m0, m1, r1, w));
+                tets.Add(new Index4i(m0, r1, r0, w));
+            }
+            return OrientedMesh(v, tets);
+        }
+
+        static int CountBadTets(TetMesh3 m, double floorDeg)
+        {
+            int n = 0;
+            foreach (Index4i t in m.Tets)
+                if (TetMeshImprover.Quality(m.Vertices[t.a], m.Vertices[t.b], m.Vertices[t.c], m.Vertices[t.d]) < floorDeg) n++;
+            return n;
         }
 
         // 8-vertex, 6-tet box [0, 3.5] x [0, 0.6] x [0, 0.32] with zero interior vertices (every tet is all-boundary v4)
@@ -209,29 +250,176 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData("sphere")]
         [InlineData("box")]
-        public void OffDefault_AndAlreadyPassingMeshes_AreBitIdenticalWithZeroCompoundWork(string shape)
+        public void DefaultAndOffValues_OnAlreadyPassingMeshes_AreBitIdenticalWithZeroCompoundWork(string shape)
         {
             DMesh3 input = TetMeshingStage2Tests.Input(shape);
             var def = new MeshTetrahedralization(input);
-            Assert.Equal(0, def.RescueCompoundPasses);
+            Assert.Equal(4, def.RescueCompoundPasses);
+            Assert.Equal(4, def.RescueCompoundMaxBadTets);
             Assert.True(def.Compute());
 
             var zero = new MeshTetrahedralization(input) { RescueCompoundPasses = 0 };
             var neg = new MeshTetrahedralization(input) { RescueCompoundPasses = -3 };
-            var on = new MeshTetrahedralization(input) { RescueCompoundPasses = 4 };
+            var uncapped = new MeshTetrahedralization(input) { RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 0 };
             Assert.True(zero.Compute());
             Assert.True(neg.Compute());
-            Assert.True(on.Compute());
+            Assert.True(uncapped.Compute());
 
-            AssertValidClosedFinite(on.Result);
+            AssertValidClosedFinite(def.Result);
             Assert.True(TetMeshQuality.Measure(def.Result).MinDihedral.Worst >= 10);
             AssertBitIdentical(def.Result, zero.Result);
             AssertBitIdentical(def.Result, neg.Result);
-            AssertBitIdentical(def.Result, on.Result);
+            AssertBitIdentical(def.Result, uncapped.Result);
             Assert.Equal(def.Counts, zero.Counts);
             Assert.Equal(def.Counts, neg.Counts);
-            Assert.Equal(def.Counts, on.Counts);
-            Assert.False(on.Counts.ContainsKey("improve_rescue_compound_passes"));
+            Assert.Equal(def.Counts, uncapped.Counts);
+            Assert.False(def.Counts.ContainsKey("improve_rescue_compound_passes"));
+            Assert.False(uncapped.Counts.ContainsKey("improve_rescue_compound_passes"));
+        }
+
+        [Fact]
+        public void GuardThreshold_ExactBoundaryFourVsFive_RunsAtFourAndSkipsAtFive()
+        {
+            // At the guard (bad == 4, cap == 4): tall-cap HourglassV2NeedleN(4, hx: 0.9) has exactly 4 bad central needle
+            // tets (< 10 deg); cap == 4 runs compound rescue and resolves them past 10 deg, while cap == 3 skips bit-for-bit.
+            TetMesh3 m4 = HourglassV2NeedleN(4, 0.90, 1.40, 0.07);
+            AssertValidClosedFinite(m4);
+            Assert.Equal(4, CountBadTets(m4, 10.0));
+            var off4 = new TetMeshImprover(m4) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0, Insertion = true, Contraction = true,
+                RescueCompoundPasses = 0
+            };
+            off4.Run();
+            Assert.Equal(4, CountBadTets(off4.Result(), 10.0));
+
+            var atCap4 = new TetMeshImprover(m4) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0, Insertion = true, Contraction = true,
+                RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 4
+            };
+            atCap4.Run();
+            AssertValidClosedFinite(atCap4.Result());
+            Assert.True(atCap4.Counts["rescue_compound_accepted"] > 0);
+            Assert.True(TetMeshQuality.Measure(atCap4.Result()).MinDihedral.Worst >= 10.0);
+
+            var belowCap3 = new TetMeshImprover(m4) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0, Insertion = true, Contraction = true,
+                RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 3
+            };
+            belowCap3.Run();
+            Assert.False(belowCap3.Counts.ContainsKey("rescue_compound_passes"));
+            AssertBitIdentical(off4.Result(), belowCap3.Result());
+            Assert.Equal(off4.FullRollbackStateForTest(), belowCap3.FullRollbackStateForTest());
+            Assert.Equal(off4.Counts, belowCap3.Counts);
+
+            // Just above the guard (bad == 5, cap == 4): tall-cap HourglassV2NeedleN(5, hx: 0.9) has exactly 5 bad central
+            // needle tets (< 10 deg); cap == 4 skips compound rescue bit-for-bit, while opt-in cap == 0, -1, and 5 all run it.
+            TetMesh3 m5 = HourglassV2NeedleN(5, 0.90, 1.40, 0.07);
+            AssertValidClosedFinite(m5);
+            Assert.Equal(5, CountBadTets(m5, 10.0));
+            var off5 = new TetMeshImprover(m5) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0, Insertion = true, Contraction = true,
+                RescueCompoundPasses = 0
+            };
+            off5.Run();
+            Assert.Equal(5, CountBadTets(off5.Result(), 10.0));
+
+            var guarded5 = new TetMeshImprover(m5) {
+                TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0, Insertion = true, Contraction = true,
+                RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 4
+            };
+            guarded5.Run();
+            Assert.False(guarded5.Counts.ContainsKey("rescue_compound_passes"));
+            AssertBitIdentical(off5.Result(), guarded5.Result());
+            Assert.Equal(off5.FullRollbackStateForTest(), guarded5.FullRollbackStateForTest());
+            Assert.Equal(off5.Counts, guarded5.Counts);
+
+            foreach (int optInCap in new[] { 0, -1, 5 }) {
+                var optIn5 = new TetMeshImprover(m5) {
+                    TargetDegrees = 10, MaxPasses = 0, RescuePasses = 0, Insertion = true, Contraction = true,
+                    RescueCompoundPasses = 4, RescueCompoundMaxBadTets = optInCap
+                };
+                optIn5.Run();
+                AssertValidClosedFinite(optIn5.Result());
+                Assert.True(optIn5.Counts["rescue_compound_accepted"] > 0, "cap=" + optInCap);
+                Assert.True(TetMeshQuality.Measure(optIn5.Result()).MinDihedral.Worst >= 10.0, "cap=" + optInCap);
+            }
+        }
+
+        [Fact]
+        public void MeshTetrahedralization_DefaultGuard_RunsAtMostFourBadTets_SkipsAboveFour_AndOptInRunsAboveFour()
+        {
+            DMesh3 input = TetMeshingStage2Tests.Torus(24, 10, 1.0, 0.18);
+
+            // Side 1 (<= 4 bad tets after standard rescue): default RescueCompoundPasses = 4 and RescueCompoundMaxBadTets = 4
+            // run compound rescue and resolve the stalled tet past 22 deg.
+            var lowOff = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
+                ImprovePasses = 5, RescuePasses = 5, RescueCompoundPasses = 0
+            };
+            Assert.True(lowOff.Compute());
+            int lowBad = CountBadTets(lowOff.Result, 22.0);
+            Assert.InRange(lowBad, 1, 4);
+
+            var lowDef = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
+                ImprovePasses = 5, RescuePasses = 5
+            };
+            Assert.Equal(4, lowDef.RescueCompoundPasses);
+            Assert.Equal(4, lowDef.RescueCompoundMaxBadTets);
+            Assert.True(lowDef.Compute());
+            AssertValidClosedFinite(lowDef.Result);
+            Assert.True(lowDef.Counts["improve_rescue_compound_accepted"] > 0);
+            Assert.True(TetMeshQuality.Measure(lowDef.Result).MinDihedral.Worst >= 22.0);
+
+            // Side 2 (> 4 bad tets after standard rescue): with ImprovePasses = 0, RescuePasses = 0, many tets stay below
+            // 22 deg; default RescueCompoundMaxBadTets = 4 skips compound rescue bit-for-bit (zero compound work), while
+            // opt-in RescueCompoundMaxBadTets = 0 / -1 runs compound rescue.
+            var highOff = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
+                ImprovePasses = 0, RescuePasses = 0, RescueCompoundPasses = 0
+            };
+            Assert.True(highOff.Compute());
+            int highBad = CountBadTets(highOff.Result, 22.0);
+            Assert.True(highBad > 4, "expected > 4 bad tets, got " + highBad);
+
+            var highDef = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
+                ImprovePasses = 0, RescuePasses = 0
+            };
+            Assert.True(highDef.Compute());
+            AssertValidClosedFinite(highDef.Result);
+            Assert.False(highDef.Counts.ContainsKey("improve_rescue_compound_passes"));
+            AssertBitIdentical(highOff.Result, highDef.Result);
+            Assert.Equal(highOff.Counts, highDef.Counts);
+
+            var highOptIn0 = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
+                ImprovePasses = 0, RescuePasses = 0, RescueCompoundPasses = 1, RescueCompoundMaxBadTets = 0
+            };
+            Assert.True(highOptIn0.Compute());
+            AssertValidClosedFinite(highOptIn0.Result);
+            Assert.True(highOptIn0.Counts["improve_rescue_compound_passes"] > 0);
+            Assert.True(highOptIn0.Counts["improve_rescue_compound_attempts"] > 0);
+
+            var highOptInNeg = new MeshTetrahedralization(input) {
+                RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
+                ImprovePasses = 0, RescuePasses = 0, RescueCompoundPasses = 1, RescueCompoundMaxBadTets = -1
+            };
+            Assert.True(highOptInNeg.Compute());
+            AssertBitIdentical(highOptIn0.Result, highOptInNeg.Result);
+            Assert.Equal(highOptIn0.Counts, highOptInNeg.Counts);
+
+            // Reuse on the same instance toggling RescueCompoundMaxBadTets (4 -> 0 -> 4) matches fresh runs bit-for-bit.
+            highDef.RescueCompoundPasses = 1;
+            highDef.RescueCompoundMaxBadTets = 0;
+            Assert.True(highDef.Compute());
+            AssertBitIdentical(highOptIn0.Result, highDef.Result);
+            Assert.Equal(highOptIn0.Counts, highDef.Counts);
+
+            highDef.RescueCompoundMaxBadTets = 4;
+            Assert.True(highDef.Compute());
+            AssertBitIdentical(highOff.Result, highDef.Result);
+            Assert.Equal(highOff.Counts, highDef.Counts);
         }
 
         [Fact]
