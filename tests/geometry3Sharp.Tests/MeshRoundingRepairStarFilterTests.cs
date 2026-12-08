@@ -26,6 +26,9 @@ namespace geometry3Sharp.Tests
         {
             MeshRoundingRepair.NoStarFilterOnThisThread = filter == false;
             MeshRoundingRepair.CheckOnThisThread = check;
+            // (the star filter alone: the hub batch of O3b step 1 takes most star triangles without asking it, so the pairs it
+            // takes, Skipped, would not count them; MeshRoundingRepairHubBatchTests show the batch gives the same run)
+            MeshRoundingRepair.NoHubBatchOnThisThread = true;
             try {
                 var op = new ExactMeshBoolean(a, b, operation) { RoundingMaxPairTests = maxPairTests };
                 Assert.True(op.Compute(), op.Error);
@@ -42,6 +45,7 @@ namespace geometry3Sharp.Tests
             } finally {
                 MeshRoundingRepair.NoStarFilterOnThisThread = false;
                 MeshRoundingRepair.CheckOnThisThread = false;
+                MeshRoundingRepair.NoHubBatchOnThisThread = false;
             }
         }
 
