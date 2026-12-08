@@ -106,17 +106,21 @@ namespace g3
 
 
 
-		// If you think your points are nearly circular, use this.  In the centred and
-		// power-of-two-scaled frame, the circle is of the form
-		// C'[0]+C'[1]*X+C'[2]*Y+C'[3]*(X^2+Y^2), where Length(C') = 1.  The function
-		// solves C = (C'[0]/C'[3],C'[1]/C'[3],C'[2]/C'[3]), so the local circle is
-		// C[0]+C[1]*X+C[2]*Y+X^2+Y^2 with local center (xc,yc) = -0.5*(C[1],C[2]) and
-		// local radius r = sqrt(|xc*xc+yc*yc-C[0]|), then maps center and radius back.
+		// If you think your points are nearly circular, use this.  The circle is of
+		// the form C'[0]+C'[1]*X+C'[2]*Y+C'[3]*(X^2+Y^2), where Length(C') = 1.  The
+		// function returns C = (C'[0]/C'[3],C'[1]/C'[3],C'[2]/C'[3]), so the fitted
+		// circle is C[0]+C[1]*X+C[2]*Y+X^2+Y^2.  The center is (xc,yc) =
+		// -0.5*(C[1],C[2]) and the radius is r = sqrt(xc*xc+yc*yc-C[0]).
+		// Outside the well-conditioned box (max|coord| < 2^16, ext > 2^-16,
+		// max|coord| <= 1024*ext), points are centred and normalized by a power of two first.
 		/// <summary>
 		/// Fit a 2D circle to <paramref name="points"/> in the algebraic least-squares sense, returning the nonnegative
-		/// smallest eigenvalue in the centred, power-of-two-normalized frame (0 for an exact fit). On failure (e.g.,
-		/// empty, non-finite, collinear, or degenerate points producing a non-finite center or radius), sets
-		/// <paramref name="circle"/> to <c>new Circle2d(Vector2d.Zero, 0)</c> and returns <see cref="double.MaxValue"/>.
+		/// smallest eigenvalue (0 for an exact fit). Ordinary well-conditioned inputs (<c>max|coord| &lt; 2^16</c>,
+		/// <c>ext &gt; 2^-16</c>, and <c>max|coord| &lt;= 1024 * ext</c>) use the raw-coordinate upstream path; inputs
+		/// outside that range (e.g., UTM coordinates or extreme scales) are centred and power-of-two normalized first.
+		/// On failure (e.g., empty, non-finite, collinear, or degenerate points producing a non-finite center or
+		/// radius), sets <paramref name="circle"/> to <c>new Circle2d(Vector2d.Zero, 0)</c> and returns
+		/// <see cref="double.MaxValue"/>.
 		/// </summary>
 		public static double FitCircle2(Vector2d[] points, out Circle2d circle )
 		{
@@ -126,6 +130,8 @@ namespace g3
 				return double.MaxValue;
 			}
 
+			double minX = points[0].x, maxX = minX;
+			double minY = points[0].y, maxY = minY;
 			double maxAbsX = 0.0, maxAbsY = 0.0;
 			for (int i = 0; i < numPoints; ++i) {
 				Vector2d p = points[i];
@@ -133,15 +139,27 @@ namespace g3
 					circle = new Circle2d(Vector2d.Zero, 0);
 					return double.MaxValue;
 				}
+				if (p.x < minX) minX = p.x;
+				if (p.x > maxX) maxX = p.x;
+				if (p.y < minY) minY = p.y;
+				if (p.y > maxY) maxY = p.y;
 				double ax = Math.Abs(p.x);
 				double ay = Math.Abs(p.y);
 				if (ax > maxAbsX) maxAbsX = ax;
 				if (ay > maxAbsY) maxAbsY = ay;
 			}
 
+			double maxCoord = Math.Max(maxAbsX, maxAbsY);
+			double ext = Math.Max(maxX - minX, maxY - minY);
+			const double LegacyMaxCoord = 65536.0;         // 2^16
+			const double LegacyMinExt = 1.0 / 65536.0;     // 2^-16
+			if (maxCoord < LegacyMaxCoord && ext > LegacyMinExt && maxCoord <= 1024.0 * ext) {
+				return FitCircle2Legacy(points, out circle);
+			}
+
 			// Centre at the centroid using per-axis power-of-two exponents and shifts relative to points[0],
 			// avoiding overflow near double.MaxValue, offset cancellation at UTM coordinates (R37), and
-			// underflow on mixed-exponent collinear points while keeping 2^k scaling bit-exact.
+			// underflow on mixed-exponent collinear points while keeping 2^k scaling bit-exact on this path.
 			int coordExpX = (maxAbsX > 0.0) ? MathUtil.FloorLog2(maxAbsX) : 0;
 			int coordExpY = (maxAbsY > 0.0) ? MathUtil.FloorLog2(maxAbsY) : 0;
 			Vector2d p0 = points[0];
@@ -226,7 +244,10 @@ namespace g3
 			}
 
 			Vector2d localCenter = new Vector2d(-0.5 * coefficients[1], -0.5 * coefficients[2]);
-			double localR = Math.Sqrt(Math.Abs(localCenter.LengthSquared - coefficients[0]));
+			// In the centred frame mean(x) = mean(y) = 0 and A[0,0] = 1 with mean(r^2) > 0, so by
+			// Rayleigh-Ritz lambda_min < 1 and row 0 gives C[0] = -mean(r^2)/(1 - lambda_min) < 0;
+			// hence localCenter.LengthSquared - C[0] > 0 (if rounding ever yields < 0, Sqrt -> NaN -> failure).
+			double localR = Math.Sqrt(localCenter.LengthSquared - coefficients[0]);
 			double cx = (normShiftX >= 0)
 				? ExactPoint3.ScaleB(q0x + (meanDx + ExactPoint3.ScaleB(localCenter.x, -normShiftX)), coordExpX)
 				: ExactPoint3.ScaleB(ExactPoint3.ScaleB(q0x + meanDx, normShiftX) + localCenter.x, scaleExp);
@@ -244,6 +265,69 @@ namespace g3
 			// For an exact fit, numeric round-off errors might make the minimum
 			// eigenvalue just slightly negative.  Return the absolute value since
 			// the application might rely on the return value being nonnegative.
+			return Math.Abs(es.GetEigenvalue(0));
+		}
+
+		static double FitCircle2Legacy(Vector2d[] points, out Circle2d circle)
+		{
+			DenseMatrix A = new DenseMatrix(4, 4);
+			int numPoints = points.Length;
+			for (int i = 0; i < numPoints; ++i) {
+				double x = points[i].x;
+				double y = points[i].y;
+				double x2 = x * x;
+				double y2 = y * y;
+				double xy = x * y;
+				double r2 = x2 + y2;
+				double xr2 = x * r2;
+				double yr2 = y * r2;
+				double r4 = r2 * r2;
+
+				A[0, 1] += x;
+				A[0, 2] += y;
+				A[0, 3] += r2;
+				A[1, 1] += x2;
+				A[1, 2] += xy;
+				A[1, 3] += xr2;
+				A[2, 2] += y2;
+				A[2, 3] += yr2;
+				A[3, 3] += r4;
+			}
+
+			A[0, 0] = (double)numPoints;
+
+			for (int row = 0; row < 4; ++row) {
+				for (int col = 0; col < row; ++col) {
+					A[row, col] = A[col, row];
+				}
+			}
+
+			double invNumPoints = 1.0 / (double)numPoints;
+			for (int row = 0; row < 4; ++row) {
+				for (int col = 0; col < 4; ++col) {
+					A[row, col] *= invNumPoints;
+				}
+			}
+
+			SymmetricEigenSolver es = new SymmetricEigenSolver(4, 1024);
+			es.Solve(A.Buffer, SymmetricEigenSolver.SortType.Increasing);
+			double[] evector = new double[4];
+			es.GetEigenvector(0, evector);
+
+			double inv = 1.0 / evector[3];
+			Vector3d coefficients = Vector3d.Zero;
+			for (int row = 0; row < 3; ++row) {
+				coefficients[row] = inv * evector[row];
+			}
+
+			Vector2d center = new Vector2d(-0.5 * coefficients[1], -0.5 * coefficients[2]);
+			double r = Math.Sqrt(Math.Abs(center.LengthSquared - coefficients[0]));
+			if (!center.IsFinite || !MathUtil.IsFinite(r)) {
+				circle = new Circle2d(Vector2d.Zero, 0);
+				return double.MaxValue;
+			}
+			circle = new Circle2d(center, r);
+
 			return Math.Abs(es.GetEigenvalue(0));
 		}
 
