@@ -383,6 +383,14 @@ output hashes compared): the reduction 0.87-0.91x on the 4 larger wraps (102793 
 497978 0.88, 65584 0.89), allocations -30 %, the same meshes bit for bit. Cells of 4.5 and 6 edge lengths are not
 better; 0.75 is 1.09-1.22x.
 
+#### Status 2026-12-08 (repair, wrap and remesher items by issue)
+
+- **`MeshRobustRepair` 20 s findings:** `#2142` (sparse plate scene, volume check): lever 2a, the certified empty-rest solid-angle cover, is merged (`#2425`). `#2359` (`exact.resolve` on 719k triangles): the `ExactResolveMaxPairs` gate record (`#2376`) and the reuse of its pair list on Round 0 (`#2398`) are merged; re-measured 2026-12-08 on 1087143 (none 47 s, rotated 289 s, result path `Solidify`; the 2-2.3 h of the issue no longer reproduce); Stage 1, tighter bounding volumes for long thin triangles (gate, `intersections.pairs`, the rounding's initial pair search; bit-identical), approved 2026-12-08 (lane G1); Stage 2 (`DMeshAABBTree3` splits) after Stage 1 is measured. New from the Thingi10K run of `#2414` (owner 2026-12-08, 79 / 107 models above 20 s with SafeRounding on / off): `#2427` (tracking), `#2429` (solidify 13-25 s on 702-2316 triangles, up to 143 s on 48k), `#2430` (alpha-wrap fallback 9-29 s), `#2431` (exact path 21-45 s on 0.4-1M triangles), `#2432` (26-63 s after the last stage; step 1, the timing of that work as phases, is merged with `#2435`).
+- **Alpha-wrap pipelines (`#2226`, up to 82 s):** levers `#2332`, `#2340`, `#2356` merged; S1 (`#2423`, no heap allocations on the 1-ring and AABB paths of `Reducer`) is open, then S2, S3, C3/C4/C1 packed; the output-changing levers go to the owner after those are measured.
+- **Tet rescue (`#2362`):** `RescueCompoundPasses` (opt-in, default 0) is merged (`#2374`); owner 2026-12-08: option (b), default on and guarded to at most 4 remaining bad tetrahedra (`#2434`, open). 38781 and 282598 reach 10.0° with 4 compound passes (issue comment of 2026-12-08); `#2429` is the next item of that lane.
+- **Remesher:** `MinTriangleQuality` projection moves no longer take a triangle below `ProjectionQualityFloor` 1e-9 (`#2304`, closes `#2303`; owner 2026-12-08). `#2404` (rim folds of a thin cylinder): the test at a target its rim can hold and the guide note are merged (`#2411`, no check loosened); opt-in feature-curve sizing stays an idea in the issue.
+- **`MeshMiteredOffset`:** `#1806` option C (`#2428`) is not built (owner 2026-12-08), the cubic Inward growth is diagnosed first; `#2373` (`#2355`) merges first, then the `#2416` rework (`#2345`), `#2424` (`#2299`), `#2363` as 3 PRs after `#2416`.
+
 #### Other open items
 
 - **`external/cgal_wrap.cpp`** (behaviour comparison with CGAL's alpha wrap; links CGAL, GPL; never distributed
