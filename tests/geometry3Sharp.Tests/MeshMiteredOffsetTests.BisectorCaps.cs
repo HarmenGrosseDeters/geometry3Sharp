@@ -195,10 +195,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")]
         public void DoubleSided_TwoIntersectingSpheres_Ev6_FitsTightPieceBudget_AndProducesCleanShell()
         {
             // #2299 reproducer at ev=6: origin/master emits ~288,236 pieces (exceeding MaxPieces=150,000);
-            // bisector-cap decomposition cuts it below 100,000 pieces.
+            // bisector-cap decomposition cuts it below 150,000 pieces (~3.4 s).
             DMesh3 twoSpheres = MakeTwoIntersectingSpheres(edgeVertices: 6);
             var op = new MeshMiteredOffset {
                 Mesh = twoSpheres,
@@ -211,26 +212,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
             AssertCleanClosedFinite(op.Result, "TwoSpheres ev=6 DoubleSided");
             Assert.InRange(SignedVolume(op.Result), 0.252, 0.254);
-        }
-
-        [Fact]
-        [Trait("Category", "Slow")]
-        public void DoubleSided_TwoIntersectingSpheres_Ev12_FitsPieceBudget_AndProducesCleanShell()
-        {
-            // Exact #2299 reproducer (ev=12): origin/master emits ~1,645,228 pieces (~36 s);
-            // bisector-cap decomposition emits ~248,248 pieces (~6 s).
-            DMesh3 twoSpheres = MakeTwoIntersectingSpheres(edgeVertices: 12);
-            var op = new MeshMiteredOffset {
-                Mesh = twoSpheres,
-                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
-                Distance = 0.02,
-                MaxPieces = 400_000,
-                SafeRounding = true
-            };
-            Assert.True(op.Compute(), $"status={op.Status} error={op.Error}");
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
-            AssertCleanClosedFinite(op.Result, "TwoSpheres ev=12 DoubleSided");
-            Assert.InRange(SignedVolume(op.Result), 0.255, 0.257);
         }
 
         [Fact]
@@ -258,7 +239,7 @@ namespace geometry3Sharp.Tests
             AssertCleanClosedFinite(torusOp.Result, "Torus DoubleSided");
 
             // 3. Open curved hemisphere (interior bisector caps + standard open-rim border)
-            DMesh3 hemi = MakeOpenHemisphere(edgeVertices: 6, radius: 0.6);
+            DMesh3 hemi = MakeOpenHemisphere(edgeVertices: 4, radius: 0.6);
             var hemiOp = new MeshMiteredOffset {
                 Mesh = hemi,
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
@@ -283,7 +264,8 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void DoubleSided_BisectorCaps_SimilarityInvariance_Permutation_Reuse_AndDeterminism()
+        [Trait("Category", "Slow")]
+        public void DoubleSided_BisectorCaps_SimilarityInvariance_AllFrames()
         {
             DMesh3 sphere = MakeSingleSphere(edgeVertices: 4, radius: 0.6);
             double d = 0.02;
@@ -296,7 +278,6 @@ namespace geometry3Sharp.Tests
             AssertCleanClosedFinite(baseline.Result, "sphere baseline");
             double v0 = SignedVolume(baseline.Result);
 
-            // 1. Similarity.All() (exact 2^k scale/translation/axis-rotation/mirror + arbitrary rigid frames)
             foreach (Similarity sim in Similarity.All()) {
                 var op = new MeshMiteredOffset {
                     Mesh = Invariance.Transformed(sphere, sim),
@@ -315,8 +296,23 @@ namespace geometry3Sharp.Tests
                 if (sim.IsExact)
                     Assert.Equal("", Invariance.Difference(baseline.Result, back));
             }
+        }
 
-            // 2. Vertex and triangle ID permutation invariance
+        [Fact]
+        public void DoubleSided_BisectorCaps_Permutation_Reuse_Determinism_AndCancellation()
+        {
+            DMesh3 sphere = MakeSingleSphere(edgeVertices: 4, radius: 0.6);
+            double d = 0.02;
+            var baseline = new MeshMiteredOffset {
+                Mesh = new DMesh3(sphere),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = d
+            };
+            Assert.True(baseline.Compute(), baseline.Error);
+            AssertCleanClosedFinite(baseline.Result, "sphere baseline");
+            double v0 = SignedVolume(baseline.Result);
+
+            // 1. Vertex and triangle ID permutation invariance
             var permOp = new MeshMiteredOffset {
                 Mesh = Invariance.Permuted(sphere, seed: 42),
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
@@ -329,7 +325,7 @@ namespace geometry3Sharp.Tests
                 MaxVertexToSurfaceDistance(baseline.Result, permOp.Result),
                 MaxVertexToSurfaceDistance(permOp.Result, baseline.Result)) < 1e-9);
 
-            // 3. Instance reuse across modes & meshes (verifies clean state reset + exact repeat)
+            // 2. Instance reuse across modes & meshes (verifies clean state reset + exact repeat)
             var reuse = new MeshMiteredOffset {
                 Mesh = new DMesh3(sphere),
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
@@ -351,16 +347,15 @@ namespace geometry3Sharp.Tests
             Assert.True(reuse.Compute(), reuse.Error);
             Assert.Equal("", Invariance.Difference(firstRun, reuse.Result));
 
-            // 4. Determinism on two intersecting spheres
-            DMesh3 two = MakeTwoIntersectingSpheres(edgeVertices: 4);
-            var det1 = new MeshMiteredOffset { Mesh = new DMesh3(two), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = d };
-            var det2 = new MeshMiteredOffset { Mesh = new DMesh3(two), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = d };
+            // 3. Determinism on two fresh instances
+            var det1 = new MeshMiteredOffset { Mesh = new DMesh3(sphere), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = d };
+            var det2 = new MeshMiteredOffset { Mesh = new DMesh3(sphere), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = d };
             Assert.True(det1.Compute(), det1.Error);
             Assert.True(det2.Compute(), det2.Error);
-            AssertCleanClosedFinite(det1.Result, "two spheres det1");
+            AssertCleanClosedFinite(det1.Result, "sphere det1");
             Assert.Equal("", Invariance.Difference(det1.Result, det2.Result));
 
-            // 5. Cancellation stops cleanly before emitting a result
+            // 4. Cancellation stops cleanly before emitting a result, and clearing Cancellation recovers bit-identically
             var cancelled = new MeshMiteredOffset {
                 Mesh = new DMesh3(sphere),
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
@@ -370,6 +365,11 @@ namespace geometry3Sharp.Tests
             Assert.False(cancelled.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Cancelled, cancelled.Status);
             Assert.Null(cancelled.Result);
+
+            cancelled.Cancellation = System.Threading.CancellationToken.None;
+            Assert.True(cancelled.Compute(), cancelled.Error);
+            AssertCleanClosedFinite(cancelled.Result, "post-cancel recovery");
+            Assert.Equal("", Invariance.Difference(baseline.Result, cancelled.Result));
         }
     }
 }

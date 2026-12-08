@@ -51,6 +51,8 @@ namespace gs
     /// non-manifold edges, and exact touching-contact vertices/edges locked and rolling back to the unsimplified mesh if any post-check fails.
     /// Usage: set the fields, call <see cref="Compute"/>, and read <see cref="Result"/> and <see cref="Status"/>.
     /// <see cref="Compute"/> can be called repeatedly on the same instance after changing parameters.
+    /// In <see cref="OffsetModes.DoubleSided"/> mode, smooth interior manifold regions use shared-wall
+    /// distributive-law bisector-cap cells (#2299) whose internal walls cancel bit-for-bit before the boolean.
     /// </summary>
     public partial class MeshMiteredOffset
     {
@@ -730,7 +732,16 @@ namespace gs
                         }
                         polyCount++;
                     }
-                    continue;
+                    // Strictly interior core faces have all 3 incident stars covered by cancelling bisector cells.
+                    // Border-ring core faces (touching at least one non-interior-core vertex) fall through to also
+                    // emit their standard +/-n prisms (whose bases cancel bit-for-bit) so concave-side cutbacks at
+                    // core/border edges and vertices are unconditionally covered even when an adjacent border face
+                    // is narrower than d * sin(alpha).
+                    if (bisectorCaps.IsInteriorCoreVert[f.a]
+                        && bisectorCaps.IsInteriorCoreVert[f.b]
+                        && bisectorCaps.IsInteriorCoreVert[f.c]) {
+                        continue;
+                    }
                 }
 
                 Vector3d a = workVerts[f.a], b = workVerts[f.b], c = workVerts[f.c];

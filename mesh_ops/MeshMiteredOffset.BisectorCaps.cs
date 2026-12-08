@@ -17,10 +17,14 @@ namespace gs
         internal int BisectorCapVertexCount;
 
         // Tagged convex polyhedron clipper (each face carries its source planeId, -1 for box walls, -1000 for internal bisectors).
+        // Mirrors ConvexPolyhedron.Clip: tracks live vertices, classifies with 3-state side (-1/0/+1) so splits only occur
+        // across strictly opposite signs (t in (0, 1)), chains exact unmatched reversed on-plane half-edges, and fails closed
+        // on any malformed cap loop while distinguishing genuine empty intersection (LastClipAllOutside).
         sealed class TaggedCapPoly
         {
             public readonly List<Vector3d> Verts = new List<Vector3d>(24);
             public readonly List<(int planeId, List<int> loop)> Faces = new List<(int, List<int>)>(16);
+            public bool LastClipAllOutside;
 
             public static TaggedCapPoly CreateBox(double B)
             {
@@ -46,78 +50,153 @@ namespace gs
             {
                 int nv = Verts.Count;
                 var dist = new double[nv];
-                bool anyOut = false, anyIn = false;
+                var side = new sbyte[nv]; // -1 inside, 0 on plane, +1 outside
+                var used = new bool[nv];
+                for (int fi = 0; fi < Faces.Count; ++fi) {
+                    var face = Faces[fi].loop;
+                    for (int i = 0; i < face.Count; ++i)
+                        used[face[i]] = true;
+                }
+
+                bool anyOutside = false, anyInside = false;
                 for (int i = 0; i < nv; ++i) {
+                    if (!used[i]) continue;
                     double d = n.Dot(Verts[i]) - rhs;
                     dist[i] = d;
-                    if (d > eps) anyOut = true;
-                    if (d < -eps) anyIn = true;
+                    if (d > eps) { side[i] = 1; anyOutside = true; }
+                    else if (d < -eps) { side[i] = -1; anyInside = true; }
+                    else { side[i] = 0; }
                 }
-                if (!anyOut) return true;
-                if (!anyIn) { Faces.Clear(); return false; }
 
-                var edgeVert = new Dictionary<long, int>(PairKeys.Comparer);
-                int GetCut(int a, int b)
+                LastClipAllOutside = false;
+                if (!anyOutside)
+                    return true;
+                if (!anyInside) {
+                    Faces.Clear();
+                    LastClipAllOutside = true;
+                    return false;
+                }
+
+                var edgeSplit = new Dictionary<long, int>(PairKeys.Comparer);
+                int GetCut(int u, int v)
                 {
-                    long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
-                    if (edgeVert.TryGetValue(key, out int id)) return id;
+                    int a = u < v ? u : v;
+                    int b = u < v ? v : u;
+                    long key = ((long)a << 32) | (uint)b;
+                    if (edgeSplit.TryGetValue(key, out int id)) return id;
                     double da = dist[a], db = dist[b];
-                    double t = da / (da - db);
-                    Vector3d v = a < b ? Verts[a] + t * (Verts[b] - Verts[a])
-                                       : Verts[b] + (1.0 - t) * (Verts[a] - Verts[b]);
+                    double denom = da - db;
+                    double t = denom != 0.0 ? da / denom : 0.5;
+                    if (!(t >= 0.0 && t <= 1.0)) t = 0.5;
+                    Vector3d p = Verts[a] + t * (Verts[b] - Verts[a]);
                     id = Verts.Count;
-                    Verts.Add(v);
-                    edgeVert[key] = id;
+                    Verts.Add(p);
+                    edgeSplit[key] = id;
                     return id;
                 }
 
-                var newFaces = new List<(int, List<int>)>(Faces.Count + 1);
-                var capEdges = new List<(int a, int b)>();
+                var nextFaces = new List<(int, List<int>)>(Faces.Count + 1);
+                var planeEdges = new HashSet<long>(PairKeys.Comparer);
+                var planeEdgeList = new List<(int a, int b)>();
+
                 for (int fi = 0; fi < Faces.Count; ++fi) {
-                    var (pid, loop) = Faces[fi];
-                    int m = loop.Count;
-                    var outLoop = new List<int>(m + 1);
-                    int enterV = -1, exitV = -1;
+                    var (pid, face) = Faces[fi];
+                    int m = face.Count;
+                    var clipped = new List<int>(m + 1);
+                    bool hasStrictlyInside = false;
                     for (int i = 0; i < m; ++i) {
-                        int a = loop[i], b = loop[(i + 1) % m];
-                        bool aOut = dist[a] > eps;
-                        bool bOut = dist[b] > eps;
-                        if (!aOut) outLoop.Add(a);
-                        if (aOut != bOut) {
-                            int c = GetCut(a, b);
-                            if (outLoop.Count == 0 || outLoop[outLoop.Count - 1] != c)
-                                outLoop.Add(c);
-                            if (!aOut && bOut) exitV = c;
-                            else enterV = c;
+                        int u = face[i];
+                        int v = face[(i + 1) % m];
+                        sbyte su = side[u];
+                        sbyte sv = side[v];
+                        if (su <= 0) {
+                            clipped.Add(u);
+                            if (su < 0) hasStrictlyInside = true;
+                        }
+                        if ((su < 0 && sv > 0) || (su > 0 && sv < 0)) {
+                            clipped.Add(GetCut(u, v));
                         }
                     }
-                    while (outLoop.Count > 1 && outLoop[0] == outLoop[outLoop.Count - 1])
-                        outLoop.RemoveAt(outLoop.Count - 1);
-                    if (outLoop.Count >= 3)
-                        newFaces.Add((pid, outLoop));
-                    if (exitV >= 0 && enterV >= 0 && exitV != enterV)
-                        capEdges.Add((enterV, exitV));
+
+                    int write = 0;
+                    for (int i = 0; i < clipped.Count; ++i) {
+                        if (write == 0 || clipped[i] != clipped[write - 1])
+                            clipped[write++] = clipped[i];
+                    }
+                    if (write > 1 && clipped[write - 1] == clipped[0])
+                        write--;
+                    if (write < clipped.Count)
+                        clipped.RemoveRange(write, clipped.Count - write);
+
+                    if (clipped.Count < 3 || !hasStrictlyInside)
+                        continue;
+
+                    nextFaces.Add((pid, clipped));
+                    for (int i = 0; i < clipped.Count; ++i) {
+                        int a = clipped[i];
+                        int b = clipped[(i + 1) % clipped.Count];
+                        bool aOn = a >= nv || side[a] == 0;
+                        bool bOn = b >= nv || side[b] == 0;
+                        if (aOn && bOn) {
+                            long dk = ((long)a << 32) | (uint)b;
+                            if (planeEdges.Add(dk))
+                                planeEdgeList.Add((a, b));
+                        }
+                    }
                 }
 
-                if (capEdges.Count >= 3) {
-                    var nextMap = new Dictionary<int, int>(capEdges.Count);
-                    for (int i = 0; i < capEdges.Count; ++i)
-                        nextMap[capEdges[i].a] = capEdges[i].b;
-                    var capLoop = new List<int>(capEdges.Count);
-                    int start = capEdges[0].a, cur = start;
-                    var seen = new HashSet<int>();
-                    while (seen.Add(cur) && nextMap.TryGetValue(cur, out int nxt)) {
-                        capLoop.Add(cur);
+                var capNext = new Dictionary<int, int>();
+                var capStarts = new List<int>();
+                for (int i = 0; i < planeEdgeList.Count; ++i) {
+                    int a = planeEdgeList[i].a;
+                    int b = planeEdgeList[i].b;
+                    long rev = ((long)b << 32) | (uint)a;
+                    if (!planeEdges.Contains(rev)) {
+                        if (capNext.ContainsKey(b)) {
+                            Faces.Clear();
+                            return false;
+                        }
+                        capNext[b] = a;
+                        capStarts.Add(b);
+                    }
+                }
+
+                if (capStarts.Count < 3) {
+                    Faces.Clear();
+                    return false;
+                }
+
+                capStarts.Sort();
+                var usedCap = new HashSet<int>();
+                int loopsAdded = 0;
+                for (int i = 0; i < capStarts.Count; ++i) {
+                    int start = capStarts[i];
+                    if (usedCap.Contains(start)) continue;
+                    var loop = new List<int>(capStarts.Count);
+                    int cur = start;
+                    int guard = capStarts.Count + 2;
+                    while (guard-- > 0 && !usedCap.Contains(cur) && capNext.TryGetValue(cur, out int nxt)) {
+                        usedCap.Add(cur);
+                        loop.Add(cur);
                         cur = nxt;
                         if (cur == start) break;
                     }
-                    if (capLoop.Count >= 3 && cur == start)
-                        newFaces.Add((planeId, capLoop));
+                    if (cur != start || loop.Count < 3) {
+                        Faces.Clear();
+                        return false;
+                    }
+                    nextFaces.Add((planeId, loop));
+                    loopsAdded++;
+                }
+
+                if (loopsAdded != 1 || nextFaces.Count < 4) {
+                    Faces.Clear();
+                    return false;
                 }
 
                 Faces.Clear();
-                Faces.AddRange(newFaces);
-                return Faces.Count >= 4;
+                Faces.AddRange(nextFaces);
+                return true;
             }
         }
 
@@ -316,6 +395,7 @@ namespace gs
 
             // Step 2: Validate every all-3-IsCapVert triangle independently (no cascading demotion across borders!).
             for (int t = 0; t < nt; ++t) {
+                if ((t & 255) == 0 && is_cancelled()) return null;
                 if (!faceValid[t]) continue;
                 Index3i f = tris[t];
                 if (!(data.IsCapVert[f.a] && data.IsCapVert[f.b] && data.IsCapVert[f.c]))
@@ -329,7 +409,7 @@ namespace gs
                 data.IsCoreFace[t] = ok;
             }
 
-            // Step 2b: Keep every coplanar/flat patch all-or-nothing (all core or all border).
+            // Step 2b: Keep every coplanar/flat patch all-or-nothing (all core or all border) in O(V + E) via BFS.
             // Inside a coplanar patch, an asymmetric cap chain can clamp an internal flat-edge split to a cap
             // endpoint off the perpendicular edge wall; two core faces share that wall bit-for-bit and cancel it,
             // whereas a core face meeting a standard prism across a flat edge would open a wedge void.
@@ -342,28 +422,50 @@ namespace gs
                 if (data.IsCoreFace[t] && nonCorePatches.Contains(patchId[t]))
                     data.IsCoreFace[t] = false;
             }
-            bool demoted;
-            do {
-                demoted = false;
-                foreach (var kv in edgeInc) {
-                    var inc = kv.Value;
-                    if (inc.Count != 2) continue;
-                    int t0 = inc[0].tri, t1 = inc[1].tri;
-                    if (data.IsCoreFace[t0] == data.IsCoreFace[t1]) continue;
-                    if (patchId[t0] == patchId[t1]
-                        || faceNormal[t0].Dot(faceNormal[t1]) > CoplanarDotThreshold
-                        || (inc[0].u == inc[1].v && inc[0].v == inc[1].u
-                            && ExactPredicates.Orient3d(workVerts[inc[0].u], workVerts[inc[0].v], workVerts[inc[0].opp], workVerts[inc[1].opp]) == 0)) {
-                        data.IsCoreFace[t0] = false;
-                        data.IsCoreFace[t1] = false;
-                        demoted = true;
+            var flatAdj = new List<int>[nt];
+            var demoteQueue = new Queue<int>();
+            int edgeCounter = 0;
+            foreach (var kv in edgeInc) {
+                if ((++edgeCounter & 255) == 0 && is_cancelled()) return null;
+                var inc = kv.Value;
+                if (inc.Count != 2) continue;
+                int t0 = inc[0].tri, t1 = inc[1].tri;
+                if (!(data.IsCoreFace[t0] || data.IsCoreFace[t1])) continue;
+                bool isFlat = patchId[t0] == patchId[t1]
+                    || faceNormal[t0].Dot(faceNormal[t1]) > CoplanarDotThreshold
+                    || (inc[0].u == inc[1].v && inc[0].v == inc[1].u
+                        && ExactPredicates.Orient3d(workVerts[inc[0].u], workVerts[inc[0].v], workVerts[inc[0].opp], workVerts[inc[1].opp]) == 0);
+                if (!isFlat) continue;
+                if (flatAdj[t0] == null) flatAdj[t0] = new List<int>(2);
+                if (flatAdj[t1] == null) flatAdj[t1] = new List<int>(2);
+                flatAdj[t0].Add(t1);
+                flatAdj[t1].Add(t0);
+                if (data.IsCoreFace[t0] && !data.IsCoreFace[t1]) {
+                    data.IsCoreFace[t0] = false;
+                    demoteQueue.Enqueue(t0);
+                } else if (data.IsCoreFace[t1] && !data.IsCoreFace[t0]) {
+                    data.IsCoreFace[t1] = false;
+                    demoteQueue.Enqueue(t1);
+                }
+            }
+            while (demoteQueue.Count > 0) {
+                if (is_cancelled()) return null;
+                int cur = demoteQueue.Dequeue();
+                var adj = flatAdj[cur];
+                if (adj == null) continue;
+                for (int i = 0; i < adj.Count; ++i) {
+                    int nb = adj[i];
+                    if (data.IsCoreFace[nb]) {
+                        data.IsCoreFace[nb] = false;
+                        demoteQueue.Enqueue(nb);
                     }
                 }
-            } while (demoted);
+            }
 
             // Step 3: A vertex is an interior core vertex iff it has valid caps AND every incident valid face is a core face.
             int interiorCount = 0;
             for (int v = 0; v < nv; ++v) {
+                if ((v & 255) == 0 && is_cancelled()) return null;
                 if (!data.IsCapVert[v]) continue;
                 var vTris = vertTris[v];
                 bool allCore = true;
@@ -457,13 +559,15 @@ namespace gs
                 }
             }
 
+            if (groups.Count < 2) return null;
+
             int prod = 1;
             for (int g = 0; g < groups.Count; ++g) {
                 prod *= groups[g].Count;
                 if (prod > 8) return null;
             }
 
-            double boundLim = 0.5 * B;
+            double clipEps = Math.Max(1e-11, 1e-13 * B);
             var patchSegs = new List<(Vector3d a, Vector3d b)>[np];
             var patchEntryPt = new Vector3d?[np];
             var patchExitPt = new Vector3d?[np];
@@ -478,15 +582,19 @@ namespace gs
             }
 
             bool anyOverMiter = false;
+            bool anyClipFailed = false;
             var choice = new int[groups.Count];
             void Recurse(int gi)
             {
-                if (anyOverMiter) return;
+                if (anyOverMiter || anyClipFailed) return;
                 if (gi == groups.Count) {
                     var poly = TaggedCapPoly.CreateBox(B);
                     for (int c = 0; c < groups.Count; ++c) {
                         int p = choice[c];
-                        if (!poly.Clip(patchNormals[p], rhs, p, 1e-11)) return;
+                        if (!poly.Clip(patchNormals[p], rhs, p, clipEps)) {
+                            if (!poly.LastClipAllOutside) anyClipFailed = true;
+                            return;
+                        }
                     }
                     for (int c = 0; c < groups.Count; ++c) {
                         int p = choice[c];
@@ -494,17 +602,37 @@ namespace gs
                         for (int hi = 0; hi < grp.Count; ++hi) {
                             int h = grp[hi];
                             if (h == p) continue;
-                            if (!safe_normalize(patchNormals[p] - patchNormals[h], out Vector3d bn, out _)) return;
-                            if (!poly.Clip(bn, 0.0, -1000, 1e-11)) return;
+                            if (!safe_normalize(patchNormals[p] - patchNormals[h], out Vector3d bn, out _)) {
+                                anyClipFailed = true;
+                                return;
+                            }
+                            if (!poly.Clip(bn, 0.0, -1000, clipEps)) {
+                                if (!poly.LastClipAllOutside) anyClipFailed = true;
+                                return;
+                            }
                         }
                     }
 
-                    var isReal = new bool[poly.Verts.Count];
-                    for (int i = 0; i < poly.Verts.Count; ++i) {
-                        Vector3d pt = poly.Verts[i];
-                        bool real = Math.Abs(pt.x) < boundLim && Math.Abs(pt.y) < boundLim && Math.Abs(pt.z) < boundLim;
+                    // Classify only live vertices referenced by surviving faces; vertices not touching any
+                    // bounding-box face (planeId == -1) are true finite intersections regardless of B.
+                    int pvCount = poly.Verts.Count;
+                    var isLive = new bool[pvCount];
+                    var onBox = new bool[pvCount];
+                    for (int fi = 0; fi < poly.Faces.Count; ++fi) {
+                        var (pid, loop) = poly.Faces[fi];
+                        for (int i = 0; i < loop.Count; ++i) {
+                            int vi = loop[i];
+                            isLive[vi] = true;
+                            if (pid == -1) onBox[vi] = true;
+                        }
+                    }
+
+                    var isReal = new bool[pvCount];
+                    for (int i = 0; i < pvCount; ++i) {
+                        if (!isLive[i]) continue;
+                        bool real = !onBox[i];
                         isReal[i] = real;
-                        if (real && pt.Length > maxNormR) {
+                        if (real && poly.Verts[i].Length > maxNormR) {
                             anyOverMiter = true;
                             return;
                         }
@@ -542,7 +670,7 @@ namespace gs
                 }
             }
             Recurse(0);
-            if (anyOverMiter) return null;
+            if (anyOverMiter || anyClipFailed) return null;
 
             // Single shared welded pool per vertex v so adjacent faces and bisector splits share bit-identical coordinates.
             var weldNormPts = new List<Vector3d>(np * 2);
@@ -657,24 +785,30 @@ namespace gs
                                 int hi = a < b ? b : a;
                                 double tCanon = a < b ? tSeg : 1.0 - tSeg;
                                 Vector3d spN = weldNormPts[lo] + tCanon * (weldNormPts[hi] - weldNormPts[lo]);
-                                int spId = Weld(spN);
-                                if (spId == a) {
+                                if (weldNormPts[a].DistanceSquared(spN) <= weldTolSq) {
                                     cutSeg = s; cutT = 0.0; cutId = a;
-                                } else if (spId == b) {
+                                } else if (weldNormPts[b].DistanceSquared(spN) <= weldTolSq) {
                                     cutSeg = s + 1; cutT = 0.0; cutId = b;
                                 } else {
-                                    cutSeg = s; cutT = tSeg; cutId = spId;
                                     var key = (lo, hi);
                                     if (!edgeSplits.TryGetValue(key, out var list)) {
                                         list = new List<(double, int)>(2);
                                         edgeSplits[key] = list;
                                     }
-                                    bool exists = false;
+                                    int spId = -1;
                                     for (int ei = 0; ei < list.Count; ++ei) {
-                                        if (list[ei].id == spId) { exists = true; break; }
+                                        if (weldNormPts[list[ei].id].DistanceSquared(spN) <= weldTolSq) {
+                                            spId = list[ei].id;
+                                            break;
+                                        }
                                     }
-                                    if (!exists)
+                                    if (spId < 0) {
+                                        spId = weldNormPts.Count;
+                                        weldNormPts.Add(spN);
+                                        weldWorldPts.Add(vPos + d * spN);
                                         list.Add((tCanon, spId));
+                                    }
+                                    cutSeg = s; cutT = tSeg; cutId = spId;
                                 }
                                 break;
                             }
@@ -765,9 +899,7 @@ namespace gs
         }
 
         static bool exact_pos_eq(Vector3d a, Vector3d b) =>
-            (a.x == 0.0 ? 0.0 : a.x) == (b.x == 0.0 ? 0.0 : b.x) &&
-            (a.y == 0.0 ? 0.0 : a.y) == (b.y == 0.0 ? 0.0 : b.y) &&
-            (a.z == 0.0 ? 0.0 : a.z) == (b.z == 0.0 ? 0.0 : b.z);
+            a.x == b.x && a.y == b.y && a.z == b.z;
 
         static bool build_core_bisector_polygon(
             int t, Index3i f, Vector3d[] workVerts, Dictionary<int, List<Vector3d>>[] capArr,
@@ -779,11 +911,15 @@ namespace gs
             cB = capArr[f.b][t];
             cC = capArr[f.c][t];
 
-            // Guard against edge inversion along all 3 edges.
+            // Guard against edge inversion (and underflow on tiny components) along all 3 edges.
             Vector3d va = workVerts[f.a], vb = workVerts[f.b], vc = workVerts[f.c];
-            if (!((cB[cB.Count - 1] - cA[0]).Dot(vb - va) > 1e-6 * (vb - va).LengthSquared)) return false;
-            if (!((cC[cC.Count - 1] - cB[0]).Dot(vc - vb) > 1e-6 * (vc - vb).LengthSquared)) return false;
-            if (!((cA[cA.Count - 1] - cC[0]).Dot(va - vc) > 1e-6 * (va - vc).LengthSquared)) return false;
+            double abSq = (vb - va).LengthSquared;
+            double bcSq = (vc - vb).LengthSquared;
+            double caSq = (va - vc).LengthSquared;
+            if (!(abSq > 0.0) || !(bcSq > 0.0) || !(caSq > 0.0)) return false;
+            if (!((cB[cB.Count - 1] - cA[0]).Dot(vb - va) > 1e-6 * abSq)) return false;
+            if (!((cC[cC.Count - 1] - cB[0]).Dot(vc - vb) > 1e-6 * bcSq)) return false;
+            if (!((cA[cA.Count - 1] - cC[0]).Dot(va - vc) > 1e-6 * caSq)) return false;
 
             var pts = new List<Vector3d>(cA.Count + cB.Count + cC.Count);
             void AddPt(Vector3d p) { if (pts.Count == 0 || !exact_pos_eq(pts[pts.Count - 1], p)) pts.Add(p); }
@@ -817,6 +953,7 @@ namespace gs
             if (!build_core_bisector_polygon(t, f, workVerts, capArr, out var polyPts, out _, out _, out _))
                 return false;
             double origArea2 = (workVerts[f.b] - workVerts[f.a]).Cross(workVerts[f.c] - workVerts[f.a]).Length;
+            if (!(origArea2 > 0.0)) return false;
             return try_ear_clip_simple_polygon(polyPts, fn, origArea2, out _);
         }
 
@@ -824,7 +961,7 @@ namespace gs
         {
             trisOut = null;
             int n = pts.Count;
-            if (n < 3) return false;
+            if (n < 3 || !(origArea2 > 0.0)) return false;
 
             Vector3d refV = Math.Abs(normal.x) < 0.9 ? Vector3d.AxisX : Vector3d.AxisY;
             if (!safe_normalize(normal.Cross(refV), out Vector3d u, out _)) return false;
@@ -873,7 +1010,7 @@ namespace gs
                 return true;
             }
 
-            double inTriTol = -1e-14 * origArea2;
+            double inTriTol = -1e-14 * signedArea2;
             bool PointInTri(Vector2d p, Vector2d a, Vector2d b, Vector2d c)
             {
                 double c1 = Cross2(a, b, p), c2 = Cross2(b, c, p), c3 = Cross2(c, a, p);

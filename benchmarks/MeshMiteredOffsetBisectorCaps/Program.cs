@@ -179,6 +179,7 @@ namespace MeshMiteredOffsetBisectorCaps
             if (defaultOnly) {
                 Console.WriteLine("| case | input tris | pieces | patches | out tris | ms | vol | clean |");
                 Console.WriteLine("|---|---:|---:|---:|---:|---:|---:|---|");
+                bool defaultAllClean = true;
                 foreach (var c in cases) {
                     var times = new List<double>();
                     RunStats last = default;
@@ -186,9 +187,10 @@ namespace MeshMiteredOffsetBisectorCaps
                         last = RunOnce(c.mesh, c.d, null);
                         times.Add(last.Ms);
                     }
+                    if (last.Clean != "") defaultAllClean = false;
                     Console.WriteLine($"| {c.name} | {c.mesh.TriangleCount} | {last.Pieces} | {last.Patches} | {last.OutTris} | {Median(times):F1} | {last.Vol:F8} | {(last.Clean == "" ? "clean" : last.Clean)} |");
                 }
-                return 0;
+                return defaultAllClean ? 0 : 1;
             }
 
             Console.WriteLine("| case | input tris | off pieces | on pieces | off patches | on patches | off ms | on ms | speedup | vol relDiff | clean |");
