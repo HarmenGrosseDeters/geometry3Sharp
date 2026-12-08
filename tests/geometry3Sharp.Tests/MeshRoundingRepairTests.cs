@@ -1016,7 +1016,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RoundingBudgetGrowth_Robust_ChangesTheBudgetOfTheExactStage()
         {
-            // two nearly coincident spheres (318 initial defects, 19076 pair tests to finish): at a budget of 8000, scale 0 stops the
+            // two nearly coincident spheres (318 initial defects, an effort of 7113 to finish, #2380 (b2)): at a budget of 3000, scale 0 stops the
             // exact stage's repair at the budget, a scale of 100 grows the budget to 3.18 times, a ceiling of 1 stops the growth
             DMesh3 sa = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh(), sb = new DMesh3(sa);
             MeshTransforms.Rotate(sb, Vector3d.Zero, new Quaterniond(new Vector3d(0.6, 0.3, 0.1).Normalized, 1e-10 * MathUtil.Rad2Deg));
@@ -1026,7 +1026,7 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair Rounding(double scale, double growth)
             {
                 var robust = new MeshRobustRepair(new DMesh3(both)) {
-                    AlphaWrapFallback = false, ExactResolveRounds = 1, RoundingMaxPairTests = 8000, RoundingPairTestsDefectScale = scale, RoundingPairTestsMaxGrowth = growth
+                    AlphaWrapFallback = false, ExactResolveRounds = 1, RoundingMaxPairTests = 3000, RoundingPairTestsDefectScale = scale, RoundingPairTestsMaxGrowth = growth
                 };
                 robust.Apply();
                 Assert.NotNull(robust.ExactResolveRounding);
@@ -1034,11 +1034,11 @@ namespace geometry3Sharp.Tests
             }
             MeshRoundingRepair none = Rounding(0, 4), capped = Rounding(100, 1), grown = Rounding(100, 4);
             Assert.True(none.StoppedByPairTests);
-            Assert.Equal(8000L, none.PairBudget);
+            Assert.Equal(3000L, none.PairBudget);
             Assert.True(capped.StoppedByPairTests);
-            Assert.Equal(8000L, capped.PairBudget);
+            Assert.Equal(3000L, capped.PairBudget);
             Assert.False(grown.StoppedByPairTests);
-            Assert.True(grown.PairBudget > 20000L);
+            Assert.True(grown.PairBudget > 9000L);      // (3.18 x 3000)
             Assert.Equal(0, grown.RemainingIntersections + grown.RemainingDegenerate);
         }
 

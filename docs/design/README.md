@@ -182,6 +182,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [DETERMINISM_PROOF.md](DETERMINISM_PROOF.md) | **Gate-file:** Determinism proof methodology and stage-0 scope ledger |
 | [DETERMINISM.md](DETERMINISM.md) | Cross-runtime (`net48` vs. `net10.0`) bit-for-bit determinism causes & fixes |
 | [DMATH.md](DMATH.md) | Portable `CoreMath` / `DMath` for intrinsic and geodesic operations |
+| [COREMATH_ATAN2_TINY_RATIO.md](COREMATH_ATAN2_TINY_RATIO.md) | Correct-rounding proof and tightness counterexamples for `CoreMath.Atan2` tiny-ratio fast exit (`x > 0`, `|y / x| <= 2^-53`, `#2371`) |
 | [BATCH_QUERIES.md](BATCH_QUERIES.md) | Parallel batch ray and point queries (`MeshBatchQueries`) |
 | [CCD.md](CCD.md) | Continuous collision detection (`ContinuousCollision`, `MeshSweepCollision`) |
 | [ACCEPTANCE_STRATEGY.md](ACCEPTANCE_STRATEGY.md) | Acceptance strategy against independent references (oracles, differential, golden masters) |

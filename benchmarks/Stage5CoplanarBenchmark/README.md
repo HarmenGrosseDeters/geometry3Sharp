@@ -23,6 +23,7 @@ dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --spheres-
 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --grid-only --grid 4,16,22 --reps 3
 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --sheets-only --sheets 2048
 dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --holes-only --holes 15
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --simplify-gate --holes 15 --reps 5
 ```
 
 ## Measured Results — Stage 5 Commit 2
@@ -307,3 +308,28 @@ Crossovers at 4 threads (`ExactMeshArrangement` alone, median of 3 after a warmu
 | plate 51k + fan hub 2000 | 393 | 346 | legacy -> legacy |
 | plate 51k + fan hub 4000 | 1,038 | 793 | legacy (#2282 skip) -> certified |
 | plate 51k + fan hub 8000 | 2,057 | 745 | legacy (#2282 skip) -> certified |
+
+## Measured Results — `#2232` (`ExactPlanarSimplify.try_run_parallel` gate)
+
+Environment: Windows x64, 12 logical cores, .NET 10.0 (`Release`). Compares ungated `try_run_parallel` (`ParallelGate = false`, master `ac893ca94` behaviour) against the gated path (`ParallelGate = true`, default) and serial (`Parallel = false`), alternating order in one process after warmup (`--reps 5`). Every result is bit-identical to master `ac893ca94`.
+
+```bash
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --simplify-gate --holes 15 --reps 5
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --grid-only --grid 4,16 --reps 3
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --sheets-only --sheets 2048
+dotnet run --project benchmarks/Stage5CoplanarBenchmark -c Release -- --holes-only --holes 15
+```
+
+- **`LongHoleGrid` (`15 x 15 = 225` sequential holes, `Difference`):**
+  - Master `ac893ca94` (`--holes-only --holes 15`): total `43,152 ms` (`stage5`), `33,055 ms` (`legacy`), SHA-256 `BEAEF4EE4F21` (`assembly.simplify_us` on ungated whole-mesh BFS: `first50 = 459 ms`, `last50 = 3,033 ms`, `x6.61`, step 224 `58.8 ms` with `18,784` triangles flooded and `4,282` planes normalized).
+  - Branch (`perf/2232-simplify-parallel-gate`, gated): `--holes-only --holes 15` total `11,296 ms` (`stage5`, **3.8x faster**), `12,238 ms` (`legacy`), SHA-256 `BEAEF4EE4F21`; `--simplify-gate --holes 15`: total `simplify = 562.7 ms`, `first50 = 99.0 ms`, `last50 = 150.3 ms` (**`x1.52`**, **20.2x faster** in `last50`).
+- **Multi-component regression check (master `ac893ca94` → branch, bit-identical SHA-256):**
+  - `--grid-only --grid 4,16 --reps 3`: `K = 16` (`257` meshes) `262 → 238 ms` (`6A2A7061F725`), `K = 4` (`17` meshes) `7D182BF26820` — no regression.
+  - `--sheets-only --sheets 2048`: `268.4 → 217.2 ms` (`8.45 → 8.45 MiB`) — no regression.
+
+| case | tris | ungated ms | gated ms | serial ms | speedup (ungated/gated) | bfsVisited (ungated -> gated) | gateSkipped | comps | bitIdentical |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: | --- |
+| `localized_2plates_20x20` | 1,600 | 1.53 | 0.55 | 0.37 | x2.79 | 1,600 -> 241 | yes | 0 | OK |
+| `localized_2plates_40x40` | 6,400 | 2.59 | 0.41 | 0.34 | x6.32 | 6,400 -> 241 | yes | 0 | OK |
+| `localized_2plates_60x60` | 14,400 | 5.50 | 0.90 | 0.72 | x6.14 | 14,400 -> 241 | yes | 0 | OK |
+| `multi_comp_6faces` | 1,200 | 2.38 | 1.93 | 3.65 | x1.23 | 1,200 -> 1,200 | no | 6 | OK |
