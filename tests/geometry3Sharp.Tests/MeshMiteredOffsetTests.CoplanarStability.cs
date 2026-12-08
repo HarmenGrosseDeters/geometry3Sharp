@@ -501,6 +501,132 @@ namespace geometry3Sharp.Tests
             Assert.False(op.SimplifyReverted);
         }
 
+        /// <summary>
+        /// Builds a closed, 2-manifold, non-degenerate box matching <paramref name="bounds"/> whose +Z face contains
+        /// <paramref name="pleats"/> overlapping forward/backward pleated sheets that cross transversely along y ≈ midY.
+        /// Each forward-backward sheet pair crosses in 4 triangle pairs (opposite quad diagonals), so pleats = 75 gives
+        /// &gt; 22,500 self-intersection pairs (&gt; SolidBooleanPipeline.FinalCheckPairCap = 20,000) with only ~1,220
+        /// triangles.
+        /// </summary>
+        static DMesh3 MakeOverCapSelfIntersectingBox(AxisAlignedBox3d bounds, int pleats = 75)
+        {
+            double x0 = bounds.Min.x, x3 = bounds.Max.x;
+            double y0 = bounds.Min.y, y1 = bounds.Max.y;
+            double z0 = bounds.Min.z, z1 = bounds.Max.z;
+            double L = x3 - x0;
+            double midX = 0.5 * (x0 + x3);
+            double midZ = 0.5 * (z0 + z1);
+            double eps = 0.2 * L;
+            double delta = 0.02 * L;
+            double h = 1e-4 * L;
+            double dz = 1e-7 * L;
+
+            var m = new DMesh3();
+            int c0 = m.AppendVertex(new Vector3d(x0, y0, z0));
+            int c3 = m.AppendVertex(new Vector3d(x3, y0, z0));
+            int d0 = m.AppendVertex(new Vector3d(x0, y1, z0));
+            int d3 = m.AppendVertex(new Vector3d(x3, y1, z0));
+            int pFront = m.AppendVertex(new Vector3d(midX, y0, midZ));
+            int pBack = m.AppendVertex(new Vector3d(midX, y1, midZ));
+
+            // Top polyline vertices on y = y0 (front) and y = y1 (back):
+            // 0: x0; then for each pleat k = 0..pleats-1:
+            //   left-up (cx-eps, -h..+h), right-up (cx+eps, -h..+h),
+            //   right-down (cx+eps+delta, +h..-h), left-down (cx-eps-delta, +h..-h);
+            // final: x3.
+            int nTop = 2 + 4 * pleats;
+            var a = new int[nTop];
+            var b = new int[nTop];
+            a[0] = m.AppendVertex(new Vector3d(x0, y0, z1));
+            b[0] = m.AppendVertex(new Vector3d(x0, y1, z1));
+            for (int k = 0; k < pleats; ++k) {
+                double zOff = (k + 1) * dz;
+                int idx = 1 + 4 * k;
+                // Forward planar sheet: slopes UP in y (-h at y0 -> +h at y1)
+                a[idx] = m.AppendVertex(new Vector3d(midX - eps, y0, z1 - h + zOff));
+                b[idx] = m.AppendVertex(new Vector3d(midX - eps, y1, z1 + h + zOff));
+                a[idx + 1] = m.AppendVertex(new Vector3d(midX + eps, y0, z1 - h + zOff));
+                b[idx + 1] = m.AppendVertex(new Vector3d(midX + eps, y1, z1 + h + zOff));
+                // Backward planar sheet: slopes DOWN in y (+h at y0 -> -h at y1)
+                a[idx + 2] = m.AppendVertex(new Vector3d(midX + eps + delta, y0, z1 + h + zOff));
+                b[idx + 2] = m.AppendVertex(new Vector3d(midX + eps + delta, y1, z1 - h + zOff));
+                a[idx + 3] = m.AppendVertex(new Vector3d(midX - eps - delta, y0, z1 + h + zOff));
+                b[idx + 3] = m.AppendVertex(new Vector3d(midX - eps - delta, y1, z1 - h + zOff));
+            }
+            a[nTop - 1] = m.AppendVertex(new Vector3d(x3, y0, z1));
+            b[nTop - 1] = m.AppendVertex(new Vector3d(x3, y1, z1));
+
+            // Bottom (-Z), Left (-X), Right (+X)
+            m.AppendTriangle(c0, d0, d3);
+            m.AppendTriangle(c0, d3, c3);
+            m.AppendTriangle(c0, a[0], b[0]);
+            m.AppendTriangle(c0, b[0], d0);
+            m.AppendTriangle(c3, d3, b[nTop - 1]);
+            m.AppendTriangle(c3, b[nTop - 1], a[nTop - 1]);
+
+            // Top (+Z) pleated ribbon: use opposite diagonals on forward vs backward sheets so every
+            // forward/backward pair intersects in 4 triangle pairs.
+            for (int i = 0; i < nTop - 1; ++i) {
+                bool isBackward = i >= 3 && ((i - 3) % 4 == 0);
+                if (isBackward) {
+                    m.AppendTriangle(a[i], a[i + 1], b[i]);
+                    m.AppendTriangle(a[i + 1], b[i + 1], b[i]);
+                } else {
+                    m.AppendTriangle(a[i], a[i + 1], b[i + 1]);
+                    m.AppendTriangle(a[i], b[i + 1], b[i]);
+                }
+            }
+
+            // Front (-Y) fan from pFront around loop c0 -> c3 -> a[nTop-1] -> ... -> a[0] -> c0
+            m.AppendTriangle(pFront, c0, c3);
+            m.AppendTriangle(pFront, c3, a[nTop - 1]);
+            for (int i = nTop - 1; i > 0; --i)
+                m.AppendTriangle(pFront, a[i], a[i - 1]);
+            m.AppendTriangle(pFront, a[0], c0);
+
+            // Back (+Y) fan from pBack around loop d0 -> b[0] -> ... -> b[nTop-1] -> d3 -> d0
+            m.AppendTriangle(pBack, d3, d0);
+            m.AppendTriangle(pBack, d0, b[0]);
+            for (int i = 0; i < nTop - 1; ++i)
+                m.AppendTriangle(pBack, b[i], b[i + 1]);
+            m.AppendTriangle(pBack, b[nTop - 1], d3);
+
+            return m;
+        }
+
+        [Fact]
+        public void SelfIntersectionPairCapBailout_RevertsCleanlyWithoutRetrying()
+        {
+            // Kills mutant M9 (removing or inverting siPairs.Count > SolidBooleanPipeline.FinalCheckPairCap):
+            // when attempt 0 has > FinalCheckPairCap self-intersection pairs, the retry loop must bail out
+            // immediately without launching retry 1 and revert cleanly to the unsimplified boolean result.
+            DMesh3 box = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
+            int hookCalls = 0;
+            var op = new MeshMiteredOffset {
+                Mesh = new DMesh3(box),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 4.0,
+                SafeRounding = true,
+                SimplifyFlatRegions = true
+            };
+            SetAttemptHook(op, (cand, attempt) => {
+                hookCalls++;
+                DMesh3 bad = MakeOverCapSelfIntersectingBox(cand.CachedBounds, pleats: 75);
+                Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(bad, checkSelfIntersections: true));
+                var pairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(bad, SolidBooleanPipeline.FinalCheckPairCap);
+                Assert.True(pairs.Count > SolidBooleanPipeline.FinalCheckPairCap,
+                    $"precondition: expected > {SolidBooleanPipeline.FinalCheckPairCap} SI pairs, got {pairs.Count}");
+                return bad;
+            });
+            Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            AssertCleanClosedSolid(op.Result, "pair-cap bailout reverted result");
+            Assert.True(op.SimplifyReverted, "must revert cleanly when SI pairs exceed FinalCheckPairCap");
+            Assert.Equal(1, hookCalls);
+            Assert.Equal(0, RetryCount(op));
+            Assert.Equal(0, op.SimplifyVerticesRemoved);
+        }
+
         [Fact]
         public void RotatedSphere10x6_SubUlpShifts_StaySimplifiedWithoutRollback()
         {
@@ -525,50 +651,55 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void TargetedLockAndRetry_SimilarityAll_CleanAndPow2BitIdentical()
-        {
+        static readonly Lazy<(DMesh3 mesh, double vol)> RotSphere10x6Ref = new Lazy<(DMesh3, double)>(() => {
             DMesh3 sph = PortableRotatedSphere10x6();
-            const double baseD = 0.04;
-            const double ml = 3.0;
-
             var refOp = new MeshMiteredOffset {
-                Mesh = new DMesh3(sph),
+                Mesh = sph,
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
-                Distance = baseD,
-                MiterLimit = ml,
+                Distance = 0.04,
+                MiterLimit = 3.0,
                 SafeRounding = true,
                 SimplifyFlatRegions = true
             };
             Assert.True(refOp.Compute() && refOp.Status == MeshMiteredOffset.OffsetStatus.Success, refOp.Error);
             AssertCleanClosedSolid(refOp.Result, "ref");
-            double refVol = MeshMeasurements.VolumeArea(refOp.Result, refOp.Result.TriangleIndices(), refOp.Result.GetVertex).x;
+            double vol = MeshMeasurements.VolumeArea(refOp.Result, refOp.Result.TriangleIndices(), refOp.Result.GetVertex).x;
+            return (refOp.Result, vol);
+        });
 
-            foreach (Similarity frame in Similarity.All()) {
-                DMesh3 transformed = Invariance.Transformed(sph, frame);
-                var op = new MeshMiteredOffset {
-                    Mesh = transformed,
-                    Mode = MeshMiteredOffset.OffsetModes.Outward,
-                    Distance = baseD * frame.Scale,
-                    MiterLimit = ml,
-                    SafeRounding = true,
-                    SimplifyFlatRegions = true
-                };
-                Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success,
-                    $"{frame.Name}: {op.Status} {op.Error}");
-                AssertCleanClosedSolid(op.Result, frame.Name);
-                Assert.False(op.SimplifyReverted, $"{frame.Name}: unexpected full rollback");
-                Assert.True(op.Result.TriangleCount <= 650,
-                    $"{frame.Name}: expected <= 650 tris (vs ~3100 unsimplified), got {op.Result.TriangleCount}");
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void TargetedLockAndRetry_SimilarityAll_CleanAndPow2BitIdentical(string frameName)
+        {
+            Similarity frame = Similarity.ByName(frameName);
+            const double baseD = 0.04;
+            const double ml = 3.0;
+            var (refMesh, refVol) = RotSphere10x6Ref.Value;
 
-                DMesh3 mappedBack = Invariance.MappedBack(op.Result, frame);
-                if (frame.IsExact) {
-                    Assert.Equal("", Invariance.Difference(refOp.Result, mappedBack));
-                } else {
-                    double vol = MeshMeasurements.VolumeArea(mappedBack, mappedBack.TriangleIndices(), mappedBack.GetVertex).x;
-                    Assert.True(Math.Abs(vol - refVol) <= 1e-4 * refVol,
-                        $"{frame.Name}: volume {vol:R} vs ref {refVol:R}");
-                }
+            DMesh3 sph = PortableRotatedSphere10x6();
+            DMesh3 transformed = Invariance.Transformed(sph, frame);
+            var op = new MeshMiteredOffset {
+                Mesh = transformed,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = baseD * frame.Scale,
+                MiterLimit = ml,
+                SafeRounding = true,
+                SimplifyFlatRegions = true
+            };
+            Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success,
+                $"{frame.Name}: {op.Status} {op.Error}");
+            AssertCleanClosedSolid(op.Result, frame.Name);
+            Assert.False(op.SimplifyReverted, $"{frame.Name}: unexpected full rollback");
+            Assert.True(op.Result.TriangleCount <= 650,
+                $"{frame.Name}: expected <= 650 tris (vs ~3100 unsimplified), got {op.Result.TriangleCount}");
+
+            DMesh3 mappedBack = Invariance.MappedBack(op.Result, frame);
+            if (frame.IsExact) {
+                Assert.Equal("", Invariance.Difference(refMesh, mappedBack));
+            } else {
+                double vol = MeshMeasurements.VolumeArea(mappedBack, mappedBack.TriangleIndices(), mappedBack.GetVertex).x;
+                Assert.True(Math.Abs(vol - refVol) <= 1e-4 * refVol,
+                    $"{frame.Name}: volume {vol:R} vs ref {refVol:R}");
             }
         }
 
