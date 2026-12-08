@@ -414,20 +414,28 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0L, bothDisabled.TracedSurfaceReplayed);
             Assert.Equal("", Invariance.Difference(capRef.Result, bothDisabled.Result));
 
-            // Mixed per-mesh useSurfaceJ transitions in both orders (true -> false and false -> true)
+            // Mixed per-mesh useSurfaceJ transitions in both orders (true -> false and false -> true).
+            // Per-mesh carry counts assert > 0 for the small mesh and 0 for the large mesh (kills G_wrongmesh).
             foreach (bool smallFirst in new[] { true, false }) {
                 DMesh3 firstMesh = smallFirst ? capSmall : capLarge;
                 DMesh3 secondMesh = smallFirst ? capLarge : capSmall;
+                int smallIdx = smallFirst ? 0 : 1, largeIdx = smallFirst ? 1 : 0;
                 ExactMeshBoolean mixed = NewOp(firstMesh, secondMesh, Ops.Union, surfaceCarry: true);
                 mixed.SurfaceCarryMaxBoundarySegments = smallSegs;
                 mixed.VerifyTracedOpenWinding = true;
                 Assert.True(mixed.Compute(), $"mixed smallFirst={smallFirst}: {mixed.Error}");
                 Assert.Equal(0L, mixed.TracedMismatches);
+                Assert.NotNull(mixed.TracedSurfaceCarriedPerMesh);
+                Assert.True(mixed.TracedSurfaceCarriedPerMesh[smallIdx] > 0,
+                    $"mixed smallFirst={smallFirst}: expected small mesh carries > 0, got {mixed.TracedSurfaceCarriedPerMesh[smallIdx]}");
+                Assert.Equal(0L, mixed.TracedSurfaceCarriedPerMesh[largeIdx]);
+                Assert.Equal(mixed.TracedSurfaceCarried, mixed.TracedSurfaceCarriedPerMesh[smallIdx]);
                 Assert.True(mixed.TracedSurfaceCarried > 0 && mixed.TracedSurfaceCarried < bothEnabled.TracedSurfaceCarried,
                     $"mixed smallFirst={smallFirst}: expected 0 < {mixed.TracedSurfaceCarried} < {bothEnabled.TracedSurfaceCarried}");
 
                 ExactMeshBoolean mixedRef = NewOp(firstMesh, secondMesh, Ops.Union, surfaceCarry: false);
                 Assert.True(mixedRef.Compute(), $"mixedRef smallFirst={smallFirst}: {mixedRef.Error}");
+                Assert.Null(mixedRef.TracedSurfaceCarriedPerMesh);
                 Assert.Equal("", Invariance.Difference(mixedRef.Result, mixed.Result));
             }
         }
@@ -502,6 +510,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(first, op.Result));
             Assert.Equal(0L, op.TracedSurfaceCarried);
             Assert.Equal(0L, op.TracedSurfaceReplayed);
+            Assert.Null(op.TracedSurfaceCarriedPerMesh);
 
             // 2. Serial == Parallel (bit-identical mesh AND counters)
             ExactMeshBoolean serial = NewOp(a, b, Ops.Union, surfaceCarry: true);
@@ -551,6 +560,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ExactMeshBoolean.BooleanStatus.Cancelled, op.Status);
             Assert.Equal(0L, op.TracedSurfaceCarried);
             Assert.Equal(0L, op.TracedSurfaceReplayed);
+            Assert.Null(op.TracedSurfaceCarriedPerMesh);
 
             // Reuse after pre-cancellation must recover cleanly
             op.Cancellation = CancellationToken.None;
@@ -602,6 +612,7 @@ namespace geometry3Sharp.Tests
                         Assert.Null(inFlight.Result);
                         Assert.Equal(0L, inFlight.TracedSurfaceCarried);
                         Assert.Equal(0L, inFlight.TracedSurfaceReplayed);
+                        Assert.Null(inFlight.TracedSurfaceCarriedPerMesh);
                         // Reuse after mid-compute cancellation must recover cleanly with identical result & counters
                         inFlight.Cancellation = CancellationToken.None;
                         Assert.True(inFlight.Compute(), inFlight.Error);

@@ -1075,6 +1075,7 @@ namespace g3
             tracedCount = tracedDirect = tracedCarried = tracedExactCentroids = tracedCrossSteps = tracedCrossFallbacks = tracedCrossCandidates = tracedClusters = 0;
             TracedStatus1RaySkipped = 0;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
+            TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
             coplanarTests = tracedExactSides = 0;
             planeLimbs = null;
@@ -2044,6 +2045,7 @@ namespace g3
             Result = null;
             ResultProvenance = null;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
+            TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
             return fail(BooleanStatus.Cancelled, "cancelled");
         }
@@ -3679,7 +3681,7 @@ namespace g3
             }
             Array.Sort(sizes, order);
             long traced = 0, direct = 0, carried = 0, mismatches = 0, crossSteps = 0, crossFallbacks = 0, crossCandidates = 0, status1RaySkipped = 0;
-            var surfaceCarriedPer = safeEdge != null ? new long[order.Length] : null;
+            var surfaceCarriedPer = safeEdge != null ? new long[order.Length][] : null;
             var surfaceReplayedPer = safeEdge != null ? new long[order.Length] : null;
             var margins = VerifyTracedOpenWinding ? new List<double>() : null;
             var bb = new BoundaryBound[no];
@@ -3787,13 +3789,15 @@ namespace g3
                         edgeDists[3 * idx] = -1;
                 var pieceGrad = useSurface ? new double[len] : null;
                 var replayChain = useSurface ? new List<int>(64) : null;
-                long mySurfaceCarried = 0, mySurfaceReplayed = 0;
+                var mySurfaceCarried = useSurface ? new long[no] : null;
+                long mySurfaceReplayed = 0;
                 for (int j = 0; j < no; ++j) {
                     if (tr.Has[j] == null)
                         continue;
                     int m = openMeshes[j];
                     Vector3d[] segments = antipodalSegments[m];
                     bool useSurfaceJ = useSurface && segments.Length / 2 <= SurfaceCarryMaxBoundarySegments;
+                    long mySurfaceCarriedJ = 0;
                     Array.Clear(seen, 0, len);
                     if (useSurfaceJ)
                         for (int idx = 0; idx < len; ++idx)
@@ -3897,7 +3901,7 @@ namespace g3
                                         rem[loc[q]] = rem[loc[p]] - sStep;
                                         hasChi[loc[q]] = false;
                                         stepParent[loc[q]] = p;
-                                        mySurfaceCarried++;
+                                        mySurfaceCarriedJ++;
                                         if (wanted) {
                                             tr.Value[j][q] = thr[loc[q]];
                                             tr.Has[j][q] = true;
@@ -3936,7 +3940,7 @@ namespace g3
                                             rem[loc[q]] = rem[loc[p]] - sStep;
                                             hasChi[loc[q]] = false;
                                             stepParent[loc[q]] = p;
-                                            mySurfaceCarried++;
+                                            mySurfaceCarriedJ++;
                                             if (wanted) {
                                                 tr.Value[j][q] = thr[loc[q]];
                                                 tr.Has[j][q] = true;
@@ -4111,6 +4115,8 @@ namespace g3
                                 release_side_memo(pieceMemo, memoPool, loc[p]);
                         }
                     }
+                    if (useSurface)
+                        mySurfaceCarried[j] = mySurfaceCarriedJ;
                 }
                 if (useSurface) {
                     surfaceCarriedPer[oc] = mySurfaceCarried;
@@ -4126,12 +4132,21 @@ namespace g3
             TracedStatus1RaySkipped = status1RaySkipped;
             if (surfaceCarriedPer != null) {
                 long sc = 0, sr = 0;
+                var perMesh = new long[arr.Meshes.Count];
                 for (int oc = 0; oc < order.Length; ++oc) {
-                    sc += surfaceCarriedPer[oc];
                     sr += surfaceReplayedPer[oc];
+                    long[] row = surfaceCarriedPer[oc];
+                    if (row != null) {
+                        for (int j = 0; j < no; ++j) {
+                            long v = row[j];
+                            sc += v;
+                            perMesh[openMeshes[j]] += v;
+                        }
+                    }
                 }
                 TracedSurfaceCarried = sc;
                 TracedSurfaceReplayed = sr;
+                TracedSurfaceCarriedPerMesh = perMesh;
             }
             TracedMismatches = mismatches;
             TracedMismatchMargins = margins;
@@ -6503,8 +6518,9 @@ namespace g3
         long tracedCount, tracedDirect, tracedCarried, tracedExactCentroids, tracedCrossSteps, tracedCrossFallbacks, tracedCrossCandidates, tracedClusters;
         // #2371 PR 3 (test-only counter): L2 status == 1 pieces resolved directly via the rim branch without casting a redundant ray
         internal long TracedStatus1RaySkipped;
-        // #2409 lever 1 (test-only counters): steps decided via surface carry before carried_crossings, and deferred steps replayed
+        // #2409 lever 1 (test-only counters): steps decided via surface carry before carried_crossings, per-mesh carries, and deferred steps replayed
         internal long TracedSurfaceCarried, TracedSurfaceReplayed;
+        internal long[] TracedSurfaceCarriedPerMesh;
         // #2409 lever 1: per-(piece, localEdge 0..2) flag written race-free in join_pieces and consumed by trace_open_winding
         byte[] safeSurfaceEdges;
         long coplanarTests, tracedExactSides;
