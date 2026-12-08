@@ -92,17 +92,23 @@ namespace geometry3Sharp.Tests
             AssertIdentical(Union(a, b, batch: false), batched);
         }
 
-        // every frame of Similarity.All, checked (each batched query against near and the star filter): the run without the
-        // batch; the 2^k frames batch the same queries and give the same bits after mapping back (130 slices: the smallest
-        // cylinder whose hub contraction adds 64 non-degenerate triangles)
-        [Theory, MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        // every frame of Similarity.All but the rotated one (below), checked (each batched query against near and the star filter):
+        // the run without the batch; the 2^k frames batch the same queries and give the same bits after mapping back (130 slices:
+        // the smallest cylinder whose hub contraction adds 64 non-degenerate triangles)
+        public static IEnumerable<object[]> FramesButRotated()
+        {
+            foreach (object[] f in Similarity.Names())
+                if ((string)f[0] != "rotated")
+                    yield return f;
+        }
+
+        [Theory, MemberData(nameof(FramesButRotated))]
         public void ShiftedCylinderUnion_EveryFrame_TheBatchIsTheRunWithoutIt(string frame)
         {
             Similarity s = Similarity.ByName(frame);
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(130);
             DMesh3 a = Invariance.Transformed(m[0], s), b = Invariance.Transformed(m[1], s);
-            // (checked in every frame but the rotated one, which takes about 27 s checked; unchecked it is still compared in full)
-            Run batched = Union(a, b, batch: true, check: frame != "rotated");
+            Run batched = Union(a, b, batch: true, check: true);
             AssertIdentical(Union(a, b, batch: false), batched);
             if (s.IsExact) {
                 Run identity = Union(m[0], m[1], batch: true);
@@ -113,6 +119,17 @@ namespace geometry3Sharp.Tests
                 Assert.True(op.Compute(), op.Error);
                 Assert.Equal(identity.Hash, MeshRoundingRepairPartnerListsTests.Hash(Invariance.MappedBack(op.Result, s)));
             }
+        }
+
+        // the rotated frame, unchecked (about 27 s checked): the run without the batch
+        [Fact]
+        [Trait("Category", "Slow")]      // (about 4 s alone, 6 s in the full run: two 130-slice unions in the rotated frame, the smallest case with a batch)
+        public void ShiftedCylinderUnion_RotatedFrame_TheBatchIsTheRunWithoutIt()
+        {
+            Similarity s = Similarity.ByName("rotated");
+            DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(130);
+            DMesh3 a = Invariance.Transformed(m[0], s), b = Invariance.Transformed(m[1], s);
+            AssertIdentical(Union(a, b, batch: false), Union(a, b, batch: true));
         }
 
         // the batch's tree is built in parallel: a serial run gives the same run
