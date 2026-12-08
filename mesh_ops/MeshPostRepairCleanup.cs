@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -117,6 +117,7 @@ namespace gs
             componentOfTriangle = null;
             componentArea = componentSpent = null;
             refusedNeedles.Clear();
+            ModifiedTriangles?.Clear();
 
             remove_duplicate_triangles();
             for (int pass = 0; pass < MaxPasses; ++pass) {
@@ -126,8 +127,19 @@ namespace gs
                     break;
             }
             MeshEditor.RemoveIsolatedTriangles(Mesh);
-            DisconnectedBowties = MeshIterators.BowtieVertices(Mesh).Count();
-            new MeshEditor(Mesh).DisconnectAllBowties();
+            if (ModifiedTriangles != null) {
+                int nBowties = 0;
+                foreach (int vid in MeshIterators.BowtieVertices(Mesh)) {
+                    nBowties++;
+                    foreach (int tid in Mesh.VtxTrianglesItr(vid))
+                        ModifiedTriangles.Add(tid);
+                }
+                DisconnectedBowties = nBowties;
+            } else {
+                DisconnectedBowties = MeshIterators.BowtieVertices(Mesh).Count();
+            }
+            if (DisconnectedBowties > 0)
+                new MeshEditor(Mesh).DisconnectAllBowties();
             FlippedComponents = fix_inverted_components(Mesh);
         }
 
@@ -146,6 +158,10 @@ namespace gs
         public int RefusedVolumeCollapses;
         // tests: if set, every interior needle collapse that reaches the guard appends 2 |dV| / (L A), the guard's ratio (refused above 1)
         internal List<double> VolumeGuardRatios;
+        // optional (WindingContouring.PostProcess): if set, records every triangle whose vertex ids or positions were changed by
+        // flips, collapses or bowtie disconnections during Apply() (removals and whole-component orientation reversals cannot add
+        // self-intersections to a mesh that had none)
+        internal HashSet<int> ModifiedTriangles;
 
 
         // Two triangles with the same vertex set must be oppositely oriented (otherwise the edges
@@ -282,6 +298,10 @@ namespace gs
                 Mesh.FlipEdge(info.eID, out info);
                 return false;
             }
+            if (ModifiedTriangles != null) {
+                ModifiedTriangles.Add(info.t0);
+                ModifiedTriangles.Add(info.t1);
+            }
             return true;
         }
 
@@ -334,6 +354,10 @@ namespace gs
             if (Mesh.CollapseEdge(keep, discard, out info) != MeshResult.Ok)
                 return false;
             Mesh.SetVertex(keep, newPos);
+            if (ModifiedTriangles != null) {
+                foreach (int tid in Mesh.VtxTrianglesItr(keep))
+                    ModifiedTriangles.Add(tid);
+            }
             return true;
         }
 

@@ -1502,7 +1502,8 @@ namespace gs
                 bool wrapOnSelfIntersections = CheckSelfIntersections && AlphaWrapFallback;
                 Solidify = new MeshWindingNumberSolidify(solidifyFrom) {
                     GridResolution = SolidifyResolution, Adaptive = true, CancelF = CancelF, StopIfSelfIntersecting = wrapOnSelfIntersections,
-                    NestingCheck = false        // (the repair judges the nesting itself, ComponentsFlippedByNesting)
+                    NestingCheck = false,       // (the repair judges the nesting itself, ComponentsFlippedByNesting)
+                    SkipFinalGapCheck = true    // (the repair does not read HiddenGapEdges / HiddenWallEdges)
                 };
                 solidified = Solidify.Compute() && Solidify.Result != null && Solidify.Result.TriangleCount > 0;
                 end_phase("solidify");
