@@ -1768,7 +1768,7 @@ namespace g3
                 if (is_finite(ref tri) == false || ExactTriangleIntersection.IsDegenerate(ref tri)) continue;
                 newTris.Add(tri);
             }
-            return new_triangles_touch_obstacle(newTris) || (KeepClearOfSwept && collapse_sweeps_obstacle(a, b, newPos));
+            return collapse_meets_obstacle(a, b, newPos, newTris);
         }
 
         // the triangles around a and b after collapsing to vKeep at newPos: does one of them intersect a

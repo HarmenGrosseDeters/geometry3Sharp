@@ -701,6 +701,47 @@ namespace geometry3Sharp.Tests
             Assert.NotEqual(ReducerPairedContactsTests.Hash(replaySwept), ReducerPairedContactsTests.Hash(replayUnswept));
             Assert.True(replayUnswept.TriangleCount < replaySwept.TriangleCount,
                 $"Expected unswept ({replayUnswept.TriangleCount}) to jump obstacle and collapse further than swept ({replaySwept.TriangleCount})");
+
+            // #2450 coupling: toggle identity (KeepClearOfSingleWalk true vs false) through collapse_meets_obstacle_only,
+            // both on this swept-obstacle apex case and on a near-contact sphere wrap with Swept = true and false.
+            foreach (bool swept in new[] { true, false }) {
+                DMesh3 mOn = new DMesh3(src), mOff = new DMesh3(src);
+                var rOn = new Reducer(mOn) {
+                    KeepClearOf = clearTree, KeepClearOfSwept = swept, KeepClearOfSingleWalk = true,
+                    PreventSelfIntersections = true, LocalizedSelfIntersectionVertices = new bool[0],
+                    AreaWeightedQuadrics = false, EdgeFlipTolerance = 0.5, MinCollapseTriangleQuality = 0.05
+                };
+                var rOff = new Reducer(mOff) {
+                    KeepClearOf = clearTree, KeepClearOfSwept = swept, KeepClearOfSingleWalk = false,
+                    PreventSelfIntersections = true, LocalizedSelfIntersectionVertices = new bool[0],
+                    AreaWeightedQuadrics = false, EdgeFlipTolerance = 0.5, MinCollapseTriangleQuality = 0.05
+                };
+                rOn.ReduceToMaxQuadricError(0.25);
+                rOff.ReduceToMaxQuadricError(0.25);
+                Assert.Equal(ReducerPairedContactsTests.Hash(new DMesh3(mOff, true)), ReducerPairedContactsTests.Hash(new DMesh3(mOn, true)));
+            }
+
+            DMesh3 sphObs = MakeSphere(0.95, 10, Vector3d.Zero);
+            var sphTree = new DMeshAABBTree3(sphObs, true);
+            DMesh3 sphSrc = MakeSphere(1.0, 12, Vector3d.Zero);
+            foreach (bool swept in new[] { true, false }) {
+                DMesh3 mOn = new DMesh3(sphSrc), mOff = new DMesh3(sphSrc);
+                var rOn = new Reducer(mOn) {
+                    KeepClearOf = sphTree, KeepClearOfSwept = swept, KeepClearOfSingleWalk = true,
+                    PreventSelfIntersections = true, LocalizedSelfIntersectionVertices = new bool[0],
+                    AreaWeightedQuadrics = false, EdgeFlipTolerance = 0.5,
+                    MinCollapseTriangleQuality = MeshRobustRepair.WrapSimplifyMinQuality, CollapseQualityAgainstWorst = true
+                };
+                var rOff = new Reducer(mOff) {
+                    KeepClearOf = sphTree, KeepClearOfSwept = swept, KeepClearOfSingleWalk = false,
+                    PreventSelfIntersections = true, LocalizedSelfIntersectionVertices = new bool[0],
+                    AreaWeightedQuadrics = false, EdgeFlipTolerance = 0.5,
+                    MinCollapseTriangleQuality = MeshRobustRepair.WrapSimplifyMinQuality, CollapseQualityAgainstWorst = true
+                };
+                rOn.ReduceToMaxQuadricError(0.05);
+                rOff.ReduceToMaxQuadricError(0.05);
+                Assert.Equal(ReducerPairedContactsTests.Hash(new DMesh3(mOff, true)), ReducerPairedContactsTests.Hash(new DMesh3(mOn, true)));
+            }
         }
 
         // N2 (kills M10): after a partial-mask reduction with many unmarked collapses adjacent to the marked region,
@@ -736,21 +777,44 @@ namespace geometry3Sharp.Tests
         public void LocalizedSelfIntersection_EmptyMask_KeepClearOf_EnforcesValenceLimitOnFlatLattice()
         {
             DMesh3 m = new DMesh3();
-            int N = 22;
+            int N = 12;
             int[,] vid = new int[N + 1, N + 1];
-            for (int iy = 0; iy <= N; ++iy)
-                for (int ix = 0; ix <= N; ++ix)
-                    vid[ix, iy] = m.AppendVertex(new Vector3d(ix, iy, 0));
+            var cons = new MeshConstraints();
+            for (int iy = 0; iy <= N; ++iy) {
+                for (int ix = 0; ix <= N; ++ix) {
+                    int v = m.AppendVertex(new Vector3d(ix, iy, 0));
+                    vid[ix, iy] = v;
+                    if (ix == 0 || ix == N || iy == 0 || iy == N)
+                        cons.SetOrUpdateVertexConstraint(v, VertexConstraint.Pinned);
+                }
+            }
             for (int iy = 0; iy < N; ++iy) {
                 for (int ix = 0; ix < N; ++ix) {
                     m.AppendTriangle(vid[ix, iy], vid[ix + 1, iy], vid[ix + 1, iy + 1]);
                     m.AppendTriangle(vid[ix, iy], vid[ix + 1, iy + 1], vid[ix, iy + 1]);
                 }
             }
+            foreach (int eid in m.BoundaryEdgeIndices())
+                cons.SetOrUpdateEdgeConstraint(eid, EdgeConstraint.FullyConstrained);
+
             DMesh3 farObs = MakeSphere(0.5, 4, new Vector3d(0, 0, -50));
             var clearTree = new DMeshAABBTree3(farObs, true);
 
-            int limit = 16;
+            int limit = 12;
+            // Control without PreventSelfIntersections: pinned rim forces high-valence star (> limit), so M12 fails
+            DMesh3 mCtrl = new DMesh3(m);
+            var rCtrl = new Reducer(mCtrl) {
+                PreventSelfIntersections = false,
+                AreaWeightedQuadrics = false,
+                EdgeFlipTolerance = 0.5
+            };
+            rCtrl.SetExternalConstraints(cons);
+            rCtrl.ReduceToMaxQuadricError(1e-2);
+            int ctrlMaxValence = 0;
+            foreach (int v in mCtrl.VertexIndices())
+                ctrlMaxValence = Math.Max(ctrlMaxValence, mCtrl.GetVtxTriangleCount(v));
+            Assert.True(ctrlMaxValence > limit, $"Control must exceed valence limit {limit}, got {ctrlMaxValence}");
+
             var r = new Reducer(m) {
                 KeepClearOf = clearTree,
                 PreventSelfIntersections = true,
@@ -759,13 +823,14 @@ namespace geometry3Sharp.Tests
                 AreaWeightedQuadrics = false,
                 EdgeFlipTolerance = 0.5
             };
+            r.SetExternalConstraints(cons);
             r.ReduceToMaxQuadricError(1e-2);
 
             int maxValence = 0;
             foreach (int v in m.VertexIndices())
                 maxValence = Math.Max(maxValence, m.GetVtxTriangleCount(v));
             Assert.True(maxValence <= limit, $"Valence limit {limit} violated under KeepClearOf + empty SI mask: got {maxValence}");
-            Assert.True(m.TriangleCount < 2 * N * N / 4);
+            Assert.True(m.TriangleCount < 2 * N * N / 2);
         }
 
         // O2 (kills M9): PairCoincidentVertices with partial LocalizedSelfIntersectionVertices propagates marks
