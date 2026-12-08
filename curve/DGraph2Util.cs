@@ -477,6 +477,8 @@ namespace g3
         {
             double len = 0;
             int N = pathVertices.Count;
+            if (N == 0)
+                return 0;
             Vector2d prev = graph.GetVertex(pathVertices[0]), next = Vector2d.Zero;
             for (int i = 1; i < N; ++i) {
                 next = graph.GetVertex(pathVertices[i]);
