@@ -756,4 +756,48 @@ Paired before (`origin/master` `c11dd355`, post-Lever A and #2337) vs after, sam
 
 Locating each crossing once from `h / 3` (instead of twice from stale `hint`) cuts `WalkSteps` by **90.9-92.2 %** (10.9-12.9x fewer) and saves **328 ms (-9.8 %)** on `crossings` 4,000 (~91 ns per eliminated walk step across 3.60M steps; the residual cost is the 303k remaining walk steps, 486k `NearVertexInTriangle` checks, and 486k `InsertPointLocated`/`Legalize` flips). Lower bound vs measured walk count on `crossings` 4,000: each of the ~486k `Cross` locations starts at `h / 3` (floor: 0 triangle-to-triangle transitions when the rounded crossing lands inside or on `h / 3`, i.e., ~486k walk starts with 0 extra steps); the measured total is **303,205 steps** (~0.62 steps per crossing), and the gap is explained by 1-step crossings into twin `H[h] / 3` (or a neighbouring triangle after `double` rounding moves the intersection slightly off `h / 3`) plus the ~11k walk steps of the initial 4,000-point M1 triangulation. Canonicalizing shared interior edges in `Cross` to `min(e, H[e])` makes `Cross` permanently independent of `hint` and `walkState`, keeping all `crossings` / `FilterCases` hashes and all 182 other golden rows bit-identical while changing only triangle slot order — and hence constructed-vertex first-use IDs in `Build` (`identity_fp` only, with 0 vertex-set, oriented-triangle-set, label, or subsegment-set diffs) — on 5 M3 rows (`f-4/a`, `f-4/b`, `f-5`, constrained `f-4/b`, `f-5`).
 
+## M1 serial levers and Option A parallel non-`Build` phases (2026-12-07, #2220)
 
+```sh
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --sizes 1000000 --kinds uniform,utm,grid,clustered --repeats 5
+```
+
+Paired before (`origin/master` `7da44638`) vs Commit 1 (serial levers alone: bit-aligned zero-extra-alloc MSD `InsertionOrder`, redundant-`inf`-check removal in `VerifyScan`, fused ghost scan into `HullIsConvex`) and Commit 2 (Option A: parallel `Copy+Val`, `InsertionOrder`, `Perm+init`, `VerifyScan`, and `Extract+mapping` from `n >= 16384` via `gParallel.ForRange`, keeping `Build` and `ConstrainedDelaunayMesh2` serial). Same idle Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz — ~1.74 effective cores under dual-process burn, x64, `Release`, workstation non-concurrent GC), PR 2/PR 3 paired protocol (warm-up >= 3 runs and >= 400 ms, 5 samples per process, 5 alternating rounds `master/branch` and `branch/master`; median of round medians with range, full output SHA-256 hash). Allocation columns report **total process managed allocations** (`GC.GetTotalAllocatedBytes(true)` under `#if NET`, which includes all parallel worker threads; on `net48`, `Perf.cs` falls back to `GC.GetAllocatedBytesForCurrentThread()` and counts only the calling thread).
+
+**Commit 1 (serial levers only) vs `origin/master` `7da44638`:**
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB (B/tri) | after MiB (B/tri) | output |
+|---|---:|---:|---:|---:|---:|---|
+| M1 `uniform` 1M | 1,456 (1,423-1,514) | 1,404 (1,368-1,413) | 1.04x | 192.7 (101.0) | 192.7 (101.0) | bit-identical |
+| M1 `utm` 1M | 1,395 (1,381-1,484) | 1,376 (1,354-1,387) | 1.01x | 192.7 (101.0) | 192.7 (101.0) | bit-identical |
+| M1 `grid` 1M | 2,469 (2,403-2,487) | 2,433 (2,416-2,464) | 1.01x | 215.5 (113.2) | 215.5 (113.2) | bit-identical |
+| M1 `clustered` 1M | 1,456 (1,438-1,524) | 1,409 (1,396-1,437) | 1.03x | 192.7 (101.0) | 192.7 (101.0) | bit-identical |
+
+**Commit 1 + Commit 2 (Option A parallel non-`Build`, default `MaxThreads = 0`, 2 cores) vs `origin/master` `7da44638`:**
+
+| Case | before ms (range) | after ms (range) | speedup | before MiB (B/tri) | after MiB (B/tri) | mem delta | output |
+|---|---:|---:|---:|---:|---:|---:|---|
+| M1 `uniform` 1M | 1,498 (1,487-1,508) | 1,161 (1,149-1,182) | 1.29x | 192.7 (101.0) | 192.8 (101.1) | +0.1 MiB | bit-identical |
+| M1 `utm` 1M | 1,434 (1,415-1,457) | 1,128 (1,123-1,156) | 1.27x | 192.7 (101.0) | 192.8 (101.1) | +0.1 MiB | bit-identical |
+| M1 `grid` 1M* | 2,378 (2,360-2,405) | 2,008 (1,992-2,024) | 1.18x | 215.5 (113.2) | 223.3 (117.3) | +7.8 MiB | bit-identical |
+| M1 `clustered` 1M | 1,505 (1,499-1,521) | 1,206 (1,192-1,220) | 1.25x | 192.7 (101.0) | 192.8 (101.1) | +0.2 MiB | bit-identical |
+
+\*`grid` 1M re-measured in 5 alternating rounds against `origin/master` `4eba2bb5` (unchanged in M1 since `7da44638`) after switching per-block tie storage from doubling `List<int>` (`+24.1 MiB`) to fixed 16 KiB SOH `TieSlabList` chunks: the `+7.8 MiB` delta is `7.61 MiB` for 998,001 cocircular tie pairs at 8 B/pair plus `~0.2 MiB` of partial last slabs, per-block histograms, and MSD scratch (each block's slabs are released immediately after the deterministic ascending-block `Union` merge, before `CanonicalizeDenseTies` allocates `count`/`members`). General-position inputs (`uniform`, `utm`, `clustered`) add only `0.1-0.2 MiB`.
+
+**Per-phase lower bound, measured time, and gap (`uniform` 1M and `grid` 1M, median of 5 after warm-up):**
+
+| Phase (`uniform` 1M, 2M tris) | Serial lower bound | `master` (1T) | Commit 1 (1T) | Commit 2 (2T `gParallel` / `WorkerTeam`) | Remaining gap & explanation |
+|---|---:|---:|---:|---:|---|
+| `Copy+Val` | ~3 ms (32 MB R/W at ~10 GB/s) | 16.0 ms | 12.0 ms | 5.3 / 8.8 ms | Near DRAM floor (validation + `-0.0` norm + 16 MB zero-init) |
+| `InsertionOrder` | ~35 ms (2× rank + BRIO/Hilbert + 26 MB alloc/zero) | 284.1 ms | 207.6 ms | 142.6 / 108.9 ms | Commit 1 cuts 21-pass LSB to bit-aligned MSD (-76.5 ms); 2T scales ~2.0-2.6x; remaining gap is random scatter into `kB`/`iB`/`grid` (24 MB working set > L2) |
+| `Perm+Init` | ~12 ms (48 MB R/W + kernel array alloc) | 42.9 ms | 35.9 ms | 33.8 / 34.0 ms | Memory-bandwidth + random `vertices[order[r]]` gather + `V`/`H`/`mark`/`reject` zero-init |
+| `Build` (serial) | ~260 ms (2M `Locate` + 6M cavity `InCircle` fast-path + writes) | 746.7 ms | 794.3 ms | 764.6 / 778.4 ms | Left serial in Option A; random pointer chasing in 64 MB `V`/`H`/`X`/`Y` accounts for ~2.9x over fast-path predicate floor |
+| `VerifyScan` + `HullIsConvex` | ~65 ms serial / ~33 ms 2T (2M `Orient2d` + 3M `InCircle` + 6M twin checks + 64 MB scan) | 297.7 ms | 309.4 ms | 148.0 / 151.0 ms | Scales **2.0x** on 2 cores (100% linear); ~4.5x gap to fast-path floor is L3-thrashing random `H[f]`/`V[f]`/`X[vd]`/`Y[vd]` chases across 64 MB |
+| `Extract+mapping` | ~20 ms serial / ~12 ms 2T (108 MB R/W across `V`/`H`/`id`/`triangles`/`neighbours`) | 106.3 ms | 114.6 ms | 73.0 / 73.2 ms | Scales ~1.5x; remaining gap is random `id[H[e]/3]` and `rep[V[e]]` gathers + 48 MB output array zeroing |
+| **Total (`Full`)** | ~395 ms (1T) / ~330 ms (2T w/ serial `Build`) | **1,510.8 ms** | **1,528.0 ms** | **1,200.9 / 1,207.9 ms** | Hits the 2-core Amdahl ceiling (~1.26-1.29x with ~50% serial `Build`) |
+
+On `grid` 1M (998,001 exact cocircular ties): `Order` drops `172.7 -> 135.4 -> 76.0 / 68.0 ms` (2.3-2.5x), `CanonicalizeTies` drops `951.0 -> 882.0 -> 599.3 / 590.9 ms` (`VerifyScan` halves from ~573 ms to ~285 ms on 2 cores while serial `TieFan` stays ~310 ms because adjacent cocircular cells rewrite each other's outside `H[o]` twins), `Extract` drops `71.7 -> 47.7 ms`, and `Build` stays serial at ~1,350 ms (dominated by exact cocircular `InCircle` fallbacks).
+
+**Why `VerifyScan` checks everything on every call:** `DelaunayMesh2` guarantees linear-time verification of orientation (`Orient2d > 0` on every real triangle), mutual half-edge adjacency (`H[f] == e && V[f] == vn && V[fNext] == ve`), local Delaunay (`InCircle <= 0` on every interior edge, returning `Triangulation2Status.Failed` on any defect instead of silently returning a corrupt mesh), and D18 tie collection (`InCircle == 0` edges for canonical fan re-triangulation). On `uniform` 1M, a sub-pass breakdown of `VerifyScan` measured `Orient2d = 70.5 ms`, `Twin = 98.3 ms`, and `InCircle = 201.4 ms` (277 ms combined vs ~65 ms compute+streaming floor). None of the checks can be skipped without weakening the public contract or D18 canonicalization, so parallelizing `VerifyScan` across disjoint slot blocks (2.0x on 2 cores) is the right lever.
+
+**Measured cause of the `16 x 62.5k` 14-18 % serial cache gain (for Option C):** Running 16 independent 62.5k-point slices serially on `uniform` 1M gives `Order = 278.3 ms` (-61 ms vs 340 ms monolithic), `Build = 948.3 ms` (~flat vs monolithic), **`Canon/VerifyScan = 184.7 ms` (-131 ms / -41.5 % vs 316 ms monolithic)**, and `Extract = 236.5 ms`. The bulk of the serial cache win comes from `VerifyScan`'s random `V`/`H`/`X`/`Y` lookups fitting inside L3 cache (~4 MB per 62.5k leaf vs 64 MB monolithic) plus L2 locality in `Order`, rather than from `Build` itself.

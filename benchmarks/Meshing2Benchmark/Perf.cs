@@ -170,6 +170,15 @@ namespace Meshing2Acceptance
             return 0;
         }
 
+        static long TotalAllocatedBytes()
+        {
+#if NET
+            return GC.GetTotalAllocatedBytes(true);
+#else
+            return GC.GetAllocatedBytesForCurrentThread();
+#endif
+        }
+
         internal static int Run(string[] args, Func<string[], string, string> arg)
         {
             if (args.Contains("--quality")) return RunQuality(args, arg);
@@ -188,13 +197,13 @@ namespace Meshing2Acceptance
                     string valid = "-";
                     for (int r = 0; r < repeats + 1; ++r) {
                         GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-                        long before = GC.GetAllocatedBytesForCurrentThread();
+                        long before = TotalAllocatedBytes();
                         var sw = Stopwatch.StartNew();
                         var result = new DelaunayMesh2().Compute(pts);
                         sw.Stop();
                         triangles = result.Mesh.TriangleCount;
                         if (r == 0) valid = result.Status == Triangulation2Status.Success && result.Mesh.IsValid(out _) ? "yes" : "NO";
-                        long after = GC.GetAllocatedBytesForCurrentThread();
+                        long after = TotalAllocatedBytes();
                         if (r == 0) continue;   // warm-up
                         times.Add(sw.Elapsed.TotalMilliseconds);
                         allocated = after - before;
