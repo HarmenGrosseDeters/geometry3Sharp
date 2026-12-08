@@ -1021,6 +1021,8 @@ namespace g3
             StarSkippedPairs = 0;
             useAddedStar = NoAddedStarOnThisThread == false;
             useOldPartnersFirst = NoOldPartnersFirstOnThisThread == false;
+            useTieExit = NoTieExitOnThisThread == false;
+            useDupCache = NoDupCacheOnThisThread == false;
             StarSkippedAddedPairs = 0;
             useHubBatch = NoHubBatchOnThisThread == false;
             HubBatchEvaluations = HubBatchQueries = HubBatchSkippedStar = HubBatchTwoHubQueries = 0;
@@ -2096,6 +2098,7 @@ namespace g3
             ExactPairTests = ExactPairTestsOld = ExactPairTestsAdded = 0;
             CountRejections = CountRejectionTests = CountRejectionFewestTests = 0;
             WitnessTests = WitnessHits = WitnessExits = 0;
+            TieExits = DupCacheHits = 0; rejectedSeen.Clear(); rejectedEpoch = -1;
             Array.Clear(DiagEvals, 0, 5); Array.Clear(DiagTests, 0, 5);
             DiagTieTestsToReach = DiagDupEvals = DiagDupTests = DiagLinkFailEvals = DiagLinkFailTests = 0; diagEpoch = -1; diagSeen.Clear();
             Array.Clear(CountRejectionRatios, 0, CountRejectionRatios.Length);
@@ -2429,6 +2432,7 @@ namespace g3
         internal long CountRejections, CountRejectionTests, CountRejectionFewestTests;
         internal readonly long[] CountRejectionRatios = new long[6];
         long newSideStart;
+        bool tieLimitActive; int lastNewI;
 
         // The old partners first (lever 4a of docs/research/ROUNDING_BUDGET_LEVERS_2026-12.md, owner 2026-12-08): before the added
         // triangles are tested against their box neighbours, they are tested against the old intersecting partners of the removed
@@ -2441,6 +2445,18 @@ namespace g3
         // budget, which counts fewer tests and so stops later (the rule of O3c). The witnesses are taken in ascending id: the order of
         // the partner lists does not matter
         [ThreadStatic] internal static bool NoOldPartnersFirstOnThisThread;
+        // (MEASUREMENT DRAFT, H1) the tie exit: where newB == oldB, no contact is removed and the edit is not neutral, improves accepts only
+        // newI < oldI, so the loop can stop as soon as newI reaches oldI (limit oldI - 1): the same decision, fewer tests
+        [ThreadStatic] internal static bool NoTieExitOnThisThread;
+        bool useTieExit = true;
+        internal long TieExits;
+        // (MEASUREMENT DRAFT, H2b) the rejected edits since the last mesh edit (their evaluation key, the call's parameters and the
+        // stage's flags): an identical proposal is rejected again without an evaluation (check mode evaluates it and asserts that)
+        [ThreadStatic] internal static bool NoDupCacheOnThisThread;
+        bool useDupCache = true;
+        internal long DupCacheHits;
+        [LongKeyDefaultHash("FNV-1a hashes, not pair keys")] readonly HashSet<ulong> rejectedSeen = new HashSet<ulong>();
+        long rejectedEpoch = -1;
         bool useOldPartnersFirst = true;
         // (diagnostics) the pass's exact tests, its intersecting pairs and the evaluations it rejected
         internal long WitnessTests, WitnessHits, WitnessExits;
@@ -2503,6 +2519,8 @@ namespace g3
                 }
             }
             return true;
+        }
+
         // (DIAGNOSTIC DRAFT) outcome per evaluation: 0 rejected before the new side's loop, 1 on the count, 2 a tie (the loop
         // completed, newI == oldI, newB == oldB, no contact removed, not neutral), 3 accepted, 4 another rejection after the loop
         internal readonly long[] DiagEvals = new long[5], DiagTests = new long[5];
@@ -2530,6 +2548,7 @@ namespace g3
         bool count_exit(int oldI)
         {
             diagOutcome = 1;
+            if (tieLimitActive && lastNewI == oldI) TieExits++;
             long made = ExactPairTests - newSideStart;
             CountRejections++;
             CountRejectionTests += made;
@@ -2971,7 +2990,24 @@ namespace g3
             ulong dupKey = diag_key();
             if (meshEdits != diagEpoch) { diagSeen.Clear(); diagEpoch = meshEdits; }
             bool duplicate = diagSeen.Add(dupKey) == false;
+            ulong fullKey = dupKey;
+            {
+                void Mix(long v) { fullKey = (fullKey ^ (ulong)v) * 1099511628211UL; }
+                Mix(BitConverter.DoubleToInt64Bits(displacement)); Mix(BitConverter.DoubleToInt64Bits(surface)); Mix(hasSurface ? 1 : 0);
+                Mix(removesContact ? 1 : 0); Mix(AcceptNeutralContractionsInStage ? 1 : 0); Mix(followRuleLocks ? 1 : 0);
+                Mix(EvaluationLimitReached ? 1 : 0);
+            }
+            if (meshEdits != rejectedEpoch) { rejectedSeen.Clear(); rejectedEpoch = meshEdits; }
+            if (useDupCache && Script == null && rejectedSeen.Contains(fullKey)) {
+                DupCacheHits++;
+                if (check && improves_core(displacement, surface, hasSurface, removesContact))
+                    throw new InvalidOperationException("MeshRoundingRepair: a cached rejection was accepted on evaluation");
+                lastEvalTests = 0;
+                return false;
+            }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            if (accepted == false && useDupCache && Script == null)
+                rejectedSeen.Add(fullKey);
             long diagD = ExactPairTests - diagT0;
             lastEvalTests = diagD;
             DiagEvals[diagOutcome]++; DiagTests[diagOutcome] += diagD;
@@ -3122,9 +3158,12 @@ namespace g3
             newSideStart = ExactPairTests;
             batchBuilt = false;
             witnessTested.Clear();
+            // (H1: a tie is rejected, so the count exits at oldI - 1 where a tie cannot be accepted)
+            tieLimitActive = useTieExit && newB == oldB && removesContact == false && neutral == false;
+            int limit = tieLimitActive ? oldI - 1 : oldI;
             if (useOldPartnersFirst && usePartners && partnersAt == meshEdits && oldI > 0
-                && witness_pass(tris, degen, removedSet, ref newI, oldI) == false)
-                return count_exit(oldI);
+                && witness_pass(tris, degen, removedSet, ref newI, limit) == false)
+                { lastNewI = newI; return count_exit(oldI); }
             for (int i = 0; i < added.Count; ++i) {
                 if (degen[i])
                     continue;
@@ -3180,7 +3219,7 @@ namespace g3
                     ExactPairTests++;
                     testLog?.Add(new Index2i((int)hubQueries, x));
                     if (intersects(t, ref tris[i], u, ref U)) {
-                        if (++newI > oldI) return count_exit(oldI);
+                        if (++newI > limit) { lastNewI = newI; return count_exit(oldI); }
                         diag_hit(newI, oldI);
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
                     }
@@ -3193,14 +3232,14 @@ namespace g3
                         ExactPairTests++;
                         testLog?.Add(new Index2i((int)hubQueries, x));
                         if (intersects(t, ref tris[i], u, ref U)) {
-                            if (++newI > oldI) return count_exit(oldI);
+                            if (++newI > limit) { lastNewI = newI; return count_exit(oldI); }
                             diag_hit(newI, oldI);
                             if (usePartners) recordPairs.Add(new Index2i(i, x));
                         }
                     }
                 }
-                if (added_pairs(i, tris, degen, ref newI, oldI) == false)
-                    return count_exit(oldI);
+                if (added_pairs(i, tris, degen, ref newI, limit) == false)
+                    { lastNewI = newI; return count_exit(oldI); }
                 diag_hit(newI, oldI);
             }
             // (an edit that removes a contact may keep the counts)

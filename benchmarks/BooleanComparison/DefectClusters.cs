@@ -74,8 +74,15 @@ static class DefectClusters
         var opKind = args[1] == "union" ? ExactMeshBoolean.Operations.Union : args[1] == "intersection" ? ExactMeshBoolean.Operations.Intersection
             : ExactMeshBoolean.Operations.Difference;
         var op = new ExactMeshBoolean(a, b, opKind);
-        if (args.Length > 2)
-            op.RoundingMaxPairTests = long.Parse(args[2]);
+        // (MEASUREMENT DRAFT) an optional budget, then toggles: no-tie-exit, no-4a, no-dup-cache (the levers of the tie-exit draft)
+        var flags = new HashSet<string>();
+        foreach (string x in args.Skip(2)) {
+            if (long.TryParse(x, out long budget)) op.RoundingMaxPairTests = budget;
+            else flags.Add(x);
+        }
+        MeshRoundingRepair.NoTieExitOnThisThread = flags.Contains("no-tie-exit");
+        MeshRoundingRepair.NoOldPartnersFirstOnThisThread = flags.Contains("no-4a");
+        MeshRoundingRepair.NoDupCacheOnThisThread = flags.Contains("no-dup-cache");
         var sw = System.Diagnostics.Stopwatch.StartNew();
         bool ok = op.Compute();
         long totalMs = sw.ElapsedMilliseconds;
@@ -102,6 +109,7 @@ static class DefectClusters
             ["exact_tests_old"] = r.ExactPairTestsOld,
             // (the pass of the old partners, lever 4a: its exact tests, the intersecting pairs it found and the evaluations it rejected)
             ["witness_tests"] = r.WitnessTests, ["witness_hits"] = r.WitnessHits, ["witness_exits"] = r.WitnessExits,
+            ["tie_exits"] = r.TieExits, ["dup_cache_hits"] = r.DupCacheHits, ["flags"] = string.Join(" ", flags.OrderBy(x => x)),
             // (DIAGNOSTIC DRAFT, H1/H2: evaluations and exact tests by outcome: before the loop, on the count, tie, accepted, other)
             ["diag_evals"] = r.DiagEvals.ToArray(), ["diag_tests"] = r.DiagTests.ToArray(), ["diag_tie_tests_to_reach"] = r.DiagTieTestsToReach,
             ["diag_dup_evals"] = r.DiagDupEvals, ["diag_dup_tests"] = r.DiagDupTests,

@@ -151,7 +151,7 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
             if args[0] == "rounding":        # (rounding-thingi <mesh> off|on: one row, no extra arguments)
                 cmd = ["dotnet", tool, "rounding-thingi"] + args[1:]
             elif args[0] == "clusters":      # (defect-clusters rotated:<mesh> <op> [budget]: one row, no extra arguments)
-                cmd = ["dotnet", tool, "defect-clusters", "rotated:" + args[1]] + args[2:]
+                cmd = ["dotnet", tool, "defect-clusters", "rotated:" + args[1]] + args[2:] + list(extra)    # (extra: the toggles of a measurement)
             else:
                 cmd = ["dotnet", tool] + (["region-compare", "thingi"] if command == "region-compare" else ["certify", "thingi"]) + args + list(extra)
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
