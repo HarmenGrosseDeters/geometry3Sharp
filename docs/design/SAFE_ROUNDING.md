@@ -529,6 +529,15 @@ a vertex of valence 3 instead of the weld.
     mesh manifold, which the tests pin, not this argument. (c) The distance to the exact positions stays within the same
     drift bound however many edits are made (`within_bound` per edit, drift accumulated per vertex). Triangle quality has
     no guarantee either way: more contractions can coarsen a region. (d) Equal M does not mean the same mesh.
+  - *The order of the tests* (owner 2026-12-08, option (A) of #2378 section 7). The decisions read only the counts of
+    intersections, but the number of exact tests made before `improves` exits early on a rejected edit depends on the
+    order of the box neighbours, and since (b2) those tests are effort. So that a faster search of a hub's star (O3b) can
+    give the same effort, a query from an added triangle with a corner at a hub of the Apply (at least `HubDegree` edges
+    when Apply starts, fixed for the Apply) tests its neighbours in ascending triangle id, whatever order the search
+    returns. This is a one-time change of the effort on rejected edits against the box-tree order. The result is unchanged
+    where the count reaches neither threshold; on an input that reaches one it can move the stop, either way, once. Measured:
+    on the #1630 unions (130 to 480 slices, with and without the star filter) and the degenerate families the tests made
+    are equal in both orders: their rejected edits do not exit inside a hub query.
   - *Tests and measurement.* `RoundingEffortBudgetTests` (the #1630 union at four budgets: evaluations and M in order, a
     stop at the same evaluation the same mesh, the largest budget clean; 2400 and 3840 slices clean at the default
     budget), the effort-limit tests of the partner lists, star filter and added pairs (filter on: no earlier stop, no more

@@ -1021,6 +1021,10 @@ namespace g3
             StarSkippedPairs = 0;
             useAddedStar = NoAddedStarOnThisThread == false;
             StarSkippedAddedPairs = 0;
+            // (the hubs of this Apply, for the order of the new side's tests: the mesh as the caller handed it over)
+            hubAtStart = hub_vertices();
+            useCanonicalOrder = NoCanonicalOrderOnThisThread == false;
+            CanonicalOrderQueries = hubQueries = 0;
             if (SharedPositionsTouch == false)
                 atPosition = null;
             // the exact vertices: read once and cleared, also where this Apply returns early (the promise holds for the
@@ -1867,6 +1871,53 @@ namespace g3
         readonly List<Index3i> added = new List<Index3i>();
         readonly List<int> addedFrom = new List<int>();     // the removed triangle an added one replaces, or -1
         readonly List<int> scratch = new List<int>();
+        // the neighbours of an ordered query that pass the filters, tested in ascending id (reused)
+        readonly List<int> toTest = new List<int>();
+
+        // The order of the new side's tests (#1630, owner 2026-12-08, option (A) of #2378 section 7): an added triangle with a
+        // corner at a hub of this Apply (a vertex with at least MeshRepairMetrics.HubDegree edges when Apply starts) tests its
+        // box neighbours in ascending triangle id, not in the order of the box tree. The decision of improves reads only the
+        // count of intersections, so it does not depend on the order; the number of exact tests made before the early exit
+        // of a rejected evaluation does, and since #2380 (b2) those tests are part of the effort. With a fixed order the
+        // effort no longer depends on how the neighbours are found, so that a faster search of a hub's star (O3b) can give
+        // the same count, the same stop and the same mesh
+        bool[] hubAtStart;
+        bool useCanonicalOrder = true;
+        // for tests: the queries of the last Apply whose neighbours were put in ascending id
+        internal long CanonicalOrderQueries;
+        long hubQueries;
+        // for tests: Apply on this thread keeps the order of the box tree (the order before the canonical order)
+        [ThreadStatic] internal static bool NoCanonicalOrderOnThisThread;
+        // for tests: Apply on this thread reverses the neighbours of a query with a hub corner before they are ordered (a
+        // different order from the search: the canonical order must give the same effort and the same result)
+        [ThreadStatic] internal static bool ReverseHubQueriesOnThisThread;
+        // for tests: where set, every exact test of a query with a hub corner appends (the query's number in the Apply, the
+        // neighbour's id), in the order the tests are made
+        [ThreadStatic] internal static List<Index2i> HubQueryTestsOnThisThread;
+
+        // the vertices with at least HubDegree edges, or null if there is none
+        bool[] hub_vertices()
+        {
+            bool[] hub = null;
+            int n = Mesh.MaxVertexID;
+            for (int v = 0; v < n; ++v)
+                if (Mesh.IsVertex(v) && Mesh.GetVtxEdgeCount(v) >= gs.MeshRepairMetrics.HubDegree) {
+                    if (hub == null)
+                        hub = new bool[n];
+                    hub[v] = true;
+                }
+            return hub;
+        }
+
+        // for tests: v is a hub of the last Apply
+        internal bool IsHubOfThisApplyForTests(int v) { return hubAtStart != null && v >= 0 && v < hubAtStart.Length && hubAtStart[v]; }
+
+        // a corner of t is a hub of this Apply (the edits add no vertices: every id is below the length, checked anyway)
+        bool has_hub_corner(Index3i t)
+        {
+            bool[] hub = hubAtStart;
+            return hub != null && ((t.a < hub.Length && hub[t.a]) || (t.b < hub.Length && hub[t.b]) || (t.c < hub.Length && hub[t.c]));
+        }
 
         void begin_edit()
         {
@@ -2646,7 +2697,20 @@ namespace g3
                 Index3i t = added[i];
                 near(box(t), scratch);
                 enumeratedNeighbours += scratch.Count;
+                bool hubQuery = has_hub_corner(t);
+                if (ReverseHubQueriesOnThisThread && hubQuery)
+                    scratch.Reverse();
+                if (hubQuery)
+                    hubQueries++;
+                bool ordered = useCanonicalOrder && hubQuery;
+                if (ordered)
+                    CanonicalOrderQueries++;
+                List<Index2i> testLog = hubQuery ? HubQueryTestsOnThisThread : null;
                 tHub = -1;
+                // (ordered: the neighbours that pass the filters below are collected first and tested in ascending id; the
+                // filters decide each neighbour alone, so the tests made are the same set, and the sort is over the few that
+                // are tested, not the whole star)
+                toTest.Clear();
                 foreach (int x in scratch) {
                     if (removedSet.Contains(x))
                         continue;
@@ -2666,10 +2730,28 @@ namespace g3
                     Triangle3d U = triangle(u);
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
                         continue;
+                    if (ordered) {
+                        toTest.Add(x);
+                        continue;
+                    }
                     ExactPairTests++;
+                    testLog?.Add(new Index2i((int)hubQueries, x));
                     if (intersects(t, ref tris[i], u, ref U)) {
                         if (++newI > oldI) return false;
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
+                    }
+                }
+                if (ordered) {
+                    toTest.Sort();
+                    foreach (int x in toTest) {
+                        Index3i u = Mesh.GetTriangle(x);
+                        Triangle3d U = triangle(u);
+                        ExactPairTests++;
+                        testLog?.Add(new Index2i((int)hubQueries, x));
+                        if (intersects(t, ref tris[i], u, ref U)) {
+                            if (++newI > oldI) return false;
+                            if (usePartners) recordPairs.Add(new Index2i(i, x));
+                        }
                     }
                 }
                 if (added_pairs(i, tris, degen, ref newI, oldI) == false)
