@@ -5,11 +5,12 @@ name: Runtime watch
 # 1 s above it (once a baseline exists; no absolute limit, owner 2026-11-15), a failed or timed-out case. Isolated runs (one process per
 # run), median of the repeats, machine recorded. Thingi10K meshes are fetched here at run time and never committed; no PR-tier test
 # fetches from the network. The history is one JSON file on the data branch `runs/runtime-watch` (docs/QA.md, "Runtime watch").
-# Daily at 01:17 UTC (owner 2026-11-13; a full run is about 1 h typical, about 4 h in the worst case; the schedule only takes effect on
+# Weekly, Mondays at 01:17 UTC (owner 2026-12-08, CI audit: the daily run's only output was comments on the tracking issue #1462; it was
+# daily at the same hour from 2026-11-13; a full run is about 1 h typical, about 4 h in the worst case; the schedule only takes effect on
 # master), and on demand (inputs: a case subset, no history update).
 on:
   schedule:
-    - cron: '17 1 * * *'
+    - cron: '17 1 * * 1'
   workflow_dispatch:
     inputs:
       only:

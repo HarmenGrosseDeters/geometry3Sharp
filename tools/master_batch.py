@@ -5,8 +5,9 @@ A merge to master no longer starts its own CI run. ci.yml runs on master every 2
 scheduled run first asks this script whether there is anything to test:
 
 - the last master run of ci.yml that tested its head (every full-stage job ran to success or failure: linux, linux-b, linux-c, netstandard,
-  netstandard-b and, where the run has it, tier-rule; isolated and time-rule may also be skipped, as in a tools-only batch;
-  none cancelled or timed out) is found among the recent completed runs;
+  netstandard-b; since 2026-12-08 the tier rule is a step of `linux` (CI audit item 4), so a run's `linux` result covers it; isolated and
+  time-rule run on master batches only and may be skipped, as in a tools-only batch; none cancelled or timed out) is found among the
+  recent completed runs;
 - its head is master's head: nothing new, skip;
 - the changes since then are Markdown only that no test reads (tools/ci_scope.py docs_only): skip;
 - a red last tested run on master's head: skip too (the head did not change); a flake needs a re-run of the failed jobs or a
@@ -37,7 +38,8 @@ import ci_scope  # noqa: E402
 MAX_RUNS = 30
 TESTED = ("success", "failure")
 # the full-stage jobs whose result a tested run must have (not cancelled, not skipped); OPTIONAL may also be skipped (a run with
-# library=false); NEWER is required only in runs that have it (runs from before it was added)
+# library=false); NEWER is required only in runs that have it (runs from before it was added; `tier-rule` is a job of the runs before
+# 2026-12-08 and a step of `linux` since, so a newer run has no such job and the entry only keeps the older runs judged as before)
 REQUIRED = ("linux", "linux-b", "linux-c", "netstandard", "netstandard-b")
 OPTIONAL = ("isolated", "time-rule")
 NEWER = ("tier-rule", "net11")

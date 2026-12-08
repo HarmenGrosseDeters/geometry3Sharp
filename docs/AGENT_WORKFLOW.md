@@ -176,7 +176,7 @@ from secret tests, which a public repository cannot keep.
 - Two-stage PR CI (owner 2026-11-23, [docs/qa/ci-and-gates.md](qa/ci-and-gates.md) 2.14): a push to a ready PR runs the quick
   stage (builds, net10.0 tests of the changed areas, about 5 min); the full matrix runs only while the PR has the label
   `full-ci`, which the coordinator sets when the PR is otherwise ready to merge (like `bugfix`). The merge rule: the status
-  `full-ci` green on the final head (it covers `tier-rule`, `new-tests-on-base` and `determinism`). Set `bugfix` before `full-ci` when known (setting
+  `full-ci` green on the final head (it covers the tier rule, `new-tests-on-base` with `bugfix` and `determinism`). Set `bugfix` before `full-ci` when known (setting
   it later re-runs the full matrix; other labels start nothing), push fixes in one
   push (each push of a `full-ci` PR is a full run). The coordinator sets `full-ci` only after `quick` is green and the
   review is done (exception: the fix of a blocking flake). Before a merge, the coordinator (its merge script, outside the repository) compares the master the last
