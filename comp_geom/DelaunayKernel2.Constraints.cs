@@ -351,16 +351,20 @@ namespace g3
         // ---------------------------------------------------------------- edges and segments
 
         /// <summary> the half-edge from u to w, or -1 </summary>
+        [MethodImpl(JitHints.Optimize)]
         internal int FindEdge(int u, int w)
         {
             int start = leaving[u];
             if (start < 0) return -1;
+            var V = this.V; var H = this.H;
+            int limit = TriangleSlots * 3;
             int e = start;
             int guard = 0;
             do {
-                if (V[Next(e)] == w) return e;
-                e = H[Prev(e)];
-                if (++guard > TriangleSlots * 3) throw new InvalidOperationException("DelaunayKernel2: the star of a vertex is not closed");
+                int t = (int)((uint)e / 3u), tb = 3 * t, r = e - tb;
+                if (V[r == 2 ? tb : e + 1] == w) return e;
+                e = H[r == 0 ? tb + 2 : e - 1];
+                if (++guard > limit) throw new InvalidOperationException("DelaunayKernel2: the star of a vertex is not closed");
             } while (e != start);
             return -1;
         }
@@ -430,11 +434,32 @@ namespace g3
         readonly List<int> cavSlots = new List<int>();
         readonly List<int> cavRightEdges = new List<int>();
         readonly List<int> cavLeftEdges = new List<int>();
-        readonly List<int> restoreHe = new List<int>();
-        readonly List<int> restoreU = new List<int>();
-        readonly List<int> restoreV = new List<int>();
+        int[] restoreHeBuf = new int[64];
+        int[] restoreUBuf = new int[64];
+        int[] restoreVBuf = new int[64];
+        int restoreCount;
         int[] earPrev = new int[32], earNext = new int[32], earQueue = new int[32];
         bool[] earQueued = new bool[32];
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        void PushRestore(int he, int u, int v)
+        {
+            int n = restoreCount;
+            if (n == restoreHeBuf.Length) GrowRestore(n + 1);
+            restoreHeBuf[n] = he;
+            restoreUBuf[n] = u;
+            restoreVBuf[n] = v;
+            restoreCount = n + 1;
+        }
+
+        void GrowRestore(int needed)
+        {
+            int cap = restoreHeBuf.Length;
+            while (cap < needed) cap <<= 1;
+            Array.Resize(ref restoreHeBuf, cap);
+            Array.Resize(ref restoreUBuf, cap);
+            Array.Resize(ref restoreVBuf, cap);
+        }
 
         void EnsureEarCapacity(int m)
         {
@@ -518,7 +543,7 @@ namespace g3
             EnsureSloanCapacity(k);
             var qHe = sloanHeBuf; var qA = sloanABuf; var qB = sloanBBuf;
             int mask = qHe.Length - 1;
-            restoreHe.Clear(); restoreU.Clear(); restoreV.Clear();
+            restoreCount = 0;
             for (int i = 0; i < k; ++i) {
                 int h = crossed[i];
                 int ht = (int)((uint)h / 3u), htb = 3 * ht;
@@ -581,7 +606,7 @@ namespace g3
                         continue;
                     }
                 }
-                restoreHe.Add(newHe); restoreU.Add(c); restoreV.Add(d);
+                PushRestore(newHe, c, d);
             }
             if (uwHe < 0 || V[uwHe] != u || V[Next(uwHe)] != w) {
                 uwHe = FindEdge(u, w);
@@ -646,7 +671,7 @@ namespace g3
             int[] lVerts = new int[lCount + 1], lState = new int[lCount], lTwin = new int[lCount], lSeg = new int[lCount];
             SnapshotChain(cavLeftEdges, cavStamp, lVerts, lState, lTwin, lSeg);
 
-            restoreHe.Clear(); restoreU.Clear(); restoreV.Clear();
+            restoreCount = 0;
             Dictionary<int, int> internalMates = null;
             int slotCursor = 0;
             int baseRight = TriangulateHalfCavity(rVerts, rState, rTwin, rSeg, tag, ref slotCursor, ref internalMates);
@@ -727,7 +752,7 @@ namespace g3
                 seg[ia] = -1;
                 earNext[ia] = ic;
                 earPrev[ic] = ia;
-                restoreHe.Add(3 * t + 2); restoreU.Add(c); restoreV.Add(a);
+                PushRestore(3 * t + 2, c, a);
                 Touch(t);
                 if (Dirty != null) Dirty.Add(t);
                 --remaining;
@@ -773,9 +798,7 @@ namespace g3
                 internalMates.Remove(origTwin);
                 Join(newHe, mateNew, s);
                 if (s < 0) {
-                    restoreHe.Add(newHe);
-                    restoreU.Add(V[newHe]);
-                    restoreV.Add(V[Next(newHe)]);
+                    PushRestore(newHe, V[newHe], V[Next(newHe)]);
                 }
             } else {
                 internalMates[origE] = newHe;
@@ -787,8 +810,8 @@ namespace g3
         /// </summary>
         internal void RestoreDelaunayEdge(int e)
         {
-            restoreHe.Clear(); restoreU.Clear(); restoreV.Clear();
-            restoreHe.Add(e); restoreU.Add(V[e]); restoreV.Add(V[Next(e)]);
+            restoreCount = 0;
+            PushRestore(e, V[e], V[Next(e)]);
             RestoreDelaunayPending(-1, -1);
         }
 
@@ -798,42 +821,63 @@ namespace g3
         /// </summary>
         internal void RestoreDelaunay(IEnumerable<long> edges, int skipU = -1, int skipW = -1)
         {
-            restoreHe.Clear(); restoreU.Clear(); restoreV.Clear();
+            restoreCount = 0;
             foreach (long key in edges) {
-                restoreHe.Add(-1);
-                restoreU.Add((int)(key >> 32));
-                restoreV.Add((int)(key & 0xffffffff));
+                PushRestore(-1, (int)(key >> 32), (int)(key & 0xffffffff));
             }
             RestoreDelaunayPending(skipU, skipW);
         }
 
+        [MethodImpl(JitHints.Optimize)]
         void RestoreDelaunayPending(int skipU, int skipW)
         {
+            int sp = restoreCount;
+            if (sp == 0) return;
+            restoreCount = 0;
+            var V = this.V; var H = this.H; var Seg = this.Seg; var Pts = this.Pts;
+            int inf = Infinite;
+            int maxHe = 3 * TriangleSlots;
+            var rHe = restoreHeBuf; var rU = restoreUBuf; var rV = restoreVBuf;
             long flips = 0, flipLimit = 64L * (TriangleSlots + 16);
-            while (restoreHe.Count > 0) {
-                int last = restoreHe.Count - 1;
-                int he = restoreHe[last], a0 = restoreU[last], b0 = restoreV[last];
-                restoreHe.RemoveAt(last); restoreU.RemoveAt(last); restoreV.RemoveAt(last);
-                if (a0 == skipU && b0 == skipW || a0 == skipW && b0 == skipU) continue;
-                int e = he;
-                if (e < 0 || e >= 3 * TriangleSlots || V[e] != a0 || V[Next(e)] != b0) {
+            while (sp > 0) {
+                --sp;
+                int e = rHe[sp], a0 = rU[sp], b0 = rV[sp];
+                if ((a0 == skipU && b0 == skipW) || (a0 == skipW && b0 == skipU)) continue;
+                int t, tb, r;
+                if ((uint)e < (uint)maxHe) {
+                    t = (int)((uint)e / 3u); tb = 3 * t; r = e - tb;
+                    int e1 = r == 2 ? tb : e + 1;
+                    if (V[e] != a0 || V[e1] != b0) {
+                        e = FindEdge(a0, b0);
+                        if (e < 0) continue;
+                        t = (int)((uint)e / 3u); tb = 3 * t; r = e - tb;
+                    }
+                } else {
                     e = FindEdge(a0, b0);
                     if (e < 0) continue;
+                    t = (int)((uint)e / 3u); tb = 3 * t; r = e - tb;
                 }
                 if (Seg[e] >= 0) continue;
                 int f = H[e];
-                if (IsGhost(e / 3) || IsGhost(f / 3)) continue;
-                int c = V[Next(Next(e))], d = V[Next(Next(f))];
-                if (ExactPredicates.InCircle(Point(a0), Point(b0), Point(c), Point(d)) <= 0) continue;
+                int t2 = (int)((uint)f / 3u), tb2 = 3 * t2, r2 = f - tb2;
+                int e2 = r == 0 ? tb + 2 : e - 1;
+                int f2 = r2 == 0 ? tb2 + 2 : f - 1;
+                int c = V[e2], d = V[f2];
+                // t = (a0, b0, c) and t2 = (b0, a0, d), so IsGhost(t) || IsGhost(t2) iff any of {a0, b0, c, d} is Infinite.
+                if ((a0 == inf) | (b0 == inf) | (c == inf) | (d == inf)) continue;
+                if (ExactPredicates.InCircle(Pts[a0], Pts[b0], Pts[c], Pts[d]) <= 0) continue;
                 if (++flips > flipLimit) throw new InvalidOperationException("DelaunayKernel2: flips do not terminate");
-                int t = e / 3, t2 = f / 3;
                 Flip(e, out _, out _);
                 // after Flip(e): t = (c, a0, d), t2 = (d, b0, c)
-                int e0 = 3 * t, e1 = 3 * t + 1, e2 = 3 * t2, e3 = 3 * t2 + 1;
-                if (Seg[e0] < 0) { restoreHe.Add(e0); restoreU.Add(c); restoreV.Add(a0); }
-                if (Seg[e1] < 0) { restoreHe.Add(e1); restoreU.Add(a0); restoreV.Add(d); }
-                if (Seg[e2] < 0) { restoreHe.Add(e2); restoreU.Add(d); restoreV.Add(b0); }
-                if (Seg[e3] < 0) { restoreHe.Add(e3); restoreU.Add(b0); restoreV.Add(c); }
+                if (sp + 4 > rHe.Length) {
+                    GrowRestore(sp + 4);
+                    rHe = restoreHeBuf; rU = restoreUBuf; rV = restoreVBuf;
+                }
+                int e0 = tb, e1n = tb + 1, e2n = tb2, e3 = tb2 + 1;
+                if (Seg[e0] < 0) { rHe[sp] = e0; rU[sp] = c; rV[sp] = a0; ++sp; }
+                if (Seg[e1n] < 0) { rHe[sp] = e1n; rU[sp] = a0; rV[sp] = d; ++sp; }
+                if (Seg[e2n] < 0) { rHe[sp] = e2n; rU[sp] = d; rV[sp] = b0; ++sp; }
+                if (Seg[e3] < 0) { rHe[sp] = e3; rU[sp] = b0; rV[sp] = c; ++sp; }
             }
         }
 
