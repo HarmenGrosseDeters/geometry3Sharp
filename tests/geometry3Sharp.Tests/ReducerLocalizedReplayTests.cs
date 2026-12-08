@@ -259,23 +259,30 @@ namespace geometry3Sharp.Tests
             DMesh3 baseShell = MakeThinShell(8, 0.99);
             double baseErr = 0.08 * 0.08;
 
-            DMesh3 RunOnce(DMesh3 input, double maxErr)
+            DMesh3 RunOnce(DMesh3 input, double maxErr, out Reducer.LocalizedReplayStats st)
             {
                 DMesh3 m = new DMesh3(input);
-                Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                st = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
                     m, maxErr,
                     (r) => { r.AreaWeightedQuadrics = false; r.EdgeFlipTolerance = 0.5; r.MinCollapseTriangleQuality = 0.05; },
-                    MeshRepairMetrics.SelfIntersectionPairs, baselineSelfIntersections: 0, marginRings: 2, maxReplayRounds: 2);
+                    MeshRepairMetrics.SelfIntersectionPairs, baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 2);
                 return new DMesh3(m, true);
             }
 
-            DMesh3 reference = RunOnce(baseShell, baseErr);
+            Reducer.LocalizedReplayStats refStats;
+            DMesh3 reference = RunOnce(baseShell, baseErr, out refStats);
+            Assert.True(refStats.InitialSelfIntersections > 0);
+            Assert.True(refStats.Rounds >= 1);
+            Assert.False(refStats.UsedFullFallback);
+            Assert.Equal(0, refStats.FinalSelfIntersections);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(reference, true));
 
             foreach (Similarity s in Similarity.All()) {
                 DMesh3 tIn = Invariance.Transformed(baseShell, s);
                 double len = s.ApplyLength(1.0);
-                DMesh3 tRes = RunOnce(tIn, baseErr * len * len);
+                Reducer.LocalizedReplayStats tStats;
+                DMesh3 tRes = RunOnce(tIn, baseErr * len * len, out tStats);
+                Assert.Equal(0, tStats.FinalSelfIntersections);
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(tRes, true));
                 Assert.True(tRes.TriangleCount < tIn.TriangleCount, s.Name);
                 if (s.IsExact) {
@@ -359,7 +366,121 @@ namespace geometry3Sharp.Tests
             Assert.True(m1.TriangleCount < shell.TriangleCount);
             Assert.Equal(ReducerPairedContactsTests.Hash(m1), ReducerPairedContactsTests.Hash(m4));
             Assert.NotNull(p1.LastReplayStats);
+            Assert.True(p1.LastReplayStats.InitialSelfIntersections > 0, "At least one slab must produce Pass-1 SI to exercise slab replay");
+            Assert.True(p1.LastReplayStats.Rounds >= 1);
             Assert.Equal(0, p1.LastReplayStats.FinalSelfIntersections);
+        }
+
+        [Fact]
+        public void LocalizedReplay_FallbackToFullCheck_MatchesDirectFullReductionAndIsClean()
+        {
+            DMesh3 src = MakeThinShell(12, 0.992);
+            double maxErr = 0.08 * 0.08;
+            Action<Reducer> cfg = (r) => {
+                r.AreaWeightedQuadrics = false;
+                r.EdgeFlipTolerance = 0.5;
+                r.MinCollapseTriangleQuality = 0.05;
+            };
+
+            // Direct full PreventSelfIntersections=true reference
+            DMesh3 fullRef = new DMesh3(src);
+            var rFull = new Reducer(fullRef) { PreventSelfIntersections = true };
+            cfg(rFull);
+            rFull.ReduceToMaxQuadricError(maxErr);
+            DMesh3 fullCompact = new DMesh3(fullRef, true);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(fullCompact, true));
+
+            // Force fallback via maxReplayRounds=0: Pass 1 produces SI, skips localized rounds, runs full fallback
+            DMesh3 mFallback = new DMesh3(src);
+            var stats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                mFallback, maxErr, cfg, MeshRepairMetrics.SelfIntersectionPairs,
+                baselineSelfIntersections: 0, marginRings: 3, maxReplayRounds: 0);
+
+            Assert.True(stats.InitialSelfIntersections > 0);
+            Assert.Equal(0, stats.Rounds);
+            Assert.True(stats.UsedFullFallback);
+            Assert.Equal(0, stats.FinalSelfIntersections);
+            DMesh3 fbCompact = new DMesh3(mFallback, true);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(fbCompact, true));
+            Assert.Equal(ReducerPairedContactsTests.Hash(fullCompact), ReducerPairedContactsTests.Hash(fbCompact));
+        }
+
+        // Procedural stand-ins for the 4 hashed #2226 alpha-wrap models (bumpy sphere, multi-part cluster,
+        // thin box frame, and perturbed sphere with interior stray triangles): verifies that on clean Pass-1
+        // wraps, UseLocalizedReplay=true is bit-for-bit identical to baseline and deterministic across threads.
+        [Fact]
+        public void SimplifyWithin_ProceduralWrapStandIns_BitIdenticalToBaseline_AndDeterministic()
+        {
+            var inputs = new List<(string Name, DMesh3 Mesh)>();
+
+            // 1. Bumpy sphere
+            DMesh3 bumpy = MakeSphere(1.0, 14, Vector3d.Zero);
+            foreach (int v in bumpy.VertexIndices()) {
+                Vector3d p = bumpy.GetVertex(v);
+                bumpy.SetVertex(v, p * (1.0 + 0.12 * Math.Sin(5 * p.x) * Math.Cos(4 * p.y)));
+            }
+            inputs.Add(("bumpy-sphere", bumpy));
+
+            // 2. Two-component cluster (sphere + shifted box)
+            DMesh3 cluster = MakeSphere(0.7, 10, new Vector3d(-0.6, 0, 0));
+            DMesh3 box = new GridBox3Generator { Box = new Box3d(new Vector3d(0.6, 0, 0), new Vector3d(0.5, 0.4, 0.3)), EdgeVertices = 6 }.Generate().MakeDMesh();
+            new MeshEditor(cluster).AppendMesh(box);
+            inputs.Add(("two-part-cluster", cluster));
+
+            // 3. Creased rectangular block
+            DMesh3 block = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1.2, 0.6, 0.35)), EdgeVertices = 8 }.Generate().MakeDMesh();
+            inputs.Add(("creased-block", block));
+
+            // 4. Bumpy sphere with intersecting interior soup triangles (mirrors wrappipe warmup)
+            DMesh3 soup = new DMesh3(bumpy);
+            var rnd = new Random(17);
+            for (int k = 0; k < 12; ++k) {
+                Vector3d P() => new Vector3d(1.8 * rnd.NextDouble() - 0.9, 1.8 * rnd.NextDouble() - 0.9, 1.8 * rnd.NextDouble() - 0.9);
+                soup.AppendTriangle(soup.AppendVertex(P()), soup.AppendVertex(P()), soup.AppendVertex(P()));
+            }
+            inputs.Add(("bumpy-soup", soup));
+
+            bool prev = MeshRobustRepair.UseLocalizedReplay;
+            try {
+                foreach (var item in inputs) {
+                    var wrap = new MeshAlphaWrap(item.Mesh) { RelativeAlpha = 35, RelativeOffset = 350 };
+                    wrap.Compute();
+                    Assert.Equal(MeshAlphaWrap.WrapStatus.Success, wrap.Status);
+                    DMesh3 raw = wrap.Result;
+
+                    MeshRobustRepair.UseLocalizedReplay = false;
+                    DMesh3 mBase = MeshRobustRepair.SimplifyWithin(
+                        raw, 0.5 * wrap.UsedOffset, 0.5 * wrap.UsedOffset, true, () => false, out _,
+                        MeshRobustRepair.WrapSimplifyMinQuality, true, slabs: 4, maxThreads: 4, phases: null, keepClearOf: item.Mesh);
+                    Assert.NotNull(mBase);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(mBase, true));
+
+                    MeshRobustRepair.UseLocalizedReplay = true;
+                    MeshRobustRepair.LastWrapReplayStats = null;
+                    DMesh3 mRepPar = MeshRobustRepair.SimplifyWithin(
+                        raw, 0.5 * wrap.UsedOffset, 0.5 * wrap.UsedOffset, true, () => false, out _,
+                        MeshRobustRepair.WrapSimplifyMinQuality, true, slabs: 4, maxThreads: 4, phases: null, keepClearOf: item.Mesh);
+                    Assert.NotNull(mRepPar);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(mRepPar, true));
+                    Assert.NotNull(MeshRobustRepair.LastWrapReplayStats);
+                    Assert.Equal(0, MeshRobustRepair.LastWrapReplayStats.InitialSelfIntersections);
+                    Assert.Equal(0, MeshRobustRepair.LastWrapReplayStats.Rounds);
+
+                    // Parallel == serial determinism
+                    DMesh3 mRepSer = MeshRobustRepair.SimplifyWithin(
+                        raw, 0.5 * wrap.UsedOffset, 0.5 * wrap.UsedOffset, true, () => false, out _,
+                        MeshRobustRepair.WrapSimplifyMinQuality, true, slabs: 4, maxThreads: 1, phases: null, keepClearOf: item.Mesh);
+                    Assert.NotNull(mRepSer);
+
+                    string hBase = ReducerPairedContactsTests.Hash(mBase);
+                    string hPar = ReducerPairedContactsTests.Hash(mRepPar);
+                    string hSer = ReducerPairedContactsTests.Hash(mRepSer);
+                    Assert.Equal(hPar, hSer);
+                    Assert.Equal(hBase, hPar);
+                }
+            } finally {
+                MeshRobustRepair.UseLocalizedReplay = prev;
+            }
         }
     }
 }

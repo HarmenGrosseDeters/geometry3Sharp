@@ -148,8 +148,8 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
             args[i] = mesh_path(d, args[i])
         t0 = time.time()
         try:
-            if args[0] == "rounding":        # (rounding-thingi <mesh> off|on: one row, no extra arguments)
-                cmd = ["dotnet", tool, "rounding-thingi"] + args[1:]
+            if args[0] == "rounding":        # (rounding-thingi <mesh> off|on [extra]: one row; e.g. localized-replay)
+                cmd = ["dotnet", tool, "rounding-thingi"] + args[1:] + list(extra)
             elif args[0] == "clusters":      # (defect-clusters rotated:<mesh> <op> [budget]: one row, no extra arguments)
                 cmd = ["dotnet", tool, "defect-clusters", "rotated:" + args[1]] + args[2:]
             else:
