@@ -1651,6 +1651,9 @@ namespace gs
             var cacheKey = new MapCacheKey(delta, flipScale);
             CachedBuild cached = null;
             if (useCache && modeMapCache.TryGetValue(cacheKey, out cached)) {
+                // (realizationMode == 2 is the final mode: evict on hit so no dead map lingers)
+                if (realizationMode == 2)
+                    modeMapCache.Remove(cacheKey);
                 kernel = cached.Kernel;
                 builtMap = cached.Map;
                 cap = cached.Cap;
@@ -1769,22 +1772,27 @@ namespace gs
                     return fail(Statuses.ToeUndercut, FormattableString.Invariant($"{undercut.Count} toe segments are undercut by the cones of other parts of the toe"));
                 }
 
-                if (useCache) {
-                    var states = new PieceBuildState[pieces.Count];
-                    for (int k = 0; k < pieces.Count; ++k)
-                        states[k] = new PieceBuildState() {
-                            A = pieces[k].A, B = pieces[k].B, A1 = pieces[k].A1, B1 = pieces[k].B1,
-                            Sb = pieces[k].Sb, Support = pieces[k].Support
-                        };
-                    modeMapCache[cacheKey] = new CachedBuild() {
-                        Map = map, Kernel = kernel, Cap = cap, InsertSplits = InsertSplits, UsedRoadMargin = UsedRoadMargin,
-                        RampNominal = rampNominal != null ? new List<RampNominal>(rampNominal) : null,
-                        PieceStates = states
-                    };
-                }
                 // (the kernel's work of the build itself; each realization counts its own below)
                 PredicateCalls += kernel.PredicateCalls; ExactFallbacks += kernel.ExactPredicates; ExactConstructions += kernel.ExactConstructions;
                 builtMap = map;
+            }
+
+            // (store only on retryable failures in modes 0 and 1: mode 2 is final and Success/NoDaylight never rerun)
+            bool saveCache = useCache && realizationMode < 2 && cached == null;
+            void save_cache()
+            {
+                if (!saveCache) return;
+                var states = new PieceBuildState[pieces.Count];
+                for (int k = 0; k < pieces.Count; ++k)
+                    states[k] = new PieceBuildState() {
+                        A = pieces[k].A, B = pieces[k].B, A1 = pieces[k].A1, B1 = pieces[k].B1,
+                        Sb = pieces[k].Sb, Support = pieces[k].Support
+                    };
+                modeMapCache[cacheKey] = new CachedBuild() {
+                    Map = builtMap, Kernel = kernel, Cap = cap, InsertSplits = InsertSplits, UsedRoadMargin = UsedRoadMargin,
+                    RampNominal = rampNominal != null ? new List<RampNominal>(rampNominal) : null,
+                    PieceStates = states
+                };
             }
 
             // realization and the exact check, raising λ by measurement without a new build
@@ -1796,8 +1804,11 @@ namespace gs
                 Statuses st = realize_and_check(builtMap, kernel, cap, pieces, fill, lambda, lambdaBound, k => RepairLambda(ez, exy, sMax, k), WithFlipExtra(FlipShare(exy, sMax), flipExtra), minFeature, mergeRadius, bandRadius,
                                                 (l, k) => BandRepairLambda(ez, exy, sMax, l, k), br, phase, collapsesMade, flipExtra);
                 Realizations++;
-                if (st != Statuses.SlopeViolation)
+                if (st != Statuses.SlopeViolation) {
+                    if (st == Statuses.Failed || (st == Statuses.CompositeFailed && composeThrown != null))
+                        save_cache();
                     return st;
+                }
                 double next = -1;
                 // (realized needles whose clipped parts failed: realized again, where the band merge takes them)
                 if (br.NewRegionNeedles > 0 && realization < 7)
@@ -1810,8 +1821,10 @@ namespace gs
                 // anything else goes back to the caller, which raises the margin δ and builds again
                 else if (realization < 7 && br.SlopeFailures == 0 && br.MaxExcess > 0 && 4 * br.MaxExcess <= lambdaBound && lambda < lambdaBound)
                     next = Math.Min(lambdaBound, Math.Max(2 * lambda, 4 * br.MaxExcess));
-                if (next < 0)
+                if (next < 0) {
+                    save_cache();
                     return st;
+                }
                 if (RebuildForEachLowering) {
                     // (the reference of the tests: a new map built at the new lowering; the map does not depend on λ, so
                     // the result must be the same bit for bit. Its builds count against the attempts of compute, and

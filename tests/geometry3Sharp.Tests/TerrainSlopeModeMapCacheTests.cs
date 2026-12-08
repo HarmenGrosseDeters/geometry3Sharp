@@ -91,6 +91,19 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(ep.P0, ap.P0);
                 Assert.Equal(ep.P1, ap.P1);
             }
+            Assert.Equal(expected.rampNominal.Count, actual.rampNominal.Count);
+            for (int i = 0; i < expected.rampNominal.Count; ++i) {
+                var en = expected.rampNominal[i];
+                var an = actual.rampNominal[i];
+                Assert.Equal(en.Ramp, an.Ramp);
+                Assert.Equal(en.Seg, an.Seg);
+                Assert.Equal(en.Bend, an.Bend);
+                Assert.Equal(en.Poly.Length, an.Poly.Length);
+                for (int j = 0; j < en.Poly.Length; ++j) {
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(en.Poly[j].x), BitConverter.DoubleToInt64Bits(an.Poly[j].x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(en.Poly[j].y), BitConverter.DoubleToInt64Bits(an.Poly[j].y));
+                }
+            }
             Assert.Equal(expected.SlopeSurface == null, actual.SlopeSurface == null);
             if (expected.SlopeSurface != null) {
                 Assert.Equal("", Invariance.Difference(expected.SlopeSurface, actual.SlopeSurface));
@@ -102,7 +115,7 @@ namespace geometry3Sharp.Tests
             s.IsRotated ? new Similarity(s.Name + " (about z)", s.Scale, PortableMath.AxisAngleMatrixD(Vector3d.AxisZ, 31), s.Translation) : s;
 
         // AroundCorner at 238 (zip rerun after crackAfterStrict):
-        // the cached path produces bit-identical results (mesh hash, Status, Attempts, Message, AttemptFailures, Pieces, InsertSplits)
+        // the cached path produces bit-identical results (mesh hash, Status, Attempts, Message, AttemptFailures, Pieces, InsertSplits, rampNominal)
         // to the uncached oracle. Reuses fixture.Identity238 for the cached side so the test stays well below 5 s.
         [Fact]
         public void ModeRerun_CachedMatchesUncached_BitForBit()
@@ -114,14 +127,16 @@ namespace geometry3Sharp.Tests
             var cached = fixture.Identity238;
             Assert.Equal(0, uncached.ModeMapCacheHits);
             Assert.True(cached.ModeMapCacheHits > 0, "expected cache hit on AroundCorner(238)");
+            Assert.True(cached.rampNominal.Count > 0, "expected non-empty rampNominal on AroundCorner(238)");
             AssertDesignsBitIdentical(uncached, cached);
             TerrainSlopeRampTests.AssertRamps(cached);
             Assert.Equal(MeshRobustRepair.Defects.NotClosed, MeshRobustRepair.FindDefects(cached.SlopeSurface));
         }
 
-        // Slow: runs both cached and uncached oracle on zip rerun angles 244 and 278 (2-4 s alone, up to 7 s loaded).
-        // 278 runs multiple margins before the rerun, so ignoring delta in the cache key also fails here end-to-end.
+        // Slow: runs both cached and uncached oracle on zip rerun angles 236, 244 and 278 (2-5 s alone, up to 8 s loaded).
+        // 236 builds 3 different margins in mode 0 before hitting delta=1e-6 in mode 2 and succeeding, killing M4 (InsertSplits) and M6 (rampNominal).
         [Theory, Trait("Category", "Slow")]
+        [InlineData(236)]
         [InlineData(244)]
         [InlineData(278)]
         public void ModeRerun_MultiMarginZip_CachedMatchesUncached_BitForBit(int degrees)
@@ -138,6 +153,11 @@ namespace geometry3Sharp.Tests
             Assert.True(okOn, cached.Status + " " + cached.Message);
             Assert.Equal(0, uncached.ModeMapCacheHits);
             Assert.True(cached.ModeMapCacheHits > 0, $"expected cache hit on AroundCorner({degrees})");
+            if (degrees == 236) {
+                Assert.True(cached.Attempts >= 4, $"expected multi-margin builds before mode-2 hit on 236, got Attempts={cached.Attempts}");
+                Assert.Equal(1e-6, cached.UsedSlopeMargin);
+            }
+            Assert.True(cached.rampNominal.Count > 0, $"expected non-empty rampNominal on AroundCorner({degrees})");
             AssertDesignsBitIdentical(uncached, cached);
             TerrainSlopeDesignTests.AssertSurface(cached);
             Assert.Equal(MeshRobustRepair.Defects.NotClosed, MeshRobustRepair.FindDefects(cached.SlopeSurface));
