@@ -89,6 +89,14 @@ M. Attene, D. Panozzo, *Exact and Efficient Polyhedral Envelope Containment Chec
 code `fast-envelope` (MIT) serves as a reference only; Geogram and the predicate libraries bundled with it were not
 read for it. Since 2026-11-03 geogram's own BSD-3 code may be read and ported under the rules in [roadmap/sources-surveys.md](../roadmap/sources-surveys.md#geogram-as-a-source-owner-2026-11-03) ("Geogram as a source").
 
+Read, not used (literature check of 2026-12-08 on 3D rounding, B2): L. Garau, G. Cherchi, *A Robust Approach to Detect
+Intersections between Triangles with Different Numerical Representations*, arXiv 2507.08478, 2025. It classifies
+triangle-triangle intersections for floating-point, rational and implicit (LPI/TPI) coordinates in one header-only C++
+library and reports the speed and robustness of the state of the art. It is related to the pair tests of
+`ExactMeshArrangement` on implicit points, which are built from the papers above. It also points to S. McCoid,
+M. J. Gander, *A provably robust algorithm for triangle-triangle intersections in floating-point arithmetic*, ACM Transactions
+on Mathematical Software, 2022. Paper only: the library's code was not read, and no method is taken.
+
 ## Rounding the exact output (`MeshRoundingRepair`, `ExactMeshBoolean.SafeRounding`, `ExactMeshBoolean.ComputeExactVertices`)
 
 Implemented from the papers, no code taken over. Read for the design (what the exact methods do with their output):
