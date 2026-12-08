@@ -188,6 +188,15 @@ namespace gs
         internal int RefinementSplits;
         /// <summary> of the last Compute(): seconds of the refinement of the copy (0 without a second run) </summary>
         internal double RefinementSeconds;
+        /// <summary> test hook: false switches off the fallback of a closed input whose faces do not close up (QuadHoleFill, #2338 option A) </summary>
+        internal bool HoleFallback = true;
+        /// <summary> of the last Compute(): the faces the fallback made (0: it did not run or failed) </summary>
+        internal int FallbackFaces;
+
+        /// <summary> whether the fallback runs at the backstop: on an open result of a closed input, if enabled, and not after a pure-quad result
+        /// (the fallback's faces are no quads, and PureQuadStatus would no longer describe Result; a pure-quad Success is closed as polygons,
+        /// so only a closed quad mesh that does not triangulate closed reaches this) </summary>
+        internal static bool FallbackApplies(string open, bool holeFallback, PureQuadStatus pureQuads) => open != null && holeFallback && pureQuads != PureQuadStatus.Success;
 
         /// <summary>
         /// Off (default): Result is the quad-dominant mesh of stage 2, bit for bit as without this option. On: the pure-quad repair
@@ -318,7 +327,7 @@ namespace gs
             FieldSeconds = PositionSeconds = ExtractSeconds = 0;
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
-            RefinementSplits = 0; RefinementSeconds = 0;
+            RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -408,6 +417,12 @@ namespace gs
             // the backstop: a closed input whose result has a boundary (a dropped face or another hole), or whose triangulation is open (#2338),
             // is not a success
             string open = ClosedOutputGuard && Status == QuadRemeshStatus.Success && closed ? openOf(Result) : null;
+            // (#2338 option A: only here, where the extraction, its repairs and the refined retry failed, the holes of the result are closed by
+            // QuadHoleFill; a result that closed before is never touched)
+            if (FallbackApplies(open, HoleFallback, PureQuadStatus)) {
+                DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added);
+                if (filled != null) { Result = filled; FallbackFaces = added; open = null; }
+            }
             if (open != null)
                 Fail(QuadRemeshStatus.NoFaces, "the input is closed but the extracted faces do not close up ("
                     + open + ", DroppedFaces " + DroppedFaces + "); Result is the open mesh");
@@ -693,6 +708,14 @@ namespace gs
 
         // ------------------------------------------------------------------------------------------------ extraction
 
+        /// <summary>
+        /// test hook (#2354, the checker of the extraction invariants, tests/.../Harness/QuadExtractionInvariants.cs): null (default) changes nothing.
+        /// Called in every extraction: "linked" with the graph as linked from the position field (before the cleanup) and the graph vertex of
+        /// every level 0 vertex, and "traced" with the graph the faces are traced from (null for the clusters). The graph is the extraction's
+        /// own: a probe must not change it
+        /// </summary>
+        internal Action<string, PolyGraph, PositionField, int[]> ExtractionProbe;
+
         internal sealed class PolyGraph
         {
             public List<Vector3d> Pos = new List<Vector3d>();
@@ -755,9 +778,14 @@ namespace gs
                 int a = id[Find(uf, unitA[u])], b = id[Find(uf, unitB[u])];
                 if (a != b) g.Link(a, b);
             }
+            // (test hook, #2354: the graph as linked, with the cluster of every level 0 vertex; the checker of the extraction invariants)
+            if (ExtractionProbe != null) { var clusterOf = new int[n]; for (int i = 0; i < n; ++i) clusterOf[i] = id[Find(uf, i)]; ExtractionProbe("linked", g, pf, clusterOf); }
             CollapsedEdges = 0; RemovedValence2 = 0;
             if (Cleanup) CleanupGraph(g, pf.TargetEdgeLength, CollapseLength, out CollapsedEdges, out RemovedValence2, PreserveCreases);
             int dropped;
+            // ("traced": after the cleanup, before the faces; with PreserveCreases also before the crease snap and repair below, so the probe sees
+            // the graph BuildWithCreaseRepair starts from)
+            if (ExtractionProbe != null) ExtractionProbe("traced", g, pf, null);
             if (PreserveCreases) {
                 // issue #1452: the lattice graph does not follow the creases exactly (see CreaseIndex): the crease vertices are moved onto
                 // them, the links along each crease are made to join consecutive vertices only, and an edge along a curved crease that

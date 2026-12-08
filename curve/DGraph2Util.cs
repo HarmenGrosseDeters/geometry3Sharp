@@ -296,7 +296,7 @@ namespace g3
                 int[] nbr_verts = graph.VtxVerticesItr(vid).ToArray();
 
                 // find best-aligned pair of edges connected to vid
-                Index2i best_aligned = Index2i.Max; double max_angle = 0;
+                Index2i best_aligned = new Index2i(nbr_verts[0], nbr_verts[1]); double max_angle = -1;
                 for (int i = 0; i < nbr_verts.Length; ++i) {
                     for (int j = i + 1; j < nbr_verts.Length; ++j) {
                         double angle = Vector2d.AngleD(

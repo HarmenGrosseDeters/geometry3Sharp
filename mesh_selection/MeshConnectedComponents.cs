@@ -235,6 +235,8 @@ namespace g3
         public static HashSet<int> FindConnectedT(DMesh3 mesh, int tSeed)
         {
             HashSet<int> found = new HashSet<int>();
+            if (mesh.IsTriangle(tSeed) == false)
+                return found;
             found.Add(tSeed);
             List<int> queue = new List<int>(64) { tSeed };
             while ( queue.Count > 0 ) {

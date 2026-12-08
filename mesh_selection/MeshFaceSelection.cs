@@ -275,10 +275,13 @@ namespace g3
             foreach ( int tid in Selected ) { 
                 Index3i nbr_tris = Mesh.GetTriNeighbourTris(tid);
                 for (int j = 0; j < 3; ++j) {
-                    if (FilterF != null && FilterF(nbr_tris[j]) == false)
+                    int nbr = nbr_tris[j];
+                    if (nbr == DMesh3.InvalidID)
                         continue;
-                    if (nbr_tris[j] != DMesh3.InvalidID && IsSelected(nbr_tris[j]) == false)
-                        temp.Add(nbr_tris[j]);
+                    if (FilterF != null && FilterF(nbr) == false)
+                        continue;
+                    if (IsSelected(nbr) == false)
+                        temp.Add(nbr);
                 }
             }
 
@@ -425,9 +428,14 @@ namespace g3
         /// </summary>
         public void FloodFill(int[] Seeds, Func<int,bool> TriFilterF = null, Func<int,bool> EdgeFilterF = null)
         {
-            DVector<int> stack = new DVector<int>(Seeds);
-            for (int k = 0; k < Seeds.Length; ++k)
-                add(Seeds[k]);
+            DVector<int> stack = new DVector<int>();
+            for (int k = 0; k < Seeds.Length; ++k) {
+                int tid = Seeds[k];
+                if (Mesh.IsTriangle(tid)) {
+                    stack.push_back(tid);
+                    add(tid);
+                }
+            }
             while ( stack.size > 0 ) {
                 int tID = stack.back;
                 stack.pop_back();

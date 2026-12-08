@@ -276,7 +276,7 @@ namespace geometry3Sharp.Tests
 
         // copies of one box rotated and shifted by tiny amounts: the resolve's intersection curves nearly meet,
         // which leaves slivers after the safe rounding
-        static DMesh3 NearlyCoincidentBoxes(int seed, int n)
+        internal static DMesh3 NearlyCoincidentBoxes(int seed, int n)
         {
             var rnd = new Random(seed);
             DMesh3 m = new DMesh3();
@@ -300,8 +300,9 @@ namespace geometry3Sharp.Tests
             // (scene 9, 6 gave it while the orientation took boxes crossing others for cavities and flipped them, finding
             // R1; with the crossing boxes kept outward, scene 4, 7 did; with the drift charged to the apex of an edit,
             // which repairs more slivers there, scene 22, 9 does; with the position search the rounding leaves no sliver
-            // in any of 3200 scenes, so its effort budget is cut here: it stops early and leaves them)
-            var r = new MeshRobustRepair(NearlyCoincidentBoxes(22, 9)) { RepairF = (m) => new DMesh3(m), AlphaWrapFallback = false, RoundingMaxPairTests = 30000 };
+            // in any of 3200 scenes, so its effort budget is cut here: it stops early and leaves them; 10000 since #2380 (b2), which counts less per evaluation: the
+            // scenario holds from 6000 to 12000)
+            var r = new MeshRobustRepair(NearlyCoincidentBoxes(22, 9)) { RepairF = (m) => new DMesh3(m), AlphaWrapFallback = false, RoundingMaxPairTests = 10000 };
             Assert.True(r.Apply());
             // the scenario: resolved exactly, after a round whose cleaned result had intersections (if a later change
             // to the resolve or the rounding no longer gives it, this test must be given a new scene)

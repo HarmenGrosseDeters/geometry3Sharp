@@ -14,8 +14,24 @@ namespace geometry3Sharp.Tests
     /// manifold, no self-intersections, no contact with the input, vertices at least 0.9 offset from it); the pass is
     /// deterministic, scale invariant (2^k bit for bit), reusable, cancellable, and does not sweep over input it skips.
     /// </summary>
-    public class AlphaWrapFeaturePassTests
+    public class AlphaWrapFeaturePassTests : IClassFixture<AlphaWrapFeaturePassTests.InvarianceFixture>
     {
+        // untransformed LShape wrap + feature pass at RelativeAlpha 30, computed once in the class fixture (#1928)
+        public sealed class InvarianceFixture
+        {
+            public readonly DMesh3 Input;
+            internal readonly AlphaWrapFeaturePass Baseline;
+            public InvarianceFixture()
+            {
+                Input = LShape();
+                MeshAlphaWrap w0 = Wrap(Input, 30);
+                Baseline = new AlphaWrapFeaturePass(new DMesh3(w0.Result, true), Input, w0.UsedAlpha, w0.UsedOffset);
+                Assert.True(Baseline.Compute());
+            }
+        }
+
+        readonly InvarianceFixture inv;
+        public AlphaWrapFeaturePassTests(InvarianceFixture inv) { this.inv = inv; }
         const double RelAlpha = 60, RelOffset = 600;
 
         // solid unit cells of an nx x ny x nz grid, every boundary cell face as two outward triangles
@@ -154,29 +170,26 @@ namespace geometry3Sharp.Tests
         }
 
         // invariance over Similarity.All(): clean and the crease recovered on every transformed input; the 2^k scales give the
-        // result scaled bit for bit
-        [Fact]
-        public void FeaturePass_Invariance()
+        // result scaled bit for bit (one row per frame, #1928)
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void FeaturePass_Invariance(string name)
         {
-            DMesh3 input = LShape();
-            // (a coarser wrap: nine wraps within the test's time)
-            MeshAlphaWrap w0 = Wrap(input, 30);
-            var p0 = new AlphaWrapFeaturePass(new DMesh3(w0.Result, true), input, w0.UsedAlpha, w0.UsedOffset);
-            Assert.True(p0.Compute());
-            foreach (Similarity s in Similarity.All()) {
-                DMesh3 m = new DMesh3(input);
-                MeshTransforms.PerVertexTransform(m, s.Apply);
-                MeshAlphaWrap w = Wrap(m, 30);
-                var p = new AlphaWrapFeaturePass(new DMesh3(w.Result, true), m, w.UsedAlpha, w.UsedOffset);
-                Assert.True(p.Compute(), s.Name);
-                AssertGuarantees(p.Mesh, m, w.UsedOffset, s.Name);
-                Assert.True(ConcaveCoverage(p.Mesh, w.UsedOffset, s) > 0.8, s.Name);
-                if (s.IsExact) {
-                    Assert.Equal(p0.Mesh.TriangleCount, p.Mesh.TriangleCount);
-                    Assert.True(p0.Mesh.VertexIndices().All(v => p.Mesh.GetVertex(v) == s.Apply(p0.Mesh.GetVertex(v))), s.Name);
-                    Assert.True(p0.Mesh.TriangleIndices().All(t => p.Mesh.GetTriangle(t) == p0.Mesh.GetTriangle(t)), s.Name);
-                    Assert.Equal(p0.Splits, p.Splits);
-                }
+            DMesh3 input = inv.Input;
+            AlphaWrapFeaturePass p0 = inv.Baseline;
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = new DMesh3(input);
+            MeshTransforms.PerVertexTransform(m, s.Apply);
+            MeshAlphaWrap w = Wrap(m, 30);
+            var p = new AlphaWrapFeaturePass(new DMesh3(w.Result, true), m, w.UsedAlpha, w.UsedOffset);
+            Assert.True(p.Compute(), s.Name);
+            AssertGuarantees(p.Mesh, m, w.UsedOffset, s.Name);
+            Assert.True(ConcaveCoverage(p.Mesh, w.UsedOffset, s) > 0.8, s.Name);
+            if (s.IsExact) {
+                Assert.Equal(p0.Mesh.TriangleCount, p.Mesh.TriangleCount);
+                Assert.True(p0.Mesh.VertexIndices().All(v => p.Mesh.GetVertex(v) == s.Apply(p0.Mesh.GetVertex(v))), s.Name);
+                Assert.True(p0.Mesh.TriangleIndices().All(t => p.Mesh.GetTriangle(t) == p0.Mesh.GetTriangle(t)), s.Name);
+                Assert.Equal(p0.Splits, p.Splits);
             }
         }
 

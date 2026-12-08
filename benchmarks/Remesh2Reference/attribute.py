@@ -12,6 +12,10 @@ import argparse, csv, json, os, re, statistics, subprocess, sys
 BLOCKERS = ["edge_fully_constrained", "edge_cannot_collapse", "vertex_both_pinned", "vertex_pinned_target", "vertex_curves_differ", "lost_side_edge", "flat", "flip_or_invalid", "turns_from_ring", "feature_fold", "other", "not_an_edge"]
 VARIANTS = ["default", "safe", "safe+qp"]      # (step 1b; the 17 variants of step 1a: --variants)
 
+# step 1b: a mesh whose safe result at 2 x is not clean (degenerate triangles, #2229): its trace of the first degenerate triangles is run in addition
+TRACE_MESHES = {"1053376"}
+TRACE_VARIANTS = ["safe+trace"]
+
 def run(cmd, timeout):
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)

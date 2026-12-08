@@ -16,18 +16,17 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PlateWithABigHub_CertifiesTheHubPlane()
         {
-            // plate of 160 x 160 cells (51k triangles) and a fan of 8000 wedges beside it in z = 0, one mesh; a blob crosses the plate
-            List<DMesh3> inputs = PathChoiceCases.PlateWithHub(160, 8000);
+            // plate of 50 x 50 cells (5k triangles) and a fan of 1000 wedges beside it in z = 0, one mesh (N = 6000, 4 maxDeg = 4000 < N so #2282 skips it,
+            // S >= 1000^2 >= 100 N = 600k so the cost rule certifies it, #1928); a blob crosses the plate
+            List<DMesh3> inputs = PathChoiceCases.PlateWithHub(50, 1000);
             var arr = new ExactMeshArrangement(inputs) { SelfIntersections = true, RegionClipping = true };
             arr.Compute();
-            // (the base skipped the plane: Stage5EntriesCertified 0, and the legacy join tested about 8000^2 / 2 hub pairs; 4 threads:
-            // 2.5 s legacy, 1.5 s certified)
             Assert.True(arr.UsedLinearCoplanarPairs);
             Assert.True(arr.Stage5EntriesCertified >= 1, $"{arr.Stage5EntriesCertified} entries certified");
-            // the arrangement of the legacy pair path (LinearCoplanarPairs = false), pinned: computing it here would take the test past its
+            // the arrangement of the legacy pair path (LinearCoplanarPairs = false), pinned: computing it here would double the test's
             // time. (The inputs use PortableMath's correctly rounded sine and cosine: with Math.Sin / Math.Cos the platforms' libm built other
             // inputs, and windows-net10 and net48 pinned other hashes, #2300)
-            Assert.Equal("B5F03927D07058FC6CC91FD90F85C90734E14B5E5AA0B6ACEC8751D5538567E2", PathChoiceCases.ArrangementHash(arr));
+            Assert.Equal("B736DAA2B947F49436085AC924848E49EB45CD6243CC985B993ED367A480675C", PathChoiceCases.ArrangementHash(arr));
         }
     }
 

@@ -13,8 +13,32 @@ namespace geometry3Sharp.Tests
     /// AlphaWrapQualityPass): fewer slivers, every changed triangle within the tolerance of the unsimplified wrap,
     /// no self-intersections, the topology kept; deterministic and scale invariant.
     /// </summary>
-    public class AlphaWrapQualityPassTests
+    public class AlphaWrapQualityPassTests : IClassFixture<AlphaWrapQualityPassTests.InvarianceFixture>
     {
+        static readonly Action<AlphaWrapQualityPass> CollapsesAndSplitsConfig =
+            p => { p.EnableFlips = false; p.WorstFirst = p.FollowReference = true; p.SplitCapsAboveDegrees = 160; p.PinCreaseVerticesDegrees = 20; p.EnableCollapses = true; };
+
+        // untransformed baselines of the three Similarity.All() theories, computed once in the class fixture (#1928)
+        public sealed class InvarianceFixture
+        {
+            public readonly (DMesh3 Mesh, double P01) Plain, CollapsesAndSplits, DefaultSettings;
+            public InvarianceFixture()
+            {
+                Plain = ComputeBase(null);
+                CollapsesAndSplits = ComputeBase(CollapsesAndSplitsConfig);
+                DefaultSettings = ComputeBase(MeshRobustRepair.DefaultWrapQuality);
+            }
+            static (DMesh3, double) ComputeBase(Action<AlphaWrapQualityPass> cfg)
+            {
+                BoxWrap(DefaultBox, out DMesh3 wrap, out DMesh3 simp, out double tol);
+                DMesh3 q0 = MeshRobustRepair.ImproveWrapQuality(simp, wrap, tol, true, () => false, cfg);
+                Assert.NotNull(q0);
+                return (q0, P01(q0));
+            }
+        }
+
+        readonly InvarianceFixture inv;
+        public AlphaWrapQualityPassTests(InvarianceFixture inv) { this.inv = inv; }
         // an alpha wrap of a box (flat faces: the simplification leaves slivers) and its simplification
         static void BoxWrap(Box3d b, out DMesh3 wrap, out DMesh3 simplified, out double tol)
         {
@@ -711,22 +735,25 @@ namespace geometry3Sharp.Tests
             Assert.True(run(180, 30, false).Collapses < run(180, 180, false).Collapses);
         }
 
-        [Fact]
-        public void InvariantUnderSimilarities()
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void InvariantUnderSimilarities(string name)
         {
-            Invariant(null);
+            Invariant(name, null, inv.Plain);
         }
 
-        [Fact]
-        public void InvariantUnderSimilarities_WithCollapsesAndSplits()
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void InvariantUnderSimilarities_WithCollapsesAndSplits(string name)
         {
-            Invariant((p) => { p.EnableFlips = false; p.WorstFirst = p.FollowReference = true; p.SplitCapsAboveDegrees = 160; p.PinCreaseVerticesDegrees = 20; p.EnableCollapses = true; });
+            Invariant(name, CollapsesAndSplitsConfig, inv.CollapsesAndSplits);
         }
 
-        [Fact]
-        public void InvariantUnderSimilarities_DefaultSettings()
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void InvariantUnderSimilarities_DefaultSettings(string name)
         {
-            Invariant(MeshRobustRepair.DefaultWrapQuality);
+            Invariant(name, MeshRobustRepair.DefaultWrapQuality, inv.DefaultSettings);
         }
 
         [Fact]
@@ -820,28 +847,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, pass.SkippedRejections);
         }
 
-        static void Invariant(Action<AlphaWrapQualityPass> cfg)
+        static void Invariant(string name, Action<AlphaWrapQualityPass> cfg, (DMesh3 Mesh, double P01) baseline)
         {
             DMesh3 wrap, simp; double tol;
             BoxWrap(DefaultBox, out wrap, out simp, out tol);
-            DMesh3 q0 = MeshRobustRepair.ImproveWrapQuality(simp, wrap, tol, true, () => false, cfg);
-            Assert.NotNull(q0);
-            double p0 = P01(q0);
-            foreach (Similarity s in Similarity.All()) {
-                DMesh3 w = new DMesh3(wrap), m = new DMesh3(simp);
-                MeshTransforms.PerVertexTransform(w, s.Apply);
-                MeshTransforms.PerVertexTransform(m, s.Apply);
-                DMesh3 q = MeshRobustRepair.ImproveWrapQuality(m, w, s.ApplyLength(tol), true, () => false, cfg);
-                Assert.True(q != null, s.Name);
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(q, true));
-                if (s.IsExact) {
-                    // the same operations: the same mesh, scaled
-                    Assert.Equal(q0.TriangleCount, q.TriangleCount);
-                    Assert.True(q0.VertexIndices().All(v => q.GetVertex(v) == s.Apply(q0.GetVertex(v))), s.Name);
-                    Assert.True(q0.TriangleIndices().All(t => q.GetTriangle(t) == q0.GetTriangle(t)), s.Name);
-                } else {
-                    Assert.True(Math.Abs(P01(q) - p0) < 3, $"{s.Name}: 1 %-worst min angle {P01(q)} vs {p0}");
-                }
+            DMesh3 q0 = baseline.Mesh;
+            double p0 = baseline.P01;
+            Similarity s = Similarity.ByName(name);
+            DMesh3 w = new DMesh3(wrap), m = new DMesh3(simp);
+            MeshTransforms.PerVertexTransform(w, s.Apply);
+            MeshTransforms.PerVertexTransform(m, s.Apply);
+            DMesh3 q = MeshRobustRepair.ImproveWrapQuality(m, w, s.ApplyLength(tol), true, () => false, cfg);
+            Assert.True(q != null, s.Name);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(q, true));
+            if (s.IsExact) {
+                // the same operations: the same mesh, scaled
+                Assert.Equal(q0.TriangleCount, q.TriangleCount);
+                Assert.True(q0.VertexIndices().All(v => q.GetVertex(v) == s.Apply(q0.GetVertex(v))), s.Name);
+                Assert.True(q0.TriangleIndices().All(t => q.GetTriangle(t) == q0.GetTriangle(t)), s.Name);
+            } else {
+                Assert.True(Math.Abs(P01(q) - p0) < 3, $"{s.Name}: 1 %-worst min angle {P01(q)} vs {p0}");
             }
         }
 
@@ -867,13 +892,15 @@ namespace geometry3Sharp.Tests
             Assert.Null(MeshRobustRepair.ImproveWrapQuality(simp, wrap, tol, true, () => true));
         }
 
-        [Trait("Category", "Slow")]
         [Fact]
         public void RobustRepair_QualityPass_OffByDefault_ImprovesTheWrapWhenOn()
         {
+            // (ThinPlates(4) with coarser solidify 12 and wrap 30/300 instead of ThinPlates(6), 32, 40/400: ~3x cheaper while still exercising the wrap fallback,
+            // quality-pass improvement, triangle cap, angle stats and ImproveWrapQuality bit identity, #1928)
+            DMesh3 input = MeshRobustRepairTests.ThinPlates(4);
             Func<bool, MeshRobustRepair> run = (on) => {
-                var r = new MeshRobustRepair(MeshRobustRepairTests.ThinPlates(6)) {
-                    RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = 32, WrapRelativeAlpha = 40, WrapRelativeOffset = 400, AlphaWrapQualityPass = on
+                var r = new MeshRobustRepair(new DMesh3(input)) {
+                    RepairF = (m) => new DMesh3(m), ExactResolve = false, SolidifyResolution = 12, WrapRelativeAlpha = 30, WrapRelativeOffset = 300, AlphaWrapQualityPass = on
                 };
                 // (a not-clean solidify, so the wrap is used: MeshRobustRepairTests.WithUnrepairedContour)
                 Assert.True(MeshRobustRepairTests.WithUnrepairedContour(() => r.Apply()));
@@ -932,7 +959,7 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(plain.AlphaWrapMinAngleDegrees) && double.IsNaN(plain.AlphaWrapMaxAngleDegrees) && double.IsNaN(plain.AlphaWrapShareAbove170));
             // the default settings: as the pass with DefaultWrapQuality, on the simplified wrap (and, as in Apply, no new triangle touches the input)
             DMesh3 direct = MeshRobustRepair.ImproveWrapQuality(off.Mesh, off.AlphaWrap.Result, 0.5 * off.AlphaWrap.UsedOffset, true, () => false,
-                (p) => { MeshRobustRepair.DefaultWrapQuality(p); p.KeepClearOf = new DMeshAABBTree3(MeshRobustRepairTests.ThinPlates(6), true); });
+                (p) => { MeshRobustRepair.DefaultWrapQuality(p); p.KeepClearOf = new DMeshAABBTree3(input, true); });
             Assert.Equal("", Invariance.Difference(direct, on.Mesh));
         }
 

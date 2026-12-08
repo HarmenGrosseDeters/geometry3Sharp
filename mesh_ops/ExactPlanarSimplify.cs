@@ -19,8 +19,9 @@ namespace g3
     /// is removed only if its triangles form one closed fan whose edges are all used by exactly two triangles,
     /// and either all of them are in one region, or exactly two of its edges separate two regions of different
     /// planes (then both edges lie on the line where the planes meet, on opposite sides of the point). The hole
-    /// (a star-shaped polygon) is triangulated by ear clipping, then edges inside regions are flipped towards the
-    /// Delaunay triangulation of the projection (Lawson), for better shaped triangles. The surface covers the same set, so it stays closed
+    /// (a star-shaped polygon) is triangulated by kernel ears (spoke flips from the removed point, kernel_ears; ear
+    /// clipping where its precondition does not hold, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9), then edges inside
+    /// regions are flipped towards the Delaunay triangulation of the projection (Lawson), for better shaped triangles. The surface covers the same set, so it stays closed
     /// and keeps its exact volume; the remaining vertices keep their exact coordinates.
     ///
     /// Whether a point can be removed does not depend on the other removals (a removal keeps the regions and the
@@ -53,16 +54,30 @@ namespace g3
         internal const int DefaultParallelFrom = 16;
         /// <summary> minimum unique source triangles before normalizing planes in parallel during candidate discovery </summary>
         internal const int DefaultParallelPlanesFrom = 64;
+        /// <summary> maximum BFS triangles visited per candidate-star triangle before try_run_parallel bails out to serial </summary>
+        internal const int DefaultParallelBfsBudgetFactor = 4;
         /// <summary> enable parallel component and plane-normalization execution (still obeys gParallel.SerialOnThisThread) </summary>
         internal bool Parallel = true;
         /// <summary> candidate threshold for parallel component execution (per-instance hook for tests) </summary>
         internal int ParallelFrom = DefaultParallelFrom;
         /// <summary> source-triangle threshold for parallel plane normalization (per-instance hook for tests) </summary>
         internal int ParallelPlanesFrom = DefaultParallelPlanesFrom;
+        /// <summary> enable the pre-BFS single-component and BFS-budget gate in try_run_parallel (false reproduces ungated whole-mesh BFS, for A/B tests and benchmarks) </summary>
+        internal bool ParallelGate = true;
+        /// <summary> BFS visit budget per candidate-star triangle (0 disables the budget cap, for tests) </summary>
+        internal int ParallelBfsBudgetFactor = DefaultParallelBfsBudgetFactor;
+        /// <summary> optional absolute BFS probe cap for tests (0 uses the default 16 * bfsBudget) </summary>
+        internal long ParallelBfsProbeLimit;
         /// <summary> number of connected components dispatched in parallel in Run() (0 if the direct serial path ran) </summary>
         internal int ParallelComponents;
         /// <summary> true if the parallel component pass detected a cross-component border-edge conflict and fell back to serial </summary>
         internal bool ParallelConflictFallback;
+        /// <summary> triangles visited by the patch BFS in try_run_parallel on the last Run() (0 if skipped before BFS) </summary>
+        internal int ParallelBfsVisited;
+        /// <summary> vertex-star scan probes executed by the patch BFS in try_run_parallel on the last Run() (0 if skipped before BFS) </summary>
+        internal long ParallelBfsProbes;
+        /// <summary> true if try_run_parallel bailed out early (single local candidate component or BFS budget exceeded) </summary>
+        internal bool ParallelGateSkipped;
 
         readonly List<int> source;
         readonly List<bool> flipped;
@@ -364,6 +379,9 @@ namespace g3
         {
             ParallelComponents = 0;
             ParallelConflictFallback = false;
+            ParallelBfsVisited = 0;
+            ParallelBfsProbes = 0;
+            ParallelGateSkipped = false;
             bool any = false;
             for (int i = 0; i < Tris.Count; ++i) {
                 Index3i f = Tris[i];
@@ -517,11 +535,93 @@ namespace g3
         {
             int first = Tris.Count;
             int candCount = candidates.Count;
-            var triPatch = new int[first];
-            for (int i = 0; i < first; ++i)
-                triPatch[i] = -1;
+            int candStarCount = 0;
+
+            if (ParallelGate) {
+                // Cheap pre-check on candidate-star triangles only (all already have group[t] assigned during discovery):
+                // union triangles sharing a candidate vertex or sharing a same-group edge. Flood-filling untouched mesh
+                // triangles can only merge components further, never split one component into two, so localComps < 2
+                // proves numComps == 1 without allocating O(Tris.Count) arrays or normalizing any untouched plane.
+                var candTriToLocal = new Dictionary<int, int>();
+                var candLocalTri = new List<int>();
+                for (int ci = 0; ci < candCount; ++ci) {
+                    int v = candidates[ci];
+                    int vs = vtStart[v], ve = vtStart[v + 1];
+                    for (int k = vs; k < ve; ++k) {
+                        int t = vtTris[k];
+                        if (candTriToLocal.ContainsKey(t) == false) {
+                            candTriToLocal[t] = candLocalTri.Count;
+                            candLocalTri.Add(t);
+                        }
+                    }
+                }
+                candStarCount = candLocalTri.Count;
+                var localParent = new int[candStarCount];
+                for (int i = 0; i < candStarCount; ++i)
+                    localParent[i] = i;
+                int localComps = candStarCount;
+                for (int ci = 0; ci < candCount; ++ci) {
+                    int v = candidates[ci];
+                    int vs = vtStart[v], ve = vtStart[v + 1];
+                    int r0 = uf_find(localParent, candTriToLocal[vtTris[vs]]);
+                    for (int k = vs + 1; k < ve; ++k) {
+                        int rk = uf_find(localParent, candTriToLocal[vtTris[k]]);
+                        if (rk != r0) {
+                            uf_union(localParent, r0, rk);
+                            r0 = uf_find(localParent, r0);
+                            localComps--;
+                        }
+                    }
+                }
+                if (localComps > 1) {
+                    int edgeCap = (int)Math.Min((long)candStarCount * 2, int.MaxValue);
+                    var edgeOwner = new Dictionary<(int, int, int), int>(edgeCap);
+                    for (int lt = 0; lt < candStarCount && localComps > 1; ++lt) {
+                        int t = candLocalTri[lt];
+                        int g = group_of(t);
+                        Index3i f = Tris[t];
+                        for (int ek = 0; ek < 3; ++ek) {
+                            int ea = f[ek], eb = f[(ek + 1) % 3];
+                            var key = ea < eb ? (ea, eb, g) : (eb, ea, g);
+                            int prev;
+                            if (edgeOwner.TryGetValue(key, out prev)) {
+                                int ra = uf_find(localParent, prev);
+                                int rb = uf_find(localParent, lt);
+                                if (ra != rb) {
+                                    uf_union(localParent, ra, rb);
+                                    localComps--;
+                                }
+                            } else {
+                                edgeOwner[key] = lt;
+                            }
+                        }
+                    }
+                }
+                if (localComps < 2) {
+                    ParallelGateSkipped = true;
+                    return false;
+                }
+            }
+
+            // Global BFS work budget: if serial patch flood-fill visits far more untouched triangles, vertex-star
+            // scan iterations, or untouched plane normalizations (4x BigInteger GCD each) than the candidate stars
+            // themselves, its serial partitioning cost exceeds run_serial on the active stars, so bail out early.
+            int baseSrcGroups = srcGroup.Count;
+            long bfsBudget = ParallelGate && ParallelBfsBudgetFactor > 0
+                ? (long)ParallelBfsBudgetFactor * candStarCount
+                : (long)first;
+            long probeBudget = ParallelGate && ParallelBfsProbeLimit > 0
+                ? ParallelBfsProbeLimit
+                : (ParallelGate && ParallelBfsBudgetFactor > 0 ? bfsBudget * 16 : long.MaxValue);
+            long normBudget = ParallelGate && ParallelBfsBudgetFactor > 0
+                ? Math.Max(64L, (long)baseSrcGroups * 2)
+                : long.MaxValue;
+            int initCap = (int)Math.Min((long)first, Math.Max(candStarCount > 0 ? (long)candStarCount * 2 : (long)first, 16L));
+            var triPatch = new Dictionary<int, int>(initCap);
             var patchTris = new List<List<int>>();
             var bfs = new Queue<int>();
+            int bfsVisited = 0;
+            long bfsProbes = 0;
 
             // flood-fill same-group edge-connected patches starting from all candidate fans
             for (int ci = 0; ci < candCount; ++ci) {
@@ -529,7 +629,7 @@ namespace g3
                 int vs = vtStart[v], ve = vtStart[v + 1];
                 for (int k = vs; k < ve; ++k) {
                     int seed = vtTris[k];
-                    if (triPatch[seed] >= 0)
+                    if (triPatch.ContainsKey(seed))
                         continue;
                     int pid = patchTris.Count;
                     var pList = new List<int>();
@@ -537,6 +637,7 @@ namespace g3
                     int g = group_of(seed);
                     triPatch[seed] = pid;
                     bfs.Enqueue(seed);
+                    bfsVisited++;
                     while (bfs.Count > 0) {
                         int u = bfs.Dequeue();
                         pList.Add(u);
@@ -549,8 +650,15 @@ namespace g3
                             int other = (da <= db) ? b : a;
                             int ss = vtStart[scan], se = vtStart[scan + 1];
                             for (int j = ss; j < se; ++j) {
+                                bfsProbes++;
+                                if (bfsProbes > probeBudget) {
+                                    ParallelBfsVisited = bfsVisited;
+                                    ParallelBfsProbes = bfsProbes;
+                                    ParallelGateSkipped = true;
+                                    return false;
+                                }
                                 int t2 = vtTris[j];
-                                if (triPatch[t2] >= 0)
+                                if (triPatch.ContainsKey(t2))
                                     continue;
                                 Index3i f2 = Tris[t2];
                                 if (f2.a != other && f2.b != other && f2.c != other)
@@ -558,12 +666,21 @@ namespace g3
                                 if (same_group_as(u, g, t2)) {
                                     triPatch[t2] = pid;
                                     bfs.Enqueue(t2);
+                                    bfsVisited++;
+                                }
+                                if (bfsVisited > bfsBudget || (srcGroup.Count - baseSrcGroups) > normBudget) {
+                                    ParallelBfsVisited = bfsVisited;
+                                    ParallelBfsProbes = bfsProbes;
+                                    ParallelGateSkipped = true;
+                                    return false;
                                 }
                             }
                         }
                     }
                 }
             }
+            ParallelBfsVisited = bfsVisited;
+            ParallelBfsProbes = bfsProbes;
 
             int numPatches = patchTris.Count;
             if (numPatches < 2)
@@ -604,8 +721,10 @@ namespace g3
                 compCands[m] = new List<int>();
             }
 
-            // reuse triPatch as triComp[t] in place and precompute read-only triLocalIdx[t]
-            int[] triComp = triPatch;
+            // build read-only triComp[t] (-1 outside active components) and triLocalIdx[t] only once parallel dispatch is confirmed
+            var triComp = new int[first];
+            for (int i = 0; i < first; ++i)
+                triComp[i] = -1;
             var triLocalIdx = new int[first];
             for (int p = 0; p < numPatches; ++p) {
                 int m = rootToComp[uf_find(parent, p)];
@@ -685,6 +804,7 @@ namespace g3
                 Flips += res.Flips;
                 EarTests += res.EarTests;
                 EarExactOrients += res.EarExactOrients;
+                KernelFallbacks += res.KernelFallbacks;
             }
             // append new triangles in exact global candidate order (candIdx, localAddIdx)
             for (int ci = 0; ci < candCount; ++ci) {
@@ -716,6 +836,7 @@ namespace g3
             public int Flips;
             public long EarTests;
             public long EarExactOrients;
+            public long KernelFallbacks;
         }
 
         sealed class ComponentWorker
@@ -745,6 +866,7 @@ namespace g3
             int flips;
             long earTests;
             long earExactOrients;
+            long kernelFallbacks;
 
             public ComponentWorker(ExactPlanarSimplify owner, int compId, List<int> origTris, List<int> candVerts, int[] triComp, int[] triLocalIdx)
             {
@@ -982,7 +1104,7 @@ namespace g3
                     List<int> poly = polys[pi];
                     int g = poly[poly.Count - 1];
                     poly.RemoveAt(poly.Count - 1);
-                    if (owner.ear_clip(g, poly, add, ref earTests, ref earExactOrients) == false)
+                    if (owner.hole_clip(g, v, poly, polys.Count == 2, add, ref earTests, ref earExactOrients, ref kernelFallbacks) == false)
                         return 0;
                     while (addGroup.Count < add.Count)
                         addGroup.Add(g);
@@ -1131,7 +1253,8 @@ namespace g3
                     Removed = removed,
                     Flips = flips,
                     EarTests = earTests,
-                    EarExactOrients = earExactOrients
+                    EarExactOrients = earExactOrients,
+                    KernelFallbacks = kernelFallbacks
                 };
             }
         }
@@ -1145,6 +1268,22 @@ namespace g3
                 if (alive[i])
                     r.Add(Tris[i]);
             return r;
+        }
+
+        /// <summary> tests: the groups (group_of) of the remaining triangles, in the order of Result() </summary>
+        internal List<int> ResultGroups()
+        {
+            var r = new List<int>();
+            for (int i = 0; i < Tris.Count; ++i)
+                if (alive[i])
+                    r.Add(group_of(i));
+            return r;
+        }
+
+        /// <summary> tests: the exact incircle sign of (p, q, r, s) in the projection of group g, oriented like the group </summary>
+        internal int incircle(int g, int p, int q, int r, int s)
+        {
+            return groupSign[g] * arr.InCircle(groupTri[g], p, q, r, s);
         }
 
         /// <summary>
@@ -1327,7 +1466,7 @@ namespace g3
             foreach (List<int> poly in polys) {
                 int g = poly[poly.Count - 1];
                 poly.RemoveAt(poly.Count - 1);
-                if (ear_clip(g, poly, add) == false)
+                if (hole_clip(g, v, poly, polys.Count == 2, add, ref EarTests, ref EarExactOrients, ref KernelFallbacks) == false)
                     return;
                 while (addGroup.Count < add.Count)
                     addGroup.Add(g);
@@ -1457,6 +1596,126 @@ namespace g3
                 double fdet = ExactMeshArrangement.orient2d_approx(ap[u], ap[w], ap[jx], axI, axJ, e, out err);
                 if (fdet > err) { if (sgn < 0) return true; }
                 else if (-fdet > err) { if (sgn > 0) return true; }
+            }
+            return false;
+        }
+
+        /// <summary> V2: the hole of a removed point is triangulated by kernel ears (kernel_ears); false: ear_clip, as before (tests) </summary>
+        internal bool KernelEars = true;
+        /// <summary> holes that kernel_ears did not triangulate, so ear_clip did (design note section 9: none for a valid star) </summary>
+        internal long KernelFallbacks;
+
+        // the hole of v: kernel ears, or ear_clip where kernel_ears gives up (counted)
+        [MethodImpl(JitHints.Optimize)]
+        internal bool hole_clip(int g, int v, List<int> poly, bool half, List<Index3i> add, ref long earTests, ref long earExactOrients, ref long kernelFallbacks)
+        {
+            // (a side of fewer than three points: one triangle on a side of a crease point, which an exact arrangement does not have,
+            // because a point inside the straight edge of two planes would make it of zero area; the point stays. ear_clip would read
+            // p[2] past the end)
+            if (poly.Count < 3)
+                return false;
+            if (KernelEars) {
+                int start = add.Count;
+                if (kernel_ears(g, v, poly, half, add))
+                    return true;
+                while (add.Count > start)
+                    add.RemoveAt(add.Count - 1);
+                kernelFallbacks++;
+            }
+            return ear_clip(g, poly, add, ref earTests, ref earExactOrients);
+        }
+
+        // Triangulates the hole of the removed point v by kernel ears (design note PLANAR_SIMPLIFY_REGIONS.md section 9): poly is the
+        // link of v, counter-clockwise; whole star (half false): v inside the polygon; half star (half true): v on the closing edge
+        // poly[m-1] - poly[0]. A link point k is an ear when the quad (v, prev, k, next) is strictly convex: prev, k, next turn strictly
+        // left and v lies strictly on the other side of the chord prev - next. Clipping it is the flip of the spoke v - k, and the star
+        // stays a star. Every point is tested again only when a neighbour was clipped (a queue in link order), so the hole costs O(m)
+        // exact orientations and no emptiness test. Ends with one triangle, or with the two of a quadrilateral whose diagonal holds v
+        // (section 9.2). False, with add unchanged in meaning (the caller drops what was added), where the precondition does not hold
+        // (a star triangle not strictly counter-clockwise, a link that turns around v other than once, or for a half star v not
+        // strictly inside the closing edge) or no end state is reached: then ear_clip triangulates the hole
+        [MethodImpl(JitHints.Optimize)]
+        internal bool kernel_ears(int g, int v, List<int> poly, bool half, List<Index3i> add)
+        {
+            int m = poly.Count;
+            if (m < 3)
+                return false;
+            int p0 = poly[0], p1 = poly[1];
+            // the star triangles (v, poly[k], poly[k + 1]) strictly counter-clockwise (v strictly inside the kernel)
+            int pairs = half ? m - 1 : m;
+            for (int k = 0; k < pairs; ++k)
+                if (orient(g, v, poly[k], poly[k + 1 == m ? 0 : k + 1]) <= 0)
+                    return false;
+            // the turn of the link around v (section 9.1): the side of each point to the line v - p0. A whole star: no point after p1 in
+            // the direction of p0 and no step from the right side to the left side (each would be one more turn). A half star: every
+            // inner point strictly left, the last one on the line (then opposite p0: the star triangle before it turns by less than pi)
+            int prevSide = orient(g, v, p0, p1);
+            for (int k = 2; k < m; ++k) {
+                int side = orient(g, v, p0, poly[k]);
+                if (half) {
+                    if (k < m - 1 ? side <= 0 : side != 0)
+                        return false;
+                } else {
+                    if (side == 0 && orient(g, v, p1, poly[k]) < 0)
+                        return false;
+                    if (prevSide < 0 && side > 0)
+                        return false;
+                }
+                prevSide = side;
+            }
+            var prv = new int[m];
+            var nxt = new int[m];
+            var gone = new bool[m];
+            for (int k = 0; k < m; ++k) {
+                prv[k] = k == 0 ? m - 1 : k - 1;
+                nxt[k] = k + 1 == m ? 0 : k + 1;
+            }
+            // (the ends of a half star enter the queue too, but are never ears: v lies on the segment between them, on the end's side
+            // of its chord, section 9.3)
+            var work = new Queue<int>();
+            for (int k = 0; k < m; ++k)
+                work.Enqueue(k);
+            int count = m;
+            while (count > 3 && work.Count > 0) {
+                int k = work.Dequeue();
+                if (gone[k])
+                    continue;
+                int a = prv[k], c = nxt[k];
+                int pa = poly[a], pk = poly[k], pc = poly[c];
+                if (orient(g, pa, pk, pc) <= 0 || orient(g, pa, pc, v) <= 0)
+                    continue;
+                add.Add(new Index3i(pa, pk, pc));
+                gone[k] = true;
+                nxt[a] = c;
+                prv[c] = a;
+                count--;
+                work.Enqueue(a);
+                work.Enqueue(c);
+            }
+            var r = new int[4];
+            int nr = 0;
+            for (int k = 0; k < m && nr <= 4; ++k)
+                if (gone[k] == false) {
+                    if (nr < 4)
+                        r[nr] = poly[k];
+                    nr++;
+                }
+            if (nr == 3) {
+                add.Add(new Index3i(r[0], r[1], r[2]));
+                return true;
+            }
+            // no ear and four points left: v lies on a diagonal (section 9.2; only a whole star gets here)
+            if (nr == 4 && half == false) {
+                if (orient(g, r[0], r[2], v) == 0) {
+                    add.Add(new Index3i(r[0], r[1], r[2]));
+                    add.Add(new Index3i(r[2], r[3], r[0]));
+                    return true;
+                }
+                if (orient(g, r[1], r[3], v) == 0) {
+                    add.Add(new Index3i(r[1], r[2], r[3]));
+                    add.Add(new Index3i(r[3], r[0], r[1]));
+                    return true;
+                }
             }
             return false;
         }
