@@ -12,6 +12,8 @@ name: ABC pairwise booleans
 # all run by compare.py with the oracle and the row format of thingi-pairs. One job per shard of the pair list; every job downloads
 # the chunk and prepares the same models (a pure function of the chunk and the seeds; the hash of the clean list is checked across the
 # jobs). Rows go to the data branch runs/abc-pairs (directory run-<run id>-<label>) and, as `ABCPAIR {json}` lines, into the job log.
+# Every row carries the cheap pair features of the stratified benchmark (compare.py, BooleanComparison pair-features), and the first job
+# writes the model features of the prepared models (model_features.csv: numbers per model id only, no geometry; owner 2026-12-08).
 on:
   workflow_dispatch:
     inputs:
@@ -157,6 +159,12 @@ jobs:
           BOOLCMP_TOOL="$GITHUB_WORKSPACE/frozen/BooleanComparison.dll" python3 $S/data/abc_chained.py prepare data clean_raw.csv
           cp data/weld_tol.txt weld_tol.txt
           echo "clean list $(sha256sum clean_raw.csv.clean | cut -c1-16)" >> lib_sha.txt
+      - name: Model features (numbers per model id; the stratified benchmark)
+        if: ${{ matrix.lo == 0 }}
+        run: |
+          # (once per run, in the first job: the models are the same in every job)
+          dotnet frozen/BooleanComparison.dll model-features model_features.csv data/meshes/*.off
+          wc -l model_features.csv
       - name: Pair list and the cases of the shard
         env:
           GENERIC: ${{ inputs.generic }}
@@ -191,6 +199,7 @@ jobs:
           S=scripts/benchmarks/BooleanComparison
           python3 $S/data/abc_pairs.py summary "results-$JOB.jsonl" | tee "report-$JOB.md" >> "$GITHUB_STEP_SUMMARY"
           python3 $S/data/abc_pairs.py rows "results-$JOB.jsonl"
+          if [ -f model_features.csv ]; then sed 's/^/ABCMODEL /' model_features.csv; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -203,6 +212,7 @@ jobs:
             clean_raw.csv
             weld_tol.txt
             pairs.csv
+            model_features.csv
 
   publish:
     needs: measure

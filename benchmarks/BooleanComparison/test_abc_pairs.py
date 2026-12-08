@@ -3,7 +3,7 @@ pairs end to end on procedural meshes. No ABC file is needed or fetched; the mes
 The end-to-end tests need the built tool (benchmarks/BooleanComparison/bin/Release/net10.0 or BOOLCMP_TOOL).
 Run: python3 -m unittest discover -s benchmarks/BooleanComparison -p 'test_abc_pairs.py' -v
 """
-import contextlib, io, json, math, os, shutil, sys, tempfile, unittest
+import contextlib, io, json, math, os, shutil, subprocess, sys, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -213,6 +213,11 @@ class PairEndToEndTests(unittest.TestCase):
                 self.assertIsNotNone(ap.removed(r, op), r)
             # (the class tolerance of thingi-pairs: the self copy's nearly coincident surfaces leave a few 1e-9 of rounding drift)
             self.assertLess(max(r["ie_error"], r["diff_error"]), tp.TOL, r)
+        # every row carries the cheap pair features (compare.py, pair-features)
+        for r in results:
+            self.assertGreater(r["input"]["features"]["candidate_pairs"], 0, r["input"])
+        self.assertGreater(results[1]["input"]["features"]["coplanar_pairs"], 0)
+        self.assertGreater(results[3]["input"]["features"]["near_coincident_pairs"], 0)
         # the face contact of two cubes: the union's volume is the sum, the intersection is empty
         c = results[1]
         self.assertEqual(c["intersection_clean_reason"], "empty")
@@ -223,6 +228,93 @@ class PairEndToEndTests(unittest.TestCase):
                 f.writelines(json.dumps(x) + "\n" for x in results)
             ap.cmd_summary([p], out)
         self.assertEqual(len([l for l in out.getvalue().splitlines() if l.startswith("| abc")]), 4)
+
+def tool(*args):
+    out = subprocess.run(["dotnet", DLL] + list(args), capture_output=True, text=True, timeout=300)
+    return out.stdout
+
+def shifted(vf, dx=0.0, dy=0.0, dz=0.0):
+    v, f = vf
+    return [(x + dx, y + dy, z + dz) for x, y, z in v], f
+
+def rotated_z(vf, a):
+    v, f = vf
+    c, s = math.cos(a), math.sin(a)
+    return [(x * c - y * s, x * s + y * c, z) for x, y, z in v], f
+
+def cone(n, h=1.0):
+    """a closed cone: an apex of valence n over a fan base (a hub of degree n at the apex and at the base centre)"""
+    v = [(0.0, 0.0, h), (0.0, 0.0, 0.0)] + [(math.cos(2 * math.pi * i / n), math.sin(2 * math.pi * i / n), 0.0) for i in range(n)]
+    f = [(0, 2 + i, 2 + (i + 1) % n) for i in range(n)] + [(1, 2 + (i + 1) % n, 2 + i) for i in range(n)]
+    return v, f
+
+@unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
+class FeatureTests(unittest.TestCase):
+    """the cheap features (pair-features, model-features) on procedural pairs with known values"""
+    def pair(self, a, b):
+        with tempfile.TemporaryDirectory() as d:
+            write_off(os.path.join(d, "A.off"), *a)
+            write_off(os.path.join(d, "B.off"), *b)
+            return json.loads(tool("pair-features", d).strip().splitlines()[-1])
+
+    def test_a_face_contact_counts_the_touching_boxes_and_the_exactly_coplanar_pairs(self):
+        f = self.pair(cube(0, 1), shifted(cube(0, 1), dz=1))
+        self.assertTrue(f["boxes_overlap"])               # (a flat overlap box: the closed boxes touch)
+        self.assertEqual(f["candidate_pairs"], 84)
+        # the shared face z = 1 (2 x 2 triangle pairs) and the four side planes x = 0, x = 1, y = 0, y = 1 that both cubes lie in (4 x 4)
+        self.assertEqual(f["coplanar_pairs"], 20)
+        self.assertEqual(f["near_coincident_pairs"], 0)
+        self.assertEqual(f["largest_coplanar_patch_overlap"], 2)
+
+    def test_disjoint_boxes_have_no_candidates(self):
+        f = self.pair(cube(0, 1), shifted(cube(0, 1), dx=1.5))
+        self.assertFalse(f["boxes_overlap"])
+        self.assertEqual((f["candidate_pairs"], f["overlap_fraction"], f["max_valence_overlap"]), (0, 0, 0))
+
+    def test_a_copy_rotated_by_a_tiny_angle_is_near_coincident_not_coplanar(self):
+        s = sphere(0.5, 12)
+        f = self.pair(s, rotated_z(s, 1e-6))
+        self.assertEqual(f["coplanar_pairs"], 0)
+        self.assertGreater(f["near_coincident_pairs"], 100)
+        self.assertEqual(f["overlap_fraction"], 1.0)
+        far = self.pair(s, rotated_z(s, 0.1))              # a clear rotation: no longer near-coincident
+        self.assertEqual(far["near_coincident_pairs"], 0)
+
+    def test_a_hub_in_the_overlap_shows_its_valence_and_one_outside_does_not(self):
+        hub = cone(300)
+        inside = self.pair(hub, shifted(cube(-0.5, 0.5), dz=0.5))          # the cube contains the apex (0, 0, 1)
+        self.assertEqual(inside["max_valence_overlap"], 300)
+        self.assertGreater(inside["size_ratio"], 49)
+        outside = self.pair(hub, shifted(cube(0.6, 0.9), dz=0.0))           # the overlap box holds neither the apex nor the base centre
+        self.assertLess(outside["max_valence_overlap"], 10)
+
+    def test_open_boundaries_count_only_inside_the_overlap_box(self):
+        v, f = cube(0, 1)
+        open_cube = (v, f[:-1])                                            # the triangle (0,0,1) (1,1,1) (0,1,1) of the face z = 1 removed
+        crossed = self.pair(open_cube, shifted(cube(0, 1), dz=0.5))        # the hole (z = 1) inside the overlap box, z in [0.5, 1]
+        far = self.pair(open_cube, shifted(cube(0, 1), dz=-0.5))           # the overlap box z in [0, 0.5]: the hole outside
+        self.assertEqual(crossed["boundary_edges"], 3)
+        self.assertEqual(crossed["boundary_vertices_overlap"], 3)
+        self.assertEqual(far["boundary_vertices_overlap"], 0)
+        self.assertNotEqual(crossed["reason_a"], "")
+
+    def test_model_features_of_a_cube_and_full_mantissa_coordinates_and_the_resume(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_off(os.path.join(d, "c.off"), *cube(0, 1))
+            write_off(os.path.join(d, "t.off"), *shifted(cube(0, 1), dx=0.1))     # 0.1 and 1.1 are not single precision values
+            out = os.path.join(d, "f.csv")
+            tool("model-features", out, os.path.join(d, "c.off"))
+            tool("model-features", out, os.path.join(d, "c.off"), os.path.join(d, "t.off"))     # c is not written again
+            with open(out) as fh:
+                rows = list(__import__("csv").DictReader(fh))
+        self.assertEqual([r["id"] for r in rows], ["c", "t"])
+        c, t = rows
+        self.assertEqual((c["tris"], c["components"], c["boundary_edges"], c["reason"], c["largest_coplanar_patch"], c["max_valence"]),
+                         ("12", "1", "0", "", "2", "6"))
+        self.assertEqual(float(c["full_mantissa"]), 0.0)
+        self.assertAlmostEqual(float(t["full_mantissa"]), 1 / 3)            # the x coordinates (0.1, 1.1): a third of the values
+        self.assertAlmostEqual(float(c["center_over_diag"]), 0.5)
+        self.assertEqual(float(c["min_angle_deg"]), 45.0)
 
 if __name__ == "__main__":
     unittest.main()

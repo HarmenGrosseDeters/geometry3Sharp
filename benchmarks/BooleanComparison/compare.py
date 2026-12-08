@@ -225,6 +225,17 @@ def evaluate(d, methods, case, info, runs, ops):
         rows.append(r)
     return rows
 
+def pair_features(d):
+    """the cheap pre-run features of the placed pair A.off, B.off (BooleanComparison pair-features; the strata of
+    docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md), stored in the row's input; BOOLCMP_FEATURES=0 turns them off"""
+    if os.environ.get("BOOLCMP_FEATURES", "1") == "0":
+        return None
+    try:
+        e = subprocess.run(tool + ["pair-features", d], capture_output=True, text=True, timeout=600)
+        return json.loads(e.stdout.strip().splitlines()[-1])
+    except Exception as ex:          # (a feature failure never fails the case)
+        return {"error": repr(ex)[:200]}
+
 def process(case, methods, timeout):
     d = tempfile.mkdtemp(prefix="boolcmp_")
     try:
@@ -257,6 +268,7 @@ def process(case, methods, timeout):
             info = json.loads(e.stdout.strip().splitlines()[-1])
             if "error" in info:
                 raise RuntimeError(info["error"])
+        info["features"] = pair_features(d)
         runs = {m: {op: run_one(m, op, d, timeout) for op in ops_of(m)} for m in methods}
         return evaluate(d, methods, case, info, runs, OPS)
     except Exception as ex:
