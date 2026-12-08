@@ -197,27 +197,38 @@ namespace gs
             long work = 0;
             List<Index2i>[] found;
             if (hubList == null) {
-                var tree = new TriangleBoxTree(boxes);
-                List<Index2i> tasks = tree.SelfPairTasks(256);
-                found = new List<Index2i>[tasks.Count];
-                gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
-                    if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
-                    List<Index2i> local = null;
-                    long w = 0;
-                    tree.SelfPairs(tasks[k], (i, j) => {
-                        if (cancel.IsCancellationRequested) return false;
-                        ++w;
-                        int ta = Math.Min(tids[i], tids[j]), tb = Math.Max(tids[i], tids[j]);
-                        if (decide(ta, tb)) {
-                            (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
-                            // (stop this work item once the limit is reached anywhere)
-                            if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref count) >= maxPairs) return false;
-                        }
-                        return true;
+                OutlierBoxPartition.GetTriangleDelegate getTri = (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                    Index3i tv = mesh.GetTriangle(tids[idx]);
+                    v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
+                };
+                if (cancel.IsCancellationRequested)
+                    return pairs;
+                OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
+                if (part == null) {
+                    var tree = new TriangleBoxTree(boxes);
+                    List<Index2i> tasks = tree.SelfPairTasks(256);
+                    found = new List<Index2i>[tasks.Count];
+                    gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
+                        if (System.Threading.Volatile.Read(ref count) >= maxPairs || cancel.IsCancellationRequested) return;
+                        List<Index2i> local = null;
+                        long w = 0;
+                        tree.SelfPairs(tasks[k], (i, j) => {
+                            if (cancel.IsCancellationRequested) return false;
+                            ++w;
+                            int ta = Math.Min(tids[i], tids[j]), tb = Math.Max(tids[i], tids[j]);
+                            if (decide(ta, tb)) {
+                                (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
+                                // (stop this work item once the limit is reached anywhere)
+                                if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref count) >= maxPairs) return false;
+                            }
+                            return true;
+                        });
+                        found[k] = local;
+                        System.Threading.Interlocked.Add(ref work, w);
                     });
-                    found[k] = local;
-                    System.Threading.Interlocked.Add(ref work, w);
-                });
+                } else {
+                    found = outlier_join(tids, part, getTri, maxPairs, decide, cancel, ref count, ref work);
+                }
             } else {
                 found = hub_join(mesh, tids, boxes, hubList.ToArray(), maxPairs, decide, cancel, ref count, ref work);
             }
@@ -230,10 +241,92 @@ namespace gs
             return pairs;
         }
 
+        // (#2359 Stage 1) partitioned self-join when hubList == null: disjoint (N,N), (O,N), (O,O) items in fixed order
+        static List<Index2i>[] outlier_join(List<int> tids, OutlierBoxPartition part, OutlierBoxPartition.GetTriangleDelegate getTri,
+            int maxPairs, Func<int, int, bool> decide, System.Threading.CancellationToken cancel, ref int count, ref long work)
+        {
+            List<Index2i> normTasks = part.NormTree != null ? part.NormTree.SelfPairTasks(256) : new List<Index2i>();
+            int outCount = part.NormTree != null ? part.OutlierIndices.Length : 0;
+            const int OutBlock = 16;
+            int outBlocks = (outCount + OutBlock - 1) / OutBlock;
+            if (cancel.IsCancellationRequested)
+                return new List<Index2i>[0];
+            long[] ooCands = part.CollectOutlierOutlierCandidates(getTri, out long ooWork);
+            System.Threading.Interlocked.Add(ref work, ooWork);
+            const int OoBlock = 1024;
+            int ooBlocks = (ooCands.Length + OoBlock - 1) / OoBlock;
+
+            int totalItems = normTasks.Count + outBlocks + ooBlocks;
+            var found = new List<Index2i>[totalItems];
+            int cnt = count;
+            long wk = 0;
+            int[] normIdx = part.NormalIndices;
+            int[] outIdx = part.OutlierIndices;
+            AxisAlignedBox3d[] outBoxes = part.OutlierBoxes;
+            double[] outAxes = part.OutlierAxes;
+
+            gParallel.ForRange(totalItems, (item) => {
+                if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || cancel.IsCancellationRequested) return;
+                List<Index2i> local = null;
+                long w = 0;
+                bool stop = false;
+                if (item < normTasks.Count) {
+                    part.NormTree.SelfPairs(normTasks[item], (ni, nj) => {
+                        if (cancel.IsCancellationRequested) return false;
+                        ++w;
+                        int a = normIdx[ni], b = normIdx[nj];
+                        int ta = Math.Min(tids[a], tids[b]), tb = Math.Max(tids[a], tids[b]);
+                        if (decide(ta, tb)) {
+                            (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
+                            if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref cnt) >= maxPairs) return false;
+                        }
+                        return true;
+                    });
+                } else if (item < normTasks.Count + outBlocks) {
+                    int bi = item - normTasks.Count;
+                    int from = bi * OutBlock, to = Math.Min(outCount, from + OutBlock);
+                    for (int oi = from; oi < to && !stop; ++oi) {
+                        if (cancel.IsCancellationRequested) break;
+                        int a = outIdx[oi];
+                        int ta0 = tids[a];
+                        part.NormTree.QueryAgainstAxes(outBoxes[oi], outAxes, TriangleSeparatingAxes.Stride * oi, (ni) => {
+                            if (cancel.IsCancellationRequested) { stop = true; return false; }
+                            ++w;
+                            int tb0 = tids[normIdx[ni]];
+                            int ta = Math.Min(ta0, tb0), tb = Math.Max(ta0, tb0);
+                            if (decide(ta, tb)) {
+                                (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
+                                if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref cnt) >= maxPairs) { stop = true; return false; }
+                            }
+                            return true;
+                        });
+                    }
+                } else {
+                    int bi = item - normTasks.Count - outBlocks;
+                    int from = bi * OoBlock, to = Math.Min(ooCands.Length, from + OoBlock);
+                    for (int q = from; q < to && !stop; ++q) {
+                        if (cancel.IsCancellationRequested) break;
+                        long pr = ooCands[q];
+                        int a = outIdx[(int)(pr >> 32)], b = outIdx[(int)(uint)pr];
+                        int ta = Math.Min(tids[a], tids[b]), tb = Math.Max(tids[a], tids[b]);
+                        if (decide(ta, tb)) {
+                            (local ?? (local = new List<Index2i>())).Add(new Index2i(ta, tb));
+                            if (maxPairs != int.MaxValue && System.Threading.Interlocked.Increment(ref cnt) >= maxPairs) stop = true;
+                        }
+                    }
+                }
+                found[item] = local;
+                System.Threading.Interlocked.Add(ref wk, w);
+            });
+            count = cnt;
+            work += wk;
+            return found;
+        }
+
         // one unit of the work of the join with hubs, each into a list of its own (so the result does not depend on the threads)
         struct JoinItem
         {
-            public int Kind;        // 0 tree join task, 1 hub group against the triangles without hub, 2 hub group against another group, 3 candidates of a star, 4 rows of the all pairs of a star
+            public int Kind;        // 0 tree join task, 1 hub group against the triangles without hub, 2 hub group against another group, 3 candidates of a star, 4 rows of the all pairs of a star, 5 withoutHub outlier->normal, 6 withoutHub outlier-outlier
             public int A, B, From, To;
         }
 
@@ -269,10 +362,26 @@ namespace gs
                     (members[g] ?? (members[g] = new List<int>())).Add(i);
             }
             TriangleBoxTree treeN = null;
+            OutlierBoxPartition partN = null;
+            long[] ooCandsN = null;
             if (withoutHub.Count > 0) {
                 var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
                 foreach (int i in withoutHub) nb.Add(boxes[i]);
-                treeN = new TriangleBoxTree(nb);
+                OutlierBoxPartition.GetTriangleDelegate getNoHubTri = (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                    Index3i tv = mesh.GetTriangle(tids[withoutHub[idx]]);
+                    v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
+                };
+                if (cancel.IsCancellationRequested)
+                    return new List<Index2i>[0];
+                partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
+                if (partN == null) {
+                    treeN = new TriangleBoxTree(nb);
+                } else {
+                    if (cancel.IsCancellationRequested)
+                        return new List<Index2i>[0];
+                    ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out long ooWorkN);
+                    System.Threading.Interlocked.Add(ref work, ooWorkN);
+                }
             }
             var treeG = new TriangleBoxTree[nh];
             var boxG = new AxisAlignedBox3d[nh];
@@ -317,14 +426,26 @@ namespace gs
             LastJoinHubs = nh; LastJoinStarsAllPairs = allPairsStars;
             // the items, in a fixed order
             var items = new List<JoinItem>();
-            TriangleBoxTree selfTree = treeN;
+            TriangleBoxTree selfTree = partN != null ? partN.NormTree : treeN;
             List<Index2i> tasksN = selfTree != null ? selfTree.SelfPairTasks(256) : null;
             if (tasksN != null)
                 for (int k = 0; k < tasksN.Count; ++k)
                     items.Add(new JoinItem { Kind = 0, A = k });
+            if (partN != null) {
+                if (partN.NormTree != null) {
+                    const int OutBlock = 16;
+                    for (int from = 0; from < partN.OutlierIndices.Length; from += OutBlock)
+                        items.Add(new JoinItem { Kind = 5, From = from, To = Math.Min(partN.OutlierIndices.Length, from + OutBlock) });
+                }
+                if (ooCandsN != null && ooCandsN.Length > 0) {
+                    const int OoBlock = 1024;
+                    for (int from = 0; from < ooCandsN.Length; from += OoBlock)
+                        items.Add(new JoinItem { Kind = 6, From = from, To = Math.Min(ooCandsN.Length, from + OoBlock) });
+                }
+            }
             for (int g = 0; g < nh; ++g) {
                 if (members[g] == null) continue;
-                if (treeN != null)
+                if (treeN != null || partN != null)
                     for (int from = 0; from < members[g].Count; from += ChunkTriangles)
                         items.Add(new JoinItem { Kind = 1, A = g, From = from, To = Math.Min(members[g].Count, from + ChunkTriangles) });
             }
@@ -384,6 +505,7 @@ namespace gs
                 }
                 return best == int.MaxValue ? -1 : best;
             };
+            bool useTighterBv = OutlierBoxPartition.DisableOnThisThread == false;
             gParallel.ForRange(items.Count, k => {
                 if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || cancel.IsCancellationRequested) return;
                 JoinItem it = items[k];
@@ -399,22 +521,113 @@ namespace gs
                 };
                 switch (it.Kind) {
                     case 0:
-                        treeN.SelfPairs(tasksN[it.A], (i, j) => {
-                            if (cancel.IsCancellationRequested) return false;
-                            ++w;
-                            test(withoutHub[i], withoutHub[j]);
-                            return !stop;
-                        });
+                        if (partN == null) {
+                            treeN.SelfPairs(tasksN[it.A], (i, j) => {
+                                if (cancel.IsCancellationRequested) return false;
+                                ++w;
+                                test(withoutHub[i], withoutHub[j]);
+                                return !stop;
+                            });
+                        } else {
+                            int[] normIdx = partN.NormalIndices;
+                            partN.NormTree.SelfPairs(tasksN[it.A], (ni, nj) => {
+                                if (cancel.IsCancellationRequested) return false;
+                                ++w;
+                                test(withoutHub[normIdx[ni]], withoutHub[normIdx[nj]]);
+                                return !stop;
+                            });
+                        }
                         break;
+                    case 5: {
+                        int[] normIdx = partN.NormalIndices;
+                        int[] outIdx = partN.OutlierIndices;
+                        AxisAlignedBox3d[] outBoxes = partN.OutlierBoxes;
+                        double[] outAxes = partN.OutlierAxes;
+                        for (int oi = it.From; oi < it.To && !stop; ++oi) {
+                            if (cancel.IsCancellationRequested) break;
+                            int li = withoutHub[outIdx[oi]];
+                            partN.NormTree.QueryAgainstAxes(outBoxes[oi], outAxes, TriangleSeparatingAxes.Stride * oi, (ni) => {
+                                if (cancel.IsCancellationRequested) { stop = true; return false; }
+                                ++w;
+                                test(li, withoutHub[normIdx[ni]]);
+                                return !stop;
+                            });
+                        }
+                        break;
+                    }
+                    case 6: {
+                        int[] outIdx = partN.OutlierIndices;
+                        for (int q = it.From; q < it.To && !stop; ++q) {
+                            if (cancel.IsCancellationRequested) break;
+                            long pr = ooCandsN[q];
+                            test(withoutHub[outIdx[(int)(pr >> 32)]], withoutHub[outIdx[(int)(uint)pr]]);
+                        }
+                        break;
+                    }
                     case 1:
                     case 2: {
                         var hits = new List<int>();
+                        double[] qAxes = null;
                         List<int> mine = members[it.A];
+                        if (it.Kind == 1 && partN != null) {
+                            var rawOut = new List<int>();
+                            var outHits = new List<int>();
+                            int[] seenStamp = partN.OutBoxOwner != null ? new int[partN.OutlierIndices.Length] : null;
+                            int stamp = 0;
+                            int[] normIdx = partN.NormalIndices;
+                            int[] outIdx = partN.OutlierIndices;
+                            for (int pos = it.From; pos < it.To && !stop; ++pos) {
+                                if (cancel.IsCancellationRequested) break;
+                                int li = mine[pos];
+                                AxisAlignedBox3d qBox = boxes[li];
+                                if (partN.NormTree != null) {
+                                    hits.Clear();
+                                    Index3i tv = mesh.GetTriangle(tids[li]);
+                                    Vector3d v0 = mesh.GetVertex(tv.a), v1 = mesh.GetVertex(tv.b), v2 = mesh.GetVertex(tv.c);
+                                    if (OutlierBoxPartition.IsSlantedThin(ref qBox, v0, v1, v2)) {
+                                        if (qAxes == null) qAxes = new double[TriangleSeparatingAxes.Stride];
+                                        TriangleSeparatingAxes.Compute(v0, v1, v2, qAxes, 0);
+                                        partN.NormTree.QueryAgainstAxes(qBox, qAxes, 0, hits);
+                                    } else {
+                                        partN.NormTree.Query(qBox, hits);
+                                    }
+                                    w += hits.Count;
+                                    foreach (int hit in hits) {
+                                        test(li, withoutHub[normIdx[hit]]);
+                                        if (stop) break;
+                                    }
+                                }
+                                if (!stop && partN.OutTree != null) {
+                                    outHits.Clear();
+                                    partN.QueryOutliers(qBox, rawOut, seenStamp, ref stamp, outHits);
+                                    w += outHits.Count;
+                                    foreach (int oi in outHits) {
+                                        test(li, withoutHub[outIdx[oi]]);
+                                        if (stop) break;
+                                    }
+                                }
+                            }
+                            break;
+                        }
                         for (int pos = it.From; pos < it.To && !stop; ++pos) {
                             if (cancel.IsCancellationRequested) break;
                             int li = mine[pos];
+                            AxisAlignedBox3d qBox = boxes[li];
                             hits.Clear();
-                            (it.Kind == 1 ? treeN : treeG[it.B]).Query(boxes[li], hits);
+                            TriangleBoxTree targetTree = it.Kind == 1 ? treeN : treeG[it.B];
+                            if (useTighterBv) {
+                                Index3i tv = mesh.GetTriangle(tids[li]);
+                                Vector3d v0 = mesh.GetVertex(tv.a), v1 = mesh.GetVertex(tv.b), v2 = mesh.GetVertex(tv.c);
+                                if (OutlierBoxPartition.IsSlantedThin(ref qBox, v0, v1, v2)) {
+                                    if (qAxes == null) qAxes = new double[TriangleSeparatingAxes.Stride];
+                                    TriangleSeparatingAxes.Compute(v0, v1, v2, qAxes, 0);
+                                    targetTree.QueryAgainstAxes(qBox, qAxes, 0, hits);
+                                } else {
+                                    targetTree.Query(qBox, hits);
+                                }
+                            } else {
+                                targetTree.Query(qBox, hits);
+                            }
                             w += hits.Count;
                             foreach (int hit in hits) {
                                 int lj = it.Kind == 1 ? withoutHub[hit] : members[it.B][hit];

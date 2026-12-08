@@ -85,7 +85,7 @@ namespace g3
             double worst = double.PositiveInfinity, removed = double.PositiveInfinity;
             Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
             for (int k = 0; k < 2; ++k)
-                foreach (int tid in mesh.VtxTrianglesItr(k == 0 ? collapseA : collapseB)) {
+                foreach (int tid in mesh.VtxTrianglesFast(k == 0 ? collapseA : collapseB)) {
                     mesh.GetTriVertices(tid, ref va, ref vb, ref vc);
                     double q = TriangleQuality(ref va, ref vb, ref vc);
                     if (q < worst) worst = q;
@@ -203,7 +203,7 @@ namespace g3
         protected bool collapse_creates_flip_or_invalid(int vid, int vother, ref Vector3d newv, int tc, int td)
         {
             Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
-            foreach (int tid in mesh.VtxTrianglesItr(vid)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vid)) {
                 if (tid == tc || tid == td)
                     continue;
                 Index3i curt = mesh.GetTriangle(tid);

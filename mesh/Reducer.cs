@@ -98,7 +98,7 @@ namespace g3
             double d2max = SampleDeviation * SampleDeviation;
             for (int k = 0; k < 2; ++k) {
                 int v = k == 0 ? a : b, o = k == 0 ? b : a;
-                foreach (int t in mesh.VtxTrianglesItr(v)) {
+                foreach (int t in mesh.VtxTrianglesFast(v)) {
                     Index3i tv = mesh.GetTriangle(t);
                     if (tv.a == o || tv.b == o || tv.c == o) continue;
                     mesh.GetTriVertices(t, ref va, ref vb, ref vc);
@@ -320,6 +320,7 @@ namespace g3
             begin_setup();
             ensure_deviation_reference();
             ensure_triangle_grid();
+            ensure_obstacle_deg_cache();
             Precompute();
             ensure_reference_normals();
             if (Cancelled())
@@ -482,6 +483,7 @@ namespace g3
             double min_sqr = MinEdgeLength * MinEdgeLength;
             ensure_deviation_reference();
             ensure_triangle_grid();
+            ensure_obstacle_deg_cache();
 
             // we don't collapse on the boundary
             HaveBoundary = false;
@@ -710,13 +712,13 @@ namespace g3
                     return false;
             }
             int edgesA = 0;
-            foreach (int eid in mesh.VtxEdgesItr(a)) {
+            foreach (int eid in mesh.VtxEdgesFast(a)) {
                 edgesA++;
                 Index2i ev = mesh.GetEdgeV(eid);
                 int vax = ev.a == a ? ev.b : ev.a;
                 if (vax == c || vax == d || vax == b)
                     continue;
-                foreach (int eidB in mesh.VtxEdgesItr(b)) {
+                foreach (int eidB in mesh.VtxEdgesFast(b)) {
                     Index2i evb = mesh.GetEdgeV(eidB);
                     if ((evb.a == b ? evb.b : evb.a) == vax)
                         return false;
@@ -775,10 +777,49 @@ namespace g3
             return TrianglesTouch(KeepClearOf, tris);
         }
 
-        // closed overlap test: AxisAlignedBox3d.Intersects is open (boxes that only touch, and flat boxes of triangles in one axis plane, never overlap by it)
+        // closed overlap test on exact boxes (exact coordinate comparisons only, zero rounding):
+        // AxisAlignedBox3d.Intersects is open (boxes that only touch, and flat boxes of triangles in one axis plane, never overlap by it)
         static bool BoxesTouch(AxisAlignedBox3d a, AxisAlignedBox3d b)
         {
             return a.Min.x <= b.Max.x && a.Max.x >= b.Min.x && a.Min.y <= b.Max.y && a.Max.y >= b.Min.y && a.Min.z <= b.Max.z && a.Max.z >= b.Min.z;
+        }
+
+        static bool BoxesTouch(ref AxisAlignedBox3d a, ref AxisAlignedBox3d b)
+        {
+            return a.Min.x <= b.Max.x && a.Max.x >= b.Min.x && a.Min.y <= b.Max.y && a.Max.y >= b.Min.y && a.Min.z <= b.Max.z && a.Max.z >= b.Min.z;
+        }
+
+        struct TrianglesTouchVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 Obstacle;
+            public IList<Triangle3d> Tris;
+            public AxisAlignedBox3d Union;
+            public bool Hit;
+
+            public bool NextBox(ref AxisAlignedBox3d bx, int depth)
+            {
+                return !Hit && BoxesTouch(ref bx, ref Union);
+            }
+
+            public void NextTriangle(int tid)
+            {
+                if (Hit) return;
+                Index3i ot = Obstacle.GetTriangle(tid);
+                Triangle3d O = new Triangle3d(Obstacle.GetVertex(ot.a), Obstacle.GetVertex(ot.b), Obstacle.GetVertex(ot.c));
+                var ob = new AxisAlignedBox3d(O.V0); ob.Contain(O.V1); ob.Contain(O.V2);
+                // (degenerate obstacle triangles too: ExactTriangleIntersection takes a collinear one as its segment, a
+                // point one as its point; the wrap's input may have them, and the wrap must keep them enclosed)
+                if (BoxesTouch(ref ob, ref Union) == false) return;
+                bool haveDegO = false, degO = false;
+                for (int i = 0; i < Tris.Count; ++i) {
+                    Triangle3d A = Tris[i];
+                    var ab = new AxisAlignedBox3d(A.V0); ab.Contain(A.V1); ab.Contain(A.V2);
+                    // Exact closed box cull: two closed triangles that share a point share it in their exact [min,max] boxes.
+                    if (BoxesTouch(ref ob, ref ab) == false) continue;
+                    if (!haveDegO) { degO = ExactTriangleIntersection.IsDegenerate(ref O); haveDegO = true; }
+                    if (ExactTriangleIntersection.Intersects(ref A, ExactTriangleIntersection.IsDegenerate(ref A), ref O, degO)) { Hit = true; return; }
+                }
+            }
         }
 
         /// <summary> does one of the triangles intersect or touch a triangle of the tree's mesh, degenerate ones included (exact predicates)? Only reads the tree. </summary>
@@ -790,25 +831,14 @@ namespace g3
                 var box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
                 if (i == 0) union = box; else union.Contain(box);
             }
-            DMesh3 obstacle = tree.Mesh;
-            bool hit = false;
-            tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                NextBoxDF = (bx, depth) => !hit && BoxesTouch(bx, union),
-                NextTriangleF = (tid) => {
-                    if (hit) return;
-                    Index3i ot = obstacle.GetTriangle(tid);
-                    Triangle3d O = new Triangle3d(obstacle.GetVertex(ot.a), obstacle.GetVertex(ot.b), obstacle.GetVertex(ot.c));
-                    var ob = new AxisAlignedBox3d(O.V0); ob.Contain(O.V1); ob.Contain(O.V2);
-                    // (degenerate obstacle triangles too: ExactTriangleIntersection takes a collinear one as its segment, a
-                    // point one as its point; the wrap's input may have them, and the wrap must keep them enclosed)
-                    if (BoxesTouch(ob, union) == false) return;
-                    for (int i = 0; i < tris.Count; ++i) {
-                        Triangle3d A = tris[i];
-                        if (ExactTriangleIntersection.Intersects(ref A, ref O)) { hit = true; return; }
-                    }
-                }
-            });
-            return hit;
+            var visitor = new TrianglesTouchVisitor {
+                Obstacle = tree.Mesh,
+                Tris = tris,
+                Union = union,
+                Hit = false
+            };
+            tree.DoTraversal(ref visitor);
+            return visitor.Hit;
         }
 
         /// <summary>
@@ -833,6 +863,33 @@ namespace g3
             return TetrahedraMeet(tree, corners, faces);
         }
 
+        struct TetrahedraInsideVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public DMesh3 Obstacle;
+            public IList<Vector3d> Corners;
+            public int Nt;
+            public AxisAlignedBox3d Union;
+            public bool Inside;
+
+            public bool NextBox(ref AxisAlignedBox3d bx, int depth)
+            {
+                return !Inside && BoxesTouch(bx, Union);
+            }
+
+            public void NextTriangle(int tid)
+            {
+                if (Inside) return;
+                Index3i it = Obstacle.GetTriangle(tid);
+                Vector3d p0 = Obstacle.GetVertex(it.a), p1 = Obstacle.GetVertex(it.b), p2 = Obstacle.GetVertex(it.c);
+                for (int k = 0; k < 4 && !Inside; ++k) {
+                    Vector3d p = k == 0 ? p0 : k == 1 ? p1 : k == 2 ? p2 : (p0 + p1 + p2) / 3;
+                    if (!Union.Contains(p)) continue;
+                    for (int i = 0; i < Nt; ++i)
+                        if (strictly_inside(Corners[4 * i], Corners[4 * i + 1], Corners[4 * i + 2], Corners[4 * i + 3], p)) { Inside = true; break; }
+                }
+            }
+        }
+
         /// <summary>
         /// TetrahedraMeet with the faces to test given: the caller may leave out faces it knows to be clear of the tree's
         /// mesh (the old surface, kept clear of it; the new triangles, tested on their own) and list a face shared by two
@@ -845,31 +902,322 @@ namespace g3
             AxisAlignedBox3d union = new AxisAlignedBox3d(corners[0]);
             for (int i = 1; i < corners.Count; ++i) union.Contain(corners[i]);
             if (faces.Count > 0 && TrianglesTouch(tree, faces)) return true;
-            DMesh3 obstacle = tree.Mesh;
-            bool inside = false;
-            tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                NextBoxDF = (bx, depth) => !inside && BoxesTouch(bx, union),
-                NextTriangleF = (tid) => {
-                    if (inside) return;
-                    Index3i it = obstacle.GetTriangle(tid);
-                    Vector3d p0 = obstacle.GetVertex(it.a), p1 = obstacle.GetVertex(it.b), p2 = obstacle.GetVertex(it.c);
-                    for (int k = 0; k < 4 && !inside; ++k) {
-                        Vector3d p = k == 0 ? p0 : k == 1 ? p1 : k == 2 ? p2 : (p0 + p1 + p2) / 3;
-                        if (!union.Contains(p)) continue;
-                        for (int i = 0; i < nt; ++i)
-                            if (strictly_inside(corners[4 * i], corners[4 * i + 1], corners[4 * i + 2], corners[4 * i + 3], p)) { inside = true; break; }
-                    }
-                }
-            });
-            return inside;
+            var visitor = new TetrahedraInsideVisitor {
+                Obstacle = tree.Mesh,
+                Corners = corners,
+                Nt = nt,
+                Union = union,
+                Inside = false
+            };
+            tree.DoTraversal(ref visitor);
+            return visitor.Inside;
         }
 
         static bool strictly_inside(Vector3d a, Vector3d b, Vector3d c, Vector3d d, Vector3d p)
         {
             int s = ExactPredicates.Orient3d(a, b, c, d);
             if (s == 0) return false;
+            return strictly_inside_with_sign(a, b, c, d, s, p);
+        }
+
+        static bool strictly_inside_with_sign(Vector3d a, Vector3d b, Vector3d c, Vector3d d, int s, Vector3d p)
+        {
             return ExactPredicates.Orient3d(p, b, c, d) == s && ExactPredicates.Orient3d(a, p, c, d) == s
                 && ExactPredicates.Orient3d(a, b, p, d) == s && ExactPredicates.Orient3d(a, b, c, p) == s;
+        }
+
+        /// <summary>
+        /// (tests) false: run the three KeepClearOf checks (new triangles, swept side faces, swept interior) as
+        /// separate AABB tree walks instead of one fused walk with per-triangle closed box cull and cached degeneracy;
+        /// bit-identical results.
+        /// </summary>
+        internal bool KeepClearOfSingleWalk = true;
+
+        // Per-Reducer lazy cache of exact obstacle triangle degeneracy (0 = unknown, 1 = non-degenerate, 2 = degenerate).
+        // Stored on Reducer (never on the shared KeepClearOf tree) so PartitionedReduction worker slabs stay thread-safe.
+        DMeshAABBTree3 obstacleDegTree;
+        int obstacleDegTimestamp = -1;
+        byte[] obstacleDegCache;
+
+        void ensure_obstacle_deg_cache()
+        {
+            if (KeepClearOf == null) {
+                obstacleDegTree = null;
+                obstacleDegTimestamp = -1;
+                obstacleDegCache = null;
+                return;
+            }
+            int ts = KeepClearOf.Mesh.ShapeTimestamp;
+            int maxTid = KeepClearOf.Mesh.MaxTriangleID;
+            if (obstacleDegTree != KeepClearOf || obstacleDegTimestamp != ts || obstacleDegCache == null || obstacleDegCache.Length < maxTid) {
+                obstacleDegTree = KeepClearOf;
+                obstacleDegTimestamp = ts;
+                obstacleDegCache = new byte[maxTid];
+            }
+            if (keepNewBoxes == null) {
+                keepNewBoxes = new AxisAlignedBox3d[32];
+                keepFaceBoxes = new AxisAlignedBox3d[32];
+                keepFaceDeg = new bool[32];
+                keepTetBoxes = new AxisAlignedBox3d[32];
+                keepTetSigns = new int[32];
+            }
+        }
+
+        AxisAlignedBox3d[] keepNewBoxes;
+        AxisAlignedBox3d[] keepFaceBoxes;
+        bool[] keepFaceDeg;
+        AxisAlignedBox3d[] keepTetBoxes;
+        int[] keepTetSigns;
+
+        // Single-walk KeepClearOf visitor combining:
+        //   1. newTris touching obstacle (all newTris are pre-verified non-degenerate; exact closed box cull)
+        //   2. sweptFaces touching obstacle (per-face exact closed box cull + cached degeneracy)
+        //   3. obstacle vertex or centroid strictly inside a non-flat swept tetrahedron (exact closed tet box cull + precomputed Orient3d sign)
+        // Per-triangle boxes, swept faces/degeneracies, and non-flat tet signs/boxes are prepared lazily on the first
+        // obstacle triangle whose exact box overlaps AllUnion, so collapses clear of the obstacle pay only 1 AABB walk
+        // and zero Orient3d / IsDegenerate / swept-face construction.
+        struct KeepClearOfVisitor : DMeshAABBTree3.ITreeVisitor
+        {
+            public Reducer Owner;
+            public DMesh3 Obstacle;
+            public byte[] ObstacleDegCache;
+            public AxisAlignedBox3d AllUnion;
+
+            public int VtxA;
+            public int VtxB;
+            public Vector3d NewPos;
+
+            public List<Triangle3d> NewTris;
+            public int NewCount;
+            public bool PreparedNew;
+            public AxisAlignedBox3d[] NewBoxes;
+            public AxisAlignedBox3d NewUnion;
+
+            public bool CheckSwept;
+            public bool PreparedSwept;
+            public List<Triangle3d> SweptFaces;
+            public AxisAlignedBox3d[] FaceBoxes;
+            public bool[] FaceDeg;
+            public int FaceCount;
+            public AxisAlignedBox3d FaceUnion;
+
+            public List<Vector3d> TetCorners;
+            public AxisAlignedBox3d[] TetBoxes;
+            public int[] TetSigns;
+            public int TetCount;
+            public AxisAlignedBox3d TetUnion;
+
+            public bool Hit;
+
+            public bool NextBox(ref AxisAlignedBox3d bx, int depth)
+            {
+                return !Hit && BoxesTouch(ref bx, ref AllUnion);
+            }
+
+            bool get_obstacle_deg(int tid, ref Triangle3d O)
+            {
+                byte[] cache = ObstacleDegCache;
+                if (cache != null && (uint)tid < (uint)cache.Length) {
+                    byte state = cache[tid];
+                    if (state != 0)
+                        return state == 2;
+                    bool deg = ExactTriangleIntersection.IsDegenerate(ref O);
+                    cache[tid] = deg ? (byte)2 : (byte)1;
+                    return deg;
+                }
+                return ExactTriangleIntersection.IsDegenerate(ref O);
+            }
+
+            public void NextTriangle(int tid)
+            {
+                if (Hit) return;
+                Index3i ot = Obstacle.GetTriangle(tid);
+                Vector3d p0 = Obstacle.GetVertex(ot.a), p1 = Obstacle.GetVertex(ot.b), p2 = Obstacle.GetVertex(ot.c);
+                var ob = new AxisAlignedBox3d(p0); ob.Contain(p1); ob.Contain(p2);
+
+                // Exact closed box cull against AllUnion before any lazy preparation:
+                // - Check 1 & 2 test closed triangles inside AllUnion -> disjoint ob cannot intersect.
+                // - Check 3 tests strict interior of tets inside AllUnion -> even with 1-ULP rounding of (p0+p1+p2)/3,
+                //   a triangle whose box is strictly outside AllUnion by >= 1 ULP cannot place its centroid strictly inside AllUnion.
+                if (!BoxesTouch(ref ob, ref AllUnion)) return;
+
+                bool haveO = false, degO = false;
+                Triangle3d O = default(Triangle3d);
+
+                // 1. New triangles touch obstacle (exact closed box cull; newTris are already verified non-degenerate)
+                if (NewCount > 0) {
+                    if (!PreparedNew) {
+                        Owner.prepare_keep_new(NewTris, out NewUnion);
+                        NewBoxes = Owner.keepNewBoxes;
+                        PreparedNew = true;
+                    }
+                    if (BoxesTouch(ref ob, ref NewUnion)) {
+                        for (int i = 0; i < NewCount; ++i) {
+                            if (!BoxesTouch(ref ob, ref NewBoxes[i])) continue;
+                            if (!haveO) {
+                                O = new Triangle3d(p0, p1, p2);
+                                degO = get_obstacle_deg(tid, ref O);
+                                haveO = true;
+                            }
+                            Triangle3d A = NewTris[i];
+                            if (ExactTriangleIntersection.Intersects(ref A, false, ref O, degO)) { Hit = true; return; }
+                        }
+                    }
+                }
+
+                if (!CheckSwept) return;
+
+                if (!PreparedSwept) {
+                    Owner.prepare_keep_swept(VtxA, VtxB, NewPos, out FaceCount, out FaceUnion, out TetCount, out TetUnion);
+                    SweptFaces = Owner.sweptFaces;
+                    FaceBoxes = Owner.keepFaceBoxes;
+                    FaceDeg = Owner.keepFaceDeg;
+                    TetCorners = Owner.sweptCorners;
+                    TetBoxes = Owner.keepTetBoxes;
+                    TetSigns = Owner.keepTetSigns;
+                    PreparedSwept = true;
+                }
+
+                // 2. Swept side faces touch obstacle (exact closed box cull + cached degeneracy)
+                if (FaceCount > 0 && BoxesTouch(ref ob, ref FaceUnion)) {
+                    for (int i = 0; i < FaceCount; ++i) {
+                        if (!BoxesTouch(ref ob, ref FaceBoxes[i])) continue;
+                        if (!haveO) {
+                            O = new Triangle3d(p0, p1, p2);
+                            degO = get_obstacle_deg(tid, ref O);
+                            haveO = true;
+                        }
+                        Triangle3d F = SweptFaces[i];
+                        if (ExactTriangleIntersection.Intersects(ref F, FaceDeg[i], ref O, degO)) { Hit = true; return; }
+                    }
+                }
+
+                // 3. Obstacle vertex or centroid strictly inside a swept tetrahedron.
+                // Test each candidate point directly against the exact closed TetUnion and TetBoxes[i].
+                if (TetCount > 0) {
+                    for (int k = 0; k < 4; ++k) {
+                        Vector3d p = k == 0 ? p0 : k == 1 ? p1 : k == 2 ? p2 : (p0 + p1 + p2) / 3;
+                        if (!TetUnion.Contains(ref p)) continue;
+                        for (int i = 0; i < TetCount; ++i) {
+                            if (!TetBoxes[i].Contains(ref p)) continue;
+                            int b4 = 4 * i;
+                            if (strictly_inside_with_sign(TetCorners[b4], TetCorners[b4 + 1], TetCorners[b4 + 2], TetCorners[b4 + 3], TetSigns[i], p)) {
+                                Hit = true;
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        void prepare_keep_new(List<Triangle3d> newTris, out AxisAlignedBox3d newUnion)
+        {
+            int newCount = newTris.Count;
+            if (keepNewBoxes.Length < newCount) keepNewBoxes = new AxisAlignedBox3d[Math.Max(newCount, 2 * keepNewBoxes.Length)];
+            newUnion = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < newCount; ++i) {
+                Triangle3d A = newTris[i];
+                var bx = new AxisAlignedBox3d(A.V0); bx.Contain(A.V1); bx.Contain(A.V2);
+                keepNewBoxes[i] = bx;
+                if (i == 0) newUnion = bx; else newUnion.Contain(bx);
+            }
+        }
+
+        void prepare_keep_swept(int a, int b, Vector3d newPos, out int faceCount, out AxisAlignedBox3d faceUnion, out int tetCount, out AxisAlignedBox3d tetUnion)
+        {
+            sweptCorners.Clear(); sweptFaces.Clear(); sweptEdges.Clear();
+            tetCount = 0;
+            tetUnion = AxisAlignedBox3d.Empty;
+            Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
+            foreach (int tid in gridRingTris) {
+                mesh.GetTriVertices(tid, ref va, ref vb, ref vc);
+                int s = ExactPredicates.Orient3d(va, vb, vc, newPos);
+                if (s == 0) continue;   // flat tet has empty strict interior
+                if (keepTetBoxes.Length <= tetCount) {
+                    int nextCap = Math.Max(tetCount + 1, 2 * keepTetBoxes.Length);
+                    Array.Resize(ref keepTetBoxes, nextCap);
+                    Array.Resize(ref keepTetSigns, nextCap);
+                }
+                sweptCorners.Add(va); sweptCorners.Add(vb); sweptCorners.Add(vc); sweptCorners.Add(newPos);
+                var tb = new AxisAlignedBox3d(va); tb.Contain(vb); tb.Contain(vc); tb.Contain(newPos);
+                keepTetBoxes[tetCount] = tb;
+                keepTetSigns[tetCount] = s;
+                if (tetCount == 0) tetUnion = tb; else tetUnion.Contain(tb);
+                tetCount++;
+            }
+
+            faceCount = 0;
+            faceUnion = AxisAlignedBox3d.Empty;
+            for (int k = 0; k < 2; ++k) {
+                foreach (int eid in mesh.VtxEdgesFast(k == 0 ? a : b)) {
+                    if (!sweptEdges.Add(eid)) continue;
+                    Index2i ev = mesh.GetEdgeV(eid);
+                    Triangle3d f = new Triangle3d(mesh.GetVertex(ev.a), mesh.GetVertex(ev.b), newPos);
+                    if (keepFaceBoxes.Length <= faceCount) {
+                        int nextCap = Math.Max(faceCount + 1, 2 * keepFaceBoxes.Length);
+                        Array.Resize(ref keepFaceBoxes, nextCap);
+                        Array.Resize(ref keepFaceDeg, nextCap);
+                    }
+                    sweptFaces.Add(f);
+                    var fb = new AxisAlignedBox3d(f.V0); fb.Contain(f.V1); fb.Contain(f.V2);
+                    keepFaceBoxes[faceCount] = fb;
+                    keepFaceDeg[faceCount] = ExactTriangleIntersection.IsDegenerate(ref f);
+                    if (faceCount == 0) faceUnion = fb; else faceUnion.Contain(fb);
+                    faceCount++;
+                }
+            }
+        }
+
+        // Combined KeepClearOf check: new triangles touching obstacle, plus (when KeepClearOfSwept) swept side faces
+        // touching obstacle and obstacle vertices/centroids strictly inside swept tetrahedra — in one AABB tree walk.
+        // Note: PairCoincidentVertices throws InvalidOperationException when KeepClearOf != null (ensure_vertex_pairs),
+        // so AllUnion covers a single edge (a, b) with no twin ring.
+        bool collapse_meets_obstacle(int a, int b, Vector3d newPos, List<Triangle3d> newTris)
+        {
+            Debug.Assert(PairCoincidentVertices == false, "collapse_meets_obstacle assumes no twin ring (PairCoincidentVertices forbids KeepClearOf)");
+            if (KeepClearOfSingleWalk == false)
+                return new_triangles_touch_obstacle(newTris) || (KeepClearOfSwept && collapse_sweeps_obstacle(a, b, newPos));
+
+            ensure_obstacle_deg_cache();
+
+            int newCount = newTris.Count;
+            bool checkSwept = KeepClearOfSwept && gridRingTris.Count > 0;
+
+            // Fast exact closed union box of all vertices involved in the collapse (newTris, sweptFaces, sweptCorners):
+            // when KeepClearOfSwept is enabled, the 1-ring bounds of a and b plus newPos contain every vertex of all
+            // three checks in ~15 vertex reads with zero Orient3d / IsDegenerate / HashSet work on obstacle misses.
+            AxisAlignedBox3d allUnion;
+            if (checkSwept) {
+                allUnion = mesh.GetVtxOneRingBounds(a);
+                allUnion.Contain(mesh.GetVtxOneRingBounds(b));
+                allUnion.Contain(newPos);
+            } else if (newCount > 0) {
+                Triangle3d t0 = newTris[0];
+                allUnion = new AxisAlignedBox3d(t0.V0); allUnion.Contain(t0.V1); allUnion.Contain(t0.V2);
+                for (int i = 1; i < newCount; ++i) {
+                    Triangle3d ti = newTris[i];
+                    allUnion.Contain(ti.V0); allUnion.Contain(ti.V1); allUnion.Contain(ti.V2);
+                }
+            } else {
+                allUnion = AxisAlignedBox3d.Empty;
+            }
+
+            var visitor = new KeepClearOfVisitor {
+                Owner = this,
+                Obstacle = KeepClearOf.Mesh,
+                ObstacleDegCache = obstacleDegCache,
+                AllUnion = allUnion,
+                VtxA = a,
+                VtxB = b,
+                NewPos = newPos,
+                NewTris = newTris,
+                NewCount = newCount,
+                CheckSwept = checkSwept,
+                Hit = false
+            };
+            KeepClearOf.DoTraversal(ref visitor);
+            return visitor.Hit;
         }
 
         // the swept region of a collapse to newPos: the tetrahedra (old triangle, newPos) of every triangle around a or b
@@ -888,7 +1236,7 @@ namespace g3
                 sweptCorners.Add(va); sweptCorners.Add(vb); sweptCorners.Add(vc); sweptCorners.Add(newPos);
             }
             for (int k = 0; k < 2; ++k)
-                foreach (int eid in mesh.VtxEdgesItr(k == 0 ? a : b)) {
+                foreach (int eid in mesh.VtxEdgesFast(k == 0 ? a : b)) {
                     if (!sweptEdges.Add(eid)) continue;
                     Index2i ev = mesh.GetEdgeV(eid);
                     sweptFaces.Add(new Triangle3d(mesh.GetVertex(ev.a), mesh.GetVertex(ev.b), newPos));
@@ -916,11 +1264,11 @@ namespace g3
             if (SelfIntersectionUnionQuery == false && a2 < 0)
                 return collapse_creates_intersection_per_triangle(a, b, vKeep, newPos);
             gridRingTris.Clear();
-            foreach (int tid in mesh.VtxTrianglesItr(a)) gridRingTris.Add(tid);
-            foreach (int tid in mesh.VtxTrianglesItr(b)) gridRingTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(a)) gridRingTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(b)) gridRingTris.Add(tid);
             if (a2 >= 0) {
-                foreach (int tid in mesh.VtxTrianglesItr(a2)) gridRingTris.Add(tid);
-                foreach (int tid in mesh.VtxTrianglesItr(b2)) gridRingTris.Add(tid);
+                foreach (int tid in mesh.VtxTrianglesFast(a2)) gridRingTris.Add(tid);
+                foreach (int tid in mesh.VtxTrianglesFast(b2)) gridRingTris.Add(tid);
             }
             // (the lists and the query's callback are kept between collapses: this runs for every collapse)
             List<Index3i> newIds = siNewIds;
@@ -940,7 +1288,7 @@ namespace g3
                 if (is_finite(ref tri) == false || ExactTriangleIntersection.IsDegenerate(ref tri)) continue;
                 newIds.Add(pair_ids(nt)); newTris.Add(tri);
             }
-            if (KeepClearOf != null && (new_triangles_touch_obstacle(newTris) || (KeepClearOfSwept && collapse_sweeps_obstacle(a, b, newPos))))
+            if (KeepClearOf != null && collapse_meets_obstacle(a, b, newPos, newTris))
                 return true;
             // the new triangles among themselves
             for (int i = 0; i < newTris.Count; ++i) {
@@ -1038,8 +1386,8 @@ namespace g3
         bool collapse_creates_intersection_per_triangle(int a, int b, int vKeep, Vector3d newPos)
         {
             gridRingTris.Clear();
-            foreach (int tid in mesh.VtxTrianglesItr(a)) gridRingTris.Add(tid);
-            foreach (int tid in mesh.VtxTrianglesItr(b)) gridRingTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(a)) gridRingTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(b)) gridRingTris.Add(tid);
             var newIds = new List<Index3i>();
             var newTris = new List<Triangle3d>();
             foreach (int tid in gridRingTris) {
@@ -1054,7 +1402,7 @@ namespace g3
                 if (is_finite(ref tri) == false || ExactTriangleIntersection.IsDegenerate(ref tri)) continue;
                 newIds.Add(nt); newTris.Add(tri);
             }
-            if (KeepClearOf != null && (new_triangles_touch_obstacle(newTris) || (KeepClearOfSwept && collapse_sweeps_obstacle(a, b, newPos))))
+            if (KeepClearOf != null && collapse_meets_obstacle(a, b, newPos, newTris))
                 return true;
             for (int i = 0; i < newTris.Count; ++i) {
                 Triangle3d A = newTris[i];
@@ -1093,7 +1441,7 @@ namespace g3
         {
             foreach (int tid in gridRingTris)
                 triangleGrid.Remove(tid);
-            foreach (int tid in mesh.VtxTrianglesItr(vKeep))
+            foreach (int tid in mesh.VtxTrianglesFast(vKeep))
                 triangleGrid.Insert(tid, tri_box(tid));
         }
 
@@ -1199,7 +1547,7 @@ namespace g3
             Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
             Vector3d merged = refNormals[vid] + refNormals[vother];
             double mergedLength = refLengths[vid] + refLengths[vother];
-            foreach (int tid in mesh.VtxTrianglesItr(vid)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vid)) {
                 if (tid == tc || tid == td)
                     continue;
                 Index3i t = mesh.GetTriangle(tid);
@@ -1255,7 +1603,7 @@ namespace g3
             Vector3d va = Vector3d.Zero, vb = Vector3d.Zero, vc = Vector3d.Zero;
             Vector3d merged = refNormals[vid] + refNormals[vother];
             double mergedLength = refLengths[vid] + refLengths[vother];
-            foreach (int tid in mesh.VtxTrianglesItr(vid)) {
+            foreach (int tid in mesh.VtxTrianglesFast(vid)) {
                 if (tid == tc || tid == td)
                     continue;
                 Index3i curt = mesh.GetTriangle(tid);
@@ -1341,9 +1689,10 @@ namespace g3
                 cache.Put(newPos, newPosTri, newPosSqr);
             }
             List<Triangle3d> tris = new List<Triangle3d>();
-            foreach (int v in new int[] { a, b }) {
-                int other = (v == a) ? b : a;
-                foreach (int tid in mesh.VtxTrianglesItr(v)) {
+            for (int side = 0; side < 2; ++side) {
+                int v = side == 0 ? a : b;
+                int other = side == 0 ? b : a;
+                foreach (int tid in mesh.VtxTrianglesFast(v)) {
                     Index3i t = mesh.GetTriangle(tid);
                     if (t.a == other || t.b == other || t.c == other)
                         continue;      // removed by the collapse
@@ -1531,7 +1880,7 @@ namespace g3
                 for (int vid = start_vid; vid <= end_vid; vid++) {
                     vertQuadrics[vid] = QuadricError.Zero;
                     if (mesh.IsVertex(vid)) {
-                        foreach (int tid in mesh.VtxTrianglesItr(vid)) {
+                        foreach (int tid in mesh.VtxTrianglesFast(vid)) {
                             vertQuadrics[vid].Add(AreaWeightedQuadrics ? triAreas[tid] : 1.0, ref triQuadrics[tid]);
                         }
                         //Util.gDevAssert(MathUtil.EpsilonEqual(0, vertQuadrics[i].Evaluate(mesh.GetVertex(i)), MathUtil.Epsilon * 10));
@@ -1745,7 +2094,7 @@ namespace g3
 		// update queue weight for each edge in vertex one-ring
 		protected virtual void UpdateNeighbours(int vid) 
 		{
-			foreach (int eid in mesh.VtxEdgesItr(vid)) {
+			foreach (int eid in mesh.VtxEdgesFast(vid)) {
 				Index2i nev = mesh.GetEdgeV(eid);
 				QuadricError Q = edge_quadric(nev.a, nev.b);
 				Vector3d opt = OptimalPoint(eid, ref Q, nev.a, nev.b);
@@ -1870,7 +2219,7 @@ namespace g3
                 return;
             forget_bowtie_state(vKeep);
             forget_bowtie_state(vRemoved);
-            foreach (int v in mesh.VtxVerticesItr(vKeep))
+            foreach (int v in mesh.VtxVerticesFast(vKeep))
                 forget_bowtie_state(v);
             bowtieStamp = mesh.ShapeTimestamp;
         }
@@ -1901,7 +2250,7 @@ namespace g3
         static double angle_defect_of(DMesh3 mesh, int v)
         {
             double sum = 0;
-            foreach (int t in mesh.VtxTrianglesItr(v)) {
+            foreach (int t in mesh.VtxTrianglesFast(v)) {
                 Index3i tv = mesh.GetTriangle(t);
                 int k = tv.a == v ? 0 : (tv.b == v ? 1 : 2);
                 Vector3d p = mesh.GetVertex(tv[k]), q = mesh.GetVertex(tv[(k + 1) % 3]), r = mesh.GetVertex(tv[(k + 2) % 3]);
@@ -2261,9 +2610,9 @@ skip_to_end:
         {
             foreach (int tid in gridRingTris)
                 triangleGrid.Remove(tid);
-            foreach (int tid in mesh.VtxTrianglesItr(vKeep))
+            foreach (int tid in mesh.VtxTrianglesFast(vKeep))
                 triangleGrid.Insert(tid, tri_box(tid));
-            foreach (int tid in mesh.VtxTrianglesItr(vKeep2))
+            foreach (int tid in mesh.VtxTrianglesFast(vKeep2))
                 triangleGrid.Insert(tid, tri_box(tid));
         }
 

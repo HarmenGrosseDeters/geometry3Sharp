@@ -1720,6 +1720,25 @@ namespace g3
         {
             int[] tris = treeTids.ToArray();
             bool skip = skipExact && exactAtStart != null;
+            // (#2359 Stage 1) selective outlier partition + BVH node-slab culling for meshes with long rotated strips.
+            // Only active for normal runs with axes enabled (skipExact == false stays the ground-truth reference for
+            // CheckOnThisThread; NoSeparatingAxesOnThisThread stays the axes-off reference). near() is untouched so
+            // effort / MaxPairTests budgeting on budget-capped runs is unchanged.
+            if (skipExact && useAxes && OutlierBoxPartition.DisableOnThisThread == false && tris.Length >= 2) {
+                var triBoxes = new AxisAlignedBox3d[tris.Length];
+                gParallel.ForRange((tris.Length + TriangleBlock - 1) / TriangleBlock, (b) => {
+                    int end = Math.Min(tris.Length, (b + 1) * TriangleBlock);
+                    for (int i = b * TriangleBlock; i < end; ++i)
+                        triBoxes[i] = box(Mesh.GetTriangle(tris[i]));
+                });
+                OutlierBoxPartition.GetTriangleDelegate getTri = (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                    Triangle3d t = triangle(Mesh.GetTriangle(tris[idx]));
+                    v0 = t.V0; v1 = t.V1; v2 = t.V2;
+                };
+                OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tris.Length, triBoxes, getTri);
+                if (part != null)
+                    return intersecting_pairs_all_partitioned(tris, triBoxes, part, getTri, skip);
+            }
             // The separating axes of every triangle of the tree, once (TriangleSeparatingAxes: a pair that is apart
             // along one of them has no common point, so its pair test would say "not intersecting"): on results with
             // long thin triangles on tilted faces a query has hundreds of box neighbours and none of them intersects
@@ -1800,6 +1819,249 @@ namespace g3
                     pairs.AddRange(local);
             pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
             return pairs;
+        }
+
+        // (#2359 Stage 1) partitioned full pair search for meshes with long rotated strips: disjoint (N,N), (O,N), (O,O)
+        // when skip == false, or non-exact queries against NormTree (with QueryAgainstAxes for outliers) + OutTree when
+        // skip == true. Produces the exact same sorted pair list as the unpartitioned search; near() is untouched.
+        [MethodImpl(JitHints.Optimize)]
+        List<Index2i> intersecting_pairs_all_partitioned(int[] tris, AxisAlignedBox3d[] triBoxes,
+            OutlierBoxPartition part, OutlierBoxPartition.GetTriangleDelegate getTri, bool skip)
+        {
+            int[] normIdx = part.NormalIndices;
+            int[] outIdx = part.OutlierIndices;
+            AxisAlignedBox3d[] outBoxes = part.OutlierBoxes;
+            double[] outAxes = part.OutlierAxes;
+            var pairs = new List<Index2i>();
+
+            if (skip == false) {
+                long apartTotal = 0;
+                // 1) Normal-Normal self-join
+                if (part.NormTree != null) {
+                    List<Index2i> normTasks = part.NormTree.SelfPairTasks(256);
+                    var normFound = new List<Index2i>[normTasks.Count];
+                    gParallel.ForRange(normTasks.Count, (k) => {
+                        List<Index2i> local = null;
+                        part.NormTree.SelfPairs(normTasks[k], (ni, nj) => {
+                            int ta = tris[normIdx[ni]], tb = tris[normIdx[nj]];
+                            if (ta > tb) { int tmp = ta; ta = tb; tb = tmp; }
+                            Index3i ia = Mesh.GetTriangle(ta), ib = Mesh.GetTriangle(tb);
+                            Triangle3d A = triangle(ia), B = triangle(ib);
+                            if (ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B))
+                                return true;
+                            if (intersects(ia, ref A, ib, ref B)) {
+                                if (local == null) local = new List<Index2i>();
+                                local.Add(new Index2i(ta, tb));
+                            }
+                            return true;
+                        });
+                        normFound[k] = local;
+                    });
+                    foreach (List<Index2i> local in normFound)
+                        if (local != null) pairs.AddRange(local);
+
+                    // 2) Outlier -> Normal BVH node-slab culled queries + vertex-level Apart
+                    int outCount = outIdx.Length;
+                    var outNormFound = new List<Index2i>[outCount];
+                    var outApart = new int[outCount];
+                    gParallel.ForRange(outCount, () => new List<int>(), (oi, hits) => {
+                        int ta = tris[outIdx[oi]];
+                        Index3i ia = Mesh.GetTriangle(ta);
+                        Triangle3d A = triangle(ia);
+                        if (ExactTriangleIntersection.IsDegenerate(ref A))
+                            return;
+                        hits.Clear();
+                        if (check)
+                            part.NormTree.Query(outBoxes[oi], hits);
+                        else
+                            part.NormTree.QueryAgainstAxes(outBoxes[oi], outAxes, TriangleSeparatingAxes.Stride * oi, hits);
+                        List<Index2i> local = null;
+                        int apartHere = 0;
+                        for (int h = 0; h < hits.Count; ++h) {
+                            int nidx = normIdx[hits[h]];
+                            int tb = tris[nidx];
+                            Index3i ib = Mesh.GetTriangle(tb);
+                            Triangle3d B = triangle(ib);
+                            if (check) {
+                                AxisAlignedBox3d bb = triBoxes[nidx];
+                                if (TriangleSeparatingAxes.BoxApart(outAxes, TriangleSeparatingAxes.Stride * oi, bb.Min.x, bb.Min.y, bb.Min.z, bb.Max.x, bb.Max.y, bb.Max.z)) {
+                                    if (ExactTriangleIntersection.IsDegenerate(ref B) == false && (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A)))
+                                        throw new InvalidOperationException("MeshRoundingRepair: box apart along a separating axis intersects");
+                                    continue;
+                                }
+                            }
+                            if (TriangleSeparatingAxes.Apart(outAxes, TriangleSeparatingAxes.Stride * oi, B.V0, B.V1, B.V2)) {
+                                apartHere++;
+                                if (check && ExactTriangleIntersection.IsDegenerate(ref B) == false && (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A)))
+                                    throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
+                                continue;
+                            }
+                            if (ExactTriangleIntersection.IsDegenerate(ref B)) continue;
+                            bool hit = ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A);
+                            if (hit) {
+                                if (local == null) local = new List<Index2i>();
+                                local.Add(new Index2i(Math.Min(ta, tb), Math.Max(ta, tb)));
+                            }
+                        }
+                        outNormFound[oi] = local;
+                        outApart[oi] = apartHere;
+                    });
+                    foreach (List<Index2i> local in outNormFound)
+                        if (local != null) pairs.AddRange(local);
+                    foreach (int c in outApart) apartTotal += c;
+                }
+
+                // 3) Outlier-Outlier (already axis-filtered and canonically deduplicated; in check mode verify dropped pairs too)
+                long[] ooCands = part.CollectOutlierOutlierCandidates(getTri, out _, filterAxes: !check);
+                if (ooCands.Length > 0) {
+                    const int Block = 1024;
+                    int blocks = (ooCands.Length + Block - 1) / Block;
+                    var ooFound = new List<Index2i>[blocks];
+                    gParallel.ForRange(blocks, (b) => {
+                        int end = Math.Min(ooCands.Length, (b + 1) * Block);
+                        List<Index2i> local = null;
+                        for (int q = b * Block; q < end; ++q) {
+                            long pr = ooCands[q];
+                            int oi = (int)(pr >> 32), oj = (int)(uint)pr;
+                            int ta = tris[outIdx[oi]], tb = tris[outIdx[oj]];
+                            if (ta > tb) { int tmp = ta; ta = tb; tb = tmp; int t2 = oi; oi = oj; oj = t2; }
+                            Index3i ia = Mesh.GetTriangle(ta), ib = Mesh.GetTriangle(tb);
+                            Triangle3d A = triangle(ia), B = triangle(ib);
+                            if (check && (TriangleSeparatingAxes.Apart(outAxes, TriangleSeparatingAxes.Stride * oi, B.V0, B.V1, B.V2)
+                                || TriangleSeparatingAxes.Apart(outAxes, TriangleSeparatingAxes.Stride * oj, A.V0, A.V1, A.V2))) {
+                                if (ExactTriangleIntersection.IsDegenerate(ref A) == false && ExactTriangleIntersection.IsDegenerate(ref B) == false && intersects(ia, ref A, ib, ref B))
+                                    throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
+                                continue;
+                            }
+                            if (ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B))
+                                continue;
+                            if (intersects(ia, ref A, ib, ref B)) {
+                                if (local == null) local = new List<Index2i>();
+                                local.Add(new Index2i(ta, tb));
+                            }
+                        }
+                        ooFound[b] = local;
+                    });
+                    foreach (List<Index2i> local in ooFound)
+                        if (local != null) pairs.AddRange(local);
+                }
+
+                AxisApartPairs += apartTotal;
+                pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+                return pairs;
+            }
+
+            // skip == true: only non-exact triangles initiate queries (pairs of two exact triangles are skipped,
+            // matching intersecting_pairs_all)
+            int[] outSlotOf = part.OutlierSlotOf;
+            var found = new List<Index2i>[tris.Length];
+            var skippedAt = new bool[tris.Length];
+            var apartAt = new int[tris.Length];
+            bool needStamp = part.OutBoxOwner != null;
+            int outLen = outIdx.Length;
+            gParallel.ForRange(tris.Length, () => new SkipQueryScratch(needStamp ? outLen : 0), (k, sc) => {
+                int ta = tris[k];
+                if (exact_triangle(ta)) {
+                    skippedAt[k] = true;
+                    return;
+                }
+                Index3i ia = Mesh.GetTriangle(ta);
+                Triangle3d A = triangle(ia);
+                if (ExactTriangleIntersection.IsDegenerate(ref A))
+                    return;
+                List<Index2i> local = null;
+                int apartHere = 0;
+                int oi = outSlotOf[k];
+
+                if (part.NormTree != null) {
+                    sc.NormHits.Clear();
+                    if (oi >= 0 && !check)
+                        part.NormTree.QueryAgainstAxes(outBoxes[oi], outAxes, TriangleSeparatingAxes.Stride * oi, sc.NormHits);
+                    else
+                        part.NormTree.Query(triBoxes[k], sc.NormHits);
+                    for (int h = 0; h < sc.NormHits.Count; ++h) {
+                        int nidx = normIdx[sc.NormHits[h]];
+                        int tb = tris[nidx];
+                        if (tb == ta || (tb < ta && exact_triangle(tb) == false)) continue;
+                        Index3i ib = Mesh.GetTriangle(tb);
+                        Triangle3d B = triangle(ib);
+                        if (check && oi >= 0) {
+                            AxisAlignedBox3d bb = triBoxes[nidx];
+                            if (TriangleSeparatingAxes.BoxApart(outAxes, TriangleSeparatingAxes.Stride * oi, bb.Min.x, bb.Min.y, bb.Min.z, bb.Max.x, bb.Max.y, bb.Max.z)) {
+                                if (ExactTriangleIntersection.IsDegenerate(ref B) == false && (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A)))
+                                    throw new InvalidOperationException("MeshRoundingRepair: box apart along a separating axis intersects");
+                                continue;
+                            }
+                        }
+                        if (oi >= 0 && TriangleSeparatingAxes.Apart(outAxes, TriangleSeparatingAxes.Stride * oi, B.V0, B.V1, B.V2)) {
+                            apartHere++;
+                            if (check && ExactTriangleIntersection.IsDegenerate(ref B) == false && (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A)))
+                                throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
+                            continue;
+                        }
+                        if (ExactTriangleIntersection.IsDegenerate(ref B)) continue;
+                        bool hit = ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A);
+                        if (hit) {
+                            if (local == null) local = new List<Index2i>();
+                            local.Add(new Index2i(Math.Min(ta, tb), Math.Max(ta, tb)));
+                        }
+                    }
+                }
+                if (part.OutTree != null) {
+                    sc.OutHits.Clear();
+                    part.QueryOutliers(triBoxes[k], sc.RawOut, sc.SeenStamp, ref sc.Stamp, sc.OutHits, filterBoxApart: !check);
+                    for (int h = 0; h < sc.OutHits.Count; ++h) {
+                        int oj = sc.OutHits[h];
+                        int tb = tris[outIdx[oj]];
+                        if (tb == ta || (tb < ta && exact_triangle(tb) == false)) continue;
+                        Index3i ib = Mesh.GetTriangle(tb);
+                        Triangle3d B = triangle(ib);
+                        if (check) {
+                            AxisAlignedBox3d ba = triBoxes[k];
+                            if (TriangleSeparatingAxes.BoxApart(outAxes, TriangleSeparatingAxes.Stride * oj, ba.Min.x, ba.Min.y, ba.Min.z, ba.Max.x, ba.Max.y, ba.Max.z)) {
+                                if (ExactTriangleIntersection.IsDegenerate(ref B) == false && (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A)))
+                                    throw new InvalidOperationException("MeshRoundingRepair: box apart along a separating axis intersects");
+                                continue;
+                            }
+                        }
+                        if (TriangleSeparatingAxes.Apart(outAxes, TriangleSeparatingAxes.Stride * oj, A.V0, A.V1, A.V2)
+                            || (oi >= 0 && TriangleSeparatingAxes.Apart(outAxes, TriangleSeparatingAxes.Stride * oi, B.V0, B.V1, B.V2))) {
+                            apartHere++;
+                            if (check && ExactTriangleIntersection.IsDegenerate(ref B) == false && (ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A)))
+                                throw new InvalidOperationException("MeshRoundingRepair: two triangles apart along a separating axis intersect");
+                            continue;
+                        }
+                        if (ExactTriangleIntersection.IsDegenerate(ref B)) continue;
+                        bool hit = ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A);
+                        if (hit) {
+                            if (local == null) local = new List<Index2i>();
+                            local.Add(new Index2i(Math.Min(ta, tb), Math.Max(ta, tb)));
+                        }
+                    }
+                }
+                found[k] = local;
+                apartAt[k] = apartHere;
+            });
+            long apart = 0;
+            foreach (int n in apartAt) apart += n;
+            AxisApartPairs += apart;
+            long skipped = 0;
+            foreach (bool b in skippedAt) if (b) ++skipped;
+            SkippedExactQueries += skipped;
+            foreach (List<Index2i> local in found)
+                if (local != null) pairs.AddRange(local);
+            pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+            return pairs;
+        }
+
+        sealed class SkipQueryScratch
+        {
+            public readonly List<int> NormHits = new List<int>();
+            public readonly List<int> RawOut = new List<int>();
+            public readonly List<int> OutHits = new List<int>();
+            public readonly int[] SeenStamp;
+            public int Stamp;
+            public SkipQueryScratch(int stampLen) { if (stampLen > 0) SeenStamp = new int[stampLen]; }
         }
 
         [MethodImpl(JitHints.Optimize)]
