@@ -555,6 +555,24 @@ namespace geometry3Sharp.Tests
             Expect(nameof(LongThinSharpParts_NoInvertedTriangles) + "_" + minQuality, p);
         }
 
+        // #2404: the cylinder of LongThinSharpParts at a target its rim can hold. At 0.1 (the radius) the rim's 16 crease edges (0.039) are
+        // below the collapse length and the rim is decimated to 7-8 vertices; folded wall triangles at its chords come and go between passes
+        // (finding S4). At 0.05 the crease edges stay above the collapse length (0.033): with MinTriangleQuality the result is clean from pass
+        // 17 on, so the strict check holds at pass 20
+        [Fact]
+        public void ThinCylinder_AtATargetItsRimHolds_NoInvertedTriangles()
+        {
+            DMesh3 input = RoundedCylinder(0.1, 10, 16);
+            DMesh3 m = new DMesh3(input);
+            Passes(Remesher(m, input, 0.05, minQuality: 0.2), 20);
+            var p = new List<string>();
+            CheckBasic(m, input, p);
+            Assert.True(p.Count == 0, string.Join("; ", p));
+            Assert.Equal(0, InvertedTriangles(m, input));
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
+            Assert.True(m.TriangleCount >= 2 * input.TriangleCount, "not refined");
+        }
+
         [Theory]
         [InlineData(true)]
         [InlineData(false)]

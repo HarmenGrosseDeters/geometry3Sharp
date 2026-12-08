@@ -41,6 +41,11 @@ class PhasesTest(unittest.TestCase):
         self.assertIn("| corner_real|slide+same | 2 | 1 |", text)
         self.assertIn("pass 3 Ok_Collapsed tri 7 area 1e-20", text)
 
+    def test_trace_constants_are_defined(self):
+        # main() reads them for the traced meshes (they were lost once by a regex edit: NameError after the first mesh)
+        self.assertIn("1053376", attribute.TRACE_MESHES)
+        self.assertTrue(all(v.endswith("+trace") or "trace" in v for v in attribute.TRACE_VARIANTS))
+
 
 if __name__ == "__main__":
     unittest.main()
