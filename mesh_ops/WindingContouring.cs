@@ -1,4 +1,4 @@
-﻿// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -347,6 +347,7 @@ namespace gs
             WindingNumberOctree octree = build_octree(cellSize);
             if (octree == null)
                 return null;
+            lastOctreeDepth = octree.MaxDepth;
             DualContouring dc = make_dual_contouring(octree);
             dc.Generate();
             foreach (var kv in dc.PhaseMilliseconds)
@@ -817,6 +818,47 @@ namespace gs
         /// surface passes through, the whole grid is refined instead (cheaper then)
         /// </summary>
         public double MaxLocalFraction = 0.5;
+        /// <summary>
+        /// (opt-in prototype, #2429) When true, local refinement keeps refining locally above MaxLocalFraction
+        /// instead of falling back to the global grid (cell arithmetic: Schaefer, Ju &amp; Warren 2007; Ju &amp; Udeshi 2006).
+        /// Default false (unchanged).
+        /// </summary>
+        public bool KeepLocalAboveMaxFraction = DefaultKeepLocalAboveMaxFraction;
+        /// <summary>
+        /// (opt-in prototype, #2429) When true, refinement steps one octree level at a time (k = 1) instead of
+        /// jumping directly to the level implied by the narrowest hidden edge. Default false (unchanged).
+        /// </summary>
+        public bool StepOneLevelAtATime = DefaultStepOneLevelAtATime;
+        /// <summary> (opt-in prototype, #2429) Thread-local default for KeepLocalAboveMaxFraction (benchmarks/tests). </summary>
+        [ThreadStatic]
+        internal static bool DefaultKeepLocalAboveMaxFraction;
+        /// <summary> (opt-in prototype, #2429) Thread-local default for StepOneLevelAtATime (benchmarks/tests). </summary>
+        [ThreadStatic]
+        internal static bool DefaultStepOneLevelAtATime;
+        /// <summary> Diagnostics of the last ContourRefined run on the current thread (benchmarks/tests). </summary>
+        [ThreadStatic]
+        internal static RefinementStats LastRefinementStats;
+
+        internal sealed class RefinementStats
+        {
+            public bool UsedGlobalFallback;
+            public int CoarseSurfaceCells;
+            public int InitialRegionSurfaceCells;
+            public int FinalRegionSurfaceCells;
+            public int FinalRefinedCells;
+            public int RefineFactor = 1;
+            public int CoarseDepth;
+            public int FinalDepth;
+            public int RefineSteps;
+            public int GrowRounds;
+            public int RawContourTriangles;
+            public int TransitionErrors;
+            public int NonManifoldTriangles;
+            public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
+            public double InitialLocalFraction => CoarseSurfaceCells > 0 ? (double)InitialRegionSurfaceCells / CoarseSurfaceCells : 0.0;
+            public double FinalLocalFraction => CoarseSurfaceCells > 0 ? (double)FinalRegionSurfaceCells / CoarseSurfaceCells : 0.0;
+        }
+
         /// <summary> local refinement: coarse cells refined by the last ContourRefined, and by which factor </summary>
         public int RefinedCells, RefineFactor = 1;
         /// <summary>
@@ -828,6 +870,7 @@ namespace gs
         public int NonManifoldRefinements;
         /// <summary> local refinement: fine crossings not assigned to a coarse patch (see DualContouring.TransitionErrors) </summary>
         public int TransitionErrors;
+        int lastOctreeDepth;
 
         /// <summary>
         /// ContourAdaptive, refined for hidden gaps and walls (gaps or material thinner than a cell, which the
@@ -852,12 +895,15 @@ namespace gs
             RefinedCells = 0; RefineFactor = 1; NonManifoldRefinements = 0;
             int evaluations = 0;
             long nodes = 0;
+            var stats = new RefinementStats();
+            LastRefinementStats = stats;
             if (LocalRefinement) {
                 bool tooLarge;
-                DMesh3 local = contour_local(ref cellSize, maxLevels, minEdges, out tooLarge);
+                DMesh3 local = contour_local(ref cellSize, maxLevels, minEdges, stats, out tooLarge);
                 if (tooLarge == false)
                     return local;
                 // refining most of the surface: global refinement is cheaper (and needs no transitions)
+                stats.UsedGlobalFallback = true;
                 evaluations = WindingEvaluations;
                 nodes = WindingNodes;
                 GapEdgesPerLevel.Clear();
@@ -868,26 +914,37 @@ namespace gs
             evaluations += WindingEvaluations;
             nodes += WindingNodes;
             GapEdgesPerLevel.Add(HiddenGapEdges + HiddenWallEdges);
+            if (stats.CoarseDepth == 0) stats.CoarseDepth = lastOctreeDepth;
+            stats.FinalDepth = lastOctreeDepth;
             int used = 0;
+            int globalSteps = 0;
             while (contour != null && FixableEdges >= Math.Max(1, minEdges) && used < maxLevels) {
                 int need = MathUtil.CeilLog2Saturating(2 * cellSize / MinFixableFound);
-                int k = Math.Max(1, Math.Min(need, maxLevels - used));
+                int k = StepOneLevelAtATime ? 1 : Math.Max(1, Math.Min(need, maxLevels - used));
                 double next = cellSize / Math.Pow(2, k);
                 if (WindingNumberOctree.RequiredDepth(WindingNumberOctree.Bounds(Meshes), next) > WindingNumberOctree.MaxSupportedDepth)
                     break;
                 cellSize = next;
                 used += k;
+                globalSteps++;
                 contour = ContourAdaptive(cellSize);
                 evaluations += WindingEvaluations;
                 nodes += WindingNodes;
                 GapEdgesPerLevel.Add(HiddenGapEdges + HiddenWallEdges);
+                stats.FinalDepth = lastOctreeDepth;
             }
             WindingEvaluations = evaluations;
             WindingNodes = nodes;
+            stats.RefineFactor = 1 << used;
+            stats.RefineSteps = globalSteps;
+            stats.RawContourTriangles = contour?.TriangleCount ?? 0;
+            stats.TransitionErrors = TransitionErrors;
+            stats.NonManifoldTriangles = NonManifoldTriangles;
+            stats.PhaseMilliseconds = new Dictionary<string, long>(PhaseMilliseconds);
             return contour;
         }
 
-        DMesh3 contour_local(ref double cellSize, int maxLevels, int minEdges, out bool tooLarge)
+        DMesh3 contour_local(ref double cellSize, int maxLevels, int minEdges, RefinementStats stats, out bool tooLarge)
         {
             tooLarge = false;
             hiddenWidths.Clear();
@@ -895,6 +952,9 @@ namespace gs
             WindingNumberOctree octree = build_octree(coarse);
             if (octree == null)
                 return null;
+            stats.CoarseDepth = octree.MaxDepth;
+            stats.FinalDepth = octree.MaxDepth;
+            stats.CoarseSurfaceCells = octree.SurfaceCells.Count;
             DualContouring dc = make_dual_contouring(octree);
             dc.FindCrossings();
             if (CancelF())
@@ -907,6 +967,7 @@ namespace gs
             WindingNumberOctree fine = null;
             HashSet<Vector3i> region = new HashSet<Vector3i>();
             int used = 0, log2F = 0, growRounds = 0;
+            bool recordedInitial = false;
             var timer = new System.Diagnostics.Stopwatch();
             while (true) {
                 bool newLevel = false;
@@ -914,7 +975,7 @@ namespace gs
                     // refine (further) around the fixable hidden edges, as far as the narrowest one needs
                     double cur = coarse / (1 << log2F);
                     int need = MathUtil.CeilLog2Saturating(2 * cur / MinFixableFound);
-                    int k = Math.Max(1, Math.Min(need, maxLevels - used));
+                    int k = StepOneLevelAtATime ? 1 : Math.Max(1, Math.Min(need, maxLevels - used));
                     if (octree.MaxDepth + log2F + k > WindingNumberOctree.MaxSupportedDepth)
                         break;
                     // (the finer grid must be representable too: its nodes must be separate doubles)
@@ -923,6 +984,7 @@ namespace gs
                     log2F += k;
                     used += k;
                     newLevel = true;
+                    stats.RefineSteps++;
                     foreach (DualContouring.HiddenEdge he in fixableList)
                         add_to_region(region, octree, he.A, he.B);
                 } else if (log2F > 0 && dc.ImposedCells.Count > 0 && growRounds < MaxGrowRounds) {
@@ -936,7 +998,12 @@ namespace gs
                 int inRegion = 0;
                 foreach (Vector3i c in octree.SurfaceCells)
                     if (region.Contains(c)) inRegion++;
-                if (inRegion > MaxLocalFraction * octree.SurfaceCells.Count) {
+                if (!recordedInitial) {
+                    stats.InitialRegionSurfaceCells = inRegion;
+                    recordedInitial = true;
+                }
+                stats.FinalRegionSurfaceCells = inRegion;
+                if (!KeepLocalAboveMaxFraction && inRegion > MaxLocalFraction * octree.SurfaceCells.Count) {
                     tooLarge = true;
                     WindingEvaluations = octree.WindingEvaluations;
                     WindingNodes = octree.NodeCount;
@@ -988,8 +1055,9 @@ namespace gs
                 int inRegion = 0;
                 foreach (Vector3i c in octree.SurfaceCells)
                     if (region.Contains(c)) inRegion++;
-                if (inRegion > MaxLocalFraction * octree.SurfaceCells.Count)
+                if (!KeepLocalAboveMaxFraction && inRegion > MaxLocalFraction * octree.SurfaceCells.Count)
                     break;
+                stats.FinalRegionSurfaceCells = inRegion;
                 int F = 1 << log2F;
                 timer.Restart();
                 if (newLevel) {
@@ -1017,7 +1085,16 @@ namespace gs
             RefinedCells = region.Count;
             RefineFactor = 1 << log2F;
             cellSize = coarse / RefineFactor;
-            return finish(dc);
+            DMesh3 result = finish(dc);
+            stats.FinalRefinedCells = RefinedCells;
+            stats.RefineFactor = RefineFactor;
+            stats.FinalDepth = octree.MaxDepth + log2F;
+            stats.GrowRounds = growRounds;
+            stats.RawContourTriangles = result?.TriangleCount ?? 0;
+            stats.TransitionErrors = TransitionErrors;
+            stats.NonManifoldTriangles = NonManifoldTriangles;
+            stats.PhaseMilliseconds = new Dictionary<string, long>(PhaseMilliseconds);
+            return result;
         }
 
         // the coarse cells around a hidden edge or face diagonal a-b (on a coarse edge: the 4 cells around it),
