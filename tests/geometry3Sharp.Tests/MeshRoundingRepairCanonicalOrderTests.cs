@@ -59,7 +59,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(240, 5000000)]
         [InlineData(480, 5000000)]
-        [InlineData(240, 30000)]
+        [InlineData(240, 24000)]   // (#2478 lever 2: was 30000; the run counts about 28k now, 38k before)
         [InlineData(240, 20000)]
         public void ShiftedCylinderUnion_AReversedSearchOrder_GivesTheSameEffortAndMesh(int n, long budget)
         {

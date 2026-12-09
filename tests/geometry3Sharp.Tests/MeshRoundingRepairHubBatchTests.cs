@@ -190,6 +190,8 @@ namespace geometry3Sharp.Tests
         }
 
         // two fans sharing the edge of their centres h1, h2 (both hubs of the Apply), with their rims on one arc
+        internal static DMesh3 TwoFansForTests(out int h1, out int h2, out int[] top) => TwoFans(out h1, out h2, out top);
+
         static DMesh3 TwoFans(out int h1, out int h2, out int[] top)
         {
             var m = new DMesh3();

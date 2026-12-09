@@ -17,8 +17,8 @@ namespace geometry3Sharp.Tests
         struct Run
         {
             public string Hash;
-            public long Evaluations, PairTests, Skipped, Enumerated, Made, Remaining;
-            public bool LimitReached, Clean;
+            public long Evaluations, PairTests, Skipped, Enumerated, Made, Remaining, Taken;
+            public bool LimitReached, Clean, Checked;
             public int Triangles;
         }
 
@@ -37,6 +37,7 @@ namespace geometry3Sharp.Tests
                     Evaluations = op.Rounding.Evaluations, PairTests = op.Rounding.PairTests, Skipped = op.Rounding.StarSkippedPairs,
                     LimitReached = op.Rounding.EvaluationLimitReached, Clean = op.RoundingClean, Triangles = op.Result.TriangleCount,
                     Enumerated = op.Rounding.EnumeratedNeighbours, Made = op.Rounding.ExactPairTests,
+                    Taken = op.Rounding.StarTakenNeighbours, Checked = check,
                     Remaining = op.Rounding.RemainingIntersections + op.Rounding.RemainingDegenerate + op.Rounding.RemainingFalseContacts
                 };
                 if (r.LimitReached == false && r.Triangles > 0)
@@ -53,7 +54,7 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(reference.Hash, filtered.Hash);
             Assert.Equal(reference.Evaluations, filtered.Evaluations);
-            AssertSameEffort(reference.Enumerated, reference.Made, filtered.Enumerated, filtered.Made);
+            AssertFilterEffort(reference, filtered);
             Assert.Equal(reference.LimitReached, filtered.LimitReached);
             Assert.Equal(reference.Clean, filtered.Clean);
         }
@@ -64,6 +65,18 @@ namespace geometry3Sharp.Tests
         {
             Assert.Equal(enumeratedOff, enumeratedOn);
             Assert.True(madeOn <= madeOff, $"{madeOn} exact tests with the filter, {madeOff} without");
+        }
+
+        // (#2478 lever 2) the effort counts the box neighbours the new side keeps, those not removed and not taken by the filter: with
+        // the filter it is at most the one without, and where CheckOnThisThread counts what the filter takes (StarTakenNeighbours:
+        // those the index and the batch do not list, too), exactly that less. (Before lever 2 every neighbour counted, with or
+        // without the filter: AssertSameEffort's equality, which the partner lists keep)
+        static void AssertFilterEffort(Run reference, Run filtered)
+        {
+            Assert.True(filtered.Enumerated <= reference.Enumerated, $"{filtered.Enumerated} neighbours counted with the filter, {reference.Enumerated} without");
+            if (filtered.Checked)
+                Assert.Equal(reference.Enumerated, filtered.Enumerated + filtered.Taken);
+            Assert.True(filtered.Made <= reference.Made, $"{filtered.Made} exact tests with the filter, {reference.Made} without");
         }
 
         // a budget that stops the run without the filter: with it the effort counted is at most as large at every evaluation, so
@@ -128,8 +141,9 @@ namespace geometry3Sharp.Tests
         public void ShiftedCylinderUnion_TheEffortLimitStopsNoEarlier()
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240);
-            Run reference = Boolean(m[0], m[1], Ops.Union, filter: false, maxPairTests: 60000);
-            Run filtered = Boolean(m[0], m[1], Ops.Union, filter: true, maxPairTests: 60000);
+            // (#2478 lever 2: was 60000; the reference counts about 72k in all now, its last evaluations starting below 60k)
+            Run reference = Boolean(m[0], m[1], Ops.Union, filter: false, maxPairTests: 40000);
+            Run filtered = Boolean(m[0], m[1], Ops.Union, filter: true, maxPairTests: 40000);
             Assert.True(reference.LimitReached);
             AssertStopsNoEarlier(reference.Evaluations, reference.Remaining, filtered.Evaluations, filtered.Remaining);
         }
