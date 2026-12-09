@@ -713,5 +713,136 @@ namespace geometry3Sharp.Tests
             Assert.Equal(expectedAll, sumAll);
             Assert.Contains("cornerClasses", prov.FormatSummary(label));
         }
+
+        [Fact]
+        public void ExactVoronoiCone_ExactBigIntegerClassification_CertifiesSaddlesAndBoxCorners()
+        {
+            // 1. Smooth hyperbolic saddle z = 0.2*(x^2 - y^2) at (0,0,0): (+/-1, 0, +0.2) and (0, +/-1, -0.2).
+            //    P_v = {q : u_i . q <= 0} must be exactly {0} with a verified Farkas dual certificate.
+            var saddleVecs = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0.2)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 0, 0.2)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 1, -0.2)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, -1, -0.2))
+            };
+            var saddleRes = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                saddleVecs, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.Equal(3, saddleRes.Rank);
+            Assert.True(saddleRes.IsZeroOnly);
+            Assert.True(saddleRes.FarkasCertified);
+            Assert.False(saddleRes.HasStrictInterior);
+            Assert.False(saddleRes.HasPositiveSideRay);
+
+            // 2. Centrally-symmetric 3-antiparallel-pair saddle (size-6 minimal positive basis).
+            var symSaddle = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0.1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 0, -0.1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 1, -0.1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, -1, 0.1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 1, 0.3)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, -1, -0.3))
+            };
+            var symRes = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                symSaddle, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.True(symRes.IsZeroOnly);
+            Assert.True(symRes.FarkasCertified);
+
+            // 3. Convex box corner: incident edges along (-1,0,0), (0,-1,0), (0,0,-1); outward normal (+1,+1,+1).
+            //    P_v = {q_x >= 0, q_y >= 0, q_z >= 0} has strict interior and positive-side rays.
+            var boxVecs = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisY),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisZ)
+            };
+            var boxRes = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                boxVecs, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 1, 1)));
+            Assert.Equal(3, boxRes.Rank);
+            Assert.False(boxRes.IsZeroOnly);
+            Assert.True(boxRes.HasStrictInterior);
+            Assert.True(boxRes.HasPositiveSideRay);
+            Assert.Equal(3, boxRes.ExtremeRayCount);
+
+            // 4. Planar flat vertex: edges all in z=0 plane -> rank 2, subspace ray along +/-z.
+            var flatVecs = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisY),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisY)
+            };
+            var flatRes = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                flatVecs, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.Equal(2, flatRes.Rank);
+            Assert.False(flatRes.IsZeroOnly);
+            Assert.False(flatRes.HasStrictInterior);
+            Assert.True(flatRes.HasSubspaceRay);
+            Assert.True(flatRes.HasPositiveSideRay);
+
+            // 5. Farkas Case B (size-5 minimal positive basis: 3 coplanar + 2 straddling).
+            var caseB = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 1, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, -1, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0.25, 0.25, 1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-0.25, 0.25, -1))
+            };
+            var resB = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                caseB, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.True(resB.IsZeroOnly);
+            Assert.True(resB.FarkasCertified);
+
+            // 6. Farkas Case C (size-5: 1 antiparallel pair along z + 3 vectors projecting to a 2D simplex).
+            var caseC = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 0, 1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 0, -1)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0.25)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 1, 0.5)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, -1, -0.5))
+            };
+            var resC = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                caseC, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.True(resC.IsZeroOnly);
+            Assert.True(resC.FarkasCertified);
+
+            // 7. Boundary-only non-zero cone (rank 3, 1D ray along +z, no strict interior) and opposite-side-only cone.
+            var bndOnly = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(1, 0, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, 0, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 1, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, -1, 0)),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(0, 0, -1))
+            };
+            var resBndPos = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                bndOnly, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisZ));
+            Assert.False(resBndPos.IsZeroOnly);
+            Assert.False(resBndPos.HasStrictInterior);
+            Assert.True(resBndPos.HasPositiveSideRay);
+            var resBndOpp = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                bndOnly, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisZ));
+            Assert.False(resBndOpp.IsZeroOnly);
+            Assert.False(resBndOpp.HasPositiveSideRay);
+
+            // 8. Rank-2 cone with strict interior & in-plane sideNormal, and rank-1 antiparallel plane cone.
+            var rank2Wedge = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisY)
+            };
+            var resR2InPlane = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                rank2Wedge, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(-1, -1, 0)));
+            Assert.Equal(2, resR2InPlane.Rank);
+            Assert.True(resR2InPlane.HasStrictInterior);
+            Assert.True(resR2InPlane.HasPositiveSideRay);
+
+            var rank1Line = new[] {
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisX),
+                MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(-Vector3d.AxisX)
+            };
+            var resR1 = MiteredOffsetC1Spike.ClassifyVoronoiConeExact(
+                rank1Line, MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(Vector3d.AxisX));
+            Assert.Equal(1, resR1.Rank);
+            Assert.False(resR1.HasStrictInterior);
+            Assert.False(resR1.HasPositiveSideRay);
+
+            Assert.Throws<ArgumentException>(() => MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(double.NaN, 0, 0)));
+        }
     }
 }

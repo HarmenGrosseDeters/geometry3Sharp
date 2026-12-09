@@ -46,3 +46,14 @@ done
 | `N2114_1030101_Out` | 463,896 | 1,209 | 567 / 46.9% (20.3% / 38.9%) | 642 / 53.1% (25.2% / 49.9%) | 0 | 0 | — |
 | `N2114_1030113_Out` | 463,048 | 1,209 | 567 / 46.9% (20.6% / 38.4%) | 642 / 53.1% (25.3% / 49.9%) | 0 | 0 | — |
 
+## GX Brainstorm Spike Modes (`MiteredOffsetC1Spike`)
+
+Read-only measurement spike (zero library code changes in `mesh_ops/`, documented in `docs/design/MITERED_OFFSET_STRATEGY.md` §8.8):
+
+- `--spike-pv`: exact `BigInteger` 3D Voronoi-cone LP (`P_v = {0}`, zero tolerance, Farkas-certified) on `WaveSheet8/16/24_DS`, `CubeSphere16_Out`, `N2114_1030101_Out`
+- `--spike-mixed [--case <name>] [--reps N]`: scratch C1 Voronoi-cone prototype (`C1Tier1Only`, `C1MixedOnly`, `C1Tier1AndMixed`) interleaved against `origin/master` with slab-vs-outer piece deltas, exact `ExactMeshBoolean` symmetric-difference volume, and `MiteredOffsetOracle.CheckSampledContainment`
+- `--spike-saddle [--reps N]`: `WaveSheet8/16/24_DS` lost saddle miter-fill volume, distance-to-input distribution (`min/p01/med/max` over `d`), and oracle check under `[PvZero]`, `[NoPosPv]`, and `[AllSaddle]` omission rules
+- `--spike-drift`: raw vs canonicalized `|n_f · dir_e|` and `d · |n_f · dir_e|` against `clipEps = 1e-11` across corpus meshes, 20 `SeededSolid(allowSlivers: true)` seeds, and synthetic `10^2..10^8` sliver boxes
+- `--spike-c1 [--reps N]`: runs all four spike measurements sequentially
+
+

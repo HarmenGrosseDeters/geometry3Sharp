@@ -597,5 +597,95 @@ Because Table 8.1b shows Tier 1 alone reaches at most `5.8%` of pieces on `WaveS
 5. **Stage 4 — PR 3c (`Matched-Plane s_e Saddle Corners`, `#2464 WaveSheet`):**
    - Implement the Stage-1-chosen `Saddle` construction targeting the `73.8%` saddle corners (`34.8%` slab / `56.4%` all-corner) on `WaveSheet24x24_DS`, and measure the full `#2464` corpus (`WaveSheet 8/16/24`, `CubeSphere 8/12/16`, `SeededSolid 1030101/1030113`) interleaved against `origin/master` with Step 0 oracle on every result.
 
+---
+
+### 8.8 GX Brainstorm Measurement Spike Results (2026-12-09, Zero Library Code)
+
+Following the Stage-1 cross-model brainstorm on `#2497`, the owner approved a four-part measurement spike (zero changes in `mesh_ops/`) to decide (a) whether Voronoi-cone **C1** (`C(v) = P_v ∩ {n_i · q <= 1} ∩ bevels ∩ miter clamp`, `rhs = 0`, no back-stop, snapped to `[BasePoint(v), v + d·n_f, emit_edge_wedge miter/bevel]`) is sound at mixed vertices, and (b) what happens to the saddle contract on `WaveSheet24` when saddle corners are omitted.
+
+All four measurements are reproducible with zero library code via `tests/geometry3Sharp.Tests/Harness/MiteredOffsetC1Spike.cs` and:
+```bash
+dotnet build benchmarks/MeshMiteredOffsetProvenance/MeshMiteredOffsetProvenance.csproj -c Release
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --spike-pv
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --spike-mixed --case CubeSphere16_Out --reps 3
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --spike-mixed --case N2114_1030101_Out --reps 3
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --spike-mixed --case N2114_1030113_Out --reps 3
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --spike-saddle --reps 3
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --spike-drift
+```
+
+#### 8.8.1 Exact `BigInteger` Voronoi-Cone Classification (`P_v = {0}`, Zero Tolerance)
+
+For each emitted corner umbrella `U(v)`, `ClassifyVoronoiConeExact` converts exact edge differences `u_i = workVerts[w_i] - workVerts[v]` bit-exactly from IEEE-754 doubles into `BigInteger` vectors (zero tolerance) and tests `P_v = {q ∈ R^3 : u_i · q <= 0 ∀ i}` via exact Minkowski-Weyl extreme rays (`rank <= 2` subspace or `±(u_i × u_j)`), machine-certifying every `P_v = {0}` result with an exact `BigInteger` Farkas dual certificate (size-4, size-5, or size-6 positive basis proving `0 ∈ int(conv{u_i})`). We also ran the exact solver on `double`-normalized `dir_e = (w_i - v).Normalized` to measure floating-point normalization error:
+
+| Case | Emitted corners | `Saddle` corners | Exact `P_v = {0}` (`exactDiff`, Farkas-certified) | `P_v != {0}`: strict interior / boundary-only | `P_v != {0}`: positive-side ray (`s·nAvg·r > 0`) / opposite-side-only | `P_v ∩ {+side} = ∅` (`P_v={0}` + opp-side-only) | `exactDiff` vs `dblNorm` disagreements | `MixedConvexLike` (`P_v={0}` / pos-side) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `WaveSheet8x8_DS` | 92 | 62 | **30 / 62 (48.4%)** (`30/30` cert) | 16 / 16 | **12** / **20** | **50 / 62 (80.6%)** | **4** | 20 (`0` / `20`) |
+| `WaveSheet16x16_DS` | 404 | 302 | **90 / 302 (29.8%)** (`90/90` cert) | 176 / 36 | **94** / **118** | **208 / 302 (68.9%)** | **4** | 60 (`0` / `60`) |
+| **`WaveSheet24x24_DS`** | **940** | **694** | **294 / 694 (42.4%)** (`294/294` cert) | **378 / 22** | **160 / 240** | **534 / 694 (76.9%)** | **16** | 140 (`0` / `140`) |
+| `CubeSphere16_Out` | 1,352 | 0 | 0 | — | — | — | 0 | 716 (`0` / `716`) |
+| `N2114_1030101_Out` | 1,209 | 0 | 0 | — | — | — | 0 | 642 (`0` / `642`) |
+
+**Key findings:**
+1. Only **`29.8%–48.4%`** of `WaveSheet` `Saddle` corners (`294 / 694 = 42.4%` on `WaveSheet24x24_DS`) have exact `P_v = {0}`. Another `240 / 694` (`34.6%`) have `P_v != {0}` strictly on the **opposite side `-s` only** (giving `534 / 694 = 76.9%` with `P_v ∩ {+side} = ∅`), while **`160 / 694` (`23.1%`)** still have a genuine positive-side Voronoi ray (`P_v ∩ {+side} != ∅`) despite a convex-edge apex bulge.
+2. Normalizing `dir_e` in `double` before the exact test **misclassifies 16 vertices** on `WaveSheet24x24_DS` (`4` on `8x8` and `16x16`); exact unnormalized `BigInteger` `w_i - v` is required.
+3. `100%` of `MixedConvexLike` corners (`716/716` on `CubeSphere16_Out`, `642/642` on `N2114_1030101_Out`, `140/140` on `WaveSheet24x24_DS`) have `P_v != {0}` with a strict positive-side ray.
+
+#### 8.8.2 Scratch C1 Prototype (`CubeSphere16_Out`, `N2114_1030101_Out`, `N2114_1030113_Out`)
+
+Using `MeshMiteredOffset.append_prism`, `emit_edge_wedge`, `ConvexPolyhedron`, `CancelExactOppositeTriangles`, and `ExactMeshBoolean` directly, interleaved (median of 3 reps) against `MeshMiteredOffset` with `SimplifyFlatRegions = false` (note: `master` with `SimplifyFlatRegions = false` also runs post-boolean distance/cleanliness checks [`~0.5–1.5 s` out of `15–25 s`], whereas the prototype stops after `ExactMeshBoolean.Compute()`; baseline legacy harness parity `delta = -668 / +446 / -460` pieces `< 0.15%`, identical `CancelledPairs = 16,200 / 15,556 / 15,556`, `nonPos = False`):
+
+| Case & Mode | C1 succeeded (`fb` / `unsnapSlab`) | Total pieces (`Δ%`) | `CornerSlab` removed (`% tot`) | `CornerOuter` removed (`% tot`) | `CancelPairs` | Interleaved ms (`master -> proto`, speedup) | `ExactMeshBoolean` & Oracle | Exact `SymDiff` volume (`Old\New` / `New\Old`) |
+|---|---|---|---|---|---|---|---|---|
+| **`CubeSphere16_Out` — `C1Tier1Only`** | **636/636** (`0` / **`0`**) | `460,376 -> 290,368` (**`-36.9%`**) | `-86,741` (**`-18.8%`**) | `-89,351` (**`-19.4%`**) | `16,200 -> 23,432` (`+7,232`) | `25,211 -> 12,165 ms` (**`2.07×`**) | **`Success`, `PASS`**, `minVtxD/d = 1.0000`, `0` notches | **`1.30e-10`** (`4.71e-11` / `8.28e-11`, `relV = 6.45e-12`, pure rounding film `maxD <= 3.5e-7`) |
+| **`CubeSphere16_Out` — `C1MixedOnly`** | 716/716 (`0` / **`4,676`**) | `460,376 -> 281,838` (`-38.8%`) | `-87,836` (`-19.1%`) | `-96,067` (`-20.9%`) | `16,200 -> 17,472` (`+1,272`) | `21,627 -> 15,014 ms` (`1.44×`) | **`FAIL` (`1,435` vertices at `dist = 0*d`!)** | `1.55e-8` (`1.34e-8` / `2.07e-9`, `relV = 2.04e-9`) |
+| **`CubeSphere16_Out` — `C1Tier1AndMixed`** | 1,352/1,352 (`0` / **`4,676`**) | `460,376 -> 111,830` (`-75.7%`) | `-175,213` (`-38.1%`) | `-185,727` (`-40.3%`) | `16,200 -> 24,704` (`+8,504`) | `21,879 -> 5,306 ms` (`4.12×`) | **`FAIL` (`1,435` vertices at `dist = 0*d`!)** | `1.56e-8` (`1.35e-8` / `2.11e-9`, `relV = 2.06e-9`) |
+| **`N2114_1030101_Out` — `C1Tier1Only`** | **567/567** (`0` / **`0`**) | `464,342 -> 288,072` (**`-38.0%`**) | `-90,821` (**`-19.6%`**) | `-83,389` (**`-18.0%`**) | `15,556 -> 21,860` (`+6,304`) | `15,604 -> 7,704 ms` (**`2.03×`**) | **`Success`, `PASS`**, `minVtxD/d = 1.0000`, `0` notches | **`2.36e-10`** (`3.08e-11` / `2.05e-10`, `relV = 8.52e-11`, pure rounding film `maxD <= 1.26e-6`) |
+| **`N2114_1030101_Out` — `C1MixedOnly`** | 642/642 (`0` / **`3,918`**) | `464,342 -> 291,406` (`-37.2%`) | `-90,860` (`-19.6%`) | `-85,170` (`-18.3%`) | `15,556 -> 17,026` (`+1,470`) | `15,871 -> 12,343 ms` (`1.29×`) | **`FAIL` (`RoundingNotClean`)** | n/a (boolean failed rounding repair) |
+| **`N2114_1030101_Out` — `C1Tier1AndMixed`** | 1,209/1,209 (`0` / **`3,918`**) | `464,342 -> 117,654` (`-74.7%`) | `-180,002` (`-38.8%`) | `-168,941` (`-36.4%`) | `15,556 -> 23,330` (`+7,774`) | `16,060 -> 5,337 ms` (`3.01×`) | **`FAIL` (`RoundingNotClean`)** | n/a (boolean failed rounding repair) |
+| **`N2114_1030113_Out` — `C1Tier1Only`** | **567/567** (`0` / **`0`**) | `462,588 -> 288,614` (**`-37.6%`**) | `-92,620` (**`-20.0%`**) | `-78,327` (**`-16.9%`**) | `15,556 -> 21,860` (`+6,304`) | `15,055 -> 7,351 ms` (**`2.05×`**) | **`Success`, `PASS`**, `minVtxD/d = 1.0000`, `0` notches | **`2.23e-10`** (`3.55e-11` / `1.88e-10`, `relV = 7.26e-11`, pure rounding film `maxD <= 1.34e-6`) |
+| **`N2114_1030113_Out` — `C1MixedOnly`** | 642/642 (`0` / **`3,918`**) | `462,588 -> 290,448` (`-37.2%`) | `-90,800` (`-19.6%`) | `-84,339` (`-18.2%`) | `15,556 -> 17,026` (`+1,470`) | `14,928 -> 12,026 ms` (`1.24×`) | **`FAIL` (`RoundingNotClean`)** | n/a (boolean failed rounding repair) |
+| **`N2114_1030113_Out` — `C1Tier1AndMixed`** | 1,209/1,209 (`0` / **`3,918`**) | `462,588 -> 119,482` (`-74.2%`) | `-181,288` (`-39.2%`) | `-162,970` (`-35.2%`) | `15,556 -> 23,330` (`+7,774`) | `15,545 -> 5,769 ms` (`2.69×`) | **`FAIL` (`RoundingNotClean`)** | n/a (boolean failed rounding repair) |
+
+**Decisive finding on C1 at mixed vertices:**
+- **C1 on `Tier1` (`C1Tier1Only`) is 100% sound and already gives a `~2.0×` Stage 1+2 speedup:** `unsnapSlab = 0` on every single Tier-1 corner, `100%` of `W(e)`–`C(v)` end-caps cancel bit-for-bit (`+6,304` to `+7,232` cancelled pairs), `CornerSlab` and `CornerOuter` pieces drop by `-36.9%` to `-38.0%`, `minVtxD/d = 1.00000`, `oracle = PASS`, and `SymDiff = 1.3e-10..2.4e-10` (pure `SafeRounding` film; `relV <= 8.5e-11`).
+- **Plain C1 at `MixedConvexLike` vertices FAILS correctness on all three targets** (`1,435` vertices at `dist = 0*d` on `CubeSphere16_Out`, `RoundingNotClean` on both `N2114` seeds with `"1 components kept that the bound took as thin (scale disparity); 2–4 intersecting pairs, 2–4 degenerate triangles"`). The smoking gun is **`unsnapSlab = 4,676` (`CubeSphere16_Out`) and `3,918` (`N2114`)** vs `0` on `Tier1`: because C1 intersects all face planes including reflex neighbours across reflex edges, `C(v)`'s `EdgeCap` faces are truncated (`convCapMatchOk = 0%`), creating unsnapped `q_cut` vertices that sit `±0.5–1 ULP` off `W(e)`'s end-cap / `Q(f)`'s wall at `rhs = 0` — re-opening `#2213` `0*d` air slits and `1-ULP` rounding slivers.
+- **Implication for the owner's decision:** Plain C1 MUST fail closed whenever `unsnapSlab > 0` (the exact cap-match guard), which keeps the clean `~2.0×` Tier-1 win. Capturing the second half (`4.1×` on `CubeSphere16_Out`, `3.0×` on `N2114`) requires eliminating `unsnapSlab > 0` on mixed edges — either via **C2 convex-sector partitioning** (no cross-reflex truncation on convex edges, so `unsnapSlab = 0` on convex caps) or by **splitting `W(e)`'s end-cap / `Q(f)`'s wall at the shared `ClipPlaneTriple` vertex `q_cut`** so the truncated cap still cancels bit-for-bit.
+
+#### 8.8.3 Lost Saddle Miter Fill on `WaveSheet24x24_DS` (Does It Lie Entirely Above `d`?)
+
+Comparing `solidOld` (legacy `WaveSheet24x24_DS`, `Vol = 0.45644833`) against three saddle-omission rules (interleaved 3 reps; `lost = ExactMeshBoolean(old, new, Difference)`, `gained = ExactMeshBoolean(new, old, Difference)`):
+
+| Omission Rule | Corners omitted | Pieces (`old -> new`) | Interleaved ms (`speedup`) | `Vol(lost)` (`% of old`, per saddle) | `Vol(gained)` | `lost` `dist / d` (`min` / `p01` / `med` / `max`) | `lost` samples `< 0.999*d` | Entirely above `d`? & Oracle |
+|---|---:|---|---|---:|---:|---|---:|---|
+| **`WaveSheet8x8_DS` `[PvZero]`** | 30 | `72,882 -> 55,666` (`-23.6%`) | `2,207 -> 1,374 ms` (`1.61×`) | `2.21e-11` (`0.0000%`, `7.4e-13`) | `8.77e-12` | `0` / `1.000` / `1.0007` / **`1.0541`** | `37 / 5,138` | **No** — `FAIL` (2 `0*d` interior pinholes) |
+| **`WaveSheet16x16_DS` `[PvZero]`** | 90 | `329,078 -> 276,984` (`-15.8%`) | `7,513 -> 6,156 ms` (`1.22×`) | `3.29e-10` (`0.0000%`, `3.7e-12`) | `3.68e-10` | `0.9982` / `1.000` / `1.0002` / **`1.0102`** | `2 / 11,177` | **No** (`2` samples at `0.9982*d`) — oracle `PASS` (`0` interior notches) |
+| **`WaveSheet24x24_DS` `[PvZero]`** (exact `P_v={0}`) | **294** | `794,744 -> 615,616` (**`-22.5%`**) | `18,569 -> 13,780 ms` (**`1.35×`**) | **`6.34e-11`** (`0.0000%`, `2.2e-13`) | `1.11e-10` | `0` / `1.000` / `1.00004` / **`1.00889`** | **`313 / 42,035`** | **No** — `FAIL` (**20** `0*d` interior pinholes) |
+| **`WaveSheet24x24_DS` `[NoPosPv]`** (`P_v ∩ {+side} = ∅`) | **534** | `794,744 -> 429,214` (**`-46.0%`**) | `18,319 -> 9,905 ms` (**`1.85×`**) | **`6.43e-11`** (`0.0000%`, `1.2e-13`) | `1.21e-10` | `0` / `1.000` / `1.00003` / **`1.00887`** | **`313 / 42,273`** | **No** — `FAIL` (identical **20** `0*d` pinholes) |
+| **`WaveSheet24x24_DS` `[AllSaddle]`** (all `694` incl. `160` pos-side `P_v`) | **694** | `794,744 -> 336,242` (**`-57.7%`**) | `18,539 -> 7,211 ms` (**`2.57×`**) | **`1.138e-5`** (`0.0025%`, `1.64e-8`) | `2.69e-10` | `0` / **`0.5001`** / `1.00024` / **`1.00889`** | **`5,136 / 165,027`** | **No** — `FAIL` (`871` vertices `< 0.999*d`, real sub-`d` wedges!) |
+
+**Answer to the owner's saddle question:**
+1. **Macroscopic miter fill above `d`:** On `WaveSheet24x24_DS`, dropping the `294` exact `P_v = {0}` corners (or all `534` `NoPosPv` corners) loses virtually **zero volume** (`6.34e-11` / `6.43e-11`, `0.000000014%` of the solid, `maxDist = 1.0089*d`, `p01 = 1.0000*d`). In contrast, dropping the remaining `160` saddle corners that have positive-side Voronoi rays (`[AllSaddle]`) jumps lost volume by **180,000×** to **`1.138e-5`** (`0.0025%` of the solid, `p01 = 0.500*d`) because those `160` corners genuinely cover `P_v ∩ B(v, d)`.
+2. **Does it lie entirely above `d`? No — even under `[PvZero]` and `[NoPosPv]`:** On `WaveSheet24x24_DS`, omitting exact `P_v = {0}` corners opens **20 hair-thin `dist = 0*d` interior pinholes** (`313` samples `< 0.999*d`, total volume `6.34e-11`, failing `CheckSampledContainment` and `verify_result_distances`) at symmetric antiparallel ridge saddles where two opposing convex edge wedges `W(e_+)` and `W(e_-)` meet along the same end-cap plane with `1-ULP`-disagreeing miter vertices and no corner seals the `1-ULP` gap at `V0`. Adding the `240` opposite-side-only corners (`[NoPosPv]`) introduces **zero** extra pinholes (`313 -> 313`) and **zero** extra lost volume (`6.34e-11 -> 6.43e-11`) while cutting pieces by **`-46.0%`** (`1.85×`). Thus dropping `[NoPosPv]` saddle corners is viable **only if** antiparallel ridge-wedge pairs either share their end-cap vertices or keep a fallback corner when two incident convex edges are antiparallel.
+
+#### 8.8.4 Drift `d · |n_f · dir_e|` vs `clipEps` on Sliver Faces (Fallback Firing Rate)
+
+Measured across all incident `(corner, face f, edge e)` pairs with `clipEpsNorm = 1e-11` (`clipEpsWork = 1e-11 * dWork`), separating raw triangle normals (before `canonicalize_coplanar_normals`) from canonicalized `faceNormal[f]`:
+
+| Case | `dWork` | Corners / Pairs | Raw `max |n_f·dir_e|` (`max d·|n·dir|`) | Raw fallback (`> 1e-11`) | Canon `max |n_f·dir_e|` (`max d·|n·dir|`) | Canon fallback (`> 1e-11`) |
+|---|---:|---:|---|---|---|---|
+| `WaveSheet24x24_DS` | `0.025` | `940 / 11,136` | `1.67e-16` (`4.16e-18`) | `0 / 940` (**`0.00%`**) | `1.67e-16` (`4.16e-18`) | `0 / 940` (**`0.00%`**) |
+| `CubeSphere16_Out` | `0.10` | `1,352 / 16,200` | `2.22e-16` (`2.22e-17`) | `0 / 1,352` (**`0.00%`**) | `2.22e-16` (`2.22e-17`) | `0 / 1,352` (**`0.00%`**) |
+| `FlangedCone24_In` | `0.025` | `24 / 288` | `1.50e-15` (`3.75e-17`) | `0 / 24` (**`0.00%`**) | `1.11e-16` (`2.78e-18`) | `0 / 24` (**`0.00%`**) |
+| `BoredCone24_In` | `0.025` | `24 / 240` | `1.11e-16` (`2.78e-18`) | `0 / 24` (**`0.00%`**) | `1.11e-16` (`2.78e-18`) | `0 / 24` (**`0.00%`**) |
+| `N2114_1030101_Out` | `0.0986` | `1,209 / 14,946` | `2.61e-14` (`2.57e-15`) | `0 / 1,209` (**`0.00%`**) | `7.72e-15` (`7.61e-16`) | `0 / 1,209` (**`0.00%`**) |
+| `N2114_1030113_Out` | `0.1053` | `1,209 / 14,946` | `2.20e-13` (`2.31e-14`) | `0 / 1,209` (**`0.00%`**) | `1.73e-14` (`1.82e-15`) | `0 / 1,209` (**`0.00%`**) |
+| **`SeededSlivers` (20 seeds, `allowSlivers: true`)** | `~0.08–0.12` | **`2,464 / 29,390`** | **`2.61e-14`** (`2.26e-15`) | **`0 / 2,464` (`0.00%`)** | **`7.72e-15`** (`9.61e-16`) | **`0 / 2,464` (`0.00%`)** |
+| `SliverBox` (`aspect 10^2`, `10^4`) | `0.05` | `9 / 84` | `<= 4.34e-19` (`2.17e-20`) | `0 / 9` (`0.00%`) | `<= 4.34e-19` (`2.17e-20`) | `0 / 9` (`0.00%`) |
+| `SliverBox` (`aspect 10^6`, `10^8`, adjacent top faces tilted `< 1.4e-5 rad`) | `0.05` | `9 / 84` | `<= 1.32e-23` (`6.62e-25`) | `0 / 9` (**`0.00%`**) | **`2.0e-7` / `2.0e-9`** (`1.0e-8` / `1.0e-10`) | **`5 / 9` (`55.6%`)** |
+
+**Key finding:** Because `MeshMiteredOffset` pre-scales triangle edge vectors by `Pow2Exp(maxEdgeComp)` before crossing, raw floating-point cross-product drift on sliver triangles stays `<= 2.2e-13` (`0.00%` fallback across all corpus meshes, all `2,464` corners of 20 `SeededSolid(allowSlivers: true)` meshes, and synthetic `10^8`-aspect slivers). The **only** case where `|n_f · dir_e|` exceeds `clipEps = 1e-11` is when `canonicalize_coplanar_normals` merges near-coplanar tilted top faces adjacent to the sliver (`theta < arccos(1 - 1e-10) = 1.414e-5 rad` in `SliverBox 10^6 / 10^8`: `2e-7` / `2e-9`, firing on `55.6%` of corners) — directly confirming §8.3.3's finding that transitive patch canonicalization, not sliver cross-product error, drives plane drift.
+
+
 
 
