@@ -60,7 +60,6 @@ jobs:
         with:
           dotnet-version: 10.0.x
       - name: Build cgal_bool (CGAL from apt, used as a black box), install manifold3d
-        env:
         run: |
           if [[ ",$METHODS," == *",cgal_epeck,"* ]]; then
             sudo apt-get update -q
@@ -93,7 +92,6 @@ jobs:
           python3 scripts/benchmarks/BooleanComparison/compare.py "$RUNNER_TEMP/families/cases.jsonl" results.jsonl --methods "$METHODS" --timeout "$TIMEOUT" -j 1 --resume
       - name: Report
         if: always()
-        env:
         run: |
           [ -f results.jsonl ] || { echo "no results (an earlier step failed)"; exit 0; }
           S=scripts/benchmarks/BooleanComparison/data
