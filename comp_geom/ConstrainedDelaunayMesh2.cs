@@ -508,9 +508,7 @@ namespace g3
                 if (magnitude > 0) {
                     ExactPoint3.Decompose(magnitude, out var mant, out int exp);
                     shift = -(int)(exp + ExactPoint3.BitLength(mant) - 1);
-                    scaleFactor = (shift >= -1022 && shift <= 1023)
-                        ? BitConverter.Int64BitsToDouble((long)(shift + 1023) << 52)
-                        : 0.0;
+                    scaleFactor = ScaleFactorForShift(shift);
                     scaledTolerance = ExactPoint3.ScaleB(magnitude, shift) * AutoToleranceFactor;
                 }
                 cancel.ThrowIfCancellationRequested();
@@ -1087,8 +1085,17 @@ namespace g3
 
             // Exact IEEE-754 power-of-two scaling: multiplying any binary64 by a normal power of two 2^shift (-1022 <= shift <= 1023)
             // matches ExactPoint3.ScaleB(d, shift) bit-for-bit on all normals, subnormals, signed zeros, infinities, and NaNs.
+            internal static double ScaleFactorForShift(int shift)
+                => (shift >= -1022 && shift <= 1023)
+                    ? BitConverter.Int64BitsToDouble((long)(shift + 1023) << 52)
+                    : 0.0;
+
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
-            double Scaled(double d) => scaleFactor != 0.0 ? d * scaleFactor : ExactPoint3.ScaleB(d, shift);
+            internal static double ScaleWithFactor(double d, int shift, double scaleFactor)
+                => scaleFactor != 0.0 ? d * scaleFactor : ExactPoint3.ScaleB(d, shift);
+
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            double Scaled(double d) => ScaleWithFactor(d, shift, scaleFactor);
 
             /// <summary> squared distance of p to segment a-b in scaled units; inside: the projection falls in the open segment </summary>
             double ScaledDist2(double px, double py, double ax, double ay, double bx, double by, out bool inside)
