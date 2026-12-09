@@ -315,10 +315,6 @@ namespace geometry3Sharp.Tests
             { "Reducer.TriangleCount|rotated, scale 1e-3, utm", "R7" },
             { "Reducer.TriangleCount|utm", "R7" },
             // QA 2.0 T1 (RobustnessSweepTests.GapOps.cs, .Families.cs)
-            // 2026-12 audit of untouched upstream classes (RobustnessSweepTests.Audit.cs)
-            { "Polygon2dBoxTree|audit: one-vertex polygon", "R60" },
-            { "CurveUtils2.SplitToTargetLength|audit: empty polygon", "R62" },
-            { "CurveUtils2.LaplacianSmooth|audit: empty open list", "R62" },
         };
 
         static readonly object ReportLock = new object();

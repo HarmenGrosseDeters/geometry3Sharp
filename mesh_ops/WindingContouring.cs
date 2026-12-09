@@ -140,6 +140,26 @@ namespace gs
         }
 
         /// <summary>
+        /// OrientedCopy(m) using an optional per-Apply FindInvertedComponents cache. unchanged is true iff neither
+        /// FindInvertedComponents nor InsideOutAsAWhole reversed any triangle on the compacted copy.
+        /// </summary>
+        internal static DMesh3 OrientedCopy(DMesh3 m, MeshPostRepairCleanup.InvertedComponentsCache cache, out bool unchanged)
+        {
+            DMesh3 copy = new DMesh3(m, true);
+            List<int[]> flagged = (cache != null && m.IsCompact)
+                ? MeshPostRepairCleanup.FindInvertedComponents(m, cache)
+                : MeshPostRepairCleanup.FindInvertedComponents(copy, cache);
+            foreach (int[] comp in flagged)
+                foreach (int tid in comp)
+                    copy.ReverseTriOrientation(tid);
+            bool reversedWhole = InsideOutAsAWhole(copy);
+            if (reversedWhole)
+                copy.ReverseOrientation(false);
+            unchanged = flagged.Count == 0 && reversedWhole == false;
+            return copy;
+        }
+
+        /// <summary>
         /// OrientedCopy(m) from the components FindInvertedComponents(m) already returned (m must have no unused triangle ids: its triangle ids are those of
         /// its compacted copy), so that FindInvertedComponents does not run again. The same mesh as OrientedCopy(m), bit for bit
         /// </summary>
