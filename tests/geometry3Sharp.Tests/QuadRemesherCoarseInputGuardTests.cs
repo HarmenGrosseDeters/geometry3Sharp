@@ -59,12 +59,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadBooleanScenarioShapes.Hash(old.Result), QuadBooleanScenarioShapes.Hash(qr.Result));
         }
 
-        // the guard off (the hook of the comparison tests) is the behaviour of master: the coarse inputs give Success with a hole there, which
-        // shows that the inputs above are the defect (and not only a different result)
+        // the guard off (the hook of the comparison tests) is the behaviour of master: the coarse inputs give Success with a hole there
+        // (or NoFaces on tee after #2230 / #2257 Step B changed its boolean cap cocircular ties), which shows that the inputs above are
+        // the defect (and not only a different result)
         [Theory]
         [InlineData("box-ev11")]
         [InlineData("sphere-ev12")]
-        [InlineData("tee")]
+        [InlineData("box-cyl")]
         public void WithoutTheGuard_TheCoarseInputsHaveAHole(string name)
         {
             double t;
@@ -73,6 +74,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.True(qr.DroppedFaces > 0);
             Assert.True(PolyMeshMetrics.Compute(qr.Result).BoundaryVertices > 0);
+        }
+
+        [Fact]
+        public void WithoutTheGuard_TeeFailsWithoutRefinement()
+        {
+            double t;
+            DMesh3 m = Input("tee", out t);
+            var qr = new QuadRemesher(m) { TargetEdgeLength = t, ClosedOutputGuard = false };
+            Assert.Equal(QuadRemeshStatus.NoFaces, qr.Compute());
         }
 
         // an input whose first run is closed is not refined: the same bits as without the guard (default and PreserveCreases, PureQuads), and so

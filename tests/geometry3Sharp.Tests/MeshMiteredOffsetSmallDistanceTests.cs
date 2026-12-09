@@ -27,7 +27,7 @@ namespace geometry3Sharp.Tests
 
         // a k-pointed star prism: rOut the tips, rIn the notches, h the height (the tips' edges are acute). CoreMath (correctly rounded) instead of
         // Math.Cos / Sin, whose last bit differs between the libm of Linux, Windows and .NET Framework: the pinned hashes need the same input everywhere
-        static DMesh3 Star(int k, double rIn, double rOut, double h)
+        internal static DMesh3 Star(int k, double rIn, double rOut, double h)
         {
             var m = new DMesh3();
             int n = 2 * k;
@@ -166,16 +166,16 @@ namespace geometry3Sharp.Tests
 
         // Pinned FNV-1a hashes of vertex IDs, coordinate bits, and triangles from d = 1e-4 of the diagonal up:
         // star (asymmetric non-dyadic X range) was re-pinned under #2214 exact per-axis work-frame origin (clean, closed, same triangle counts
-        // and bounds); all rows again under V2 of lever S2 (#2326: the boolean inside breaks cocircular ties of its flat regions differently,
-        // or orders the same triangles differently; status, triangle counts and clean unchanged); star Outward 1e-2 re-pinned under #2355
-        // (zip_strip keeps unsplit outer triangle IDs; same 152 triangles, clean and closed).
+        // and bounds); re-pinned under V2 of lever S2 (#2326), #2355 (zip_strip), and #2230 / #2257 Step B (dynamic min-degree removal order
+        // breaks cocircular ties or orders the same triangles differently; on star Outward 1e-2, MeshMiteredOffset's post-boolean coplanar
+        // cleanup now matches the 136 triangles of 1e-4 / 2e-4 with identical volume to 1e-9).
         [Theory]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0x6A4FC40286A57846UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x71BF05D2D8288730UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 152, 0x83ABADD6D7F00169UL)]
-        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0x1BFA94CD004566BFUL)]
-        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x8E118E757A83CE41UL)]
-        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0x518C81D94D414A5DUL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 136, 0xC0246F73FBC1EBA1UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 2e-4, 136, 0x7E34CD5E6E6D70C4UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Outward, 1e-2, 136, 0x13AE2BA3EE8FEFF1UL)]
+        [InlineData("star", MeshMiteredOffset.OffsetModes.Inward, 1e-3, 76, 0x05819AA470DEAFCBUL)]
+        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-4, 12, 0x0C3E5AB8A0C419ABUL)]
+        [InlineData("box", MeshMiteredOffset.OffsetModes.Outward, 1e-3, 12, 0x4B32FA0792D38177UL)]
         [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-4, 20, 0x8A5C9665055FC247UL)]
         [InlineData("sheet", MeshMiteredOffset.OffsetModes.DoubleSided, 1e-3, 20, 0x8F7512EBBF307823UL)]
         public void FromATenThousandthOfTheDiagonal_PinnedHashesMatchBaseline(string shape, MeshMiteredOffset.OffsetModes mode, double relative, int triangles, ulong hash)
@@ -190,8 +190,8 @@ namespace geometry3Sharp.Tests
         // a box with a separate tiny box (edge e of the diagonal, 2 units away): the default run succeeds, and its result is master's bit for bit
         // (the small-offset rounding alone would fragment it: the cleanup reverted and gave 138 + 134 triangles instead of 12 + 12)
         [Theory]
-        [InlineData(3e-6, 1e-5, 24, 0x9D87EEC67F32E1F5UL)]
-        [InlineData(3e-5, 3e-6, 24, 0x647ABCA0B795AA40UL)]
+        [InlineData(3e-6, 1e-5, 24, 0x6D8FD9172B41E23CUL)]
+        [InlineData(3e-5, 3e-6, 24, 0x1322C9AB356C0495UL)]
         public void BoxWithATinyBox_DefaultRunSucceeds_ResultIsMasters(double e, double relative, int triangles, ulong hash)
         {
             DMesh3 mesh = BoxWithTinyBox(e);

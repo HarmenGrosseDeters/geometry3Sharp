@@ -25,7 +25,7 @@ namespace g3
     /// and keeps its exact volume; the remaining vertices keep their exact coordinates.
     ///
     /// Whether a point can be removed does not depend on the other removals (a removal keeps the regions and the
-    /// lines between them), and the points are removed in a deterministic order (ComparePoints).
+    /// lines between them), and the points are removed in a deterministic order (dynamic min-degree with ComparePoints tie-breaks).
     /// </summary>
     internal class ExactPlanarSimplify
     {
@@ -73,8 +73,12 @@ namespace g3
         internal int ParallelComponents;
         /// <summary> true if the parallel component pass detected a cross-component border-edge conflict and fell back to serial </summary>
         internal bool ParallelConflictFallback;
+        /// <summary> enable dynamic min-degree removal order with ComparePoints tie-breaks (#2230 / #2257 Step B; false reproduces Step A ComparePoints order for A/B tests and benchmarks) </summary>
+        internal bool MinDegreeOrder = true;
         /// <summary> triangles scanned while looking up edge-adjacent pairs in delaunay / local_delaunay (for tests) </summary>
         internal long DelaunayScans;
+        /// <summary> sum of incident-triangle counts across removed vertices in remove / local_remove (for work-bound tests) </summary>
+        internal long RemoveDegreeSum;
         /// <summary> triangles visited by the patch BFS in try_run_parallel on the last Run() (0 if skipped before BFS) </summary>
         internal int ParallelBfsVisited;
         /// <summary> vertex-star scan probes executed by the patch BFS in try_run_parallel on the last Run() (0 if skipped before BFS) </summary>
@@ -429,6 +433,7 @@ namespace g3
             ParallelComponents = 0;
             ParallelConflictFallback = false;
             DelaunayScans = 0;
+            RemoveDegreeSum = 0;
             ParallelBfsVisited = 0;
             ParallelBfsProbes = 0;
             ParallelGateSkipped = false;
@@ -552,6 +557,121 @@ namespace g3
             run_serial(np, candidates);
         }
 
+        // Indexed binary min-heap ordering items by (deg, tie) with strictly unique tie keys (ComparePoints ranks).
+        // Zero allocations during Pop/Update; exact integer comparisons only.
+        sealed class MinDegreeHeap
+        {
+            readonly int[] heap;
+            readonly int[] pos;
+            readonly int[] deg;
+            readonly int[] tie;
+            int count;
+
+            public MinDegreeHeap(int n)
+            {
+                heap = new int[n];
+                pos = new int[n];
+                deg = new int[n];
+                tie = new int[n];
+                for (int i = 0; i < n; ++i)
+                    pos[i] = -1;
+            }
+
+            public int Count => count;
+
+            [MethodImpl(JitHints.Optimize)]
+            public bool Contains(int item) => pos[item] >= 0;
+
+            [MethodImpl(JitHints.Optimize)]
+            bool less(int a, int b)
+            {
+                int da = deg[a], db = deg[b];
+                return da < db || (da == db && tie[a] < tie[b]);
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            public void Push(int item, int d, int t)
+            {
+                deg[item] = d;
+                tie[item] = t;
+                int i = count++;
+                heap[i] = item;
+                pos[item] = i;
+                sift_up(i);
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            public int Pop(out int outDeg)
+            {
+                int top = heap[0];
+                outDeg = deg[top];
+                pos[top] = -1;
+                int last = heap[--count];
+                if (count > 0) {
+                    heap[0] = last;
+                    pos[last] = 0;
+                    sift_down(0);
+                }
+                return top;
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            public void Update(int item, int newDeg)
+            {
+                int i = pos[item];
+                if (i < 0)
+                    return;
+                int oldDeg = deg[item];
+                if (newDeg == oldDeg)
+                    return;
+                deg[item] = newDeg;
+                if (newDeg < oldDeg)
+                    sift_up(i);
+                else
+                    sift_down(i);
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            void sift_up(int i)
+            {
+                int item = heap[i];
+                while (i > 0) {
+                    int p = (i - 1) >> 1;
+                    int parent = heap[p];
+                    if (less(item, parent) == false)
+                        break;
+                    heap[i] = parent;
+                    pos[parent] = i;
+                    i = p;
+                }
+                heap[i] = item;
+                pos[item] = i;
+            }
+
+            [MethodImpl(JitHints.Optimize)]
+            void sift_down(int i)
+            {
+                int item = heap[i];
+                int half = count >> 1;
+                while (i < half) {
+                    int c = (i << 1) + 1;
+                    int child = heap[c];
+                    int r = c + 1;
+                    if (r < count && less(heap[r], child)) {
+                        c = r;
+                        child = heap[r];
+                    }
+                    if (less(child, item) == false)
+                        break;
+                    heap[i] = child;
+                    pos[child] = i;
+                    i = c;
+                }
+                heap[i] = item;
+                pos[item] = i;
+            }
+        }
+
         [MethodImpl(JitHints.Optimize)]
         void run_serial(int np, List<int> candidates)
         {
@@ -561,8 +681,34 @@ namespace g3
             triPos = new List<int>((first + candidates.Count * 4) * 3);
             for (int i = 0; i < first * 3; ++i)
                 triPos.Add(-1);
-            foreach (int v in candidates)
-                remove(v);
+            if (MinDegreeOrder && candidates.Count > 1) {
+                int candCount = candidates.Count;
+                var candOfPoint = new int[np];
+                for (int p = 0; p < np; ++p)
+                    candOfPoint[p] = -1;
+                var heap = new MinDegreeHeap(candCount);
+                for (int ci = 0; ci < candCount; ++ci) {
+                    int v = candidates[ci];
+                    candOfPoint[v] = ci;
+                    heap.Push(ci, vtStart[v + 1] - vtStart[v], ci);
+                }
+                var touched = new List<int>(16);
+                while (heap.Count > 0) {
+                    int poppedDeg;
+                    int ci = heap.Pop(out poppedDeg);
+                    int v = candidates[ci];
+                    touched.Clear();
+                    if (remove(v, candOfPoint, heap, touched)) {
+                        for (int i = 0; i < touched.Count; ++i) {
+                            int u = touched[i];
+                            heap.Update(candOfPoint[u], incidence_count(u));
+                        }
+                    }
+                }
+            } else {
+                foreach (int v in candidates)
+                    remove(v, null, null, null);
+            }
             // the edges of the new triangles that remain (directed as in their first triangle: an EdgeKey puts the
             // smaller point id first, and point ids depend on the thread schedule)
             var flipQueue = new List<long>();
@@ -578,11 +724,12 @@ namespace g3
         }
 
         // Partition active planar regions into edge-connected same-group patches, union patches coupled by any crease
-        // candidate, and run independent components in parallel (each executing removals in exact ComparePoints order
-        // followed by its own Lawson flips). Every cross-component border-edge query/write is tracked; if any pair of
-        // components touches the same border edge (e.g., overlapping double-sided sheets), returns false so Run()
-        // falls back to the untouched serial path. Otherwise merges in exact original and (candIdx, localAddIdx) order,
-        // producing output bit-identical to run_serial.
+        // candidate, and run independent components in parallel (each executing removals in dynamic min-degree order
+        // with ComparePoints tie-breaks when MinDegreeOrder is enabled, or ComparePoints order otherwise, followed by
+        // its own Lawson flips). Every cross-component border-edge query/write is tracked; if any pair of components
+        // touches the same border edge (e.g., overlapping double-sided sheets), returns false so Run() falls back to
+        // the untouched serial path. Otherwise merges in exact original and k-way (popDeg, candIdx) / (candIdx,
+        // localAddIdx) order, producing output bit-identical to run_serial.
         [MethodImpl(JitHints.Optimize)]
         bool try_run_parallel(List<int> candidates)
         {
@@ -793,12 +940,16 @@ namespace g3
 
             var candComp = new int[candCount];
             var candLocalPos = new int[candCount];
+            var compGlobalCand = new List<int>[numComps];
+            for (int m = 0; m < numComps; ++m)
+                compGlobalCand[m] = new List<int>();
             for (int ci = 0; ci < candCount; ++ci) {
                 int v = candidates[ci];
                 int m = triComp[vtTris[vtStart[v]]];
                 candComp[ci] = m;
                 candLocalPos[ci] = compCands[m].Count;
                 compCands[m].Add(v);
+                compGlobalCand[m].Add(ci);
             }
 
             ParallelComponents = numComps;
@@ -859,19 +1010,49 @@ namespace g3
                 EarExactOrients += res.EarExactOrients;
                 KernelFallbacks += res.KernelFallbacks;
                 DelaunayScans += res.DelaunayScans;
+                RemoveDegreeSum += res.RemoveDegreeSum;
             }
-            // append new triangles in exact global candidate order (candIdx, localAddIdx)
-            for (int ci = 0; ci < candCount; ++ci) {
-                int m = candComp[ci];
-                int lp = candLocalPos[ci];
-                ComponentResult res = results[m];
-                int ns = res.CandNewStart[lp];
-                int nc = res.CandNewCount[lp];
-                for (int i = 0; i < nc; ++i) {
-                    int lt = ns + i;
-                    Tris.Add(res.Tris[lt]);
-                    group.Add(res.Grp[lt]);
-                    alive.Add(res.Alive[lt]);
+            // append new triangles in the exact global removal order of run_serial
+            if (MinDegreeOrder) {
+                var ptr = new int[numComps];
+                var merge = new MinDegreeHeap(numComps);
+                for (int m = 0; m < numComps; ++m) {
+                    int[] popOrder = results[m].PopOrder;
+                    if (popOrder.Length > 0)
+                        merge.Push(m, results[m].PopDeg[0], compGlobalCand[m][popOrder[0]]);
+                }
+                while (merge.Count > 0) {
+                    int poppedDeg;
+                    int m = merge.Pop(out poppedDeg);
+                    ComponentResult res = results[m];
+                    int j = ptr[m]++;
+                    int lp = res.PopOrder[j];
+                    int ns = res.CandNewStart[lp];
+                    int nc = res.CandNewCount[lp];
+                    for (int i = 0; i < nc; ++i) {
+                        int lt = ns + i;
+                        Tris.Add(res.Tris[lt]);
+                        group.Add(res.Grp[lt]);
+                        alive.Add(res.Alive[lt]);
+                    }
+                    if (ptr[m] < res.PopOrder.Length) {
+                        int nextLp = res.PopOrder[ptr[m]];
+                        merge.Push(m, res.PopDeg[ptr[m]], compGlobalCand[m][nextLp]);
+                    }
+                }
+            } else {
+                for (int ci = 0; ci < candCount; ++ci) {
+                    int m = candComp[ci];
+                    int lp = candLocalPos[ci];
+                    ComponentResult res = results[m];
+                    int ns = res.CandNewStart[lp];
+                    int nc = res.CandNewCount[lp];
+                    for (int i = 0; i < nc; ++i) {
+                        int lt = ns + i;
+                        Tris.Add(res.Tris[lt]);
+                        group.Add(res.Grp[lt]);
+                        alive.Add(res.Alive[lt]);
+                    }
                 }
             }
             return true;
@@ -884,6 +1065,8 @@ namespace g3
             public List<bool> Alive;
             public int[] CandNewStart;
             public int[] CandNewCount;
+            public int[] PopOrder;
+            public int[] PopDeg;
             public List<long> QueriedBorder;
             public List<long> ChangedBorder;
             public int Removed;
@@ -892,6 +1075,7 @@ namespace g3
             public long EarExactOrients;
             public long KernelFallbacks;
             public long DelaunayScans;
+            public long RemoveDegreeSum;
         }
 
         sealed class ComponentWorker
@@ -925,6 +1109,7 @@ namespace g3
             long earExactOrients;
             long kernelFallbacks;
             long delaunayScans;
+            long removeDegreeSum;
 
             public ComponentWorker(ExactPlanarSimplify owner, int compId, List<int> origTris, List<int> candVerts, int[] triComp, int[] triLocalIdx)
             {
@@ -1176,7 +1361,7 @@ namespace g3
             }
 
             [MethodImpl(JitHints.Optimize)]
-            int local_remove(int v)
+            int local_remove(int v, Dictionary<int, int> candOfPoint, MinDegreeHeap heap, List<int> touched)
             {
                 List<List<int>> polys = local_fan(v);
                 if (polys == null)
@@ -1213,13 +1398,23 @@ namespace g3
                 }
                 int lvv = local_vert(v);
                 List<int> lv = local_incident(v);
+                removeDegreeSum += lv.Count;
                 for (int i = 0; i < lv.Count; ++i) {
                     int lt = lv[i];
                     alive[lt] = false;
                     Index3i f = tris[lt];
-                    if (f.a != v) local_remove_incident(lt, 0, f.a);
-                    if (f.b != v) local_remove_incident(lt, 1, f.b);
-                    if (f.c != v) local_remove_incident(lt, 2, f.c);
+                    if (f.a != v) {
+                        local_remove_incident(lt, 0, f.a);
+                        if (touched != null && candOfPoint.TryGetValue(f.a, out int lpa) && heap.Contains(lpa)) touched.Add(f.a);
+                    }
+                    if (f.b != v) {
+                        local_remove_incident(lt, 1, f.b);
+                        if (touched != null && candOfPoint.TryGetValue(f.b, out int lpb) && heap.Contains(lpb)) touched.Add(f.b);
+                    }
+                    if (f.c != v) {
+                        local_remove_incident(lt, 2, f.c);
+                        if (touched != null && candOfPoint.TryGetValue(f.c, out int lpc) && heap.Contains(lpc)) touched.Add(f.c);
+                    }
                 }
                 lvTris[lvv] = null;
                 lvRemoved[lvv] = true;
@@ -1338,11 +1533,48 @@ namespace g3
             [MethodImpl(JitHints.Optimize)]
             public ComponentResult Run()
             {
-                var candNewStart = new int[candVerts.Count];
-                var candNewCount = new int[candVerts.Count];
-                for (int i = 0; i < candVerts.Count; ++i) {
-                    candNewStart[i] = tris.Count;
-                    candNewCount[i] = local_remove(candVerts[i]);
+                int nCand = candVerts.Count;
+                var candNewStart = new int[nCand];
+                var candNewCount = new int[nCand];
+                int[] popOrder = null;
+                int[] popDeg = null;
+                if (owner.MinDegreeOrder) {
+                    popOrder = new int[nCand];
+                    popDeg = new int[nCand];
+                    var candOfPoint = new Dictionary<int, int>(nCand);
+                    var heap = new MinDegreeHeap(nCand);
+                    for (int lp = 0; lp < nCand; ++lp) {
+                        int v = candVerts[lp];
+                        candOfPoint[v] = lp;
+                        heap.Push(lp, owner.vtStart[v + 1] - owner.vtStart[v], lp);
+                    }
+                    var touched = new List<int>(16);
+                    int step = 0;
+                    while (heap.Count > 0) {
+                        int d;
+                        int lp = heap.Pop(out d);
+                        popOrder[step] = lp;
+                        popDeg[step] = d;
+                        step++;
+                        int v = candVerts[lp];
+                        candNewStart[lp] = tris.Count;
+                        touched.Clear();
+                        int nc = local_remove(v, candOfPoint, heap, touched);
+                        candNewCount[lp] = nc;
+                        if (nc > 0) {
+                            for (int i = 0; i < touched.Count; ++i) {
+                                int u = touched[i];
+                                int lvu = local_vert(u);
+                                List<int> lu = lvTris[lvu];
+                                heap.Update(candOfPoint[u], lu != null ? lu.Count : 0);
+                            }
+                        }
+                    }
+                } else {
+                    for (int i = 0; i < nCand; ++i) {
+                        candNewStart[i] = tris.Count;
+                        candNewCount[i] = local_remove(candVerts[i], null, null, null);
+                    }
                 }
                 local_delaunay();
                 return new ComponentResult {
@@ -1351,6 +1583,8 @@ namespace g3
                     Alive = alive,
                     CandNewStart = candNewStart,
                     CandNewCount = candNewCount,
+                    PopOrder = popOrder,
+                    PopDeg = popDeg,
                     QueriedBorder = queriedList,
                     ChangedBorder = changedList,
                     Removed = removed,
@@ -1358,7 +1592,8 @@ namespace g3
                     EarTests = earTests,
                     EarExactOrients = earExactOrients,
                     KernelFallbacks = kernelFallbacks,
-                    DelaunayScans = delaunayScans
+                    DelaunayScans = delaunayScans,
+                    RemoveDegreeSum = removeDegreeSum
                 };
             }
         }
@@ -1560,18 +1795,18 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        void remove(int v)
+        bool remove(int v, int[] candOfPoint, MinDegreeHeap heap, List<int> touched)
         {
             List<List<int>> polys = fan(v);
             if (polys == null)
-                return;
+                return false;
             var add = new List<Index3i>();
             var addGroup = new List<int>();
             foreach (List<int> poly in polys) {
                 int g = poly[poly.Count - 1];
                 poly.RemoveAt(poly.Count - 1);
                 if (hole_clip(g, v, poly, polys.Count == 2, add, ref EarTests, ref EarExactOrients, ref KernelFallbacks) == false)
-                    return;
+                    return false;
                 while (addGroup.Count < add.Count)
                     addGroup.Add(g);
             }
@@ -1586,16 +1821,26 @@ namespace g3
                 for (int k = 0; k < 3; ++k) {
                     int a = f[k], b = f[(k + 1) % 3];
                     if (has_edge(a, b) && linkEdges.Contains(ExactMeshArrangement.EdgeKey(a, b)) == false)
-                        return;
+                        return false;
                 }
             List<int> lv = incident(v);
+            RemoveDegreeSum += lv.Count;
             for (int i = 0; i < lv.Count; ++i) {
                 int t = lv[i];
                 alive[t] = false;
                 Index3i f = Tris[t];
-                if (f.a != v) remove_incident(t, 0, f.a);
-                if (f.b != v) remove_incident(t, 1, f.b);
-                if (f.c != v) remove_incident(t, 2, f.c);
+                if (f.a != v) {
+                    remove_incident(t, 0, f.a);
+                    if (touched != null && candOfPoint[f.a] >= 0 && heap.Contains(candOfPoint[f.a])) touched.Add(f.a);
+                }
+                if (f.b != v) {
+                    remove_incident(t, 1, f.b);
+                    if (touched != null && candOfPoint[f.b] >= 0 && heap.Contains(candOfPoint[f.b])) touched.Add(f.b);
+                }
+                if (f.c != v) {
+                    remove_incident(t, 2, f.c);
+                    if (touched != null && candOfPoint[f.c] >= 0 && heap.Contains(candOfPoint[f.c])) touched.Add(f.c);
+                }
             }
             vtList[v] = null;
             vtRemoved[v] = true;
@@ -1611,6 +1856,7 @@ namespace g3
                 add_incident(t, 2, f.c);
             }
             Removed++;
+            return true;
         }
 
         /// <summary> tests: false switches the box and half-plane prefilters of ear_clip off (the plain loop over all points) </summary>

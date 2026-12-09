@@ -2331,22 +2331,25 @@ namespace geometry3Sharp.Tests
                     $"oblique spike along ({u.x:F3},{u.y:F3},{u.z:F3}) expected bevel cap at {ml}, got proj/d = {maxProj / d:F6}");
             }
 
-            // Permutation invariance on the multi-spike corner.
-            var permOp = new MeshMiteredOffset {
-                Mesh = Invariance.Permuted(pyr, seed: 7),
-                Mode = MeshMiteredOffset.OffsetModes.Outward,
-                Distance = d,
-                MiterLimit = ml
-            };
-            Assert.True(permOp.Compute(), permOp.Error);
-            AssertClean(permOp.Result, "permuted asymmetric two-spike pyramid");
-            // (an absolute tolerance of 1e-7, not 7 decimals, owner 2026-12-07: the offset's result depends on the input order, #2345,
-            // https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2345#issuecomment-7482743153; over 20 permutations of this pyramid
-            // master's volumes spread by up to 5.8e-8, and the 7-decimal compare failed at a rounding boundary for 1.95e-9 with V2 of lever S2.
-            // The fix of #2345 tightens it again; the other assertions of this test are unchanged)
-            Assert.True(Math.Abs(Volume(op.Result) - Volume(permOp.Result)) <= 1e-7, $"permuted volume {Volume(permOp.Result):R} vs {Volume(op.Result):R}");
-            double permDist = MaxSurfaceDistance(op.Result, permOp.Result);
-            Assert.True(permDist < 1e-6, $"perm surface drift = {permDist:E3}");
+            // Permutation invariance on the multi-spike corner (#2345):
+            // Before SafeRounding, permutations match in volume to 15 digits (~5e-15). SafeRounding (MeshRoundingRepair
+            // in triangle-ID order) + CoplanarSimplifier introduce up to ~6.5e-8 spread across 20 permutations; keep
+            // the 1e-7 tolerance and verify multiple permutation seeds.
+            double refVol = Volume(op.Result);
+            foreach (int permSeed in new[] { 1, 3, 5, 7 }) {
+                var permOp = new MeshMiteredOffset {
+                    Mesh = Invariance.Permuted(pyr, seed: permSeed),
+                    Mode = MeshMiteredOffset.OffsetModes.Outward,
+                    Distance = d,
+                    MiterLimit = ml
+                };
+                Assert.True(permOp.Compute(), permOp.Error);
+                AssertClean(permOp.Result, $"permuted asymmetric two-spike pyramid (seed {permSeed})");
+                Assert.True(Math.Abs(refVol - Volume(permOp.Result)) <= 1e-7,
+                    $"seed {permSeed}: permuted volume {Volume(permOp.Result):R} vs {refVol:R}");
+                double permDist = MaxSurfaceDistance(op.Result, permOp.Result);
+                Assert.True(permDist < 1e-6, $"seed {permSeed}: perm surface drift = {permDist:E3}");
+            }
         }
 
         [Fact]

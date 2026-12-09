@@ -306,6 +306,277 @@ namespace g3
 
 
         /// <summary>
+        /// (opt-in prototype, #2429 / #2226) When true, DoReduce() records every accepted collapse (iKeep, iCollapse)
+        /// in <see cref="CollapseLog"/> so a caller can trace bad output triangles back to their ancestor vertices.
+        /// Default false (zero overhead).
+        /// </summary>
+        internal bool RecordCollapseLog = false;
+
+        /// <summary>
+        /// Accepted collapses (a = kept vertex id, b = removed vertex id) recorded during the last DoReduce()
+        /// when <see cref="RecordCollapseLog"/> is true; null otherwise.
+        /// </summary>
+        internal List<Index2i> CollapseLog { get { return collapseLog; } }
+        List<Index2i> collapseLog;
+
+        /// <summary>
+        /// (opt-in prototype, #2429 / #2226) When non-null and <see cref="PreventSelfIntersections"/> is true,
+        /// the self-intersection triangle grid and check run only for collapses touching a marked vertex (propagating
+        /// marks to kept vertices on collapse). An empty or all-false array skips triangle-grid construction and
+        /// self-intersection checks while still enforcing <see cref="KeepClearOf"/> if set. Default null (full check).
+        /// </summary>
+        internal bool[] LocalizedSelfIntersectionVertices = null;
+
+        /// <summary>
+        /// (opt-in prototype, #2226 B2) When non-null, <see cref="SampleDeviation"/> and <see cref="MaxDeviation"/>
+        /// checks run only for collapses touching a marked vertex (propagating marks on collapse). Default null (all collapses).
+        /// </summary>
+        internal bool[] LocalizedDeviationVertices = null;
+
+        // Working copies & spatial index state for localized checks (reset per reduction; caller arrays are never mutated)
+        bool[] localSiVerts;
+        bool[] localDevVerts;
+        bool[] triInGrid;
+        List<AxisAlignedBox3d> localSiBoxes;
+        AxisAlignedBox3d localSiUnion;
+        double localSiPad;
+        bool localSiFullFallback;
+        internal int LocalSiGridExpansions;
+        const int MaxLocalSiGridExpansions = 8;
+
+        /// <summary>
+        /// Diagnostics returned by <see cref="ReduceToMaxQuadricErrorWithLocalizedReplay"/>.
+        /// </summary>
+        internal sealed class LocalizedReplayStats
+        {
+            public int Rounds;
+            public int InitialSelfIntersections;
+            public int FinalSelfIntersections;
+            public int MarkedVertices;
+            public bool UsedFullFallback;
+            public long Pass1Ms;
+            public long DetectMs;
+            public long ReplayMs;
+            public List<Index2i> FinalCollapseLog;
+            public bool[] MarkedSiVertices;
+            public Reducer FinalReducer;
+        }
+
+        /// <summary>
+        /// Trace bad triangles in <paramref name="reduced"/> backwards through <paramref name="collapseLog"/> to mark
+        /// every ancestor vertex in <paramref name="original"/>, then expand by <paramref name="marginRings"/>
+        /// topological 1-rings on <paramref name="original"/>. Deterministic.
+        /// </summary>
+        internal static bool[] MarkAncestorRegion(
+            DMesh3 original,
+            IReadOnlyList<Index2i> collapseLog,
+            DMesh3 reduced,
+            IEnumerable<int> badTriangles,
+            int marginRings = 2,
+            bool[] existing = null)
+        {
+            int maxV = original.MaxVertexID;
+            var marked = new bool[maxV];
+
+            if (badTriangles != null) {
+                foreach (int tid in badTriangles) {
+                    if (!reduced.IsTriangle(tid)) continue;
+                    Index3i t = reduced.GetTriangle(tid);
+                    if ((uint)t.a < (uint)maxV) marked[t.a] = true;
+                    if ((uint)t.b < (uint)maxV) marked[t.b] = true;
+                    if ((uint)t.c < (uint)maxV) marked[t.c] = true;
+                }
+            }
+
+            if (collapseLog != null) {
+                for (int i = collapseLog.Count - 1; i >= 0; --i) {
+                    Index2i c = collapseLog[i]; // c.a = kept, c.b = removed
+                    if ((uint)c.a < (uint)maxV && marked[c.a] && (uint)c.b < (uint)maxV)
+                        marked[c.b] = true;
+                }
+            }
+
+            if (marginRings > 0) {
+                var frontier = new List<int>();
+                for (int v = 0; v < maxV; ++v)
+                    if (marked[v] && original.IsVertex(v))
+                        frontier.Add(v);
+                var next = new List<int>();
+                for (int ring = 0; ring < marginRings && frontier.Count > 0; ++ring) {
+                    next.Clear();
+                    for (int i = 0; i < frontier.Count; ++i) {
+                        int v = frontier[i];
+                        foreach (int nb in original.VtxVerticesFast(v)) {
+                            if ((uint)nb < (uint)maxV && !marked[nb]) {
+                                marked[nb] = true;
+                                next.Add(nb);
+                            }
+                        }
+                    }
+                    var tmp = frontier; frontier = next; next = tmp;
+                }
+            }
+
+            if (existing != null) {
+                int n = Math.Min(existing.Length, maxV);
+                for (int i = 0; i < n; ++i)
+                    if (existing[i]) marked[i] = true;
+            }
+            return marked;
+        }
+
+        /// <summary> Overload of <see cref="MarkAncestorRegion(DMesh3, IReadOnlyList{Index2i}, DMesh3, IEnumerable{int}, int, bool[])"/> taking self-intersection triangle pairs. </summary>
+        internal static bool[] MarkAncestorRegion(
+            DMesh3 original,
+            IReadOnlyList<Index2i> collapseLog,
+            DMesh3 reduced,
+            IReadOnlyList<Index2i> badPairs,
+            int marginRings = 2,
+            bool[] existing = null)
+        {
+            var tris = new List<int>(badPairs != null ? badPairs.Count * 2 : 0);
+            if (badPairs != null) {
+                for (int i = 0; i < badPairs.Count; ++i) {
+                    tris.Add(badPairs[i].a);
+                    tris.Add(badPairs[i].b);
+                }
+            }
+            return MarkAncestorRegion(original, collapseLog, reduced, tris, marginRings, existing);
+        }
+
+        /// <summary>
+        /// Opt-in localized self-intersection replay in Reducer (#2429, #2226):
+        /// 1. Pass 1 runs without the self-intersection triangle grid (recording the collapse log; KeepClearOf stays active).
+        /// 2. If exact self-intersection detection finds more pairs than the original mesh, marks ancestor vertices plus
+        ///    marginRings on the original mesh and replays from it with PreventSelfIntersections active only on collapses
+        ///    touching the marked region (deterministic, zero seams).
+        /// 3. Repeats up to maxReplayRounds (widening the marked region on any residual SI pair), falling back to a full
+        ///    PreventSelfIntersections pass if needed.
+        /// When <paramref name="cancelF"/> is non-null, it is also wired into each pass's <see cref="MeshRefinerBase.Progress"/>
+        /// (if not already set by <paramref name="configure"/>) so cancellation halts inside the reduction loop and
+        /// sets <see cref="LocalizedReplayStats.FinalSelfIntersections"/> to -1.
+        /// </summary>
+        internal static LocalizedReplayStats ReduceToMaxQuadricErrorWithLocalizedReplay(
+            DMesh3 mesh,
+            double maxQuadricError,
+            Action<Reducer> configure,
+            Func<DMesh3, List<Index2i>> findSelfIntersectionPairs,
+            int baselineSelfIntersections = -1,
+            int marginRings = 3,
+            int maxReplayRounds = 2,
+            Func<bool> cancelF = null,
+            Func<DMesh3, Reducer> createReducer = null)
+        {
+            var stats = new LocalizedReplayStats();
+            if (mesh.TriangleCount == 0 || (cancelF != null && cancelF()))
+                return stats;
+
+            DMesh3 original = new DMesh3(mesh);
+            var sw = Stopwatch.StartNew();
+
+            // Pass 1: no si_grid (KeepClearOf stays active if configured) + record collapse log
+            Reducer pass1 = createReducer != null ? createReducer(mesh) : new Reducer(mesh);
+            configure?.Invoke(pass1);
+            if (cancelF != null && pass1.Progress == null) pass1.Progress = new ProgressCancel(cancelF);
+            pass1.RecordCollapseLog = true;
+            if (pass1.KeepClearOf != null) {
+                pass1.PreventSelfIntersections = true;
+                pass1.LocalizedSelfIntersectionVertices = new bool[0];
+            } else {
+                pass1.PreventSelfIntersections = false;
+                pass1.LocalizedSelfIntersectionVertices = null;
+            }
+            pass1.ReduceToMaxQuadricError(maxQuadricError);
+            stats.Pass1Ms = sw.ElapsedMilliseconds;
+            stats.FinalCollapseLog = pass1.CollapseLog;
+            stats.FinalReducer = pass1;
+            if (cancelF != null && cancelF()) {
+                stats.FinalSelfIntersections = -1;
+                return stats;
+            }
+
+            sw.Restart();
+            List<Index2i> pairs = findSelfIntersectionPairs(mesh);
+            stats.InitialSelfIntersections = pairs.Count;
+            stats.FinalSelfIntersections = pairs.Count;
+            if (pairs.Count == 0) {
+                stats.DetectMs = sw.ElapsedMilliseconds;
+                return stats;
+            }
+            if (baselineSelfIntersections < 0)
+                baselineSelfIntersections = findSelfIntersectionPairs(original).Count;
+            stats.DetectMs = sw.ElapsedMilliseconds;
+            if (pairs.Count <= baselineSelfIntersections || (cancelF != null && cancelF()))
+                return stats;
+
+            // Localized replay rounds from original
+            var swReplay = Stopwatch.StartNew();
+            bool[] marked = null;
+            List<Index2i> lastLog = pass1.CollapseLog;
+            for (int round = 1; round <= maxReplayRounds; ++round) {
+                if (cancelF != null && cancelF()) {
+                    stats.FinalSelfIntersections = -1;
+                    break;
+                }
+                marked = MarkAncestorRegion(original, lastLog, mesh, pairs, marginRings, marked);
+                stats.Rounds = round;
+                int markedCount = 0;
+                for (int i = 0; i < marked.Length; ++i) if (marked[i]) markedCount++;
+                stats.MarkedVertices = markedCount;
+                stats.MarkedSiVertices = marked;
+
+                mesh.Copy(original);
+                Reducer rep = createReducer != null ? createReducer(mesh) : new Reducer(mesh);
+                configure?.Invoke(rep);
+                if (cancelF != null && rep.Progress == null) rep.Progress = new ProgressCancel(cancelF);
+                rep.PreventSelfIntersections = true;
+                rep.LocalizedSelfIntersectionVertices = marked;
+                rep.RecordCollapseLog = true;
+                rep.ReduceToMaxQuadricError(maxQuadricError);
+                lastLog = rep.CollapseLog;
+                stats.FinalCollapseLog = lastLog;
+                stats.FinalReducer = rep;
+                if (cancelF != null && cancelF()) {
+                    stats.FinalSelfIntersections = -1;
+                    break;
+                }
+
+                var swDet = Stopwatch.StartNew();
+                pairs = findSelfIntersectionPairs(mesh);
+                stats.DetectMs += swDet.ElapsedMilliseconds;
+                stats.FinalSelfIntersections = pairs.Count;
+                if (pairs.Count <= baselineSelfIntersections) {
+                    stats.ReplayMs = swReplay.ElapsedMilliseconds;
+                    return stats;
+                }
+            }
+
+            // Fail-closed fallback: full PreventSelfIntersections reduction
+            if (cancelF == null || !cancelF()) {
+                stats.UsedFullFallback = true;
+                mesh.Copy(original);
+                Reducer full = createReducer != null ? createReducer(mesh) : new Reducer(mesh);
+                configure?.Invoke(full);
+                if (cancelF != null && full.Progress == null) full.Progress = new ProgressCancel(cancelF);
+                full.PreventSelfIntersections = true;
+                full.LocalizedSelfIntersectionVertices = null;
+                full.RecordCollapseLog = true;
+                full.ReduceToMaxQuadricError(maxQuadricError);
+                stats.FinalCollapseLog = full.CollapseLog;
+                stats.FinalReducer = full;
+                if (cancelF != null && cancelF()) {
+                    stats.FinalSelfIntersections = -1;
+                } else {
+                    var swDet = Stopwatch.StartNew();
+                    stats.FinalSelfIntersections = findSelfIntersectionPairs(mesh).Count;
+                    stats.DetectMs += swDet.ElapsedMilliseconds;
+                }
+            }
+            stats.ReplayMs = swReplay.ElapsedMilliseconds;
+            return stats;
+        }
+
+        /// <summary>
         /// Run the reduction with the current target mode (normally called by the ReduceTo... functions).
         /// Quadrics are recomputed from the current mesh on each call.
         /// </summary>
@@ -316,6 +587,8 @@ namespace g3
 
             ensure_vertex_pairs();      // (first: it may throw, before any state of the pass is begun)
             begin_pass();
+            collapseLog = RecordCollapseLog ? new List<Index2i>() : null;
+            init_localized_masks();
 
             begin_setup();
             ensure_deviation_reference();
@@ -479,6 +752,8 @@ namespace g3
                 return;
 
             ensure_vertex_pairs();
+            collapseLog = RecordCollapseLog ? new List<Index2i>() : null;
+            init_localized_masks();
             MinEdgeLength = fMinEdgeLength;
             double min_sqr = MinEdgeLength * MinEdgeLength;
             ensure_deviation_reference();
@@ -746,10 +1021,199 @@ namespace g3
             return true;
         }
 
+        void init_localized_masks()
+        {
+            localSiVerts = null;
+            localDevVerts = null;
+            triInGrid = null;
+            localSiBoxes = null;
+            localSiUnion = AxisAlignedBox3d.Empty;
+            localSiPad = 0;
+            localSiFullFallback = false;
+            LocalSiGridExpansions = 0;
+
+            if (PreventSelfIntersections && LocalizedSelfIntersectionVertices != null) {
+                int n = mesh.MaxVertexID;
+                localSiVerts = new bool[n];
+                int copyLen = Math.Min(n, LocalizedSelfIntersectionVertices.Length);
+                if (copyLen > 0)
+                    Array.Copy(LocalizedSelfIntersectionVertices, localSiVerts, copyLen);
+            }
+            if (LocalizedDeviationVertices != null) {
+                int n = mesh.MaxVertexID;
+                localDevVerts = new bool[n];
+                int copyLen = Math.Min(n, LocalizedDeviationVertices.Length);
+                if (copyLen > 0)
+                    Array.Copy(LocalizedDeviationVertices, localDevVerts, copyLen);
+            }
+        }
+
+        static bool is_marked(bool[] mask, int a, int b, int ta, int tb)
+        {
+            int len = mask.Length;
+            if ((uint)a < (uint)len && mask[a]) return true;
+            if ((uint)b < (uint)len && mask[b]) return true;
+            if (ta >= 0 && (uint)ta < (uint)len && mask[ta]) return true;
+            if (tb >= 0 && (uint)tb < (uint)len && mask[tb]) return true;
+            return false;
+        }
+
+        static AxisAlignedBox3d expand_box(ref AxisAlignedBox3d b, double pad)
+        {
+            if (pad <= 0 || !MathUtil.IsFinite(pad)) return b;
+            return new AxisAlignedBox3d(
+                new Vector3d(b.Min.x - pad, b.Min.y - pad, b.Min.z - pad),
+                new Vector3d(b.Max.x + pad, b.Max.y + pad, b.Max.z + pad));
+        }
+
+        static double safe_edge_bound(Vector3d a, Vector3d b)
+        {
+            double dx = Math.Abs(a.x - b.x), dy = Math.Abs(a.y - b.y), dz = Math.Abs(a.z - b.z);
+            double m = Math.Max(dx, Math.Max(dy, dz));
+            if (!(m > 0)) return 0;
+            if (!MathUtil.IsFinite(m)) {
+                double sx = Math.Abs(a.x * 0.5 - b.x * 0.5), sy = Math.Abs(a.y * 0.5 - b.y * 0.5), sz = Math.Abs(a.z * 0.5 - b.z * 0.5);
+                double sm = Math.Max(sx, Math.Max(sy, sz));
+                return MathUtil.IsFinite(sm) ? sm * 2.0 : double.MaxValue * 0.125;
+            }
+            double r = m * 1.7320508075688772;
+            return MathUtil.IsFinite(r) ? r : m;
+        }
+
+        bool box_touches_local_si(ref AxisAlignedBox3d box)
+        {
+            if (localSiFullFallback) return true;
+            if (localSiBoxes == null || localSiBoxes.Count == 0) return false;
+            if (!BoxesTouch(box, localSiUnion)) return false;
+            for (int i = 0; i < localSiBoxes.Count; ++i)
+                if (BoxesTouch(box, localSiBoxes[i])) return true;
+            return false;
+        }
+
+        bool boxes_contain_union(ref AxisAlignedBox3d union)
+        {
+            if (localSiFullFallback) return true;
+            if (localSiBoxes == null) return false;
+            for (int i = 0; i < localSiBoxes.Count; ++i)
+                if (localSiBoxes[i].Contains(ref union)) return true;
+            return false;
+        }
+
+        void ensure_local_si_covers(ref AxisAlignedBox3d union)
+        {
+            if (boxes_contain_union(ref union)) return;
+            LocalSiGridExpansions++;
+            // Bound total scan work to O(T) and box checks to O(1): after MaxLocalSiGridExpansions or 64 boxes,
+            // populate all remaining mesh triangles once and switch to full-grid tracking.
+            if (LocalSiGridExpansions > MaxLocalSiGridExpansions || localSiBoxes.Count >= 64) {
+                localSiFullFallback = true;
+                localSiBoxes = null;
+                foreach (int tid in mesh.TriangleIndices()) {
+                    if ((uint)tid < (uint)triInGrid.Length && triInGrid[tid]) continue;
+                    triangleGrid.Insert(tid, tri_box(tid));
+                    if ((uint)tid < (uint)triInGrid.Length) triInGrid[tid] = true;
+                }
+                return;
+            }
+            AxisAlignedBox3d extra = expand_box(ref union, localSiPad);
+            localSiBoxes.Add(extra);
+            if (localSiBoxes.Count == 1) localSiUnion = extra; else localSiUnion.Contain(extra);
+            foreach (int tid in mesh.TriangleIndices()) {
+                if ((uint)tid < (uint)triInGrid.Length && triInGrid[tid]) continue;
+                AxisAlignedBox3d tb = tri_box(tid);
+                if (BoxesTouch(tb, extra)) {
+                    triangleGrid.Insert(tid, tb);
+                    if ((uint)tid < (uint)triInGrid.Length) triInGrid[tid] = true;
+                }
+            }
+        }
+
+        bool ring_touches_local_si(int a, int b, ref Vector3d vNewPos, int ta, int tb)
+        {
+            if (localSiFullFallback) return true;
+            AxisAlignedBox3d rb = mesh.GetVtxOneRingBounds(a);
+            rb.Contain(mesh.GetVtxOneRingBounds(b));
+            rb.Contain(vNewPos);
+            if (ta >= 0) {
+                rb.Contain(mesh.GetVtxOneRingBounds(ta));
+                rb.Contain(mesh.GetVtxOneRingBounds(tb));
+            }
+            return box_touches_local_si(ref rb);
+        }
+
         protected void ensure_triangle_grid()
         {
             if (PreventSelfIntersections == false) {
                 triangleGrid = null;
+                return;
+            }
+            if (localSiVerts != null) {
+                // Build connected marked-vertex clusters into tight padded boxes so distant SI clusters do not span the whole mesh.
+                int NV = mesh.MaxVertexID;
+                var visited = new bool[NV];
+                var queue = new List<int>();
+                localSiBoxes = new List<AxisAlignedBox3d>();
+                double edgeSum = 0; int edgeCount = 0; double maxMarkedEdge = 0;
+                for (int v = 0; v < NV; ++v) {
+                    if (!localSiVerts[v] || visited[v] || !mesh.IsVertex(v)) continue;
+                    visited[v] = true;
+                    queue.Clear(); queue.Add(v);
+                    AxisAlignedBox3d cb = mesh.GetVtxOneRingBounds(v);
+                    int head = 0;
+                    while (head < queue.Count) {
+                        int cur = queue[head++];
+                        Vector3d pCur = mesh.GetVertex(cur);
+                        foreach (int nb in mesh.VtxVerticesFast(cur)) {
+                            double len = safe_edge_bound(pCur, mesh.GetVertex(nb));
+                            if (MathUtil.IsFinite(edgeSum + len)) { edgeSum += len; edgeCount++; }
+                            if (len > maxMarkedEdge) maxMarkedEdge = len;
+                            if ((uint)nb < (uint)NV && localSiVerts[nb] && !visited[nb]) {
+                                visited[nb] = true;
+                                queue.Add(nb);
+                                cb.Contain(mesh.GetVtxOneRingBounds(nb));
+                            }
+                        }
+                    }
+                    localSiBoxes.Add(cb);
+                }
+                if (localSiBoxes.Count == 0) {
+                    // Empty marked mask: no triangle grid needed (KeepClearOf still runs if configured).
+                    triangleGrid = null;
+                    return;
+                }
+                double meanEdge = edgeCount > 0 ? edgeSum / edgeCount : 0;
+                // Dimensionally consistent length scale: unweighted quadrics have units length^2, area-weighted length^4.
+                double qTol = (ReduceMode == TargetModes.MaxQuadricError && MaxQuadricError > 0 && MathUtil.IsFinite(MaxQuadricError))
+                    ? (AreaWeightedQuadrics ? Math.Sqrt(Math.Sqrt(MaxQuadricError)) : Math.Sqrt(MaxQuadricError)) : 0;
+                localSiPad = Math.Max(Math.Max(4.0 * maxMarkedEdge, 4.0 * qTol), 4.0 * meanEdge);
+                if (!(localSiPad > 0 && MathUtil.IsFinite(localSiPad))) {
+                    AxisAlignedBox3d rawUnion = localSiBoxes[0];
+                    for (int i = 1; i < localSiBoxes.Count; ++i) rawUnion.Contain(localSiBoxes[i]);
+                    double uDiag = safe_edge_bound(rawUnion.Min, rawUnion.Max);
+                    double mDiag = safe_edge_bound(mesh.CachedBounds.Min, mesh.CachedBounds.Max);
+                    localSiPad = uDiag > 0 ? 0.01 * uDiag : Math.Max(1e-6 * mDiag, MathUtil.ZeroTolerance);
+                }
+                for (int i = 0; i < localSiBoxes.Count; ++i) {
+                    AxisAlignedBox3d eb = localSiBoxes[i];
+                    eb = expand_box(ref eb, localSiPad);
+                    localSiBoxes[i] = eb;
+                    if (i == 0) localSiUnion = eb; else localSiUnion.Contain(eb);
+                }
+                // Collapse to union box if there are many tiny clusters so box_touches_local_si stays O(1).
+                if (localSiBoxes.Count > 64) {
+                    localSiBoxes.Clear();
+                    localSiBoxes.Add(localSiUnion);
+                }
+                double cellBase = meanEdge > 0 ? meanEdge : (localSiPad * 0.25);
+                triangleGrid = new TriangleHashGrid(localSiUnion.Min, Math.Max(GridCellEdgeLengths * cellBase, MathUtil.ZeroTolerance));
+                triInGrid = new bool[mesh.MaxTriangleID];
+                foreach (int tid in mesh.TriangleIndices()) {
+                    AxisAlignedBox3d tb = tri_box(tid);
+                    if (box_touches_local_si(ref tb)) {
+                        triangleGrid.Insert(tid, tb);
+                        triInGrid[tid] = true;
+                    }
+                }
                 return;
             }
             double sum = 0; int n = 0;
@@ -1244,6 +1708,69 @@ namespace g3
             return TetrahedraMeet(KeepClearOf, sweptCorners, sweptFaces);
         }
 
+        /// <summary>
+        /// (tests) Checks the exact invariant of the localized triangle grid after a partial-mask reduction:
+        /// every live triangle touching localSiBoxes is present in triangleGrid with its exact current box,
+        /// triInGrid agrees with triangleGrid, and no dead triangle remains in triangleGrid. Returns "" when valid.
+        /// </summary>
+        internal string CheckLocalTriangleGridInvariant()
+        {
+            if (triangleGrid == null || triInGrid == null)
+                return "triangleGrid or triInGrid is null";
+            int limit = Math.Max(mesh.MaxTriangleID, triInGrid.Length);
+            int livePresent = 0;
+            for (int tid = 0; tid < limit; ++tid) {
+                bool present = triangleGrid.TryGetBox(tid, out AxisAlignedBox3d stored);
+                bool flag = (uint)tid < (uint)triInGrid.Length && triInGrid[tid];
+                if (!mesh.IsTriangle(tid)) {
+                    if (present) return "dead triangle " + tid + " still in triangleGrid";
+                    if (flag) return "dead triangle " + tid + " still marked in triInGrid";
+                    continue;
+                }
+                AxisAlignedBox3d cur = tri_box(tid);
+                bool touches = box_touches_local_si(ref cur);
+                if (touches && !present)
+                    return "live triangle " + tid + " touching localSiBoxes missing from triangleGrid";
+                if (present != flag)
+                    return "triInGrid/triangleGrid mismatch for triangle " + tid;
+                if (present) {
+                    if (stored.Min != cur.Min || stored.Max != cur.Max)
+                        return "stale box in triangleGrid for triangle " + tid;
+                    livePresent++;
+                }
+            }
+            if (triangleGrid.Count != livePresent)
+                return "triangleGrid.Count=" + triangleGrid.Count + " != livePresent=" + livePresent;
+            return "";
+        }
+
+        // KeepClearOf-only check when localized self-intersection skips si_grid on an unmarked collapse.
+        // Note: PairCoincidentVertices throws InvalidOperationException when KeepClearOf != null (ensure_vertex_pairs).
+        bool collapse_meets_obstacle_only(int a, int b, int vKeep, Vector3d newPos)
+        {
+            Debug.Assert(PairCoincidentVertices == false, "collapse_meets_obstacle_only assumes no twin ring (PairCoincidentVertices forbids KeepClearOf)");
+            gridRingTris.Clear();
+            foreach (int tid in mesh.VtxTrianglesFast(a)) gridRingTris.Add(tid);
+            foreach (int tid in mesh.VtxTrianglesFast(b)) gridRingTris.Add(tid);
+            List<Triangle3d> newTris = siNewTris;
+            newTris.Clear();
+            foreach (int tid in gridRingTris) {
+                Index3i t = mesh.GetTriangle(tid);
+                bool hasA = t.a == a || t.b == a || t.c == a, hasB = t.a == b || t.b == b || t.c == b;
+                if (hasA && hasB) continue;
+                Index3i nt = t;
+                for (int k = 0; k < 3; ++k)
+                    if (nt[k] == a || nt[k] == b) nt[k] = vKeep;
+                Triangle3d tri = new Triangle3d(
+                    nt.a == vKeep ? newPos : mesh.GetVertex(nt.a),
+                    nt.b == vKeep ? newPos : mesh.GetVertex(nt.b),
+                    nt.c == vKeep ? newPos : mesh.GetVertex(nt.c));
+                if (is_finite(ref tri) == false || ExactTriangleIntersection.IsDegenerate(ref tri)) continue;
+                newTris.Add(tri);
+            }
+            return collapse_meets_obstacle(a, b, newPos, newTris);
+        }
+
         // the triangles around a and b after collapsing to vKeep at newPos: does one of them intersect a
         // triangle outside the two one-rings (or another new triangle beyond their shared vertex)?
         /// <summary>
@@ -1318,6 +1845,8 @@ namespace g3
                 gridNewEdges[i] = TriangleTriangleFilter.ProjectedEdges.Of(ref A);
                 if (i == 0) union = box; else union.Contain(box);
             }
+            if (localSiVerts != null)
+                ensure_local_si_covers(ref union);
             siHit = false;
             if (siCandidate == null) siCandidate = si_candidate;
             triangleGrid.Query(union, siCandidate);
@@ -1413,6 +1942,8 @@ namespace g3
                         return true;
                 }
                 AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
+                if (localSiVerts != null)
+                    ensure_local_si_covers(ref box);
                 bool hit = false;
                 triangleGrid.Query(box, (tc) => {
                     // (the query has tested the closed boxes. AxisAlignedBox3d.Intersects, which is open, must not
@@ -1443,6 +1974,32 @@ namespace g3
                 triangleGrid.Remove(tid);
             foreach (int tid in mesh.VtxTrianglesFast(vKeep))
                 triangleGrid.Insert(tid, tri_box(tid));
+        }
+
+        void update_triangle_grid_local(int vKeep, int vKeep2)
+        {
+            foreach (int tid in gridRingTris) {
+                if ((uint)tid < (uint)triInGrid.Length && triInGrid[tid]) {
+                    triangleGrid.Remove(tid);
+                    triInGrid[tid] = false;
+                }
+            }
+            foreach (int tid in mesh.VtxTrianglesFast(vKeep)) {
+                AxisAlignedBox3d tb = tri_box(tid);
+                if (box_touches_local_si(ref tb)) {
+                    triangleGrid.Insert(tid, tb);
+                    if ((uint)tid < (uint)triInGrid.Length) triInGrid[tid] = true;
+                }
+            }
+            if (vKeep2 >= 0) {
+                foreach (int tid in mesh.VtxTrianglesFast(vKeep2)) {
+                    AxisAlignedBox3d tb = tri_box(tid);
+                    if (box_touches_local_si(ref tb)) {
+                        triangleGrid.Insert(tid, tb);
+                        if ((uint)tid < (uint)triInGrid.Length) triInGrid[tid] = true;
+                    }
+                }
+            }
         }
 
         // PreventFoldOver: per vertex, the sum of the area-weighted input normals (cross products) it has absorbed, and
@@ -2447,28 +3004,53 @@ namespace g3
                         goto skip_to_end;
                     }
                 }
-                if (SampleDeviation > 0 && SampleReference != null && collapse_samples_far(sa, sb, vNewPos)) {
+                bool checkDevHere = (localDevVerts == null) || is_marked(localDevVerts, sa, sb, -1, -1);
+                if (checkDevHere && SampleDeviation > 0 && SampleReference != null && collapse_samples_far(sa, sb, vNewPos)) {
                     retVal = ProcessResult.Ignored_ExceedsDeviation;
                     goto skip_to_end;
                 }
-                if (MaxDeviation > 0 && collapse_within_deviation(sa, sb, vNewPos) == false) {
+                if (checkDevHere && MaxDeviation > 0 && collapse_within_deviation(sa, sb, vNewPos) == false) {
                     retVal = ProcessResult.Ignored_ExceedsDeviation;
                     goto skip_to_end;
                 }
             }
-            if (PreventSelfIntersections && collapse_blocked_by_valence(a, b, t1, twinEdge >= 0 ? ta : -1, tb, tT1)) {
-                retVal = ProcessResult.Ignored_CannotCollapse;
-                goto skip_to_end;
+            bool checkSiHere = PreventSelfIntersections && (localSiVerts == null || is_marked(localSiVerts, a, b, twinEdge >= 0 ? ta : -1, tb));
+            if (checkSiHere || (PreventSelfIntersections && KeepClearOf != null)) {
+                if (collapse_blocked_by_valence(a, b, t1, twinEdge >= 0 ? ta : -1, tb, tT1)) {
+                    retVal = ProcessResult.Ignored_CannotCollapse;
+                    goto skip_to_end;
+                }
             }
-            if (PreventSelfIntersections && (twinEdge >= 0 ? collapse_creates_intersection(a, b, iKeep, vNewPos, ta, tb, iKeep == b ? tb : ta) : collapse_creates_intersection(a, b, iKeep, vNewPos))) {
-                retVal = ProcessResult.Ignored_CreatesIntersection;
-                goto skip_to_end;
+            if (checkSiHere) {
+                if (twinEdge >= 0 ? collapse_creates_intersection(a, b, iKeep, vNewPos, ta, tb, iKeep == b ? tb : ta) : collapse_creates_intersection(a, b, iKeep, vNewPos)) {
+                    retVal = ProcessResult.Ignored_CreatesIntersection;
+                    goto skip_to_end;
+                }
+            } else if (PreventSelfIntersections && KeepClearOf != null) {
+                if (collapse_meets_obstacle_only(a, b, iKeep, vNewPos)) {
+                    retVal = ProcessResult.Ignored_CreatesIntersection;
+                    goto skip_to_end;
+                }
             }
             // (last: the most expensive check)
             bool twoSided = two_sided_active;
             if (twoSided && reverseCoverage.Check(mesh, a, b, t0, t1, vNewPos, MaxDeviationDepth) == false) {
                 retVal = ProcessResult.Ignored_ExceedsDeviation;
                 goto skip_to_end;
+            }
+
+            bool touchLocalGrid = false;
+            if (localSiVerts != null && triangleGrid != null) {
+                touchLocalGrid = checkSiHere || ring_touches_local_si(a, b, ref vNewPos, twinEdge >= 0 ? ta : -1, tb);
+                if (touchLocalGrid && !checkSiHere) {
+                    gridRingTris.Clear();
+                    foreach (int tid in mesh.VtxTrianglesFast(a)) gridRingTris.Add(tid);
+                    foreach (int tid in mesh.VtxTrianglesFast(b)) gridRingTris.Add(tid);
+                    if (twinEdge >= 0) {
+                        foreach (int tid in mesh.VtxTrianglesFast(ta)) gridRingTris.Add(tid);
+                        foreach (int tid in mesh.VtxTrianglesFast(tb)) gridRingTris.Add(tid);
+                    }
+                }
             }
 
             // lots of cases where we cannot collapse, but we should just let
@@ -2479,6 +3061,12 @@ namespace g3
 			if ( result == MeshResult.Ok ) {
 				collapseToV = iKeep;
 				mesh.SetVertex(iKeep, vNewPos);
+                if (collapseLog != null)
+                    collapseLog.Add(new Index2i(iKeep, iCollapse));
+                if (localSiVerts != null && (uint)iCollapse < (uint)localSiVerts.Length && localSiVerts[iCollapse] && (uint)iKeep < (uint)localSiVerts.Length)
+                    localSiVerts[iKeep] = true;
+                if (localDevVerts != null && (uint)iCollapse < (uint)localDevVerts.Length && localDevVerts[iCollapse] && (uint)iKeep < (uint)localDevVerts.Length)
+                    localDevVerts[iKeep] = true;
                 if (twoSided)
                     reverseCoverage.Commit(mesh, a, b);
                 forget_bowtie_states(iKeep, iCollapse);
@@ -2495,6 +3083,12 @@ namespace g3
                     if (mesh.CollapseEdge(iKeep2, iCollapse2, out info2) != MeshResult.Ok)
                         throw new InvalidOperationException("Reducer.PairCoincidentVertices: the twin edge could not be collapsed after the edge (internal error)");
                     mesh.SetVertex(iKeep2, vNewPos);
+                    if (collapseLog != null)
+                        collapseLog.Add(new Index2i(iKeep2, iCollapse2));
+                    if (localSiVerts != null && (uint)iCollapse2 < (uint)localSiVerts.Length && localSiVerts[iCollapse2] && (uint)iKeep2 < (uint)localSiVerts.Length)
+                        localSiVerts[iKeep2] = true;
+                    if (localDevVerts != null && (uint)iCollapse2 < (uint)localDevVerts.Length && localDevVerts[iCollapse2] && (uint)iKeep2 < (uint)localDevVerts.Length)
+                        localDevVerts[iKeep2] = true;
                     forget_bowtie_states(iKeep2, iCollapse2);
                     if (refNormals != null) {
                         refNormals[iKeep2] += refNormals[iCollapse2];
@@ -2502,10 +3096,18 @@ namespace g3
                     }
                     pairKept2 = iKeep2; pairRemoved1 = iCollapse; pairRemoved2 = iCollapse2;
                     PairedCollapses++;
-                    if (triangleGrid != null)
-                        update_triangle_grid_pair(iKeep, iKeep2);
-                } else if (triangleGrid != null)
-                    update_triangle_grid(iKeep);
+                    if (triangleGrid != null) {
+                        if (localSiVerts != null) {
+                            if (touchLocalGrid) update_triangle_grid_local(iKeep, iKeep2);
+                        } else
+                            update_triangle_grid_pair(iKeep, iKeep2);
+                    }
+                } else if (triangleGrid != null) {
+                    if (localSiVerts != null) {
+                        if (touchLocalGrid) update_triangle_grid_local(iKeep, -1);
+                    } else
+                        update_triangle_grid(iKeep);
+                }
                 if (constraints != null) {
                     constraints.ClearEdgeConstraint(edgeID);
                     constraints.ClearEdgeConstraint(collapseInfo.eRemoved0);

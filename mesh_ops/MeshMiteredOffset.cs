@@ -204,8 +204,12 @@ namespace gs
         internal int SimplifyVerticesRemoved;
         /// <summary> (tests) true if the coplanar simplification candidate failed post-verification and was rolled back. </summary>
         internal bool SimplifyReverted;
+        /// <summary> (tests) number of targeted lock-and-retry passes performed after a coplanar simplification candidate self-intersected (#2345). </summary>
+        internal int SimplifySelfIntersectionRetries;
         /// <summary> (tests) called with the simplified candidate before verification; may return a corrupted mesh to exercise rollback. </summary>
         internal Func<DMesh3, DMesh3> SimplifyResultHook;
+        /// <summary> (tests) called with each attempt's simplified candidate and 0-based attempt index inside the retry loop. </summary>
+        internal Func<DMesh3, int, DMesh3> SimplifyAttemptHook;
 
         /// <summary> Result mesh on <see cref="OffsetStatus.Success"/> (empty mesh on <see cref="OffsetStatus.Empty"/>, null on failure). </summary>
         public DMesh3 Result { get; private set; }
@@ -296,6 +300,7 @@ namespace gs
             SimplifyWorkCount = 0;
             SimplifyVerticesRemoved = 0;
             SimplifyReverted = false;
+            SimplifySelfIntersectionRetries = 0;
 
             if (is_cancelled()) {
                 fail(OffsetStatus.Cancelled, "cancelled");
@@ -3632,8 +3637,9 @@ namespace gs
         // smaller patch lies within planTol of the larger patch's plane), preventing cumulative drift on curved
         // surfaces. Ear clipping uses exact 2D Orient2d and intra-patch Lawson flips use exact InCircle in the
         // patch's dominant-axis projection. Every simplified candidate is verified closed, clean (when SafeRounding
-        // is enabled), volume-consistent, and within the offset distance contract; any failed check rolls back
-        // cleanly to the unsimplified boolean result.
+        // is enabled), volume-consistent, and within the offset distance contract; localized self-intersections lock
+        // the offending 1-rings and retry up to 2 times within the same work budget (#2345), and any remaining failure
+        // rolls back cleanly to the unsimplified boolean result.
         bool try_simplify_coplanar_faces(ref DMesh3 res, DMesh3 workMesh, List<(Vector3d a, Vector3d b)> boundaryEdgeSegs,
             double dWork, double diagWork)
         {
@@ -3641,22 +3647,109 @@ namespace gs
                 return true;
 
             long budget = SimplifyWorkBudget > 0 ? SimplifyWorkBudget : Math.Max(65536L, 64L * res.TriangleCount);
-            DMesh3 candidate = CoplanarSimplifier.Run(res, dWork, diagWork, budget, Cancellation, out long workCount, out int removed,
-                requireNonDegenerate: SafeRounding);
-            SimplifyWorkCount = workCount;
+            long totalWork = 0;
+            HashSet<Vector3d> extraLocked = null;
+            DMesh3 candidate = null;
+            int removed = 0;
+            bool preCheckedClean = false;
+            bool preCheckedFailed = false;
 
-            if (is_cancelled()) {
-                fail(OffsetStatus.Cancelled, "cancelled during coplanar simplification");
-                return false;
+            const int MaxSelfIntersectionRetries = 2;
+            for (int attempt = 0; attempt <= MaxSelfIntersectionRetries; ++attempt) {
+                long remBudget = budget - totalWork;
+                if (remBudget <= 0) {
+                    candidate = null;
+                    removed = 0;
+                    break;
+                }
+                candidate = CoplanarSimplifier.Run(res, dWork, diagWork, remBudget, Cancellation, out long workCount, out removed,
+                    requireNonDegenerate: SafeRounding, extraLockedPositions: extraLocked);
+                totalWork += workCount;
+                SimplifyWorkCount = totalWork;
+
+                if (is_cancelled()) {
+                    fail(OffsetStatus.Cancelled, "cancelled during coplanar simplification");
+                    return false;
+                }
+                if (candidate == null || removed == 0)
+                    break;
+                if (SimplifyAttemptHook != null) {
+                    candidate = SimplifyAttemptHook(candidate, attempt);
+                    if (candidate == null)
+                        break;
+                }
+
+                if (!SafeRounding || SimplifyResultHook != null || attempt == MaxSelfIntersectionRetries || totalWork >= budget)
+                    break;
+                if (!ExactMeshBoolean.IsWindingClosed(candidate)) {
+                    preCheckedFailed = true;
+                    break;
+                }
+
+                string attemptReason = MeshRobustRepair.NotCleanReason(candidate, checkSelfIntersections: true);
+                if (is_cancelled()) {
+                    fail(OffsetStatus.Cancelled, "cancelled during coplanar simplification verification");
+                    return false;
+                }
+                if (attemptReason == "" || is_pure_contacts_only(candidate, attemptReason)) {
+                    preCheckedClean = true;
+                    break;
+                }
+                if (attemptReason != "self-intersections") {
+                    preCheckedFailed = true;
+                    break;
+                }
+
+                // (#2345) A localized self-intersection (e.g. flattening across a nearby overhang) must not
+                // discard valid simplification across the entire mesh: lock the offending triangles' vertices
+                // (and their 1-ring neighborhoods in res) and retry within the same work budget.
+                // Cap pair enumeration at SolidBooleanPipeline.FinalCheckPairCap so non-localized failures bail out
+                // deterministically (SelfIntersectionPairsAtMost returns the complete sorted set when Count <= cap).
+                var siPairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(candidate, SolidBooleanPipeline.FinalCheckPairCap);
+                if (is_cancelled()) {
+                    fail(OffsetStatus.Cancelled, "cancelled during coplanar simplification verification");
+                    return false;
+                }
+                if (siPairs.Count == 0 || siPairs.Count > SolidBooleanPipeline.FinalCheckPairCap) {
+                    preCheckedFailed = true;
+                    break;
+                }
+                if (extraLocked == null)
+                    extraLocked = new HashSet<Vector3d>();
+                int prevLocked = extraLocked.Count;
+                for (int i = 0; i < siPairs.Count; ++i) {
+                    Index3i fa = candidate.GetTriangle(siPairs[i].a);
+                    Index3i fb = candidate.GetTriangle(siPairs[i].b);
+                    extraLocked.Add(canon_pos(candidate.GetVertex(fa.a)));
+                    extraLocked.Add(canon_pos(candidate.GetVertex(fa.b)));
+                    extraLocked.Add(canon_pos(candidate.GetVertex(fa.c)));
+                    extraLocked.Add(canon_pos(candidate.GetVertex(fb.a)));
+                    extraLocked.Add(canon_pos(candidate.GetVertex(fb.b)));
+                    extraLocked.Add(canon_pos(candidate.GetVertex(fb.c)));
+                }
+                if (extraLocked.Count == prevLocked) {
+                    preCheckedFailed = true;
+                    break;
+                }
+                SimplifySelfIntersectionRetries++;
             }
-            if (candidate == null || removed == 0)
+
+            if (candidate == null || removed == 0) {
+                if (SimplifySelfIntersectionRetries > 0) {
+                    SimplifyReverted = true;
+                    SimplifyVerticesRemoved = 0;
+                }
                 return true;
+            }
 
-            if (SimplifyResultHook != null)
+            if (SimplifyResultHook != null) {
                 candidate = SimplifyResultHook(candidate);
+                preCheckedClean = false;
+                preCheckedFailed = false;
+            }
 
-            bool ok = candidate != null && candidate.TriangleCount > 0 && ExactMeshBoolean.IsWindingClosed(candidate);
-            if (ok && SafeRounding) {
+            bool ok = !preCheckedFailed && candidate != null && candidate.TriangleCount > 0 && ExactMeshBoolean.IsWindingClosed(candidate);
+            if (ok && SafeRounding && !preCheckedClean) {
                 string reason = MeshRobustRepair.NotCleanReason(candidate, checkSelfIntersections: true);
                 ok = reason == "" || is_pure_contacts_only(candidate, reason);
             }
@@ -3726,7 +3819,7 @@ namespace gs
             }
 
             CoplanarSimplifier(DMesh3 mesh, double dWork, double diagWork, long workBudget, CancellationToken cancellation,
-                bool requireNonDegenerate)
+                bool requireNonDegenerate, HashSet<Vector3d> extraLockedPositions = null)
             {
                 this.workBudget = Math.Max(1L, workBudget);
                 this.cancellation = cancellation;
@@ -3810,10 +3903,24 @@ namespace gs
                         lock_initial_tri(t);
                 }
 
+                // (#2345) On targeted lock-and-retry, lock every initial triangle touching a vertex that
+                // participated in a self-intersection on the previous pass.
+                if (extraLockedPositions != null && extraLockedPositions.Count > 0) {
+                    for (int t = 0; t < initialTris; ++t) {
+                        Index3i f = tris[t];
+                        if (extraLockedPositions.Contains(canon_pos(verts[f.a]))
+                            || extraLockedPositions.Contains(canon_pos(verts[f.b]))
+                            || extraLockedPositions.Contains(canon_pos(verts[f.c])))
+                            lock_initial_tri(t);
+                    }
+                }
+
                 // Lock non-sliver triangles touching sharp foldback edges (dihedral > 120 deg, n0 . n1 < -0.5, e.g.
                 // microscopic 180-degree pleats produced on rotated offsets) so ear clipping and Lawson flips never
                 // modify a folded overhang and introduce self-intersections.
-                // Micro-slivers (alt <= sliverAltTol) are excluded so Phase B can still flatten 1-ulp crease slivers.
+                // Micro-slivers (alt <= sliverAltTol) are excluded so Phase B can still flatten 1-ulp crease slivers
+                // (e.g. rotated boxes simplifying to 12 triangles); any rare unlocked overhang that self-intersects is
+                // caught and locked locally by the bounded lock-and-retry in try_simplify_coplanar_faces (#2345).
                 var initNorm = new Vector3d[initialTris];
                 var initValid = new bool[initialTris];
                 for (int t = 0; t < initialTris; ++t) {
@@ -3875,9 +3982,10 @@ namespace gs
             }
 
             public static DMesh3 Run(DMesh3 mesh, double dWork, double diagWork, long workBudget,
-                CancellationToken cancellation, out long workCount, out int removed, bool requireNonDegenerate = false)
+                CancellationToken cancellation, out long workCount, out int removed, bool requireNonDegenerate = false,
+                HashSet<Vector3d> extraLockedPositions = null)
             {
-                var s = new CoplanarSimplifier(mesh, dWork, diagWork, workBudget, cancellation, requireNonDegenerate);
+                var s = new CoplanarSimplifier(mesh, dWork, diagWork, workBudget, cancellation, requireNonDegenerate, extraLockedPositions);
                 DMesh3 result = s.execute();
                 workCount = s.workCount;
                 removed = s.removed;

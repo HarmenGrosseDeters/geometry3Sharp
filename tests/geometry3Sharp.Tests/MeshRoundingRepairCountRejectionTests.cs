@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
     {
         // a bumpy blob (as BooleanComparison's RoundingAB) and its copy shifted by 2 ulps of |x| + 1 in x: the union leaves
         // intersections and slivers that the rounding repairs, some evaluations rejected on the count
-        static DMesh3[] ShiftedBlob(int edgeVertices)
+        internal static DMesh3[] ShiftedBlob(int edgeVertices)
         {
             DMesh3 a = new Sphere3Generator_NormalizedCube() { EdgeVertices = edgeVertices, Radius = 1 }.Generate().MakeDMesh();
             foreach (int v in a.VertexIndices()) {
@@ -43,13 +43,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
             MeshRoundingRepair r = op.Rounding;
             // (pinned: the repair is deterministic; a change of these numbers is a change of the evaluations or of the counters. Re-pinned
-            // after #2373 (zip_strip, #2355), which changed this run by one evaluation)
+            // after #2373 (zip_strip, #2355), which changed this run by one evaluation; and for the tie exit with the old partners first:
+            // the same evaluations and result, 2 ties now rejected at the tie exit count as rejections on the count (35, not 33), and 31
+            // exact tests fewer)
             Assert.Equal(876, r.Evaluations);
-            Assert.Equal(27818, r.ExactPairTests);
-            Assert.Equal(33, r.CountRejections);
-            Assert.Equal(659, r.CountRejectionTests);
-            Assert.Equal(33, r.CountRejectionFewestTests);
-            Assert.Equal(new long[] { 0, 2, 4, 6, 20, 1 }, r.CountRejectionRatios);
+            Assert.Equal(27787, r.ExactPairTests);
+            Assert.Equal(35, r.CountRejections);
+            Assert.Equal(663, r.CountRejectionTests);
+            Assert.Equal(39, r.CountRejectionFewestTests);
+            Assert.Equal(new long[] { 2, 2, 4, 6, 20, 1 }, r.CountRejectionRatios);
             // (every rejection in one bin; at least oldI + 1 tests each; the tests are new-side tests of the run)
             Assert.Equal(r.CountRejections, r.CountRejectionRatios.Sum());
             Assert.True(r.CountRejectionTests >= r.CountRejectionFewestTests);

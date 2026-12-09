@@ -512,7 +512,7 @@ namespace geometry3Sharp.Tests
                         int f = k.H[e];
                         if (k.IsGhost(e / 3) || k.IsGhost(f / 3)) continue;
                         int a = k.V[e], b = k.V[Next(e)], c = k.V[Next(Next(e))], d = k.V[Next(Next(f))];
-                        Vector2d P(int v) => new Vector2d(k.X[v], k.Y[v]);
+                        Vector2d P(int v) => k.Pts[v];
                         if (ExactPredicates.Orient2d(P(c), P(d), P(a)) >= 0 || ExactPredicates.Orient2d(P(c), P(d), P(b)) <= 0) continue;
                         int t = e / 3, t2 = f / 3;
                         int hbc = k.H[Next(e)], hca = k.H[Next(Next(e))], had = k.H[Next(f)], hdb = k.H[Next(Next(f))];
@@ -560,8 +560,7 @@ namespace geometry3Sharp.Tests
                     var ys = ord.Select(i => pts400[i].y).ToArray();
                     var k = new DelaunayKernel2(xs, ys, ord);
                     Assert.True(k.Build(CancellationToken.None));
-                    k.X[200] += 0.01;
-                    k.Y[200] += 0.01;
+                    k.Pts[200] = new Vector2d(k.Pts[200].x + 0.01, k.Pts[200].y + 0.01);
                     return k;
                 }
                 var kMxSer = BuildMoved400();
@@ -657,12 +656,12 @@ namespace geometry3Sharp.Tests
                 double t = ((bx - ax) * dx + (by - ay) * dy) / len2;
                 double fx = ax + t * dx, fy = ay + t * dy;
                 double nx = bx + 1.001 * (fx - bx), ny = by + 1.001 * (fy - by);
-                k.X[vb] = nx; k.Y[vb] = ny;
+                k.Pts[vb] = new Vector2d(nx, ny);
                 try {
                     if (k.CanonicalizeTies(out string f) == -1 && f == "hull is not convex at vertex " + vb)
                         dentable.Add((hi, vb, nx, ny));
                 } finally {
-                    k.X[vb] = bx; k.Y[vb] = by;
+                    k.Pts[vb] = new Vector2d(bx, by);
                 }
             }
             Assert.True(dentable.Count >= 3, "Expected at least 3 dentable hull vertices, found " + dentable.Count);
@@ -680,8 +679,8 @@ namespace geometry3Sharp.Tests
                         int diff = (dentable[b].hi - dentable[a].hi + m) % m;
                         if (diff == 1 || diff == m - 1) continue;
                         int va = dentable[a].v, vb = dentable[b].v;
-                        k.X[va] = dentable[a].nx; k.Y[va] = dentable[a].ny;
-                        k.X[vb] = dentable[b].nx; k.Y[vb] = dentable[b].ny;
+                        k.Pts[va] = new Vector2d(dentable[a].nx, dentable[a].ny);
+                        k.Pts[vb] = new Vector2d(dentable[b].nx, dentable[b].ny);
                         try {
                             Assert.Equal(-1, k.CanonicalizeTies(out string serFail));
                             if (!serFail.StartsWith("hull is not convex at vertex ", StringComparison.Ordinal)) continue;
@@ -696,8 +695,8 @@ namespace geometry3Sharp.Tests
                             if (dentable[a].hi < hiLast && hiLast <= dentable[b].hi) ++straddledLastGhost;
                             ++testedPairs;
                         } finally {
-                            k.X[va] = xs[va]; k.Y[va] = ys[va];
-                            k.X[vb] = xs[vb]; k.Y[vb] = ys[vb];
+                            k.Pts[va] = new Vector2d(xs[va], ys[va]);
+                            k.Pts[vb] = new Vector2d(xs[vb], ys[vb]);
                         }
                     }
                 }

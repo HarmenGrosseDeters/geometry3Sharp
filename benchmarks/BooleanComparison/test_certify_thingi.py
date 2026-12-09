@@ -331,7 +331,7 @@ class RoundingComparison(unittest.TestCase):
         self.assertTrue(all(c > 0 and n > 0 for _, n, c in rows))
         self.assertEqual([k for k, _, _ in rows], sorted((k for k, _, _ in rows), key=int))
 
-    def run_rounding(self, fake):
+    def run_rounding(self, fake, extra=("ops=union",)):
         d = tempfile.mkdtemp()
         os.makedirs(os.path.join(d, "meshes"))
         open(os.path.join(d, "meshes", "34783.stl"), "w").close()
@@ -348,7 +348,7 @@ class RoundingComparison(unittest.TestCase):
         log = io.StringIO()
         try:
             with contextlib.redirect_stdout(log):
-                code = ct.run(cases, d, os.path.join(d, "rows.jsonl"), 10, "tool.dll", extra=["ops=union"])
+                code = ct.run(cases, d, os.path.join(d, "rows.jsonl"), 10, "tool.dll", extra=list(extra))
         finally:
             subprocess.run = real
         with open(os.path.join(d, "rows.jsonl")) as f:
@@ -362,6 +362,18 @@ class RoundingComparison(unittest.TestCase):
         self.assertEqual(seen, [["dotnet", "tool.dll", "rounding-thingi", mesh, "off"], ["dotnet", "tool.dll", "rounding-thingi", mesh, "on"]])
         self.assertEqual([r["case"] for r in rows], ["round-34783-off", "round-34783-on"])
         self.assertTrue(all("stderr_tail" not in r for r in rows))   # (a finished repair needs no tail)
+
+    def test_run_forwards_localized_replay_only_to_rounding_thingi(self):
+        row = {"kind": "rounding", "verdict": "clean"}
+        code, seen, rows, log, d = self.run_rounding(
+            lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr=""),
+            extra=("ops=union", "localized-replay"))
+        self.assertEqual(code, 0)
+        mesh = os.path.join(d, "meshes", "34783.stl")
+        self.assertEqual(seen, [
+            ["dotnet", "tool.dll", "rounding-thingi", mesh, "off", "localized-replay"],
+            ["dotnet", "tool.dll", "rounding-thingi", mesh, "on", "localized-replay"],
+        ])
 
     def test_an_exception_row_keeps_the_tail_and_is_printed(self):
         row = {"kind": "rounding", "verdict": "exception", "message": "InvalidOperationException: x"}
