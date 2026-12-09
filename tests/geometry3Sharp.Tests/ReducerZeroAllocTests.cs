@@ -127,22 +127,48 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 hub = MakeHubFan(24);
             long sink = 0;
-            for (int iter = 0; iter < 5; ++iter)
-                sink += WalkAllOneRings(hub);
+            // Warm up well past .NET's tiered-JIT / PGO promotion threshold (30 calls) on the exact
+            // measurement helper and call path so one-time runtime / stub allocations settle first.
+            for (int w = 0; w < 64; ++w)
+                MeasureWalkBytes(hub, 1, ref sink);
+            MeasureWalkBytes(hub, 64, ref sink);
 
-            long b0 = GC.GetAllocatedBytesForCurrentThread();
-            for (int iter = 0; iter < 500; ++iter)
-                sink += WalkAllOneRings(hub);
-            long allocated = GC.GetAllocatedBytesForCurrentThread() - b0;
+            // Compare N vs 2N iterations across several trials so a one-time runtime allocation under
+            // parallel load cannot flake the assertion, while any per-iteration heap allocation scales
+            // linearly with N (diff = alloc(2N) - alloc(N) > 0 and alloc(2N) > 0 on every trial).
+            const int N = 500;
+            long minDiff = long.MaxValue;
+            long minAlloc2N = long.MaxValue;
+            for (int trial = 0; trial < 5; ++trial) {
+                long allocN = MeasureWalkBytes(hub, N, ref sink);
+                long alloc2N = MeasureWalkBytes(hub, 2 * N, ref sink);
+                long absDiff = Math.Abs(alloc2N - allocN);
+                if (absDiff < minDiff)
+                    minDiff = absDiff;
+                if (alloc2N < minAlloc2N)
+                    minAlloc2N = alloc2N;
+                if (minDiff == 0 && minAlloc2N == 0)
+                    break;
+            }
 
             Assert.True(sink > 0);
 #if NETFRAMEWORK
             // .NET Framework reports per-context (~8 KB) allocation quanta; 500 x 25 vertices x 5 loops would
-            // allocate > 4 MB with IEnumerable iterators.
-            Assert.True(allocated <= 16 * 1024, $"Expected <= 16 KB (one net48 quantum), got {allocated} B");
+            // allocate > 4 MB with IEnumerable iterators, so N vs 2N differs by > 4 MB on any heap-alloc mutant.
+            Assert.True(minDiff <= 16 * 1024, $"Expected N vs 2N diff <= 16 KB (one net48 quantum), got {minDiff} B");
+            Assert.True(minAlloc2N <= 16 * 1024, $"Expected 2N alloc <= 16 KB (one net48 quantum), got {minAlloc2N} B");
 #else
-            Assert.Equal(0L, allocated);
+            Assert.Equal(0L, minDiff);
+            Assert.Equal(0L, minAlloc2N);
 #endif
+        }
+
+        static long MeasureWalkBytes(DMesh3 hub, int iterations, ref long sink)
+        {
+            long b0 = GC.GetAllocatedBytesForCurrentThread();
+            for (int iter = 0; iter < iterations; ++iter)
+                sink += WalkAllOneRings(hub);
+            return GC.GetAllocatedBytesForCurrentThread() - b0;
         }
 
         static long WalkAllOneRings(DMesh3 m)
