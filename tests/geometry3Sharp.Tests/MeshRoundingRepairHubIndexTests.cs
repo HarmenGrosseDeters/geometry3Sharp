@@ -20,10 +20,10 @@ namespace geometry3Sharp.Tests
         sealed class Run
         {
             public string Hash;
-            public long Evaluations, ExactTests, Effort, Enumerated, IndexQueries, IndexFallbacks;
+            public long Evaluations, ExactTests, Effort, Enumerated, IndexQueries, IndexFallbacks, DirtyTreeBuilds;
             public bool LimitReached, Clean;
             public int Degenerate;
-            public List<long> Tests, Efforts;
+            public List<long> Tests, Efforts, DirtyTrees;
             public long[] Reasons;
             public DMesh3 Result;
         }
@@ -34,8 +34,10 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair.CheckOnThisThread = check;
             var tests = logs ? new List<long>() : null;
             var efforts = logs ? new List<long>() : null;
+            var dirtyTrees = logs ? new List<long>() : null;
             MeshRoundingRepair.TestLogOnThisThread = tests;
             MeshRoundingRepair.EffortLogOnThisThread = efforts;
+            MeshRoundingRepair.DirtyTreeLogOnThisThread = dirtyTrees;
             try {
                 var op = new ExactMeshBoolean(new DMesh3(m[0]), new DMesh3(m[1]), Ops.Union) { RoundingMaxPairTests = budget };
                 Assert.True(op.Compute(), op.Error);
@@ -45,7 +47,7 @@ namespace geometry3Sharp.Tests
                     Evaluations = R.Evaluations, ExactTests = R.ExactPairTests, Effort = R.PairTests, Enumerated = R.EnumeratedNeighbours,
                     IndexQueries = R.HubIndexQueries, IndexFallbacks = R.HubIndexFallbacks, Reasons = (long[])R.HubIndexFallbackReasons.Clone(),
                     LimitReached = R.EvaluationLimitReached, Clean = op.RoundingClean, Degenerate = R.RemainingDegenerate,
-                    Tests = tests, Efforts = efforts
+                    Tests = tests, Efforts = efforts, DirtyTreeBuilds = R.DirtyTreeBuilds, DirtyTrees = dirtyTrees
                 };
                 if (r.LimitReached == false)
                     Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
@@ -55,6 +57,7 @@ namespace geometry3Sharp.Tests
                 MeshRoundingRepair.CheckOnThisThread = false;
                 MeshRoundingRepair.TestLogOnThisThread = null;
                 MeshRoundingRepair.EffortLogOnThisThread = null;
+                MeshRoundingRepair.DirtyTreeLogOnThisThread = null;
             }
         }
 
@@ -81,6 +84,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(reference.ExactTests, run.ExactTests);
             Assert.Equal(reference.Tests, run.Tests);
             AssertNoMoreEffort(reference, run);
+            // (near's structures rebuilt where the reference's were: sync_near where a query of near is no longer made)
+            Assert.Equal(reference.DirtyTreeBuilds, run.DirtyTreeBuilds);
+            Assert.Equal(reference.DirtyTrees, run.DirtyTrees);
             Assert.Equal(4L * n, run.IndexQueries);
             Assert.Equal(0, run.IndexFallbacks);
             Assert.Equal(0, reference.IndexQueries);
@@ -161,6 +167,43 @@ namespace geometry3Sharp.Tests
             Assert.DoesNotContain(m.FindTriangle(h, rim[50], rim[51]), list);
             // (the window holds 8 median wedge widths beyond t: a dozen of the 96)
             Assert.True(list.Count <= 16, $"{list.Count} listed");
+        }
+
+        // a wedge of the star that is wide around the hub (a corner on its axis, straight above it) is listed with every query
+        [Fact]
+        public void AWideWedgeOfTheStar_IsListed()
+        {
+            var m = new DMesh3();
+            int[] rim;
+            int h = Fan(m, 0, 0, 96, out rim);
+            // (its own vertices: the spoke to rim[40] has its two triangles already)
+            int up = m.AppendVertex(new Vector3d(0, 0, 0.5)), side = m.AppendVertex(0.5 * m.GetVertex(rim[40]) + new Vector3d(0, 0, 0.01));
+            int wide = m.AppendTriangle(h, side, up);
+            Assert.True(wide >= 0);
+            MeshRoundingRepair r = Applied(m);
+            var t = new Index3i(h, rim[10], rim[13]);
+            var list = new List<int>();
+            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(t, Tri(m, t), list));
+            Assert.Contains(wide, list);
+        }
+
+        // a wedge that shares a second corner with the added triangle is listed even where the edit moves that corner far away
+        // in azimuth (the wedge's range, at the corner's current position, then lies outside the window of the added triangle's)
+        [Fact]
+        public void AWedgeSharingAMovedCorner_IsListed()
+        {
+            var m = new DMesh3();
+            int[] rim;
+            int h = Fan(m, 0, 0, 96, out rim);
+            MeshRoundingRepair r = Applied(m);
+            // rim[10] moved to 0.9 of rim[40]'s position: the proposed triangle (h, rim[10], rim[41]) spans azimuths 40..41
+            Vector3d to = 0.9 * m.GetVertex(rim[40]);
+            var t = new Index3i(h, rim[10], rim[41]);
+            var T = new Triangle3d(m.GetVertex(h), to, m.GetVertex(rim[41]));
+            var list = new List<int>();
+            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(t, T, list, rim[10], to));
+            Assert.Contains(m.FindTriangle(h, rim[9], rim[10]), list);
+            Assert.Contains(m.FindTriangle(h, rim[10], rim[11]), list);
         }
 
         [Fact]
@@ -248,6 +291,69 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair r = Applied(m);
             var t = new Index3i(first, rim[10], rim[13]);
             Assert.Equal(MeshRoundingRepair.HubIndexReason.TooManyHubs, r.HubIndexQueryForTests(t, Tri(m, t), new List<int>()));
+        }
+
+        // the index on or off (NoHubIndexOnThisThread: every hub query by near): the same run, test for test, and the same effort at
+        // every evaluation (the count does not depend on how the neighbours are listed), on the fan cylinder (indexed) and on the
+        // cylinder shifted sideways (its caps overlap: every hub query is left to near)
+        [Theory]
+        [InlineData("fan", 400)]
+        [InlineData("sideways", 240)]
+        public void TheIndex_IsTheRunWithoutIt_AndCountsTheSame(string shape, int n)
+        {
+            DMesh3[] m = shape == "fan" ? MeshRoundingRepairFanCylinderTests.FanCylZ(n) : MeshRoundingRepairPartnerListsTests.ShiftedCylinder(n);
+            Run on = Union(m), off;
+            MeshRoundingRepair.NoHubIndexOnThisThread = true;
+            try { off = Union(m); } finally { MeshRoundingRepair.NoHubIndexOnThisThread = false; }
+            Assert.Equal(0, off.IndexQueries);
+            if (shape == "fan")
+                Assert.True(on.IndexQueries > 1000);
+            else
+                Assert.True(on.IndexFallbacks > 100, $"{on.IndexFallbacks} left to near [{string.Join(",", on.Reasons)}]");
+            Assert.Equal(off.Hash, on.Hash);
+            Assert.Equal(off.Tests, on.Tests);
+            Assert.Equal(off.Efforts, on.Efforts);
+            Assert.Equal(off.Enumerated, on.Enumerated);
+        }
+
+        // inputs without hubs, whose evaluations reject edits by their intersections (the new side's early exit, in the order of
+        // near): the same run as the reference, test for test (the structures of near rebuilt where the code before rebuilt them,
+        // sync_near, so every query finds its neighbours in the same order)
+        [Theory]
+        [InlineData(Ops.Union)]
+        [InlineData(Ops.Difference)]
+        public void ABlobAndItsShift_TheReferencesRun_TestForTest(Ops operation)
+        {
+            DMesh3 a = MeshRoundingRepairPartnerListsTests.Blob(Vector3d.Zero, 12), b = MeshRoundingRepairPartnerListsTests.Shifted(a, 2);
+            Run reference = Boolean(a, b, operation, legacy: true), run = Boolean(a, b, operation, legacy: false);
+            Assert.True(reference.Tests.Count > 1000);
+            Assert.Equal(reference.Hash, run.Hash);
+            Assert.Equal(reference.Tests, run.Tests);
+            AssertNoMoreEffort(reference, run);
+            Assert.Equal(reference.DirtyTreeBuilds, run.DirtyTreeBuilds);
+            Assert.Equal(reference.DirtyTrees, run.DirtyTrees);
+        }
+
+        static Run Boolean(DMesh3 a, DMesh3 b, Ops operation, bool legacy)
+        {
+            MeshRoundingRepair.LegacyEffortOnThisThread = legacy;
+            var tests = new List<long>();
+            var efforts = new List<long>();
+            var dirtyTrees = new List<long>();
+            MeshRoundingRepair.TestLogOnThisThread = tests;
+            MeshRoundingRepair.EffortLogOnThisThread = efforts;
+            MeshRoundingRepair.DirtyTreeLogOnThisThread = dirtyTrees;
+            try {
+                var op = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), operation);
+                Assert.True(op.Compute(), op.Error);
+                return new Run { Hash = MeshRoundingRepairPartnerListsTests.Hash(op.Result), Tests = tests, Efforts = efforts, Evaluations = op.Rounding.Evaluations,
+                    DirtyTreeBuilds = op.Rounding.DirtyTreeBuilds, DirtyTrees = dirtyTrees };
+            } finally {
+                MeshRoundingRepair.LegacyEffortOnThisThread = false;
+                MeshRoundingRepair.TestLogOnThisThread = null;
+                MeshRoundingRepair.EffortLogOnThisThread = null;
+                MeshRoundingRepair.DirtyTreeLogOnThisThread = null;
+            }
         }
 
         // ---- reuse, a stop and a restart, frames, threads ----

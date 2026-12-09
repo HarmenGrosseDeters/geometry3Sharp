@@ -1043,6 +1043,7 @@ namespace g3
             useHubIndex = NoHubIndexOnThisThread == false && legacyEffort == false;
             testLog = TestLogOnThisThread;
             effortLog = EffortLogOnThisThread;
+            dirtyTreeLog = DirtyTreeLogOnThisThread;
             HubIndexQueries = HubIndexFallbacks = HubIndexSorts = HubIndexRestBuilds = 0;
             Array.Clear(HubIndexFallbackReasons, 0, HubIndexFallbackReasons.Length);
             StarTakenNeighbours = 0;
@@ -1607,6 +1608,7 @@ namespace g3
             }
             dirtyTree = new TriangleBoxTree(boxes);
             DirtyTreeBuilds++;
+            dirtyTreeLog?.Add(((long)evaluations << 32) | (uint)dirtyTids.Count);
             pending.Clear();
             pendingSet.Clear();
         }
@@ -3683,7 +3685,9 @@ namespace g3
         bool legacyEffort;
         [ThreadStatic] internal static List<long> TestLogOnThisThread;
         [ThreadStatic] internal static List<long> EffortLogOnThisThread;
-        List<long> testLog, effortLog;
+        // for tests: the builds of near's dirty tree ((evaluation, triangles in it)): the moments sync_near keeps
+        [ThreadStatic] internal static List<long> DirtyTreeLogOnThisThread;
+        List<long> testLog, effortLog, dirtyTreeLog;
 
         void log_test(int partner)
         {

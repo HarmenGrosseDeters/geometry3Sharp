@@ -270,7 +270,7 @@ O3b step 1b and step 2 of #2378 (parked, section 6.1) list fewer neighbours but 
 Two levers are left, each worth at most 12-13 % end to end at 7680 slices.
 
 - **Step 1b, about 0.6-0.8 s at 7680.** The batched queries still list the removed star of the contracted hub. Its triangles are not at the kept hub, and about half of their boxes overlap each added box. Leaving them out needs their overlap count without enumerating them.
-- **Step 2, about 0.8 s at 7680.** The hub queries of the small evaluations still return the whole star: the persistent per-hub index of #2378 section 7.2.
+- **Step 2, about 0.8 s at 7680.** The hub queries of the small evaluations still return the whole star: the persistent per-hub index of #2378 section 7.2. Built in #2478 lever 2 (2026-12-09), together with lever 4b: the effort counts the neighbours the new side keeps (not removed, not taken by the star filter), not every box neighbour.
 
 A further 2.5 s of the rounding at 7680 lies outside the new side's queries (the old side, commits, passes, tree rebuilds). These levers are parked (coordinator, 2026-12-08): reopen only if fan caps beyond 7680 slices matter, then step 1b first and a profile of the 2.5 s.
 
