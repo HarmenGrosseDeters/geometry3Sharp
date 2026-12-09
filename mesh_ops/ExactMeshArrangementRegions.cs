@@ -806,6 +806,33 @@ namespace g3
             return c.a == pointId || c.b == pointId || c.c == pointId;
         }
 
+        // (#2492) where the triangle W can meet the plane of the triangle R (not coplanar with W): 0 nowhere (its corners all
+        // strictly on one side), 1 only in the hull of its corners in the plane (the others strictly on one side), with box the box
+        // of those corners; 2 elsewhere too (W crosses the plane: box is not set). Exact (Orient3d on the input points)
+        [MethodImpl(JitHints.Optimize)]
+        int plane_contact_box(InputTriangle W, InputTriangle R, out AxisAlignedBox3d box)
+        {
+            Vector3d r0 = input_vertex(R, 0), r1 = input_vertex(R, 1), r2 = input_vertex(R, 2);
+            box = AxisAlignedBox3d.Empty;
+            int side = 0;
+            bool any = false;
+            for (int k = 0; k < 3; ++k) {
+                Vector3d w = input_vertex(W, k);
+                int o = ExactPredicates.Orient3d(r0, r1, r2, w);
+                if (o == 0) {
+                    if (any == false) {
+                        box = new AxisAlignedBox3d(w);
+                        any = true;
+                    } else
+                        box.Contain(w);
+                } else if (side == 0)
+                    side = o;
+                else if (o != side)
+                    return 2;
+            }
+            return any ? 1 : 0;
+        }
+
         bool any_in_proxy_needed(int ma, int proxyId, int wi, in AxisAlignedBox3d boxW, bool sameMesh,
             TriangleBoxTree treeA, int[] proxyOfTri, List<int> hits)
         {
@@ -813,6 +840,7 @@ namespace g3
             List<int> trisA = MeshTriangles[ma];
             hits.Clear();
             treeA.Query(boxW, hits);
+            ProxyNeededHits += hits.Count;
             for (int i = 0; i < hits.Count; ++i) {
                 int ti = trisA[hits[i]];
                 if (proxyOfTri[ti] != proxyId)
@@ -1606,6 +1634,10 @@ namespace g3
 
         /// <summary> for tests: false runs the same-mesh proxy self-join of find_intersections_linear serially, as before #2313 </summary>
         internal bool ParallelProxySelfJoin = true;
+        /// <summary> for tests: true queries the proxy of a leaf of the same mesh by the leaf's whole box, as before #2492 </summary>
+        [ThreadStatic] internal static bool NoProxyContactBoxOnThisThread;
+        /// <summary> diagnostic for tests: the triangles of a proxy that the queries for the needed leaves found (any_in_proxy_needed), in the last Compute() </summary>
+        internal long ProxyNeededHits;
 
         // the same-mesh self-join over a proxy tree (find_intersections_linear), its work items in parallel: per item, in the order of
         // its box pairs, the pairs (idA, idB) (leaf ids: triangle indices; proxies: ~proxy id; the smaller tree index first) that the
@@ -2273,12 +2305,84 @@ namespace g3
                 // Non-coplanar Proxy vs Leaf: N-B5 exact needed[wi] for non-certified wi, then deduplicate walk per (wi, mp, pc.PlaneIdx).
                 if (triCertified[wi] == false && neededExtra[wi] == false) {
                     AxisAlignedBox3d boxW = boxes[mw][localIdx[wi]];
-                    if (any_in_proxy_needed(mp, pid, wi, in boxW, sameMesh, trees[mp], proxyOfTri, tmpHits))
+                    // (#2492, same mesh: a triangle T of the proxy lies in its plane, so where touch_only(T, W) is false, T meets W
+                    // in a point of W in the plane; if W does not cross the plane, that point lies in the hull of W's corners in
+                    // the plane, and T's box overlaps their box. The query by that box finds every such T, and by W's box (all
+                    // of a cone's base around its axis, for every side triangle: quadratic in the degree of the base's hub) also
+                    // others, which touch_only rejects: the same answer)
+                    int contact = 2;
+                    AxisAlignedBox3d boxC = boxW;
+                    if (sameMesh && NoProxyContactBoxOnThisThread == false) {
+                        contact = plane_contact_box(Triangles[wi], Triangles[pc.Triangles[0]], out boxC);
+                        if (contact == 2)
+                            boxC = boxW;
+                    }
+                    if (contact != 0 && any_in_proxy_needed(mp, pid, wi, in boxC, sameMesh, trees[mp], proxyOfTri, tmpHits))
                         neededExtra[wi] = true;
                 }
                 var tpKey = new TriPlaneKey(wi, mp, pc.PlaneIdx);
                 if (walkTriPlaneSet.Add(tpKey))
                     walkTriPlane.Add(tpKey);
+            }
+
+            // (#2492) the same-mesh self-join of mesh m when its leaves have a hub (a point of degree >= DefaultHubDegree among
+            // them): the pairs of two leaves from the hub-star join of the legacy path (self_pairs_hubs, #2230), which pairs
+            // the triangles of a star by MeshStarIntersections instead of by their boxes (all boxes of a star contain the hub,
+            // so the box join is quadratic in its degree), then handle_pair's filter for leaves (E1; self_pairs_hubs applies
+            // the rest: not degenerate, not touch_only; culled leaves are left out here); and the pairs with a proxy from a
+            // query of each proxy's box in the proxy tree. Both cover the box pairs of the tree's self-join exactly once (closed
+            // boxes, as SelfPairs), so the pairs and the cuts are those of the self-join, in another order (the cuts are
+            // sorted where they are used). False (nothing done) where the hub join is off or no leaf point is a hub.
+            bool proxy_self_pairs_hubs(int m)
+            {
+                if (DisableHubJoinOnThisThread)
+                    return false;
+                int hubDegree = HubDegreeOverrideOnThisThread > 0 ? Math.Max(2, HubDegreeOverrideOnThisThread) : DefaultHubDegree;
+                int[] ids = proxyLeafId[m];
+                List<AxisAlignedBox3d> pboxes = proxyBoxes[m];
+                int count = pboxes.Count;
+                var leaves = new List<int>();
+                var leafBoxes = new List<AxisAlignedBox3d>();
+                for (int k = 0; k < count; ++k) {
+                    int id = ids == null ? MeshTriangles[m][k] : ids[k];
+                    if (id < 0 || triDegenerate[id] || Culled[id])
+                        continue;
+                    leaves.Add(id);
+                    leafBoxes.Add(pboxes[k]);
+                }
+                if (leaves.Count < hubDegree)
+                    return false;
+                int[] hubPoints, hubIndex;
+                int minPt;
+                if (find_hubs_in_mesh(leaves, null, leaves.Count, hubDegree, out hubPoints, out hubIndex, out minPt) == false)
+                    return false;
+                var leafPairs = new List<long>();
+                self_pairs_hubs(leaves, null, leafBoxes, hubPoints, hubIndex, minPt, leafPairs);
+                ProxySelfJoinHubMeshes++;
+                foreach (long e in leafPairs) {
+                    int idA = (int)(e >> 32), idB = (int)(e & 0xFFFFFFFF);
+                    int pa = triPlane[idA], pb = triPlane[idB];
+                    if (pa >= 0 && pa == pb && triCertified[idA])
+                        continue; // Theorem E1 certified: touch_only == true
+                    commit_self_leaf(idA, idB);
+                }
+                if (ids != null) {
+                    var hits = new List<int>();
+                    for (int k = 0; k < count; ++k) {
+                        if (ids[k] >= 0)
+                            continue;
+                        hits.Clear();
+                        proxyTrees[m].Query(pboxes[k], hits);   // (in an order that depends only on the tree)
+                        foreach (int j in hits) {
+                            // (each pair once: a proxy pairs with every leaf, and with the proxies after it)
+                            if (j == k || (ids[j] < 0 && j < k))
+                                continue;
+                            int lo = j < k ? j : k, hi = j < k ? k : j;
+                            handle_pair(m, ids[lo], m, ids[hi]);
+                        }
+                    }
+                }
+                return true;
             }
 
             // Same-mesh proxy pairs
@@ -2294,6 +2398,8 @@ namespace g3
                     SkippedSelfJoins++;
                     continue;
                 }
+                if (SelfJoin && proxy_self_pairs_hubs(m))
+                    continue;
                 if (SelfJoin && ParallelProxySelfJoin) {
                     // the tasks in parallel: each keeps, in its box-pair order, the pairs of leaves that handle_pair's filter keeps
                     // and the pairs with a proxy (whose handling writes shared state); then, serially in task order, the kept
