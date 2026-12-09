@@ -185,3 +185,7 @@ After this round's merges (#2500, B3 lever 2, #2489, G5 UseLocalizedReplay defau
 
 ### Lesson 2026-12-09 ~22:10: merge scripts
 Always start merge2.sh copies with the Bash tool's `run_in_background: true`. Launching via `( bash mergeN.sh & )` inside a normal call let merge113/114 die silently; #2500 and #2489 sat green and unmerged for about an hour. After starting, check `ps` once.
+
+### Owner decisions 2026-12-09 ~22:45
+- **MeshMiteredOffset saddle contract = A:** the smallest valid miter fill that contains all prisms and wedges (Sigma- where it covers the band; larger only at alternating 3/3 saddles). #2424 already satisfies it on all measured saddles. Reflex miter pockets at mixed vertices (master omits up to 1e-5 q^3, relV 5e-7): fix LATER together with the exact shared point pool. C1 at mixed vertices: coordinator go (output-identical), G4 builds it as a PR.
+- **#2503 delta review (5272c2ca) CHANGES:** (A) my F2 instruction (1T -> master kernel) made triangle order depend on thread/core count, 7 DelaunayMesh2ParallelPhasesTests red. Fix: option (b) canonical triangle order on both paths (bucket by smallest vertex id) if <= ~3 % at 1M, else (a) D&C at 1T. F1: twoHLines (collinear leaves cascade) and hugeRange 1.35x slower on default threads. (B) crash/Failed on forced small-leaf collinear path (repro in review). Nit C: SeamWorkLimit int overflow. Owner-machine spike: 2.0-2.6x on 6C/12T, 3x target open (memory traffic).
