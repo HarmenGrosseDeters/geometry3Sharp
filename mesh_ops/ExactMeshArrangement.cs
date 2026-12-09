@@ -3539,7 +3539,6 @@ namespace g3
             }
 
             var found = new List<long>[items.Count];
-            bool useTighterBv = OutlierBoxPartition.DisableOnThisThread == false;
             gParallel.ForRange(items.Count, (k) => {
                 if (Cancellation.IsCancellationRequested)
                     return;
@@ -3611,9 +3610,9 @@ namespace g3
                     case 1:
                     case 2: {
                         var hits = new List<int>();
-                        double[] qAxes = null;
                         List<int> mine = members[it.A];
                         if (it.Kind == 1 && partN != null) {
+                            double[] qAxes = null;
                             var rawOut = new List<int>();
                             var outHits = new List<int>();
                             int[] seenStamp = partN.OutBoxOwner != null ? new int[partN.OutlierIndices.Length] : null;
@@ -3661,20 +3660,11 @@ namespace g3
                             if (Cancellation.IsCancellationRequested) break;
                             int li0 = mine[pos];
                             int ti0 = tris[map == null ? li0 : map[li0]];
-                            AxisAlignedBox3d qBox = joinBoxes[li0];
                             hits.Clear();
-                            if (useTighterBv) {
-                                InputTriangle T0 = Triangles[ti0];
-                                if (OutlierBoxPartition.IsSlantedThin(ref qBox, T0.V0, T0.V1, T0.V2)) {
-                                    if (qAxes == null) qAxes = new double[TriangleSeparatingAxes.Stride];
-                                    TriangleSeparatingAxes.Compute(T0.V0, T0.V1, T0.V2, qAxes, 0);
-                                    targetTree.QueryAgainstAxes(qBox, qAxes, 0, hits);
-                                } else {
-                                    targetTree.Query(qBox, hits);
-                                }
-                            } else {
-                                targetTree.Query(qBox, hits);
-                            }
+                            // (#2230) when OutlierBoxPartition is null (or for hub-to-hub Kind 2), skip QueryAgainstAxes
+                            // (matching MeshRoundingRepair): world-axis AABB internal nodes rarely prune dense rotated
+                            // strips, so per-node BoxApart is a net wall-time loss despite slightly fewer leaf hits.
+                            targetTree.Query(joinBoxes[li0], hits);
                             for (int h = 0; h < hits.Count; ++h) {
                                 int lj0 = it.Kind == 1 ? withoutHub[hits[h]] : members[it.B][hits[h]];
                                 int ui0 = tris[map == null ? lj0 : map[lj0]];

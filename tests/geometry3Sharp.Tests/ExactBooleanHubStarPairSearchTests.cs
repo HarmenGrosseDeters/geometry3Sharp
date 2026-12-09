@@ -564,5 +564,144 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(fresh.SelfJoinHubs, arr.SelfJoinHubs);
             }
         }
+
+        [Fact]
+        public void HubStar_PartNNull_Kind1And2_SkipAxes_BitIdenticalAndDeterministic()
+        {
+            // Rotated fan-capped cylinder with genuine intersecting Kind 1 (hub vs withoutHub) AND Kind 2 (hub vs hub)
+            // pairs, where all cap triangles are slanted-thin and OutlierBoxPartition.TryBuild returns null.
+            DMesh3 baseCyl = MakeFanCylinder(0, 0, 0, 10, 50, 96, addSelfIntersections: true);
+            DMesh3 cylUnrot = new DMesh3(baseCyl);
+            // Add a hubless triangle piercing BOTH bottom cap (z=0, hub 0) and top cap (z=10, hub 1) -> genuine Kind 1 pairs
+            int k1a = cylUnrot.AppendVertex(new Vector3d(15, 0, -2));
+            int k1b = cylUnrot.AppendVertex(new Vector3d(35, 5, 12));
+            int k1c = cylUnrot.AppendVertex(new Vector3d(35, -5, 12));
+            Assert.True(cylUnrot.AppendTriangle(k1a, k1b, k1c) >= 0);
+
+            DMesh3 baseRot = Rotated(baseCyl, new Vector3d(1, 2, 3), 37);
+            DMesh3 cyl = Rotated(cylUnrot, new Vector3d(1, 2, 3), 37);
+
+            // 1) MeshRepairMetrics.hub_join: exact pair-list identity vs DisableOnThisThread and vs non-hub join,
+            //    genuine Kind 1 pair contribution, and identical LastJoinWork with DisableOnThisThread false vs true.
+            List<Index2i> mrrBase = MeshRepairMetrics.SelfIntersectionPairsAtMost(baseRot, int.MaxValue);
+            List<Index2i> mrrRefNoHub;
+            MeshRepairMetrics.HubDegree = int.MaxValue;
+            try {
+                mrrRefNoHub = MeshRepairMetrics.SelfIntersectionPairsAtMost(cyl, int.MaxValue);
+            } finally {
+                MeshRepairMetrics.HubDegree = 0;
+            }
+            List<Index2i> mrrOff;
+            long workOff;
+            OutlierBoxPartition.DisableOnThisThread = true;
+            try {
+                mrrOff = MeshRepairMetrics.SelfIntersectionPairsAtMost(cyl, int.MaxValue);
+                workOff = MeshRepairMetrics.LastJoinWork;
+            } finally {
+                OutlierBoxPartition.DisableOnThisThread = false;
+            }
+            long actBefore = OutlierBoxPartition.LastActivations;
+            List<Index2i> mrrOn = MeshRepairMetrics.SelfIntersectionPairsAtMost(cyl, int.MaxValue);
+            long workOn = MeshRepairMetrics.LastJoinWork;
+            Assert.Equal(actBefore, OutlierBoxPartition.LastActivations);
+            Assert.True(MeshRepairMetrics.LastJoinHubs >= 2);
+            Assert.True(mrrOn.Count > mrrBase.Count, $"expected genuine Kind 1 pairs ({mrrOn.Count} > {mrrBase.Count})");
+            Assert.Equal(mrrRefNoHub, mrrOn);
+            Assert.Equal(mrrOff, mrrOn);
+            Assert.Equal(workOff, workOn);
+
+            // MeshRepairMetrics determinism (parallel == serial == reverse-serial, including unsorted order & LastJoinWork)
+            List<Index2i> mrrPar, mrrSer, mrrRev, unsPar, unsSer, unsRev;
+            long wPar, wSer, wRev;
+            MeshRepairMetrics.RecordUnsorted = true;
+            try {
+                gParallel.SmallLoopBudgetTicksOnThisThread = 1;
+                try {
+                    mrrPar = MeshRepairMetrics.SelfIntersectionPairsAtMost(cyl, int.MaxValue);
+                    unsPar = new List<Index2i>(MeshRepairMetrics.LastJoinUnsorted);
+                    wPar = MeshRepairMetrics.LastJoinWork;
+                } finally { gParallel.SmallLoopBudgetTicksOnThisThread = 0; }
+                gParallel.SerialOnThisThread = true;
+                try {
+                    mrrSer = MeshRepairMetrics.SelfIntersectionPairsAtMost(cyl, int.MaxValue);
+                    unsSer = new List<Index2i>(MeshRepairMetrics.LastJoinUnsorted);
+                    wSer = MeshRepairMetrics.LastJoinWork;
+                } finally { gParallel.SerialOnThisThread = false; }
+                gParallel.SerialOnThisThread = true;
+                gParallel.SerialOrderOnThisThread = -1;
+                try {
+                    mrrRev = MeshRepairMetrics.SelfIntersectionPairsAtMost(cyl, int.MaxValue);
+                    unsRev = new List<Index2i>(MeshRepairMetrics.LastJoinUnsorted);
+                    wRev = MeshRepairMetrics.LastJoinWork;
+                } finally { gParallel.SerialOrderOnThisThread = 0; gParallel.SerialOnThisThread = false; }
+            } finally {
+                MeshRepairMetrics.RecordUnsorted = false;
+            }
+            Assert.Equal(mrrSer, mrrPar);
+            Assert.Equal(mrrSer, mrrRev);
+            Assert.Equal(unsSer, unsPar);
+            Assert.Equal(unsSer, unsRev);
+            Assert.Equal(wSer, wPar);
+            Assert.Equal(wSer, wRev);
+
+            // 2) ExactMeshArrangement.self_pairs_hubs: exact pair-list identity (both order and set) vs DisableOnThisThread
+            //    and set identity vs non-hub reference, genuine Kind 1 pairs, plus parallel == serial == reverse-serial.
+            int baseArrCount = RunArr(new List<DMesh3> { new DMesh3(baseRot) }).CandidatePairList.Count;
+            List<long> arrRefNoHub;
+            ExactMeshArrangement.DisableHubJoinOnThisThread = true;
+            try {
+                arrRefNoHub = RunArr(new List<DMesh3> { new DMesh3(cyl) }).CandidatePairList.OrderBy(x => x).ToList();
+            } finally {
+                ExactMeshArrangement.DisableHubJoinOnThisThread = false;
+            }
+            List<long> arrOff;
+            OutlierBoxPartition.DisableOnThisThread = true;
+            try {
+                arrOff = RunArr(new List<DMesh3> { new DMesh3(cyl) }).CandidatePairList;
+            } finally {
+                OutlierBoxPartition.DisableOnThisThread = false;
+            }
+            long actArr = OutlierBoxPartition.LastActivations;
+            ExactMeshArrangement arrOn = RunArr(new List<DMesh3> { new DMesh3(cyl) });
+            Assert.Equal(actArr, OutlierBoxPartition.LastActivations);
+            Assert.True(arrOn.SelfJoinHubs >= 2);
+            Assert.True(arrOn.CandidatePairList.Count > baseArrCount, $"expected genuine Kind 1 pairs ({arrOn.CandidatePairList.Count} > {baseArrCount})");
+            Assert.Equal(arrOff, arrOn.CandidatePairList);
+            Assert.Equal(arrRefNoHub, arrOn.CandidatePairList.OrderBy(x => x).ToList());
+
+            List<long> arrPar, arrSer, arrRev;
+            gParallel.SmallLoopBudgetTicksOnThisThread = 1;
+            try { arrPar = RunArr(new List<DMesh3> { new DMesh3(cyl) }).CandidatePairList; }
+            finally { gParallel.SmallLoopBudgetTicksOnThisThread = 0; }
+            gParallel.SerialOnThisThread = true;
+            try { arrSer = RunArr(new List<DMesh3> { new DMesh3(cyl) }).CandidatePairList; }
+            finally { gParallel.SerialOnThisThread = false; }
+            gParallel.SerialOnThisThread = true;
+            gParallel.SerialOrderOnThisThread = -1;
+            try { arrRev = RunArr(new List<DMesh3> { new DMesh3(cyl) }).CandidatePairList; }
+            finally { gParallel.SerialOrderOnThisThread = 0; gParallel.SerialOnThisThread = false; }
+            Assert.Equal(arrSer, arrPar);
+            Assert.Equal(arrSer, arrRev);
+
+            // 3) End-to-end ExactMeshBoolean on rotated fan cylinder - box (partN == null): clean, closed, manifold, bit-identical
+            DMesh3 solid = Rotated(MakeFanCylinder(0, 0, 0, 10, 50, 96, addSelfIntersections: false), new Vector3d(1, 2, 3), 37);
+            DMesh3 box = Rotated(MakeBox(30, -20, -2, 60, 20, 12), new Vector3d(1, 2, 3), 37);
+            DMesh3 boolOff, boolOn;
+            OutlierBoxPartition.DisableOnThisThread = true;
+            try {
+                var eb = new ExactMeshBoolean(new DMesh3(solid), new DMesh3(box), ExactMeshBoolean.Operations.Difference);
+                eb.Compute();
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, eb.Status);
+                boolOff = eb.Result;
+            } finally {
+                OutlierBoxPartition.DisableOnThisThread = false;
+            }
+            var ebOn = new ExactMeshBoolean(new DMesh3(solid), new DMesh3(box), ExactMeshBoolean.Operations.Difference);
+            ebOn.Compute();
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, ebOn.Status);
+            boolOn = ebOn.Result;
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(boolOn, checkSelfIntersections: true));
+            Assert.Equal(MeshDigest(boolOff), MeshDigest(boolOn));
+        }
     }
 }
