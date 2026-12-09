@@ -133,7 +133,7 @@ The owner moves the coordinator into a claude.ai project with threads. The proje
 | PR | Lane | State | Next |
 |---|---|---|---|
 | #2503 | G2 | CDT option C; delta review of 5272c2ca: CHANGES (A: my F2 instruction made order depend on thread count -> canonical order (b); F1 twoHLines collinear leaves must be fixed IN the merge, no input dispatch; hugeRange 1.35x; B crash on forced small-leaf collinear; C overflow) | G2 push, then an Opus delta review, full-ci, merge (owner OK for order change above 16,384 stands) |
-| #2504 | G5 | UseLocalizedReplay default (owner-approved); review CHANGES: test 6.6 s needs Slow or split; UPSTREAM_CHANGES wording (opt-out is internal only); stale names/comments | G5 one push, quick check, full-ci, merge |
+| #2504 | G5 | UseLocalizedReplay default; delta 33c1c207 OK, full-ci label set; CONFLICT with master (#2489: WindingContouring.cs, RoundingThingi.cs) | G5 merges master (no rebase), one push; quick check; full-ci re-runs; merge |
 | #2505 | session (Sonnet) | geogram issue cases, tests only, all pass on master | review running; then full-ci, merge |
 | #2506 | G2 | now docs only: route-A design note (allocation lever dropped: 0 % wall time) | Opus cross-check running; then merge or G2 fixes |
 | #2497 | G4 | design note + spike results; owner decisions on C1 and contract A (below) | G4 pushes contract A into the note + guide; coordinator final check, merge; then the C1 PR (exact review on Opus) |
