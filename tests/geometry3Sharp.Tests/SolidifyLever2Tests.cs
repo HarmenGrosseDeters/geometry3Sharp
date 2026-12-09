@@ -909,17 +909,20 @@ namespace geometry3Sharp.Tests
 
         // --- Coordinator review N3: Mutant-killing tests (M3/M6, M10, M11/M12, M13/M14) ---
 
-        // Kills M3 (prevDirtyBoundary fallback check removed) and M6 (dirty_cell_needs_visit_check misses fine boundary cells):
+        // Kills M3 (prevDirtyBoundary fallback check removed) and M6 (removing || !is_refined(nb) in dirty_cell_needs_visit_check):
         // F = 4: block R = (1,0,0) has fine cells x in [4..7], y in [0..3], z in [0..3].
         // All 8 coarse corners of R are inside (-1) while true fineVal is +1 everywhere.
         // - Round 0 (refined = { R }): all 6 faces of R are interface faces with all 4 coarse corners -1, so every fine
         //   node on R's boundary is imposed to -1. No boundary edge of R crosses, so ZERO coarse cells are visited!
         //   Fine candidate f1=(4,2,1) has x=4 face -1 (on F_RD) and x=5 face +1 (interior), so flood-fill visits the
         //   fine boundary shell of R, recording 6 ImposedFaces.
-        // - Round 1 (refined = { R, D=(0,0,0) }): F_RD (x=4) ceases to be an interface face, so all 8 corners of
-        //   f1=(4,2,1) lie off all surviving interface faces and take true fineVal (+1) -> ZERO crossings -> the other
-        //   fine boundary cells of R vanish. Because zero coarse cells were visited in Round 0, ONLY fine boundary cells
-        //   populate prevDirtyBoundary, so both M3 and M6 leave stale ImposedFaces > 0 instead of falling back to 0.
+        // - Round 1 (delta = { (0,0,0), (2,0,0), (1,0,-1), (1,0,1) }): every one of the 18 face/edge neighbours of R now
+        //   lies inside dirtyZone (so !dirtyZone.Contains(nbk) is FALSE for every neighbour of every fine cell of R!).
+        //   The two surviving interface faces F_{R,+Y} with (1,1,0) and F_{R,-Y} with (1,-1,0) border unrefined, non-delta
+        //   blocks inside dirtyZone. Because F_RD (x=4) dissolved, all 8 corners of f1=(4,2,1) take true fineVal (+1) ->
+        //   ZERO crossings -> the other 55 fine boundary cells of R vanish. Only || !is_refined(nb) puts the vanished fine
+        //   cells on y=0 and y=3 into prevDirtyBoundary; without it (M6), prevDirtyBoundary is empty and 2 stale
+        //   ImposedFaces remain instead of falling back to 0.
         [Fact]
         public void IncrementalFindCrossings_DirtyBoundaryVanishedCell_TriggersFallback()
         {
@@ -938,10 +941,16 @@ namespace geometry3Sharp.Tests
             dcInc.FindCrossings();
             Assert.Equal(6, dcInc.ImposedFaces);
 
-            var grownRegion = new[] { new Vector3i(1, 0, 0), new Vector3i(0, 0, 0) };
+            // Adding all 4 X/Z face neighbours of R puts all 18 face/edge neighbours of R into dirtyZone while leaving
+            // (1,1,0) and (1,-1,0) unrefined non-delta blocks inside dirtyZone
+            var grownRegion = new[] {
+                new Vector3i(1, 0, 0),
+                new Vector3i(0, 0, 0), new Vector3i(2, 0, 0),
+                new Vector3i(1, 0, -1), new Vector3i(1, 0, 1)
+            };
             dcInc.SetRefinement(4, grownRegion, fineCands, fineVal);
             dcInc.FindCrossings();
-            Assert.False(dcInc.LastFindCrossingsIncremental, "vanished dirty-boundary fine cell must trigger fallback (kills M3/M6)");
+            Assert.False(dcInc.LastFindCrossingsIncremental, "vanished dirty-boundary fine cell next to unrefined dirtyZone block must trigger fallback (kills M3/M6)");
 
             var dcFresh = new DualContouring() {
                 IsoValue = 0, InsideIsLess = true, CellSize = 1.0, Bounds = bounds,
@@ -1122,6 +1131,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(wcRef.RefineFactor, wcSkip.RefineFactor);
             if (localRefinement && maxLocalFraction > 0)
                 Assert.Equal(4, wcSkip.RefineFactor);
+            Assert.Equal(MeshHash(mRef), MeshHash(mSkip));
+            Assert.Equal("", Invariance.Difference(mRef, mSkip));
+        }
+
+        // Kills forgetting to skip final-level gaps in ContourRefined's global while-loop (line 948: used <= maxLevels / true):
+        // LocalRefinement = false reaches used == maxLevels inside the while loop on UnfixableThinGapStandIn (which still has
+        // sub-final hidden gaps at maxLevels = 2).
+        [Fact]
+        public void SkipFinalGapCheck_GlobalLoop_SkipsFinalLevelGaps_BitIdentical()
+        {
+            double cell = 0.35;
+            DMesh3 input = UnfixableThinGapStandIn(cell);
+            var wcRef = new WindingContouring(new DMesh3[] { input }, null, 1.5, false) {
+                LocalRefinement = false, SkipFinalGapCheck = false
+            };
+            double cellRef = cell;
+            DMesh3 mRef = wcRef.ContourRefined(ref cellRef, 2, 1);
+
+            var wcSkip = new WindingContouring(new DMesh3[] { input }, null, 1.5, false) {
+                LocalRefinement = false, SkipFinalGapCheck = true
+            };
+            double cellSkip = cell;
+            DMesh3 mSkip = wcSkip.ContourRefined(ref cellSkip, 2, 1);
+
+            Assert.Equal(cell / 4.0, cellRef, 12);
+            Assert.Equal(cellRef, cellSkip);
+            Assert.True(wcRef.HiddenGapEdges + wcRef.HiddenWallEdges > 0, "expected sub-final hidden edges on global loop");
+            Assert.Equal(0, wcSkip.HiddenGapEdges);
+            Assert.Equal(0, wcSkip.HiddenWallEdges);
             Assert.Equal(MeshHash(mRef), MeshHash(mSkip));
             Assert.Equal("", Invariance.Difference(mRef, mSkip));
         }

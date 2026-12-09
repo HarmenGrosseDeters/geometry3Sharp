@@ -926,7 +926,8 @@ namespace gs
                     }
                 }
                 if (!jumped && !CancelF()) {
-                    contour = contour_adaptive(cellSize, !SkipFinalGapCheck || used < maxLevels);
+                    // defensive fallback if RequiredDepth(next) exceeded MaxSupportedDepth; no further refinement can follow
+                    contour = contour_adaptive(cellSize, !SkipFinalGapCheck);
                     evaluations += WindingEvaluations;
                     nodes += WindingNodes;
                     GapEdgesPerLevel[0] = HiddenGapEdges + HiddenWallEdges;
@@ -1084,7 +1085,8 @@ namespace gs
                 if (CancelF())
                     return null;
                 dc.SetRefinement(F, region, fine.SurfaceCells, fine.NodeValue);
-                if (SkipFinalGapCheck && used >= maxLevels) {
+                if (SkipFinalGapCheck) {
+                    // gap refinement has already exited above; callers that set SkipFinalGapCheck do not read hidden edges
                     dc.HiddenGapF = null;
                     dc.HiddenWallF = null;
                 }
