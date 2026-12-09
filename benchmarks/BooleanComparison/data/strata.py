@@ -127,7 +127,8 @@ def strata(row, table=None):
 
 def tier(row, op):
     """the outcome of one operation: rejected (the method refused the input), failed (failed / crash / timeout), clean (including an
-    empty result that is volume-consistent), degenerate-only (closed, no self-intersection, identities hold, only degenerate triangles:
+    empty result that is volume-consistent, and a pinched one: correct, touching itself only at an edge or a vertex, which the eval
+    splits; analyze.py, owner 2026-11-17; the report counts them), degenerate-only (closed, no self-intersection, identities hold, only degenerate triangles:
     a report column, NotCleanReason is unchanged), broken (anything else)"""
     s = row.get(f"{op}_status")
     if s == "rejected":
@@ -139,6 +140,8 @@ def tier(row, op):
     if reason == "":
         return "clean"
     if reason == "empty" and consistent and not row.get(f"{op}_removed_components"):
+        return "clean"
+    if reason == "pinches" and consistent:
         return "clean"
     if reason == "degenerate triangles" and consistent and not row.get(f"{op}_selfint") and row.get(f"{op}_manifold_closed", True):
         return "degenerate-only"
@@ -265,8 +268,8 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
     # (B) outcomes per axis, stratum and method
     p("### Outcomes per stratum")
     p()
-    p("| axis | stratum | method | cases | operations | rejected | failed | clean | degenerate-only | broken | clean (95 % Wilson) | max identity error | removed components | effort-limit hits |")
-    p("|" + "---|" * 14)
+    p("| axis | stratum | method | cases | operations | rejected | failed | clean | degenerate-only | broken | clean (95 % Wilson) | max identity error | removed components | effort-limit hits | clean of which pinched | broken of which emptied by rounding |")
+    p("|" + "---|" * 16)
     for a, names in AXES.items():
         for n in names + ["unknown"]:
             ks = [k for k in cases if tags[k][a] == n]
@@ -286,8 +289,11 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
                 removed = sum((r.get(f"{op}_removed_components") or 0) for r in rs for op in OPS) if m == "ours" else "–"
                 effort = sum(1 for r in rs for op in OPS if ((r.get(f"{op}_rounding") or {}).get("evaluation_limit_reached")
                                                             or (r.get(f"{op}_rounding") or {}).get("stopped_by_pair_tests"))) if m == "ours" else "–"
+                pinched = sum(1 for r in rs for op in OPS if f"{op}_status" in r and r.get(f"{op}_clean_reason") == "pinches" and tier(r, op) == "clean")
+                emptied = sum(1 for r in rs for op in OPS if f"{op}_status" in r and r.get(f"{op}_clean_reason") == "empty"
+                              and r.get(f"{op}_removed_components") and tier(r, op) == "broken")
                 p(f"| {a} | {n} | {m} | {len(rs)} | {len(t)} | {c['rejected']} | {c['failed']} | {c['clean']} | {c['degenerate-only']} | {c['broken']} | "
-                  f"{100 * lo:.0f}-{100 * hi:.0f} % | {err:.1e} | {removed} | {effort} |")
+                  f"{100 * lo:.0f}-{100 * hi:.0f} % | {err:.1e} | {removed} | {effort} | {pinched} | {emptied} |")
     p()
     # (C) timing on the shared subset: the operations every method solved without "broken" (clean or degenerate-only)
     p("### Timing on the shared subset")
