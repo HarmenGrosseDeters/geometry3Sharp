@@ -22,7 +22,7 @@ namespace g3
     /// <para>Independent instances, and one instance on different threads, may compute concurrently. Expected time
     /// O(n log n).</para>
     /// </remarks>
-    public sealed class DelaunayMesh2
+    public sealed partial class DelaunayMesh2
     {
         /// <summary> Coordinates with a larger absolute value are rejected: beyond it the exact predicates could overflow. </summary>
         public const double CoordinateLimit = 1e70;
@@ -57,9 +57,22 @@ namespace g3
         public Triangulation2Result Compute(IReadOnlyList<Vector2d> points, CancellationToken cancellationToken = default(CancellationToken))
         {
             LastComputeUsedParallelPhasesOnThisThread = false;
+            LastComputeUsedDivideAndConquerOnThisThread = false;
             if (points == null) throw new ArgumentNullException(nameof(points));
             int n = points.Count;
             int minPts = Math.Max(2, ParallelMinPoints);
+            if (DivideAndConquer) {
+                int leafCount = LeafCountFor(n, minPts);
+                if (leafCount > 1) {
+                    bool par = MaxThreads != 1 && (gParallel.SerialOnThisThread || Environment.ProcessorCount > 1 || MaxThreads > 1);
+                    LastComputeUsedParallelPhasesOnThisThread = par;
+                    if (par) {
+                        using (var runner = new DelaunayKernel2.ParallelRunner(MaxThreads, ForceBlocksForTests))
+                            return ComputeDivideAndConquer(points, leafCount, runner, cancellationToken);
+                    }
+                    return ComputeDivideAndConquer(points, leafCount, null, cancellationToken);
+                }
+            }
             bool useParallel = n >= minPts && MaxThreads != 1 && (gParallel.SerialOnThisThread || Environment.ProcessorCount > 1 || MaxThreads > 1);
             LastComputeUsedParallelPhasesOnThisThread = useParallel;
             if (!useParallel) return ComputeSerial(points, cancellationToken);
@@ -100,7 +113,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static Vector2d[] CopyAndValidateSerial(IReadOnlyList<Vector2d> points)
+        internal static Vector2d[] CopyAndValidateSerial(IReadOnlyList<Vector2d> points)
         {
             int n = points.Count;
             var vertices = new Vector2d[n];
