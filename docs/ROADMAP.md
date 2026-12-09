@@ -87,6 +87,9 @@ Standing rules (not pending): a Phase 5 item that is not small goes to the owner
 - Tet P4(c) input-conforming CDT and P3 follow-ups (boundary sizing, curvature size field, target count): parked / on demand ([TET_MESHING.md](design/TET_MESHING.md)).
 - Dual contouring coarse-first construction (opt-in sparse grid with implicit bounds): unscheduled ([DC_ADAPTIVE_SIMPLIFICATION.md](design/DC_ADAPTIVE_SIMPLIFICATION.md)).
 - Plane-based boolean kernel (EMBER / octree-BSP): re-examined 2026-11-19 ([PLANE_BASED_KERNEL_STUDY_2026-11.md](research/PLANE_BASED_KERNEL_STUDY_2026-11.md)) — no-go (owner 2026-11-19).
+- Showcase examples (ideas, owner 2026-12-09; once the current feature work is done): end-to-end pipelines that use as much of the library as possible (dogfooding: every rough edge becomes an issue) and ship as a guide plus a compiled example in `docs/examples/`, procedural data only. Each stage must give a clean result (`NotCleanReason`), and the whole pipeline is checked over `Similarity.All()` and permuted input. A design note comes first.
+  - **Site model:** DEM points and breaklines to a 2.5D CDT terrain, road and building pad with slopes (`TerrainSlope`), cut and fill volumes from exact booleans of the existing and design terrain, extruded buildings, a printable shell (`MeshMiteredOffset`, `TpmsLattice`, `MeshRobustRepair`) exported as 3MF/glTF, optionally a tet mesh of the ground. Shows UTM coordinates, mixed scales and exact volumes.
+  - **Lightweight part:** a procedural bracket shelled by an inward mitered offset, a TPMS lattice infill, exact booleans, a tet mesh for FEM, a quad remesh for CAD export and a reduced preview.
 - Hard open problems, Phase 5 research candidates, Z3 SMT checks, and unread permissive sources: [research.md](roadmap/research.md), [sources-surveys.md](roadmap/sources-surveys.md), [hotspots.md](roadmap/hotspots.md).
 
 ## Done
