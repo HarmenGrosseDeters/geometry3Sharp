@@ -1589,7 +1589,7 @@ namespace g3
         {
             if ( vertices_refcount.isValid(vID) ) {
                 int count = 0;
-                foreach (int eid in vertex_edges.ValueItr(vID)) {
+                foreach (int eid in vertex_edges.Values(vID)) {
                     int ei = 4 * eid;
                     if ( edges[ei+3] == InvalidID ) {
                         if (count == 0)
@@ -1614,7 +1614,7 @@ namespace g3
         {
             if (vertices_refcount.isValid(vID)) {
                 int count = 0;
-                foreach (int eid in vertex_edges.ValueItr(vID)) {
+                foreach (int eid in vertex_edges.Values(vID)) {
                     int ei = 4 * eid;
                     if ( edges[ei+3] == InvalidID ) 
                         e[count++] = eid;
@@ -1636,7 +1636,7 @@ namespace g3
                 return MeshResult.Failed_NotAVertex;
 
             if (bUseOrientation) {
-                foreach (int eid in vertex_edges.ValueItr(vID)) {
+                foreach (int eid in vertex_edges.Values(vID)) {
                     int vOther = edge_other_v(eid, vID);
 					int i = 4*eid;
                     int et0 = edges[i + 2];
@@ -1648,7 +1648,7 @@ namespace g3
                 }
             } else {
                 // brute-force method
-                foreach (int eid in vertex_edges.ValueItr(vID)) {
+                foreach (int eid in vertex_edges.Values(vID)) {
 					int i = 4*eid;					
                     int t0 = edges[i + 2];
                     if (vTriangles.Contains(t0) == false)
@@ -1679,7 +1679,7 @@ namespace g3
             if (!IsVertex(vID))
                 return -1;
             int N = 0;
-            foreach (int eid in vertex_edges.ValueItr(vID)) {
+            foreach (int eid in vertex_edges.Values(vID)) {
                 int vOther = edge_other_v(eid, vID);
 				int i = 4*eid;
                 int et0 = edges[i + 2];
@@ -1752,6 +1752,163 @@ namespace g3
             return bx;
         }
 
+        /// <summary>
+        /// Zero-allocation struct enumerable over edge IDs incident to vID (exact same order as VtxEdgesItr).
+        /// </summary>
+        internal VtxEdgeEnumerable VtxEdgesFast(int vID)
+        {
+            return new VtxEdgeEnumerable(this, vID);
+        }
+
+        /// <summary>
+        /// Zero-allocation struct enumerable over neighbor vertex IDs of vID (exact same order as VtxVerticesItr).
+        /// </summary>
+        internal VtxVertexEnumerable VtxVerticesFast(int vID)
+        {
+            return new VtxVertexEnumerable(this, vID);
+        }
+
+        /// <summary>
+        /// Zero-allocation struct enumerable over triangle IDs incident to vID (exact same order as VtxTrianglesItr).
+        /// </summary>
+        internal VtxTriangleEnumerable VtxTrianglesFast(int vID)
+        {
+            return new VtxTriangleEnumerable(this, vID);
+        }
+
+        internal readonly struct VtxEdgeEnumerable
+        {
+            readonly DMesh3 mesh;
+            readonly int vID;
+            internal VtxEdgeEnumerable(DMesh3 mesh, int vID) { this.mesh = mesh; this.vID = vID; }
+            public VtxEdgeEnumerator GetEnumerator() { return new VtxEdgeEnumerator(mesh, vID); }
+        }
+
+        internal struct VtxEdgeEnumerator
+        {
+            SmallListSet.ValueEnumerator inner;
+            readonly bool active;
+
+            internal VtxEdgeEnumerator(DMesh3 mesh, int vID)
+            {
+                if (mesh != null && mesh.vertices_refcount.isValid(vID)) {
+                    inner = mesh.vertex_edges.Values(vID).GetEnumerator();
+                    active = true;
+                } else {
+                    inner = default;
+                    active = false;
+                }
+            }
+
+            public int Current { get { return inner.Current; } }
+            public bool MoveNext() { return active && inner.MoveNext(); }
+        }
+
+        internal readonly struct VtxVertexEnumerable
+        {
+            readonly DMesh3 mesh;
+            readonly int vID;
+            internal VtxVertexEnumerable(DMesh3 mesh, int vID) { this.mesh = mesh; this.vID = vID; }
+            public VtxVertexEnumerator GetEnumerator() { return new VtxVertexEnumerator(mesh, vID); }
+        }
+
+        internal struct VtxVertexEnumerator
+        {
+            readonly DMesh3 mesh;
+            readonly int vID;
+            SmallListSet.ValueEnumerator inner;
+            readonly bool active;
+            int current;
+
+            internal VtxVertexEnumerator(DMesh3 mesh, int vID)
+            {
+                this.mesh = mesh;
+                this.vID = vID;
+                current = InvalidID;
+                if (mesh != null && mesh.vertices_refcount.isValid(vID)) {
+                    inner = mesh.vertex_edges.Values(vID).GetEnumerator();
+                    active = true;
+                } else {
+                    inner = default;
+                    active = false;
+                }
+            }
+
+            public int Current { get { return current; } }
+            public bool MoveNext()
+            {
+                if (!active || !inner.MoveNext())
+                    return false;
+                current = mesh.edge_other_v(inner.Current, vID);
+                return true;
+            }
+        }
+
+        internal readonly struct VtxTriangleEnumerable
+        {
+            readonly DMesh3 mesh;
+            readonly int vID;
+            internal VtxTriangleEnumerable(DMesh3 mesh, int vID) { this.mesh = mesh; this.vID = vID; }
+            public VtxTriangleEnumerator GetEnumerator() { return new VtxTriangleEnumerator(mesh, vID); }
+        }
+
+        internal struct VtxTriangleEnumerator
+        {
+            readonly DMesh3 mesh;
+            readonly int vID;
+            SmallListSet.ValueEnumerator inner;
+            readonly bool active;
+            int pendingTri;
+            int current;
+
+            internal VtxTriangleEnumerator(DMesh3 mesh, int vID)
+            {
+                this.mesh = mesh;
+                this.vID = vID;
+                pendingTri = InvalidID;
+                current = InvalidID;
+                if (mesh != null && mesh.IsVertex(vID)) {
+                    inner = mesh.vertex_edges.Values(vID).GetEnumerator();
+                    active = true;
+                } else {
+                    inner = default;
+                    active = false;
+                }
+            }
+
+            public int Current { get { return current; } }
+            public bool MoveNext()
+            {
+                if (!active)
+                    return false;
+                if (pendingTri != InvalidID) {
+                    current = pendingTri;
+                    pendingTri = InvalidID;
+                    return true;
+                }
+                while (inner.MoveNext()) {
+                    int eid = inner.Current;
+                    int vOther = mesh.edge_other_v(eid, vID);
+                    int i = 4 * eid;
+                    int et0 = mesh.edges[i + 2];
+                    int et1 = mesh.edges[i + 3];
+                    bool has0 = mesh.tri_has_sequential_v(et0, vID, vOther);
+                    bool has1 = et1 != InvalidID && mesh.tri_has_sequential_v(et1, vID, vOther);
+                    if (has0) {
+                        current = et0;
+                        if (has1)
+                            pendingTri = et1;
+                        return true;
+                    }
+                    if (has1) {
+                        current = et1;
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
 
         /// <summary>
         ///  from edge and vert, returns other vert, two opposing verts, and two triangles
@@ -1779,7 +1936,7 @@ namespace g3
             centroid = Vector3d.Zero;
             if (vertices_refcount.isValid(vID)) {
                 int n = 0;
-                foreach (int eid in vertex_edges.ValueItr(vID)) {
+                foreach (int eid in vertex_edges.Values(vID)) {
                     int other_idx = 3 * edge_other_v(eid, vID);
                     centroid.x += vertices[other_idx];
                     centroid.y += vertices[other_idx + 1];
@@ -1966,7 +2123,7 @@ namespace g3
             if (triangle_groups == null)
                 throw new Exception("DMesh3.IsGroupBoundaryVertex: no triangle groups!");
             int group_id = int.MinValue;
-            foreach (int eID in vertex_edges.ValueItr(vID)) {
+            foreach (int eID in vertex_edges.Values(vID)) {
                 int et0 = edges[4 * eID + 2];
                 int g0 = triangle_groups[et0];
                 if (group_id != g0) {
@@ -1997,7 +2154,7 @@ namespace g3
             if (triangle_groups == null)
                 throw new Exception("DMesh3.IsGroupJunctionVertex: no triangle groups!");
             Index2i groups = Index2i.Max;
-            foreach (int eID in vertex_edges.ValueItr(vID)) {
+            foreach (int eID in vertex_edges.Values(vID)) {
                 Index2i et = new Index2i(edges[4 * eID + 2], edges[4 * eID + 3]);
                 for (int k = 0; k < 2; ++k) {
                     if (et[k] == InvalidID)
@@ -2029,7 +2186,7 @@ namespace g3
                 throw new Exception("DMesh3.GetVertexGroups: " + vID + " is not a valid vertex");
             if (triangle_groups == null)
                 throw new Exception("DMesh3.GetVertexGroups: no triangle groups!");
-            foreach (int eID in vertex_edges.ValueItr(vID)) {
+            foreach (int eID in vertex_edges.Values(vID)) {
                 int et0 = edges[4 * eID + 2];
                 int g0 = triangle_groups[et0];
                 if ( groups.Contains(g0) == false )
@@ -2059,7 +2216,7 @@ namespace g3
                 throw new Exception("DMesh3.GetAllVertexGroups: " + vID + " is not a valid vertex");
             if (triangle_groups == null)
                 throw new Exception("DMesh3.GetAllVertexGroups: no triangle groups!");
-            foreach (int eID in vertex_edges.ValueItr(vID)) {
+            foreach (int eID in vertex_edges.Values(vID)) {
                 int et0 = edges[4 * eID + 2];
                 int g0 = triangle_groups[et0];
                 if (groups.Contains(g0) == false)
@@ -2094,7 +2251,7 @@ namespace g3
                 // find a boundary edge to start at
                 int start_eid = -1;
                 bool start_at_boundary = false;
-                foreach (int eid in vertex_edges.ValueItr(vID)) {
+                foreach (int eid in vertex_edges.Values(vID)) {
                     if (edges[4 * eid + 3] == DMesh3.InvalidID) {
                         start_at_boundary = true;
                         start_eid = eid;
@@ -2505,7 +2662,7 @@ namespace g3
                     uv[ukc] = uv[ukl]; uv[ukc+1] = uv[ukl+1];
                 }
 
-                foreach ( int eid in vertex_edges.ValueItr(iLastV) ) {
+                foreach ( int eid in vertex_edges.Values(iLastV) ) {
                     // replace vertex in edges
                     replace_edge_vertex(eid, iLastV, iCurV);
 

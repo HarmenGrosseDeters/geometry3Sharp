@@ -71,7 +71,7 @@ namespace g3
             double det = Math.Abs(1.0 - a01 * a01);
             double b1, s0, s1, sqrDist;
 
-            if (det >= MathUtil.ZeroTolerance) {
+            if (det >= NearParallelDistance.SmallDetThreshold) {
                 b1 = -kDiff.Dot(ray.Direction);
                 s1 = a01 * b0 - b1;
 
@@ -88,16 +88,29 @@ namespace g3
                     s1 = (double)0;
                     sqrDist = b0 * s0 + c;
                 }
-            } else if (NearParallelDistance.TryFind(
+
+                if (c > NearParallelDistance.CancelFactor * sqrDist &&
+                    NearParallelDistance.TryFind3D(
+                        line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
+                        ray.Origin, ray.Direction, 0, double.PositiveInfinity,
+                        out double gteS0, out double gteS1, out double gteSqrDist)) {
+                    s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
+                }
+            } else if (NearParallelDistance.TryFind3D(
                            line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
                            ray.Origin, ray.Direction, 0, double.PositiveInfinity,
-                           false, out s0, out s1, out sqrDist)) {
-                // Nearly parallel (an angle below about 1e-4) but not parallel: s0, s1 and sqrDist are set.
+                           out s0, out s1, out sqrDist)) {
+                // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
                 // Lines are parallel, closest pair with one point at ray origin.
                 s0 = -b0;
                 s1 = (double)0;
                 sqrDist = b0 * s0 + c;
+                if (NearParallelDistance.TryRecomputeCancelled3D(
+                        c, sqrDist, line.Origin, line.Direction, s0, ray.Origin, ray.Direction, s1,
+                        out double directSqrDist)) {
+                    sqrDist = directSqrDist;
+                }
             }
 
             LineClosest = line.Origin + s0 * line.Direction;

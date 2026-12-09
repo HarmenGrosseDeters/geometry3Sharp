@@ -225,6 +225,36 @@ def evaluate(d, methods, case, info, runs, ops):
         rows.append(r)
     return rows
 
+def pair_features(d):
+    """the cheap pre-run features of the placed pair A.off, B.off (BooleanComparison pair-features; the strata of
+    docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md), stored in the row's input; BOOLCMP_FEATURES=0 turns them off"""
+    if os.environ.get("BOOLCMP_FEATURES", "1") == "0":
+        return None
+    try:
+        e = subprocess.run(tool + ["pair-features", d], capture_output=True, text=True, timeout=600)
+        return json.loads(e.stdout.strip().splitlines()[-1])
+    except Exception as ex:          # (a feature failure never fails the case)
+        return {"error": repr(ex)[:200]}
+
+def place(case, d):
+    """writes the inputs A.off, B.off of a pairwise case into d and returns its info (RuntimeError if the export refuses it)"""
+    if "case" in case:
+        for f in ("A.off", "B.off", "info.json"):
+            shutil.copy(os.path.join(case["case"], f), d)
+        with open(os.path.join(d, "info.json")) as f:
+            return json.load(f)
+    if "thingi_contact" in case:
+        cmd, limit = tool + ["thingi-contact"] + case["thingi_contact"][:2] + [d] + case["thingi_contact"][2:], 3600
+    elif "thingi_pair" in case:
+        cmd, limit = tool + ["thingi-pair"] + case["thingi_pair"][:2] + [d] + case["thingi_pair"][2:], 3600
+    else:
+        cmd, limit = tool + (["export", case["mesh"], d] if "mesh" in case else ["pair", case["a"], case["b"], d]), 1800
+    e = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+    info = json.loads(e.stdout.strip().splitlines()[-1])
+    if "error" in info:
+        raise RuntimeError(info["error"])
+    return info
+
 def process(case, methods, timeout):
     d = tempfile.mkdtemp(prefix="boolcmp_")
     try:
@@ -237,26 +267,8 @@ def process(case, methods, timeout):
                     o["path"] = os.path.join(case["sequence"], o["path"])
             runs = {m: {"final": run_sequence(m, request, d, timeout)} for m in methods}
             return evaluate(d, methods, case, info, runs, ["final"])
-        if "case" in case:
-            for f in ("A.off", "B.off", "info.json"):
-                shutil.copy(os.path.join(case["case"], f), d)
-            info = json.load(open(os.path.join(d, "info.json")))
-        elif "thingi_contact" in case:
-            e = subprocess.run(tool + ["thingi-contact"] + case["thingi_contact"][:2] + [d] + case["thingi_contact"][2:], capture_output=True, text=True, timeout=3600)
-            info = json.loads(e.stdout.strip().splitlines()[-1])
-            if "error" in info:
-                raise RuntimeError(info["error"])
-        elif "thingi_pair" in case:
-            e = subprocess.run(tool + ["thingi-pair"] + case["thingi_pair"][:2] + [d] + case["thingi_pair"][2:], capture_output=True, text=True, timeout=3600)
-            info = json.loads(e.stdout.strip().splitlines()[-1])
-            if "error" in info:
-                raise RuntimeError(info["error"])
-        else:
-            cmd = tool + (["export", case["mesh"], d] if "mesh" in case else ["pair", case["a"], case["b"], d])
-            e = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-            info = json.loads(e.stdout.strip().splitlines()[-1])
-            if "error" in info:
-                raise RuntimeError(info["error"])
+        info = place(case, d)
+        info["features"] = pair_features(d)
         runs = {m: {op: run_one(m, op, d, timeout) for op in ops_of(m)} for m in methods}
         return evaluate(d, methods, case, info, runs, OPS)
     except Exception as ex:

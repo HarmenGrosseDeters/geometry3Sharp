@@ -36,12 +36,14 @@ CONFIG_ENV = {"A": {}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_WRAP_BUDG
               # the quality-aware manifold step (MeshAlphaWrap.PullPinchPoints, docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
               "F": {"BENCH_WRAP_PULL": "1"},
               # the snap back onto the input (MeshAlphaWrap.SnapToInput, #1478: criterion (a) of the accuracy note, clean on at least 99 %)
-              "G": {"BENCH_WRAP_SNAP": "1"}}
+              "G": {"BENCH_WRAP_SNAP": "1"},
+              # opt-in localized replay in Reducer (WindingContouring + SimplifyWithin, #2429 / #2226)
+              "H": {"BENCH_LOCALIZED_REPLAY": "1"}}
 # the BENCH_REPAIR modes the measurement may run (validated by the workflow and by cmd_run / run_one)
 REPAIR_MODES = ("wrappipe", "robust")
-# the configurations that mean something in each mode (robust reads BENCH_WRAP_BUDGET and BENCH_WRAP_COARSEN_CAP, not the others)
-ROBUST_CONFIGS = "ACDE"
-UNSET = ("BENCH_WRAP_FEATURES", "BENCH_WRAP_BUDGET", "BENCH_WRAP_COARSEN_CAP", "BENCH_WRAP_PULL", "BENCH_WRAP_SNAP", "BENCH_FIDELITY")
+# the configurations that mean something in each mode (robust reads BENCH_WRAP_BUDGET, BENCH_WRAP_COARSEN_CAP and BENCH_LOCALIZED_REPLAY)
+ROBUST_CONFIGS = "ACDEH"
+UNSET = ("BENCH_WRAP_FEATURES", "BENCH_WRAP_BUDGET", "BENCH_WRAP_COARSEN_CAP", "BENCH_WRAP_PULL", "BENCH_WRAP_SNAP", "BENCH_LOCALIZED_REPLAY", "BENCH_FIDELITY")
 
 
 def read_ids(path):

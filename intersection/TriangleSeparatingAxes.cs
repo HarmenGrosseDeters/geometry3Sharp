@@ -137,6 +137,56 @@ namespace g3
             return lo > data[o + 13 + 2 * k] || data[o + 12 + 2 * k] > hi;
         }
 
+        /// <summary>
+        /// The closed axis-aligned box [bx0, bx1] x [by0, by1] x [bz0, bz1] and the triangle whose axes are in data
+        /// at offset o are strictly apart along one of those four axes: they have no common point in exact real
+        /// arithmetic.
+        ///
+        /// Proof. For any axis a = (ax, ay, az) and any point x in the box B, the minimum and maximum of a.x over B
+        /// are attained at the two opposite box corners whose d-th coordinate minimizes / maximizes a_d * x_d. Because
+        /// IEEE 754 multiplication is monotonic, Math.Min(fl(a_d * b_d0), fl(a_d * b_d1)) and Math.Max(fl(a_d * b_d0),
+        /// fl(a_d * b_d1)) equal the exact rounded products at those two corners (and propagate NaN if any input or
+        /// product is NaN, including 0 * +-inf). The subsequent two-sum projections pmin, pmax, magnitudes smin, smax,
+        /// margin m = fl(fl(Gamma * max(smin, smax)) + Tiny) and endpoint comparisons are identical to Interval on
+        /// those two exact corners, so Steps 1 to 6, Underflow (Tiny = 2^-1072), and Overflow / NaN above apply
+        /// verbatim. For any BVH node box B containing a subtree of triangles U, BoxApart(T, B) implies T and B are
+        /// disjoint, hence T and every U in the subtree are disjoint.
+        /// </summary>
+        [MethodImpl(JitHints.Optimize)]
+        internal static bool BoxApart(double[] data, int o, double bx0, double by0, double bz0, double bx1, double by1, double bz1)
+        {
+            for (int k = 0; k < 4; ++k)
+                if (BoxApartAlong(data, o, k, bx0, by0, bz0, bx1, by1, bz1))
+                    return true;
+            return false;
+        }
+
+        /// <summary> BoxApart for a 6-double box stored at b[bo .. bo + 5] (min x,y,z, max x,y,z) </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool BoxApart(double[] data, int o, double[] b, int bo)
+        {
+            return BoxApart(data, o, b[bo], b[bo + 1], b[bo + 2], b[bo + 3], b[bo + 4], b[bo + 5]);
+        }
+
+        /// <summary> BoxApart along axis k only </summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal static bool BoxApartAlong(double[] data, int o, int k, double bx0, double by0, double bz0, double bx1, double by1, double bz1)
+        {
+            double ax = data[o + 3 * k], ay = data[o + 3 * k + 1], az = data[o + 3 * k + 2];
+            double px0 = ax * bx0, px1 = ax * bx1;
+            double py0 = ay * by0, py1 = ay * by1;
+            double pz0 = az * bz0, pz1 = az * bz1;
+            double lx = Math.Min(px0, px1), hx = Math.Max(px0, px1);
+            double ly = Math.Min(py0, py1), hy = Math.Max(py0, py1);
+            double lz = Math.Min(pz0, pz1), hz = Math.Max(pz0, pz1);
+            double pmin = (lx + ly) + lz;
+            double pmax = (hx + hy) + hz;
+            double smin = (Math.Abs(lx) + Math.Abs(ly)) + Math.Abs(lz);
+            double smax = (Math.Abs(hx) + Math.Abs(hy)) + Math.Abs(hz);
+            double m = Gamma * Math.Max(smin, smax) + Tiny;
+            return pmin - m > data[o + 13 + 2 * k] || data[o + 12 + 2 * k] > pmax + m;
+        }
+
         // lo~ and hi~ of the three points on the axis (ax, ay, az) (see the class comment; ends that are infinite or NaN
         // where a value is not finite)
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -41,6 +41,8 @@ class Select(unittest.TestCase):
         self.assertIn("BENCH_WRAP_PULL", ad.UNSET)
         self.assertEqual(ad.CONFIG_ENV["G"], {"BENCH_WRAP_SNAP": "1"})
         self.assertIn("BENCH_WRAP_SNAP", ad.UNSET)
+        self.assertEqual(ad.CONFIG_ENV["H"], {"BENCH_LOCALIZED_REPLAY": "1"})
+        self.assertIn("BENCH_LOCALIZED_REPLAY", ad.UNSET)
 
 
 class RawBoundsSummary(unittest.TestCase):
@@ -175,7 +177,7 @@ class RepairMode(unittest.TestCase):
 
     def test_modes_and_configs_are_checked(self):
         self.assertEqual(ad.REPAIR_MODES, ("wrappipe", "robust"))
-        for mode, cfgs in (("wrappipe", "ABCDEFG"), ("robust", "A"), ("robust", "ACDE")):
+        for mode, cfgs in (("wrappipe", "ABCDEFGH"), ("robust", "A"), ("robust", "ACDEH")):
             ad.check_mode(mode, cfgs)
         for mode, cfgs in (("default", "A"), ("", "A"), ("Robust", "A"), ("robust;rm", "A"), ("robust", "AB"), ("robust", "F"), ("robust", "G")):
             with self.assertRaises(ValueError, msg=(mode, cfgs)):

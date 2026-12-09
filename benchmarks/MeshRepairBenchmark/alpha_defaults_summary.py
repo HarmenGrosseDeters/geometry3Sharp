@@ -17,9 +17,10 @@ import sys
 D = sys.argv[1]
 LIST = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "cases", "alpha_defaults_list800.txt")
 LABEL = {"A": "A (defaults)", "B": "B (features)", "C": "C (budget 300k)", "D": "D (budget 300k, coarsening <= 1.5)",
-         "E": "E (budget 300k, coarsening <= 1.2)", "F": "F (PullPinchPoints)", "G": "G (SnapToInput)"}
-# the configurations that were run (B to G may be missing; A is the reference)
-CFG = [c for c in "ABCDEFG" if c == "A" or (os.path.exists(os.path.join(D, "raw", c + ".jsonl")) and os.path.getsize(os.path.join(D, "raw", c + ".jsonl")) > 0)]
+         "E": "E (budget 300k, coarsening <= 1.2)", "F": "F (PullPinchPoints)", "G": "G (SnapToInput)",
+         "H": "H (LocalizedReplay)"}
+# the configurations that were run (B to H may be missing; A is the reference)
+CFG = [c for c in "ABCDEFGH" if c == "A" or (os.path.exists(os.path.join(D, "raw", c + ".jsonl")) and os.path.getsize(os.path.join(D, "raw", c + ".jsonl")) > 0)]
 LIMIT_S = 20.0
 TIMEOUT_S = float(os.environ.get("TIMEOUT_S", "400"))
 

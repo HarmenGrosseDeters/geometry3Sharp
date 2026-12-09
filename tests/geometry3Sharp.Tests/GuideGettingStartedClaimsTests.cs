@@ -233,5 +233,80 @@ namespace geometry3Sharp.Tests
                 Assert.True(g.TriangleCount > 0);
             Assert.True(new TubeGenerator { Vertices = new List<Vector3d> { Vector3d.Zero, Vector3d.AxisZ }, Polygon = Polygon2d.MakeCircle(0.1, 8) }.Generate().MakeDMesh().TriangleCount > 0);
         }
+
+        static bool RoundTrips(double x, double o) => (x - o) + o == x;
+
+        // Guide claim: getting-started#large-coordinates (one ulp is 2.2e-16 at 1.0, 1.1e-13 at 1000 and 9.3e-10 at a 5.6e6 northing)
+        [Fact]
+        public void Guide_LargeCoordinates_UlpTable()
+        {
+            double Ulp(double x) => BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(x) + 1) - x;   // (positive finite x; Math.BitIncrement does not exist on .NET Framework)
+            Assert.InRange(Ulp(1.0), 2.2e-16, 2.3e-16);
+            Assert.InRange(Ulp(1000.0), 1.1e-13, 1.2e-13);
+            Assert.InRange(Ulp(5.6e6), 9.3e-10, 9.4e-10);
+        }
+
+        // Guide claim: getting-started#large-coordinates (a round offset, eg 500,000 / 5,600,000, round-trips bit for bit on UTM coordinates)
+        [Fact]
+        public void Guide_LargeCoordinates_RoundOffsetRoundTripsOnUtmCoordinates()
+        {
+            var rnd = new Random(1);
+            for (int i = 0; i < 20000; ++i) {
+                double e = 300000 + rnd.NextDouble() * 400000;       // UTM eastings near the central meridian
+                double n = 4.0e6 + rnd.NextDouble() * 3.0e6;         // northing within a factor of two of 5.6e6
+                Assert.True(RoundTrips(e, 500000.0), "easting " + e);
+                Assert.True(RoundTrips(n, 5600000.0), "northing " + n);
+            }
+        }
+
+        // Guide claim: getting-started#large-coordinates (the round-trip check detects an offset that is not exact)
+        [Fact]
+        public void Guide_LargeCoordinates_InexactOffsetIsDetected()
+        {
+            Assert.True(RoundTrips(5600123.456789012, 5600000.0));
+            // the shifted value 292110.06... lies in a binade with a coarser grid than the coordinate 207889.94...: rounds
+            Assert.False(RoundTrips(207889.94109718592, 500000.0));
+        }
+
+        // Guide claim: getting-started#large-coordinates (the snippet: MeshTransforms.Translate by the offset and back restores the mesh bit for bit when the offset is exact)
+        [Fact]
+        public void Guide_LargeCoordinates_TranslateAndBackRestoresMeshBitForBit()
+        {
+            DMesh3 mesh = Sphere();
+            var offset = new Vector3d(500000, 5600000, 0);
+            MeshTransforms.Translate(mesh, offset);          // UTM-like positions
+            DMesh3 original = new DMesh3(mesh);
+            bool exact = true;
+            foreach (int vid in mesh.VertexIndices()) {
+                Vector3d p = mesh.GetVertex(vid);
+                exact &= (p.x - offset.x) + offset.x == p.x && (p.y - offset.y) + offset.y == p.y;
+            }
+            Assert.True(exact);
+            MeshTransforms.Translate(mesh, -offset);
+            Assert.All(mesh.VertexIndices(), vid => Assert.True(Math.Abs(mesh.GetVertex(vid).x) < 2 && Math.Abs(mesh.GetVertex(vid).y) < 2));
+            MeshTransforms.Translate(mesh, offset);
+            foreach (int vid in mesh.VertexIndices()) {
+                Assert.Equal(BitConverter.DoubleToInt64Bits(original.GetVertex(vid).x), BitConverter.DoubleToInt64Bits(mesh.GetVertex(vid).x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(original.GetVertex(vid).y), BitConverter.DoubleToInt64Bits(mesh.GetVertex(vid).y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(original.GetVertex(vid).z), BitConverter.DoubleToInt64Bits(mesh.GetVertex(vid).z));
+            }
+        }
+
+        // Guide claim: getting-started#large-coordinates (what the library does itself: TerrainSlopeDesign.LocalFrame, the slope kernel's internal XY origin, FitCircle2 centring, near-parallel 3D distances)
+        [Fact]
+        public void Guide_LargeCoordinates_LibraryHelpersExist()
+        {
+            Assert.NotNull(typeof(TerrainSlopeDesign).GetField("LocalFrame"));
+            Assert.NotNull(typeof(TerrainSlopeDesign).GetField("UsedOrigin"));
+            var pts = new Vector2d[8];
+            for (int i = 0; i < pts.Length; ++i) {
+                double a = i * Math.PI / 4;
+                pts[i] = new Vector2d(500000 + 2 * Math.Cos(a), 5600000 + 2 * Math.Sin(a));
+            }
+            Assert.True(QuadraticFit2.FitCircle2(pts, out Circle2d c) < 1e-3);
+            Assert.Equal(500000, c.Center.x, 6);
+            Assert.Equal(5600000, c.Center.y, 6);
+            Assert.Equal(2, c.Radius, 6);
+        }
     }
 }

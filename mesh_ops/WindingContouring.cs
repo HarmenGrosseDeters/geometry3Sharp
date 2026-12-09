@@ -1349,6 +1349,19 @@ namespace gs
         [ThreadStatic] internal static int LastPostProcessContourSICheck;
 
         /// <summary>
+        /// (opt-in prototype, #2429) When true on the current thread, PostProcess uses Reducer's localized self-intersection
+        /// replay (mark ancestor vertices of Pass-1 SI pairs + margin rings, replay from contour with PreventSelfIntersections
+        /// active only for collapses touching the marked region) instead of re-reducing the entire mesh with
+        /// PreventSelfIntersections. Default false (unchanged).
+        /// </summary>
+        [ThreadStatic]
+        internal static bool UseLocalizedReplay;
+
+        /// <summary> Diagnostics of the last PostProcess localized-replay run on the current thread (benchmarks/tests). </summary>
+        [ThreadStatic]
+        internal static Reducer.LocalizedReplayStats LastReplayStats;
+
+        /// <summary>
         /// Cleanup and reduction. The reducer uses unweighted plane quadrics (error = sum of squared distances
         /// to the original planes, so corners and edges only move within the tolerance of every adjacent
         /// plane), limits how far a collapse may turn a triangle (no folds) and how bad it may make one
@@ -1374,38 +1387,58 @@ namespace gs
                 endPhase("cleanup");
             }
             if (reduceTolerance > 0 && cancelF() == false) {
-                // reduce; if that pushed the surface through itself somewhere (the contour itself has no
-                // self-intersections), reduce again with every collapse checked (slower, so only then)
-                DMesh3 contour = new DMesh3(mesh);
-                reduce(mesh, reduceTolerance * cellSize, false);
+                double tol = reduceTolerance * cellSize;
                 List<int> liveModified = null;
                 if (contourSelfIntersectionFree && cleanupModified != null && cleanupModified.Count > 0) {
                     foreach (int tid in cleanupModified) {
-                        if (contour.IsTriangle(tid))
+                        if (mesh.IsTriangle(tid))
                             (liveModified ?? (liveModified = new List<int>())).Add(tid);
                     }
                 }
                 bool contourFree = contourSelfIntersectionFree && (liveModified == null || liveModified.Count == 0);
-                bool needPass2;
-                if (contourFree) {
-                    needPass2 = MeshRepairMetrics.HasSelfIntersections(mesh);
-                    if (needPass2)
+                if (UseLocalizedReplay) {
+                    LastReplayStats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                        mesh,
+                        tol * tol,
+                        (r) => {
+                            r.AreaWeightedQuadrics = false;
+                            r.EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad);
+                            r.MinCollapseTriangleQuality = 0.05;
+                            r.Progress = new ProgressCancel(cancelF);
+                        },
+                        MeshRepairMetrics.SelfIntersectionPairs,
+                        baselineSelfIntersections: contourFree ? 0 : -1,
+                        marginRings: 3,
+                        maxReplayRounds: 2,
+                        cancelF: cancelF);
+                    if (contourFree && LastReplayStats.InitialSelfIntersections > 0)
                         LastPostProcessContourSICheck = 1;
                 } else {
-                    int after = MeshRepairMetrics.SelfIntersections(mesh);
-                    if (after <= 0) {
-                        needPass2 = false;
-                    } else if (contourSelfIntersectionFree && liveModified != null) {
-                        LastPostProcessContourSICheck = 2;
-                        needPass2 = after > count_intersections_involving(contour, liveModified, cleanupModified, after);
+                    // reduce; if that pushed the surface through itself somewhere (the contour itself has no
+                    // self-intersections), reduce again with every collapse checked (slower, so only then)
+                    DMesh3 contour = new DMesh3(mesh);
+                    reduce(mesh, tol, false);
+                    bool needPass2;
+                    if (contourFree) {
+                        needPass2 = MeshRepairMetrics.HasSelfIntersections(mesh);
+                        if (needPass2)
+                            LastPostProcessContourSICheck = 1;
                     } else {
-                        LastPostProcessContourSICheck = 3;
-                        needPass2 = after > MeshRepairMetrics.SelfIntersections(contour);
+                        int after = MeshRepairMetrics.SelfIntersections(mesh);
+                        if (after <= 0) {
+                            needPass2 = false;
+                        } else if (contourSelfIntersectionFree && liveModified != null) {
+                            LastPostProcessContourSICheck = 2;
+                            needPass2 = after > count_intersections_involving(contour, liveModified, cleanupModified, after);
+                        } else {
+                            LastPostProcessContourSICheck = 3;
+                            needPass2 = after > MeshRepairMetrics.SelfIntersections(contour);
+                        }
                     }
-                }
-                if (needPass2) {
-                    mesh.Copy(contour);
-                    reduce(mesh, reduceTolerance * cellSize, true);
+                    if (needPass2) {
+                        mesh.Copy(contour);
+                        reduce(mesh, tol, true);
+                    }
                 }
                 endPhase("reduce");
             }
