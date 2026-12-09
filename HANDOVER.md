@@ -119,7 +119,7 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
      - safe cross-block surface carry for blockSize > 4.
   3. Measure 1087141 and 55928 in each.
 - **B2:** archived 2026-12-09 evening, after its handover. Lever 2 for #2478 is on branch `claude/2478-lever2`, head ffa8d3e718aefd76139522786684e07613d91f32, pushed with no PR. The "Handover (lever 2)" section in the #2478 body has the design deltas, results, moved pins, changed assertions (none loosened) and mutants (15 killed, 8 survived, each argued equivalent or effort-only).
-  - Next: after #2500 merges, start a fresh **Sonnet** session from the branch. It merges master, runs the full suite, builds and packs, adds the UPSTREAM_CHANGES entry, opens the PR and sends the corpus inputs for thingi-pairs and abc-pairs; the coordinator dispatches them.
+  - B3 (Sonnet, session_01AaGT5DYzfivKDpsaKB6qLG) took it over on 2026-12-09 evening: it merges master, runs the checks and writes the PR body, sends the corpus inputs, and opens the PR after #2500 merges (tell B3 when that happens). It merges master, runs the full suite, builds and packs, adds the UPSTREAM_CHANGES entry, opens the PR and sends the corpus inputs for thingi-pairs and abc-pairs; the coordinator dispatches them.
   - The exact review runs on Opus.
   - Note: at archive time the session reported `unpushed_work: true`, probably for its other checked-out branch `claude/boolean-speed-simplify`. The lever 2 branch is verified on origin. Unarchive B2 only if something turns out to be missing.
 - **N1, GX:** on demand. QX is archived (#2404 open for later).
