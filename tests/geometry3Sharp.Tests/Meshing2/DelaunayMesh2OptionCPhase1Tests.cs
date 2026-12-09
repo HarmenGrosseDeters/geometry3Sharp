@@ -150,17 +150,18 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(belowOld, belowDefault, "below-16384-unchanged");
 
             var atPts = MakeAdversarial("grid", 16384);
-            // F2: single-threaded (MaxThreads == 1) uses master's serial kernel.
-            var atSer = new DelaunayMesh2 { MaxThreads = 1 }.Compute(atPts);
-            Assert.False(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
             var atOld = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(atPts);
-            AssertBitIdentical(atOld, atSer, "at-16384-1T-is-master");
-
+            // Option (a): from 16,384 points up, 1T uses the same D&C path as parallel runs so output never depends on thread count.
+            var atSer = new DelaunayMesh2 { MaxThreads = 1 }.Compute(atPts);
+            Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            var atDefault = new DelaunayMesh2 { MaxThreads = 0 }.Compute(atPts);
+            var atT2 = new DelaunayMesh2 { MaxThreads = 2 }.Compute(atPts);
             var atPar = new DelaunayMesh2 { MaxThreads = 4 }.Compute(atPts);
             Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
-            var atDcSer = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = true }.Compute(atPts);
-            AssertBitIdentical(atDcSer, atPar, "at-16384-dc-serial-eq-parallel");
-            AssertOracleContract(atOld, atPar, "at-16384-oracle");
+            AssertBitIdentical(atSer, atDefault, "at-16384-1T-eq-0T");
+            AssertBitIdentical(atSer, atT2, "at-16384-1T-eq-2T");
+            AssertBitIdentical(atSer, atPar, "at-16384-1T-eq-4T");
+            AssertOracleContract(atOld, atSer, "at-16384-oracle");
 
             // TryLocate on a shared interior grid edge (x = 64, y = 64.5) must return a valid incident triangle.
             var query = new Vector2d(64.0, 64.5);
@@ -463,24 +464,34 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Degenerate_TinyAndCollinearLeaves_MatchesOracle()
         {
-            // Case 1: N = 8 with K = 4 -> every leaf has only 2 points (< 3, HasArea == false).
+            // Case 1: N = 8 with K = 4 -> every leaf has only 2 points (< 3, HasArea == false), merged via sorted chains.
             var tiny = new[] {
                 new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 4), new Vector2d(0, 4),
                 new Vector2d(1, 1), new Vector2d(3, 1), new Vector2d(3, 3), new Vector2d(1, 3)
             };
             var oracleTiny = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(tiny);
+            var dcTiny1 = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = 4, DivideAndConquer = true }.Compute(tiny);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
             var dcTiny = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 4, DivideAndConquer = true }.Compute(tiny);
-            Assert.True(DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread > 0);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+            AssertBitIdentical(dcTiny1, dcTiny, "tiny-1T-eq-4T");
             AssertOracleContract(oracleTiny, dcTiny, "tiny-leaves");
 
-            // Case 2: Left half is purely collinear (x = 0), right half is 2D -> one leaf has HasArea == false, sibling has HasArea == true.
+            // Case 2: Left half is purely collinear (x = 0), right half is 2D -> one side HasArea == false, sibling HasArea == true.
             var halfCollinear = new List<Vector2d>();
             for (int i = 0; i < 16; ++i) halfCollinear.Add(new Vector2d(0.0, i));
             for (int i = 0; i < 16; ++i) halfCollinear.Add(new Vector2d(1.0 + (i % 4), (i / 4) * 4.0 + (i % 3) * 0.3));
             var hcArr = halfCollinear.ToArray();
             var oracleHc = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(hcArr);
+            var dcHc1 = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = 8, DivideAndConquer = true }.Compute(hcArr);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
             var dcHc = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 8, DivideAndConquer = true }.Compute(hcArr);
-            Assert.True(DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread > 0);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+            AssertBitIdentical(dcHc1, dcHc, "half-collinear-1T-eq-4T");
             AssertOracleContract(oracleHc, dcHc, "half-collinear");
         }
 
@@ -721,6 +732,233 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(baseDc.Mesh.Triangles, par.Mesh.Triangles);
                 Assert.Equal(baseDc.Mesh.Neighbours, par.Mesh.Neighbours);
             }
+        }
+
+        [Fact]
+        public void FindingB_SmallLeafReproAndEnvelopmentEdges_MergeDirectlyWithoutFallback()
+        {
+            void AssertMatchesOracleAndSerial(string name, Vector2d[] pts, int minPts)
+            {
+                var oracle = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(pts);
+                var dc1 = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = minPts, DivideAndConquer = true }.Compute(pts);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                var dc4 = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = minPts, DivideAndConquer = true }.Compute(pts);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                AssertBitIdentical(dc1, dc4, name + "-1T-eq-4T");
+                AssertOracleContract(oracle, dc4, name);
+            }
+
+            // Reviewer's exact 12-point Finding B repro (triggers full left envelopment gLBot == gLTop at level 1).
+            var repro12 = new[] {
+                new Vector2d(12, 24), new Vector2d(8, 7), new Vector2d(13, 26), new Vector2d(15, 0),
+                new Vector2d(7, 14), new Vector2d(2, 39), new Vector2d(17, 34), new Vector2d(3, 6),
+                new Vector2d(10, 20), new Vector2d(13, 38), new Vector2d(10, 32), new Vector2d(8, 33)
+            };
+            AssertMatchesOracleAndSerial("finding-b-12pt", repro12, 4);
+            AssertMatchesOracleAndSerial("finding-b-12pt-mirrorX", repro12.Select(p => new Vector2d(-p.x, p.y)).ToArray(), 4);
+            AssertMatchesOracleAndSerial("finding-b-12pt-mirrorY", repro12.Select(p => new Vector2d(p.x, -p.y)).ToArray(), 4);
+
+            // Minimal 6-point subset where L2+L3 envelopment occurs directly.
+            var repro6 = new[] {
+                new Vector2d(15, 0), new Vector2d(12, 24), new Vector2d(13, 26),
+                new Vector2d(10, 32), new Vector2d(17, 34), new Vector2d(13, 38)
+            };
+            AssertMatchesOracleAndSerial("finding-b-6pt", repro6, 2);
+
+            // Collinear endpoints strictly between tangent bridges across collinear chain merges.
+            var lowerTangentCollinearBetween = new[] {
+                new Vector2d(-2, 4), new Vector2d(0, 2), new Vector2d(0, 3), new Vector2d(0, 5),
+                new Vector2d(0, -2), new Vector2d(0, -1), new Vector2d(2, -1), new Vector2d(2, 1)
+            };
+            AssertMatchesOracleAndSerial("lower-tangent-collinear-between", lowerTangentCollinearBetween, 4);
+            AssertMatchesOracleAndSerial("t-shape-chain-chain", new[] {
+                new Vector2d(0, 0), new Vector2d(0, 2), new Vector2d(1, 0), new Vector2d(2, 0)
+            }, 2);
+
+            // Enveloped collinear chain inside 2D area hull.
+            var envelopedChain = new[] {
+                new Vector2d(0, 10), new Vector2d(0, 15), new Vector2d(0, 20),
+                new Vector2d(-5, 0), new Vector2d(10, 15), new Vector2d(-5, 30),
+                new Vector2d(2, 12), new Vector2d(3, 18)
+            };
+            AssertMatchesOracleAndSerial("enveloped-chain-area", envelopedChain, 4);
+
+            // 1-pt + chain and multi-point chain cases.
+            AssertMatchesOracleAndSerial("1pt-plus-chain", new[] {
+                new Vector2d(0, 0), new Vector2d(5, 0), new Vector2d(5, 1), new Vector2d(5, 2), new Vector2d(5, 3)
+            }, 2);
+
+            // Duplicate-heavy splits where one child collapses to an empty/single-point range.
+            AssertMatchesOracleAndSerial("dup-A-BBBB", new[] {
+                new Vector2d(0, 0), new Vector2d(1, 1), new Vector2d(1, 1), new Vector2d(1, 1), new Vector2d(1, 1)
+            }, 4);
+            AssertMatchesOracleAndSerial("dup-mixed-6", new[] {
+                new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1, 0), new Vector2d(1, 0), new Vector2d(1, 0), new Vector2d(0, 1)
+            }, 4);
+            AssertMatchesOracleAndSerial("all-identical-9", Enumerable.Repeat(new Vector2d(3, 4), 9).ToArray(), 4);
+
+            // N - 1 collinear points plus one outlier.
+            var nMinus1Collinear = new Vector2d[32];
+            for (int i = 0; i < 31; ++i) nMinus1Collinear[i] = new Vector2d(i, 2.0 * i);
+            nMinus1Collinear[31] = new Vector2d(10.0, 5.0);
+            AssertMatchesOracleAndSerial("n-minus-1-collinear-outlier", nMinus1Collinear, 4);
+        }
+
+        [Fact]
+        public void SmallLeaf_CollinearAndDuplicateFuzz_ZeroFallbacksAndMatchesOracle()
+        {
+            var rng = new Random(2503);
+            int[] thresholds = { 4, 8, 16 };
+            for (int iter = 0; iter < 420; ++iter) {
+                int n = 4 + (iter % 37);
+                int minPts = thresholds[iter % thresholds.Length];
+                int mode = (iter / thresholds.Length) % 7;
+                var pts = new Vector2d[n];
+                switch (mode) {
+                    case 0:
+                        for (int i = 0; i < n; ++i) pts[i] = new Vector2d(rng.Next(20), rng.Next(40));
+                        break;
+                    case 1: {
+                        int dir = rng.Next(3);
+                        for (int i = 0; i < n; ++i) {
+                            int k = rng.Next(12);
+                            pts[i] = dir == 0 ? new Vector2d(k, 3) : dir == 1 ? new Vector2d(5, k) : new Vector2d(k, 2 * k - 1);
+                        }
+                        break;
+                    }
+                    case 2: {
+                        bool horiz = (iter & 1) == 0;
+                        for (int i = 0; i < n; ++i) {
+                            int a = rng.Next(15);
+                            int b = (i % 2) * (1 + rng.Next(3));
+                            pts[i] = horiz ? new Vector2d(a, b) : new Vector2d(b, a);
+                        }
+                        break;
+                    }
+                    case 3: {
+                        int off = 1 + rng.Next(3);
+                        for (int i = 0; i < n - off; ++i) pts[i] = new Vector2d(rng.Next(12), 0);
+                        for (int i = n - off; i < n; ++i) pts[i] = new Vector2d(rng.Next(12), rng.Next(-6, 7));
+                        break;
+                    }
+                    case 4: {
+                        int uniq = 1 + rng.Next(4);
+                        var pool = new Vector2d[uniq];
+                        for (int u = 0; u < uniq; ++u) pool[u] = new Vector2d(rng.Next(6), rng.Next(6));
+                        for (int i = 0; i < n; ++i) pts[i] = pool[rng.Next(uniq)];
+                        break;
+                    }
+                    case 5:
+                        for (int i = 0; i < n; ++i) {
+                            pts[i] = (i % 4 == 0)
+                                ? new Vector2d(rng.Next(-50, 51), rng.Next(-50, 51))
+                                : new Vector2d(rng.Next(-3, 4), rng.Next(0, 40));
+                        }
+                        break;
+                    default:
+                        for (int i = 0; i < n; ++i) {
+                            double t = rng.Next(-20, 21);
+                            pts[i] = new Vector2d(t + rng.Next(-1, 2) * 0.25, t + rng.Next(-1, 2) * 0.5);
+                        }
+                        break;
+                }
+
+                string tag = $"fuzz-{iter}-m{mode}-n{n}-p{minPts}";
+                var oracle = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(pts);
+                var dc1 = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = minPts, DivideAndConquer = true }.Compute(pts);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                var dc4 = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = minPts, DivideAndConquer = true }.Compute(pts);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                AssertBitIdentical(dc1, dc4, tag + "-1T-eq-4T");
+                AssertOracleContract(oracle, dc4, tag);
+            }
+
+            // Additional 20 cases targeting the ParallelMinPoints=64 crash family (4 vertical lines with heavy duplicates, n=80..320).
+            for (int iter = 0; iter < 20; ++iter) {
+                int n = 80 + iter * 12;
+                var pts = new Vector2d[n];
+                for (int i = 0; i < n; ++i) {
+                    int col = i & 3;
+                    int ySlot = rng.Next(Math.Max(4, n / 6));
+                    pts[i] = new Vector2d(col * 5, ySlot);
+                }
+                string tag = $"fuzz64-4vlines-{iter}-n{n}";
+                var oracle = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(pts);
+                var dc1 = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = 64, DivideAndConquer = true }.Compute(pts);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                var dc4 = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 64, DivideAndConquer = true }.Compute(pts);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                AssertBitIdentical(dc1, dc4, tag + "-1T-eq-4T");
+                AssertOracleContract(oracle, dc4, tag);
+            }
+        }
+
+        [Fact]
+        public void TwoParallelLines_HorizontalAndVertical_MergeDirectlyWithoutFallback()
+        {
+            static Vector2d[] MakeTwoLines(int n, bool horizontal)
+            {
+                var pts = new Vector2d[n];
+                int half = n / 2;
+                for (int i = 0; i < half; ++i) pts[i] = horizontal ? new Vector2d(i, 0.0) : new Vector2d(0.0, i);
+                for (int i = half; i < n; ++i) pts[i] = horizontal ? new Vector2d(i - half, 1.0) : new Vector2d(1.0, i - half);
+                return pts;
+            }
+
+            static DelaunayMesh2 MakeMesher(int maxThreads, int minPts, bool forceSmall)
+            {
+                var m = new DelaunayMesh2 { MaxThreads = maxThreads, ParallelMinPoints = minPts };
+                if (forceSmall) m.DivideAndConquer = true;
+                return m;
+            }
+
+            foreach (bool horizontal in new[] { true, false }) {
+                string label = horizontal ? "twoHLines" : "twoVLines";
+                foreach (int n in new[] { 200, DelaunayMesh2.DefaultParallelMinPoints }) {
+                    var pts = MakeTwoLines(n, horizontal);
+                    var oracle = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(pts);
+                    bool forceSmall = n < DelaunayMesh2.DefaultParallelMinPoints;
+                    int minPts = forceSmall ? 16 : DelaunayMesh2.DefaultParallelMinPoints;
+                    var dc1 = MakeMesher(1, minPts, forceSmall).Compute(pts);
+                    Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread, label + "-dc-1T");
+                    Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                    Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                    var dc4 = MakeMesher(4, minPts, forceSmall).Compute(pts);
+                    Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread, label + "-dc-4T");
+                    Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                    Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                    AssertBitIdentical(dc1, dc4, $"{label}-{n}-1T-eq-4T");
+                    AssertOracleContract(oracle, dc4, $"{label}-{n}-oracle");
+                }
+
+                // Multi-level K=8 default-path check (n=65,536).
+                var pts65k = MakeTwoLines(65_536, horizontal);
+                var dc1_65k = new DelaunayMesh2 { MaxThreads = 1 }.Compute(pts65k);
+                Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread, label + "-65k-dc-1T");
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                Assert.Equal(Triangulation2Status.Success, dc1_65k.Status);
+                Assert.True(dc1_65k.Mesh.IsValid(out string why), $"{label}-65k-1T: {why}");
+                var dc4_65k = new DelaunayMesh2 { MaxThreads = 4 }.Compute(pts65k);
+                Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread, label + "-65k-dc-4T");
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                AssertBitIdentical(dc1_65k, dc4_65k, $"{label}-65k-1T-eq-4T");
+            }
+        }
+
+        [Fact]
+        public void SeamWorkLimit_LargeN_UsesLongWithoutOverflow()
+        {
+            Assert.Equal(2_400_000_000L, DelaunayMesh2.SeamWorkLimit(300_000_000));
+            Assert.Equal(256L, DelaunayMesh2.SeamWorkLimit(0));
+            Assert.Equal(256L, DelaunayMesh2.SeamWorkLimit(32));
         }
     }
 }

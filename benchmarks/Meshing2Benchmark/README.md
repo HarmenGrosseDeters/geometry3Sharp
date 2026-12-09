@@ -111,51 +111,69 @@ exact predicates for every decision. Afterwards one linear pass verifies orienta
 re-triangulates each cocircular Delaunay cell as a fan from its smallest input index (decision D18): the output does not depend on the insertion order.
 That pass costs about 20 % of the time.
 
-### M1 Option C: parallel divide-and-conquer (`N >= 16,384` on multi-core runs), 2026-12-09
+### M1 Option C: parallel divide-and-conquer (`N >= 16,384`), 2026-12-09
 
-From `16,384` points up on multi-core runs (`MaxThreads != 1` and `ProcessorCount > 1`), `DelaunayMesh2` partitions by deterministic alternating x/y median cuts into a fixed leaf count `K(N)` (`4`/`8`/`16` leaves, independent of thread count), builds leaves in parallel, merges via a bottom-up parallel Dwyer (1987) / Guibas & Stolfi (1985) seam zipper with exact predicates (`SeamWorkLimit(m) = max(256, 8 * m)`), and finishes with `CanonicalizeTies`. Single-threaded runs (`MaxThreads == 1` or `ProcessorCount == 1`), `N < 16,384`, `M2`, and `M3` use master's serial kernel unchanged.
+From `16,384` points up (regardless of thread count, including `MaxThreads == 1` — Option (a), so `1T == 0T == 2T == 4T == 8T` bit-identically), `DelaunayMesh2` partitions by deterministic alternating x/y median cuts into a fixed leaf count `K(N)` (`4`/`8`/`16` leaves, independent of thread count), builds leaves in parallel, merges via a bottom-up parallel Dwyer (1987) / Guibas & Stolfi (1985) seam zipper with exact predicates (`SeamWorkLimit(m) = max(256, 8 * m)` in 64-bit `long`; no-area collinear leaves merge directly as sorted chains with `0` fallbacks), and finishes with `CanonicalizeTies`. (Option (b) — canonical triangle reordering on top of master's `1T` kernel — measured `+9.5%..+14.5%` on `2T` / `+19.9%..+21.5%` on `1T` and `+31 MB` at 1M points, exceeding the `~3%` gate.) `N < 16,384`, `M2`, and `M3` use master's single-tree kernel unchanged.
 
-Interleaved before (`origin/master` `278465de`, 2T default) vs. `Master 1T` (same serial kernel) vs. `Option C 2T` on a 2-core `.NET 10.0.15` x64 Linux container (`perf --sizes 16384,65536,262144,1000000 --kinds uniform,grid,utm,clustered --repeats 3`, median of 3 runs after warm-up):
+Interleaved before (`origin/master` `7a64699b`, `1T` and `2T` default) vs. Option C (`1T` and `2T`) on a 2-core `.NET 10.0.15` x64 Linux container (`perf --sizes 16384,65536,262144,1000000 --kinds uniform,grid,utm,clustered --repeats 3`, median of 3 interleaved rounds; `0` seam or degenerate fallbacks on every row):
 
-| Kind | N | Master 1T (ms) | Master 2T (ms) | Option C 2T (ms) | Speedup vs Master 2T |
+| Kind | N | Master 1T (ms) | Master 2T (ms) | Option C 1T (ms) | Option C 2T (ms) | Speedup vs Master 2T |
+|---|---:|---:|---:|---:|---:|---:|
+| uniform | 16,384 | 18.6 | 20.1 | 21.9 | 14.7 | 1.37× |
+| uniform | 65,536 | 84.6 | 83.8 | 92.0 | 64.0 | 1.31× |
+| uniform | 262,144 | 367.3 | 316.7 | 432.1 | 243.7 | 1.30× |
+| uniform | 1,000,000 | 1446.0 | 1148.6 | 1913.2 | 1045.0 | 1.10× |
+| grid | 16,384 | 36.9 | 32.8 | 37.5 | 25.6 | 1.28× |
+| grid | 65,536 | 153.2 | 134.5 | 153.2 | 95.4 | 1.41× |
+| grid | 262,144 | 648.4 | 550.3 | 642.3 | 367.8 | 1.50× |
+| grid | 1,000,000 | 2638.7 | 2159.6 | 2571.0 | 1471.5 | 1.47× |
+| utm | 16,384 | 18.6 | 16.1 | 20.0 | 15.1 | 1.07× |
+| utm | 65,536 | 81.2 | 73.0 | 89.5 | 48.6 | 1.50× |
+| utm | 262,144 | 362.3 | 283.8 | 420.1 | 224.5 | 1.26× |
+| utm | 1,000,000 | 1440.0 | 1143.7 | 1916.4 | 1029.1 | 1.11× |
+| clustered | 16,384 | 18.4 | 16.4 | 20.4 | 11.9 | 1.38× |
+| clustered | 65,536 | 85.0 | 71.2 | 89.8 | 47.1 | 1.51× |
+| clustered | 262,144 | 372.6 | 303.4 | 402.4 | 216.8 | 1.40× |
+| clustered | 1,000,000 | 1513.2 | 1208.4 | 1803.5 | 985.2 | 1.23× |
+
+Structured inputs at 20,000 points (`perf --sizes 20000 --kinds lineGrid,twoHLines,twoVLines,onCutX,hugeRange,circleNear --repeats 5`, median of 3 interleaved rounds, `0` seam or degenerate fallbacks):
+
+| Kind | Master 1T (ms) | Master default (2T) (ms) | Option C 1T (ms) | Option C 2T (ms) | Speedup vs Master 2T |
 |---|---:|---:|---:|---:|---:|
-| uniform | 16,384 | 24.6 | 18.9 | 18.7 | 1.01× |
-| uniform | 65,536 | 79.1 | 71.3 | 48.8 | 1.46× |
-| uniform | 262,144 | 408.3 | 290.6 | 228.0 | 1.27× |
-| uniform | 1,000,000 | 1941.3 | 1150.3 / 1161.9 | 907.3 | 1.27× |
-| grid | 16,384 | 36.7 | 31.9 | 24.0 | 1.33× |
-| grid | 65,536 | 150.2 | 124.9 | 85.6 | 1.46× |
-| grid | 262,144 | 648.5 | 524.0 | 337.2 | 1.55× |
-| grid | 1,000,000 | 2862.1 | 2090.3 / 2037.5 | 1397.1 | 1.48× |
-| utm | 16,384 | 33.2 | 17.1 | 22.6 | 0.76× |
-| utm | 65,536 | 79.2 | 65.0 | 47.9 | 1.36× |
-| utm | 262,144 | 350.9 | 289.6 | 208.5 | 1.39× |
-| utm | 1,000,000 | 1443.1 | 1148.2 / 1106.4 | 913.7 | 1.23× |
-| clustered | 16,384 | 18.7 | 16.5 | 11.1 | 1.49× |
-| clustered | 65,536 | 81.2 | 68.8 | 45.8 | 1.50× |
-| clustered | 262,144 | 359.2 | 292.9 | 200.8 | 1.46× |
-| clustered | 1,000,000 | 1468.4 | 1155.3 / 1157.6 | 868.0 | 1.33× |
+| lineGrid | 30.6 | 31.2 | 37.2 | 24.3 | 1.28× |
+| twoHLines | 29.8 | 31.4 | 27.6 | 21.6 | 1.45× |
+| twoVLines | 29.6 | 35.6 | 13.0 | 14.0 | 2.54× |
+| onCutX | 25.2 | 23.4 | 28.2 | 22.8 | 1.03× |
+| hugeRange | 193.3 | 175.2 | 192.6 | 107.4 | 1.63× |
+| circleNear | 20.2 | 21.1 | 24.0 | 16.7 | 1.26× |
 
-Structured inputs at 20,000 points (`perf --sizes 20000 --kinds lineGrid,twoHLines,onCutX,hugeRange,circleNear --repeats 5`, median ms, 0 fallbacks):
+Collinear two-line inputs at 1,000,000 points (`perf --sizes 1000000 --kinds twoHLines,twoVLines --repeats 3`, median of 3 interleaved rounds, `0` seam / `0` degenerate fallbacks):
 
-| Kind | Master 1T (ms) | Option C 2T (ms) | Speedup vs Master 1T |
-|---|---:|---:|---:|
-| lineGrid | 29.0 | 21.0 | 1.38× |
-| twoHLines | 35.8 | 31.6 | 1.13× |
-| onCutX | 24.5 | 26.4 (min 23.3) | 0.93× |
-| hugeRange | 193.9 | 103.8 | 1.87× |
-| circleNear | 21.4 | 13.8 | 1.55× |
+| Kind | Master 1T | Master 2T | Option C 1T | Option C 2T | Speedup vs Master 2T |
+|---|---:|---:|---:|---:|---:|
+| twoHLines | 2095.7 ms (162.1 MB) | 1882.6 ms (162.2 MB) | 1852.2 ms (204.5 MB) | 1159.8 ms (204.5 MB) | 1.62× |
+| twoVLines | 2067.9 ms (162.1 MB) | 1829.9 ms (162.2 MB) | 1533.9 ms (171.7 MB) | 1035.1 ms (171.7 MB) | 1.77× |
+
+`hugeRange` phase breakdown at 20,000 points (`--dc-phases --sizes 20000 --kinds hugeRange --threads 1,2,4 --repeats 5`, `K = 4`, `seam_fb = 0` on all rows):
+
+| Threads | Copy+Val | Partition | LeafBuild | FlatAsm | MergeTree | Publish | Total |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.2 ms | 0.9 ms | 145.5 ms | 1.2 ms | 0.4 ms | 47.8 ms | 196.4 ms |
+| 2 | 0.3 ms | 0.9 ms | 78.0 ms | 0.8 ms | 0.3 ms | 27.1 ms | 110.1 ms |
+| 4 | 0.3 ms | 3.3 ms | 85.0 ms | 0.9 ms | 0.3 ms | 37.5 ms | 132.8 ms |
+
+`MergeTree` (`0.3–0.4 ms`) and `Partition` (`0.9 ms` at `1T`/`2T`) are negligible (`< 2 %`), with `0` fallbacks. Almost all build work concentrates in the small-exponent leaves because coordinates span `2^-500..2^199` (`Per-leaf K=4`: Leaf 0 `exp=[-500,-329]` `70.8 ms`, Leaf 1 `exp=[-329,-152]` `63.6 ms`, Leaf 2 `exp=[-152,23]` `4.9 ms`, Leaf 3 `exp=[23,199]` `6.4 ms`): all `5,000` points of Leaf 0 and `4,585/5,000` points of Leaf 1 lie below `1e-50` (`permanent <= UnderflowLimit` and outside `Expansion.InRange`, hitting `DoublePredicates.InCircle`), whereas Leaf 2 and Leaf 3 pass the FP filter. Master's single-tree `Build` (`141.8 ms` at `1T`, `143.8 ms` at `2T`) plus `Publish` (`46.9 ms` at `1T`, `27.1 ms` at `2T`) parallelizes only `Publish` (`179.4 ms`), so Option C speeds up `2T` (`107.4 ms` vs `175.2 ms` interleaved); scaling beyond 2 leaves is bounded by Leaf 0's `70.8 ms` critical path (and on 2 cores `4T` adds thread contention).
 
 Phase breakdown at 1,000,000 points (`--dc-phases --sizes 1000000 --kinds uniform,clustered,grid --threads 1,2 --repeats 3`, `seam_fb = 0` on all rows):
 
 | Kind | Threads | Copy+Val | Partition | LeafBuild | FlatAsm | MergeTree | Publish | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| uniform | 1 | 10.8 ms | 142.5 ms | 864.9 ms | 199.8 ms | 9.9 ms | 991.0 ms | 2210.1 ms |
-| uniform | 2 | 7.5 ms | 90.0 ms | 433.7 ms | 33.4 ms | 7.6 ms | 319.1 ms | 899.2 ms |
-| clustered | 1 | 7.6 ms | 123.6 ms | 874.5 ms | 69.2 ms | 10.9 ms | 561.3 ms | 1644.6 ms |
-| clustered | 2 | 9.5 ms | 75.1 ms | 443.2 ms | 32.6 ms | 7.3 ms | 234.6 ms | 808.2 ms |
-| grid | 1 | 6.9 ms | 60.8 ms | 1425.5 ms | 60.2 ms | 9.0 ms | 878.4 ms | 2443.9 ms |
-| grid | 2 | 5.1 ms | 37.7 ms | 705.3 ms | 31.8 ms | 7.0 ms | 546.2 ms | 1334.3 ms |
+| uniform | 1 | 11.4 ms | 195.1 ms | 916.8 ms | 90.1 ms | 13.3 ms | 699.9 ms | 1932.2 ms |
+| uniform | 2 | 9.4 ms | 112.6 ms | 487.2 ms | 47.7 ms | 10.4 ms | 379.4 ms | 1065.7 ms |
+| clustered | 1 | 12.1 ms | 161.8 ms | 927.8 ms | 75.3 ms | 13.4 ms | 593.9 ms | 1786.1 ms |
+| clustered | 2 | 9.6 ms | 98.3 ms | 479.4 ms | 35.3 ms | 11.1 ms | 293.9 ms | 935.7 ms |
+| grid | 1 | 7.7 ms | 69.0 ms | 1421.5 ms | 46.3 ms | 11.1 ms | 969.6 ms | 2547.4 ms |
+| grid | 2 | 5.7 ms | 42.5 ms | 765.7 ms | 35.0 ms | 9.8 ms | 624.4 ms | 1485.5 ms |
 
 (4/6-core timings are run separately on the GitHub runner and on the owner's machine.)
 

@@ -42,6 +42,9 @@ namespace Meshing2Acceptance
                 case "twoHLines": // 2 parallel horizontal lines
                     for (int i = 0; i < n; ++i) p[i] = new Vector2d(Next() * 1000.0, (i & 1) == 0 ? 0.0 : 1.0);
                     break;
+                case "twoVLines": // 2 parallel vertical lines
+                    for (int i = 0; i < n; ++i) p[i] = new Vector2d((i & 1) == 0 ? 0.0 : 1.0, Next() * 1000.0);
+                    break;
                 case "onCutX": // heavy concentration on x = 0.5 cut line plus uniform background
                     for (int i = 0; i < n; ++i) p[i] = (i % 3 == 0) ? new Vector2d(0.5, Next()) : new Vector2d(Next(), Next());
                     break;

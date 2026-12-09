@@ -44,12 +44,12 @@ Each leaf `b` covering `[lo, hi)` ($m = \text{hi} - \text{lo}$ points) is built 
 
 ## 3. Why the Seam Merge Yields a Valid Delaunay Triangulation
 
-Every geometric decision in `MergePair` uses **only** `ExactPredicates.Orient2d`, `ExactPredicates.InCircle`, and exact IEEE-754 coordinate comparisons (`LessCut`, `StrictlyBetween`); zero floating-point shortcuts or tolerances are used.
+Every geometric decision in `MergePair` uses **only** `ExactPredicates.Orient2d`, `ExactPredicates.InCircle`, and exact IEEE-754 coordinate comparisons (`LessCut`, `IsBetweenExact`); zero floating-point shortcuts or tolerances are used.
 
 1. **Extreme mutually visible seeds (`FindExtremeGhost`):**
    Because `LessCut` is a strict linear functional on a convex polygon, any local extremum on a convex hull is the unique global extremum. Hill-climbing from `AnyGhost` reaches `gLStart = maxCut(A)` and `gRStart = minCut(B)`, which are mutually visible across the separating line.
 2. **Lower and upper common tangents:**
-   - Starting from `(gLStart, gRStart)`, the lower-tangent walk advances `gLBot` CW (`NextGhost`) whenever `Orient2d(L, R, L_cw) < 0` or (`Orient2d == 0 && StrictlyBetween(L, R, L_cw)`), and advances `gRBot` CCW (`PrevGhost`) whenever `Orient2d(L, R, R_ccw) < 0` or (`Orient2d == 0 && StrictlyBetween(L, R, R_ccw)`).
+   - Starting from `(gLStart, gRStart)` in `(Area, Area)`, the lower-tangent walk advances `gLBot` CW (`NextGhost`) whenever `Orient2d(L, R, L_cw) < 0`, and advances `gRBot` CCW (`PrevGhost`) whenever `Orient2d(L, R, R_ccw) < 0` (positive-area convex hulls separated by `LessCut` cannot expose a CW/CCW edge collinear with and strictly between `L` and `R`). When one or both sides are sorted chains (`FindChainChainTangents`, `(Chain, Area)`, `(Area, Chain)`), `Orient2d == 0 && IsBetweenExact` skips collinear chain interior endpoints.
    - Because `L -> R` lies outside the interior wedges of $A$ and $B$, the walk is strictly monotone and terminates at the unique lower supporting segment `L_bot -> R_bot` with `Orient2d(L_bot, R_bot, p) >= 0` for all $p \in A \cup B$ and no hull vertex of $A$ or $B$ strictly between `L_bot` and `R_bot`.
    - Symmetrically, the upper-tangent walk (CCW on $A$, CW on $B$) finds `R_top -> L_top` with `Orient2d(R_top, L_top, p) >= 0` for all $p \in A \cup B$ and no hull vertex strictly between `L_top` and `R_top`.
 3. **Rising seam zipper (Guibas & Stolfi 1985, Theorem 9.1):**
@@ -73,18 +73,19 @@ Every geometric decision in `MergePair` uses **only** `ExactPredicates.Orient2d`
    - `Publish` then runs `DelaunayKernel2.CanonicalizeTies` (decision D18), which fans every maximal cocircular polygon from its smallest global representative index — guaranteeing the canonical triangle set is **identical** to the serial `DelaunayMesh2` build.
 2. **Collinear points on or along the cut:**
    - Lexicographic `LessCut` ensures points on `x = x_mid` are split cleanly in `y` (or in `x` for `y = y_mid`) with zero overlapping hull edges.
-   - `StrictlyBetween` in the lower/upper tangent loops advances past any hull vertex collinear with and strictly between `L` and `R`, preserving `HullIsConvex` (`Orient(a, b, c) <= 0`).
+   - `IsBetweenExact` in the chain-tangent walks (`FindChainChainTangents`, `(Chain, Area)`, `(Area, Chain)`) skips any collinear interior endpoint strictly between `a` and `b`, preserving `HullIsConvex` (`Orient(a, b, c) <= 0`).
 3. **Leaves with `< 3` points or only collinear points (`HasArea == false`):**
-   - `MergePair` detects `!left.HasArea || !right.HasArea` and rebuilds `[cut.Lo, cut.Hi)` serially via `BuildSubtreeSerial` directly into `[2 * cut.Lo, 2 * cut.Hi)`. If the combined subtree still has no area, `HasArea = false` propagates upward; if the root has `HasArea == false`, `Publish` returns `Triangulation2Status.Empty` with exact first-index `InputToVertex`.
+   Zero-area leaves are stored as `(x, y)`-sorted distinct representative vertex chains (`Chain`) and merged directly in `MergePair` without falling back to `BuildSubtreeSerial`: `(Chain, Chain)` collinear unions concatenate via `MergeSortedChains`, while non-collinear `(Chain, Chain)`, `(Chain, Area)`, and `(Area, Chain)` merges initialize temporary hull ghosts/spurs in the unified boundary-node zipper. If the root still has `HasArea == false`, `Publish` returns `Triangulation2Status.Empty` with exact first-index `InputToVertex`.
+   - Full-hull envelopment (`gLBot == gLTop` or `gRBot == gRTop`) wraps the entire boundary loop (`allLeftDeleted` / `allRightDeleted`) into the active seam chain and closes `gHigh` directly to `gLow` across the enveloped side; multi-depth spur cancellation updates symmetric negative `bTwin` indices with `bSpur = 1`.
 4. **Duplicates across the cut:**
    - Within a single leaf, `DelaunayKernel2` already maps every duplicate to its minimum global input index (`lk.Representative`).
-   - Across a cut, when `perm[mid]` has duplicates in `[lo, mid)`, `PartitionAlternatingCuts` shifts `mid` deterministically past the duplicate class `(px, py)` so all copies stay on one side of the cut (`HasCrossCutDuplicate == false`). Only when every point in `[lo, hi)` is identical (`HasCrossCutDuplicate == true`) does `MergePair` route to `BuildSubtreeSerial`.
+   - Across a cut, when `perm[mid]` has duplicates in `[lo, mid)`, `PartitionAlternatingCuts` shifts `mid` deterministically past the duplicate class `(px, py)` so all copies stay on one side of the cut (`HasCrossCutDuplicate == false`). When every point in `[lo, hi)` is identical (`HasCrossCutDuplicate == true`), both subtrees are chains and collapse directly to the minimum-index single-point chain `[rep]` (`DegenerateFallbackCount == 0`).
 
 ---
 
 ## 5. Worst-Case Seam Guard
 
-On an adversarial strip aligned with a cut line (e.g., two parallel columns separated by a vertical cut), a single seam can have $\Theta(m)$ triangles, which the Dwyer zipper still merges in $O(m)$ time (faster than an $O(m \log m)$ serial rebuild). `SeamWorkLimit(m)` is therefore sized at $O(m)$:
+On an adversarial strip aligned with a cut line (e.g., two parallel columns separated by a vertical cut), a single seam can have $\Theta(m)$ triangles, which the Dwyer zipper still merges in $O(m)$ time (faster than an $O(m \log m)$ serial rebuild). `SeamWorkLimit(m)` is therefore sized at $O(m)$ in 64-bit `long` arithmetic (no `int` overflow above $268\text{M}$ points):
 
 $$\text{SeamWorkLimit}(m) = \max(256,\; 8 m)$$
 
@@ -101,4 +102,4 @@ $$\text{SeamWorkLimit}(m) = \max(256,\; 8 m)$$
 4. At each merge level (`8 -> 4 -> 2 -> 1` for $K = 16$), all `pairCount` calls to `MergePair` read and write strictly disjoint slot ranges `[2 * cut.Lo, 2 * cut.Hi)` and disjoint `GlobalVertex` entries (`perm[cut.Lo..cut.Hi)`). There are zero shared mutable states, zero atomics, and zero reductions in non-deterministic order.
 5. `CompactDeadSlots` runs a single deterministic two-pointer pass at the root, followed by `Publish` (`CanonicalizeTies` + `Extract` / `ExtractParallel`, which is already proven bit-identical between serial and parallel).
 
-Therefore, for any `MaxThreads` (`0, 1, 2, 4, 8, ...`) and any `gParallel.SerialOrderOnThisThread` schedule, the output `Triangles`, `Neighbours`, `Vertices`, `InputToVertex`, and `Status` are **bit-identical** to the single-threaded Option C run, and the canonical triangle set is **identical** to the serial `DelaunayMesh2` oracle.
+Therefore, for any `MaxThreads` (`0, 1, 2, 4, 8, ...`) and any `gParallel.SerialOrderOnThisThread` schedule, every run from `16,384` points up executes the same `K(N)` partition and Dwyer merge tree (Option (a) runs the same divide-and-conquer pipeline at `MaxThreads == 1` as in parallel, rather than canonicalizing triangle order afterwards because cache-blocked reordering added 9.5–21.5 % overhead at 1M points). The output `Triangles`, `Neighbours`, `Vertices`, `InputToVertex`, and `Status` are **bit-identical** across all thread counts (`N < 16,384` uses the serial/single-tree kernel unchanged), and the canonical triangle set is **identical** to the single-tree `DelaunayMesh2` oracle.

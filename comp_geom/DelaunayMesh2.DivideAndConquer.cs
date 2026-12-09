@@ -28,7 +28,7 @@ namespace g3
         /// <summary> Diagnostic for tests: number of merge nodes that hit the worst-case seam-work guard and fell back serially. </summary>
         [ThreadStatic] internal static int LastDivideAndConquerSeamFallbackCountOnThisThread;
 
-        /// <summary> Diagnostic for tests: number of merge nodes that fell back serially due to a zero-area leaf or cross-cut duplicate. </summary>
+        /// <summary> Diagnostic for tests: number of merge nodes that took a degenerate serial fallback (0 with direct sorted-chain merging of no-area and all-duplicate leaves). </summary>
         [ThreadStatic] internal static int LastDivideAndConquerDegenerateFallbackCountOnThisThread;
 
         /// <summary> Optional test hook (&gt; 0) to override <see cref="SeamWorkLimit"/>. </summary>
@@ -42,21 +42,21 @@ namespace g3
         {
             int threshold = Math.Max(2, minPoints);
             if (n < threshold) return 1;
-            if (n < 65536) return 4;
-            if (n < 262144) return 8;
-            return 16;
+            int k = n < 65536 ? 4 : n < 262144 ? 8 : 16;
+            while (k > 1 && n < k) k >>= 1;
+            return k;
         }
 
         /// <summary>
         /// Deterministic per-merge seam work budget for a subtree of <paramref name="m"/> points.
-        /// Sized at O(m) so any valid seam (including Theta(m) structured lines) finishes through the zipper;
+        /// Sized at O(m) in 64-bit arithmetic so any valid seam finishes through the zipper without int overflow;
         /// <see cref="SeamWorkLimitOverrideForTests"/> allows tests to exercise the fallback path.
         /// </summary>
-        internal static int SeamWorkLimit(int m)
+        internal static long SeamWorkLimit(int m)
         {
             int ov = SeamWorkLimitOverrideForTests;
             if (ov > 0) return ov;
-            return Math.Max(256, 8 * m);
+            return Math.Max(256L, 8L * (long)m);
         }
 
         /// <summary> One alternating x/y median-cut node in the binary partition tree (Dwyer 1987). </summary>
@@ -88,8 +88,9 @@ namespace g3
             public readonly int SpareCursor, SpareEnd;
             public readonly int AnyGhost;
             public readonly bool HasArea;
+            public readonly int[] Chain;
 
-            public LeafSpan(int pointLo, int pointHi, int triOffset, int triCount, int spareCursor, int spareEnd, int anyGhost, bool hasArea)
+            public LeafSpan(int pointLo, int pointHi, int triOffset, int triCount, int spareCursor, int spareEnd, int anyGhost, bool hasArea, int[] chain = null)
             {
                 PointLo = pointLo;
                 PointHi = pointHi;
@@ -99,6 +100,7 @@ namespace g3
                 SpareEnd = spareEnd;
                 AnyGhost = anyGhost;
                 HasArea = hasArea;
+                Chain = chain;
             }
         }
 
@@ -108,13 +110,17 @@ namespace g3
             public readonly DelaunayKernel2 Kernel;
             public readonly bool HasArea;
             public readonly int PointLo, PointHi;
+            public readonly int[] Chain;
+            public readonly int[] SortedChainMembers;
 
-            public LeafBuildResult(DelaunayKernel2 kernel, bool hasArea, int pointLo, int pointHi)
+            public LeafBuildResult(DelaunayKernel2 kernel, bool hasArea, int pointLo, int pointHi, int[] chain = null, int[] sortedChainMembers = null)
             {
                 Kernel = kernel;
                 HasArea = hasArea;
                 PointLo = pointLo;
                 PointHi = pointHi;
+                Chain = chain;
+                SortedChainMembers = sortedChainMembers;
             }
         }
 
@@ -160,8 +166,9 @@ namespace g3
             public readonly int AnyGhost;
             public readonly int LiveSlots;
             public readonly int SpareCursor, SpareEnd;
+            public readonly int[] Chain;
 
-            public SubtreeNode(int pointLo, int pointHi, bool hasArea, int anyGhost, int liveSlots, int spareCursor, int spareEnd)
+            public SubtreeNode(int pointLo, int pointHi, bool hasArea, int anyGhost, int liveSlots, int spareCursor, int spareEnd, int[] chain = null)
             {
                 PointLo = pointLo;
                 PointHi = pointHi;
@@ -170,6 +177,7 @@ namespace g3
                 LiveSlots = liveSlots;
                 SpareCursor = spareCursor;
                 SpareEnd = spareEnd;
+                Chain = chain;
             }
         }
 
@@ -316,6 +324,92 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
+        static bool IsCollinearRange(Vector2d[] pts, int[] perm, int lo, int hi)
+        {
+            int m = hi - lo;
+            if (m < 3) return true;
+            var p0 = pts[perm[lo]];
+            int j = lo + 1;
+            while (j < hi && pts[perm[j]].x == p0.x && pts[perm[j]].y == p0.y) ++j;
+            if (j >= hi) return true;
+            var p1 = pts[perm[j]];
+            for (int i = j + 1; i < hi; ++i) {
+                if (ExactPredicates.Orient2d(p0, p1, pts[perm[i]]) != 0)
+                    return false;
+            }
+            return true;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static int[] BuildSortedChain(Vector2d[] pts, int[] perm, int lo, int hi, out int[] sortedMembers)
+        {
+            int m = hi - lo;
+            if (m <= 0) {
+                sortedMembers = null;
+                return new int[0];
+            }
+            var buf = new int[m];
+            Array.Copy(perm, lo, buf, 0, m);
+            SortByCutX(pts, buf, 0, m - 1);
+            int distinct = 1;
+            var prev = pts[buf[0]];
+            for (int i = 1; i < m; ++i) {
+                var cur = pts[buf[i]];
+                if (cur.x != prev.x || cur.y != prev.y) {
+                    ++distinct;
+                    prev = cur;
+                }
+            }
+            if (distinct == m) {
+                sortedMembers = null;
+                return buf;
+            }
+            var chain = new int[distinct];
+            chain[0] = buf[0];
+            int k = 1;
+            prev = pts[buf[0]];
+            for (int i = 1; i < m; ++i) {
+                int idx = buf[i];
+                var cur = pts[idx];
+                if (cur.x != prev.x || cur.y != prev.y) {
+                    chain[k++] = idx;
+                    prev = cur;
+                }
+            }
+            sortedMembers = buf;
+            return chain;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void AssignChainReps(int[] chain, int[] sortedMembers, int[] globalVertex, int[] globalRep)
+        {
+            if (chain == null || chain.Length == 0) return;
+            if (sortedMembers == null) {
+                for (int i = 0; i < chain.Length; ++i) {
+                    int gIdx = chain[i];
+                    globalVertex[gIdx] = gIdx;
+                    if (globalRep != null) globalRep[gIdx] = gIdx;
+                }
+                return;
+            }
+            int curRep = sortedMembers[0];
+            globalVertex[curRep] = curRep;
+            if (globalRep != null) globalRep[curRep] = curRep;
+            int cIdx = 1;
+            int nextRep = cIdx < chain.Length ? chain[cIdx] : -1;
+            for (int i = 1; i < sortedMembers.Length; ++i) {
+                int gIdx = sortedMembers[i];
+                if (gIdx == nextRep) {
+                    curRep = gIdx;
+                    ++cIdx;
+                    nextRep = cIdx < chain.Length ? chain[cIdx] : -1;
+                }
+                globalVertex[gIdx] = curRep;
+                if (globalRep != null) globalRep[gIdx] = gIdx;
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
         internal static LeafBuildResult[] BuildLeaves(Vector2d[] vertices, int[] perm, int[] leafLo, int[] leafHi,
             DelaunayKernel2.ParallelRunner runner, CancellationToken cancellationToken)
         {
@@ -326,6 +420,11 @@ namespace g3
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 int lo = leafLo[b], hi = leafHi[b], m = hi - lo;
+                if (IsCollinearRange(vertices, perm, lo, hi)) {
+                    var chain = BuildSortedChain(vertices, perm, lo, hi, out var sortedMembers);
+                    results[b] = new LeafBuildResult(null, false, lo, hi, chain, sortedMembers);
+                    return;
+                }
                 var leafPts = new Vector2d[m];
                 var leafInput = new int[m];
                 for (int i = 0; i < m; ++i) {
@@ -343,7 +442,12 @@ namespace g3
                 }
                 var kernel = new DelaunayKernel2(orderedPts, orderedInput);
                 bool hasArea = kernel.Build(cancellationToken);
-                results[b] = new LeafBuildResult(kernel, hasArea, lo, hi);
+                if (!hasArea) {
+                    var chain = BuildSortedChain(vertices, perm, lo, hi, out var sortedMembers);
+                    results[b] = new LeafBuildResult(null, false, lo, hi, chain, sortedMembers);
+                } else {
+                    results[b] = new LeafBuildResult(kernel, true, lo, hi);
+                }
             }
 
             if (runner != null && leafCount > 1) {
@@ -401,16 +505,12 @@ namespace g3
                         globalVertex[gIdx] = lRep[lVertex[r]];
                         globalRep[gIdx] = gIdx;
                     }
-                } else {
-                    for (int i = lo; i < hi; ++i) {
-                        int gIdx = perm[i];
-                        globalVertex[gIdx] = -1;
-                        globalRep[gIdx] = gIdx;
-                    }
+                } else if (lo < hi) {
+                    AssignChainReps(lr.Chain, lr.SortedChainMembers, globalVertex, globalRep);
                 }
 
                 for (int s = slotStart + used; s < slotEnd; ++s) flatV[3 * s] = -1;
-                spans[b] = new LeafSpan(lo, hi, slotStart, used, slotStart + used, slotEnd, anyGhost, lr.HasArea);
+                spans[b] = new LeafSpan(lo, hi, slotStart, used, slotStart + used, slotEnd, anyGhost, lr.HasArea, lr.Chain);
             }
 
             if (runner != null && leafCount > 1) {
@@ -439,7 +539,7 @@ namespace g3
             var cur = new SubtreeNode[leafCount];
             for (int b = 0; b < leafCount; ++b) {
                 var sp = assembly.Leaves[b];
-                cur[b] = new SubtreeNode(sp.PointLo, sp.PointHi, sp.HasArea, sp.AnyGhost, sp.TriCount, sp.SpareCursor, sp.SpareEnd);
+                cur[b] = new SubtreeNode(sp.PointLo, sp.PointHi, sp.HasArea, sp.AnyGhost, sp.TriCount, sp.SpareCursor, sp.SpareEnd, sp.Chain);
             }
 
             int totalSeamFallbacks = 0;
@@ -530,6 +630,13 @@ namespace g3
             int[] flatV, int[] flatH, int[] globalVertex, int globalInf, CancellationToken cancellationToken)
         {
             int m = hi - lo;
+            if (IsCollinearRange(vertices, perm, lo, hi)) {
+                var chain = BuildSortedChain(vertices, perm, lo, hi, out var sortedMembers);
+                for (int s = 2 * lo; s < 2 * hi; ++s) flatV[3 * s] = -1;
+                if (lo < hi)
+                    AssignChainReps(chain, sortedMembers, globalVertex, null);
+                return new SubtreeNode(lo, hi, false, -1, 0, 2 * lo, 2 * hi, chain);
+            }
             var subPts = new Vector2d[m];
             var subInput = new int[m];
             for (int i = 0; i < m; ++i) {
@@ -551,6 +658,7 @@ namespace g3
             int slotStart = 2 * lo, slotEnd = 2 * hi;
             int used = hasArea ? kernel.TriangleSlots : 0;
             int anyGhost = -1;
+            int[] resChain = null;
             if (hasArea) {
                 int heOff = 3 * slotStart;
                 int heCount = 3 * used;
@@ -570,10 +678,12 @@ namespace g3
                 for (int r = 0; r < m; ++r)
                     globalVertex[lInput[r]] = lRep[lVertex[r]];
             } else {
-                for (int i = lo; i < hi; ++i) globalVertex[perm[i]] = -1;
+                resChain = BuildSortedChain(vertices, perm, lo, hi, out var sortedMembers);
+                if (lo < hi)
+                    AssignChainReps(resChain, sortedMembers, globalVertex, null);
             }
             for (int s = slotStart + used; s < slotEnd; ++s) flatV[3 * s] = -1;
-            return new SubtreeNode(lo, hi, hasArea, anyGhost, used, slotStart + used, slotEnd);
+            return new SubtreeNode(lo, hi, hasArea, anyGhost, used, slotStart + used, slotEnd, resChain);
         }
 
         // ---------------------------------------------------------------- Dwyer / Guibas-Stolfi seam merge
@@ -634,12 +744,11 @@ namespace g3
         /// Uses pure coordinate comparisons (zero floating-point arithmetic).
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        static bool StrictlyBetween(Vector2d[] pts, int a, int b, int p)
+        static bool IsBetweenExact(Vector2d a, Vector2d b, Vector2d p)
         {
-            var pa = pts[a]; var pb = pts[b]; var pp = pts[p];
-            if (pa.x != pb.x)
-                return (pa.x < pp.x && pp.x < pb.x) || (pb.x < pp.x && pp.x < pa.x);
-            return (pa.y < pp.y && pp.y < pb.y) || (pb.y < pp.y && pp.y < pa.y);
+            if (a.x != b.x)
+                return (a.x < p.x && p.x < b.x) || (b.x < p.x && p.x < a.x);
+            return (a.y < p.y && p.y < b.y) || (b.y < p.y && p.y < a.y);
         }
 
         /// <summary>
@@ -648,7 +757,7 @@ namespace g3
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         static int FindExtremeGhost(Vector2d[] pts, int[] flatV, int[] flatH, int inf,
-            int startGhost, bool axisX, bool findMax, int workLimit, ref int work)
+            int startGhost, bool axisX, bool findMax, long workLimit, ref long work)
         {
             int cur = startGhost;
             GhostInfo(flatV, cur, inf, out int curV, out _, out _, out _, out _);
@@ -667,11 +776,231 @@ namespace g3
             }
         }
 
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static int AddBoundary(List<int> bV, List<int> bTwin, List<int> bNext, List<byte> bSpur,
+            int[] flatH, int v, int twinHe, byte isSpur)
+        {
+            int id = bV.Count;
+            bV.Add(v);
+            bTwin.Add(twinHe);
+            bNext.Add(-1);
+            bSpur.Add(isSpur);
+            if (twinHe >= 0) flatH[twinHe] = -(id + 1);
+            return id;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void AppendBoundary(ref int head, ref int tail, List<int> bNext, int id)
+        {
+            if (head < 0) head = id;
+            else bNext[tail] = id;
+            tail = id;
+        }
+
+        static bool IsCollinearChainUnion(Vector2d[] pts, int[] L, int[] R)
+        {
+            int p = L.Length, q = R.Length;
+            if (p <= 1 && q <= 1) return true;
+            if (p == 0 || q == 0) return true;
+            if (p >= 2) {
+                var pa0 = pts[L[0]];
+                var pa1 = pts[L[p - 1]];
+                if (ExactPredicates.Orient2d(pa0, pa1, pts[R[0]]) != 0) return false;
+                return q <= 1 || ExactPredicates.Orient2d(pa0, pa1, pts[R[q - 1]]) == 0;
+            }
+            return ExactPredicates.Orient2d(pts[R[0]], pts[R[q - 1]], pts[L[0]]) == 0;
+        }
+
+        static int[] MergeSortedChains(Vector2d[] pts, int[] L, int[] R)
+        {
+            int p = L.Length, q = R.Length;
+            var merged = new int[p + q];
+            int i = 0, j = 0, k = 0;
+            while (i < p && j < q) {
+                if (LessCut(pts, L[i], R[j], axisX: true)) merged[k++] = L[i++];
+                else merged[k++] = R[j++];
+            }
+            while (i < p) merged[k++] = L[i++];
+            while (j < q) merged[k++] = R[j++];
+            return merged;
+        }
+
+        static void FindChainChainTangents(Vector2d[] pts, int[] L, int[] R,
+            out int lBotIdx, out int rBotIdx, out int lTopIdx, out int rTopIdx)
+        {
+            int p = L.Length, q = R.Length;
+            int lEnd = p > 1 ? p - 1 : 0;
+            int rEnd = q > 1 ? q - 1 : 0;
+
+            bool IsValidBridge(int a, int b)
+            {
+                var pa = pts[a];
+                var pb = pts[b];
+                for (int pass = 0; pass < 4; ++pass) {
+                    int c = pass == 0 ? L[0] : pass == 1 ? L[lEnd] : pass == 2 ? R[0] : R[rEnd];
+                    if (c == a || c == b) continue;
+                    int o = ExactPredicates.Orient2d(pa, pb, pts[c]);
+                    if (o < 0 || (o == 0 && IsBetweenExact(pa, pb, pts[c]))) return false;
+                }
+                return true;
+            }
+
+            lBotIdx = 0; rBotIdx = 0;
+            for (int li = 0; li <= 1; ++li) {
+                if (li == 1 && lEnd == 0) break;
+                int idxL = li == 0 ? 0 : lEnd;
+                bool found = false;
+                for (int rj = 0; rj <= 1; ++rj) {
+                    if (rj == 1 && rEnd == 0) break;
+                    int idxR = rj == 0 ? 0 : rEnd;
+                    if (IsValidBridge(L[idxL], R[idxR])) {
+                        lBotIdx = idxL; rBotIdx = idxR; found = true; break;
+                    }
+                }
+                if (found) break;
+            }
+
+            lTopIdx = 0; rTopIdx = 0;
+            for (int li = 0; li <= 1; ++li) {
+                if (li == 1 && lEnd == 0) break;
+                int idxL = li == 0 ? 0 : lEnd;
+                bool found = false;
+                for (int rj = 0; rj <= 1; ++rj) {
+                    if (rj == 1 && rEnd == 0) break;
+                    int idxR = rj == 0 ? 0 : rEnd;
+                    if (IsValidBridge(R[idxR], L[idxL])) {
+                        lTopIdx = idxL; rTopIdx = idxR; found = true; break;
+                    }
+                }
+                if (found) break;
+            }
+        }
+
+        static void InitLeftChainBoundary(int[] L, int lBotIdx, int lTopIdx, int slotBase, int slotLimit, ref int slotNext,
+            int[] flatV, int[] flatH, int inf,
+            List<int> bV, List<int> bTwin, List<int> bNext, List<byte> bSpur,
+            out int leftHead, out int leftTail, out bool allLeftDeleted,
+            out int eInfToLBelow, out int eLAboveToInf)
+        {
+            int p = L.Length;
+            leftHead = -1;
+            leftTail = -1;
+            eInfToLBelow = -1;
+            eLAboveToInf = -1;
+            if (p <= 1) {
+                allLeftDeleted = true;
+                return;
+            }
+            if (lBotIdx != lTopIdx) {
+                allLeftDeleted = false;
+                int step = lBotIdx < lTopIdx ? 1 : -1;
+                int prevVToInf = -1;
+                for (int i = 0; i <= p - 2; ++i) {
+                    int u = L[lBotIdx + i * step];
+                    int v = L[lBotIdx + (i + 1) * step];
+                    int g = slotBase + slotNext++;
+                    Debug.Assert(slotNext <= slotLimit);
+                    int gb = 3 * g;
+                    flatV[gb] = inf;
+                    flatV[gb + 1] = u;
+                    flatV[gb + 2] = v;
+                    if (i == 0) {
+                        eInfToLBelow = gb;
+                    } else {
+                        flatH[gb] = prevVToInf;
+                        flatH[prevVToInf] = gb;
+                    }
+                    prevVToInf = gb + 2;
+                    if (i == p - 2) eLAboveToInf = gb + 2;
+                    int nodeId = AddBoundary(bV, bTwin, bNext, bSpur, flatH, v, gb + 1, 0);
+                    AppendBoundary(ref leftHead, ref leftTail, bNext, nodeId);
+                }
+            } else {
+                allLeftDeleted = true;
+                int step = lBotIdx == 0 ? 1 : -1;
+                int edges = p - 1;
+                int fwdStart = bV.Count;
+                for (int i = 0; i < edges; ++i) {
+                    int v = L[lBotIdx + (i + 1) * step];
+                    int fid = AddBoundary(bV, bTwin, bNext, bSpur, flatH, v, -1, 1);
+                    AppendBoundary(ref leftHead, ref leftTail, bNext, fid);
+                }
+                for (int i = edges - 1; i >= 0; --i) {
+                    int u = L[lBotIdx + i * step];
+                    int fid = fwdStart + i;
+                    int bid = AddBoundary(bV, bTwin, bNext, bSpur, flatH, u, -(fid + 1), 1);
+                    bTwin[fid] = -(bid + 1);
+                    AppendBoundary(ref leftHead, ref leftTail, bNext, bid);
+                }
+            }
+        }
+
+        static void InitRightChainBoundary(int[] R, int rBotIdx, int rTopIdx, int slotBase, int slotLimit, ref int slotNext,
+            int[] flatV, int[] flatH, int inf,
+            List<int> bV, List<int> bTwin, List<int> bNext, List<byte> bSpur,
+            out int rightHead, out int rightTail, out bool allRightDeleted,
+            out int eRBelowToInf, out int eInfToRAbove)
+        {
+            int q = R.Length;
+            rightHead = -1;
+            rightTail = -1;
+            eRBelowToInf = -1;
+            eInfToRAbove = -1;
+            if (q <= 1) {
+                allRightDeleted = true;
+                return;
+            }
+            if (rBotIdx != rTopIdx) {
+                allRightDeleted = false;
+                int step = rBotIdx < rTopIdx ? 1 : -1;
+                int prevInfToV = -1;
+                for (int i = 0; i <= q - 2; ++i) {
+                    int u = R[rBotIdx + i * step];
+                    int v = R[rBotIdx + (i + 1) * step];
+                    int g = slotBase + slotNext++;
+                    Debug.Assert(slotNext <= slotLimit);
+                    int gb = 3 * g;
+                    flatV[gb] = inf;
+                    flatV[gb + 1] = v;
+                    flatV[gb + 2] = u;
+                    if (i == 0) {
+                        eRBelowToInf = gb + 2;
+                    } else {
+                        flatH[gb + 2] = prevInfToV;
+                        flatH[prevInfToV] = gb + 2;
+                    }
+                    prevInfToV = gb;
+                    if (i == q - 2) eInfToRAbove = gb;
+                    int nodeId = AddBoundary(bV, bTwin, bNext, bSpur, flatH, v, gb + 1, 0);
+                    AppendBoundary(ref rightHead, ref rightTail, bNext, nodeId);
+                }
+            } else {
+                allRightDeleted = true;
+                int step = rBotIdx == 0 ? 1 : -1;
+                int edges = q - 1;
+                int fwdStart = bV.Count;
+                for (int i = 0; i < edges; ++i) {
+                    int v = R[rBotIdx + (i + 1) * step];
+                    int fid = AddBoundary(bV, bTwin, bNext, bSpur, flatH, v, -1, 1);
+                    AppendBoundary(ref rightHead, ref rightTail, bNext, fid);
+                }
+                for (int i = edges - 1; i >= 0; --i) {
+                    int u = R[rBotIdx + i * step];
+                    int fid = fwdStart + i;
+                    int bid = AddBoundary(bV, bTwin, bNext, bSpur, flatH, u, -(fid + 1), 1);
+                    bTwin[fid] = -(bid + 1);
+                    AppendBoundary(ref rightHead, ref rightTail, bNext, bid);
+                }
+            }
+        }
+
         /// <summary>
         /// Merges two adjacent valid Delaunay subtrees <paramref name="left"/> and <paramref name="right"/> separated by
         /// <paramref name="cut"/> using lower/upper common tangents and a rising zipper with exact predicates only.
-        /// Falls back deterministically to <see cref="BuildSubtreeSerial"/> if either subtree lacks area, if a duplicate
-        /// straddles the cut, or if seam work exceeds <see cref="SeamWorkLimit"/>.
+        /// Handles no-area collinear subtrees directly as sorted vertex chains and merges (Chain, Chain), (Chain, Area),
+        /// (Area, Chain), and (Area, Area) through one unified boundary-node zipper; falls back deterministically to
+        /// <see cref="BuildSubtreeSerial"/> only if seam work exceeds <see cref="SeamWorkLimit"/> or a post-zipper
+        /// invariant fails.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         static SubtreeNode MergePair(Vector2d[] pts, int[] perm, CutNode cut, SubtreeNode left, SubtreeNode right,
@@ -681,134 +1010,460 @@ namespace g3
             hitSeamFallback = false;
             hitDegenerateFallback = false;
 
-            if (!left.HasArea || !right.HasArea || cut.HasCrossCutDuplicate) {
+            if (!left.HasArea && left.Chain.Length == 0)
+                return new SubtreeNode(cut.Lo, cut.Hi, right.HasArea, right.AnyGhost, right.LiveSlots, right.SpareCursor, right.SpareEnd, right.Chain);
+            if (!right.HasArea && right.Chain.Length == 0)
+                return new SubtreeNode(cut.Lo, cut.Hi, left.HasArea, left.AnyGhost, left.LiveSlots, left.SpareCursor, left.SpareEnd, left.Chain);
+
+            if (!left.HasArea && !right.HasArea) {
+                var L = left.Chain;
+                var R = right.Chain;
+                if (cut.HasCrossCutDuplicate) {
+                    int rep = Math.Min(L[0], R[0]);
+                    for (int i = cut.Lo; i < cut.Hi; ++i) globalVertex[perm[i]] = rep;
+                    return new SubtreeNode(cut.Lo, cut.Hi, false, -1, 0, 2 * cut.Lo, 2 * cut.Hi, new[] { rep });
+                }
+                if (IsCollinearChainUnion(pts, L, R)) {
+                    var merged = MergeSortedChains(pts, L, R);
+                    return new SubtreeNode(cut.Lo, cut.Hi, false, -1, 0, 2 * cut.Lo, 2 * cut.Hi, merged);
+                }
+            }
+
+            if (cut.HasCrossCutDuplicate) {
                 hitDegenerateFallback = true;
                 return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
             }
 
-            Debug.Assert(left.SpareEnd - left.SpareCursor >= 2);
-            Debug.Assert(right.SpareEnd - right.SpareCursor >= 2);
+            long seamLimit = seamLimitOverride > 0 ? seamLimitOverride : SeamWorkLimit(cut.Hi - cut.Lo);
+            long work = 0;
 
-            int seamLimit = seamLimitOverride > 0 ? seamLimitOverride : SeamWorkLimit(cut.Hi - cut.Lo);
-            int work = 0;
+            int cap = Math.Max(64, (!left.HasArea ? 2 * left.Chain.Length : 0) + (!right.HasArea ? 2 * right.Chain.Length : 0));
+            var bV = new List<int>(cap);
+            var bTwin = new List<int>(cap);
+            var bNext = new List<int>(cap);
+            var bSpur = new List<byte>(cap);
+            var freeSlots = new List<int>(cap);
 
-            // 1. Mutually visible starting vertices on the two convex hulls.
-            int gLStart = FindExtremeGhost(pts, flatV, flatH, inf, left.AnyGhost, cut.AxisX, findMax: true, seamLimit, ref work);
-            if (gLStart < 0) {
+            int leftHead = -1, leftTail = -1;
+            int rightHead = -1, rightTail = -1;
+            bool allLeftDeleted, allRightDeleted;
+            int lBot = -1, rBot = -1, lTop = -1, rTop = -1;
+            int eRBelowToInf = -1, eInfToRAbove = -1, eInfToLBelow = -1, eLAboveToInf = -1;
+
+            if (!left.HasArea && !right.HasArea) {
+                var L = left.Chain;
+                var R = right.Chain;
+                int p = L.Length, q = R.Length;
+                FindChainChainTangents(pts, L, R, out int lBotIdx, out int rBotIdx, out int lTopIdx, out int rTopIdx);
+                lBot = L[lBotIdx]; rBot = R[rBotIdx];
+                lTop = L[lTopIdx]; rTop = R[rTopIdx];
+
+                int leftBudget = 2 * p;
+                int rightBudget = 2 * q - 2;
+                Debug.Assert(left.SpareEnd - left.SpareCursor >= leftBudget);
+                Debug.Assert(right.SpareEnd - right.SpareCursor >= rightBudget + 2);
+
+                int lUsed = 0;
+                InitLeftChainBoundary(L, lBotIdx, lTopIdx, left.SpareCursor, leftBudget, ref lUsed, flatV, flatH, inf,
+                    bV, bTwin, bNext, bSpur, out leftHead, out leftTail, out allLeftDeleted, out eInfToLBelow, out eLAboveToInf);
+                for (int s = lUsed; s < leftBudget; ++s) freeSlots.Add(left.SpareCursor + s);
+
+                int rUsed = 0;
+                InitRightChainBoundary(R, rBotIdx, rTopIdx, right.SpareCursor, rightBudget, ref rUsed, flatV, flatH, inf,
+                    bV, bTwin, bNext, bSpur, out rightHead, out rightTail, out allRightDeleted, out eRBelowToInf, out eInfToRAbove);
+                for (int s = rUsed; s < rightBudget; ++s) freeSlots.Add(right.SpareCursor + s);
+            } else if (!left.HasArea) {
+                var L = left.Chain;
+                int p = L.Length;
+                Debug.Assert(left.SpareEnd - left.SpareCursor >= 2 * p);
+                Debug.Assert(right.SpareEnd - right.SpareCursor >= 2);
+
+                int gRStart = FindExtremeGhost(pts, flatV, flatH, inf, right.AnyGhost, cut.AxisX, findMax: false, seamLimit, ref work);
+                if (gRStart < 0) {
+                    hitSeamFallback = true;
+                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                }
+
+                int lStartIdx = p <= 1 ? 0 : (LessCut(pts, L[0], L[p - 1], cut.AxisX) ? p - 1 : 0);
+                int lBotIdx = lStartIdx;
+                int gRBot = gRStart;
+                GhostInfo(flatV, gRBot, inf, out rBot, out _, out _, out _, out _);
+                int gRBotPrev = PrevGhost(flatV, flatH, gRBot, inf);
+                GhostInfo(flatV, gRBotPrev, inf, out int rBotCcw, out _, out _, out _, out _);
+
+                while (true) {
+                    if (++work > seamLimit) {
+                        hitSeamFallback = true;
+                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    }
+                    int curLBot = L[lBotIdx];
+                    if (p >= 2) {
+                        int otherIdx = (p - 1) - lBotIdx;
+                        int lOther = L[otherIdx];
+                        int oL = ExactPredicates.Orient2d(pts[curLBot], pts[rBot], pts[lOther]);
+                        if (oL < 0 || (oL == 0 && IsBetweenExact(pts[curLBot], pts[rBot], pts[lOther]))) {
+                            lBotIdx = otherIdx;
+                            continue;
+                        }
+                    }
+                    int oR = ExactPredicates.Orient2d(pts[curLBot], pts[rBot], pts[rBotCcw]);
+                    if (oR < 0 || (oR == 0 && IsBetweenExact(pts[curLBot], pts[rBot], pts[rBotCcw]))) {
+                        gRBot = gRBotPrev;
+                        GhostInfo(flatV, gRBot, inf, out rBot, out _, out _, out _, out _);
+                        gRBotPrev = PrevGhost(flatV, flatH, gRBot, inf);
+                        GhostInfo(flatV, gRBotPrev, inf, out rBotCcw, out _, out _, out _, out _);
+                        continue;
+                    }
+                    break;
+                }
+                lBot = L[lBotIdx];
+
+                int lTopIdx = lStartIdx;
+                int gRTop = gRStart;
+                GhostInfo(flatV, gRTop, inf, out rTop, out int rTopCw, out _, out _, out _);
+                while (true) {
+                    if (++work > seamLimit) {
+                        hitSeamFallback = true;
+                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    }
+                    int curLTop = L[lTopIdx];
+                    if (p >= 2) {
+                        int otherIdx = (p - 1) - lTopIdx;
+                        int lOther = L[otherIdx];
+                        int oL = ExactPredicates.Orient2d(pts[rTop], pts[curLTop], pts[lOther]);
+                        if (oL < 0 || (oL == 0 && IsBetweenExact(pts[rTop], pts[curLTop], pts[lOther]))) {
+                            lTopIdx = otherIdx;
+                            continue;
+                        }
+                    }
+                    int oR = ExactPredicates.Orient2d(pts[rTop], pts[curLTop], pts[rTopCw]);
+                    if (oR < 0 || (oR == 0 && IsBetweenExact(pts[rTop], pts[curLTop], pts[rTopCw]))) {
+                        gRTop = NextGhost(flatV, flatH, gRTop, inf);
+                        GhostInfo(flatV, gRTop, inf, out rTop, out rTopCw, out _, out _, out _);
+                        continue;
+                    }
+                    break;
+                }
+                lTop = L[lTopIdx];
+
+                int leftBudget = 2 * p;
+                int lUsed = 0;
+                InitLeftChainBoundary(L, lBotIdx, lTopIdx, left.SpareCursor, leftBudget, ref lUsed, flatV, flatH, inf,
+                    bV, bTwin, bNext, bSpur, out leftHead, out leftTail, out allLeftDeleted, out eInfToLBelow, out eLAboveToInf);
+                for (int s = lUsed; s < leftBudget; ++s) freeSlots.Add(left.SpareCursor + s);
+
+                allRightDeleted = (gRBot == gRTop);
+                if (!allRightDeleted) {
+                    GhostInfo(flatV, gRBotPrev, inf, out _, out _, out _, out _, out eRBelowToInf);
+                    GhostInfo(flatV, gRTop, inf, out _, out _, out eInfToRAbove, out _, out _);
+                }
+                int g = gRBot;
+                if (allRightDeleted) {
+                    do {
+                        if (++work > seamLimit) {
+                            hitSeamFallback = true;
+                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        }
+                        GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
+                        int nextG = (int)((uint)flatH[eNext] / 3u);
+                        int id = AddBoundary(bV, bTwin, bNext, bSpur, flatH, b, flatH[eHull], 0);
+                        AppendBoundary(ref rightHead, ref rightTail, bNext, id);
+                        flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
+                        freeSlots.Add(g);
+                        g = nextG;
+                    } while (g != gRBot);
+                } else {
+                    while (g != gRTop) {
+                        if (++work > seamLimit) {
+                            hitSeamFallback = true;
+                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        }
+                        GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
+                        int nextG = (int)((uint)flatH[eNext] / 3u);
+                        int id = AddBoundary(bV, bTwin, bNext, bSpur, flatH, b, flatH[eHull], 0);
+                        AppendBoundary(ref rightHead, ref rightTail, bNext, id);
+                        flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
+                        freeSlots.Add(g);
+                        g = nextG;
+                    }
+                }
+            } else if (!right.HasArea) {
+                var R = right.Chain;
+                int q = R.Length;
+                int rightBudget = 2 * q - 2;
+                Debug.Assert(left.SpareEnd - left.SpareCursor >= 2);
+                Debug.Assert(right.SpareEnd - right.SpareCursor >= rightBudget + 2);
+
+                int gLStart = FindExtremeGhost(pts, flatV, flatH, inf, left.AnyGhost, cut.AxisX, findMax: true, seamLimit, ref work);
+                if (gLStart < 0) {
+                    hitSeamFallback = true;
+                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                }
+
+                int rStartIdx = q <= 1 ? 0 : (LessCut(pts, R[0], R[q - 1], cut.AxisX) ? 0 : q - 1);
+                int gLBot = gLStart;
+                GhostInfo(flatV, gLBot, inf, out lBot, out int lBotCw, out _, out _, out _);
+                int rBotIdx = rStartIdx;
+
+                while (true) {
+                    if (++work > seamLimit) {
+                        hitSeamFallback = true;
+                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    }
+                    int curRBot = R[rBotIdx];
+                    int oL = ExactPredicates.Orient2d(pts[lBot], pts[curRBot], pts[lBotCw]);
+                    if (oL < 0 || (oL == 0 && IsBetweenExact(pts[lBot], pts[curRBot], pts[lBotCw]))) {
+                        gLBot = NextGhost(flatV, flatH, gLBot, inf);
+                        GhostInfo(flatV, gLBot, inf, out lBot, out lBotCw, out _, out _, out _);
+                        continue;
+                    }
+                    if (q >= 2) {
+                        int otherIdx = (q - 1) - rBotIdx;
+                        int rOther = R[otherIdx];
+                        int oR = ExactPredicates.Orient2d(pts[lBot], pts[curRBot], pts[rOther]);
+                        if (oR < 0 || (oR == 0 && IsBetweenExact(pts[lBot], pts[curRBot], pts[rOther]))) {
+                            rBotIdx = otherIdx;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                rBot = R[rBotIdx];
+
+                int gLTop = gLStart;
+                GhostInfo(flatV, gLTop, inf, out lTop, out _, out _, out _, out _);
+                int gLTopPrev = PrevGhost(flatV, flatH, gLTop, inf);
+                GhostInfo(flatV, gLTopPrev, inf, out int lTopCcw, out _, out _, out _, out _);
+                int rTopIdx = rStartIdx;
+
+                while (true) {
+                    if (++work > seamLimit) {
+                        hitSeamFallback = true;
+                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    }
+                    int curRTop = R[rTopIdx];
+                    int oL = ExactPredicates.Orient2d(pts[curRTop], pts[lTop], pts[lTopCcw]);
+                    if (oL < 0 || (oL == 0 && IsBetweenExact(pts[curRTop], pts[lTop], pts[lTopCcw]))) {
+                        gLTop = gLTopPrev;
+                        GhostInfo(flatV, gLTop, inf, out lTop, out _, out _, out _, out _);
+                        gLTopPrev = PrevGhost(flatV, flatH, gLTop, inf);
+                        GhostInfo(flatV, gLTopPrev, inf, out lTopCcw, out _, out _, out _, out _);
+                        continue;
+                    }
+                    if (q >= 2) {
+                        int otherIdx = (q - 1) - rTopIdx;
+                        int rOther = R[otherIdx];
+                        int oR = ExactPredicates.Orient2d(pts[curRTop], pts[lTop], pts[rOther]);
+                        if (oR < 0 || (oR == 0 && IsBetweenExact(pts[curRTop], pts[lTop], pts[rOther]))) {
+                            rTopIdx = otherIdx;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                rTop = R[rTopIdx];
+
+                freeSlots.Add(left.SpareCursor);
+                freeSlots.Add(left.SpareCursor + 1);
+
+                int rUsed = 0;
+                InitRightChainBoundary(R, rBotIdx, rTopIdx, right.SpareCursor, rightBudget, ref rUsed, flatV, flatH, inf,
+                    bV, bTwin, bNext, bSpur, out rightHead, out rightTail, out allRightDeleted, out eRBelowToInf, out eInfToRAbove);
+                for (int s = rUsed; s < rightBudget; ++s) freeSlots.Add(right.SpareCursor + s);
+
+                allLeftDeleted = (gLBot == gLTop);
+                if (!allLeftDeleted) {
+                    GhostInfo(flatV, gLBot, inf, out _, out _, out eInfToLBelow, out _, out _);
+                    GhostInfo(flatV, gLTopPrev, inf, out _, out _, out _, out _, out eLAboveToInf);
+                }
+                int startG = PrevGhost(flatV, flatH, gLBot, inf);
+                int g = startG;
+                if (allLeftDeleted) {
+                    do {
+                        if (++work > seamLimit) {
+                            hitSeamFallback = true;
+                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        }
+                        GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
+                        int prevG = (int)((uint)flatH[ePrev] / 3u);
+                        int id = AddBoundary(bV, bTwin, bNext, bSpur, flatH, a, flatH[eHull], 0);
+                        AppendBoundary(ref leftHead, ref leftTail, bNext, id);
+                        flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
+                        freeSlots.Add(g);
+                        g = prevG;
+                    } while (g != startG);
+                } else {
+                    while (g != gLTopPrev) {
+                        if (++work > seamLimit) {
+                            hitSeamFallback = true;
+                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        }
+                        GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
+                        int prevG = (int)((uint)flatH[ePrev] / 3u);
+                        int id = AddBoundary(bV, bTwin, bNext, bSpur, flatH, a, flatH[eHull], 0);
+                        AppendBoundary(ref leftHead, ref leftTail, bNext, id);
+                        flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
+                        freeSlots.Add(g);
+                        g = prevG;
+                    }
+                }
+            } else {
+                // (Area, Area)
+                Debug.Assert(left.SpareEnd - left.SpareCursor >= 2);
+                Debug.Assert(right.SpareEnd - right.SpareCursor >= 2);
+
+                int gLStart = FindExtremeGhost(pts, flatV, flatH, inf, left.AnyGhost, cut.AxisX, findMax: true, seamLimit, ref work);
+                if (gLStart < 0) {
+                    hitSeamFallback = true;
+                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                }
+                int gRStart = FindExtremeGhost(pts, flatV, flatH, inf, right.AnyGhost, cut.AxisX, findMax: false, seamLimit, ref work);
+                if (gRStart < 0) {
+                    hitSeamFallback = true;
+                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                }
+
+                // Lower common tangent L_bot -> R_bot (all of A U B lies on or to the left).
+                int gLBot = gLStart, gRBot = gRStart;
+                GhostInfo(flatV, gLBot, inf, out lBot, out int lBotCw, out _, out _, out _);
+                GhostInfo(flatV, gRBot, inf, out rBot, out _, out _, out _, out _);
+                int gRBotPrev = PrevGhost(flatV, flatH, gRBot, inf);
+                GhostInfo(flatV, gRBotPrev, inf, out int rBotCcw, out _, out _, out _, out _);
+
+                while (true) {
+                    if (++work > seamLimit) {
+                        hitSeamFallback = true;
+                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    }
+                    int oL = ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[lBotCw]);
+                    if (oL < 0) {
+                        gLBot = NextGhost(flatV, flatH, gLBot, inf);
+                        GhostInfo(flatV, gLBot, inf, out lBot, out lBotCw, out _, out _, out _);
+                        continue;
+                    }
+                    int oR = ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[rBotCcw]);
+                    if (oR < 0) {
+                        gRBot = gRBotPrev;
+                        GhostInfo(flatV, gRBot, inf, out rBot, out _, out _, out _, out _);
+                        gRBotPrev = PrevGhost(flatV, flatH, gRBot, inf);
+                        GhostInfo(flatV, gRBotPrev, inf, out rBotCcw, out _, out _, out _, out _);
+                        continue;
+                    }
+                    break;
+                }
+
+                // Upper common tangent R_top -> L_top (all of A U B lies on or to the left of R_top -> L_top).
+                int gLTop = gLStart, gRTop = gRStart;
+                GhostInfo(flatV, gLTop, inf, out lTop, out _, out _, out _, out _);
+                int gLTopPrev = PrevGhost(flatV, flatH, gLTop, inf);
+                GhostInfo(flatV, gLTopPrev, inf, out int lTopCcw, out _, out _, out _, out _);
+                GhostInfo(flatV, gRTop, inf, out rTop, out int rTopCw, out _, out _, out _);
+
+                while (true) {
+                    if (++work > seamLimit) {
+                        hitSeamFallback = true;
+                        return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                    }
+                    int oL = ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[lTopCcw]);
+                    if (oL < 0) {
+                        gLTop = gLTopPrev;
+                        GhostInfo(flatV, gLTop, inf, out lTop, out _, out _, out _, out _);
+                        gLTopPrev = PrevGhost(flatV, flatH, gLTop, inf);
+                        GhostInfo(flatV, gLTopPrev, inf, out lTopCcw, out _, out _, out _, out _);
+                        continue;
+                    }
+                    int oR = ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[rTopCw]);
+                    if (oR < 0) {
+                        gRTop = NextGhost(flatV, flatH, gRTop, inf);
+                        GhostInfo(flatV, gRTop, inf, out rTop, out rTopCw, out _, out _, out _);
+                        continue;
+                    }
+                    break;
+                }
+
+                allLeftDeleted = (gLBot == gLTop);
+                allRightDeleted = (gRBot == gRTop);
+                if (!allRightDeleted) {
+                    GhostInfo(flatV, gRBotPrev, inf, out _, out _, out _, out _, out eRBelowToInf);
+                    GhostInfo(flatV, gRTop, inf, out _, out _, out eInfToRAbove, out _, out _);
+                }
+                if (!allLeftDeleted) {
+                    GhostInfo(flatV, gLBot, inf, out _, out _, out eInfToLBelow, out _, out _);
+                    GhostInfo(flatV, gLTopPrev, inf, out _, out _, out _, out _, out eLAboveToInf);
+                }
+
+                freeSlots.Add(left.SpareCursor);
+                freeSlots.Add(left.SpareCursor + 1);
+
+                int g = gRBot;
+                if (allRightDeleted) {
+                    do {
+                        if (++work > seamLimit) {
+                            hitSeamFallback = true;
+                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        }
+                        GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
+                        int nextG = (int)((uint)flatH[eNext] / 3u);
+                        int id = AddBoundary(bV, bTwin, bNext, bSpur, flatH, b, flatH[eHull], 0);
+                        AppendBoundary(ref rightHead, ref rightTail, bNext, id);
+                        flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
+                        freeSlots.Add(g);
+                        g = nextG;
+                    } while (g != gRBot);
+                } else {
+                    while (g != gRTop) {
+                        if (++work > seamLimit) {
+                            hitSeamFallback = true;
+                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        }
+                        GhostInfo(flatV, g, inf, out _, out int b, out _, out int eHull, out int eNext);
+                        int nextG = (int)((uint)flatH[eNext] / 3u);
+                        int id = AddBoundary(bV, bTwin, bNext, bSpur, flatH, b, flatH[eHull], 0);
+                        AppendBoundary(ref rightHead, ref rightTail, bNext, id);
+                        flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
+                        freeSlots.Add(g);
+                        g = nextG;
+                    }
+                }
+
+                int startG = PrevGhost(flatV, flatH, gLBot, inf);
+                g = startG;
+                if (allLeftDeleted) {
+                    do {
+                        if (++work > seamLimit) {
+                            hitSeamFallback = true;
+                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        }
+                        GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
+                        int prevG = (int)((uint)flatH[ePrev] / 3u);
+                        int id = AddBoundary(bV, bTwin, bNext, bSpur, flatH, a, flatH[eHull], 0);
+                        AppendBoundary(ref leftHead, ref leftTail, bNext, id);
+                        flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
+                        freeSlots.Add(g);
+                        g = prevG;
+                    } while (g != startG);
+                } else {
+                    while (g != gLTopPrev) {
+                        if (++work > seamLimit) {
+                            hitSeamFallback = true;
+                            return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+                        }
+                        GhostInfo(flatV, g, inf, out int a, out _, out int ePrev, out int eHull, out _);
+                        int prevG = (int)((uint)flatH[ePrev] / 3u);
+                        int id = AddBoundary(bV, bTwin, bNext, bSpur, flatH, a, flatH[eHull], 0);
+                        AppendBoundary(ref leftHead, ref leftTail, bNext, id);
+                        flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
+                        freeSlots.Add(g);
+                        g = prevG;
+                    }
+                }
+            }
+
+            if (allLeftDeleted && allRightDeleted) {
+                Debug.Assert(false, "Dwyer zipper cannot delete all ghosts on both sides when combined input has area.");
                 hitSeamFallback = true;
                 return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
             }
-            int gRStart = FindExtremeGhost(pts, flatV, flatH, inf, right.AnyGhost, cut.AxisX, findMax: false, seamLimit, ref work);
-            if (gRStart < 0) {
-                hitSeamFallback = true;
-                return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
-            }
-
-            // 2. Lower common tangent L_bot -> R_bot (all of A U B lies on or to the left).
-            int gLBot = gLStart, gRBot = gRStart;
-            GhostInfo(flatV, gLBot, inf, out int lBot, out int lBotCw, out _, out _, out _);
-            GhostInfo(flatV, gRBot, inf, out int rBot, out _, out _, out _, out _);
-            int gRBotPrev = PrevGhost(flatV, flatH, gRBot, inf);
-            GhostInfo(flatV, gRBotPrev, inf, out int rBotCcw, out _, out _, out _, out _);
-
-            while (true) {
-                if (++work > seamLimit) {
-                    hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
-                }
-                if (ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[lBotCw]) < 0) {
-                    gLBot = NextGhost(flatV, flatH, gLBot, inf);
-                    GhostInfo(flatV, gLBot, inf, out lBot, out lBotCw, out _, out _, out _);
-                    continue;
-                }
-                if (ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[rBotCcw]) < 0) {
-                    gRBot = gRBotPrev;
-                    GhostInfo(flatV, gRBot, inf, out rBot, out _, out _, out _, out _);
-                    gRBotPrev = PrevGhost(flatV, flatH, gRBot, inf);
-                    GhostInfo(flatV, gRBotPrev, inf, out rBotCcw, out _, out _, out _, out _);
-                    continue;
-                }
-                break;
-            }
-
-            // 3. Upper common tangent R_top -> L_top (all of A U B lies on or to the left of R_top -> L_top).
-            int gLTop = gLStart, gRTop = gRStart;
-            GhostInfo(flatV, gLTop, inf, out int lTop, out _, out _, out _, out _);
-            int gLTopPrev = PrevGhost(flatV, flatH, gLTop, inf);
-            GhostInfo(flatV, gLTopPrev, inf, out int lTopCcw, out _, out _, out _, out _);
-            GhostInfo(flatV, gRTop, inf, out int rTop, out int rTopCw, out _, out _, out _);
-
-            while (true) {
-                if (++work > seamLimit) {
-                    hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
-                }
-                if (ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[lTopCcw]) < 0) {
-                    gLTop = gLTopPrev;
-                    GhostInfo(flatV, gLTop, inf, out lTop, out _, out _, out _, out _);
-                    gLTopPrev = PrevGhost(flatV, flatH, gLTop, inf);
-                    GhostInfo(flatV, gLTopPrev, inf, out lTopCcw, out _, out _, out _, out _);
-                    continue;
-                }
-                if (ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[rTopCw]) < 0) {
-                    gRTop = NextGhost(flatV, flatH, gRTop, inf);
-                    GhostInfo(flatV, gRTop, inf, out rTop, out rTopCw, out _, out _, out _);
-                    continue;
-                }
-                break;
-            }
-
-            // 4. Collect inner hull chains and delete inner ghosts before zipping.
-            // Surviving outer boundary ghosts:
-            //   gRBelow = PrevGhost(gRBot) (ends at rBot)     gRAbove = gRTop (starts at rTop)
-            //   gLBelow = gLBot (starts at lBot)              gLAbove = PrevGhost(gLTop) (ends at lTop)
-            int gRBelow = gRBotPrev;
-            int gRAbove = gRTop;
-            int gLBelow = gLBot;
-            int gLAbove = gLTopPrev;
-
-            GhostInfo(flatV, gRBelow, inf, out _, out _, out _, out _, out int eRBelowToInf);
-            GhostInfo(flatV, gRAbove, inf, out _, out _, out int eInfToRAbove, out _, out _);
-            GhostInfo(flatV, gLBelow, inf, out _, out _, out int eInfToLBelow, out _, out _);
-            GhostInfo(flatV, gLAbove, inf, out _, out _, out _, out _, out int eLAboveToInf);
-
-            var rightChain = new List<int>(64);
-            var leftChain = new List<int>(64);
-            var freeSlots = new List<int>(64);
-            // Lazy table for degree-2 ear spurs created when pruning a triangle that has two consecutive edges on a chain.
-            // Encoded as negative stack entries: -(2 * spurIdx + 1) = spurBot (emitted first, stores twinHe),
-            //                                    -(2 * spurIdx + 2) = spurTop (emitted second, stitches to twinHe).
-            List<int> spurU = null, spurV = null, spurTwin = null;
-            freeSlots.Add(left.SpareCursor);
-            freeSlots.Add(left.SpareCursor + 1);
-
-            for (int g = gRBot; g != gRTop;) {
-                if (++work > seamLimit) {
-                    hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
-                }
-                GhostInfo(flatV, g, inf, out _, out _, out _, out int eHull, out int eNext);
-                int nextG = (int)((uint)flatH[eNext] / 3u);
-                rightChain.Add(flatH[eHull]);
-                flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
-                freeSlots.Add(g);
-                g = nextG;
-            }
-            rightChain.Reverse();
-
-            for (int g = PrevGhost(flatV, flatH, gLBot, inf); g != gLAbove;) {
-                if (++work > seamLimit) {
-                    hitSeamFallback = true;
-                    return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
-                }
-                GhostInfo(flatV, g, inf, out _, out _, out int ePrev, out int eHull, out _);
-                int prevG = (int)((uint)flatH[ePrev] / 3u);
-                leftChain.Add(flatH[eHull]);
-                flatV[3 * g] = -1; flatV[3 * g + 1] = -1; flatV[3 * g + 2] = -1;
-                freeSlots.Add(g);
-                g = prevG;
-            }
-            leftChain.Reverse();
 
             // 5. Emit lower hull ghost gLow = (inf, rBot, lBot).
             int gLow = Pop(freeSlots);
@@ -816,67 +1471,66 @@ namespace g3
             flatV[lowB] = inf;
             flatV[lowB + 1] = rBot;
             flatV[lowB + 2] = lBot;
-            flatH[lowB] = eRBelowToInf; flatH[eRBelowToInf] = lowB;
-            flatH[lowB + 2] = eInfToLBelow; flatH[eInfToLBelow] = lowB + 2;
+            if (!allRightDeleted) {
+                flatH[lowB] = eRBelowToInf; flatH[eRBelowToInf] = lowB;
+            }
+            if (!allLeftDeleted) {
+                flatH[lowB + 2] = eInfToLBelow; flatH[eInfToLBelow] = lowB + 2;
+            }
 
             int curL = lBot, curR = rBot;
             int baseOutsideHe = lowB + 1; // rBot -> lBot
 
             // 6. Rising seam zipper (Guibas & Stolfi 1985 §9.2; Dwyer 1987).
-            while (leftChain.Count > 0 || rightChain.Count > 0) {
+            while (leftHead >= 0 || rightHead >= 0) {
                 if (++work > seamLimit) {
                     hitSeamFallback = true;
                     return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
                 }
 
-                // Prune non-Delaunay right triangles along rightChain (strict InCircle > 0).
+                // Prune non-Delaunay right triangles along rightHead (strict InCircle > 0).
                 bool rightValid = false;
                 int rCand = -1;
-                while (rightChain.Count > 0) {
-                    int rHe = rightChain[rightChain.Count - 1];
-                    if (rHe < 0) {
-                        int enc = -rHe - 1;
-                        int sid = enc >> 1;
-                        int r1Spur = (enc & 1) == 0 ? spurU[sid] : spurV[sid];
-                        if (ExactPredicates.Orient2d(pts[curL], pts[curR], pts[r1Spur]) > 0) {
-                            rightValid = true;
-                            rCand = r1Spur;
-                        }
-                        break;
-                    }
-                    int r1 = flatV[rHe];
+                while (rightHead >= 0) {
+                    int cur = rightHead;
+                    int r1 = bV[cur];
                     if (ExactPredicates.Orient2d(pts[curL], pts[curR], pts[r1]) <= 0) break;
+                    int rHe = bTwin[cur];
+                    if (bSpur[cur] != 0 || rHe < 0) { rightValid = true; rCand = r1; break; }
                     int tR = (int)((uint)rHe / 3u);
                     if (IsGhostSlot(flatV, tR, inf)) { rightValid = true; rCand = r1; break; }
-                    int rPrev = PrevHe(rHe);
+                    int rNext = NextHe(rHe), rPrev = PrevHe(rHe);
                     int r2 = flatV[rPrev];
                     if (ExactPredicates.InCircle(pts[curL], pts[curR], pts[r1], pts[r2]) > 0) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
                             return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
                         }
-                        int eNextR = flatH[NextHe(rHe)];
-                        if (rightChain.Count >= 2 && rightChain[rightChain.Count - 2] == rPrev) {
-                            // Degree-2 ear on rightChain: tR owns both rHe (r1->curR) and rPrev (r2->r1).
-                            // Replace both with eNextR (r2->curR) and a two-sided spur r1 <-> r2.
-                            rightChain.RemoveAt(rightChain.Count - 1);
-                            rightChain.RemoveAt(rightChain.Count - 1);
-                            if (spurU == null) { spurU = new List<int>(4); spurV = new List<int>(4); spurTwin = new List<int>(4); }
-                            int sid = spurU.Count;
-                            spurU.Add(r1);
-                            spurV.Add(r2);
-                            spurTwin.Add(-1);
-                            rightChain.Add(-(2 * sid + 2)); // spurTop: r2 -> r1 (cand = r2)
-                            rightChain.Add(-(2 * sid + 1)); // spurBot: r1 -> r2 (cand = r1)
-                            rightChain.Add(eNextR);
-                            freeSlots.Add(tR);
+                        int tw1 = flatH[rNext];
+                        int n1;
+                        if (tw1 >= 0) {
+                            n1 = AddBoundary(bV, bTwin, bNext, bSpur, flatH, r2, tw1, 0);
                         } else {
-                            rightChain.RemoveAt(rightChain.Count - 1);
-                            int eBack = flatH[rPrev];
-                            rightChain.Add(eBack);
-                            rightChain.Add(eNextR);
-                            freeSlots.Add(tR);
+                            int p1 = -tw1 - 1;
+                            n1 = AddBoundary(bV, bTwin, bNext, bSpur, flatH, r2, -(p1 + 1), 1);
+                            bTwin[p1] = -(n1 + 1);
+                            bSpur[p1] = 1;
                         }
+                        int tw2 = flatH[rPrev];
+                        int n2;
+                        if (tw2 >= 0) {
+                            n2 = AddBoundary(bV, bTwin, bNext, bSpur, flatH, r1, tw2, 0);
+                        } else {
+                            int p2 = -tw2 - 1;
+                            n2 = AddBoundary(bV, bTwin, bNext, bSpur, flatH, r1, -(p2 + 1), 1);
+                            bTwin[p2] = -(n2 + 1);
+                            bSpur[p2] = 1;
+                        }
+                        bNext[n1] = n2;
+                        bNext[n2] = bNext[cur];
+                        rightHead = n1;
+                        flatV[3 * tR] = -1;
+                        freeSlots.Add(tR);
                     } else {
                         rightValid = true;
                         rCand = r1;
@@ -884,54 +1538,49 @@ namespace g3
                     }
                 }
 
-                // Prune non-Delaunay left triangles along leftChain (strict InCircle > 0).
+                // Prune non-Delaunay left triangles along leftHead (strict InCircle > 0).
                 bool leftValid = false;
                 int lCand = -1;
-                while (leftChain.Count > 0) {
-                    int lHe = leftChain[leftChain.Count - 1];
-                    if (lHe < 0) {
-                        int enc = -lHe - 1;
-                        int sid = enc >> 1;
-                        int l1Spur = (enc & 1) == 0 ? spurU[sid] : spurV[sid];
-                        if (ExactPredicates.Orient2d(pts[curL], pts[curR], pts[l1Spur]) > 0) {
-                            leftValid = true;
-                            lCand = l1Spur;
-                        }
-                        break;
-                    }
-                    int lNext = NextHe(lHe);
-                    int l1 = flatV[lNext];
+                while (leftHead >= 0) {
+                    int cur = leftHead;
+                    int l1 = bV[cur];
                     if (ExactPredicates.Orient2d(pts[curL], pts[curR], pts[l1]) <= 0) break;
+                    int lHe = bTwin[cur];
+                    if (bSpur[cur] != 0 || lHe < 0) { leftValid = true; lCand = l1; break; }
                     int tL = (int)((uint)lHe / 3u);
                     if (IsGhostSlot(flatV, tL, inf)) { leftValid = true; lCand = l1; break; }
-                    int lPrev = PrevHe(lHe);
+                    int lNext = NextHe(lHe), lPrev = PrevHe(lHe);
                     int l2 = flatV[lPrev];
                     if (ExactPredicates.InCircle(pts[curL], pts[curR], pts[l1], pts[l2]) > 0) {
                         if (++work > seamLimit) {
                             hitSeamFallback = true;
                             return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
                         }
-                        int eNextL = flatH[lPrev];
-                        if (leftChain.Count >= 2 && leftChain[leftChain.Count - 2] == lNext) {
-                            // Degree-2 ear on leftChain: tL owns both lHe (curL->l1) and lNext (l1->l2).
-                            leftChain.RemoveAt(leftChain.Count - 1);
-                            leftChain.RemoveAt(leftChain.Count - 1);
-                            if (spurU == null) { spurU = new List<int>(4); spurV = new List<int>(4); spurTwin = new List<int>(4); }
-                            int sid = spurU.Count;
-                            spurU.Add(l1);
-                            spurV.Add(l2);
-                            spurTwin.Add(-1);
-                            leftChain.Add(-(2 * sid + 2)); // spurTop: l1 -> l2 (cand = l2)
-                            leftChain.Add(-(2 * sid + 1)); // spurBot: l2 -> l1 (cand = l1)
-                            leftChain.Add(eNextL);
-                            freeSlots.Add(tL);
+                        int tw1 = flatH[lPrev];
+                        int n1;
+                        if (tw1 >= 0) {
+                            n1 = AddBoundary(bV, bTwin, bNext, bSpur, flatH, l2, tw1, 0);
                         } else {
-                            leftChain.RemoveAt(leftChain.Count - 1);
-                            int eBack = flatH[lNext];
-                            leftChain.Add(eBack);
-                            leftChain.Add(eNextL);
-                            freeSlots.Add(tL);
+                            int p1 = -tw1 - 1;
+                            n1 = AddBoundary(bV, bTwin, bNext, bSpur, flatH, l2, -(p1 + 1), 1);
+                            bTwin[p1] = -(n1 + 1);
+                            bSpur[p1] = 1;
                         }
+                        int tw2 = flatH[lNext];
+                        int n2;
+                        if (tw2 >= 0) {
+                            n2 = AddBoundary(bV, bTwin, bNext, bSpur, flatH, l1, tw2, 0);
+                        } else {
+                            int p2 = -tw2 - 1;
+                            n2 = AddBoundary(bV, bTwin, bNext, bSpur, flatH, l1, -(p2 + 1), 1);
+                            bTwin[p2] = -(n2 + 1);
+                            bSpur[p2] = 1;
+                        }
+                        bNext[n1] = n2;
+                        bNext[n2] = bNext[cur];
+                        leftHead = n1;
+                        flatV[3 * tL] = -1;
+                        freeSlots.Add(tL);
                     } else {
                         leftValid = true;
                         lCand = l1;
@@ -960,42 +1609,32 @@ namespace g3
                 int slot = Pop(freeSlots);
                 int tb = 3 * slot;
                 if (pickLeft) {
-                    int lHe = Pop(leftChain);
+                    int cur = leftHead;
+                    leftHead = bNext[cur];
+                    int tw = bTwin[cur];
                     flatV[tb] = curL;
                     flatV[tb + 1] = curR;
                     flatV[tb + 2] = lCand;
                     flatH[tb] = baseOutsideHe; flatH[baseOutsideHe] = tb;
-                    if (lHe >= 0) {
-                        flatH[tb + 2] = lHe; flatH[lHe] = tb + 2;
+                    if (tw >= 0) {
+                        flatH[tb + 2] = tw; flatH[tw] = tb + 2;
                     } else {
-                        int enc = -lHe - 1;
-                        int sid = enc >> 1;
-                        if ((enc & 1) == 0) {
-                            spurTwin[sid] = tb + 2;
-                        } else {
-                            int tw = spurTwin[sid];
-                            flatH[tb + 2] = tw; flatH[tw] = tb + 2;
-                        }
+                        bTwin[-tw - 1] = tb + 2;
                     }
                     baseOutsideHe = tb + 1; // curR -> lCand
                     curL = lCand;
                 } else {
-                    int rHe = Pop(rightChain);
+                    int cur = rightHead;
+                    rightHead = bNext[cur];
+                    int tw = bTwin[cur];
                     flatV[tb] = curL;
                     flatV[tb + 1] = curR;
                     flatV[tb + 2] = rCand;
                     flatH[tb] = baseOutsideHe; flatH[baseOutsideHe] = tb;
-                    if (rHe >= 0) {
-                        flatH[tb + 1] = rHe; flatH[rHe] = tb + 1;
+                    if (tw >= 0) {
+                        flatH[tb + 1] = tw; flatH[tw] = tb + 1;
                     } else {
-                        int enc = -rHe - 1;
-                        int sid = enc >> 1;
-                        if ((enc & 1) == 0) {
-                            spurTwin[sid] = tb + 1;
-                        } else {
-                            int tw = spurTwin[sid];
-                            flatH[tb + 1] = tw; flatH[tw] = tb + 1;
-                        }
+                        bTwin[-tw - 1] = tb + 1;
                     }
                     baseOutsideHe = tb + 2; // rCand -> curL
                     curR = rCand;
@@ -1014,12 +1653,25 @@ namespace g3
             flatV[highB] = inf;
             flatV[highB + 1] = lTop;
             flatV[highB + 2] = rTop;
-            flatH[highB] = eLAboveToInf; flatH[eLAboveToInf] = highB;
+            if (allLeftDeleted) {
+                flatH[highB] = lowB + 2; flatH[lowB + 2] = highB;
+            } else {
+                flatH[highB] = eLAboveToInf; flatH[eLAboveToInf] = highB;
+            }
             flatH[highB + 1] = baseOutsideHe; flatH[baseOutsideHe] = highB + 1;
-            flatH[highB + 2] = eInfToRAbove; flatH[eInfToRAbove] = highB + 2;
+            if (allRightDeleted) {
+                flatH[highB + 2] = lowB; flatH[lowB] = highB + 2;
+            } else {
+                flatH[highB + 2] = eInfToRAbove; flatH[eInfToRAbove] = highB + 2;
+            }
 
-            return new SubtreeNode(cut.Lo, cut.Hi, true, gLow, left.LiveSlots + right.LiveSlots + 2,
-                right.SpareCursor, right.SpareEnd);
+            int addedSlots = (left.HasArea ? 0 : 2 * left.Chain.Length - 2)
+                + (right.HasArea ? 0 : 2 * right.Chain.Length - 2) + 2;
+            int outSpareCursor = right.HasArea
+                ? right.SpareCursor
+                : right.SpareCursor + (2 * right.Chain.Length - 2);
+            return new SubtreeNode(cut.Lo, cut.Hi, true, gLow, left.LiveSlots + right.LiveSlots + addedSlots,
+                outSpareCursor, right.SpareEnd);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -1050,6 +1702,45 @@ namespace g3
                 double ax = pts[a].x, bx = pts[b].x;
                 if (ax != bx) return ax < bx;
                 return a < b;
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void SortByCutX(Vector2d[] pts, int[] idx, int lo, int hi)
+        {
+            while (lo < hi) {
+                if (hi - lo <= 16) {
+                    for (int i = lo + 1; i <= hi; ++i) {
+                        int key = idx[i], j = i - 1;
+                        while (j >= lo && LessCut(pts, key, idx[j], axisX: true)) {
+                            idx[j + 1] = idx[j];
+                            --j;
+                        }
+                        idx[j + 1] = key;
+                    }
+                    return;
+                }
+                int mid = lo + ((hi - lo) >> 1);
+                if (LessCut(pts, idx[mid], idx[lo], axisX: true)) { int t = idx[mid]; idx[mid] = idx[lo]; idx[lo] = t; }
+                if (LessCut(pts, idx[hi], idx[lo], axisX: true)) { int t = idx[hi]; idx[hi] = idx[lo]; idx[lo] = t; }
+                if (LessCut(pts, idx[hi], idx[mid], axisX: true)) { int t = idx[hi]; idx[hi] = idx[mid]; idx[mid] = t; }
+                int piv = idx[mid];
+                int i2 = lo, j2 = hi;
+                while (i2 <= j2) {
+                    while (LessCut(pts, idx[i2], piv, axisX: true)) ++i2;
+                    while (LessCut(pts, piv, idx[j2], axisX: true)) --j2;
+                    if (i2 <= j2) {
+                        int t = idx[i2]; idx[i2] = idx[j2]; idx[j2] = t;
+                        ++i2; --j2;
+                    }
+                }
+                if (j2 - lo < hi - i2) {
+                    if (lo < j2) SortByCutX(pts, idx, lo, j2);
+                    lo = i2;
+                } else {
+                    if (i2 < hi) SortByCutX(pts, idx, i2, hi);
+                    hi = j2;
+                }
             }
         }
 
