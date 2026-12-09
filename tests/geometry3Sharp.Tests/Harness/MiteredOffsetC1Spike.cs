@@ -15,7 +15,7 @@ namespace geometry3Sharp.Tests
     /// vertices, exact P_v = {0} saddle classification, lost saddle miter fill, and sliver drift).
     /// Zero library code changes in mesh_ops/.
     /// </summary>
-    public static class MiteredOffsetC1Spike
+    public static partial class MiteredOffsetC1Spike
     {
         const double CoplanarDotThreshold = 1.0 - 1e-10;
         const double NonCoplanarEdgeSinThreshold = 1e-6;

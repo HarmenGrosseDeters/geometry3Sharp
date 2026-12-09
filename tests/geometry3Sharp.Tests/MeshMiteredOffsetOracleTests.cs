@@ -844,5 +844,85 @@ namespace geometry3Sharp.Tests
 
             Assert.Throws<ArgumentException>(() => MiteredOffsetC1Spike.ExactVec3.FromDoubleExact(new Vector3d(double.NaN, 0, 0)));
         }
+
+        [Fact]
+        public void ExactRationalPoly_ArithmeticAndExactVolume_MatchesAnalyticalValues()
+        {
+            var rHalf = MiteredOffsetC1Spike.BigRat.FromDouble(0.5);
+            var rQuarter = MiteredOffsetC1Spike.BigRat.FromDouble(0.25);
+            Assert.Equal(new MiteredOffsetC1Spike.BigRat(3, 4), rHalf + rQuarter);
+            Assert.Equal(new MiteredOffsetC1Spike.BigRat(1, 4), rHalf - rQuarter);
+            Assert.Equal(new MiteredOffsetC1Spike.BigRat(1, 8), rHalf * rQuarter);
+            Assert.Equal(MiteredOffsetC1Spike.BigRat.FromInt(2), rHalf / rQuarter);
+            Assert.Equal(0.75, (rHalf + rQuarter).ToDouble(), 15);
+            Assert.Throws<DivideByZeroException>(() => rHalf / MiteredOffsetC1Spike.BigRat.Zero);
+            Assert.Throws<ArgumentException>(() => MiteredOffsetC1Spike.BigRat.FromDouble(double.NaN));
+
+            // [-1, 1]^3 has exact volume 8.
+            var box = MiteredOffsetC1Spike.ExactRatPoly.CreateBox(MiteredOffsetC1Spike.BigRat.One);
+            Assert.Equal(MiteredOffsetC1Spike.BigRat.FromInt(8), box.ExactVolume());
+
+            // Clipping [-1, 1]^3 by x + y + z <= 0 cuts exact volume in half -> 4.
+            var diagN = new MiteredOffsetC1Spike.RatVec3(
+                MiteredOffsetC1Spike.BigRat.One,
+                MiteredOffsetC1Spike.BigRat.One,
+                MiteredOffsetC1Spike.BigRat.One);
+            Assert.Equal(0, box.ClassifySide(diagN, MiteredOffsetC1Spike.BigRat.Zero));
+            Assert.True(box.Clip(diagN, MiteredOffsetC1Spike.BigRat.Zero, 10));
+            Assert.Equal(MiteredOffsetC1Spike.BigRat.FromInt(4), box.ExactVolume());
+            Assert.Equal(-1, box.ClassifySide(diagN, MiteredOffsetC1Spike.BigRat.Zero));
+            Assert.True(box.HasFaceWithTag(10));
+
+            // Standard 3-simplex { x >= 0, y >= 0, z >= 0, x + y + z <= 1 } has exact volume 1/6.
+            var simp = MiteredOffsetC1Spike.ExactRatPoly.CreateBox(MiteredOffsetC1Spike.BigRat.One);
+            Assert.True(simp.Clip(new MiteredOffsetC1Spike.RatVec3(MiteredOffsetC1Spike.BigRat.MinusOne, MiteredOffsetC1Spike.BigRat.Zero, MiteredOffsetC1Spike.BigRat.Zero), MiteredOffsetC1Spike.BigRat.Zero, 1));
+            Assert.True(simp.Clip(new MiteredOffsetC1Spike.RatVec3(MiteredOffsetC1Spike.BigRat.Zero, MiteredOffsetC1Spike.BigRat.MinusOne, MiteredOffsetC1Spike.BigRat.Zero), MiteredOffsetC1Spike.BigRat.Zero, 2));
+            Assert.True(simp.Clip(new MiteredOffsetC1Spike.RatVec3(MiteredOffsetC1Spike.BigRat.Zero, MiteredOffsetC1Spike.BigRat.Zero, MiteredOffsetC1Spike.BigRat.MinusOne), MiteredOffsetC1Spike.BigRat.Zero, 3));
+            Assert.True(simp.Clip(diagN, MiteredOffsetC1Spike.BigRat.One, 4));
+            Assert.Equal(new MiteredOffsetC1Spike.BigRat(1, 6), simp.ExactVolume());
+        }
+
+        [Fact]
+        public void AurenhammerWalzl_WaveSheetSaddles_SatisfiesExactLatticeInvariants()
+        {
+            DMesh3 ws8 = MakeOpenWaveSheet(8, 8);
+            var rows = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(ws8, targetCount: 3);
+            Assert.Equal(3, rows.Count);
+            foreach (var r in rows) {
+                Assert.True(r.InvariantsOk, $"Exact lattice invariants failed on v={r.VertexId} side={r.Side}");
+                Assert.True(r.RadialVisOk, $"Exact radial visibility failed on v={r.VertexId} side={r.Side}");
+                Assert.True(r.SigmaMinContainsDBall, $"d-ball must lie inside Sigma^- on v={r.VertexId} side={r.Side}");
+                Assert.True(r.VolSigmaMaxMinusSigmaMin.Sign >= 0);
+                Assert.True(r.VolSigmaMinAboveC1.Sign >= 0);
+                Assert.True(r.SigmaMinCells <= r.SigmaMaxCells);
+            }
+
+            // Determinism check: identical call returns identical exact rational volumes.
+            var rows2 = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(ws8, targetCount: 3);
+            Assert.Equal(rows.Count, rows2.Count);
+            for (int i = 0; i < rows.Count; ++i) {
+                Assert.Equal(rows[i].VertexId, rows2[i].VertexId);
+                Assert.Equal(rows[i].VolSigmaMaxMinusSigmaMin, rows2[i].VolSigmaMaxMinusSigmaMin);
+                Assert.Equal(rows[i].VolC1OutsideSigmaMin, rows2[i].VolC1OutsideSigmaMin);
+            }
+        }
+
+        [Fact]
+        public void BisectorCap2424_ExactWeldAudit_MatchesProductionAndBoundsDistinctMerges()
+        {
+            DMesh3 ws8 = MakeOpenWaveSheet(8, 8);
+            var audit = MiteredOffsetC1Spike.RunBisectorCapAuditOnCase(
+                "WaveSheet8x8_DS", ws8, MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0);
+            Assert.False(audit.IsClosed);
+            Assert.False(audit.Mesh2424Engaged);
+            Assert.Equal(0, audit.ExactDegenerateCuts);
+            Assert.Equal(62, audit.DirectSaddleCalls);
+            Assert.Equal(18, audit.DirectSaddleSucceeded);
+            Assert.True(audit.PhaseAWeldCalls > 0);
+            Assert.True(audit.PhaseATotalMerges > 0);
+            Assert.True(audit.PhaseADistinctMerges > 0);
+            Assert.True(audit.PhaseAMaxDistinctDist < 1e-12,
+                $"Expected all distinct-point welds to be sub-1e-12 ULP splits, got {audit.PhaseAMaxDistinctDist:E3}");
+        }
     }
 }

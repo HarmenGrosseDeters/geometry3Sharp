@@ -54,6 +54,8 @@ Read-only measurement spike (zero library code changes in `mesh_ops/`, documente
 - `--spike-mixed [--case <name>] [--reps N]`: scratch C1 Voronoi-cone prototype (`C1Tier1Only`, `C1MixedOnly`, `C1Tier1AndMixed`) interleaved against `origin/master` with slab-vs-outer piece deltas, exact `ExactMeshBoolean` symmetric-difference volume, and `MiteredOffsetOracle.CheckSampledContainment`
 - `--spike-saddle [--reps N]`: `WaveSheet8/16/24_DS` lost saddle miter-fill volume, distance-to-input distribution (`min/p01/med/max` over `d`), and oracle check under `[PvZero]`, `[NoPosPv]`, and `[AllSaddle]` omission rules
 - `--spike-drift`: raw vs canonicalized `|n_f · dir_e|` and `d · |n_f · dir_e|` against `clipEps = 1e-11` across corpus meshes, 20 `SeededSolid(allowSlivers: true)` seeds, and synthetic `10^2..10^8` sliver boxes
-- `--spike-c1 [--reps N]`: runs all four spike measurements sequentially
-
-
+- `--spike-c1 [--reps N]`: runs all four GX spike measurements sequentially
+- `--spike-aw-fills [--count N]`: exact `BigRat` four-fill comparison (`C1`, `Σ⁻`, `Σ⁺`, `#2424`) and $d$-band containment on `N` (default `10`) `WaveSheet24x24_DS` saddle vertices (Aurenhammer & Walzl 2016, §8.8.5)
+- `--spike-aw-mixed [--case <name>] [--max-verts N] [--verbose]`: exact mixed-vertex pattern census, stratified `BigRat` audit (`Old` vs `Σ⁻` / `Σ⁺`), and full-mesh `ExactMeshBoolean` symmetric-difference check on `CubeSphere16_Out`, `N2114_1030101_Out`, and `N2114_1030113_Out` (§8.8.6)
+- `--spike-aw-2424 [--case <name>]`: `#2424` `build_vertex_distributive_cap` saddle firing counts and exact rational audit of `Weld(weldTolSq = 1e-12)` across all 9 spike inputs (§8.8.7)
+- `--spike-aw`: runs `--spike-aw-fills`, `--spike-aw-mixed`, and `--spike-aw-2424` sequentially

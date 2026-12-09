@@ -686,6 +686,93 @@ Measured across all incident `(corner, face f, edge e)` pairs with `clipEpsNorm 
 
 **Key finding:** Because `MeshMiteredOffset` pre-scales triangle edge vectors by `Pow2Exp(maxEdgeComp)` before crossing, raw floating-point cross-product drift on sliver triangles stays `<= 2.2e-13` (`0.00%` fallback across all corpus meshes, all `2,464` corners of 20 `SeededSolid(allowSlivers: true)` meshes, and synthetic `10^8`-aspect slivers). The **only** case where `|n_f · dir_e|` exceeds `clipEps = 1e-11` is when `canonicalize_coplanar_normals` merges near-coplanar tilted top faces adjacent to the sliver (`theta < arccos(1 - 1e-10) = 1.414e-5 rad` in `SliverBox 10^6 / 10^8`: `2e-7` / `2e-9`, firing on `55.6%` of corners) — directly confirming §8.3.3's finding that transitive patch canonicalization, not sliver cross-product error, drives plane drift.
 
+---
 
+#### 8.8.5 Exact Rational Four-Fill Comparison on `WaveSheet24` Saddles (Aurenhammer & Walzl 2016)
 
+Background: Aurenhammer & Walzl (2016), *Discrete & Computational Geometry* 56(3), Def. 3.1 / Thm. 3.3 characterize the lattice of valid mitered vertex offsets around a polyhedral vertex cone $K_v$, with unique smallest valid offset $\Sigma^-$ (downward closure of faces touching $\operatorname{int}(T_i^\infty)$ or the origin) and unique largest valid offset $\Sigma^+$ (complement of upward closure of cells with positive-volume recession cone in $K_v$). On 10 representative `WaveSheet24x24_DS` saddle corners spanning all exact $P_v$ classes (`Pv={0}`, `OppSideOnly`, `PosSide`) and both `+1`/`-1` sides, `tests/geometry3Sharp.Tests/Harness/MiteredOffsetC1Spike.Aurenhammer.cs` computes all four fills in exact arbitrary-precision rational arithmetic (`BigRat`, zero tolerances, exact edge-orthogonal triangle normals $N_i = (e_i \times e_{i+1}) / L_i$):
 
+```bash
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --spike-aw-fills --count 10
+```
+
+All 10 vertices pass every exact invariant (`inv=True`: $\Sigma^- \subseteq \Sigma^+$, $\Sigma^- \cap U_{\text{ext}} = \emptyset$, $U_{\text{fill}} \subseteq \Sigma^+$) and independent ray-by-ray radial visibility (`rad=True`). Volumes are in normalized $q^3$ units (multiply by $d_{\text{work}}^3 = 1.5625 \times 10^{-5}$ for work units); `C1` = prisms $\cup$ convex wedges (no corner fill):
+
+| Vertex & side | Exact $P_v$ | Edge signs | `cells` (`min`/`max`) | `diffBoxInd` | $\Sigma^- \setminus \text{C1}$ | $\text{C1} \setminus \Sigma^-$ (`Prisms\Min` / `ClipWedges\Min`) | $\Sigma^+ \setminus \text{C1}$ | $\Sigma^+ \setminus \Sigma^-$ | `#2424` cap (`ok`, vs $\Sigma^-$/$\Sigma^+$, `distWelds`) | $d$-ball / all PW in $\Sigma^-$? |
+|---|---|---|---|---:|---:|---|---:|---:|---|---|
+| `v=156, +1` | `Pv={0}` | `-+-+-+` | `110` (`30`/`51`) | `False` | `0` | `3.480e-14` (`3.477e-14` / `2.030e-17`) | `0` | `3.480e-14` | `ok=True`: `#2424\Min = 3.480e-14`, `Max\#2424 = 7.56e-30`, `6` | `dBall=True`, **prisms trimmed** |
+| `v=168, +1` | `Pv={0}` | `+-+-+-` | `110` (`35`/`64`) | `False` | `0` | `2.920e-13` (`2.918e-13` / `4.536e-17`) | `3.103e-16` | `2.923e-13` | `ok=True`: `#2424\Min = 2.920e-13`, `Max\#2424 = 3.10e-16`, `6` | `dBall=True`, **prisms trimmed** |
+| `v=156, -1` | `Pv={0}` | `+-+-+-` | `110` (`30`/`50`) | `False` | `0` | `8.102e-12` (`8.099e-12` / `1.577e-15`) | `3.607e-17` | `8.102e-12` | `ok=True`: `#2424\Min = 8.102e-12`, `Max\#2424 = 3.61e-17`, `6` | `dBall=True`, **prisms trimmed** |
+| `v=144, -1` | `Pv={0}` | `-+---+` | `109` (`81`/`83`) | `True` | `0` | **`0`** (`0` / `0`) | `9.526e-10` | `9.526e-10` | `ok=True`: **`#2424 == Σ⁻ == C1` EXACT**, `0` | `dBall=True`, **all PW in $\Sigma^-$** |
+| `v=84, +1` | `OppSideOnly` | `-+---+` | `112` (`82`/`90`) | `False` | `0` | **`0`** (`0` / `0`) | `3.140e-4` | `3.140e-4` | `ok=True`: `#2424\Min = 1.50e-45`, `Max\#2424 = 3.140e-4`, `6` | `dBall=True`, **all PW in $\Sigma^-$** |
+| `v=2, -1` | `OppSideOnly` | `+--+--` | `119` (`92`/`100`) | `True` | `0` | **`0`** (`0` / `0`) | `6.966e-6` | `6.966e-6` | `ok=True`: **`#2424 == Σ⁻ == C1` EXACT**, `0` | `dBall=True`, **all PW in $\Sigma^-$** |
+| `v=528, +1` | `OppSideOnly` | `--+-+-` | `111` (`84`/`91`) | `False` | `0` | **`0`** (`0` / `0`) | `3.140e-4` | `3.140e-4` | `ok=True`: `#2424\Min = 2.19e-49`, `Max\#2424 = 3.140e-4`, `8` | `dBall=True`, **all PW in $\Sigma^-$** |
+| `v=4, -1` | `OppSideOnly` | `+--+--` | `119` (`92`/`96`) | `True` | `0` | **`0`** (`0` / `0`) | `1.762e-7` | `1.762e-7` | `ok=True`: **`#2424 == Σ⁻ == C1` EXACT**, `0` | `dBall=True`, **all PW in $\Sigma^-$** |
+| `v=2, +1` | `PosSide` | `-++-++` | `117` (`16`/`16`) | `True` | **`4.615e-4`** | `5.797e-8` (**`0`** / **`0`**) | `4.615e-4` | **`0`** ($\Sigma^- = \Sigma^+$) | `ok=True`: **`#2424 == Σ⁻ == Σ⁺` EXACT**, `0` | `dBall=True`, **all prisms + clipped wedges in $\Sigma^-$** |
+| `v=22, -1` | `PosSide` | `+-+++-` | `109` (`18`/`18`) | `True` | `1.169e-12` | `1.796e-4` (**`0`** / **`0`**) | `1.169e-12` | **`0`** ($\Sigma^- = \Sigma^+$) | `ok=False` (fails cap build) | `dBall=True`, **all prisms + clipped wedges in $\Sigma^-$** |
+
+**Key AW-1 findings (does $\Sigma^-$ contain all prisms and wedges, i.e., the $d$-band?):**
+1. **Euclidean $d$-ball $B(v, d)$:** `dBallInMin = True` on **10/10** vertices ($\bigcap_p H_p \subseteq \Sigma^-$ always).
+2. **Prisms and wedges ($d$-band):** Three exact geometric regimes occur:
+   - **2 convex / 4 reflex (`v=144 -1`, `v=84 +1`, `v=2 -1`, `v=528 +1`, `v=4 -1`):** $\Sigma^- = \text{DNF} = \text{C1}$ identically (`0` fill above `C1`, `0` prisms/wedges outside $\Sigma^-$). Meanwhile $\Sigma^+$ adds `9.53e-10 .. 3.14e-4 q^3` of miter fill above $d$. `#2424` matches $\Sigma^- = \text{C1}$ (exact on `-1`, within `1.5e-45` on `+1`).
+   - **4 convex / 2 reflex (`PosSide`: `v=2 +1`, `v=22 -1`):** Unique valid offset ($\Sigma^- = \Sigma^+ = \text{CNF}$, `Σ⁺\Σ⁻ = 0`). **100% of prisms AND 100% of `emit_edge_wedge`-clipped wedges lie inside $\Sigma^-$** (`Prisms\Min = 0`, `ClipWedges\Min = 0`; only unclipped wedges overhang by `5.80e-8` / `1.80e-4 q^3` before `collect_violated_endpoint_planes`). On `v=2 +1`, `#2424` matches $\Sigma^- = \Sigma^+$ identically, whereas Legacy ($\bigcap_p H_p$) misses `1.385e-8 q^3`.
+   - **3-ridge / 3-valley alternating (`pat = -+-+-+` / `+-+-+-`, `Pv={0}`: `v=156 +1`, `v=168 +1`, `v=156 -1`):** **$\Sigma^-$ does NOT strictly contain all prisms!** A non-adjacent convex ridge plane dips slightly below $n_i \cdot q = 1$ right over the inner corner of $P_\infty(T_i)$, cutting `3.48e-14 .. 8.10e-12 q^3` out of the prism corner (and `2.03e-17 .. 1.58e-15 q^3` out of clipped wedges), while both $\Sigma^+$ and `#2424` DO contain 100% of prisms and wedges (`C1 \ Σ⁺ = 0`).
+
+---
+
+#### 8.8.6 Mixed Vertices of `CubeSphere16` and `N2114`: Does Old Fill Equal $\Sigma^-$?
+
+```bash
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --spike-aw-mixed --max-verts 30 --verbose
+```
+
+We ran (a) an exact pattern census across **all 2,000** `MixedConvexLike` corners, (b) an exact `BigRat` per-vertex audit on a stratified sample of **30 mixed corners per mesh** (`15` with `r=1` reflex run, `15` with `r=2` reflex runs; `90` total, `invFail=0`, `radFail=0`), and (c) the full-mesh `ExactMeshBoolean` symmetric-difference check (`MeasureSymDiffAndOracle`, reusing §8.8.2's oracle) comparing `master` (`Old = Legacy`) against the single-shell `#2424` Outward distributive-cap solid (which equals $\Sigma^-$ identically on 100% of Tier-1 and `r=1` mixed vertices and sits within `~1e-13` of $\Sigma^-$ on `r=2` mixed vertices — 6–7 orders of magnitude smaller than $\Sigma^- \setminus \text{Old}$):
+
+| Case | Mixed corners census (`r=1` / `r=2`) | Exact `BigRat` audit (`30`/mesh): `r=1` `Min==Max==CNF` | Exact `max==CNF` / `min==DNF` | Exact `Old == Σ⁻` (`Old < Σ⁻` / `Both`) | Exact `max(Old\Min)` / `max(Min\Old)` ($q^3$) | Full-mesh `ExactMeshBoolean` `Old` vs `#2424`-Out (`capV`, `coreF`): `Old\New` / `New\Old` / `SymDiff` (`relV`) | Oracle & `minVtxD/d` |
+|---|---|---|---|---|---|---|---|
+| `CubeSphere16_Out` | `716` (`256` / `460`: `np=6,r=1:96`, `np=5,r=1:160`, `np=6,r=2:460`) | **`15/15`** (`Min==Max: 16/30`) | `30/30` / `0/30` | **`0/30`** (`26` / `4`) | `1.425e-15` / **`1.952e-6`** | `1340/1352`, `2628/2700`: `1.149e-9` / **`3.440e-7`** / **`3.452e-7`** (`relV = 6.18e-8`) | **`PASS`**, `1.0000`, `0` `<0.999d` |
+| `N2114_1030101_Out` | `642` (`297` / `345`: `np=6,r=1:111`, `np=5,r=1:186`, `np=6,r=2:345`) | **`15/15`** (`Min==Max: 17/30`) | `30/30` / `0/30` | **`0/30`** (`27` / `3`) | `1.082e-12` / **`9.090e-6`** | `1194/1367`, `2287/2730`: `1.386e-11` / **`9.134e-7`** / **`9.134e-7`** (`relV = 4.47e-7`) | **`PASS`**, `1.0000`, `0` `<0.999d` |
+| `N2114_1030113_Out` | `642` (`297` / `345`: `np=6,r=1:111`, `np=5,r=1:186`, `np=6,r=2:345`) | **`15/15`** (`Min==Max: 17/30`) | `30/30` / `0/30` | **`0/30`** (`22` / `8`) | `2.294e-12` / **`9.090e-6`** | `1194/1367`, `2287/2730`: `4.583e-12` / **`1.112e-6`** / **`1.112e-6`** (`relV = 5.30e-7`) | **`PASS`**, `1.0000`, `0` `<0.999d` |
+
+**Direct answer (does Old equal $\Sigma^-$ at mixed vertices?):**
+- **No — `Old` (`C_legacy`, and equally §8.8.2's `C1`) is strictly smaller than $\Sigma^-$ (`0/90` exact matches, `Old ⊊ Σ⁻`) on all three meshes.**
+- **Mechanism:** At every mixed vertex with a reflex edge between adjacent patches $(a, b)$, Aurenhammer–Walzl's valid miter offset takes the **union** along each reflex chain — for `r=1` (`256/716` on `CubeSphere16_Out`, `297/642` on `N2114`), $\Sigma^- = \Sigma^+ = \text{CNF} = (H_a \cup H_b) \cap \bigcap_{q \notin \{a,b\}} H_q$ (`3` arrangement cells: `allNeg` plus two reflex-crease pockets). For `r=2` (`460/716` on `CubeSphere16_Out`, `345/642` on `N2114`), $\Sigma^-$ adds `4`–`5` reflex-crease pockets beyond `allNeg` (with `Σ⁺ \ Σ⁻ ~ 1e-13`). Because `C_legacy` intersects **all** patch half-spaces ($\bigcap_p H_p = \text{allNeg}$), `Old` omits those reflex-crease miter pockets (`New \ Old = 3.44e-7 .. 1.11e-6` work units, `relV = 6.2e-8 .. 5.3e-7`, matching the per-vertex exact `BigRat` pocket sum). Both `Old` and $\Sigma^-$ contain 100% of the Euclidean $d$-band (`oracle = PASS`, `minVtxD/d = 1.0000`). Note also why naively emitting `2,353` overlapping pocket polyhedra directly into `ExactMeshBoolean` failed with `RoundingNotClean`: on `~179°` sphere reflex edges, the pocket height is `~7.5e-6` work units (right at `RoundingMaxDisplacement = 1e-5`), whereas `#2424`'s single stitched outer cap succeeds cleanly (`StrictRounding = true`).
+
+---
+
+#### 8.8.7 `#2424` `build_vertex_distributive_cap` Saddle Firing & Exact Rational Weld Audit
+
+We mirrored `TaggedCapPoly` and `build_vertex_distributive_cap` (`mesh_ops/MeshMiteredOffset.BisectorCaps.cs:713-726`, `weldTolSq = 1e-12` normalized, radius `1e-6`) in exact parallel `double` + `BigRat` arithmetic (`AuditedTaggedCapPoly`, verified **0 audit mismatches** against `MeshMiteredOffset.build_vertex_distributive_cap` and **0 degenerate exact cuts** across all `8,900+` interior vertex calls on all 9 spike inputs):
+
+```bash
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --spike-aw-2424
+```
+
+| Case | Closed | `#2424` prod gate (`coreV`) | Direct OK / Calls | **Saddle OK / Calls** (`preFilt`) | Mixed OK / Calls | Tier1 OK / Calls | PhA `Weld` calls / merges | **PhA exact-distinct merges `[saddle]`** (dist range) | PhB splits / **distinct** (`maxD`) | Caps w/ distinct `[saddle]` | Top saddle failure reasons |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `WaveSheet8x8_DS` | No | `False` (`0`) | `36/98` | **`18/62`** (`62`) | `10/20` | `1/2` | `1,250 / 1,044` | **`119 [119]`** (`1.22e-18..1.70e-15`) | `0 / 0` | `22 [22]` | `Prod>8=18`, `BrokenChain=15`, `MissingEntryExit=7`, `ExceedsMaxNormR=4` |
+| `WaveSheet16x16_DS` | No | `False` (`0`) | `148/450` | **`74/302`** (`302`) | `30/60` | `13/26` | `6,102 / 5,086` | **`111 [111]`** (`4.66e-18..2.63e-15`) | `0 / 0` | `25 [25]` | `Prod>8=122`, `BrokenChain=43`, `MissingEntryExit=43`, `ExceedsMaxNormR=12`, `ExtraLoop=8` |
+| `WaveSheet24x24_DS` | No | `False` (`0`) | `356/1,058` | **`182/694`** (`694`) | `70/140` | `41/82` | `14,606 / 12,202` | **`240 [240]`** (`2.83e-17..2.50e-13`) | `0 / 0` | `45 [45]` | `Prod>8=302`, `MissingEntryExit=107`, `BrokenChain=71`, `ExtraLoop=24`, `ExceedsMaxNormR=8` |
+| `CubeSphere16_Out` | Yes | `False` (`0`) | `1,340/1,352` | `0/0` (`0`) | `704/716` | `636/636` | `42,520 / 36,018` | **`100 [0]`** (`1.74e-17..5.99e-15`) | `2 / 0` | `25 [0]` | — |
+| `CubeSphere8_DS` | Yes | **`True` (`296`)** | `592/592` | **`60/60`** (`60`) | `156/156` | `140/140` | `15,840 / 13,440` | **`177 [133]`** (`7.34e-17..3.34e-15`) | `3 / 0` | `22 [11]` | — |
+| `CubeSphere12_DS` | Yes | **`True` (`728`)** | `1,456/1,456` | **`212/212`** (`212`) | `388/388` | `340/340` | `43,232 / 36,656` | **`158 [118]`** (`2.61e-18..3.42e-15`) | `9 / 0` | `20 [10]` | — |
+| `CubeSphere16_DS` | Yes | **`True` (`1,268`)** | `2,680/2,704` | **`448/460`** (`460`) | `704/716` | `636/636` | `84,392 / 71,512` | **`423 [323]`** (`2.05e-19..5.99e-15`) | `2 / 0` | `53 [28]` | `ExtraLoop=12` |
+| `N2114_1030101_Out` | Yes | `False` (`0`) | `1,194/1,367` | `0/0` (`0`) | `633/642` | `561/567` | `36,072 / 30,556` | **`96 [0]`** (`1.31e-16..6.78e-15`) | `14 / 8` (`2.14e-13`) | `32 [0]` | — |
+| `N2114_1030113_Out` | Yes | `False` (`0`) | `1,194/1,367` | `0/0` (`0`) | `633/642` | `561/567` | `36,072 / 30,556` | **`198 [0]`** (`4.53e-17..1.10e-14`) | `12 / 12` (`2.74e-13`) | `42 [0]` | — |
+
+**Key AW-3 findings:**
+1. **Saddle firing rate:** Under `#2424`'s production gate (`Closed && DoubleSided`), `build_vertex_distributive_cap` fires on `60/60` (`CubeSphere8_DS`), `212/212` (`CubeSphere12_DS`), and `448/460` (`CubeSphere16_DS`) saddles, and does not engage on open `WaveSheet` or `Outward` meshes. When invoked directly on `WaveSheet24x24_DS`, it succeeds on only **`182 / 694` (`26.2%`)** of saddles (`302` fail `Prod>8` because 3+ reflex chains exceed the 8-term distributive product cap; `107` `MissingEntryExit`; `71` `BrokenChain`).
+2. **Exact rational weld audit (`weldTolSq = 1e-12`, radius `1e-6`):** Across **`278,186`** Phase-A `Weld()` calls (`237,058` merges), **`1,622`** merges (`925` on saddles) combine two points that are **strictly distinct in exact rational arithmetic** (plus `20` in Phase B on `N2114`). **Crucially, 100% of those distinct-point merges lie in `[2.05e-19 .. 2.74e-13]`** — sub-picometer 1–1,000-ULP splits of geometrically 4-way concurrent planes caused by 53-bit `double` normal rounding. **Zero** merges across all 9 inputs exceed `2.74e-13` (more than 6 orders of magnitude below the `1e-6` weld radius).
+
+---
+
+#### 8.8.8 Decision Summary for Owner (Post-Spike + Aurenhammer–Walzl Audit)
+
+1. **Tier-1 convex corners (`C1`):** 100% sound (`unsnapSlab = 0`, `SymDiff = 1.3e-10..2.4e-10` pure rounding film, `oracle = PASS`, `~2.0×` Stage 1+2 speedup on `CubeSphere16_Out` and `N2114`). Ready to build with the exact cap-match guard.
+2. **Mixed corners (`CubeSphere16_Out`, `N2114`):**
+   - Plain `C1` (`∩_p H_p` at `rhs = 0`) fails closed because of `unsnapSlab = 3,918..4,676` (`0*d` slits / `RoundingNotClean`).
+   - Exact Aurenhammer–Walzl audit proves `Old` (`C_legacy`, `∩_p H_p`) **does not equal $\Sigma^-$** (`0/90` exact matches; `New(Σ⁻) \ Old = 3.44e-7 .. 1.11e-6` work units of reflex-crease miter pockets above $d$).
+   - `#2424`'s single-shell distributive cap already handles **`704/716` (`CubeSphere16_Out`)** and **`633/642` (`N2114`)** mixed corners cleanly (`boolOk = True`, `StrictRounding = true`, `oracle = PASS`, `0` distinct welds above `2.74e-13`) — opening `#2424` to closed `Outward` meshes (accepting the `+3.4e-7..1.1e-6` `Σ⁻` reflex-crease fill change) would cover `98.6%–99.1%` of `CubeSphere16_Out` and `87.3%` of `N2114` without building a second mixed-corner emitter, whereas preserving `SymDiff = 0` vs `master` requires a `C2`/split-cap `∩_p H_p` emitter.
+3. **Saddle corners (`WaveSheet24`):**
+   - Omitting `[NoPosPv]` (`534/694`) loses virtually zero volume (`6.43e-11`, `-46%` pieces, `1.85×`) **except** for 20 `0*d` antiparallel-ridge pinholes (which must be sealed by shared wedge end-caps or an antiparallel fallback). The `160` `PosSide` saddles genuinely cover $P_v \cap B(v, d)$ (`1.14e-5` sub-$d$ loss if omitted) and have a unique valid offset $\Sigma^- = \Sigma^+$.
+   - `#2424` only solves `26.2%` of `WaveSheet24` saddles (`Prod>8 = 302`), and on 3-ridge/3-valley saddles $\Sigma^-$ trims `3.5e-14..8.1e-12 q^3` off prism corners while $\Sigma^+$ / `#2424` retain all prisms.

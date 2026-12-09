@@ -186,12 +186,16 @@ namespace MeshMiteredOffsetProvenance
                 else if (a == "--spike-mixed") return RunC1Spike(args, runPv: false, runMixed: true, runSaddle: false, runDrift: false, reps);
                 else if (a == "--spike-saddle") return RunC1Spike(args, runPv: false, runMixed: false, runSaddle: true, runDrift: false, reps);
                 else if (a == "--spike-drift") return RunC1Spike(args, runPv: false, runMixed: false, runSaddle: false, runDrift: true, reps);
+                else if (a == "--spike-aw") return RunAurenhammerSpike(args, runFills: true, runMixed: true, run2424: true);
+                else if (a == "--spike-aw-fills") return RunAurenhammerSpike(args, runFills: true, runMixed: false, run2424: false);
+                else if (a == "--spike-aw-mixed") return RunAurenhammerSpike(args, runFills: false, runMixed: true, run2424: false);
+                else if (a == "--spike-aw-2424") return RunAurenhammerSpike(args, runFills: false, runMixed: false, run2424: true);
                 else if (a == "--oracle") runOracle = true;
                 else if (a == "--no-convex-fast-path") noConvexFastPath = true;
                 else if (a == "--case" && i + 1 < args.Length) onlyCase = args[++i];
                 else if (a == "--reps" && i + 1 < args.Length && int.TryParse(args[++i], out int r) && r >= 1) reps = r;
                 else if (a == "--help" || a == "-h") {
-                    Console.WriteLine("Usage: MeshMiteredOffsetProvenance [--quick|--wavesheet|--cones|--sphere|--seeded|--all|--spike-c1|--spike-pv|--spike-mixed|--spike-saddle|--spike-drift] [--case <name>] [--oracle] [--no-convex-fast-path] [--reps N]");
+                    Console.WriteLine("Usage: MeshMiteredOffsetProvenance [--quick|--wavesheet|--cones|--sphere|--seeded|--all|--spike-c1|--spike-pv|--spike-mixed|--spike-saddle|--spike-drift|--spike-aw|--spike-aw-fills|--spike-aw-mixed|--spike-aw-2424] [--case <name>] [--count N] [--oracle] [--no-convex-fast-path] [--reps N]");
                     return 0;
                 }
             }
@@ -561,6 +565,136 @@ namespace MeshMiteredOffsetProvenance
                 dr.CanonPairsExceedClipEpsNorm, dr.CanonCornersExceedClipEpsNorm,
                 dr.CornersEvaluated > 0 ? 100.0 * dr.CanonCornersExceedClipEpsNorm / dr.CornersEvaluated : 0.0,
                 dr.CanonPairsExceed1e9, dr.CanonPairsExceedRawWork1e11));
+        }
+
+        static int RunAurenhammerSpike(string[] args, bool runFills, bool runMixed, bool run2424)
+        {
+            int count = 10;
+            int maxVerts = -1;
+            bool verbose = false;
+            string filterCase = null;
+            for (int i = 0; i < args.Length; ++i) {
+                if (args[i] == "--count" && i + 1 < args.Length && int.TryParse(args[++i], out int c) && c >= 1)
+                    count = c;
+                else if (args[i] == "--max-verts" && i + 1 < args.Length && int.TryParse(args[++i], out int mv) && mv >= 1)
+                    maxVerts = mv;
+                else if (args[i] == "--verbose")
+                    verbose = true;
+                else if (args[i] == "--case" && i + 1 < args.Length)
+                    filterCase = args[++i];
+            }
+
+            if (runFills) {
+                Console.WriteLine("=== AW-1: Exact Rational Volumes of Four Fills on WaveSheet24 Saddle Vertices (Aurenhammer & Walzl 2016) ===");
+                DMesh3 ws24 = MakeOpenWaveSheet(24, 24);
+                var rows = MiteredOffsetC1Spike.RunWaveSheet24FourFillExperiment(ws24, count);
+                Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                    "Evaluated {0} WaveSheet24 saddle corners in exact BigRat arithmetic (volumes in normalized q^3 units; multiply by dWork^3 for work units):",
+                    rows.Count));
+                foreach (var r in rows) {
+                    double d3 = r.DWork * r.DWork * r.DWork;
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "AW1 v={0,4} side={1,2:+0;-0;0} pv={2,-11} pat={3,-8} (R={4} cells={5} min={6} max={7}) inv={8} rad={9} diffBoxInd={10} allBoxInd={11} max==CNF:{12} min==DNF:{13}",
+                        r.VertexId, (int)r.Side, r.ExactPvClass, r.EdgeSignPattern, r.BoxR, r.ArrCellCount, r.SigmaMinCells, r.SigmaMaxCells,
+                        r.InvariantsOk, r.RadialVisOk, r.DiffBoxIndependent, r.BoxIndependent, r.SigmaMaxEqualsCnf, r.SigmaMinEqualsDnf));
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "    FillVol(q^3): C1=0 | SigmaMin\\C1={0:E6} (C1\\SigmaMin={1:E6}, Prisms\\Min={2:E6}, Wedges\\Min={3:E6}, ClipWedges\\Min={4:E6}) | SigmaMax\\C1={5:E6} | SigmaMax\\SigmaMin={6:E6}",
+                        r.VolSigmaMinAboveC1.ToDouble(), r.VolC1OutsideSigmaMin.ToDouble(),
+                        r.VolPrismsOutsideSigmaMin.ToDouble(), r.VolWedgesOutsideSigmaMin.ToDouble(), r.VolClippedWedgesOutsideSigmaMin.ToDouble(),
+                        r.VolSigmaMaxAboveC1.ToDouble(), r.VolSigmaMaxMinusSigmaMin.ToDouble()));
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "    Cap#2424: ok={0} eqMin={1} eqMax={2} | #2424\\C1={3:E6} (C1\\#2424={4:E6}) | #2424\\Min={5:E6} Min\\#2424={6:E6} | Max\\#2424={7:E6} | fltRes={8:E2} distWelds={9}",
+                        r.Cap2424Succeeded, r.Cap2424EqualsSigmaMin, r.Cap2424EqualsSigmaMax,
+                        r.VolCap2424AboveC1.ToDouble(), r.VolC1OutsideCap2424.ToDouble(),
+                        r.VolCap2424MinusSigmaMin.ToDouble(), r.VolSigmaMinMinusCap2424.ToDouble(),
+                        r.VolSigmaMaxMinusCap2424.ToDouble(), r.Cap2424FloatMaxVertDiff, r.Cap2424DistinctWeldMerges));
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "    d-band: dBallInMin={0} allPWInMin={1} | Legacy: em={2} leg\\C1={3:E6} old\\Min={4:E6} Min\\old={5:E6} | dWork^3={6:E4}",
+                        r.SigmaMinContainsDBall, r.SigmaMinContainsAllPrismsAndWedges,
+                        r.LegacyEmitted, r.VolLegacyAboveC1.ToDouble(),
+                        r.VolOldMinusSigmaMin.ToDouble(), r.VolSigmaMinMinusOld.ToDouble(), d3));
+                }
+            }
+
+            if (runMixed) {
+                Console.WriteLine("\n=== AW-2: Mixed Vertices of CubeSphere16 & N2114 — Does Old Fill Equal Sigma^-? ===");
+                var mixedCases = new List<(string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml)> {
+                    ("CubeSphere16_Out", MakeCubeSphere(16), MeshMiteredOffset.OffsetModes.Outward, 0.10, 4.0)
+                };
+                {
+                    DMesh3 m1 = MiteredOffsetProvenance.BuildSeededSolid(1030101, out double d1);
+                    mixedCases.Add(("N2114_1030101_Out", m1, MeshMiteredOffset.OffsetModes.Outward, d1, 1.5));
+                    DMesh3 m2 = MiteredOffsetProvenance.BuildSeededSolid(1030113, out double d2);
+                    mixedCases.Add(("N2114_1030113_Out", m2, MeshMiteredOffset.OffsetModes.Outward, d2, 1.5));
+                }
+                if (filterCase != null)
+                    mixedCases.RemoveAll(c => !string.Equals(c.name, filterCase, StringComparison.OrdinalIgnoreCase));
+
+                foreach (var c in mixedCases) {
+                    var s = MiteredOffsetC1Spike.RunMixedVsSigmaMinusExperiment(c.name, c.mesh, c.mode, c.d, c.ml, maxVerts, verbose);
+                    string allPats = "";
+                    foreach (var kv in s.AllPatternCounts) allPats += $"{kv.Key}:{kv.Value} ";
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "AW2 {0,-18} | mixed={1} (r1={2}, r>=2={3}) | exactSample={4} (r1={5}, r>=2={6}, skip={7}) | Min==Max:{8}/{4} r1(Min==Max==CNF):{9}/{5} max==CNF:{10}/{4} min==DNF:{11}/{4}",
+                        s.CaseName, s.MixedCornersTotal, s.MixedR1Total, s.MixedRGe2Total,
+                        s.AnalyzedExact, s.AnalyzedExactR1, s.AnalyzedExactRGe2, s.SkippedExact,
+                        s.SigmaMinEqualsSigmaMax, s.R1MinEqMaxEqCnfCount, s.SigmaMaxEqualsCnfCount, s.SigmaMinEqualsDnfCount));
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "    EXACT_AUDIT: Old==Min:{0}/{1} Old>Min:{2} Old<Min:{3} Both:{4} | invFail={5} radFail={6} allPWInMin={7}/{1} | max(Old\\Min)={8:E4} max(Min\\Old)={9:E4} | exactMs={10:F0} symMs={11:F0}",
+                        s.ExactOldEqualsSigmaMin, s.AnalyzedExact, s.OldLargerThanSigmaMin, s.OldSmallerThanSigmaMin, s.OldBothDiffFromSigmaMin,
+                        s.InvariantsFailed, s.RadialVisFailed, s.SigmaMinContainsAllPW,
+                        s.MaxVolOldMinusSigmaMinNorm, s.MaxVolSigmaMinMinusOldNorm, s.ExactAuditMs, s.SymDiffMs));
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "    ALL_PATTERNS: {0}", allPats.Trim()));
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "    FULL_MESH_SYMDIFF: boolOk={0} old\\new={1:E4} new\\old={2:E4} symDiff={3:E4} relV={4:E4} oracle={5} <0.999d={6} ({7})",
+                        s.FullMeshBoolOk, s.FullMeshOldMinusNew, s.FullMeshNewMinusOld, s.FullMeshSymDiff,
+                        s.FullMeshRelVolDiff, s.FullMeshOraclePass ? "PASS" : "FAIL", s.FullMeshSamplesBelow0999d, s.FullMeshNote));
+                }
+            }
+
+            if (run2424) {
+                Console.WriteLine("\n=== AW-3: #2424 build_vertex_distributive_cap Saddle Firing & Exact Rational Weld Audit (weldTolSq=1e-12) ===");
+                var auditCases = new List<(string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml)> {
+                    ("WaveSheet8x8_DS", MakeOpenWaveSheet(8, 8), MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0),
+                    ("WaveSheet16x16_DS", MakeOpenWaveSheet(16, 16), MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0),
+                    ("WaveSheet24x24_DS", MakeOpenWaveSheet(24, 24), MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0),
+                    ("CubeSphere16_Out", MakeCubeSphere(16), MeshMiteredOffset.OffsetModes.Outward, 0.10, 4.0),
+                    ("CubeSphere8_DS", MakeCubeSphere(8), MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0),
+                    ("CubeSphere12_DS", MakeCubeSphere(12), MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0),
+                    ("CubeSphere16_DS", MakeCubeSphere(16), MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0),
+                };
+                {
+                    DMesh3 m1 = MiteredOffsetProvenance.BuildSeededSolid(1030101, out double d1);
+                    auditCases.Add(("N2114_1030101_Out", m1, MeshMiteredOffset.OffsetModes.Outward, d1, 1.5));
+                    DMesh3 m2 = MiteredOffsetProvenance.BuildSeededSolid(1030113, out double d2);
+                    auditCases.Add(("N2114_1030113_Out", m2, MeshMiteredOffset.OffsetModes.Outward, d2, 1.5));
+                }
+                if (filterCase != null)
+                    auditCases.RemoveAll(c => !string.Equals(c.name, filterCase, StringComparison.OrdinalIgnoreCase));
+
+                foreach (var c in auditCases) {
+                    var a = MiteredOffsetC1Spike.RunBisectorCapAuditOnCase(c.name, c.mesh, c.mode, c.d, c.ml);
+                    string failStr = "";
+                    foreach (var kv in a.SaddleFailReasons)
+                        failStr += $"{kv.Key}={kv.Value} ";
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "AW3 {0,-18} | closed={1} 2424Gate={2} (coreV={3}) | intV={4} | directOK={5}/{6} | SADDLE ok={7}/{8} (preFilt={9}, pre&ok={10}) | MIXED ok={11}/{12} | TIER1 ok={13}/{14}",
+                        a.CaseName, a.IsClosed, a.Mesh2424Engaged, a.Mesh2424InteriorCoreVerts, a.InteriorVerts,
+                        a.DirectSucceededTotal, a.DirectCallsTotal,
+                        a.DirectSaddleSucceeded, a.DirectSaddleCalls, a.DirectSaddlePassedPreFilter, a.DirectSaddlePreFilterAndSucceeded,
+                        a.DirectMixedSucceeded, a.DirectMixedCalls, a.DirectTier1Succeeded, a.DirectTier1Calls));
+                    Console.WriteLine(string.Format(CultureInfo.InvariantCulture,
+                        "    WELD_AUDIT: PhA calls={0} merges={1} (exactSame={2} DISTINCT={3} [saddle={4}] dist=[{5:E3}..{6:E3}]) | PhB welds={7} DISTINCT={8} maxD={9:E3} | capsWithDist={10} (saddle={11}) | degCut={12} maxFltErr={13:E2} | sadFails: {14}",
+                        a.PhaseAWeldCalls, a.PhaseATotalMerges, a.PhaseAExactSameMerges, a.PhaseADistinctMerges, a.PhaseADistinctMergesSaddle,
+                        double.IsPositiveInfinity(a.PhaseAMinDistinctDist) ? 0.0 : a.PhaseAMinDistinctDist, a.PhaseAMaxDistinctDist,
+                        a.PhaseBSplitWelds, a.PhaseBDistinctMerges, a.PhaseBMaxDistinctDist,
+                        a.CapsWithDistinctMergeAll, a.CapsWithDistinctMergeSaddle,
+                        a.ExactDegenerateCuts, a.MaxFloatToExactVertErr, failStr.Trim()));
+                }
+            }
+
+            return 0;
         }
     }
 }
