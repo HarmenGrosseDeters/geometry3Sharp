@@ -36,10 +36,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void GlobalRetry_AfterATooLargeLocalRefinement()
         {
-            // ThinPlates(1) at resolution 36 with MaxLocalFraction 0: the local refinement is always too large, the contour is refined globally;
-            // the nodes of the local attempt count as well
+            // ThinPlates(1) at resolution 36 with MaxLocalFraction 0: the local refinement is always too large, the contour is refined globally
+            // directly from the coarse scan (no duplicate coarse octree); the nodes of the local attempt count as well
             var r = Contour(1, 36, 0.0);
-            Assert.True(r.octrees >= 3, r.octrees + " octrees");
+            Assert.True(r.octrees >= 2, r.octrees + " octrees");
             Assert.Equal(r.tracked, r.nodes);
         }
     }
