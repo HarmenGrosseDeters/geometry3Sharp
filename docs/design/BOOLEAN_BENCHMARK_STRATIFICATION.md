@@ -1,7 +1,7 @@
 # Stratified boolean benchmark
 
-Status: phase 1 done (the features, the strata of the existing runs, the first report: section 9), owner decision 2026-12-08. Phases 2 and 3 (the stratified pool,
-the procedural families for the gaps, the covering array, the regression pool) follow the phase 1 report.
+Status: phase 1 done (the features, the strata of the existing runs, the first report: section 9), owner decision 2026-12-08; phase 2 (the procedural
+families for the gaps) planned in section 10; phase 3 (the stratified pool, the covering array, the regression pool) follows it.
 
 ## 1. Why
 
@@ -25,9 +25,9 @@ The plan was consolidated from an independent second-model taxonomy and approved
 | 1 scale & asymmetry | small, medium, large, asymmetric | T_A + T_B, max / min | asymmetric if the ratio >= 50; else small < 10k, medium < 100k, large |
 | 2 input validity & topology | clean-manifold, multi-component, self-intersecting, open-far, open-crossed, non-manifold-degenerate | NotCleanReason per model, components, boundary edges, boundary vertices in the overlap box | open-crossed: a boundary vertex inside AABB(A) ∩ AABB(B); open-far: boundary outside it |
 | 3 contact & coplanarity | generic-transverse, exact-coplanar, exact-touch-pinch, near-coincident, disjoint-contained | the placement of a contact class; else exactly coplanar and near-coincident box-candidate pairs | near-coincident: normals within 1e-4 rad, vertices within 1e-4 x diagonal of the plane, not exactly coplanar |
-| 4 intersection density | sparse, moderate, dense-local, face-amplified | the box candidates of a sweep: share of triangles in the overlap, mean, max and p99 candidates per triangle | face-amplified: p99 > 100 (owner 2026-12-09; was the maximum); dense-local: mean > 8 or max > 50; sparse: < 1 % in the overlap and mean < 2 |
+| 4 intersection density | sparse, moderate, dense-local, face-amplified | the box candidates of a sweep: share of triangles in the overlap, mean, max and p99 candidates per triangle | face-amplified: p99 > 1000 (owner 2026-12-09: the p99, was the maximum; coordinator 2026-12-09: 1000, was 100); dense-local: mean > 8 or max > 50; sparse: < 1 % in the overlap and mean < 2 |
 | 5 combinatorial extremes | normal, high-valence-hub, large-planar-patch | vertex degree and coplanar patches restricted to the overlap box, the triangles in it | hub: max degree >= 256; patch: > 100 coplanar triangles and at least a fifth of the overlap's triangles (owner 2026-12-09) |
-| 6 rounding / cluster stress | well-shaped, sliver-rich, micro-cluster-prone | p99 aspect and smallest angle of the triangles in the overlap box, most vertices in a cell of 1e-5 x diagonal in the overlap | cluster: >= 16 vertices in a cell; sliver: p99 aspect > 1e3 or an angle < 0.1°, inside the overlap only (owner 2026-12-09) |
+| 6 rounding / cluster stress | well-shaped, sliver-rich, micro-cluster-prone | p99 aspect and smallest angle of the triangles in the overlap box, most vertices in a cell of 1e-5 x diagonal in the overlap | cluster: >= 16 vertices in a cell; sliver: p99 aspect > 1e3 inside the overlap only (owner 2026-12-09; coordinator 2026-12-09: without the smallest-angle criterion) |
 | 7 coordinates | unit-origin, far-from-origin, scale-mismatch, full-mantissa | |centre| / diagonal and diagonal ratio of the placed pair; the share of coordinates that a float cannot hold, of the models before the placement (model table) | far: > 1e3; mismatch: ratio >= 1e3; full mantissa: > 50 % in either model (owner 2026-12-09; was the placed pair) |
 | 8 operation structure | binary, short-chain, deep-chain, n-ary | the class | chains of 3-5 steps are short, >= 20 deep; n-ary >= 8 operands |
 
@@ -163,13 +163,13 @@ The binary rows come from three libraries of 2026-12-08/09; the chains are older
 | scale | 4 / 4 | medium 1386, small 395, large 120, asymmetric 24 | – |
 | validity | 4 / 6 | clean-manifold 1459, multi-component 355, non-manifold-degenerate 4, self-intersecting 1 | open-far, open-crossed |
 | contact | 4 / 5 | generic-transverse 1095, disjoint-contained 344, near-coincident 194, exact-coplanar 186 | exact-touch-pinch (no feature yet) |
-| density | 4 / 4 | face-amplified 509, dense-local 481, moderate 132, sparse 97 (706 unknown: the `abc-pairs` rows and the chains) | – |
+| density | 4 / 4 | dense-local 959, moderate 132, sparse 97, face-amplified 31 (706 unknown: the `abc-pairs` rows and the chains) | – |
 | combinatorial | 3 / 3 | normal 1542, large-planar-patch 265, high-valence-hub 12 | – |
-| rounding | 2 / 3 | sliver-rich 873, well-shaped 346 (706 unknown) | micro-cluster-prone |
+| rounding | 2 / 3 | well-shaped 971, sliver-rich 248 (706 unknown) | micro-cluster-prone |
 | coordinates | 2 / 4 | unit-origin 1166, full-mantissa 653 | far-from-origin, scale-mismatch |
 | operation | 2 / 4 | binary 1819, short-chain 106 | deep-chain, n-ary |
 
-- **2-way coverage:** 213 of 473 cells (45 %).
+- **2-way coverage:** 209 of 473 cells (44 %).
 - **Empty strata:** the gaps the plan names for phase 2 (open-far / open-crossed, micro-cluster-prone, far-from-origin, scale-mismatch, deep chains, n-ary), plus exact-touch-pinch, which needs a feature first.
 - **Under-sampled:** the hub stratum holds 12 pairs, under the 30 of the plan.
 
@@ -185,16 +185,16 @@ the `thingi-pairs` and `thingi-contact` lists; the 31 refused contact placements
 lacks from that table, and its own values win. The 600 `abc-pairs` rows get the new features with their next run, so their rounding and density
 stay unknown until then, as do the chains.
 
-**The new rules still leave two strata large.**
-- **Sliver-rich holds 873 of the 1219 measured pairs (72 %).** 625 of them are there only through the smallest angle: one angle below 0.1° among the triangles in the overlap. The p99 aspect above 1e3 alone would select 248 (20 %). The median of the smallest angle in the overlap is 0.013°.
-- **Face-amplified holds 509 (42 %).** The median p99 of the candidates per triangle is 77 and its 90th percentile 392; above 1000 there are 31 pairs (2.5 %).
+**Two calibrations, coordinator decisions of 2026-12-09** (benchmark classification constants; the owner can overrule them). With the owner's
+rules alone, two strata still held most of the measured pairs:
+- **sliver-rich: 873 of 1219 (72 %).** 625 of them were there only through the smallest angle, one angle below 0.1° among the overlap's triangles; the median smallest angle in the overlap is 0.013°.
+- **face-amplified: 509 (42 %),** with the median p99 of the candidates per triangle at 77.
 
-For ours this changes nothing in the outcomes:
-- sliver-rich: 2574 of 2619 operations clean, 44 emptied by rule, 1 degenerate-only, none broken;
-- face-amplified: 1517 of 1527 clean, 9 emptied, 1 degenerate-only;
-- dense-local: 1391 of 1443 clean, 51 emptied, 1 broken.
+The coordinator dropped the smallest-angle criterion (sliver-rich: the p99 aspect inside the overlap above 1e3) and raised face amplification to a p99 above 1000. The strata now hold 248 (20 %) and 31 (2.5 %, about the 30 per stratum of the plan).
 
-Manifold leaves degenerate triangles in 41 % of its sliver-rich operations and 43 % of its face-amplified ones. CGAL EPECK is broken in 43 % of its dense-local operations (151 of 351).
+Outcomes in the calibrated strata:
+- **sliver-rich:** ours 731 of 744 operations clean, 12 emptied by rule, 1 degenerate-only; manifold degenerate-only in 36 %; CGAL EPECK broken in 33 of 144.
+- **face-amplified:** ours clean in all 93; manifold degenerate-only in 72 of 93 (77 %); CGAL EPECK (4 pairs) 7 clean, 5 degenerate-only.
 
 **Outcomes per contact stratum** (operations clean / degenerate-only / emptied by rule / broken; rejected 0):
 
@@ -223,10 +223,51 @@ Manifold leaves degenerate triangles in 41 % of its sliver-rich operations and 4
 - **Outside the shared subset:** issue #2478, two ulp-shift differences of ours at 25-26 s.
 
 **Open points for phase 2:**
-- **For the owner, with phase 2:** whether the smallest angle in the overlap (one triangle) should still make a pair sliver-rich, or only the p99 aspect (20 % instead of 72 %); and whether face amplification wants a higher threshold than 100 on the p99 (1000: 2.5 %).
 - **The `abc-pairs` rows:** their next run measures the new features.
 - **Not verified here:**
   - the identity drift of 9 `abc-pairs-self` pairs (up to 4.6e-6, clean results);
   - whether the pinches of the mirror differences are exactly those of the exact result.
 - **Issue #2478:** its procedural stand-in shows a union left with degenerate triangles at a pair-test budget stop.
 - **Missing features:** the chains have none; a `boolean-features` mode for their first steps would tag them.
+
+## 10. Phase 2: the gap families (plan)
+
+Status: plan, coordinator go 2026-12-09; no code before its review. The three gaps of section 4 come first. They are procedural families, each with a
+scaling knob. Each family has a target stratum, and the pair features must put each point of it there; a point that lands elsewhere is a failed
+generator, not a data point.
+
+### 10.1 Where they live
+
+- **Generator:** a new `synth-strata` command of `BooleanComparison`, next to `synth` (`Synthetic.cs`). It writes one case directory per point (`A.off`, `B.off`, `info.json` with the analytic volumes where known) and a manifest of compare.py cases.
+- **Classes:** `strata-proc-<family>`. Rows carry the pair features as every compare.py row does, so `strata.py report` places them.
+- **No data fetch:** the meshes are procedural, so the families run in the PR tier (a small point per family) and in full on a runner (the whole knob range).
+
+### 10.2 The families
+
+| family | target stratum | construction | knob (points) | oracle |
+|---|---|---|---|---|
+| `cluster` | rounding: micro-cluster-prone (16+ vertices in a 1e-5 x diagonal cell inside the overlap) | a box with one face refined into a patch of k x k cells of size s around the point where B's edge crosses it: dense tiny triangles at the crossing, the 42327 type (#1047) | k = 4, 8, 16, 32, 64 at s = 1e-6 of the diagonal; then s = 1e-7, 1e-5 at k = 16 (7 points) | the volumes of two boxes (the refinement does not change the solid) |
+| `hub` | combinatorial: high-valence-hub with scale: asymmetric | a cone or fan-capped cylinder with an apex of valence v, against a small finely meshed box (sphere) that contains the apex; the size ratio at least 50 | v = 64, 512, 4096, 16384 (the plan's slices), each with the box at 1/50 and 1/500 of the hub's triangle count (8 points) | the cone's and the box's volumes where the box contains the apex region exactly; else the identities only |
+| `dirty` | validity: open-far and open-crossed (and self-intersecting with contact) | two distinct closed meshes (a sphere and a box). (a) One gets a hole of h boundary edges, placed outside the overlap box (open-far) or inside it (open-crossed); (b) one is self-intersecting (two overlapping copies of a component), placed with an exact face contact and with a near-coincident (1-ulp) shift | h = 3, 12, 48 for both placements of (a), 6 points; (b) contact exact and near, 2 points | identities only (an open input has no volume); the report shows rejected apart from failed |
+
+Every family is deterministic: the knob alone fixes the mesh, with no random numbers. The points are small enough for the PR tier at their smallest
+knob, under 5 s per point for ours; larger knobs run on the runner.
+
+### 10.3 Checks of the generator (tests, before any run)
+
+- Each point's pair features put it in its target stratum.
+- For each family, the knob moves the feature that the stratum is about: vertices per cell for `cluster`, valence for `hub`, boundary vertices in the overlap for `dirty`.
+- The analytic volumes of the closed points hold for ours at the smallest knob (one boolean per family).
+- Mutants: a generator that misplaces the refinement patch (outside the overlap), or the hole (crossed where far is meant), must fail the stratum check.
+
+### 10.4 Run and report
+
+- A `strata-proc` mode of the `abc-pairs`-style workflow, or `synth-strata` run inside `boolean-features`: whichever needs fewer new lines; the PR states the choice. Ours, manifold and CGAL EPECK, as black boxes.
+- The report merges these rows with the real pools. Each family's line states its points and which knob values failed or were slow.
+- A point that breaks ours goes to the regression pool (section 6) with its smallest knob as the reproducer.
+
+### 10.5 After the three gaps
+
+- The other empty strata: far-from-origin with scale-mismatch (UTM offsets, existing `synth` cases), deep chains (5 / 25 / 100) and n-ary.
+- exact-touch-pinch, which needs a feature first.
+- The covering array, filled from the real pools with these families as fallbacks.

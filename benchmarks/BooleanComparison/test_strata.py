@@ -65,9 +65,11 @@ class AxisTests(unittest.TestCase):
         self.assertEqual(self.axis("density", overlap_fraction=0.01, candidates_per_tri_mean=1.9), "moderate")
         self.assertEqual(self.axis("density", candidates_per_tri_mean=8.1), "dense-local")
         self.assertEqual(self.axis("density", candidates_per_tri_max=51), "dense-local")
-        # (owner 2026-12-09) face amplification on the p99 of the candidates per triangle, not the maximum
-        self.assertEqual(self.axis("density", candidates_per_tri_p99=101, candidates_per_tri_max=500), "face-amplified")
-        self.assertEqual(self.axis("density", candidates_per_tri_p99=100, candidates_per_tri_max=500), "dense-local")
+        # (owner 2026-12-09) face amplification on the p99 of the candidates per triangle, not the maximum;
+        # (coordinator 2026-12-09) above 1000
+        self.assertEqual(self.axis("density", candidates_per_tri_p99=1001, candidates_per_tri_max=5000), "face-amplified")
+        self.assertEqual(self.axis("density", candidates_per_tri_p99=1000, candidates_per_tri_max=5000), "dense-local")
+        self.assertEqual(self.axis("density", candidates_per_tri_p99=101, candidates_per_tri_max=40), "moderate")
         self.assertEqual(self.axis("density", candidates_per_tri_p99=None), "unknown")      # a row measured before the p99
 
     def test_combinatorial_rounding_and_coordinates_at_their_thresholds(self):
@@ -81,7 +83,9 @@ class AxisTests(unittest.TestCase):
         self.assertEqual(self.axis("rounding", max_cluster_cell_overlap=16), "micro-cluster-prone")
         # (owner 2026-12-09) slivers count inside the overlap box only
         self.assertEqual(self.axis("rounding", aspect_p99_overlap=1001.0), "sliver-rich")
-        self.assertEqual(self.axis("rounding", min_angle_deg_overlap=0.05), "sliver-rich")
+        self.assertEqual(self.axis("rounding", aspect_p99_overlap=1000.0), "well-shaped")
+        # (coordinator 2026-12-09) the smallest angle (one triangle) no longer makes a pair sliver-rich
+        self.assertEqual(self.axis("rounding", min_angle_deg_overlap=0.001), "well-shaped")
         self.assertEqual(self.axis("rounding", aspect_p99=1e9, min_angle_deg=0.0), "well-shaped")      # a sliver outside the overlap
         self.assertEqual(self.axis("rounding", aspect_p99_overlap=None), "unknown")
         self.assertEqual(self.axis("coordinates", center_over_diag=1001.0), "far-from-origin")
@@ -97,7 +101,7 @@ class AxisTests(unittest.TestCase):
         r = row(features=None)
         r["input"]["features"] = old
         self.assertEqual(S.strata(r, None, MODELS)["density"], "unknown")
-        table = {("thingi-pairs", "p0000_1+2"): {"candidates_per_tri_p99": 150, "candidates_per_tri_mean": 1.0}}
+        table = {("thingi-pairs", "p0000_1+2"): {"candidates_per_tri_p99": 1500, "candidates_per_tri_mean": 1.0}}
         s = S.strata(r, table, MODELS)
         self.assertEqual(s["density"], "face-amplified")               # the p99 of the table
         self.assertEqual(S.features_of(r, table)["candidates_per_tri_mean"], 3.0)     # the row's own value wins
