@@ -58,5 +58,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, op.Rounding.RemainingDegenerate);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
         }
+
+        // the identity claim against master (class 15 of REVIEW_CHECKLIST), not against this change's own switch-off path: the result hash,
+        // the evaluations and the exact tests were recorded on master (cf0db250d) for these inputs, none of which reaches the budget
+        [Theory]
+        [InlineData(300, "Union", "CC1DFD3FCEA9320C2891D7C89B42C7FA", 600L, 14422L)]
+        [InlineData(300, "Difference", "E3B0C44298FC1C149AFBF4C8996FB924", 300L, 183094L)]
+        [InlineData(700, "Union", "DA21B3B203462D4F2175D5FAAC8DE127", 1400L, 33195L)]
+        [InlineData(1000, "Union", "79FACB4786C9E629E996480D0802E48D", 2000L, 47241L)]
+        [InlineData(700, "Intersection", "B1CBB6FE86F6B6571E25172589190BB7", 0L, 0L)]
+        public void WhereTheBudgetIsNotReached_TheRunIsMastersRun(int n, string op, string hash, long evaluations, long exactTests)
+        {
+            DMesh3[] m = FanCylZ(n);
+            var b = new ExactMeshBoolean(m[0], m[1], (ExactMeshBoolean.Operations)Enum.Parse(typeof(ExactMeshBoolean.Operations), op));
+            Assert.True(b.Compute(), b.Error);
+            Assert.False(b.Rounding.EvaluationLimitReached);
+            Assert.Equal(hash, MeshRoundingRepairPartnerListsTests.Hash(b.Result));
+            Assert.Equal(evaluations, b.Rounding.Evaluations);
+            Assert.Equal(exactTests, b.Rounding.ExactPairTests);
+        }
     }
 }
