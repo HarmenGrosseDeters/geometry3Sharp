@@ -170,3 +170,6 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
 
 ### Owner decision 2026-12-09 ~20:40: AlphaEvolve-style pilot = option A
 Pilot on the broad phase (#2230), next week AFTER #2230 probe 1 (edge tensor vs PCA). One Sonnet session, max 50 candidates. Evaluator: bit-identical boolean output vs master, Similarity.All + permutation invariance, serial == parallel; score = box-pair work + wall time on the #2230 cases; held-out input set. Winner goes through a normal PR + review. Output-identical => coordinator remit.
+
+### Owner decision 2026-12-09 ~21:05: #2503 (CDT option C)
+OK for the triangle slot-order change above 16,384 points (Mesh.Triangles, neighbours, TryLocate ids), conditional on a green review. Opus review session_01AaGT5Apq5e6RpLN7Vmri14 running on 7320777f. Then full-ci, merge.
