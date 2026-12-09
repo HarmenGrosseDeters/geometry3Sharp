@@ -240,6 +240,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, statsStep.RefineSteps);
             Assert.True(meshStep.TriangleCount < meshJump.TriangleCount);
 
+            // Global fallback after tooLarge (hasCoarse jump) must also honor StepOneLevelAtATime = true
+            double cellFallback = 0.25;
+            var wcFallback = new WindingContouring(new[] { input }, null, 2.0) {
+                LocalRefinement = true,
+                MaxLocalFraction = 0.0,
+                KeepLocalAboveMaxFraction = false,
+                StepOneLevelAtATime = true
+            };
+            DMesh3 meshFallback = wcFallback.ContourRefined(ref cellFallback, maxLevels: 2, minEdges: 1);
+            var statsFallback = WindingContouring.LastRefinementStats;
+            AssertCleanSolid(meshFallback);
+            Assert.True(statsFallback.UsedGlobalFallback);
+            Assert.Equal(2, statsFallback.RefineFactor);
+            Assert.Equal(1, statsFallback.RefineSteps);
+            Assert.Equal("", Invariance.Difference(meshStep, meshFallback));
+
             // Global k=1 must also escalate past F=2 when the gap is still hidden at F=2
             DMesh3 narrow = MakeThinGapPlate(halfXY: 0.7, thickness: 0.35, gapSize: 0.05, withBulkyPedestal: false);
             double cellEsc = 0.25;
