@@ -194,3 +194,6 @@ Always start merge2.sh copies with the Bash tool's `run_in_background: true`. La
 - #2509 (lever 2) merges as reviewed, with "uncharged index scans" as a documented temporary limit.
 - Then B3 does lever B as its own PR: charge the scan work with a MESH-DEFINED quantity (eg vertex-star size of the hub), calibrate the weight on the corpus, report how many corpus cases change at the budget boundary (owner decides on numbers), plus a pinned "budget ledger" test (total charge on fixed inputs) and the charge contract in guide/design note. Prior art: Z3 rlimit.
 - Read-only audit of all library budgets for implementation-coupled charges: Sonnet session_01AaGT5BEPfvKPAgqYAc51Lx. If it finds C cases, propose a REVIEW_CHECKLIST class "budget charge coupled to the implementation" to the owner (owner-only file).
+
+### Owner guidance 2026-12-09 ~23:00 (standing)
+Recommendations weigh the LONG-TERM benefit first (robust, principled solutions over quick workarounds that keep a PR small); short-term arguments (PR size, review already done) are secondary and must be named as such. Every decision is open for discussion with the owner.
