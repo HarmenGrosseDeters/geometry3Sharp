@@ -1,0 +1,162 @@
+name: Stratified benchmark procedural families
+
+# Phase 2 of the stratified boolean benchmark (docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md, section 10): the procedural families for the
+# strata the real pools lack (cluster: micro-cluster-prone geometry in the overlap; hub: high-valence hubs with size asymmetry; dirty:
+# open inputs, the boundary far from or crossing the overlap, and self-intersecting inputs in exact or near contact), over their whole
+# knob range. Manual only (workflow_dispatch). No data is fetched: BooleanComparison synth-strata writes every mesh. Every point must land
+# in its target strata by its own features (data/strata_families.py check, the job fails on a miss). Methods: ours, ours_closed (the
+# library default, open inputs refused), manifold (manifold3d, Apache-2.0) and CGAL EPECK, each as a black box (cgal_bool.cpp is built
+# against the runner's libcgal-dev; GPL, the binary is not distributed; no CGAL source is read or ported). The rows and the stratum report go
+# to the data branch runs/strata-families (run-<run id>-<label>) and into the log.
+on:
+  workflow_dispatch:
+    inputs:
+      library_ref:
+        description: 'Ref of the library and benchmark tool to measure (must contain synth-strata; the scripts come from the ref the workflow is run on)'
+        default: 'master'
+      label:
+        description: 'Name of the run in the data branch'
+        default: 'first'
+      methods:
+        description: 'Methods, comma-separated (ours, ours_closed, manifold, cgal_epeck)'
+        default: 'ours,ours_closed,manifold,cgal_epeck'
+      timeout_s:
+        description: 'Timeout per boolean in seconds'
+        default: '300'
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 300
+    permissions:
+      contents: read
+    steps:
+      - name: Check the inputs
+        env:
+          LABEL: ${{ inputs.label }}
+          METHODS: ${{ inputs.methods }}
+          TIMEOUT: ${{ inputs.timeout_s }}
+        run: |
+          [[ "$LABEL" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "label: letters, digits, . _ - only"; exit 1; }
+          [[ "$TIMEOUT" =~ ^[1-9][0-9]*$ ]] || { echo "timeout_s: a positive whole number"; exit 1; }
+          METHODS="${METHODS//[[:space:]]/}"
+          [[ "$METHODS" =~ ^[a-z_]+(,[a-z_]+)*$ ]] || { echo "methods: a comma-separated list of names, not empty"; exit 1; }
+          for m in ${METHODS//,/ }; do case "$m" in (ours|ours_closed|manifold|cgal_epeck) ;; (*) echo "unknown method $m"; exit 1;; esac; done
+          echo "METHODS=$METHODS" >> "$GITHUB_ENV"   # (the later steps read the list without spaces from here)
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.library_ref }}
+          path: lib
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build cgal_bool (CGAL from apt, used as a black box), install manifold3d
+        run: |
+          if [[ ",$METHODS," == *",cgal_epeck,"* ]]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q libcgal-dev libgmp-dev libmpfr-dev
+            g++ -O2 -std=c++17 -DNDEBUG -DCGAL_NDEBUG lib/benchmarks/BooleanComparison/external/cgal_bool.cpp -o cgal_bool -lgmp -lmpfr
+          fi
+          if [[ ",$METHODS," == *",manifold,"* ]]; then python3 -m pip install numpy manifold3d==3.0.1; fi
+      - name: Build the benchmark tool
+        run: |
+          dotnet build lib/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release
+          cp -r lib/benchmarks/BooleanComparison/bin/Release/net10.0 frozen
+          grep -q 'case "synth-strata"' lib/benchmarks/BooleanComparison/Program.cs || { echo "library_ref has no command synth-strata"; exit 1; }
+          git -C lib rev-parse HEAD > lib_sha.txt
+          git -C scripts rev-parse HEAD >> lib_sha.txt
+          nproc >> lib_sha.txt
+          if [ -x cgal_bool ]; then dpkg -s libcgal-dev | grep '^Version' >> lib_sha.txt; fi
+          if python3 -m pip show manifold3d > /dev/null 2>&1; then python3 -m pip show manifold3d | grep '^Version' >> lib_sha.txt; fi
+      - name: Write the points and check their strata
+        env:
+          BOOLCMP_TOOL: ${{ github.workspace }}/frozen/BooleanComparison.dll
+        run: |
+          dotnet frozen/BooleanComparison.dll synth-strata "$RUNNER_TEMP/families" > /dev/null
+          python3 scripts/benchmarks/BooleanComparison/data/strata_families.py check "$RUNNER_TEMP/families" | tee check.txt
+      - name: Run the methods
+        env:
+          CGAL_BOOL: ${{ github.workspace }}/cgal_bool
+          BOOLCMP_TOOL: ${{ github.workspace }}/frozen/BooleanComparison.dll
+          TIMEOUT: ${{ inputs.timeout_s }}
+        run: |
+          python3 scripts/benchmarks/BooleanComparison/compare.py "$RUNNER_TEMP/families/cases.jsonl" results.jsonl --methods "$METHODS" --timeout "$TIMEOUT" -j 1 --resume
+      - name: Report
+        if: always()
+        run: |
+          [ -f results.jsonl ] || { echo "no results (an earlier step failed)"; exit 0; }
+          S=scripts/benchmarks/BooleanComparison/data
+          python3 $S/strata.py report results.jsonl --methods "$METHODS" | tee report.md >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/STRATA /' report.md
+          python3 - <<'EOF'
+          import json
+          for l in open("results.jsonl"):
+              r = json.loads(l)
+              keep = {k: r[k] for k in r if k in ("class", "file", "method", "ie_error", "diff_error", "expected_error", "error")
+                      or any(k.startswith(op + "_") and k.split("_", 1)[1] in ("status", "clean_reason", "ms", "tris", "removed_components")
+                             for op in ("union", "intersection", "difference"))}
+              print("FAMROW " + json.dumps(keep, separators=(",", ":")))
+          EOF
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: strata-families
+          # rows, the report and the check: the meshes are procedural and stay on the runner
+          path: |
+            results.jsonl
+            report.md
+            check.txt
+            lib_sha.txt
+
+  publish:
+    needs: measure
+    if: ${{ !cancelled() && needs.measure.result != 'skipped' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: strata-families-data-branch
+      cancel-in-progress: false
+    permissions:
+      contents: write   # the data branch runs/strata-families
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: art
+      - name: Rows to runs/strata-families
+        env:
+          LABEL: ${{ inputs.label }}
+          LIB_REF: ${{ inputs.library_ref }}
+          MEASURE: ${{ needs.measure.result }}
+        run: |
+          [[ "$LABEL" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "label: letters, digits, . _ - only"; exit 1; }
+          d=$(mktemp -d)
+          git worktree add -q --detach "$d"
+          cd "$d"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin runs/strata-families > /dev/null; then
+            git fetch -q --depth=1 origin runs/strata-families:refs/remotes/origin/runs/strata-families
+            git checkout -q -B runs/strata-families origin/runs/strata-families
+          else
+            git checkout -q --orphan runs/strata-families
+            git rm -rqf .
+          fi
+          r="run-$GITHUB_RUN_ID-$LABEL"
+          mkdir -p "$r"
+          cp "$GITHUB_WORKSPACE"/art/strata-families/* "$r"/ 2> /dev/null || true
+          printf 'library_ref %s\nmeasure %s\n' "$LIB_REF" "$MEASURE" > "$r/run.txt"
+          git add .
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Stratified benchmark procedural families run $GITHUB_RUN_ID ($LABEL)"
+          git push origin runs/strata-families

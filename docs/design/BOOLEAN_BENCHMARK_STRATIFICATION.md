@@ -238,7 +238,7 @@ generator, not a data point.
 
 ### 10.1 Where they live
 
-- **Generator:** a new `synth-strata` command of `BooleanComparison`, next to `synth` (`Synthetic.cs`). It writes one case directory per point (`A.off`, `B.off`, `info.json` with the analytic volumes where known) and a manifest of compare.py cases.
+- **Generator:** the command `synth-strata` of `BooleanComparison` (`StrataFamilies.cs`), next to `synth` (`Synthetic.cs`). It writes one case directory per point (`A.off`, `B.off`, `info.json` with the analytic volumes where known) and a manifest of compare.py cases.
 - **Classes:** `strata-proc-<family>`. Rows carry the pair features as every compare.py row does, so `strata.py report` places them.
 - **No data fetch:** the meshes are procedural, so the families run in the PR tier (a small point per family) and in full on a runner (the whole knob range).
 
@@ -246,9 +246,14 @@ generator, not a data point.
 
 | family | target stratum | construction | knob (points) | oracle |
 |---|---|---|---|---|
-| `cluster` | rounding: micro-cluster-prone (16+ vertices in a 1e-5 x diagonal cell inside the overlap) | a box with one face refined into a patch of k x k cells of size s around the point where B's edge crosses it: dense tiny triangles at the crossing, the 42327 type (#1047) | k = 4, 8, 16, 32, 64 at s = 1e-6 of the diagonal; then s = 1e-7, 1e-5 at k = 16 (7 points) | the volumes of two boxes (the refinement does not change the solid) |
-| `hub` | combinatorial: high-valence-hub with scale: asymmetric | a cone or fan-capped cylinder with an apex of valence v, against a small finely meshed box (sphere) that contains the apex; the size ratio at least 50 | v = 64, 512, 4096, 16384 (the plan's slices), each with the box at 1/50 and 1/500 of the hub's triangle count (8 points) | the cone's and the box's volumes where the box contains the apex region exactly; else the identities only |
-| `dirty` | validity: open-far and open-crossed (and self-intersecting with contact) | two distinct closed meshes (a sphere and a box). (a) One gets a hole of h boundary edges, placed outside the overlap box (open-far) or inside it (open-crossed); (b) one is self-intersecting (two overlapping copies of a component), placed with an exact face contact and with a near-coincident (1-ulp) shift | h = 3, 12, 48 for both placements of (a), 6 points; (b) contact exact and near, 2 points | identities only (an open input has no volume); the report shows rejected apart from failed |
+| `cluster` | rounding: micro-cluster-prone (16+ vertices in a 1e-5 x diagonal cell inside the overlap), with clean inputs | the unit box with its top face refined at the centre into a patch of k x k cells of side s x diagonal (a ring of corner fans around a grid); B is a box whose faces cross the top face through the patch: dense tiny triangles at the crossing, the 42327 type (#1047) | k = 8, 16, 32, 64 at s = 2e-6; s = 3e-6, 4e-6 at k = 16 (6 points) | the volumes of two boxes (the refinement does not change the solid) |
+| `hub` | combinatorial: high-valence-hub for v >= 256 (v = 64 is the control: normal), and scale: asymmetric where 2v / T_B >= 50 | a cone over a regular v-gon (apex and base centre of valence v) against a 12-triangle box or a 108-triangle sphere around the apex | v = 64, 512, 4096, 16384, each against the box and the sphere (8 points) | the identities |
+| `dirty` | validity: open-far and open-crossed; self-intersecting with contact exact-coplanar or near-coincident | (a) a sphere of radius 0.45 at (1, 0.5, 0.5) against the unit box meshed 16 x 16 per face, with a hole of h boundary edges (one triangle, or an m x m cell block) at the centre of the face x = 0 (far) or x = 1 (crossed); (b) two overlapping boxes in one mesh against a box on its face x = 1.5, exactly or turned by 1e-6 rad about that face's centre | h = 3, 12, 48 for both placements of (a), 6 points; (b) 2 points | the identities; ours runs as `ours` (AllowOpenMeshes, as the benchmark always ran it) and as `ours_closed` (the library default: open inputs refused, reported as rejected) |
+
+**Changes from the first plan** (found while building, enforced by the check):
+- **cluster:** at s = 1e-6 the patch's triangles are degenerate by `NotCleanReason` (the relative threshold), so the family starts at 2e-6. Its target includes clean-manifold validity. At 5e-6 the densest cell holds exactly 16 vertices, the threshold, so the points stop at 4e-6.
+- **hub:** 64 is below the hub threshold, so it is the control. The asymmetry is computed per point, not assumed.
+- **dirty:** the sphere grew to radius 0.45, so that the overlap box holds the border of the largest hole. The near contact is a tilt of 1e-6 rad, not a parallel gap of one ulp: the box candidates use exact closed boxes, so a parallel gap separates them and the feature could not see the contact.
 
 Every family is deterministic: the knob alone fixes the mesh, with no random numbers. The points are small enough for the PR tier at their smallest
 knob, under 5 s per point for ours; larger knobs run on the runner.
@@ -262,7 +267,8 @@ knob, under 5 s per point for ours; larger knobs run on the runner.
 
 ### 10.4 Run and report
 
-- A `strata-proc` mode of the `abc-pairs`-style workflow, or `synth-strata` run inside `boolean-features`: whichever needs fewer new lines; the PR states the choice. Ours, manifold and CGAL EPECK, as black boxes.
+- **The runner job:** `.github/workflows/strata-families.yml` (`workflow_dispatch`, one job, no data fetched). It writes the full knob range, fails on a point that misses its target (`data/strata_families.py check`), and runs ours, ours_closed, manifold and CGAL EPECK as black boxes. The rows and the stratum report go to `runs/strata-families` and into the log.
+- **Open inputs:** for ours (AllowOpenMeshes), a result is generally not closed, so the report shows such results rather than judging them.
 - The report merges these rows with the real pools. Each family's line states its points and which knob values failed or were slow.
 - A point that breaks ours goes to the regression pool (section 6) with its smallest knob as the reproducer.
 
