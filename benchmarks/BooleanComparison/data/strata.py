@@ -55,10 +55,17 @@ def placement(row):
     return None
 
 def features_of(row, table):
+    """the row's own features, with the keys it lacks taken from the feature table (a row measured before a feature was added gets
+    it from a later table run); the table alone where the row has none"""
+    t = table.get((row.get("class"), row.get("file")))
     f = (row.get("input") or {}).get("features")
     if isinstance(f, dict) and "error" not in f:
+        if isinstance(t, dict) and "error" not in t:
+            merged = dict(t)
+            merged.update(f)
+            return merged
         return f
-    return table.get((row.get("class"), row.get("file")))
+    return t
 
 def model_ids(row):
     """the ids of the two models of a row (input.a / input.b, else the "<a>+<b>" end of its file name)"""

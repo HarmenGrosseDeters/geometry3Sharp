@@ -163,13 +163,13 @@ The binary rows come from three libraries of 2026-12-08/09; the chains are older
 | scale | 4 / 4 | medium 1386, small 395, large 120, asymmetric 24 | – |
 | validity | 4 / 6 | clean-manifold 1459, multi-component 355, non-manifold-degenerate 4, self-intersecting 1 | open-far, open-crossed |
 | contact | 4 / 5 | generic-transverse 1095, disjoint-contained 344, near-coincident 194, exact-coplanar 186 | exact-touch-pinch (no feature yet) |
-| density | 0 / 4 | – (unknown until re-measured: the p99) | – |
+| density | 4 / 4 | face-amplified 509, dense-local 481, moderate 132, sparse 97 (706 unknown: the `abc-pairs` rows and the chains) | – |
 | combinatorial | 3 / 3 | normal 1542, large-planar-patch 265, high-valence-hub 12 | – |
-| rounding | 0 / 3 | – (unknown until re-measured: the shape in the overlap) | – |
+| rounding | 2 / 3 | sliver-rich 873, well-shaped 346 (706 unknown) | micro-cluster-prone |
 | coordinates | 2 / 4 | unit-origin 1166, full-mantissa 653 | far-from-origin, scale-mismatch |
 | operation | 2 / 4 | binary 1819, short-chain 106 | deep-chain, n-ary |
 
-- **2-way coverage:** 112 of 473 cells (24 %). The density and rounding axes are unknown until the re-measurement below; with the old rules, 208 cells (44 %).
+- **2-way coverage:** 213 of 473 cells (45 %).
 - **Empty strata:** the gaps the plan names for phase 2 (open-far / open-crossed, micro-cluster-prone, far-from-origin, scale-mismatch, deep chains, n-ary), plus exact-touch-pinch, which needs a feature first.
 - **Under-sampled:** the hub stratum holds 12 pairs, under the 30 of the plan.
 
@@ -180,10 +180,21 @@ pairs, full-mantissa 92 % (by construction of the EMBER rotation), face-amplifie
 - face amplification is decided on the p99 of the candidates per triangle;
 - the planar patch must hold at least a fifth of the overlap's triangles, and more than 100. With that share, 265 of the 1819 binary pairs fall in the stratum (it was 1010); a tenth would give 532, a third under 148.
 
-The first and the last rule are computed here from the stored tables. Slivers inside the overlap and the p99 are new features
-(`aspect_p99_overlap`, `min_angle_deg_overlap`, `candidates_per_tri_p99`, with `overlap_tris`) that the stored rows lack, so the rounding and density
-axes are **unknown** in this report rather than taken from the old whole-model numbers. A `boolean-features` re-run fills them for the `thingi-pairs`
-and `thingi-contact` lists, and the next `abc-pairs` run for its rows.
+The new overlap features come from the re-measurement, run 48263190979 of `boolean-features` (`run-48263190979-phase1b`). It covers 1219 pairs of
+the `thingi-pairs` and `thingi-contact` lists; the 31 refused contact placements have none. A row measured before a feature existed takes the keys it
+lacks from that table, and its own values win. The 600 `abc-pairs` rows get the new features with their next run, so their rounding and density
+stay unknown until then, as do the chains.
+
+**The new rules still leave two strata large.**
+- **Sliver-rich holds 873 of the 1219 measured pairs (72 %).** 625 of them are there only through the smallest angle: one angle below 0.1° among the triangles in the overlap. The p99 aspect above 1e3 alone would select 248 (20 %). The median of the smallest angle in the overlap is 0.013°.
+- **Face-amplified holds 509 (42 %).** The median p99 of the candidates per triangle is 77 and its 90th percentile 392; above 1000 there are 31 pairs (2.5 %).
+
+For ours this changes nothing in the outcomes:
+- sliver-rich: 2574 of 2619 operations clean, 44 emptied by rule, 1 degenerate-only, none broken;
+- face-amplified: 1517 of 1527 clean, 9 emptied, 1 degenerate-only;
+- dense-local: 1391 of 1443 clean, 51 emptied, 1 broken.
+
+Manifold leaves degenerate triangles in 41 % of its sliver-rich operations and 43 % of its face-amplified ones. CGAL EPECK is broken in 43 % of its dense-local operations (151 of 351).
 
 **Outcomes per contact stratum** (operations clean / degenerate-only / emptied by rule / broken; rejected 0):
 
@@ -212,7 +223,8 @@ and `thingi-contact` lists, and the next `abc-pairs` run for its rows.
 - **Outside the shared subset:** issue #2478, two ulp-shift differences of ours at 25-26 s.
 
 **Open points for phase 2:**
-- **Re-measure:** a `boolean-features` re-run (the new overlap features), then the rounding and density strata of this section.
+- **For the owner, with phase 2:** whether the smallest angle in the overlap (one triangle) should still make a pair sliver-rich, or only the p99 aspect (20 % instead of 72 %); and whether face amplification wants a higher threshold than 100 on the p99 (1000: 2.5 %).
+- **The `abc-pairs` rows:** their next run measures the new features.
 - **Not verified here:**
   - the identity drift of 9 `abc-pairs-self` pairs (up to 4.6e-6, clean results);
   - whether the pinches of the mirror differences are exactly those of the exact result.
