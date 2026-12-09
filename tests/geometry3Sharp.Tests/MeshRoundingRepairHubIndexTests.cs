@@ -384,6 +384,7 @@ namespace geometry3Sharp.Tests
         // the queries left to near count the star triangles it lists and the filter takes, so the budget bounds their work: without
         // the index the stand-in stops at the budget, as before lever 2, and counts several times what the index counts
         [Fact]
+        [Trait("Category", "Slow")] // two n = 2000 unions, one run to its budget stop: about 9 s, the stand-in size at which the index shows
         public void WithoutTheIndex_TheBudgetBoundsTheStarQueries()
         {
             DMesh3[] m = MeshRoundingRepairFanCylinderTests.FanCylZ(2000);

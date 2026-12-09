@@ -1597,7 +1597,7 @@ namespace g3
         }
 
         // the number of triangles near(query) finds, without the list: the same tree queries, rebuilds and scans, so the same
-        // count and the same state afterwards (improves adds it to enumeratedNeighbours where the old side comes from the partner lists)
+        // count and the same state afterwards (improves no longer adds it to enumeratedNeighbours: the old side counts no neighbours, #2478)
         int near_count(AxisAlignedBox3d query)
         {
             return near_core(query, null);
@@ -3003,7 +3003,7 @@ namespace g3
         // and kept through every accepted edit from improves' new loop, which on an accept has tested every added
         // triangle against all its box neighbours and the other added triangles (commit_partners). Any other change of
         // the mesh raises meshEdits without it: the lists are then unknown until the next pair search, and improves runs
-        // the old loop. The box neighbours are counted as the old loop counts them (near_count, enumeratedNeighbours); the
+        // the old loop. The box neighbours are counted as #2478 defines (enumeratedNeighbours: not removed, not star-taken); the
         // exact tests made are fewer, and since #2380 (b2) they are part of the effort (pairTests), so on an input that
         // reaches the budget the stop can come later (SAFE_ROUNDING.md section 5)
         readonly Dictionary<int, List<int>> partners = new Dictionary<int, List<int>>();
@@ -3127,7 +3127,8 @@ namespace g3
         }
 
         long evaluations, maxEvaluations;
-        // the box neighbours the evaluations enumerated (each evaluated triangle's near query, counted as before #2380)
+        // the box neighbours the evaluations are charged for (#2478 lever 2): per query of an added triangle, those the edit does not
+        // remove and the star filter does not take (the box-tree path also counts the taken ones); the old side counts none
         long enumeratedNeighbours;
         // the effort counted against the budget (#2380, owner 2026-12-07: option (b2) of docs/design/ROUNDING_HUB_STARS.md): the
         // exact pair tests the evaluations made (ExactPairTests, without the tests of CheckOnThisThread) plus the box neighbours
