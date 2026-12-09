@@ -3,7 +3,7 @@
 // (thingi-pairs/selfint_models.csv, the metadata's 4524), with SafeRounding off or on. One case per process (the driver
 // data/certify_thingi.py runs each with a timeout); the output is one JSON row on stdout. No mesh and no derived mesh is written.
 //
-//   rounding-thingi <mesh> off|on
+//   rounding-thingi <mesh> off|on [localized-replay|refine-proto|keep-local|keep-local-k1|k1]
 //
 // The row: the input's triangles and diagonal; Apply()'s value, the stage that made the result (ResultPath) and its reason;
 // MeshRobustRepair.NotCleanReason of the result with the self-intersection check, computed here apart from the repair (the verdict:
@@ -44,6 +44,7 @@ static class RoundingThingi
         DMesh3 mesh = Program.Load(args[0]);
         if (mesh == null) {
             var err = new Dictionary<string, object> { ["kind"] = "rounding", ["id"] = Path.GetFileNameWithoutExtension(args[0]), ["mode"] = args[1], ["verdict"] = "error", ["message"] = "load failed" };
+            if (localizedReplay) err["localized_replay"] = true;
             Emit(err);
             return 0;
         }
@@ -66,10 +67,17 @@ static class RoundingThingi
 
     static void WarmupJit()
     {
-        var gen = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One), NoSharedVertices = false };
-        gen.Generate();
-        var r = new MeshRobustRepair(gen.MakeDMesh());
+        // Warm up the full solidify / dual-contouring / cleanup / reduce / Hausdorff paths (a clean box exits via PassThrough)
+        var g1 = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One), NoSharedVertices = false };
+        g1.Generate();
+        var g2 = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), Vector3d.One), NoSharedVertices = false };
+        g2.Generate();
+        DMesh3 m = g1.MakeDMesh();
+        MeshEditor.Append(m, g2.MakeDMesh());
+        var r = new MeshRobustRepair(m) { ExactResolve = false, SolidifyResolution = 12 };
         r.Apply();
+        if (r.Mesh != null && r.Mesh.TriangleCount > 0)
+            MeshRobustRepair.NotCleanReason(r.Mesh, true);
     }
 
     static bool MeshesBitIdentical(DMesh3 a, DMesh3 b)
@@ -183,7 +191,7 @@ static class RoundingThingi
                     row["hausdorff_converged"] = hd.Converged;
                     row["hausdorff_lo"] = hd.LowerBound;
                     row["hausdorff_hi"] = hd.UpperBound;
-                    row["hausdorff_rel"] = diag > 0 ? hd.UpperBound / diag : double.NaN;
+                    row["hausdorff_rel"] = (diag > 0 && !double.IsInfinity(diag)) ? hd.UpperBound / diag : double.NaN;
                 }
             }
             Emit(row);

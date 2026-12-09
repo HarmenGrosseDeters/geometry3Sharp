@@ -20,9 +20,12 @@ namespace geometry3Sharp.Tests
                 // Large cube beside the thin plates so only part of the surface is in the gap region
                 AddBox(mesh, new Vector3d(halfXY + 0.4, -halfXY, -halfXY), new Vector3d(halfXY + 0.4 + 2 * halfXY, halfXY, halfXY));
             }
-            Quaterniond tilt = Quaterniond.AxisAngleD(Vector3d.AxisX, 12.0);
-            foreach (int vid in mesh.VertexIndices())
-                mesh.SetVertex(vid, tilt * mesh.GetVertex(vid));
+            // Exact rational rotation around X (60/61, 11/61, ~10.39 deg; no Math.Sin/Cos)
+            const double cosA = 60.0 / 61.0, sinA = 11.0 / 61.0;
+            foreach (int vid in mesh.VertexIndices()) {
+                Vector3d v = mesh.GetVertex(vid);
+                mesh.SetVertex(vid, new Vector3d(v.x, cosA * v.y - sinA * v.z, sinA * v.y + cosA * v.z));
+            }
             return mesh;
         }
 
@@ -236,6 +239,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, statsStep.RefineFactor);
             Assert.Equal(1, statsStep.RefineSteps);
             Assert.True(meshStep.TriangleCount < meshJump.TriangleCount);
+
+            // Global k=1 must also escalate past F=2 when the gap is still hidden at F=2
+            DMesh3 narrow = MakeThinGapPlate(halfXY: 0.7, thickness: 0.35, gapSize: 0.05, withBulkyPedestal: false);
+            double cellEsc = 0.25;
+            var wcEsc = new WindingContouring(new[] { narrow }, null, 2.0) {
+                LocalRefinement = false,
+                StepOneLevelAtATime = true
+            };
+            DMesh3 meshEsc = wcEsc.ContourRefined(ref cellEsc, maxLevels: 3, minEdges: 1);
+            var statsEsc = WindingContouring.LastRefinementStats;
+            AssertCleanSolid(meshEsc);
+            Assert.True(statsEsc.RefineFactor >= 4, $"Expected global k=1 RefineFactor >= 4, got {statsEsc.RefineFactor}");
+            Assert.True(statsEsc.RefineSteps >= 2, $"Expected global k=1 RefineSteps >= 2, got {statsEsc.RefineSteps}");
         }
 
         [Fact]
@@ -273,7 +289,7 @@ namespace geometry3Sharp.Tests
                 var stats2 = WindingContouring.LastRefinementStats;
                 Assert.NotNull(stats2);
                 AssertCleanSolid(second);
-                Assert.Equal(MeshHash(first), MeshHash(second));
+                Assert.Equal("", Invariance.Difference(first, second));
                 Assert.Equal(stats1.RefineFactor, stats2.RefineFactor);
                 Assert.Equal(stats1.RefineSteps, stats2.RefineSteps);
 
@@ -285,7 +301,7 @@ namespace geometry3Sharp.Tests
                     MinRefineEdges = 1
                 };
                 Assert.True(fresh.Compute());
-                Assert.Equal(MeshHash(first), MeshHash(fresh.Result));
+                Assert.Equal("", Invariance.Difference(first, fresh.Result));
             } finally {
                 WindingContouring.DefaultKeepLocalAboveMaxFraction = prevKeep;
                 WindingContouring.DefaultStepOneLevelAtATime = prevStep;
@@ -308,13 +324,16 @@ namespace geometry3Sharp.Tests
             var s1 = WindingContouring.LastRefinementStats;
             AssertCleanSolid(m1);
             Assert.False(s1.UsedGlobalFallback);
+            // Seed a sentinel phase entry to verify ContourRefined clears PhaseMilliseconds on reuse
+            wc.PhaseMilliseconds["sentinel_stale"] = 999999;
 
             double c2 = 0.25;
             DMesh3 m2 = wc.ContourRefined(ref c2, maxLevels: 2, minEdges: 1);
             var s2 = WindingContouring.LastRefinementStats;
             AssertCleanSolid(m2);
             Assert.Equal(c1, c2);
-            Assert.Equal(MeshHash(m1), MeshHash(m2));
+            Assert.Equal("", Invariance.Difference(m1, m2));
+            Assert.False(s2.PhaseMilliseconds.ContainsKey("sentinel_stale"));
             Assert.Equal(s1.RefineSteps, s2.RefineSteps);
             Assert.Equal(s1.GrowRounds, s2.GrowRounds);
             Assert.Equal(s1.FinalRefinedCells, s2.FinalRefinedCells);
@@ -322,7 +341,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void OptInFlags_MaxLevelsZero_AndCancelMidRefinement_HandledCleanly()
+        public void OptInFlags_MaxLevelsZero_AndCancelMidRefinementThenReuse_HandledCleanly()
         {
             DMesh3 input = MakeThinGapPlate(halfXY: 0.7, thickness: 0.35, gapSize: 0.16, withBulkyPedestal: false);
             double cDef = 0.35, cOpt = 0.35;
@@ -337,19 +356,48 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cDef, cOpt);
             Assert.Equal(1, wcOpt.RefineFactor);
             Assert.Equal(0, WindingContouring.LastRefinementStats.RefineSteps);
-            Assert.Equal(MeshHash(mDef), MeshHash(mOpt));
+            Assert.Equal("", Invariance.Difference(mDef, mOpt));
 
-            // Mid-run cancellation must return null cleanly without throwing
-            int polls = 0;
-            double cCan = 0.35;
+            // Cancel AFTER coarse octree + coarse FindCrossings (once RefineSteps >= 1 inside the fine refinement loop),
+            // verify null result and cleared LastRefinementStats, then reuse the same instance cleanly
+            bool cancelAfterCoarse = true;
+            bool cancelTriggered = false;
             var wcCan = new WindingContouring(new[] { input }, null, 2.0) {
                 MaxLocalFraction = 0.1,
                 KeepLocalAboveMaxFraction = true,
                 StepOneLevelAtATime = true,
-                CancelF = () => System.Threading.Interlocked.Increment(ref polls) > 2
+                CancelF = () => {
+                    if (cancelAfterCoarse && WindingContouring.LastRefinementStats != null && WindingContouring.LastRefinementStats.RefineSteps >= 1) {
+                        cancelTriggered = true;
+                        return true;
+                    }
+                    return false;
+                }
             };
+            double cCan = 0.25;
             DMesh3 cancelled = wcCan.ContourRefined(ref cCan, maxLevels: 2, minEdges: 1);
+            Assert.True(cancelTriggered, "CancelF must have triggered inside fine refinement (after RefineSteps >= 1)");
             Assert.Null(cancelled);
+            Assert.Null(WindingContouring.LastRefinementStats);
+
+            // Reuse the cancelled instance with CancelF off -> must match a fresh instance bit-for-bit
+            cancelAfterCoarse = false;
+            double cReused = 0.25;
+            DMesh3 reused = wcCan.ContourRefined(ref cReused, maxLevels: 2, minEdges: 1);
+            AssertCleanSolid(reused);
+            Assert.NotNull(WindingContouring.LastRefinementStats);
+            Assert.False(WindingContouring.LastRefinementStats.UsedGlobalFallback);
+
+            double cFresh = 0.25;
+            var wcFresh = new WindingContouring(new[] { input }, null, 2.0) {
+                MaxLocalFraction = 0.1,
+                KeepLocalAboveMaxFraction = true,
+                StepOneLevelAtATime = true
+            };
+            DMesh3 fresh = wcFresh.ContourRefined(ref cFresh, maxLevels: 2, minEdges: 1);
+            AssertCleanSolid(fresh);
+            Assert.Equal(cFresh, cReused);
+            Assert.Equal("", Invariance.Difference(fresh, reused));
         }
 
         [Theory]
