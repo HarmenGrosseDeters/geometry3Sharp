@@ -197,3 +197,8 @@ Always start merge2.sh copies with the Bash tool's `run_in_background: true`. La
 
 ### Owner guidance 2026-12-09 ~23:00 (standing)
 Recommendations weigh the LONG-TERM benefit first (robust, principled solutions over quick workarounds that keep a PR small); short-term arguments (PR size, review already done) are secondary and must be named as such. Every decision is open for discussion with the owner.
+
+### Owner decision 2026-12-09 ~23:10: MeshMiteredOffset C1 (G4)
+1. C1 only at strictly convex (Tier-1) vertices with the exact cap-match guard (unsnapSlab == 0); mixed vertices move to the exact shared point pool step together with the reflex miter pockets. Gain: -37..38 % pieces, ~2x wall time on CubeSphere16_Out / N2114 (oracle PASS).
+2. C1 is output-changing (rounding film only: SymDiff 1-2e-10, relV 1e-11; owner's earlier "empty SymDiff" gate missed by that). Accepted with a test contract: exact SymDiff vs master below a stated k*ulp*area bound, oracle PASS, Similarity.All bit-identical, non-C1 paths bit-identical to master; hashes re-pinned with that justification; guide + UPSTREAM_CHANGES entry.
+3. Contract A goes into #2497 now (strategy note + offsets guide incl. where today's output deviates), then the C1 PR separately.
