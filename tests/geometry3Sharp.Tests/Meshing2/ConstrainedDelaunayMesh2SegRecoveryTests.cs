@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ScaleWithFactor_BitIdenticalToExactScaleB_AcrossShiftsAndEdgeValues()
         {
-            int[] shifts = { -2000, -1074, -1023, -1022, -1021, -512, -53, -1, 0, 1, 53, 512, 1022, 1023, 1024, 2000 };
+            int[] shifts = { -2000, -1074, -1024, -1023, -1022, -1021, -512, -53, -1, 0, 1, 53, 512, 1022, 1023, 1024, 2000 };
             double[] values = {
                 0.0, -0.0,
                 double.Epsilon, -double.Epsilon,
@@ -127,32 +127,56 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RecoverEdgeSloan_ExactInitial64Capacity_WrapsRingBufferCleanly()
         {
-            // Construct a narrow horizontal corridor with 65 alternating top/bottom vertices (x = 1..65) plus endpoints
-            // at (0, 0) and (66, 0). The unconstrained Delaunay triangulation forms a zigzag of 64 vertical-ish edges
-            // crossing (0,0)-(66,0), hitting k == 64 == sloanHeBuf.Length exactly (forces qTail = k & mask == 0 wrap).
-            var input = new ConstrainedMesh2Input();
-            int u = 0; input.Points.Add(new Vector2d(0.0, 0.0));
-            for (int i = 1; i <= 65; ++i) {
-                double y = (i & 1) == 1 ? 0.4 + 0.001 * (i % 5) : -0.4 - 0.001 * (i % 5);
-                input.Points.Add(new Vector2d(i, y));
+            // Narrow corridor with 65 alternating top/bottom vertices (x = 1..65, y = +/-0.5) plus endpoints at (0,0) and (66,0).
+            // Every consecutive zigzag edge is strictly Delaunay, so u->w crosses exactly k == 64 == sloanHeBuf.Length edges,
+            // forcing qTail = k & mask == 0 on initial load and immediate ring wraparound when flipped diagonals re-cross u->w.
+            var pts = new Vector2d[67];
+            pts[0] = new Vector2d(0.0, 0.0);
+            for (int i = 1; i <= 65; ++i)
+                pts[i] = new Vector2d(i, (i & 1) == 1 ? 0.5 : -0.5);
+            // Reflex kink at i=1,3 makes the initial quad (1, 2, u, 3) non-convex so edge 1-2 must re-enqueue into qHe[qTail],
+            // testing qTail = k & mask == 0 wraparound when k == 64 == sloanHeBuf.Length.
+            pts[1] = new Vector2d(1.0, 0.05);
+            pts[3] = new Vector2d(3.0, 0.8);
+            pts[66] = new Vector2d(66.0, 0.0);
+
+            var order = DelaunayKernel2.InsertionOrder(pts);
+            var perm = new Vector2d[pts.Length];
+            var rank = new int[pts.Length];
+            for (int r = 0; r < pts.Length; ++r) { perm[r] = pts[order[r]]; rank[order[r]] = r; }
+            var k = new DelaunayKernel2(perm, order);
+            Assert.True(k.Build(default));
+            k.BeginConstraints();
+
+            int u = rank[0], w = rank[66];
+            int h = -1;
+            foreach (int e in k.Star(u)) {
+                if (k.IsGhost(e / 3)) continue;
+                int e1 = e % 3 == 2 ? e - 2 : e + 1;
+                int e2 = e % 3 == 0 ? e + 2 : e - 1;
+                if (k.OrientV(u, w, k.V[e1]) < 0 && k.OrientV(u, w, k.V[e2]) > 0) { h = e1; break; }
             }
-            int w = input.Points.Count; input.Points.Add(new Vector2d(66.0, 0.0));
-            input.Segments.Add(new Mesh2Segment(u, w, 1));
+            Assert.True(h >= 0);
+            var crossed = new List<int>();
+            while (true) {
+                crossed.Add(h);
+                int g = k.H[h];
+                int g1 = g % 3 == 2 ? g - 2 : g + 1;
+                int g2 = g % 3 == 0 ? g + 2 : g - 1;
+                int v = k.V[g2];
+                if (v == w) break;
+                int ov = k.OrientV(u, w, v);
+                Assert.NotEqual(0, ov);
+                h = ov > 0 ? g1 : g2;
+            }
+            Assert.Equal(64, crossed.Count);
 
-            ConstrainedTriangulation2Result sloan, earcut;
-            DelaunayKernel2.CavityEarcutThresholdForTests = 128;
-            try { sloan = new ConstrainedDelaunayMesh2().Compute(input); }
-            finally { DelaunayKernel2.CavityEarcutThresholdForTests = 0; }
-
-            DelaunayKernel2.CavityEarcutThresholdForTests = -1;
-            try { earcut = new ConstrainedDelaunayMesh2().Compute(input); }
-            finally { DelaunayKernel2.CavityEarcutThresholdForTests = 0; }
-
-            Assert.Equal(Triangulation2Status.Success, sloan.Status);
-            Assert.Equal(Triangulation2Status.Success, earcut.Status);
-            AssertValidConstrainedMesh(sloan.Mesh);
-            Assert.Equal(earcut.Mesh.Triangles.Count, sloan.Mesh.Triangles.Count);
-            Assert.Equal(earcut.Mesh.Subsegments.Count, sloan.Mesh.Subsegments.Count);
+            int edge = k.RecoverEdge(u, w, crossed);
+            Assert.True(edge >= 0);
+            Assert.Equal(u, k.V[edge]);
+            Assert.Equal(w, k.V[edge % 3 == 2 ? edge - 2 : edge + 1]);
+            k.SetConstraint(edge, k.NewConstraint(0));
+            Assert.Empty(k.NonDelaunayEdges());
         }
 
         [Fact]
@@ -226,6 +250,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Triangulation2Status.Success, r1.Status);
             AssertValidConstrainedMesh(r1.Mesh);
             Assert.True(r1.Mesh.Subsegments.Count >= 22);
+            // The two near-tolerance vertices (1e-13, 3) and (-1e-13, -3) lie within AutoTolerance of vertical chord
+            // ring[4]=(0,10) -> ring[12]=(0,-10) and must be captured onto a subsegment by WithinPieceTolerance.
+            int nearV1 = r1.Mesh.InputToVertex[input.Points.Count - 2];
+            int nearV2 = r1.Mesh.InputToVertex[input.Points.Count - 1];
+            bool found1 = false, found2 = false;
+            foreach (var s in r1.Mesh.Subsegments) {
+                if (s.A == nearV1 || s.B == nearV1) found1 = true;
+                if (s.A == nearV2 || s.B == nearV2) found2 = true;
+            }
+            Assert.True(found1 && found2, "Near-tolerance vertices must split the vertical chord");
             Assert.Equal(MemoryCompactionHash.Of(r1), MemoryCompactionHash.Of(r2));
         }
 

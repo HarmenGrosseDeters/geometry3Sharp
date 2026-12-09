@@ -861,3 +861,32 @@ Paired before (`origin/master` `129dec11`) vs after on the same idle Linux VM (.
 
 **Rejected AoS `V`/`H` probe (uncommitted 5-round paired `Build`-only measurement on 1M points):** SoA `V[]`/`H[]`/`mark[]` ran in `737.1 (723-763) ms` (`uniform`) and `1,324.4 (1,300-1,428) ms` (`grid`). Packing `V+H` into a 24-byte struct regressed to `762.2 ms` (`0.97x`) and `1,377.7 ms` (`0.96x`) due to 64-byte cache-line straddling and a 3-way twin-edge store branch. A 32-byte aligned `V+H+Mark+Pad` struct ran in `709.9 ms` (`1.04x`, -27 ms / ~2.3% end-to-end) and `1,304.0 ms` (`1.02x`), which gives back the entire `-7.6 MiB` Item 1 memory win (`+7.6 MiB` padding) and would touch every `V`/`H` site in `QualityMesh2` and `ConstrainedDelaunayMesh2`. Keeping SoA `V`/`H` is clearly better.
 
+## M2 segment-recovery & walk hot-path levers (2026-12-09, #2220 Lever M2)
+
+```sh
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --sizes 400000 --kinds coastline,parcels --repeats 1
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --sizes 4000 --kinds crossings --repeats 1
+```
+
+Paired before (`origin/master` `fa70a68f`, post-`#2447`) vs after on the same Linux VM (.NET 10.0.15, 2 cores Intel Xeon 2.30 GHz, x64, `Release`), 5 alternating rounds (`before/after`, `after/before`) with warm-up per process. Allocation scope: current-thread managed allocations via `GC.GetAllocatedBytesForCurrentThread()` (serial M2). All 187 golden rows (M1/M2/M3/M3-constrained) have 0 diffs and every bit of output is unchanged.
+
+**Targeted upper bounds (Step 0 sub-phase profile):** `seg.find_edge + seg.star_and_walk + seg.recover_sloan_total` (incl. `seg.lawson_restore`) = **`904.5 ms`** (~57%) on `coastline` 400k, **`281.4 ms`** (~14%) on `parcels` 400k, and **`~859 ms`** (~28%, incl. `cross.restore_edge = 333.1 ms`, plus `Flip` inside `Legalize`) on `crossings` 4k.
+
+**Incremental per-item paired breakdown (5 alternating rounds per item against the previous kept commit):**
+
+| Item | `coastline` 400k delta (wins) | `parcels` 400k delta (wins) | `crossings` 4k delta (wins) | Mem delta | Status |
+|---|---:|---:|---:|---:|---|
+| 1. `Flip` tightening (unsigned `/ 3u`, remainder `e1`/`e2`/`f1`/`f2`, hoisted `V`/`H`/`Seg`/`leaving`, exact 4-vertex `leaving[]` writes) vs `cf7036d2` | `-390 ms` noisy / `-55 ms` quiet (4/5) | `-20 ms` (2/5) | **`-92 ms` (4/5)** | `0.0 MiB` | **Kept** |
+| 2. + `RecoverEdgeSloan` `k == 1` fast path + flat power-of-two ring buffer (`int[]` replacing `Queue<int>`/`Queue<long>`) vs Item 1 | **`-41 ms` (5/5)** | **`-22 ms` (4/5)** | `+28 ms` (3/5, noise) | `0.0 MiB` | **Kept** |
+| 3. + `RestoreDelaunayPending` flat `int[]` stack + 1-branch inline ghost check + `%`-free `FindEdge` vs Item 2 | **`-37 ms` median / `-45 ms` quiet (3/5)** | `+36 ms` (2/5, jitter) | `-1 ms` (2/5) | `0.0 MiB` | **Kept** |
+| 4. + `InsertPiece` spoke-cached direct star walk + hoisted piece-tolerance vector + exact power-of-two `Scaled` fast path vs Item 3 | **`-76 ms` (5/5)** | **`-78 ms` (5/5)** | **`-207 ms` (5/5)** | `0.0 MiB` | **Kept** |
+
+**Final paired summary (Items 1–4 vs `origin/master` `fa70a68f`, 5 alternating rounds):**
+
+| Case | before ms (range) | after ms (range) | delta ms | speedup | wins | before -> after MiB | output |
+|---|---:|---:|---:|---:|---:|---:|---|
+| M2 `coastline` 400,000 | 2,038 (1,777-2,442) | 1,744 (1,534-2,140) | -294 | 1.17x | 4/5 | 135.3 -> 135.3 (+0.0) | exact counts; 187/187 golden 0 diffs |
+| M2 `parcels` 400,000 | 2,036 (1,965-2,062) | 1,931 (1,918-1,986) | -105 | 1.05x | 5/5 | 250.8 -> 250.8 (+0.0) | exact counts; 187/187 golden 0 diffs |
+| M2 `crossings` 4,000 | 3,381 (3,305-3,437) | 3,177 (3,074-4,427) | -203 | 1.06x | 4/5 | 273.1 -> 273.1 (+0.0) | exact counts; 187/187 golden 0 diffs |
+
+
