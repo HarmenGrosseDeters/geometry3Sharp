@@ -156,3 +156,4 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
   - #2409 / 55928: the GX brief has been given to the owner. Compare its result with G8's ranking on #2409, then set the order of work.
   - Next week: #2230 step 2 (OBB vs PCA) before its decision, and patch-wise snap rounding before its spike.
   - Later: Inward offset (#1806, #2040), after the vertex-pool decision.
+- **Cross-disciplinary (owner 2026-12-09):** three briefs in `CROSSDISC_BRIEFS.md` on this branch: rounding with topology, neighbour search on thin strips, mitered-offset decomposition. The owner runs them with GX. When the results arrive, run one Opus cross-check per topic: verify the cited sources, check each claim of transferability against the hard constraints, and rank what is worth a measurement. Then give the owner a combined assessment.
