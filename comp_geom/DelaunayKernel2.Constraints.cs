@@ -1037,6 +1037,14 @@ namespace g3
                 }
             }
 
+            internal void EnsureCapacity(int capacity)
+            {
+                if (capacity > first.Length) {
+                    Array.Resize(ref first, capacity);
+                    Array.Resize(ref second, capacity);
+                }
+            }
+
             int AllocSlot()
             {
                 int id = count++;

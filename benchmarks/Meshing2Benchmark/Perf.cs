@@ -72,6 +72,26 @@ namespace Meshing2Acceptance
                     }
                     break;
                 }
+                case "terrain": {   // a jittered point cloud with breaklines (contour rows and diagonal ridges)
+                    int side = (int)Math.Ceiling(Math.Sqrt(n));
+                    for (int j = 0; j < side; ++j)
+                        for (int i = 0; i < side; ++i) {
+                            if (input.Points.Count >= n) break;
+                            input.Points.Add(new Vector2d(300000.0 + i * 2.0 + (Next() - 0.5) * 0.4, 5600000.0 + j * 2.0 + (Next() - 0.5) * 0.4));
+                        }
+                    int step = Math.Max(1, side / 120);
+                    for (int row = 10; row < side - 10; row += step)
+                        for (int i = 5; i + 4 < side - 5; i += 4) {
+                            int a = row * side + i, b = row * side + i + 4;
+                            if (a < input.Points.Count && b < input.Points.Count) input.Segments.Add(new Mesh2Segment(a, b, 1));
+                        }
+                    for (int col = 10; col < side - 10; col += step)
+                        for (int j = 5; j + 4 < side - 5; j += 4) {
+                            int a = j * side + col, b = (j + 4) * side + Math.Min(side - 1, col + 2);
+                            if (a < input.Points.Count && b < input.Points.Count) input.Segments.Add(new Mesh2Segment(a, b, 2));
+                        }
+                    break;
+                }
                 default: {   // parcels: a grid of square rings sharing their borders, plus one random point inside each
                     int side = Math.Max(1, (int)Math.Sqrt(n / 2.0));
                     for (int j = 0; j <= side; ++j) for (int i = 0; i <= side; ++i) input.Points.Add(new Vector2d(300000 + 20 * i, 5600000 + 20 * j));

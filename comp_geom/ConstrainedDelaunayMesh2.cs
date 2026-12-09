@@ -470,8 +470,7 @@ namespace g3
                 cellStart = null;
                 cellSources = null;
                 gridMinCx = 0; gridMinCy = 0; gridMaxCx = 0; gridMaxCy = 0; gridNy = 0;
-                sax = null; say = null; sdx = null; sdy = null; sl2 = null;
-                smark = null; slock = null;
+                gridSources = null;
                 gridX = 0; gridY = 0; gridCellX = 0; gridCellY = 0;
                 nearOff = null; nearLen = null; nearPool = null; nearStamp = null;
                 nearPoolLen = 0;
@@ -899,6 +898,7 @@ namespace g3
                 int preloadedCount = PreloadedSources != null ? PreloadedSources.Length : 0;
                 if (sources.Capacity < estEdges + preloadedCount)
                     sources.Capacity = estEdges + preloadedCount;
+                k.Sources.EnsureCapacity(estEdges + preloadedCount);
                 int nextRingEdge = segmentCount;
                 // rings: outer and hole rings, then region rings, each with an id
                 ringIsHole = new bool[ringCount + regionCount];
@@ -1859,27 +1859,31 @@ namespace g3
                 }
                 RingParity(out var state, out var setSingle, out var setMulti, out var inside, out var overlaps);
                 int baseRings = input.Rings != null ? input.Rings.Count : 0;
-                var keep = new bool[slots];
-                for (int t = 0; t < slots; ++t) keep[t] = !k.IsGhost(t) && inside[state[t]];
                 // D5: where rings overlap without nesting, the latest of them decides; say so
                 for (int oi = 0; oi < overlaps.Count; ++oi) {
                     var rings = overlaps[oi];
                     diagnostics.Add("rings " + string.Join(", ", rings) + " overlap without nesting; ring " + rings[rings.Length - 1] + " (the latest) decides where they overlap");
                 }
-                // hole seeds (D6): the bounded cell of the constraints around the seed
                 var holeSeeds = input.HoleSeeds;
-                if (holeSeeds != null) {
-                    for (int i = 0; i < holeSeeds.Count; ++i) {
-                        var cell = SeedCell(holeSeeds[i], keep, "hole seed " + i, requireBounded: true);
-                        if (cell != null) for (int ci = 0; ci < cell.Count; ++ci) keep[cell[ci]] = false;
-                    }
-                }
-                // regions, the last wins: per triangle the index of its region, -1 for none
+                bool hasHoleSeeds = holeSeeds != null && holeSeeds.Count > 0;
                 var regions = input.Regions;
                 int regionCount = regions != null ? regions.Count : 0;
-                if (regionCount == 0) {
-                    for (int t = 0; t < slots; ++t) k.Tag[t] = keep[t] ? 0 : -1;
+                if (!hasHoleSeeds && regionCount == 0) {
+                    for (int t = 0; t < slots; ++t) k.Tag[t] = !k.IsGhost(t) && inside[state[t]] ? 0 : -1;
                 } else {
+                    var keep = new bool[slots];
+                    for (int t = 0; t < slots; ++t) keep[t] = !k.IsGhost(t) && inside[state[t]];
+                    // hole seeds (D6): the bounded cell of the constraints around the seed
+                    if (hasHoleSeeds) {
+                        for (int i = 0; i < holeSeeds.Count; ++i) {
+                            var cell = SeedCell(holeSeeds[i], keep, "hole seed " + i, requireBounded: true);
+                            if (cell != null) for (int ci = 0; ci < cell.Count; ++ci) keep[cell[ci]] = false;
+                        }
+                    }
+                    // regions, the last wins: per triangle the index of its region, -1 for none
+                    if (regionCount == 0) {
+                        for (int t = 0; t < slots; ++t) k.Tag[t] = keep[t] ? 0 : -1;
+                    } else {
                     var regionOf = new int[slots];
                     for (int t = 0; t < slots; ++t) regionOf[t] = -1;
                     var seedRegionOf = new int[slots];   // per triangle: the index of the last seed region that labelled it, or -1
@@ -1920,6 +1924,7 @@ namespace g3
                     }
                     // the tag of a triangle: -1 outside the domain, else 1 + its region (0: none); splits and flips pass it on
                     for (int t = 0; t < slots; ++t) k.Tag[t] = keep[t] ? regionOf[t] + 1 : -1;
+                    }
                 }
                 if (refine != null) {
                     SnapshotReference();
@@ -2060,6 +2065,8 @@ namespace g3
                     }
                 }
                 var markerBuf = new List<int>();
+                int[][] smallSingleMarkers = null;
+                Dictionary<int, int[]> extraSingleMarkers = null;
                 int subIdx = 0;
                 int srcPos = 0;
                 int nextSavedSource = 0;
@@ -2100,7 +2107,17 @@ namespace g3
                             outMarkers = EmptyInts;
                             outMarker = 0;
                         } else if (markerBuf.Count == 0) {
-                            outMarkers = new[] { m0 };
+                            if ((uint)m0 < 64u) {
+                                if (smallSingleMarkers == null) smallSingleMarkers = new int[64][];
+                                outMarkers = smallSingleMarkers[m0];
+                                if (outMarkers == null) { outMarkers = new[] { m0 }; smallSingleMarkers[m0] = outMarkers; }
+                            } else {
+                                if (extraSingleMarkers == null) extraSingleMarkers = new Dictionary<int, int[]>();
+                                if (!extraSingleMarkers.TryGetValue(m0, out outMarkers)) {
+                                    outMarkers = new[] { m0 };
+                                    extraSingleMarkers[m0] = outMarkers;
+                                }
+                            }
                             outMarker = m0;
                         } else {
                             markerBuf.Sort();
@@ -2298,8 +2315,8 @@ namespace g3
                     int vc = k.VertexCount;
                     nearOff = new int[vc]; nearLen = new int[vc];
                     for (int i = 0; i < vc; ++i) nearOff[i] = -1;
-                    nearStamp = new int[sax.Length];
-                    nearPool = new int[1024];
+                    nearStamp = new int[gridSources.Length];
+                    nearPool = new int[Math.Max(1024, Math.Min(vc, 1 << 20))];
                     nearPoolLen = 0;
                 }
                 for (int pass = 0; pass < 2; ++pass) {
@@ -2346,7 +2363,7 @@ namespace g3
             internal int[] NearListForTests(int v)
             {
                 var (ux, uy, tube, tube2, perpFactor) = CoverScalars(v);
-                if (nearOff == null) { int vc = k.VertexCount; nearOff = new int[vc]; nearLen = new int[vc]; for (int i = 0; i < vc; ++i) nearOff[i] = -1; nearPool = new int[1024]; nearStamp = new int[sax.Length]; }
+                if (nearOff == null) { int vc = k.VertexCount; nearOff = new int[vc]; nearLen = new int[vc]; for (int i = 0; i < vc; ++i) nearOff[i] = -1; nearPool = new int[Math.Max(1024, Math.Min(vc, 1 << 20))]; nearStamp = new int[gridSources.Length]; }
                 if (nearOff[v] < 0) BuildNear(v, ux, uy, tube, tube2, perpFactor);
                 var r = new int[nearLen[v]];
                 Array.Copy(nearPool, nearOff[v], r, 0, r.Length);
@@ -2357,11 +2374,12 @@ namespace g3
             {
                 var (ux, uy, tube, tube2, perpFactor) = CoverScalars(v);
                 var r = new List<int>();
-                for (int s = 0; s < sax.Length; ++s) {
-                    if (double.IsNaN(sax[s])) continue;
-                    double qx = ux - sax[s], qy = uy - say[s], c = qx * sdy[s] - qy * sdx[s];
-                    if (c * c > perpFactor * sl2[s]) continue;
-                    if (SegDist2(qx, qy, sdx[s], sdy[s], sl2[s]) <= tube2) r.Add(s);
+                for (int s = 0; s < gridSources.Length; ++s) {
+                    var gs = gridSources[s];
+                    if (double.IsNaN(gs.AX)) continue;
+                    double qx = ux - gs.AX, qy = uy - gs.AY, c = qx * gs.DY - qy * gs.DX;
+                    if (c * c > perpFactor * gs.L2) continue;
+                    if (SegDist2(qx, qy, gs.DX, gs.DY, gs.L2) <= tube2) r.Add(s);
                 }
                 return r.ToArray();
             }
@@ -2383,9 +2401,10 @@ namespace g3
             /// <summary> s passes the perpendicular filter and the distance test of ConsiderCoverSource at the point (vx, vy) (the same expressions) </summary>
             void AddNear(int v, int s, double vx, double vy, double tube2, double perpFactor)
             {
-                double ax = sax[s];
+                var gs = gridSources[s];
+                double ax = gs.AX;
                 if (double.IsNaN(ax)) return;   // a hull source
-                double ay = say[s], dx = sdx[s], dy = sdy[s], l2 = sl2[s];
+                double ay = gs.AY, dx = gs.DX, dy = gs.DY, l2 = gs.L2;
                 double qx = vx - ax, qy = vy - ay;
                 double c = qx * dy - qy * dx;
                 if (c * c > perpFactor * l2) return;
@@ -2403,11 +2422,13 @@ namespace g3
             /// <summary> <see cref="ConsiderCoverSource"/> without its effects: the source would add the lock or a marker to the subsegment (given what it has) </summary>
             bool CoverWouldAdd(int s, double ux, double uy, double wx, double wy, double tube2, double perpFactor, bool locked, int m0, List<int> markerBuf)
             {
-                bool addsLock = slock[s] && !locked;
-                int mk = smark[s];
+                var cs = sources.Items[s];
+                bool addsLock = cs.Locked && !locked;
+                int mk = cs.Marker;
                 bool addsMarker = mk != 0 && !HasMarker(mk, m0, markerBuf);
                 if (!addsLock && !addsMarker) return false;
-                double ax = sax[s], ay = say[s], dx = sdx[s], dy = sdy[s], l2 = sl2[s];
+                var gs = gridSources[s];
+                double ax = gs.AX, ay = gs.AY, dx = gs.DX, dy = gs.DY, l2 = gs.L2;
                 double limit = perpFactor * l2;
                 double qux = ux - ax, quy = uy - ay;
                 double cu = qux * dy - quy * dx;
@@ -2422,15 +2443,17 @@ namespace g3
                 ref bool locked, ref int m0, List<int> markerBuf,
                 bool anyLocked, bool anyMarker, bool singleMarkerOnly, int uniqueMarker)
             {
-                double ax = sax[s];
+                var gs = gridSources[s];
+                double ax = gs.AX;
                 if (double.IsNaN(ax)) return false;   // NaN: a hull source
-                // (the lock and marker of the source as the grid took them: no copy of the 56 bytes of the Source per candidate)
-                bool addsLock = slock[s] && !locked;
-                int mk = smark[s];
+                // (the lock and marker of the source in sources.Items: no copy of the 56 bytes of the Source per candidate)
+                var cs = sources.Items[s];
+                bool addsLock = cs.Locked && !locked;
+                int mk = cs.Marker;
                 bool addsMarker = mk != 0 && !HasMarker(mk, m0, markerBuf);
                 if (!addsLock && !addsMarker) return false;
                 // conservative division-free perpendicular filter: |cross| <= (tube + 2^-50) * sqrt(l2) < 2 * tube * sqrt(l2) whenever dist <= tube
-                double ay = say[s], dx = sdx[s], dy = sdy[s], l2 = sl2[s];
+                double ay = gs.AY, dx = gs.DX, dy = gs.DY, l2 = gs.L2;
                 double limit = perpFactor * l2;
                 double qux = ux - ax, quy = uy - ay;
                 double cu = qux * dy - quy * dx;
@@ -2511,9 +2534,11 @@ namespace g3
             internal int[] GridCellStartForTests => cellStart;
             internal int[] GridCellSourcesForTests => cellSources;
             internal (long minCx, long maxCx, long minCy, long maxCy, long ny) GridBoundsForTests => (gridMinCx, gridMaxCx, gridMinCy, gridMaxCy, gridNy);
-            double[] sax, say, sdx, sdy, sl2;
-            int[] smark;
-            bool[] slock;
+            struct GridSource
+            {
+                internal double AX, AY, DX, DY, L2;
+            }
+            GridSource[] gridSources;
             double gridX, gridY, gridCellX, gridCellY;
 
             void BuildGrid()
@@ -2521,8 +2546,7 @@ namespace g3
                 gridBuilt = true;
                 var compactSources = sources.Items;
                 int m = compactSources.Count;
-                sax = new double[m]; say = new double[m]; sdx = new double[m]; sdy = new double[m]; sl2 = new double[m];
-                smark = new int[m]; slock = new bool[m];
+                gridSources = new GridSource[m];
                 double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
                 for (int s = 0; s < m; ++s) {
                     if (compactSources[s].Hull) continue;
@@ -2540,13 +2564,12 @@ namespace g3
                 long epMinCx = long.MaxValue, epMaxCx = long.MinValue, epMinCy = long.MaxValue, epMaxCy = long.MinValue;
                 for (int s = 0; s < m; ++s) {
                     var q = compactSources[s];
-                    if (q.Hull) { sax[s] = double.NaN; continue; }
+                    if (q.Hull) { gridSources[s].AX = double.NaN; continue; }
                     sources.GetCoords(s, out double qax, out double qay, out double qbx, out double qby);
                     double ax = Scaled(qax - gridX), ay = Scaled(qay - gridY);
                     double bx = Scaled(qbx - gridX), by = Scaled(qby - gridY);
                     double dx = bx - ax, dy = by - ay;
-                    sax[s] = ax; say[s] = ay; sdx[s] = dx; sdy[s] = dy; sl2[s] = dx * dx + dy * dy;
-                    smark[s] = q.Marker; slock[s] = q.Locked;
+                    gridSources[s] = new GridSource { AX = ax, AY = ay, DX = dx, DY = dy, L2 = dx * dx + dy * dy };
                     long cx0 = MathUtil.ToLongSaturating(Math.Floor(ax / gridCellX));
                     long cy0 = MathUtil.ToLongSaturating(Math.Floor(ay / gridCellY));
                     long cx1 = MathUtil.ToLongSaturating(Math.Floor(bx / gridCellX));
@@ -2574,7 +2597,8 @@ namespace g3
                             for (int s = 0; s < m; ++s) {
                                 if (compactSources[s].Hull) continue;
                                 sources.GetCoords(s, out _, out _, out double qbx, out double qby);
-                                double ax = sax[s], ay = say[s];
+                                var gs = gridSources[s];
+                                double ax = gs.AX, ay = gs.AY;
                                 double bx = Scaled(qbx - gridX), by = Scaled(qby - gridY);
                                 if (!TraverseCount(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY,
                                     epMinCx, epMaxCx, epMinCy, epMaxCy, ny, denseStart, ref denseLen)) {
@@ -2588,7 +2612,8 @@ namespace g3
                                 for (int s = 0; s < m; ++s) {
                                     if (compactSources[s].Hull) continue;
                                     sources.GetCoords(s, out _, out _, out double qbx, out double qby);
-                                    double ax = sax[s], ay = say[s];
+                                    var gs = gridSources[s];
+                                    double ax = gs.AX, ay = gs.AY;
                                     double bx = Scaled(qbx - gridX), by = Scaled(qby - gridY);
                                     TraverseScatter(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY,
                                         epMinCx, epMinCy, ny, denseStart, denseSorted, s);
@@ -2611,7 +2636,8 @@ namespace g3
                 for (int s = 0; s < m; ++s) {
                     if (compactSources[s].Hull) continue;
                     sources.GetCoords(s, out _, out _, out double qbx, out double qby);
-                    double ax = sax[s], ay = say[s];
+                    var gs = gridSources[s];
+                    double ax = gs.AX, ay = gs.AY;
                     double bx = Scaled(qbx - gridX), by = Scaled(qby - gridY);
                     Traverse(ax / gridCellX, ay / gridCellY, bx / gridCellX, by / gridCellY, ref ka, ref va, ref len, s);
                 }

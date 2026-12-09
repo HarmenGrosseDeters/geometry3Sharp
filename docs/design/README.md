@@ -123,6 +123,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [MESHING2D_SNAP.md](MESHING2D_SNAP.md) | Snap-rounding (`m2.snap`) design note |
 | [MESHING2D_SNAP_QA.md](MESHING2D_SNAP_QA.md) | Clean-room behavioral Q&A for snap rounding |
 | [MESHING2D_WEDGE_COST.md](MESHING2D_WEDGE_COST.md) | Shallow-wedge refinement cost in conforming mode |
+| [CDT_PARALLEL_SEGMENT_INSERTION.md](CDT_PARALLEL_SEGMENT_INSERTION.md) | Route A design note: deterministic reservation rounds for parallel `ConstrainedDelaunayMesh2` segment insertion |
 
 ---
 
