@@ -291,6 +291,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(old.NeededList, got.NeededList);
                 Assert.Equal(old.NeededExtraList, got.NeededExtraList);
                 if (s == Similarity.Pow2Small || s == Similarity.Pow2Large) {
+                    Assert.True(got.UsedLinearCoplanarPairs && got.ProxySelfJoinHubMeshes == 1);   // (the levers ran: the frames whose base stays one plane)
                     Assert.Equal(identity.CandidatePairList, got.CandidatePairList);
                     Assert.Equal(identity.NeededList, got.NeededList);
                     Assert.Equal(identity.NeededExtraList, got.NeededExtraList);
