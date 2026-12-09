@@ -206,6 +206,40 @@ namespace geometry3Sharp.Tests
             Assert.True(gotW.LastFullSearchStarsAllPairs >= 1, $"expected fallback star, got {gotW.LastFullSearchStarsAllPairs}");
             Assert.Equal(refW.InitialIntersections, gotW.InitialIntersections);
 
+            // N3 (R7): MRR Kind 4 fallback star with skip == true and mixed exact/non-exact triangles where the
+            // exact stacked wedges (lower indices i = 0..139, exI == true) intersect the non-exact cutting wedge
+            // (higher index j = 140, isExact[kj] == false). Weakening `if (exI && isExact[kj])` to `if (exI)` drops all pairs.
+            Func<int, bool> wideExactF = (v) => v < cut1;
+            MeshRoundingRepair refWSkip, gotWSkip, chkWSkip;
+            MeshRoundingRepair.DisableHubJoinOnThisThread = true;
+            try {
+                refWSkip = new MeshRoundingRepair(new DMesh3(wideMesh)) {
+                    MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = wideExactF
+                };
+                refWSkip.Apply();
+            } finally {
+                MeshRoundingRepair.DisableHubJoinOnThisThread = false;
+            }
+            gotWSkip = new MeshRoundingRepair(new DMesh3(wideMesh)) {
+                MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = wideExactF
+            };
+            gotWSkip.Apply();
+            Assert.True(gotWSkip.LastFullSearchStarsAllPairs >= 1, "N3: fallback star must run with skip == true");
+            Assert.True(refWSkip.InitialIntersections >= 50, $"N3: expected mixed exact/non-exact intersections, got {refWSkip.InitialIntersections}");
+            Assert.Equal(refWSkip.InitialIntersections, gotWSkip.InitialIntersections);
+            Assert.Equal(refWSkip.SkippedExactQueries, gotWSkip.SkippedExactQueries);
+
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                chkWSkip = new MeshRoundingRepair(new DMesh3(wideMesh)) {
+                    MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = wideExactF
+                };
+                chkWSkip.Apply();
+            } finally {
+                MeshRoundingRepair.CheckOnThisThread = false;
+            }
+            Assert.Equal(refWSkip.InitialIntersections, chkWSkip.InitialIntersections);
+
             // 2) Budget-capped run: near() is untouched, so output is bit-identical even when MaxPairTests stops mid-pass
             DMesh3 m = MakeRotatedHubCylinderWithIntersections(80);
             MeshRoundingRepair refCap, gotCap;
@@ -319,6 +353,135 @@ namespace geometry3Sharp.Tests
             r64.Apply();
             Assert.Equal(0, r63.LastFullSearchHubs);
             Assert.Equal(1, r64.LastFullSearchHubs);
+        }
+
+        [Fact]
+        public void IntersectingPairsAll_Hubs_PartNKind1_Kind7MixedSkip_AndFirstMemberBoxG()
+        {
+            // N1 (E5) + N2 (R5): MakeRotatedThinCylinder(320) with partN != null (640 side-strip outliers + top grid)
+            // augmented with:
+            //   - hub ct triangle intersecting NormTree top grid (Kind 1 -> partN.NormTree)
+            //   - hub cb triangle intersecting OutTree side strips (Kind 1 -> partN.OutTree)
+            //   - non-exact hubless triangle (higher tid ta) intersecting exact NormTree grid (lower tid tb < ta) -> kills R5 in NormTree
+            //   - existing non-exact cross strips (higher tid ta) intersecting exact OutTree side strips (lower tid tb < ta) -> kills R5 in OutTree
+            DMesh3 cyl = ExactBooleanPairSearchTests.MakeRotatedThinCylinder(320, addCrossStrip: true);
+            int baseExactCutoff = cyl.MaxVertexID - 24;
+            int cb = 640, ct = 641;
+            Vector3d vCb = cyl.GetVertex(cb), vCt = cyl.GetVertex(ct);
+            Vector3d axis = (vCt - vCb).Normalized;
+            Vector3d uDir = cyl.GetVertex(0) - vCb;
+            uDir = (uDir - uDir.Dot(axis) * axis).Normalized;
+            // Kind 1: hub ct -> NormTree grid
+            int hNorm1 = cyl.AppendVertex(vCt + 0.8 * axis + 0.3 * uDir);
+            int hNorm2 = cyl.AppendVertex(vCt + 0.8 * axis - 0.3 * uDir);
+            Assert.True(cyl.AppendTriangle(ct, hNorm1, hNorm2) >= 0);
+            // Kind 1: hub cb -> OutTree side strips
+            int hOut1 = cyl.AppendVertex(vCb + 10.0 * axis + 1.4 * uDir);
+            int hOut2 = cyl.AppendVertex(vCb + 10.0 * axis - 1.4 * uDir);
+            Assert.True(cyl.AppendTriangle(cb, hOut1, hOut2) >= 0);
+            // Kind 7 (N2/R5): non-exact hubless triangle (high tid ta) slicing exact NormTree grid (low tid tb < ta)
+            int gCut0 = cyl.AppendVertex(vCt + 0.2 * axis - 0.3 * uDir);
+            int gCut1 = cyl.AppendVertex(vCt + 0.2 * axis + 0.3 * uDir);
+            int gCut2 = cyl.AppendVertex(vCt + 0.9 * axis);
+            Assert.True(cyl.AppendTriangle(gCut0, gCut1, gCut2) >= 0);
+
+            Func<int, bool> exactF = (v) => v < baseExactCutoff;
+
+            // 1) skip == false: compares against DisableHubJoinOnThisThread and CheckOnThisThread
+            MeshRoundingRepair refNoSkip, gotNoSkip, chkNoSkip;
+            MeshRoundingRepair.DisableHubJoinOnThisThread = true;
+            try {
+                refNoSkip = new MeshRoundingRepair(new DMesh3(cyl)) { MaxPasses = 0, RemoveTinyComponents = false };
+                refNoSkip.Apply();
+            } finally {
+                MeshRoundingRepair.DisableHubJoinOnThisThread = false;
+            }
+            long act0 = OutlierBoxPartition.LastActivations;
+            gotNoSkip = new MeshRoundingRepair(new DMesh3(cyl)) { MaxPasses = 0, RemoveTinyComponents = false };
+            gotNoSkip.Apply();
+            Assert.True(gotNoSkip.LastFullSearchHubs >= 2);
+            Assert.True(OutlierBoxPartition.LastActivations > act0, "N1: partN must activate in MRR (skip=false)");
+            Assert.Equal(refNoSkip.InitialIntersections, gotNoSkip.InitialIntersections);
+
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                chkNoSkip = new MeshRoundingRepair(new DMesh3(cyl)) { MaxPasses = 0, RemoveTinyComponents = false };
+                chkNoSkip.Apply();
+            } finally {
+                MeshRoundingRepair.CheckOnThisThread = false;
+            }
+            Assert.Equal(refNoSkip.InitialIntersections, chkNoSkip.InitialIntersections);
+
+            // 2) skip == true (N1 + N2/R5): exact grid & side strips vs non-exact hub & hubless cutters
+            MeshRoundingRepair refSkip, gotSkip, chkSkip;
+            MeshRoundingRepair.DisableHubJoinOnThisThread = true;
+            try {
+                refSkip = new MeshRoundingRepair(new DMesh3(cyl)) {
+                    MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = exactF
+                };
+                refSkip.Apply();
+            } finally {
+                MeshRoundingRepair.DisableHubJoinOnThisThread = false;
+            }
+            long act1 = OutlierBoxPartition.LastActivations;
+            gotSkip = new MeshRoundingRepair(new DMesh3(cyl)) {
+                MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = exactF
+            };
+            gotSkip.Apply();
+            Assert.True(gotSkip.LastFullSearchHubs >= 2);
+            Assert.True(OutlierBoxPartition.LastActivations > act1, "N2: partN must activate in MRR (skip=true)");
+            Assert.True(refSkip.InitialIntersections >= 30, $"expected rich Kind 1 + Kind 7 intersections, got {refSkip.InitialIntersections}");
+            Assert.Equal(refSkip.InitialIntersections, gotSkip.InitialIntersections);
+            Assert.Equal(refSkip.SkippedExactQueries, gotSkip.SkippedExactQueries);
+
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                chkSkip = new MeshRoundingRepair(new DMesh3(cyl)) {
+                    MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = true, ExactVertexF = exactF
+                };
+                chkSkip.Apply();
+            } finally {
+                MeshRoundingRepair.CheckOnThisThread = false;
+            }
+            Assert.Equal(refSkip.InitialIntersections, chkSkip.InitialIntersections);
+
+            // N4 (E6) for MRR boxG: two hub groups touching ONLY via members[g][0] (both skip=false and skip=true)
+            foreach (bool firstGroupReaches in new[] { true, false }) {
+                DMesh3 touchFirst = ExactBooleanHubStarPairSearchTests.MakeTwoFansTouchingOnlyViaFirstMember(70, firstGroupReaches);
+                foreach (bool withSkip in new[] { false, true }) {
+                    // Mark all vertices of the non-reaching fan exact, and the reaching triangle's outer vertices non-exact
+                    Func<int, bool> tfExact = withSkip ? (Func<int, bool>)((v) => v == 0 || v == 1 || (firstGroupReaches ? v >= 4 : v < 72)) : null;
+                    MeshRoundingRepair refT, gotT, chkT;
+                    MeshRoundingRepair.DisableHubJoinOnThisThread = true;
+                    try {
+                        refT = new MeshRoundingRepair(new DMesh3(touchFirst)) {
+                            MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = withSkip, ExactVertexF = tfExact
+                        };
+                        refT.Apply();
+                    } finally {
+                        MeshRoundingRepair.DisableHubJoinOnThisThread = false;
+                    }
+                    gotT = new MeshRoundingRepair(new DMesh3(touchFirst)) {
+                        MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = withSkip, ExactVertexF = tfExact
+                    };
+                    gotT.Apply();
+                    Assert.Equal(2, gotT.LastFullSearchHubs);
+                    Assert.True(refT.InitialIntersections >= 2, $"N4 MRR (firstGroupReaches={firstGroupReaches}, skip={withSkip}): expected >= 2, got {refT.InitialIntersections}");
+                    Assert.Equal(refT.InitialIntersections, gotT.InitialIntersections);
+                    Assert.Equal(refT.SkippedExactQueries, gotT.SkippedExactQueries);
+
+                    MeshRoundingRepair.CheckOnThisThread = true;
+                    try {
+                        chkT = new MeshRoundingRepair(new DMesh3(touchFirst)) {
+                            MaxPasses = 0, RemoveTinyComponents = false, SharedPositionsTouch = withSkip, ExactVertexF = tfExact
+                        };
+                        chkT.Apply();
+                    } finally {
+                        MeshRoundingRepair.CheckOnThisThread = false;
+                    }
+                    Assert.Equal(refT.InitialIntersections, chkT.InitialIntersections);
+                }
+            }
         }
     }
 }

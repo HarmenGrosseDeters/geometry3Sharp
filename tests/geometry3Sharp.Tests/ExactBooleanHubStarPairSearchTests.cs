@@ -121,6 +121,42 @@ namespace geometry3Sharp.Tests
             return Rotated(m, new Vector3d(1, 2, 3), 31);
         }
 
+        internal static DMesh3 MakeTwoFansTouchingOnlyViaFirstMember(int slices, bool firstGroupReaches)
+        {
+            // Two hub fans centered at (0,0,0) and (30,0,0) with radius 5 (disjoint x in [-5,5] vs [25,35]).
+            // ONLY the very first triangle of the reaching group (members[g][0]) extends across to slice the
+            // opposite fan; dropping members[g][0] from boxG[g] makes boxG[0] and boxG[1] disjoint.
+            var m = new DMesh3();
+            int h0 = m.AppendVertex(new Vector3d(0, 0, 0));
+            int h1 = m.AppendVertex(new Vector3d(30, 0, 0));
+            if (firstGroupReaches) {
+                int r1 = m.AppendVertex(new Vector3d(31, 1, 1));
+                int r2 = m.AppendVertex(new Vector3d(31, -1, -1));
+                Assert.True(m.AppendTriangle(h0, r1, r2) >= 0);
+            }
+            var rim0 = new int[slices];
+            for (int i = 0; i < slices; ++i) {
+                double a = 2.0 * Math.PI * i / slices;
+                rim0[i] = m.AppendVertex(new Vector3d(5 * Math.Cos(a), 5 * Math.Sin(a), 0));
+            }
+            for (int i = 0; i < slices; ++i)
+                Assert.True(m.AppendTriangle(h0, rim0[i], rim0[(i + 1) % slices]) >= 0);
+
+            if (!firstGroupReaches) {
+                int r1 = m.AppendVertex(new Vector3d(-1, 1, 1));
+                int r2 = m.AppendVertex(new Vector3d(-1, -1, -1));
+                Assert.True(m.AppendTriangle(h1, r1, r2) >= 0);
+            }
+            var rim1 = new int[slices];
+            for (int i = 0; i < slices; ++i) {
+                double a = 2.0 * Math.PI * i / slices;
+                rim1[i] = m.AppendVertex(new Vector3d(30 + 5 * Math.Cos(a), 5 * Math.Sin(a), 0));
+            }
+            for (int i = 0; i < slices; ++i)
+                Assert.True(m.AppendTriangle(h1, rim1[i], rim1[(i + 1) % slices]) >= 0);
+            return m;
+        }
+
         static DMesh3 MakeSingleHubFan(int slices)
         {
             var m = new DMesh3();
@@ -421,6 +457,56 @@ namespace geometry3Sharp.Tests
             Assert.True(OutlierBoxPartition.LastOutlierCount > OutlierBoxPartition.EscSplitFrom);
             Assert.Equal(got.CandidatePairList.Count, got.CandidatePairList.Distinct().Count());
             Assert.Equal(refPairs, got.CandidatePairList.OrderBy(x => x).ToList());
+
+            // N1 (E5): Kind 1 with partN != null — add hub triangles intersecting BOTH partN.NormTree (top grid)
+            // and partN.OutTree (rotated side strips), and assert pair-list identity + partN activation.
+            DMesh3 cylKind1 = ExactBooleanPairSearchTests.MakeRotatedThinCylinder(320, addCrossStrip: true);
+            int cb = 640, ct = 641;
+            Vector3d vCb = cylKind1.GetVertex(cb), vCt = cylKind1.GetVertex(ct);
+            Vector3d axis = (vCt - vCb).Normalized;
+            Vector3d uDir = (cylKind1.GetVertex(0) - vCb);
+            uDir = (uDir - uDir.Dot(axis) * axis).Normalized;
+            // Hub ct triangle slicing through the NormTree fine grid patch at ct + 0.5*axis
+            int hNorm1 = cylKind1.AppendVertex(vCt + 0.8 * axis + 0.3 * uDir);
+            int hNorm2 = cylKind1.AppendVertex(vCt + 0.8 * axis - 0.3 * uDir);
+            Assert.True(cylKind1.AppendTriangle(ct, hNorm1, hNorm2) >= 0);
+            // Hub cb triangle slicing through the OutTree side strips at mid-height (R = 1.0)
+            int hOut1 = cylKind1.AppendVertex(vCb + 10.0 * axis + 1.4 * uDir);
+            int hOut2 = cylKind1.AppendVertex(vCb + 10.0 * axis - 1.4 * uDir);
+            Assert.True(cylKind1.AppendTriangle(cb, hOut1, hOut2) >= 0);
+
+            List<long> refKind1;
+            ExactMeshArrangement.DisableHubJoinOnThisThread = true;
+            try {
+                refKind1 = RunArr(new List<DMesh3> { new DMesh3(cylKind1) }).CandidatePairList.OrderBy(x => x).ToList();
+            } finally {
+                ExactMeshArrangement.DisableHubJoinOnThisThread = false;
+            }
+            long actKind1 = OutlierBoxPartition.LastActivations;
+            ExactMeshArrangement gotKind1 = RunArr(new List<DMesh3> { new DMesh3(cylKind1) });
+            Assert.True(gotKind1.SelfJoinHubs >= 2);
+            Assert.True(OutlierBoxPartition.LastActivations > actKind1, "N1: partN must activate on withoutHub");
+            Assert.True(refKind1.Count > refPairs.Count, "N1: hub-to-withoutHub crossings must produce new pairs");
+            Assert.Equal(gotKind1.CandidatePairList.Count, gotKind1.CandidatePairList.Distinct().Count());
+            Assert.Equal(refKind1, gotKind1.CandidatePairList.OrderBy(x => x).ToList());
+
+            // N4 (E6): two hub groups whose union boxes boxG[0] and boxG[1] touch ONLY via the very first member
+            // (members[g][0]) of either group 0 or group 1.
+            foreach (bool firstGroupReaches in new[] { true, false }) {
+                DMesh3 touchFirst = MakeTwoFansTouchingOnlyViaFirstMember(70, firstGroupReaches);
+                List<long> refTouch;
+                ExactMeshArrangement.DisableHubJoinOnThisThread = true;
+                try {
+                    refTouch = RunArr(new List<DMesh3> { new DMesh3(touchFirst) }).CandidatePairList.OrderBy(x => x).ToList();
+                } finally {
+                    ExactMeshArrangement.DisableHubJoinOnThisThread = false;
+                }
+                ExactMeshArrangement gotTouch = RunArr(new List<DMesh3> { new DMesh3(touchFirst) });
+                Assert.Equal(2, gotTouch.SelfJoinHubs);
+                Assert.True(refTouch.Count >= 2, $"N4 (firstGroupReaches={firstGroupReaches}): expected cross-group intersections, got {refTouch.Count}");
+                Assert.Equal(gotTouch.CandidatePairList.Count, gotTouch.CandidatePairList.Distinct().Count());
+                Assert.Equal(refTouch, gotTouch.CandidatePairList.OrderBy(x => x).ToList());
+            }
 
             // Culled mesh path (Intersection of two overlapping fan cylinders triggers CullOutsideOf)
             DMesh3 a = Rotated(MakeFanCylinder(0, 0, 0, 10, 30, 80, addSelfIntersections: false), new Vector3d(1, 2, 3), 25);
