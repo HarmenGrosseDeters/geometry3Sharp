@@ -257,6 +257,20 @@ namespace geometry3Sharp.Tests
             return false;
         }
 
+        internal static double GradientBoundPerSegment(double[] box, int offset, ExactMeshBoolean.BoundaryBound b)
+        {
+            double s = b.Size;
+            for (int q = 0; q < 6; ++q)
+                s = MathUtil.MaxExact(s, 3 * Math.Abs(box[offset + q]));
+            double near = 1e-3 * s, slack = 1e-12 * s;
+            double g = 0;
+            for (int t = 0; t < b.Lengths.Length && double.IsInfinity(g) == false; ++t) {
+                double dt = ExactMeshBoolean.box_distance(box, offset, b.Boxes, 6 * t) - slack;
+                g = (dt >= near && dt <= double.MaxValue) ? g + ExactMeshBoolean.far_term(b.Lengths[t], 1, dt) : double.PositiveInfinity;
+            }
+            return ExactMeshBoolean.sum_bound(g, b);
+        }
+
         [Fact]
         public void ClusterBound_IsAtLeastThePerSegmentBound_ForBoxesInTheCluster()
         {
@@ -294,7 +308,7 @@ namespace geometry3Sharp.Tests
                         // (a box at C's side next to the near segments)
                         box[0] = C[3] - 1e-6 * cs; box[3] = C[3];
                     }
-                    double plain = ExactMeshBoolean.gradient_bound(box, b), withC = ExactMeshBoolean.gradient_bound(box, b, cb);
+                    double plain = GradientBoundPerSegment(box, 0, b), withC = ExactMeshBoolean.gradient_bound(box, b, cb);
                     Assert.True(withC >= plain, $"trial {trial}: {withC} < {plain}");
                     if (double.IsInfinity(plain)) infinite++;
                     if (double.IsInfinity(plain) == false) {

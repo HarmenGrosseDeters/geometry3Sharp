@@ -3179,13 +3179,25 @@ namespace g3
             return b.SumFactor >= 1 && b.SumFactor <= double.MaxValue ? g * b.SumFactor : double.PositiveInfinity;
         }
 
-        // L1: the boundary of an Antipodal mesh for the bound (grid coordinates): segment boxes and lengths, their box,
-        // the total length and the coordinates' size; SumFactor: the factor of the sums over its segments (SumTermsFactor)
+        // L1/L2: the boundary of an Antipodal mesh for the Biot-Savart gradient bound (grid coordinates): segment boxes
+        // and lengths, their union box, the total length and the coordinates' size; SumFactor: the factor of the sums
+        // over its segments (SumTermsFactor). For ns > BoundaryBvhLeafSegments, also a binary BVH over Order[0 .. ns - 1]
+        // (NodeBoxes, NodeLen, NodeDiag, NodeLeft, NodeRight, NodeLo, NodeCount) so gradient_bound refines nodes that are
+        // not well-separated from the query box (e.g. pieces inside a hollow planar boundary ring, #2409).
         internal sealed class BoundaryBound
         {
             public double[] Boxes, Lengths, All;
             public double Total, Size, SumFactor;
+            public int[] Order, NodeLeft, NodeRight, NodeLo, NodeCount;
+            public double[] NodeBoxes, NodeLen, NodeDiag;
         }
+
+        internal const int BoundaryBvhLeafSegments = 4;
+        // (exact power of two 2^-1: zero mantissa rounding, exact 2^e scale-equivariance; accepted nodes have diag <= 2 d_k)
+        internal const double BoundaryBvhAlpha = 0.5;
+        // (after depth 24 spatial splits fall back to exact halving: total depth <= 24 + ceil(log2(2^31 / 4)) = 53 < 64)
+        const int BoundaryBvhMaxSpatialDepth = 24;
+        [ThreadStatic] static int[] gradBvhStack;
 
         /// <summary>
         /// L1 (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 2). For a patch (pieces of one mesh joined across edges
@@ -3349,23 +3361,7 @@ namespace g3
                 box[q + 3] = MathUtil.MaxExact(pa[q], MathUtil.MaxExact(pb[q], pc[q])) + err;
             }
             diam = piece_diameter(pa, pb, pc, err);
-            double s = b.Size;
-            for (int q = 0; q < 6; ++q)
-                s = MathUtil.MaxExact(s, 3 * Math.Abs(box[q]));
-            double near = 1e-3 * s, slack = 1e-12 * s;
-            double d = box_distance(box, 0, b.All, 0) - slack;
-            double g;
-            if (d >= near) {
-                int ns = b.Lengths.Length;
-                g = far_term(b.Total, ns, d);
-            } else {
-                g = 0;
-                for (int t = 0; t < b.Lengths.Length && double.IsInfinity(g) == false; ++t) {
-                    double dt = box_distance(box, 0, b.Boxes, 6 * t) - slack;
-                    g = dt >= near ? g + far_term(b.Lengths[t], 1, dt) : double.PositiveInfinity;
-                }
-            }
-            cost = sum_bound(g, b) * diam;
+            cost = gradient_bound(box, 0, b) * diam;
             cache[p] = cost;
             return cost;
         }
@@ -3419,7 +3415,137 @@ namespace g3
                 b.Size = MathUtil.MaxExact(b.Size, MathUtil.MaxExact(Math.Abs(x.x) + Math.Abs(x.y) + Math.Abs(x.z), Math.Abs(y.x) + Math.Abs(y.y) + Math.Abs(y.z)));
             }
             b.SumFactor = SumTermsFactor(ns);
+            if (ns > BoundaryBvhLeafSegments)
+                build_bb_bvh(b);
             return b;
+        }
+
+        // #2409: binary BVH over b's ns > BoundaryBvhLeafSegments boundary segments for gradient_bound.
+        // Deterministic (in-place 2-pointer midpoint partition along the longest centroid-box axis, ties X < Y < Z,
+        // falling back to exact halving when a side is empty or depth >= BoundaryBvhMaxSpatialDepth) and exact bit-for-bit
+        // scale-equivariant under every power-of-2 similarity (only 0.5 * a +/- 0.5 * b, MinExact/MaxExact, and scaled_norm).
+        static void build_bb_bvh(BoundaryBound b)
+        {
+            int ns = b.Lengths.Length;
+            var order = new int[ns];
+            var midX = new double[ns];
+            var midY = new double[ns];
+            var midZ = new double[ns];
+            for (int t = 0; t < ns; ++t) {
+                order[t] = t;
+                midX[t] = 0.5 * b.Boxes[6 * t] + 0.5 * b.Boxes[6 * t + 3];
+                midY[t] = 0.5 * b.Boxes[6 * t + 1] + 0.5 * b.Boxes[6 * t + 4];
+                midZ[t] = 0.5 * b.Boxes[6 * t + 2] + 0.5 * b.Boxes[6 * t + 5];
+            }
+            int initCap = Math.Max(8, (ns / 2) + 8);
+            var nLeft = new List<int>(initCap);
+            var nRight = new List<int>(initCap);
+            var nLo = new List<int>(initCap);
+            var nCount = new List<int>(initCap);
+            var nBoxes = new List<double>(6 * initCap);
+            var nLen = new List<double>(initCap);
+            var nDiag = new List<double>(initCap);
+            build_bb_node(b, order, midX, midY, midZ, 0, ns, 0, nLeft, nRight, nLo, nCount, nBoxes, nLen, nDiag);
+            b.Order = order;
+            b.NodeLeft = nLeft.ToArray();
+            b.NodeRight = nRight.ToArray();
+            b.NodeLo = nLo.ToArray();
+            b.NodeCount = nCount.ToArray();
+            b.NodeBoxes = nBoxes.ToArray();
+            b.NodeLen = nLen.ToArray();
+            b.NodeDiag = nDiag.ToArray();
+        }
+
+        static int build_bb_node(BoundaryBound b, int[] order, double[] midX, double[] midY, double[] midZ,
+            int lo, int hi, int depth, List<int> nLeft, List<int> nRight, List<int> nLo, List<int> nCount,
+            List<double> nBoxes, List<double> nLen, List<double> nDiag)
+        {
+            int k = nLeft.Count;
+            nLeft.Add(-1);
+            nRight.Add(-1);
+            nLo.Add(lo);
+            nCount.Add(hi - lo);
+            int bo = nBoxes.Count;
+            for (int q = 0; q < 6; ++q)
+                nBoxes.Add(0);
+            nLen.Add(0);
+            nDiag.Add(0);
+
+            if (hi - lo <= BoundaryBvhLeafSegments) {
+                double bx0 = double.PositiveInfinity, by0 = double.PositiveInfinity, bz0 = double.PositiveInfinity;
+                double bx1 = double.NegativeInfinity, by1 = double.NegativeInfinity, bz1 = double.NegativeInfinity;
+                double len = 0;
+                for (int i = lo; i < hi; ++i) {
+                    int t = order[i];
+                    int o = 6 * t;
+                    bx0 = MathUtil.MinExact(bx0, b.Boxes[o]);
+                    by0 = MathUtil.MinExact(by0, b.Boxes[o + 1]);
+                    bz0 = MathUtil.MinExact(bz0, b.Boxes[o + 2]);
+                    bx1 = MathUtil.MaxExact(bx1, b.Boxes[o + 3]);
+                    by1 = MathUtil.MaxExact(by1, b.Boxes[o + 4]);
+                    bz1 = MathUtil.MaxExact(bz1, b.Boxes[o + 5]);
+                    len += b.Lengths[t];
+                }
+                nBoxes[bo] = bx0; nBoxes[bo + 1] = by0; nBoxes[bo + 2] = bz0;
+                nBoxes[bo + 3] = bx1; nBoxes[bo + 4] = by1; nBoxes[bo + 5] = bz1;
+                nLen[k] = len;
+                nDiag[k] = scaled_norm(bx1 - bx0, by1 - by0, bz1 - bz0);
+                return k;
+            }
+
+            int mid;
+            if (depth < BoundaryBvhMaxSpatialDepth) {
+                double cx0 = double.PositiveInfinity, cy0 = double.PositiveInfinity, cz0 = double.PositiveInfinity;
+                double cx1 = double.NegativeInfinity, cy1 = double.NegativeInfinity, cz1 = double.NegativeInfinity;
+                for (int i = lo; i < hi; ++i) {
+                    int t = order[i];
+                    cx0 = MathUtil.MinExact(cx0, midX[t]); cx1 = MathUtil.MaxExact(cx1, midX[t]);
+                    cy0 = MathUtil.MinExact(cy0, midY[t]); cy1 = MathUtil.MaxExact(cy1, midY[t]);
+                    cz0 = MathUtil.MinExact(cz0, midZ[t]); cz1 = MathUtil.MaxExact(cz1, midZ[t]);
+                }
+                double sx = 0.5 * cx1 - 0.5 * cx0;
+                double sy = 0.5 * cy1 - 0.5 * cy0;
+                double sz = 0.5 * cz1 - 0.5 * cz0;
+                int ax = 0;
+                double best = sx;
+                if (sy > best) { ax = 1; best = sy; }
+                if (sz > best) { ax = 2; best = sz; }
+                if (best > 0 && best <= double.MaxValue) {
+                    double[] coords = ax == 0 ? midX : (ax == 1 ? midY : midZ);
+                    double pivot = ax == 0 ? (0.5 * cx0 + 0.5 * cx1) : (ax == 1 ? (0.5 * cy0 + 0.5 * cy1) : (0.5 * cz0 + 0.5 * cz1));
+                    int i = lo, j = hi - 1;
+                    while (i <= j) {
+                        while (i <= j && coords[order[i]] < pivot) ++i;
+                        while (i <= j && !(coords[order[j]] < pivot)) --j;
+                        if (i < j) {
+                            int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+                            ++i; --j;
+                        }
+                    }
+                    mid = (i > lo && i < hi) ? i : (lo + (hi - lo) / 2);
+                } else {
+                    mid = lo + (hi - lo) / 2;
+                }
+            } else {
+                mid = lo + (hi - lo) / 2;
+            }
+
+            int left = build_bb_node(b, order, midX, midY, midZ, lo, mid, depth + 1, nLeft, nRight, nLo, nCount, nBoxes, nLen, nDiag);
+            int right = build_bb_node(b, order, midX, midY, midZ, mid, hi, depth + 1, nLeft, nRight, nLo, nCount, nBoxes, nLen, nDiag);
+            nLeft[k] = left;
+            nRight[k] = right;
+            int loB = 6 * left, roB = 6 * right;
+            double x0 = MathUtil.MinExact(nBoxes[loB], nBoxes[roB]);
+            double y0 = MathUtil.MinExact(nBoxes[loB + 1], nBoxes[roB + 1]);
+            double z0 = MathUtil.MinExact(nBoxes[loB + 2], nBoxes[roB + 2]);
+            double x1 = MathUtil.MaxExact(nBoxes[loB + 3], nBoxes[roB + 3]);
+            double y1 = MathUtil.MaxExact(nBoxes[loB + 4], nBoxes[roB + 4]);
+            double z1 = MathUtil.MaxExact(nBoxes[loB + 5], nBoxes[roB + 5]);
+            nBoxes[bo] = x0; nBoxes[bo + 1] = y0; nBoxes[bo + 2] = z0;
+            nBoxes[bo + 3] = x1; nBoxes[bo + 4] = y1; nBoxes[bo + 5] = z1;
+            nLen[k] = nLen[left] + nLen[right];
+            nDiag[k] = scaled_norm(x1 - x0, y1 - y0, z1 - z0);
+            return k;
         }
 
         // a binary min-heap of (key, piece), ties by piece
@@ -4221,6 +4347,8 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         ClusterBound ensure_cluster_bound(ref ClusterBound cbj, int[] pcs, double[] boxes, double[] edgeDists, bool[] hasBox, int[] loc, BoundaryBound b)
         {
+            if (b.NodeCount != null)
+                return null;
             if (cbj == null && TracedAcrossEdges) {
                 var cbox = new[] { double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity,
                     double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity };
@@ -4387,8 +4515,41 @@ namespace g3
             edgeDists[3 * li + 2] = midpoint_to_centroid_bound(pc, pa, pb, err);
         }
 
-        // G for a box (L1): the Biot-Savart bound of |grad w| on it; +infinity where it comes within 1e-3 of the
-        // coordinates' size of a boundary segment
+        /// <summary>
+        /// G for a box (L1/L2): a conservative upper bound of the Biot-Savart gradient magnitude |grad w| on the box;
+        /// +infinity where the box comes within 1e-3 of the coordinates' size of a boundary segment.
+        ///
+        /// Conservative bound proof for the BoundaryBound BVH path (c == null &amp;&amp; b.NodeCount != null, #2409):
+        /// Let S = {0 .. ns - 1} be the boundary segments with exact lengths |X_t - Y_t| &lt;= L_t = b.Lengths[t] (#1350).
+        /// 1. Partition: the DFS starts at root 0 (covering S) and only pops a node k to either accept k as one term
+        ///    (when d_k &gt;= near and 0.5 * diag_k &lt;= d_k), descend into its two disjoint children, or (at a leaf) sum its
+        ///    individual segments. If any leaf segment has !(d_t &gt;= near) the bound is +infinity (sound). Otherwise, the
+        ///    accepted items form a partition T_1, ..., T_m of S into m &gt;= 1 disjoint non-empty subsets of sizes c_j &gt;= 1
+        ///    with sum_j c_j = ns.
+        /// 2. Box containment and distance monotonicity: NodeBoxes[k] is built bottom-up with MathUtil.MinExact / MaxExact
+        ///    over b.Boxes[t] for t in S_k (exact, zero rounding). Because IEEE-754 subtraction, MaxExact, squaring,
+        ///    addition, Sqrt and scaled_norm are monotone non-decreasing on [0, +inf), box_distance(Q, NodeBoxes[k]) &lt;=
+        ///    box_distance(Q, Boxes[t]) bit-for-bit, so d_k = fl(box_distance(Q, NodeBoxes[k]) - slack) &lt;= d_t for every
+        ///    t in S_k. Thus d_k &gt;= near implies d_t &gt;= near &gt; 0 and d_k &lt;= d_true(x, s_t) for every x in Q and t in S_k.
+        /// 3. Per-subset Biot-Savart bound: for every t in T_j, |grad w_t(x)| &lt;= min(L_t / (4 pi d_j^2), 1 / (2 pi d_j)).
+        ///    Summing over t in T_j and using superadditivity of min gives
+        ///    sum_{t in T_j} |grad w_t(x)| &lt;= min((sum_{t in T_j} L_t) / (4 pi d_j^2), c_j / (2 pi d_j)).
+        /// 4. IEEE-754 summation rounding depth: by induction on the binary tree, a leaf sums c_k &lt;= 4 non-negative
+        ///    Lengths[t] with &lt;= c_k - 1 additions; an interior node adds NodeLen[L] + NodeLen[R] at depth
+        ///    1 + max(c_L - 1, c_R - 1) &lt;= c_L + c_R - 1 = c_k - 1. Because non-negative IEEE-754 addition never underflows
+        ///    (subnormal + subnormal is exact; normal sums lose &lt;= u), sum_{t in T_j} L_t &lt;= NodeLen[k_j] / (1 - u)^(c_j - 1)
+        ///    (if NodeLen overflows to +inf, far_term returns the count bound c_j / (2 pi d_j), still sound).
+        ///    Each far_term loses at most 3 roundings (subnormal quotients add 2 eps &gt;= 1.33 eps + 0.5 eps margin; overflow
+        ///    uses far_term_overflow with Factor(6) + 4 eps), and the final m-term sum g loses at most m - 1 roundings
+        ///    (subnormal partial sums are exact). For every j in {1 .. m}, since c_1 + ... + c_m = ns and c_i &gt;= 1:
+        ///      (c_j - 1) + 3 + (m - 1) = (c_j + m - 1) + 2 &lt;= ns + 2 &lt; ns + 3.
+        ///    Thus every segment's true contribution has total rounding depth at most ns + 2, strictly covered by
+        ///    b.SumFactor = SumTermsFactor(ns) (which proves ns + 3 roundings plus the final product for ns &lt;= 2^26 and
+        ///    returns +infinity above 2^26).
+        /// 5. Stack bound &amp; NaN/Inf safety: spatial splits stop at depth 24 and halve thereafter, so max tree depth is
+        ///    &lt;= 24 + ceil(log2(ns / 4)) &lt;= 53 and DFS stack height &lt;= 54 &lt; 64. If diag or dk is NaN or +inf (diag &gt; MaxValue),
+        ///    the acceptance check fails and descends to leaves where !(dt &gt;= near) returns +infinity.
+        /// </summary>
         [MethodImpl(JitHints.Optimize)]
         internal static double gradient_bound(double[] box, BoundaryBound b, ClusterBound c = null)
         {
@@ -4402,8 +4563,43 @@ namespace g3
             for (int q = 0; q < 6; ++q)
                 s = MathUtil.MaxExact(s, 3 * Math.Abs(box[offset + q]));
             double near = 1e-3 * s, slack = 1e-12 * s;
-            double d = box_distance(box, offset, b.All, 0) - slack;
             double g;
+            if (c == null && b.NodeCount != null) {
+                int[] stk = gradBvhStack ?? (gradBvhStack = new int[64]);
+                int sp = 0;
+                stk[sp++] = 0;
+                g = 0;
+                double[] nBoxes = b.NodeBoxes, nLen = b.NodeLen, nDiag = b.NodeDiag;
+                int[] nLeft = b.NodeLeft, nRight = b.NodeRight, nLo = b.NodeLo, nCount = b.NodeCount, order = b.Order;
+                double[] segBoxes = b.Boxes, segLengths = b.Lengths;
+                while (sp > 0) {
+                    int k = stk[--sp];
+                    double dk = box_distance(box, offset, nBoxes, 6 * k) - slack;
+                    double diag = nDiag[k];
+                    if (dk >= near && dk <= double.MaxValue && diag <= double.MaxValue && BoundaryBvhAlpha * diag <= dk) {
+                        g += far_term(nLen[k], nCount[k], dk);
+                    } else if (nLeft[k] >= 0) {
+                        stk[sp++] = nRight[k];
+                        stk[sp++] = nLeft[k];
+                    } else {
+                        int start = nLo[k], end = start + nCount[k];
+                        for (int ii = start; ii < end; ++ii) {
+                            int t = order[ii];
+                            double dt = box_distance(box, offset, segBoxes, 6 * t) - slack;
+                            if (!(dt >= near && dt <= double.MaxValue)) {
+                                g = double.PositiveInfinity;
+                                sp = 0;
+                                break;
+                            }
+                            g += far_term(segLengths[t], 1, dt);
+                        }
+                    }
+                    if (double.IsInfinity(g))
+                        break;
+                }
+                return sum_bound(g, b);
+            }
+            double d = box_distance(box, offset, b.All, 0) - slack;
             if (d >= near) {
                 int ns = b.Lengths.Length;
                 g = far_term(b.Total, ns, d);

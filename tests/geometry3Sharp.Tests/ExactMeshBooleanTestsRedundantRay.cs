@@ -209,12 +209,12 @@ namespace geometry3Sharp.Tests
             Assert.True(plain.Compute(), plain.Error);
             Assert.Equal("", Invariance.Difference(plain.Result, r.Result));
 
-            // Pin the exact L2 partition matching master's direct_reference BFS (serial == parallel too).
-            // (On master direct = 32, traced = 93, carried = 7: deleting `far[loc[q]] = -1` shifts 3 downstream
-            // pieces from direct to traced (29 / 96); deleting `direct++` drops direct to 29.)
+            // Re-pinned for #2409 open-classification lever 1 (BoundaryBound BVH): tighter gradient bounds shift 19 pieces
+            // from traced to carried (before: direct = 32, traced = 93, carried = 7; direct = 32, sum = 100, unresolved = 10,
+            // and the result mesh are unchanged).
             Assert.Equal(32L, r.Counts["l2_direct"]);
-            Assert.Equal(93L, r.Counts["l2_traced"]);
-            Assert.Equal(7L, r.Counts["l2_carried"]);
+            Assert.Equal(74L, r.Counts["l2_traced"]);
+            Assert.Equal(26L, r.Counts["l2_carried"]);
             Assert.Equal(10L, r.Counts["antipodal_unresolved"]);
             bool savedSerial = gParallel.SerialOnThisThread;
             int savedOrder = gParallel.SerialOrderOnThisThread;

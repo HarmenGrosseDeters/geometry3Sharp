@@ -188,7 +188,7 @@ namespace geometry3Sharp.Tests
             return box;
         }
 
-        /// <summary> gradient_bound as documented: the far term of the total length at the box distance, else the sum of the segments' terms </summary>
+        /// <summary> gradient_bound as documented: the BVH walk when c == null and the boundary has a BVH, else the far term of the total length at the box distance or the sum of the segments' terms </summary>
         internal static double RefGradient(double[] box, ExactMeshBoolean.BoundaryBound b, ExactMeshBoolean.ClusterBound c = null)
         {
             double s = b.Size;
@@ -203,8 +203,33 @@ namespace geometry3Sharp.Tests
                 }
                 return Math.Sqrt(sum);
             };
-            double d = dist(b.All, 0) - slack;
             double g;
+            if (c == null && b.NodeCount != null) {
+                var stk = new Stack<int>();
+                stk.Push(0);
+                g = 0;
+                while (stk.Count > 0) {
+                    int k = stk.Pop();
+                    double dk = dist(b.NodeBoxes, 6 * k) - slack;
+                    double diag = b.NodeDiag[k];
+                    if (dk >= near && dk <= double.MaxValue && diag <= double.MaxValue && ExactMeshBoolean.BoundaryBvhAlpha * diag <= dk) {
+                        g += ExactMeshBoolean.far_term(b.NodeLen[k], b.NodeCount[k], dk);
+                    } else if (b.NodeLeft[k] >= 0) {
+                        stk.Push(b.NodeRight[k]);
+                        stk.Push(b.NodeLeft[k]);
+                    } else {
+                        for (int ii = b.NodeLo[k]; ii < b.NodeLo[k] + b.NodeCount[k]; ++ii) {
+                            int t = b.Order[ii];
+                            double dt = dist(b.Boxes, 6 * t) - slack;
+                            if (!(dt >= near && dt <= double.MaxValue)) { g = double.PositiveInfinity; stk.Clear(); break; }
+                            g += ExactMeshBoolean.far_term(b.Lengths[t], 1, dt);
+                        }
+                    }
+                    if (double.IsInfinity(g)) break;
+                }
+                return ExactMeshBoolean.sum_bound(g, b);
+            }
+            double d = dist(b.All, 0) - slack;
             if (d >= near)
                 g = ExactMeshBoolean.far_term(b.Total, b.Lengths.Length, d);
             else {
@@ -350,7 +375,7 @@ namespace geometry3Sharp.Tests
                 }
                 Assert.Equal(farSum, cb.Far);
                 Assert.Equal(nearList, cb.Near.ToList());
-                Assert.Equal(expected, ExactMeshBoolean.gradient_bound(box, b, cb));
+                Assert.Equal(RefGradient(box, b, cb), ExactMeshBoolean.gradient_bound(box, b, cb));
                 if (double.IsInfinity(expected)) ++inf;
                 else if (ExactMeshBoolean.box_distance(box, 0, b.All, 0) - slack >= near) ++far;
                 else ++mid;
@@ -690,7 +715,7 @@ namespace geometry3Sharp.Tests
                 double expected = RefGradient(box, b);
                 Assert.Equal(expected, ExactMeshBoolean.gradient_bound(box, b));
                 var cb = ExactMeshBoolean.cluster_bound(box, b);
-                Assert.Equal(expected, ExactMeshBoolean.gradient_bound(box, b, cb));
+                Assert.Equal(RefGradient(box, b, cb), ExactMeshBoolean.gradient_bound(box, b, cb));
                 // a cluster around a larger box: the near list is evaluated at this box
                 var bigBox = new[] { box[0] - 3e3, box[1] - 3e3, box[2] - 3e3, box[3] + 3e3, box[4] + 3e3, box[5] + 3e3 };
                 var cb2 = ExactMeshBoolean.cluster_bound(bigBox, b);
