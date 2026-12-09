@@ -177,6 +177,34 @@ namespace gs
         internal bool NonPositivePolyhedronFallback;
         /// <summary> (tests) called right after the Outward workMesh pre-check Compute() (eg to inject InsideOutUndecided &gt; 0). </summary>
         internal Action<ExactMeshBoolean> OutwardPreCheckHook;
+
+        /// <summary> (tests/tools) primitive kind tag for each input triangle entering the exact arrangement. </summary>
+        internal enum OffsetPrimitiveKind : byte
+        {
+            WorkMesh = 0,
+            Prism = 1,
+            Wedge = 2,
+            CornerOuter = 3,
+            CornerOverlapSlab = 4
+        }
+
+        /// <summary> (tests/tools) read-only diagnostic snapshot of primitive kinds and exact arrangement right after booleanOp.Compute(). </summary>
+        internal sealed class ArrangementProvenanceSnapshot
+        {
+            public ExactMeshBoolean Boolean;
+            public byte[] Mesh0Kinds;
+            public byte[] Mesh1Kinds;
+            public bool UsedSingleMeshOutward;
+            public int PrismPolyCount;
+            public int WedgePolyCount;
+            public int CornerPolyCount;
+            public int CombinedPreCancelTris;
+            public int CancelledPairs;
+            public List<int> CornerTriCounts;
+        }
+
+        /// <summary> (tests/tools) optional read-only provenance observer invoked after the main exact boolean Compute(); null by default (zero overhead / no behaviour change). </summary>
+        internal Action<ArrangementProvenanceSnapshot> ArrangementProvenanceHook;
         /// <summary> (tests) false: the convex fast path of <see cref="OffsetModes.Inward"/> (#1806) is not taken, the general path computes every input. </summary>
         internal bool ConvexInsetEnabled = true;
         /// <summary> (tests) the most face-by-vertex tests (faces times vertices) the convexity test of the fast path makes; a larger input takes the general path. </summary>
@@ -697,6 +725,10 @@ namespace gs
             var combined = new DMesh3();
             int polyCount = 0;
             bool nonPositivePolyhedron = false;
+            bool trackProv = ArrangementProvenanceHook != null;
+            List<byte> combinedKinds = trackProv ? new List<byte>(nt * 12) : null;
+            List<int> cornerTriCounts = trackProv ? new List<int>(nv) : null;
+            int prismPolyCount = 0, wedgePolyCount = 0, cornerPolyCount = 0;
 
             // 1. Per-triangle offset prisms with canonical per-edge diagonals so shared walls cancel exactly.
             for (int t = 0; t < nt; ++t) {
@@ -719,6 +751,10 @@ namespace gs
                     }
                     polyCount++;
                 }
+            }
+            if (trackProv) {
+                prismPolyCount = polyCount;
+                fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.Prism);
             }
 
             var vertPosConvexEdges = doPos ? new List<ConvexEdgeInfo>[nv] : null;
@@ -809,6 +845,10 @@ namespace gs
                     }
                 }
             }
+            if (trackProv) {
+                wedgePolyCount = polyCount - prismPolyCount;
+                fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.Wedge);
+            }
 
             thinRimCornerLost = false;
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra via exact indexed half-space clipping.
@@ -826,20 +866,28 @@ namespace gs
 
                     var umbSet = new HashSet<int>(umb);
                     if (doPos && collect_umbrella_convex_edges(vertPosConvexEdges[v], umbSet, out var posExtraPlanes) >= 2) {
+                        int preTri = combined.MaxTriangleID;
                         if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, +1.0,
-                            posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron))
+                            posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds)) {
                             polyCount++;
-                        else if (thin_rim_corner_lost(vertPosConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
+                            if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                        } else if (thin_rim_corner_lost(vertPosConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
                             thinRimCornerLost = true;
                     }
                     if (doNeg && collect_umbrella_convex_edges(vertNegConvexEdges[v], umbSet, out var negExtraPlanes) >= 2) {
+                        int preTri = combined.MaxTriangleID;
                         if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, -1.0,
-                            negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron))
+                            negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds)) {
                             polyCount++;
-                        else if (thin_rim_corner_lost(vertNegConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
+                            if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                        } else if (thin_rim_corner_lost(vertNegConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
                             thinRimCornerLost = true;
                     }
                 }
+            }
+            if (trackProv) {
+                cornerPolyCount = polyCount - prismPolyCount - wedgePolyCount;
+                fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
             }
 
             PolyhedraCount = polyCount;
@@ -878,10 +926,15 @@ namespace gs
             bool usedSingleMeshOutward = false;
             int cancelledPairs = 0;
             ExactMeshBoolean booleanOp = null;
+            byte[] provMesh0Kinds = null;
+            byte[] provMesh1Kinds = null;
+            byte[] workMeshKinds = trackProv ? new byte[workMesh.MaxTriangleID] : null;
+            byte[] combinedKindsArr = trackProv ? combinedKinds.ToArray() : null;
             if (Mode == OffsetModes.Outward) {
                 if (nonPositivePolyhedron) {
                     NonPositivePolyhedronFallback = true;
                     OutwardPreCheckFellBack = true;
+                    if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = combinedKindsArr; }
                     booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
                         SafeRounding = SafeRounding,
                         StrictRounding = SafeRounding,
@@ -935,7 +988,11 @@ namespace gs
                             out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges);
                     }
                     if (preOk) {
-                        DMesh3 cancelled = CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs);
+                        List<byte> outKinds = trackProv ? new List<byte>() : null;
+                        DMesh3 cancelled = trackProv
+                            ? CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs, workMeshKinds, combinedKindsArr, outKinds)
+                            : CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs);
+                        if (trackProv) provMesh0Kinds = outKinds.ToArray();
                         usedSingleMeshOutward = true;
                         booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                             SafeRounding = SafeRounding,
@@ -951,6 +1008,7 @@ namespace gs
                         };
                     } else {
                         OutwardPreCheckFellBack = true;
+                        if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = combinedKindsArr; }
                         booleanOp = new ExactMeshBoolean(workMesh, combined, ExactMeshBoolean.Operations.Union) {
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
@@ -966,7 +1024,11 @@ namespace gs
                     }
                 }
             } else if (Mode == OffsetModes.Inward) {
-                DMesh3 cancelled = CancelExactOppositeTriangles(null, combined, out cancelledPairs);
+                List<byte> outKinds = trackProv ? new List<byte>() : null;
+                DMesh3 cancelled = trackProv
+                    ? CancelExactOppositeTriangles(null, combined, out cancelledPairs, null, combinedKindsArr, outKinds)
+                    : CancelExactOppositeTriangles(null, combined, out cancelledPairs);
+                if (trackProv) { provMesh0Kinds = workMeshKinds; provMesh1Kinds = outKinds.ToArray(); }
                 booleanOp = new ExactMeshBoolean(workMesh, cancelled, ExactMeshBoolean.Operations.Difference) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
@@ -980,7 +1042,11 @@ namespace gs
                     Cancellation = Cancellation
                 };
             } else {
-                DMesh3 cancelled = CancelExactOppositeTriangles(null, combined, out cancelledPairs);
+                List<byte> outKinds = trackProv ? new List<byte>() : null;
+                DMesh3 cancelled = trackProv
+                    ? CancelExactOppositeTriangles(null, combined, out cancelledPairs, null, combinedKindsArr, outKinds)
+                    : CancelExactOppositeTriangles(null, combined, out cancelledPairs);
+                if (trackProv) provMesh0Kinds = outKinds.ToArray();
                 booleanOp = new ExactMeshBoolean(cancelled, new DMesh3(), ExactMeshBoolean.Operations.Union) {
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
@@ -996,6 +1062,20 @@ namespace gs
 
             CancelledTrianglePairs = cancelledPairs;
             bool booleanOk = booleanOp.Compute();
+            if (trackProv) {
+                ArrangementProvenanceHook(new ArrangementProvenanceSnapshot {
+                    Boolean = booleanOp,
+                    Mesh0Kinds = provMesh0Kinds,
+                    Mesh1Kinds = provMesh1Kinds,
+                    UsedSingleMeshOutward = usedSingleMeshOutward,
+                    PrismPolyCount = prismPolyCount,
+                    WedgePolyCount = wedgePolyCount,
+                    CornerPolyCount = cornerPolyCount,
+                    CombinedPreCancelTris = combined.TriangleCount,
+                    CancelledPairs = cancelledPairs,
+                    CornerTriCounts = cornerTriCounts
+                });
+            }
             UsedCellGraph = booleanOp.UsedCellGraph;
             BooleanPatches = booleanOp.Patches;
             BooleanPieces = booleanOp.Counts.TryGetValue("pieces", out long bp) ? bp : 0;
@@ -1161,15 +1241,28 @@ namespace gs
         // Same-orientation duplicates are never cancelled (their multiplicities add). Surviving triangles are emitted
         // unwelded in deterministic original order so non-manifold edges keep balanced half-edge counts under
         // ExactMeshBoolean (AllowOpenMeshes = false).
+        static void fill_kinds_to(List<byte> kinds, int targetCount, byte kind)
+        {
+            while (kinds.Count < targetCount)
+                kinds.Add(kind);
+        }
+
         internal static DMesh3 CancelExactOppositeTriangles(DMesh3 meshA, DMesh3 meshB, out int cancelledPairs)
+        {
+            return CancelExactOppositeTriangles(meshA, meshB, out cancelledPairs, null, null, null);
+        }
+
+        internal static DMesh3 CancelExactOppositeTriangles(DMesh3 meshA, DMesh3 meshB, out int cancelledPairs,
+            byte[] srcKindsA, byte[] srcKindsB, List<byte> outKinds)
         {
             int estTris = (meshA != null ? meshA.TriangleCount : 0) + (meshB != null ? meshB.TriangleCount : 0);
             var posMap = new Dictionary<ExactPosKey, int>(estTris);
             int nextPosId = 0;
             var entries = new List<(OrientedTriKey key, int sign, Vector3d va, Vector3d vb, Vector3d vc)>(estTris);
+            List<byte> entryKinds = outKinds != null ? new List<byte>(estTris) : null;
             var balance = new Dictionary<OrientedTriKey, int>(estTris);
 
-            void Collect(DMesh3 m)
+            void Collect(DMesh3 m, byte[] srcKinds)
             {
                 if (m == null) return;
                 foreach (int tid in m.TriangleIndices()) {
@@ -1195,13 +1288,15 @@ namespace gs
                     else { key = new OrientedTriKey(x, z, y); sign = -1; }
 
                     entries.Add((key, sign, va, vb, vc));
+                    if (entryKinds != null)
+                        entryKinds.Add(srcKinds != null && tid < srcKinds.Length ? srcKinds[tid] : (byte)0);
                     balance.TryGetValue(key, out int cur);
                     balance[key] = cur + sign;
                 }
             }
 
-            Collect(meshA);
-            Collect(meshB);
+            Collect(meshA, srcKindsA);
+            Collect(meshB, srcKindsB);
 
             var outMesh = new DMesh3();
             int kept = 0;
@@ -1214,6 +1309,8 @@ namespace gs
                     int ib = outMesh.AppendVertex(e.vb);
                     int ic = outMesh.AppendVertex(e.vc);
                     outMesh.AppendTriangle(ia, ib, ic);
+                    if (outKinds != null)
+                        outKinds.Add(entryKinds[i]);
                     balance[e.key] = bal - e.sign;
                     kept++;
                 }
@@ -2896,7 +2993,7 @@ namespace gs
         static bool emit_vertex_corner_clipped(DMesh3 dst, int v, List<int> umbrella, HashSet<int> umbSet,
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
-            double d, double miterLimit, ref bool nonPositivePolyhedron)
+            double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds = null)
         {
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
             var normals = new List<Vector3d>(umbrella.Count);
@@ -3024,21 +3121,23 @@ namespace gs
             double clipEps = Math.Max(1e-11, 1e-13 * B);
             double boundLimit = 0.5 * B;
 
-            var poly = ConvexPolyhedron.CreateBox(B);
+            const byte outerKind = (byte)OffsetPrimitiveKind.CornerOuter;
+            const byte slabKind = (byte)OffsetPrimitiveKind.CornerOverlapSlab;
+            var poly = ConvexPolyhedron.CreateBox(B, trackKinds: outTriKinds != null, initialKind: outerKind);
             for (int i = 0; i < planes.Count; ++i) {
-                if (!poly.Clip(planes[i].n, planes[i].rhs, clipEps))
+                if (!poly.Clip(planes[i].n, planes[i].rhs, clipEps, outerKind))
                     return false;
             }
             if (hasBackStop) {
                 double backStopRhs = 0.01;
                 for (int i = 0; i < edgePlanes.Count; ++i)
                     backStopRhs = Math.Min(backStopRhs, 0.25 * edgePlanes[i].maxLenNorm);
-                if (!poly.Clip(-nAvg, backStopRhs, clipEps))
+                if (!poly.Clip(-nAvg, backStopRhs, clipEps, slabKind))
                     return false;
             }
             if (rimPlanes != null) {
                 for (int i = 0; i < rimPlanes.Count; ++i) {
-                    if (!poly.Clip(rimPlanes[i], 0.0, clipEps))
+                    if (!poly.Clip(rimPlanes[i], 0.0, clipEps, outerKind))
                         return false;
                 }
             }
@@ -3064,7 +3163,7 @@ namespace gs
                     }
                 }
                 if (exceedsAlongAxis) {
-                    if (!poly.Clip(nAvg, miterLimit, clipEps))
+                    if (!poly.Clip(nAvg, miterLimit, clipEps, outerKind))
                         return false;
                     add_unique_plane_norm(planes, nAvg, miterLimit);
                     appliedBevelCap = true;
@@ -3085,7 +3184,7 @@ namespace gs
                     }
                     if (clipDirs.Count > 0) {
                         for (int i = 0; i < clipDirs.Count; ++i) {
-                            if (!poly.Clip(clipDirs[i], miterLimit, clipEps))
+                            if (!poly.Clip(clipDirs[i], miterLimit, clipEps, outerKind))
                                 return false;
                             add_unique_plane_norm(planes, clipDirs[i], miterLimit);
                         }
@@ -3113,7 +3212,7 @@ namespace gs
 
             // 4. Clip by incident edge half-spaces.
             for (int i = 0; i < edgePlanes.Count; ++i) {
-                if (!poly.Clip(edgePlanes[i].dir, edgePlanes[i].rhs, clipEps))
+                if (!poly.Clip(edgePlanes[i].dir, edgePlanes[i].rhs, clipEps, slabKind))
                     return false;
             }
 
@@ -3139,12 +3238,12 @@ namespace gs
                         add_unique_dir(clipDirs, p / plen);
                 }
                 for (int i = 0; i < clipDirs.Count; ++i) {
-                    if (!poly.Clip(clipDirs[i], miterLimit, clipEps))
+                    if (!poly.Clip(clipDirs[i], miterLimit, clipEps, outerKind))
                         return false;
                 }
             }
 
-            return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron);
+            return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron, outTriKinds: outTriKinds);
         }
 
         static void add_unique_dir(List<Vector3d> dirs, Vector3d u)
@@ -3240,16 +3339,18 @@ namespace gs
         {
             public readonly List<Vector3d> Verts;
             public List<List<int>> Faces;
+            public List<byte> FaceKinds;
             /// <summary> after a Clip that returned false: every vertex was outside the plane (the polyhedron is empty), not a numerical failure of the cap loops </summary>
             public bool LastClipAllOutside;
 
-            ConvexPolyhedron(List<Vector3d> verts, List<List<int>> faces)
+            ConvexPolyhedron(List<Vector3d> verts, List<List<int>> faces, List<byte> faceKinds = null)
             {
                 Verts = verts;
                 Faces = faces;
+                FaceKinds = faceKinds;
             }
 
-            public static ConvexPolyhedron CreateBox(double b)
+            public static ConvexPolyhedron CreateBox(double b, bool trackKinds = false, byte initialKind = 0)
             {
                 var v = new List<Vector3d>(16) {
                     new Vector3d(-b, -b, -b), // 0
@@ -3269,12 +3370,14 @@ namespace gs
                     new List<int> { 0, 4, 7, 3 }, // -x
                     new List<int> { 1, 2, 6, 5 }  // +x
                 };
-                return new ConvexPolyhedron(v, f);
+                List<byte> kinds = trackKinds ? new List<byte>(12) { initialKind, initialKind, initialKind, initialKind, initialKind, initialKind } : null;
+                return new ConvexPolyhedron(v, f, kinds);
             }
 
             /// <summary>
-            /// Builds an indexed closed convex prism directly in work coordinates along (pa -> pb), orienting
-            /// side-quad starting vertices so fan triangulation from face[0] matches append_canonical_quad.
+            /// Builds an indexed closed convex prism directly in work coordinates along (pa -> pb), starting end caps
+            /// at vertex 0 / k (matching unclipped emit_edge_wedge) and orienting side-quad starting vertices so fan
+            /// triangulation from face[0] matches append_canonical_quad.
             /// </summary>
             public static ConvexPolyhedron CreateExtrudedPrism(Vector3d pa, Vector3d pb, List<Vector3d> profile,
                 int idA, int idB, bool isNegSide)
@@ -3285,9 +3388,12 @@ namespace gs
                 for (int i = 0; i < k; ++i) v.Add(pb + profile[i]);
 
                 var f = new List<List<int>>(k + 2);
-                // Start cap at pa (clockwise around +edgeDir => outward -edgeDir)
+                // Start cap at pa (clockwise around +edgeDir => outward -edgeDir), starting at vertex 0 so
+                // EmitScaled's fan from face[0] uses the exact same (0, i+1, i) diagonals as unclipped
+                // emit_edge_wedge and capB (#2363 Cause 1: avoids crossing diagonals on ~0.5-ulp non-coplanar caps).
                 var capA = new List<int>(k);
-                for (int i = k - 1; i >= 0; --i) capA.Add(i);
+                capA.Add(0);
+                for (int i = k - 1; i >= 1; --i) capA.Add(i);
                 f.Add(capA);
                 // End cap at pb (CCW around +edgeDir => outward +edgeDir)
                 var capB = new List<int>(k);
@@ -3316,12 +3422,12 @@ namespace gs
                 return new ConvexPolyhedron(v, f);
             }
 
-            public bool Clip(Vector3d n, double rhs, double eps)
+            public bool Clip(Vector3d n, double rhs, double eps, byte capKind = 0)
             {
-                return Clip(n, Vector3d.Zero, rhs, eps);
+                return Clip(n, Vector3d.Zero, rhs, eps, capKind);
             }
 
-            public bool Clip(Vector3d n, Vector3d planeOrigin, double planeOffset, double eps)
+            public bool Clip(Vector3d n, Vector3d planeOrigin, double planeOffset, double eps, byte capKind = 0)
             {
                 int nv = Verts.Count;
                 var dist = new double[nv];
@@ -3350,12 +3456,14 @@ namespace gs
                     return true;
                 if (!anyInside) {
                     Faces.Clear();
+                    if (FaceKinds != null) FaceKinds.Clear();
                     LastClipAllOutside = true;
                     return false;
                 }
 
                 var edgeSplit = new Dictionary<long, int>(PairKeys.Comparer);
                 var nextFaces = new List<List<int>>(Faces.Count + 1);
+                List<byte> nextFaceKinds = FaceKinds != null ? new List<byte>(Faces.Count + 1) : null;
                 var planeEdges = new HashSet<long>(PairKeys.Comparer);
                 var planeEdgeList = new List<(int a, int b)>();
 
@@ -3393,6 +3501,7 @@ namespace gs
                         continue;
 
                     nextFaces.Add(clipped);
+                    if (nextFaceKinds != null) nextFaceKinds.Add(FaceKinds[fi]);
                     for (int i = 0; i < clipped.Count; ++i) {
                         int a = clipped[i];
                         int b = clipped[(i + 1) % clipped.Count];
@@ -3414,6 +3523,7 @@ namespace gs
                     if (!planeEdges.Contains(dir_edge_key(b, a))) {
                         if (capNext.ContainsKey(b)) {
                             Faces.Clear();
+                            if (FaceKinds != null) FaceKinds.Clear();
                             return false;
                         }
                         capNext[b] = a;
@@ -3423,6 +3533,7 @@ namespace gs
 
                 if (capStarts.Count < 3) {
                     Faces.Clear();
+                    if (FaceKinds != null) FaceKinds.Clear();
                     return false;
                 }
 
@@ -3443,16 +3554,20 @@ namespace gs
                     }
                     if (cur != start || loop.Count < 3) {
                         Faces.Clear();
+                        if (FaceKinds != null) FaceKinds.Clear();
                         return false;
                     }
                     nextFaces.Add(loop);
+                    if (nextFaceKinds != null) nextFaceKinds.Add(capKind);
                 }
                 if (usedCap.Count != capStarts.Count) {
                     Faces.Clear();
+                    if (FaceKinds != null) FaceKinds.Clear();
                     return false;
                 }
 
                 Faces = nextFaces;
+                if (FaceKinds != null) FaceKinds = nextFaceKinds;
                 return Faces.Count >= 4;
             }
 
@@ -3502,7 +3617,7 @@ namespace gs
                 return EmitScaled(dst, origin, scale, ref ignored, minVol6);
             }
 
-            public bool EmitScaled(DMesh3 dst, Vector3d origin, double scale, ref bool nonPositivePolyhedron, double minVol6 = 1e-12)
+            public bool EmitScaled(DMesh3 dst, Vector3d origin, double scale, ref bool nonPositivePolyhedron, double minVol6 = 1e-12, List<byte> outTriKinds = null)
             {
                 if (Faces.Count < 4)
                     return false;
@@ -3538,6 +3653,7 @@ namespace gs
                 for (int i = 0; i < vmap.Length; ++i) vmap[i] = -1;
                 for (int fi = 0; fi < Faces.Count; ++fi) {
                     var face = Faces[fi];
+                    byte fk = FaceKinds != null && fi < FaceKinds.Count ? FaceKinds[fi] : (byte)OffsetPrimitiveKind.CornerOuter;
                     int v0 = get_dst_vert(dst, vmap, face[0], origin, scale);
                     for (int i = 1; i < face.Count - 1; ++i) {
                         int v1 = get_dst_vert(dst, vmap, face[i], origin, scale);
@@ -3547,6 +3663,8 @@ namespace gs
                         // to fresh vertices (ExactMeshBoolean welds by exact position, #2355).
                         if (dst.AppendTriangle(v0, v1, v2) < 0)
                             append_raw_triangle(dst, dst.GetVertex(v0), dst.GetVertex(v1), dst.GetVertex(v2));
+                        if (outTriKinds != null)
+                            outTriKinds.Add(fk);
                     }
                 }
                 Vector3d vSum = Vector3d.Zero;
