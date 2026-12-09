@@ -63,6 +63,12 @@ namespace gs
         internal bool NestingCheck = true;
 
         /// <summary>
+        /// (internal callers that do not read HiddenGapEdges / HiddenWallEdges / GapEdgesPerLevel, eg MeshRobustRepair)
+        /// true: skip the final-level hidden gap/wall edge check once MaxRefineLevels has been reached; output mesh is bit-identical
+        /// </summary>
+        internal bool SkipFinalGapCheck = false;
+
+        /// <summary>
         /// the number of closed components of the input that the oriented copy reverses although they are outward by their own volume (#1609, see
         /// MinVolumeIoU and MeshRobustRepair.ComponentsFlippedByNesting) in the last Compute(): 0 for an input without a shell inside another, and for a real cavity
         /// </summary>
@@ -288,7 +294,8 @@ namespace gs
                 StopIfSelfIntersecting = StopIfSelfIntersecting, CancelF = Cancelled, KeepRawContour = KeepRawContour,
                 ComputeTopologyCertificate = ComputeTopologyCertificate, CertificateParallel = CertificateParallel,
                 CertificateMinChunk = CertificateMinChunk, CertificateBlocks = CertificateBlocks,
-                CertificateGrowRounds = CertificateGrowRounds, MinVolumeIoU = MinVolumeIoU, NestingCheck = NestingCheck
+                CertificateGrowRounds = CertificateGrowRounds, MinVolumeIoU = MinVolumeIoU, NestingCheck = NestingCheck,
+                SkipFinalGapCheck = SkipFinalGapCheck
             };
             bool ok = inner.compute_unit();
             ComponentsFlippedByNesting = inner.ComponentsFlippedByNesting;
@@ -399,6 +406,7 @@ namespace gs
             if (Adaptive && Method == Methods.DualContouring) {
                 WindingContouring wc = new WindingContouring(new DMesh3[] { Mesh }, null, FastWindingBeta, UseExactWinding) {
                     Iso = WindingIso, MaxEdgeHits = MaxEdgeHits, CancelF = Cancelled, LocalRefinement = LocalRefinement,
+                    SkipFinalGapCheck = SkipFinalGapCheck,
                     ComputeTopologyCertificate = ComputeTopologyCertificate, CertificateParallel = CertificateParallel,
                     CertificateMinChunk = CertificateMinChunk, CertificateBlocks = CertificateBlocks, CertificateGrowRounds = CertificateGrowRounds
                 };
@@ -443,7 +451,7 @@ namespace gs
                     return true;
                 }
             }
-            DMesh3 processed = WindingContouring.PostProcess(contour, CleanupResult, ReduceTolerance, cellSize, Cancelled, end_phase);
+            DMesh3 processed = WindingContouring.PostProcess(contour, CleanupResult, ReduceTolerance, cellSize, Cancelled, end_phase, knownFree);
             // a cancel first seen during the post-processing skipped (part of) it: the mesh is not the result, and the reason is not
             // an empty result. Result is set after this last poll, so a CancelF that throws there leaves no result either
             if (Cancelled())

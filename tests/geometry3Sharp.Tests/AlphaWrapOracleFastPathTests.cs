@@ -850,6 +850,197 @@ namespace geometry3Sharp.Tests
             Assert.True(exactFrameCount >= 3, $"expected Identity + Pow2Small + Pow2Large exact frames, got {exactFrameCount}");
         }
 
+        // (#2496) Fast-entry band-bloat guard: bit-identical with guard ON, guard OFF, and #1730 exact path across
+        // every frame of Similarity.All() (2^k frames bit-for-bit against Identity, including UTM and rotated/1e-3/UTM),
+        // plus reuse and parallel determinism on the UTM frame.
+        [Fact]
+        public void FastEntryBandGuard_BitIdenticalOverSimilarityAll_IncludingUtm()
+        {
+            // 1. Direct AlphaWrapOracle.FirstEntry check over Similarity.All() on a multi-node input
+            var baseTris = BuildTestInput(out var basePts);
+            var rnd = new Random(2496);
+            var baseQueries = new List<(Vector3d a, Vector3d b, double r)>();
+            for (int k = 0; k < 60; ++k) {
+                double r = k % 6 == 0 ? 0.0 : (k % 2 == 0 ? 1e-3 : 0.03);
+                Vector3d a = new Vector3d(1.5 * rnd.NextDouble() - 0.1, 1.5 * rnd.NextDouble() - 0.1, 0.9 * rnd.NextDouble() - 0.1);
+                Vector3d b = a + 0.5 * new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+                baseQueries.Add((a, b, r));
+            }
+            var idOracle = new AlphaWrapOracle(baseTris, basePts) { CountStatsForTests = true };
+            long[] idBits = baseQueries.Select(q => BitConverter.DoubleToInt64Bits(idOracle.FirstEntry(q.a, q.b, q.r))).ToArray();
+            long idOracleCalls = idOracle.FastEntryCalls;
+            Assert.Equal(baseQueries.Count, idOracleCalls);
+
+            foreach (Similarity sim in Similarity.All()) {
+                var mTris = baseTris.Select(sim.Apply).ToList();
+                var mPts = basePts.Select(sim.Apply).ToList();
+                var guarded = new AlphaWrapOracle(mTris, mPts) { CountStatsForTests = true };
+                var unguarded = new AlphaWrapOracle(mTris, mPts) { DisableFastEntryBandGuardForTests = true, CountStatsForTests = true };
+                var exact = new AlphaWrapOracle(mTris, mPts) { ForceExactPathForTests = true };
+
+                for (int k = 0; k < baseQueries.Count; ++k) {
+                    var (a0, b0, r0) = baseQueries[k];
+                    Vector3d a = sim.Apply(a0), b = sim.Apply(b0);
+                    double r = sim.ApplyLength(r0);
+                    long bg = BitConverter.DoubleToInt64Bits(guarded.FirstEntry(a, b, r));
+                    long bu = BitConverter.DoubleToInt64Bits(unguarded.FirstEntry(a, b, r));
+                    long be = BitConverter.DoubleToInt64Bits(exact.FirstEntry(a, b, r));
+                    Assert.Equal(be, bg);
+                    Assert.Equal(be, bu);
+                    if (sim.IsExact)
+                        Assert.Equal(idBits[k], bg);
+                }
+                if (sim.IsExact)
+                    Assert.Equal(idOracleCalls, guarded.FastEntryCalls);
+                if (sim.Translation == Vector3d.Zero) {
+                    Assert.Equal(baseQueries.Count, guarded.FastEntryCalls);
+                } else {
+                    // UTM frames: discBand ~ 2.72 bloats the ~2.2-diag (or 2.2e-3-diag) tree, so guarded takes #1730
+                    Assert.Equal(0, guarded.FastEntryCalls);
+                    Assert.Equal(baseQueries.Count, unguarded.FastEntryCalls);
+                }
+            }
+
+            // 2. End-to-end MeshAlphaWrap over Similarity.All(): guard ON == guard OFF == forced #1730 bit for bit
+            DMesh3 input = new Sphere3Generator_NormalizedCube() { Radius = 1.0, EdgeVertices = 4 }.Generate().MakeDMesh();
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.9, 0, 0), new Vector3d(0.4, 0.4, 0.4)) }.Generate().MakeDMesh();
+            MeshEditor.Append(box, input);
+
+            var idWrap = new MeshAlphaWrap(input) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, CountOracleStatsForTests = true };
+            Assert.True(idWrap.Compute());
+            string idHash = HashMesh(idWrap.Result);
+            long idWrapFastCalls = idWrap.OracleForTests.FastEntryCalls;
+            Assert.True(idWrapFastCalls > 0);
+
+            int utmChecked = 0, exactChecked = 0;
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 moved = Invariance.Transformed(input, sim);
+                var gw = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, CountOracleStatsForTests = true };
+                var uw = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, DisableFastEntryBandGuardForTests = true, CountOracleStatsForTests = true };
+                var ew = new MeshAlphaWrap(moved) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, ForceExactOracleForTests = true };
+                Assert.True(gw.Compute(), sim.Name);
+                Assert.True(uw.Compute(), sim.Name);
+                Assert.True(ew.Compute(), sim.Name);
+                Assert.True(gw.Result.IsClosed(), sim.Name);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(gw.Result, true));
+                string gh = HashMesh(gw.Result);
+                Assert.Equal(HashMesh(ew.Result), gh);
+                Assert.Equal(HashMesh(uw.Result), gh);
+
+                if (sim.IsExact) {
+                    exactChecked++;
+                    DMesh3 unmoved = new DMesh3(gw.Result);
+                    MeshTransforms.PerVertexTransform(unmoved, p => sim.Inverse(p));
+                    Assert.Equal(idHash, HashMesh(unmoved));
+                    Assert.Equal(idWrapFastCalls, gw.OracleForTests.FastEntryCalls);
+                }
+                if (sim.Translation == Vector3d.Zero) {
+                    Assert.True(gw.OracleForTests.FastEntryCalls > 0, sim.Name);
+                } else {
+                    utmChecked++;
+                    Assert.Equal(0, gw.OracleForTests.FastEntryCalls);
+                    Assert.True(uw.OracleForTests.FastEntryCalls > 0, sim.Name);
+                }
+            }
+            Assert.Equal(2, utmChecked);
+            Assert.True(exactChecked >= 3);
+
+            // 3. Reuse and parallel determinism on rotated, scale 1e-3, utm
+            DMesh3 utmMesh = Invariance.Transformed(input, Similarity.RotatedUtmMillimetre);
+            var reuseWrap = new MeshAlphaWrap(utmMesh) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 1, CountOracleStatsForTests = true };
+            Assert.True(reuseWrap.Compute());
+            string h1 = HashMesh(reuseWrap.Result);
+            Assert.Equal(0, reuseWrap.OracleForTests.FastEntryCalls);
+            Assert.True(reuseWrap.Compute());
+            Assert.Equal(h1, HashMesh(reuseWrap.Result));
+            Assert.Equal(0, reuseWrap.OracleForTests.FastEntryCalls);
+
+            var parWrap = new MeshAlphaWrap(utmMesh) { RelativeAlpha = 8, RelativeOffset = 80, MaxThreads = 4, CountOracleStatsForTests = true };
+            Assert.True(parWrap.Compute());
+            Assert.Equal(h1, HashMesh(parWrap.Result));
+            Assert.Equal(0, parWrap.OracleForTests.FastEntryCalls);
+        }
+
+        // (#2496) Work assertion on PassageWrapTests.Part("angled") in rotated, scale 1e-3, utm (fails on master, where
+        // FastEntryCalls was 6,197 and BVH pruning collapsed for ~8 s), plus scale-invariant threshold boundary checks
+        // across 2^k scales (kills dropping either ratio, dropping single-leaf handling, or introducing absolute constants).
+        [Fact]
+        public void FastEntryBandGuard_RotatedUtmMillimetre_SkipsBloatedFastPath_AndRespectsScaleInvariantThresholds()
+        {
+            // 1. Regression case from #2496: PassageWrap angled part (14,432 tris) in rotated, scale 1e-3, utm
+            DMesh3 part = Invariance.Transformed(PassageWrapTests.Part("angled"), Similarity.RotatedUtmMillimetre);
+            double alpha = 2.432e-3, offset = alpha / 30.0;
+            var guarded = new MeshAlphaWrap(part) { Alpha = alpha, Offset = offset, MaxThreads = 1, CountOracleStatsForTests = true };
+            var exact = new MeshAlphaWrap(part) { Alpha = alpha, Offset = offset, MaxThreads = 1, ForceExactOracleForTests = true };
+            Assert.True(guarded.Compute());
+            Assert.True(exact.Compute());
+            Assert.True(guarded.Result.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(guarded.Result, true));
+            Assert.Equal(HashMesh(exact.Result), HashMesh(guarded.Result));
+            // Fails on master (where FastEntryCalls was ~6,197 with discBand = 54.3x diag)
+            Assert.Equal(0, guarded.OracleForTests.FastEntryCalls);
+
+            // 2. Scale-invariant boundary checks across exact 2^k scales (no absolute constants)
+            var baseTris = BuildTestInput(out var basePts);
+            Vector3d utmShift = Similarity.Utm.Translation;
+            foreach (int exp in new[] { -40, 0, 40 }) {
+                double s = ExactPoint3.ScaleB(1.0, exp);
+                var origTris = baseTris.Select(p => s * p).ToList();
+                var origPts = basePts.Select(p => s * p).ToList();
+                var origOracle = new AlphaWrapOracle(origTris, origPts);
+
+                // 2a. Origin-centered with r == 0: band > 0.5 * r holds, but band << treeDiag / 1024 => stays on fast path
+                //     (kills dropping the treeDiag ratio half of the && guard). Also bracket FastBandMaxRatioDiag = 2^-10:
+                //     treeDiag ~ 2.13 * s => treeDiag / 1024 ~ 2.08e-3 * s; with r = 0, discBand ~ 4.77e-7 * qMax:
+                //       qMax = 2000 * s => band ~ 9.54e-4 * s < 2.08e-3 * s => fast path;
+                //       qMax = 8000 * s => band ~ 3.81e-3 * s > 2.08e-3 * s => exact path.
+                Assert.True(origOracle.UsesFastFirstEntry(s * new Vector3d(0.1, 0.2, 0.3), s * new Vector3d(1.1, 0.8, 0.4), 0.0), $"exp={exp}");
+                Vector3d nearB = s * new Vector3d(0.5, 0.5, 0.3);
+                Assert.True(origOracle.UsesFastFirstEntry(s * new Vector3d(2000, 0.2, 0.3), nearB, 0.0), $"exp={exp}");
+                Assert.False(origOracle.UsesFastFirstEntry(s * new Vector3d(8000, 0.2, 0.3), nearB, 0.0), $"exp={exp}");
+
+                // 2b. Origin-centered mesh with a far query endpoint (qMax = 1e7 * s): discBand ~ 4.77 * s > diag / 1024 and > 0.5 * r => falls back
+                Vector3d farA = s * new Vector3d(1e7, 0.2, 0.3);
+                Assert.False(origOracle.UsesFastFirstEntry(farA, nearB, 0.01 * s), $"exp={exp}");
+                var origExact = new AlphaWrapOracle(origTris, origPts) { ForceExactPathForTests = true };
+                Assert.Equal(
+                    BitConverter.DoubleToInt64Bits(origExact.FirstEntry(farA, nearB, 0.01 * s)),
+                    BitConverter.DoubleToInt64Bits(origOracle.FirstEntry(farA, nearB, 0.01 * s)));
+
+                // 2c. Far-from-origin (UTM-scaled) multi-node mesh:
+                //     At qMax ~ 5.712e6 * s, compute_disc_band uses the linear branch 512 * eps * qMax^2 / r ~ 3.71 * s^2 / r
+                //     for r >= 1.36 * s (above treeDiag / 1024 ~ 2.08e-3 * s), bracketing FastBandMaxRatioR = 0.5 tightly:
+                //       r = 0.05 * s => band ~ 2.724 * s > 0.025 * s => exact path (false)
+                //       r = 2.0  * s => band ~ 1.855 * s > 1.0   * s => exact path (false)
+                //       r = 3.0  * s => band ~ 1.237 * s < 1.5   * s => fast path  (true; kills dropping the r half of &&)
+                Vector3d shift = s * utmShift;
+                var farTris = baseTris.Select(p => s * p + shift).ToList();
+                var farPts = basePts.Select(p => s * p + shift).ToList();
+                var farOracle = new AlphaWrapOracle(farTris, farPts);
+                var farUnguarded = new AlphaWrapOracle(farTris, farPts) { DisableFastEntryBandGuardForTests = true };
+                Vector3d qa = shift + s * new Vector3d(0.1, 0.2, 0.3);
+                Vector3d qb = shift + s * new Vector3d(1.1, 0.8, 0.4);
+                Assert.False(farOracle.UsesFastFirstEntry(qa, qb, 0.05 * s), $"exp={exp}");
+                Assert.True(farUnguarded.UsesFastFirstEntry(qa, qb, 0.05 * s), $"exp={exp}");
+                Assert.False(farOracle.UsesFastFirstEntry(qa, qb, 2.0 * s), $"exp={exp}");
+                Assert.True(farOracle.UsesFastFirstEntry(qa, qb, 3.0 * s), $"exp={exp}");
+
+                // 2d. Single-leaf oracle (nd[0].Count > 0) at UTM with tiny r => stays on fast path (no BVH hierarchy to collapse)
+                var singleLeaf = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { shift + s * new Vector3d(0.5, 0, 0) });
+                Assert.True(singleLeaf.UsesFastFirstEntry(qa, qb, 1e-6 * s), $"exp={exp}");
+
+                // 2e. Multi-node coincident points (treeDiag == 0, > LeafSize primitives): falls back for tiny r, stays fast for large r, exact match
+                var dupPts = Enumerable.Repeat(shift + s * new Vector3d(0.5, 0.5, 0.3), 8).ToList();
+                var dupOracle = new AlphaWrapOracle(new List<Vector3d>(), dupPts);
+                var dupExact = new AlphaWrapOracle(new List<Vector3d>(), dupPts) { ForceExactPathForTests = true };
+                Assert.False(dupOracle.UsesFastFirstEntry(qa, qb, 1e-6 * s), $"exp={exp}");
+                Assert.True(dupOracle.UsesFastFirstEntry(qa, qb, 3.0 * s), $"exp={exp}");
+                Assert.Equal(
+                    BitConverter.DoubleToInt64Bits(dupExact.FirstEntry(qa, qb, 1e-6 * s)),
+                    BitConverter.DoubleToInt64Bits(dupOracle.FirstEntry(qa, qb, 1e-6 * s)));
+            }
+        }
+
         static string HashMesh(DMesh3 mesh)
         {
             var compacted = new DMesh3(mesh, true);

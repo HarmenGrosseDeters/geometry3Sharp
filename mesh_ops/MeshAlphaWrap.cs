@@ -99,6 +99,9 @@ namespace gs
         /// <summary> (tests) force AlphaWrapOracle to take the #1730 ExactInterval / full-range fallback path </summary>
         internal bool ForceExactOracleForTests = false;
 
+        /// <summary> (tests) disable the #2496 fast-entry band-bloat guard on AlphaWrapOracle </summary>
+        internal bool DisableFastEntryBandGuardForTests = false;
+
         /// <summary> (tests) count fast-path queries and band fallbacks on the internal AlphaWrapOracle </summary>
         internal bool CountOracleStatsForTests = false;
         internal AlphaWrapOracle OracleForTests => oracle;
@@ -739,6 +742,7 @@ namespace gs
             }
             oracle = new AlphaWrapOracle(tris, pts);
             oracle.ForceExactPathForTests = ForceExactOracleForTests;
+            oracle.DisableFastEntryBandGuardForTests = DisableFastEntryBandGuardForTests;
             oracle.CountStatsForTests = CountOracleStatsForTests;
             Counts["input_triangles"] = oracle.Triangles;
             Counts["input_segments"] = oracle.Segments;

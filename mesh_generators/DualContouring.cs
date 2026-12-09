@@ -196,14 +196,21 @@ namespace g3
                 throw new ArgumentException("DualContouring: refine factor must be a power of two");
             F = factor;
             refined = new HashSet<long>(EdgeKeyComparer.Instance);
-            foreach (Vector3i c in refinedCells)
-                refined.Add(node_key(c));
+            refinedList = new List<Vector3i>();
+            foreach (Vector3i c in refinedCells) {
+                if (refined.Add(node_key(c)))
+                    refinedList.Add(c);
+            }
             fineCandidates = new List<Vector3i>(fineCandidateCells);
             FineNodeValueF = fineNodeValueF;
             crossings = null;
         }
         Func<Vector3i, double> FineNodeValueF;
         List<Vector3i> fineCandidates;
+        List<Vector3i> refinedList;
+
+        /// <summary> (tests) true if the last FindCrossings updated incrementally from the previous refined search </summary>
+        internal bool LastFindCrossingsIncremental { get; private set; }
 
 
         /// <summary>
@@ -241,20 +248,28 @@ namespace g3
         public void FindCrossings()
         {
             CertificateRun = null;
+            LastFindCrossingsIncremental = false;
             var timer = System.Diagnostics.Stopwatch.StartNew();
             origin = Bounds.Min;
             h = CellSize / F;
             sparse = (CandidateCells != null);
+            List<Vector3i> incDelta = null;
+            bool incremental = false;
             if (sparse) {
                 if (NodeValueF == null)
                     throw new Exception("DualContouring: sparse mode requires NodeValueF");
-                sparseValues = new ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
-                edgeDecisions = new ConcurrentDictionary<EdgeKey, EdgeDecision>();
-                faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
+                incremental = can_update_incrementally(out incDelta);
+                incValid = false;
+                if (!incremental) {
+                    sparseValues = new ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
+                    edgeDecisions = new ConcurrentDictionary<EdgeKey, EdgeDecision>();
+                    faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
+                }
                 ImposedEdges = ImposedFaces = 0;
                 imposedCells = new ConcurrentDictionary<long, Vector3i>(EdgeKeyComparer.Instance);
                 check_sparse_nodes_finite();
             } else {
+                incValid = false;
                 Vector3d size = Bounds.Diagonal;
                 double ni = Math.Ceiling(size.x / CellSize) + 1, nj = Math.Ceiling(size.y / CellSize) + 1, nk = Math.Ceiling(size.z / CellSize) + 1;
                 if (!(ni * nj * nk <= MaxGridNodes) || ni < 1 || nj < 1 || nk < 1)
@@ -271,8 +286,25 @@ namespace g3
             if (CancelF()) return;
 
             gapMilliseconds = 0;
-            crossings = find_crossings();
+            crossings = incremental ? find_crossings_incremental(incDelta) : find_crossings();
             if (sparse) {
+                ImposedEdges = 0;
+                ImposedFaces = 0;
+                imposedCells = new ConcurrentDictionary<long, Vector3i>(EdgeKeyComparer.Instance);
+                foreach (EdgeDecision ed in edgeDecisions.Values) {
+                    if (ed.Imposed) {
+                        ImposedEdges++;
+                        for (int q = 0; q < 4; ++q)
+                            add_imposed_cell(coarse_edge_cell(ed.E, ed.Axis, q));
+                    }
+                }
+                foreach (FaceDecision fd in faceDecisions.Values) {
+                    if (fd.Imposed) {
+                        ImposedFaces++;
+                        Vector3i below = fd.P; below[fd.Axis] -= 1;
+                        add_imposed_cell(fd.P); add_imposed_cell(below);
+                    }
+                }
                 var ic = new List<KeyValuePair<long, Vector3i>>(imposedCells);
                 ic.Sort((x, y) => x.Key.CompareTo(y.Key));
                 ImposedCells = new List<Vector3i>();
@@ -1041,6 +1073,9 @@ namespace g3
         {
             public double[] Values;
             public bool[] Inside;
+            public Vector3i E;
+            public int Axis;
+            public bool Imposed;
         }
         ConcurrentDictionary<EdgeKey, EdgeDecision> edgeDecisions;
 
@@ -1050,7 +1085,7 @@ namespace g3
             EdgeDecision d;
             if (edgeDecisions.TryGetValue(key, out d))
                 return d;
-            d = new EdgeDecision() { Values = new double[F + 1], Inside = new bool[F + 1] };
+            d = new EdgeDecision() { Values = new double[F + 1], Inside = new bool[F + 1], E = E, Axis = axis };
             Vector3i n0 = F * E;
             for (int i = 0; i <= F; ++i) {
                 Vector3i n = n0 + axis_vec(axis, i);
@@ -1067,9 +1102,7 @@ namespace g3
                 double step = impose_step(d.Values);
                 for (int i = 1; i < F; ++i)
                     set_sign(d.Values, d.Inside, i, (s0 == sF || i < first) ? s0 : sF, step);
-                System.Threading.Interlocked.Increment(ref ImposedEdges);
-                for (int q = 0; q < 4; ++q)
-                    add_imposed_cell(coarse_edge_cell(E, axis, q));
+                d.Imposed = true;
             }
             return edgeDecisions.GetOrAdd(key, d);
         }
@@ -1131,6 +1164,9 @@ namespace g3
             public double[] Values;
             public bool[] Inside;
             public int[] Corner;
+            public Vector3i P;
+            public int Axis;
+            public bool Imposed;
         }
         ConcurrentDictionary<EdgeKey, FaceDecision> faceDecisions;
 
@@ -1141,7 +1177,7 @@ namespace g3
             if (faceDecisions.TryGetValue(key, out d))
                 return d;
             int fu = (axis + 1) % 3, fv = (axis + 2) % 3, N = F + 1;
-            d = new FaceDecision() { Values = new double[N * N], Inside = new bool[N * N], Corner = new int[N * N] };
+            d = new FaceDecision() { Values = new double[N * N], Inside = new bool[N * N], Corner = new int[N * N], P = P, Axis = axis };
             EdgeDecision e0 = edge_decision(P, fu), e1 = edge_decision(P + axis_vec(fv, 1), fu);
             EdgeDecision e2 = edge_decision(P, fv), e3 = edge_decision(P + axis_vec(fu, 1), fv);
             for (int i = 0; i <= F; ++i) {
@@ -1189,9 +1225,7 @@ namespace g3
                     for (int i = 1; i < F; ++i)
                         set_sign(d.Values, d.Inside, i + N * j, allInside, step);
                 parent = label_face(d.Inside, N);
-                System.Threading.Interlocked.Increment(ref ImposedFaces);
-                Vector3i below = P; below[axis] -= 1;
-                add_imposed_cell(P); add_imposed_cell(below);
+                d.Imposed = true;
             }
             int[] rootCorner = new int[N * N];
             for (int k = 0; k < N * N; ++k) rootCorner[k] = -1;
@@ -1300,6 +1334,91 @@ namespace g3
         }
 
 
+        // state of the last completed sparse refined FindCrossings(), for incremental updates when SetRefinement
+        // grows the refined region monotonically at the same factor F
+        bool incValid;
+        int incF;
+        AxisAlignedBox3d incBounds;
+        double incCellSize, incIsoValue;
+        bool incInsideIsLess;
+        IEnumerable<Vector3i> incCandidateCells;
+        int incCandidateCount;
+        Func<Vector3i, double> incNodeValueF, incFineNodeValueF;
+        bool incHadHiddenGap, incHadHiddenWall;
+        Func<Vector3d, Vector3d, bool> incHiddenGapF, incHiddenWallF;
+        HashSet<long> incRefined;
+        HashSet<long> incCandidateKeys;
+        List<Cell> incAllCells;
+        List<GridEdge> incCrossings;
+        List<GridEdge> incInsideEdges, incOutsideEdges;
+
+        Vector3i coarse_block(Cell cell) { return cell.Coarse ? cell.Min / F : fdiv(cell.Min, F); }
+
+        bool can_update_incrementally(out List<Vector3i> delta)
+        {
+            delta = null;
+            if (!incValid || F <= 1 || F != incF || refined == null || refinedList == null || incRefined == null)
+                return false;
+            if (Bounds != incBounds || CellSize != incCellSize || IsoValue != incIsoValue || InsideIsLess != incInsideIsLess)
+                return false;
+            if (!ReferenceEquals(CandidateCells, incCandidateCells))
+                return false;
+            var candColl = CandidateCells as ICollection<Vector3i>;
+            if (candColl == null || candColl.Count != incCandidateCount)
+                return false;
+            if (!Equals(NodeValueF, incNodeValueF) || !Equals(FineNodeValueF, incFineNodeValueF))
+                return false;
+            if (HiddenGapF != null && (!incHadHiddenGap || !Equals(HiddenGapF, incHiddenGapF)))
+                return false;
+            if (HiddenWallF != null && (!incHadHiddenWall || !Equals(HiddenWallF, incHiddenWallF)))
+                return false;
+            if (incRefined.Count > refined.Count)
+                return false;
+            foreach (long k in incRefined) {
+                if (!refined.Contains(k))
+                    return false;
+            }
+            delta = new List<Vector3i>(refined.Count - incRefined.Count);
+            foreach (Vector3i c in refinedList) {
+                if (!incRefined.Contains(node_key(c)))
+                    delta.Add(c);
+            }
+            return true;
+        }
+
+        void save_incremental_state(HashSet<long> candidateKeys, List<Cell> allCells, List<GridEdge> crossingsList, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)
+        {
+            if (!sparse || F <= 1 || refined == null || CancelF()) {
+                incValid = false;
+                return;
+            }
+            var candColl = CandidateCells as ICollection<Vector3i>;
+            if (candColl == null) {
+                incValid = false;
+                return;
+            }
+            incValid = true;
+            incF = F;
+            incBounds = Bounds;
+            incCellSize = CellSize;
+            incIsoValue = IsoValue;
+            incInsideIsLess = InsideIsLess;
+            incCandidateCells = CandidateCells;
+            incCandidateCount = candColl.Count;
+            incNodeValueF = NodeValueF;
+            incFineNodeValueF = FineNodeValueF;
+            incHadHiddenGap = HiddenGapF != null;
+            incHadHiddenWall = HiddenWallF != null;
+            incHiddenGapF = HiddenGapF;
+            incHiddenWallF = HiddenWallF;
+            incRefined = refined;
+            incCandidateKeys = candidateKeys;
+            incAllCells = allCells;
+            incCrossings = crossingsList;
+            incInsideEdges = insideEdges;
+            incOutsideEdges = outsideEdges;
+        }
+
         List<GridEdge> find_crossings()
         {
             List<GridEdge> crossings = new List<GridEdge>();
@@ -1342,9 +1461,239 @@ namespace g3
                         cells.Add(cell);
                 }
             }
+            HashSet<long> candidateKeys = F > 1 ? new HashSet<long>(visited, EdgeKeyComparer.Instance) : null;
             HashSet<EdgeKey> seen = new HashSet<EdgeKey>();
             List<GridEdge> insideEdges = new List<GridEdge>(), outsideEdges = new List<GridEdge>();
             List<Cell> allCells = new List<Cell>(cells);
+            run_sparse_flood_fill(cells, visited, allCells, seen, crossings, insideEdges, outsideEdges);
+            finish_sparse_crossings(allCells, crossings, insideEdges, outsideEdges);
+            save_incremental_state(candidateKeys, allCells, crossings, insideEdges, outsideEdges);
+            return crossings;
+        }
+
+        // Incremental sparse crossing search after refined grew monotonically by delta at the same factor F.
+        // Only coarse cells in delta and their face/edge neighbours (dirtyZone) can have changed node values,
+        // interface decisions or edge classifications; every clean candidate cell outside dirtyZone is
+        // unconditionally visited and every edge owned by at least one such cell keeps its exact classification.
+        // Non-candidate cells are re-reached through the flood-fill so vanishing crossings cannot leave ghost
+        // cycles; if any dirty boundary cell that could own a surviving interface decision is not revisited,
+        // falls back to the full search so the result is always bit-identical.
+        List<GridEdge> find_crossings_incremental(List<Vector3i> delta)
+        {
+            HashSet<long> deltaKeys = new HashSet<long>(EdgeKeyComparer.Instance);
+            HashSet<long> dirtyZone = new HashSet<long>(EdgeKeyComparer.Instance);
+            var invalidatedFaces = new HashSet<EdgeKey>();
+            Action<Vector3i, int> invalidateFace = (P, faceAxis) => {
+                EdgeKey fk = new EdgeKey() { Node = node_key(P), Code = faceAxis };
+                if (!invalidatedFaces.Add(fk))
+                    return;
+                faceDecisions.TryRemove(fk, out _);
+                int fu = (faceAxis + 1) % 3, fv = (faceAxis + 2) % 3;
+                Vector3i fn0 = F * P;
+                for (int j = 1; j < F; ++j)
+                    for (int i = 1; i < F; ++i)
+                        sparseValues.TryRemove(node_key(fn0 + axis_vec(fu, i) + axis_vec(fv, j)), out _);
+            };
+            foreach (Vector3i c in delta) {
+                deltaKeys.Add(node_key(c));
+                for (int dz = -1; dz <= 1; ++dz)
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            if (Math.Abs(dx) + Math.Abs(dy) + Math.Abs(dz) <= 2)
+                                dirtyZone.Add(node_key(new Vector3i(c.x + dx, c.y + dy, c.z + dz)));
+
+                // invalidate interface decisions and interior fine node values on the 12 coarse edges of c
+                // and all 4 coarse faces incident to each edge (the 6 faces of c plus the adjacent interface faces
+                // whose face_decision may have been the sole caller of edge_decision for that edge)
+                for (int le = 0; le < 12; ++le) {
+                    Index2i ce = cube_edge_corners[le];
+                    Vector3i E = c + local_offset(ce.a);
+                    int axis = le / 4;
+                    edgeDecisions.TryRemove(new EdgeKey() { Node = node_key(E), Code = axis }, out _);
+                    Vector3i n0 = F * E;
+                    for (int t = 1; t < F; ++t)
+                        sparseValues.TryRemove(node_key(n0 + axis_vec(axis, t)), out _);
+                    int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                    invalidateFace(E, u);
+                    invalidateFace(E - axis_vec(v, 1), u);
+                    invalidateFace(E, v);
+                    invalidateFace(E - axis_vec(u, 1), v);
+                }
+            }
+
+            // fine candidate keys of the new call (for checking clean fine candidates and recording candidateKeys)
+            HashSet<long> newFineCandKeys = new HashSet<long>(EdgeKeyComparer.Instance);
+            if (fineCandidates != null) {
+                foreach (Vector3i c in fineCandidates) {
+                    if (is_refined(fdiv(c, F)))
+                        newFineCandKeys.Add(cell_key(new Cell(c, false)));
+                }
+            }
+
+            // only clean CANDIDATE cells are kept unconditionally in cleanVisited: non-candidate cells (which
+            // were only reached by flood-fill) are left to be rediscovered so a vanished dirty crossing cannot
+            // leave a self-sustaining ghost cycle across the dirtyZone boundary
+            HashSet<long> cleanVisited = new HashSet<long>(EdgeKeyComparer.Instance);
+            HashSet<long> visited = new HashSet<long>(EdgeKeyComparer.Instance);
+            HashSet<long> candidateKeys = new HashSet<long>(EdgeKeyComparer.Instance);
+            List<Cell> allCells = new List<Cell>(incAllCells.Count);
+            List<long> prevDirtyBoundary = new List<long>();
+            foreach (Cell cell in incAllCells) {
+                Vector3i blk = coarse_block(cell);
+                long bk = node_key(blk);
+                long ck = cell_key(cell);
+                if (!dirtyZone.Contains(bk)) {
+                    if (incCandidateKeys != null && incCandidateKeys.Contains(ck)) {
+                        if (!cell.Coarse && !newFineCandKeys.Contains(ck)) {
+                            // caller dropped a fine candidate in a clean block: its surviving interface decisions may be stale
+                            sparseValues = new ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
+                            edgeDecisions = new ConcurrentDictionary<EdgeKey, EdgeDecision>();
+                            faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
+                            return find_crossings();
+                        }
+                        if (cleanVisited.Add(ck)) {
+                            visited.Add(ck);
+                            candidateKeys.Add(ck);
+                            allCells.Add(cell);
+                        }
+                    }
+                } else if (!deltaKeys.Contains(bk) && dirty_cell_needs_visit_check(cell, blk, deltaKeys, dirtyZone)) {
+                    prevDirtyBoundary.Add(ck);
+                }
+            }
+
+            List<GridEdge> crossings = new List<GridEdge>(incCrossings.Count);
+            HashSet<EdgeKey> seen = new HashSet<EdgeKey>();
+            List<Cell> cells = new List<Cell>();
+            foreach (GridEdge e in incCrossings) {
+                bool touchesClean = false;
+                for (int q = 0; q < 4; ++q) {
+                    Cell qc;
+                    if (quadrant_cell(e, q, out qc) && cleanVisited.Contains(cell_key(qc))) {
+                        touchesClean = true;
+                        break;
+                    }
+                }
+                if (!touchesClean)
+                    continue;
+                crossings.Add(e);
+                seen.Add(edge_key(e));
+                // any neighbour (dirty, or non-candidate clean) adjacent to a kept clean crossing is reachable through it
+                for (int q = 0; q < 4; ++q) {
+                    Cell qc;
+                    if (quadrant_cell(e, q, out qc) && visited.Add(cell_key(qc))) {
+                        cells.Add(qc);
+                        allCells.Add(qc);
+                    }
+                }
+            }
+
+            List<GridEdge> insideEdges = new List<GridEdge>(), outsideEdges = new List<GridEdge>();
+            if (HiddenGapF != null && incInsideEdges != null) {
+                foreach (GridEdge e in incInsideEdges) {
+                    bool touchesClean = false;
+                    for (int q = 0; q < 4; ++q) {
+                        Cell qc;
+                        if (quadrant_cell(e, q, out qc) && cleanVisited.Contains(cell_key(qc))) { touchesClean = true; break; }
+                    }
+                    if (touchesClean) {
+                        insideEdges.Add(e);
+                        seen.Add(edge_key(e));
+                    }
+                }
+            }
+            if (HiddenWallF != null && incOutsideEdges != null) {
+                foreach (GridEdge e in incOutsideEdges) {
+                    bool touchesClean = false;
+                    for (int q = 0; q < 4; ++q) {
+                        Cell qc;
+                        if (quadrant_cell(e, q, out qc) && cleanVisited.Contains(cell_key(qc))) { touchesClean = true; break; }
+                    }
+                    if (touchesClean) {
+                        outsideEdges.Add(e);
+                        seen.Add(edge_key(e));
+                    }
+                }
+            }
+
+            foreach (Vector3i c in CandidateCells) {
+                if (is_refined(c) || !dirtyZone.Contains(node_key(c)))
+                    continue;
+                Cell cell = new Cell(F * c, true);
+                long ck = cell_key(cell);
+                candidateKeys.Add(ck);
+                if (visited.Add(ck)) {
+                    cells.Add(cell);
+                    allCells.Add(cell);
+                }
+            }
+            if (fineCandidates != null) {
+                foreach (Vector3i c in fineCandidates) {
+                    if (is_refined(fdiv(c, F)) == false)
+                        continue;
+                    Cell cell = new Cell(c, false);
+                    long ck = cell_key(cell);
+                    candidateKeys.Add(ck);
+                    if (visited.Add(ck)) {
+                        cells.Add(cell);
+                        allCells.Add(cell);
+                    }
+                }
+            }
+
+            run_sparse_flood_fill(cells, visited, allCells, seen, crossings, insideEdges, outsideEdges);
+
+            // soundness check: if every dirty boundary cell that could touch a surviving interface decision
+            // is still visited, no surviving edge/face decision is stale
+            foreach (long dk in prevDirtyBoundary) {
+                if (!visited.Contains(dk)) {
+                    sparseValues = new ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
+                    edgeDecisions = new ConcurrentDictionary<EdgeKey, EdgeDecision>();
+                    faceDecisions = new ConcurrentDictionary<EdgeKey, FaceDecision>();
+                    return find_crossings();
+                }
+            }
+
+            HiddenEdges = new List<HiddenEdge>();
+            HiddenGapEdges = HiddenWallEdges = 0;
+            finish_sparse_crossings(allCells, crossings, insideEdges, outsideEdges);
+            save_incremental_state(candidateKeys, allCells, crossings, insideEdges, outsideEdges);
+            LastFindCrossingsIncremental = true;
+            return crossings;
+        }
+
+        // true if a previously visited cell in dirtyZone \ delta could touch a clean cell (outside dirtyZone)
+        // or a surviving interface edge/face (between a refined and an unrefined block, neither in delta);
+        // fine cells strictly inside a refined block or touching only delta cannot affect either
+        bool dirty_cell_needs_visit_check(Cell cell, Vector3i blk, HashSet<long> deltaKeys, HashSet<long> dirtyZone)
+        {
+            if (cell.Coarse)
+                return true;
+            int rx = cell.Min.x - F * blk.x, ry = cell.Min.y - F * blk.y, rz = cell.Min.z - F * blk.z;
+            int x0 = rx == 0 ? -1 : 0, x1 = rx == F - 1 ? 1 : 0;
+            int y0 = ry == 0 ? -1 : 0, y1 = ry == F - 1 ? 1 : 0;
+            int z0 = rz == 0 ? -1 : 0, z1 = rz == F - 1 ? 1 : 0;
+            for (int dz = z0; dz <= z1; ++dz) {
+                for (int dy = y0; dy <= y1; ++dy) {
+                    for (int dx = x0; dx <= x1; ++dx) {
+                        int d = Math.Abs(dx) + Math.Abs(dy) + Math.Abs(dz);
+                        if (d == 0 || d > 2)
+                            continue;
+                        Vector3i nb = new Vector3i(blk.x + dx, blk.y + dy, blk.z + dz);
+                        long nbk = node_key(nb);
+                        if (deltaKeys.Contains(nbk))
+                            continue;
+                        if (!dirtyZone.Contains(nbk) || !is_refined(nb))
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        void run_sparse_flood_fill(List<Cell> cells, HashSet<long> visited, List<Cell> allCells, HashSet<EdgeKey> seen,
+            List<GridEdge> crossings, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)
+        {
             List<GridEdge> edges = new List<GridEdge>(12);
             while (cells.Count > 0) {
                 List<Cell> batch = cells;
@@ -1389,6 +1738,10 @@ namespace g3
                     }
                 }
             }
+        }
+
+        void finish_sparse_crossings(List<Cell> allCells, List<GridEdge> crossings, List<GridEdge> insideEdges, List<GridEdge> outsideEdges)
+        {
             var gapTimer = System.Diagnostics.Stopwatch.StartNew();
             // the outside diagonal of ambiguous faces (diagonal sign pattern): the face rule connects the
             // outside corners and separates the inside ones; material crossing the diagonal (a wall along the
@@ -1461,7 +1814,6 @@ namespace g3
                 c = x.Axis.CompareTo(y.Axis);
                 return c != 0 ? c : x.Coarse.CompareTo(y.Coarse);
             });
-            return crossings;
         }
 
 
