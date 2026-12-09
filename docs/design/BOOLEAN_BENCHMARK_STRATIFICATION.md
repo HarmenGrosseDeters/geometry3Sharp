@@ -140,79 +140,75 @@ A search for a formal stratification of mesh boolean benchmarks found none (2026
 
 ## 9. First report
 
-Run 48238158132 of `boolean-features.yml` (master cb5e70d8, 2026-12-09): the pair features of the 1000 + 100 `thingi-pairs` pairs and of the
-150 `thingi-contact` pairs (30 per placement), 9 of 9 shards, no boolean; the stored rows it reports (ours, manifold, CGAL EPECK):
+**Sources** (2026-12-09), ours / manifold / CGAL EPECK:
+- the stored rows of four classes;
+- the pair features from the rows themselves (`thingi-contact`, `abc-pairs`, which carry them since #2466), or from the table of run 48238158132 of `boolean-features.yml` (`thingi-pairs`: the 1100 pairs placed and measured, no boolean).
 
-| class | run | library | date |
-|---|---|---|---|
-| `thingi-pairs`, `thingi-pairs-size` | 48163829861 | 1713c660 | 2026-12-08 |
-| `thingi-contact` | 43949164518 | d5fb874a | 2026-11-16 |
-| `abc-chained` | 46138598811 | 2959dfaa | 2026-11-28 |
+| class | run | library | date | features |
+|---|---|---|---|---|
+| `thingi-pairs`, `thingi-pairs-size` | 48163829861 | 1713c660 | 2026-12-08 | table (run 48238158132) |
+| `thingi-contact` | 48243816659 | fe31cd58 | 2026-12-09 | in the rows |
+| `abc-pairs` | 48235389831 | e0720575 | 2026-12-09 | in the rows |
+| `abc-chained` | 46138598811 | 2959dfaa | 2026-11-28 | none: unknown but scale and operation |
 
-**The rows are of three library versions.** The contact rows are from before the rounding work of late November and December, so the strata
-they fill (exact-coplanar, near-coincident) show that version of ours, not master's. The next `thingi-contact` run on master carries the features
-in its rows and replaces them. The tables and the full report are on the data branch `runs/boolean-features` (`run-48238158132-phase1`).
+The binary rows come from three libraries of 2026-12-08/09; the chains are older. The feature tables and the first version of this report
+(with the November contact rows) are on `runs/boolean-features/run-48238158132-phase1`.
 
-**Coverage** (1342 cases; the 106 chain steps have features for neither axis but scale and operation):
+**Coverage** (1925 cases):
 
 | axis | populated | cases per stratum | empty |
 |---|---|---|---|
-| scale | 4 / 4 | small 384, medium 814, large 120, asymmetric 24 | – |
-| validity | 4 / 6 | clean-manifold 903, multi-component 328, non-manifold-degenerate 4, self-intersecting 1 | open-far, open-crossed |
-| contact | 4 / 5 | generic-transverse 921, disjoint-contained 179, exact-coplanar 76, near-coincident 60 | exact-touch-pinch (no feature yet) |
-| density | 4 / 4 | face-amplified 817, dense-local 173, moderate 132, sparse 114 | – |
-| combinatorial | 3 / 3 | normal 660, large-planar-patch 564, high-valence-hub 12 | – |
-| rounding | 2 / 3 | sliver-rich 1076, well-shaped 160 | micro-cluster-prone |
-| coordinates | 2 / 4 | full-mantissa 1142, unit-origin 94 | far-from-origin, scale-mismatch |
-| operation | 2 / 4 | binary 1236, short-chain 106 | deep-chain, n-ary |
+| scale | 4 / 4 | medium 1386, small 395, large 120, asymmetric 24 | – |
+| validity | 4 / 6 | clean-manifold 1459, multi-component 355, non-manifold-degenerate 4, self-intersecting 1 | open-far, open-crossed |
+| contact | 4 / 5 | generic-transverse 1095, disjoint-contained 344, near-coincident 194, exact-coplanar 186 | exact-touch-pinch (no feature yet) |
+| density | 4 / 4 | face-amplified 817, moderate 484, dense-local 317, sparse 201 | – |
+| combinatorial | 3 / 3 | large-planar-patch 1010, normal 797, high-valence-hub 12 | – |
+| rounding | 2 / 3 | sliver-rich 1093, well-shaped 726 | micro-cluster-prone |
+| coordinates | 2 / 4 | full-mantissa 1547, unit-origin 272 | far-from-origin, scale-mismatch |
+| operation | 2 / 4 | binary 1819, short-chain 106 | deep-chain, n-ary |
 
-2-way coverage: 206 of 473 cells (44 %). The empty strata are the gaps the plan names for phase 2 (dirty pairs open-far / open-crossed,
-micro-cluster-prone geometry, coordinates far from the origin or of mismatched scale, deep chains and n-ary operations), plus exact-touch-pinch,
-which needs a feature first. The hub stratum holds 12 pairs, under the 30 of the plan.
+- **2-way coverage:** 208 of 473 cells (44 %).
+- **Empty strata:** the gaps the plan names for phase 2 (open-far / open-crossed, micro-cluster-prone, far-from-origin, scale-mismatch, deep chains, n-ary), plus exact-touch-pinch, which needs a feature first.
+- **Under-sampled:** the hub stratum holds 12 pairs, under the 30 of the plan.
 
-**Thresholds that do not separate this data.** Four strata hold most of the pairs:
-- sliver-rich, 87 %: one sliver anywhere in either model (p99 aspect or the smallest angle) is enough, and most Thingi10K models have one;
-- full-mantissa, 92 %: by construction, since the EMBER rotation fills the mantissas of every rotated pair;
-- face-amplified, 66 %: the maximum candidates per triangle exceed 100 as soon as one large triangle lies against a fine mesh;
-- large-planar-patch, 46 %: more than 100 coplanar triangles in the overlap is common in printable models.
+**Thresholds that do not separate the Thingi10K data** (proposals with the owner):
+- sliver-rich (one sliver anywhere in either model);
+- full-mantissa (by construction of the EMBER rotation);
+- face-amplified (the maximum candidates per triangle);
+- large-planar-patch (absolute count).
 
-Proposals for the owner, before phase 2 draws from these strata:
-- measure the shape axis inside the overlap box only;
-- take the coordinate axis from the models before the placement, as the input precision;
-- base face amplification on a high percentile of the per-triangle candidates (eg p99) instead of the maximum;
-- make the planar patch relative to the overlap's triangles.
+The proposals are to measure these inside the overlap box, to take the coordinate axis from the models before the placement, and to use a high percentile or a relative count. The ABC CAD models make them less lopsided (sliver-rich 1093 of 1819 instead of 1076 of 1236), but the proposals stand.
 
-The constants are in `data/strata.py` and the tables are on the data branch, so the strata can be recomputed without a new run.
-
-**Outcomes** (clean / degenerate-only / broken of the operations; rejected 0 unless said):
+**Outcomes per contact stratum** (operations clean / degenerate-only / broken; rejected 0):
 
 | stratum | ours | manifold | CGAL EPECK |
 |---|---|---|---|
-| contact generic-transverse | 2763 / 0 / 0 | 1522 / 1241 / 0 | 210 / 51 / 0 |
-| contact exact-coplanar | 200 / 0 / 28 | 138 / 60 / 30 | 145 / 40 / 32 (11 failed) |
-| contact near-coincident | 179 / 1 / 0 | 139 / 6 / 35 | 0 / 4 / 167 (9 failed) |
-| contact disjoint-contained | 537 / 0 / 0 | 517 / 20 / 0 | 39 / 0 / 0 |
-| combinatorial high-valence-hub | 36 / 0 / 0 | 18 / 17 / 1 | 3 / 0 / 3 |
-| density dense-local | 506 / 0 / 13 | 358 / 129 / 32 | 55 / 22 / 115 (9 failed) |
-| scale large | 357 / 0 / 3 | 79 / 272 / 0 | 4 / 2 / 0 (3 rejected) |
-| operation short-chain | 279 / 0 / 39 | – | 152 / 24 / 71 (11 rejected, 14 failed) |
+| generic-transverse (1095 pairs) | 3285 / 0 / 0 | 1886 / 1399 / 0 | 649 / 134 / 0 (261 pairs) |
+| exact-coplanar (186) | 556 / 0 / 2 | 373 / 141 / 44 | 363 / 153 / 14, 28 failed |
+| near-coincident (194) | 452 / 1 / 129 | 326 / 180 / 76 | 3 / 189 / 355, 35 failed |
+| disjoint-contained (344) | 1032 / 0 / 0 | 961 / 71 / 0 | 534 / 0 / 0 (178 pairs) |
 
-- **Ours.**
-  - Every binary stratum is clean in at least 97 % of its operations, except two. Exact-coplanar is 87.7 %, the worst stratum. Unit-origin is 91.1 %: its pairs are mostly contact pairs, which are not rotated. All 28 broken binary results of ours are exact-coplanar contact pairs from the November run.
-  - The short chains (November) are 87.7 % clean.
-  - No generic-transverse, near-coincident, disjoint or hub operation is broken.
-  - Ours has no degenerate-only result: its rounding repair removes degenerate triangles.
-- **Manifold.** Mostly clean or degenerate-only, with a few broken results. Its degenerate-only share is large: 36 % of the clean-manifold stratum's operations, 77 % of the large stratum's.
-- **CGAL EPECK** (on the 100-pair sample and the contact runs): broken in 28 % of its binary operations (199 of 708; 20 more failed). Near-coincident pairs never came out clean (0 of 180).
-- This report does not split "broken" by reason. The rows carry the `NotCleanReason`, so `strata.py` can add that column.
+- **Pinched results count as clean.** Correct, touching themselves only at an edge or a vertex, they are clean per `analyze.py` (owner 2026-11-17) and the plan ("pinches shown"). The first version of `strata.py` counted them as broken; this report fixes that and shows them in a column. Ours has 56 pinched results among the exact-coplanar ones, mostly mirror differences.
+- **Ours, binary.** 5325 of 5457 operations are clean (97.6 %); one is degenerate-only; 131 are broken.
+  - **129 are emptied by the rounding:** the difference of a model and its copy shifted by a few ulps is, exactly, a shell a few ulps thick, which the rule for thin exact solids removes (owner 2026-11-19). That is 69 of 69 in `abc-pairs`, 60 of 60 in `thingi-contact`, and it is the whole near-coincident "broken" column.
+  - **The other 2 are pinched mirror differences** whose volume identities miss 1e-7: `thingi-contact` mirror p0024 (1.3e-7) and `abc-pairs` c0199 (2.4e-5).
+  - Without the emptied ones, ours is broken in 2 of 5328 binary operations.
+- **Ours, the short chains** (November library): 298 of 318 clean. The 20 broken are 19 emptied steps and one other.
+- **Manifold** is never broken on generic pairs, but degenerate-only in 43 % of them; on near-coincident pairs it is broken in 13 %.
+- **CGAL EPECK** is clean on generic and disjoint pairs (with some degenerate-only results). On near-coincident pairs it is clean in 3 of 582 operations (189 degenerate-only, 355 broken, 35 failed).
 
-**Timing on the shared subset** (the operations all three methods solved; per-operation ratios to ours):
-- **Overall:** manifold takes a median 0.18-0.19 of ours' time on the small and medium pairs, CGAL EPECK 0.24-0.26. The large and asymmetric pairs, with few shared operations, give 0.15-0.24 and 0.33-0.38. Ours' medians are 88 ms (small), 210 ms (medium) and 496 ms (large). No shared operation took over 5 s.
-- **PAR-2:** it reverses the order where the others fail. Exact-coplanar is 74 s (ours) against 79 s (manifold) and 113 s (CGAL EPECK); near-coincident is 1.2 s against 117 s and 587 s.
-- **Small shared subsets:** near-coincident has 4 of 180 operations, high-valence-hub 3 of 6. There the ratios rest on very few operations.
+**Timing on the shared subset** (binary: 1989 of 2457 operations that all three solved; ratios per operation to ours):
+- **Medians:** ours 250 ms, manifold 33 ms, CGAL EPECK 55 ms; median ratios 0.14 and 0.25.
+- **Above 5 s:** CGAL EPECK 22 operations, ours 1; none above 20 s in the shared subset.
+- **PAR-2 per stratum:** exact-coplanar 2.7 s (ours) against 47 s (manifold) and 46 s (CGAL EPECK). Near-coincident 134 s (ours; the emptied differences count as unsolved) against 78 s and 402 s.
+- **Outside the shared subset:** issue #2478, two ulp-shift differences of ours at 25-26 s.
 
-**Next.** Two data steps, then the owner's decision:
-- a `thingi-contact` run on master (its rows now carry the features), to replace the November rows of the contact strata;
-- the first `abc-pairs` run (48235389831), whose rows carry the features from the start.
-
-Then the owner decides on the threshold proposals above, and phase 2 (the stratified pool and the procedural families for the empty strata) starts.
+**Open points for phase 2:**
+- **Owner decisions:**
+  - the four thresholds above;
+  - whether a result emptied by the thin-solid rule counts as broken. It is "broken" here, and correct by the rule.
+- **Not verified here:**
+  - the identity drift of 9 `abc-pairs-self` pairs (up to 4.6e-6, clean results);
+  - whether the pinches of the mirror differences are exactly those of the exact result.
+- **Issue #2478:** its procedural stand-in shows a union left with degenerate triangles at a pair-test budget stop.
+- **Missing features:** the chains have none; a `boolean-features` mode for their first steps would tag them.

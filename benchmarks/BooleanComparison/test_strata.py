@@ -97,6 +97,9 @@ class TierAndStatisticsTests(unittest.TestCase):
         self.assertEqual(S.tier(row(union_clean_reason="degenerate triangles", union_selfint=2), "union"), "broken")
         self.assertEqual(S.tier(row(union_clean_reason="degenerate triangles", diff_error=1e-6), "union"), "broken")
         self.assertEqual(S.tier(row(union_clean_reason="not closed"), "union"), "broken")
+        # pinched: correct, touching itself only at an edge or a vertex (analyze.py, owner 2026-11-17), clean if the identities hold
+        self.assertEqual(S.tier(row(union_clean_reason="pinches"), "union"), "clean")
+        self.assertEqual(S.tier(row(union_clean_reason="pinches", ie_error=1e-5), "union"), "broken")
 
     def test_wilson_and_shifted_geomean(self):
         lo, hi = S.wilson(90, 90)
@@ -136,6 +139,14 @@ class ReportTests(unittest.TestCase):
         self.assertIn("Worst stratum for ours: combinatorial = high-valence-hub: clean 33.3 %", out)
         hub = [l.split("|") for l in out.splitlines() if l.startswith("| combinatorial | high-valence-hub | ours |")][0]
         self.assertEqual([x.strip() for x in hub[4:11]], ["2", "6", "0", "0", "2", "2", "2"])
+
+    def test_the_pinched_and_the_emptied_columns(self):
+        rows = [row(file="p0_1+2", union_clean_reason="pinches"),
+                row(file="p1_1+2", difference_clean_reason="empty", difference_removed_components=3)]
+        out = self.report(rows)
+        line = [l.split("|") for l in out.splitlines() if l.startswith("| scale | small | ours |") and "%" in l][0]
+        self.assertEqual([x.strip() for x in line[8:11]], ["5", "0", "1"])         # clean 5 (the pinched one among them), broken 1 (the emptied one)
+        self.assertEqual([x.strip() for x in line[15:17]], ["1", "1"])
 
     def test_timing_only_on_the_operations_every_method_solved(self):
         rows = []
