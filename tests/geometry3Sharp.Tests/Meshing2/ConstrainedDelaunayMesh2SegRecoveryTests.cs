@@ -280,8 +280,6 @@ namespace geometry3Sharp.Tests
                 }
                 return sum;
             }
-            double expectedArea = MeshArea(baseRes.Mesh);
-
             double RingArea(IReadOnlyList<Vector2d> pts, int count)
             {
                 // Shift by pts[0] so large translations (e.g. UTM +1e6) do not lose precision in shoelace area.
@@ -309,24 +307,30 @@ namespace geometry3Sharp.Tests
                 double area = MeshArea(res.Mesh);
                 double ringArea = RingArea(tx.Points, 16);
                 Assert.InRange(area, ringArea * (1.0 - 1e-9), ringArea * (1.0 + 1e-9));
+                if (sim.IsExact) {
+                    Assert.Equal(baseRes.Mesh.Vertices.Count, res.Mesh.Vertices.Count);
+                    Assert.Equal(baseRes.Mesh.Triangles.Count, res.Mesh.Triangles.Count);
+                    Assert.Equal(baseRes.Mesh.Subsegments.Count, res.Mesh.Subsegments.Count);
+                }
             }
 
-            // Reuse A -> extreme tiny scale B -> large comb C -> A must match fresh A bit-for-bit.
+            // Reuse A -> extreme tiny scale B (shift > 1023 fallback) -> large comb C -> A must match fresh A bit-for-bit.
             var reused = new ConstrainedDelaunayMesh2 { ResolveCrossings = true };
             var rA1 = reused.Compute(baseInput);
 
-            var tiny = new ConstrainedMesh2Input();
-            double s = 1e-305; // shift > 1000, near ScaleFactorForShift boundary
-            tiny.Points.Add(new Vector2d(0, 0));
-            tiny.Points.Add(new Vector2d(10 * s, 0));
-            tiny.Points.Add(new Vector2d(10 * s, 10 * s));
-            tiny.Points.Add(new Vector2d(0, 10 * s));
-            tiny.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
-            tiny.Segments.Add(new Mesh2Segment(0, 2));
-            tiny.Segments.Add(new Mesh2Segment(1, 3));
-            var rTiny = reused.Compute(tiny);
-            Assert.Equal(Triangulation2Status.Success, rTiny.Status);
-            AssertValidConstrainedMesh(rTiny.Mesh);
+            foreach (double s in new[] { 1e-305, 1e-310 }) {
+                var tiny = new ConstrainedMesh2Input();
+                tiny.Points.Add(new Vector2d(0, 0));
+                tiny.Points.Add(new Vector2d(10 * s, 0));
+                tiny.Points.Add(new Vector2d(10 * s, 10 * s));
+                tiny.Points.Add(new Vector2d(0, 10 * s));
+                tiny.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+                tiny.Segments.Add(new Mesh2Segment(0, 2));
+                tiny.Segments.Add(new Mesh2Segment(1, 3));
+                var rTiny = reused.Compute(tiny);
+                Assert.Equal(Triangulation2Status.Success, rTiny.Status);
+                AssertValidConstrainedMesh(rTiny.Mesh);
+            }
 
             var comb = ConstrainedDelaunayMesh2BundleTests.DeepReflexCavityWithHangingSpurs(90);
             var rComb = reused.Compute(comb);
