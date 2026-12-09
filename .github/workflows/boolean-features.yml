@@ -1,0 +1,220 @@
+name: Boolean benchmark features and strata
+
+# Phase 1 of the stratified boolean benchmark (docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md, owner 2026-12-08): the cheap pre-run
+# features of the pairs of the existing classes, and the stratum report of their stored result rows. No boolean runs here: each pair of
+# the committed lists (thingi-pairs pairs.csv and pairs_size.csv, the thingi-contact list as far as a run used it) is placed as
+# compare.py places it and measured (BooleanComparison pair-features), and the models of the lists get their model features
+# (model-features). Manual only (workflow_dispatch). The Thingi10K models are fetched from huggingface at run time on GitHub-hosted
+# runners and never leave a job; the feature tables are numbers per model id and per pair id (owner 2026-12-08: a feature table may be
+# committed, no geometry, no per-vertex data). The tables and the report go to the data branch runs/boolean-features
+# (run-<run id>-<label>); the report is also printed into the job log.
+on:
+  workflow_dispatch:
+    inputs:
+      library_ref:
+        description: 'Ref of the benchmark tool (must contain the pair-features and model-features commands)'
+        default: 'master'
+      label:
+        description: 'Name of the run in the data branch'
+        default: 'phase1'
+      normal_shard:
+        description: 'Pairs of pairs.csv per job (1000 pairs)'
+        default: '250'
+      size_shard:
+        description: 'Pairs of pairs_size.csv per job (100 pairs, 100k-1M triangles each)'
+        default: '25'
+      contact_limit:
+        description: 'Pairs per variant of the thingi-contact list (the boolean run 43949164518 used 30)'
+        default: '30'
+      pairs_run:
+        description: 'Directory of the thingi-pairs run on runs/thingi-pairs whose rows are reported'
+        default: 'run-48163829861-20261208'
+      contact_run:
+        description: 'Directory of the thingi-contact run on runs/thingi-contact whose rows are reported'
+        default: 'run-43949164518'
+      chained_run:
+        description: 'Directory of the abc-chained run on runs/abc-chained whose rows are reported (no features: its axes stay unknown but scale and operation)'
+        default: 'run-46138598811'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          NORMAL: ${{ inputs.normal_shard }}
+          SIZE: ${{ inputs.size_shard }}
+          LABEL: ${{ inputs.label }}
+          LIMIT: ${{ inputs.contact_limit }}
+          PAIRS_RUN: ${{ inputs.pairs_run }}
+          CONTACT_RUN: ${{ inputs.contact_run }}
+          CHAINED_RUN: ${{ inputs.chained_run }}
+        run: |
+          [[ "$LABEL" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "label: letters, digits, . _ - only"; exit 1; }
+          for n in "$NORMAL" "$SIZE" "$LIMIT"; do [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "shards and contact_limit: positive whole numbers"; exit 1; }; done
+          for r in "$PAIRS_RUN" "$CONTACT_RUN" "$CHAINED_RUN"; do [[ "$r" =~ ^run-[A-Za-z0-9._-]+$ ]] || { echo "run directories: run-<letters, digits, . _ ->"; exit 1; }; done
+          m=$(python3 -c '
+          import json, sys
+          normal, size = int(sys.argv[1]), int(sys.argv[2])
+          inc = [{"id": f"normal-{i}", "kind": "normal", "lo": lo, "hi": min(lo + normal, 1000)} for i, lo in enumerate(range(0, 1000, normal))]
+          inc += [{"id": f"size-{i}", "kind": "size", "lo": lo, "hi": min(lo + size, 100)} for i, lo in enumerate(range(0, 100, size))]
+          inc.append({"id": "contact", "kind": "contact", "lo": 0, "hi": 0})
+          print(json.dumps({"include": inc}))' "$NORMAL" "$SIZE")
+          n=$(echo "$m" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["include"]))')
+          [ "$n" -le 256 ] || { echo "$n jobs: a matrix holds at most 256 (larger shards)"; exit 1; }
+          echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          echo "$n jobs" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  features:
+    needs: plan
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.library_ref }}
+          path: lib
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the benchmark tool
+        run: |
+          dotnet build lib/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release
+          cp -r lib/benchmarks/BooleanComparison/bin/Release/net10.0 frozen
+          for c in pair-features model-features thingi-pair thingi-contact; do grep -q "case \"$c\"" lib/benchmarks/BooleanComparison/Program.cs || { echo "library_ref has no command $c"; exit 1; }; done
+          git -C lib rev-parse HEAD > lib_sha.txt
+      - name: Fetch the models and write the cases
+        env:
+          KIND: ${{ matrix.kind }}
+          LO: ${{ matrix.lo }}
+          HI: ${{ matrix.hi }}
+          LIMIT: ${{ inputs.contact_limit }}
+        run: |
+          S=scripts/benchmarks/BooleanComparison/data
+          if [ "$KIND" = contact ]; then
+            python3 $S/thingi_contact.py fetch data --limit "$LIMIT"
+            python3 $S/thingi_contact.py manifest data cases.jsonl --limit "$LIMIT"
+          else
+            if [ "$KIND" = size ]; then P=pairs_shard_size.csv; else P=pairs_shard.csv; fi
+            python3 $S/thingi_pairs_runs.py shard "$KIND" "$LO" "$HI" "$P"
+            python3 $S/thingi_pairs_runs.py fetch data "$P"
+            python3 $S/thingi_pairs.py manifest "$P" data cases.jsonl
+          fi
+      - name: Pair and model features (no boolean)
+        env:
+          BOOLCMP_TOOL: ${{ github.workspace }}/frozen/BooleanComparison.dll
+          JOB: ${{ matrix.id }}
+        run: |
+          python3 scripts/benchmarks/BooleanComparison/data/strata.py features cases.jsonl "pair_features-$JOB.jsonl"
+          dotnet frozen/BooleanComparison.dll model-features "model_features-$JOB.csv" data/meshes/*
+          wc -l "pair_features-$JOB.jsonl" "model_features-$JOB.csv"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: features-${{ matrix.id }}
+          # numbers per pair id and model id: no mesh, no derived mesh
+          path: |
+            pair_features-${{ matrix.id }}.jsonl
+            model_features-${{ matrix.id }}.csv
+            lib_sha.txt
+
+  report:
+    needs: [plan, features]
+    # (not after a failed plan; after failed feature jobs the report is written from the shards that finished, and run.txt says so)
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: boolean-features-data-branch
+      cancel-in-progress: false
+    permissions:
+      contents: write   # the data branch runs/boolean-features
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          path: art
+      - name: Feature tables and the stratum report of the stored rows
+        env:
+          PAIRS_RUN: ${{ inputs.pairs_run }}
+          CONTACT_RUN: ${{ inputs.contact_run }}
+          CHAINED_RUN: ${{ inputs.chained_run }}
+        run: |
+          set -o pipefail
+          for r in "$PAIRS_RUN" "$CONTACT_RUN" "$CHAINED_RUN"; do [[ "$r" =~ ^run-[A-Za-z0-9._-]+$ ]] || { echo "run directories: run-..."; exit 1; }; done
+          cat art/*/pair_features-*.jsonl > pair_features.jsonl
+          python3 -c '
+          import csv, glob, sys
+          rows, header = {}, None
+          for p in sorted(glob.glob("art/*/model_features-*.csv")):
+              with open(p) as f:
+                  r = list(csv.reader(f))
+              header = header or r[0]
+              for x in r[1:]:
+                  rows.setdefault(x[0], x)
+          w = csv.writer(open("model_features.csv", "w", newline=""), lineterminator="\n")
+          w.writerow(header or ["id"])
+          w.writerows(rows[k] for k in sorted(rows))'
+          wc -l pair_features.jsonl model_features.csv
+          mkdir -p rows
+          for b in thingi-pairs:"$PAIRS_RUN" thingi-contact:"$CONTACT_RUN" abc-chained:"$CHAINED_RUN"; do
+            branch=${b%%:*}; dir=${b#*:}
+            git fetch -q --depth=1 origin "runs/$branch:refs/remotes/origin/runs/$branch"
+            for f in $(git ls-tree -r --name-only "origin/runs/$branch" "$dir" | grep -E 'results[^/]*\.jsonl$'); do
+              git show "origin/runs/$branch:$f" > "rows/$branch-$(echo "$f" | tr '/' '_')"
+            done
+          done
+          ls rows | wc -l
+          python3 benchmarks/BooleanComparison/data/strata.py report rows/*.jsonl --features pair_features.jsonl --methods ours,manifold,cgal_epeck | tee report.md >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/STRATA /' report.md
+      - name: Tables and report to runs/boolean-features
+        env:
+          LABEL: ${{ inputs.label }}
+          LIB_REF: ${{ inputs.library_ref }}
+          FEATURES_RESULT: ${{ needs.features.result }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: |
+          jobs=$(echo "$MATRIX" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["include"]))')
+          shards=$(ls -d "$GITHUB_WORKSPACE"/art/features-* 2> /dev/null | wc -l)
+          d=$(mktemp -d)
+          git worktree add -q --detach "$d"
+          for f in pair_features.jsonl model_features.csv report.md; do [ -f "$f" ] && cp "$f" "$RUNNER_TEMP/"; done
+          cd "$d"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin runs/boolean-features > /dev/null; then
+            git fetch -q --depth=1 origin runs/boolean-features:refs/remotes/origin/runs/boolean-features
+            git checkout -q -B runs/boolean-features origin/runs/boolean-features
+          else
+            git checkout -q --orphan runs/boolean-features
+            git rm -rqf .
+          fi
+          r="run-$GITHUB_RUN_ID-$LABEL"
+          mkdir -p "$r"
+          for f in pair_features.jsonl model_features.csv report.md; do [ -f "$RUNNER_TEMP/$f" ] && cp "$RUNNER_TEMP/$f" "$r/"; done
+          printf 'library_ref %s\nfeatures %s\nshards %s of %s with results\n' "$LIB_REF" "$FEATURES_RESULT" "$shards" "$jobs" > "$r/run.txt"
+          git add .
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Boolean benchmark features run $GITHUB_RUN_ID ($LABEL)"
+          git push origin runs/boolean-features

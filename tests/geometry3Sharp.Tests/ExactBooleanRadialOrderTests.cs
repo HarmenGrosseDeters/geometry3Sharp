@@ -498,11 +498,12 @@ namespace geometry3Sharp.Tests
                     prints.Add(Union(f, solids));
             // (re-pinned for #1410: an exact vertex is rounded to the nearest double now, not toward zero; entries 7 and 11 to 19 changed, the other ten did not.
             // Re-pinned for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9: flat regions retriangulated by kernel ears; entries 5, 6, 7, 8, 9, 10, 11, 12 changed, the other 12 did not.
+            // Re-pinned for #2230 / #2257 Step B (dynamic min-degree removal order): entries 4, 5, 6 (0-based) changed, the other 17 did not.
             // The changed simplifications break cocircular ties differently or give the same triangles in another order, the counts after
             // the slash are unchanged)
             string[] frozen = {
                 "4352B4BE6D58682A/1", "B9B7219848B16705/1", "4BB68A0AF50E7D13/1", "B72061C9774201C2/1",
-                "B1B9FAF0274BCD10/1", "4D7F183AE6953BB3/1", "82A8E0EA87E31140/1", "FEA3ADB4EAD5C0FA/6",
+                "50922F6953F017E3/1", "4EE90E698442CBF3/1", "A8DB237C68B04B07/1", "FEA3ADB4EAD5C0FA/6",
                 "0012FB325F4EDA9C/0", "C06A8A82D8162E19/0", "975DC6A840FADA0E/0", "96ABF4920586AC40/2",
                 "6D44EDB08E606BB3/0", "3C961EB3580F87BF/0", "D4A25636316F5E1F/0", "9A56595F4876AE39/0",
                 "879C6EDA5172EB09/0", "3FAD211B16A06566/0", "7EC1ED90A0316F73/0", "D7C18CCB04B2969F/0",

@@ -27,7 +27,7 @@ The recommendation is V2 (section 8).
 
 `ExactPlanarSimplify` (inside the assembly of `ExactMeshBoolean`) removes the new points of a boolean result that the
 shape does not need: points inside a flat region, or on a straight edge between two flat regions. Per point, in the
-order `ComparePoints`:
+order `ComparePoints` (later replaced by dynamic minimum-degree order with `ComparePoints` tie-breaks in #2230 / #2257 Step B, PR #2419):
 
 1. The point's triangles form one closed fan (its star). The point goes; the star's boundary is a star-shaped polygon.
 2. The polygon is triangulated by ear clipping (`ear_clip`; from 256 points `ear_clip_indexed`, the doubly linked

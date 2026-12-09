@@ -177,7 +177,14 @@ Locally, on master with #2439:
 - Where no run stops: identical (the same rule as O3c, #2394).
 - At a stop: a later stop with fewer defects. That is the condition the owner accepted for O3c.
 
-**Built and measured, then parked (owner, 2026-12-08).** The implementation is draft #2444, closed; its branch `claude/rounding-old-partners-first` is kept.
+**Un-parked (owner, 2026-12-08) as one lever with the tie exit (H1).** Alone, 4a gives little (below). The diagnosis behind the combination:
+- On 42327, 65 % (union) and 37 % (difference) of the exact tests are evaluations rejected as ties.
+- A tie is rejected only after its whole neighbourhood is tested.
+- With the tie exit, the old partners decide it.
+
+Built together in the PR of `docs/design/SAFE_ROUNDING.md` "The tie exit with the old partners first": 4.7× (union) and 2.6× (difference) the evaluations per budget on 42327.
+
+**Before: built and measured alone, then parked (owner, 2026-12-08).** The implementation is draft #2444, closed; its branch `claude/rounding-old-partners-first` is kept.
 
 What it does:
 - Before the added triangles are tested against their box neighbours, a pass tests them against the removed triangles' old partners. It uses the same box overlap as `near`, the same star and degenerate filters, and ascending ids.

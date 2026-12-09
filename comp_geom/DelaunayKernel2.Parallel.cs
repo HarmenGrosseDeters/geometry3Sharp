@@ -534,7 +534,7 @@ namespace g3
 
             int edgeLimit = 3 * slots;
             int blocks = runner.Blocks(slots, 4096);
-            var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
+            var Pts = this.Pts; var V = this.V; var H = this.H;
             int inf = Infinite;
             var blockFailMsg = new string[blocks];
             var blockFailVertex = new int[blocks];
@@ -553,9 +553,9 @@ namespace g3
                         ++ghostCount;
                         continue;
                     }
-                    var a = new Vector2d(X[va], Y[va]);
-                    var bPt = new Vector2d(X[vb], Y[vb]);
-                    var c = new Vector2d(X[vc], Y[vc]);
+                    var a = Pts[va];
+                    var bPt = Pts[vb];
+                    var c = Pts[vc];
                     if (ExactPredicates.Orient2d(a, bPt, c) <= 0) {
                         blockFailMsg[b] = "triangle " + t + " is not counter-clockwise";
                         blockFailVertex[b] = va;
@@ -582,7 +582,7 @@ namespace g3
                         if (f < e) continue;
                         int vd = V[fRem == 0 ? fBase + 2 : f - 1];
                         if (vd == inf) continue;
-                        int s = ExactPredicates.InCircle(a, bPt, c, new Vector2d(X[vd], Y[vd]));
+                        int s = ExactPredicates.InCircle(a, bPt, c, Pts[vd]);
                         if (s > 0) {
                             blockFailMsg[b] = "edge " + ve + "-" + vn + " is not locally Delaunay";
                             blockFailVertex[b] = ve;

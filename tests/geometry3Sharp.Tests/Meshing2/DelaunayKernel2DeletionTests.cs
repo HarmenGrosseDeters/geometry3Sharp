@@ -237,7 +237,7 @@ namespace geometry3Sharp.Tests
         {
             var pts = new List<Vector2d> { new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(8, 8), new Vector2d(0, 8), new Vector2d(3, 4), new Vector2d(5, 5) };
             var k = Kernel(pts);
-            int Id(Vector2d p) => Enumerable.Range(0, pts.Count).Single(v => k.X[v] == p.x && k.Y[v] == p.y);
+            int Id(Vector2d p) => Enumerable.Range(0, pts.Count).Single(v => k.Pts[v].x == p.x && k.Pts[v].y == p.y);
             int a = Id(pts[4]), b = Id(pts[5]);
             Assert.False(k.DeleteVertex(b));
             Assert.False(k.DeleteVertex(a, firstMadeInput: 5));
@@ -292,8 +292,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(plain.V.Take(3 * plain.TriangleSlots), moved.V.Take(3 * moved.TriangleSlots));
                 for (int v = 0; v < plain.VertexCount; ++v) {
                     if (v == plain.Infinite) continue;
-                    var q = s.Apply(new Vector3d(plain.X[v], plain.Y[v], 0));
-                    Assert.Equal(q.x, moved.X[v]); Assert.Equal(q.y, moved.Y[v]);
+                    var q = s.Apply(new Vector3d(plain.Pts[v].x, plain.Pts[v].y, 0));
+                    Assert.Equal(q.x, moved.Pts[v].x); Assert.Equal(q.y, moved.Pts[v].y);
                 }
             }
         }

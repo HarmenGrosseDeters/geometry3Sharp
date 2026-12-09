@@ -435,18 +435,52 @@ namespace gs
         //
 
         DenseGrid3f corner_values_grid;
+        const float FloatMinNormal = 1.17549435e-38f; // 2^-126: subnormal floats lose precision and underflow loses sign
+        readonly object spilled_values_lock = new object();
+
+        long corner_linear_key(ref Vector3i idx)
+        {
+            return (long)idx.x + (long)corner_values_grid.ni * ((long)idx.y + (long)corner_values_grid.nj * (long)idx.z);
+        }
+
+        void write_spilled_corner_value(ref Vector3i idx, double dval)
+        {
+            long key = corner_linear_key(ref idx);
+            lock (spilled_values_lock) {
+                corner_values[key] = dval;
+                corner_values_grid[idx] = float.NaN;
+            }
+        }
+
+        double read_spilled_corner_value(ref Vector3i idx)
+        {
+            long key = corner_linear_key(ref idx);
+            lock (spilled_values_lock) {
+                return corner_values[key];
+            }
+        }
 
         double corner_value_grid(ref Vector3i idx)
         {
-            double val = corner_values_grid[idx];
-            if (val != float.MaxValue)
+            float val = corner_values_grid[idx];
+            if (val != float.MaxValue) {
+                if (float.IsNaN(val))
+                    return read_spilled_corner_value(ref idx);
                 return val;
+            }
 
             Vector3d v = corner_pos(ref idx);
+            double dval = Implicit.Value(ref v);
             // return the value as stored (float), also on the first evaluation: otherwise the cell that evaluates a
             // corner first sees the double and its neighbors the float, and with parallel slabs which one is first
-            // depends on the thread schedule (edge vertices and the inside test of the corner differ between runs)
-            float fval = (float)Implicit.Value(ref v);
+            // depends on the thread schedule (edge vertices and the inside test of the corner differ between runs).
+            // Spill to double only when float overflows, underflows/is subnormal, is NaN, or collides with float.MaxValue.
+            float fval = (float)dval;
+            if (float.IsNaN(fval) || float.IsInfinity(fval) || fval == float.MaxValue
+                || (dval != 0.0 && Math.Abs(fval) < FloatMinNormal)) {
+                write_spilled_corner_value(ref idx, dval);
+                return dval;
+            }
             corner_values_grid[idx] = fval;
             return fval;
         }
@@ -843,6 +877,45 @@ namespace gs
 
 
 
+        // (a + b) * 0.5, falling back to 0.5 * a + 0.5 * b only if a + b overflows double (bit-identical below ~8.9e307)
+        static double safe_mid(double a, double b)
+        {
+            double m = (a + b) * 0.5;
+            if (!double.IsInfinity(m))
+                return m;
+            return 0.5 * a + 0.5 * b;
+        }
+
+        // (iso - fa) / (fb - fa), scaling by exact 0.25 if either difference overflows double (bit-identical otherwise)
+        static double safe_mu(double iso, double fa, double fb)
+        {
+            double num = iso - fa;
+            double den = fb - fa;
+            if (!double.IsInfinity(num) && !double.IsInfinity(den) && den != 0.0)
+                return num / den;
+            if (double.IsInfinity(fa) && double.IsInfinity(fb))
+                return 0.5;
+            if (double.IsInfinity(fa))
+                return 1.0;
+            if (double.IsInfinity(fb))
+                return 0.0;
+            double sNum = 0.25 * iso - 0.25 * fa;
+            double sDen = 0.25 * fb - 0.25 * fa;
+            return sDen != 0.0 ? sNum / sDen : 0.5;
+        }
+
+        // a + mu * (b - a), falling back to (1 - mu) * a + mu * b only if b - a or the product overflows double
+        static double safe_lerp_coord(double a, double b, double mu)
+        {
+            double d = b - a;
+            if (!double.IsInfinity(d)) {
+                double q = a + mu * d;
+                if (!double.IsInfinity(q) && !double.IsNaN(q))
+                    return q;
+            }
+            return (1.0 - mu) * a + mu * b;
+        }
+
         /// <summary>
         /// root-find the intersection along edge from f(p1)=valp1 to f(p2)=valp2
         /// </summary>
@@ -860,17 +933,27 @@ namespace gs
             // LinearEdges bypasses the endpoint nudges used by the legacy modes.
             if (RootMode != RootfindingModes.LinearEdges) {
                 const double dt = 0.999999;
-                double tol = 0.00001 * (Math.Abs(IsoValue - valp1) + Math.Abs(IsoValue - valp2));
-                if (double.IsInfinity(tol)) tol = 0;      // (an infinite value: interpolate to the finite end, as upstream did)
+                double d1 = Math.Abs(IsoValue - valp1);
+                double d2 = Math.Abs(IsoValue - valp2);
+                double tol = 0.00001 * (d1 + d2);
+                if (double.IsInfinity(tol)) {
+                    // Finite values whose difference or sum overflowed double (~> 8.9e307): keep relative tolerance via exact 0.25 scaling;
+                    // truly infinite endpoint values keep tol = 0 (interpolate to the finite end, as upstream did).
+                    tol = (!double.IsInfinity(IsoValue) && !double.IsInfinity(valp1) && !double.IsInfinity(valp2))
+                        ? (0.00004 * Math.Abs(0.25 * IsoValue - 0.25 * valp1) + 0.00004 * Math.Abs(0.25 * IsoValue - 0.25 * valp2))
+                        : 0;
+                }
                 if (Math.Abs(valp1 - valp2) <= tol) {
-                    pIso = (p1 + p2) * 0.5;
+                    pIso.x = safe_mid(p1.x, p2.x);
+                    pIso.y = safe_mid(p1.y, p2.y);
+                    pIso.z = safe_mid(p1.z, p2.z);
                     return;
                 }
-                if (Math.Abs(IsoValue - valp1) < tol) {
+                if (d1 < tol) {
                     pIso = dt * p1 + (1.0 - dt) * p2;
                     return;
                 }
-                if (Math.Abs(IsoValue - valp2) < tol) {
+                if (d2 < tol) {
                     pIso = (dt) * p2 + (1.0 - dt) * p1;
                     return;
                 }
@@ -886,13 +969,20 @@ namespace gs
             }
 
             if (RootMode == RootfindingModes.LinearEdges) {
+                if (double.IsNaN(fa) || double.IsInfinity(fa) || double.IsNaN(fb) || double.IsInfinity(fb)
+                    || double.IsNaN(IsoValue) || double.IsInfinity(IsoValue) || !(fb > fa))
+                    throw new ArgumentException("LinearEdges requires finite, distinct crossing values");
                 double gap = fb - fa;
-                double t = (IsoValue - fa) / gap;
-                if (!(gap > 0) || double.IsInfinity(gap) || double.IsNaN(t) || double.IsInfinity(t))
+                double t = double.IsInfinity(gap) || double.IsInfinity(IsoValue - fa)
+                    ? (0.25 * IsoValue - 0.25 * fa) / (0.25 * fb - 0.25 * fa)
+                    : (IsoValue - fa) / gap;
+                if (double.IsNaN(t) || double.IsInfinity(t))
                     throw new ArgumentException("LinearEdges requires finite, distinct crossing values");
                 t = Math.Max(0, Math.Min(1, t));
                 for (int d = 0; d < 3; ++d) {
-                    double q = a[d] + t * (b[d] - a[d]);
+                    if (double.IsNaN(a[d]) || double.IsInfinity(a[d]) || double.IsNaN(b[d]) || double.IsInfinity(b[d]))
+                        throw new ArgumentException("LinearEdges requires finite edge coordinates");
+                    double q = safe_lerp_coord(a[d], b[d], t);
                     if (double.IsNaN(q) || double.IsInfinity(q))
                         throw new ArgumentException("LinearEdges requires finite edge coordinates");
                     pIso[d] = Math.Max(Math.Min(a[d], b[d]), Math.Min(Math.Max(a[d], b[d]), q));
@@ -905,7 +995,7 @@ namespace gs
             // converge on root
             if (RootMode == RootfindingModes.Bisection) {
                 for (int k = 0; k < RootModeSteps; ++k) {
-                    pIso.x = (a.x + b.x) * 0.5; pIso.y = (a.y + b.y) * 0.5; pIso.z = (a.z + b.z) * 0.5;
+                    pIso.x = safe_mid(a.x, b.x); pIso.y = safe_mid(a.y, b.y); pIso.z = safe_mid(a.z, b.z);
                     double mid_f = Implicit.Value(ref pIso);
                     if (mid_f < IsoValue) {
                         a = pIso; fa = mid_f;
@@ -919,10 +1009,10 @@ namespace gs
                 double mu = 0;
                 if (RootMode == RootfindingModes.LerpSteps) {
                     for (int k = 0; k < RootModeSteps; ++k) {
-                        mu = (IsoValue - fa) / (fb - fa);
-                        pIso.x = a.x + mu * (b.x - a.x);
-                        pIso.y = a.y + mu * (b.y - a.y);
-                        pIso.z = a.z + mu * (b.z - a.z);
+                        mu = safe_mu(IsoValue, fa, fb);
+                        pIso.x = safe_lerp_coord(a.x, b.x, mu);
+                        pIso.y = safe_lerp_coord(a.y, b.y, mu);
+                        pIso.z = safe_lerp_coord(a.z, b.z, mu);
                         double mid_f = Implicit.Value(ref pIso);
                         if (mid_f < IsoValue) {
                             a = pIso; fa = mid_f;
@@ -933,10 +1023,10 @@ namespace gs
                 }
 
                 // final lerp
-                mu = (IsoValue - fa) / (fb - fa);
-                pIso.x = a.x + mu * (b.x - a.x);
-                pIso.y = a.y + mu * (b.y - a.y);
-                pIso.z = a.z + mu * (b.z - a.z);
+                mu = safe_mu(IsoValue, fa, fb);
+                pIso.x = safe_lerp_coord(a.x, b.x, mu);
+                pIso.y = safe_lerp_coord(a.y, b.y, mu);
+                pIso.z = safe_lerp_coord(a.z, b.z, mu);
             }
         }
 

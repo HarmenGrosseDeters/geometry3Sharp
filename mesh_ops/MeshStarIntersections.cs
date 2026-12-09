@@ -107,7 +107,7 @@ namespace gs
             for (int k = 0; k < m; ++k)
                 order[k] = k;
             var loArr = lo.ToArray();
-            Array.Sort(order, (x, y) => { int c = loArr[x].CompareTo(loArr[y]); return c != 0 ? c : x.CompareTo(y); });
+            Array.Sort(order, new LoComparer(loArr));
             long budget = (long)MaxCandidatesPerTriangle * count + (long)wide.Count * count;
             var keys = new List<long>(2 * count + 16);
             for (int p = 0; p < m; ++p) {
@@ -215,6 +215,13 @@ namespace gs
         static void add(List<double> lo, List<double> hi, List<int> owner, double l, double h, int i)
         {
             lo.Add(l); hi.Add(h); owner.Add(i);
+        }
+
+        readonly struct LoComparer : IComparer<int>
+        {
+            readonly double[] lo;
+            public LoComparer(double[] lo) { this.lo = lo; }
+            public int Compare(int x, int y) { int c = lo[x].CompareTo(lo[y]); return c != 0 ? c : x.CompareTo(y); }
         }
 
         /// <summary>

@@ -100,6 +100,8 @@ static class DefectClusters
             ["count_rejections"] = r.CountRejections, ["count_rejection_tests"] = r.CountRejectionTests,
             ["count_rejection_fewest"] = r.CountRejectionFewestTests, ["count_rejection_ratios"] = r.CountRejectionRatios.ToArray(),
             ["exact_tests_old"] = r.ExactPairTestsOld,
+            // (the pass of the old partners, lever 4a: its exact tests, the intersecting pairs it found and the evaluations it rejected)
+            ["witness_tests"] = r.WitnessTests, ["witness_hits"] = r.WitnessHits, ["witness_exits"] = r.WitnessExits, ["tie_exits"] = r.TieExits,
             ["max_drift"] = double.IsNaN(r.MaxDrift) || double.IsInfinity(r.MaxDrift) ? (object)r.MaxDrift.ToString(System.Globalization.CultureInfo.InvariantCulture) : r.MaxDrift,
         };
 
