@@ -2075,14 +2075,19 @@ namespace gs
                 WrapSimplifyMinQuality, true, slabs, maxThreads);
         }
 
+        [ThreadStatic]
+        static bool disableLocalizedReplay;
+
         /// <summary>
-        /// (opt-in prototype, #2226 / #2429) When true on the current thread, SimplifyWithin uses Reducer's localized
+        /// (#2226 / #2429 / #2452) When true on the current thread (default), SimplifyWithin uses Reducer's localized
         /// replay (Pass 1 with KeepClearOf active and no si_grid, localized SI replay only around SI ancestors,
         /// plus localized deviation replay via LocalizedDeviationVertices on certification failure — zero seams).
-        /// Default false (unchanged).
+        /// Set false on the current thread to restore the per-collapse si_grid path.
         /// </summary>
-        [ThreadStatic]
-        internal static bool UseLocalizedReplay;
+        internal static bool UseLocalizedReplay {
+            get { return !disableLocalizedReplay; }
+            set { disableLocalizedReplay = !value; }
+        }
 
         /// <summary> Diagnostics of the last SimplifyWithin localized-replay run on the current thread (benchmarks/tests). </summary>
         [ThreadStatic]
@@ -2276,8 +2281,8 @@ namespace gs
                     CaptureRound0 = captureRound0, UseLocalizedReplay = UseLocalizedReplay
                 };
                 m = partitioned.Reduce(m, quadricDistance * quadricDistance);
-                if (UseLocalizedReplay && prefix == "")
-                    LastWrapReplayStats = partitioned.LastReplayStats;
+                if (prefix == "")
+                    LastWrapReplayStats = UseLocalizedReplay ? partitioned.LastReplayStats : null;
                 round0 = partitioned.Round0;
                 round1 = partitioned.Round1;
                 // (benchmarks: the parts of the reduction; the rounds run the slabs in parallel, setup and the last pass are serial)
@@ -2287,6 +2292,8 @@ namespace gs
                     phases[prefix + "reduce/last"] = partitioned.LastMs;
                 }
             } else {
+                if (prefix == "")
+                    LastWrapReplayStats = null;
                 Reducer reducer = new Reducer(m);
                 configure(reducer);
                 reducer.ReduceToMaxQuadricError(quadricDistance * quadricDistance);

@@ -1280,14 +1280,19 @@ namespace gs
         }
 
 
+        [ThreadStatic]
+        static bool disableLocalizedReplay;
+
         /// <summary>
-        /// (opt-in prototype, #2429) When true on the current thread, PostProcess uses Reducer's localized self-intersection
+        /// (#2429, #2452) When true on the current thread (default), PostProcess uses Reducer's localized self-intersection
         /// replay (mark ancestor vertices of Pass-1 SI pairs + margin rings, replay from contour with PreventSelfIntersections
         /// active only for collapses touching the marked region) instead of re-reducing the entire mesh with
-        /// PreventSelfIntersections. Default false (unchanged).
+        /// PreventSelfIntersections. Set false on the current thread to restore the full-mesh Pass-2 checked path.
         /// </summary>
-        [ThreadStatic]
-        internal static bool UseLocalizedReplay;
+        internal static bool UseLocalizedReplay {
+            get { return !disableLocalizedReplay; }
+            set { disableLocalizedReplay = !value; }
+        }
 
         /// <summary> Diagnostics of the last PostProcess localized-replay run on the current thread (benchmarks/tests). </summary>
         [ThreadStatic]
@@ -1325,6 +1330,7 @@ namespace gs
                         maxReplayRounds: 2,
                         cancelF: cancelF);
                 } else {
+                    LastReplayStats = null;
                     // reduce; if that pushed the surface through itself somewhere (the contour itself has no
                     // self-intersections), reduce again with every collapse checked (slower, so only then)
                     DMesh3 contour = new DMesh3(mesh);

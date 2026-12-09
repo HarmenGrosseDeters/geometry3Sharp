@@ -36,11 +36,12 @@ static class RoundingThingi
             return 1;
         }
         bool on = args[1] == "on";
-        bool localizedReplay = args.Length == 3 && args[2] == "localized-replay";
-        WindingContouring.UseLocalizedReplay = localizedReplay;
-        MeshRobustRepair.UseLocalizedReplay = localizedReplay;
         var row = new Dictionary<string, object> { ["kind"] = "rounding", ["id"] = Path.GetFileNameWithoutExtension(args[0]), ["mode"] = args[1] };
-        if (localizedReplay) row["localized_replay"] = true;
+        if (args.Length == 3 && args[2] == "localized-replay") {
+            WindingContouring.UseLocalizedReplay = true;
+            MeshRobustRepair.UseLocalizedReplay = true;
+            row["localized_replay"] = true;
+        }
         DMesh3 mesh = Program.Load(args[0]);
         if (mesh == null) { row["verdict"] = "error"; row["message"] = "load failed"; Emit(row); return 0; }
         row["tris_in"] = mesh.TriangleCount;

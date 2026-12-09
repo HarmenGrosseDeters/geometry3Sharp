@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Defaults_AreOff_AndLeaveDefaultPathUnchanged()
+        public void Defaults_AreOnForCallers_OffForLowLevelReducerAndPartitioned()
         {
             DMesh3 m = MakeSphere(1.0, 8, Vector3d.Zero);
             var r = new Reducer(m);
@@ -61,14 +61,134 @@ namespace geometry3Sharp.Tests
             Assert.Null(r.CollapseLog);
             Assert.Null(r.LocalizedSelfIntersectionVertices);
             Assert.Null(r.LocalizedDeviationVertices);
-            Assert.False(WindingContouring.UseLocalizedReplay);
-            Assert.False(MeshRobustRepair.UseLocalizedReplay);
             Assert.False(new PartitionedReduction().UseLocalizedReplay);
 
-            // Running with defaults produces null CollapseLog and a clean deterministic mesh
+            // Caller defaults are true on the current thread AND on a freshly spawned worker thread
+            // (guards against broken [ThreadStatic] field initializers that only run on thread 1).
+            Assert.True(WindingContouring.UseLocalizedReplay);
+            Assert.True(MeshRobustRepair.UseLocalizedReplay);
+            bool[] workerDefaults = System.Threading.Tasks.Task.Run(() => new[] {
+                WindingContouring.UseLocalizedReplay,
+                MeshRobustRepair.UseLocalizedReplay
+            }).GetAwaiter().GetResult();
+            Assert.True(workerDefaults[0]);
+            Assert.True(workerDefaults[1]);
+
+            // Low-level Reducer with defaults still produces null CollapseLog and a clean deterministic mesh
             r.ReduceToTriangleCount(m.TriangleCount / 2);
             Assert.Null(r.CollapseLog);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(new DMesh3(m, true), true));
+        }
+
+        [Fact]
+        public void UseLocalizedReplay_False_TakesLegacyPath_StandInFor1211691Class()
+        {
+            // Procedural stand-in for Thingi10K 1211691's class (solidify Pass-2 trigger where localized replay
+            // and legacy full-Pass-2 produce distinct, clean meshes): a thin-gap shell whose Pass-1 unchecked
+            // reduction leaves self-intersections, paired with a distant subdivided flat box (unmarked during
+            // replay, checked during legacy full Pass 2).
+            DMesh3 standIn = MakeThinShell(10, 0.99);
+            DMesh3 flatBox = new GridBox3Generator {
+                Box = new Box3d(new Vector3d(4.0, 0.0, 0.0), new Vector3d(1.0, 1.0, 1.0)),
+                EdgeVertices = 20
+            }.Generate().MakeDMesh();
+            MeshEditor.Append(standIn, flatBox);
+
+            const double reduceTol = 0.5;
+            const double cellSize = 0.16;
+            double tol = reduceTol * cellSize;
+
+            // Pinned from origin/master (6c57b33b9, default UseLocalizedReplay = false):
+            const string MasterStandInHash = "605C99AB0C4DF9E2D4FD7634";
+            const int MasterStandInTris = 718;
+            const string MasterWrapSlabsHash = "24D5B258E98A0EE9F74149D8";
+            const string MasterWrapSerialHash = "2281691E8F568429F9434E78";
+
+            // 1. Default (true): takes localized replay path and differs from legacy master hash (1211691 class)
+            Assert.True(WindingContouring.UseLocalizedReplay);
+            DMesh3 replayRes = WindingContouring.PostProcess(
+                new DMesh3(standIn), cleanup: false, reduceTolerance: reduceTol, cellSize: cellSize,
+                () => false, (_) => { });
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(replayRes, true));
+            Assert.True(replayRes.TriangleCount < standIn.TriangleCount);
+            Assert.NotNull(WindingContouring.LastReplayStats);
+            Assert.True(WindingContouring.LastReplayStats.InitialSelfIntersections > 0);
+            Assert.True(WindingContouring.LastReplayStats.Rounds >= 1);
+            Assert.False(WindingContouring.LastReplayStats.UsedFullFallback);
+            Assert.Equal(0, WindingContouring.LastReplayStats.FinalSelfIntersections);
+            Assert.NotEqual(MasterStandInHash, ReducerPairedContactsTests.Hash(replayRes));
+
+            // 2. Switch off (false): reproduces master's legacy full-Pass-2 output bit-for-bit
+            //    (and does not affect the default on other threads)
+            bool prevSolid = WindingContouring.UseLocalizedReplay;
+            bool prevWrap = MeshRobustRepair.UseLocalizedReplay;
+            try {
+                WindingContouring.UseLocalizedReplay = false;
+                MeshRobustRepair.UseLocalizedReplay = false;
+
+                // Thread-static isolation: a worker thread still sees the true default
+                bool[] workerStillTrue = System.Threading.Tasks.Task.Run(() => new[] {
+                    WindingContouring.UseLocalizedReplay,
+                    MeshRobustRepair.UseLocalizedReplay
+                }).GetAwaiter().GetResult();
+                Assert.True(workerStillTrue[0]);
+                Assert.True(workerStillTrue[1]);
+
+                DMesh3 legacyRes = WindingContouring.PostProcess(
+                    new DMesh3(standIn), cleanup: false, reduceTolerance: reduceTol, cellSize: cellSize,
+                    () => false, (_) => { });
+                Assert.Null(WindingContouring.LastReplayStats);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(legacyRes, true));
+                Assert.Equal(MasterStandInTris, legacyRes.TriangleCount);
+                Assert.Equal(MasterStandInHash, ReducerPairedContactsTests.Hash(legacyRes));
+
+                // Also matches explicit full-mesh Pass-2 Reducer directly
+                DMesh3 expectedLegacy = new DMesh3(standIn);
+                var fullReducer = new Reducer(expectedLegacy) {
+                    AreaWeightedQuadrics = false,
+                    EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad),
+                    MinCollapseTriangleQuality = 0.05,
+                    PreventSelfIntersections = true
+                };
+                fullReducer.ReduceToMaxQuadricError(tol * tol);
+                expectedLegacy = new DMesh3(expectedLegacy, true);
+                Assert.Equal(MasterStandInHash, ReducerPairedContactsTests.Hash(expectedLegacy));
+
+                // 3. MeshRobustRepair.SimplifyWithin with UseLocalizedReplay = false clears LastWrapReplayStats
+                //    and reproduces master's legacy per-collapse si_grid hashes (both slabs > 0 and slabs == 0)
+                DMesh3 obstacle = MakeSphere(0.90, 10, Vector3d.Zero);
+                DMesh3 wrap = MakeSphere(1.0, 12, Vector3d.Zero);
+                int sub;
+                DMesh3 wrapLegacySlabs = MeshRobustRepair.SimplifyWithin(
+                    wrap, quadricDistance: 0.02, maxDistance: 0.04, checkSelfIntersections: true,
+                    cancelF: () => false, out sub, minQuality: MeshRobustRepair.WrapSimplifyMinQuality,
+                    qualityAgainstWorst: true, slabs: 4, maxThreads: 2, phases: null, keepClearOf: obstacle);
+                Assert.Null(MeshRobustRepair.LastWrapReplayStats);
+                Assert.NotNull(wrapLegacySlabs);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(wrapLegacySlabs, true));
+                Assert.Equal(MasterWrapSlabsHash, ReducerPairedContactsTests.Hash(wrapLegacySlabs));
+
+                DMesh3 wrapLegacySerial = MeshRobustRepair.SimplifyWithin(
+                    wrap, quadricDistance: 0.02, maxDistance: 0.04, checkSelfIntersections: true,
+                    cancelF: () => false, out sub, minQuality: MeshRobustRepair.WrapSimplifyMinQuality,
+                    qualityAgainstWorst: true, slabs: 0, maxThreads: 1, phases: null, keepClearOf: obstacle);
+                Assert.Null(MeshRobustRepair.LastWrapReplayStats);
+                Assert.NotNull(wrapLegacySerial);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(wrapLegacySerial, true));
+                Assert.Equal(MasterWrapSerialHash, ReducerPairedContactsTests.Hash(wrapLegacySerial));
+
+                // Compare with UseLocalizedReplay = true on the same wrap (bit-identical to master)
+                MeshRobustRepair.UseLocalizedReplay = true;
+                DMesh3 wrapReplaySlabs = MeshRobustRepair.SimplifyWithin(
+                    wrap, quadricDistance: 0.02, maxDistance: 0.04, checkSelfIntersections: true,
+                    cancelF: () => false, out sub, minQuality: MeshRobustRepair.WrapSimplifyMinQuality,
+                    qualityAgainstWorst: true, slabs: 4, maxThreads: 2, phases: null, keepClearOf: obstacle);
+                Assert.NotNull(MeshRobustRepair.LastWrapReplayStats);
+                Assert.Equal(MasterWrapSlabsHash, ReducerPairedContactsTests.Hash(wrapReplaySlabs));
+            } finally {
+                WindingContouring.UseLocalizedReplay = prevSolid;
+                MeshRobustRepair.UseLocalizedReplay = prevWrap;
+            }
         }
 
         [Fact]
