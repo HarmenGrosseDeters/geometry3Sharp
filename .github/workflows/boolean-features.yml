@@ -43,6 +43,7 @@ jobs:
   plan:
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
@@ -51,9 +52,14 @@ jobs:
           NORMAL: ${{ inputs.normal_shard }}
           SIZE: ${{ inputs.size_shard }}
           LABEL: ${{ inputs.label }}
+          LIMIT: ${{ inputs.contact_limit }}
+          PAIRS_RUN: ${{ inputs.pairs_run }}
+          CONTACT_RUN: ${{ inputs.contact_run }}
+          CHAINED_RUN: ${{ inputs.chained_run }}
         run: |
           [[ "$LABEL" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "label: letters, digits, . _ - only"; exit 1; }
-          for n in "$NORMAL" "$SIZE"; do [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "shards: positive whole numbers"; exit 1; }; done
+          for n in "$NORMAL" "$SIZE" "$LIMIT"; do [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "shards and contact_limit: positive whole numbers"; exit 1; }; done
+          for r in "$PAIRS_RUN" "$CONTACT_RUN" "$CHAINED_RUN"; do [[ "$r" =~ ^run-[A-Za-z0-9._-]+$ ]] || { echo "run directories: run-<letters, digits, . _ ->"; exit 1; }; done
           m=$(python3 -c '
           import json, sys
           normal, size = int(sys.argv[1]), int(sys.argv[2])
@@ -61,7 +67,10 @@ jobs:
           inc += [{"id": f"size-{i}", "kind": "size", "lo": lo, "hi": min(lo + size, 100)} for i, lo in enumerate(range(0, 100, size))]
           inc.append({"id": "contact", "kind": "contact", "lo": 0, "hi": 0})
           print(json.dumps({"include": inc}))' "$NORMAL" "$SIZE")
+          n=$(echo "$m" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["include"]))')
+          [ "$n" -le 256 ] || { echo "$n jobs: a matrix holds at most 256 (larger shards)"; exit 1; }
           echo "matrix=$m" >> "$GITHUB_OUTPUT"
+          echo "$n jobs" | tee -a "$GITHUB_STEP_SUMMARY"
 
   features:
     needs: plan
@@ -128,9 +137,11 @@ jobs:
             lib_sha.txt
 
   report:
-    needs: features
-    if: ${{ !cancelled() && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    needs: [plan, features]
+    # (not after a failed plan; after failed feature jobs the report is written from the shards that finished, and run.txt says so)
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     concurrency:
       group: boolean-features-data-branch
       cancel-in-progress: false
@@ -181,7 +192,11 @@ jobs:
         env:
           LABEL: ${{ inputs.label }}
           LIB_REF: ${{ inputs.library_ref }}
+          FEATURES_RESULT: ${{ needs.features.result }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
         run: |
+          jobs=$(echo "$MATRIX" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)["include"]))')
+          shards=$(ls -d "$GITHUB_WORKSPACE"/art/features-* 2> /dev/null | wc -l)
           d=$(mktemp -d)
           git worktree add -q --detach "$d"
           for f in pair_features.jsonl model_features.csv report.md; do [ -f "$f" ] && cp "$f" "$RUNNER_TEMP/"; done
@@ -198,7 +213,7 @@ jobs:
           r="run-$GITHUB_RUN_ID-$LABEL"
           mkdir -p "$r"
           for f in pair_features.jsonl model_features.csv report.md; do [ -f "$RUNNER_TEMP/$f" ] && cp "$RUNNER_TEMP/$f" "$r/"; done
-          echo "library_ref $LIB_REF" > "$r/run.txt"
+          printf 'library_ref %s\nfeatures %s\nshards %s of %s with results\n' "$LIB_REF" "$FEATURES_RESULT" "$shards" "$jobs" > "$r/run.txt"
           git add .
           git diff --cached --quiet && exit 0
           git commit -q -m "Boolean benchmark features run $GITHUB_RUN_ID ($LABEL)"
