@@ -155,20 +155,20 @@ class ToolingTests(unittest.TestCase):
     def test_a_timeout_in_the_checks_is_not_a_timeout_of_the_operation(self):
         real = compare.execute
         try:
-            compare.execute = lambda cmd, timeout: (None, '{"stage": "op", "ms": 5, "ok": true}\n')
+            compare.execute = lambda cmd, timeout, env=None: (None, '{"stage": "op", "ms": 5, "ok": true}\n')
             r = compare.run_one("exact_imprint", "a_by_b", "/nonexistent", 1)
             self.assertEqual((r["status"], r["ms"], r["ok"]), ("check_timeout", 5, True))
             self.assertEqual(compare.run_one("ours", "union", "/nonexistent", 1)["status"], "timeout")    # boolean methods as before
             # a complete result printed before the kill is the result
-            compare.execute = lambda cmd, timeout: (None, '{"stage": "op", "ms": 5, "ok": true}\n{"ms": 5, "ok": true, "result_reason": ""}\n')
+            compare.execute = lambda cmd, timeout, env=None: (None, '{"stage": "op", "ms": 5, "ok": true}\n{"ms": 5, "ok": true, "result_reason": ""}\n')
             r = compare.run_one("exact_imprint", "a_by_b", "/nonexistent", 1)
             self.assertEqual((r["status"], r["result_reason"]), ("ok", ""))
             # the checks died after the operation line: never ok (it would be judged good with no checks)
-            compare.execute = lambda cmd, timeout: (subprocess.CompletedProcess(cmd, 134, '{"stage": "op", "ms": 5, "ok": true}\n', "Unhandled exception"), 900)
+            compare.execute = lambda cmd, timeout, env=None: (subprocess.CompletedProcess(cmd, 134, '{"stage": "op", "ms": 5, "ok": true}\n', "Unhandled exception"), 900)
             r = compare.run_one("float_cut", "a_by_b", "/nonexistent", 1)
             self.assertEqual((r["status"], r["ok"], r["ms"]), ("check_crash", False, 5))
             self.assertEqual(ti.outcome({f"a_by_b_{k}": v for k, v in r.items()}, "a_by_b"), "check_crash")
-            compare.execute = lambda cmd, timeout: (None, "")
+            compare.execute = lambda cmd, timeout, env=None: (None, "")
             self.assertEqual(compare.run_one("exact_imprint", "a_by_b", "/nonexistent", 1)["status"], "timeout")
         finally:
             compare.execute = real

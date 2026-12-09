@@ -265,6 +265,19 @@ class FeatureTests(unittest.TestCase):
         self.assertEqual(f["coplanar_pairs"], 20)
         self.assertEqual(f["near_coincident_pairs"], 0)
         self.assertEqual(f["largest_coplanar_patch_overlap"], 2)
+        # (owner 2026-12-09) the triangles in the overlap, their shape, and the p99 of the candidates per triangle
+        self.assertEqual(f["overlap_tris"], 20)                       # the cubes' triangles whose boxes meet the flat overlap box z = 1
+        self.assertAlmostEqual(f["aspect_p99_overlap"], 2.0)          # (a right isosceles triangle: longest edge squared over twice the area)
+        self.assertAlmostEqual(f["min_angle_deg_overlap"], 45.0)
+        self.assertTrue(1 <= f["candidates_per_tri_p99"] <= f["candidates_per_tri_max"], f)
+
+    def test_a_degenerate_triangle_has_an_infinite_aspect_written_as_the_largest_double(self):
+        v, t = cube(0, 1)
+        v = v + [(0.0, 0.0, 2.0), (1.0, 0.0, 2.0), (0.5, 0.0, 2.0)]   # three collinear points: a triangle of zero area
+        f = self.pair((v, t + [(8, 9, 10)]), shifted(cube(0, 1), dz=0.5))
+        self.assertNotIn("error", f)
+        self.assertEqual(f["aspect_p99"], 1.7976931348623157e308)     # (JSON has no infinity)
+        self.assertAlmostEqual(f["aspect_p99_overlap"], 2.0)          # the degenerate triangle lies outside the overlap box
 
     def test_disjoint_boxes_have_no_candidates(self):
         f = self.pair(cube(0, 1), shifted(cube(0, 1), dx=1.5))

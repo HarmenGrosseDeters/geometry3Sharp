@@ -1,0 +1,93 @@
+"""Tests of the procedural families of the stratified boolean benchmark (BooleanComparison synth-strata, data/strata_families.py): the
+smallest point of each family lands in its target strata by its own features; one boolean per family checks the oracle (the analytic volumes
+of the cluster point, ours_closed refusing an open input); and the check fails a generator that misplaces the refined patch or the hole.
+The full knob range runs on a runner (.github/workflows/strata-families.yml). Needs the built tool.
+Run: python3 -m unittest discover -s benchmarks/BooleanComparison -p 'test_strata_families.py' -v
+"""
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "data"))
+DLL = os.environ.get("BOOLCMP_TOOL", os.path.join(HERE, "bin/Release/net10.0/BooleanComparison.dll"))
+os.environ["BOOLCMP_TOOL"] = DLL
+import strata_families as F
+
+def read_off(path):
+    with open(path) as f:
+        lines = [l for l in f.read().splitlines() if l.strip()]
+    nv, nt = (int(x) for x in lines[1].split()[:2])
+    v = [tuple(float(x) for x in l.split()[:3]) for l in lines[2:2 + nv]]
+    t = [tuple(int(x) for x in l.split()[1:4]) for l in lines[2 + nv:2 + nv + nt]]
+    return v, t
+
+def write_off(path, v, t):
+    with open(path, "w") as f:
+        f.write(f"OFF\n{len(v)} {len(t)} 0\n")
+        f.writelines(f"{x!r} {y!r} {z!r}\n" for x, y, z in v)
+        f.writelines(f"3 {a} {b} {c}\n" for a, b, c in t)
+
+@unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
+class FamilyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = tempfile.mkdtemp(prefix="strata_families_test_")
+        subprocess.run(["dotnet", DLL, "synth-strata", cls.root, "--smallest"], check=True, capture_output=True)
+        with open(os.path.join(cls.root, "cases.jsonl")) as f:
+            cls.cases = {c["name"]: c for c in (json.loads(l) for l in f if l.strip())}
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def test_the_smallest_points_land_in_their_target_strata(self):
+        self.assertEqual(sorted(self.cases), ["cluster_k8_s2e-6", "dirty_open_h3_crossed", "dirty_open_h3_far", "dirty_self_exact", "dirty_self_near", "hub_v512_box"])
+        out = io.StringIO()
+        self.assertEqual(F.check(self.root, out), 0, out.getvalue())
+        self.assertEqual({c["class"] for c in self.cases.values()}, {"strata-proc-cluster", "strata-proc-hub", "strata-proc-dirty"})
+        self.assertEqual(self.cases["hub_v512_box"]["target"], {"combinatorial": "high-valence-hub", "scale": "asymmetric"})
+
+    def test_the_knob_moves_the_feature_of_the_stratum(self):
+        f = {n: F.features(c["case"]) for n, c in self.cases.items()}
+        self.assertGreaterEqual(f["cluster_k8_s2e-6"]["max_cluster_cell_overlap"], 16)
+        self.assertEqual(f["hub_v512_box"]["max_valence_overlap"], 512)
+        self.assertEqual(f["dirty_open_h3_far"]["boundary_vertices_overlap"], 0)
+        self.assertEqual(f["dirty_open_h3_crossed"]["boundary_vertices_overlap"], 3)
+
+    def run_case(self, name, methods):
+        import compare
+        return {r["method"]: r for r in compare.process(self.cases[name], methods, 120)}
+
+    def test_the_cluster_point_is_clean_with_the_analytic_volumes(self):
+        import strata as S
+        r = self.run_case("cluster_k8_s2e-6", ["ours"])["ours"]
+        self.assertEqual([S.tier(r, op) for op in S.OPS], ["clean"] * 3)
+        self.assertLess(r["expected_error"], 1e-9)                    # the analytic volumes of the two boxes
+
+    def test_the_hub_point_is_clean(self):
+        import strata as S
+        h = self.run_case("hub_v512_box", ["ours"])["ours"]
+        self.assertEqual([S.tier(h, op) for op in S.OPS], ["clean"] * 3)
+        self.assertLess(max(h["ie_error"], h["diff_error"]), 1e-9)
+
+    def test_ours_closed_refuses_an_open_input_and_ours_computes_it(self):
+        import compare
+        d = self.cases["dirty_open_h3_crossed"]["case"]
+        self.assertEqual(compare.run_one("ours_closed", "union", d, 120)["status"], "rejected")   # the library default
+        self.assertEqual(compare.run_one("ours", "union", d, 120)["status"], "ok")               # AllowOpenMeshes, as the benchmark runs ours
+
+    def test_the_check_fails_a_misplaced_patch_and_a_swapped_hole(self):
+        # the refined patch out of the overlap: B moved away from the patch's corner (the overlap box no longer holds it)
+        c = dict(self.cases["cluster_k8_s2e-6"])
+        d = tempfile.mkdtemp(prefix="strata_mutant_", dir=self.root)
+        shutil.copy(os.path.join(c["case"], "A.off"), d)
+        v, t = read_off(os.path.join(c["case"], "B.off"))
+        write_off(os.path.join(d, "B.off"), [(x + 0.4, y + 0.4, z) for x, y, z in v], t)
+        c["case"] = d
+        self.assertFalse(F.check_case(c)[0])
+        # the hole far where crossed is meant
+        far = dict(self.cases["dirty_open_h3_far"], target=self.cases["dirty_open_h3_crossed"]["target"])
+        self.assertFalse(F.check_case(far)[0])
+
+if __name__ == "__main__":
+    unittest.main()
