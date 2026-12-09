@@ -560,7 +560,46 @@ python3 data/abc_pairs.py summary results.jsonl
 
 The tests (`test_abc_pairs.py`) cover the pair list (determinism, prefixes, ranges, the three classes), the plan, the manifest and the summary, and they run one pair of each class end to end on procedural meshes. They also check the features against known values: a face contact of two cubes (84 box candidates, 20 coplanar pairs), disjoint boxes, a copy rotated by 1e-6 (near-coincident pairs, none coplanar), a cone's 300-valent apex inside and outside the overlap, an open boundary inside and outside the overlap box, and the model features of a cube.
 
-**Results.** None yet: the first full run follows the review of the workflow.
+**First run** (run 48235389831, 2026-12-09):
+- library master e0720575; chunk 0000; the defaults (300 generic, 200 contact, 100 self);
+- 12 shards finished in 55 minutes, with no placement refused;
+- 381 of the 400 sampled models are clean with 500-30000 triangles (exact weld, as in `abc-chained`; the hash of the clean list is the same in every shard);
+- manifold3d 3.0.1, CGAL 6.1.1 (Ubuntu package 6.1.1-2).
+
+The rows are on `runs/abc-pairs/run-48235389831-first`. The table counts the operations: clean, volume-consistent empty, empty because the rounding removed components, unclean (by reason), and time.
+
+| class | method | clean | empty | empty, removed by rounding | unclean | failed / timeout | median / p95 / max ms |
+|---|---|---|---|---|---|---|---|
+| generic (300) | ours | 733 | 167 | 0 | – | 0 | 211 / 338 / 547 |
+| generic | manifold | 587 | 167 | 0 | degenerate 146 | 0 | 30 / 45 / 57 |
+| generic | CGAL EPECK | 713 | 167 | 0 | degenerate 20 | 0 | 43 / 88 / 126 |
+| self (100) | ours | 300 | 0 | 0 | – | 0 | 465 / 984 / 1661 |
+| self | manifold | 58 | 0 | 0 | degenerate 242 | 0 | 53 / 136 / 279 |
+| self | CGAL EPECK | 57 | 0 | 0 | degenerate 243 | 0 | 176 / 381 / 511 |
+| face-contact (39) | ours | 77 | 39 | 0 | pinches 1 | 0 | 275 / 654 / 897 |
+| face-contact | manifold | 71 | 38 | 0 | degenerate 6, self-intersections 1, empty (inconsistent) 1 | 0 | 32 / 46 / 58 |
+| face-contact | CGAL EPECK | 68 | 39 | 0 | degenerate 9, pinches 1 | 0 | 49 / 2498 / 3086 |
+| partial-overlap (40) | ours | 116 | 4 | 0 | – | 0 | 270 / 480 / 583 |
+| partial-overlap | manifold | 92 | 4 | 0 | degenerate 24 | 0 | 33 / 55 / 60 |
+| partial-overlap | CGAL EPECK | 105 | 4 | 0 | degenerate 11 | 0 | 40 / 144 / 318 |
+| mirror (48) | ours | 110 | 1 | 0 | pinches 33 | 0 | 854 / 2411 / 3337 |
+| mirror | manifold | 53 | 1 | 0 | degenerate 77, pinches 6, not closed 5, self-intersections 2 | 0 | 48 / 372 / 416 |
+| mirror | CGAL EPECK | 28 | 1 | 0 | degenerate 94, pinches 4 | 17 | 1694 / 11028 / 13322 |
+| ulp-shift (37) | ours | 74 | 0 | 37 | – | 0 | 1492 / 7703 / 25181 |
+| ulp-shift | manifold | 80 | 8 | 0 | not closed 11, self-intersections 6, pinches 4, inside-out 2 | 0 | 66 / 184 / 208 |
+| ulp-shift | CGAL EPECK | 0 | 0 | 0 | not closed 82, degenerate 15 | 14 | 4482 / 30096 / 31498 |
+| ulp-shift-few (36) | ours | 76 | 0 | 32 | – | 0 | 1327 / 6556 / 26110 |
+| ulp-shift-few | manifold | 73 | 3 | 0 | self-intersections 12, degenerate 7, not closed 6, pinches 6, inside-out 1 | 0 | 68 / 264 / 304 |
+| ulp-shift-few | CGAL EPECK | 0 | 0 | 0 | not closed 60, degenerate 36 | 12 | 5406 / 25314 / 27090 |
+
+- **Generic pairs.** Ours is clean in every operation. Manifold and CGAL leave degenerate triangles in 16 % and 2 % of the operations, and are 7 and 5 times faster (median).
+- **Self copies** (a rotation by 1e-6 to 0.2 rad). Ours is clean in all 300 operations, removing 98 components. Manifold and CGAL leave degenerate triangles in about 80 %. In 9 of the 100 pairs, the volume identities of ours miss the class tolerance 1e-7, by up to 4.6e-6, on clean results. This is the drift of the rounding on nearly coincident surfaces, where the difference has a tiny volume.
+- **ulp-shift placements.** The difference of a model and its copy shifted by a few ulps is, exactly, a shell a few ulps thick. Ours removes it in every pair (69 of 69, "empty, removed by rounding"), under the rule for thin exact solids (owner 2026-11-19). Manifold returns a shell, mostly closed. CGAL EPECK closes none (or times out).
+  - The 23 operations of ours above 5 s are all in these placements.
+  - Two take more than 20 s: the difference of model 00002726 (trimesh_012) and its shifted copy, 26.1 s and 25.2 s. The rounding takes 22 s of them: 342 k pieces, 150 k of them degenerate. It stops at its pair-test budget (2e7) and then removes 314 thin components.
+  - This is the budget-stop class of #1630 / #1047. Among the cheap features of the pair, only the near-coincident candidates (19.7 k of 232 k) flag it.
+- **Mirror.** 32 of the 33 pinched results of ours are differences. A minus its mirror image across a face plane touches itself along that plane, so the pinches are taken to be those of the exact result; that is not verified here.
+- Every row carries the pair features, and the first shard wrote the model features of the 400 sampled models (`model_features.csv`). The stratified benchmark uses both ([BOOLEAN_BENCHMARK_STRATIFICATION.md](../../docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md)).
 
 ## Open Boolean Benchmark runner
 
