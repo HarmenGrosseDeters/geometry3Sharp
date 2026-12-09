@@ -35,9 +35,11 @@ AXES = {
 # full mantissa of the models before the placement, face amplification on the p99 of the candidates per triangle, the planar patch
 # relative to the overlap's triangles (PLANAR_SHARE of them, and more than PLANAR_PATCH); the design note gives the reasons
 SMALL, MEDIUM, ASYMMETRIC = 10_000, 100_000, 50
-SPARSE_FRACTION, SPARSE_MEAN, DENSE_MEAN, DENSE_MAX, AMPLIFIED_MAX = 0.01, 2, 8, 50, 100
+# (face-amplified on the p99 > 1000, coordinator 2026-12-09: 31 of the 1219 measured pairs, about the 30 per stratum of the plan; at 100 it held 42 %)
+SPARSE_FRACTION, SPARSE_MEAN, DENSE_MEAN, DENSE_MAX, AMPLIFIED_MAX = 0.01, 2, 8, 50, 1000
 HUB, PLANAR_PATCH, PLANAR_SHARE = 256, 100, 0.2
-SLIVER_ASPECT, SLIVER_ANGLE, CLUSTER_CELL = 1e3, 0.1, 16
+# (sliver-rich on the p99 aspect inside the overlap alone, coordinator 2026-12-09: the smallest angle, one triangle, put 72 % of the pairs there)
+SLIVER_ASPECT, CLUSTER_CELL = 1e3, 16
 FAR, SCALE_MISMATCH, FULL_MANTISSA = 1e3, 1e3, 0.5
 # the placements of thingi-contact / abc-pairs-contact and what they make
 PLACEMENT_CONTACT = {"face-contact": "exact-coplanar", "partial-overlap": "exact-coplanar", "mirror": "exact-coplanar",
@@ -141,8 +143,7 @@ def strata(row, table=None, models=None):
         elif f.get("aspect_p99_overlap") is None:
             s["rounding"] = "unknown"
         else:
-            s["rounding"] = ("sliver-rich" if f["aspect_p99_overlap"] > SLIVER_ASPECT or f.get("min_angle_deg_overlap", 180) < SLIVER_ANGLE
-                             else "well-shaped")
+            s["rounding"] = "sliver-rich" if f["aspect_p99_overlap"] > SLIVER_ASPECT else "well-shaped"
         # 7 coordinates: the placement (far, scale mismatch), then the precision of the models before it
         if f.get("center_over_diag", 0) > FAR:
             s["coordinates"] = "far-from-origin"
