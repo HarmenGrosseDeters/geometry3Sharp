@@ -1479,7 +1479,9 @@ namespace g3
                     System.Threading.Interlocked.Increment(ref FilterDecisions);
                 }
                 System.Threading.Interlocked.Increment(ref PairTestsChecked);
-                checkedThreads.TryAdd(Environment.CurrentManagedThreadId, true);
+                int thread = Environment.CurrentManagedThreadId;
+                if (checkedThreads.ContainsKey(thread) == false)   // (lock free; TryAdd takes a lock on every call, #2488)
+                    checkedThreads.TryAdd(thread, true);
                 return exact;
             }
             return TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, cu, ref U);
@@ -3330,6 +3332,7 @@ namespace g3
         readonly List<int> witnesses = new List<int>();
         readonly HashSet<int> witnessSet = new HashSet<int>();
         readonly List<int> witnessNear = new List<int>();
+        readonly HashSet<int> witnessNearSet = new HashSet<int>();
         readonly HashSet<long> witnessTested = new HashSet<long>(g3.EdgeKeyComparer.Instance);
 
         static long witness_key(int i, int x) => ((long)i << 32) | (uint)x;
@@ -3370,6 +3373,7 @@ namespace g3
                 Index3i t = added[i];
                 AxisAlignedBox3d bt = box(t);
                 tHub = -1;
+                bool witnessNearOf = false;
                 foreach (int x in witnesses) {
                     Index3i u = Mesh.GetTriangle(x);
                     // (the pairs the loop after the pass tests: x is a box neighbour of t (near: the closed boxes overlap), the star
@@ -3382,10 +3386,16 @@ namespace g3
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
                         continue;
                     if (check) {
-                        // (the box of the added triangle taken anew, not the pass's own)
-                        witnessNear.Clear();
-                        near(box(added[i]), witnessNear);
-                        if (witnessNear.Contains(x) == false)
+                        // (the box of the added triangle taken anew, not the pass's own; once per added triangle, not per pair: near
+                        // with check_near scans every triangle, which per pair made the checked runs of a fan 18 s, #2488)
+                        if (witnessNearOf == false) {
+                            witnessNear.Clear();
+                            near(box(added[i]), witnessNear);
+                            witnessNearSet.Clear();
+                            witnessNearSet.UnionWith(witnessNear);
+                            witnessNearOf = true;
+                        }
+                        if (witnessNearSet.Contains(x) == false)
                             throw new InvalidOperationException($"MeshRoundingRepair: the old partner {x} of the pass is no box neighbour of the added triangle {i}");
                     }
                     ExactPairTests++;

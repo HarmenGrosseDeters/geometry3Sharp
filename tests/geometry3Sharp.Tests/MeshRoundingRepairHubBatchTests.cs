@@ -206,9 +206,10 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // the two fans repaired with the batch, checked, and without it: the same mesh and counts. The repair contracts a centre
-        // there, so a batch at a hub the edit moves would give a wrong count (review of #2412, optional a: the moved-hub
-        // condition by behaviour)
+        // the two fans repaired with the batch and without it: the same mesh and counts. The repair contracts a centre there, so
+        // a batch at a hub the edit moves would give a wrong count (review of #2412, optional a: the moved-hub condition by
+        // behaviour; without it the batched run enumerates 2298999 neighbours, not 2218539). Both runs unchecked (#2488: the
+        // batch never fires here with the condition, so the check had nothing of the batch to compare; checked, the run took 18 s)
         [Fact]
         public void TwoFans_TheBatchIsTheRunWithoutIt()
         {
@@ -220,12 +221,10 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = TwoFans(out h1, out h2, out top);
                 var r = new MeshRoundingRepair(m);
                 MeshRoundingRepair.NoHubBatchOnThisThread = batch == false;
-                MeshRoundingRepair.CheckOnThisThread = batch;
                 try {
                     r.Apply();
                 } finally {
                     MeshRoundingRepair.NoHubBatchOnThisThread = false;
-                    MeshRoundingRepair.CheckOnThisThread = false;
                 }
                 runs.Add(r);
                 meshes.Add(m);
