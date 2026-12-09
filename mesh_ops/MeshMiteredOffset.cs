@@ -333,6 +333,7 @@ namespace gs
             SimplifyReverted = false;
             SimplifySelfIntersectionRetries = 0;
             BisectorCapVertexCount = 0;
+            BisectorNonPositiveCells = 0;
 
             if (is_cancelled()) {
                 fail(OffsetStatus.Cancelled, "cancelled");
@@ -757,8 +758,6 @@ namespace gs
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (!faceValid[t]) continue;
                 Index3i f = tris[t];
-                bool emitPosPrism = doPos;
-                bool emitNegPrism = doNeg;
                 if (bisectorCaps != null && bisectorCaps.IsCoreFace[t]) {
                     if (doPos) {
                         if (!emit_core_bisector_face_cell(combined, t, f, workVerts, faceNormal[t],
@@ -776,25 +775,19 @@ namespace gs
                         }
                         polyCount++;
                     }
-                    // Strictly interior core faces skip standard prisms completely; border-ring core faces only
-                    // emit an extra standard prism on a side where a concave incident edge can cut back inside
-                    // the standard prism (preventing concave border V-notches on narrow adjacent non-core faces).
-                    emitPosPrism = doPos && bisectorCaps.BorderNeedsPosPrism[t];
-                    emitNegPrism = doNeg && bisectorCaps.BorderNeedsNegPrism[t];
-                    if (!emitPosPrism && !emitNegPrism)
-                        continue;
+                    continue;
                 }
 
                 Vector3d a = workVerts[f.a], b = workVerts[f.b], c = workVerts[f.c];
                 Vector3d off = dWork * faceNormal[t];
-                if (emitPosPrism) {
+                if (doPos) {
                     if (!append_prism(combined, a, b, c, a + off, b + off, c + off, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
                         fail(OffsetStatus.Failed, "failed to emit outward offset prism for a valid face");
                         return false;
                     }
                     polyCount++;
                 }
-                if (emitNegPrism) {
+                if (doNeg) {
                     if (!append_prism(combined, a - off, b - off, c - off, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
                         fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
                         return false;
@@ -823,7 +816,8 @@ namespace gs
                 if (patchId[e0.tri] == patchId[e1.tri])
                     continue;
 
-                bool absorbedByBisector = bisectorCaps != null && bisectorCaps.IsCoreFace[e0.tri] && bisectorCaps.IsCoreFace[e1.tri];
+                if (bisectorCaps != null && bisectorCaps.IsCoreFace[e0.tri] && bisectorCaps.IsCoreFace[e1.tri])
+                    continue;
 
                 Vector3d pa = workVerts[e0.u], pb = workVerts[e0.v], pc0 = workVerts[e0.opp], pc1 = workVerts[e1.opp];
                 int orient = ExactPredicates.Orient3d(pa, pb, pc0, pc1);
@@ -844,19 +838,13 @@ namespace gs
                 }
 
                 if (orient < 0 && doPos) {
-                    if (absorbedByBisector) {
-                        // Edge wedge is already absorbed into the two adjacent core bisector cells; still record
-                        // the convex edge so any border (non-interior-core) endpoint still emits its corner polyhedron.
-                        record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane: null, partnerNormal: null);
-                    } else if (emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
+                    if (emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
                         dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
                         polyCount++;
                         record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null);
                     }
                 } else if (orient > 0 && doNeg) {
-                    if (absorbedByBisector) {
-                        record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane: null, partnerNormal: null);
-                    } else if (emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
+                    if (emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
                         dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
                         polyCount++;
                         record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null);

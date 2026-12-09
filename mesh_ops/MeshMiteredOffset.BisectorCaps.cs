@@ -22,6 +22,9 @@ namespace gs
         /// <summary> Number of interior core vertices whose corners were replaced by shared-wall bisector-cap cells in the last Compute(). </summary>
         internal int BisectorCapVertexCount;
 
+        /// <summary> (tests) number of emitted bisector cells that failed is_strictly_positive_polyhedron in the last Compute(). </summary>
+        internal int BisectorNonPositiveCells;
+
         // Tagged convex polyhedron clipper (each face carries its source planeId, -1 for box walls, -1000 for internal bisectors).
         // Mirrors ConvexPolyhedron.Clip: tracks live vertices, classifies with 3-state side (-1/0/+1) so splits only occur
         // across strictly opposite signs (t in (0, 1)), chains exact unmatched reversed on-plane half-edges, and fails closed
@@ -211,8 +214,6 @@ namespace gs
             public readonly bool[] IsCapVert;           // vertex has valid pos/neg cap chains
             public readonly bool[] IsCoreFace;          // all 3 vertices of face are IsCapVert, cell validated, and coupled to an interior core vertex
             public readonly bool[] IsInteriorCoreVert;  // vertex is IsCapVert and ALL incident faces are IsCoreFace
-            public readonly bool[] BorderNeedsPosPrism; // border-ring core face has a concave +n edge that may cut back inside its standard +n prism
-            public readonly bool[] BorderNeedsNegPrism; // border-ring core face has a concave -n edge that may cut back inside its standard -n prism
             public readonly Dictionary<int, List<Vector3d>>[] PosCaps;
             public readonly Dictionary<int, List<Vector3d>>[] NegCaps;
             public int InteriorCoreVertCount;
@@ -222,8 +223,6 @@ namespace gs
                 IsCapVert = new bool[nv];
                 IsCoreFace = new bool[nt];
                 IsInteriorCoreVert = new bool[nv];
-                BorderNeedsPosPrism = new bool[nt];
-                BorderNeedsNegPrism = new bool[nt];
                 PosCaps = doPos ? new Dictionary<int, List<Vector3d>>[nv] : null;
                 NegCaps = doNeg ? new Dictionary<int, List<Vector3d>>[nv] : null;
             }
@@ -258,10 +257,9 @@ namespace gs
         /// <summary>
         /// Builds shared-wall bisector-cap vertex chains with bit-exact wall cancellation for closed DoubleSided
         /// meshes whose interior vertices do not trigger MiterLimit bevel clamping or endpoint-plane clipping (#2299, #2464).
-        /// Only faces whose 3 vertices all have valid caps ("core faces") emit bisector cells; any edge shared by
-        /// two core faces cancels bit-for-bit and skips its edge wedge; any vertex surrounded purely by core faces
-        /// skips its corner polyhedron. Border-ring core faces only emit an extra standard prism on sides where an
-        /// incident concave edge can cut back inside the standard prism; non-core faces stay on the standard path.
+        /// Only faces whose 3 vertices all have valid caps ("core faces") emit bisector cells (never extra standard
+        /// prisms); any edge shared by two core faces cancels bit-for-bit and skips its edge wedge; any vertex
+        /// surrounded purely by core faces skips its corner polyhedron. Non-core faces stay on the standard path.
         /// </summary>
         BisectorCapData build_bisector_caps(
             Vector3d[] workVerts, List<Index3i> tris, bool[] faceValid, Vector3d[] faceNormal, int[] patchId,
@@ -490,9 +488,11 @@ namespace gs
             if (interiorCount == 0)
                 return null;
 
-            // Step 3b: Count strictly-interior vs border-ring core faces, and for border-ring core faces mark
-            // only the side(s) (+n / -n) where a concave incident edge can cut the bisector cell back inside
-            // the standard prism. On a convex-only side the bisector cell strictly contains the standard prism.
+            // Step 3b: Count strictly-interior vs border-ring core faces for the Step 4 net-yield gate.
+            // Because !hasOpenOrOddEdge restricts bisector caps to closed meshes, any concave cutback of a
+            // border-ring core cell lies strictly closer than d to the continuing non-core surface (covered
+            // by adjacent non-core prisms, edge wedges, and border vertex corners), so core faces never need
+            // redundant standard border prisms.
             int validFaces = 0;
             int strictCoreFaces = 0;
             int borderCoreFaces = 0;
@@ -502,51 +502,10 @@ namespace gs
                 validFaces++;
                 if (!data.IsCoreFace[t]) continue;
                 Index3i f = tris[t];
-                if (data.IsInteriorCoreVert[f.a] && data.IsInteriorCoreVert[f.b] && data.IsInteriorCoreVert[f.c]) {
+                if (data.IsInteriorCoreVert[f.a] && data.IsInteriorCoreVert[f.b] && data.IsInteriorCoreVert[f.c])
                     strictCoreFaces++;
-                    continue;
-                }
-                borderCoreFaces++;
-                void MarkEdge(int u, int v)
-                {
-                    if (!edgeInc.TryGetValue(edge_key(u, v), out var inc) || inc.Count != 2) {
-                        data.BorderNeedsPosPrism[t] = true;
-                        data.BorderNeedsNegPrism[t] = true;
-                        return;
-                    }
-                    var he0 = inc[0];
-                    var he1 = inc[1];
-                    if (!(he0.u == he1.v && he0.v == he1.u)) {
-                        data.BorderNeedsPosPrism[t] = true;
-                        data.BorderNeedsNegPrism[t] = true;
-                        return;
-                    }
-                    if (patchId[he0.tri] == patchId[he1.tri])
-                        return;
-                    int orient = ExactPredicates.Orient3d(workVerts[he0.u], workVerts[he0.v], workVerts[he0.opp], workVerts[he1.opp]);
-                    if (orient > 0)
-                        data.BorderNeedsPosPrism[t] = true;
-                    else if (orient < 0)
-                        data.BorderNeedsNegPrism[t] = true;
-                    else if (faceNormal[he0.tri].Dot(faceNormal[he1.tri]) < 0.0) {
-                        data.BorderNeedsPosPrism[t] = true;
-                        data.BorderNeedsNegPrism[t] = true;
-                    }
-                }
-                MarkEdge(f.a, f.b);
-                MarkEdge(f.b, f.c);
-                MarkEdge(f.c, f.a);
-                for (int vi = 0; vi < 3; ++vi) {
-                    int bv = vi == 0 ? f.a : (vi == 1 ? f.b : f.c);
-                    if (data.IsInteriorCoreVert[bv]) continue;
-                    var bTris = vertTris[bv];
-                    for (int bi = 0; bi < bTris.Count; ++bi) {
-                        Index3i bf = tris[bTris[bi]];
-                        if (bf.a == bv) { MarkEdge(bv, bf.b); MarkEdge(bv, bf.c); }
-                        else if (bf.b == bv) { MarkEdge(bv, bf.c); MarkEdge(bv, bf.a); }
-                        else { MarkEdge(bv, bf.a); MarkEdge(bv, bf.b); }
-                    }
-                }
+                else
+                    borderCoreFaces++;
             }
 
             // Step 4: Net-yield engagement gate (#2464 Option C) — engage only when strictly-interior core faces
@@ -1131,7 +1090,7 @@ namespace gs
             return true;
         }
 
-        static bool emit_core_bisector_face_cell(
+        bool emit_core_bisector_face_cell(
             DMesh3 dst, int t, Index3i f, Vector3d[] workVerts, Vector3d fn,
             Dictionary<int, List<Vector3d>>[] capArr, double dWork, bool isPos,
             ref bool nonPositivePolyhedron)
@@ -1188,8 +1147,10 @@ namespace gs
             EmitCapWalls(vc, cC);
 
             Vector3d mid = ((va + vb + vc) * (1.0 / 3.0)) + ((isPos ? +0.5 : -0.5) * dWork) * fn;
-            if (!is_strictly_positive_polyhedron(dst, firstTri, mid))
+            if (!is_strictly_positive_polyhedron(dst, firstTri, mid)) {
                 nonPositivePolyhedron = true;
+                BisectorNonPositiveCells++;
+            }
             return true;
         }
     }

@@ -199,6 +199,7 @@ namespace geometry3Sharp.Tests
             Assert.True(oracleOff.Passed, $"{name} OFF oracle: {oracleOff.FailureSummary}");
 
             Assert.True(on.BisectorCapVertexCount > 0, $"{name}: expected bisector caps active");
+            Assert.Equal(0, on.BisectorNonPositiveCells);
             Assert.Equal(0, off.BisectorCapVertexCount);
             if (minPieceReduction > 0.0) {
                 Assert.True(on.BooleanPieces * minPieceReduction < off.BooleanPieces,
@@ -232,19 +233,24 @@ namespace geometry3Sharp.Tests
 
         [Fact]
         [Trait("Category", "Slow")]
-        public void BisectorCaps_MatchesLegacyPath_OnBorderedCurvedMeshes()
+        public void BisectorCaps_MatchesLegacyPath_OnTwoSpheresEv6()
         {
             // TwoSpheres ev=6 has high interior smooth yield: engages by default with >1.8x piece reduction.
             CheckAB("TwoSpheres ev=6", MakeTwoIntersectingSpheres(6), 0.02, expectTwoPatches: false, maxHdFactor: 0.05, minPieceReduction: 1.8);
+        }
 
-            // TwoSpheres ev=4 is low-yield (gated out by Step 4 by default so it stays bit-identical to master),
-            // and when forced via BisectorCapsSkipYieldGate still matches legacy geometry and passes oracle.
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void BisectorCaps_TwoSpheresEv4_GatedOutByDefaultAndMatchesMasterBitForBit()
+        {
+            // TwoSpheres ev=4 is low-yield (gated out by Step 4 by default so it stays bit-identical to master).
             DMesh3 two4 = MakeTwoIntersectingSpheres(4);
             var onDef = new MeshMiteredOffset { Mesh = new DMesh3(two4), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.02 };
             var off = new MeshMiteredOffset { Mesh = new DMesh3(two4), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.02, BisectorCapsEnabled = false };
             Assert.True(onDef.Compute(), onDef.Error);
             Assert.True(off.Compute(), off.Error);
             Assert.Equal(0, onDef.BisectorCapVertexCount);
+            Assert.Equal(0, onDef.BisectorNonPositiveCells);
             Assert.Equal("", Invariance.Difference(onDef.Result, off.Result));
             var oracleDef = MiteredOffsetOracle.CheckSampledContainment(two4, onDef.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, onDef.MiterLimit);
             Assert.True(oracleDef.Passed, oracleDef.FailureSummary);
@@ -618,6 +624,431 @@ namespace geometry3Sharp.Tests
                 MeshTransforms.Scale(unscaled, 1.0 / scale);
                 Assert.Equal("", Invariance.Difference(baseOp.Result, unscaled));
             }
+        }
+
+        static DMesh3 MakeSubdividedBox(Vector3d min, Vector3d max, int divs)
+        {
+            var mesh = new DMesh3();
+            var vmap = new Dictionary<(int, int, int), int>();
+            int GetV(int ix, int iy, int iz)
+            {
+                var k = (ix, iy, iz);
+                if (!vmap.TryGetValue(k, out int id)) {
+                    double x = min.x + (max.x - min.x) * ix / divs;
+                    double y = min.y + (max.y - min.y) * iy / divs;
+                    double z = min.z + (max.z - min.z) * iz / divs;
+                    id = mesh.AppendVertex(new Vector3d(x, y, z));
+                    vmap[k] = id;
+                }
+                return id;
+            }
+            void AddQuad(int a, int b, int c, int d)
+            {
+                mesh.AppendTriangle(a, b, c);
+                mesh.AppendTriangle(a, c, d);
+            }
+            for (int i = 0; i < divs; ++i) {
+                for (int j = 0; j < divs; ++j) {
+                    // -z (outward -z)
+                    AddQuad(GetV(i, j, 0), GetV(i, j + 1, 0), GetV(i + 1, j + 1, 0), GetV(i + 1, j, 0));
+                    // +z (outward +z)
+                    AddQuad(GetV(i, j, divs), GetV(i + 1, j, divs), GetV(i + 1, j + 1, divs), GetV(i, j + 1, divs));
+                    // -y (outward -y)
+                    AddQuad(GetV(i, 0, j), GetV(i + 1, 0, j), GetV(i + 1, 0, j + 1), GetV(i, 0, j + 1));
+                    // +y (outward +y)
+                    AddQuad(GetV(i, divs, j), GetV(i, divs, j + 1), GetV(i + 1, divs, j + 1), GetV(i + 1, divs, j));
+                    // -x (outward -x)
+                    AddQuad(GetV(0, i, j), GetV(0, i, j + 1), GetV(0, i + 1, j + 1), GetV(0, i + 1, j));
+                    // +x (outward +x)
+                    AddQuad(GetV(divs, i, j), GetV(divs, i + 1, j), GetV(divs, i + 1, j + 1), GetV(divs, i, j + 1));
+                }
+            }
+            return mesh;
+        }
+
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void BisectorCaps_SmallSphereFusedToLargeSubdividedBox_KillsGateG4()
+        {
+            // Coordinator review Needed #2 (mutant G4): a smooth sphere (Icosphere subdiv=2: ~180 strict core faces
+            // vs ~30 border core faces, ratio ~6:1 >= 2:1) fused to a large subdivided box (10x10 per face = 1,200
+            // flat triangles) satisfies strictCoreFaces >= 2 * borderCoreFaces while failing 4 * strictCoreFaces >= validFaces (<25%).
+            // Must gate out (BisectorCapVertexCount == 0) and match BisectorCapsEnabled = false bit-for-bit.
+            DMesh3 sphere = MakeIcosphere(2, radius: 0.45);
+            MeshTransforms.Translate(sphere, new Vector3d(0.0, 0.0, 0.25));
+            DMesh3 box = MakeSubdividedBox(new Vector3d(-1.2, -1.2, -1.2), new Vector3d(1.2, 1.2, 0.0), divs: 10);
+            var eb = new ExactMeshBoolean(sphere, box, ExactMeshBoolean.Operations.Union);
+            Assert.True(eb.Compute() && eb.Status == ExactMeshBoolean.BooleanStatus.Success, eb.Error);
+            DMesh3 fused = eb.Result;
+
+            double d = 0.03;
+            var on = new MeshMiteredOffset {
+                Mesh = new DMesh3(fused),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = d,
+                BisectorCapsEnabled = true
+            };
+            var off = new MeshMiteredOffset {
+                Mesh = new DMesh3(fused),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = d,
+                BisectorCapsEnabled = false
+            };
+            Assert.True(on.Compute(), $"fused ON: {on.Status} {on.Error}");
+            Assert.True(off.Compute(), $"fused OFF: {off.Status} {off.Error}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true));
+            Assert.Equal(0, on.BisectorCapVertexCount);
+            Assert.Equal(0, on.BisectorNonPositiveCells);
+            Assert.Equal("", Invariance.Difference(on.Result, off.Result));
+            var oracle = MiteredOffsetOracle.CheckSampledContainment(fused, on.Result, MeshMiteredOffset.OffsetModes.DoubleSided, d, on.MiterLimit);
+            Assert.True(oracle.Passed, $"fused oracle: {oracle.FailureSummary}");
+        }
+
+        static DMesh3 MakeConvexBossInCup()
+        {
+            // Closed solid with a smooth convex dome boss whose ultra-narrow outer rim (46.0 -> 46.12 deg,
+            // width ~0.002 << d * tan(6.2 deg) ~ 0.011 at d = 0.1) meets an upward-rising vertical cup wall.
+            // Verifies that on closed meshes, zero redundant border prisms leave zero inward V-notch.
+            const int slices = 8;
+            double[] thetas = { 22.0 * Math.PI / 180.0, 46.0 * Math.PI / 180.0, 46.12 * Math.PI / 180.0 };
+            var mesh = new DMesh3();
+            int apex = mesh.AppendVertex(new Vector3d(0, 0, 1.0));
+            var rings = new int[thetas.Length][];
+            for (int r = 0; r < thetas.Length; ++r) {
+                rings[r] = new int[slices];
+                double sr = Math.Sin(thetas[r]), cr = Math.Cos(thetas[r]);
+                for (int i = 0; i < slices; ++i) {
+                    double phi = 2.0 * Math.PI * i / slices;
+                    rings[r][i] = mesh.AppendVertex(new Vector3d(sr * Math.Cos(phi), sr * Math.Sin(phi), cr));
+                }
+            }
+            for (int i = 0; i < slices; ++i) {
+                int i1 = (i + 1) % slices;
+                mesh.AppendTriangle(apex, rings[0][i], rings[0][i1]);
+                for (int r = 0; r < thetas.Length - 1; ++r) {
+                    mesh.AppendTriangle(rings[r][i], rings[r + 1][i], rings[r + 1][i1]);
+                    mesh.AppendTriangle(rings[r][i], rings[r + 1][i1], rings[r][i1]);
+                }
+            }
+            double srIn = Math.Sin(thetas[thetas.Length - 1]);
+            double srOut = srIn + 0.5;
+            var upInRing = new int[slices];
+            var upOutRing = new int[slices];
+            var botOutRing = new int[slices];
+            for (int i = 0; i < slices; ++i) {
+                double phi = 2.0 * Math.PI * i / slices;
+                double c = Math.Cos(phi), s = Math.Sin(phi);
+                upInRing[i] = mesh.AppendVertex(new Vector3d(srIn * c, srIn * s, 1.25));
+                upOutRing[i] = mesh.AppendVertex(new Vector3d(srOut * c, srOut * s, 1.25));
+                botOutRing[i] = mesh.AppendVertex(new Vector3d(srOut * c, srOut * s, 0.0));
+            }
+            int botCenter = mesh.AppendVertex(new Vector3d(0, 0, 0.0));
+            int[] lastRing = rings[thetas.Length - 1];
+            for (int i = 0; i < slices; ++i) {
+                int i1 = (i + 1) % slices;
+                mesh.AppendTriangle(lastRing[i], upInRing[i], upInRing[i1]);
+                mesh.AppendTriangle(lastRing[i], upInRing[i1], lastRing[i1]);
+                mesh.AppendTriangle(upInRing[i], upOutRing[i], upOutRing[i1]);
+                mesh.AppendTriangle(upInRing[i], upOutRing[i1], upInRing[i1]);
+                mesh.AppendTriangle(upOutRing[i], botOutRing[i], botOutRing[i1]);
+                mesh.AppendTriangle(upOutRing[i], botOutRing[i1], upOutRing[i1]);
+                mesh.AppendTriangle(botCenter, botOutRing[i1], botOutRing[i]);
+            }
+            return mesh;
+        }
+
+        static DMesh3 MakeNarrowRimHourglass()
+        {
+            // Closed smooth saddle-waisted hourglass with ultra-narrow top/bottom rim bands (width ~0.002 << d * tan(theta/2))
+            // meeting sharp flat caps; verifies zero outward concave V-notch without redundant border prisms.
+            const int slices = 12;
+            double[] thetas = { -0.55, -0.548, -0.27, 0.0, +0.27, +0.548, +0.55 };
+            var mesh = new DMesh3();
+            var rings = new int[thetas.Length][];
+            for (int r = 0; r < thetas.Length; ++r) {
+                rings[r] = new int[slices];
+                double rad = 1.85 - Math.Cos(thetas[r]);
+                double z = Math.Sin(thetas[r]);
+                for (int i = 0; i < slices; ++i) {
+                    double phi = 2.0 * Math.PI * i / slices;
+                    rings[r][i] = mesh.AppendVertex(new Vector3d(rad * Math.Cos(phi), rad * Math.Sin(phi), z));
+                }
+            }
+            int botC = mesh.AppendVertex(new Vector3d(0, 0, Math.Sin(thetas[0])));
+            int topC = mesh.AppendVertex(new Vector3d(0, 0, Math.Sin(thetas[thetas.Length - 1])));
+            for (int i = 0; i < slices; ++i) {
+                int i1 = (i + 1) % slices;
+                mesh.AppendTriangle(botC, rings[0][i1], rings[0][i]);
+                for (int r = 0; r < thetas.Length - 1; ++r) {
+                    mesh.AppendTriangle(rings[r][i], rings[r][i1], rings[r + 1][i1]);
+                    mesh.AppendTriangle(rings[r][i], rings[r + 1][i1], rings[r + 1][i]);
+                }
+                mesh.AppendTriangle(topC, rings[thetas.Length - 1][i], rings[thetas.Length - 1][i1]);
+            }
+            return mesh;
+        }
+
+        static DMesh3 MakeFlaredConvexDomeWithConcaveRim()
+        {
+            // Closed smooth convex dome whose ultra-narrow outer ring (width ~0.002) flares UPWARD into a
+            // concave +n lip before dropping down a sharp vertical wall.
+            const int slices = 8;
+            var mesh = new DMesh3();
+            int apex = mesh.AppendVertex(new Vector3d(0, 0, 1.0));
+            double[] rVals = { Math.Sin(0.28), Math.Sin(0.56), Math.Sin(0.84), Math.Sin(0.84) + 0.002 };
+            double[] zVals = { Math.Cos(0.28), Math.Cos(0.56), Math.Cos(0.84), Math.Cos(0.84) + 0.0012 };
+            var rings = new int[4][];
+            for (int r = 0; r < 4; ++r) {
+                rings[r] = new int[slices];
+                for (int i = 0; i < slices; ++i) {
+                    double phi = 2.0 * Math.PI * i / slices;
+                    rings[r][i] = mesh.AppendVertex(new Vector3d(rVals[r] * Math.Cos(phi), rVals[r] * Math.Sin(phi), zVals[r]));
+                }
+            }
+            for (int i = 0; i < slices; ++i) {
+                int i1 = (i + 1) % slices;
+                mesh.AppendTriangle(apex, rings[0][i], rings[0][i1]);
+                for (int r = 0; r < 3; ++r) {
+                    mesh.AppendTriangle(rings[r][i], rings[r + 1][i], rings[r][i1]);
+                    mesh.AppendTriangle(rings[r + 1][i], rings[r + 1][i1], rings[r][i1]);
+                }
+            }
+            var botRing = new int[slices];
+            for (int i = 0; i < slices; ++i) {
+                double phi = 2.0 * Math.PI * i / slices;
+                botRing[i] = mesh.AppendVertex(new Vector3d(rVals[3] * Math.Cos(phi), rVals[3] * Math.Sin(phi), 0.0));
+            }
+            int botCenter = mesh.AppendVertex(new Vector3d(0, 0, 0.0));
+            for (int i = 0; i < slices; ++i) {
+                int i1 = (i + 1) % slices;
+                mesh.AppendTriangle(rings[3][i], botRing[i], botRing[i1]);
+                mesh.AppendTriangle(rings[3][i], botRing[i1], rings[3][i1]);
+                mesh.AppendTriangle(botCenter, botRing[i1], botRing[i]);
+            }
+            return mesh;
+        }
+
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void BisectorCaps_UltraNarrowClosedBorderTransitions_HaveZeroNotchWithoutBorderPrisms()
+        {
+            // Coordinator review Needed #1: on closed meshes (enforced by !hasOpenOrOddEdge), every concave
+            // cutback of a border-ring core cell lies strictly within distance d of the continuing non-core surface,
+            // so redundant standard border prisms were removed; verify zero notch even at ultra-narrow rim width 0.002.
+            var cases = new (string name, DMesh3 mesh, double d)[] {
+                ("NarrowRimHourglass (h=0.002)", MakeNarrowRimHourglass(), 0.1),
+                ("ConvexBossInCup (h=0.002)", MakeConvexBossInCup(), 0.1),
+                ("FlaredConvexDomeWithConcaveRim (h=0.002)", MakeFlaredConvexDomeWithConcaveRim(), 0.12),
+            };
+            foreach (var (name, mesh, d) in cases) {
+                var on = new MeshMiteredOffset {
+                    Mesh = new DMesh3(mesh),
+                    Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                    Distance = d,
+                    BisectorCapsEnabled = true,
+                    BisectorCapsSkipYieldGate = true
+                };
+                var off = new MeshMiteredOffset {
+                    Mesh = new DMesh3(mesh),
+                    Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                    Distance = d,
+                    BisectorCapsEnabled = false
+                };
+                Assert.True(on.Compute(), $"{name} ON: {on.Status} {on.Error}");
+                Assert.True(off.Compute(), $"{name} OFF: {off.Status} {off.Error}");
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true));
+                Assert.True(on.BisectorCapVertexCount > 0, $"{name}: expected bisector caps active");
+                Assert.Equal(0, on.BisectorNonPositiveCells);
+
+                double vOn = SignedVolume(on.Result);
+                double vOff = SignedVolume(off.Result);
+                double relDiff = Math.Abs(vOn - vOff) / Math.Abs(vOff);
+                Assert.True(relDiff < 1e-4, $"{name}: volume relDiff={relDiff:E3}");
+                double hd = HausdorffApprox(on.Result, off.Result);
+                Assert.True(hd < 5e-3 * d, $"{name}: Hausdorff={hd:E3} vs limit={5e-3 * d:E3}");
+                var oracle = MiteredOffsetOracle.CheckSampledContainment(mesh, on.Result, MeshMiteredOffset.OffsetModes.DoubleSided, d, on.MiterLimit);
+                Assert.True(oracle.Passed, $"{name} oracle: {oracle.FailureSummary}");
+            }
+        }
+
+        static DMesh3 MakeFlatPatchBorderDome()
+        {
+            // Closed smooth dome (slices=8) where ONE trapezoid of the r1->r2 band is coplanar and split
+            // diagonally between an interior core triangle (r1[0], r2[1], r1[1]) and a coplanar non-core
+            // triangle (r1[0], r2[0], r2[1]) whose corner r2[0] sits on a sharp vertical drop to r3[0].
+            // Without Step 2b flat-patch demotion (mutant C2), the core triangle's bisector wall shifts sideways
+            // off the perpendicular prism wall of its coplanar non-core neighbor, opening a diagonal groove.
+            const int slices = 8;
+            var mesh2 = new DMesh3();
+            int a2 = mesh2.AppendVertex(new Vector3d(0, 0, 1.0));
+            var r0 = new int[slices];
+            var r1 = new int[slices];
+            var r2 = new int[slices];
+            var r3 = new int[slices];
+            var rb = new int[slices];
+            double[] th = { 20.0 * Math.PI / 180.0, 42.0 * Math.PI / 180.0, 64.0 * Math.PI / 180.0, 76.0 * Math.PI / 180.0 };
+            for (int i = 0; i < slices; ++i) {
+                double phi = 2.0 * Math.PI * i / slices;
+                double c = Math.Cos(phi), s = Math.Sin(phi);
+                r0[i] = mesh2.AppendVertex(new Vector3d(Math.Sin(th[0]) * c, Math.Sin(th[0]) * s, Math.Cos(th[0])));
+                r1[i] = mesh2.AppendVertex(new Vector3d(Math.Sin(th[1]) * c, Math.Sin(th[1]) * s, Math.Cos(th[1])));
+                r2[i] = mesh2.AppendVertex(new Vector3d(Math.Sin(th[2]) * c, Math.Sin(th[2]) * s, Math.Cos(th[2])));
+                if (i == 0)
+                    r3[i] = mesh2.AppendVertex(new Vector3d(Math.Sin(th[2]) * c, Math.Sin(th[2]) * s, 0.20));
+                else
+                    r3[i] = mesh2.AppendVertex(new Vector3d(Math.Sin(th[3]) * c, Math.Sin(th[3]) * s, Math.Cos(th[3])));
+                rb[i] = mesh2.AppendVertex(new Vector3d(Math.Sin(th[3]) * c, Math.Sin(th[3]) * s, 0.0));
+            }
+            int bc2 = mesh2.AppendVertex(new Vector3d(0, 0, 0.0));
+            for (int i = 0; i < slices; ++i) {
+                int i1 = (i + 1) % slices;
+                mesh2.AppendTriangle(a2, r0[i], r0[i1]);
+                mesh2.AppendTriangle(r0[i], r1[i], r1[i1]);
+                mesh2.AppendTriangle(r0[i], r1[i1], r0[i1]);
+                mesh2.AppendTriangle(r1[i], r2[i], r2[i1]);
+                mesh2.AppendTriangle(r1[i], r2[i1], r1[i1]);
+                mesh2.AppendTriangle(r2[i], r3[i], r3[i1]);
+                mesh2.AppendTriangle(r2[i], r3[i1], r2[i1]);
+                mesh2.AppendTriangle(r3[i], rb[i], rb[i1]);
+                mesh2.AppendTriangle(r3[i], rb[i1], r3[i1]);
+                mesh2.AppendTriangle(bc2, rb[i1], rb[i]);
+            }
+            return mesh2;
+        }
+
+        [Fact]
+        public void BisectorCaps_FlatPatchBorderingCoreFace_KillsStep2bC2()
+        {
+            // Coordinator review Needed #3 (mutant C2): coplanar trapezoid split between a core triangle and a
+            // non-core neighbor must be demoted all-or-nothing in Step 2b; disabling Step 2b opens a wedge void
+            // across the coplanar diagonal that fails oracle / volume / Hausdorff.
+            DMesh3 mesh = MakeFlatPatchBorderDome();
+            double d = 0.08;
+            var on = new MeshMiteredOffset {
+                Mesh = new DMesh3(mesh),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = d,
+                BisectorCapsEnabled = true,
+                BisectorCapsSkipYieldGate = true
+            };
+            var off = new MeshMiteredOffset {
+                Mesh = new DMesh3(mesh),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = d,
+                BisectorCapsEnabled = false
+            };
+            Assert.True(on.Compute(), $"flat-patch dome ON: {on.Status} {on.Error}");
+            Assert.True(off.Compute(), $"flat-patch dome OFF: {off.Status} {off.Error}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true));
+            Assert.True(on.BisectorCapVertexCount > 0, "expected bisector caps active");
+            Assert.Equal(0, on.BisectorNonPositiveCells);
+
+            double relDiff = Math.Abs(SignedVolume(on.Result) - SignedVolume(off.Result)) / Math.Abs(SignedVolume(off.Result));
+            Assert.True(relDiff < 2e-4, $"flat-patch dome vol relDiff={relDiff:E3}");
+            double hd = HausdorffApprox(on.Result, off.Result);
+            Assert.True(hd < 5e-2 * d, $"flat-patch dome Hausdorff={hd:E3} (limit={5e-2 * d:E3})");
+            var oracle = MiteredOffsetOracle.CheckSampledContainment(mesh, on.Result, MeshMiteredOffset.OffsetModes.DoubleSided, d, on.MiterLimit);
+            Assert.True(oracle.Passed, $"flat-patch dome oracle: {oracle.FailureSummary}");
+        }
+
+        static DMesh3 MakeAcuteSingleNonCoreBorderCorner()
+        {
+            // Closed smooth dome (slices=8) with coplanar trapezoid (r1[0], r2[0], r2[1], r1[1]) sheared
+            // parallel to (r1[0] - r1[1]) so angle at r1[1] is ~39 deg, and r2[2] lifted +0.08 above slice-0's
+            // plane so edge (r1[1], r2[1]) is 7.9 deg concave on +n while (r1[1], r1[0]) is 26.5 deg convex.
+            // Dropping r3[0] vertically makes r2[0] non-cap and Step 2b demotes ONLY (r1[0], r2[1], r1[1]) at r1[1],
+            // leaving (r1[1], r1[0]) as the ONLY non-absorbed convex +n edge at r1[1], with e1 . p* ~ -0.18 * d.
+            const int slices = 8;
+            var m = new DMesh3();
+            int apex = m.AppendVertex(new Vector3d(0, 0, 1.0));
+            double[] th = { 14.0 * Math.PI / 180.0, 34.0 * Math.PI / 180.0, 66.0 * Math.PI / 180.0, 76.0 * Math.PI / 180.0 };
+            var r0p = new Vector3d[slices];
+            var r1p = new Vector3d[slices];
+            var r2p = new Vector3d[slices];
+            for (int i = 0; i < slices; ++i) {
+                double phi = 2.0 * Math.PI * i / slices;
+                double c = Math.Cos(phi), s = Math.Sin(phi);
+                r0p[i] = new Vector3d(Math.Sin(th[0]) * c, Math.Sin(th[0]) * s, Math.Cos(th[0]));
+                r1p[i] = new Vector3d(Math.Sin(th[1]) * c, Math.Sin(th[1]) * s, Math.Cos(th[1]));
+                r2p[i] = new Vector3d(Math.Sin(th[2]) * c, Math.Sin(th[2]) * s, Math.Cos(th[2]));
+            }
+            Vector3d shear = 1.85 * (r1p[0] - r1p[1]);
+            r2p[0] += shear;
+            r2p[1] += shear;
+            Vector3d nNc = (r2p[1] - r1p[0]).Cross(r1p[1] - r1p[0]).Normalized;
+            double curH = nNc.Dot(r2p[2] - r1p[1]);
+            r2p[2] += (0.08 - curH) * nNc;
+
+            var r0 = new int[slices];
+            var r1 = new int[slices];
+            var r2 = new int[slices];
+            var r3 = new int[slices];
+            var rb = new int[slices];
+            for (int i = 0; i < slices; ++i) {
+                r0[i] = m.AppendVertex(r0p[i]);
+                r1[i] = m.AppendVertex(r1p[i]);
+                r2[i] = m.AppendVertex(r2p[i]);
+                Vector3d p3;
+                if (i == 0) {
+                    p3 = new Vector3d(r2p[0].x, r2p[0].y, 0.15); // sharp vertical drop ONLY at r2[0]
+                } else {
+                    Vector3d dir = new Vector3d(r2p[i].x, r2p[i].y, 0.0).Normalized;
+                    p3 = r2p[i] + 0.14 * dir - new Vector3d(0, 0, 0.16);
+                }
+                r3[i] = m.AppendVertex(p3);
+                rb[i] = m.AppendVertex(new Vector3d(p3.x, p3.y, 0.0));
+            }
+            int botC = m.AppendVertex(new Vector3d(0, 0, 0));
+            for (int i = 0; i < slices; ++i) {
+                int i1 = (i + 1) % slices;
+                m.AppendTriangle(apex, r0[i], r0[i1]);
+                m.AppendTriangle(r0[i], r1[i], r1[i1]);
+                m.AppendTriangle(r0[i], r1[i1], r0[i1]);
+                m.AppendTriangle(r1[i], r2[i], r2[i1]);
+                m.AppendTriangle(r1[i], r2[i1], r1[i1]);
+                m.AppendTriangle(r2[i], r3[i], r3[i1]);
+                m.AppendTriangle(r2[i], r3[i1], r2[i1]);
+                m.AppendTriangle(r3[i], rb[i], rb[i1]);
+                m.AppendTriangle(r3[i], rb[i1], r3[i1]);
+                m.AppendTriangle(botC, rb[i1], rb[i]);
+            }
+            return m;
+        }
+
+        [Fact]
+        public void BisectorCaps_BorderVertexSingleNonAbsorbedConvexEdge_HasZeroNotchWithoutAbsorbedRecording()
+        {
+            // Coordinator review Needed #3 (C5): border vertex r1[1] touches ONE Step-2b-demoted non-core face
+            // (r1[0], r2[1], r1[1]) with an acute 39-deg angle between a 26.5-deg convex +n edge and a 7.9-deg
+            // concave +n edge, leaving ONLY 1 non-absorbed convex +n edge at r1[1]. Even without recording
+            // absorbed core-core convex edges (C5 removed as redundant), the union stays watertight with volume
+            // matching the legacy path to ~1e-8 relative, Hausdorff ~0.0014*d, and full containment-oracle pass.
+            DMesh3 m = MakeAcuteSingleNonCoreBorderCorner();
+            double d = 0.12;
+            var on = new MeshMiteredOffset {
+                Mesh = new DMesh3(m),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = d,
+                BisectorCapsEnabled = true,
+                BisectorCapsSkipYieldGate = true
+            };
+            var off = new MeshMiteredOffset {
+                Mesh = new DMesh3(m),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = d,
+                BisectorCapsEnabled = false
+            };
+            Assert.True(on.Compute(), $"acute border corner ON: {on.Status} {on.Error}");
+            Assert.True(off.Compute(), $"acute border corner OFF: {off.Status} {off.Error}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true));
+            Assert.True(on.BisectorCapVertexCount > 0, "expected bisector caps active");
+            Assert.Equal(0, on.BisectorNonPositiveCells);
+            var oracle = MiteredOffsetOracle.CheckSampledContainment(m, on.Result, MeshMiteredOffset.OffsetModes.DoubleSided, d, on.MiterLimit);
+            Assert.True(oracle.Passed, $"acute border corner oracle: {oracle.FailureSummary}");
+            double relDiff = Math.Abs(SignedVolume(on.Result) - SignedVolume(off.Result)) / Math.Abs(SignedVolume(off.Result));
+            Assert.True(relDiff < 1e-5, $"acute border corner vol relDiff={relDiff:E3}");
+            double hd = HausdorffApprox(on.Result, off.Result);
+            Assert.True(hd < 5e-3 * d, $"acute border corner Hausdorff={hd:E3} (limit={5e-3 * d:E3})");
         }
     }
 }
