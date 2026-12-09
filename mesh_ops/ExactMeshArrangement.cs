@@ -1236,6 +1236,30 @@ namespace g3
             return runs;
         }
 
+        // Per-point local enclosure for merge_points() key intervals (#2409 lever 4): returns true if id had a wide
+        // error (approxErr > wideFactor * exact_approx_error(a, false)) and was tightened into local (a, ea) via
+        // exact_ref + try_tighten_approx without mutating approx[id] / approxErr[id].
+        [MethodImpl(JitHints.Optimize)]
+        internal bool merge_enclosure(int id, double wideFactor, out Vector3d a, out double ea)
+        {
+            a = approx[id];
+            ea = approxErr[id];
+            if (wideFactor > 0 && !(ea <= wideFactor * exact_approx_error(a, false))) {
+                int r = exact_ref(id);
+                Vector3d ta;
+                bool wIsOne;
+                if (r > 0) {
+                    ta = approx_of(ref fixedPoints[r - 1], out wIsOne);
+                } else {
+                    ExactPoint3 ep = exactPoints[id].P;
+                    ta = ep.ApproxVector3d();
+                    wIsOne = ep.W.IsOne;
+                }
+                return try_tighten_approx(ref a, ref ea, ta, wIsOne);
+            }
+            return false;
+        }
+
         /// <summary>
         /// Merge coincident points from different constructions: each gets the id with the smallest key (a
         /// rational point if there is one, so input vertices keep their coordinates). Candidates are points whose
@@ -1257,22 +1281,10 @@ namespace g3
             double wideFactor = (PreTightenWideMerge && MergeWideErrorFactor > 0) ? MergeWideErrorFactor : 0;
             gParallel.ForRange(m, (k) => {
                 int id = ids[k];
-                Vector3d a = approx[id];
-                double ea = approxErr[id];
-                if (wideFactor > 0 && !(ea <= wideFactor * exact_approx_error(a, false))) {
-                    int r = exact_ref(id);
-                    Vector3d ta;
-                    bool wIsOne;
-                    if (r > 0) {
-                        ta = approx_of(ref fixedPoints[r - 1], out wIsOne);
-                    } else {
-                        ExactPoint3 ep = exactPoints[id].P;
-                        ta = ep.ApproxVector3d();
-                        wIsOne = ep.W.IsOne;
-                    }
-                    if (try_tighten_approx(ref a, ref ea, ta, wIsOne))
-                        System.Threading.Interlocked.Add(ref preTightened, 1);
-                }
+                Vector3d a;
+                double ea;
+                if (merge_enclosure(id, wideFactor, out a, out ea))
+                    System.Threading.Interlocked.Add(ref preTightened, 1);
                 double e;
                 double key = order_key(a, ea, out e);
                 e = 1.01 * e + U * Math.Abs(key);
@@ -1566,7 +1578,6 @@ namespace g3
             PieceLowerBound = 0;
             HasPiecePrediction = false;
             TiedRuns = 0;
-            MergeWidePreTightened = 0; MergeMaxClusterSize = 0; MergePairBoxRejected = 0;
             if (cancelled())
                 return;
             build_points();

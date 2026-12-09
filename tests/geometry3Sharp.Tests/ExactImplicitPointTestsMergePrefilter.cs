@@ -571,6 +571,113 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MergeEnclosure_ExactRadiusForWGreaterThanOne_WEqualsOne_AndThresholdBoundary()
+        {
+            // 1. W > 1 wide EdgePlane point (both FixedWidthPoints = true and false):
+            // Kills M6 (`try_tighten_approx(..., wIsOne: true)` giving 1*U instead of 4*U for W > 1) and
+            // verifies merge_enclosure does not write back to approx / approxErr.
+            List<DMesh3> wallMeshes = MakeWideWallWithBackgroundGrid();
+            foreach (bool fixedWidth in new[] { true, false }) {
+                var arr = new ExactMeshArrangement(CloneMeshes(wallMeshes)) {
+                    SelfIntersections = true,
+                    FixedWidthPoints = fixedWidth,
+                    PreTightenWideMerge = false,
+                    RefreshExactApprox = false
+                };
+                arr.Compute();
+
+                int checkedWNotOne = 0;
+                bool checkedM14 = false;
+                for (int id = 0; id < arr.PointCount; ++id) {
+                    if (arr.KindOf(id) != ExactMeshArrangement.PointKind.EdgePlane)
+                        continue;
+                    Vector3d origA = arr.Approx(id);
+                    double origE = arr.ApproxError(id);
+                    double base4 = ExactMeshArrangement.exact_approx_error(origA, false);
+                    double base1 = ExactMeshArrangement.exact_approx_error(origA, true);
+                    ExactPoint3 ep = arr.Exact(id);
+                    if (ep.W.IsOne == false && origE > arr.MergeWideErrorFactor * base4) {
+                        Assert.True(arr.merge_enclosure(id, arr.MergeWideErrorFactor, out Vector3d a, out double ea));
+                        double expected4 = ExactMeshArrangement.exact_approx_error(a, false);
+                        double wrong1 = ExactMeshArrangement.exact_approx_error(a, true);
+                        Assert.NotEqual(wrong1, expected4);
+                        Assert.Equal(expected4, ea);
+                        Assert.Equal(origA, arr.Approx(id));
+                        Assert.Equal(origE, arr.ApproxError(id));
+                        checkedWNotOne++;
+
+                        // M14 boundary check: wideFactor chosen so wideFactor * base1 = 0.5 * origE < origE
+                        // while wideFactor * base4 ~ 2 * origE > origE -> must NOT trigger with exact_approx_error(a, false),
+                        // whereas mutating to exact_approx_error(a, true) triggers and returns true.
+                        if (!checkedM14 && base4 > 3.5 * base1) {
+                            double midFactor = origE / (2.0 * base1);
+                            Assert.False(arr.merge_enclosure(id, midFactor, out Vector3d aNo, out double eaNo));
+                            Assert.Equal(origA, aNo);
+                            Assert.Equal(origE, eaNo);
+                            double belowFactor = origE / (2.0 * base4);
+                            Assert.True(arr.merge_enclosure(id, belowFactor, out _, out double eaYes));
+                            Assert.Equal(expected4, eaYes);
+                            checkedM14 = true;
+                        }
+                    }
+                }
+                Assert.True(checkedWNotOne > 0, $"fixed={fixedWidth}: expected W > 1 wide EdgePlane points");
+                Assert.True(checkedM14, $"fixed={fixedWidth}: expected M14 threshold boundary check to execute");
+            }
+
+            // 2. W == 1 wide EdgePlane point (both FixedWidthPoints = true and false):
+            // Asserts exact 1*U radius (`exact_approx_error(a, true)`), killing `wIsOne: false`.
+            double d = ExactPoint3.ScaleB(1.0, -46);
+            var m0 = new DMesh3();
+            m0.AppendTriangle(
+                m0.AppendVertex(new Vector3d(100.0, 100.0, 100.0)),
+                m0.AppendVertex(new Vector3d(108.0, 100.0, 100.0)),
+                m0.AppendVertex(new Vector3d(100.0, 108.0, 100.0)));
+            var mEdge = new DMesh3();
+            mEdge.AppendTriangle(
+                mEdge.AppendVertex(new Vector3d(101.0, 101.0, 100.0 - d)),
+                mEdge.AppendVertex(new Vector3d(105.0, 101.0, 100.0 + 3.0 * d)),
+                mEdge.AppendVertex(new Vector3d(103.0, 104.0, 102.0)));
+            var mFar = new DMesh3();
+            mFar.AppendTriangle(
+                mFar.AppendVertex(new Vector3d(0.0, 0.0, -10000.0)),
+                mFar.AppendVertex(new Vector3d(1.0, 0.0, -10000.0)),
+                mFar.AppendVertex(new Vector3d(0.0, 1.0, -10000.0)));
+            var w1Meshes = new List<DMesh3> { m0, mEdge, mFar };
+
+            foreach (bool fixedWidth in new[] { true, false }) {
+                var arr = new ExactMeshArrangement(CloneMeshes(w1Meshes)) {
+                    SelfIntersections = true,
+                    FixedWidthPoints = fixedWidth,
+                    PreTightenWideMerge = false,
+                    RefreshExactApprox = false
+                };
+                arr.Compute();
+
+                int checkedWOne = 0;
+                for (int id = 0; id < arr.PointCount; ++id) {
+                    if (arr.KindOf(id) != ExactMeshArrangement.PointKind.EdgePlane)
+                        continue;
+                    Vector3d origA = arr.Approx(id);
+                    double origE = arr.ApproxError(id);
+                    double base4 = ExactMeshArrangement.exact_approx_error(origA, false);
+                    ExactPoint3 ep = arr.Exact(id);
+                    if (ep.W.IsOne && origE > arr.MergeWideErrorFactor * base4) {
+                        Assert.True(arr.merge_enclosure(id, arr.MergeWideErrorFactor, out Vector3d a, out double ea));
+                        double expected1 = ExactMeshArrangement.exact_approx_error(a, true);
+                        double wrong4 = ExactMeshArrangement.exact_approx_error(a, false);
+                        Assert.NotEqual(wrong4, expected1);
+                        Assert.Equal(expected1, ea);
+                        Assert.Equal(origA, arr.Approx(id));
+                        Assert.Equal(origE, arr.ApproxError(id));
+                        checkedWOne++;
+                    }
+                }
+                Assert.True(checkedWOne > 0, $"fixed={fixedWidth}: expected W == 1 wide EdgePlane point");
+            }
+        }
+
+        [Fact]
         public void Determinism_SerialEqualsParallel_Reuse_AndSimilarityAll()
         {
             List<DMesh3> wallMeshes = MakeWideWallWithBackgroundGrid();

@@ -581,3 +581,44 @@ ticks around `antipodal_value` and `antipodal_tree_value`, tree OFF `1000` vs tr
   decision rate (**`-0.08 s` wall**), because 37 tiny chains per mesh barely collapse above `LeafSegments = 4`.
 - **Decision (2026-12-08):** **dropped** — keep `AntipodalTreeMinSegments = 1000`.
 
+## 8. Follow-up (#2409, 2026-12-09): Lever 4 (wide-point pre-tightening and size-2 3D box guard)
+
+Diagnosis on `55928` and `1087141` showed that `merge_points()` collapsed nearly all points into 1–2 mega-clusters
+(`55928` `merge.points2`: `3.37M` points in `2` clusters of `1.85M` and `1.52M`; `1087141`: `805k` points in `1`
+cluster) because `< 0.5%` of implicit points had huge finite `approxErr` (`> 1e9 * exact_approx_error(a, false)`,
+from `segment_point` `dt = 1` or near-parallel `planes_approx`). Because `approxErr` is an isotropic scalar radius,
+a pure 3D box sweep without tightening did not separate those bridges (`+6.5%` slower on `55928`, `0%` dropped on
+`1087141`). Lever 4 was therefore re-scoped to two small additions in `ExactMeshArrangement`:
+
+- **Wide-point pre-tightening (`merge_enclosure` in `merge_points()` Loop 1):** points with
+  `approxErr > MergeWideErrorFactor * exact_approx_error(a, false)` call thread-safe `exact_ref(id)` and tighten a
+  local `(a, ea)` copy via `try_tighten_approx` (`#1047`) before computing `[lo[k], hi[k]]`, without mutating
+  `approx[id]` / `approxErr[id]` (leaving `refresh_approx_from_exact` as the single canonical writer at the end of
+  `merge_points()`).
+- **Choice of `MergeWideErrorFactor = 2^20 = 1048576` (`~1.05e6`):** sits in the empty bimodal valley between
+  normal implicit bounds (`<= 1e3`) and degenerate bridges (`> 1e9`; `0–60` points in `(1e6, 1e9]`), avoids ~7.3k
+  non-bridging pre-tightenings on `55928` vs `1e4` while shattering the same mega-clusters, and is an exact power
+  of two (zero rounding, bit-exact under `Similarity.All()` `2^k` scaling).
+- **Size-2 3D box guard (`boxes_disjoint` in `merge_cluster()`):** checks `|a_c - b_c| > 1.01 * (ea + eb)` across
+  X, Y, Z before `ComparePoints(a, b)` when `DisableFilters == false`. Soundness holds across normal sums
+  (`(1 - u)^2 * 1.01 > 1 + u`, including finite `bound` when `a_c - b_c` overflows), subnormal sums (`2^-1074` grid
+  and Sterbenz exact subtraction with monotonic `1.01 * sum`), signed zero, and conservative `false` for non-finite,
+  negative, or overflowing `bound`.
+- **Equivalence and lazy-points exception:** `ExactMeshArrangement` (`Canonical`, `Output`, `ConstraintEdges`,
+  `MergedPoints`) is strictly bit-identical because `try_tighten_approx` preserves exact-point enclosure in
+  `[lo[k], hi[k]]` and `boxes_disjoint` only rejects certified-distinct pairs. Downstream in `ExactMeshBoolean`,
+  shattering mega-clusters keeps normal non-wide points lazy through `merge_points()` (retaining their certified
+  `~10*U` enclosure rather than `4*U` from `refresh_approx_from_exact`), which can slightly adjust L1/L2 carry
+  margins (`~1e-13`) while keeping every threshold sound: bit-identical except where master's own evaluation of an
+  open-mesh piece is unresolved (rim branch; same accepted exception as `#1047` and §2).
+- **`ExactImplicitPointTestsRefresh` criterion (owner option A, 2026-12-09):** `staleAfter` is aligned with
+  `staleBefore`'s `> 1e3 * expectedE` criterion (`52 -> 0` on both `master` and `#2471`; stays `52` with refresh
+  disabled). Under the old `> 8*U*max_abs(a)` check, `19` extra normal `EdgePlane` points (`9 -> 28`, all
+  `<= 7.26 * expectedE`) stay lazy through `merge_points()` and materialize later in `triangulate_touched`.
+- **4-core effect (`55928` and `1087141`):** on `55928`, `merge` drops `29.4 -> 16.0 s` (`11.36 -> 4.79 GB`,
+  `-6.57 GB`), while `76%` (`1.98M`) of the skipped `exact_ref` calls shift into 4-core `triangulation` (`+5.45 GB`),
+  giving a net `-1.12 GB` (`-6.4%`) arrangement allocation reduction, `-614k` (`-17.7%`) fewer `finalExact` points,
+  and bit-identical hash `BCF25A8DE05C1CB3`. On `1087141` (`l3_local_points = 0`, zero shift), `merge.points` drops
+  `1,976 -> 295 ms` (`-85%`, `-480 MB` net, hash `E87D8D1D83ECAC0D` and all 44 counters bit-identical).
+
+

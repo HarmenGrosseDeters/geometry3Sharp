@@ -369,9 +369,10 @@ namespace geometry3Sharp.Tests
                             exactBoundWNotOne++;
                     }
                 }
-                // On unmodified master (without refresh), staleAfter == staleBefore -> fails on base!
-                // (Normal EdgePlane points whose exactRef stayed 0 during merge_points() thanks to #2409 lever 4
-                // and materialized later in triangulate_touched have e <= 10 * expectedE, not stale > 1e3 * expectedE.)
+                // Aligned with staleBefore (> 1e3 * expectedE): drops 52 -> 0 on both master and #2471; with refresh
+                // disabled the count stays at 52 (fails on base without refresh). Under the tighter > 8*U*max_abs(a)
+                // check, the 19 extra normal EdgePlane points (9 -> 28, all <= 7.26 * expectedE) stay lazy through
+                // merge_points() once #2409 lever 4 shatters the mega-cluster and become exact later in triangulate_touched.
                 Assert.True(staleAfter * 4 < staleBefore, $"fixed={fixedWidth}: expected refresh to tighten stale bounds ({staleAfter} vs {staleBefore})");
                 Assert.True(exactBoundWNotOne > 0, $"fixed={fixedWidth}: expected refreshed W > 1 EdgePlane points to have exact 4*U bound");
                 Assert.Equal(arrOff.Output.Count, arr.Output.Count);
