@@ -416,6 +416,7 @@ namespace geometry3Sharp.Tests
         static Run Boolean(DMesh3 a, DMesh3 b, Ops operation, bool legacy)
         {
             MeshRoundingRepair.LegacyEffortOnThisThread = legacy;
+            MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = true; // (#2500: the difference's doomed components would end the repair before its tests)
             var tests = new List<long>();
             var efforts = new List<long>();
             var dirtyTrees = new List<long>();
@@ -428,6 +429,7 @@ namespace geometry3Sharp.Tests
                 return new Run { Hash = MeshRoundingRepairPartnerListsTests.Hash(op.Result), Tests = tests, Efforts = efforts, Evaluations = op.Rounding.Evaluations,
                     DirtyTreeBuilds = op.Rounding.DirtyTreeBuilds, DirtyTrees = dirtyTrees };
             } finally {
+                MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = false;
                 MeshRoundingRepair.LegacyEffortOnThisThread = false;
                 MeshRoundingRepair.TestLogOnThisThread = null;
                 MeshRoundingRepair.EffortLogOnThisThread = null;
