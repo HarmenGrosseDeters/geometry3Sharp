@@ -534,5 +534,58 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, fastR.Moves);
             }
         }
+
+        /// <summary>
+        /// Pins the ulp #147 sliver intersection (a ∩ b from ExactBooleanFuzzTests) with default SafeRounding as an
+        /// owner-approved option A case (#2500 / #2478): the pre-edit rounded intersection is a single closed 4-triangle
+        /// zero-volume sliver with an initial degenerate triangle. Default option A removes it cleanly (empty,
+        /// RoundingClean == true, Reason == BelowResolution, Resolvable == false); with NoEarlyDoomedExitOnThisThread
+        /// it reproduces master's repair artefact (Moves == 1, ScaleDisparity == 1, non-clean 4-triangle solid).
+        /// </summary>
+        [Fact]
+        public void OwnerOptionA_ZeroVolumeSliverIntersection_PinnedAgainstReferencePath()
+        {
+            DMesh3 a = BooleanFuzzShapes.Tet(new Vector3d(3, 4, 0), new Vector3d(4, 4, 0), new Vector3d(0, 4, 4), new Vector3d(3, 3, 3));
+            double e = 3 * MathUtil.Epsilon;
+            DMesh3 b = BooleanFuzzShapes.Tet(
+                new Vector3d(3.5, 4, e),
+                new Vector3d(3, 1, BooleanFuzzShapes.Ulps(2, 3)),
+                new Vector3d(3, 1, BooleanFuzzShapes.Ulps(4, 3)),
+                new Vector3d(3, 2, BooleanFuzzShapes.Ulps(3, 3)));
+
+            ExactMeshBoolean RunCase(bool disableEarly)
+            {
+                bool prev = MeshRoundingRepair.NoEarlyDoomedExitOnThisThread;
+                MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = disableEarly;
+                try {
+                    var op = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), Ops.Intersection);
+                    Assert.True(op.Compute(), op.Error);
+                    return op;
+                } finally {
+                    MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = prev;
+                }
+            }
+
+            ExactMeshBoolean refOp = RunCase(disableEarly: true);
+            Assert.False(refOp.Rounding.EarlyRemovedAllDoomed);
+            Assert.Equal(4, refOp.Result.TriangleCount);
+            Assert.False(refOp.RoundingClean);
+            Assert.Equal(1, refOp.Rounding.Moves);
+            Assert.Equal(1, refOp.Rounding.ScaleDisparity);
+            Assert.Equal(0, refOp.Rounding.RemovedComponents);
+
+            ExactMeshBoolean fastOp = RunCase(disableEarly: false);
+            Assert.True(fastOp.Rounding.EarlyRemovedAllDoomed);
+            Assert.Equal(0, fastOp.Result.TriangleCount);
+            Assert.True(fastOp.RoundingClean);
+            Assert.Equal(0, fastOp.Rounding.Moves);
+            Assert.Equal(0, fastOp.Rounding.PairTests);
+            Assert.Equal(0, fastOp.Rounding.ScaleDisparity);
+            Assert.Equal(1, fastOp.Rounding.RemovedComponents);
+            Assert.Equal(4, fastOp.Rounding.RemovedTriangles);
+            Assert.Single(fastOp.Rounding.RemovedComponentInfos);
+            Assert.Equal(Reasons.BelowResolution, fastOp.Rounding.RemovedComponentInfos[0].Reason);
+            Assert.False(fastOp.Rounding.RemovedComponentInfos[0].Resolvable);
+        }
     }
 }
