@@ -896,11 +896,11 @@ namespace g3
             public override int GetHashCode() { unchecked { return Node.GetHashCode() * 31 + Code; } }
         }
         EdgeKey edge_key(GridEdge e) { return new EdgeKey() { Node = node_key(e.Start), Code = e.Axis * 2 + (e.Coarse ? 1 : 0) }; }
-        // key that stays the same for a coarse edge when F changes (for the hidden gap / wall results;
-        // wall is included so an imposed edge whose sign flips across grow rounds never reuses a wall result as a gap result)
-        EdgeKey stable_edge_key(GridEdge e, bool wall) {
-            int code = e.Coarse ? e.Axis : e.Axis + 9 * F;
-            return new EdgeKey() { Node = node_key(e.Coarse ? e.Start / F : e.Start), Code = code * 2 + (wall ? 1 : 0) };
+        // key that stays the same for a coarse edge when F changes (for the hidden gap results)
+        EdgeKey stable_edge_key(GridEdge e) {
+            if (e.Coarse)
+                return new EdgeKey() { Node = node_key(e.Start / F), Code = e.Axis };
+            return new EdgeKey() { Node = node_key(e.Start), Code = e.Axis + 9 * F };
         }
 
         Vector3d origin;
@@ -1781,7 +1781,7 @@ namespace g3
                 Action<int> test = (i) => {
                     GridEdge e = list[i];
                     // results (with the end points they were computed for) are kept for later searches
-                    EdgeKey key = stable_edge_key(e, wall);
+                    EdgeKey key = stable_edge_key(e);
                     HiddenEdge? result;
                     if (hiddenResults.TryGetValue(key, out result) == false) {
                         Vector3d a = node_pos(e.Start), b = node_pos(pass == 2 ? diagonalEnds[i] : e.End(F));
