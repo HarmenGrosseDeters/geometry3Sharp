@@ -620,5 +620,98 @@ namespace geometry3Sharp.Tests
             Assert.Equal(provPar.TotalPieces, provReuse.TotalPieces);
             Assert.Equal(provPar.FormatSummary("a"), provReuse.FormatSummary("a"));
         }
+
+        [Fact]
+        public void CornerClassification_ExactSnapshotMatchAndExactPieceConservation()
+        {
+            // 1. Box_Out: 100% Tier 1 (8/8 corners, 0 mismatches, exact piece conservation).
+            var boxOp = new MeshMiteredOffset {
+                Mesh = MakeBox(1.2, 0.9, 1.5),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 4.0
+            };
+            var boxProv = MiteredOffsetProvenance.ComputeWithProvenance(boxOp, out bool boxOk);
+            Assert.True(boxOk && boxProv.Captured && boxProv.CornerClasses != null);
+            var boxCls = boxProv.CornerClasses;
+            Assert.True(boxCls.ExactSnapshotMatch);
+            Assert.Equal(0, boxCls.PerCornerTriCountMismatches);
+            Assert.Equal(8, boxCls.CornerCountByClass[(int)OffsetCornerClass.Tier1]);
+            AssertCornerClassConservation(boxProv, "Box_Out");
+
+            // 2. Cyl(16) Outward at tight MiterLimit = 1.1: VertexBevel truncates W(e) end-caps -> Tier1Blocked.
+            DMesh3 cyl = new CappedCylinderGenerator {
+                BaseRadius = 1.0f,
+                TopRadius = 1.0f,
+                Height = 2.0f,
+                Slices = 16
+            }.Generate().MakeDMesh();
+            var cylOp = new MeshMiteredOffset {
+                Mesh = cyl,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 1.1
+            };
+            var cylProv = MiteredOffsetProvenance.ComputeWithProvenance(cylOp, out bool cylOk);
+            Assert.True(cylOk && cylProv.Captured && cylProv.CornerClasses != null);
+            Assert.True(cylProv.CornerClasses.ExactSnapshotMatch);
+            Assert.Equal(0, cylProv.CornerClasses.PerCornerTriCountMismatches);
+            Assert.True(cylProv.CornerClasses.CornerCountByClass[(int)OffsetCornerClass.Tier1Blocked] > 0,
+                "Cyl(16) Outward at ML=1.1 must classify bevel-truncated convex rim corners as Tier1Blocked");
+            Assert.True(cylProv.CornerClasses.Tier1BlockedByBevelCut > 0);
+            AssertCornerClassConservation(cylProv, "Cyl16_Out_ML1.1");
+
+            // 3. WaveSheet4x4_DS: exercises mixed/saddle/rim classes and saddle s_e feasibility stats.
+            var waveOp = new MeshMiteredOffset {
+                Mesh = MakeOpenWaveSheet(4, 4),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 0.05,
+                MiterLimit = 4.0
+            };
+            var waveProv = MiteredOffsetProvenance.ComputeWithProvenance(waveOp, out bool waveOk);
+            Assert.True(waveOk && waveProv.Captured && waveProv.CornerClasses != null);
+            var wCls = waveProv.CornerClasses;
+            Assert.True(wCls.ExactSnapshotMatch);
+            Assert.Equal(0, wCls.PerCornerTriCountMismatches);
+            Assert.True(wCls.CornerCountByClass[(int)OffsetCornerClass.Saddle] > 0);
+            Assert.True(wCls.CornerCountByClass[(int)OffsetCornerClass.Rim] > 0);
+            Assert.True(wCls.SaddleConvexEdgesTotal > 0);
+            Assert.Equal(wCls.SaddleConvexEdgesTotal, wCls.SaddleConvexEdgesFeasible);
+            AssertCornerClassConservation(waveProv, "WaveSheet4x4_DS");
+        }
+
+        static void AssertCornerClassConservation(MiteredOffsetProvenance.ProvenanceReport prov, string label)
+        {
+            var cls = prov.CornerClasses;
+            Assert.NotNull(cls);
+            int sumCorners = 0;
+            long sumSlab = 0;
+            long sumAll = 0;
+            for (int c = 0; c < CornerClassificationReport.ClassCount; ++c) {
+                sumCorners += cls.CornerCountByClass[c];
+                sumSlab += cls.CornerSlabPiecesByClass[c];
+                sumAll += cls.AllCornerPiecesByClass[c];
+            }
+            Assert.Equal(prov.CornerPolyCount, sumCorners);
+            Assert.Equal(cls.TotalCornerSlabPieces, sumSlab);
+            Assert.Equal(cls.TotalAllCornerPieces, sumAll);
+
+            const int kOuter = (int)MeshMiteredOffset.OffsetPrimitiveKind.CornerOuter;
+            const int kSlab = (int)MeshMiteredOffset.OffsetPrimitiveKind.CornerOverlapSlab;
+            long expectedSlab = prov.UnsplitPiecesByKind[kSlab];
+            for (int k = 0; k < MiteredOffsetProvenance.KindCount; ++k)
+                expectedSlab += prov.PairAttributedPieces(k, kSlab);
+            Assert.Equal(expectedSlab, sumSlab);
+
+            long expectedAll = prov.UnsplitPiecesByKind[kOuter] + prov.UnsplitPiecesByKind[kSlab];
+            for (int a = 0; a < MiteredOffsetProvenance.KindCount; ++a) {
+                for (int b = a; b < MiteredOffsetProvenance.KindCount; ++b) {
+                    if (a == kOuter || b == kOuter || a == kSlab || b == kSlab)
+                        expectedAll += prov.AttributedPiecesByPair[a, b];
+                }
+            }
+            Assert.Equal(expectedAll, sumAll);
+            Assert.Contains("cornerClasses", prov.FormatSummary(label));
+        }
     }
 }

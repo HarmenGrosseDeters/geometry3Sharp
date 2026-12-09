@@ -292,7 +292,7 @@ Every construction change in Steps 3–5 must **net-reduce** branching paths in 
 | **0** | **Correctness oracle & primitive-pair piece provenance counters** *(merged `#2484`)* | Foundation | (1) Independent correctness oracle: sampled containment via `FastWindingTree` + `DMeshAABBTree3` distance, plus exact convex reference via `ConvexPolyhedron` for rotated boxes, cylinders, and prisms. (2) Piece provenance counters by primitive-pair type (`WorkMesh`, `Prism`, `Wedge`, `CornerOuter`, `CornerSlab`). | Merged in `#2484`; zero library behaviour change; oracle catches `0.9–1.0*d` notches and verifies convex references; provenance counters sum to `BooleanPieces`. |
 | **1** | **`#2416` (merged) + `capA` canonical fan diagonal fix** *(merged `#2487`)* | R5, R2 | `#2416` merged (`2026-12-08`); `#2487` merged (`2026-12-09`) fixing `ConvexPolyhedron.CreateExtrudedPrism` `capA` fan diagonal to match `capB` / unclipped wedge (`0`-fan). | Merged in `#2487`; fixes `#2363` Cause 1 (`MakeSubdividedHipRoof` + nightly `N2363_1013621`); Step 0 oracle green. |
 | **2** | **Provenance & `#2424` measurement spike (`#2464`)** *(completed; Owner Option C selected)* | R1 | Measured Step 0 provenance counters across `WaveSheet(8..24)`, `CubeSphere(8..16)`, `SeededSolid(1030101/1030113)` and interleaved `#2424` vs `origin/master`. Owner chose Option C: finish `#2424` gated to closed qualifying `DoubleSided` solids, design `R2-B'` (§8 below) before writing code, keep `#1806` `Inward` tips separate. | Posted in `#2464` (comment `7546967062`); provenance numbers anchor §8 below. |
-| **3** | **Shared double vertex/plane pool (`R2-B'`)** *(design in §8; M–L split into PRs 3a/3b/3c)* | R2, R1 (`CornerSlab`), F | One shared double vertex pool keyed by `(inputVertex, sortedPlaneIds)` across prisms, wedges, and corners, with vertex-ID-only wall/cap triangulation; removes duplicate clipped/unclipped wedge builders and eliminates `CornerSlab` (`rhs = 0.02` + `backStop`) on qualifying corners. | Cross-model check of §8 before any code; closes remaining R2 `#2363` chains (`1013602`, `1013644`, `1013652`), cuts `CornerSlab` (`42–46%` of pieces), passes Step 0 oracle, net-reduces construction paths. |
+| **3** | **Shared double vertex/plane pool (`R2-B'`)** *(design & spike in §8; restaged: Stage 1 mixed/saddle brainstorm -> PRs 3a/3b/3c)* | R2, R1 (`CornerSlab`), F | One shared double vertex pool keyed by canonical geometric entities across prisms, wedges, and corners, with vertex-ID-only wall/cap triangulation; removes duplicate clipped/unclipped wedge builders and eliminates `CornerSlab` (`rhs = 0.02` + `backStop`) on qualifying convex, mixed-sector, and saddle corners. | Cross-model brainstorm on §8.3.4 mixed/saddle design before any code; closes remaining R2 `#2363` chains (`1013602`, `1013644`, `1013652`), cuts `CornerSlab` per measured §8.1b bounds, passes Step 0 oracle, net-reduces construction paths. |
 | **4** | **Unified sheet-rim & knife-edge corners (`R3-A`; optional `R3-B` first for early green)** *(S -> M)* | R3, F | Unified in-plane supporting-bisector corner construction for thin blades (`#2062`) and acute knife edges (`#2363` Cause 3). | Closes `#2062`, `N2363_1013515`, `N2363_1013578`, `N2363_1013682`, `N2214_cyl5_44`; non-razor outputs bit-identical; Step 0 oracle green. |
 | **5** | **Remaining construction-time piece reduction (`R1`, if still needed after Step 3)** *(M–L)* | R1, F | Target remaining dominant primitive pairs (`Prism-Prism` on `#1806` non-convex `Inward` tips and `CubeSphere Inward`, plus residual `CornerOuter` on `Outward`/`WaveSheet`). | Re-measured interleaved against `origin/master` on Section 3 fixed corpus (`WaveSheet(24x24)`, `FlangedCone`/`BoredCone`, `CubeSphere`, `SeededSolid`); Step 0 oracle green. |
 | **6** | **Small-offset single-pass rounding (`R4-A`)** *(S–M, optional)* | Symptom R4 | Only if small-`d` callers still hit pass-1 `MeshRoundingRepair` grind (`BoxSmall(1e-6)`) after Steps 3–5. | Single-pass small-`d` without changing normal-`d` outputs or final `1e-12 * diag^2` contract. |
@@ -301,13 +301,15 @@ Every construction change in Steps 3–5 must **net-reduce** branching paths in 
 
 ## 8. Design Note: Shared Vertex Pool (`R2-B'`)
 
-Status: **design only — no library code** until independent cross-model check completes (Owner Option C on `#2464`).
+Status: **design + read-only corner-classification spike — zero library code** until the cross-model brainstorm on mixed and saddle corners (§8.3.4, §8.7 Stage 1) completes (Owner Option C on `#2464`; `#2497` cross-model check).
 
-### 8.1 Quantitative Motivation (Step 2 Provenance on `#2464`)
+### 8.1 Quantitative Motivation & Per-Class Corner Attribution
 
-Step 2 (`benchmarks/MeshMiteredOffsetProvenance` on `origin/master` `6c57b33b`, `#2464` comment `7546967062`) measured exact arrangement piece provenance by primitive-pair type (`WorkMesh`, `Prism`, `Wedge`, `CornerOuter`, `CornerSlab`, where `CornerSlab` tags the `backStop` and `edgePlanes` overlap-slab faces emitted by `emit_vertex_corner_clipped`):
+#### Table 8.1a — Overall Primitive-Pair Piece Provenance (Step 2 on `#2464`)
 
-| Case | Mode | Total pieces | Corners (mean / max tris) | `Prism-CornerSlab` | `Wedge-CornerSlab` | `CornerSlab-CornerSlab` | **`CornerSlab` total** | `Wedge-CornerOuter` | `Prism-CornerOuter` | **All Corner-involved** |
+Step 2 (`benchmarks/MeshMiteredOffsetProvenance` on `origin/master` `6c57b33b`, `#2464` comment `7546967062`; re-verified on `origin/master` `fe6e3a2f` after `#2487`, where `WaveSheet16x16_DS = 329,078` and `WaveSheet24x24_DS = 794,744`) measured exact arrangement piece provenance by primitive-pair type (`WorkMesh`, `Prism`, `Wedge`, `CornerOuter`, `CornerSlab`, where `CornerSlab` tags the `backStop` and `edgePlanes` overlap-slab faces emitted by `emit_vertex_corner_clipped`):
+
+| Case | Mode | Total pieces | Corners (mean / max tris) | `Prism-CornerSlab` | `Wedge-CornerSlab` | `CornerSlab-CornerSlab` | **`CornerSlab` total** | `Wedge-CornerOuter` | `Prism-CornerOuter` | **All Corner-involved (split)** |
 |---|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
 | `WaveSheet8x8_DS` *(open)* | DoubleSided | 72,882 | 92 (35.6 / 40) | 29.3% | 15.3% | 3.4% | **48.0%** | 13.9% | 8.2% | **70.2%** |
 | `WaveSheet16x16_DS` *(open)* | DoubleSided | 329,230 | 404 (37.7 / 40) | 31.0% | 12.3% | 3.8% | **47.2%** | 15.7% | 9.0% | **71.9%** |
@@ -317,7 +319,47 @@ Step 2 (`benchmarks/MeshMiteredOffsetProvenance` on `origin/master` `6c57b33b`, 
 | `N2114_1030113_Out` | Outward | **463,048** | 1,209 (39.0 / 60) | **23.0%** | **19.7%** | 0.9% | **43.6%** | 36.0% | 5.3% | **85.0%** |
 | `CubeSphere12_DS` | DoubleSided | **915,216** | 940 (38.5 / 40) | **33.1%** | **8.7%** | 1.9% | **43.6%** | 12.8% | 4.3% | **60.7%** |
 
-**Key observation:** Across the full table above, **corner overlap slabs alone (`CornerSlab`) generate `42.4–48.0%` of all arrangement pieces** (`42.4–46.4%` on the three top-resolution targets `CubeSphere16_Out`, `N2114_1030101_Out`, `WaveSheet24x24_DS`), and corners overall account for **`60.7–89.7%`** (`72.7–89.7%` on those three). Meanwhile, open PR `#2424` (closed-only bisector caps) accelerates closed smooth `DoubleSided` shells (`CubeSphere8/12/16_DS`), while `Inward` sharp tips (`#1806`) are dominated by `Prism-Prism` (`98.3%`) and stay separate.
+#### Table 8.1b — Measured Corner-Class & Per-Class Piece Attribution (`origin/master` `fe6e3a2f`)
+
+To establish exact piece-reduction upper bounds per tier before writing any library code, `MiteredOffsetCornerClassifier` (wired into `benchmarks/MeshMiteredOffsetProvenance`, zero library changes) replays the work-frame umbrellas, classifies every emitted corner into six disjoint classes, verifies 1-to-1 triangle-count alignment against `ArrangementProvenanceSnapshot.CornerTriCounts` (**`exactMatch=True`, `mismatches=0` on every row**), and attributes both `CornerSlab` pieces and all corner-involved pieces (split + unsplit corner pieces, conserving exact integer totals) per class:
+
+- **`Tier1`:** Strictly convex pointed manifold umbrella (0 reflex edges, 0 boundary edges, `max_{e, p} dir_e . p <= 1e-6`, all convex edge caps unclipped by `VertexBevel` / other `EdgeBevel` / `OpenRim`).
+- **`Tier1Blocked`:** Strictly convex pointed umbrella blocked only by `VertexBevel` / `EdgeBevel` / endpoint clip (0 corners on the seven cases below; tested separately on `Cyl(16) Outward ML=1.1`).
+- **`MixedConvexLike`:** Interior manifold corner with `>= 1` reflex edge where all convex edges still satisfy `max_p dir_e . p <= 1e-6` (no saddle bulge on convex edges).
+- **`Saddle`:** Interior manifold corner with at least one convex edge satisfying `max_p dir_e . p > 1e-6` (`K < 0` smooth saddle where `rhs = 0` on convex edges is geometrically infeasible).
+- **`Rim`:** Corner touching an open-sheet boundary edge.
+- **`Other`:** Multi-umbrella non-manifold or `!hasBackStop` corner (`0` on all seven cases below).
+
+Command (`net10.0` Release, `origin/master` `fe6e3a2f`):
+```bash
+dotnet build benchmarks/MeshMiteredOffsetProvenance/MeshMiteredOffsetProvenance.csproj -c Release
+for c in WaveSheet8x8_DS WaveSheet16x16_DS WaveSheet24x24_DS CubeSphere8_Out CubeSphere16_Out N2114_1030101_Out N2114_1030113_Out; do
+  dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --case "$c"
+done
+```
+
+| Case | Total pieces | Corners | `Tier1` corners (`slab%` / `all%`) | `MixedConvexLike` corners (`slab%` / `all%`) | `Saddle` corners (`slab%` / `all%`) | `Rim` corners (`slab%` / `all%`) | Exact sum (`slab%` / `all%`) |
+|---|---:|---:|---|---|---|---|---|
+| `Box_Out` *(unit test)* | 1,356 | 8 | 8 / 100.0% (16.5% / 100.0%) | 0 | 0 | 0 | 16.5% / 100.0% |
+| `WaveSheet8x8_DS` | 72,882 | 92 | 2 / 2.2% (1.3% / 1.6%) | 20 / 21.7% (11.3% / 15.4%) | 62 / 67.4% (33.8% / 50.0%) | 8 / 8.7% (2.0% / 3.7%) | 48.4% / 70.6% |
+| `WaveSheet16x16_DS` | 329,078 | 404 | 26 / 6.4% (3.4% / 4.5%) | 60 / 14.9% (7.5% / 10.4%) | 302 / 74.8% (36.0% / 56.2%) | 16 / 4.0% (0.8% / 1.4%) | 47.7% / 72.5% |
+| **`WaveSheet24x24_DS`** | **794,744** | **940** | **82 / 8.7% (4.3% / 5.8%)** | **140 / 14.9% (7.1% / 10.1%)** | **694 / 73.8% (34.8% / 56.4%)** | **24 / 2.6% (0.5% / 1.0%)** | **46.7% / 73.3%** |
+| `CubeSphere8_Out` | 94,012 | 296 | 140 / 47.3% (20.9% / 40.2%) | 156 / 52.7% (27.7% / 53.5%) | 0 | 0 | 48.6% / 93.8% |
+| **`CubeSphere16_Out`** | **461,044** | **1,352** | **636 / 47.0% (20.5% / 40.5%)** | **716 / 53.0% (24.4% / 52.9%)** | **0** | **0** | **44.9% / 93.4%** |
+| **`N2114_1030101_Out`** | **463,896** | **1,209** | **567 / 46.9% (20.3% / 38.9%)** | **642 / 53.1% (25.2% / 49.9%)** | **0** | **0** | **45.5% / 88.8%** |
+| `N2114_1030113_Out` | 463,048 | 1,209 | 567 / 46.9% (20.6% / 38.4%) | 642 / 53.1% (25.3% / 49.9%) | 0 | 0 | 45.9% / 88.3% |
+
+*(Exact integer piece attributions for the three top targets: `WaveSheet24x24_DS` [794,744 total]: `Tier1` slab `34,403` / all `45,750`, `MixedConvexLike` slab `56,716` / all `80,279`, `Saddle` slab `276,240` / all `448,623`, `Rim` slab `3,856` / all `7,791`; `CubeSphere16_Out` [461,044 total]: `Tier1` slab `94,705` / all `186,914`, `MixedConvexLike` slab `112,298` / all `243,678`; `N2114_1030101_Out` [463,896 total]: `Tier1` slab `94,136` / all `180,479`, `MixedConvexLike` slab `117,126` / all `231,550`. Note: Table 8.1b's `all%` includes unsplit corner triangles whereas Table 8.1a's rightmost column sums split crossing pieces only — e.g. `73.3%` vs `72.7%` on `WaveSheet24x24_DS`.)*
+
+**Exact piece-reduction upper bounds per tier (runtime drops less than piece count because non-corner pairs and downstream rounding remain):**
+
+| Mechanism scope | `WaveSheet24x24_DS` (`#2464` target) | `CubeSphere16_Out` | `N2114_1030101_Out` |
+|---|---|---|---|
+| **Tier 1 alone** | **8.7%** of corners — at most **`4.3%`** slab / **`5.8%`** all-corner pieces | **47.0%** of corners — at most **`20.5%`** slab / **`40.5%`** all-corner pieces | **46.9%** of corners — at most **`20.3%`** slab / **`38.9%`** all-corner pieces |
+| **Tier 1 + `MixedConvexLike`** | **23.6%** of corners — at most **`11.5%`** slab / **`15.9%`** all-corner pieces | **100.0%** of corners — up to **`44.9%`** slab / **`93.4%`** all-corner pieces | **100.0%** of corners — up to **`45.5%`** slab / **`88.8%`** all-corner pieces |
+| **Tier 1 + `MixedConvexLike` + `Saddle`** | **97.4%** of corners (`916/940`) — up to **`46.2%`** slab / **`72.3%`** all-corner pieces *(leaving only `24` `Rim` corners = `0.5%` / `1.0%`)* | **100.0%** (`44.9%` / `93.4%`) | **100.0%** (`45.5%` / `88.8%`) |
+
+**Key conclusion:** Tier 1 alone reaches less than **6%** of pieces on `WaveSheet24x24_DS` (`#2464`) and at most **39–41%** on `CubeSphere16_Out` / `N2114_1030101_Out`. Reaching the full corner share (`72.3%` / `93.4%` / `88.8%`) **requires** a concrete `MixedConvexLike` construction (for `CubeSphere16_Out` and `N2114`) and a concrete `Saddle` construction (for `WaveSheet24x24_DS`). Meanwhile, open PR `#2424` (closed-only bisector caps) accelerates closed smooth `DoubleSided` shells (`CubeSphere8/12/16_DS`), while `Inward` sharp tips (`#1806`) are dominated by `Prism-Prism` (`98.3%`) and stay separate.
 
 ### 8.2 Why `CornerSlab` Exists Today (and Why It Causes Both Piece Blow-Up and R2 Cracks)
 
@@ -341,72 +383,110 @@ For any incident convex edge `e = (v, w)` between faces `f_1, f_2` (`patchId[f_1
 
 *(Exclusion of internal flat-patch edges)*: `rawEdgePlanes` in current `emit_vertex_corner_clipped` (`L3024–3027`) includes every triangle edge touching `v`, including internal flat-patch diagonals (`patchId[t_1] == patchId[t_2]`). At `rhs = 0`, an internal flat-patch edge plane grazes the entire vertical segment `[0, n_patch]` and creates clip degeneracies; `R2-B'` collects `EdgeCap` planes **only for non-coplanar incident edges** (`patchId[t_1] != patchId[t_2]` or boundary edges).
 
-#### 2. Tier 1 — Zero-Slab Shared-Wall Convex Corners (Exact Pyramid + Cap-Match Guard)
+#### 2. Tier 1 — Zero-Slab Shared-Wall Convex Corners (Direct EdgeCap Assembly + Closure & Cap-Match Guards)
 
-On a strictly convex pointed umbrella `U(v)` where every non-coplanar incident edge is convex on side `s` (e.g. `Box`, `Cyl`, `CubeSphere Outward` convex vertices, `WaveSheet` hilltops on `+n` and valleys on `-n`, convex corners of `SeededSolid`):
+On a strictly convex pointed umbrella `U(v)` where every non-coplanar incident edge is convex on side `s` (`Box`, `Cyl`, `47.0%` of `CubeSphere16_Out`, `46.9%` of `N2114_1030101_Out`, `8.7%` of `WaveSheet24x24_DS`):
 
-- **Why naive sequential `rhs = 0` box clipping is NOT enough (two concrete failure modes that Tier 1 explicitly prevents):**
+- **Two concrete failure modes that Tier 1 explicitly prevents:**
   1. **Cap truncation by `VertexBevel`, another `EdgeBevel(e')`, or `OpenRim`:** Even on a strictly convex rim such as `Cyl(16) Outward` at `MiterLimit = 1.1` (where `K(v)` is strictly pointed at `p = 0` and `max_p dir_e . p <= 0`), the symmetric vertex bevel `nAvg . p <= 1.1` can strictly cut `W(e_rim)`'s end-cap vertex `b_2` (`nAvg . b_2 ≈ 1.126 > 1.1`). When `C(v)`'s face on `EdgeCap(e, v)` is truncated to a proper subset of `W(e)`'s end-cap, the unmatched coplanar-opposite polygons do **not** cancel in `CancelExactOppositeTriangles` and sit `±0.5–1 ULP` apart at `rhs = 0`, re-opening `#2213` air cracks. The same truncation occurs when `OpenRim` cuts an edge cap (`DoubleSided_OpenFanAroundOneVertex`).
   2. **Concurrent `k`-plane clip degeneracy at `p = 0` on shallow domes (`k >= 4`):** On a shallow dome where `dir_e . nAvg = -eps` (`eps << 1`, cf. `ShallowOpenDome` at `L3060`), clipping a box sequentially by `k >= 4` `EdgeCap` planes all meeting at `p = 0` with `clipEps = 1e-11` scatters micro-vertices by `O(clipEps / eps)` around `p = 0` and can fail `capNext.ContainsKey(b)`.
 
-- **Tier-1 construction that solves both failure modes cleanly:**
-  1. **Clip the outer cap above a temporary safe floor (away from `p = 0`), then close directly to the exact apex `V0 = vPos`:**
-     - Compute `C(v)`'s outer convex cap polytope by clipping `[-B, +B]^3` against `ShiftedFace`, `EdgeBevel`, `OpenRim`, `VertexBevel` (Step 3a/3b/6), and `EdgeCap(e, v)` at `rhs = 0` — **keeping a temporary floor `-nAvg . p <= -floorEps` (or cutting above `p = 0` where only `n_k . p = 1` / bevel vertices live) so the `k` `EdgeCap` planes never clip concurrently at `p = 0`**.
-     - Take the resulting **outer boundary cycle** (the vertices lying on `EdgeCap(e, v)` planes, which are strictly away from `p = 0`, at `||p|| >= 1`) and connect each `EdgeCap(e, v)` boundary chain directly to the **exact shared apex `V0 = vPos`** (`poolVid = 0`), forming the exact star-convex pyramid `{V0} * OuterCap(v)`.
-  2. **Explicit exact cap-match guard (mandatory per edge `e` before accepting Tier 1):**
-     - For every non-coplanar incident edge `e` of `U(v)`:
-       - `e` must be strictly convex on side `s`, with `W(e)` unclipped at `v` (no endpoint-plane clip on `e` at `v`), and
-       - Every vertex of `W(e)`'s end-cap profile (`[V0, V_n1, miter/bevel..., V_n2]`) must satisfy all active outer planes of `C(v)` (`n_j . p <= rhs_j + 1e-12`, including `VertexBevel`, other `EdgeBevel`, and `OpenRim`), AND `C(v)`'s boundary chain on `EdgeCap(e, v)` must match `W(e)`'s `poolVid` cap loop **vertex-for-vertex**!
-     - Validate strictly positive `Orient3d` volume on every face of the assembled Tier-1 candidate **before** appending to `combined` (so any degeneracy falls back per-vertex to Tier 3 without setting `nonPositivePolyhedron = true`).
-  3. **Outcome when Tier 1 engages:** Every `EdgeCap(e, v)` face of `C(v)` has the **exact same `poolVid` loop** as `W(e)`'s end-cap with opposite orientation. `CancelExactOppositeTriangles` cancels 100% of `W(e)`–`C(v)` end-caps bit-for-bit before `ExactMeshBoolean`, driving **`CornerSlab` to 0** on every qualifying convex vertex.
+- **Tier-1 construction (direct EdgeCap assembly in cyclic umbrella order):**
+  1. **Build the outer cap polytope away from `p = 0`:** Clip `[-B, +B]^3` against `ShiftedFace`, `EdgeBevel`, `OpenRim`, `VertexBevel`, and `EdgeCap(e, v)` (`rhs = 0`) together with an open bottom bound above the origin (e.g., `nAvg . p >= 0.5 * min_k (n_k . nAvg) > 0`), so only outer-cap faces (`n_k . p = 1` and bevel faces, all strictly at `||p|| >= 1`) are produced and the `k` `EdgeCap` planes never meet concurrently at `p = 0`. *(Note: interior outer-cap vertices — intersections of `ShiftedFace` and `VertexBevel` planes that do not lie on any `EdgeCap` — touch no other primitive and therefore need no cross-primitive pool keys; only boundary vertices shared with `W(e)` and `Q(f)` are resolved from `SharedOffsetVertexPool`.)*
+  2. **Assemble the closed Tier-1 cell directly from the `EdgeCap` faces in cyclic umbrella order:** For each non-coplanar incident edge `e_i = (f_i, f_{i+1})` around `U(v)`, emit the exact `EdgeCap(e_i, v)` polygon `[V0, ShiftedFacePoint(v, f_i), (EdgeMiterPoint or EdgeBevelPoint chain for e_i), ShiftedFacePoint(v, f_{i+1})]` directly from `W(e_i)`'s shared pool vertices (reversed relative to `W(e_i)`'s end-cap), stitched to the outer-cap boundary cycle along the shared `[ShiftedFacePoint(v, f_i), miter/bevel..., ShiftedFacePoint(v, f_{i+1})]` chains.
+  3. **Explicit exact cap-match guard (mandatory per edge `e` before accepting Tier 1):**
+     - Every non-coplanar incident edge `e` of `U(v)` must be strictly convex on side `s`, with `W(e)` unclipped at `v`, and
+     - Every vertex of `W(e)`'s end-cap profile (`[V0, ShiftedFacePoint(v, f_1), miter/bevel..., ShiftedFacePoint(v, f_2)]`) must satisfy all active outer planes of `C(v)` (`n_j . p <= rhs_j + 1e-12`, including `VertexBevel`, other `EdgeBevel`, and `OpenRim`), AND the outer-cap boundary chain on `EdgeCap(e, v)` must match `W(e)`'s `poolVid` outer chain **vertex-for-vertex**.
+  4. **Mandatory pre-append topological closure & positive-volume proof:** Before appending any Tier-1 candidate to `combined`, verify **both**:
+     - **Topological closure & manifold orientation:** Using the candidate's integer `poolVid` (plus local interior outer-cap IDs), every undirected edge `{min(a, b), max(a, b)}` across all assembled triangles must occur **exactly twice: once as directed half-edge `(a -> b)` and once as `(b -> a)`** (zero unmatched boundary edges, zero duplicate same-direction half-edges, zero non-manifold edges).
+     - **Strict positive volume:** Every assembled triangle has strictly positive `ExactPredicates.Orient3d` against a strictly interior reference point (and overall signed volume `> 0`).
+     - Any candidate failing cap-match, closure, or `Orient3d` falls back cleanly per-vertex to Tier 3 **without** setting `nonPositivePolyhedron = true`.
+  5. **Outcome when Tier 1 engages:** Every `EdgeCap(e, v)` face of `C(v)` has the **exact same `poolVid` loop** as `W(e)`'s end-cap with opposite orientation. `CancelExactOppositeTriangles` cancels 100% of `W(e)`–`C(v)` end-caps bit-for-bit before `ExactMeshBoolean`, driving **`CornerSlab` to 0** on every qualifying convex vertex.
 
 #### 3. Hip-Roof / Subdivided Crease Propagation (`#2363` Causes 2 & 4 — PR 3a)
 
 On asymmetric convex corners and subdivided creases `A--M_1--M_2--...--B` (`#2363` Causes 2 & 4):
 
-- **Same-orientation overlap vs cancellation:** When an endpoint capping plane `P_B` (`n_B . (x - anchor_B) <= d`) clips `W(e)`, `W(e)`'s clipped face on `P_B` and `C(B)`'s face on `P_B` have the **same** outward normal `+n_B` (they do not cancel in `CancelExactOppositeTriangles`; they overlap on the same plane `P_B`). What caused `#2363` Cause 2 (`0*d` crack) and Cause 4 (`RoundingNotClean` from `5e-10` double-split slivers) was **not** lack of cancellation on `P_B`, but:
+- **Same-orientation overlap vs cancellation:** When an endpoint capping plane `P_B` clips `W(e)`, `W(e)`'s clipped face on `P_B` and `C(B)`'s face on `P_B` have the **same** outward normal `+n_B` (they do not cancel in `CancelExactOppositeTriangles`; they overlap on `P_B`). What caused `#2363` Cause 2 (`0*d` crack) and Cause 4 (`RoundingNotClean` from `5e-10` double-split slivers) was:
   1. `W(A, M_1)` not receiving `P_B` when `P_B` clipped past `M_2` and `M_1` (leaving an unclipped step at `M_1`),
   2. `W(M_1, M_2)` and `W(A, M_1)` evaluating `P_B` in different vertex frames (drifting by `1–2` ULP on a `5e-10`-long segment), and
   3. `collect_violated_umbrella_planes`'s `tol = d * (1 + 1e-3)` (`L2957`) disagreeing with `C(v)`'s `1.0` clipping threshold.
-- **Required PR 3a design:**
-  1. **Canonical patch anchor for cross-vertex planes:** Every `ShiftedFacePlane(patchId, side)` stores a single canonical work-coordinate anchor `patchAnchor[patchId]` (e.g., lexicographically smallest `workVerts[v]` on that patch, deterministic and permutation-invariant) and `patchRhs = n . patchAnchor + dWork`, so `P_B` evaluates identically on `W(M_2, B)`, `W(M_1, M_2)`, `W(A, M_1)`, and `C(B)`.
-  2. **Multi-hop crease propagation:** Walk collinear / near-collinear incident convex crease chains `B -> M_k -> ... -> M_1 -> A` (bounded by chain length) whenever a capping plane `P_B` violates any profile vertex at `M_k` (`n_B . (p - patchAnchor) > dWork * (1 + 1e-9)` — aligned tightly with `C(v)`'s plane test rather than `1e-3`), propagating `P_B` across `M_k` even if an intermediate short wedge `W(M_2, B)` is completely clipped away!
-  3. **Shared cross-vertex cap pool at split vertices `M_i`:** When `W(A, M_1)` and `W(M_1, M_2)` meet at `M_1` and both are clipped by `P_B`, both resolve `(EdgeCap(e, M_1), ShiftedFace, P_B)` from the exact same canonical plane-triple evaluator in work coordinates, guaranteeing bit-identical vertices along the shared cap at `M_1` so the `M_1` cap cancels bit-for-bit!
+- **Why a transitive `patchAnchor` on `dot > 1 - 1e-10` patches is UNSAFE (explicit drift bound):**
+  `canonicalize_coplanar_normals` merges adjacent faces transitively whenever `n_a . n_b > 1 - 1e-10`, which allows a dihedral angle up to `theta_edge <= arccos(1 - 1e-10) ≈ 1.414e-5 rad` per edge hop. Across a transitive patch of diameter `L` spanning `k` hops, the surface can drift off-plane by up to `delta_drift <= k * 1.414e-5 * L` (already `~1.4e-5 * L` after a single hop — roughly `10^10` ULPs!). Anchoring a cross-vertex plane `P_B` at a distant canonical patch vertex `patchAnchor` is therefore **unsafe** and can shift the plane at a split vertex `M` far outside tolerance.
+- **Safe PR 3a plane-evaluation design (with explicit drift bounds):**
+  1. **Option A (Default — Evaluate `P_B` directly at the shared split vertex `M`):** Key cross-vertex capping intersections at split vertex `M` by **`SplitPlane(planeId, splitVertexId = M)`**, evaluating `P_B` once in `M`'s local frame using `P_B`'s own defining face `(n_B, p_B)` (from the incident face at `B`, projected to `M` as `rhs_M = n_B . (p_B - workVerts[M]) + dWork`). Both `W(A, M)` and `W(M, B)` share the exact same `SplitPlane(P_B, M)` key and solve `(EdgeCap(e, M), ShiftedFace, SplitPlane(P_B, M))` **once** in `SharedOffsetVertexPool`.
+     - **Drift bound:** **0 ULP relative drift** between `W(A, M)` and `W(M, B)` along their shared cap at `M` (bit-identical `poolVid`s -> 100% exact cancellation at `M`), and **`<= 2 * ulp(|M| + |p_B|)`** absolute evaluation error (zero transitive angle × distance drift).
+  2. **Option B (Optional optimization — Exact-coplanar patches only):** Allow a single patch-wide anchor `patchAnchor[patchId]` **only** when every vertex `w` of every triangle in `patchId` satisfies **`ExactPredicates.Orient3d(t0.A, t0.B, t0.C, w) == 0`** against the patch's seed triangle `t0` (true for exact flat CAD faces such as boxes/prisms). Any patch failing `Orient3d == 0` uses Option A.
+     - **Drift bound:** **`0` geometric angular drift** across arbitrary hop count `k`, with **`<= 2 * ulp(L)`** floating-point plane-evaluation error.
+  3. **Multi-hop crease propagation:** Walk collinear / near-collinear incident convex crease chains `B -> M_k -> ... -> M_1 -> A` (bounded by chain length) whenever `P_B` violates any profile vertex at `M_k` (`n_B . (p - p_B) > dWork * (1 + 1e-9)` — aligned tightly with `C(v)`'s plane test rather than `1e-3`), propagating `P_B` across `M_k` even if an intermediate short wedge `W(M_2, B)` is completely clipped away.
 
-#### 4. Tier 2 — Smooth Saddles (`K < 0`) & Partial-Slab Corners (PR 3c — Scoped Honestly)
+#### 4. Concrete Design for Mixed (`MixedConvexLike`) & Saddle (`Saddle`) Corners (Prior Art, Measurements & Upper Bounds)
 
-A crucial geometric distinction from smooth convex vertices:
+**Prior art:** Representing solid offsets as unions of face, edge, and vertex primitives goes back to **Rossignac & Requicha (1986)**; decomposing non-convex Minkowski-sum / offset neighbourhoods into pairwise convex sector contributions follows **Varadhan & Manocha (2006)** (exact Minkowski sums via unions of pairwise convex sums) and **Campen & Kobbelt (2010)** (exact boundary evaluation of Minkowski sums), paired here with a **normal-cone sector partition** around each non-convex umbrella `U(v)`.
+
+As Table 8.1b shows, **Tier 1 alone covers only `8.7%` of corners (`5.8%` of pieces) on `WaveSheet24x24_DS`, `47.0%` (`40.5%` of pieces) on `CubeSphere16_Out`, and `46.9%` (`38.9%` of pieces) on `N2114_1030101_Out`**. The remaining interior corners split cleanly into two geometrically distinct classes that require two distinct mechanisms:
+
+##### A. `MixedConvexLike` Corners (`53.0%` of `CubeSphere16_Out`, `53.1%` of `N2114_1030101_Out`, `14.9%` of `WaveSheet24x24_DS`)
+
+- **Measured root cause why a single global convex corner fails 100% of `MixedConvexLike` vertices:**
+  Running `MiteredOffsetCornerClassifier` on `origin/master` (`fe6e3a2f`) measured **`convCapMatchOk = 0 / 716`** on `CubeSphere16_Out`, **`0 / 642`** on `N2114_1030101_Out`, and **`0 / 140`** on `WaveSheet24x24_DS`. Even though every convex edge at these vertices has `max_p dir_e . p <= 0`, intersecting **all** faces of `U(v)` into one convex polytope `C(v)` lets a reflex-valley neighbour face `f_{r}` strictly clip the unclipped miter `p_miter(e_c)` of an adjacent convex edge `e_c` (whenever `n_{f_r} . p_miter(e_c) > 1`, i.e. `cos(phi) * tan(theta_conv / 2) > tan(theta_refl / 2)`). That truncation breaks cap-match on `EdgeCap(e_c, v)` on **100%** of mixed corners and is why `Wedge-CornerOuter` alone accounts for `40.3%` of pieces on `CubeSphere16_Out`!
+- **Measured reflex topology of `MixedConvexLike` corners (`origin/master` `fe6e3a2f`):**
+  - `CubeSphere16_Out` (`716` mixed corners): `256` with `1` reflex edge, `460` with `2` reflex edges, **`0` with `>= 3` reflex edges**; **`posReflProj = 0.0000` on 100%** (`0/716` corners have a reflex edge with `dir_{e_r} . p* > 0`).
+  - `N2114_1030101_Out` (`642` mixed corners): `297` with `1` reflex edge, `345` with `2` reflex edges, **`0` with `>= 3` reflex edges**; **`posReflProj = 0.0000` on 100%**.
+- **Concrete construction — Normal-Cone Convex-Sector Partition (sketch for Stage-1 brainstorm):**
+  1. **Partition `U(v)` across its reflex edges** into maximal cyclically-contiguous convex face sectors `S_1, ..., S_m` (on `CubeSphere16_Out` and `N2114_1030101_Out`, `m ∈ {1, 2}` for 100% of mixed corners; every sector `S_a` has strictly convex internal edges and begins/ends at reflex boundary faces `f_start`, `f_end`).
+  2. **Per-sector outer cap without cross-reflex clipping:** For each sector `S_a` containing `>= 1` convex edge, construct a sector corner `C_a(v)` bounded **only** by the shifted face planes of `S_a` (plus `EdgeBevel` / `VertexBevel` of `S_a`), never by faces across a reflex edge. Because no reflex-valley neighbour truncates `S_a`, every internal convex edge `e_c ∈ S_a` passes the exact `rhs = 0` cap-match guard and cancels bit-for-bit with `W(e_c)`!
+  3. **Close each reflex boundary directly onto the adjacent face prism column `Q(f)` (no global `-nAvg` back-stop slab):** At the two reflex boundary faces `f_start`, `f_end` of sector `S_a`, close `C_a(v)` using the shared pool vertices `V0 = BasePoint(v)` and `V_f = ShiftedFacePoint(v, f)` (`vPos + d * n_f`), together with the sector's adjacent `EdgeCap` boundary edge `[V0, V_f]`. Each closing wall lies on the vertical plane spanned by `V0`, `V_f`, and the sector's reflex boundary direction (meeting `Q(f)` cleanly along the exact shared prism column edge `[V0, V_f]` without penetrating `Q(f)` or `W(e)` with a `backStop` slab).
+  4. **Exact closure + positive-`Orient3d` validation:** Validate the same half-edge closure (each pool edge twice, opposite orientation) and strict positive `Orient3d` per sector `C_a(v)` before append; fall back per-vertex to Tier 3 on any failure.
+- **Piece-reduction upper bound:** `Tier1 + MixedConvexLike` covers **100% of corners** on `CubeSphere16_Out` (`44.9%` `CornerSlab` / `93.4%` all-corner pieces) and `N2114_1030101_Out` (`45.5%` `CornerSlab` / `88.8%` all-corner pieces), and `23.6%` of corners (`11.5%` slab / `15.9%` all-corner) on `WaveSheet24x24_DS`.
+
+##### B. `Saddle` Corners (`73.8%` of `WaveSheet24x24_DS` = `34.8%` slab / `56.4%` all-corner pieces)
 
 - **Why `rhs = 0` on convex edges CANNOT work at smooth `K < 0` saddles (`WaveSheet` interior saddles, `Torus` inner equator):**
-  On `z = 0.2(x^2 - y^2)` at `v = (0, 0, 0)` on the `+z` side, the **convex** ridge edges along `±x` bend *toward* `+nAvg` (`dir_{±x} = (±0.9806, 0, +0.1961)`), so the corner apex `p* = (0, 0, 1.039)` satisfies `dir_{+x} . p* = dir_{-x} . p* = +0.2038 > 0`! Clipping `C(v)` by `dir_{±x} . p <= 0` yields `z <= 0` (empty polytope). Therefore, at a smooth `K < 0` saddle, `EdgeCap(e, v)` at `rhs = 0` on convex edges is **infeasible** — Tier 1 will **not** cover smooth saddles, and Tier 2 cannot eliminate saddle `CornerSlab` via `rhs = 0` clipping alone.
-- **What Tier 1 vs Tier 2 actually covers on `WaveSheet` and `SeededSolid`:**
-  - **Tier 1 (PR 3b)** already covers:
-    - Nearly 100% of vertices on `CubeSphere16_Out` (all strictly convex vertices where `K(v)` is pointed and un-beveled),
-    - All convex vertices of `Box`, `Cyl` (where `VertexBevel` does not cut `W(e)`), `N2114_1030101_Out` / `1030113_Out` convex corners,
-    - **Both** hilltops on `+n` AND valleys on `-n` of `WaveSheet` (on `DoubleSided`, a valley on `+n` is a strictly convex hilltop on `-n`!).
-  - **Tier 2 (PR 3c — two concrete mechanisms, chosen after measuring PR 3b provenance on `WaveSheet24x24_DS`):**
-    1. **Partial-edge `rhs = 0` cancellation on mixed sharp/asymmetric corners** (e.g. `SeededSolid`, `BoxUnionCyl`, hip roofs): for any corner where `K(v)` is not globally pointed or one edge is relaxed/truncated by `VertexBevel`, still set `rhs = 0` on individual convex edges that pass the **exact cap-match guard**, while keeping overlap slabs only on the remaining reflex/relaxed/bevel-cut edges.
-    2. **Matched-plane saddle trimming (for `WaveSheet` `K < 0` interior saddles if PR 3b still leaves `WaveSheet24x24_DS` > 20 s):** Instead of pushing `C(v)`'s `edgePlanes` outward into `W(e)` by `proj + 0.02`, compute the exact split offset `s_e = max(0, max_{p ∈ OuterCap} dir_e . p)` along `e` (bounded by `0.25 * lenNorm`), clip `W(e)`'s end-cap back to `dir_e . (x - vPos) >= s_e * dWork`, and clip `C(v)` to `dir_e . (x - vPos) <= s_e * dWork` using the **same shared pool plane `ShiftedEdgeCap(e, v, s_e)`** so `W(e)` and `C(v)` still cancel bit-for-bit at `s_e` without an overlap slab! *(Requires `s_e(u) + s_e(v) < lenNorm` so `W(e)` keeps positive length; otherwise falls back to Tier 3.)*
-- **Tier 3 (Explicit per-vertex fallback):** Any `!hasBackStop` / near-antiparallel thin-blade vertex (`#2062`, `#2363` Cause 3 — addressed in Step 4 `R3-A`), non-manifold cross-shell vertex (`#1956`, `vertUmbrellas[v].Count > 1`), open-sheet reflex rim where `rim_cuts_umbrella` skips `rimOut` or `OpenRim` cuts `W(e)`, or any Tier-1/Tier-2 candidate failing exact cap-match or pre-append `Orient3d` validation falls back per-vertex to existing `emit_vertex_corner_clipped`.
+  On `z = 0.2(x^2 - y^2)` at `v = (0, 0, 0)` on the `+z` side, the **convex** ridge edges along `±x` bend *toward* `+nAvg` (`dir_{±x} = (±0.9806, 0, +0.1961)`), so the corner apex `p* = (0, 0, 1.039)` satisfies `dir_{+x} . p* = dir_{-x} . p* = +0.2038 > 0`. Clipping `C(v)` by `dir_{±x} . p <= 0` yields `z <= 0` (empty polytope). Therefore, `rhs = 0` on convex edges is geometrically infeasible at `K < 0` saddles.
+- **Concrete construction — Matched-Plane `s_e` Trimming:**
+  For each convex edge `e = (u, v)` at a saddle corner, compute the exact positive trim distance `s_e(v) = max(0, max_{p ∈ OuterCap(v)} dir_e . p)` (where `OuterCap(v)` is the sector/umbrella outer cap bounded by shifted face + bevel planes). When both endpoints satisfy `s_e(u) + s_e(v) < (1 - margin) * lenNorm(e)` (e.g. `margin = 0.1`):
+  - Clip `W(e)`'s start at `v` back to `dir_e . (x - vPos) >= s_e(v) * dWork`,
+  - Clip `C(v)` on `e` to `dir_e . (x - vPos) <= s_e(v) * dWork`,
+  - Evaluate both faces through the **same shared pool plane `ShiftedEdgeCap(e, v, s_e(v))`** so `W(e)` and `C(v)` meet on a single shared vertex loop at `s_e(v)` and cancel **bit-for-bit** in `CancelExactOppositeTriangles` with zero overlap slab!
+- **Measured `s_e(u) + s_e(v) < lenNorm` proof on `WaveSheet` (`origin/master` `fe6e3a2f`, `MiteredOffsetCornerClassifier`):**
+
+| Case | Saddle corners | Convex edges touching saddles | Feasible `< lenNorm` | Strictly feasible `< 0.9 * lenNorm` | Ratio `(s_e(u)+s_e(v))/lenNorm` (median / p95 / max) | Saddle corners 100% edge-feasible |
+|---|---:|---:|---:|---:|---|---:|
+| `WaveSheet8x8_DS` | 62 | 130 | **130 / 130 (100.0%)** | **130 / 130 (100.0%)** | `0.043` / `0.111` / **`0.121`** | **62 / 62 (100.0%)** |
+| `WaveSheet16x16_DS` | 302 | 546 | **546 / 546 (100.0%)** | **546 / 546 (100.0%)** | `0.071` / `0.144` / **`0.200`** | **302 / 302 (100.0%)** |
+| `WaveSheet24x24_DS` | 694 | 1,186 | **1,186 / 1,186 (100.0%)** | **1,186 / 1,186 (100.0%)** | `0.082` / `0.170` / **`0.224`** | **694 / 694 (100.0%)** |
+
+- **Analytic coverage argument (resolution-independent `h -> 0` bound):**
+  Along a convex edge `e = (u, v)` of length `h` sampled from a smooth surface with normal curvature `kappa_e`, the edge chord direction `dir_e` tilts toward `+n` by `(1/2) |kappa_e| h + O(h^2)`. Because `||p*|| = O(1)` (bounded by `MiterLimit`), the normalized projection is `s_e(v) = dir_e . p* ≈ (1/2) |kappa_e| h` while `lenNorm(e) = h / d`. The trim fraction:
+  $$\frac{s_e(u) + s_e(v)}{\text{lenNorm}(e)} \approx c \cdot |\kappa_e| \cdot d$$
+  (with `c <= 2` on bounded-aspect triangles) is **independent of mesh spacing `h -> 0`**, which explains the measured saturation `0.121 -> 0.200 -> 0.224` converging near `2 |kappa| d ≈ 0.247` on `z = 0.25 sin(pi x) cos(pi y)` at `d = 0.05`. Consequently, `s_e(u) + s_e(v) < (1 - margin) * lenNorm` holds uniformly across arbitrarily fine tessellations whenever the offset distance stays strictly below the local principal radius of curvature (`d < R_min = 1 / |kappa|`, i.e., before the medial axis / focal surface). Where a sharp fold or medial-axis contact violates `s_e(u) + s_e(v) < 0.9 * lenNorm`, that edge falls back cleanly to Tier 3.
+- **Two open trade-offs explicitly flagged for the Stage-1 cross-model brainstorm:**
+  1. *Reflex edges with `posReflProj > 0` on `WaveSheet24x24_DS`:* Unlike `CubeSphere16_Out` and `N2114` (`posReflProj = 0` everywhere), `WaveSheet24x24_DS` has `834` mixed/saddle corners with `reflEdges(1: 60, 2: 382, 3+: 392)`, `reflSectors(1: 60, 2+: 774)`, and **`478 / 834` corners where a reflex edge has `dir_{e_r} . p* > 0` (max `0.2706`)** along inflection diagonals. The brainstorm must decide how a reflex sector boundary behaves when `dir_{e_r} . p* > 0` (e.g., whether reflex sectors close onto `Q(f)` at a matching positive `s_r` or stay clipped to the sector's `Q(f)` plane without intruding into the reflex neighbour).
+  2. *Face prism `Q(f)` side-wall interface at `s_e > 0`:* Moving `W(e)`'s start from `v` to `v + s_e * d * dir_e` means `C(v)` covers `[0, s_e]` along `e` and `W(e)` covers `[s_e, lenNorm - s_e']`. On `Q(f)`'s side wall along `e`, the brainstorm must choose between (a) splitting `Q(f)`'s side-wall quad at the shared pool points `v + s_e * d * dir_e` and `v + s_e * d * dir_e + d * n_f` (so `Q(f)`–`C(v)` and `Q(f)`–`W(e)` both cancel bit-for-bit, zero `Prism-CornerOuter` splits on the side wall), or (b) keeping `Q(f)` unsplit and letting `ExactMeshBoolean` resolve the coplanar side-wall touch (simpler code, zero `CornerSlab`, small residual `Prism-CornerOuter`).
+- **Piece-reduction upper bound:** `Tier1 + MixedConvexLike + Saddle` covers **`97.4%` of corners (`916/940`), `46.2%` `CornerSlab`, and `72.3%` all-corner pieces** on `WaveSheet24x24_DS` (leaving only `24` `Rim` corners = `0.5%` slab / `1.0%` all-corner).
+
+- **Tier 3 (Explicit per-vertex fallback):** Any `!hasBackStop` / near-antiparallel thin-blade vertex (`#2062`, `#2363` Cause 3 — addressed in Step 4 `R3-A`), non-manifold cross-shell vertex (`#1956`, `vertUmbrellas[v].Count > 1`), open-sheet rim (`Rim`, `2.6%` of corners on `WaveSheet24x24_DS`), any edge violating `s_e(u) + s_e(v) < 0.9 * lenNorm`, or any candidate failing exact cap-match, half-edge closure, or pre-append `Orient3d` validation falls back per-vertex to existing `emit_vertex_corner_clipped`.
 
 ### 8.4 Exact Data Structures & Invariants
 
 #### 1. Canonical Plane Table (`OffsetPlane` & `PlaneKey`)
 
-All Stage-1 construction runs in the normalized work frame (`workVerts`, `dWork`, `faceNormal`, `patchId`). Every plane is defined purely from geometry (never `triId` or `vertId` iteration order):
+All Stage-1 construction runs in the normalized work frame (`workVerts`, `dWork`, `faceNormal`, `patchId`). Every plane is defined purely from geometry (never `triId`, `vertId`, or hash-table iteration order):
 
 | Plane Kind | Normal `n` (unit, canonical) | Anchor / `rhs` | Shared Between |
 |---|---|---|---|
-| `ShiftedFace(patchKey, side)` | `side * faceNormal[rep(patchId)]` | Global `patchAnchor[patchId]` (`n . p0 + dWork`); local `rhs = +1.0` at any `v` on the patch | `Q(f)`, `W(e)`, `C(v)` (and cross-vertex clipped wedges) |
+| `ShiftedFace(patchKey, side)` | `side * faceNormal[rep(patchId)]` | Local `rhs = +1.0` at any incident `v` on the patch. For cross-vertex clipping at split vertex `M`: **`SplitPlane(P_B, M)`** evaluated at `M` itself (`0` ULP relative drift, `<= 2 * ulp(|M| + |p_B|)` absolute); a shared patch anchor is allowed **only** on exact-coplanar patches (`ExactPredicates.Orient3d == 0` across all patch vertices, §8.3.3). | `Q(f)`, `W(e)`, `C(v)` (and cross-vertex clipped wedges) |
 | `EdgeBevel(edgeKey, side)` | canonical `normalize(n_lo + n_hi)` (or `n_lo x edgeUnit` on razor fold, `#2051`) | `MiterLimit` (local at `u`, `v`) | `W(e)`, `C(u)`, `C(v)` |
-| `EdgeCap(edgeKey, v)` | `normalize(workVerts[other] - workVerts[v])` | `0.0` (Tier 1) or matched `s_e` (Tier 2), non-coplanar edges only | `W(e)` end-cap at `v`, `C(v)` side face |
+| `EdgeCap(edgeKey, v)` | `normalize(workVerts[other] - workVerts[v])` | `0.0` (Tier 1 & `MixedConvexLike` convex edges) or matched `s_e(v)` (`Saddle`), non-coplanar edges only | `W(e)` end-cap at `v`, `C(v)` side face |
 | `VertexBevel(v, umb, dir)` | canonical unit `clipDir` (sorted by `lex_compare_vec`) | `MiterLimit` | `C(v)` outer bevel faces |
 | `OpenRim(bndEdge, v)` | `rimOut = normalize((side * nFace) x edgeUnit)`, flipped if `rimOut . (workVerts[opp] - vPos) > 0` (`L3105–3106`) | `0.0` | `Q(f)` rim, `C(v)` rim |
 
 *(Coplanar deduplication note)*: Non-edge-adjacent coplanar triangles incident to `v` can carry distinct `patchId`s in `canonicalize_coplanar_normals` while `emit_vertex_corner_clipped` (`L3010`) merges them by `CoplanarDotThreshold`. `patchKey` at `v` must therefore group incident umbrella faces by the same canonical normal equivalence class (`CoplanarDotThreshold`, anchored to the lexicographically smallest normal) so `W(e)` and `C(v)` agree on distinct face planes.
 
-**Ordering & `2^k` invariance rules:**
-- Under an exact `2^k` power-of-two scale (`ScaleB`), `workVerts[v]`, `patchAnchor`, and `dWork` scale by exact `2^k`, normalized local coordinates `p_norm` are **bit-identical**, and `workVerts[v] + dWork * p_norm` scales by exact `2^k` bit-for-bit.
+**Determinism, iteration-order & `2^k` invariance rules:**
+- **Zero hash-table iteration dependence:** Emission order, polygon vertex loops, plane-clipping order, and fan anchors must **never** depend on `Dictionary` or `HashSet` iteration order. Every collection iterated during Stage 1 is either an indexed list populated in deterministic geometric/mesh order or explicitly sorted by canonical geometric/index key before iteration.
+- Under an exact `2^k` power-of-two scale (`ScaleB`), `workVerts[v]` and `dWork` scale by exact `2^k`, normalized local coordinates `p_norm` are **bit-identical**, and `workVerts[v] + dWork * p_norm` scales by exact `2^k` bit-for-bit.
 - All `long`-keyed dictionaries/sets use `PairKeys.Comparer` (enforced by `MeshMiteredOffsetTests_EdgeKeyHash`).
 
 #### 2. Symbolic Shared Double Vertex Pool (`SharedOffsetVertexPool`) — No Coarse Radius Welding
@@ -415,50 +495,51 @@ Instead of a `1e-6 * d` Euclidean weld (which would collapse valid bevel pairs d
 
 - **Symbolic key variants** (all keyed strictly by canonical geometric entities, never triangle/vertex IDs):
   1. `BasePoint(v)` -> `workVerts[v]` (exact, `poolVid = 0`).
-  2. `ShiftedFacePoint(v, patchKey, side)` -> `workVerts[v] + dWork * n_patch` (shared bit-for-bit by `Q(f)`, `W(e)`'s `d*n1`/`d*n2`, and `C(v)`'s face-edge intersection on `EdgeCap(e, v)` — avoiding any `PrismWall` key mismatch!).
+  2. `ShiftedFacePoint(v, patchKey, side)` -> `workVerts[v] + dWork * n_patch` (shared bit-for-bit by `Q(f)`, `W(e)`'s `d*n1`/`d*n2`, `C(v)`'s `EdgeCap` boundary, and `MixedConvexLike` reflex-sector prism-column closures).
   3. `EdgeMiterPoint(v, edgeKey, side)` -> `workVerts[v] + (dWork * miterRatio) * u` (canonical `lex_compare(n1, n2)` order from `#2051`; shared bit-for-bit by `W(e)` and `C(v)`).
   4. `EdgeBevelPoint(v, edgeKey, side, sideOfSmallNormal)` -> `workVerts[v] + dWork * (M * u ± s * w)` (canonical `#2051` order; shared bit-for-bit by `W(e)` and `C(v)`).
-  5. `ClipPlaneTriple(canonicalPlaneA < canonicalPlaneB < canonicalPlaneC)` -> solved **once** via exact 3×3 linear solve (or `TaggedConvexPoly` clip vertex tagged with its 3 defining `PlaneId`s) in canonical plane-normal order (`lex_compare_vec`), used for `C(v)` interior outer-cap vertices and cross-vertex endpoint-clipped wedge vertices `(EdgeCap(e, M), ShiftedFace, P_B)`.
+  5. `ClipPlaneTriple(canonicalPlaneA < canonicalPlaneB < canonicalPlaneC)` -> solved **once** via exact 3×3 linear solve in canonical plane-normal order (`lex_compare_vec`), used for cross-vertex endpoint-clipped wedge vertices `(EdgeCap(e, M), ShiftedFace, SplitPlane(P_B, M))` and saddle `ShiftedEdgeCap(e, v, s_e)` intersections. *(Interior outer-cap vertices of `C(v)` that lie on no `EdgeCap` or `Q(f)` column touch no other primitive and do not need cross-primitive pool entries.)*
 - **Pipeline ordering & `TaggedConvexPoly` provenance:**
-  - `ConvexPolyhedron` (`L3338`) currently tracks only `Verts` and `Faces` (not per-face `PlaneId`s or per-vertex defining `PlaneId` triples). PR 3a/3b extends it (or adds an internal `PlaneTaggedPoly`) so every face carries its `PlaneId` and every created clip vertex carries its defining 3-plane key (with symbolic substitution for known `ShiftedFacePoint` / `EdgeMiterPoint` / `EdgeBevelPoint` corners on `EdgeCap` faces).
-  - Stage 1 builds the shared plane table and evaluates edge wedges + corner candidates (Tier 1/2/3 decision) **before** appending final triangles into `combined`, so `W(e)` and `C(v)` agree on whether each edge `e` cancels at `rhs = 0` (or `s_e`) before either emits triangles.
+  - `ConvexPolyhedron` (`L3338`) currently tracks only `Verts` and `Faces` (not per-face `PlaneId`s or per-vertex defining `PlaneId` triples). PR 3a extends it (or adds an internal `PlaneTaggedPoly`) so every face carries its `PlaneId` and every created clip vertex carries its defining 3-plane key (with symbolic substitution for known `ShiftedFacePoint` / `EdgeMiterPoint` / `EdgeBevelPoint` corners on `EdgeCap` faces).
+  - Stage 1 builds the shared plane table and evaluates edge wedges + corner candidates (Tier 1 / `MixedConvexLike` / `Saddle` / Tier 3 decision) **before** appending final triangles into `combined`, so `W(e)` and `C(v)` agree on whether each edge `e` cancels at `rhs = 0` or `s_e` before either emits triangles.
 
 #### 3. Canonical Wall & Cap Triangulation (Bit-Exact Cancellation)
 
 To avoid breaking existing `-n` side-wall cancellation and preserve permutation invariance + bevel-dart safety:
 
-- **Prism-facing side quads (`Q(f)` side walls and `W(e)` side walls on both `+n` and `-n`):** Keep `append_canonical_quad` (matched bit-for-bit to `append_prism` at `L2733` / `L748`), pulling all 4 corner coordinates from `SharedOffsetVertexPool`. Because `append_prism` passes `(a - off, b - off, b, a)` on `-n` with `(idA, idB)`, keeping `append_canonical_quad` guarantees 100% `Q(f)`–`W(e)` cancellation on both `+n` and `-n`!
+- **Prism-facing side quads (`Q(f)` side walls and `W(e)` side walls on both `+n` and `-n`):** Keep `append_canonical_quad` (matched bit-for-bit to `append_prism` at `L2733` / `L748`), pulling all 4 corner coordinates from `SharedOffsetVertexPool`. Because `append_prism` passes `(a - off, b - off, b, a)` on `-n` with `(idA, idB)`, keeping `append_canonical_quad` guarantees 100% `Q(f)`–`W(e)` cancellation on both `+n` and `-n`.
 - **Polygonal caps (`W(e)` end-caps, `C(v)` `EdgeCap` faces, and clipped wedge caps):**
   1. First **deduplicate consecutive identical `poolVid`s and prune zero-area collinear vertices** (`Orient3d` / cross-product guard) so fanning can never emit a degenerate zero-area triangle that triggers `nonPositivePolyhedron = true` (`Cancel2ChainInternals.cs:351`).
-  2. Choose the canonical fan anchor **`u_anchor`**:
-     - **Rule 1 (`V0` priority):** If `BasePoint(v)` (`V0 = workVerts[v]`) belongs to the cap loop (true for every unclipped `W(e)` end-cap and every Tier-1 `C(v)` `EdgeCap` face!), ALWAYS anchor at `V0`. This guarantees bit-exact cancellation across reversed cyclic loops AND preserves 1-ULP-concave bevel-fallback darts (`[0, d*n1, (d*M)*u, d*n2]`, cf. `Cancel2ChainInternals.cs:370`) without ever inverting a dart triangle!
-     - **Rule 2 (non-`V0` clipped caps):** If `V0` is not on the cap (e.g. a wedge cap clipped away from `v` by `P_B`), anchor at `argmin_i lex_compare_vec(WorkPos[u_i])` (purely geometric, 100% invariant under vertex-ID and triangle-ID permutations and reversed loop orientation).
+  2. Choose the canonical fan anchor **`u_anchor`** (never from dictionary or vertex-ID order):
+     - **Rule 1 (`V0` priority):** If `BasePoint(v)` (`V0 = workVerts[v]`) belongs to the cap loop (true for every unclipped `W(e)` end-cap and every `rhs = 0` `EdgeCap` face), ALWAYS anchor at `V0`. This guarantees bit-exact cancellation across reversed cyclic loops AND preserves 1-ULP-concave bevel-fallback darts (`[0, d*n1, (d*M)*u, d*n2]`, cf. `Cancel2ChainInternals.cs:370`) without ever inverting a dart triangle.
+     - **Rule 2 (non-`V0` clipped caps):** If `V0` is not on the cap (e.g. a wedge cap clipped away from `v` by `SplitPlane(P_B, M)` or trimmed to `s_e > 0`), anchor at `argmin_i lex_compare_vec(WorkPos[u_i])` (purely geometric, 100% invariant under vertex-ID and triangle-ID permutations and reversed loop orientation).
   3. Both clipped and unclipped `emit_edge_wedge` emit through this single `poolVid`-anchored polygon emitter, removing the parallel `CreateExtrudedPrism` vs hand-triangulated wedge divergence (**Root Cause F**).
 
 #### 4. Handling Edge Cases
 
 | Edge Case | Behavior under `R2-B'` |
 |---|---|
-| **Bevel clamping (`MiterLimit`)** | `EdgeBevel(e, side)` is shared by `W(e)` and `C(u), C(v)` via `EdgeBevelPoint` symbolic keys. If `VertexBevel` (Step 3a/3b/6) does not strictly cut `W(e)`'s cap, the beveled end-cap cancels bit-for-bit at `rhs = 0`. If `VertexBevel` strictly cuts `W(e)`'s cap (e.g. `Cyl(16)` at `ML = 1.1`), the cap-match guard detects the mismatch and retains overlap / Tier-3 fallback on that edge — never opening a `#2213` crack. |
-| **Concave & saddle corners** | Tier 1 covers strictly convex pointed umbrellas passing exact cap-match. Smooth `K < 0` saddles (`dir_e . p* > 0`) do **not** use `rhs = 0` on convex edges; PR 3c addresses them via partial-edge cancellation or matched-plane trimming `s_e`, falling back per-vertex to Tier 3 otherwise. |
-| **Open-sheet flush rims (`#2062`, `WaveSheet` border)** | `OpenRim(bndEdge, v)` includes the sign-flip guard `if (rimOut . (opp - vPos) > 0) rimOut = -rimOut`. Vertices where `OpenRim` cuts `W(e)`'s cap (e.g. `DoubleSided_OpenFanAroundOneVertex`) or where `rim_cuts_umbrella` triggers fall back per-vertex to Tier 3. Thin blades (`t <= 1e-6`, `#2062`) remain refused until Step 4 (`R3-A`). |
-| **Tiny `d` (`#2145`, `d = 1e-12 * extent`)** | Normalized local coordinates stay `O(1)`; `WorkPos` is computed once in the pool; Tier-1/Tier-2 candidates validate strict positive `Orient3d` **before** appending to `combined`, so any `d`-collapse falls back cleanly per-vertex to Tier 3 (instead of setting `nonPositivePolyhedron = true` and forcing a whole-mesh two-mesh fallback). |
-| **Non-manifold touching shells (`#1956`, `vertUmbrellas[v].Count > 1`)** | Manifold vertices (`vertUmbrellas[v].Count == 1`) use Tier 1/2; non-manifold multi-umbrella vertices (where cross-shell wedges bridge `uiA != uiB` with `partnerNormals`) fall back to Tier 3 so separate touching solids never cross-weld across a gap. |
-| **Coplanar patches (`patchId`)** | Internal flat-patch edges (`patchId[t_1] == patchId[t_2]`) are excluded from `EdgeCap` planes; non-adjacent coplanar triangles at `v` share one canonical `patchKey` normal class. |
+| **Bevel clamping (`MiterLimit`)** | `EdgeBevel(e, side)` is shared by `W(e)` and `C(u), C(v)` via `EdgeBevelPoint` symbolic keys. If `VertexBevel` (Step 3a/3b/6) does not strictly cut `W(e)`'s cap, the beveled end-cap cancels bit-for-bit at `rhs = 0`. If `VertexBevel` strictly cuts `W(e)`'s cap (e.g. `Cyl(16)` at `ML = 1.1`), the cap-match guard detects the mismatch and retains Tier-3 fallback on that corner — never opening a `#2213` crack. |
+| **Mixed (`MixedConvexLike`) & `Saddle` corners** | `MixedConvexLike` corners partition `U(v)` across reflex edges into convex sectors `S_a` (keeping `rhs = 0` caps on convex edges and closing reflex boundaries onto `Q(f)` via shared `[V0, v + d * n_f]` columns). Smooth `K < 0` `Saddle` corners use matched-plane `s_e` trimming (`ShiftedEdgeCap(e, v, s_e)`) whenever `s_e(u) + s_e(v) < 0.9 * lenNorm`, falling back per-vertex to Tier 3 otherwise (details finalized in Stage-1 brainstorm). |
+| **Open-sheet flush rims (`#2062`, `WaveSheet` border)** | `OpenRim(bndEdge, v)` includes the sign-flip guard `if (rimOut . (opp - vPos) > 0) rimOut = -rimOut`. Open-sheet `Rim` vertices (`2.6%` of `WaveSheet24x24_DS`) fall back per-vertex to Tier 3. Thin blades (`t <= 1e-6`, `#2062`) remain refused until Step 4 (`R3-A`). |
+| **Tiny `d` (`#2145`, `d = 1e-12 * extent`)** | Normalized local coordinates stay `O(1)`; `WorkPos` is computed once in the pool; every corner candidate validates both half-edge closure and strict positive `Orient3d` **before** appending to `combined`, so any `d`-collapse falls back cleanly per-vertex to Tier 3 (instead of setting `nonPositivePolyhedron = true` and forcing a whole-mesh two-mesh fallback). |
+| **Non-manifold touching shells (`#1956`, `vertUmbrellas[v].Count > 1`)** | Manifold vertices (`vertUmbrellas[v].Count == 1`) participate; non-manifold multi-umbrella vertices (where cross-shell wedges bridge `uiA != uiB` with `partnerNormals`) fall back to Tier 3 so separate touching solids never cross-weld across a gap. |
+| **Coplanar patches (`patchId`)** | Internal flat-patch edges (`patchId[t_1] == patchId[t_2]`) are excluded from `EdgeCap` planes; non-adjacent coplanar triangles at `v` share one canonical `patchKey` normal class; cross-vertex patch anchoring requires exact `Orient3d == 0` (§8.3.3). |
 
-### 8.5 Effect on Pinned Outputs & Existing Tests
+### 8.5 Effect on Pinned Outputs, Rounding Output & Existing Tests
 
-Because `R2-B'` eliminates `CornerSlab` overlap intersections inside `ExactMeshBoolean` and unifies vertex coordinates across prisms, wedges, and corners, **exact mesh hashes (`MeshSha256`) and explicit overlap-slab provenance tests will change**, while the **geometric solid is preserved (and improved on `#2363` / off-plane slab cases)**:
+Because `R2-B'` eliminates `CornerSlab` overlap intersections inside `ExactMeshBoolean` and unifies vertex coordinates across prisms, wedges, and corners, **not only exact mesh hashes (`MeshSha256`) and provenance assertions will change — downstream `MeshRoundingRepair` triangulation/output and non-exact-frame similarity tolerances (`Similarity.All()` on rotated/non-`2^k` frames) may also shift within geometric tolerance**, while the **geometric solid is preserved (and improved on `#2363` / off-plane slab cases)** and exact `2^k` frames remain bit-identical (`Invariance.Difference == ""`):
 
 | Test / Output Family | Bit-Identical or Updated? | Reason & Expected Delta |
 |---|---|---|
 | **Convex `Inward` fast path** (`box_in_ml4`, `cyl16_in_ml15`, `wedge_in_ml15`, `ConvexCone`) | **Bit-identical** (unchanged hashes) | Bypasses Stage 1 completely (`try_convex_inset`). |
 | **Open PR `#2424` (if merged before Step 3)** (`CubeSphere8/12/16_DS`, `Icosphere`, `Torus`, `TwoSpheres ev=6..12`) | **Bit-identical** on 100%-interior closed smooth meshes (`CubeSphere8/12_DS`, `Icosphere`, `Torus`); **cleaner** on `#2424` border rings (`CubeSphere16_DS`'s 12 rejected vertices + `TwoSpheres`) | `#2424` skips `emit_vertex_corner_clipped` at interior core vertices; border-ring corners benefit from `R2-B'`. |
-| **`MeshMiteredOffsetOracleTests.cs:463` & `L475`** (`Provenance_BoxOutward` asserting `prov.CornerOverlapSlabTris > 0`, and `WaveSheet4x4_DS`) | **Updated in PR 3b** | `L463` explicitly asserts `Box_Out` has `CornerOverlapSlabTris > 0`; under PR 3b Tier 1, `Box_Out` has `CornerOverlapSlabTris == 0`! Update `L463` to assert `== 0` (and keep a Tier-3 / saddle case verifying `CornerOverlapSlabTris` provenance tagging still works). |
-| **`PolyhedraCount` assertions** (`MeshMiteredOffsetTests.cs`: `L1771`, `L1964` `DoubleSided_OpenFanAroundOneVertex`, `L2066` `RazorFold_DoubleSided_IsTheSlabExtendedByTheClampedMiter`, `L2203`) | **Unchanged** (because `OpenRim`-cut vertices like `L1964` fall back to Tier 3 via the cap-match guard!) | Same 1 prism/face + 1 wedge/convex-edge + 1 corner/convex-umbrella count; `L1964` keeps `PolyhedraCount == 13` because Tier 1's cap-match guard routes `OpenRim`-truncated caps to Tier 3. |
-| **`Cancel2Chain.cs` 10 distinct pinned SHA-256 hashes (`Outward` & `DoubleSided`)**: `box_out_ml4`, `box_out_ml15`, `box_dbl_ml15`, `cyl16_out_ml15`, `wedge_out_ml15`, `wedge_dbl_ml15`, `twinbox_out_ml15`, `boxcyl_out_ml15` (checked at `L88` & `L154`), `Nightly_Seeds1030101And1030113` (2 seeds) *(note: `rotbox_out_ml15` at `L128` is volume-checked only, not hash-pinned)* | **Re-pinned** (in PR 3b — and possibly 1-ULP shifted in PR 3a if `W(e)` switches from `(d * miterRatio) * u` to `vPos + d * (miterRatio * u)` — verified against Step 0 oracle before re-pinning!) | Eliminating `CornerSlab` removes thousands of internal boolean intersections, changing boolean triangle/vertex ordering and simplification order while preserving exact solid volume/area (`< 1e-12` on polyhedral solids `box`/`wedge`/`twinbox`). |
+| **`MeshMiteredOffsetOracleTests.cs:463` & `L475`** (`Provenance_BoxOutward` asserting `prov.CornerOverlapSlabTris > 0`, and `WaveSheet4x4_DS`) | **Updated in PR 3b** | `L463` explicitly asserts `Box_Out` has `CornerOverlapSlabTris > 0`; under Tier 1, `Box_Out` has `CornerOverlapSlabTris == 0`. Update `L463` to assert `== 0` (and keep a Tier-3 / rim case verifying `CornerOverlapSlabTris` provenance tagging still works). |
+| **`PolyhedraCount` assertions** (`MeshMiteredOffsetTests.cs`: `L1771`, `L1964` `DoubleSided_OpenFanAroundOneVertex`, `L2066` `RazorFold_DoubleSided_IsTheSlabExtendedByTheClampedMiter`, `L2203`) | **Unchanged** on Tier-1/Tier-3 shapes; **check sector count** if `MixedConvexLike` emits `m > 1` sector cells per vertex | `L1964` keeps `PolyhedraCount == 13` because `OpenRim`-truncated caps fall back to Tier 3 via the cap-match guard. If a `MixedConvexLike` vertex splits into `m` sector polyhedra, verify none of the four pinned `PolyhedraCount` tests contain mixed vertices (all four are strictly convex or open-rim). |
+| **`Cancel2Chain.cs` 10 distinct pinned SHA-256 hashes (`Outward` & `DoubleSided`)**: `box_out_ml4`, `box_out_ml15`, `box_dbl_ml15`, `cyl16_out_ml15`, `wedge_out_ml15`, `wedge_dbl_ml15`, `twinbox_out_ml15`, `boxcyl_out_ml15` (checked at `L88` & `L154`), `Nightly_Seeds1030101And1030113` (2 seeds) *(note: `rotbox_out_ml15` at `L128` is volume-checked only, not hash-pinned)* | **Re-pinned** (and possibly 1-ULP shifted in PR 3a if `W(e)` switches from `(d * miterRatio) * u` to `vPos + d * (miterRatio * u)` — verified against Step 0 oracle before re-pinning) | Eliminating `CornerSlab` removes thousands of internal boolean intersections, changing boolean triangle ordering, `MeshRoundingRepair` rounding decisions, and simplification order while preserving exact solid volume/area (`< 1e-12` on polyhedral solids `box`/`wedge`/`twinbox`). |
+| **`MeshRoundingRepair` & non-exact-frame `Similarity.All()` tolerances** | **May shift within tolerance** (must stay well within existing geometric bounds; exact `2^k` frames stay bit-identical) | Fewer arrangement splits change the rounding graph and coplanar simplification trace on rotated/non-`2^k` frames. |
 | **`Cancel2ChainInternals.cs` counters** (`CancelledTrianglePairs`, `BooleanPieces`, `BooleanPatches`) | **Improved** (more cancelled pairs, fewer pieces & patches) | Every cancelled `W(e)`–`C(v)` end-cap adds `2–4` pairs to `CancelledTrianglePairs` and removes `CornerSlab` pieces. Existing bounds stay satisfied (and can be tightened). |
-| **Nightly `#2363` R2 chains** (`1013602`, `1013644`, `1013652`, plus new `MakeDoubleSplitHipRoof` test) | **Fixed** (`Failed` -> `CLEAN`) in PR 3a | Canonical patch-anchored plane propagation + shared split-vertex cap pool removes `5e-10` double-split cap slivers and crease steps. |
+| **Nightly `#2363` R2 chains** (`1013602`, `1013644`, `1013652`, plus new `MakeDoubleSplitHipRoof` test) | **Fixed** (`Failed` -> `CLEAN`) in PR 3a | Split-vertex plane evaluation + multi-hop crease propagation removes `5e-10` double-split cap slivers and crease steps. |
 | **`EdgeKeyHash` & power-of-two scale tests** (`FarFromOrigin_PowerOfTwoScales_GiveTheScaledResultBitForBit`, `SimilarityAll_Wedge_BitIdenticalAtPowerOfTwo`) | **Must stay bit-identical** | `PairKeys.Comparer` everywhere; exact `2^k` invariance (`Invariance.Difference == ""`) enforced as a hard gate. |
 
 ### 8.6 Oracle & Verification Gates (Required for Every `R2-B'` PR)
@@ -473,38 +554,48 @@ No `R2-B'` PR may re-pin a hash or merge without passing **every** check below:
 2. **Sampled Containment Oracle (`MiteredOffsetOracle.CheckSampledContainment`):**
    - Must return `Passed == true` (`0` inside/outside/surface-distance violations) on:
      - All `Cancel2Chain.cs` shapes (`box`, `rotBox`, `cyl16`, `wedge`, `twin-box`, `box-cyl`, `N2114_1030101`, `N2114_1030113`),
+     - **Explicit Tier-1 / Tier-3 mixed-boundary coverage:** `CubeSphere16_Out` (and `CubeSphere 8 / 12 / 16` across `Outward`, `Inward`, `DoubleSided`),
+     - **`SeededSolid` bevel-limit sweep:** `N2114_1030101` and `N2114_1030113` at **`MiterLimit ∈ {1.0, 1.1, 1.5}`**,
      - `WaveSheet 8x8 / 16x16 / 24x24` (`DoubleSided`),
-     - `CubeSphere 8 / 12 / 16` (`Outward`, `Inward`, `DoubleSided`),
      - `Torus 12x8 / 24x12` (`Outward`, `Inward`, `DoubleSided`),
      - Tight-`MiterLimit` convex rims (`Cyl(16)` at `ML = 1.0, 1.1, 1.5`, `ClampedBoxes` at `ML = sqrt(3)*(1 - 5e-6)`),
      - All `#2363` Causes 1, 2, 4 reproducers (`MakeSubdividedHipRoof`, new `MakeDoubleSplitHipRoof`, nightly `1013602`, `1013621`, `1013644`, `1013652`),
      - All thin-wall / saddle / non-manifold / open-rim tests in `MeshMiteredOffsetTests*.cs`.
 3. **Invariance, Determinism, Reuse & Cancellation:**
-   - `Similarity.All()` across `Outward`, `Inward`, `DoubleSided` on polyhedral (`wedge`, `box`) and smooth (`CubeSphere`, `Torus`) meshes, with **exact bit-identity (`Invariance.Difference == ""`)** on all `sim.IsExact` frames (pure `2^k` scales in `Invariance.cs:37–44`).
-   - Vertex-ID and triangle-ID permutation invariance (`Invariance.Permuted`), serial == parallel bit-identity, repeated `Compute()` instance reuse across modes/meshes, and cancellation + bit-identical post-cancel recovery.
-4. **Provenance & Interleaved Performance Verification:**
-   - Re-run `benchmarks/MeshMiteredOffsetProvenance` before vs after against `origin/master` (same machine, interleaved):
-     - **PR 3b target (`Tier 1`):** `CornerSlab` drops sharply on `CubeSphere16_Out` (from `42.4%` toward `0%` on all strictly convex vertices), `N2114_1030101_Out` (from `43.4%`), and `WaveSheet24x24_DS` convex hilltops/valleys, with zero regressions on any case.
-     - **PR 3c target (`Tier 2`):** Measures exact residual `CornerSlab` on `WaveSheet24x24_DS` interior `K < 0` saddles and evaluates matched-plane `s_e` trimming against the 20 s rule (`#2464`), without assuming `rhs = 0` on saddles.
+   - **`Invariance.Permuted` and `Similarity.All()` exact `2^k` bit-identity (`Invariance.Difference == ""`) on a mixed Tier-1 / Tier-3 mesh (`CubeSphere8_Out`)** as well as polyhedral (`wedge`, `box`) and smooth (`Torus`) meshes across `Outward`, `Inward`, `DoubleSided`,
+   - Serial == parallel bit-identity, repeated `Compute()` instance reuse across modes/meshes, and cancellation + bit-identical post-cancel recovery,
+   - Zero `Dictionary` / `HashSet` iteration dependence in emission, clipping, or fan-anchor selection.
+4. **Provenance & Interleaved Performance Verification (Corrected Targets from Table 8.1b):**
+   - Re-run `benchmarks/MeshMiteredOffsetProvenance` (including per-class corner attribution) before vs after against `origin/master` (same machine, interleaved):
+     - **If Tier 1 is measured alone:** piece reduction is bounded above by **`4.3%` slab / `5.8%` all-corner** on `WaveSheet24x24_DS`, **`20.5%` / `40.5%`** on `CubeSphere16_Out`, and **`20.3%` / `38.9%`** on `N2114_1030101_Out` (`0` regressions on any case; `Box_Out` `CornerOverlapSlabTris == 0`).
+     - **With `Tier 1 + MixedConvexLike`:** target eliminating `CornerSlab` across **100% of corners** on `CubeSphere16_Out` (upper bound `44.9%` slab / `93.4%` all-corner) and `N2114_1030101_Out` (upper bound `45.5%` slab / `88.8%` all-corner), plus `23.6%` of corners (`11.5%` / `15.9%`) on `WaveSheet24x24_DS`.
+     - **With `+ Saddle` (`s_e` trimming):** target `97.4%` of corners (`46.2%` slab / `72.3%` all-corner upper bound) on `WaveSheet24x24_DS`, evaluated against the `#2464` `20 s` rule interleaved against `origin/master`.
 5. **Hand-Applied Mutants (Listed in Each PR):**
-   - Mutant disabling shared-pool lookup (recomputing per primitive) -> killed by `CancelledTrianglePairs` drop and `#2363` Cause 4 / new `ZeroOffPlaneNotchFacets` test on convex `Icosphere Outward`.
-   - Mutant removing the cap-match guard (allowing `VertexBevel`-truncated caps at `rhs = 0`) -> killed by `Cyl(16) Outward` at `ML = 1.1`.
+   - **1-ULP single-piece pool drift mutant:** shift one shared pool vertex coordinate by `1 ULP` (`BitIncrement`) in **only one** emitted primitive (e.g., `C(v)`'s `EdgeCap` face but not `W(e)`'s end-cap) -> killed by `CancelledTrianglePairs` drop and `#2213` / `ZeroOffPlaneNotchFacets` / `CheckSampledContainment`.
+   - Mutant disabling shared-pool lookup (recomputing per primitive) -> killed by `CancelledTrianglePairs` drop and `#2363` Cause 4 / `ZeroOffPlaneNotchFacets` on convex `Icosphere Outward`.
+   - Mutant removing the cap-match guard (allowing `VertexBevel`-truncated caps at `rhs = 0`) -> killed by `Cyl(16) Outward` at `ML = 1.1` and `SeededSolid` at `ML = 1.0, 1.1`.
+   - Mutant removing the pre-append half-edge closure check -> killed by synthetic open/reversed-edge candidate test.
    - Mutant removing `V0` priority on single-vertex caps -> killed by `Cancel2ChainInternals` bevel-fallback dart test (`L370`) and end-cap cancellation count.
-   - Mutant skipping Tier-1 positive-`Orient3d` pre-append guard -> killed by shallow-dome / tiny-`d` regression tests.
+   - Mutant skipping positive-`Orient3d` pre-append guard -> killed by shallow-dome / tiny-`d` regression tests.
 
-### 8.7 Incremental PR Breakdown (Post Cross-Model Review)
+### 8.7 Restaged Work Plan (Post `#2497` Cross-Model Check)
 
-To keep every PR small, reviewable, and easy to bisect (never stacked):
+Because Table 8.1b shows Tier 1 alone reaches at most `5.8%` of pieces on `WaveSheet24x24_DS` and `38.9–40.5%` on `CubeSphere16_Out` / `N2114_1030101_Out`, implementation is **restaged** so no pool infrastructure is built before the mixed/saddle design is settled:
 
-1. **PR 3a — Shared Symbolic Pool & Unified Wedge Emitter (`R2`, `F`):**
-   - Introduce `OffsetPlane`, `SharedOffsetVertexPool` (symbolic keys, zero `1e-6` radius welding), `PlaneTaggedPoly`, and the canonical cap emitter (`V0`-priority + `argmin(lex(WorkPos))` on non-`V0` caps; `append_canonical_quad` kept on prism-facing side quads).
-   - Unify unclipped and clipped `emit_edge_wedge` onto the shared pool + add multi-hop canonical-patch-anchored endpoint-plane propagation (`#2363` Causes 2 & 4).
-   - Keep `emit_vertex_corner_clipped` unchanged in PR 3a (note: if unifying `W(e)` coordinates shifts any `Cancel2Chain.cs` hash by 1 ULP, verify with Step 0 oracle and document it explicitly). Update `EdgeKeyHash` checks if any new `long`-keyed maps are added.
-2. **PR 3b — Tier-1 Zero-Slab Shared-Wall Convex Corners (`R1 CornerSlab`, `R2`):**
-   - Reorder Stage 1 to evaluate `C(v)` candidates before emission; wire strictly convex umbrellas passing the exact cap-match guard and pre-append `Orient3d` check to Tier-1 exact-apex `V0` pyramids at `rhs = 0` (excluding internal flat-patch edges).
-   - Re-pin `Cancel2Chain.cs` hashes and update `MeshMiteredOffsetOracleTests.cs:463` under full Step 0 oracle verification; measure `CubeSphere16_Out`, `N2114_1030101_Out`, and `WaveSheet24x24_DS` provenance + interleaved timings against `origin/master`.
-3. **PR 3c — Tier-2 Partial-Edge & Matched-Plane Saddle Corners (`#2464 WaveSheet`):**
-   - Guided by PR 3b's measured residual `CornerSlab` breakdown on `WaveSheet24x24_DS` and `N2114_1030101_Out`, add partial-edge `rhs = 0` cancellation on mixed corners and (if `K < 0` saddles still dominate) matched-plane `s_e` wedge/corner trimming.
-   - Measure full `#2464` corpus (`WaveSheet 8/16/24`, `CubeSphere 8/12/16`, `SeededSolid 1030101/1030113`) interleaved against `origin/master` with Step 0 oracle on every result.
+1. **Stage 0 (Done in `#2497` — zero library code):**
+   - Corner classification + per-class piece attribution spike (`MiteredOffsetCornerClassifier`, integrated into `benchmarks/MeshMiteredOffsetProvenance`, verified 1-to-1 with `mismatches=0` across all 8 corpus cases) + concrete `MixedConvexLike` and `Saddle` sketches in §8.3.4.
+2. **Stage 1 (Next — short cross-model brainstorm before any library code):**
+   - Review and lock the `MixedConvexLike` normal-cone sector construction (prism-column `[V0, v + d * n_f]` reflex closure) and the `Saddle` matched-plane `s_e` trimming design, resolving the two `WaveSheet24x24_DS` trade-offs in §8.3.4 (`posReflProj > 0` reflex boundaries and `Q(f)` side-wall splitting at `s_e`).
+   - Decide explicitly whether **Tier 1 alone** (`PR 3b`) is worth shipping as a standalone intermediate PR (for the `~40%` piece slice on `CubeSphere16_Out` / `N2114`) or should be built together with `MixedConvexLike` (`100%` of corners on both).
+3. **Stage 2 — PR 3a (`Shared Symbolic Pool & Split-Vertex Wedge Emitter`, `R2`, `F`):**
+   - Introduce `OffsetPlane`, `SharedOffsetVertexPool` (symbolic keys, zero `1e-6` radius welding), `PlaneTaggedPoly`, and the canonical cap emitter (`V0`-priority + `argmin(lex(WorkPos))` on non-`V0` caps; `append_canonical_quad` kept on prism-facing side quads; zero dictionary iteration order).
+   - Unify unclipped and clipped `emit_edge_wedge` onto the shared pool + add multi-hop crease propagation using **split-vertex plane evaluation `SplitPlane(P_B, M)`** (and exact-coplanar `Orient3d == 0` patch anchors only), closing `#2363` Causes 2 & 4.
+   - Keep `emit_vertex_corner_clipped` unchanged in PR 3a; verify any 1-ULP hash shift against Step 0 oracle and update `EdgeKeyHash` checks if any new `long`-keyed maps are added.
+4. **Stage 3 — PR 3b (`Shared-Wall Convex & Mixed-Sector Corners`, scoped per Stage-1 decision):**
+   - Reorder Stage 1 to evaluate corner candidates before emission; implement direct-`EdgeCap` Tier-1 convex corners (with exact cap-match, half-edge closure, and positive-`Orient3d` pre-append proofs) and — if Stage 1 folds them together — `MixedConvexLike` normal-cone convex-sector corners.
+   - Re-pin `Cancel2Chain.cs` hashes and update `MeshMiteredOffsetOracleTests.cs:463` under full §8.6 oracle & invariance verification (`CubeSphere16_Out` containment, `SeededSolid` `ML ∈ {1.0, 1.1, 1.5}`, `CubeSphere8_Out` `Permuted` + `2^k` bit-identity); measure interleaved against `origin/master`.
+5. **Stage 4 — PR 3c (`Matched-Plane s_e Saddle Corners`, `#2464 WaveSheet`):**
+   - Implement the Stage-1-chosen `Saddle` construction targeting the `73.8%` saddle corners (`34.8%` slab / `56.4%` all-corner) on `WaveSheet24x24_DS`, and measure the full `#2464` corpus (`WaveSheet 8/16/24`, `CubeSphere 8/12/16`, `SeededSolid 1030101/1030113`) interleaved against `origin/master` with Step 0 oracle on every result.
+
 
 

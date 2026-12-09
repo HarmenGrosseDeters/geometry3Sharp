@@ -23,3 +23,26 @@ Available flags:
 - `--oracle`: run sampled containment (`FastWindingNumber` + AABB distance) and convex `ConvexPolyhedron` reference checks on each result (exits `1` if any oracle fails)
 - `--no-convex-fast-path`: disable `ConvexInsetEnabled` so convex `Inward` inputs enter the general arrangement path
 - `--reps <N>`: repeat each case `N` times and report the median wall time
+
+## Corner Classification & Per-Class Piece Attribution (`MiteredOffsetCornerClassifier`)
+
+Each run with `CornerPolyCount > 0` also replays `MeshMiteredOffset`'s work-frame vertex umbrellas (read-only, zero library changes) to classify every emitted corner into six disjoint classes (`Tier1`, `Tier1Blocked`, `MixedConvexLike`, `Saddle`, `Rim`, `Other`), verify 1-to-1 triangle-count alignment against `ArrangementProvenanceSnapshot.CornerTriCounts`, attribute both `CornerSlab` pieces and all corner-involved pieces per class with exact integer conservation, and measure saddle `s_e(u) + s_e(v) < lenNorm` feasibility.
+
+Measured on `origin/master` (`fe6e3a2f`, `net10.0` Release, `exactMatch=True` and `mismatches=0` on every case):
+
+```bash
+for c in WaveSheet8x8_DS WaveSheet16x16_DS WaveSheet24x24_DS CubeSphere8_Out CubeSphere16_Out N2114_1030101_Out N2114_1030113_Out; do
+  dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-build -- --case "$c"
+done
+```
+
+| Case | Total pieces | Corners | `Tier1` corners (`slab%` / `all%`) | `MixedConvexLike` corners (`slab%` / `all%`) | `Saddle` corners (`slab%` / `all%`) | `Rim` corners (`slab%` / `all%`) | Saddle `s_e(u)+s_e(v)<lenNorm` (max ratio) |
+|---|---:|---:|---|---|---|---|---|
+| `WaveSheet8x8_DS` | 72,882 | 92 | 2 / 2.2% (1.3% / 1.6%) | 20 / 21.7% (11.3% / 15.4%) | 62 / 67.4% (33.8% / 50.0%) | 8 / 8.7% (2.0% / 3.7%) | 130/130 (0.121) |
+| `WaveSheet16x16_DS` | 329,078 | 404 | 26 / 6.4% (3.4% / 4.5%) | 60 / 14.9% (7.5% / 10.4%) | 302 / 74.8% (36.0% / 56.2%) | 16 / 4.0% (0.8% / 1.4%) | 546/546 (0.200) |
+| `WaveSheet24x24_DS` | 794,744 | 940 | 82 / 8.7% (4.3% / 5.8%) | 140 / 14.9% (7.1% / 10.1%) | 694 / 73.8% (34.8% / 56.4%) | 24 / 2.6% (0.5% / 1.0%) | 1,186/1,186 (0.224) |
+| `CubeSphere8_Out` | 94,012 | 296 | 140 / 47.3% (20.9% / 40.2%) | 156 / 52.7% (27.7% / 53.5%) | 0 | 0 | — |
+| `CubeSphere16_Out` | 461,044 | 1,352 | 636 / 47.0% (20.5% / 40.5%) | 716 / 53.0% (24.4% / 52.9%) | 0 | 0 | — |
+| `N2114_1030101_Out` | 463,896 | 1,209 | 567 / 46.9% (20.3% / 38.9%) | 642 / 53.1% (25.2% / 49.9%) | 0 | 0 | — |
+| `N2114_1030113_Out` | 463,048 | 1,209 | 567 / 46.9% (20.6% / 38.4%) | 642 / 53.1% (25.3% / 49.9%) | 0 | 0 | — |
+
