@@ -19,10 +19,14 @@ namespace geometry3Sharp.Tests
             public bool LimitReached, Clean;
         }
 
-        static Run Union(DMesh3 a, DMesh3 b, bool reverse = false, bool canonical = true, long budget = 5000000)
+        static Run Union(DMesh3 a, DMesh3 b, bool reverse = false, bool canonical = true, long budget = 5000000, bool batch = true)
         {
+            MeshRoundingRepair.NoHubBatchOnThisThread = batch == false;
             MeshRoundingRepair.ReverseHubQueriesOnThisThread = reverse;
             MeshRoundingRepair.NoCanonicalOrderOnThisThread = canonical == false;
+            // (the order alone: the hub index of #2478 lever 2 answers only ordered queries, and lists fewer neighbours to reverse;
+            // MeshRoundingRepairHubIndexTests show it gives the same run)
+            MeshRoundingRepair.NoHubIndexOnThisThread = true;
             try {
                 var op = new ExactMeshBoolean(a, b, Ops.Union) { RoundingMaxPairTests = budget };
                 Assert.True(op.Compute(), op.Error);
@@ -38,6 +42,8 @@ namespace geometry3Sharp.Tests
             } finally {
                 MeshRoundingRepair.ReverseHubQueriesOnThisThread = false;
                 MeshRoundingRepair.NoCanonicalOrderOnThisThread = false;
+                MeshRoundingRepair.NoHubIndexOnThisThread = false;
+                MeshRoundingRepair.NoHubBatchOnThisThread = false;
             }
         }
 
@@ -80,8 +86,10 @@ namespace geometry3Sharp.Tests
         public void ShiftedCylinderUnion_TheOrderChangesNoDecision(int n)
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(n);
-            Run ordered = Union(m[0], m[1]);
-            Run tree = Union(m[0], m[1], canonical: false);
+            // (#2478 lever 2: both by near, without the hub batch, which needs the order: the batch counts only the neighbours the
+            // new side keeps, near also those the star filter takes, as it lists them all)
+            Run ordered = Union(m[0], m[1], batch: false);
+            Run tree = Union(m[0], m[1], canonical: false, batch: false);
             Assert.Equal(0, tree.Ordered);
             Assert.Equal(ordered.Hash, tree.Hash);
             Assert.Equal(ordered.Evaluations, tree.Evaluations);

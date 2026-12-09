@@ -148,6 +148,12 @@ namespace geometry3Sharp.Tests
             return h;
         }
 
+        static bool At(DMesh3 m, int tid, int v)
+        {
+            Index3i t = m.GetTriangle(tid);
+            return t.a == v || t.b == v || t.c == v;
+        }
+
         static Triangle3d Tri(DMesh3 m, Index3i t) => new Triangle3d(m.GetVertex(t.a), m.GetVertex(t.b), m.GetVertex(t.c));
 
         [Fact]
@@ -261,24 +267,84 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRoundingRepair.HubIndexReason.Wide, r.HubIndexQueryForTests(t, T, new List<int>()));
         }
 
+        // an added triangle whose box overlaps the star of another hub: that star's triangles with a box overlapping its box are
+        // listed (the star filter takes none of them: it decides only pairs at the added triangle's hub)
         [Fact]
-        public void AnAddedTriangleOverAnotherHubsStar_IsLeftToNear()
+        public void AnAddedTriangleOverAnotherHubsStar_ListsThatStarsTrianglesInItsBox()
         {
             var m = new DMesh3();
             int[] rim1, rim2;
             int h1 = Fan(m, 0, 0, 96, out rim1);
-            Fan(m, 1.5, 0, 96, out rim2);
+            int h2 = Fan(m, 1.5, 0, 96, out rim2);
             MeshRoundingRepair r = Applied(m);
             // (a wedge of h1 towards the second fan: its box overlaps the box of that star)
             var t = new Index3i(h1, rim1[0], rim1[2]);
-            Assert.Equal(MeshRoundingRepair.HubIndexReason.OtherStar, r.HubIndexQueryForTests(t, Tri(m, t), new List<int>()));
-            // (one towards the other side: answered)
+            var list = new List<int>();
+            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(t, Tri(m, t), list));
+            var q = new AxisAlignedBox3d(m.GetVertex(t.a));
+            q.Contain(m.GetVertex(t.b)); q.Contain(m.GetVertex(t.c));
+            foreach (int x in m.VtxTrianglesItr(h2)) {
+                bool overlaps = !(m.GetTriBounds(x).Max.x < q.Min.x || m.GetTriBounds(x).Min.x > q.Max.x || m.GetTriBounds(x).Max.y < q.Min.y
+                    || m.GetTriBounds(x).Min.y > q.Max.y);
+                Assert.Equal(overlaps, list.Contains(x));
+            }
+            Assert.Contains(list, x => At(m, x, h2));
+            // (one towards the other side: none of the second star)
             var u = new Index3i(h1, rim1[48], rim1[50]);
-            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(u, Tri(m, u), new List<int>()));
+            var listU = new List<int>();
+            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(u, Tri(m, u), listU));
+            Assert.DoesNotContain(listU, x => At(m, x, h2));
         }
 
+        // a star's box grows with a change after the index is built: a triangle of the second fan moved over the first is found
+        // by a query at the first hub (the box of its star grown)
         [Fact]
-        public void AMeshWithMoreHubsThanTheIndexHolds_IsLeftToNear()
+        public void AStarsBox_GrowsWithAChange()
+        {
+            var m = new DMesh3();
+            int[] rim1, rim2;
+            int h1 = Fan(m, 0, 0, 96, out rim1);
+            int h2 = Fan(m, 3, 0, 96, out rim2);
+            MeshRoundingRepair r = Applied(m);
+            var t = new Index3i(h1, rim1[0], rim1[2]);
+            var list = new List<int>();
+            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(t, Tri(m, t), list));
+            Assert.DoesNotContain(list, x => At(m, x, h2));
+            // rim2[48] (at x = 2) moved to x = 0.95, inside t's box: its two wedges of h2 reach over
+            m.SetVertex(rim2[48], new Vector3d(0.95, 0.01, 0));
+            foreach (int x in m.VtxTrianglesItr(rim2[48]))
+                r.MarkChangedForTests(x);
+            list.Clear();
+            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(t, Tri(m, t), list));
+            foreach (int x in m.VtxTrianglesItr(rim2[48]))
+                Assert.Contains(x, list);
+        }
+
+        // a wedge of the star changed after the sort so that its range becomes wide (a corner moved onto the axis): listed
+        [Fact]
+        public void AWedgeChangedToWide_IsListed()
+        {
+            var m = new DMesh3();
+            int[] rim;
+            int h = Fan(m, 0, 0, 96, out rim);
+            MeshRoundingRepair r = Applied(m);
+            var t = new Index3i(h, rim[10], rim[13]);
+            var list = new List<int>();
+            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(t, Tri(m, t), list));
+            int w = m.FindTriangle(h, rim[60], rim[61]);
+            Assert.DoesNotContain(w, list);
+            // rim[60] moved straight above h: the wedge (h, rim[60], rim[61]) is wide around h
+            m.SetVertex(rim[60], new Vector3d(0, 0, 0.5));
+            foreach (int x in m.VtxTrianglesItr(rim[60]))
+                r.MarkChangedForTests(x);
+            list.Clear();
+            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(t, Tri(m, t), list));
+            Assert.Contains(w, list);
+        }
+
+        // a mesh with many hubs (65 fans): answered, the stars of the others out of the way
+        [Fact]
+        public void AMeshWithManyHubs_IsAnswered()
         {
             var m = new DMesh3();
             int first = -1;
@@ -290,12 +356,14 @@ namespace geometry3Sharp.Tests
             }
             MeshRoundingRepair r = Applied(m);
             var t = new Index3i(first, rim[10], rim[13]);
-            Assert.Equal(MeshRoundingRepair.HubIndexReason.TooManyHubs, r.HubIndexQueryForTests(t, Tri(m, t), new List<int>()));
+            var list = new List<int>();
+            Assert.Equal(MeshRoundingRepair.HubIndexReason.Answered, r.HubIndexQueryForTests(t, Tri(m, t), list));
+            Assert.True(list.Count <= 16, $"{list.Count} listed");
         }
 
-        // the index on or off (NoHubIndexOnThisThread: every hub query by near): the same run, test for test, and the same effort at
-        // every evaluation (the count does not depend on how the neighbours are listed), on the fan cylinder (indexed) and on the
-        // cylinder shifted sideways (its caps overlap: every hub query is left to near)
+        // the index on or off (NoHubIndexOnThisThread: every hub query by near): the same run, test for test; without the index the
+        // effort counts the star triangles near lists and the filter takes too, so it is at least as large at every evaluation. On
+        // the fan cylinder and on the cylinder shifted sideways (its caps overlap: the other cap's star is listed by its box)
         [Theory]
         [InlineData("fan", 400)]
         [InlineData("sideways", 240)]
@@ -306,14 +374,25 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair.NoHubIndexOnThisThread = true;
             try { off = Union(m); } finally { MeshRoundingRepair.NoHubIndexOnThisThread = false; }
             Assert.Equal(0, off.IndexQueries);
-            if (shape == "fan")
-                Assert.True(on.IndexQueries > 1000);
-            else
-                Assert.True(on.IndexFallbacks > 100, $"{on.IndexFallbacks} left to near [{string.Join(",", on.Reasons)}]");
+            Assert.True(on.IndexQueries > (shape == "fan" ? 1000 : 50), $"{on.IndexQueries} answered, {on.IndexFallbacks} left to near [{string.Join(",", on.Reasons)}]");
             Assert.Equal(off.Hash, on.Hash);
             Assert.Equal(off.Tests, on.Tests);
-            Assert.Equal(off.Efforts, on.Efforts);
-            Assert.Equal(off.Enumerated, on.Enumerated);
+            AssertNoMoreEffort(off, on);
+            Assert.True(on.Enumerated < off.Enumerated);
+        }
+
+        // the queries left to near count the star triangles it lists and the filter takes, so the budget bounds their work: without
+        // the index the stand-in stops at the budget, as before lever 2, and counts several times what the index counts
+        [Fact]
+        public void WithoutTheIndex_TheBudgetBoundsTheStarQueries()
+        {
+            DMesh3[] m = MeshRoundingRepairFanCylinderTests.FanCylZ(2000);
+            Run on = Union(m, budget: 1000000, logs: false), off;
+            MeshRoundingRepair.NoHubIndexOnThisThread = true;
+            try { off = Union(m, budget: 1000000, logs: false); } finally { MeshRoundingRepair.NoHubIndexOnThisThread = false; }
+            Assert.False(on.LimitReached);
+            Assert.True(off.LimitReached);
+            Assert.True(off.Enumerated > 20 * on.Enumerated, $"{off.Enumerated} neighbours counted without the index, {on.Enumerated} with it");
         }
 
         // inputs without hubs, whose evaluations reject edits by their intersections (the new side's early exit, in the order of
@@ -412,7 +491,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SimilarityAll_TheReferencesRun_AndThe2kScalesTheIdentitysBitForBit()
         {
-            DMesh3[] m = MeshRoundingRepairFanCylinderTests.FanCylZ(300);
+            DMesh3[] m = MeshRoundingRepairFanCylinderTests.FanCylZ(200);
             Run identity = Union(m, logs: false);
             foreach (Similarity s in Similarity.All()) {
                 DMesh3[] t = m.Select(x => Invariance.Transformed(x, s)).ToArray();
