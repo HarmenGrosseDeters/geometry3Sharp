@@ -1,4 +1,4 @@
-# Coordinator handover (written 2026-12-09 evening, for the switch on 2026-12-10 morning)
+# Coordinator handover (updated 2026-12-09 ~23:20 Berlin, for the switch to the claude.ai project "geometry3Sharp" on 2026-12-10)
 
 This branch (`runs/coordinator`) is a data branch: no PR, never merged. It holds the coordinator's scripts and this
 handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model tiers, one session per PR),
@@ -84,7 +84,7 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
   sed -E "s/^declare -A H=\(.*\)$/declare -A H=( [PR]=FULLSHA )/" merge2.sh > mergeN.sh
   ```
 
-  The last number used is merge111.
+  The last number used is merge116. ALWAYS start it with the Bash tool `run_in_background: true` (see the lesson below), then check `ps` once.
 - `scripts/pr_sweep.sh` prints one line per open PR: head, draft, mergeable_state, `full-ci` state, labels, push time, the last
   Coordinator comment, and the flags CONFLICT and UNREVIEWED-HEAD.
 - Hourly sweep: the scheduled task `trig_01FKGjdQrz6YGPusTng6BLj7` (08:07-20:07 Berlin) is bound to the OLD coordinator session.
@@ -93,36 +93,66 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
 - Hosted runs that the coordinator dispatches: `boolean-features.yml`, `strata-families.yml`, `thingi-contact.yml`,
   `abc-pairs`, `thingi-pairs`, `alpha-defaults`.
 
-## Open PRs (evening 2026-12-09)
+## Switch to the project (owner 2026-12-09)
+
+The owner moves the coordinator into a claude.ai project with threads. The project coordinator replaces this session.
+- Do NOT use the auto-generated project instructions (they said "answer in German", "merge perf only at >= 10 %",
+  "ask before push/merge/PR" and omitted the constraints). Use this text as the project instructions:
+
+  > You are the coordinator of geometry3Sharp (HarmenGrosseDeters/geometry3Sharp). Before any action read CLAUDE.md,
+  > docs/AGENT_WORKFLOW.md (section 8: budget, model tiers, one session per PR), docs/REVIEW_CHECKLIST.md and the handover
+  > on the data branch `runs/coordinator` (HANDOVER.md, CROSSDISC_BRIEFS.md, crossdisc/, scripts/). They are binding; the
+  > handover lists your remit, the owner-only decisions, all security constraints and the current state. Everything in
+  > English; times in Berlin; they/them for people. Recommendations weigh the long-term benefit first. Give G-lane
+  > instructions only when concrete work follows. Never push to the G lanes' branches. Record every decision and lesson in
+  > HANDOVER.md.
+- Do NOT start the auto-suggested thread "PR 2506 ohne Allokationsteil abschliessen": #2506 is G2's (local Gemini lane).
+- Keep the hourly sweep task (trig_01FKGjdQrz6YGPusTng6BLj7, bound to the OLD session) until the project coordinator has
+  proven itself; then the owner decides (re-create it bound to the project coordinator, or replace it by project status
+  messages). Scheduled tasks are owner-only. A weekly status (owner's proposal: Monday 08:00) should run at a jittered
+  minute (eg 07:43) and in English.
+- First steps of the project coordinator: (1) read the docs above; (2) `scripts/pr_sweep.sh`; (3) read notifications and
+  `list_sessions children` of the old coordinator session_01AaGT5CgcY2eosHL77pKaet to find the running sessions below
+  (message them by id); (4) continue the table below; (5) archive the old coordinator session only after the owner OKs.
+
+## Running sessions at handover (children of the old coordinator; reach them by id)
+
+| Session | Model | Task | Next |
+|---|---|---|---|
+| session_01AaGT5DYzfivKDpsaKB6qLG (B3) | Sonnet | #2509 (#2478 lever 2), PR open, corpus table in body | waits for the exact review; then fixes, full-ci, merge; THEN lever B as its own PR (see "budget charges") |
+| session_01AaGT59KiLq5p71s2J2KyhL | Opus | exact review of #2509 at 3c44e918 | post review; archive after reading |
+| session_01AaGT5AzD8qcrQjPBmzoEu4 | Sonnet | review of #2504 (done: CHANGES, comment posted) | archive; relay the fixes to G5 |
+| session_01AaGT5B3cHMuTEtTxw8vy2i | Sonnet | review of #2489 (done, PR merged) | archive |
+| session_01AaGT5BfdiK2cHMY1VvcfeC | Sonnet | wrote #2505 (geogram issue cases) | archive after #2505 merges |
+| session_01AaGT5DMZaiTDrZY1Him7aR | Sonnet | review of #2505 at b325a3eb | then full-ci + merge (tests only) |
+| session_01AaGT59umi4LPJ9PiQExkzC | Opus | cross-check of the #2506 route-A design note | verdict to G2 via owner; merge the note if SOUND (docs) |
+| session_01AaGT5BEPfvKPAgqYAc51Lx | Sonnet | audit of all work budgets (implementation-coupled charges) | report to owner; checklist-class proposal (owner-only file) |
+
+## Open PRs (2026-12-09 ~23:20)
 
 | PR | Lane | State | Next |
 |---|---|---|---|
-| #2424 | G4 | approved (delta at daa085a0), `full-ci` running | the merge script was running in the old session; if it is not merged, re-run the merge script on head daa085a0f3c284c77ae79affea7764371eaff2d6 |
-| #2502 | coordinator | AGENT_WORKFLOW tiers, docs, owner-approved | merges when the docs check is green |
-| #2500 | G8 | lever 1A for #2478; fix round 66e85877: H killed, guide OK; delta CHANGES (small, comment 7561375794): the `resT < MinNormal` branch needs a probe test or a reworded comment (mutant B'), and the PR body is stale | G8 push, then a quick check, `full-ci`, merge |
-| #2497 | G4 | vertex-pool design note; GX brainstorm done (C1 Voronoi-cone corner; comment on #2497) | G4 measurement spike (owner OK 2026-12-09): P_v classification, C1 prototype at mixed vertices with exact symmetric-difference check, lost miter fill at saddles; then owner decides C1 at mixed vertices and the saddle contract |
-| #2489 | G6 | draft, refinement-switch prototype | G6 merges master, measures on the 11 #2429 models, marks ready |
+| #2503 | G2 | CDT option C; delta review of 5272c2ca: CHANGES (A: my F2 instruction made order depend on thread count -> canonical order (b); F1 twoHLines collinear leaves must be fixed IN the merge, no input dispatch; hugeRange 1.35x; B crash on forced small-leaf collinear; C overflow) | G2 push, then an Opus delta review, full-ci, merge (owner OK for order change above 16,384 stands) |
+| #2504 | G5 | UseLocalizedReplay default (owner-approved); review CHANGES: test 6.6 s needs Slow or split; UPSTREAM_CHANGES wording (opt-out is internal only); stale names/comments | G5 one push, quick check, full-ci, merge |
+| #2505 | session (Sonnet) | geogram issue cases, tests only, all pass on master | review running; then full-ci, merge |
+| #2506 | G2 | now docs only: route-A design note (allocation lever dropped: 0 % wall time) | Opus cross-check running; then merge or G2 fixes |
+| #2497 | G4 | design note + spike results; owner decisions on C1 and contract A (below) | G4 pushes contract A into the note + guide; coordinator final check, merge; then the C1 PR (exact review on Opus) |
+| #2509 | B3 | #2478 lever 2; corpus identical (3300 thingi + 1800 abc), abc -15 % | exact review running; then full-ci, merge |
+
+Merged today (selection): #2500 (lever 1A), #2489, #2507 and #2508 (roadmap ideas), #2501, #2502, #2424, #2481, #2485, #2498.
 
 ## Lanes and next tasks
 
-- **G1** (repair): paused this week. #2454 (shell flip) stays open for later.
-- **G2** (2D meshing): **option C pulled forward by the owner on 2026-12-09.** Three phases on branch `perf/2220-option-c`, each with a handover in the #2220 body: (1) partition, leaves, stub merge and test harness; (2) the Dwyer merge, which the owner runs on a different model; (3) integration, measurement and PR. The 4/6-core timings run on a GitHub runner and on the owner's machine. The review runs on Opus. The optional items from the #2486 review go into the option C PR.
-- **G3** (upstream sweep): paused.
-- **G4** (MeshMiteredOffset): #2424 merging; waits for the GX brainstorm on #2497 (mixed and saddle corners).
-- **G5** (repair time): builds the `UseLocalizedReplay` default PR (owner decision 2026-12-09), then S3.
-- **G6** (solidify): #2481 and #2494 merged; prototype #2489.
-- **G7**: paused until next week's #2230 step 2 (OBB vs PCA, with the OBB licence check). #2499 is closed (no band bloat).
-- **G8** (boolean tails):
-  1. #2500 fix round.
-  2. Then #2409 levers 1 and 2 as two PRs (coordinator go, output-identical):
-     - the BoundaryBound BVH in `gradient_bound`, with a conservativeness argument and test;
-     - safe cross-block surface carry for blockSize > 4.
-  3. Measure 1087141 and 55928 in each.
-- **B2:** archived 2026-12-09 evening, after its handover. Lever 2 for #2478 is on branch `claude/2478-lever2`, head ffa8d3e718aefd76139522786684e07613d91f32, pushed with no PR. The "Handover (lever 2)" section in the #2478 body has the design deltas, results, moved pins, changed assertions (none loosened) and mutants (15 killed, 8 survived, each argued equivalent or effort-only).
-  - B3 (Sonnet, session_01AaGT5DYzfivKDpsaKB6qLG) took it over on 2026-12-09 evening: it merges master, runs the checks and writes the PR body, sends the corpus inputs, and opens the PR after #2500 merges (tell B3 when that happens). It merges master, runs the full suite, builds and packs, adds the UPSTREAM_CHANGES entry, opens the PR and sends the corpus inputs for thingi-pairs and abc-pairs; the coordinator dispatches them.
-  - The exact review runs on Opus.
-  - Note: at archive time the session reported `unpushed_work: true`, probably for its other checked-out branch `claude/boolean-speed-simplify`. The lever 2 branch is verified on origin. Unarchive B2 only if something turns out to be missing.
-- **N1, GX:** on demand. QX is archived (#2404 open for later).
+- **G1** (repair): paused. **G3** (upstream sweep): paused. **G7**: next week #2230 step 2 (smaller PCA option on
+  `TriangleSeparatingAxes.Interval`, probe 1 edge tensor vs PCA), then the heuristic-search pilot (owner option A).
+- **G2:** #2503 fixes (above); then #2220 next steps per the #2506 cross-check; scaling spike done (owner machine 6C/12T:
+  2.0-2.6x, 3x target open, memory traffic).
+- **G4:** contract A into #2497, then the C1 PR (Tier-1 only).
+- **G5:** #2504 fixes, then S3 (#2226).
+- **G6:** #2489 merged; next per #2429 after the repair re-measurement.
+- **G8:** #2409 levers 1 and 2 as two PRs (output-identical), measuring 1087141 and 55928; then M1-M7 on 55928.
+- **After this round's merges:** dispatch the #2427 20-s re-measurement and the #2414 Manifold/CGAL comparison (owner OK).
+- **N1, GX:** on demand.
 
 ## Owner decisions of 2026-12-09 (also in issues and PRs)
 
