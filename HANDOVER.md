@@ -173,3 +173,6 @@ Pilot on the broad phase (#2230), next week AFTER #2230 probe 1 (edge tensor vs 
 
 ### Owner decision 2026-12-09 ~21:05: #2503 (CDT option C)
 OK for the triangle slot-order change above 16,384 points (Mesh.Triangles, neighbours, TryLocate ids), conditional on a green review. Opus review session_01AaGT5Apq5e6RpLN7Vmri14 running on 7320777f. Then full-ci, merge.
+
+### Owner decision 2026-12-09 ~21:00: CDT after #2503
+After #2503 merges, G2 does a step 0 for parallel segment insertion in ConstrainedDelaunayMesh2 (profile coastline 400k, parcels 400k and a terrain-like case with breaklines; upper bound per lever; literature, papers only: Chen 2011, Lo 2012, Shewchuk & Brown 2015, Blelloch et al. 2016/2020). Results posted on #2220, then options to the owner. Status vs #2220 targets: 1M 1T <= 0.5 s open (~0.6-0.7 s master 1T on the review container); 400k coastline <= 1 s reached (0.78 s); memory coastline ~210 B/tri, parcels ~440 B/tri; scaling 4 cores ~1.9x vs master default (2.5x vs 1T), 8 cores unmeasured.
