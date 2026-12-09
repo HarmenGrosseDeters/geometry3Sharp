@@ -17,7 +17,9 @@ BASE = {"tris_a": 2000, "tris_b": 3000, "reason_a": "", "reason_b": "", "compone
         "candidate_pairs": 500, "candidates_per_tri_mean": 3.0, "candidates_per_tri_max": 12, "overlap_fraction": 0.3, "coplanar_pairs": 0,
         "near_coincident_pairs": 0, "max_valence_overlap": 8, "largest_coplanar_patch_overlap": 4, "max_cluster_cell_overlap": 1,
         "aspect_p99": 20.0, "min_angle_deg": 5.0, "center_over_diag": 0.1, "diag_ratio": 1.2, "full_mantissa": 0.1, "boundary_edges": 0,
-        "boundary_vertices_overlap": 0}
+        "boundary_vertices_overlap": 0, "candidates_per_tri_p99": 9, "overlap_tris": 1500, "aspect_p99_overlap": 20.0, "min_angle_deg_overlap": 5.0}
+# the model table (model id -> model features): the precision of the models before the placement
+MODELS = {"1": {"full_mantissa": 0.0}, "2": {"full_mantissa": 0.1}, "7": {"full_mantissa": 0.0}, "9": {"full_mantissa": 0.0}}
 
 def row(cls="thingi-pairs", file="p0000_1+2", method="ours", features=None, **kw):
     r = {"class": cls, "file": file, "method": method, "input": {"features": dict(BASE, **(features or {}))}, "ie_error": 0.0, "diff_error": 0.0}
@@ -27,11 +29,11 @@ def row(cls="thingi-pairs", file="p0000_1+2", method="ours", features=None, **kw
     return r
 
 class AxisTests(unittest.TestCase):
-    def axis(self, a, **f):
-        return S.strata(row(features=f))[a]
+    def axis(self, a, models=MODELS, **f):
+        return S.strata(row(features=f), None, models)[a]
 
     def test_the_base_pair_is_the_ordinary_stratum_of_every_axis(self):
-        self.assertEqual(S.strata(row()), {"scale": "small", "validity": "clean-manifold", "contact": "generic-transverse", "density": "moderate",
+        self.assertEqual(S.strata(row(), None, MODELS), {"scale": "small", "validity": "clean-manifold", "contact": "generic-transverse", "density": "moderate",
                                            "combinatorial": "normal", "rounding": "well-shaped", "coordinates": "unit-origin", "operation": "binary"})
 
     def test_scale_at_its_thresholds(self):
@@ -63,17 +65,36 @@ class AxisTests(unittest.TestCase):
         self.assertEqual(self.axis("density", overlap_fraction=0.01, candidates_per_tri_mean=1.9), "moderate")
         self.assertEqual(self.axis("density", candidates_per_tri_mean=8.1), "dense-local")
         self.assertEqual(self.axis("density", candidates_per_tri_max=51), "dense-local")
-        self.assertEqual(self.axis("density", candidates_per_tri_max=101), "face-amplified")
+        # (owner 2026-12-09) face amplification on the p99 of the candidates per triangle, not the maximum
+        self.assertEqual(self.axis("density", candidates_per_tri_p99=101, candidates_per_tri_max=500), "face-amplified")
+        self.assertEqual(self.axis("density", candidates_per_tri_p99=100, candidates_per_tri_max=500), "dense-local")
+        self.assertEqual(self.axis("density", candidates_per_tri_p99=None), "unknown")      # a row measured before the p99
 
     def test_combinatorial_rounding_and_coordinates_at_their_thresholds(self):
         self.assertEqual(self.axis("combinatorial", max_valence_overlap=256), "high-valence-hub")
-        self.assertEqual(self.axis("combinatorial", max_valence_overlap=255, largest_coplanar_patch_overlap=101), "large-planar-patch")
+        # (owner 2026-12-09) the planar patch relative to the overlap's triangles: more than 100 and at least a fifth of them
+        self.assertEqual(self.axis("combinatorial", largest_coplanar_patch_overlap=300, overlap_tris=1500), "large-planar-patch")
+        self.assertEqual(self.axis("combinatorial", largest_coplanar_patch_overlap=299, overlap_tris=1500), "normal")
+        self.assertEqual(self.axis("combinatorial", largest_coplanar_patch_overlap=100, overlap_tris=200), "normal")
+        # (without overlap_tris: the share of the overlap times the sizes, 0.3 x 5000)
+        self.assertEqual(self.axis("combinatorial", largest_coplanar_patch_overlap=300, overlap_tris=None), "large-planar-patch")
         self.assertEqual(self.axis("rounding", max_cluster_cell_overlap=16), "micro-cluster-prone")
-        self.assertEqual(self.axis("rounding", aspect_p99=1001.0), "sliver-rich")
-        self.assertEqual(self.axis("rounding", min_angle_deg=0.05), "sliver-rich")
+        # (owner 2026-12-09) slivers count inside the overlap box only
+        self.assertEqual(self.axis("rounding", aspect_p99_overlap=1001.0), "sliver-rich")
+        self.assertEqual(self.axis("rounding", min_angle_deg_overlap=0.05), "sliver-rich")
+        self.assertEqual(self.axis("rounding", aspect_p99=1e9, min_angle_deg=0.0), "well-shaped")      # a sliver outside the overlap
+        self.assertEqual(self.axis("rounding", aspect_p99_overlap=None), "unknown")
         self.assertEqual(self.axis("coordinates", center_over_diag=1001.0), "far-from-origin")
         self.assertEqual(self.axis("coordinates", diag_ratio=1000.0), "scale-mismatch")
-        self.assertEqual(self.axis("coordinates", full_mantissa=0.6), "full-mantissa")
+        # (owner 2026-12-09) full mantissa from the models before the placement, not the placed coordinates
+        self.assertEqual(self.axis("coordinates", full_mantissa=1.0), "unit-origin")
+        self.assertEqual(self.axis("coordinates", models=dict(MODELS, **{"2": {"full_mantissa": 0.6}})), "full-mantissa")
+        self.assertEqual(self.axis("coordinates", models={}), "unknown")
+        self.assertEqual(self.axis("coordinates", models={}, center_over_diag=1001.0), "far-from-origin")
+
+    def test_model_ids_from_the_input_or_the_file_name(self):
+        self.assertEqual(S.model_ids({"file": "p0000_12+34", "input": {}}), ("12", "34"))
+        self.assertEqual(S.model_ids({"file": "g0001_x_y_z+u_v", "input": {"a": "x_y_z", "b": "u_v"}}), ("x_y_z", "u_v"))
 
     def test_without_features_the_row_decides_only_what_it_knows(self):
         r = {"class": "abc-chained", "file": "ucd_p0000_a+b+c", "method": "ours", "step": 1, "input": {"trisA": 400, "trisB": 600}}
@@ -91,7 +112,9 @@ class TierAndStatisticsTests(unittest.TestCase):
         self.assertEqual(S.tier(row(union_status="rejected"), "union"), "rejected")
         self.assertEqual(S.tier(row(union_status="timeout"), "union"), "failed")
         self.assertEqual(S.tier(row(union_clean_reason="empty"), "union"), "clean")
-        self.assertEqual(S.tier(row(union_clean_reason="empty", union_removed_components=2), "union"), "broken")   # emptied by the rounding
+        # (owner 2026-12-09) emptied by the thin-solid rule: its own tier, neither clean nor broken
+        self.assertEqual(S.tier(row(union_clean_reason="empty", union_removed_components=2), "union"), "emptied")
+        self.assertEqual(S.tier(row(union_clean_reason="empty", union_removed_components=2, ie_error=1e-3), "union"), "emptied")
         self.assertEqual(S.tier(row(union_clean_reason="empty", ie_error=1e-3), "union"), "broken")
         self.assertEqual(S.tier(row(union_clean_reason="degenerate triangles"), "union"), "degenerate-only")
         self.assertEqual(S.tier(row(union_clean_reason="degenerate triangles", union_selfint=2), "union"), "broken")
@@ -138,15 +161,19 @@ class ReportTests(unittest.TestCase):
         out = self.report(rows)
         self.assertIn("Worst stratum for ours: combinatorial = high-valence-hub: clean 33.3 %", out)
         hub = [l.split("|") for l in out.splitlines() if l.startswith("| combinatorial | high-valence-hub | ours |")][0]
-        self.assertEqual([x.strip() for x in hub[4:11]], ["2", "6", "0", "0", "2", "2", "2"])
+        # cases, operations, rejected, failed, clean, degenerate-only, emptied by rule, broken
+        self.assertEqual([x.strip() for x in hub[4:12]], ["2", "6", "0", "0", "2", "2", "0", "2"])
 
-    def test_the_pinched_and_the_emptied_columns(self):
+    def test_the_pinched_and_the_emptied_by_rule(self):
         rows = [row(file="p0_1+2", union_clean_reason="pinches"),
                 row(file="p1_1+2", difference_clean_reason="empty", difference_removed_components=3)]
         out = self.report(rows)
         line = [l.split("|") for l in out.splitlines() if l.startswith("| scale | small | ours |") and "%" in l][0]
-        self.assertEqual([x.strip() for x in line[8:11]], ["5", "0", "1"])         # clean 5 (the pinched one among them), broken 1 (the emptied one)
-        self.assertEqual([x.strip() for x in line[15:17]], ["1", "1"])
+        # clean 5 (the pinched one among them), degenerate-only 0, emptied by rule 1, broken 0
+        self.assertEqual([x.strip() for x in line[8:12]], ["5", "0", "1", "0"])
+        self.assertEqual(line[12].strip(), "57-100 %")                             # 5 of 5 (Wilson): the emptied one is not in the base
+        self.assertEqual(line[16].strip(), "1")                                    # pinched among the clean
+        self.assertIn("Worst stratum for ours: scale = small: clean 100.0 %", out)
 
     def test_timing_only_on_the_operations_every_method_solved(self):
         rows = []
