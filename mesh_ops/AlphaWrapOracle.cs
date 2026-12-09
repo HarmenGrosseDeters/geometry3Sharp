@@ -40,6 +40,7 @@ namespace gs
         int[] order;
         int nodes = 0;
         double treeMaxAbs = 0;
+        double treeDiag = 0;
         double treeMaxTilt = 0, treeMaxInvSin = 0;
 
         /// <summary> (tests) the tetrahedron query skips nodes that a face plane of the tetrahedron separates from it </summary>
@@ -47,6 +48,9 @@ namespace gs
 
         /// <summary> (tests) force the #1730 ExactInterval / full-range fallback path on every query </summary>
         internal bool ForceExactPathForTests = false;
+
+        /// <summary> (tests) disable the #2496 fast-entry band-bloat guard so fast-vs-guarded bit-identity can be tested </summary>
+        internal bool DisableFastEntryBandGuardForTests = false;
 
         /// <summary> (tests) count fast-path queries, ancestor exact checks, and full #1730 fallbacks </summary>
         internal bool CountStatsForTests = false;
@@ -103,6 +107,7 @@ namespace gs
             if (n > 0) {
                 build(primTilt, primInvSin);
                 treeMaxAbs = Math.Max(nd[0].Min.MaxAbs, nd[0].Max.MaxAbs);
+                treeDiag = Bounds.DiagonalLength;
             }
         }
 
@@ -146,6 +151,22 @@ namespace gs
         const double SlabInvSinFactor = 256 * MathUtil.Epsilon;
         const double SliverInvSinThreshold = 1e7;
 
+        // (#2496) Fast-entry band-bloat guard: fall back to the bit-identical #1730 exact path whenever the fast
+        // BVH filter's extra padding `band = rFast - r = BoxSlackFactor * qMax + discBand + globalProjBand` would
+        // bloat BVH nodes and collapse pruning (e.g. small meshes at UTM coordinates, where discBand = O(sqrt(eps) * qMax)
+        // is ~2.72 regardless of mesh size). Both thresholds are dimensionless exact powers of two (no absolute
+        // constants, exact under 2^k scaling):
+        //   - band > FastBandMaxRatioR * r (0.5 * r): padding exceeds half the offset radius itself (when r >> band,
+        //     r already dominates rFast = r + band so the extra padding does not meaningfully alter pruning);
+        //   - band > FastBandMaxRatioDiag * treeDiag (2^-10 * Bounds.DiagonalLength, ~0.1% of the input diagonal):
+        //     padding is significant relative to the tree's spatial extent (when band << treeDiag, e.g. r == 0 near
+        //     the origin where band ~ 5e-7 * treeDiag, BVH boxes dwarf band and pruning stays intact).
+        // Single-leaf trees (nd[0].Count > 0, <= LeafSize primitives) have no hierarchy to collapse and stay on the
+        // fast path. Origin-centered wraps sit 4-8 orders of magnitude below both limits; UTM small-scale wraps sit
+        // orders of magnitude above both and recover #1730's O(log N) pruning.
+        const double FastBandMaxRatioR = 0.5;
+        const double FastBandMaxRatioDiag = 1.0 / 1024.0;
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static double compute_disc_band(double qMax, double r)
         {
@@ -164,13 +185,24 @@ namespace gs
             return ad >= FastScaleLo && ad <= FastScaleHi;
         }
 
-        bool can_use_fast_entry(Vector3d a, Vector3d b, Vector3d d, double r, out double qMax)
+        bool can_use_fast_entry(Vector3d a, Vector3d b, Vector3d d, double r, out double qMax, out double discBand, out double globalProjBand)
         {
             qMax = Math.Max(treeMaxAbs, Math.Max(Math.Max(a.MaxAbs, b.MaxAbs), r));
-            return !ForceExactPathForTests
-                && (r == 0 || r >= FastScaleLo)
-                && qMax >= FastScaleLo && qMax <= FastScaleHi
-                && fast_dir(d.x) && fast_dir(d.y) && fast_dir(d.z);
+            discBand = 0;
+            globalProjBand = 0;
+            if (ForceExactPathForTests
+                || !(r == 0 || r >= FastScaleLo)
+                || !(qMax >= FastScaleLo && qMax <= FastScaleHi)
+                || !fast_dir(d.x) || !fast_dir(d.y) || !fast_dir(d.z))
+                return false;
+            discBand = compute_disc_band(qMax, r);
+            globalProjBand = nodeTilt == null ? (2.0 * treeMaxTilt + (SlabInvSinFactor * treeMaxInvSin) * qMax) : 0.0;
+            if (!DisableFastEntryBandGuardForTests && nd[0].Count == 0) {
+                double band = BoxSlackFactor * qMax + discBand + globalProjBand;
+                if (band > FastBandMaxRatioR * r && band > FastBandMaxRatioDiag * treeDiag)
+                    return false;
+            }
+            return true;
         }
 
         bool can_use_fast_tet(double tetMaxAbs, double margin, out double qMax)
@@ -184,7 +216,7 @@ namespace gs
         internal bool UsesFastFirstEntry(Vector3d a, Vector3d b, double r)
         {
             if (kind.Length == 0) return false;
-            return can_use_fast_entry(a, b, b - a, r, out _);
+            return can_use_fast_entry(a, b, b - a, r, out _, out _, out _);
         }
 
         internal bool UsesFastTetrahedron(Vector3d a, Vector3d b, Vector3d c, Vector3d d, double margin)
@@ -926,10 +958,8 @@ namespace gs
                 return -1;
             Vector3d d = b - a;
             double best = 2;
-            if (can_use_fast_entry(a, b, d, r, out double qMax)) {
+            if (can_use_fast_entry(a, b, d, r, out double qMax, out double discBand, out double globalProjBand)) {
                 if (CountStatsForTests) System.Threading.Interlocked.Increment(ref FastEntryCalls);
-                double discBand = compute_disc_band(qMax, r);
-                double globalProjBand = nodeTilt == null ? (2.0 * treeMaxTilt + (SlabInvSinFactor * treeMaxInvSin) * qMax) : 0.0;
                 double rFast = r + BoxSlackFactor * qMax + discBand + globalProjBand;
                 double rInner = r - BoxInnerSlackFactor * qMax;
                 double slabMargin = r + SlabSlackFactor * qMax + discBand + globalProjBand;
