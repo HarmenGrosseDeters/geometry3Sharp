@@ -116,6 +116,9 @@ static class Features
         return double.IsNaN(r) ? 0 : r;
     }
 
+    // JSON has no infinity: the aspect of a degenerate triangle (infinite) is written as the largest double
+    static double Finite(double x) => double.IsPositiveInfinity(x) || double.IsNaN(x) ? double.MaxValue : x;
+
     static double Percentile(List<double> sorted, double p) => sorted[Math.Min(sorted.Count - 1, (int)(p * sorted.Count))];
 
     static int NonManifoldEdges(DMesh3 m)
@@ -246,7 +249,7 @@ static class Features
         r["diag_ratio"] = Math.Max(fa.Diag, fb.Diag) / Math.Max(double.Epsilon, Math.Min(fa.Diag, fb.Diag));
         r["full_mantissa"] = Math.Max(fa.FullMantissa, fb.FullMantissa);
         r["edge_p01_over_diag"] = Math.Min(fa.EdgeP01OverDiag, fb.EdgeP01OverDiag);
-        r["aspect_p99"] = Math.Max(fa.AspectP99, fb.AspectP99);
+        r["aspect_p99"] = Finite(Math.Max(fa.AspectP99, fb.AspectP99));
         r["min_angle_deg"] = Math.Min(fa.MinAngleDeg, fb.MinAngleDeg);
         // (closed boxes: a face contact has a flat overlap box, which counts; AxisAlignedBox3d.Intersects is open)
         bool overlaps = Closed(ba, bb);
@@ -286,6 +289,9 @@ static class Features
         r["candidates_truncated"] = truncated;
         r["candidates_per_tri_mean"] = (perA.Count + perB.Count) > 0 ? 2.0 * pairs / (perA.Count + perB.Count) : 0;
         r["candidates_per_tri_max"] = maxPer;
+        // the p99 of the candidates per triangle, over the triangles with a candidate (owner 2026-12-09: face amplification on the p99, not the maximum)
+        var per = perA.Values.Concat(perB.Values).OrderBy(x => x).ToList();
+        r["candidates_per_tri_p99"] = per.Count > 0 ? per[Math.Min(per.Count - 1, (int)(0.99 * per.Count))] : 0;
         r["coplanar_pairs"] = coplanar;
         r["near_coincident_pairs"] = near;
         // restricted to the overlap box: valence, boundary and defect vertices, coplanar patches, the cluster cell
@@ -294,6 +300,20 @@ static class Features
         r["boundary_edges"] = fa.BoundaryEdges + fb.BoundaryEdges;
         r["largest_coplanar_patch_overlap"] = Math.Max(PatchIn(a, fa, ta), PatchIn(b, fb, tb));
         r["max_cluster_cell_overlap"] = overlaps ? MaxCell(VerticesIn(a, o).Concat(VerticesIn(b, o)), o, diag) : 0;
+        // the triangles whose boxes meet the overlap box, and their shape (owner 2026-12-09: slivers count inside the overlap only)
+        r["overlap_tris"] = ta.Count + tb.Count;
+        var aspects = new List<double>(ta.Count + tb.Count);
+        double minAngle = 180;
+        foreach (var (m, list) in new[] { (a, ta), (b, tb) })
+            foreach (var (t, _) in list) {
+                Index3i tv = m.GetTriangle(t);
+                Vector3d p = m.GetVertex(tv.a), q = m.GetVertex(tv.b), w = m.GetVertex(tv.c);
+                aspects.Add(Aspect(p, q, w));
+                minAngle = Math.Min(minAngle, MinAngle(p, q, w));
+            }
+        aspects.Sort();
+        r["aspect_p99_overlap"] = aspects.Count > 0 ? Finite(Percentile(aspects, 0.99)) : 0;
+        r["min_angle_deg_overlap"] = aspects.Count > 0 ? minAngle : 180;
         return r;
     }
 
