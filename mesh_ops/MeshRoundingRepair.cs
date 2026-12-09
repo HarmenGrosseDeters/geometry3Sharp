@@ -6648,19 +6648,17 @@ namespace g3
                 }
                 if (tiny == false && Math.Abs(volume) >= 1e-3 * sum * Math.Sqrt(sum))
                     return false;
+                // Defensive guard mirroring before_of(): if every vertex of a closed component were shared with another
+                // component (bowtie), measure_components_before marks all of them -2 so before_of returns null (NotMeasured).
                 if (hasUniqueVtx == false)
                     return false;
                 if (!(sum < MeasureWindow * 1e4 * sizeArea_of(v0) || 2 * Math.Abs(volume) < MeasureWindow * maxLength_of(v0) * sum))
                     return false;
+                // Where resT underflows below MinNormal (subnormal area/scale outside normal resolution, e.g. all-zero-area
+                // components; unreachable for non-degenerate coordinates in range), fall back conservatively to the reference path.
                 double resT = ResolutionUlps * ulp(largest) * sum;
-                if (resT >= ExactPredicates.MinNormal) {
-                    if (numerically_zero_volume(Mesh, walk, volume, sum, largest, tripleNorms, ResolutionUlps) == false)
-                        return false;
-                } else {
-                    component_arrays(Mesh, walk, out double[] xyz, out int[] corners);
-                    if (ExactPredicates.TryVolumeSum6Exact(xyz, corners, out System.Numerics.BigInteger total, out int _) == false || total.IsZero == false)
-                        return false;
-                }
+                if (!(resT >= ExactPredicates.MinNormal) || numerically_zero_volume(Mesh, walk, volume, sum, largest, tripleNorms, ResolutionUlps) == false)
+                    return false;
             }
             return true;
         }

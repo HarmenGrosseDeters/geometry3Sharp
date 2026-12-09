@@ -154,6 +154,8 @@ namespace geometry3Sharp.Tests
             var (fastCylOp, fastCylR) = RunBool(crCyl.A, crCyl.B, Ops.Difference, disableEarly: false);
             Assert.Equal(0, refCylOp.Result.TriangleCount);
             Assert.Equal(0, fastCylOp.Result.TriangleCount);
+            Assert.Equal(2048, fastCylR.RemovedTriangles);
+            Assert.Equal(2048, Assert.Single(fastCylR.RemovedComponentInfos).Triangles);
             AssertSameDoomedRemoval(refCylR, fastCylR);
 
             // CheckOnThisThread and EagerSetupOnThisThread on a small doomed mesh
@@ -244,6 +246,19 @@ namespace geometry3Sharp.Tests
             Assert.True(fastS.TriangleCount > 0);
             Assert.Equal(1, fastSR.RemovedComponents);
             AssertBitIdenticalNonDoomed(refS, refSR, refSClean, fastS, fastSR, fastSClean);
+
+            // 3) Thin, non-zero-volume untouched tetrahedron (hasBad == false, zeroVolume == false, 8*ulp(4) height)
+            //    beside a doomed 2-ulp slab: must NOT take early exit (kills Mutant H dropping zeroVolume == false ||).
+            DMesh3 thinUntouched = MeshRoundingRepairEarlyDoomedTests.ThinSlabWithNeedle(new Vector3d(3, 0, 0), 0.5, 0.5, 2 * ulp);
+            MeshRoundingRepairEarlyDoomedTests.AppendZeroVolumeTet(thinUntouched, new Vector3d(-3.5, 0, 0), 0.5, 8 * ulp);
+            var (refT, refTR, refTClean) = RunRepair(thinUntouched, disableEarly: true);
+            var (fastT, fastTR, fastTClean) = RunRepair(thinUntouched, disableEarly: false);
+            Assert.False(fastTR.EarlyRemovedAllDoomed);
+            Assert.Equal(4, fastT.TriangleCount);
+            Assert.Equal(1, fastTR.RemovedComponents);
+            Assert.Equal(refTR.Collapses, fastTR.Collapses);
+            Assert.Equal(refTR.RemovedTriangles, fastTR.RemovedTriangles);
+            AssertBitIdenticalNonDoomed(refT, refTR, refTClean, fastT, fastTR, fastTClean);
         }
 
         /// <summary>
@@ -467,6 +482,9 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, fastM.TriangleCount);
                 Assert.Equal(0, fastR.ScaleDisparity);
                 Assert.Equal(2, fastR.RemovedComponents);
+                Assert.Equal(16, fastR.RemovedTriangles);
+                Assert.Equal(12, fastR.RemovedComponentInfos[0].Triangles);
+                Assert.Equal(4, fastR.RemovedComponentInfos[1].Triangles);
                 Assert.Equal(0, fastR.RemovedResolvable);
                 Assert.Equal(0, fastR.PairTests);
                 Assert.Equal(0, fastR.Moves);
@@ -490,6 +508,9 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, fastM.TriangleCount);
                 Assert.Equal(0, fastR.ScaleDisparity);
                 Assert.Equal(2, fastR.RemovedComponents);
+                Assert.Equal(32, fastR.RemovedTriangles);
+                Assert.Equal(12, fastR.RemovedComponentInfos[0].Triangles);
+                Assert.Equal(20, fastR.RemovedComponentInfos[1].Triangles);
                 Assert.Equal(0, fastR.RemovedResolvable);
                 Assert.Equal(0, fastR.PairTests);
                 Assert.Equal(0, fastR.Moves);
