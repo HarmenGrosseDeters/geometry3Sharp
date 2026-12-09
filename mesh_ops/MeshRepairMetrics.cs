@@ -505,7 +505,6 @@ namespace gs
                 }
                 return best == int.MaxValue ? -1 : best;
             };
-            bool useTighterBv = OutlierBoxPartition.DisableOnThisThread == false;
             gParallel.ForRange(items.Count, k => {
                 if (System.Threading.Volatile.Read(ref cnt) >= maxPairs || cancel.IsCancellationRequested) return;
                 JoinItem it = items[k];
@@ -567,9 +566,9 @@ namespace gs
                     case 1:
                     case 2: {
                         var hits = new List<int>();
-                        double[] qAxes = null;
                         List<int> mine = members[it.A];
                         if (it.Kind == 1 && partN != null) {
+                            double[] qAxes = null;
                             var rawOut = new List<int>();
                             var outHits = new List<int>();
                             int[] seenStamp = partN.OutBoxOwner != null ? new int[partN.OutlierIndices.Length] : null;
@@ -609,25 +608,15 @@ namespace gs
                             }
                             break;
                         }
+                        TriangleBoxTree targetTree = it.Kind == 1 ? treeN : treeG[it.B];
                         for (int pos = it.From; pos < it.To && !stop; ++pos) {
                             if (cancel.IsCancellationRequested) break;
                             int li = mine[pos];
-                            AxisAlignedBox3d qBox = boxes[li];
                             hits.Clear();
-                            TriangleBoxTree targetTree = it.Kind == 1 ? treeN : treeG[it.B];
-                            if (useTighterBv) {
-                                Index3i tv = mesh.GetTriangle(tids[li]);
-                                Vector3d v0 = mesh.GetVertex(tv.a), v1 = mesh.GetVertex(tv.b), v2 = mesh.GetVertex(tv.c);
-                                if (OutlierBoxPartition.IsSlantedThin(ref qBox, v0, v1, v2)) {
-                                    if (qAxes == null) qAxes = new double[TriangleSeparatingAxes.Stride];
-                                    TriangleSeparatingAxes.Compute(v0, v1, v2, qAxes, 0);
-                                    targetTree.QueryAgainstAxes(qBox, qAxes, 0, hits);
-                                } else {
-                                    targetTree.Query(qBox, hits);
-                                }
-                            } else {
-                                targetTree.Query(qBox, hits);
-                            }
+                            // (#2230) when OutlierBoxPartition is null (or for hub-to-hub Kind 2), skip QueryAgainstAxes
+                            // (matching MeshRoundingRepair): world-axis AABB internal nodes rarely prune dense rotated
+                            // strips, so per-node BoxApart is a net wall-time loss despite slightly fewer leaf hits.
+                            targetTree.Query(boxes[li], hits);
                             w += hits.Count;
                             foreach (int hit in hits) {
                                 int lj = it.Kind == 1 ? withoutHub[hit] : members[it.B][hit];
@@ -1020,13 +1009,17 @@ namespace gs
                 return r;
             }
 
-            internal SolidReference(DMesh3 input) : this(input, true) { }
+            internal SolidReference(DMesh3 input) : this(input, true, null) { }
 
-            SolidReference(DMesh3 input, bool orient)
+            internal SolidReference(DMesh3 input, Func<DMesh3, DMesh3> orientF) : this(input, true, orientF) { }
+
+            SolidReference(DMesh3 input, bool orient, Func<DMesh3, DMesh3> orientF = null)
             {
                 if (orient)
                     original = input;
-                Mesh = input.TriangleCount > 0 && orient ? WindingContouring.OrientedCopy(input) : input;
+                Mesh = input.TriangleCount > 0 && orient
+                    ? (orientF != null ? orientF(input) : WindingContouring.OrientedCopy(input))
+                    : input;
                 if (Mesh.TriangleCount > 0)
                     Inside = winding_inside(Mesh, out Tree);
                 else
