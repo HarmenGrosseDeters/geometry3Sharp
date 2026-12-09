@@ -269,7 +269,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void NightlyChain_1013621_Shrunk_SucceedsCleanly()
+        public void ShrunkChain_1013621_SucceedsCleanly()
         {
             PipelineChain chain = PipelineChain.Parse(
                 "profile 6 0 | SimilarityTransform 130047 | SimilarityTransform 23952 | SolidBoolean 135793 | MiteredOffset 333235");
