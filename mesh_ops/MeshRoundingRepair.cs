@@ -735,6 +735,13 @@ namespace g3
         // or snapped); a vertex the repair moves (set_vertex, the one place that writes positions) takes its triangles
         // out of the set
         internal Func<int, bool> ExactVertexF = null;
+        // vertices whose incident triangles are certified non-intersecting with each other (including no shared-position
+        // coincidences) by a preceding clean rounding pass, e.g. SeparatedRounding after SeparateTouchingVertices where
+        // every vertex at a shared position was placed in the moved set. Works with SharedPositionsTouch == false and
+        // enables a local initial scan when the moved triangle set is small. Read once and cleared by Apply().
+        internal Func<int, bool> CleanUntouchedVertexF = null;
+        // for tests: true iff the last Apply() ran the local non-exact initial scan instead of building a full-mesh BVH
+        internal bool UsedLocalNonExactScan { get; private set; }
         // per triangle id: its vertices at the start if it is such a triangle (else -1), cleared by mark_dirty
         Index3i[] exactAtStart;
         // for tests: the triangles whose queries the last full searches skipped
@@ -1043,9 +1050,13 @@ namespace g3
             // another Apply, which then searches every pair); only with SharedPositionsTouch (without it the full search
             // reports vertices of one exact point at one position, duplicated where the solid touches itself, as
             // intersecting, which the lemma does not cover)
-            Func<int, bool> exactF = SharedPositionsTouch ? ExactVertexF : null;
+            Func<int, bool> cleanUntouchedF = CleanUntouchedVertexF;
+            CleanUntouchedVertexF = null;
+            Func<int, bool> exactF = cleanUntouchedF ?? (SharedPositionsTouch ? ExactVertexF : null);
             ExactVertexF = null;
             exactAtStart = null;
+            UsedLocalNonExactScan = false;
+            tree = null;
             if (Mesh.TriangleCount == 0) {
                 InitialIntersections = InitialDegenerate = RemainingIntersections = RemainingDegenerate = 0;
                 return true;
@@ -1081,14 +1092,30 @@ namespace g3
             }
             SkippedExactQueries = 0;
             ClearlyKeptSkipped = ClearlyKeptTested = 0;
+            List<int> localNonExactTids = null;
             if (exactF != null) {
                 exactAtStart = new Index3i[Mesh.MaxTriangleID];
+                bool collectLocal = cleanUntouchedF != null && Script == null;
+                int localCap = collectLocal ? Math.Min(LocalScanMaxTriangles, (Mesh.TriangleCount - 1) / LocalScanMinRatio) : 0;
+                if (localCap > 0)
+                    localNonExactTids = new List<int>();
                 foreach (int tid in Mesh.TriangleIndices()) {
                     Index3i tv = Mesh.GetTriangle(tid);
-                    exactAtStart[tid] = (exactF(tv.a) && exactF(tv.b) && exactF(tv.c)) ? tv : new Index3i(-1, -1, -1);
+                    if (exactF(tv.a) && exactF(tv.b) && exactF(tv.c)) {
+                        exactAtStart[tid] = tv;
+                    } else {
+                        exactAtStart[tid] = new Index3i(-1, -1, -1);
+                        if (localNonExactTids != null) {
+                            if (localNonExactTids.Count >= localCap)
+                                localNonExactTids = null;
+                            else
+                                localNonExactTids.Add(tid);
+                        }
+                    }
                 }
             }
-            rebuild_tree();
+            if (localNonExactTids == null)
+                rebuild_tree();
             lastPairs = null;
             check = CheckOnThisThread;
             useAxes = NoSeparatingAxesOnThisThread == false;
@@ -1108,7 +1135,7 @@ namespace g3
                 return false;
             }
 
-            List<Index2i> pairs = intersecting_pairs();
+            List<Index2i> pairs = localNonExactTids != null ? intersecting_pairs_local(localNonExactTids) : intersecting_pairs();
             List<int> bad = degenerate_triangles();
             InitialIntersections = pairs.Count;
             InitialDegenerate = bad.Count;
@@ -1116,6 +1143,8 @@ namespace g3
             reset_effort();
             if (PointIdF != null && atPosition != null)
                 InitialFalseContacts = false_contacts().Count;
+            if (tree == null && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
+                rebuild_tree();
             // (the contacts the rounding made are defects of their own: they count into the budget)
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
@@ -1684,7 +1713,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         List<Index2i> intersecting_pairs()
         {
-            if (dirty.Count > 0)
+            if (tree == null || dirty.Count > 0)
                 rebuild_tree();
             List<Index2i> pairs;
             if (lastPairs != null && pairsStale.Count == 0) {
@@ -1705,6 +1734,107 @@ namespace g3
                     same = full[i] == pairs[i];
                 if (same == false)
                     throw new InvalidOperationException("MeshRoundingRepair: incremental or skipping intersecting pairs differ from a full search");
+            }
+            pairsStale.Clear();
+            lastPairs = new List<Index2i>(pairs);
+            set_partners(pairs);
+            return pairs;
+        }
+
+        const int LocalScanMaxTriangles = 4096;
+        const int LocalScanMinRatio = 16;
+
+        // (#2431) Local initial pair search when CleanUntouchedVertexF certifies that every pair of two untouched
+        // triangles is intersection-free and the non-exact (moved) triangle set is small relative to the mesh.
+        // Builds a tiny TriangleBoxTree over nonExactTids only and performs one parallel block scan over Mesh
+        // guarded by the moved triangles' union AABB, avoiding a full-mesh BVH build when no defects remain.
+        [MethodImpl(JitHints.Optimize)]
+        List<Index2i> intersecting_pairs_local(List<int> nonExactTids)
+        {
+            UsedLocalNonExactScan = true;
+            FullPairSearches++;
+            SkippedExactQueries += Mesh.TriangleCount - nonExactTids.Count;
+            List<Index2i> pairs;
+            if (nonExactTids.Count == 0) {
+                pairs = new List<Index2i>();
+            } else {
+                int m = nonExactTids.Count;
+                var movedBoxes = new List<AxisAlignedBox3d>(m);
+                var movedIdx = new Index3i[m];
+                var movedTris = new Triangle3d[m];
+                var movedDegen = new bool[m];
+                var movedUnion = AxisAlignedBox3d.Empty;
+                for (int i = 0; i < m; ++i) {
+                    Index3i ia = Mesh.GetTriangle(nonExactTids[i]);
+                    movedIdx[i] = ia;
+                    Triangle3d A = triangle(ia);
+                    movedTris[i] = A;
+                    movedDegen[i] = ExactTriangleIntersection.IsDegenerate(ref A);
+                    AxisAlignedBox3d b = box(ia);
+                    movedBoxes.Add(b);
+                    if (movedDegen[i] == false)
+                        movedUnion.Contain(b);
+                }
+                if (movedUnion.Min.x > movedUnion.Max.x) {
+                    pairs = new List<Index2i>();
+                } else {
+                    var movedTree = new TriangleBoxTree(movedBoxes);
+                    int blocks = triangle_blocks(Mesh);
+                    var found = new List<Index2i>[blocks];
+                    Action<int> scanBlock = (b) => {
+                        int end = Math.Min(Mesh.MaxTriangleID, (b + 1) * TriangleBlock);
+                        List<Index2i> local = null;
+                        for (int tid = b * TriangleBlock; tid < end; ++tid) {
+                            if (Mesh.IsTriangle(tid) == false)
+                                continue;
+                            Index3i ib = Mesh.GetTriangle(tid);
+                            AxisAlignedBox3d bb = box(ib);
+                            if (bb.Max.x < movedUnion.Min.x || bb.Min.x > movedUnion.Max.x
+                                || bb.Max.y < movedUnion.Min.y || bb.Min.y > movedUnion.Max.y
+                                || bb.Max.z < movedUnion.Min.z || bb.Min.z > movedUnion.Max.z)
+                                continue;
+                            Triangle3d B = triangle(ib);
+                            if (ExactTriangleIntersection.IsDegenerate(ref B))
+                                continue;
+                            bool bExact = exact_triangle(tid);
+                            movedTree.Query(bb, (i) => {
+                                if (movedDegen[i])
+                                    return;
+                                int ta = nonExactTids[i];
+                                if (ta == tid || (bExact == false && ta > tid))
+                                    return;
+                                bool hit = ta < tid
+                                    ? intersects(movedIdx[i], ref movedTris[i], ib, ref B)
+                                    : intersects(ib, ref B, movedIdx[i], ref movedTris[i]);
+                                if (hit) {
+                                    if (local == null) local = new List<Index2i>();
+                                    local.Add(new Index2i(Math.Min(ta, tid), Math.Max(ta, tid)));
+                                }
+                            });
+                        }
+                        found[b] = local;
+                    };
+                    if (blocks <= 1) {
+                        if (blocks == 1)
+                            scanBlock(0);
+                    } else {
+                        gParallel.ForRange(blocks, scanBlock);
+                    }
+                    pairs = new List<Index2i>();
+                    for (int b = 0; b < blocks; ++b)
+                        if (found[b] != null)
+                            pairs.AddRange(found[b]);
+                    pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+                }
+            }
+            if (check) {
+                rebuild_tree();
+                List<Index2i> full = intersecting_pairs_all(skipExact: false);
+                bool same = full.Count == pairs.Count;
+                for (int i = 0; same && i < full.Count; ++i)
+                    same = full[i] == pairs[i];
+                if (same == false)
+                    throw new InvalidOperationException("MeshRoundingRepair: local non-exact intersecting pairs differ from a full search");
             }
             pairsStale.Clear();
             lastPairs = new List<Index2i>(pairs);

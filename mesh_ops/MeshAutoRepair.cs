@@ -92,6 +92,8 @@ namespace gs
         public double EffectiveRepairTolerance { get; private set; }
         /// <summary> the short edge collapse length the last Apply() used (model units) </summary>
         public double EffectiveMinEdgeLength { get; private set; }
+        /// <summary> per-Apply FindInvertedComponents cache handed down by MeshRobustRepair (null: none) </summary>
+        internal MeshPostRepairCleanup.InvertedComponentsCache InvertedCache;
 
         /// <summary>
         /// The tolerances for the current mesh: explicitly set or Absolute mode: the absolute values; otherwise
@@ -449,9 +451,11 @@ namespace gs
             repair_orientation(true); stage("orient_global");
                 if (Cancelled()) return false;
 
+            bool seedCleanAfterCompact = false;
             if (PostRepairCleanup) {
-                MeshPostRepairCleanup cleanup = new MeshPostRepairCleanup(Mesh) { ReferenceDiagonal = CleanupReferenceDiagonal };
+                MeshPostRepairCleanup cleanup = new MeshPostRepairCleanup(Mesh) { ReferenceDiagonal = CleanupReferenceDiagonal, InvertedCache = InvertedCache };
                 cleanup.Apply(); stage("cleanup");
+                seedCleanAfterCompact = InvertedCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && Mesh.IsCompact;
             }
                 if (Cancelled()) return false;
 
@@ -462,6 +466,8 @@ namespace gs
              */
 			Mesh = new DMesh3(Mesh, true);
             MeshNormals.QuickCompute(Mesh);
+            if (seedCleanAfterCompact)
+                InvertedCache.SeedEmpty(Mesh);
 
 			return true;
 		}

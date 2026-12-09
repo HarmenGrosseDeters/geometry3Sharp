@@ -627,11 +627,193 @@ namespace gs
             return ok;
         }
 
+        /// <summary> (tests) disable the per-Apply reuse cache on this thread so outputs can be compared bit-for-bit against the uncached path </summary>
+        [ThreadStatic] internal static bool DisableApplyCacheOnThisThread;
+
+        /// <summary>
+        /// Per-Apply reuse cache (never shared across Apply() calls or clusters), keyed weakly on (DMesh3 reference, ShapeTimestamp).
+        /// Reuses FindInvertedComponents results, WindingContouring.OrientedCopy results across callers, and the most recent
+        /// unoriented SolidReference tree across volume_check / lost_part / final checks.
+        /// </summary>
+        internal sealed class RepairApplyCache
+        {
+            sealed class OrientedEntry
+            {
+                public int SourceStamp;
+                // null when IsSelf is true so the value never holds a strong reference back to its own key
+                public DMesh3 Oriented;
+                public int OrientedStamp;
+                public bool IsSelf;
+            }
+
+            public readonly MeshPostRepairCleanup.InvertedComponentsCache Inverted = new MeshPostRepairCleanup.InvertedComponentsCache();
+            System.Runtime.CompilerServices.ConditionalWeakTable<DMesh3, OrientedEntry> orientedCopies
+                = new System.Runtime.CompilerServices.ConditionalWeakTable<DMesh3, OrientedEntry>();
+            // Single-slot cache for the most recent unoriented SolidReference (volume_check -> lost_part -> final_volume_iou / nesting):
+            // avoids retaining large AABB+FWN trees of earlier rejected attempts in Gen2 memory.
+            DMesh3 lastUnorientedMesh;
+            int lastUnorientedStamp;
+            MeshRepairMetrics.SolidReference lastUnorientedSolid;
+            public int OrientedCopyHits, OrientedCopyMisses;
+            public int UnorientedSolidHits, UnorientedSolidMisses;
+
+            /// <summary>
+            /// Returns a shared read-only oriented copy of m; callers must copy before mutating.
+            /// </summary>
+            public DMesh3 GetOrientedCopy(DMesh3 m)
+            {
+                if (m == null)
+                    return null;
+                if (orientedCopies.TryGetValue(m, out OrientedEntry hit)) {
+                    if (hit.SourceStamp == m.ShapeTimestamp) {
+                        DMesh3 cached = hit.IsSelf ? m : hit.Oriented;
+                        if (cached.ShapeTimestamp == hit.OrientedStamp) {
+                            OrientedCopyHits++;
+                            return cached;
+                        }
+                        if (MeshRoundingRepair.CheckOnThisThread)
+                            throw new InvalidOperationException("RepairApplyCache: cached oriented copy was mutated after caching");
+                    }
+                    orientedCopies.Remove(m);
+                }
+                OrientedCopyMisses++;
+                DMesh3 copy = WindingContouring.OrientedCopy(m, Inverted, out bool unchanged);
+                orientedCopies.Remove(m);
+                orientedCopies.Add(m, new OrientedEntry {
+                    SourceStamp = m.ShapeTimestamp,
+                    Oriented = copy,
+                    OrientedStamp = copy.ShapeTimestamp,
+                    IsSelf = false
+                });
+                // If neither FindInvertedComponents nor InsideOutAsAWhole reversed any triangle on the compacted copy,
+                // then copy itself already satisfies FindInvertedComponents(copy) == empty and OrientedCopy(copy) == copy.
+                if (unchanged) {
+                    Inverted.SeedEmpty(copy);
+                    orientedCopies.Remove(copy);
+                    orientedCopies.Add(copy, new OrientedEntry {
+                        SourceStamp = copy.ShapeTimestamp,
+                        Oriented = null,
+                        OrientedStamp = copy.ShapeTimestamp,
+                        IsSelf = true
+                    });
+                }
+                return copy;
+            }
+
+            public void StoreOrientedCopy(DMesh3 source, DMesh3 oriented)
+            {
+                if (source == null || oriented == null)
+                    return;
+                bool isSelf = ReferenceEquals(source, oriented);
+                orientedCopies.Remove(source);
+                orientedCopies.Add(source, new OrientedEntry {
+                    SourceStamp = source.ShapeTimestamp,
+                    Oriented = isSelf ? null : oriented,
+                    OrientedStamp = oriented.ShapeTimestamp,
+                    IsSelf = isSelf
+                });
+            }
+
+            public MeshRepairMetrics.SolidReference GetUnorientedSolid(DMesh3 m)
+            {
+                if (m == null)
+                    return null;
+                if (ReferenceEquals(lastUnorientedMesh, m) && lastUnorientedStamp == m.ShapeTimestamp && lastUnorientedSolid != null) {
+                    UnorientedSolidHits++;
+                    return lastUnorientedSolid;
+                }
+                UnorientedSolidMisses++;
+                var solid = MeshRepairMetrics.SolidReference.Unoriented(m);
+                lastUnorientedMesh = m;
+                lastUnorientedStamp = m.ShapeTimestamp;
+                lastUnorientedSolid = solid;
+                return solid;
+            }
+
+            public void CopyMeshEntries(DMesh3 source, DMesh3 exactCopy)
+            {
+                if (source == null || exactCopy == null || ReferenceEquals(source, exactCopy))
+                    return;
+                Inverted.CopyEntry(source, exactCopy);
+                if (orientedCopies.TryGetValue(source, out OrientedEntry oc)) {
+                    if (oc.SourceStamp == source.ShapeTimestamp) {
+                        if (oc.IsSelf) {
+                            orientedCopies.Remove(exactCopy);
+                            orientedCopies.Add(exactCopy, new OrientedEntry {
+                                SourceStamp = exactCopy.ShapeTimestamp,
+                                Oriented = null,
+                                OrientedStamp = exactCopy.ShapeTimestamp,
+                                IsSelf = true
+                            });
+                        } else if (oc.Oriented.ShapeTimestamp == oc.OrientedStamp) {
+                            orientedCopies.Remove(exactCopy);
+                            orientedCopies.Add(exactCopy, new OrientedEntry {
+                                SourceStamp = exactCopy.ShapeTimestamp,
+                                Oriented = oc.Oriented,
+                                OrientedStamp = oc.OrientedStamp,
+                                IsSelf = false
+                            });
+                        }
+                    } else {
+                        orientedCopies.Remove(source);
+                    }
+                }
+            }
+
+            public void Clear()
+            {
+                Inverted.Clear();
+                orientedCopies = new System.Runtime.CompilerServices.ConditionalWeakTable<DMesh3, OrientedEntry>();
+                lastUnorientedMesh = null;
+                lastUnorientedSolid = null;
+            }
+        }
+
+        RepairApplyCache applyCache;
+        // (diagnostics for tests: per-Apply reuse counts from the last Apply())
+        internal int ApplyCacheInvertedHits { get; private set; }
+        internal int ApplyCacheOrientedCopyHits { get; private set; }
+        internal int ApplyCacheUnorientedSolidHits { get; private set; }
+        internal int ApplyCacheSkippedSecondLostPart { get; private set; }
+        internal int ApplyCacheSeparatedLocalScans { get; private set; }
+        internal int LostPartCallsRun { get; private set; }
+        /// <summary> (tests) called with Mesh right after apply_core() succeeds, before the lostPartInput check in apply_checked_whole_once() </summary>
+        internal Action<DMesh3> AfterApplyCoreTestHook;
+        // the input and result mesh for which apply_core already verified lost_part(input, res) == false in this Apply()
+        DMesh3 lostPartCheckedInput;
+        DMesh3 lostPartCheckedMesh;
+        int lostPartCheckedStamp;
+
+        // Returns a shared read-only oriented copy when applyCache is active; callers must copy before mutating.
+        DMesh3 oriented_copy(DMesh3 m)
+        {
+            return applyCache != null ? applyCache.GetOrientedCopy(m) : WindingContouring.OrientedCopy(m);
+        }
+
+        MeshRepairMetrics.SolidReference unoriented_solid(DMesh3 m)
+        {
+            return applyCache != null ? applyCache.GetUnorientedSolid(m) : MeshRepairMetrics.SolidReference.Unoriented(m);
+        }
+
+        string not_clean_reason(DMesh3 mesh, bool checkSelfIntersections)
+        {
+            return not_clean_reason_cached(mesh, checkSelfIntersections, applyCache?.Inverted);
+        }
+
         // the state and outputs an Apply() starts from (also an instance that repairs a cluster)
         void reset_apply_state()
         {
             CurvedSheetsCapped = CurvedSheetCapsRefused = 0;
             lostPartInput = null;
+            lostPartCheckedInput = null;
+            lostPartCheckedMesh = null;
+            lostPartCheckedStamp = 0;
+            ApplyCacheInvertedHits = 0;
+            ApplyCacheOrientedCopyHits = 0;
+            ApplyCacheUnorientedSolidHits = 0;
+            ApplyCacheSkippedSecondLostPart = 0;
+            ApplyCacheSeparatedLocalScans = 0;
+            LostPartCallsRun = 0;
             wrapGuardInput = null;
             farParts = false;
             lostFarRejected = false;
@@ -746,6 +928,22 @@ namespace gs
         // part could be lost with true. The parts are taken before the repair, which changes the mesh in place
         bool apply_reported()
         {
+            applyCache = DisableApplyCacheOnThisThread ? null : new RepairApplyCache();
+            try {
+                return apply_reported_inner();
+            } finally {
+                if (applyCache != null) {
+                    ApplyCacheInvertedHits = applyCache.Inverted.Hits;
+                    ApplyCacheOrientedCopyHits = applyCache.OrientedCopyHits;
+                    ApplyCacheUnorientedSolidHits = applyCache.UnorientedSolidHits;
+                    applyCache.Clear();
+                    applyCache = null;
+                }
+            }
+        }
+
+        bool apply_reported_inner()
+        {
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
             DMesh3 lostAreaInput = MeasureLostArea ? new DMesh3(Mesh) : null;
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
@@ -768,10 +966,12 @@ namespace gs
             givenWelded = WeldedOriented(Mesh);
             givenFor = Mesh;
             givenStamp = Mesh.ShapeTimestamp;
-            DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? WindingContouring.OrientedCopy(givenWelded) : givenInput) : null;
+            DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             DMesh3 nestedReading, nestedUnion;
             int nested;
-            nesting_references(Mesh, givenWelded, out nestedReading, out nestedUnion, out nested);
+            nesting_references_cached(Mesh, givenWelded, out nestedReading, out nestedUnion, out nested, applyCache?.Inverted);
+            if (nested > 0 && nestedReading != null)
+                applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedReading);
             bool ok = apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
             end_phase("rest");
@@ -800,12 +1000,14 @@ namespace gs
             // same way can see
             if (ok && nested > 0 && MinVolumeIoU > 0 && CancelF() == false) {
                 double nestingIoU;
-                var readingSolid = new MeshRepairMetrics.SolidReference(nestedReading);
-                var unionSolid = MeshRepairMetrics.SolidReference.Unoriented(nestedUnion);
+                var readingSolid = applyCache != null
+                    ? new MeshRepairMetrics.SolidReference(nestedReading, applyCache.GetOrientedCopy)
+                    : new MeshRepairMetrics.SolidReference(nestedReading);
+                var unionSolid = unoriented_solid(nestedUnion);
                 if (MeshRepairMetrics.VolumeIoUAtLeast(readingSolid, unionSolid, MinVolumeIoU, out nestingIoU, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false) {
                     // only a result that follows the cavity reading is refused: a fallback can return the union (the alpha wrap of the input, a resolve of
                     // it), which is the other reading, chosen and visible in ComponentsFlippedByNesting
-                    var resultSolid = MeshRepairMetrics.SolidReference.Unoriented(Mesh);
+                    var resultSolid = unoriented_solid(Mesh);
                     double toReading, toUnion;
                     MeshRepairMetrics.VolumeIoUAtLeast(readingSolid, resultSolid, 1.0, out toReading, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget);
                     MeshRepairMetrics.VolumeIoUAtLeast(unionSolid, resultSolid, 1.0, out toUnion, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget);
@@ -894,8 +1096,11 @@ namespace gs
             double iou;
             if (input.TriangleCount == 0)
                 return double.NaN;
-            var inputSolid = new MeshRepairMetrics.SolidReference(WithoutFlatSheets(input));
-            var resultSolid = MeshRepairMetrics.SolidReference.Unoriented(result);
+            DMesh3 withoutFlat = WithoutFlatSheets(input);
+            var inputSolid = applyCache != null
+                ? new MeshRepairMetrics.SolidReference(withoutFlat, applyCache.GetOrientedCopy)
+                : new MeshRepairMetrics.SolidReference(withoutFlat);
+            var resultSolid = unoriented_solid(result);
             MeshRepairMetrics.VolumeIoUAtLeast(inputSolid, resultSolid, MinVolumeIoU > 0 ? MinVolumeIoU : 0.99, out iou, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget);
             return iou;
         }
@@ -913,7 +1118,7 @@ namespace gs
             // a clean input is returned as it is, whatever its parts (their boxes may meet: a cavity), unless ConfigureRepair asks for a change of a clean
             // mesh (eg MinEdgeLengthTol) or RepairF is set: #1337
             if (PassThroughCleanParts && passThroughOff == false && RepairF == null && ConfigureRepair == null && Mesh.TriangleCount > 0
-                && NotCleanReason(Mesh, CheckSelfIntersections) == "") {
+                && not_clean_reason(Mesh, CheckSelfIntersections) == "") {
                 PassedThroughTriangles = Mesh.TriangleCount;
                 wholePassedThrough = true;
                 Mesh = new DMesh3(Mesh);
@@ -1143,6 +1348,7 @@ namespace gs
             c.phase_timer = new Stopwatch();
             c.inputSolid = null;
             c.inputSolidOf = null;
+            c.applyCache = null;
             c.reset_apply_state();
             return c;
         }
@@ -1224,16 +1430,30 @@ namespace gs
         bool apply_checked_whole_once()
         {
             bool ok;
+            lostPartCheckedInput = null;
+            lostPartCheckedMesh = null;
+            lostPartCheckedStamp = 0;
             try {
                 ok = apply_core();
+                if (ok && AfterApplyCoreTestHook != null)
+                    AfterApplyCoreTestHook(Mesh);
                 // components far apart compared to their size: a closed part of the input that is not in the result is not repaired
-                // (never a silent loss with true: the owner's rule for far parts, #425). The result stays in Mesh
-                if (ok && lostPartInput != null && lost_part(lostPartInput, Mesh)) {
-                    ResultReason = LostFarPart;
-                    ok = false;
+                // (never a silent loss with true: the owner's rule for far parts, #425). The result stays in Mesh.
+                // Skips repeating the check when apply_core already verified lost_part on this exact (lostPartInput, Mesh, ShapeTimestamp).
+                if (ok && lostPartInput != null) {
+                    if (applyCache != null && ReferenceEquals(lostPartCheckedInput, lostPartInput)
+                        && ReferenceEquals(lostPartCheckedMesh, Mesh) && lostPartCheckedStamp == Mesh.ShapeTimestamp) {
+                        ApplyCacheSkippedSecondLostPart++;
+                    } else if (lost_part(lostPartInput, Mesh)) {
+                        ResultReason = LostFarPart;
+                        ok = false;
+                    }
                 }
             } finally {
                 lostPartInput = null;
+                lostPartCheckedInput = null;
+                lostPartCheckedMesh = null;
+                lostPartCheckedStamp = 0;
                 wrapGuardInput = null;
             }
             return ok;
@@ -1332,12 +1552,13 @@ namespace gs
         bool apply_core()
         {
             DMesh3 input = new DMesh3(Mesh);
+            applyCache?.CopyMeshEntries(Mesh, input);
             coreInput = input;
             // the input's solid for the volume checks and the fallbacks: an oriented, welded copy if the input is unwelded or its triangles
             // disagree in orientation (#1548), else the input itself
             // (the welded copy of apply_reported, if Mesh is still the mesh it took it from; a pass-through of parts repairs another mesh)
             DMesh3 reference = (givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp)
-                ? (givenWelded != null ? WindingContouring.OrientedCopy(givenWelded) : input) : OrientedReference(input) ?? input;
+                ? (givenWelded != null ? oriented_copy(givenWelded) : input) : OrientedReference(input) ?? input;
             bool disparity = global_scale_share(input) > 0;
             // far parts for the repair stage and the first resolve: few closed components (a cracked or unwelded surface, a soup, has many
             // open pieces that are no separate parts: its tolerances stay relative to the whole)
@@ -1350,7 +1571,7 @@ namespace gs
             if (RepairF != null) {
                 result = RepairF(Mesh);
             } else {
-                var repair = new MeshAutoRepair(Mesh) { PostRepairCleanup = true };
+                var repair = new MeshAutoRepair(Mesh) { PostRepairCleanup = true, InvertedCache = applyCache?.Inverted };
                 ConfigureRepair?.Invoke(repair);
                 if (frameScale != 1) {
                     // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)
@@ -1379,7 +1600,7 @@ namespace gs
             end_phase("repair");
             if (CancelF())
                 return false;
-            FallbackReason = NotCleanReason(result, CheckSelfIntersections);
+            FallbackReason = not_clean_reason(result, CheckSelfIntersections);
             end_phase("check");
             DMesh3 solidifyFrom = result;
             bool uncleanVolumePending = false;
@@ -1388,8 +1609,15 @@ namespace gs
                 string differs = volume_check(reference, result, out RepairVolumeIoU);
                 // components far apart: the repair stage's cleanups (relative to all triangles) may have collapsed a part, which the
                 // volume check does not see; the input is resolved instead
-                if (differs == "" && lostPartInput != null && BypassEarlyLostPartChecks == false && lost_part(reference, result))
-                    differs = PartsLostFarReason;
+                if (differs == "" && lostPartInput != null && BypassEarlyLostPartChecks == false) {
+                    if (lost_part(reference, result)) {
+                        differs = PartsLostFarReason;
+                    } else {
+                        lostPartCheckedInput = reference;
+                        lostPartCheckedMesh = result;
+                        lostPartCheckedStamp = result.ShapeTimestamp;
+                    }
+                }
                 if (differs != "") {
                     FallbackReason = differs;
                     solidifyFrom = reference;
@@ -1945,6 +2173,11 @@ namespace gs
             MeshPostRepairCleanup.NestingReadings(welded ?? given, out reading, out union, out count);
         }
 
+        static void nesting_references_cached(DMesh3 given, DMesh3 welded, out DMesh3 reading, out DMesh3 union, out int count, MeshPostRepairCleanup.InvertedComponentsCache cache)
+        {
+            MeshPostRepairCleanup.NestingReadingsCached(welded ?? given, out reading, out union, out count, cache);
+        }
+
         // an unclean repair result can have lost parts of the input as well (eg erosion of an open region, which the
         // volume check of the exact stage rejects, but the solidify and the wrap do not check): then the fallbacks start
         // from the input, like for a clean result whose volume differs
@@ -1974,8 +2207,9 @@ namespace gs
         // largest connected component, not to all triangles (CheckLostComponents does that, and skips a small part next to a far one)
         bool lost_part(DMesh3 input, DMesh3 res)
         {
+            LostPartCallsRun++;
             input_solid(input);
-            var resultSolid = MeshRepairMetrics.SolidReference.Unoriented(res);
+            var resultSolid = unoriented_solid(res);
             return MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) > 0;
         }
 
@@ -1988,7 +2222,7 @@ namespace gs
                 return "";      // (no volume checks at all)
             // (the input's solid once per Apply(), the result's once for both checks)
             input_solid(input);
-            var resultSolid = MeshRepairMetrics.SolidReference.Unoriented(res);
+            var resultSolid = unoriented_solid(res);
             var stats = new MeshRepairMetrics.VolumeCheckStats { SortSamplesByMorton = BenchmarkSortVolumeSamplesByMorton };
             VolumeCheckStats.Add(stats);
             if (MinVolumeIoU > 0 && MeshRepairMetrics.VolumeIoUAtLeast(inputSolid, resultSolid, MinVolumeIoU, out iou, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false)
@@ -2003,7 +2237,10 @@ namespace gs
         MeshRepairMetrics.SolidReference input_solid(DMesh3 input)
         {
             if (inputSolid == null || inputSolidOf != input) {
-                inputSolid = new MeshRepairMetrics.SolidReference(WithoutFlatSheets(input));
+                DMesh3 withoutFlat = WithoutFlatSheets(input);
+                inputSolid = applyCache != null
+                    ? new MeshRepairMetrics.SolidReference(withoutFlat, applyCache.GetOrientedCopy)
+                    : new MeshRepairMetrics.SolidReference(withoutFlat);
                 inputSolidOf = input;
             }
             return inputSolid;
@@ -2804,7 +3041,7 @@ namespace gs
             // inside-out parts flipped, so that the solid is where the winding number is positive (guessed from
             // the nesting of the components, or from the input's solid)
             int flipped = 0;
-            DMesh3 m = orientByInput ? oriented_by_reference(from, input, out flipped) : WindingContouring.OrientedCopy(from);
+            DMesh3 m = orientByInput ? oriented_by_reference_cached(from, input, out flipped) : oriented_copy(from);
             add_phase("exact.orient", timer.ElapsedMilliseconds); timer.Restart();
             if (orientByInput && flipped == 0)
                 return null;        // the same orientation as before: the same result (ExactResolveReason kept)
@@ -2859,7 +3096,9 @@ namespace gs
                     return null;
                 }
                 // slivers where intersection curves nearly meet: collapsed or flipped by the cleanup
-                string reason = NotCleanReason(res, false);
+                // (only checks up to "degenerate triangles": avoids running InconsistentlyOrientedEdges and FindInvertedComponents
+                // here when the result is only tested for degenerate triangles and checked again after separation below)
+                string reason = not_clean_before_orientation(res);
                 // the safe rounding's count of intersections holds only for the mesh it returned
                 bool editedAfterRounding = false;
                 if (reason == "degenerate triangles") {
@@ -2868,12 +3107,16 @@ namespace gs
                     // collapse real surface: a small part far from the rest must not make every other triangle
                     // degenerate; elsewhere relative to all triangles, as NotCleanReason, as before)
                     double scale = relativeScale ? MeshRepairMetrics.LargestComponentDiagonal(res) : MeshRepairMetrics.TriangleBounds(res).DiagonalLength;
-                    new MeshPostRepairCleanup(res) { ReferenceDiagonal = relativeScale ? scale : double.NaN }.Apply();
+                    var cleanup = new MeshPostRepairCleanup(res) { ReferenceDiagonal = relativeScale ? scale : double.NaN, InvertedCache = applyCache?.Inverted };
+                    cleanup.Apply();
+                    bool seedClean = applyCache != null && cleanup.LastUnitScale == 1 && cleanup.FlippedComponents == 0 && res.IsCompact;
                     res = new DMesh3(res, true);
+                    if (seedClean)
+                        applyCache.Inverted.SeedEmpty(res);
                     // the cleanup keeps slivers whose collapse would distort or fold a neighbour: collapsed anyway,
                     // the self-intersections that can create are found below and resolved by the next round (so
                     // only when they are checked)
-                    if (CheckSelfIntersections && NotCleanReason(res, false) == "degenerate triangles"
+                    if (CheckSelfIntersections && not_clean_before_orientation(res) == "degenerate triangles"
                         && collapse_slivers(res, 1e-4, 5, scale > 0 && scale < double.PositiveInfinity ? scale : MeshRepairMetrics.TriangleBounds(res).DiagonalLength) > 0)
                         res = new DMesh3(res, true);
                 }
@@ -2894,13 +3137,27 @@ namespace gs
                             si = first.RemainingIntersections;
                     } else {
                         // (all of the mesh: the edits at the former contacts, which the safe rounding must not
-                        // make, are possible now)
+                        // make, are possible now. When the first rounding certified 0 remaining intersections and no
+                        // post-rounding cleanup ran, SeparateTouchingVertices placed every vertex at a shared position
+                        // in separated, so any pair of triangles with no vertex in separated is untouched, shares no
+                        // coincident distinct vertices, and was already certified intersection-free by first)
+                        Func<int, bool> cleanUntouched = null;
+                        if (applyCache != null && editedAfterRounding == false && first.RemainingIntersections == 0
+                            && first.ScaleNotFinite == false && first.OutsideRange == false) {
+                            var isSeparated = new bool[res.MaxVertexID];
+                            foreach (int vid in separated)
+                                isSeparated[vid] = true;
+                            cleanUntouched = (v) => v < isSeparated.Length && isSeparated[v] == false;
+                        }
                         var rounding = new MeshRoundingRepair(res) {
                             MaxDisplacement = RoundingMaxDisplacement, UlpFactor = StrictRounding ? 0 : RoundingUlpFactor,
                             AbsoluteTolerance = StrictRounding ? 0 : RoundingAbsoluteTolerance, MaxPairTests = RoundingMaxPairTests,
-                            PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth
+                            PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                            CleanUntouchedVertexF = cleanUntouched
                         };
                         rounding.Apply();
+                        if (rounding.UsedLocalNonExactScan)
+                            ApplyCacheSeparatedLocalScans++;
                         SeparatedRounding = rounding;
                         edits = rounding.Collapses + rounding.Flips + rounding.Moves + rounding.Zips + rounding.VertexRemovals + rounding.RemovedTriangles;
                         if (edits > 0)
@@ -2909,9 +3166,9 @@ namespace gs
                     }
                     ExactRoundingEdits.Add(new Index2i(first.Collapses + first.Flips + first.Moves + first.Zips + first.VertexRemovals + first.RemovedTriangles, edits));
                 }
-                reason = NotCleanReason(res, false);
+                reason = not_clean_reason(res, false);
                 // (clean but for the degenerate area of NotCleanReason: the rest of the checks as for a clean one)
-                bool onlyScale = relativeScale && reason == "degenerate triangles" && not_clean_reason_at_scale(res) == "";
+                bool onlyScale = relativeScale && reason == "degenerate triangles" && not_clean_reason_at_scale(res, applyCache?.Inverted) == "";
                 if (onlyScale)
                     reason = "";
                 if (reason == "" && CheckSelfIntersections) {
@@ -2952,10 +3209,15 @@ namespace gs
                 // components far apart compared to their size: the cleanups relative to the diagonal of all triangles may have
                 // collapsed a part, which the IoU and the box of all triangles do not see: not accepted, the retry relative to the
                 // largest component follows
-                if (largestScale == false && lostPartInput != null && BypassEarlyLostPartChecks == false && lost_part(input, res)) {
-                    ExactResolveReason = PartsLostFarReason;
-                    lostFarRejected = true;
-                    return null;
+                if (largestScale == false && lostPartInput != null && BypassEarlyLostPartChecks == false) {
+                    if (lost_part(input, res)) {
+                        ExactResolveReason = PartsLostFarReason;
+                        lostFarRejected = true;
+                        return null;
+                    }
+                    lostPartCheckedInput = input;
+                    lostPartCheckedMesh = res;
+                    lostPartCheckedStamp = res.ShapeTimestamp;
                 }
                 if (onlyScale) {
                     // (the first one: the repair result's before the input's)
@@ -3691,8 +3953,28 @@ namespace gs
         // flipped: components reversed against WindingContouring.OrientedCopy
         static DMesh3 oriented_by_reference(DMesh3 mesh, DMesh3 reference, out int flipped)
         {
+            return oriented_by_reference(mesh, reference, null, null, out flipped);
+        }
+
+        DMesh3 oriented_by_reference_cached(DMesh3 mesh, DMesh3 reference, out int flipped)
+        {
+            if (applyCache == null)
+                return oriented_by_reference(mesh, reference, out flipped);
+            Func<DMesh3, DMesh3> copyOriented = (src) => new DMesh3(oriented_copy(src));
+            Func<DMesh3, DMeshAABBTree3> refTree = (r) => {
+                DMesh3 orientedRef = oriented_copy(r);
+                if (inputSolid != null && ReferenceEquals(inputSolidOf, r) && ReferenceEquals(inputSolid.Mesh, orientedRef) && inputSolid.Tree != null)
+                    return inputSolid.Tree;
+                return unoriented_solid(orientedRef).Tree;
+            };
+            return oriented_by_reference(mesh, reference, copyOriented, refTree, out flipped);
+        }
+
+        static DMesh3 oriented_by_reference(DMesh3 mesh, DMesh3 reference, Func<DMesh3, DMesh3> mutableOrientedCopyF,
+            Func<DMesh3, DMeshAABBTree3> referenceTreeF, out int flipped)
+        {
             flipped = 0;
-            DMesh3 m = WindingContouring.OrientedCopy(mesh);
+            DMesh3 m = mutableOrientedCopyF != null ? mutableOrientedCopyF(mesh) : WindingContouring.OrientedCopy(mesh);
             if (reference == null || reference.TriangleCount == 0)
                 return m;
             var comps = new MeshConnectedComponents(m);
@@ -3703,8 +3985,13 @@ namespace gs
             })).ToList();
             if (closedComps.Count == 0)
                 return m;
-            var tree = new DMeshAABBTree3(WindingContouring.OrientedCopy(reference), true);
-            tree.FastWindingNumber(Vector3d.Zero);     // cache before parallel use
+            DMeshAABBTree3 tree;
+            if (referenceTreeF != null) {
+                tree = referenceTreeF(reference);
+            } else {
+                tree = new DMeshAABBTree3(WindingContouring.OrientedCopy(reference), true);
+                tree.FastWindingNumber(Vector3d.Zero);     // cache before parallel use
+            }
             // up to 200 samples per component, at most about 50000 in all (assemblies with many parts), at least 8
             int perComp = Math.Max(8, Math.Min(200, 50000 / closedComps.Count));
             bool[] flip = new bool[closedComps.Count];
@@ -3901,13 +4188,27 @@ namespace gs
         /// </summary>
         public static string NotCleanReason(DMesh3 mesh, bool checkSelfIntersections = true)
         {
+            return not_clean_reason_cached(mesh, checkSelfIntersections, null);
+        }
+
+        static string not_clean_reason_cached(DMesh3 mesh, bool checkSelfIntersections, MeshPostRepairCleanup.InvertedComponentsCache cache)
+        {
+            string early = not_clean_before_orientation(mesh);
+            if (early != "") return early;
+            if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) return "inconsistent orientation";
+            if (MeshPostRepairCleanup.FindInvertedComponents(mesh, cache).Count > 0) return "inside-out components";
+            if (checkSelfIntersections && MeshRepairMetrics.HasSelfIntersections(mesh)) return "self-intersections";
+            return "";
+        }
+
+        // the first four checks of NotCleanReason (empty, not closed, bowties, degenerate triangles): used where a caller
+        // only checks whether the mesh has degenerate triangles before running orientation or self-intersection checks
+        static string not_clean_before_orientation(DMesh3 mesh)
+        {
             if (mesh.TriangleCount == 0) return "empty";
             if (mesh.IsClosed() == false) return "not closed";
             if (any_bowtie_vertex(mesh)) return "bowties";
             if (has_degenerate_triangles(mesh)) return "degenerate triangles";
-            if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) return "inconsistent orientation";
-            if (MeshPostRepairCleanup.FindInvertedComponents(mesh).Count > 0) return "inside-out components";
-            if (checkSelfIntersections && MeshRepairMetrics.HasSelfIntersections(mesh)) return "self-intersections";
             return "";
         }
 
@@ -4016,9 +4317,9 @@ namespace gs
 
         // NotCleanReason without self-intersections, the degenerate area relative to the diagonal of the largest
         // connected component (MeshRepairMetrics.LargestComponentDiagonal), NotCleanReason's if that is not finite
-        static string not_clean_reason_at_scale(DMesh3 mesh)
+        static string not_clean_reason_at_scale(DMesh3 mesh, MeshPostRepairCleanup.InvertedComponentsCache cache = null)
         {
-            string reason = NotCleanReason(mesh, false);
+            string reason = not_clean_reason_cached(mesh, false, cache);
             if (reason != "degenerate triangles")
                 return reason;
             double scale = MeshRepairMetrics.LargestComponentDiagonal(mesh);
@@ -4027,7 +4328,7 @@ namespace gs
             double areaEps = 1e-12 * scale * scale;
             if (mesh.TriangleIndices().Any(t => mesh.GetTriArea(t) < areaEps)) return "degenerate triangles";
             if (MeshRepairMetrics.InconsistentlyOrientedEdges(mesh) > 0) return "inconsistent orientation";
-            if (MeshPostRepairCleanup.FindInvertedComponents(mesh).Count > 0) return "inside-out components";
+            if (MeshPostRepairCleanup.FindInvertedComponents(mesh, cache).Count > 0) return "inside-out components";
             return "";
         }
 

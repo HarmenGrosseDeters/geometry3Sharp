@@ -1020,13 +1020,17 @@ namespace gs
                 return r;
             }
 
-            internal SolidReference(DMesh3 input) : this(input, true) { }
+            internal SolidReference(DMesh3 input) : this(input, true, null) { }
 
-            SolidReference(DMesh3 input, bool orient)
+            internal SolidReference(DMesh3 input, Func<DMesh3, DMesh3> orientF) : this(input, true, orientF) { }
+
+            SolidReference(DMesh3 input, bool orient, Func<DMesh3, DMesh3> orientF = null)
             {
                 if (orient)
                     original = input;
-                Mesh = input.TriangleCount > 0 && orient ? WindingContouring.OrientedCopy(input) : input;
+                Mesh = input.TriangleCount > 0 && orient
+                    ? (orientF != null ? orientF(input) : WindingContouring.OrientedCopy(input))
+                    : input;
                 if (Mesh.TriangleCount > 0)
                     Inside = winding_inside(Mesh, out Tree);
                 else
