@@ -230,9 +230,9 @@ Outcomes in the calibrated strata:
 - **Issue #2478:** its procedural stand-in shows a union left with degenerate triangles at a pair-test budget stop.
 - **Missing features:** the chains have none; a `boolean-features` mode for their first steps would tag them.
 
-## 10. Phase 2: the gap families (plan)
+## 10. Phase 2: the gap families
 
-Status: plan, coordinator go 2026-12-09; no code before its review. The three gaps of section 4 come first. They are procedural families, each with a
+Status: built (#2485) and run once (section 10.5). The three gaps of section 4 come first. They are procedural families, each with a
 scaling knob. Each family has a target stratum, and the pair features must put each point of it there; a point that lands elsewhere is a failed
 generator, not a data point.
 
@@ -272,7 +272,33 @@ knob, under 5 s per point for ours; larger knobs run on the runner.
 - The report merges these rows with the real pools. Each family's line states its points and which knob values failed or were slow.
 - A point that breaks ours goes to the regression pool (section 6) with its smallest knob as the reproducer.
 
-### 10.5 After the three gaps
+### 10.5 First run (2026-12-09)
+
+Run 48282105273 of `strata-families.yml` (master d71149d5, label `first`, 4 cores, CGAL 6.1.1, manifold3d 3.0.1, 300 s per boolean); the rows and the stratum report are in `runs/strata-families/run-48282105273-first`. All 22 points land in their target strata. Operations per family and method (3 operations per point):
+
+| family | method | clean | degenerate-only | broken | rejected | median / max ms |
+|---|---|---|---|---|---|---|
+| cluster (6 points) | ours | 18 | 0 | 0 | 0 | 70 / 414 |
+| | ours_closed | 18 | 0 | 0 | 0 | 70 / 409 |
+| | manifold | 18 | 0 | 0 | 0 | 1 / 10 |
+| | cgal_epeck | 4 | 14 | 0 | 0 | 4 / 7 |
+| hub (8 points) | ours | 23 | 1 | 0 | 0 | 404 / 75012 |
+| | ours_closed | 23 | 1 | 0 | 0 | 410 / 76956 |
+| | manifold | 21 | 3 | 0 | 0 | 213 / 4004 |
+| | cgal_epeck | 0 | 16 | 8 | 0 | 286 / 1596 |
+| dirty (8 points) | ours | 14 | 0 | 10 | 0 | 138 / 192 |
+| | ours_closed | 6 | 0 | 0 | 18 | 30 / 31 |
+| | manifold | 3 | 0 | 3 | 18 | 1 / 1 |
+| | cgal_epeck | 0 | 0 | 0 | 24 | – |
+
+**What the families show**
+- **hub, speed (ours):** union and difference at a hub of valence 16384 take 70 to 77 s (manifold 3 to 4 s, CGAL 1.6 s), of which 56 to 63 s are the phase `intersections.pairs`; the intersection of the same pair takes 1.4 to 3.7 s (pairs 92 to 102 ms). From v = 4096 to 16384 the phase grows from 3.7 s to 56 s, about the square of the valence. This is above the 20 s rule for one input: #2492. The linear coplanar path, chosen because the cone base is a plane of v triangles, self-joins the hub star by boxes without the hub join of #2230; the intersection culls the base and takes the legacy path.
+- **hub, rounding (ours):** the difference at v = 16384 (box) stops at the pair budget (5M pair tests, 2165 evaluations) and keeps 1892 degenerate triangles: degenerate-only, the only non-clean closed result of ours in the run.
+- **cluster, accuracy (ours):** all 18 are clean, but at k = 32 (s = 2e-6) and at s = 4e-6 (k = 16) the union and the difference differ from the analytic volume by 3.0e-8 relative (about 1e-7 absolute), the intersection by 1e-15. The rounding edits there move vertices by up to 2.8e-5, about 14 cells; manifold and CGAL stay at 1e-16 to 1e-14. The other four points are at 1e-15 to 1e-12.
+- **CGAL EPECK:** exact, but its float output keeps degenerate triangles: 4 of 18 cluster and none of 24 hub operations are clean. It refuses every open or self-intersecting input.
+- **dirty (ours):** the 6 self-intersecting operations are clean (manifold: 3 broken, among them an empty intersection; CGAL refuses them). Open inputs (AllowOpenMeshes) give results that are not closed exactly where the hole is part of the result: the union for far holes, the intersection and the difference for crossed holes, and at h = 48 also the union of the crossed hole (10 broken, as section 10.4 expects). ours_closed refuses all 18 open operations, as manifold and CGAL do.
+
+### 10.6 After the three gaps
 
 - The other empty strata: far-from-origin with scale-mismatch (UTM offsets, existing `synth` cases), deep chains (5 / 25 / 100) and n-ary.
 - exact-touch-pinch, which needs a feature first.
