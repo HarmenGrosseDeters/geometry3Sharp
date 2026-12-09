@@ -6654,8 +6654,8 @@ namespace g3
                     return false;
                 if (!(sum < MeasureWindow * 1e4 * sizeArea_of(v0) || 2 * Math.Abs(volume) < MeasureWindow * maxLength_of(v0) * sum))
                     return false;
-                // Where resT underflows below MinNormal (subnormal area/scale outside normal resolution, e.g. all-zero-area
-                // components; unreachable for non-degenerate coordinates in range), fall back conservatively to the reference path.
+                // Reachable (sum == 0 on all-zero-area components, or subnormal scale); conservatively falls back to
+                // the normal repair passes (numerically_zero_volume -> volume_below also returns false when resT < MinNormal).
                 double resT = ResolutionUlps * ulp(largest) * sum;
                 if (!(resT >= ExactPredicates.MinNormal) || numerically_zero_volume(Mesh, walk, volume, sum, largest, tripleNorms, ResolutionUlps) == false)
                     return false;

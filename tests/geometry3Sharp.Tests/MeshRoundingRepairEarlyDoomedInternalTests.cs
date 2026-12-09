@@ -259,6 +259,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(refTR.Collapses, fastTR.Collapses);
             Assert.Equal(refTR.RemovedTriangles, fastTR.RemovedTriangles);
             AssertBitIdenticalNonDoomed(refT, refTR, refTClean, fastT, fastTR, fastTClean);
+
+            // 4) Probe for the reachable resT < MinNormal branch: a closed 4-triangle collinear all-zero-area
+            //    tetrahedron (every face has zero area so sum == 0 -> resT == 0 < MinNormal, with initial degenerates)
+            //    conservatively falls back to the normal repair passes (EarlyRemovedAllDoomed == false, bit-identical).
+            var zeroAreaClosed = new DMesh3();
+            int zv0 = zeroAreaClosed.AppendVertex(new Vector3d(1, 0, 0));
+            int zv1 = zeroAreaClosed.AppendVertex(new Vector3d(2, 0, 0));
+            int zv2 = zeroAreaClosed.AppendVertex(new Vector3d(3, 0, 0));
+            int zv3 = zeroAreaClosed.AppendVertex(new Vector3d(4, 0, 0));
+            zeroAreaClosed.AppendTriangle(zv0, zv1, zv2);
+            zeroAreaClosed.AppendTriangle(zv0, zv3, zv1);
+            zeroAreaClosed.AppendTriangle(zv1, zv3, zv2);
+            zeroAreaClosed.AppendTriangle(zv2, zv3, zv0);
+            Assert.True(zeroAreaClosed.IsClosed());
+            var (refZ, refZR, refZClean) = RunRepair(zeroAreaClosed, disableEarly: true);
+            var (fastZ, fastZR, fastZClean) = RunRepair(zeroAreaClosed, disableEarly: false);
+            Assert.False(fastZR.EarlyRemovedAllDoomed);
+            AssertBitIdenticalNonDoomed(refZ, refZR, refZClean, fastZ, fastZR, fastZClean);
         }
 
         /// <summary>
