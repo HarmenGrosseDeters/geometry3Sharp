@@ -889,23 +889,4 @@ Paired before (`origin/master` `fa70a68f`, post-`#2447`) vs after on the same Li
 | M2 `parcels` 400,000 | 2,036 (1,965-2,062) | 1,931 (1,918-1,986) | -105 | 1.05x | 5/5 | 250.8 -> 250.8 (+0.0) | exact counts; 187/187 golden 0 diffs |
 | M2 `crossings` 4,000 | 3,381 (3,305-3,437) | 3,177 (3,074-4,427) | -204 | 1.06x | 4/5 | 273.1 -> 273.1 (+0.0) | exact counts; 187/187 golden 0 diffs |
 
-## M2 Build_Output, CoverSubsegment & Sources allocation levers (2026-12-09, #2220)
-
-```sh
-dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --kinds parcels,terrain,coastline --sizes 400000 --repeats 3
-```
-
-Paired before (`origin/master` `7a64699b`) vs after on the same Linux VM (.NET 10.0.15, 2 cores, x64, `Release`), 3 alternating rounds (`before/after`) with warm-up per process. All 187 golden rows (M1/M2/M3/M3-constrained) have 0 diffs and bit-identical output.
-
-Changes:
-- `Builder.Build`: per-`Build` cache for single-marker `int[1]` arrays (`smallSingleMarkers` + `extraSingleMarkers`), avoiding per-subsegment `int[1]` allocations.
-- `Output`: skip `keep[slots]` allocation when there are no hole seeds or regions, writing `k.Tag` directly.
-- `BuildGrid` / `CoverSubsegment`: pack `sax`/`say`/`sdx`/`sdy`/`sl2` into a single `GridSource[]` struct array and read `Marker`/`Locked` from `sources.Items` (eliminating `smark[]`/`slock[]` and 6 LOH allocations); pre-size `nearPool`.
-- `InsertConstraints` / `ConstraintSourceTable`: pre-size `k.Sources` (`EnsureCapacity`) to avoid repeated `Array.Resize` copies.
-
-| Case | before ms (range) | after ms (range) | delta ms | before -> after MiB | mem delta | output |
-|---|---:|---:|---:|---:|---:|---|
-| M2 `parcels` 400k (400,513 pts) | 1,810.8 (1,793.1-1,838.9) | 1,809.8 (1,768.0-1,821.4) | -1.0 | 250.8 -> 239.1 | -11.7 MiB (-4.7%) | bit-identical; 187/187 golden 0 diffs |
-| M2 `terrain` 400k (400,000 pts) | 1,004.9 (998.1-1,016.8) | 979.6 (961.7-983.6) | -25.3 | 232.1 -> 229.7 | -2.4 MiB (-1.0%) | bit-identical; 187/187 golden 0 diffs |
-| M2 `coastline` 400k (400,000 pts) | 1,414.1 (1,413.8-1,465.6) | 1,413.6 (1,413.5-1,436.1) | -0.5 | 135.3 -> 129.6 | -5.7 MiB (-4.2%) | bit-identical; 187/187 golden 0 diffs |
 
