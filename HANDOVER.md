@@ -157,3 +157,8 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
   - Next week: #2230 step 2 (OBB vs PCA) before its decision, and patch-wise snap rounding before its spike.
   - Later: Inward offset (#1806, #2040), after the vertex-pool decision.
 - **Cross-disciplinary (owner 2026-12-09):** three briefs in `CROSSDISC_BRIEFS.md` on this branch: rounding with topology, neighbour search on thin strips, mitered-offset decomposition. The owner runs them with GX. When the results arrive, run one Opus cross-check per topic: verify the cited sources, check each claim of transferability against the hard constraints, and rank what is worth a measurement. Then give the owner a combined assessment.
+
+### Garau & Cherchi 2025 + Cherchi survey (done 2026-12-09 ~19:57 Berlin)
+- arXiv:2507.08478: our tri-tri path (ExactMeshArrangement.cs ~3800-4100) already covers it and more (sign-only prefilter, TPI, shared-corner handling). Port not worth it (code MIT per paper, unconfirmed; depends on cinolib + CGAL).
+- Candidate kept (test-only, low priority, Sonnet): internal 5-type classification of a triangle pair used as a test oracle for `intersect` on generated degenerate pairs. Candidate 2 (sign cache) likely no-go after upper-bound check. Mixed implicit corners: parked with chaining.
+- Rest of Cherchi's work: hex/polycube, fabrication -> low relevance. Two targeted re-reads of papers we cite: Cherchi 2020 broad-phase (octree on fans) for #2230; Cherchi 2022 labelling for #2409 (measure classification share first). dblp was blocked for that session; list built from arXiv+Crossref.
