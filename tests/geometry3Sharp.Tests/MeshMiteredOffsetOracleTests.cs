@@ -460,7 +460,7 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(12, prov.PrismPolyCount);
                     Assert.Equal(12, prov.WedgePolyCount);
                     Assert.Equal(8, prov.CornerPolyCount);
-                    Assert.True(prov.CornerOverlapSlabTris > 0, "Box_Out corners must have overlap-slab faces");
+                    Assert.Equal(0, prov.CornerOverlapSlabTris);
                 } else if (label == "Box_In_Gen") {
                     Assert.Equal(12, prov.PrismPolyCount);
                     Assert.Equal(0, prov.WedgePolyCount);

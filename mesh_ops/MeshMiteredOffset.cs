@@ -334,6 +334,8 @@ namespace gs
             SimplifySelfIntersectionRetries = 0;
             BisectorCapVertexCount = 0;
             BisectorNonPositiveCells = 0;
+            ConvexC1CornerCount = 0;
+            ConvexC1FallbackCount = 0;
 
             if (is_cancelled()) {
                 fail(OffsetStatus.Cancelled, "cancelled");
@@ -691,6 +693,7 @@ namespace gs
             var vertBoundaryEdges = Mode == OffsetModes.DoubleSided ? new List<(int tri, int otherVert, int oppVert)>[nv] : null;
             var boundaryEdgeSegs = Mode == OffsetModes.DoubleSided ? new List<(Vector3d a, Vector3d b)>() : null;
             var nonManifoldSectors = new List<NonManifoldSector>();
+            var vertHasNonManifoldEdge = new bool[nv];
 
             bool hasOpenOrOddEdge = false;
             foreach (long key in edgeKeys) {
@@ -708,11 +711,18 @@ namespace gs
                     if (e0.u == e1.v && e0.v == e1.u) {
                         link_umbrella_tris(vertTriAdj, e0.u, e0.tri, e1.tri);
                         link_umbrella_tris(vertTriAdj, e0.v, e0.tri, e1.tri);
+                    } else {
+                        vertHasNonManifoldEdge[e0.u] = true;
+                        vertHasNonManifoldEdge[e0.v] = true;
                     }
-                } else if (inc.Count >= 4 && (inc.Count % 2) == 0) {
-                    int uRef = inc[0].u < inc[0].v ? inc[0].u : inc[0].v;
-                    int vRef = inc[0].u < inc[0].v ? inc[0].v : inc[0].u;
-                    collect_nonmanifold_sectors(workVerts, faceNormal, uRef, vRef, inc, vertTriAdj, nonManifoldSectors);
+                } else if (inc.Count > 2) {
+                    vertHasNonManifoldEdge[inc[0].u] = true;
+                    vertHasNonManifoldEdge[inc[0].v] = true;
+                    if ((inc.Count % 2) == 0) {
+                        int uRef = inc[0].u < inc[0].v ? inc[0].u : inc[0].v;
+                        int vRef = inc[0].u < inc[0].v ? inc[0].v : inc[0].u;
+                        collect_nonmanifold_sectors(workVerts, faceNormal, uRef, vRef, inc, vertTriAdj, nonManifoldSectors);
+                    }
                 }
             }
 
@@ -802,6 +812,8 @@ namespace gs
 
             var vertPosConvexEdges = doPos ? new List<ConvexEdgeInfo>[nv] : null;
             var vertNegConvexEdges = doNeg ? new List<ConvexEdgeInfo>[nv] : null;
+            var vertPosHasReflex = doPos ? new bool[nv] : null;
+            var vertNegHasReflex = doNeg ? new bool[nv] : null;
 
             // 2a. Manifold convex edge wedges (clipped against endpoint umbrella faces if an asymmetric corner would protrude).
             foreach (long key in edgeKeys) {
@@ -821,33 +833,43 @@ namespace gs
 
                 Vector3d pa = workVerts[e0.u], pb = workVerts[e0.v], pc0 = workVerts[e0.opp], pc1 = workVerts[e1.opp];
                 int orient = ExactPredicates.Orient3d(pa, pb, pc0, pc1);
+
                 if (orient == 0) {
                     // Exact 180-degree razor fold (opposing coplanar faces sharing a crease edge).
                     if (faceNormal[e0.tri].Dot(faceNormal[e1.tri]) < -0.5) {
                         if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
-                            dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPos, ref nonPositivePolyhedron)) {
+                            dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
+                            out var bevelPos, out var profPos, out bool clippedPos, ref nonPositivePolyhedron)) {
                             polyCount++;
-                            record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPos, partnerNormal: null);
+                            record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPos, partnerNormal: null, profPos, clippedPos);
                         } else if (!doPos && doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
-                            dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelNeg, ref nonPositivePolyhedron)) {
+                            dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
+                            out var bevelNeg, out var profNeg, out bool clippedNeg, ref nonPositivePolyhedron)) {
                             polyCount++;
-                            record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelNeg, partnerNormal: null);
+                            record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelNeg, partnerNormal: null, profNeg, clippedNeg);
                         }
+                    } else {
+                        if (doPos) { vertPosHasReflex[e0.u] = true; vertPosHasReflex[e0.v] = true; }
+                        if (doNeg) { vertNegHasReflex[e0.u] = true; vertNegHasReflex[e0.v] = true; }
                     }
                     continue;
                 }
 
-                if (orient < 0 && doPos) {
-                    if (emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
-                        dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
+                if (orient < 0) {
+                    if (doNeg) { vertNegHasReflex[e0.u] = true; vertNegHasReflex[e0.v] = true; }
+                    if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
+                        dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
+                        out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron)) {
                         polyCount++;
-                        record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null);
+                        record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped);
                     }
-                } else if (orient > 0 && doNeg) {
-                    if (emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
-                        dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
+                } else {
+                    if (doPos) { vertPosHasReflex[e0.u] = true; vertPosHasReflex[e0.v] = true; }
+                    if (doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
+                        dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
+                        out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron)) {
                         polyCount++;
-                        record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null);
+                        record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped);
                     }
                 }
             }
@@ -897,7 +919,9 @@ namespace gs
             }
 
             thinRimCornerLost = false;
-            // 3. Per-(vertex, umbrella) mitered convex corner polyhedra via exact indexed half-space clipping.
+            // 3. Per-(vertex, umbrella) mitered convex corner polyhedra: strictly convex interior Tier-1 vertices use
+            //    C1 Voronoi-cone cells with exact W(e) end-cap matching (unsnapSlab == 0), failing closed to legacy;
+            //    all other non-#2424 corners stay on emit_vertex_corner_clipped.
             for (int v = 0; v < nv; ++v) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (bisectorCaps != null && bisectorCaps.IsInteriorCoreVert[v])
@@ -907,6 +931,8 @@ namespace gs
                     continue;
 
                 var bndAtV = vertBoundaryEdges != null ? vertBoundaryEdges[v] : null;
+                bool c1VertEligible = ConvexC1CornersEnabled && bisectorCaps == null && umbrellas.Count == 1
+                    && !vertHasNonManifoldEdge[v] && (bndAtV == null || bndAtV.Count == 0);
                 for (int u = 0; u < umbrellas.Count; ++u) {
                     var umb = umbrellas[u];
                     if (umb.Count < 3)
@@ -915,8 +941,17 @@ namespace gs
                     var umbSet = new HashSet<int>(umb);
                     if (doPos && collect_umbrella_convex_edges(vertPosConvexEdges[v], umbSet, out var posExtraPlanes) >= 2) {
                         int preTri = combined.MaxTriangleID;
-                        if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, +1.0,
+                        bool c1Ok = c1VertEligible && !vertPosHasReflex[v]
+                            && try_emit_c1_convex_corner(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId,
+                                edgeInc, +1.0, vertPosConvexEdges[v], posExtraPlanes, dWork, MiterLimit, combinedKinds);
+                        if (c1Ok) {
+                            ConvexC1CornerCount++;
+                            polyCount++;
+                            if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                        } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds)) {
+                            if (c1VertEligible && !vertPosHasReflex[v])
+                                ConvexC1FallbackCount++;
                             polyCount++;
                             if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
                         } else if (thin_rim_corner_lost(vertPosConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
@@ -924,8 +959,17 @@ namespace gs
                     }
                     if (doNeg && collect_umbrella_convex_edges(vertNegConvexEdges[v], umbSet, out var negExtraPlanes) >= 2) {
                         int preTri = combined.MaxTriangleID;
-                        if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, -1.0,
+                        bool c1Ok = c1VertEligible && !vertNegHasReflex[v]
+                            && try_emit_c1_convex_corner(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId,
+                                edgeInc, -1.0, vertNegConvexEdges[v], negExtraPlanes, dWork, MiterLimit, combinedKinds);
+                        if (c1Ok) {
+                            ConvexC1CornerCount++;
+                            polyCount++;
+                            if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                        } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds)) {
+                            if (c1VertEligible && !vertNegHasReflex[v])
+                                ConvexC1FallbackCount++;
                             polyCount++;
                             if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
                         } else if (thin_rim_corner_lost(vertNegConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
@@ -1758,6 +1802,8 @@ namespace gs
             public int endU, endV;       // (the two vertices of the edge)
             public (Vector3d n, double rhs)? bevel;
             public (Vector3d nA, Vector3d nB)? partnerNormals;
+            public Vector3d[] profileWorkOffsets;
+            public bool wasEndpointClipped;
         }
 
         static Vector3d canon_pos(Vector3d p)
@@ -2472,9 +2518,19 @@ namespace gs
         }
 
         static void record_vertex_convex_edge(List<ConvexEdgeInfo>[] perVert, int u, int v, int t0, int t1,
-            (Vector3d n, double rhs)? bevelPlane, (Vector3d nA, Vector3d nB)? partnerNormal)
+            (Vector3d n, double rhs)? bevelPlane, (Vector3d nA, Vector3d nB)? partnerNormal,
+            Vector3d[] profileWorkOffsets = null, bool wasEndpointClipped = false)
         {
-            var info = new ConvexEdgeInfo { triA = t0, triB = t1, endU = u, endV = v, bevel = bevelPlane, partnerNormals = partnerNormal };
+            var info = new ConvexEdgeInfo {
+                triA = t0,
+                triB = t1,
+                endU = u,
+                endV = v,
+                bevel = bevelPlane,
+                partnerNormals = partnerNormal,
+                profileWorkOffsets = profileWorkOffsets,
+                wasEndpointClipped = wasEndpointClipped
+            };
             if (perVert[u] == null) perVert[u] = new List<ConvexEdgeInfo>(4);
             if (perVert[v] == null) perVert[v] = new List<ConvexEdgeInfo>(4);
             perVert[u].Add(info);
@@ -2830,7 +2886,20 @@ namespace gs
             List<List<int>>[] vertUmbrellas, Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
             out (Vector3d n, double rhs)? bevelPlane, ref bool nonPositivePolyhedron)
         {
+            return emit_edge_wedge(dst, pa, pb, idA, idB, pc0, n1, n2, d, miterLimit, isNegSide,
+                refTriA, refTriB, vertUmbrellas, vertTriToUmb, faceNormals,
+                out bevelPlane, out _, out _, ref nonPositivePolyhedron);
+        }
+
+        internal static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
+            Vector3d n1, Vector3d n2, double d, double miterLimit, bool isNegSide, int refTriA, int refTriB,
+            List<List<int>>[] vertUmbrellas, Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
+            out (Vector3d n, double rhs)? bevelPlane, out Vector3d[] wedgeProfile, out bool wasEndpointClipped,
+            ref bool nonPositivePolyhedron)
+        {
             bevelPlane = null;
+            wedgeProfile = null;
+            wasEndpointClipped = false;
 
             // Cross-section polygon in cyclic order around (pb - pa): [0, d*n1, miter/bevel..., d*n2].
             var profile = new List<Vector3d>(5) { Vector3d.Zero, d * n1 };
@@ -2928,6 +2997,7 @@ namespace gs
             collect_violated_endpoint_planes(idB, refTriA, refTriB, pb, pa, profile, n1, n2, d, sideSign, vertUmbrellas, vertTriToUmb, faceNormals, ref clipPlanes);
 
             if (clipPlanes != null) {
+                wasEndpointClipped = true;
                 // Asymmetric convex corner (e.g. hip roof ridge): clip wedge polyhedron directly in work coordinates
                 // using origin-shifted plane evaluations so unclipped vertices stay bit-identical to adjacent face prisms
                 // while clipEps remains tiny relative to d even at MinRelativeDistance (1e-12).
@@ -2939,6 +3009,8 @@ namespace gs
                 }
                 return poly.EmitScaled(dst, Vector3d.Zero, 1.0, ref nonPositivePolyhedron, minVol6: 1e-12 * d * d * d);
             }
+
+            wedgeProfile = profile.ToArray();
 
             int firstTri = dst.MaxTriangleID;
             var va = new int[k];

@@ -1,0 +1,432 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using g3;
+using gs;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Internal-hook tests for C1 strictly-convex Voronoi-cone corners:
+    /// exact unrounded SymDiff bounds in units of ulp(M) * area, SafeRounding film comparison,
+    /// ConvexC1CornerCount coverage, non-C1 zero-C1 bit-identity, reuse reset, and PairKeys.Comparer audit.
+    /// </summary>
+    public class MeshMiteredOffsetTests_ConvexC1CornersInternals
+    {
+        readonly ITestOutputHelper output;
+        public MeshMiteredOffsetTests_ConvexC1CornersInternals(ITestOutputHelper output) { this.output = output; }
+
+        static DMesh3 MakeBox(double sx, double sy, double sz) =>
+            new TrivialBox3Generator {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(sx * 0.5, sy * 0.5, sz * 0.5))
+            }.Generate().MakeDMesh();
+
+        static DMesh3 MakeHollowBox(double outer = 2.0, double inner = 1.0)
+        {
+            DMesh3 m = new TrivialBox3Generator {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(outer, outer, outer))
+            }.Generate().MakeDMesh();
+            DMesh3 cav = new TrivialBox3Generator {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(inner, inner, inner))
+            }.Generate().MakeDMesh();
+            cav.ReverseOrientation();
+            var vmap = new Dictionary<int, int>();
+            foreach (int vid in cav.VertexIndices())
+                vmap[vid] = m.AppendVertex(cav.GetVertex(vid));
+            foreach (int tid in cav.TriangleIndices()) {
+                Index3i t = cav.GetTriangle(tid);
+                m.AppendTriangle(vmap[t.a], vmap[t.b], vmap[t.c]);
+            }
+            return m;
+        }
+
+        static DMesh3 MakeCubeSphere(int edgeVerts) =>
+            new Sphere3Generator_NormalizedCube {
+                Radius = 1.0,
+                EdgeVertices = edgeVerts
+            }.Generate().MakeDMesh();
+
+        static DMesh3 MakeOpenWaveSheet(int nx, int ny)
+        {
+            var m = new DMesh3();
+            var v = new int[nx + 1, ny + 1];
+            for (int i = 0; i <= nx; ++i) {
+                double x = -1.0 + 2.0 * i / nx;
+                for (int j = 0; j <= ny; ++j) {
+                    double y = -1.0 + 2.0 * j / ny;
+                    double z = 0.25 * PortableMath.Sin(Math.PI * x) * PortableMath.Cos(Math.PI * y);
+                    v[i, j] = m.AppendVertex(new Vector3d(x, y, z));
+                }
+            }
+            for (int i = 0; i < nx; ++i)
+                for (int j = 0; j < ny; ++j) {
+                    m.AppendTriangle(v[i, j], v[i + 1, j], v[i + 1, j + 1]);
+                    m.AppendTriangle(v[i, j], v[i + 1, j + 1], v[i, j + 1]);
+                }
+            return m;
+        }
+
+        static DMesh3 MakeLSheet()
+        {
+            var m = new DMesh3();
+            int a0 = m.AppendVertex(new Vector3d(0, 0, 0)), a1 = m.AppendVertex(new Vector3d(1, 0, 0));
+            int a2 = m.AppendVertex(new Vector3d(1, 1, 0)), a3 = m.AppendVertex(new Vector3d(0, 1, 0));
+            int b2 = m.AppendVertex(new Vector3d(0, 1, 1)), b3 = m.AppendVertex(new Vector3d(0, 0, 1));
+            m.AppendTriangle(a0, a1, a2); m.AppendTriangle(a0, a2, a3);
+            m.AppendTriangle(a0, a3, b2); m.AppendTriangle(a0, b2, b3);
+            return m;
+        }
+
+        static double Ulp(double x)
+        {
+            double a = Math.Abs(x);
+            if (a == 0.0) return double.Epsilon;
+            return BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(a) + 1) - a;
+        }
+
+        static double MaxCoord(DMesh3 m)
+        {
+            double maxC = 0.0;
+            foreach (int vid in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(vid);
+                maxC = Math.Max(maxC, Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z))));
+            }
+            return maxC;
+        }
+
+        static double OneSidedDiffVol(DMesh3 a, DMesh3 b, bool safeRounding, string label)
+        {
+            var diff = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), ExactMeshBoolean.Operations.Difference) {
+                SafeRounding = safeRounding,
+                AllowOpenMeshes = false
+            };
+            Assert.True(diff.Compute(), $"{label}: ExactMeshBoolean Difference failed: {diff.Status} {diff.Error}");
+            if (diff.Result == null || diff.Result.TriangleCount == 0)
+                return 0.0;
+            return Math.Abs(MeshMeasurements.VolumeArea(diff.Result, diff.Result.TriangleIndices(), diff.Result.GetVertex).x);
+        }
+
+        static (double v1, double v2) SymmetricDiffVolumes(DMesh3 c1, DMesh3 leg, bool safeRounding, string label)
+        {
+            double v1 = OneSidedDiffVol(c1, leg, safeRounding, label + " (C1\\Leg)");
+            double v2 = OneSidedDiffVol(leg, c1, safeRounding, label + " (Leg\\C1)");
+            return (v1, v2);
+        }
+
+        void MeasureC1Case(string name, DMesh3 input, MeshMiteredOffset.OffsetModes mode, double d, double ml,
+            bool isConvex, int expectedMinC1, int expectedExactC1 = -1)
+        {
+            const double ExactSymDiffKBound = 8.0; // measured max across all fast & nightly cases: 0.812
+            const double DefaultFilmRatioBound = 1e-9; // measured max defSym/area: 2.412e-11 (<< RoundingMaxDisplacement)
+
+            var legRaw = new MeshMiteredOffset {
+                Mesh = new DMesh3(input),
+                Mode = mode,
+                Distance = d,
+                MiterLimit = ml,
+                SafeRounding = false,
+                SimplifyFlatRegions = false,
+                ConvexC1CornersEnabled = false
+            };
+            var c1Raw = new MeshMiteredOffset {
+                Mesh = new DMesh3(input),
+                Mode = mode,
+                Distance = d,
+                MiterLimit = ml,
+                SafeRounding = false,
+                SimplifyFlatRegions = false,
+                ConvexC1CornersEnabled = true
+            };
+            Assert.True(legRaw.Compute() && legRaw.Status == MeshMiteredOffset.OffsetStatus.Success, $"{name} legRaw: {legRaw.Error}");
+            Assert.True(c1Raw.Compute() && c1Raw.Status == MeshMiteredOffset.OffsetStatus.Success, $"{name} c1Raw: {c1Raw.Error}");
+            Assert.False(c1Raw.UsedConvexInset, $"{name}: should test general arrangement");
+
+            double M = Math.Max(1.0, MaxCoord(legRaw.Result));
+            double ulpM = Ulp(M);
+            double area = MeshMeasurements.VolumeArea(legRaw.Result, legRaw.Result.TriangleIndices(), legRaw.Result.GetVertex).y;
+            var (exactV1, exactV2) = SymmetricDiffVolumes(c1Raw.Result, legRaw.Result, safeRounding: false, label: name + " unrounded");
+            double exactSym = exactV1 + exactV2;
+            double kVol = exactSym / (ulpM * area);
+            Assert.True(kVol <= ExactSymDiffKBound,
+                $"{name}: unrounded SymDiff {exactSym:E3} exceeded {ExactSymDiffKBound}*ulp*area (kVol={kVol:F3})");
+
+            var legDef = new MeshMiteredOffset {
+                Mesh = new DMesh3(input),
+                Mode = mode,
+                Distance = d,
+                MiterLimit = ml,
+                SafeRounding = true,
+                SimplifyFlatRegions = true,
+                ConvexC1CornersEnabled = false
+            };
+            var c1Def = new MeshMiteredOffset {
+                Mesh = new DMesh3(input),
+                Mode = mode,
+                Distance = d,
+                MiterLimit = ml,
+                SafeRounding = true,
+                SimplifyFlatRegions = true,
+                ConvexC1CornersEnabled = true
+            };
+            Assert.True(legDef.Compute() && legDef.Status == MeshMiteredOffset.OffsetStatus.Success, $"{name} legDef: {legDef.Error}");
+            Assert.True(c1Def.Compute() && c1Def.Status == MeshMiteredOffset.OffsetStatus.Success, $"{name} c1Def: {c1Def.Error}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(c1Def.Result, checkSelfIntersections: true));
+            Assert.True(c1Def.Result.IsClosed(), $"{name} not closed");
+
+            Assert.True(c1Def.ConvexC1CornerCount >= expectedMinC1,
+                $"{name}: expected >= {expectedMinC1} C1 corners, got {c1Def.ConvexC1CornerCount}");
+            if (expectedExactC1 >= 0)
+                Assert.Equal(expectedExactC1, c1Def.ConvexC1CornerCount);
+            Assert.Equal(0, c1Def.ConvexC1FallbackCount);
+
+            var cont = MiteredOffsetOracle.CheckSampledContainment(
+                input, c1Def.Result, mode, d, ml, isConvexInput: isConvex, volumeSamples: 800);
+            Assert.True(cont.Passed, $"{name}: oracle failed: {cont.FailureSummary}");
+
+            if (isConvex && (mode == MeshMiteredOffset.OffsetModes.Outward || mode == MeshMiteredOffset.OffsetModes.Inward) && ml >= 10.0) {
+                var cref = MiteredOffsetOracle.CheckConvexReference(input, c1Def.Result, mode, d);
+                Assert.True(cref.Passed, $"{name}: convexRef failed: {cref.FailureSummary}");
+            }
+
+            var (defV1, defV2) = SymmetricDiffVolumes(c1Def.Result, legDef.Result, safeRounding: true, label: name + " default");
+            double defSym = defV1 + defV2;
+            double defArea = MeshMeasurements.VolumeArea(legDef.Result, legDef.Result.TriangleIndices(), legDef.Result.GetVertex).y;
+            Assert.True(defSym <= DefaultFilmRatioBound * defArea,
+                $"{name}: default SafeRounding film {defSym / defArea:E3} exceeded {DefaultFilmRatioBound:E1}");
+
+            output.WriteLine($"{name}: c1={c1Def.ConvexC1CornerCount} fb={c1Def.ConvexC1FallbackCount} "
+                + $"pcs {legDef.BooleanPatches}->{c1Def.BooleanPatches} rawT={legRaw.Result.TriangleCount}->{c1Raw.Result.TriangleCount} | "
+                + $"unrounded kVol={kVol:F3} (ulp={ulpM:E2} area={area:F3}) | default sym/area={defSym / defArea:E3}");
+        }
+
+        [Fact]
+        public void FastCorpus_ExactUnroundedSymDiffAndCounts_MatchContract()
+        {
+            MeasureC1Case("Box_Out", MakeBox(1.2, 0.9, 1.5), MeshMiteredOffset.OffsetModes.Outward, 0.1, 4.0,
+                isConvex: true, expectedMinC1: 8, expectedExactC1: 8);
+
+            MeasureC1Case("Wedge_Out", QuadBooleanScenarioShapes.Shape("wedge"), MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5,
+                isConvex: true, expectedMinC1: 6, expectedExactC1: 8);
+
+            DMesh3 cyl16 = QuadBooleanScenarioShapes.Cylinder(Vector3d.Zero, new Vector3d(0, 0, 1.0), 0.4, 16, 2);
+            MeasureC1Case("Cyl16_Out", cyl16, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5,
+                isConvex: true, expectedMinC1: 32, expectedExactC1: 32);
+
+            MeasureC1Case("HollowBox_In", MakeHollowBox(2.0, 1.0), MeshMiteredOffset.OffsetModes.Inward, 0.25, 4.0,
+                isConvex: false, expectedMinC1: 8, expectedExactC1: 8);
+
+            DMesh3 star = MeshMiteredOffsetSmallDistanceTests.Star(5, 0.6, 3, 6);
+            MeasureC1Case("Star_Out", star, MeshMiteredOffset.OffsetModes.Outward, 0.01 * star.CachedBounds.DiagonalLength, 4.0,
+                isConvex: false, expectedMinC1: 10, expectedExactC1: 10);
+        }
+
+        // Tagged Nightly because two unrounded SymDiff booleans on ~22k triangles take ~18 s alone.
+        [Fact, Trait("Category", "Nightly")]
+        public void CubeSphere8_ExactUnroundedSymDiffAndCounts_MatchContract()
+        {
+            MeasureC1Case("CubeSphere8_Out", MakeCubeSphere(8), MeshMiteredOffset.OffsetModes.Outward, 0.10, 4.0,
+                isConvex: true, expectedMinC1: 140, expectedExactC1: 140);
+        }
+
+        // Tagged Slow because two unrounded SymDiff booleans on WaveSheet8x8_DS take ~8 s alone.
+        [Fact, Trait("Category", "Slow")]
+        public void WaveSheet8x8_DS_ExactUnroundedSymDiff_PassesOracleAndMatchesBound()
+        {
+            MeasureC1Case("WaveSheet8x8_DS", MakeOpenWaveSheet(8, 8), MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0,
+                isConvex: false, expectedMinC1: 2, expectedExactC1: 2);
+        }
+
+        // Tagged Nightly because unrounded SymDiff booleans on ~460k-piece meshes run >10 s total.
+        [Fact, Trait("Category", "Nightly")]
+        public void NightlyCorpus_CubeSphere16AndN2114_UnroundedSymDiffAndC1Counts()
+        {
+            MeasureC1Case("CubeSphere16_Out", MakeCubeSphere(16), MeshMiteredOffset.OffsetModes.Outward, 0.10, 4.0,
+                isConvex: true, expectedMinC1: 636, expectedExactC1: 636);
+
+            DMesh3 n101 = MiteredOffsetProvenance.BuildSeededSolid(1030101, out double d101);
+            MeasureC1Case("N2114_1030101_Out", n101, MeshMiteredOffset.OffsetModes.Outward, d101, 1.5,
+                isConvex: false, expectedMinC1: 567, expectedExactC1: 567);
+
+            DMesh3 n113 = MiteredOffsetProvenance.BuildSeededSolid(1030113, out double d113);
+            MeasureC1Case("N2114_1030113_Out", n113, MeshMiteredOffset.OffsetModes.Outward, d113, 1.5,
+                isConvex: false, expectedMinC1: 567, expectedExactC1: 567);
+        }
+
+        static DMesh3 MakeSaddleSheet(int nx, int ny)
+        {
+            var m = new DMesh3();
+            var v = new int[nx + 1, ny + 1];
+            for (int i = 0; i <= nx; ++i) {
+                double x = -1.0 + 2.0 * i / nx;
+                for (int j = 0; j <= ny; ++j) {
+                    double y = -1.0 + 2.0 * j / ny;
+                    double z = 0.25 * (x * x - y * y);
+                    v[i, j] = m.AppendVertex(new Vector3d(x, y, z));
+                }
+            }
+            for (int i = 0; i < nx; ++i)
+                for (int j = 0; j < ny; ++j) {
+                    m.AppendTriangle(v[i, j], v[i + 1, j], v[i + 1, j + 1]);
+                    m.AppendTriangle(v[i, j], v[i + 1, j + 1], v[i, j + 1]);
+                }
+            return m;
+        }
+
+        [Fact]
+        public void NonC1Paths_ZeroC1Corners_BitIdenticalToLegacy()
+        {
+            DMesh3 box = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
+            DMesh3 cyl16 = QuadBooleanScenarioShapes.Cylinder(Vector3d.Zero, new Vector3d(0, 0, 1.0), 0.4, 16, 2);
+            DMesh3 wedge = QuadBooleanScenarioShapes.Shape("wedge");
+            DMesh3 star = MeshMiteredOffsetSmallDistanceTests.Star(5, 0.6, 3, 6);
+            DMesh3 lSheet = MakeLSheet();
+            DMesh3 cs8 = MakeCubeSphere(8);
+            DMesh3 saddle = MakeSaddleSheet(4, 4);
+
+            var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml)[] {
+                ("Box_In", box, MeshMiteredOffset.OffsetModes.Inward, 0.1, 4.0),
+                ("Cyl16_In", cyl16, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5),
+                ("Wedge_In", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5),
+                ("Star_In", star, MeshMiteredOffset.OffsetModes.Inward, 0.05, 4.0),
+                ("LSheet_DS", lSheet, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 4.0),
+                ("CubeSphere8_DS", cs8, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0),
+                ("Saddle4x4_DS", saddle, MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0),
+            };
+
+            foreach (var c in cases) {
+                var off = new MeshMiteredOffset {
+                    Mesh = new DMesh3(c.mesh),
+                    Mode = c.mode,
+                    Distance = c.d,
+                    MiterLimit = c.ml,
+                    ConvexC1CornersEnabled = false
+                };
+                var on = new MeshMiteredOffset {
+                    Mesh = new DMesh3(c.mesh),
+                    Mode = c.mode,
+                    Distance = c.d,
+                    MiterLimit = c.ml,
+                    ConvexC1CornersEnabled = true
+                };
+                Assert.True(off.Compute() && off.Status == MeshMiteredOffset.OffsetStatus.Success, $"{c.name} off: {off.Error}");
+                Assert.True(on.Compute() && on.Status == MeshMiteredOffset.OffsetStatus.Success, $"{c.name} on: {on.Error}");
+                output.WriteLine($"{c.name}: c1={on.ConvexC1CornerCount} fb={on.ConvexC1FallbackCount} tris={on.Result.TriangleCount} diff={Invariance.Difference(off.Result, on.Result)}");
+                Assert.Equal(0, on.ConvexC1CornerCount);
+                Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+            }
+        }
+
+        [Fact]
+        public void Reuse_C1AndFallbackCountersResetCleanlyBetweenRuns()
+        {
+            var op = new MeshMiteredOffset {
+                Mesh = MakeBox(1.2, 0.9, 1.5),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.1,
+                MiterLimit = 4.0
+            };
+            Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.Equal(8, op.ConvexC1CornerCount);
+            Assert.Equal(0, op.ConvexC1FallbackCount);
+            DMesh3 boxFirst = new DMesh3(op.Result);
+
+            op.Mode = MeshMiteredOffset.OffsetModes.Inward;
+            Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.Equal(0, op.ConvexC1CornerCount);
+            Assert.Equal(0, op.ConvexC1FallbackCount);
+
+            op.Mode = MeshMiteredOffset.OffsetModes.Outward;
+            Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.Equal(8, op.ConvexC1CornerCount);
+            Assert.Equal("", Invariance.Difference(boxFirst, op.Result));
+        }
+
+        [Fact]
+        public void ConvexCornersFile_EveryLongKeyedSetHasAComparer()
+        {
+            string dir = AppContext.BaseDirectory;
+            string root = null;
+            while (!string.IsNullOrEmpty(dir)) {
+                if (File.Exists(Path.Combine(dir, "geometry3Sharp_netstandard.csproj"))) {
+                    root = dir;
+                    break;
+                }
+                dir = Path.GetDirectoryName(dir);
+            }
+            Assert.NotNull(root);
+            string path = Path.Combine(root, "mesh_ops", "MeshMiteredOffset.ConvexCorners.cs");
+            Assert.True(File.Exists(path));
+            string text = File.ReadAllText(path);
+
+            var missing = new List<string>();
+            int total = 0;
+            foreach (Match m in Regex.Matches(text, @"new\s+(?:HashSet|Dictionary)<long(?=[,>])")) {
+                int i = text.IndexOf('<', m.Index);
+                int depth = 0;
+                while (i < text.Length) {
+                    if (text[i] == '<') depth++;
+                    else if (text[i] == '>' && --depth == 0) { i++; break; }
+                    i++;
+                }
+                while (i < text.Length && char.IsWhiteSpace(text[i])) i++;
+                if (i >= text.Length) continue;
+                if (text[i] == '{') {
+                    total++;
+                    missing.Add(text.Substring(m.Index, i - m.Index + 1));
+                    continue;
+                }
+                if (text[i] != '(') continue;
+                int argStart = i + 1;
+                int pDepth = 1;
+                i = argStart;
+                while (i < text.Length && pDepth > 0) {
+                    if (text[i] == '(') pDepth++;
+                    else if (text[i] == ')') pDepth--;
+                    i++;
+                }
+                string args = text.Substring(argStart, i - argStart - 1);
+                total++;
+                if (!args.Contains("PairKeys.Comparer") && !args.Contains("EdgeKeyComparer.Instance"))
+                    missing.Add(text.Substring(m.Index, i - m.Index));
+            }
+            Assert.True(total >= 1, "expected at least 1 long-keyed collection in MeshMiteredOffset.ConvexCorners.cs, found " + total);
+            Assert.True(missing.Count == 0, "default-hashed long collections in MeshMiteredOffset.ConvexCorners.cs: " + string.Join("; ", missing));
+        }
+
+        [Fact]
+        public void HybridBoxSphere_DoubleSided_ActiveBisectorCaps_ZeroC1AndBitIdenticalToLegacy()
+        {
+            DMesh3 box = new TrivialBox3Generator {
+                Box = new Box3d(new Vector3d(0.95, 0.0, 0.0), new Vector3d(0.25, 0.25, 0.25))
+            }.Generate().MakeDMesh();
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 6 }.Generate().MakeDMesh();
+            var unionOp = new ExactMeshBoolean(sphere, box, ExactMeshBoolean.Operations.Union);
+            Assert.True(unionOp.Compute() && unionOp.Status == ExactMeshBoolean.BooleanStatus.Success, unionOp.Error);
+
+            var off = new MeshMiteredOffset {
+                Mesh = new DMesh3(unionOp.Result),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 0.02,
+                ConvexC1CornersEnabled = false
+            };
+            var on = new MeshMiteredOffset {
+                Mesh = new DMesh3(unionOp.Result),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 0.02,
+                ConvexC1CornersEnabled = true
+            };
+            Assert.True(off.Compute() && off.Status == MeshMiteredOffset.OffsetStatus.Success, off.Error);
+            Assert.True(on.Compute() && on.Status == MeshMiteredOffset.OffsetStatus.Success, on.Error);
+
+            Assert.True(on.BisectorCapVertexCount > 0, "expected active bisector caps on HybridBoxSphere");
+            Assert.Equal(0, on.ConvexC1CornerCount);
+            Assert.Equal(0, on.ConvexC1FallbackCount);
+            Assert.Equal("", Invariance.Difference(off.Result, on.Result));
+        }
+    }
+}
