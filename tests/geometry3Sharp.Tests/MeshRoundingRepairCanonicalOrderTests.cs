@@ -252,17 +252,24 @@ namespace geometry3Sharp.Tests
                 a = DegenerateFamilies.Make(DegenerateFamilies.Family.Cluster, 12, 1, 8);
                 b = new DMesh3();
             }
-            var plain = new ExactMeshBoolean(a, b, op);
-            Assert.True(plain.Compute(), plain.Error);
-            MeshRoundingRepair.OrderHubDegreeOnThisThread = 2;
-            MeshRoundingRepair.CheckOnThisThread = true;
-            ExactMeshBoolean ordered;
+            // (disable #2478 early doomed-component exit so "blob difference" exercises repair_passes and canonical hub order)
+            bool prevNoEarly = MeshRoundingRepair.NoEarlyDoomedExitOnThisThread;
+            MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = true;
+            ExactMeshBoolean plain, ordered;
             try {
-                ordered = new ExactMeshBoolean(a, b, op);
-                Assert.True(ordered.Compute(), ordered.Error);
+                plain = new ExactMeshBoolean(a, b, op);
+                Assert.True(plain.Compute(), plain.Error);
+                MeshRoundingRepair.OrderHubDegreeOnThisThread = 2;
+                MeshRoundingRepair.CheckOnThisThread = true;
+                try {
+                    ordered = new ExactMeshBoolean(a, b, op);
+                    Assert.True(ordered.Compute(), ordered.Error);
+                } finally {
+                    MeshRoundingRepair.OrderHubDegreeOnThisThread = 0;
+                    MeshRoundingRepair.CheckOnThisThread = false;
+                }
             } finally {
-                MeshRoundingRepair.OrderHubDegreeOnThisThread = 0;
-                MeshRoundingRepair.CheckOnThisThread = false;
+                MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = prevNoEarly;
             }
             Assert.True(ordered.Rounding.CanonicalOrderQueries > 0);
             Assert.True(ordered.Rounding.PartnerOldSides > 0);
@@ -282,6 +289,9 @@ namespace geometry3Sharp.Tests
             var ordered = new List<Index3i>();
             var all = new List<Index3i>();
             ExactMeshBoolean op;
+            // (disable #2478 early doomed-component exit so the 2-ulp blob difference exercises repair_passes and hub degree growth)
+            bool prevNoEarly = MeshRoundingRepair.NoEarlyDoomedExitOnThisThread;
+            MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = true;
             MeshRoundingRepair.OrderHubDegreeOnThisThread = 7;
             MeshRoundingRepair.OrderedQueriesOnThisThread = ordered;
             try {
@@ -290,6 +300,7 @@ namespace geometry3Sharp.Tests
             } finally {
                 MeshRoundingRepair.OrderHubDegreeOnThisThread = 0;
                 MeshRoundingRepair.OrderedQueriesOnThisThread = null;
+                MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = prevNoEarly;
             }
             MeshRoundingRepair r = op.Rounding;
             Assert.True(ordered.Count > 0);

@@ -965,6 +965,7 @@ namespace g3
         bool apply()
         {
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
+            EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;
@@ -1153,47 +1154,54 @@ namespace g3
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
                 measure_due();
-            repair_passes(ref pairs, ref bad);
-            // contacts the rounding made: separated where a tiny move of one of their vertices adds no defect (and the
-            // passes again where the moves changed the mesh)
-            if (InitialFalseContacts > 0 && EvaluationLimitReached == false && separate_false_contacts() > 0) {
-                bad = degenerate_triangles();
-                pairs = intersecting_pairs();
+            // (#2478, lever 1 variant 1A): if every component is already a closed sub-resolution shell that remove_tiny_components
+            // is guaranteed to remove with Resolvable == false regardless of any edits, go straight to the removal without burning
+            // repair_passes / position_search effort on doomed components (skip when MaxPasses == 0: no passes run anyway)
+            if (NoEarlyDoomedExitOnThisThread == false && SearchWithoutPasses == false && MaxPasses > 0 && all_components_doomed(bad, pairs)) {
+                EarlyRemovedAllDoomed = true;
+            } else {
                 repair_passes(ref pairs, ref bad);
-            }
-            // vertices that the rounding put onto the position of another (they touch: SharedPositionsTouch takes them as
-            // shared, MeshRobustRepair.NotCleanReason as intersecting): a vertex of valence 3 there is removed, if the
-            // result improves. Only where the coordinates are coarse (the ulp term of the bound is active): elsewhere
-            // such contacts are where solids touch (ExactMeshBoolean)
-            if (anyCoarse && atPosition != null && EvaluationLimitReached == false && remove_contact_vertices() > 0) {
-                // (and the passes again where the removals changed the mesh)
-                bad = degenerate_triangles();
-                pairs = intersecting_pairs();
-                repair_passes(ref pairs, ref bad);
-            }
-            // what the passes leave: for each defect, a corner moved to one of a fixed set of positions within the drift
-            // that is left at it (position_search), and the passes again where the moves changed the mesh; until a
-            // search accepts nothing. It ends: every accepted move lowers the number of defects (improves), and no edit
-            // of the passes raises it
-            // (not with MaxPasses 0, which repairs nothing)
-            for (int round = 0; round < MaxSearchRounds && MaxPasses > 0 && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
-                bad = degenerate_triangles();
-                pairs = intersecting_pairs();
-                repair_passes(ref pairs, ref bad);
-            }
-            // RuleLocksFollow: what is left, once more with the rule locks following the contractions (only here, so that a
-            // result that is clean without it is the same as without it)
-            if (RuleLocksFollow && RuleLockedEdges != null && MaxPasses > 0 && (bad.Count > 0 || pairs.Count > 0) && stopped == false) {
-                FollowStageRan = followRuleLocks = true;
-                if (StageMaxEvaluationsPerDefect > MaxEvaluationsPerDefect)
-                    maxEvaluations = 10000 + (long)StageMaxEvaluationsPerDefect * initialDefects;
-                repair_passes(ref pairs, ref bad);
-                for (int round = 0; round < MaxSearchRounds && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
+                // contacts the rounding made: separated where a tiny move of one of their vertices adds no defect (and the
+                // passes again where the moves changed the mesh)
+                if (InitialFalseContacts > 0 && EvaluationLimitReached == false && separate_false_contacts() > 0) {
                     bad = degenerate_triangles();
                     pairs = intersecting_pairs();
                     repair_passes(ref pairs, ref bad);
                 }
-                followRuleLocks = false;
+                // vertices that the rounding put onto the position of another (they touch: SharedPositionsTouch takes them as
+                // shared, MeshRobustRepair.NotCleanReason as intersecting): a vertex of valence 3 there is removed, if the
+                // result improves. Only where the coordinates are coarse (the ulp term of the bound is active): elsewhere
+                // such contacts are where solids touch (ExactMeshBoolean)
+                if (anyCoarse && atPosition != null && EvaluationLimitReached == false && remove_contact_vertices() > 0) {
+                    // (and the passes again where the removals changed the mesh)
+                    bad = degenerate_triangles();
+                    pairs = intersecting_pairs();
+                    repair_passes(ref pairs, ref bad);
+                }
+                // what the passes leave: for each defect, a corner moved to one of a fixed set of positions within the drift
+                // that is left at it (position_search), and the passes again where the moves changed the mesh; until a
+                // search accepts nothing. It ends: every accepted move lowers the number of defects (improves), and no edit
+                // of the passes raises it
+                // (not with MaxPasses 0, which repairs nothing)
+                for (int round = 0; round < MaxSearchRounds && MaxPasses > 0 && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
+                    bad = degenerate_triangles();
+                    pairs = intersecting_pairs();
+                    repair_passes(ref pairs, ref bad);
+                }
+                // RuleLocksFollow: what is left, once more with the rule locks following the contractions (only here, so that a
+                // result that is clean without it is the same as without it)
+                if (RuleLocksFollow && RuleLockedEdges != null && MaxPasses > 0 && (bad.Count > 0 || pairs.Count > 0) && stopped == false) {
+                    FollowStageRan = followRuleLocks = true;
+                    if (StageMaxEvaluationsPerDefect > MaxEvaluationsPerDefect)
+                        maxEvaluations = 10000 + (long)StageMaxEvaluationsPerDefect * initialDefects;
+                    repair_passes(ref pairs, ref bad);
+                    for (int round = 0; round < MaxSearchRounds && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
+                        bad = degenerate_triangles();
+                        pairs = intersecting_pairs();
+                        repair_passes(ref pairs, ref bad);
+                    }
+                    followRuleLocks = false;
+                }
             }
             if (check)
                 check_all_bounds();
@@ -6529,6 +6537,130 @@ namespace g3
                 }
             }
             return found >= 0 ? befores[found] : null;
+        }
+
+        /// <summary> true when apply() skipped repair_passes because every component was already unconditionally doomed (#2478, lever 1 variant 1A) </summary>
+        internal bool EarlyRemovedAllDoomed;
+        // for tests: disable the all-doomed early exit on this thread (the reference path before #2478)
+        [ThreadStatic] internal static bool NoEarlyDoomedExitOnThisThread;
+
+        // (#2478, lever 1 variant 1A): true when every component of the unedited mesh is a closed sub-resolution shell
+        // that remove_tiny_components() removes with Resolvable == false (decided on the exact result before repair edits,
+        // so sub-resolution slivers are not inflated by fix_degenerate / position_search when every component is doomed):
+        // - has an initial degenerate triangle, is tiny/thin/zero-volume, passes the ScaleDisparity guard, and is
+        //   BelowResolution (< 4 ulps, measured before the edits), OR
+        // - has no initial degenerate triangle, is ZeroVolume (< 1 ulp), and cannot be touched by any edit (no initial
+        //   intersecting pair, no vertex at a shared position in atPosition, and no vertex shared with another component;
+        //   otherwise an edit could mark it touched and change its RemovalReason from ZeroVolume to BelowResolution).
+        // Requires RemoveTinyComponents, !FixedHard, !KeepWhenEmptied, and bad.Count > 0 (guaranteeing remove_tiny_components
+        // runs on master). Pure read-only check: returns false on the first non-doomed component without touching ClearlyKept*
+        // counters or triggering lazy measurement (measure_now / MeasuredBefore / checkBefores stay untouched).
+        [MethodImpl(JitHints.Optimize)]
+        bool all_components_doomed(List<int> bad, List<Index2i> pairs)
+        {
+            if (RemoveTinyComponents == false || FixedHard || KeepWhenEmptied || bad.Count == 0)
+                return false;
+            component_labels(Mesh, out int[] compStart, out int[] compTris);
+            int numComps = compStart.Length - 1;
+            if (numComps <= 0)
+                return false;
+            for (int c = 0; c < numComps; ++c) {
+                int first = compStart[c], compCount = compStart[c + 1] - first;
+                if (compCount >= ClearlyKeptFrom && clearly_kept(compTris, first, compCount))
+                    return false;
+            }
+            int[] vtxComp = null;
+            if (numComps > 1) {
+                vtxComp = new int[Mesh.MaxVertexID];
+                for (int c = 0; c < numComps; ++c) {
+                    int tag = c + 1;
+                    for (int i = compStart[c]; i < compStart[c + 1]; ++i) {
+                        Index3i tv = Mesh.GetTriangle(compTris[i]);
+                        for (int k = 0; k < 3; ++k) {
+                            int v = tv[k];
+                            int prev = vtxComp[v];
+                            if (prev == 0) vtxComp[v] = tag;
+                            else if (prev != tag) vtxComp[v] = -1;
+                        }
+                    }
+                }
+            }
+            var isBad = new bool[Mesh.MaxTriangleID];
+            foreach (int t in bad)
+                isBad[t] = true;
+            bool[] inPair = null;
+            if (pairs.Count > 0) {
+                inPair = new bool[Mesh.MaxTriangleID];
+                foreach (Index2i pr in pairs) {
+                    if (pr.a >= 0 && pr.a < inPair.Length) inPair[pr.a] = true;
+                    if (pr.b >= 0 && pr.b < inPair.Length) inPair[pr.b] = true;
+                }
+            }
+            bool[] inSharedPos = null;
+            if (atPosition != null) {
+                foreach (List<int> list in atPosition.Values) {
+                    if (list.Count > 1) {
+                        if (inSharedPos == null)
+                            inSharedPos = new bool[Mesh.MaxVertexID];
+                        foreach (int v in list)
+                            inSharedPos[v] = true;
+                    }
+                }
+            }
+            var state = new byte[Mesh.MaxTriangleID];
+            var stack = new List<int>();
+            var walk = new List<int>();
+            for (int c = 0; c < numComps; ++c) {
+                walk_component(Mesh, compTris[compStart[c]], state, stack, walk);
+                bool closed = true, hasBad = false, mayEdit = false, hasUniqueVtx = vtxComp == null;
+                double sum = 0, volume = 0, largest = 0, tripleNorms = 0;
+                Vector3d o = pos(Mesh.GetTriangle(walk[0]).a);
+                foreach (int t in walk) {
+                    Index3i tv = Mesh.GetTriangle(t), te = Mesh.GetTriEdges(t);
+                    closed &= Mesh.IsBoundaryEdge(te.a) == false && Mesh.IsBoundaryEdge(te.b) == false && Mesh.IsBoundaryEdge(te.c) == false;
+                    if (closed == false)
+                        return false;
+                    hasBad |= isBad[t];
+                    if (vtxComp != null) {
+                        if (vtxComp[tv.a] > 0 || vtxComp[tv.b] > 0 || vtxComp[tv.c] > 0) hasUniqueVtx = true;
+                        if (hasBad == false && (vtxComp[tv.a] < 0 || vtxComp[tv.b] < 0 || vtxComp[tv.c] < 0)) mayEdit = true;
+                    }
+                    if (hasBad == false) {
+                        if (inPair != null && inPair[t]) mayEdit = true;
+                        if (inSharedPos != null && (inSharedPos[tv.a] || inSharedPos[tv.b] || inSharedPos[tv.c])) mayEdit = true;
+                    }
+                    sum += area(t);
+                    Vector3d pa = pos(tv.a), pb = pos(tv.b), pc = pos(tv.c);
+                    volume += (pa - o).Dot((pb - o).Cross(pc - o)) / 6;
+                    tripleNorms += (pa - o).Length * (pb - o).Length * (pc - o).Length;
+                    largest = Math.Max(largest, Math.Max(pa.MaxAbs, Math.Max(pb.MaxAbs, pc.MaxAbs)));
+                }
+                int v0 = Mesh.GetTriangle(walk[0]).a;
+                bool tiny = sum < 1e4 * sizeArea_of(v0), thin = 2 * Math.Abs(volume) < maxLength_of(v0) * sum;
+                // (when hasBad && (tiny || thin), zeroVolume is not needed here; avoids a redundant exact volume check)
+                bool zeroVolume = (hasBad && (tiny || thin)) ? false : numerically_zero_volume(Mesh, walk, volume, sum, largest, tripleNorms);
+                if (tiny == false && thin == false && zeroVolume == false)
+                    return false;
+                if (hasBad == false) {
+                    if (zeroVolume == false || mayEdit)
+                        return false;
+                    continue;
+                }
+                if (tiny == false && Math.Abs(volume) >= 1e-3 * sum * Math.Sqrt(sum))
+                    return false;
+                // Defensive guard mirroring before_of(): if every vertex of a closed component were shared with another
+                // component (bowtie), measure_components_before marks all of them -2 so before_of returns null (NotMeasured).
+                if (hasUniqueVtx == false)
+                    return false;
+                if (!(sum < MeasureWindow * 1e4 * sizeArea_of(v0) || 2 * Math.Abs(volume) < MeasureWindow * maxLength_of(v0) * sum))
+                    return false;
+                // Reachable (sum == 0 on all-zero-area components, or subnormal scale); conservatively falls back to
+                // the normal repair passes (numerically_zero_volume -> volume_below also returns false when resT < MinNormal).
+                double resT = ResolutionUlps * ulp(largest) * sum;
+                if (!(resT >= ExactPredicates.MinNormal) || numerically_zero_volume(Mesh, walk, volume, sum, largest, tripleNorms, ResolutionUlps) == false)
+                    return false;
+            }
+            return true;
         }
 
         // Closed components that the repair edited (or that keep a degenerate triangle) and that are tiny or thin by the bound
