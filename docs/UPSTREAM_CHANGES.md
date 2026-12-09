@@ -166,6 +166,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `GridImplicits3d.Bounds()`, `ImplicitIntersection3d.Bounds()`, `Gradient`, `MeshScalarSamplingGrid` | `Bounds()` 1 cell too large / union instead of intersection; `Gradient` per cell; outside narrow band returned `0` | Exact grid extent / box intersection; `Gradient` per unit length (`/ cellSize`); outside narrow band returns last known value |
 | `MeshIsoCurves.Compute` & `SplitAtIsoCrossings` | NaN/Inf values emitted NaN vertices or spurious curves; `1e308`/`1e-200` overflowed; vertex crossings created zero-length splits | Skips NaN/opposite-Inf triangles (`Status = NonFiniteInput`); rescales overflowing brackets; skips vertex crossings |
 | `ScaleGridIndexer2/3`, `ShiftGridIndexer2/3`, `FrameGridIndexer3`, `GridIndexing` | Truncated negative coordinates; runtime-dependent overflow casts; float UTM error in `FrameGridIndexer3` | Floor semantics, saturating `int` casts (NaN → `0`), double-precision origin subtraction in `FrameGridIndexer3` |
+| `WindingContouring.ContourRefined` (`PhaseMilliseconds`, fork-added class, #2489) | Accumulated `PhaseMilliseconds` across repeated `ContourRefined` calls on a reused instance (and kept prior `TransitionErrors`/`NonManifoldTriangles` on a cancelled rerun) | Clears `PhaseMilliseconds` (and resets `TransitionErrors`/`NonManifoldTriangles`) at entry to `ContourRefined`, so reused instances get per-call phase timings; single-call runs and default outputs are bit-identical |
 
 ---
 

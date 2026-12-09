@@ -155,8 +155,16 @@ namespace geometry3Sharp.Tests
                 b = new DMesh3(a);
                 MeshTransforms.Rotate(b, Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, 1e-9));
             }
-            Run master = Boolean(a, b, Ops.Difference, lists: false);
-            Run checkedRun = Boolean(a, b, Ops.Difference, lists: true, check: true);
+            // (disable #2478 early doomed-component exit so the 2-ulp blob difference exercises repair_passes and CachedAccepts)
+            bool prevNoEarly = MeshRoundingRepair.NoEarlyDoomedExitOnThisThread;
+            MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = true;
+            Run master, checkedRun;
+            try {
+                master = Boolean(a, b, Ops.Difference, lists: false);
+                checkedRun = Boolean(a, b, Ops.Difference, lists: true, check: true);
+            } finally {
+                MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = prevNoEarly;
+            }
             AssertSame(master, checkedRun);
             // (the difference of a solid and its 2-ulp copy: slivers, all removed by the rounding)
             Assert.Equal(0, checkedRun.Triangles);
