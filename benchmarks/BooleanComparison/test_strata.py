@@ -92,6 +92,16 @@ class AxisTests(unittest.TestCase):
         self.assertEqual(self.axis("coordinates", models={}), "unknown")
         self.assertEqual(self.axis("coordinates", models={}, center_over_diag=1001.0), "far-from-origin")
 
+    def test_a_row_without_a_new_feature_takes_it_from_the_table(self):
+        old = {k: v for k, v in BASE.items() if k != "candidates_per_tri_p99"}
+        r = row(features=None)
+        r["input"]["features"] = old
+        self.assertEqual(S.strata(r, None, MODELS)["density"], "unknown")
+        table = {("thingi-pairs", "p0000_1+2"): {"candidates_per_tri_p99": 150, "candidates_per_tri_mean": 1.0}}
+        s = S.strata(r, table, MODELS)
+        self.assertEqual(s["density"], "face-amplified")               # the p99 of the table
+        self.assertEqual(S.features_of(r, table)["candidates_per_tri_mean"], 3.0)     # the row's own value wins
+
     def test_model_ids_from_the_input_or_the_file_name(self):
         self.assertEqual(S.model_ids({"file": "p0000_12+34", "input": {}}), ("12", "34"))
         self.assertEqual(S.model_ids({"file": "g0001_x_y_z+u_v", "input": {"a": "x_y_z", "b": "u_v"}}), ("x_y_z", "u_v"))
