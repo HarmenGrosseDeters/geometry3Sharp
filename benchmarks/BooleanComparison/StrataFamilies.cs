@@ -206,7 +206,7 @@ static class StrataFamilies
             var hs = smallest ? new[] { 3 } : new[] { 3, 12, 48 };
             foreach (int h in hs) { yield return DirtyOpen(h, false); yield return DirtyOpen(h, true); }
             yield return DirtySelf(false);
-            if (!smallest) yield return DirtySelf(true);
+            yield return DirtySelf(true);   // (in the smallest set too: the check must see the tilt of the near contact)
         }
     }
 

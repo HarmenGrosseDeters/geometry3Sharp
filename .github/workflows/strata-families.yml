@@ -43,7 +43,10 @@ jobs:
         run: |
           [[ "$LABEL" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "label: letters, digits, . _ - only"; exit 1; }
           [[ "$TIMEOUT" =~ ^[1-9][0-9]*$ ]] || { echo "timeout_s: a positive whole number"; exit 1; }
+          METHODS="${METHODS//[[:space:]]/}"
+          [[ "$METHODS" =~ ^[a-z_]+(,[a-z_]+)*$ ]] || { echo "methods: a comma-separated list of names, not empty"; exit 1; }
           for m in ${METHODS//,/ }; do case "$m" in (ours|ours_closed|manifold|cgal_epeck) ;; (*) echo "unknown method $m"; exit 1;; esac; done
+          echo "METHODS=$METHODS" >> "$GITHUB_ENV"   # (the later steps read the list without spaces from here)
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.library_ref }}
@@ -58,7 +61,6 @@ jobs:
           dotnet-version: 10.0.x
       - name: Build cgal_bool (CGAL from apt, used as a black box), install manifold3d
         env:
-          METHODS: ${{ inputs.methods }}
         run: |
           if [[ ",$METHODS," == *",cgal_epeck,"* ]]; then
             sudo apt-get update -q
@@ -87,13 +89,11 @@ jobs:
           CGAL_BOOL: ${{ github.workspace }}/cgal_bool
           BOOLCMP_TOOL: ${{ github.workspace }}/frozen/BooleanComparison.dll
           TIMEOUT: ${{ inputs.timeout_s }}
-          METHODS: ${{ inputs.methods }}
         run: |
           python3 scripts/benchmarks/BooleanComparison/compare.py "$RUNNER_TEMP/families/cases.jsonl" results.jsonl --methods "$METHODS" --timeout "$TIMEOUT" -j 1 --resume
       - name: Report
         if: always()
         env:
-          METHODS: ${{ inputs.methods }}
         run: |
           [ -f results.jsonl ] || { echo "no results (an earlier step failed)"; exit 0; }
           S=scripts/benchmarks/BooleanComparison/data

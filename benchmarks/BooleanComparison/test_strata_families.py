@@ -41,7 +41,7 @@ class FamilyTests(unittest.TestCase):
         shutil.rmtree(cls.root, ignore_errors=True)
 
     def test_the_smallest_points_land_in_their_target_strata(self):
-        self.assertEqual(sorted(self.cases), ["cluster_k8_s2e-6", "dirty_open_h3_crossed", "dirty_open_h3_far", "dirty_self_exact", "hub_v512_box"])
+        self.assertEqual(sorted(self.cases), ["cluster_k8_s2e-6", "dirty_open_h3_crossed", "dirty_open_h3_far", "dirty_self_exact", "dirty_self_near", "hub_v512_box"])
         out = io.StringIO()
         self.assertEqual(F.check(self.root, out), 0, out.getvalue())
         self.assertEqual({c["class"] for c in self.cases.values()}, {"strata-proc-cluster", "strata-proc-hub", "strata-proc-dirty"})
