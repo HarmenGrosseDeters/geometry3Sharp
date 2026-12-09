@@ -111,27 +111,17 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
 - **G4** (MeshMiteredOffset): #2424 merging; waits for the GX brainstorm on #2497 (mixed and saddle corners).
 - **G5** (repair time): builds the `UseLocalizedReplay` default PR (owner decision 2026-12-09), then S3.
 - **G6** (solidify): #2481 and #2494 merged; prototype #2489.
-- **G7**: paused until next week's #2230 step 2 (OBB vs PCA, with the OBB licence check). #2499 (tet fast path at UTM) is open
-  and unassigned.
+- **G7**: paused until next week's #2230 step 2 (OBB vs PCA, with the OBB licence check). #2499 is closed (no band bloat).
 - **G8** (boolean tails):
   1. #2500 fix round.
   2. Then #2409 levers 1 and 2 as two PRs (coordinator go, output-identical):
      - the BoundaryBound BVH in `gradient_bound`, with a conservativeness argument and test;
      - safe cross-block surface carry for blockSize > 4.
   3. Measure 1087141 and 55928 in each.
-- **B2** (cloud, session_01AaGT5AT39wcpndx8kC3GFi): asked for a handover of #2478 lever 2:
-  - push the branch without a PR;
-  - write a "Handover (lever 2)" section in the #2478 body;
-  - confirm that nothing is left unpushed.
-
-  Then archive it. A fresh **Sonnet** session finishes lever 2 from the branch after #2500 merges:
-  - the UPSTREAM_CHANGES entry;
-  - hand mutants;
-  - the full suite;
-  - corpus inputs for thingi-pairs and abc-pairs, dispatched by the coordinator;
-  - the changed assertions and moved budget pins, listed in the PR body.
-
-  Its exact review runs on Opus.
+- **B2:** archived 2026-12-09 evening, after its handover. Lever 2 for #2478 is on branch `claude/2478-lever2`, head ffa8d3e718aefd76139522786684e07613d91f32, pushed with no PR. The "Handover (lever 2)" section in the #2478 body has the design deltas, results, moved pins, changed assertions (none loosened) and mutants (15 killed, 8 survived, each argued equivalent or effort-only).
+  - Next: after #2500 merges, start a fresh **Sonnet** session from the branch. It merges master, runs the full suite, builds and packs, adds the UPSTREAM_CHANGES entry, opens the PR and sends the corpus inputs for thingi-pairs and abc-pairs; the coordinator dispatches them.
+  - The exact review runs on Opus.
+  - Note: at archive time the session reported `unpushed_work: true`, probably for its other checked-out branch `claude/boolean-speed-simplify`. The lever 2 branch is verified on origin. Unarchive B2 only if something turns out to be missing.
 - **N1, GX:** on demand. QX is archived (#2404 open for later).
 
 ## Owner decisions of 2026-12-09 (also in issues and PRs)
@@ -158,3 +148,11 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
 - Check section 0 of the week plan before every assignment. Count the active building lanes (budget 3-4).
 - Lane briefs for library PRs require hand mutants by the lane and identity against values pinned from master.
 - The coordinator deviated from the plan with stratified phase 2. Phases 2-3 were deferred to next week; phase 3 is not started.
+
+## Cross-model brainstorms
+
+- **Done 2026-12-09:** #2497 mixed and saddle corners (GX, Opus). The result is in the #2497 comments, and the G4 spike follows.
+- **Running or next:**
+  - #2409 / 55928: the GX brief has been given to the owner. Compare its result with G8's ranking on #2409, then set the order of work.
+  - Next week: #2230 step 2 (OBB vs PCA) before its decision, and patch-wise snap rounding before its spike.
+  - Later: Inward offset (#1806, #2040), after the vertex-pool decision.
