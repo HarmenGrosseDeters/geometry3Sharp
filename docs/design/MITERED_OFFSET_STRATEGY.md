@@ -580,6 +580,8 @@ No `R2-B'` PR may re-pin a hash or merge without passing **every** check below:
 
 ### 8.7 Restaged Work Plan (Post `#2497` Cross-Model Check)
 
+> Note (2026-12-09): Following the GX brainstorm measurement spike (§8.8.1–§8.8.4) and exact Aurenhammer–Walzl rational audit (§8.8.5–§8.8.7), the owner finalized **Saddle Contract A** and restaged the immediate next PR to **C1 strictly convex (`Tier1`) only**; see **§8.8.9** below for the binding 2026-12-09 scope, output contract, and PR sequence.
+
 Because Table 8.1b shows Tier 1 alone reaches at most `5.8%` of pieces on `WaveSheet24x24_DS` and `38.9–40.5%` on `CubeSphere16_Out` / `N2114_1030101_Out`, implementation is **restaged** so no pool infrastructure is built before the mixed/saddle design is settled:
 
 1. **Stage 0 (Done in `#2497` — zero library code):**
@@ -776,3 +778,29 @@ dotnet run --project benchmarks/MeshMiteredOffsetProvenance -c Release --no-buil
 3. **Saddle corners (`WaveSheet24`):**
    - Omitting `[NoPosPv]` (`534/694`) loses virtually zero volume (`6.43e-11`, `-46%` pieces, `1.85×`) **except** for 20 `0*d` antiparallel-ridge pinholes (which must be sealed by shared wedge end-caps or an antiparallel fallback). The `160` `PosSide` saddles genuinely cover $P_v \cap B(v, d)$ (`1.14e-5` sub-$d$ loss if omitted) and have a unique valid offset $\Sigma^- = \Sigma^+$.
    - `#2424` only solves `26.2%` of `WaveSheet24` saddles (`Prod>8 = 302`), and on 3-ridge/3-valley saddles $\Sigma^-$ trims `3.5e-14..8.1e-12 q^3` off prism corners while $\Sigma^+$ / `#2424` retain all prisms.
+
+---
+
+#### 8.8.9 Owner Decisions & Saddle Contract A (2026-12-09)
+
+Following the GX brainstorm measurements (§8.8.1–§8.8.4) and exact Aurenhammer–Walzl rational audit (§8.8.5–§8.8.7), the owner locked the following contract and staged delivery order:
+
+1. **Saddle Contract A:** *"The smallest valid miter fill that contains all prisms and wedges."* In the Aurenhammer & Walzl (2016, *DCG* 56(3), Def. 3.1 / Thm. 3.3) lattice $[\Sigma^-, \Sigma^+]$:
+   - Contract A equals the minimal valid miter offset $\Sigma^-$ wherever $\Sigma^-$ contains every incident prism and clipped edge wedge (all 2-convex/4-reflex `Pv={0}` and `OppSideOnly` saddles where $\Sigma^- = \text{DNF} = \text{C1}$, and all 4-convex/2-reflex `PosSide` saddles where $\Sigma^- = \Sigma^+ = \text{CNF}$; `7/10` measured `WaveSheet24` saddles).
+   - At alternating 3-ridge/3-valley saddles (`v=156 +1`, `v=168 +1`, `v=156 -1`), where $\Sigma^-$ trims `3.48e-14..8.10e-12 q^3` from prism corners and `2.03e-17..1.58e-15 q^3` from clipped wedges, Contract A selects the smallest valid fill in $[\Sigma^-, \Sigma^+]$ that still contains all prisms and wedges.
+   - Closed `DoubleSided` interior vertices via `#2424` (`MeshMiteredOffset.BisectorCaps.cs`) **already satisfy Contract A on all measured saddles** (exact $\Sigma^- = \text{C1}$ on `v=144 -1`, `v=2 -1`, `v=4 -1`; within `1.5e-45..2.2e-49 q^3` on `v=84 +1`, `v=528 +1`; exact $\Sigma^- = \Sigma^+$ on `v=2 +1`; retaining 100% of prisms and wedges at alternating 3/3 saddles), and nothing in `#2424` (including its `weldTolSq = 1e-12` normalized weld) is changed.
+
+2. **Where today's output deviates from Contract A:**
+   - **Open-mesh saddles (e.g., `DoubleSided` open sheets such as `WaveSheet24`) and non-`#2424` vertices** still run `emit_vertex_corner_clipped` ($\bigcap_p H_p$ with `0.02` overlap slabs):
+     - On positive-Voronoi-ray saddles (`PosSide`: `v=2 +1`, `v=22 -1`), $\bigcap_p H_p$ omits the reflex-crease miter pockets above $d$ belonging to $\Sigma^- = \Sigma^+$ (`1.39e-8 q^3` on `v=2 +1`, `1.17e-12 q^3` on `v=22 -1`).
+     - Similarly, on mixed convex/reflex vertices (`MixedConvexLike` on `CubeSphere16_Out`, `N2114`), $\bigcap_p H_p$ omits `3.44e-7..1.11e-6` work units of reflex-crease pockets above $d$ (`Old ⊊ Σ⁻` on `0/90` sampled vertices), while still containing 100% of the Euclidean $d$-band (`oracle = PASS`, `minVtxD/d = 1.0000`).
+     - On `Pv={0}` and `OppSideOnly` saddles, `emit_vertex_corner_clipped` emits a `0.02`-overlap slab corner (differing from Contract A only by `~1e-10` rounding film on `WaveSheet`, while sealing antiparallel ridge pairs against `1-ULP` `0*d` pinholes).
+
+3. **Updated Restaged Delivery Order (Owner 2026-12-09):**
+   - **Step 1 — Standalone C1 Strictly Convex PR (next):**
+     - Enable Voronoi-cone **C1** corners **only at strictly convex (`Tier1`) vertices** with the exact cap-match guard (`unsnapSlab == 0` and 1-to-1 `EdgeCap` match), failing closed to `emit_vertex_corner_clipped` everywhere else.
+     - Zero changes at saddles, zero changes at mixed vertices, and zero changes in `#2424` (`MeshMiteredOffset.BisectorCaps.cs`).
+     - Binding output contract: exact unrounded `SymDiff` against `master` bounded by a stated & justified `k · ulp · area`, `MiteredOffsetOracle` `PASS`, `Similarity.All()` bit-identical on exact `2^k` frames, every non-C1 path bit-identical to `master` (pinned), re-pinned C1 hashes recorded with justification in `docs/guides/contouring-and-offsets.md` and `docs/UPSTREAM_CHANGES.md`, plus interleaved before/after numbers on `CubeSphere16_Out` and `N2114` (`1030101`, `1030113`).
+   - **Step 2 — Exact Shared Point Pool + Mixed Vertices + Reflex Miter Pockets (following PR):**
+     - Mixed vertices move together with the reflex miter pockets ($\Sigma^-$ fill) into the exact shared-point-pool step, eliminating `unsnapSlab > 0` (`3,918..4,676` on `N2114` / `CubeSphere16_Out`) cleanly and aligning mixed vertices to Contract A; open-mesh saddle alignment to Contract A follows under the same contract.
+
