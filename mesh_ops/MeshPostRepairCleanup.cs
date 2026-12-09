@@ -865,7 +865,12 @@ namespace gs
         /// volume is not reversed for lying inside another; the nonzero winding number), count the components that differ (flagged although outward by their
         /// own volume). Both null and 0 if there is none (no shell can lie inside another, MayHaveNestedShells, or no flagged component is outward)
         /// </summary>
-        internal static void NestingReadings(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, InvertedComponentsCache cache = null)
+        internal static void NestingReadings(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count)
+        {
+            NestingReadingsCached(b, out reading, out union, out count, null);
+        }
+
+        internal static void NestingReadingsCached(DMesh3 b, out DMesh3 reading, out DMesh3 union, out int count, InvertedComponentsCache cache)
         {
             reading = union = null;
             count = 0;

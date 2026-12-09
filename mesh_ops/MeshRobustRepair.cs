@@ -913,7 +913,7 @@ namespace gs
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             DMesh3 nestedReading, nestedUnion;
             int nested;
-            nesting_references(Mesh, givenWelded, out nestedReading, out nestedUnion, out nested, applyCache?.Inverted);
+            nesting_references_cached(Mesh, givenWelded, out nestedReading, out nestedUnion, out nested, applyCache?.Inverted);
             if (nested > 0 && nestedReading != null)
                 applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedReading);
             bool ok = apply_checked();
@@ -2116,9 +2116,14 @@ namespace gs
 
         // the solid of the input as the repair reads its nesting (reference) and as the plain union of its shells (a component outward by its own
         // volume is not reversed for lying inside another); count: the components that differ, 0 if the two are the same solid
-        internal static void nesting_references(DMesh3 given, DMesh3 welded, out DMesh3 reading, out DMesh3 union, out int count, MeshPostRepairCleanup.InvertedComponentsCache cache = null)
+        internal static void nesting_references(DMesh3 given, DMesh3 welded, out DMesh3 reading, out DMesh3 union, out int count)
         {
-            MeshPostRepairCleanup.NestingReadings(welded ?? given, out reading, out union, out count, cache);
+            MeshPostRepairCleanup.NestingReadings(welded ?? given, out reading, out union, out count);
+        }
+
+        static void nesting_references_cached(DMesh3 given, DMesh3 welded, out DMesh3 reading, out DMesh3 union, out int count, MeshPostRepairCleanup.InvertedComponentsCache cache)
+        {
+            MeshPostRepairCleanup.NestingReadingsCached(welded ?? given, out reading, out union, out count, cache);
         }
 
         // an unclean repair result can have lost parts of the input as well (eg erosion of an open region, which the
