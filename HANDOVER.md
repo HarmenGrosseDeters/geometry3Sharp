@@ -182,3 +182,6 @@ After this round's merges (#2500, B3 lever 2, #2489, G5 UseLocalizedReplay defau
 
 ### #2220 step 0 (G2 posted, issuecomment-7565646464)
 400k, 2 cores: coastline 1416 ms, parcels 1777 ms (Build_Output 46 %, 42.7 % in GC per EventPipe), terrain 983 ms. Routes A (option C point DT + deterministic reservation rounds for segment insertion + allocation cleanup) and B (cut-tree partitioned CDT). See coordinator assessment in chat / #2220.
+
+### Lesson 2026-12-09 ~22:10: merge scripts
+Always start merge2.sh copies with the Bash tool's `run_in_background: true`. Launching via `( bash mergeN.sh & )` inside a normal call let merge113/114 die silently; #2500 and #2489 sat green and unmerged for about an hour. After starting, check `ps` once.
