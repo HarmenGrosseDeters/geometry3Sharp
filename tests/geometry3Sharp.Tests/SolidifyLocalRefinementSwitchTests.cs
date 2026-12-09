@@ -116,6 +116,49 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshHash(meshA), MeshHash(meshB));
         }
 
+        [Fact]
+        public void MasterPinned_OptInOff_BitIdenticalToMaster()
+        {
+            // Recorded on clean origin/master (278465de) with default opt-in-off settings.
+            DMesh3 inputGlobal = MakeThinGapPlate(halfXY: 0.7, thickness: 0.35, gapSize: 0.16, withBulkyPedestal: false);
+            double cellG = 0.35;
+            var wcG = new WindingContouring(new[] { inputGlobal }, null, 2.0) { MaxLocalFraction = 0.5 };
+            DMesh3 meshG = wcG.ContourRefined(ref cellG, maxLevels: 2, minEdges: 1);
+            AssertCleanSolid(meshG);
+            Assert.Equal(0x23F0924FB7EFC6DEUL, MeshHash(meshG));
+            Assert.Equal(1704, meshG.VertexCount);
+            Assert.Equal(3400, meshG.TriangleCount);
+            Assert.Equal(0.0875, cellG);
+            Assert.Equal(0, wcG.RefinedCells);
+            Assert.Equal(1, wcG.RefineFactor);
+            Assert.Equal(new[] { 12, 0 }, wcG.GapEdgesPerLevel);
+
+            DMesh3 inputLocal = MakeThinGapPlate(halfXY: 0.7, thickness: 0.35, gapSize: 0.16, withBulkyPedestal: true);
+            double cellL = 0.35;
+            var wcL = new WindingContouring(new[] { inputLocal }, null, 2.0) { MaxLocalFraction = 0.5 };
+            DMesh3 meshL = wcL.ContourRefined(ref cellL, maxLevels: 2, minEdges: 1);
+            AssertCleanSolid(meshL);
+            Assert.Equal(0xB73190D6310E3912UL, MeshHash(meshL));
+            Assert.Equal(2057, meshL.VertexCount);
+            Assert.Equal(4102, meshL.TriangleCount);
+            Assert.Equal(0.0875, cellL);
+            Assert.Equal(126, wcL.RefinedCells);
+            Assert.Equal(4, wcL.RefineFactor);
+            Assert.Equal(new[] { 12, 0 }, wcL.GapEdgesPerLevel);
+
+            var sol = new MeshWindingNumberSolidify(inputGlobal) {
+                Adaptive = true,
+                CellSize = 0.25,
+                MaxRefineLevels = 2,
+                MinRefineEdges = 1
+            };
+            Assert.True(sol.Compute());
+            AssertCleanSolid(sol.Result);
+            Assert.Equal(0xF37FBED086A25859UL, MeshHash(sol.Result));
+            Assert.Equal(67, sol.Result.VertexCount);
+            Assert.Equal(126, sol.Result.TriangleCount);
+        }
+
         [Theory]
         [InlineData(0.25, true)]   // mid-fraction (pedestal stays coarse, gap refined locally)
         [InlineData(0.0, false)]   // high-fraction control (entire plate above MaxLocalFraction)
