@@ -134,6 +134,94 @@ namespace geometry3Sharp.Tests
             Assert.True(exactFrames >= 3);
         }
 
+        [Fact]
+        public void ExactGatePhase_SubPhasesSumWithinExactTotal_AndKillsZeroGateMutant()
+        {
+            // Pass path: gate ran (ExactResolvePrecomputedSelfPairsUsed == 1), all exact.* sub-phases are present
+            // and non-negative, and their sum is <= the enclosing "exact" phase (monotonic Stopwatch truncation).
+            var pass = new MeshRobustRepair(MakeIntersectingBoxes()) {
+                SkipSolidifyForTests = true,
+                AlphaWrapFallback = false,
+            };
+            Assert.True(pass.Apply());
+            Assert.True(pass.UsedExactResolve);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(pass.Mesh, true));
+            Assert.Equal(1, pass.ExactResolveRoundsUsed);
+            Assert.Equal(1, pass.ExactResolvePrecomputedSelfPairsUsed);
+            long passExact = require_phase(pass.PhaseMilliseconds, "exact");
+            long passSubSum = require_phase(pass.PhaseMilliseconds, "exact.orient")
+                + require_phase(pass.PhaseMilliseconds, "exact.closed")
+                + require_phase(pass.PhaseMilliseconds, "exact.gate")
+                + require_phase(pass.PhaseMilliseconds, "exact.resolve")
+                + require_phase(pass.PhaseMilliseconds, "exact.check")
+                + require_phase(pass.PhaseMilliseconds, "exact.volume");
+            Assert.True(passSubSum <= passExact,
+                $"exact.* sub-phases ({passSubSum} ms) exceeded exact total ({passExact} ms)");
+
+            // Reject path: dense intersecting boxes run serially with ExactResolveMaxPairs just below the mesh's
+            // actual pair count so exact.gate traverses nearly the whole tree. Structural checks verify the gate
+            // ran and rejected before resolve, every pre-resolve sub-phase is present and non-negative, resolve
+            // sub-phases are absent, exact.gate > 0 (kills add_phase("exact.gate", 0), M3 from #2376; shared-runner
+            // load can only increase elapsed time, never make it 0), and the sub-phase sum is <= the "exact" total
+            // without any flaky wall-clock gap upper bound (#2462).
+            DMesh3 dense = MakeDenseIntersectingBoxes(edgeVertices: 20);
+            int totalPairs = MeshRepairMetrics.SelfIntersections(dense);
+            Assert.True(totalPairs > 10);
+            var reject = new MeshRobustRepair(dense) {
+                RepairF = (x) => new DMesh3(x),
+                ExactResolveMaxPairs = totalPairs - 1,
+                SkipSolidifyForTests = true,
+                AlphaWrapFallback = false,
+            };
+            bool prevSerial = gParallel.SerialOnThisThread;
+            bool rejOk;
+            try {
+                gParallel.SerialOnThisThread = true;
+                rejOk = reject.Apply();
+            } finally {
+                gParallel.SerialOnThisThread = prevSerial;
+            }
+            Assert.False(rejOk);
+            Assert.False(reject.UsedExactResolve);
+            Assert.Equal("too many self-intersections", reject.ExactResolveReason);
+            Assert.Equal(0, reject.ExactResolveRoundsUsed);
+            Assert.Equal(0, reject.ExactResolvePrecomputedSelfPairsUsed);
+
+            long rejExact = require_phase(reject.PhaseMilliseconds, "exact");
+            long rejOrient = require_phase(reject.PhaseMilliseconds, "exact.orient");
+            long rejClosed = require_phase(reject.PhaseMilliseconds, "exact.closed");
+            long rejGate = require_phase(reject.PhaseMilliseconds, "exact.gate");
+            Assert.False(reject.PhaseMilliseconds.ContainsKey("exact.resolve"));
+            Assert.False(reject.PhaseMilliseconds.ContainsKey("exact.check"));
+            Assert.False(reject.PhaseMilliseconds.ContainsKey("exact.volume"));
+
+            Assert.True(rejGate > 0, $"Expected exact.gate > 0 ms on serial dense reject mesh, got {rejGate} ms (exact={rejExact} ms)");
+            long rejSubSum = rejOrient + rejClosed + rejGate;
+            Assert.True(rejSubSum <= rejExact,
+                $"reject exact.* sub-phases ({rejSubSum} ms) exceeded exact total ({rejExact} ms)");
+        }
+
+        static long require_phase(Dictionary<string, long> phases, string key)
+        {
+            Assert.True(phases.TryGetValue(key, out long ms), $"Missing expected phase '{key}'");
+            Assert.True(ms >= 0, $"Phase '{key}' must be non-negative, got {ms} ms");
+            return ms;
+        }
+
+        static DMesh3 MakeDenseIntersectingBoxes(int edgeVertices)
+        {
+            DMesh3 a = new GridBox3Generator() {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(1.0, 1.0, 1.0)),
+                EdgeVertices = edgeVertices
+            }.Generate().MakeDMesh();
+            DMesh3 b = new GridBox3Generator() {
+                Box = new Box3d(new Vector3d(0.4, 0.2, 0.3), new Vector3d(1.0, 1.0, 1.0)),
+                EdgeVertices = edgeVertices
+            }.Generate().MakeDMesh();
+            MeshEditor.Append(a, b);
+            return a;
+        }
+
         static string HashMesh(DMesh3 mesh)
         {
             var compacted = new DMesh3(mesh, true);

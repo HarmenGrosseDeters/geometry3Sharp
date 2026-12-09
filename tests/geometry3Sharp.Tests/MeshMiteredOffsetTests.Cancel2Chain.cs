@@ -70,8 +70,8 @@ namespace geometry3Sharp.Tests
         {
             // Fails on master: without Approach A, box-cyl Outward generates > 50k arrangement pieces (exceeding
             // MaxPieces = 30000) and > 8k patches. With Approach A it produces ~19k pieces, < 4k patches,
-            // and clean closed output (hash re-pinned after #2214 exact work-frame origin, and after V2 of lever S2, #2326: the
-            // boolean inside retriangulates its flat regions by kernel ears).
+            // and clean closed output (hash re-pinned after #2214 exact work-frame origin, V2 of lever S2 #2326, and
+            // #2355 zip_strip keeping unsplit outer triangle IDs: 178 -> 180 triangles, vertices removed 860 -> 867, clean and closed).
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(boxCyl),
@@ -85,16 +85,16 @@ namespace geometry3Sharp.Tests
                 $"expected Success within MaxPieces=30000, got {op.Status}: {op.Error}");
             Assert.True(op.BooleanPatches < 4000, $"expected < 4000 patches after 2-chain cancellation, got {op.BooleanPatches}");
             AssertCleanClosedValid(op.Result, "box-cyl Outward");
-            Assert.Equal("45A495221623DF94", MeshSha256(op.Result));
+            Assert.Equal("D9EC85299BAF65E3", MeshSha256(op.Result));
         }
 
         [Fact]
         public void OrdinaryInputs_SimpleShapes_PinnedBaselineHashes()
         {
-            // Pinned SHA-256 hashes across Outward, Inward, and DoubleSided: box and cyl16 retain their #2114
-            // origin/master (b058681f4) hashes; wedge (asymmetric non-dyadic range) was re-pinned under #2214
-            // exact per-axis work-frame origin; box_out, box_dbl, cyl16_out, wedge_out and wedge_dbl again under V2 of lever S2 (#2326: the
-            // boolean inside breaks cocircular ties or orders its triangles differently). Expected to change with any later legitimate boolean output change.
+            // Pinned SHA-256 hashes across Outward, Inward, and DoubleSided: box_in, cyl16_in and wedge_in retain their
+            // prior hashes; Outward and DoubleSided cases were re-pinned under V2 of lever S2 (#2326), #2355 (zip_strip),
+            // and #2230 / #2257 Step B (dynamic min-degree removal order in the boolean inside breaks cocircular ties or
+            // orders its triangles differently). Expected to change with any later legitimate boolean output change.
             DMesh3 box = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
             DMesh3 rotBox = new DMesh3(box);
             MeshTransforms.Rotate(rotBox, new Vector3d(0.5, 0.5, 0.5), Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37));
@@ -102,15 +102,15 @@ namespace geometry3Sharp.Tests
             DMesh3 wedge = QuadBooleanScenarioShapes.Shape("wedge");
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
-                ("box_out_ml4", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 4.0, "8DD6DFE0DFC5EC8D"),
-                ("box_out_ml15", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 1.5, "D932099D563B23B5"),
+                ("box_out_ml4", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 4.0, "E25465C07313FB07"),
+                ("box_out_ml15", box, MeshMiteredOffset.OffsetModes.Outward, 0.1, 1.5, "EB6C1373954BBA0C"),
                 ("box_in_ml4", box, MeshMiteredOffset.OffsetModes.Inward, 0.1, 4.0, "A46FF66569F6EBD6"),
-                ("box_dbl_ml15", box, MeshMiteredOffset.OffsetModes.DoubleSided, 0.08, 1.5, "0E4984DAA346FD0E"),
-                ("cyl16_out_ml15", cyl, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5, "B652D91EF6FD768C"),
+                ("box_dbl_ml15", box, MeshMiteredOffset.OffsetModes.DoubleSided, 0.08, 1.5, "E6A7E838C6EC2205"),
+                ("cyl16_out_ml15", cyl, MeshMiteredOffset.OffsetModes.Outward, 0.08, 1.5, "46DDF8EF0B29639F"),
                 ("cyl16_in_ml15", cyl, MeshMiteredOffset.OffsetModes.Inward, 0.06, 1.5, "92ACAF81AFC0CBA2"),
-                ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "BE99B8F23E8D28A1"),
+                ("wedge_out_ml15", wedge, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "85B7C2D747BE7590"),
                 ("wedge_in_ml15", wedge, MeshMiteredOffset.OffsetModes.Inward, 0.04, 1.5, "73AA107F390E2A02"),
-                ("wedge_dbl_ml15", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 1.5, "C3E2FDA4C6792CA0"),
+                ("wedge_dbl_ml15", wedge, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 1.5, "927821DB29706E48"),
             };
 
             foreach (var c in cases) {
@@ -144,13 +144,14 @@ namespace geometry3Sharp.Tests
             // Pinned SHA-256 hashes on non-convex compound shapes (kills the mutant that applies Outward cancellation
             // to Inward/DoubleSided): twin-box retains its #2114 (b058681f4) hash; box-cyl (asymmetric non-dyadic
             // cylinder coordinates) was re-pinned under #2214 exact per-axis work-frame origin; both again under V2 of lever S2
-            // (#2326: the boolean inside breaks cocircular ties or orders its triangles differently).
+            // (#2326) and #2355 (zip_strip keeps unsplit outer triangle IDs: twinbox 124 triangles, boxcyl 178 -> 180 triangles
+            // with vertices removed 860 -> 867; both clean and closed).
             DMesh3 twinBox = QuadBooleanScenarioShapes.Shape("twin-box");
             DMesh3 boxCyl = QuadBooleanScenarioShapes.Shape("box-cyl");
 
             var cases = new (string name, DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double ml, string expectedSha)[] {
-                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "BFC94A7669BCD9D7"),
-                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "45A495221623DF94"),
+                ("twinbox_out_ml15", twinBox, MeshMiteredOffset.OffsetModes.Outward, 0.04, 1.5, "CB5CEDAD65E6DCDE"),
+                ("boxcyl_out_ml15", boxCyl, MeshMiteredOffset.OffsetModes.Outward, 0.05, 1.5, "D9EC85299BAF65E3"),
             };
 
             foreach (var c in cases) {
@@ -363,10 +364,11 @@ namespace geometry3Sharp.Tests
         }
 
         // Pinned SHA-256 hashes (originally recorded against b058681f4 for #2114, re-pinned under #2214 exact
-        // per-axis work-frame origin and under V2 of lever S2, #2326; expected to change with any later legitimate change to the boolean output).
+        // per-axis work-frame origin, V2 of lever S2 (#2326), #2355 (zip_strip), and #2230 / #2257 Step B dynamic
+        // min-degree removal order; expected to change with any later legitimate change to the boolean output).
         [Theory, Trait("Category", "Nightly")]
-        [InlineData(1030101, "20DDF77EF0B772F8")]
-        [InlineData(1030113, "C09E89465AC3B242")]
+        [InlineData(1030101, "FC001E1817444684")]
+        [InlineData(1030113, "48A3636F9196D351")]
         public void Nightly_Seeds1030101And1030113_ReducedPiecesAndPinnedHashes(int seed, string expectedSha)
         {
             var rng = new Random(seed * 3571 + 19);

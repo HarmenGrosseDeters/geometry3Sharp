@@ -67,6 +67,36 @@ Most operations report failures via status enums and error strings rather than t
 
 Always read `repair.Mesh` / `robust.Mesh` after repair operations rather than assuming the original variable was compacted in place; both change the mesh you pass in.
 
+### 4. Large coordinates (UTM, Gauss-Krüger)
+
+A `double` has about 16 significant digits, so its resolution is relative to the magnitude of the number:
+
+| Coordinate | One ulp |
+|---|---|
+| 1.0 | 2.2e-16 m |
+| 1000 | 1.1e-13 m |
+| 5.6e6 (a UTM northing) | 9.3e-10 m |
+
+At UTM or Gauss-Krüger magnitudes the differences of coordinates cancel, so fits, distances and tolerance comparisons lose digits. Exact predicates stay correct, but their fast floating-point filters fail more often, so they run slower.
+
+Shift the data to a local origin before the operation and add the offset back afterwards, the way CAD kernels keep geometry in a local frame. The shift must be exact: use an offset with few significant digits (drop the zone or strip number, or a round value such as 5,600,000), or one within a factor of two of the coordinates (Sterbenz: `a - b` is exact when `b/2 <= a <= 2b`), and check that every coordinate round-trips bit for bit (`x - o + o == x`); an offset that is larger than the coordinate (500,000 for an easting of 207,889.94) can fail the check. Adding the offset back rounds to the UTM ulp again (about 1e-9 m): harmless for geodata, and the end of the computed precision.
+
+```csharp
+var offset = new Vector3d(500000, 5600000, 0);          // round: few significant digits
+bool exact = true;
+foreach (int vid in mesh.VertexIndices()) {
+    Vector3d p = mesh.GetVertex(vid);
+    exact &= (p.x - offset.x) + offset.x == p.x && (p.y - offset.y) + offset.y == p.y;
+}
+if (exact) {
+    MeshTransforms.Translate(mesh, -offset);             // to the local frame
+    // ... run the operation on mesh ...
+    MeshTransforms.Translate(mesh, offset);              // back to UTM
+}
+```
+
+The library does part of this itself. `TerrainSlopeDesign.LocalFrame` computes in a local origin and returns local outputs ([terrain guide](terrain-and-pointclouds.md)); without it the slope kernel shifts to an exact XY origin internally. `QuadraticFit2.FitCircle2` centres and scales inputs of large magnitude, and the 3D line, ray and segment distances switch to a cancellation-free path for near-parallel inputs.
+
 ---
 
 ## Building Meshes Programmatically

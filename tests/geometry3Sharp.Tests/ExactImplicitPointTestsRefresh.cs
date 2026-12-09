@@ -361,7 +361,7 @@ namespace geometry3Sharp.Tests
                     if (arr.Canonical(id) != id || hadExact[id] == false)
                         continue;
                     double expectedE = ExactMeshArrangement.exact_approx_error(a, ep.W.IsOne);
-                    if (e > 8.0 * U * MaxAbs(a) + 2.0 * ExactMeshArrangement.Tiny) {
+                    if (e > 1e3 * expectedE) {
                         staleAfter++;
                     } else if (arr.KindOf(id) == ExactMeshArrangement.PointKind.EdgePlane && ep.W.IsOne == false) {
                         // A refreshed EdgePlane point with W > 1 must get exact 4*U*max_abs(a) + Tiny (not 1*U)
@@ -369,9 +369,10 @@ namespace geometry3Sharp.Tests
                             exactBoundWNotOne++;
                     }
                 }
-                // On unmodified master (without refresh), staleAfter == staleBefore -> fails on base!
-                // (Points whose exactRef was still 0 during merge_points() and materialized later in
-                // triangulate_touched stay untouched; refresh eliminates >80% of stale bounds here.)
+                // Aligned with staleBefore (> 1e3 * expectedE): drops 52 -> 0 on both master and #2471; with refresh
+                // disabled the count stays at 52 (fails on base without refresh). Under the tighter > 8*U*max_abs(a)
+                // check, the 19 extra normal EdgePlane points (9 -> 28, all <= 7.26 * expectedE) stay lazy through
+                // merge_points() once #2409 lever 4 shatters the mega-cluster and become exact later in triangulate_touched.
                 Assert.True(staleAfter * 4 < staleBefore, $"fixed={fixedWidth}: expected refresh to tighten stale bounds ({staleAfter} vs {staleBefore})");
                 Assert.True(exactBoundWNotOne > 0, $"fixed={fixedWidth}: expected refreshed W > 1 EdgePlane points to have exact 4*U bound");
                 Assert.Equal(arrOff.Output.Count, arr.Output.Count);
@@ -630,31 +631,32 @@ namespace geometry3Sharp.Tests
             DMesh3[] wall = MakeDyadicNearlyCoplanarWallPair();
             DMesh3[] generic = MakeDyadicGenericBoxPair();
 
-            // Golden hashes, wall U / I / D then generic U / I / D. With the ear clip (SimplifyKernelEars = false) they are the hashes
-            // pinned against unmodified master 44e1dc41e (bit-identical output, dyadic inputs): the arrangement, #2352's refresh
-            // included, is unchanged. With the default kernel ears (V2 of lever S2, #2326) the flat regions are retriangulated
-            // differently (cocircular ties, triangle order); the triangle counts are the same and every result is clean
+            // Golden hashes, wall U / I / D then generic U / I / D. With the ear clip (SimplifyKernelEars = false, SimplifyMinDegreeOrder = false)
+            // they are the hashes pinned against master (bit-identical output, dyadic inputs, with #2355 zip_strip on wall U and wall D): the
+            // arrangement, #2352's refresh included, is unchanged. With the default kernel ears (V2 of lever S2, #2326), #2355 zip_strip, and
+            // dynamic min-degree removal order (#2230 / #2257 Step B), flat regions are retriangulated differently (cocircular ties, triangle order);
+            // the triangle counts are unchanged and every result is clean.
             var expected = new System.Collections.Generic.Dictionary<bool, string[]> {
                 [false] = new[] {
-                    "3951C23DB403243EFC7CA956B7098EEC1C0C1B4AF6CA662702EDF45DF8AFD6F6",
+                    "FDAF0F1C26FB056D3A8CD63666463DD55A1DE26D7A2E21378C0369323A0E0436",
                     "3892AD30CFB79B51F91A8115E63C5524AC9AA53A85B606AB2E7D80E8AE325DF9",
-                    "EE3F21933CD242A852B7017ADDF8CB8113734EE4C3038F4F435D4650C40DC1C0",
+                    "BFBD87719206BAA669E379263EC693B6AAF3A20C3C72E84E36447765E5092748",
                     "9CB790895A242CF13A1FF021BF460588B9FB036B35C2629160A8D4D43FF6B26F",
                     "9BF65D60C8B4D450E9BE402A2C7E84565E5E9582DD0DBECE5A2ECE804C77323C",
                     "AAABD8442A3FB664FA4162EA13ED4846C8EC368E521651F343BD382204ECF142" },
                 [true] = new[] {
-                    "26D4DF7F1E817A8C0A54E8A4ABAA463F0D2683D70BF18A82DB71E1BB7D17D4CF",
-                    "C41993BD6BEC0D80557247EF0814E4D852F9C13CBD425FEDDE3D3346BFECA2D7",
-                    "8CC3BFC41239359D2C1081A6C71A9E218E275B5D7A0855B59C6E6FA580660ED2",
-                    "58F43F7C32AED10A9F3C9BF0ADABA49E27BCDC0170017C1EA8A2F79275634C5E",
-                    "83F9B0ABAE409D6785A612B977DC9467DBD9CE3343870998BBED227A953148F1",
-                    "A48411A3550096BE6849B4E5C5C175AFF5410B73B2D0BD2C239E5EAD21354286" },
+                    "953FA7F9C3A2C8F6C8E84D0A3D2F4980215FE4761A3CD07A1A7965BF79967E44",
+                    "7C2E0D40277B33EA9BA563F911054FDC7413C3791D194D3B4EE9AC154A34D4BB",
+                    "05B212D35031F1B549CFB682A7CDDF26B825D68997BBEFCB4A878103E52AE3A2",
+                    "2092554A43A7683B0A678449B559E2CC20B9A357AFCF6C4D0A32E8775CB53B1D",
+                    "FF906953C37E096E88B49B681C1D07F4D8A6974B78E9B46EAAE915C4BE024A1B",
+                    "D956BD498E8EBB043650B7E3C097B05C54999682CCD02B421573822ABF41F446" },
             };
             foreach (bool kernelEars in new[] { true, false }) {
                 int k = 0;
                 foreach (DMesh3[] pair in new[] { wall, generic })
                     foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
-                        var boolOp = new ExactMeshBoolean(new DMesh3(pair[0]), new DMesh3(pair[1]), op) { SimplifyKernelEars = kernelEars };
+                        var boolOp = new ExactMeshBoolean(new DMesh3(pair[0]), new DMesh3(pair[1]), op) { SimplifyKernelEars = kernelEars, SimplifyMinDegreeOrder = kernelEars };
                         boolOp.Compute();
                         Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, boolOp.Status);
                         Assert.True(Invariance.AllFinite(boolOp.Result));

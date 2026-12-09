@@ -398,7 +398,7 @@ Problems where the library already has a head start and that could be researched
 - **Practical 3D snap rounding with guarantees.** `SafeRounding` (after Milenkovic & Sacks 2019) verifies and repairs;
   open is a rounding that *guarantees* no new self-intersections with bounded displacement and practical running time
   (Devillers et al. 2018 is impractical). Thingi10K as the benchmark.
-  Status: option B (Valque-Lazard) measured and closed in #313; a patch-wise B is parked (first measure whether a
+  Status: option B (Valque-Lazard) measured and closed in #313; compared again on all 4,476 self-intersecting Thingi10K models (#2414, owner 2026-12-08: with SafeRounding on 4,439 of 4,474 loaded models come out clean, none with defects, [perf/SAFE_ROUNDING_THINGI10K.md](../perf/SAFE_ROUNDING_THINGI10K.md)); a patch-wise B is parked (first measure whether a
   re-resolved patch fits back). Lead (owner 2026-11-03, from the walk-on-stars discussion): the transferable part of
   walk on spheres / stars is not the Monte Carlo estimate (a noisy estimate cannot certify combinatorial decisions)
   but its certified empty ball from a closest-point query. Used as a filter it is the "fast and correct" pattern:
@@ -493,7 +493,7 @@ Ordered by expected value for the library.
 
 1. **Practical 3D snap rounding with a guarantee.**
    - Problem: round exact results to doubles with no new self-intersections, bounded displacement and practical speed.
-   - Tried: `SafeRounding` verifies and repairs; option B (Valque-Lazard) closed in #313; Devillers et al. 2018 is
+   - Tried: `SafeRounding` verifies and repairs; option B (Valque-Lazard) closed in #313, compared on all 4,476 self-intersecting Thingi10K models in #2414 (2026-12-08); Devillers et al. 2018 is
      impractical.
    - Open leads:
      - the certified empty-ball filter (lower distance bound from a completed BVH search);
@@ -763,7 +763,7 @@ owner 2026-11-15), CCD broad phase with sub-step boxes (#945).
 
 1. Hard problem 11, determinism proof: stage 1 (the exact building blocks as a closed world, merged in #1076; O2-O5 plan #1240; stage 2 plan #1241; umbrella plan #1286), then the net48 / net10 measurement (#929, local, open).
 2. Tet meshing: a dihedral floor of 10° on 100 % of the inputs: 494 of 500 sample meshes at the new default alpha diagonal / 40 (#1073,
-   TET_MESHING.md 17.8; 36 of 40 on the earlier 40-mesh set, section 16); the rescue lever (#1072, 17.11) lifts 4 of the 6 left (498 of 500); 38781 and 282598 stay at 9.4° / 9.5°; sliver exudation not needed by the diagnosis (HP 5 / P5(b) study, plan #1281).
+   TET_MESHING.md 17.8; 36 of 40 on the earlier 40-mesh set, section 16); the rescue lever (#1072, 17.11) lifts 4 of the 6 left (498 of 500); 38781 and 282598 stay at 9.4° / 9.5° without the compound rescue (with `RescueCompoundPasses = 4` both reach 10.0°: `#2374`, default in `#2434`, owner 2026-12-08); sliver exudation not needed by the diagnosis (HP 5 / P5(b) study, plan #1281).
 3. ~~#866 / #940~~: `MeshSweepCollision` on the 1M-triangle ToI frame; closed 2026-11-16 as a documented limit (owner) after the
    pre-filter #977 (serial 23.5-24.9 s).
 4. Contouring topology certificate: stage 3 built (#944, closed 2026-11-17); refinement for the thin features not built by the stop

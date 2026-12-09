@@ -208,11 +208,11 @@ namespace geometry3Sharp.Tests
         }
 
         // a result that closes without the fallback is the same bit for bit with it (the fallback runs only at the refusal): the plate seeds
-        // that close, and the wedge and twin-box seeds of #2339
+        // that close (moved to 11, 17 after #2230 / #2257 Step B changed plate's boolean cocircular ties), and the wedge and twin-box seeds of #2339
         public static IEnumerable<object[]> ClosedToday()
         {
-            yield return new object[] { "plate", 6 };
-            yield return new object[] { "plate", 8 };
+            yield return new object[] { "plate", 11 };
+            yield return new object[] { "plate", 17 };
             foreach (int s in new[] { 0, 1, 2 }) { yield return new object[] { "wedge", s }; yield return new object[] { "twin-box", s }; }
         }
 
@@ -259,12 +259,14 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FallbackResult_ReusedInstance_EqualsFreshInstance()
         {
-            QuadRemesher fresh0 = Plate0.Value, fresh6 = Plate(6);
-            fresh6.Compute();
+            QuadRemesher fresh0 = Plate0.Value, fresh11 = Plate(11);
+            fresh11.Compute();
+            Assert.Equal(QuadRemeshStatus.Success, fresh11.Status);
+            Assert.Equal(0, fresh11.FallbackFaces);
             QuadRemesher qr = Plate(0);
             qr.Compute();
             Assert.Equal(QuadBooleanScenarioShapes.Hash(fresh0.Result), QuadBooleanScenarioShapes.Hash(qr.Result));
-            foreach (QuadRemesher expected in new[] { fresh6, fresh0 }) {
+            foreach (QuadRemesher expected in new[] { fresh11, fresh0 }) {
                 qr.Mesh = expected.Mesh;
                 qr.Compute();
                 Assert.Equal(expected.Status, qr.Status);

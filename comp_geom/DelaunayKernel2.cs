@@ -26,7 +26,7 @@ namespace g3
     internal sealed partial class DelaunayKernel2
     {
         /// <summary> coordinates per vertex; vertices are numbered in insertion order </summary>
-        internal double[] X, Y;
+        internal Vector2d[] Pts;
         /// <summary> per vertex: its input index </summary>
         internal readonly int[] Input;
         internal readonly int N;
@@ -39,7 +39,7 @@ namespace g3
         /// <summary> per vertex: the smallest input index with its coordinates (the identity reported to the caller) </summary>
         internal readonly int[] Representative;
 
-        int[] mark, reject, startAt, stack, cavity;
+        int[] mark, startAt, stack, cavity;
         int stamp, hint = -1;
 
         /// <summary> the triangle the next point location starts from (a live triangle near the point, eg the one that holds it): the
@@ -70,16 +70,35 @@ namespace g3
         /// <param name="y">coordinates in insertion order</param>
         /// <param name="input">the input index of each point</param>
         internal DelaunayKernel2(double[] x, double[] y, int[] input)
+            : this(PackPoints(x, y), input, InitVertex(x.Length), InitRepresentative(input))
         {
-            X = x; Y = y; Input = input; N = x.Length; Infinite = N;
-            Vertex = new int[N];
-            Representative = new int[N];
-            for (int i = 0; i < N; ++i) { Vertex[i] = -1; Representative[i] = input[i]; }
+        }
+
+        internal DelaunayKernel2(Vector2d[] pts, int[] input)
+            : this(pts, input, InitVertex(pts.Length), InitRepresentative(input))
+        {
+        }
+
+        static Vector2d[] PackPoints(double[] x, double[] y)
+        {
+            int n = x.Length;
+            var pts = new Vector2d[n];
+            for (int i = 0; i < n; ++i) pts[i] = new Vector2d(x[i], y[i]);
+            return pts;
+        }
+
+        static int[] InitVertex(int n) { var v = new int[n]; for (int i = 0; i < n; ++i) v[i] = -1; return v; }
+        static int[] InitRepresentative(int[] input) { var r = new int[input.Length]; Array.Copy(input, r, input.Length); return r; }
+
+        internal DelaunayKernel2(Vector2d[] pts, int[] input, int[] vertex, int[] representative)
+        {
+            Pts = pts; Input = input; N = pts.Length; Infinite = N;
+            Vertex = vertex;
+            Representative = representative;
             int capacity = Math.Max(4, 2 * N);
             V = new int[3 * capacity];
             H = new int[3 * capacity];
             mark = new int[capacity];
-            reject = new int[capacity];
             startAt = new int[N + 1];
             stack = new int[64];
             cavity = new int[64];
@@ -87,10 +106,7 @@ namespace g3
 
         internal bool IsGhost(int t) => V[3 * t] == Infinite || V[3 * t + 1] == Infinite || V[3 * t + 2] == Infinite;
 
-        int Orient(int a, int b, int c) => ExactPredicates.Orient2d(new Vector2d(X[a], Y[a]), new Vector2d(X[b], Y[b]), new Vector2d(X[c], Y[c]));
-
-        static int Orient(double ax, double ay, double bx, double by, double px, double py)
-            => ExactPredicates.Orient2d(new Vector2d(ax, ay), new Vector2d(bx, by), new Vector2d(px, py));
+        int Orient(int a, int b, int c) => ExactPredicates.Orient2d(Pts[a], Pts[b], Pts[c]);
 
         // ---------------------------------------------------------------- insertion order
 
@@ -129,7 +145,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static int[] InsertionOrderSmall(double[] x, double[] y)
+        internal static int[] InsertionOrderSmall(double[] x, double[] y)
         {
             int n = x.Length;
             var order = new int[n];
@@ -154,9 +170,10 @@ namespace g3
         }
 
         /// <summary>
-        /// Linear-time LSB radix implementation of <see cref="InsertionOrder(double[], double[])"/>, element-for-element
+        /// Linear-time radix implementation of <see cref="InsertionOrder(double[], double[])"/>, element-for-element
         /// identical to <see cref="InsertionOrderSmall"/> (internal so tests verify small edge cases directly through the
-        /// radix path). Reuses a single pair of ping-pong buffers across both coordinate rank passes and the final key sort.
+        /// radix path). Uses bit-aligned MSD radix sorting for coordinate ranks and BRIO-bucketed packed-ulong sorting for
+        /// Hilbert keys, reusing a single pair of ping-pong buffers across all three sorts.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         internal static int[] InsertionOrderRadix(double[] x, double[] y)
@@ -168,13 +185,20 @@ namespace g3
             var keysB = new ulong[n];
             var idxA = new int[n];
             var idxB = new int[n];
-            var hist = new int[8 * 256];
+            var countBuf = new int[MsdCountBufLength];
+            var offsetBuf = new int[256];
             var gx = new ushort[n];
             var gy = new ushort[n];
-            GridRanksRadix(x, gx, keysA, keysB, idxA, idxB, hist);
-            GridRanksRadix(y, gy, keysA, keysB, idxA, idxB, hist);
-            return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist);
+            GridRanksMsd(x, gx, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+            GridRanksMsd(y, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+            return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
         }
+
+        /// <summary>
+        /// Count-buffer length for 64-bit MSD radix sorting (level 0 holds BRIO round counts; recursion levels 1..8 use
+        /// 256 slots each since every level lowers maxTopBit by at least 8).
+        /// </summary>
+        internal const int MsdCountBufLength = 9 * 256;
 
         /// <summary>
         /// The grid ranks of a point set (the first two radix sorts of <see cref="InsertionOrderRadix(double[], double[])"/>) together with
@@ -197,14 +221,14 @@ namespace g3
                 n = x.Length;
                 keysA = new ulong[n]; keysB = new ulong[n];
                 idxA = new int[n]; idxB = new int[n];
-                hist = new int[8 * 256];
+                hist = new int[MsdCountBufLength];
                 gx = new ushort[n]; gy = new ushort[n];
                 int[] byY = GridRanksRadix(y, gy, keysA, keysB, idxA, idxB, hist);
                 Lex = GridRanksRadixFrom(x, byY, gx, keysA, keysB, idxA, idxB, hist);
             }
 
             /// <summary> the insertion order of the points these ranks were computed from (they must be unchanged) </summary>
-            internal int[] InsertionOrder() => InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist);
+            internal int[] InsertionOrder() => InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist, new int[256]);
         }
 
         /// <summary> true when <see cref="RankedPoints"/> applies: the radix path (<see cref="InsertionOrder(double[], double[])"/> takes it too) </summary>
@@ -240,22 +264,214 @@ namespace g3
             var keysB = new ulong[n];
             var idxA = new int[n];
             var idxB = new int[n];
-            var hist = new int[8 * 256];
+            var countBuf = new int[MsdCountBufLength];
+            var offsetBuf = new int[256];
             var gx = new ushort[n];
             var gy = new ushort[n];
-            GridRanksRadix(points, true, gx, keysA, keysB, idxA, idxB, hist);
-            GridRanksRadix(points, false, gy, keysA, keysB, idxA, idxB, hist);
-            return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, hist);
+            GridRanksMsd(points, true, gx, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+            GridRanksMsd(points, false, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+            return InsertionOrderFromRanks(n, gx, gy, keysA, keysB, idxA, idxB, countBuf, offsetBuf);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static int TopBit64(ulong x)
+        {
+            int bit = 0;
+            if ((x >> 32) != 0) { x >>= 32; bit += 32; }
+            if ((x >> 16) != 0) { x >>= 16; bit += 16; }
+            if ((x >> 8) != 0) { x >>= 8; bit += 8; }
+            if ((x >> 4) != 0) { x >>= 4; bit += 4; }
+            if ((x >> 2) != 0) { x >>= 2; bit += 2; }
+            if ((x >> 1) != 0) { bit += 1; }
+            return bit;
         }
 
         [MethodImpl(JitHints.Optimize)]
-        static int[] InsertionOrderFromRanks(int n, ushort[] gx, ushort[] gy, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] hist)
+        static void MsdSortKeysIdx(ulong[] kA, int[] iA, ulong[] kB, int[] iB, int lo, int hi, int maxTopBit, bool srcIsA, int depth, int[] countBuf, int[] offsetBuf)
+        {
+            int len = hi - lo;
+            ulong[] sK = srcIsA ? kA : kB;
+            int[] sI = srcIsA ? iA : iB;
+            if (len <= 48) {
+                if (!srcIsA) {
+                    for (int i = lo; i < hi; ++i) { kA[i] = sK[i]; iA[i] = sI[i]; }
+                }
+                for (int i = lo + 1; i < hi; ++i) {
+                    ulong kv = kA[i]; int iv = iA[i];
+                    int j = i - 1;
+                    while (j >= lo && kA[j] > kv) { kA[j + 1] = kA[j]; iA[j + 1] = iA[j]; --j; }
+                    kA[j + 1] = kv; iA[j + 1] = iv;
+                }
+                return;
+            }
+            ulong k0 = sK[lo], diff = 0;
+            for (int i = lo + 1; i < hi; ++i) diff |= (sK[i] ^ k0);
+            if (diff == 0) {
+                if (!srcIsA) { Array.Copy(sK, lo, kA, lo, len); Array.Copy(sI, lo, iA, lo, len); }
+                return;
+            }
+            int topBit = TopBit64(diff);
+            if (topBit > maxTopBit) topBit = maxTopBit;
+            int shift = topBit >= 7 ? topBit - 7 : 0;
+
+            int cBase = depth << 8;
+            Array.Clear(countBuf, cBase, 256);
+            for (int i = lo; i < hi; ++i) ++countBuf[cBase + (int)((sK[i] >> shift) & 0xFF)];
+            int sum = lo;
+            for (int k = 0; k < 256; ++k) { offsetBuf[k] = sum; sum += countBuf[cBase + k]; }
+            ulong[] dK = srcIsA ? kB : kA;
+            int[] dI = srcIsA ? iB : iA;
+            for (int i = lo; i < hi; ++i) {
+                ulong kv = sK[i];
+                int pos = offsetBuf[(int)((kv >> shift) & 0xFF)]++;
+                dK[pos] = kv;
+                dI[pos] = sI[i];
+            }
+            int cur = lo;
+            bool nextSrcIsA = !srcIsA;
+            for (int k = 0; k < 256; ++k) {
+                int c = countBuf[cBase + k];
+                if (c == 1) {
+                    if (!nextSrcIsA) { kA[cur] = dK[cur]; iA[cur] = dI[cur]; }
+                } else if (c > 1) {
+                    if (shift == 0) {
+                        if (!nextSrcIsA) { Array.Copy(dK, cur, kA, cur, c); Array.Copy(dI, cur, iA, cur, c); }
+                    } else {
+                        MsdSortKeysIdx(kA, iA, kB, iB, cur, cur + c, shift - 1, nextSrcIsA, depth + 1, countBuf, offsetBuf);
+                    }
+                }
+                cur += c;
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        internal static void MsdSortUlong(ulong[] a, ulong[] b, int lo, int hi, int maxTopBit, bool srcIsA, int depth, int[] countBuf, int[] offsetBuf)
+        {
+            int len = hi - lo;
+            ulong[] s = srcIsA ? a : b;
+            if (len <= 48) {
+                if (!srcIsA) {
+                    for (int i = lo; i < hi; ++i) a[i] = s[i];
+                }
+                for (int i = lo + 1; i < hi; ++i) {
+                    ulong v = a[i];
+                    int j = i - 1;
+                    while (j >= lo && a[j] > v) { a[j + 1] = a[j]; --j; }
+                    a[j + 1] = v;
+                }
+                return;
+            }
+            ulong k0 = s[lo], diff = 0;
+            for (int i = lo + 1; i < hi; ++i) diff |= (s[i] ^ k0);
+            if (diff == 0) {
+                if (!srcIsA) Array.Copy(s, lo, a, lo, len);
+                return;
+            }
+            int topBit = TopBit64(diff);
+            if (topBit > maxTopBit) topBit = maxTopBit;
+            int shift = topBit >= 7 ? topBit - 7 : 0;
+
+            int cBase = depth << 8;
+            Array.Clear(countBuf, cBase, 256);
+            for (int i = lo; i < hi; ++i) ++countBuf[cBase + (int)((s[i] >> shift) & 0xFF)];
+            int sum = lo;
+            for (int k = 0; k < 256; ++k) { offsetBuf[k] = sum; sum += countBuf[cBase + k]; }
+            ulong[] d = srcIsA ? b : a;
+            for (int i = lo; i < hi; ++i) {
+                ulong v = s[i];
+                d[offsetBuf[(int)((v >> shift) & 0xFF)]++] = v;
+            }
+            int cur = lo;
+            bool nextSrcIsA = !srcIsA;
+            for (int k = 0; k < 256; ++k) {
+                int c = countBuf[cBase + k];
+                if (c == 1) {
+                    if (!nextSrcIsA) a[cur] = d[cur];
+                } else if (c > 1) {
+                    if (shift == 0) {
+                        if (!nextSrcIsA) Array.Copy(d, cur, a, cur, c);
+                    } else {
+                        MsdSortUlong(a, b, cur, cur + c, shift - 1, nextSrcIsA, depth + 1, countBuf, offsetBuf);
+                    }
+                }
+                cur += c;
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void GridRanksMsd(Vector2d[] pts, bool useX, ushort[] grid, ulong[] kA, ulong[] kB, int[] iA, int[] iB, int[] countBuf, int[] offsetBuf)
+        {
+            int n = pts.Length;
+            ulong k0 = DoubleToSortableKey(useX ? pts[0].x : pts[0].y), diff = 0;
+            kA[0] = k0;
+            if (useX) {
+                for (int i = 1; i < n; ++i) { ulong k = DoubleToSortableKey(pts[i].x); diff |= (k ^ k0); kA[i] = k; }
+            } else {
+                for (int i = 1; i < n; ++i) { ulong k = DoubleToSortableKey(pts[i].y); diff |= (k ^ k0); kA[i] = k; }
+            }
+            GridRanksMsdFinish(n, diff, grid, kA, kB, iA, iB, countBuf, offsetBuf);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void GridRanksMsd(double[] v, ushort[] grid, ulong[] kA, ulong[] kB, int[] iA, int[] iB, int[] countBuf, int[] offsetBuf)
+        {
+            int n = v.Length;
+            ulong k0 = DoubleToSortableKey(v[0]), diff = 0;
+            kA[0] = k0;
+            for (int i = 1; i < n; ++i) { ulong k = DoubleToSortableKey(v[i]); diff |= (k ^ k0); kA[i] = k; }
+            GridRanksMsdFinish(n, diff, grid, kA, kB, iA, iB, countBuf, offsetBuf);
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static void GridRanksMsdFinish(int n, ulong diff, ushort[] grid, ulong[] kA, ulong[] kB, int[] iA, int[] iB, int[] countBuf, int[] offsetBuf)
+        {
+            if (diff == 0) { Array.Clear(grid, 0, n); return; }
+            int topBit = TopBit64(diff);
+            int shift = topBit >= 7 ? topBit - 7 : 0;
+            Array.Clear(countBuf, 0, 256);
+            for (int i = 0; i < n; ++i) ++countBuf[(int)((kA[i] >> shift) & 0xFF)];
+            int sum = 0;
+            for (int k = 0; k < 256; ++k) { offsetBuf[k] = sum; sum += countBuf[k]; }
+            for (int i = 0; i < n; ++i) {
+                ulong kv = kA[i];
+                int pos = offsetBuf[(int)((kv >> shift) & 0xFF)]++;
+                kB[pos] = kv;
+                iB[pos] = i;
+            }
+            int cur = 0;
+            for (int k = 0; k < 256; ++k) {
+                int c = countBuf[k];
+                if (c == 1) {
+                    kA[cur] = kB[cur]; iA[cur] = iB[cur];
+                } else if (c > 1) {
+                    if (shift == 0) {
+                        Array.Copy(kB, cur, kA, cur, c);
+                        Array.Copy(iB, cur, iA, cur, c);
+                    } else {
+                        MsdSortKeysIdx(kA, iA, kB, iB, cur, cur + c, shift - 1, false, 1, countBuf, offsetBuf);
+                    }
+                }
+                cur += c;
+            }
+            int first = 0;
+            ulong prev = kA[0];
+            grid[iA[0]] = 0;
+            for (int i = 1; i < n; ++i) {
+                ulong kv = kA[i];
+                if (kv != prev) { first = i; prev = kv; }
+                grid[iA[i]] = (ushort)((long)first * 65536 / n);
+            }
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        static int[] InsertionOrderFromRanks(int n, ushort[] gx, ushort[] gy, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] countBuf, int[] offsetBuf)
         {
             int levels = 0;
             while ((1 << levels) < n && levels < 30) ++levels;
 
-            // Build the 37-bit BRIO + Hilbert keys and all 5 active byte histograms in one pass.
-            Array.Clear(hist, 0, 5 * 256);
+            // Bucket by BRIO round first (~20 rounds), packing (hilbert << 32) | (uint)i into a single ulong so sorting
+            // breaks equal-Hilbert ties in ascending original index order (matching SortTies) with one 8-byte array.
+            Array.Clear(countBuf, 0, 32);
             var lut = HilbertLut;
             for (int i = 0; i < n; ++i) {
                 int vx = gx[i], vy = gy[i];
@@ -264,18 +480,21 @@ namespace g3
                 int e2 = lut[(e1 & 0x300) | (((vx >> 4) & 15) << 4) | ((vy >> 4) & 15)];
                 int e3 = lut[(e2 & 0x300) | ((vx & 15) << 4) | (vy & 15)];
                 ulong hilbert = ((ulong)(e0 & 0xFF) << 24) | ((ulong)(e1 & 0xFF) << 16) | ((ulong)(e2 & 0xFF) << 8) | (uint)(e3 & 0xFF);
-                int r = TrailingZeroCap(Mix((ulong)i), levels);
-                ulong key = ((ulong)(levels - r) << 32) | hilbert;
-                keysA[i] = key;
-                idxA[i] = i;
-                ++hist[(int)(key & 0xFF)];
-                ++hist[256 + (int)((key >> 8) & 0xFF)];
-                ++hist[512 + (int)((key >> 16) & 0xFF)];
-                ++hist[768 + (int)((key >> 24) & 0xFF)];
-                ++hist[1024 + (int)(key >> 32)];
+                int round = levels - TrailingZeroCap(Mix((ulong)i), levels);
+                idxB[i] = round;
+                keysB[i] = (hilbert << 32) | (uint)i;
+                ++countBuf[round];
             }
-            // Stable 5-byte LSB radix sort preserves initial ascending index order on equal keys, matching SortTies.
-            RadixSortPasses(n, 5, ref keysA, ref keysB, ref idxA, ref idxB, hist);
+            int rSum = 0;
+            for (int r = 0; r <= levels; ++r) { offsetBuf[r] = rSum; rSum += countBuf[r]; }
+            for (int i = 0; i < n; ++i) keysA[offsetBuf[idxB[i]]++] = keysB[i];
+            int curPos = 0;
+            for (int r = 0; r <= levels; ++r) {
+                int c = countBuf[r];
+                if (c > 1) MsdSortUlong(keysA, keysB, curPos, curPos + c, 63, true, 1, countBuf, offsetBuf);
+                curPos += c;
+            }
+            for (int i = 0; i < n; ++i) idxA[i] = (int)keysA[i];
             return idxA;
         }
 
@@ -312,43 +531,6 @@ namespace g3
                 ++hist[1792 + (int)(k >> 56)];
             }
             return RadixSortAndRank(n, grid, keysA, keysB, idxA, idxB, hist);
-        }
-
-        [MethodImpl(JitHints.Optimize)]
-        static void GridRanksRadix(Vector2d[] pts, bool useX, ushort[] grid, ulong[] keysA, ulong[] keysB, int[] idxA, int[] idxB, int[] hist)
-        {
-            int n = pts.Length;
-            Array.Clear(hist, 0, 8 * 256);
-            if (useX) {
-                for (int i = 0; i < n; ++i) {
-                    ulong k = DoubleToSortableKey(pts[i].x);
-                    keysA[i] = k;
-                    idxA[i] = i;
-                    ++hist[(int)(k & 0xFF)];
-                    ++hist[256 + (int)((k >> 8) & 0xFF)];
-                    ++hist[512 + (int)((k >> 16) & 0xFF)];
-                    ++hist[768 + (int)((k >> 24) & 0xFF)];
-                    ++hist[1024 + (int)((k >> 32) & 0xFF)];
-                    ++hist[1280 + (int)((k >> 40) & 0xFF)];
-                    ++hist[1536 + (int)((k >> 48) & 0xFF)];
-                    ++hist[1792 + (int)(k >> 56)];
-                }
-            } else {
-                for (int i = 0; i < n; ++i) {
-                    ulong k = DoubleToSortableKey(pts[i].y);
-                    keysA[i] = k;
-                    idxA[i] = i;
-                    ++hist[(int)(k & 0xFF)];
-                    ++hist[256 + (int)((k >> 8) & 0xFF)];
-                    ++hist[512 + (int)((k >> 16) & 0xFF)];
-                    ++hist[768 + (int)((k >> 24) & 0xFF)];
-                    ++hist[1024 + (int)((k >> 32) & 0xFF)];
-                    ++hist[1280 + (int)((k >> 40) & 0xFF)];
-                    ++hist[1536 + (int)((k >> 48) & 0xFF)];
-                    ++hist[1792 + (int)(k >> 56)];
-                }
-            }
-            RadixSortAndRank(n, grid, keysA, keysB, idxA, idxB, hist);
         }
 
         [MethodImpl(JitHints.Optimize)]
@@ -496,7 +678,7 @@ namespace g3
             // the first triangle: the first point, the first one distinct from it, the first one off their line
             int a = 0, b = -1, c = -1, ib = -1, ic = -1;
             for (int p = 1; p < n; ++p) {
-                if (X[p] != X[a] || Y[p] != Y[a]) { b = p; ib = p; break; }
+                if (Pts[p].x != Pts[a].x || Pts[p].y != Pts[a].y) { b = p; ib = p; break; }
             }
             if (b < 0) return false;
             for (int p = ib + 1; p < n; ++p) {
@@ -563,46 +745,48 @@ namespace g3
         int Locate(int p, out int duplicate)
         {
             duplicate = -1;
-            var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
+            var pts = Pts; var V = this.V; var H = this.H;
             int inf = Infinite;
-            double px = X[p], py = Y[p];
-            var pp = new Vector2d(px, py);
+            var pp = pts[p];
+            double px = pp.x, py = pp.y;
             int t = hint, entry = -1;
+            int b0 = 3 * t;
+            int v0 = V[b0], v1 = V[b0 + 1], v2 = V[b0 + 2];
             uint ws = walkState;
             long steps = 0;
             long limit = 16L * TriangleSlots + 64;
             for (long step = 0; step < limit; ++step) {
                 ws ^= ws << 13; ws ^= ws >> 17; ws ^= ws << 5;
-                int start = (int)(ws % 3);
-                int b0 = 3 * t;
-                int v0 = V[b0], v1 = V[b0 + 1], v2 = V[b0 + 2];
+                int start = (int)(ws % 3u);
+                var p0 = pts[v0]; var p1 = pts[v1]; var p2 = pts[v2];
                 int moved = -1;
                 if (start == 0) {
-                    if (b0 != entry && ExactPredicates.Orient2d(new Vector2d(X[v0], Y[v0]), new Vector2d(X[v1], Y[v1]), pp) < 0) moved = b0;
-                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(new Vector2d(X[v1], Y[v1]), new Vector2d(X[v2], Y[v2]), pp) < 0) moved = b0 + 1;
-                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(new Vector2d(X[v2], Y[v2]), new Vector2d(X[v0], Y[v0]), pp) < 0) moved = b0 + 2;
+                    if (b0 != entry && ExactPredicates.Orient2d(p0, p1, pp) < 0) moved = b0;
+                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(p1, p2, pp) < 0) moved = b0 + 1;
+                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(p2, p0, pp) < 0) moved = b0 + 2;
                 } else if (start == 1) {
-                    if (b0 + 1 != entry && ExactPredicates.Orient2d(new Vector2d(X[v1], Y[v1]), new Vector2d(X[v2], Y[v2]), pp) < 0) moved = b0 + 1;
-                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(new Vector2d(X[v2], Y[v2]), new Vector2d(X[v0], Y[v0]), pp) < 0) moved = b0 + 2;
-                    else if (b0 != entry && ExactPredicates.Orient2d(new Vector2d(X[v0], Y[v0]), new Vector2d(X[v1], Y[v1]), pp) < 0) moved = b0;
+                    if (b0 + 1 != entry && ExactPredicates.Orient2d(p1, p2, pp) < 0) moved = b0 + 1;
+                    else if (b0 + 2 != entry && ExactPredicates.Orient2d(p2, p0, pp) < 0) moved = b0 + 2;
+                    else if (b0 != entry && ExactPredicates.Orient2d(p0, p1, pp) < 0) moved = b0;
                 } else {
-                    if (b0 + 2 != entry && ExactPredicates.Orient2d(new Vector2d(X[v2], Y[v2]), new Vector2d(X[v0], Y[v0]), pp) < 0) moved = b0 + 2;
-                    else if (b0 != entry && ExactPredicates.Orient2d(new Vector2d(X[v0], Y[v0]), new Vector2d(X[v1], Y[v1]), pp) < 0) moved = b0;
-                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(new Vector2d(X[v1], Y[v1]), new Vector2d(X[v2], Y[v2]), pp) < 0) moved = b0 + 1;
+                    if (b0 + 2 != entry && ExactPredicates.Orient2d(p2, p0, pp) < 0) moved = b0 + 2;
+                    else if (b0 != entry && ExactPredicates.Orient2d(p0, p1, pp) < 0) moved = b0;
+                    else if (b0 + 1 != entry && ExactPredicates.Orient2d(p1, p2, pp) < 0) moved = b0 + 1;
                 }
                 if (moved < 0) {
                     walkState = ws;
                     WalkSteps += steps;
-                    if (X[v0] == px && Y[v0] == py) { duplicate = v0; return t; }
-                    if (X[v1] == px && Y[v1] == py) { duplicate = v1; return t; }
-                    if (X[v2] == px && Y[v2] == py) { duplicate = v2; return t; }
+                    if (p0.x == px && p0.y == py) { duplicate = v0; return t; }
+                    if (p1.x == px && p1.y == py) { duplicate = v1; return t; }
+                    if (p2.x == px && p2.y == py) { duplicate = v2; return t; }
                     return t;
                 }
                 ++steps;
                 entry = H[moved];
-                t = entry / 3;
-                int tb = 3 * t;
-                if (V[tb] == inf || V[tb + 1] == inf || V[tb + 2] == inf) { walkState = ws; WalkSteps += steps; return t; }   // stepped over a hull edge that sees p strictly
+                t = (int)((uint)entry / 3u);
+                b0 = 3 * t;
+                v0 = V[b0]; v1 = V[b0 + 1]; v2 = V[b0 + 2];
+                if ((v0 == inf) | (v1 == inf) | (v2 == inf)) { walkState = ws; WalkSteps += steps; return t; }   // stepped over a hull edge that sees p strictly
             }
             walkState = ws;
             WalkSteps += steps;
@@ -613,6 +797,7 @@ namespace g3
         int LocateByScan(int p, out int duplicate)
         {
             duplicate = -1;
+            var pp = Pts[p];
             for (int t = 0; t < TriangleSlots; ++t) {
                 if (IsGhost(t)) continue;
                 bool inside = true;
@@ -621,7 +806,7 @@ namespace g3
                 if (!inside) continue;
                 for (int k = 0; k < 3; ++k) {
                     int u = V[3 * t + k];
-                    if (X[u] == X[p] && Y[u] == Y[p]) { duplicate = u; break; }
+                    if (Pts[u].x == pp.x && Pts[u].y == pp.y) { duplicate = u; break; }
                 }
                 return t;
             }
@@ -639,18 +824,19 @@ namespace g3
         {
             int i = 3 * t;
             int a = V[i], b = V[i + 1], c = V[i + 2];
-            var pp = new Vector2d(X[p], Y[p]);
+            var pp = Pts[p];
             if (c == Infinite) return GhostConflict(a, b, pp);
             if (a == Infinite) return GhostConflict(b, c, pp);
             if (b == Infinite) return GhostConflict(c, a, pp);
-            return ExactPredicates.InCircle(new Vector2d(X[a], Y[a]), new Vector2d(X[b], Y[b]), new Vector2d(X[c], Y[c]), pp) > 0;
+            return ExactPredicates.InCircle(Pts[a], Pts[b], Pts[c], pp) > 0;
         }
 
         bool GhostConflict(int a, int b, Vector2d p)
         {
-            int o = ExactPredicates.Orient2d(new Vector2d(X[a], Y[a]), new Vector2d(X[b], Y[b]), p);
+            var pa = Pts[a]; var pb = Pts[b];
+            int o = ExactPredicates.Orient2d(pa, pb, p);
             if (o != 0) return o > 0;
-            return X[a] != X[b] ? Between(X[a], X[b], p.x) : Between(Y[a], Y[b], p.y);
+            return pa.x != pb.x ? Between(pa.x, pb.x, p.x) : Between(pa.y, pb.y, p.y);
         }
 
         static bool Between(double a, double b, double v) => a < b ? a < v && v < b : b < v && v < a;
@@ -659,54 +845,62 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void Cavity(int t0, int p)
         {
-            if (++stamp == int.MaxValue) { Array.Clear(mark, 0, mark.Length); Array.Clear(reject, 0, reject.Length); stamp = 1; }
-            int st = stamp;
-            var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
-            var markArr = this.mark; var rejectArr = this.reject;
+            if (stamp >= int.MaxValue - 2) { Array.Clear(mark, 0, mark.Length); stamp = 0; }
+            int st = stamp + 1;
+            int rej = st + 1;
+            stamp = rej;
+            var pts = Pts; var V = this.V; var H = this.H;
+            var markArr = this.mark;
+            var stk = stack; var cav = cavity;
             var tU = tmpU; var tV = tmpV; var tOut = tmpOut;
             int inf = Infinite;
-            var pp = new Vector2d(X[p], Y[p]);
+            var pp = pts[p];
             int sp = 0, nc = 0, nb = 0;
             markArr[t0] = st;
-            stack[sp++] = t0;
+            stk[sp++] = t0;
             while (sp > 0) {
-                int t = stack[--sp];
-                if (nc == cavity.Length) Array.Resize(ref cavity, 2 * nc);
-                cavity[nc++] = t;
+                int t = stk[--sp];
+                if (nc + 2 >= cav.Length) { Array.Resize(ref cavity, 2 * cav.Length); cav = cavity; }
+                if (sp + 3 > stk.Length) { Array.Resize(ref stack, 2 * stk.Length); stk = stack; }
+                if (nb + 3 > tU.Length) { EnsureTemp(2 * tU.Length); tU = tmpU; tV = tmpV; tOut = tmpOut; }
+                cav[nc++] = t;
                 int b0 = 3 * t;
+                int tv0 = V[b0], tv1 = V[b0 + 1], tv2 = V[b0 + 2];
                 for (int k = 0; k < 3; ++k) {
-                    int e = b0 + k, outside = H[e], t2 = outside / 3;
-                    if (markArr[t2] == st) continue;
-                    if (rejectArr[t2] != st) {
+                    int outside = H[b0 + k];
+                    int t2 = (int)((uint)outside / 3u);
+                    int m2 = markArr[t2];
+                    if (m2 == st) continue;
+                    if (m2 != rej) {
                         int i2 = 3 * t2;
                         int a = V[i2], b = V[i2 + 1], c = V[i2 + 2];
                         bool inConf;
-                        if (c == inf) inConf = GhostConflict(a, b, pp);
-                        else if (a == inf) inConf = GhostConflict(b, c, pp);
-                        else if (b == inf) inConf = GhostConflict(c, a, pp);
-                        else inConf = ExactPredicates.InCircle(new Vector2d(X[a], Y[a]), new Vector2d(X[b], Y[b]), new Vector2d(X[c], Y[c]), pp) > 0;
+                        if ((a == inf) | (b == inf) | (c == inf)) {
+                            inConf = c == inf ? GhostConflict(a, b, pp)
+                                : a == inf ? GhostConflict(b, c, pp)
+                                : GhostConflict(c, a, pp);
+                        } else {
+                            inConf = ExactPredicates.InCircle(pts[a], pts[b], pts[c], pp) > 0;
+                        }
                         if (inConf) {
                             markArr[t2] = st;
-                            if (sp == stack.Length) Array.Resize(ref stack, 2 * sp);
-                            stack[sp++] = t2;
+                            stk[sp++] = t2;
                             continue;
                         }
-                        rejectArr[t2] = st;
+                        markArr[t2] = rej;
                     }
-                    if (nb == tU.Length) { EnsureTemp(2 * nb); tU = tmpU; tV = tmpV; tOut = tmpOut; }
                     // snapshot boundary vertices and outside half-edge while V and H are still read-only
-                    tU[nb] = V[e];
-                    tV[nb] = V[k == 2 ? b0 : e + 1];
+                    if (k == 0) { tU[nb] = tv0; tV[nb] = tv1; }
+                    else if (k == 1) { tU[nb] = tv1; tV[nb] = tv2; }
+                    else { tU[nb] = tv2; tV[nb] = tv0; }
                     tOut[nb] = outside;
                     ++nb;
                 }
             }
             if (nb != nc + 2) throw new InvalidOperationException("DelaunayKernel2: the cavity is not a disk");
-            if (cavity.Length < nb) Array.Resize(ref cavity, Math.Max(nb, 2 * cavity.Length));
             // new triangles: the cavity's slots, then two new ones
             int slots = TriangleSlots;
-            if (slots + 2 > V.Length / 3) { Grow(); V = this.V; H = this.H; }
-            var cav = cavity;
+            if (3 * (slots + 2) > V.Length) { Grow(); V = this.V; H = this.H; }
             cav[nc] = slots;
             cav[nc + 1] = slots + 1;
             var sAt = startAt;
@@ -737,7 +931,6 @@ namespace g3
             Array.Resize(ref V, 3 * capacity);
             Array.Resize(ref H, 3 * capacity);
             Array.Resize(ref mark, capacity);
-            Array.Resize(ref reject, capacity);
         }
 
         // keeps tmp arrays large enough for the cavity boundary
@@ -752,7 +945,8 @@ namespace g3
         internal const int DefaultSmallTieCap = 4096;
         internal int SmallTieCap = DefaultSmallTieCap;
         internal bool LastCanonicalizeUsedSmallTiePath;
-        internal bool HasMarkAboveStampForTests() { for (int t = 0; t < TriangleSlots; ++t) if (mark[t] > stamp) return true; return false; }
+        internal bool HasMarkAboveStampForTests() { for (int t = 0; t < TriangleSlots; ++t) if (mark[t] < 0 || mark[t] > stamp) return true; return false; }
+        internal int StampForTests { get => stamp; set => stamp = value; }
 
         /// <summary>
         /// Makes the result independent of the insertion order (decision D18): every Delaunay cell with more than three
@@ -768,32 +962,40 @@ namespace g3
             FailureVertex = -1;
             LastCanonicalizeUsedSmallTiePath = false;
             int slots = TriangleSlots;
-            var X = this.X; var Y = this.Y; var V = this.V; var H = this.H;
+            int edgeLimit = 3 * slots;
+            var Pts = this.Pts; var V = this.V; var H = this.H;
             int inf = Infinite;
             int smallCap = Math.Min(SmallTieCap, int.MaxValue / 2);
             int[] parent = null;
             int[] tieEdges = null;
             int ties = 0;
+            int firstGhost = -1, totalGhosts = 0;
             for (int t = 0, i = 0; t < slots; ++t, i += 3) {
                 int va = V[i], vb = V[i + 1], vc = V[i + 2];
-                if (va == inf || vb == inf || vc == inf) continue;
-                var a = new Vector2d(X[va], Y[va]);
-                var b = new Vector2d(X[vb], Y[vb]);
-                var c = new Vector2d(X[vc], Y[vc]);
+                if (va == inf || vb == inf || vc == inf) {
+                    if (firstGhost < 0) firstGhost = t;
+                    ++totalGhosts;
+                    continue;
+                }
+                var a = Pts[va];
+                var b = Pts[vb];
+                var c = Pts[vc];
                 if (ExactPredicates.Orient2d(a, b, c) <= 0) { failure = "triangle " + t + " is not counter-clockwise"; FailureVertex = va; return -1; }
                 for (int k = 0; k < 3; ++k) {
                     int e = i + k, f = H[e];
                     int ve = k == 0 ? va : k == 1 ? vb : vc;
                     int vn = k == 0 ? vb : k == 1 ? vc : va;
-                    int t2 = f / 3;
+                    if ((uint)f >= (uint)edgeLimit) { failure = "half-edge " + e + " has no matching twin"; FailureVertex = ve; return -1; }
+                    int t2 = (int)((uint)f / 3u);
                     int fBase = 3 * t2;
-                    int fNext = f - fBase == 2 ? fBase : f + 1;
+                    int fRem = f - fBase;
+                    int fNext = fRem == 2 ? fBase : f + 1;
                     if (H[f] != e || V[f] != vn || V[fNext] != ve) { failure = "half-edge " + e + " has no matching twin"; FailureVertex = ve; return -1; }
                     if (f < e) continue;
-                    int v2a = V[fBase], v2b = V[fBase + 1], v2c = V[fBase + 2];
-                    if (v2a == inf || v2b == inf || v2c == inf) continue;
-                    int vd = V[fNext == fBase + 2 ? fBase : fNext + 1];
-                    int s = ExactPredicates.InCircle(a, b, c, new Vector2d(X[vd], Y[vd]));
+                    // V[f] == vn != inf and V[fNext] == ve != inf are verified above, so only the opposite vertex vd can be Infinite.
+                    int vd = V[fRem == 0 ? fBase + 2 : f - 1];
+                    if (vd == inf) continue;
+                    int s = ExactPredicates.InCircle(a, b, c, Pts[vd]);
                     if (s > 0) { failure = "edge " + ve + "-" + vn + " is not locally Delaunay"; FailureVertex = ve; return -1; }
                     if (s == 0) {
                         if (parent == null) {
@@ -816,13 +1018,22 @@ namespace g3
                     }
                 }
             }
-            if (!HullIsConvex(out failure)) return -1;
+            if (!HullIsConvex(firstGhost, totalGhosts, out failure)) return -1;
             if (ties == 0) return 0;
             if (parent == null) {
                 LastCanonicalizeUsedSmallTiePath = true;
                 CanonicalizeSmallTies(tieEdges, ties);
                 return ties;
             }
+            CanonicalizeDenseTies(parent);
+            return ties;
+        }
+
+        void CanonicalizeDenseTies(int[] parent)
+        {
+            int slots = TriangleSlots;
+            var V = this.V;
+            int inf = Infinite;
             // flatten union-find roots once so member grouping and Fan read parent[t] directly in O(1);
             // offset by +2 so in-place counting sort leaves each root's slice at [count[root], count[root + 1]) without a fill clone
             var count = new int[slots + 2];
@@ -843,31 +1054,31 @@ namespace g3
             for (int root = 0; root < slots; ++root) {
                 int from = count[root], to = count[root + 1];
                 if (to - from < 2) continue;
-                Fan(parent, root, members, from, to, false, 0);
+                Fan(parent, root, members, from, to, false);
             }
-            return ties;
         }
 
         void CanonicalizeSmallTies(int[] tieEdges, int ties)
         {
-            if (++stamp == int.MaxValue) { Array.Clear(mark, 0, mark.Length); Array.Clear(reject, 0, reject.Length); stamp = 1; }
-            int st = stamp;
-            var markArr = mark; var rejectArr = reject;
+            if (stamp >= int.MaxValue - 1) { Array.Clear(mark, 0, mark.Length); stamp = 0; }
+            int st = ++stamp;
+            var markArr = mark;
             var localTri = new int[Math.Min(TriangleSlots, 2 * ties)];
             int m = 0;
             for (int k = 0; k < ties; ++k) {
                 int a = tieEdges[2 * k], b = tieEdges[2 * k + 1];
-                if (rejectArr[a] != st) { rejectArr[a] = st; localTri[m++] = a; }
-                if (rejectArr[b] != st) { rejectArr[b] = st; localTri[m++] = b; }
+                if (markArr[a] != st) { markArr[a] = st; localTri[m++] = a; }
+                if (markArr[b] != st) { markArr[b] = st; localTri[m++] = b; }
             }
             // ascending slot order so each cell's members[] and root order match the dense path slot-for-slot
             Array.Sort(localTri, 0, m);
-            for (int i = 0; i < m; ++i) markArr[localTri[i]] = i;
+            // store bitwise-negated local index (~i < 0) in mark[] so non-participating slots stay >= 0 without a second array
+            for (int i = 0; i < m; ++i) markArr[localTri[i]] = ~i;
             try {
                 var parent = new int[m];
                 for (int i = 0; i < m; ++i) parent[i] = i;
                 for (int k = 0; k < ties; ++k)
-                    Union(parent, markArr[tieEdges[2 * k]], markArr[tieEdges[2 * k + 1]]);
+                    Union(parent, ~markArr[tieEdges[2 * k]], ~markArr[tieEdges[2 * k + 1]]);
                 var count = new int[m + 2];
                 for (int i = 0; i < m; ++i) {
                     int r = Find(parent, i);
@@ -881,15 +1092,15 @@ namespace g3
                 for (int root = 0; root < m; ++root) {
                     int from = count[root], to = count[root + 1];
                     if (to - from < 2) continue;
-                    Fan(parent, root, members, from, to, true, st);
+                    Fan(parent, root, members, from, to, true);
                 }
             } finally {
-                // clear local indices from mark so future Cavity stamps cannot collide with them
+                // clear negative local indices from mark so future Cavity stamps cannot collide with them
                 for (int i = 0; i < m; ++i) markArr[localTri[i]] = 0;
             }
         }
 
-        Vector2d P(int v) => new Vector2d(X[v], Y[v]);
+        Vector2d P(int v) => Pts[v];
 
         static int Find(int[] parent, int x)
         {
@@ -904,10 +1115,10 @@ namespace g3
             if (a < b) parent[b] = a; else parent[a] = b;
         }
 
-        void Fan(int[] parent, int root, int[] members, int from, int to, bool small, int st)
+        void Fan(int[] parent, int root, int[] members, int from, int to, bool small)
         {
             var V = this.V; var H = this.H; var rep = Representative;
-            var markArr = mark; var rejectArr = reject;
+            var markArr = mark;
             var sAt = startAt; var tV = tmpV; var tOut = tmpOut;
             int start = -1, startRep = int.MaxValue, nb = 0;
             for (int m = from; m < to; ++m) {
@@ -915,7 +1126,7 @@ namespace g3
                 for (int k = 0; k < 3; ++k) {
                     int e = b0 + k, f = H[e];
                     int t2 = f / 3;
-                    if (small ? (rejectArr[t2] == st && parent[markArr[t2]] == root) : (parent[t2] == root)) continue;
+                    if (small ? (markArr[t2] < 0 && parent[~markArr[t2]] == root) : (parent[t2] == root)) continue;
                     int u = V[e];
                     if (nb == tV.Length) { EnsureTemp(2 * nb); tV = tmpV; tOut = tmpOut; }
                     sAt[u] = nb;
@@ -954,17 +1165,9 @@ namespace g3
         /// The ghosts form one cycle around the vertex at infinity, the hull turns left or goes straight at every vertex,
         /// and it winds once (exactly one lexicographically smallest local minimum).
         /// </summary>
-        bool HullIsConvex(out string failure)
+        bool HullIsConvex(int g, int total, out string failure)
         {
             failure = null;
-            int g = -1, total = 0;
-            var V = this.V; int inf = Infinite;
-            for (int t = 0, i = 0; t < TriangleSlots; ++t, i += 3) {
-                if (V[i] == inf || V[i + 1] == inf || V[i + 2] == inf) {
-                    if (g < 0) g = t;
-                    ++total;
-                }
-            }
             if (g < 0) { failure = "no hull"; return false; }
             // walk the hull: from ghost (a, b, inf), the next ghost is across the edge b -> inf... rotate around inf
             int count = 0, minima = 0;
@@ -985,7 +1188,7 @@ namespace g3
             return true;
         }
 
-        bool Less(int u, int v) => X[u] < X[v] || (X[u] == X[v] && Y[u] < Y[v]);
+        bool Less(int u, int v) => Pts[u].x < Pts[v].x || (Pts[u].x == Pts[v].x && Pts[u].y < Pts[v].y);
 
         /// <summary> the hull edge (a, b) of a ghost, in the ghost's order (interior to the right of a -> b) </summary>
         void HullEdge(int g, out int a, out int b, out int infEdge)

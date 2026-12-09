@@ -542,5 +542,216 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // ---- BoxApart (#2359 Stage 1) ----
+
+        static bool BoxExactlySeparated(Vector3d a, Triangle3d t, AxisAlignedBox3d b)
+        {
+            BigInteger tMin = Dot(a, t.V0), tMax = tMin;
+            for (int c = 1; c < 3; ++c) {
+                BigInteger p = Dot(a, t[c]);
+                if (p < tMin) tMin = p;
+                if (p > tMax) tMax = p;
+            }
+            BigInteger bMin = Dot(a, new Vector3d(b.Min.x, b.Min.y, b.Min.z)), bMax = bMin;
+            for (int mask = 1; mask < 8; ++mask) {
+                var corner = new Vector3d(
+                    (mask & 1) == 0 ? b.Min.x : b.Max.x,
+                    (mask & 2) == 0 ? b.Min.y : b.Max.y,
+                    (mask & 4) == 0 ? b.Min.z : b.Max.z);
+                BigInteger p = Dot(a, corner);
+                if (p < bMin) bMin = p;
+                if (p > bMax) bMax = p;
+            }
+            return bMin > tMax || tMin > bMax;
+        }
+
+        static double[] BoxArr(AxisAlignedBox3d b) => new[] { b.Min.x, b.Min.y, b.Min.z, b.Max.x, b.Max.y, b.Max.z };
+
+        [Fact]
+        public void BoxApart_ImpliesExactSeparationOfAllEightCorners_RandomPairs()
+        {
+            var r = new Random(20261208);
+            int apart = 0, close = 0, n = 10000;
+            for (int i = 0; i < n; ++i) {
+                Triangle3d t;
+                AxisAlignedBox3d b;
+                switch (i % 4) {
+                    case 0: {
+                        t = Needle(r, Random(r, 0.2), 3.0, 1e-3);
+                        Vector3d c = Random(r, 1.5), e = new Vector3d(0.05 + 0.3 * r.NextDouble(), 0.05 + 0.3 * r.NextDouble(), 0.05 + 0.3 * r.NextDouble());
+                        b = new AxisAlignedBox3d(c - e, c + e);
+                        break;
+                    }
+                    case 1: {
+                        t = new Triangle3d(Random(r, 1), Random(r, 1), Random(r, 1));
+                        Vector3d p = (t.V0 + t.V1 + t.V2) / 3 + Random(r, 1e-14);
+                        Vector3d e = new Vector3d(1e-3 * r.NextDouble(), 1e-3 * r.NextDouble(), 1e-3 * r.NextDouble());
+                        b = new AxisAlignedBox3d(p - e, p + e);
+                        break;
+                    }
+                    case 2: {
+                        Vector3d far = new Vector3d(4.5e5, 5.7e6, 120);
+                        t = Needle(r, far + Random(r, 0.1), 4.0, 1e-4);
+                        Vector3d c = far + Random(r, 1.0), e = new Vector3d(0.05, 0.05, 0.05);
+                        b = new AxisAlignedBox3d(c - e, c + e);
+                        break;
+                    }
+                    default: {
+                        t = Needle(r, Random(r, 0.1), 2.0, 1e-3);
+                        Vector3d normal = (t.V1 - t.V0).Cross(t.V2 - t.V0).Normalized;
+                        double gap = (r.Next(2) == 0 ? 1 : -1) * 1e-9 * Math.Pow(10, r.Next(8));
+                        Vector3d c = 0.5 * (t.V0 + t.V2) + gap * normal;
+                        Vector3d e = new Vector3d(1e-5, 1e-5, 1e-5);
+                        b = new AxisAlignedBox3d(c - e, c + e);
+                        break;
+                    }
+                }
+                double[] d = Data(t);
+                double[] ba = BoxArr(b);
+                bool any = false;
+                for (int k = 0; k < 4; ++k) {
+                    bool ak = TriangleSeparatingAxes.BoxApartAlong(d, 0, k, b.Min.x, b.Min.y, b.Min.z, b.Max.x, b.Max.y, b.Max.z);
+                    if (ak) {
+                        any = true;
+                        Assert.True(BoxExactlySeparated(Axis(d, 0, k), t, b), $"case {i} axis {k}: BoxApartAlong true, but exact corners are not separated");
+                    }
+                }
+                bool res = TriangleSeparatingAxes.BoxApart(d, 0, ba, 0);
+                Assert.Equal(any, res);
+                if (res) apart++; else close++;
+            }
+            Assert.True(apart > n / 4 && close > n / 10, $"{apart} apart, {close} close of {n}");
+        }
+
+        [Fact]
+        public void BoxApart_EachOfFourAxesSeparatesIndependently()
+        {
+            // Triangle in z = 0 with edges v0->v1 (y=0), v1->v2 (x+y=2), v2->v0 (x=0).
+            // Each box below is separated strictly along exactly ONE axis k in {0, 1, 2, 3} and overlaps on the other 3,
+            // killing any mutant that drops any axis (including the last edge axis k = 3, M5).
+            var t = new Triangle3d(new Vector3d(0, 0, 0), new Vector3d(2, 0, 0), new Vector3d(0, 2, 0));
+            double[] d = Data(t);
+            var boxes = new AxisAlignedBox3d[] {
+                new AxisAlignedBox3d(new Vector3d(0.2, 0.2, 0.5), new Vector3d(0.4, 0.4, 0.6)),     // k = 0: face normal only
+                new AxisAlignedBox3d(new Vector3d(0.5, -0.5, -0.1), new Vector3d(0.7, -0.3, 0.1)),  // k = 1: edge v0->v1 only
+                new AxisAlignedBox3d(new Vector3d(1.2, 1.2, -0.1), new Vector3d(1.4, 1.4, 0.1)),    // k = 2: edge v1->v2 only
+                new AxisAlignedBox3d(new Vector3d(-0.5, 0.5, -0.1), new Vector3d(-0.3, 0.7, 0.1)),  // k = 3: edge v2->v0 only
+            };
+            for (int k = 0; k < 4; ++k) {
+                AxisAlignedBox3d b = boxes[k];
+                for (int j = 0; j < 4; ++j) {
+                    bool sep = TriangleSeparatingAxes.BoxApartAlong(d, 0, j, b.Min.x, b.Min.y, b.Min.z, b.Max.x, b.Max.y, b.Max.z);
+                    Assert.Equal(j == k, sep);
+                }
+                Assert.True(TriangleSeparatingAxes.BoxApart(d, 0, BoxArr(b), 0), $"axis {k} must separate");
+            }
+        }
+
+        [Fact]
+        public void BoxApart_TouchingOrIntersectingBox_IsNeverApart()
+        {
+            var r = new Random(31);
+            for (int i = 0; i < 3000; ++i) {
+                Triangle3d t = Needle(r, Random(r, 1), 3.0, 1e-3);
+                double[] d = Data(t);
+                // box containing one corner of t
+                Vector3d v = t[i % 3];
+                var bCorner = new AxisAlignedBox3d(v - new Vector3d(0.1, 0.2, 0.3), v + new Vector3d(0.2, 0.1, 0.1));
+                Assert.False(TriangleSeparatingAxes.BoxApart(d, 0, BoxArr(bCorner), 0), $"case {i}: corner inside box");
+                // box touching a corner of t at its min or max corner
+                var bTouchMin = new AxisAlignedBox3d(v, v + new Vector3d(0.5, 0.5, 0.5));
+                var bTouchMax = new AxisAlignedBox3d(v - new Vector3d(0.5, 0.5, 0.5), v);
+                Assert.False(TriangleSeparatingAxes.BoxApart(d, 0, BoxArr(bTouchMin), 0), $"case {i}: corner touches min");
+                Assert.False(TriangleSeparatingAxes.BoxApart(d, 0, BoxArr(bTouchMax), 0), $"case {i}: corner touches max");
+                // degenerate point-box on an edge midpoint (exact when sum is exact)
+                Vector3d mid = 0.5 * (t.V0 + t.V2);
+                if (2 * mid.x == t.V0.x + t.V2.x && 2 * mid.y == t.V0.y + t.V2.y && 2 * mid.z == t.V0.z + t.V2.z)
+                    Assert.False(TriangleSeparatingAxes.BoxApart(d, 0, mid.x, mid.y, mid.z, mid.x, mid.y, mid.z), $"case {i}: exact midpoint");
+                // triangle's own AABB is never apart
+                var own = new AxisAlignedBox3d(t.V0); own.Contain(t.V1); own.Contain(t.V2);
+                Assert.False(TriangleSeparatingAxes.BoxApart(d, 0, BoxArr(own), 0), $"case {i}: own AABB");
+            }
+        }
+
+        [Fact]
+        public void BoxApart_WorstCaseMargin_SubnormalTiny_OverflowAndNaN_AndPinnedTerms()
+        {
+            // 1) 2-ulp worst-case axis: a box whose min-corner is WorstHigh and triangle ending at WorstLow
+            //    are NOT exactly separated, so BoxApartAlong must return false (kills halved/dropped Gamma)
+            Vector3d down = -1e-3 * WorstAxis;
+            var t = new Triangle3d(WorstLow, WorstLow + down + new Vector3d(1e-4, 0, 0), WorstLow + 2 * down);
+            double[] dt = DataOfAxis(WorstAxis, t);
+            var bWorst = new AxisAlignedBox3d(WorstHigh, WorstHigh + new Vector3d(1e-3, 1e-3, 1e-3));
+            Assert.False(BoxExactlySeparated(WorstAxis, t, bWorst));
+            Assert.False(TriangleSeparatingAxes.BoxApartAlong(dt, 0, 0, bWorst.Min.x, bWorst.Min.y, bWorst.Min.z, bWorst.Max.x, bWorst.Max.y, bWorst.Max.z));
+            // symmetric upper-side case (kills missing second branch lo > pmax + m)
+            var u = new Triangle3d(WorstHigh, WorstHigh - down + new Vector3d(0, 1e-4, 0), WorstHigh - 2 * down);
+            double[] du = DataOfAxis(WorstAxis, u);
+            var bLow = new AxisAlignedBox3d(WorstLow - new Vector3d(1e-3, 1e-3, 1e-3), WorstLow);
+            Assert.False(BoxExactlySeparated(WorstAxis, u, bLow));
+            Assert.False(TriangleSeparatingAxes.BoxApartAlong(du, 0, 0, bLow.Min.x, bLow.Min.y, bLow.Min.z, bLow.Max.x, bLow.Max.y, bLow.Max.z));
+
+            // 2) Subnormal Tiny = 2^-1072 boundary: kills dropped Tiny
+            var aSub = new Vector3d(Math.Pow(2, -537), 0, 0);
+            Func<double, Vector3d> low = (k) => new Vector3d(k * Math.Pow(2, -537), 0, 0);
+            double[] dSub = DataOfAxis(aSub, new Triangle3d(low(100), low(100), low(100)));
+            Assert.False(TriangleSeparatingAxes.BoxApartAlong(dSub, 0, 0, low(108).x, 0, 0, low(110).x, 0, 0), "gap of 2 Tiny");
+            Assert.True(TriangleSeparatingAxes.BoxApartAlong(dSub, 0, 0, low(109).x, 0, 0, low(110).x, 0, 0), "gap above 2 Tiny");
+            Assert.False(TriangleSeparatingAxes.BoxApartAlong(dSub, 0, 0, low(90).x, 0, 0, low(92).x, 0, 0), "gap of 2 Tiny below");
+            Assert.True(TriangleSeparatingAxes.BoxApartAlong(dSub, 0, 0, low(90).x, 0, 0, low(91).x, 0, 0), "gap above 2 Tiny below");
+
+            // 3) Pinned exact axis signs (negative & positive x, y, z) and margin terms: kills Math.Min/Max swaps,
+            //    sign flips, missing coordinate terms, and missing Math.Abs on negative products
+            var aSign = new Vector3d(-1, 2, -4);
+            // triangle at (0, 0, 0) has interval (-Tiny, Tiny) on aSign
+            double[] dZero = DataOfAxis(aSign, new Triangle3d(Vector3d.Zero, Vector3d.Zero, Vector3d.Zero));
+            // box [1, 2] x [-3, -2] x [1, 2]:
+            //   px in [-2, -1], py in [-6, -4], pz in [-8, -4] => exact box range [-16, -9] < 0 => apart!
+            Assert.True(TriangleSeparatingAxes.BoxApartAlong(dZero, 0, 0, 1, -3, 1, 2, -2, 2));
+            // box [-2, -1] x [2, 3] x [-2, -1]:
+            //   px in [1, 2], py in [4, 6], pz in [4, 8] => exact box range [9, 16] > 0 => apart!
+            Assert.True(TriangleSeparatingAxes.BoxApartAlong(dZero, 0, 0, -2, 2, -2, -1, 3, -1));
+            // box [-1, 1] x [1, 2] x [0, 1]: px in [-1, 1], py in [2, 4], pz in [-4, 0] => exact [-3, 5] spans 0 => NOT apart!
+            Assert.False(TriangleSeparatingAxes.BoxApartAlong(dZero, 0, 0, -1, 1, 0, 1, 2, 1));
+            // negative-product magnitude cancellation test: axis (1, -1, 0), box [1024, 1024] x [1024, 1024] x [0, 0]
+            //   pmin = pmax = 0, smin = smax = 2048 => margin m = 8u * 2048 = 2^-39; triangle at z=0, x-y = 2^-40 is inside margin!
+            var aCancel = new Vector3d(1, -1, 0);
+            double[] dCancel = DataOfAxis(aCancel, new Triangle3d(new Vector3d(P2(-40), 0, 0), new Vector3d(P2(-40), 0, 0), new Vector3d(P2(-40), 0, 0)));
+            Assert.False(TriangleSeparatingAxes.BoxApartAlong(dCancel, 0, 0, 1024, 1024, 0, 1024, 1024, 0), "kills dropped Math.Abs on cancellation");
+            double[] dFar = DataOfAxis(aCancel, new Triangle3d(new Vector3d(P2(-37), 0, 0), new Vector3d(P2(-37), 0, 0), new Vector3d(P2(-37), 0, 0)));
+            Assert.True(TriangleSeparatingAxes.BoxApartAlong(dFar, 0, 0, 1024, 1024, 0, 1024, 1024, 0), "above margin is apart");
+
+            // 4) Non-finite (NaN, +-inf) and overflow -> NEVER apart
+            var baseTri = new Triangle3d(new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0));
+            double[] dBase = Data(baseTri);
+            Assert.True(TriangleSeparatingAxes.BoxApart(dBase, 0, 0, 0, 5, 1, 1, 6));
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity }) {
+                Assert.False(TriangleSeparatingAxes.BoxApart(dBase, 0, bad, 0, 5, 1, 1, 6));
+                Assert.False(TriangleSeparatingAxes.BoxApart(dBase, 0, 0, bad, 5, 1, 1, 6));
+                Assert.False(TriangleSeparatingAxes.BoxApart(dBase, 0, 0, 0, bad, 1, 1, 6));
+                Assert.False(TriangleSeparatingAxes.BoxApart(dBase, 0, 0, 0, 5, bad, 1, 6));
+                Assert.False(TriangleSeparatingAxes.BoxApart(dBase, 0, 0, 0, 5, 1, bad, 6));
+                Assert.False(TriangleSeparatingAxes.BoxApart(dBase, 0, 0, 0, 5, 1, 1, bad));
+                double[] dBad = DataOfAxis(new Vector3d(bad, 1, 1), baseTri);
+                Assert.False(TriangleSeparatingAxes.BoxApartAlong(dBad, 0, 0, 0, 0, 5, 1, 1, 6));
+            }
+            // overflow at 1e300
+            double big = 1e300;
+            double[] dBig = Data(new Triangle3d(big * baseTri.V0, big * baseTri.V1, big * baseTri.V2));
+            Assert.False(TriangleSeparatingAxes.BoxApart(dBig, 0, 0, 0, 5 * big, big, big, 6 * big));
+
+            // 5) Power-of-two scaling invariance across [-180, 180]
+            var rotTri = Needle(new Random(77), new Vector3d(0.2, -0.3, 0.1), 2.5, 1e-3);
+            var probeBox = new AxisAlignedBox3d(new Vector3d(0.5, 0.5, 0.5), new Vector3d(0.6, 0.6, 0.6));
+            bool refAns = TriangleSeparatingAxes.BoxApart(Data(rotTri), 0, BoxArr(probeBox), 0);
+            Assert.True(refAns);
+            foreach (int k in new[] { -180, -60, -1, 1, 45, 180 }) {
+                double f = P2(k);
+                var ts = new Triangle3d(f * rotTri.V0, f * rotTri.V1, f * rotTri.V2);
+                var bs = new AxisAlignedBox3d(f * probeBox.Min, f * probeBox.Max);
+                Assert.Equal(refAns, TriangleSeparatingAxes.BoxApart(Data(ts), 0, BoxArr(bs), 0));
+            }
+        }
     }
 }

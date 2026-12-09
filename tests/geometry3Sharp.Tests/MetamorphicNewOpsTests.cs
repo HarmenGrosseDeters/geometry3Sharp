@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// Nightly fuzzing of the newer exact operations on procedural seeded scenes (#2153 item 6), with one fast PR-tier smoke case each:
     /// <see cref="ToleranceBandBoolean"/> (#2138) and the coupled rounding escalation of <see cref="ExactMeshPartition"/> (#2148).
-    /// PolyhedralCutCellMesher (#2139) is not in here yet: it is added when #2139 is merged.
+    /// <see cref="PolyhedralCutCellMesher"/> (#2139) has its own suite in <see cref="MetamorphicCutCellTests"/>.
     /// <para>
     /// ToleranceBandBoolean properties, per seeded scene (2 or 3 convex solids with scaled envelopes, one of nine expressions, some with a
     /// repeated operand): (T1) the status is Success, or an honest refusal with an error text; (T2) with a clean rounding, the three meshes

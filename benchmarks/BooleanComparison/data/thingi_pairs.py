@@ -7,6 +7,9 @@
 #                                                          the clean list with `filter`) -> <dir>/meshes
 #   python3 data/thingi_pairs.py filter <dir>              NotCleanReason of every candidate -> <dir>/filter.csv, and
 #                                                          thingi-pairs/clean_models.csv (committed)
+#   python3 data/thingi_pairs.py selfint <dir>             the metadata only (no mesh) -> thingi-pairs/selfint_models.csv (committed):
+#                                                          the models the metadata reports self-intersecting (the 4524 of
+#                                                          Valque and Lazard 2025), id, triangles and that count
 #   python3 data/thingi_pairs.py generate                  the pair lists thingi-pairs/pairs.csv, pairs_size.csv from
 #                                                          clean_models.csv and the seeds (no network, no meshes)
 #   python3 data/thingi_pairs.py manifest <pairs.csv> <dir> <out.jsonl> [--limit N]
@@ -134,6 +137,25 @@ def candidates(d):
     return sorted((k for k in s if k in g and all(s[k][c] == "TRUE" for c in CATEGORIES) and g[k]["num_self_intersections"] == "0"
                    and lo <= int(g[k]["num_faces"]) <= hi), key=int)
 
+def selfint_rows(geometry):
+    """the self-intersecting models of geometry_data.csv's rows (num_self_intersections > 0): (id, triangles, count), by id"""
+    return sorted(((r["file_id"], int(r["num_faces"]), int(r["num_self_intersections"])) for r in geometry
+                   if int(r["num_self_intersections"]) > 0), key=lambda x: int(x[0]))
+
+def cmd_selfint(d, out=LISTS):
+    fetch_file(f"{BASE}/resolve/main/metadata/geometry_data.csv", os.path.join(d, "geometry_data.csv"))
+    rows = selfint_rows(csv.DictReader(open(os.path.join(d, "geometry_data.csv"))))
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, "selfint_models.csv"), "w") as f:
+        f.write("# Thingi10K models whose metadata (geometry_data.csv) reports self-intersections: the set of Valque and Lazard 2025\n"
+                "# (docs/sources/exact-arithmetic-and-booleans.md). Ids, triangles and self-intersection counts only; no mesh\n")
+        f.write("id,tris,self_intersections\n" + "".join(f"{k},{n},{c}\n" for k, n, c in rows))
+    print(len(rows), "self-intersecting models")
+
+def read_selfint(path=None):
+    with open(path or os.path.join(LISTS, "selfint_models.csv")) as f:
+        return [(r["id"], int(r["tris"]), int(r["self_intersections"])) for r in csv.DictReader(l for l in f if not l.startswith("#"))]
+
 def pair_models(*names):
     ids = set()
     for name in names:
@@ -242,6 +264,7 @@ if __name__ == "__main__":
     a = sys.argv[1:]
     if a[:1] == ["fetch"]: cmd_fetch(a[1], "--pairs" in a)
     elif a[:1] == ["filter"]: cmd_filter(a[1])
+    elif a[:1] == ["selfint"]: cmd_selfint(a[1])
     elif a[:1] == ["generate"]: generate()
     elif a[:1] == ["manifest"]: cmd_manifest(a[1], a[2], a[3], int(a[a.index("--limit") + 1]) if "--limit" in a else None)
     elif a[:1] == ["summary"]: cmd_summary(a[1:])

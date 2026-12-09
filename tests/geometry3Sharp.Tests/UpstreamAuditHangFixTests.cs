@@ -95,10 +95,14 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void Polygon2dBoxTree_OneVertex_ThrowsAsBefore()
+        public void Polygon2dBoxTree_OneVertex_FindsTheSingleVertex()
         {
-            // (only the empty polygon was a hang; a polygon of one vertex threw and keeps throwing)
-            Assert.Throws<IndexOutOfRangeException>(() => new Polygon2dBoxTree(new Polygon2d(new[] { new Vector2d(1, 2) })));
+            var pt = new Vector2d(1, 2);
+            var tree = new Polygon2dBoxTree(new Polygon2d(new[] { pt }));
+            Assert.Equal(5.0, tree.SquaredDistance(Vector2d.Zero, out int seg, out double t));
+            Assert.Equal(0, seg);
+            Assert.Equal(0.0, t);
+            Assert.Equal(pt, tree.NearestPoint(Vector2d.Zero));
         }
 
         [Fact]
@@ -290,11 +294,10 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SplitToTargetLength_EmptyPolygon_ThrowsAsBefore_AndNothingToSplitIsAsBefore()
+        public void SplitToTargetLength_EmptyPolygon_ReturnsEmpty_AndNothingToSplitIsAsBefore()
         {
             Polygon2d sq = Polygon2d.MakeRectangle(Vector2d.Zero, 1, 1);
-            // (an empty polygon was no hang: it threw and keeps throwing)
-            Assert.Throws<ArgumentOutOfRangeException>(() => CurveUtils2.SplitToTargetLength(new Polygon2d(), 1));
+            Assert.Equal(0, CurveUtils2.SplitToTargetLength(new Polygon2d(), 1).VertexCount);
             // nothing to split (one vertex, or coincident vertices) with length 0: returned as before
             Assert.Equal(1, CurveUtils2.SplitToTargetLength(new Polygon2d(new[] { new Vector2d(1, 2) }), 0).VertexCount);
             Assert.Equal(3, CurveUtils2.SplitToTargetLength(new Polygon2d(new[] { new Vector2d(1, 2), new Vector2d(1, 2), new Vector2d(1, 2) }), 0).VertexCount);
@@ -321,9 +324,11 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void LaplacianSmooth_EmptyList_ThrowsAsBefore_OneVertexDoesNothing()
+        public void LaplacianSmooth_EmptyList_IsNoOp_OneVertexDoesNothing()
         {
-            Assert.Throws<ArgumentOutOfRangeException>(() => CurveUtils2.LaplacianSmooth(new List<Vector2d>(), 0.5, 3, false));
+            var empty = new List<Vector2d>();
+            CurveUtils2.LaplacianSmooth(empty, 0.5, 3, false);
+            Assert.Empty(empty);
             var one = new List<Vector2d> { new Vector2d(1, 2) };
             CurveUtils2.LaplacianSmooth(one, 0.5, 3, false);
             Assert.Equal(new Vector2d(1, 2), one[0]);

@@ -626,7 +626,7 @@ namespace g3
 			//  [TODO] if we had tri iterator for a, couldn't we check each tri for b  (skipping t0 and t1) ?
             int edges_a_count = vertex_edges.Count(a); 
             int eac = InvalidID, ead = InvalidID, ebc = InvalidID, ebd = InvalidID;
-            foreach ( int eid_a in vertex_edges.ValueItr(a) ) { 
+            foreach ( int eid_a in vertex_edges.Values(a) ) { 
 				int vax =  edge_other_v(eid_a, a);
                 if ( vax == c ) {
                     eac = eid_a;
@@ -638,7 +638,7 @@ namespace g3
                 }
 				if ( vax == b )
 					continue;
-                foreach (int eid_b in vertex_edges.ValueItr(b)) {
+                foreach (int eid_b in vertex_edges.Values(b)) {
 					if ( edge_other_v(eid_b, b) == vax )
 						return MeshResult.Failed_InvalidNeighbourhood;
 				}
@@ -691,7 +691,7 @@ namespace g3
 			// 3) for other edges, replace a with b, and add that edge to b
 			// 4) replace a with b in all triangles connected to a
 			int tad = InvalidID, tac = InvalidID;
-            foreach ( int eid in vertex_edges.ValueItr(a)) { 
+            foreach ( int eid in vertex_edges.Values(a)) { 
 				int o = edge_other_v(eid, a);
 				if (o == b) {
 					if ( vertex_edges.Remove(b,eid) != true )
@@ -918,7 +918,7 @@ namespace g3
             // [TODO] this acts on each interior tri twice. could avoid using vtx-tri iterator?
             if (a != c) {
 				// replace c w/ a in edges and tris connected to c, and move edges to a
-                foreach ( int eid in vertex_edges.ValueItr(c)) { 
+                foreach ( int eid in vertex_edges.Values(c)) { 
 					if (eid == eDiscard)
 						continue;
 					replace_edge_vertex(eid, c, a);
@@ -946,7 +946,7 @@ namespace g3
 
 			if (d != b) {
 				// replace d w/ b in edges and tris connected to d, and move edges to b
-                foreach (int eid in vertex_edges.ValueItr(d)) { 
+                foreach (int eid in vertex_edges.Values(d)) { 
 					if (eid == eDiscard)
 						continue;
 					replace_edge_vertex(eid, d, b);
@@ -1189,7 +1189,7 @@ namespace g3
         List<int> vertex_vertices_list(int vid)
         {
             List<int> vnbrs = new List<int>();
-            foreach (int eid in vertex_edges.ValueItr(vid))
+            foreach (int eid in vertex_edges.Values(vid))
                 vnbrs.Add(edge_other_v(eid, vid));
             return vnbrs;
         }

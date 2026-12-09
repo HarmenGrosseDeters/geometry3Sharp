@@ -93,6 +93,7 @@ huggingface into a directory outside the repository (individual licences, mostly
 | `pairs.csv` | 1000 pairs, seed 20261104: model ids a and b, quaternion q (x y z w) and translation t of B |
 | `pairs_cgal_sample.csv` | 100 of the 1000 pairs (same rows and pair numbers), seed 20261106, partial Fisher-Yates over the list: the pairs CGAL EPECK runs on |
 | `pairs_size.csv` | the size class, 100 pairs, seed 20261105, models with 100 001-1 000 000 triangles |
+| `selfint_models.csv` | the 4524 models whose metadata (`geometry_data.csv`) reports self-intersections, the set of Valque and Lazard 2025: id, triangles and that count; `python3 data/thingi_pairs.py selfint <dir>` rebuilds it from the metadata alone (no mesh). Used by the rounding comparison of `certify-thingi.yml` ([below](#the-checker-on-thingi10k-certify-thingi-2026-11-25)) |
 
 **Filter** (which models may be drawn): Thingi10K's own metadata first (`geometry_data.csv`, `input_summary.csv`:
 closed, edge manifold, vertex manifold, no degenerate faces, no duplicated faces, PWN, zero self-intersections, 1k-1M
@@ -531,6 +532,74 @@ Reading the table (one run, one runner: the times are indicative; `clean` is `No
 - **Removed components** (`ours`, sum over the chosen results): 165 in `ucd`, 0 in `dui`, 1166 in `iud`: the third step of `iud` (R2 - A, with R2 containing a near-copy of A in many chains) removes most of them.
 - **Time of the chosen operation**: ours about 100 to 230 ms at step 1 and 1.9 to 2.4 s at step 3 (the inputs grow: results of earlier steps with many more triangles), manifold 34 / 37 / 65 ms (`ucd`), CGAL EPECK 20 to 50 ms at step 1 and 0.9 to 1.3 s at step 3.
 
+
+## Pairwise booleans on ABC models
+
+The class `abc-pairs` (owner decision 2026-12-08) runs **single booleans** (union, intersection, difference) on pairs of the ABC models of [`abc-chained`](#chained-booleans-on-abc-models). The models are the same: the seeded sample of one chunk, snapped to single precision, welded and filtered by `abc_chained.py select` and `prepare`. The dataset terms are those of `abc-chained`: run-time fetching on GitHub-hosted runners only, and no model or derived mesh is committed, redistributed or uploaded. Only result rows, the model ids and the pair list leave a job, and no PR-tier test fetches anything.
+
+**Three placements** (`data/abc_pairs.py generate`; the counts are inputs of the workflow; each class has its own SplitMix64 stream, seed 20261208, so a shorter list is a prefix):
+
+| class | placement | default count | compare.py case |
+|---|---|---|---|
+| `abc-pairs-generic` | the EMBER placement of `thingi-pairs`: both models normalized to the unit box, B rotated uniformly at random (Shoemake) and translated uniformly in [-0.5, 0.5]^3 | 300 | `thingi_pair` |
+| `abc-pairs-contact` | the exact contact placements of `thingi-contact` (face contact, partial overlap, ulp shift, a few ulps, mirror; the last three against a copy of A), every sum checked exact | 200 | `thingi_contact` |
+| `abc-pairs-self` | the model against a copy rotated about the centre of its bounding box by an angle log-uniform in [1e-6, 0.2] rad about a uniformly random axis, no translation: nearly coincident surfaces everywhere | 100 | `thingi_pair` |
+
+**Methods and oracle.** Ours, manifold (manifold3d 3.0.1) and CGAL EPECK, each as a black box run by `compare.py`, with the oracle and the row format of `thingi-pairs`: status, `NotCleanReason` of each result, the volume identities against the inputs (class tolerance 1e-7), time, and for ours the components the rounding removed. `abc_pairs.py summary` prints one line per class and method, and for `abc-pairs-contact` one per placement. "Empty, removed by rounding" counts results that are empty only because the rounding removed components.
+
+**Runs** (`.github/workflows/abc-pairs.yml`, `workflow_dispatch` only). One job per shard of the pair list (default 50 pairs, 4 jobs at a time). Every job downloads the chunk and prepares the same models, and the publish job checks that all jobs saw the same clean list (a hash in `lib_sha.txt`). A job stops starting pairs after `budget_min` minutes and keeps the finished ones. The rows go to the data branch `runs/abc-pairs` (`run-<run id>-<label>`, with `table.md` of the whole run), and the job log has them as `ABCPAIR {json}` lines.
+
+```
+python3 data/abc_pairs.py generate clean_raw.csv.clean pairs.csv --generic 300 --contact 200 --self 100
+python3 data/abc_pairs.py manifest data pairs.csv cases.jsonl --lo 0 --hi 50
+python3 compare.py cases.jsonl results.jsonl --methods ours,manifold,cgal_epeck --timeout 300 -j 1 --resume
+python3 data/abc_pairs.py summary results.jsonl
+```
+
+**Features for the stratified benchmark.** Every pairwise case that `compare.py` runs now carries the cheap pre-run features of the placed pair in its row (`input.features`, from `BooleanComparison pair-features`; `BOOLCMP_FEATURES=0` turns them off). They cover the sizes and their ratio, the overlap box and the share of triangles in it, the box candidate pairs (total, mean and maximum per triangle), the exactly coplanar and near-coincident candidate pairs, the largest valence, the boundary vertices, the largest coplanar patch and the densest cluster cell inside the overlap box, and the coordinate and shape measures. They use only O(T) scans, one box sweep (capped at 5e8 box comparisons and 5e7 candidates) and `Orient3d` (once per mesh edge for the coplanar patches, up to three times per candidate pair), never a boolean. The first job of an `abc-pairs` run also writes `model_features.csv` (`model-features`: numbers per model id only). The strata are defined in [`docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md`](../../docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md): `data/strata.py report <results.jsonl>...` prints the coverage header and the outcomes and timing per stratum, and `.github/workflows/boolean-features.yml` measures the pairs of earlier runs (no boolean) and reports their stored rows. The procedural families for the strata the real pools lack (phase 2: `synth-strata`, `data/strata_families.py`, `.github/workflows/strata-families.yml`) are in section 10 of that note.
+
+The tests (`test_abc_pairs.py`) cover the pair list (determinism, prefixes, ranges, the three classes), the plan, the manifest and the summary, and they run one pair of each class end to end on procedural meshes. They also check the features against known values: a face contact of two cubes (84 box candidates, 20 coplanar pairs), disjoint boxes, a copy rotated by 1e-6 (near-coincident pairs, none coplanar), a cone's 300-valent apex inside and outside the overlap, an open boundary inside and outside the overlap box, and the model features of a cube.
+
+**First run** (run 48235389831, 2026-12-09):
+- library master e0720575; chunk 0000; the defaults (300 generic, 200 contact, 100 self);
+- 12 shards finished in 55 minutes, with no placement refused;
+- 381 of the 400 sampled models are clean with 500-30000 triangles (exact weld, as in `abc-chained`; the hash of the clean list is the same in every shard);
+- manifold3d 3.0.1, CGAL 6.1.1 (Ubuntu package 6.1.1-2).
+
+The rows are on `runs/abc-pairs/run-48235389831-first`. The table counts the operations: clean, volume-consistent empty, empty because the rounding removed components, unclean (by reason), and time.
+
+| class | method | clean | empty | empty, removed by rounding | unclean | failed / timeout | median / p95 / max ms |
+|---|---|---|---|---|---|---|---|
+| generic (300) | ours | 733 | 167 | 0 | – | 0 | 211 / 338 / 547 |
+| generic | manifold | 587 | 167 | 0 | degenerate 146 | 0 | 30 / 45 / 57 |
+| generic | CGAL EPECK | 713 | 167 | 0 | degenerate 20 | 0 | 43 / 88 / 126 |
+| self (100) | ours | 300 | 0 | 0 | – | 0 | 465 / 984 / 1661 |
+| self | manifold | 58 | 0 | 0 | degenerate 242 | 0 | 53 / 136 / 279 |
+| self | CGAL EPECK | 57 | 0 | 0 | degenerate 243 | 0 | 176 / 381 / 511 |
+| face-contact (39) | ours | 77 | 39 | 0 | pinches 1 | 0 | 275 / 654 / 897 |
+| face-contact | manifold | 71 | 38 | 0 | degenerate 6, self-intersections 1, empty (inconsistent) 1 | 0 | 32 / 46 / 58 |
+| face-contact | CGAL EPECK | 68 | 39 | 0 | degenerate 9, pinches 1 | 0 | 49 / 2498 / 3086 |
+| partial-overlap (40) | ours | 116 | 4 | 0 | – | 0 | 270 / 480 / 583 |
+| partial-overlap | manifold | 92 | 4 | 0 | degenerate 24 | 0 | 33 / 55 / 60 |
+| partial-overlap | CGAL EPECK | 105 | 4 | 0 | degenerate 11 | 0 | 40 / 144 / 318 |
+| mirror (48) | ours | 110 | 1 | 0 | pinches 33 | 0 | 854 / 2411 / 3337 |
+| mirror | manifold | 53 | 1 | 0 | degenerate 77, pinches 6, not closed 5, self-intersections 2 | 0 | 48 / 372 / 416 |
+| mirror | CGAL EPECK | 28 | 1 | 0 | degenerate 94, pinches 4 | 17 | 1694 / 11028 / 13322 |
+| ulp-shift (37) | ours | 74 | 0 | 37 | – | 0 | 1492 / 7703 / 25181 |
+| ulp-shift | manifold | 80 | 8 | 0 | not closed 11, self-intersections 6, pinches 4, inside-out 2 | 0 | 66 / 184 / 208 |
+| ulp-shift | CGAL EPECK | 0 | 0 | 0 | not closed 82, degenerate 15 | 14 | 4482 / 30096 / 31498 |
+| ulp-shift-few (36) | ours | 76 | 0 | 32 | – | 0 | 1327 / 6556 / 26110 |
+| ulp-shift-few | manifold | 73 | 3 | 0 | self-intersections 12, degenerate 7, not closed 6, pinches 6, inside-out 1 | 0 | 68 / 264 / 304 |
+| ulp-shift-few | CGAL EPECK | 0 | 0 | 0 | not closed 60, degenerate 36 | 12 | 5406 / 25314 / 27090 |
+
+- **Generic pairs.** Ours is clean in every operation. Manifold and CGAL leave degenerate triangles in 16 % and 2 % of the operations, and are 7 and 5 times faster (median).
+- **Self copies** (a rotation by 1e-6 to 0.2 rad). Ours is clean in all 300 operations, removing 98 components. Manifold and CGAL leave degenerate triangles in about 80 %. In 9 of the 100 pairs, the volume identities of ours miss the class tolerance 1e-7, by up to 4.6e-6, on clean results. This is the drift of the rounding on nearly coincident surfaces, where the difference has a tiny volume.
+- **ulp-shift placements.** The difference of a model and its copy shifted by a few ulps is, exactly, a shell a few ulps thick. Ours removes it in every pair (69 of 69, "empty, removed by rounding"), under the rule for thin exact solids (owner 2026-11-19). Manifold returns a shell, mostly closed. CGAL EPECK closes none (or times out).
+  - The 23 operations of ours above 5 s are all in these placements.
+  - Two take more than 20 s: the difference of model 00002726 (trimesh_012) and its shifted copy, 26.1 s and 25.2 s. The rounding takes 22 s of them: 342 k pieces, 150 k of them degenerate. It stops at its pair-test budget (2e7) and then removes 314 thin components.
+  - This is the budget-stop class of #1630 / #1047. Among the cheap features of the pair, only the near-coincident candidates (19.7 k of 232 k) flag it.
+- **Mirror.** 32 of the 33 pinched results of ours are differences. A minus its mirror image across a face plane touches itself along that plane, so the pinches are taken to be those of the exact result; that is not verified here.
+- Every row carries the pair features, and the first shard wrote the model features of the 400 sampled models (`model_features.csv`). The stratified benchmark uses both ([BOOLEAN_BENCHMARK_STRATIFICATION.md](../../docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md)).
 
 ## Open Boolean Benchmark runner
 
@@ -1674,6 +1743,40 @@ dotnet run -c Release -- certify thingi contact <a.stl> <b.stl> ulp-shift-few 0 
 ```
 
 On GitHub: `.github/workflows/certify-thingi.yml` (`workflow_dispatch` only, GitHub-hosted `ubuntu-latest`; plan, fetch at run time, run, summary; the artifact holds rows only, no mesh). The defaults are the contact variants ulp-shift, ulp-shift-few and mirror, 3 pairs each under 20000 triangles (the cases of the note's four uncovered operations, #1712); `self_count` and `pairs_count` add the self-unions and pairs of the note's sample. `only_case` (eg `contact-0001-mirror`) plans a single case and `extra_args` adds arguments of the tool, one run per `;`-separated set (`ops=union clauses split=5`: the clause times on stderr and a deeper `SplitDepth`); both empty keep the run above. The tool argument `dump-uncovered` (eg in `extra_args`) adds `uncovered_triangles` to a row that is not certified: at most 20 triangles that stayed uncovered, each with its corners (doubles), area and the 6 nearest candidates (corners, distance of each corner and of the centroid; Delta is the bound); the log prints one `uncovered|` line per triangle. Without it rows are as before.
+
+**Rounding comparison with Valque and Lazard 2025** (owner approval 2026-12-08). `--rounding N` of `plan` (the workflow input `rounding_count`) adds, for the
+first N models of `selfint_models.csv` in a SplitMix64 order (seed 20261208) under `--max-tris`, two cases each: `MeshRobustRepair` with
+`SafeRounding` off (`round-<id>-off`) and on (`round-<id>-on`), one process each (`BooleanComparison rounding-thingi <mesh> off|on`,
+`RoundingThingi.cs`). The row: Apply()'s value, the stage of the result and its reason, `NotCleanReason` of the result with the
+self-intersection check (the verdict, computed apart from the repair), the exact resolve's reason and rounds, the rounding repairs of the
+last round (clean, defects left, largest drift in the input's units and over its diagonal, converted from the repair's working frame; triangles removed), and the milliseconds of the
+whole repair and of all its phases and sub-phases (`ms_<phase>`, dots as underscores). The rounding has no clock of its own there: the exact resolve's time on less off bounds it.
+
+`summary` prints:
+- the verdicts per mode;
+- the rounding's results;
+- the times;
+- the models by their pair of verdicts;
+- the refusals (`Apply()` false) by stage and reason;
+- the cases above 20 s with their largest top-level phase;
+- the list of the cases that are not clean, with their reasons.
+
+Stage 2 (all 4476 models up to 1M triangles) is in [docs/perf/SAFE_ROUNDING_THINGI10K.md](../../docs/perf/SAFE_ROUNDING_THINGI10K.md).
+
+**The defects left at the rounding's budget, as clusters** (the lever comparison of #1630 and #1047). `BooleanComparison defect-clusters fans:<slices>|rotated:<mesh> union|intersection|difference [budget]` (`DefectClusters.cs`) runs one boolean and writes one JSON row:
+- the rounding's stop, evaluations and pair tests (counted and exact);
+- the defects left;
+- the defect triangles of the result (intersecting pairs, and triangles below `DegenerateArea` of the squared diagonal) grouped into clusters, joined by an intersection or a common vertex;
+- the histogram of the clusters' vertex counts.
+
+`fans:<n>` is the capped cylinder with its 2-ulp shift. `rotated:<mesh>` is the mesh with its rotated, shifted copy, as `export` makes it.
+
+The Thingi10K runs take no count of their own. `--only-case clusters-<id>-<op>[-<budget>]` of `certify_thingi.py plan` (the workflow input `only_case`) plans such a case by its name, eg `clusters-42327-union`. The run writes its row into the job log (`row| `), and `summary` prints the cluster table.
+`--rounding N@OFFSET` (the same in the input) takes N models from position OFFSET of that order: the shards `1500@0`,
+`1500@1500`, `1500@3000` are the whole sample without overlap. The run prints every rounding row into the job log as one line
+`row| <json>`, and `summary` reads such lines from saved job logs (`gh api repos/<owner>/<repo>/actions/jobs/<id>/logs > shard.log`), so
+`python3 data/certify_thingi.py summary shard0.log shard1.log shard2.log` is the summary of all shards, also where the artifact cannot be
+downloaded.
 
 The reusable entry point is `CertifyThingi.CertifyRow(a, b, op, split, noCheck, clauses)`: two meshes and an operation in, one
 verdict row out (the meshes are not changed, nothing is written). The row, one JSON object per operation (the command adds `kind`,

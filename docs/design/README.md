@@ -22,6 +22,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [BISECTOR_PREDICATES.md](BISECTOR_PREDICATES.md) | **Test-coupled:** Bisector predicates of the restricted Voronoi diagram and their symbolic perturbation (certified remeshing stage 1b) |
 | [EXACT_FALLBACK_MONOMIALS.md](EXACT_FALLBACK_MONOMIALS.md) | **Test-coupled:** Stack-allocated monomial kernels for exact double predicates at any exponent |
 | [MITERED_SHELL_CELLS.md](MITERED_SHELL_CELLS.md) | Mitered offset: disjoint shell cells instead of overlapping prisms; counting prototype (3.6x to 6.1x fewer pieces on convex inputs), exact shared walls, where the partition applies (#2040) |
+| [MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md) | Holistic strategy & architectural review of `MeshMiteredOffset`: full issue & nightly failure inventory, per-stage fixed-corpus measurements, literature check, ranked root causes, alternatives, and ordered work packages (no library code) |
 | [EXACT_LIMB_SIGNS.md](EXACT_LIMB_SIGNS.md) | Exact sign stages on stack limbs |
 | [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md) | Exact sign of signed mesh volume for zero-volume sheet removal |
 | [CHEAPER_CONSTRUCTIONS.md](CHEAPER_CONSTRUCTIONS.md) / [`cheaper_constructions.spec`](cheaper_constructions.spec) | Cheaper exact constructions, pair tests, and predicate spec in the arrangement |
@@ -32,6 +33,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [COPLANAR_REGION_CLIPPING.md](COPLANAR_REGION_CLIPPING.md) | Option E' of #1630: clip coplanar fans only against region boundaries (O(n) pieces, changes the cluster triangulation); profile, upper bounds, obligations, staged plan, owner decision |
 | [TRI3TRI3_DOUBLE_WORD.md](TRI3TRI3_DOUBLE_WORD.md) | Certified double-word arithmetic: correctly rounded end points of a triangle crossing (derived error bounds, certificate, fallback) |
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
+| [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
 | [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) | Exact Boolean 4.0 design analysis (lazy `ExactMesh` chains) |
 | [EXACT_CHAINING_SPIKE.md](EXACT_CHAINING_SPIKE.md) | Chaining Booleans in exact coordinates (#2153 item 9): root causes of #1805 / #2145 / #2178 / #2148, bits and predicate cost along the 65-step S2 chain, options; no-go for a materialized exact form now |
@@ -76,6 +78,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [ROBUST_REPAIR_SCALE_FREE.md](ROBUST_REPAIR_SCALE_FREE.md) | Scale-free `MeshRobustRepair` design note |
 | [ROBUST_REPAIR_SCALE_FREE_STUDY.md](ROBUST_REPAIR_SCALE_FREE_STUDY.md) | Scale-free robust repair feasibility & go/no-go study |
 | [VOLUME_CHECK_SAMPLING.md](VOLUME_CHECK_SAMPLING.md) | Tighter sampling region for repair volume checks |
+| [VOLUME_EMPTY_REST_CERTIFICATE.md](VOLUME_EMPTY_REST_CERTIFICATE.md) | Certified empty-rest solid-angle cover (`VolumeEmptyRestCertificate`) and $O(\log C)$ component-box sampling for volume IoU checks (`#2142` lever 2a) |
 | [BOUNDED_SIMPLIFICATION.md](BOUNDED_SIMPLIFICATION.md) | Simplification with certified two-sided Hausdorff bounds |
 | [ENVELOPE.md](ENVELOPE.md) | Polyhedral envelope containment (`MeshEnvelope`) |
 | [REDUCER_REMESHER_20.md](REDUCER_REMESHER_20.md) | Reducer / Remesher 2.0 baseline and target proposal |

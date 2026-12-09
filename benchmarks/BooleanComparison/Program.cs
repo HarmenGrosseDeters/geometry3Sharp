@@ -77,6 +77,8 @@ static class Program
             case "thingi-pair": return ThingiPairs.Pair(args.Skip(1).ToArray());
             case "thingi-filter": return ThingiPairs.Filter(args.Skip(1).ToArray());
             case "thingi-contact": return ThingiContact.Pair(args.Skip(1).ToArray());
+            case "model-features": return Features.Model(args.Skip(1).ToArray());
+            case "pair-features": return Features.Pair(args.Skip(1).ToArray());
             case "imprint": return ImprintCompare.Run(args.Skip(1).ToArray());
             case "abc-chain-inputs": return AbcChained.Inputs(args.Skip(1).ToArray());
             case "chain-step": return AbcChained.Step(args.Skip(1).ToArray());
@@ -89,10 +91,13 @@ static class Program
             case "chain-ab": return ChainExact.Abc(args.Skip(1).ToArray(), "ab");
             case "chain-ab-proc": return ChainExact.Procedural(args.Skip(1).ToArray(), "ab");
             case "synth": return Synthetic.Write(args[1]);
+            case "synth-strata": return StrataFamilies.Write(args.Skip(1).ToArray());
             case "simplify-ab": return SimplifyAB.Run(args.Skip(1).ToArray());
             case "volume-ab": return VolumeAB.Run(args.Skip(1).ToArray());
             case "rounding-ab": return RoundingAB.Run(args.Skip(1).ToArray());
             case "budget-stops": return BudgetStops.Run(args.Skip(1).ToArray());
+            case "rounding-thingi": return RoundingThingi.Run(args.Skip(1).ToArray());
+            case "defect-clusters": return DefectClusters.Run(args.Skip(1).ToArray());
             case "nesting-cost": return NestingCost.Run(args.Skip(1).ToArray());
             case "knot": return Knot.Run(args.Skip(1).ToArray());
             case "run": return Run(args[1], args[2], args[3], args[4]);
@@ -273,7 +278,10 @@ static class Program
         int gc0 = GC.CollectionCount(0), gc2 = GC.CollectionCount(2);
         TimeSpan pause0 = NetCompat.GcPause();
         var sw = Stopwatch.StartNew();
-        var boolean = Configure(new ExactMeshBoolean(a, b, ops[op]) { AllowOpenMeshes = true });
+        // BOOLCMP_ALLOW_OPEN=0: the library default (open inputs refused, Status OpenInput; compare.py method ours_closed); otherwise
+        // the generalized winding number rule for open inputs, as the benchmark has always run ours
+        bool allowOpen = Environment.GetEnvironmentVariable("BOOLCMP_ALLOW_OPEN") != "0";
+        var boolean = Configure(new ExactMeshBoolean(a, b, ops[op]) { AllowOpenMeshes = allowOpen });
         bool ok = boolean.Compute();
         long ms = sw.ElapsedMilliseconds;
         var gc = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen2"] = GC.CollectionCount(2) - gc2,

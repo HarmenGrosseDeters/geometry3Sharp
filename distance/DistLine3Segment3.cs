@@ -71,7 +71,7 @@ namespace g3
             double det = Math.Abs(1 - a01 * a01);
             double b1, s0, s1, sqrDist, extDet;
 
-            if (det >= MathUtil.ZeroTolerance) {
+            if (det >= NearParallelDistance.SmallDetThreshold) {
                 // The line and segment are not parallel.
                 b1 = -diff.Dot(segment.Direction);
                 s1 = a01 * b0 - b1;
@@ -100,12 +100,30 @@ namespace g3
                     s0 = -(a01 * s1 + b0);
                     sqrDist = -s0 * s0 + s1 * (s1 + (2) * b1) + c;
                 }
+
+                if (c > NearParallelDistance.CancelFactor * sqrDist &&
+                    NearParallelDistance.TryFind3D(
+                        line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
+                        segment.Center, segment.Direction, -segment.Extent, segment.Extent,
+                        out double gteS0, out double gteS1, out double gteSqrDist)) {
+                    s0 = gteS0; s1 = gteS1; sqrDist = gteSqrDist;
+                }
+            } else if (NearParallelDistance.TryFind3D(
+                           line.Origin, line.Direction, double.NegativeInfinity, double.PositiveInfinity,
+                           segment.Center, segment.Direction, -segment.Extent, segment.Extent,
+                           out s0, out s1, out sqrDist)) {
+                // Small angle (det < SmallDetThreshold) but not parallel: solved after GTE (R65).
             } else {
                 // The line and segment are parallel.  Choose the closest pair so that
                 // one point is at segment center.
                 s1 = 0;
                 s0 = -b0;
                 sqrDist = b0 * s0 + c;
+                if (NearParallelDistance.TryRecomputeCancelled3D(
+                        c, sqrDist, line.Origin, line.Direction, s0, segment.Center, segment.Direction, s1,
+                        out double directSqrDist)) {
+                    sqrDist = directSqrDist;
+                }
             }
 
             LineClosest = line.Origin + s0 * line.Direction;

@@ -5,7 +5,7 @@
 # produced the result, why the exact stage was not used, triangles, total time and the time per stage in ms.
 import csv, json, statistics, sys
 
-STAGES = ["repair", "check", "volume", "exact.orient", "exact.gate", "exact.resolve", "exact.check", "exact.volume",
+STAGES = ["repair", "check", "volume", "exact.orient", "exact.closed", "exact.gate", "exact.resolve", "exact.check", "exact.volume",
           "solidify", "solidify.contour", "solidify.selfint", "wrap", "wrap.simplify"]
 
 def stage(r):

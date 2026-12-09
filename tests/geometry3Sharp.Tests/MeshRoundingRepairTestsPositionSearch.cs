@@ -117,7 +117,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(Family.FoldedCluster, 30, 6, 1)]      // (40 6 1 until #1410: the conversion of an exact vertex rounds to nearest now; that case needs one search round)
+        [InlineData(Family.Cluster, 20, 8, 3)]            // (FoldedCluster 30 6 1 until #2355: zip_strip keeping unsplit outer triangles leaves that case clean in one round; 40 6 1 until #1410)
         public void Rounds_UntilASearchAcceptsNothing(Family f, int k, int count, int seed)
         {
             // the passes after a search open the way for another search: one round leaves defects, the rounds none

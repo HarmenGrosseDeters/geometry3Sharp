@@ -169,6 +169,85 @@ def cube_grid(n):
                     tris.extend(q if side == 1 else [(a, c, b) for a, b, c in q])
     return verts, tris
 
+class SelfIntersectingListTests(unittest.TestCase):
+    """selfint_rows (thingi_pairs.py selfint): the models with self-intersections in the metadata, by id"""
+
+    def test_only_models_with_self_intersections_sorted_by_id(self):
+        g = [{"file_id": "200", "num_faces": "10", "num_self_intersections": "3"}, {"file_id": "31", "num_faces": "7", "num_self_intersections": "0"},
+             {"file_id": "1000", "num_faces": "5", "num_self_intersections": "1"}, {"file_id": "99", "num_faces": "8", "num_self_intersections": "12"}]
+        self.assertEqual(tp.selfint_rows(g), [("99", 8, 12), ("200", 10, 3), ("1000", 5, 1)])
+
+    def test_the_committed_list_reads_back(self):
+        rows = tp.read_selfint()
+        self.assertEqual(len(rows), 4524)
+        self.assertEqual(len({k for k, _, _ in rows}), 4524)
+
+@unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
+class RoundingThingiTests(unittest.TestCase):
+    """the tool command rounding-thingi (RoundingThingi.cs) on a procedural self-intersecting mesh: two overlapping spheres in one file"""
+
+    def test_both_modes_give_a_clean_row(self):
+        v1, f1 = sphere(1.0)
+        v2, f2 = sphere(0.9)
+        v2 = [(x + 0.7, y + 0.31, z + 0.17) for x, y, z in v2]
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "77.off")
+            write_off(path, v1 + v2, f1 + [(a + len(v1), b + len(v1), c + len(v1)) for a, b, c in f2])
+            rows = {}
+            for m in ("off", "on"):
+                p = subprocess.run(["dotnet", DLL, "rounding-thingi", path, m], capture_output=True, text=True, timeout=60)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                rows[m] = json.loads(p.stdout.strip().splitlines()[-1])
+        for m, r in rows.items():
+            self.assertEqual((r["id"], r["mode"], r["tris_in"]), ("77", m, len(f1) + len(f2)))
+            self.assertEqual((r["verdict"], r["not_clean"], r["apply"]), ("clean", "", True), r)
+            self.assertEqual(r["path"], "ExactResolve")
+            self.assertLess(r["tris_out"], r["tris_in"])         # (the parts inside the other sphere are gone)
+            self.assertGreater(r["total_ms"], 0)
+            # (every phase reaches the row, the dotted ones too: the exact path's sub-phases here; solidify.check and
+            # solidify.finish are top-level phases with such a name, and without them up to 94 s of a stage 2 row had no phase)
+            self.assertIn("ms_exact", r)
+            self.assertIn("ms_exact_orient", r)
+            self.assertIn("ms_exact_check", r)
+        self.assertNotIn("resolve_clean", rows["off"])           # (no rounding repair without SafeRounding)
+        self.assertTrue(rows["on"]["resolve_clean"])
+
+    def test_a_wrong_mode_is_a_usage_error(self):
+        p = subprocess.run(["dotnet", DLL, "rounding-thingi", "x.off", "maybe"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("usage: rounding-thingi", p.stderr)
+
+    def test_the_drift_is_in_the_input_units_at_every_scale(self):
+        # a capped cylinder (fans of 60) and its copy shifted by 2 ulps of x, in one file: the rounding moves vertices (drift 2^-52 at
+        # scale 1). The repair works in a frame scaled to an extent in [1, 2); the row gives the drift in the input's units, so at
+        # scale 64 it is 64 times as large and the drift over the diagonal is the same, bit for bit
+        n, v, f = 60, [], []
+        for z in (0.0, 1.0):
+            v += [(0.5 * math.cos(2 * math.pi * j / n), 0.5 * math.sin(2 * math.pi * j / n), z) for j in range(n)]
+        v += [(0.0, 0.0, 0.0), (0.0, 0.0, 1.0)]
+        for j in range(n):
+            k = (j + 1) % n
+            f += [(j, k, n + k), (j, n + k, n + j), (2 * n, k, j), (2 * n + 1, n + j, n + k)]
+        m = max(abs(x) for x, _, _ in v)
+        step = 2 * (math.nextafter(m, math.inf) - m)
+        both = v + [(x + step, y, z) for x, y, z in v]
+        tris = f + [(a + len(v), b + len(v), c + len(v)) for a, b, c in f]
+        rows = {}
+        with tempfile.TemporaryDirectory() as d:
+            for scale in (1, 64):
+                path = os.path.join(d, f"{scale}.off")
+                write_off(path, [(x * scale, y * scale, z * scale) for x, y, z in both], tris)
+                p = subprocess.run(["dotnet", DLL, "rounding-thingi", path, "on"], capture_output=True, text=True, timeout=60)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                rows[scale] = json.loads(p.stdout.strip().splitlines()[-1])
+        a, b = rows[1], rows[64]
+        self.assertEqual((a["verdict"], b["verdict"]), ("clean", "clean"))
+        self.assertGreater(a["resolve_drift"], 0)
+        self.assertEqual((a["frame_scale"], b["frame_scale"]), (1, 1 / 64))
+        self.assertEqual(b["resolve_drift"], 64 * a["resolve_drift"])
+        self.assertEqual(b["diag"], 64 * a["diag"])
+        self.assertEqual(b["resolve_drift_rel"], a["resolve_drift_rel"])
+
 @unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
 class EvalSpeedTests(unittest.TestCase):
     def test_eval_of_a_large_result_is_not_quadratic(self):
@@ -307,6 +386,50 @@ class PairOracleTests(unittest.TestCase):
         self.assertGreater(r["ie_error"], 1e-7)
         r = results(lambda l: l)    # the intact results are clean again
         self.assertEqual(analyze.outcome(r), "clean")
+
+
+@unittest.skipUnless(os.path.exists(DLL), "build benchmarks/BooleanComparison first")
+class DefectClustersTests(unittest.TestCase):
+    """the tool command defect-clusters (DefectClusters.cs): the defects the rounding leaves at its budget, as clusters"""
+
+    def run_tool(self, *args):
+        return subprocess.run(["dotnet", DLL, "defect-clusters"] + list(args), capture_output=True, text=True, timeout=120)
+
+    def test_the_fans_stopped_at_a_small_budget_leave_clusters_that_the_histogram_counts(self):
+        # (#1630 at 60 slices, a budget of 2000 pair tests: the rounding stops with degenerate triangles of the cap fans left)
+        p = self.run_tool("fans:60", "union", "2000")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        r = json.loads(p.stdout.strip().splitlines()[-1])
+        self.assertEqual((r["kind"], r["verdict"], r["op"], r["budget"], r["stopped"]), ("clusters", "measured", "union", 2000, "pair tests"))
+        self.assertGreater(r["remaining_degenerate"], 0)
+        # (every defect triangle is in one cluster, every cluster in one bin; the result's own check agrees with the rounding's count)
+        self.assertEqual(sum(b["clusters"] for b in r["bins"]), r["clusters"])
+        self.assertEqual(sum(b["triangles"] for b in r["bins"]), r["defect_triangles"])
+        self.assertEqual(r["intersecting_pairs"], 0)            # (the fans leave degenerate triangles only)
+        self.assertEqual(r["defect_triangles"], r["degenerate_triangles"])
+        self.assertEqual(r["degenerate_triangles"], r["remaining_degenerate"])
+        # (the four cap fans, two per cylinder, each one cluster of about 55 vertices, and one small cluster: the rounding is deterministic)
+        self.assertEqual(r["clusters"], 5)
+        self.assertEqual([(b["max_vertices"], b["clusters"]) for b in r["bins"] if b["clusters"]], [(10, 1), (100, 4)])
+        self.assertEqual(r["cluster_vertices_max"], 56)
+        # (the counters of the evaluations rejected on the count: none on the fans, whose rejections are the degenerate and
+        # orientation checks; six bins)
+        self.assertEqual((r["count_rejections"], r["count_rejection_tests"], r["count_rejection_fewest"]), (0, 0, 0))
+        self.assertEqual(r["count_rejection_ratios"], [0] * 6)
+        self.assertEqual(r["exact_tests_old"], 0)
+        self.assertEqual(len(r["bins"]), 9)
+
+    def test_without_a_stop_there_are_no_clusters(self):
+        p = self.run_tool("fans:60", "union")
+        r = json.loads(p.stdout.strip().splitlines()[-1])
+        self.assertEqual((r["verdict"], r["stopped"], r["clusters"], r["defect_triangles"]), ("measured", "no", 0, 0))
+
+    def test_usage_errors(self):
+        self.assertEqual(self.run_tool("fans:60").returncode, 1)
+        self.assertEqual(self.run_tool("fans:60", "xor").returncode, 1)
+        self.assertEqual(self.run_tool("cube:3", "union").returncode, 1)
+        p = self.run_tool("rotated:/nonexistent/x.stl", "union")
+        self.assertEqual(json.loads(p.stdout.strip().splitlines()[-1])["verdict"], "error")
 
 if __name__ == "__main__":
     unittest.main()

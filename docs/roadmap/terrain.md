@@ -23,6 +23,8 @@ Part of the [roadmap](../ROADMAP.md).
 
 ### Open
 
+- **`TerrainSlopeDesign` failure path 16 to 41 s (#2344, closed 2026-12-08).** The `SlopeMap` cache across `realizationMode` reruns (#2417) and the internal exact XY origin shift in `ExactSlopeKernel` / `SlopeMap` (#2422) are merged. The large-coordinate guide (UTM, Gauss-Krüger, exact origin shifts) is merged with #2470.
+
 - **Slope envelope: canonical output, planes per part and local merge during insertion (#1515, draft PR; owner decision (b) of
   2026-11-24).** Stage 1: one canonical rule for the output (after `Simplify` only exact predicates or `K.Rounded`; no output
   changes). Stage 2: faster insertion with the same output (`PartSectors`, `Compact`). The near-degenerate difference of 2026-11-10 was

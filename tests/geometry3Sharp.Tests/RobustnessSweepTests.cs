@@ -315,25 +315,6 @@ namespace geometry3Sharp.Tests
             { "Reducer.TriangleCount|rotated, scale 1e-3, utm", "R7" },
             { "Reducer.TriangleCount|utm", "R7" },
             // QA 2.0 T1 (RobustnessSweepTests.GapOps.cs, .Families.cs)
-            { "MarchingCubesPro.SingleLerp|extreme scale 1E+160", "R31" },
-            { "MarchingCubesPro.SingleLerp|extreme scale 1E+300", "R31" },
-            // 2026-12 audit of untouched upstream classes (RobustnessSweepTests.Audit.cs)
-            { "QuadraticFit2.FitCircle2|audit: circle at UTM coordinates", "R37" },
-            { "GraphCells2d.FindCells|audit: figure 8 (two triangles at a pinch vertex)", "R40" },
-            { "GraphCells2d.FindCells|audit: square with a dangling spur", "R40" },
-            { "Polygon2dBoxTree|audit: one-vertex polygon", "R60" },
-            { "CurveUtils2.SplitToTargetLength|audit: empty polygon", "R62" },
-            { "CurveUtils2.LaplacianSmooth|audit: empty open list", "R62" },
-            { "DGraph2Util.PathLength|audit: empty path", "R64" },
-            { "DCurve3BoxTree.NearestPoint|audit: one-vertex curve", "R64" },
-            { "EdgeSpan.FromVertices|audit: empty list", "R64" },
-            { "EdgeSpan.FromEdges|audit: empty list", "R64" },
-            { "EdgeSpan.IsInternalSpan|audit: vertices without an edge", "R64" },
-            { "MeshConnectedComponents.FindConnectedT|audit: FilterSet with an invalid id", "R64" },
-            { "MeshConnectedComponents.LargestByCount|audit: empty mesh", "R64" },
-            { "ArcLengthSoftTranslation|audit: empty curve", "R64" },
-            { "MeshDecomposition.BuildLinear|audit: MaxComponentSize 2", "R64" },
-            { "PointSetHashtable.FindInBall|audit: coincident points", "R64" },
         };
 
         static readonly object ReportLock = new object();

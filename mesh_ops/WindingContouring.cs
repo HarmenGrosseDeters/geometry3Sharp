@@ -140,6 +140,26 @@ namespace gs
         }
 
         /// <summary>
+        /// OrientedCopy(m) using an optional per-Apply FindInvertedComponents cache. unchanged is true iff neither
+        /// FindInvertedComponents nor InsideOutAsAWhole reversed any triangle on the compacted copy.
+        /// </summary>
+        internal static DMesh3 OrientedCopy(DMesh3 m, MeshPostRepairCleanup.InvertedComponentsCache cache, out bool unchanged)
+        {
+            DMesh3 copy = new DMesh3(m, true);
+            List<int[]> flagged = (cache != null && m.IsCompact)
+                ? MeshPostRepairCleanup.FindInvertedComponents(m, cache)
+                : MeshPostRepairCleanup.FindInvertedComponents(copy, cache);
+            foreach (int[] comp in flagged)
+                foreach (int tid in comp)
+                    copy.ReverseTriOrientation(tid);
+            bool reversedWhole = InsideOutAsAWhole(copy);
+            if (reversedWhole)
+                copy.ReverseOrientation(false);
+            unchanged = flagged.Count == 0 && reversedWhole == false;
+            return copy;
+        }
+
+        /// <summary>
         /// OrientedCopy(m) from the components FindInvertedComponents(m) already returned (m must have no unused triangle ids: its triangle ids are those of
         /// its compacted copy), so that FindInvertedComponents does not run again. The same mesh as OrientedCopy(m), bit for bit
         /// </summary>
@@ -1281,6 +1301,19 @@ namespace gs
 
 
         /// <summary>
+        /// (opt-in prototype, #2429) When true on the current thread, PostProcess uses Reducer's localized self-intersection
+        /// replay (mark ancestor vertices of Pass-1 SI pairs + margin rings, replay from contour with PreventSelfIntersections
+        /// active only for collapses touching the marked region) instead of re-reducing the entire mesh with
+        /// PreventSelfIntersections. Default false (unchanged).
+        /// </summary>
+        [ThreadStatic]
+        internal static bool UseLocalizedReplay;
+
+        /// <summary> Diagnostics of the last PostProcess localized-replay run on the current thread (benchmarks/tests). </summary>
+        [ThreadStatic]
+        internal static Reducer.LocalizedReplayStats LastReplayStats;
+
+        /// <summary>
         /// Cleanup and reduction. The reducer uses unweighted plane quadrics (error = sum of squared distances
         /// to the original planes, so corners and edges only move within the tolerance of every adjacent
         /// plane), limits how far a collapse may turn a triangle (no folds) and how bad it may make one
@@ -1295,14 +1328,32 @@ namespace gs
                 endPhase("cleanup");
             }
             if (reduceTolerance > 0 && cancelF() == false) {
-                // reduce; if that pushed the surface through itself somewhere (the contour itself has no
-                // self-intersections), reduce again with every collapse checked (slower, so only then)
-                DMesh3 contour = new DMesh3(mesh);
-                reduce(mesh, reduceTolerance * cellSize, false);
-                int after = MeshRepairMetrics.SelfIntersections(mesh);
-                if (after > 0 && after > MeshRepairMetrics.SelfIntersections(contour)) {
-                    mesh.Copy(contour);
-                    reduce(mesh, reduceTolerance * cellSize, true);
+                double tol = reduceTolerance * cellSize;
+                if (UseLocalizedReplay) {
+                    LastReplayStats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
+                        mesh,
+                        tol * tol,
+                        (r) => {
+                            r.AreaWeightedQuadrics = false;
+                            r.EdgeFlipTolerance = Math.Cos(60 * MathUtil.Deg2Rad);
+                            r.MinCollapseTriangleQuality = 0.05;
+                            r.Progress = new ProgressCancel(cancelF);
+                        },
+                        MeshRepairMetrics.SelfIntersectionPairs,
+                        baselineSelfIntersections: -1,
+                        marginRings: 3,
+                        maxReplayRounds: 2,
+                        cancelF: cancelF);
+                } else {
+                    // reduce; if that pushed the surface through itself somewhere (the contour itself has no
+                    // self-intersections), reduce again with every collapse checked (slower, so only then)
+                    DMesh3 contour = new DMesh3(mesh);
+                    reduce(mesh, tol, false);
+                    int after = MeshRepairMetrics.SelfIntersections(mesh);
+                    if (after > 0 && after > MeshRepairMetrics.SelfIntersections(contour)) {
+                        mesh.Copy(contour);
+                        reduce(mesh, tol, true);
+                    }
                 }
                 endPhase("reduce");
             }

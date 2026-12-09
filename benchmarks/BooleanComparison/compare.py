@@ -17,7 +17,8 @@
 # identities, analytically known volumes) and deleted.
 # Each run gets a status: ok, rejected (the tool refuses the input), failed (the tool reports a failure on an
 # accepted input), crash (abnormal termination), timeout.
-# Tool locations: environment variables CGAL_BOOL, CHERCHI_BOOL, MANIFOLD_PYTHON, GEOGRAM_BOOL (see README.md).
+# Tool locations: environment variables CGAL_BOOL, CHERCHI_BOOL, MANIFOLD_PYTHON, GEOGRAM_BOOL (see README.md). Method ours runs
+# ExactMeshBoolean with AllowOpenMeshes (as the benchmark always has), ours_closed with the library default (open inputs refused).
 # The imprint methods (README.md, "Imprint: ExactMeshImprint against MeshMeshCut"): exact_imprint and float_cut run the operations
 # a_by_b and b_by_a (the curves of B cut into A, and of A into B), exact_union and float_union the operation union; the tool reports
 # the checks of the result itself (BooleanComparison imprint), so eval is not run for them. A thrown exception is the status
@@ -35,13 +36,14 @@ IMPRINT_OPS = {"exact_imprint": ["a_by_b", "b_by_a"], "float_cut": ["a_by_b", "b
 def ops_of(method):
     return IMPRINT_OPS.get(method, OPS)
 # error messages of the tools that mean: the input is refused (not a failure on an accepted input)
-REJECT = ["input not closed", "input self-intersects", "does not bound a volume", "read failed", "input not manifold",
+REJECT = ["input not closed", "not closed (every edge used equally often", "input self-intersects", "does not bound a volume", "read failed", "input not manifold",
           "input meshes must be closed", "non-finite coordinates", "invalid_input"]
 
 def commands(method, op, a, b, out):
     if method in IMPRINT_OPS:
         return tool + ["imprint", a, b, method, op]
-    if method == "ours":
+    if method in ("ours", "ours_closed"):
+        # (ours_closed: the library default, open inputs refused; ours: AllowOpenMeshes, as the benchmark has always run it)
         return tool + ["run", a, b, op, out + ".off"]
     if method in ("pipeline", "pipeline_cad"):
         # SolidBooleanPipeline (input repair, exact boolean, reduction, final check); pipeline_cad: InputGrid relative to the model size
@@ -68,10 +70,10 @@ def status_of(res, returncode):
     # report of the tool is a crash
     return "failed" if returncode == 0 and err else "crash"
 
-def execute(cmd, timeout):
+def execute(cmd, timeout, env=None):
     t0 = time.perf_counter()
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except subprocess.TimeoutExpired as e:
         # the output printed until the timeout (the imprint methods print a line when the operation has ended)
         out = e.stdout or b""
@@ -91,7 +93,8 @@ def parse_json_line(text):
 
 def run_one(method, op, d, timeout):
     out = os.path.join(d, f"{method}_{op}")
-    p, wall = execute(commands(method, op, os.path.join(d, "A.off"), os.path.join(d, "B.off"), out), timeout)
+    env = dict(os.environ, BOOLCMP_ALLOW_OPEN="0") if method == "ours_closed" else None
+    p, wall = execute(commands(method, op, os.path.join(d, "A.off"), os.path.join(d, "B.off"), out), timeout, env)
     if p is None:
         done = parse_json_line(wall or "") if method in IMPRINT_OPS else None
         if done and done.get("stage") == "op":
@@ -225,6 +228,36 @@ def evaluate(d, methods, case, info, runs, ops):
         rows.append(r)
     return rows
 
+def pair_features(d):
+    """the cheap pre-run features of the placed pair A.off, B.off (BooleanComparison pair-features; the strata of
+    docs/design/BOOLEAN_BENCHMARK_STRATIFICATION.md), stored in the row's input; BOOLCMP_FEATURES=0 turns them off"""
+    if os.environ.get("BOOLCMP_FEATURES", "1") == "0":
+        return None
+    try:
+        e = subprocess.run(tool + ["pair-features", d], capture_output=True, text=True, timeout=600)
+        return json.loads(e.stdout.strip().splitlines()[-1])
+    except Exception as ex:          # (a feature failure never fails the case)
+        return {"error": repr(ex)[:200]}
+
+def place(case, d):
+    """writes the inputs A.off, B.off of a pairwise case into d and returns its info (RuntimeError if the export refuses it)"""
+    if "case" in case:
+        for f in ("A.off", "B.off", "info.json"):
+            shutil.copy(os.path.join(case["case"], f), d)
+        with open(os.path.join(d, "info.json")) as f:
+            return json.load(f)
+    if "thingi_contact" in case:
+        cmd, limit = tool + ["thingi-contact"] + case["thingi_contact"][:2] + [d] + case["thingi_contact"][2:], 3600
+    elif "thingi_pair" in case:
+        cmd, limit = tool + ["thingi-pair"] + case["thingi_pair"][:2] + [d] + case["thingi_pair"][2:], 3600
+    else:
+        cmd, limit = tool + (["export", case["mesh"], d] if "mesh" in case else ["pair", case["a"], case["b"], d]), 1800
+    e = subprocess.run(cmd, capture_output=True, text=True, timeout=limit)
+    info = json.loads(e.stdout.strip().splitlines()[-1])
+    if "error" in info:
+        raise RuntimeError(info["error"])
+    return info
+
 def process(case, methods, timeout):
     d = tempfile.mkdtemp(prefix="boolcmp_")
     try:
@@ -237,26 +270,8 @@ def process(case, methods, timeout):
                     o["path"] = os.path.join(case["sequence"], o["path"])
             runs = {m: {"final": run_sequence(m, request, d, timeout)} for m in methods}
             return evaluate(d, methods, case, info, runs, ["final"])
-        if "case" in case:
-            for f in ("A.off", "B.off", "info.json"):
-                shutil.copy(os.path.join(case["case"], f), d)
-            info = json.load(open(os.path.join(d, "info.json")))
-        elif "thingi_contact" in case:
-            e = subprocess.run(tool + ["thingi-contact"] + case["thingi_contact"][:2] + [d] + case["thingi_contact"][2:], capture_output=True, text=True, timeout=3600)
-            info = json.loads(e.stdout.strip().splitlines()[-1])
-            if "error" in info:
-                raise RuntimeError(info["error"])
-        elif "thingi_pair" in case:
-            e = subprocess.run(tool + ["thingi-pair"] + case["thingi_pair"][:2] + [d] + case["thingi_pair"][2:], capture_output=True, text=True, timeout=3600)
-            info = json.loads(e.stdout.strip().splitlines()[-1])
-            if "error" in info:
-                raise RuntimeError(info["error"])
-        else:
-            cmd = tool + (["export", case["mesh"], d] if "mesh" in case else ["pair", case["a"], case["b"], d])
-            e = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
-            info = json.loads(e.stdout.strip().splitlines()[-1])
-            if "error" in info:
-                raise RuntimeError(info["error"])
+        info = place(case, d)
+        info["features"] = pair_features(d)
         runs = {m: {op: run_one(m, op, d, timeout) for op in ops_of(m)} for m in methods}
         return evaluate(d, methods, case, info, runs, OPS)
     except Exception as ex:

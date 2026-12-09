@@ -665,9 +665,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal(CavitiesOffFingerprint, Fingerprint(Run(CavitiesAtACorner(), D, 0)));
         }
 
-        // (EdgePinchOffFingerprint and HandleOffFingerprint re-pinned for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9: the flat
-        // regions of the boolean are retriangulated by kernel ears, which breaks cocircular ties differently; CavitiesOffFingerprint is unchanged)
-        const ulong EdgePinchOffFingerprint = 15985857544514788982UL, HandleOffFingerprint = 10124909765156969249UL, CavitiesOffFingerprint = 5239713679286966689UL;
+        // (EdgePinchOffFingerprint and HandleOffFingerprint re-pinned for V2 of lever S2, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9,
+        // and again for #2230 / #2257 Step B dynamic min-degree removal order; cocircular tie / triangle order)
+        const ulong EdgePinchOffFingerprint = 5614473234217462615UL, HandleOffFingerprint = 5547147349925016545UL, CavitiesOffFingerprint = 5239713679286966689UL;
 
         [Fact]
         public void TheTurnOverTest_IsExact_WhereTheFloatingPointSignIsWrong()
