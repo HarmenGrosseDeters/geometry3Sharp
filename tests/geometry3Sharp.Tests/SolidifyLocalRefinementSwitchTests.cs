@@ -212,9 +212,19 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void StepOneLevelAtATime_GlobalPath_WorksCleanly()
+        public void StepOneLevelAtATime_GlobalPath_StopsAtFactor2_WhenOneLevelResolvesGap()
         {
             DMesh3 input = MakeThinGapPlate(halfXY: 1.0, thickness: 0.4, gapSize: 0.16, withBulkyPedestal: false);
+            double cellJump = 0.25;
+            var wcJump = new WindingContouring(new[] { input }, null, 2.0) {
+                LocalRefinement = false,
+                StepOneLevelAtATime = false
+            };
+            DMesh3 meshJump = wcJump.ContourRefined(ref cellJump, maxLevels: 2, minEdges: 1);
+            var statsJump = WindingContouring.LastRefinementStats;
+            AssertCleanSolid(meshJump);
+            Assert.Equal(4, statsJump.RefineFactor);
+
             double cellStep = 0.25;
             var wcStep = new WindingContouring(new[] { input }, null, 2.0) {
                 LocalRefinement = false,
@@ -223,21 +233,26 @@ namespace geometry3Sharp.Tests
             DMesh3 meshStep = wcStep.ContourRefined(ref cellStep, maxLevels: 2, minEdges: 1);
             var statsStep = WindingContouring.LastRefinementStats;
             AssertCleanSolid(meshStep);
-            Assert.True(statsStep.RefineFactor >= 2, $"Expected RefineFactor >= 2, got {statsStep.RefineFactor}");
-            Assert.True(statsStep.RefineSteps >= 1, $"Expected RefineSteps >= 1, got {statsStep.RefineSteps}");
+            Assert.Equal(2, statsStep.RefineFactor);
+            Assert.Equal(1, statsStep.RefineSteps);
+            Assert.True(meshStep.TriangleCount < meshJump.TriangleCount);
         }
 
         [Fact]
         public void ThreadStaticDefaults_ReuseAndDeterminism_BitIdentical()
         {
-            DMesh3 input = MakeThinGapPlate(halfXY: 1.0, thickness: 0.4, gapSize: 0.14, withBulkyPedestal: true);
+            // With MaxLocalFraction=0.5 (default) and no pedestal, default falls back to global (F=4);
+            // setting both ThreadStatic defaults forces local refinement AND k=1 stopping at F=2.
+            DMesh3 input = MakeThinGapPlate(halfXY: 0.7, thickness: 0.35, gapSize: 0.16, withBulkyPedestal: false);
             bool prevKeep = WindingContouring.DefaultKeepLocalAboveMaxFraction;
             bool prevStep = WindingContouring.DefaultStepOneLevelAtATime;
             try {
                 WindingContouring.DefaultKeepLocalAboveMaxFraction = true;
                 WindingContouring.DefaultStepOneLevelAtATime = true;
 
+                WindingContouring.LastRefinementStats = null;
                 var solidify = new MeshWindingNumberSolidify(input) {
+                    Adaptive = true,
                     CellSize = 0.25,
                     MaxRefineLevels = 2,
                     MinRefineEdges = 1
@@ -245,14 +260,32 @@ namespace geometry3Sharp.Tests
                 Assert.True(solidify.Compute());
                 DMesh3 first = solidify.Result;
                 var stats1 = WindingContouring.LastRefinementStats;
+                Assert.NotNull(stats1);
                 AssertCleanSolid(first);
                 Assert.False(stats1.UsedGlobalFallback);
+                Assert.Equal(2, stats1.RefineFactor);
+                Assert.Equal(1, stats1.RefineSteps);
 
                 // Reuse the same MeshWindingNumberSolidify instance
+                WindingContouring.LastRefinementStats = null;
                 Assert.True(solidify.Compute());
                 DMesh3 second = solidify.Result;
+                var stats2 = WindingContouring.LastRefinementStats;
+                Assert.NotNull(stats2);
                 AssertCleanSolid(second);
                 Assert.Equal(MeshHash(first), MeshHash(second));
+                Assert.Equal(stats1.RefineFactor, stats2.RefineFactor);
+                Assert.Equal(stats1.RefineSteps, stats2.RefineSteps);
+
+                // Fresh instance determinism check
+                var fresh = new MeshWindingNumberSolidify(input) {
+                    Adaptive = true,
+                    CellSize = 0.25,
+                    MaxRefineLevels = 2,
+                    MinRefineEdges = 1
+                };
+                Assert.True(fresh.Compute());
+                Assert.Equal(MeshHash(first), MeshHash(fresh.Result));
             } finally {
                 WindingContouring.DefaultKeepLocalAboveMaxFraction = prevKeep;
                 WindingContouring.DefaultStepOneLevelAtATime = prevStep;
@@ -262,42 +295,118 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void KeepLocalAboveMaxFraction_SimilarityInvariance_PreservesCleanSolidAndVolume()
+        public void WindingContouring_ReuseTwice_ResetsStatsAndIsBitIdentical()
         {
-            DMesh3 baseInput = MakeThinGapPlate(halfXY: 1.0, thickness: 0.4, gapSize: 0.14, withBulkyPedestal: false);
-            double baseCell = 0.25;
-            var wcBase = new WindingContouring(new[] { baseInput }, null, 2.0) {
-                MaxLocalFraction = 0.1,
-                KeepLocalAboveMaxFraction = true
+            DMesh3 input = MakeThinGapPlate(halfXY: 0.7, thickness: 0.35, gapSize: 0.16, withBulkyPedestal: true);
+            var wc = new WindingContouring(new[] { input }, null, 2.0) {
+                MaxLocalFraction = 0.25,
+                KeepLocalAboveMaxFraction = true,
+                StepOneLevelAtATime = true
             };
-            DMesh3 baseOut = wcBase.ContourRefined(ref baseCell, maxLevels: 2, minEdges: 1);
-            AssertCleanSolid(baseOut);
-            Vector2d baseVolArea = MeshMeasurements.VolumeArea(baseOut, baseOut.TriangleIndices(), baseOut.GetVertex);
+            double c1 = 0.25;
+            DMesh3 m1 = wc.ContourRefined(ref c1, maxLevels: 2, minEdges: 1);
+            var s1 = WindingContouring.LastRefinementStats;
+            AssertCleanSolid(m1);
+            Assert.False(s1.UsedGlobalFallback);
 
-            // Rigid rotation + translation + uniform scale 3.0
-            DMesh3 xformed = new DMesh3(baseInput);
-            Quaterniond rot = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37.0);
-            Vector3d shift = new Vector3d(12.5, -7.25, 4.75);
-            const double scale = 3.0;
-            foreach (int vid in xformed.VertexIndices())
-                xformed.SetVertex(vid, rot * (scale * xformed.GetVertex(vid)) + shift);
+            double c2 = 0.25;
+            DMesh3 m2 = wc.ContourRefined(ref c2, maxLevels: 2, minEdges: 1);
+            var s2 = WindingContouring.LastRefinementStats;
+            AssertCleanSolid(m2);
+            Assert.Equal(c1, c2);
+            Assert.Equal(MeshHash(m1), MeshHash(m2));
+            Assert.Equal(s1.RefineSteps, s2.RefineSteps);
+            Assert.Equal(s1.GrowRounds, s2.GrowRounds);
+            Assert.Equal(s1.FinalRefinedCells, s2.FinalRefinedCells);
+            Assert.Equal(s1.UsedGlobalFallback, s2.UsedGlobalFallback);
+        }
 
-            double xCell = baseCell * scale;
-            var wcX = new WindingContouring(new[] { xformed }, null, 2.0) {
-                MaxLocalFraction = 0.1,
-                KeepLocalAboveMaxFraction = true
+        [Fact]
+        public void OptInFlags_MaxLevelsZero_AndCancelMidRefinement_HandledCleanly()
+        {
+            DMesh3 input = MakeThinGapPlate(halfXY: 0.7, thickness: 0.35, gapSize: 0.16, withBulkyPedestal: false);
+            double cDef = 0.35, cOpt = 0.35;
+            var wcDef = new WindingContouring(new[] { input }, null, 2.0);
+            var wcOpt = new WindingContouring(new[] { input }, null, 2.0) {
+                KeepLocalAboveMaxFraction = true,
+                StepOneLevelAtATime = true
             };
-            DMesh3 xOut = wcX.ContourRefined(ref xCell, maxLevels: 2, minEdges: 1);
-            AssertCleanSolid(xOut);
-            Assert.False(WindingContouring.LastRefinementStats.UsedGlobalFallback);
-            Vector2d xVolArea = MeshMeasurements.VolumeArea(xOut, xOut.TriangleIndices(), xOut.GetVertex);
+            DMesh3 mDef = wcDef.ContourRefined(ref cDef, maxLevels: 0, minEdges: 1);
+            DMesh3 mOpt = wcOpt.ContourRefined(ref cOpt, maxLevels: 0, minEdges: 1);
+            AssertCleanSolid(mOpt);
+            Assert.Equal(cDef, cOpt);
+            Assert.Equal(1, wcOpt.RefineFactor);
+            Assert.Equal(0, WindingContouring.LastRefinementStats.RefineSteps);
+            Assert.Equal(MeshHash(mDef), MeshHash(mOpt));
 
-            double expectedVol = baseVolArea.x * scale * scale * scale;
-            double expectedArea = baseVolArea.y * scale * scale;
-            Assert.True(Math.Abs(xVolArea.x - expectedVol) / expectedVol < 0.02,
-                $"Volume mismatch: got {xVolArea.x}, expected {expectedVol}");
-            Assert.True(Math.Abs(xVolArea.y - expectedArea) / expectedArea < 0.02,
-                $"Area mismatch: got {xVolArea.y}, expected {expectedArea}");
+            // Mid-run cancellation must return null cleanly without throwing
+            int polls = 0;
+            double cCan = 0.35;
+            var wcCan = new WindingContouring(new[] { input }, null, 2.0) {
+                MaxLocalFraction = 0.1,
+                KeepLocalAboveMaxFraction = true,
+                StepOneLevelAtATime = true,
+                CancelF = () => System.Threading.Interlocked.Increment(ref polls) > 2
+            };
+            DMesh3 cancelled = wcCan.ContourRefined(ref cCan, maxLevels: 2, minEdges: 1);
+            Assert.Null(cancelled);
+        }
+
+        [Theory]
+        [InlineData(false)] // KeepLocalAboveMaxFraction only
+        [InlineData(true)]  // KeepLocalAboveMaxFraction + StepOneLevelAtATime
+        public void OptInFlags_SimilarityAll_CleanAndExactPow2BitIdentical(bool stepOne)
+        {
+            DMesh3 baseInput = MakeThinGapPlate(halfXY: 0.6, thickness: 0.36, gapSize: 0.18, withBulkyPedestal: false);
+            const double coarse = 0.30;
+            bool prevKeep = WindingContouring.DefaultKeepLocalAboveMaxFraction;
+            bool prevStep = WindingContouring.DefaultStepOneLevelAtATime;
+            try {
+                WindingContouring.DefaultKeepLocalAboveMaxFraction = true;
+                WindingContouring.DefaultStepOneLevelAtATime = stepOne;
+
+                var baseSol = new MeshWindingNumberSolidify(baseInput) {
+                    Adaptive = true,
+                    CellSize = coarse,
+                    MaxRefineLevels = 2,
+                    MinRefineEdges = 1
+                };
+                Assert.True(baseSol.Compute());
+                DMesh3 baseOut = baseSol.Result;
+                AssertCleanSolid(baseOut);
+                Assert.False(WindingContouring.LastRefinementStats.UsedGlobalFallback);
+                Vector2d baseVolArea = MeshMeasurements.VolumeArea(baseOut, baseOut.TriangleIndices(), baseOut.GetVertex);
+
+                foreach (Similarity sim in Similarity.All()) {
+                    DMesh3 xInput = Invariance.Transformed(baseInput, sim);
+                    var xSol = new MeshWindingNumberSolidify(xInput) {
+                        Adaptive = true,
+                        CellSize = coarse * sim.Scale,
+                        MaxRefineLevels = 2,
+                        MinRefineEdges = 1
+                    };
+                    Assert.True(xSol.Compute());
+                    DMesh3 xOut = xSol.Result;
+                    AssertCleanSolid(xOut);
+                    Assert.False(WindingContouring.LastRefinementStats.UsedGlobalFallback);
+
+                    if (sim.IsExact) {
+                        Assert.Equal("", Invariance.Difference(baseOut, Invariance.MappedBack(xOut, sim)));
+                    } else {
+                        Vector2d xVolArea = MeshMeasurements.VolumeArea(xOut, xOut.TriangleIndices(),
+                            vid => xOut.GetVertex(vid) - sim.Translation);
+                        double expectedVol = baseVolArea.x * sim.Scale * sim.Scale * sim.Scale;
+                        double expectedArea = baseVolArea.y * sim.Scale * sim.Scale;
+                        Assert.True(Math.Abs(xVolArea.x - expectedVol) / expectedVol < 0.03,
+                            $"{sim.Name}: volume mismatch got {xVolArea.x}, expected {expectedVol}");
+                        Assert.True(Math.Abs(xVolArea.y - expectedArea) / expectedArea < 0.03,
+                            $"{sim.Name}: area mismatch got {xVolArea.y}, expected {expectedArea}");
+                    }
+                }
+            } finally {
+                WindingContouring.DefaultKeepLocalAboveMaxFraction = prevKeep;
+                WindingContouring.DefaultStepOneLevelAtATime = prevStep;
+            }
         }
     }
 }

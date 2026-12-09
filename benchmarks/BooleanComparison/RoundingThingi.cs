@@ -51,7 +51,9 @@ static class RoundingThingi
         if (extra == "refine-proto") {
             WarmupJit();
             DMesh3 baselineResult = RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "default", keepLocal: false, stepOne: false, baselineMesh: null);
+            GC.Collect(); GC.WaitForPendingFinalizers();
             RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "keep-local", keepLocal: true, stepOne: false, baselineMesh: baselineResult);
+            GC.Collect(); GC.WaitForPendingFinalizers();
             RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "keep-local-k1", keepLocal: true, stepOne: true, baselineMesh: baselineResult);
             return 0;
         }
@@ -133,22 +135,26 @@ static class RoundingThingi
             row["frame_scale"] = frame;
             Rounding(row, "resolve", repair.ExactResolveRounding, diag, frame);
             Rounding(row, "separated", repair.SeparatedRounding, diag, frame);
-            var stats = WindingContouring.LastRefinementStats;
-            if (stats != null) {
-                row["used_global"] = stats.UsedGlobalFallback;
-                row["coarse_cells"] = stats.CoarseSurfaceCells;
-                row["init_local_frac"] = stats.InitialLocalFraction;
-                row["final_local_frac"] = stats.FinalLocalFraction;
-                row["refine_factor"] = stats.RefineFactor;
-                row["coarse_depth"] = stats.CoarseDepth;
-                row["final_depth"] = stats.FinalDepth;
-                row["refine_steps"] = stats.RefineSteps;
-                row["grow_rounds"] = stats.GrowRounds;
-                row["raw_tris"] = stats.RawContourTriangles;
-                row["transition_errors"] = stats.TransitionErrors;
-                row["dc_non_manifold"] = stats.NonManifoldTriangles;
-                foreach (var kv in stats.PhaseMilliseconds)
-                    row["dc_" + kv.Key.Replace('.', '_') + "_ms"] = kv.Value;
+            if (protoLabel != null) {
+                if (!double.IsNaN(repair.RepairVolumeIoU))
+                    row["repair_iou"] = repair.RepairVolumeIoU;
+                var stats = WindingContouring.LastRefinementStats;
+                if (stats != null) {
+                    row["used_global"] = stats.UsedGlobalFallback;
+                    row["coarse_cells"] = stats.CoarseSurfaceCells;
+                    row["init_local_frac"] = stats.InitialLocalFraction;
+                    row["final_local_frac"] = stats.FinalLocalFraction;
+                    row["refine_factor"] = stats.RefineFactor;
+                    row["coarse_depth"] = stats.CoarseDepth;
+                    row["final_depth"] = stats.FinalDepth;
+                    row["refine_steps"] = stats.RefineSteps;
+                    row["grow_rounds"] = stats.GrowRounds;
+                    row["raw_tris"] = stats.RawContourTriangles;
+                    row["transition_errors"] = stats.TransitionErrors;
+                    row["dc_non_manifold"] = stats.NonManifoldTriangles;
+                    foreach (var kv in stats.PhaseMilliseconds)
+                        row["dc_" + kv.Key.Replace('.', '_') + "_ms"] = kv.Value;
+                }
             }
             result = repair.Mesh;
             row["tris_out"] = result?.TriangleCount ?? 0;
