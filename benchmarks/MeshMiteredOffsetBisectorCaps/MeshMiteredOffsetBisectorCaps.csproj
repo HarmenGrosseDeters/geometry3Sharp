@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+    <ProjectReference Include="..\..\tests\geometry3Sharp.Tests\geometry3Sharp.Tests.csproj" />
   </ItemGroup>
 
 </Project>

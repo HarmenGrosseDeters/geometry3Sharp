@@ -51,8 +51,9 @@ namespace gs
     /// non-manifold edges, and exact touching-contact vertices/edges locked and rolling back to the unsimplified mesh if any post-check fails.
     /// Usage: set the fields, call <see cref="Compute"/>, and read <see cref="Result"/> and <see cref="Status"/>.
     /// <see cref="Compute"/> can be called repeatedly on the same instance after changing parameters.
-    /// In <see cref="OffsetModes.DoubleSided"/> mode, smooth interior manifold regions use shared-wall
-    /// distributive-law bisector-cap cells (#2299) whose internal walls cancel bit-for-bit before the boolean.
+    /// In <see cref="OffsetModes.DoubleSided"/> mode on closed meshes where smooth interior regions qualify,
+    /// shared-wall bisector-cap cells (#2299, #2464) with bit-exact wall cancellation replace overlapping prisms,
+    /// wedges, and corners before the boolean; open sheets and low-yield meshes stay on the standard path.
     /// </summary>
     public partial class MeshMiteredOffset
     {
@@ -690,8 +691,11 @@ namespace gs
             var boundaryEdgeSegs = Mode == OffsetModes.DoubleSided ? new List<(Vector3d a, Vector3d b)>() : null;
             var nonManifoldSectors = new List<NonManifoldSector>();
 
+            bool hasOpenOrOddEdge = false;
             foreach (long key in edgeKeys) {
                 var inc = edgeInc[key];
+                if ((inc.Count & 1) != 0)
+                    hasOpenOrOddEdge = true;
                 if (inc.Count == 1 && vertBoundaryEdges != null) {
                     var e = inc[0];
                     add_boundary_edge(vertBoundaryEdges, e.u, e.tri, e.v, e.opp);
@@ -725,11 +729,12 @@ namespace gs
                 }
             }
 
-            // Optional exact distributive-law bisector-cap decomposition (#2299) in DoubleSided mode:
-            // replaces overlapping face prisms + edge wedges + vertex corners inside qualifying smooth regions
-            // with shared-wall core bisector cells whose internal walls cancel bit-for-bit in CancelExactOppositeTriangles.
+            // Optional shared-wall bisector-cap cells with bit-exact wall cancellation (#2299, #2464) for closed
+            // DoubleSided solids: replaces overlapping face prisms + edge wedges + vertex corners inside qualifying
+            // smooth regions whose internal walls cancel bit-for-bit in CancelExactOppositeTriangles.
+            // Open meshes (e.g. WaveSheet) and low-yield sharp/saddle meshes are excluded so this path never regresses.
             BisectorCapData bisectorCaps = null;
-            if (BisectorCapsEnabled && Mode == OffsetModes.DoubleSided) {
+            if (BisectorCapsEnabled && Mode == OffsetModes.DoubleSided && !hasOpenOrOddEdge) {
                 bisectorCaps = build_bisector_caps(workVerts, tris, faceValid, faceNormal, patchId, edgeInc,
                     vertTris, vertUmbrellas, vertTriToUmb, vertBoundaryEdges, dWork, MiterLimit, doPos, doNeg);
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
@@ -746,12 +751,14 @@ namespace gs
             List<int> cornerTriCounts = trackProv ? new List<int>(nv) : null;
             int prismPolyCount = 0, wedgePolyCount = 0, cornerPolyCount = 0;
 
-            // 1. Per-triangle offset prisms (or exact bisector-cap cells for core faces)
-            //    with canonical per-edge diagonals so shared walls cancel exactly.
+            // 1. Per-triangle offset prisms (or shared-wall bisector-cap cells for core faces)
+            //    with canonical per-edge diagonals so shared walls cancel bit-for-bit.
             for (int t = 0; t < nt; ++t) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (!faceValid[t]) continue;
                 Index3i f = tris[t];
+                bool emitPosPrism = doPos;
+                bool emitNegPrism = doNeg;
                 if (bisectorCaps != null && bisectorCaps.IsCoreFace[t]) {
                     if (doPos) {
                         if (!emit_core_bisector_face_cell(combined, t, f, workVerts, faceNormal[t],
@@ -769,28 +776,25 @@ namespace gs
                         }
                         polyCount++;
                     }
-                    // Strictly interior core faces have all 3 incident stars covered by cancelling bisector cells.
-                    // Border-ring core faces (touching at least one non-interior-core vertex) fall through to also
-                    // emit their standard +/-n prisms (whose bases cancel bit-for-bit) so concave-side cutbacks at
-                    // core/border edges and vertices are unconditionally covered even when an adjacent border face
-                    // is narrower than d * sin(alpha).
-                    if (bisectorCaps.IsInteriorCoreVert[f.a]
-                        && bisectorCaps.IsInteriorCoreVert[f.b]
-                        && bisectorCaps.IsInteriorCoreVert[f.c]) {
+                    // Strictly interior core faces skip standard prisms completely; border-ring core faces only
+                    // emit an extra standard prism on a side where a concave incident edge can cut back inside
+                    // the standard prism (preventing concave border V-notches on narrow adjacent non-core faces).
+                    emitPosPrism = doPos && bisectorCaps.BorderNeedsPosPrism[t];
+                    emitNegPrism = doNeg && bisectorCaps.BorderNeedsNegPrism[t];
+                    if (!emitPosPrism && !emitNegPrism)
                         continue;
-                    }
                 }
 
                 Vector3d a = workVerts[f.a], b = workVerts[f.b], c = workVerts[f.c];
                 Vector3d off = dWork * faceNormal[t];
-                if (doPos) {
+                if (emitPosPrism) {
                     if (!append_prism(combined, a, b, c, a + off, b + off, c + off, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
                         fail(OffsetStatus.Failed, "failed to emit outward offset prism for a valid face");
                         return false;
                     }
                     polyCount++;
                 }
-                if (doNeg) {
+                if (emitNegPrism) {
                     if (!append_prism(combined, a - off, b - off, c - off, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
                         fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
                         return false;

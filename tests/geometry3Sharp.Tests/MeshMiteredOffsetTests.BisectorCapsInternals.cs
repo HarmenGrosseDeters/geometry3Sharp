@@ -152,13 +152,35 @@ namespace geometry3Sharp.Tests
             return mesh;
         }
 
-        void CheckAB(string name, DMesh3 input, double d, bool expectTwoPatches, double maxHdFactor, double minPieceReduction = 2.0)
+        static DMesh3 MakeOpenWaveSheet(int nx, int ny)
+        {
+            var m = new DMesh3();
+            var v = new int[nx + 1, ny + 1];
+            for (int i = 0; i <= nx; ++i) {
+                double x = -1.0 + 2.0 * i / nx;
+                for (int j = 0; j <= ny; ++j) {
+                    double y = -1.0 + 2.0 * j / ny;
+                    double z = 0.25 * Math.Sin(Math.PI * x) * Math.Cos(Math.PI * y);
+                    v[i, j] = m.AppendVertex(new Vector3d(x, y, z));
+                }
+            }
+            for (int i = 0; i < nx; ++i) {
+                for (int j = 0; j < ny; ++j) {
+                    m.AppendTriangle(v[i, j], v[i + 1, j], v[i + 1, j + 1]);
+                    m.AppendTriangle(v[i, j], v[i + 1, j + 1], v[i, j + 1]);
+                }
+            }
+            return m;
+        }
+
+        void CheckAB(string name, DMesh3 input, double d, bool expectTwoPatches, double maxHdFactor, double minPieceReduction = 2.0, bool skipYieldGate = false)
         {
             var on = new MeshMiteredOffset {
                 Mesh = new DMesh3(input),
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
                 Distance = d,
-                BisectorCapsEnabled = true
+                BisectorCapsEnabled = true,
+                BisectorCapsSkipYieldGate = skipYieldGate
             };
             var off = new MeshMiteredOffset {
                 Mesh = new DMesh3(input),
@@ -170,6 +192,11 @@ namespace geometry3Sharp.Tests
             Assert.True(off.Compute(), $"{name} OFF: {off.Status} {off.Error}");
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(off.Result, true));
+
+            var oracleOn = MiteredOffsetOracle.CheckSampledContainment(input, on.Result, MeshMiteredOffset.OffsetModes.DoubleSided, d, on.MiterLimit);
+            Assert.True(oracleOn.Passed, $"{name} ON oracle: {oracleOn.FailureSummary}");
+            var oracleOff = MiteredOffsetOracle.CheckSampledContainment(input, off.Result, MeshMiteredOffset.OffsetModes.DoubleSided, d, off.MiterLimit);
+            Assert.True(oracleOff.Passed, $"{name} OFF oracle: {oracleOff.FailureSummary}");
 
             Assert.True(on.BisectorCapVertexCount > 0, $"{name}: expected bisector caps active");
             Assert.Equal(0, off.BisectorCapVertexCount);
@@ -195,10 +222,10 @@ namespace geometry3Sharp.Tests
         [Trait("Category", "Slow")]
         public void BisectorCaps_MatchesLegacyPath_OnClosedSmoothManifolds()
         {
-            // Purely convex icosphere: exact distributive cap matches legacy corner intersection within SafeRounding tolerance (~1.7e-4*d).
+            // Purely convex icosphere: bisector-cap cells match legacy corner intersection within SafeRounding tolerance (~1.7e-4*d).
             CheckAB("Icosphere subdiv=1", MakeIcosphere(1), 0.02, expectTwoPatches: true, maxHdFactor: 5e-4, minPieceReduction: 5.0);
-            // Mixed convex/shallow-saddle meshes: distributive law unions concave pairs instead of legacy's
-            // all-planes corner intersection, differing locally at saddle apices within SafeRounding's 0.05*d bound.
+            // Mixed convex/shallow-saddle meshes: bisector-cap cells eliminate legacy off-plane notch facets while
+            // matching legacy within 0.05*d Hausdorff and passing the containment oracle.
             CheckAB("SingleSphere ev=4", MakeSingleSphere(4), 0.02, expectTwoPatches: true, maxHdFactor: 0.05, minPieceReduction: 5.0);
             CheckAB("Torus 8x6", MakeTorus(8, 6), 0.02, expectTwoPatches: true, maxHdFactor: 0.05, minPieceReduction: 5.0);
         }
@@ -207,16 +234,26 @@ namespace geometry3Sharp.Tests
         [Trait("Category", "Slow")]
         public void BisectorCaps_MatchesLegacyPath_OnBorderedCurvedMeshes()
         {
-            CheckAB("TwoSpheres ev=4", MakeTwoIntersectingSpheres(4), 0.02, expectTwoPatches: false, maxHdFactor: 0.05, minPieceReduction: 1.2);
-            // OpenHemisphere(ev=4) has only 4 interior core vertices surrounded by 16 border-ring faces (which also
-            // emit standard prisms for unconditional concave border coverage); verify exact A/B geometry equivalence.
-            CheckAB("OpenHemisphere ev=4", MakeOpenHemisphere(4), 0.02, expectTwoPatches: false, maxHdFactor: 0.05, minPieceReduction: 0.0);
+            // TwoSpheres ev=6 has high interior smooth yield: engages by default with >1.8x piece reduction.
+            CheckAB("TwoSpheres ev=6", MakeTwoIntersectingSpheres(6), 0.02, expectTwoPatches: false, maxHdFactor: 0.05, minPieceReduction: 1.8);
+
+            // TwoSpheres ev=4 is low-yield (gated out by Step 4 by default so it stays bit-identical to master),
+            // and when forced via BisectorCapsSkipYieldGate still matches legacy geometry and passes oracle.
+            DMesh3 two4 = MakeTwoIntersectingSpheres(4);
+            var onDef = new MeshMiteredOffset { Mesh = new DMesh3(two4), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.02 };
+            var off = new MeshMiteredOffset { Mesh = new DMesh3(two4), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.02, BisectorCapsEnabled = false };
+            Assert.True(onDef.Compute(), onDef.Error);
+            Assert.True(off.Compute(), off.Error);
+            Assert.Equal(0, onDef.BisectorCapVertexCount);
+            Assert.Equal("", Invariance.Difference(onDef.Result, off.Result));
+            var oracleDef = MiteredOffsetOracle.CheckSampledContainment(two4, onDef.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, onDef.MiterLimit);
+            Assert.True(oracleDef.Passed, oracleDef.FailureSummary);
         }
 
         static DMesh3 MakeNarrowRimDome(bool closedWithVerticalWall)
         {
             // Smooth dome of radius 1: apex (0 deg), ring 1 (22 deg), ring 2 (46 deg), narrow ring 3 (46.85 deg,
-            // altitude h_1 ~ 0.015 < d * sin(24 deg) ~ 0.041 at d = 0.1). Tests Needed #1 border-transition coverage.
+            // altitude h_1 ~ 0.015 < d * sin(24 deg) ~ 0.041 at d = 0.1). Tests border-transition coverage.
             const int slices = 8;
             double[] thetas = { 22.0 * Math.PI / 180.0, 46.0 * Math.PI / 180.0, 46.85 * Math.PI / 180.0 };
             var mesh = new DMesh3();
@@ -258,92 +295,211 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void BisectorCaps_NarrowRimOpenAndClosedDomes_HaveZeroConcaveBorderNotch()
+        [Trait("Category", "Slow")]
+        public void BisectorCaps_OpenSheetsAndLowYieldClosedMeshes_SkipAndMatchMasterBitForBit()
         {
-            // Regression test for border-ring concave cutback when an adjacent non-core face has altitude
-            // h_1 ~ 0.015 < d * sin(24 deg) ~ 0.041 at d = 0.1. Both open and closed variants must succeed
-            // cleanly and match the legacy path without any concave V-notch.
-            foreach (bool closed in new[] { false, true }) {
-                DMesh3 dome = MakeNarrowRimDome(closed);
-                double d = 0.1;
+            // #2464 Option C: open sheets (WaveSheet, OpenHemisphere) and low-yield closed meshes
+            // (closed NarrowRimDome) skip bisector caps at default settings and match master bit-for-bit
+            // (kills M_open removing !hasOpenOrOddEdge and M_yield removing Step 4 yield gate).
+            var cases = new (string name, DMesh3 mesh, double d)[] {
+                ("WaveSheet 4x4", MakeOpenWaveSheet(4, 4), 0.05),
+                ("OpenHemisphere ev=3", MakeOpenHemisphere(3), 0.02),
+                ("ClosedNarrowRimDome", MakeNarrowRimDome(closedWithVerticalWall: true), 0.1),
+            };
+            foreach (var (name, mesh, d) in cases) {
                 var on = new MeshMiteredOffset {
-                    Mesh = new DMesh3(dome),
+                    Mesh = new DMesh3(mesh),
                     Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
                     Distance = d,
                     BisectorCapsEnabled = true
                 };
                 var off = new MeshMiteredOffset {
-                    Mesh = new DMesh3(dome),
+                    Mesh = new DMesh3(mesh),
                     Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
                     Distance = d,
                     BisectorCapsEnabled = false
                 };
-                Assert.True(on.Compute(), $"closed={closed} ON: {on.Status} {on.Error}");
-                Assert.True(off.Compute(), $"closed={closed} OFF: {off.Status} {off.Error}");
+                Assert.True(on.Compute(), $"{name} ON: {on.Status} {on.Error}");
+                Assert.True(off.Compute(), $"{name} OFF: {off.Status} {off.Error}");
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result, true));
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(off.Result, true));
-                Assert.True(on.BisectorCapVertexCount > 0, $"closed={closed}: expected interior core apex");
-
-                double vOn = SignedVolume(on.Result), vOff = SignedVolume(off.Result);
-                double relDiff = Math.Abs(vOn - vOff) / Math.Abs(vOff);
-                Assert.True(relDiff < 1e-4, $"closed={closed}: vol relDiff={relDiff:E3}");
-                double hd = HausdorffApprox(on.Result, off.Result);
-                Assert.True(hd < 1e-3 * d, $"closed={closed}: Hausdorff={hd:E3} (possible border V-notch)");
+                Assert.Equal(0, on.BisectorCapVertexCount);
+                Assert.Equal(off.BooleanPieces, on.BooleanPieces);
+                Assert.Equal("", Invariance.Difference(on.Result, off.Result));
+                var oracle = MiteredOffsetOracle.CheckSampledContainment(mesh, on.Result, MeshMiteredOffset.OffsetModes.DoubleSided, d, on.MiterLimit);
+                Assert.True(oracle.Passed, $"{name}: {oracle.FailureSummary}");
             }
+
+            // Open hemisphere with yield gate bypassed: !hasOpenOrOddEdge must still reject open meshes before
+            // build_bisector_caps runs (kills M_open independently of Step 4 yield gate).
+            DMesh3 hemi4 = MakeOpenHemisphere(4);
+            var hemi4Op = new MeshMiteredOffset {
+                Mesh = hemi4,
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 0.02,
+                BisectorCapsEnabled = true,
+                BisectorCapsSkipYieldGate = true
+            };
+            Assert.True(hemi4Op.Compute(), $"OpenHemisphere ev=4 forced: {hemi4Op.Status} {hemi4Op.Error}");
+            Assert.Equal(0, hemi4Op.BisectorCapVertexCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(hemi4Op.Result, true));
         }
 
-        static DMesh3 MakeSaddleStar(double[] zPattern)
+        [Fact]
+        public void BisectorCaps_ClosedNarrowRimDome_ForcedSkipYieldGate_HasZeroConcaveBorderNotch()
         {
-            // Smooth open hexagonal bowl around apex v0=(0,0,0) with ring-1 heights zPattern (length 6)
-            // and a symmetric 12-vertex outer ring-2 (z = -0.25) so every ring-1 vertex is a smooth
-            // interior cap vertex while apex v0 has the exact desired union-group product (8 vs 9).
-            int n = zPattern.Length;
+            // Closed NarrowRimDome with yield gate bypassed directly tests Step 3b single-side border-ring prism
+            // coverage (zero concave V-notch on narrow adjacent non-core ring without emitting a redundant convex-side prism).
+            DMesh3 closedDome = MakeNarrowRimDome(closedWithVerticalWall: true);
+            var forcedOn = new MeshMiteredOffset {
+                Mesh = new DMesh3(closedDome),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 0.1,
+                BisectorCapsEnabled = true,
+                BisectorCapsSkipYieldGate = true
+            };
+            var forcedOff = new MeshMiteredOffset {
+                Mesh = new DMesh3(closedDome),
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = 0.1,
+                BisectorCapsEnabled = false
+            };
+            Assert.True(forcedOn.Compute(), $"forced closed dome ON: {forcedOn.Status} {forcedOn.Error}");
+            Assert.True(forcedOff.Compute(), $"forced closed dome OFF: {forcedOff.Status} {forcedOff.Error}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(forcedOn.Result, true));
+            Assert.True(forcedOn.BisectorCapVertexCount > 0);
+            Assert.True(forcedOn.PolyhedraCount < forcedOff.PolyhedraCount,
+                $"expected single-side border prisms to emit fewer polyhedra than legacy (on={forcedOn.PolyhedraCount}, off={forcedOff.PolyhedraCount})");
+            double relDiff = Math.Abs(SignedVolume(forcedOn.Result) - SignedVolume(forcedOff.Result)) / Math.Abs(SignedVolume(forcedOff.Result));
+            Assert.True(relDiff < 1e-4, $"forced closed dome vol relDiff={relDiff:E3}");
+            double hd = HausdorffApprox(forcedOn.Result, forcedOff.Result);
+            Assert.True(hd < 1e-3 * 0.1, $"forced closed dome Hausdorff={hd:E3} (possible border V-notch)");
+            var oracleForced = MiteredOffsetOracle.CheckSampledContainment(closedDome, forcedOn.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.1, forcedOn.MiterLimit);
+            Assert.True(oracleForced.Passed, $"forced closed dome oracle: {oracleForced.FailureSummary}");
+        }
+
+        static Dictionary<int, List<Vector3d>> InvokeDirectVertexCap(double[] zPattern, double rhs = +1.0)
+        {
+            int k = zPattern.Length;
+            var verts = new Vector3d[k + 1];
+            verts[0] = Vector3d.Zero;
+            var cycF = new List<int>(k);
+            var cycW = new List<int>(k);
+            for (int i = 0; i < k; ++i) {
+                double a = 2.0 * Math.PI * i / k;
+                verts[i + 1] = new Vector3d(Math.Cos(a), Math.Sin(a), zPattern[i]);
+                cycW.Add(i + 1);
+                cycF.Add(i);
+            }
+            var fn = new Vector3d[k];
+            var patchId = new int[k];
+            for (int i = 0; i < k; ++i) {
+                Vector3d e1 = verts[cycW[i]] - verts[0];
+                Vector3d e2 = verts[cycW[(i + 1) % k]] - verts[0];
+                fn[i] = e1.Cross(e2).Normalized;
+                patchId[i] = i;
+            }
+            return MeshMiteredOffset.build_vertex_distributive_cap(
+                0, cycF, cycW, verts, fn, patchId, d: 0.02, rhs: rhs, B: 64.0, maxNormR: 3.99);
+        }
+
+        static DMesh3 MakeClosedAlternatingSaddleBipyramid(int halfValence)
+        {
+            int n = 2 * halfValence;
             var mesh = new DMesh3();
-            int v0 = mesh.AppendVertex(new Vector3d(0, 0, 0));
-            var r1 = new int[n];
-            var r2 = new int[2 * n];
+            int top = mesh.AppendVertex(new Vector3d(0, 0, 0));
+            int bot = mesh.AppendVertex(new Vector3d(0, 0, -0.8));
+            var ring = new int[n];
             for (int i = 0; i < n; ++i) {
                 double a = 2.0 * Math.PI * i / n;
-                r1[i] = mesh.AppendVertex(new Vector3d(0.5 * Math.Cos(a), 0.5 * Math.Sin(a), zPattern[i]));
-            }
-            for (int i = 0; i < 2 * n; ++i) {
-                double a = Math.PI * i / n;
-                r2[i] = mesh.AppendVertex(new Vector3d(1.0 * Math.Cos(a), 1.0 * Math.Sin(a), -0.25));
+                double z = (i & 1) == 0 ? -0.02 : -0.06;
+                ring[i] = mesh.AppendVertex(new Vector3d(0.6 * Math.Cos(a), 0.6 * Math.Sin(a), z));
             }
             for (int i = 0; i < n; ++i) {
                 int i1 = (i + 1) % n;
-                mesh.AppendTriangle(v0, r1[i], r1[i1]);
-                mesh.AppendTriangle(r1[i], r2[2 * i], r2[2 * i + 1]);
-                mesh.AppendTriangle(r1[i], r2[2 * i + 1], r1[i1]);
-                mesh.AppendTriangle(r1[i1], r2[2 * i + 1], r2[(2 * i + 2) % (2 * n)]);
+                mesh.AppendTriangle(top, ring[i], ring[i1]);
+                mesh.AppendTriangle(bot, ring[i1], ring[i]);
             }
             return mesh;
         }
 
         [Fact]
-        public void BisectorCaps_UnionGroupProductCap_AcceptsProd8_AndFallsBackOnProd9()
+        public void BisectorCaps_UnionGroupProductCap_DirectlyKillsProd9_AndHighValenceSaddleFast()
         {
-            // prod == 8 (3 groups of 2: +1,-1,+1,-1,+1,-1 monkey saddle): must activate bisector caps at apex v0.
-            DMesh3 prod8 = MakeSaddleStar(new[] { -0.03, -0.07, -0.03, -0.07, -0.03, -0.07 });
-            var op8 = new MeshMiteredOffset {
-                Mesh = prod8,
-                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
-                Distance = 0.02
-            };
-            Assert.True(op8.Compute(), $"prod8: {op8.Status} {op8.Error}");
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(op8.Result, true));
-            Assert.Equal(1, op8.BisectorCapVertexCount);
+            // Coordinator N2: directly invoke build_vertex_distributive_cap on gentle fans that pass every
+            // geometric guard (normal cone, miter bound, finite intersections) so raising prod > 8 to prod > 1000
+            // (mutant M7) returns non-null for prod=9 and fails this test.
 
-            // prod == 9 (2 groups of 3: +1,-1,-1,+1,-1,-1): exceeds cap (8) so apex falls back cleanly.
-            DMesh3 prod9 = MakeSaddleStar(new[] { +0.02, -0.03, -0.03, +0.02, -0.03, -0.03 });
-            var op9 = new MeshMiteredOffset {
-                Mesh = prod9,
+            // prod == 8 (3 groups of 2: +1,-1,+1,-1,+1,-1): accepted -> non-null cap.
+            var cap8 = InvokeDirectVertexCap(new[] { -0.02, -0.05, -0.02, -0.05, -0.02, -0.05 });
+            Assert.NotNull(cap8);
+            Assert.Equal(6, cap8.Count);
+
+            // prod == 9 (2 groups of 3: +1,-1,-1,+1,-1,-1): rejected solely by prod > 8 -> null (kills M7).
+            var cap9 = InvokeDirectVertexCap(new[] { +0.02, -0.02, -0.02, +0.02, -0.02, -0.02 });
+            Assert.Null(cap9);
+
+            // High-valence alternating saddle (2m = 20, 10 groups of 2 -> prod = 1024): rejected immediately.
+            var z20 = new double[20];
+            for (int i = 0; i < 20; ++i)
+                z20[i] = (i & 1) == 0 ? -0.01 : -0.03;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var cap20 = InvokeDirectVertexCap(z20);
+            sw.Stop();
+            Assert.Null(cap20);
+            Assert.True(sw.ElapsedMilliseconds < 100, $"20-valent saddle cap check took {sw.ElapsedMilliseconds} ms");
+
+            // High-valence smooth convex pole boundary: k == MaxBisectorVertexValence (32) succeeds iteratively,
+            // while k == MaxBisectorVertexValence + 1 (33) and k == 200 reject immediately without recursion/O(k^3) blowup.
+            var z32 = new double[MeshMiteredOffset.MaxBisectorVertexValence];
+            for (int i = 0; i < z32.Length; ++i) z32[i] = -0.1;
+            var cap32 = InvokeDirectVertexCap(z32);
+            Assert.NotNull(cap32);
+            Assert.Equal(MeshMiteredOffset.MaxBisectorVertexValence, cap32.Count);
+
+            var z33 = new double[MeshMiteredOffset.MaxBisectorVertexValence + 1];
+            for (int i = 0; i < z33.Length; ++i) z33[i] = -0.1;
+            Assert.Null(InvokeDirectVertexCap(z33));
+
+            var z200 = new double[200];
+            for (int i = 0; i < z200.Length; ++i) z200[i] = -0.1;
+            sw.Restart();
+            Assert.Null(InvokeDirectVertexCap(z200));
+            sw.Stop();
+            Assert.True(sw.ElapsedMilliseconds < 50, $"200-valent pole cap check took {sw.ElapsedMilliseconds} ms");
+
+            // End-to-end closed 20-valent alternating-saddle bipyramid falls back cleanly and passes oracle.
+            DMesh3 bipy = MakeClosedAlternatingSaddleBipyramid(halfValence: 10);
+            var op = new MeshMiteredOffset {
+                Mesh = bipy,
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
                 Distance = 0.02
             };
-            Assert.True(op9.Compute(), $"prod9: {op9.Status} {op9.Error}");
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(op9.Result, true));
-            Assert.Equal(0, op9.BisectorCapVertexCount);
+            Assert.True(op.Compute(), $"20-valent bipyramid: {op.Status} {op.Error}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
+            Assert.Equal(0, op.BisectorCapVertexCount);
+            var oracle = MiteredOffsetOracle.CheckSampledContainment(bipy, op.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, op.MiterLimit);
+            Assert.True(oracle.Passed, $"20-valent bipyramid oracle: {oracle.FailureSummary}");
+        }
+
+        [Fact]
+        public void BisectorCaps_CollapsedInwardSphere_ValidationFailureFallsBackCleanly_KillsM12()
+        {
+            // Coordinator N3: regular icosahedron (20 faces, all 12 vertices pass Step 1 caps) with d > inradius
+            // (r=0.4, inradius~0.318, d=0.33) fails Step 2 validate_core_bisector_face on every inward face so
+            // BisectorCapVertexCount == 0 and the standard path produces a clean closed shell passing the oracle (kills M12).
+            DMesh3 ico = MakeIcosphere(0, radius: 0.4);
+            double d = 0.33;
+            var op = new MeshMiteredOffset {
+                Mesh = ico,
+                Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
+                Distance = d,
+                BisectorCapsSkipYieldGate = true
+            };
+            Assert.True(op.Compute(), $"collapsed icosahedron: {op.Status} {op.Error}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
+            Assert.Equal(0, op.BisectorCapVertexCount);
+            var oracle = MiteredOffsetOracle.CheckSampledContainment(ico, op.Result, MeshMiteredOffset.OffsetModes.DoubleSided, d, op.MiterLimit);
+            Assert.True(oracle.Passed, $"collapsed icosahedron oracle: {oracle.FailureSummary}");
         }
 
         [Fact]
@@ -364,19 +520,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(single6.VertexCount, opSingle.BisectorCapVertexCount);
             Assert.Equal(2, opSingle.BooleanPatches);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(opSingle.Result, true));
+            var oracleSingle = MiteredOffsetOracle.CheckSampledContainment(single6, opSingle.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, opSingle.MiterLimit);
+            Assert.True(oracleSingle.Passed, oracleSingle.FailureSummary);
 
-            // TwoSpheres(ev=4) has coplanar patches bordering the concave seam:
+            // TwoSpheres(ev=4) has coplanar patches bordering the concave seam: with yield gate bypassed,
             // verifies Step 2b all-or-nothing coplanar patch coupling prevents wedge voids
             // that otherwise expose the +n corner back-stop plane at ~0.008*d..0.01*d.
             DMesh3 two4 = MakeTwoIntersectingSpheres(4);
             var opTwo4 = new MeshMiteredOffset {
                 Mesh = two4,
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
-                Distance = 0.02
+                Distance = 0.02,
+                BisectorCapsSkipYieldGate = true
             };
             Assert.True(opTwo4.Compute(), opTwo4.Error);
             Assert.True(opTwo4.BisectorCapVertexCount > 0);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(opTwo4.Result, true));
+            var oracleTwo4 = MiteredOffsetOracle.CheckSampledContainment(two4, opTwo4.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, opTwo4.MiterLimit);
+            Assert.True(oracleTwo4.Passed, oracleTwo4.FailureSummary);
         }
 
         [Fact]

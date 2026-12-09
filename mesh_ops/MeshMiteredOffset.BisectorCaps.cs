@@ -7,13 +7,19 @@ namespace gs
     public partial class MeshMiteredOffset
     {
         /// <summary>
-        /// Internal switch for the exact distributive-law bisector-cap decomposition (#2299).
-        /// Enabled by default in DoubleSided mode; setting to false forces the legacy prism+wedge+corner path
-        /// for exact A/B validation and benchmarking.
+        /// Internal switch for shared-wall bisector-cap cells with bit-exact wall cancellation (#2299, #2464).
+        /// Enabled by default on qualifying closed DoubleSided meshes; setting to false forces the standard
+        /// prism+wedge+corner path for A/B validation and benchmarking.
         /// </summary>
         internal bool BisectorCapsEnabled = true;
 
-        /// <summary> Number of interior core vertices whose corners were replaced by exact bisector-cap cells in the last Compute(). </summary>
+        /// <summary> (tests) bypasses the net-yield engagement gate so tiny border-transition regression domes can be exercised directly. </summary>
+        internal bool BisectorCapsSkipYieldGate = false;
+
+        /// <summary> Per-vertex umbrella valence cap bounding local polytope-clip work to O(1) per vertex (#2299). </summary>
+        internal const int MaxBisectorVertexValence = 32;
+
+        /// <summary> Number of interior core vertices whose corners were replaced by shared-wall bisector-cap cells in the last Compute(). </summary>
         internal int BisectorCapVertexCount;
 
         // Tagged convex polyhedron clipper (each face carries its source planeId, -1 for box walls, -1000 for internal bisectors).
@@ -202,9 +208,11 @@ namespace gs
 
         sealed class BisectorCapData
         {
-            public readonly bool[] IsCapVert;         // vertex has valid pos/neg distributive cap chains
-            public readonly bool[] IsCoreFace;        // all 3 vertices of face are IsCapVert and face cell validated
-            public readonly bool[] IsInteriorCoreVert;// vertex is IsCapVert and ALL incident faces are IsCoreFace
+            public readonly bool[] IsCapVert;           // vertex has valid pos/neg cap chains
+            public readonly bool[] IsCoreFace;          // all 3 vertices of face are IsCapVert, cell validated, and coupled to an interior core vertex
+            public readonly bool[] IsInteriorCoreVert;  // vertex is IsCapVert and ALL incident faces are IsCoreFace
+            public readonly bool[] BorderNeedsPosPrism; // border-ring core face has a concave +n edge that may cut back inside its standard +n prism
+            public readonly bool[] BorderNeedsNegPrism; // border-ring core face has a concave -n edge that may cut back inside its standard -n prism
             public readonly Dictionary<int, List<Vector3d>>[] PosCaps;
             public readonly Dictionary<int, List<Vector3d>>[] NegCaps;
             public int InteriorCoreVertCount;
@@ -214,6 +222,8 @@ namespace gs
                 IsCapVert = new bool[nv];
                 IsCoreFace = new bool[nt];
                 IsInteriorCoreVert = new bool[nv];
+                BorderNeedsPosPrism = new bool[nt];
+                BorderNeedsNegPrism = new bool[nt];
                 PosCaps = doPos ? new Dictionary<int, List<Vector3d>>[nv] : null;
                 NegCaps = doNeg ? new Dictionary<int, List<Vector3d>>[nv] : null;
             }
@@ -246,12 +256,12 @@ namespace gs
         }
 
         /// <summary>
-        /// Builds exact distributive-law bisector-cap vertex chains for manifold interior vertices whose local
-        /// mitered offset does not trigger MiterLimit bevel clamping or endpoint-plane clipping (#2299).
+        /// Builds shared-wall bisector-cap vertex chains with bit-exact wall cancellation for closed DoubleSided
+        /// meshes whose interior vertices do not trigger MiterLimit bevel clamping or endpoint-plane clipping (#2299, #2464).
         /// Only faces whose 3 vertices all have valid caps ("core faces") emit bisector cells; any edge shared by
         /// two core faces cancels bit-for-bit and skips its edge wedge; any vertex surrounded purely by core faces
-        /// skips its corner polyhedron. Border faces/edges/vertices keep the standard prism/wedge/corner construction
-        /// so there are zero non-planar transition walls and zero uncovered notches at Zone-2 creases.
+        /// skips its corner polyhedron. Border-ring core faces only emit an extra standard prism on sides where an
+        /// incident concave edge can cut back inside the standard prism; non-core faces stay on the standard path.
         /// </summary>
         BisectorCapData build_bisector_caps(
             Vector3d[] workVerts, List<Index3i> tris, bool[] faceValid, Vector3d[] faceNormal, int[] patchId,
@@ -274,7 +284,7 @@ namespace gs
                 if (vertBoundaryEdges != null && vertBoundaryEdges[v] != null && vertBoundaryEdges[v].Count > 0)
                     continue;
                 var vTris = vertTris[v];
-                if (vTris == null || vTris.Count < 3)
+                if (vTris == null || vTris.Count < 3 || vTris.Count > MaxBisectorVertexValence)
                     continue;
 
                 // Walk CCW cyclic fan around v: for face (v, w1, w2), next face shares (v, w2).
@@ -477,15 +487,86 @@ namespace gs
                     interiorCount++;
                 }
             }
+            if (interiorCount == 0)
+                return null;
+
+            // Step 3b: Count strictly-interior vs border-ring core faces, and for border-ring core faces mark
+            // only the side(s) (+n / -n) where a concave incident edge can cut the bisector cell back inside
+            // the standard prism. On a convex-only side the bisector cell strictly contains the standard prism.
+            int validFaces = 0;
+            int strictCoreFaces = 0;
+            int borderCoreFaces = 0;
+            for (int t = 0; t < nt; ++t) {
+                if ((t & 255) == 0 && is_cancelled()) return null;
+                if (!faceValid[t]) continue;
+                validFaces++;
+                if (!data.IsCoreFace[t]) continue;
+                Index3i f = tris[t];
+                if (data.IsInteriorCoreVert[f.a] && data.IsInteriorCoreVert[f.b] && data.IsInteriorCoreVert[f.c]) {
+                    strictCoreFaces++;
+                    continue;
+                }
+                borderCoreFaces++;
+                void MarkEdge(int u, int v)
+                {
+                    if (!edgeInc.TryGetValue(edge_key(u, v), out var inc) || inc.Count != 2) {
+                        data.BorderNeedsPosPrism[t] = true;
+                        data.BorderNeedsNegPrism[t] = true;
+                        return;
+                    }
+                    var he0 = inc[0];
+                    var he1 = inc[1];
+                    if (!(he0.u == he1.v && he0.v == he1.u)) {
+                        data.BorderNeedsPosPrism[t] = true;
+                        data.BorderNeedsNegPrism[t] = true;
+                        return;
+                    }
+                    if (patchId[he0.tri] == patchId[he1.tri])
+                        return;
+                    int orient = ExactPredicates.Orient3d(workVerts[he0.u], workVerts[he0.v], workVerts[he0.opp], workVerts[he1.opp]);
+                    if (orient > 0)
+                        data.BorderNeedsPosPrism[t] = true;
+                    else if (orient < 0)
+                        data.BorderNeedsNegPrism[t] = true;
+                    else if (faceNormal[he0.tri].Dot(faceNormal[he1.tri]) < 0.0) {
+                        data.BorderNeedsPosPrism[t] = true;
+                        data.BorderNeedsNegPrism[t] = true;
+                    }
+                }
+                MarkEdge(f.a, f.b);
+                MarkEdge(f.b, f.c);
+                MarkEdge(f.c, f.a);
+                for (int vi = 0; vi < 3; ++vi) {
+                    int bv = vi == 0 ? f.a : (vi == 1 ? f.b : f.c);
+                    if (data.IsInteriorCoreVert[bv]) continue;
+                    var bTris = vertTris[bv];
+                    for (int bi = 0; bi < bTris.Count; ++bi) {
+                        Index3i bf = tris[bTris[bi]];
+                        if (bf.a == bv) { MarkEdge(bv, bf.b); MarkEdge(bv, bf.c); }
+                        else if (bf.b == bv) { MarkEdge(bv, bf.c); MarkEdge(bv, bf.a); }
+                        else { MarkEdge(bv, bf.a); MarkEdge(bv, bf.b); }
+                    }
+                }
+            }
+
+            // Step 4: Net-yield engagement gate (#2464 Option C) — engage only when strictly-interior core faces
+            // clearly outweigh border-ring transition overhead (at least 2:1 strictly-interior to border-ring faces
+            // and at least 25% of valid faces strictly interior) so bisector caps never regress low-yield meshes.
+            if (!BisectorCapsSkipYieldGate) {
+                if (strictCoreFaces == 0 || (long)strictCoreFaces < 2L * borderCoreFaces || 4L * strictCoreFaces < (long)validFaces)
+                    return null;
+            }
+
             data.InteriorCoreVertCount = interiorCount;
             return data;
         }
 
-        static Dictionary<int, List<Vector3d>> build_vertex_distributive_cap(
+        internal static Dictionary<int, List<Vector3d>> build_vertex_distributive_cap(
             int v, List<int> cycF, List<int> cycW, Vector3d[] verts, Vector3d[] fn, int[] patchId,
             double d, double rhs, double B, double maxNormR)
         {
             int k = cycF.Count;
+            if (k < 3 || k > MaxBisectorVertexValence) return null;
             Vector3d vPos = verts[v];
 
             var edgeType = new int[k];
@@ -563,7 +644,9 @@ namespace gs
 
             int prod = 1;
             for (int g = 0; g < groups.Count; ++g) {
-                prod *= groups[g].Count;
+                int gc = groups[g].Count;
+                if (gc > 8) return null;
+                prod *= gc;
                 if (prod > 8) return null;
             }
 
@@ -581,96 +664,92 @@ namespace gs
                 if (!safe_normalize(verts[cycW[(lastIdx + 1) % k]] - vPos, out patchExitDir[p], out _)) return null;
             }
 
-            bool anyOverMiter = false;
-            bool anyClipFailed = false;
+            // Iterative mixed-radix enumeration over all <= 8 union-group choices (zero recursion depth).
             var choice = new int[groups.Count];
-            void Recurse(int gi)
-            {
-                if (anyOverMiter || anyClipFailed) return;
-                if (gi == groups.Count) {
-                    var poly = TaggedCapPoly.CreateBox(B);
-                    for (int c = 0; c < groups.Count; ++c) {
-                        int p = choice[c];
-                        if (!poly.Clip(patchNormals[p], rhs, p, clipEps)) {
-                            if (!poly.LastClipAllOutside) anyClipFailed = true;
-                            return;
-                        }
-                    }
-                    for (int c = 0; c < groups.Count; ++c) {
-                        int p = choice[c];
-                        var grp = groups[c];
-                        for (int hi = 0; hi < grp.Count; ++hi) {
-                            int h = grp[hi];
-                            if (h == p) continue;
-                            if (!safe_normalize(patchNormals[p] - patchNormals[h], out Vector3d bn, out _)) {
-                                anyClipFailed = true;
-                                return;
-                            }
-                            if (!poly.Clip(bn, 0.0, -1000, clipEps)) {
-                                if (!poly.LastClipAllOutside) anyClipFailed = true;
-                                return;
-                            }
-                        }
-                    }
-
-                    // Classify only live vertices referenced by surviving faces; vertices not touching any
-                    // bounding-box face (planeId == -1) are true finite intersections regardless of B.
-                    int pvCount = poly.Verts.Count;
-                    var isLive = new bool[pvCount];
-                    var onBox = new bool[pvCount];
-                    for (int fi = 0; fi < poly.Faces.Count; ++fi) {
-                        var (pid, loop) = poly.Faces[fi];
-                        for (int i = 0; i < loop.Count; ++i) {
-                            int vi = loop[i];
-                            isLive[vi] = true;
-                            if (pid == -1) onBox[vi] = true;
-                        }
-                    }
-
-                    var isReal = new bool[pvCount];
-                    for (int i = 0; i < pvCount; ++i) {
-                        if (!isLive[i]) continue;
-                        bool real = !onBox[i];
-                        isReal[i] = real;
-                        if (real && poly.Verts[i].Length > maxNormR) {
-                            anyOverMiter = true;
-                            return;
-                        }
-                    }
-
-                    for (int fi = 0; fi < poly.Faces.Count; ++fi) {
-                        var (pid, loop) = poly.Faces[fi];
-                        if (pid < 0 || loop.Count < 3) continue;
-                        int m = loop.Count;
-                        for (int i = 0; i < m; ++i) {
-                            int a = loop[i], b = loop[(i + 1) % m];
-                            if (isReal[a] && isReal[b]) {
-                                patchSegs[pid].Add((poly.Verts[a], poly.Verts[b]));
-                            } else if (!isReal[a] && isReal[b]) {
-                                if (safe_normalize(poly.Verts[a] - poly.Verts[b], out Vector3d ray, out _)) {
-                                    double dExit = ray.Dot(patchExitDir[pid]);
-                                    double dEntry = ray.Dot(patchEntryDir[pid]);
-                                    if (dExit > 0.999 && dExit > dEntry) patchExitPt[pid] = poly.Verts[b];
-                                }
-                            } else if (isReal[a] && !isReal[b]) {
-                                if (safe_normalize(poly.Verts[b] - poly.Verts[a], out Vector3d ray, out _)) {
-                                    double dEntry = ray.Dot(patchEntryDir[pid]);
-                                    double dExit = ray.Dot(patchExitDir[pid]);
-                                    if (dEntry > 0.999 && dEntry > dExit) patchEntryPt[pid] = poly.Verts[a];
-                                }
-                            }
-                        }
-                    }
-                    return;
+            for (int comb = 0; comb < prod; ++comb) {
+                int rem = comb;
+                for (int g = groups.Count - 1; g >= 0; --g) {
+                    int gc = groups[g].Count;
+                    choice[g] = groups[g][rem % gc];
+                    rem /= gc;
                 }
-                var g = groups[gi];
-                for (int i = 0; i < g.Count; ++i) {
-                    choice[gi] = g[i];
-                    Recurse(gi + 1);
+
+                var poly = TaggedCapPoly.CreateBox(B);
+                bool empty = false;
+                for (int c = 0; c < groups.Count; ++c) {
+                    int p = choice[c];
+                    if (!poly.Clip(patchNormals[p], rhs, p, clipEps)) {
+                        if (!poly.LastClipAllOutside) return null;
+                        empty = true;
+                        break;
+                    }
+                }
+                if (empty) continue;
+
+                for (int c = 0; c < groups.Count && !empty; ++c) {
+                    int p = choice[c];
+                    var grp = groups[c];
+                    for (int hi = 0; hi < grp.Count; ++hi) {
+                        int h = grp[hi];
+                        if (h == p) continue;
+                        if (!safe_normalize(patchNormals[p] - patchNormals[h], out Vector3d bn, out _))
+                            return null;
+                        if (!poly.Clip(bn, 0.0, -1000, clipEps)) {
+                            if (!poly.LastClipAllOutside) return null;
+                            empty = true;
+                            break;
+                        }
+                    }
+                }
+                if (empty) continue;
+
+                // Classify only live vertices referenced by surviving faces; vertices not touching any
+                // bounding-box face (planeId == -1) are true finite intersections regardless of B.
+                int pvCount = poly.Verts.Count;
+                var isLive = new bool[pvCount];
+                var onBox = new bool[pvCount];
+                for (int fi = 0; fi < poly.Faces.Count; ++fi) {
+                    var (pid, loop) = poly.Faces[fi];
+                    for (int i = 0; i < loop.Count; ++i) {
+                        int vi = loop[i];
+                        isLive[vi] = true;
+                        if (pid == -1) onBox[vi] = true;
+                    }
+                }
+
+                var isReal = new bool[pvCount];
+                for (int i = 0; i < pvCount; ++i) {
+                    if (!isLive[i]) continue;
+                    bool real = !onBox[i];
+                    isReal[i] = real;
+                    if (real && !(poly.Verts[i].Length <= maxNormR))
+                        return null;
+                }
+
+                for (int fi = 0; fi < poly.Faces.Count; ++fi) {
+                    var (pid, loop) = poly.Faces[fi];
+                    if (pid < 0 || loop.Count < 3) continue;
+                    int m = loop.Count;
+                    for (int i = 0; i < m; ++i) {
+                        int a = loop[i], b = loop[(i + 1) % m];
+                        if (isReal[a] && isReal[b]) {
+                            patchSegs[pid].Add((poly.Verts[a], poly.Verts[b]));
+                        } else if (!isReal[a] && isReal[b]) {
+                            if (safe_normalize(poly.Verts[a] - poly.Verts[b], out Vector3d ray, out _)) {
+                                double dExit = ray.Dot(patchExitDir[pid]);
+                                double dEntry = ray.Dot(patchEntryDir[pid]);
+                                if (dExit > 0.999 && dExit > dEntry) patchExitPt[pid] = poly.Verts[b];
+                            }
+                        } else if (isReal[a] && !isReal[b]) {
+                            if (safe_normalize(poly.Verts[b] - poly.Verts[a], out Vector3d ray, out _)) {
+                                double dEntry = ray.Dot(patchEntryDir[pid]);
+                                double dExit = ray.Dot(patchExitDir[pid]);
+                                if (dEntry > 0.999 && dEntry > dExit) patchEntryPt[pid] = poly.Verts[a];
+                            }
+                        }
+                    }
                 }
             }
-            Recurse(0);
-            if (anyOverMiter || anyClipFailed) return null;
 
             // Single shared welded pool per vertex v so adjacent faces and bisector splits share bit-identical coordinates.
             var weldNormPts = new List<Vector3d>(np * 2);
@@ -731,7 +810,7 @@ namespace gs
 
                 Vector3d pn = patchNormals[p];
                 for (int i = 0; i < chainIds.Count; ++i) {
-                    if (Math.Abs(pn.Dot(weldNormPts[chainIds[i]]) - rhs) > 1e-4)
+                    if (!(Math.Abs(pn.Dot(weldNormPts[chainIds[i]]) - rhs) <= 1e-4))
                         return null;
                 }
                 patchChains[p] = chainIds;
