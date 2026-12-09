@@ -176,3 +176,9 @@ OK for the triangle slot-order change above 16,384 points (Mesh.Triangles, neigh
 
 ### Owner decision 2026-12-09 ~21:00: CDT after #2503
 After #2503 merges, G2 does a step 0 for parallel segment insertion in ConstrainedDelaunayMesh2 (profile coastline 400k, parcels 400k and a terrain-like case with breaklines; upper bound per lever; literature, papers only: Chen 2011, Lo 2012, Shewchuk & Brown 2015, Blelloch et al. 2016/2020). Results posted on #2220, then options to the owner. Status vs #2220 targets: 1M 1T <= 0.5 s open (~0.6-0.7 s master 1T on the review container); 400k coastline <= 1 s reached (0.78 s); memory coastline ~210 B/tri, parcels ~440 B/tri; scaling 4 cores ~1.9x vs master default (2.5x vs 1T), 8 cores unmeasured.
+
+### Owner decision 2026-12-09 ~21:20: repair re-measurement
+After this round's merges (#2500, B3 lever 2, #2489, G5 UseLocalizedReplay default): dispatch a fresh 20-s measurement for #2427 (MeshRobustRepair on the self-intersecting Thingi10K set, GitHub runners) and the Manifold/CGAL comparison of #2414 (was waiting for #2423/#2426, both merged; check first whether it already ran). Plan the next repair levers from the result. Possible brainstorm afterwards: stage selection / early triage (algorithm-selection literature: Rice 1976, SATzilla), only on what remains.
+
+### #2220 step 0 (G2 posted, issuecomment-7565646464)
+400k, 2 cores: coastline 1416 ms, parcels 1777 ms (Build_Output 46 %, 42.7 % in GC per EventPipe), terrain 983 ms. Routes A (option C point DT + deterministic reservation rounds for segment insertion + allocation cleanup) and B (cut-tree partitioned CDT). See coordinator assessment in chat / #2220.
