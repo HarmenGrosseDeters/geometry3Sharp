@@ -356,18 +356,30 @@ namespace gs
 
 
         /// <summary>
+        /// (internal callers that do not read HiddenGapEdges / HiddenWallEdges / GapEdgesPerLevel / HiddenSamples,
+        /// eg MeshRobustRepair) skip the hidden gap/wall edge check once maxLevels refinement has been reached;
+        /// output mesh is bit-identical
+        /// </summary>
+        internal bool SkipFinalGapCheck;
+
+        /// <summary>
         /// Octree over the field (winding number only near the surface), then sparse dual contouring of its
         /// leaf cells. The leaf grid is shifted by an odd fraction of a cell, so faces at round coordinates
         /// (common in CAD data) do not land on grid nodes, where inside/outside is ambiguous.
         /// </summary>
         public DMesh3 ContourAdaptive(double cellSize)
         {
+            return contour_adaptive(cellSize, true);
+        }
+
+        DMesh3 contour_adaptive(double cellSize, bool detectHidden)
+        {
             SelfIntersectionFree = false;
             hiddenWidths.Clear();
             WindingNumberOctree octree = build_octree(cellSize);
             if (octree == null)
                 return null;
-            DualContouring dc = make_dual_contouring(octree);
+            DualContouring dc = make_dual_contouring(octree, detectHidden);
             dc.Generate();
             foreach (var kv in dc.PhaseMilliseconds)
                 add_phase(kv.Key, kv.Value);
@@ -392,7 +404,7 @@ namespace gs
             var timer = System.Diagnostics.Stopwatch.StartNew();
             octree.Build();
             add_phase("octree", timer.ElapsedMilliseconds);
-            return CancelF() ? null : octree;
+            return (octree.Cancelled || CancelF()) ? null : octree;
         }
 
         // the distance of two points without squaring the components (which is zero below 1e-162 and infinity above 1e154)
@@ -405,7 +417,7 @@ namespace gs
             return m * Math.Sqrt((d / m).LengthSquared);
         }
 
-        DualContouring make_dual_contouring(WindingNumberOctree octree)
+        DualContouring make_dual_contouring(WindingNumberOctree octree, bool detectHidden = true)
         {
             DualContouring dc = new DualContouring() {
                 Implicit = new FieldImplicit() { Owner = this },
@@ -420,8 +432,10 @@ namespace gs
             dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
                 Hermite(EdgeLength(a, b), a, b, p, out point, out normal);
             dc.RecordCertificateData = ComputeTopologyCertificate;
-            dc.HiddenGapF = (a, b) => HiddenGap(EdgeLength(a, b), a, b);
-            dc.HiddenWallF = (a, b) => HiddenWall(EdgeLength(a, b), a, b);
+            if (detectHidden) {
+                dc.HiddenGapF = (a, b) => HiddenGap(EdgeLength(a, b), a, b);
+                dc.HiddenWallF = (a, b) => HiddenWall(EdgeLength(a, b), a, b);
+            }
             return dc;
         }
 
@@ -872,23 +886,58 @@ namespace gs
             RefinedCells = 0; RefineFactor = 1; NonManifoldRefinements = 0;
             int evaluations = 0;
             long nodes = 0;
+            bool hasCoarse = false;
+            int coarseGapEdges = 0, coarseFixableEdges = 0;
+            double coarseMinFixableFound = double.MaxValue;
             if (LocalRefinement) {
                 bool tooLarge;
-                DMesh3 local = contour_local(ref cellSize, maxLevels, minEdges, out tooLarge);
+                DMesh3 local = contour_local(ref cellSize, maxLevels, minEdges, out tooLarge,
+                    out coarseGapEdges, out coarseFixableEdges, out coarseMinFixableFound);
                 if (tooLarge == false)
                     return local;
-                // refining most of the surface: global refinement is cheaper (and needs no transitions)
+                // refining most of the surface: global refinement is cheaper (and needs no transitions);
+                // keep the coarse hidden-edge scan so we jump directly to the refined level instead of repeating coarse
+                hasCoarse = true;
                 evaluations = WindingEvaluations;
                 nodes = WindingNodes;
                 GapEdgesPerLevel.Clear();
                 RefinedCells = 0; RefineFactor = 1;
             }
 
-            DMesh3 contour = ContourAdaptive(cellSize);
-            evaluations += WindingEvaluations;
-            nodes += WindingNodes;
-            GapEdgesPerLevel.Add(HiddenGapEdges + HiddenWallEdges);
+            DMesh3 contour = null;
             int used = 0;
+            if (hasCoarse) {
+                GapEdgesPerLevel.Add(coarseGapEdges);
+                FixableEdges = coarseFixableEdges;
+                MinFixableFound = coarseMinFixableFound;
+                bool jumped = false;
+                if (FixableEdges >= Math.Max(1, minEdges) && used < maxLevels) {
+                    int need = MathUtil.CeilLog2Saturating(2 * cellSize / MinFixableFound);
+                    int k = Math.Max(1, Math.Min(need, maxLevels - used));
+                    double next = cellSize / Math.Pow(2, k);
+                    if (WindingNumberOctree.RequiredDepth(WindingNumberOctree.Bounds(Meshes), next) <= WindingNumberOctree.MaxSupportedDepth) {
+                        jumped = true;
+                        cellSize = next;
+                        used += k;
+                        contour = contour_adaptive(cellSize, !SkipFinalGapCheck || used < maxLevels);
+                        evaluations += WindingEvaluations;
+                        nodes += WindingNodes;
+                        GapEdgesPerLevel.Add(HiddenGapEdges + HiddenWallEdges);
+                    }
+                }
+                if (!jumped && !CancelF()) {
+                    // defensive fallback if RequiredDepth(next) exceeded MaxSupportedDepth; no further refinement can follow
+                    contour = contour_adaptive(cellSize, !SkipFinalGapCheck);
+                    evaluations += WindingEvaluations;
+                    nodes += WindingNodes;
+                    GapEdgesPerLevel[0] = HiddenGapEdges + HiddenWallEdges;
+                }
+            } else {
+                contour = contour_adaptive(cellSize, !SkipFinalGapCheck || used < maxLevels);
+                evaluations += WindingEvaluations;
+                nodes += WindingNodes;
+                GapEdgesPerLevel.Add(HiddenGapEdges + HiddenWallEdges);
+            }
             while (contour != null && FixableEdges >= Math.Max(1, minEdges) && used < maxLevels) {
                 int need = MathUtil.CeilLog2Saturating(2 * cellSize / MinFixableFound);
                 int k = Math.Max(1, Math.Min(need, maxLevels - used));
@@ -897,7 +946,7 @@ namespace gs
                     break;
                 cellSize = next;
                 used += k;
-                contour = ContourAdaptive(cellSize);
+                contour = contour_adaptive(cellSize, !SkipFinalGapCheck || used < maxLevels);
                 evaluations += WindingEvaluations;
                 nodes += WindingNodes;
                 GapEdgesPerLevel.Add(HiddenGapEdges + HiddenWallEdges);
@@ -907,20 +956,27 @@ namespace gs
             return contour;
         }
 
-        DMesh3 contour_local(ref double cellSize, int maxLevels, int minEdges, out bool tooLarge)
+        DMesh3 contour_local(ref double cellSize, int maxLevels, int minEdges, out bool tooLarge,
+            out int coarseGapEdges, out int coarseFixableEdges, out double coarseMinFixableFound)
         {
             tooLarge = false;
+            coarseGapEdges = 0;
+            coarseFixableEdges = 0;
+            coarseMinFixableFound = double.MaxValue;
             hiddenWidths.Clear();
             double coarse = cellSize;
             WindingNumberOctree octree = build_octree(coarse);
             if (octree == null)
                 return null;
-            DualContouring dc = make_dual_contouring(octree);
+            DualContouring dc = make_dual_contouring(octree, !SkipFinalGapCheck || maxLevels > 0);
             dc.FindCrossings();
             if (CancelF())
                 return null;
             List<DualContouring.HiddenEdge> fixableList = classify_hidden(dc);
-            GapEdgesPerLevel.Add(dc.HiddenGapEdges + dc.HiddenWallEdges);
+            coarseGapEdges = dc.HiddenGapEdges + dc.HiddenWallEdges;
+            coarseFixableEdges = FixableEdges;
+            coarseMinFixableFound = MinFixableFound;
+            GapEdgesPerLevel.Add(coarseGapEdges);
 
             AxisAlignedBox3d meshBounds = WindingNumberOctree.Bounds(Meshes);
             var fineOctrees = new List<WindingNumberOctree>();
@@ -958,6 +1014,8 @@ namespace gs
                     if (region.Contains(c)) inRegion++;
                 if (inRegion > MaxLocalFraction * octree.SurfaceCells.Count) {
                     tooLarge = true;
+                    foreach (var kv in dc.PhaseMilliseconds)
+                        add_phase(kv.Key, kv.Value);
                     WindingEvaluations = octree.WindingEvaluations;
                     WindingNodes = octree.NodeCount;
                     foreach (WindingNumberOctree fo in fineOctrees) {
@@ -979,6 +1037,10 @@ namespace gs
                 if (CancelF())
                     return null;
                 dc.SetRefinement(F, region, fine.SurfaceCells, fine.NodeValue);
+                if (SkipFinalGapCheck && used >= maxLevels) {
+                    dc.HiddenGapF = null;
+                    dc.HiddenWallF = null;
+                }
                 dc.FindCrossings();
                 if (CancelF())
                     return null;
@@ -1023,6 +1085,11 @@ namespace gs
                 if (CancelF())
                     return null;
                 dc.SetRefinement(F, region, fine.SurfaceCells, fine.NodeValue);
+                if (SkipFinalGapCheck) {
+                    // gap refinement has already exited above; callers that set SkipFinalGapCheck do not read hidden edges
+                    dc.HiddenGapF = null;
+                    dc.HiddenWallF = null;
+                }
                 dc.Generate();
                 NonManifoldRefinements++;
             }
@@ -1300,6 +1367,9 @@ namespace gs
         }
 
 
+        /// <summary> (tests) how the last PostProcess checked the pre-reduce contour for self-intersections: 0 not needed, 1 skipped (known free), 2 modified subset only, 3 full </summary>
+        [ThreadStatic] internal static int LastPostProcessContourSICheck;
+
         /// <summary>
         /// (opt-in prototype, #2429) When true on the current thread, PostProcess uses Reducer's localized self-intersection
         /// replay (mark ancestor vertices of Pass-1 SI pairs + margin rings, replay from contour with PreventSelfIntersections
@@ -1322,13 +1392,32 @@ namespace gs
         public static DMesh3 PostProcess(DMesh3 mesh, bool cleanup, double reduceTolerance, double cellSize,
             Func<bool> cancelF, Action<string> endPhase)
         {
+            return PostProcess(mesh, cleanup, reduceTolerance, cellSize, cancelF, endPhase, false);
+        }
+
+        internal static DMesh3 PostProcess(DMesh3 mesh, bool cleanup, double reduceTolerance, double cellSize,
+            Func<bool> cancelF, Action<string> endPhase, bool contourSelfIntersectionFree)
+        {
+            LastPostProcessContourSICheck = 0;
+            HashSet<int> cleanupModified = null;
             if (cleanup) {
-                new MeshPostRepairCleanup(mesh).Apply();
+                var cleaner = new MeshPostRepairCleanup(mesh);
+                if (contourSelfIntersectionFree && reduceTolerance > 0)
+                    cleaner.ModifiedTriangles = cleanupModified = new HashSet<int>();
+                cleaner.Apply();
                 RemoveSplinters(mesh, cellSize);
                 endPhase("cleanup");
             }
             if (reduceTolerance > 0 && cancelF() == false) {
                 double tol = reduceTolerance * cellSize;
+                List<int> liveModified = null;
+                if (contourSelfIntersectionFree && cleanupModified != null && cleanupModified.Count > 0) {
+                    foreach (int tid in cleanupModified) {
+                        if (mesh.IsTriangle(tid))
+                            (liveModified ?? (liveModified = new List<int>())).Add(tid);
+                    }
+                }
+                bool contourFree = contourSelfIntersectionFree && (liveModified == null || liveModified.Count == 0);
                 if (UseLocalizedReplay) {
                     LastReplayStats = Reducer.ReduceToMaxQuadricErrorWithLocalizedReplay(
                         mesh,
@@ -1340,17 +1429,35 @@ namespace gs
                             r.Progress = new ProgressCancel(cancelF);
                         },
                         MeshRepairMetrics.SelfIntersectionPairs,
-                        baselineSelfIntersections: -1,
+                        baselineSelfIntersections: contourFree ? 0 : -1,
                         marginRings: 3,
                         maxReplayRounds: 2,
                         cancelF: cancelF);
+                    if (contourFree && LastReplayStats.InitialSelfIntersections > 0)
+                        LastPostProcessContourSICheck = 1;
                 } else {
                     // reduce; if that pushed the surface through itself somewhere (the contour itself has no
                     // self-intersections), reduce again with every collapse checked (slower, so only then)
                     DMesh3 contour = new DMesh3(mesh);
                     reduce(mesh, tol, false);
-                    int after = MeshRepairMetrics.SelfIntersections(mesh);
-                    if (after > 0 && after > MeshRepairMetrics.SelfIntersections(contour)) {
+                    bool needPass2;
+                    if (contourFree) {
+                        needPass2 = MeshRepairMetrics.HasSelfIntersections(mesh);
+                        if (needPass2)
+                            LastPostProcessContourSICheck = 1;
+                    } else {
+                        int after = MeshRepairMetrics.SelfIntersections(mesh);
+                        if (after <= 0) {
+                            needPass2 = false;
+                        } else if (contourSelfIntersectionFree && liveModified != null) {
+                            LastPostProcessContourSICheck = 2;
+                            needPass2 = after > count_intersections_involving(contour, liveModified, cleanupModified, after);
+                        } else {
+                            LastPostProcessContourSICheck = 3;
+                            needPass2 = after > MeshRepairMetrics.SelfIntersections(contour);
+                        }
+                    }
+                    if (needPass2) {
                         mesh.Copy(contour);
                         reduce(mesh, tol, true);
                     }
@@ -1358,6 +1465,77 @@ namespace gs
                 endPhase("reduce");
             }
             return new DMesh3(mesh, true);
+        }
+
+        static bool boxes_overlap_closed(ref AxisAlignedBox3d a, ref AxisAlignedBox3d b)
+        {
+            return a.Min.x <= b.Max.x && a.Max.x >= b.Min.x &&
+                   a.Min.y <= b.Max.y && a.Max.y >= b.Min.y &&
+                   a.Min.z <= b.Max.z && a.Max.z >= b.Min.z;
+        }
+
+        // counts self-intersecting non-degenerate triangle pairs of mesh that involve at least one triangle
+        // in liveSubset (each pair once, matching MeshRepairMetrics.SelfIntersections), stopping at stopAt
+        static int count_intersections_involving(DMesh3 mesh, List<int> liveSubset, HashSet<int> subsetSet, int stopAt)
+        {
+            liveSubset.Sort();
+            var tids = new List<int>(liveSubset.Count);
+            var ids = new List<Index3i>(liveSubset.Count);
+            var tris = new List<Triangle3d>(liveSubset.Count);
+            var boxes = new List<AxisAlignedBox3d>(liveSubset.Count);
+            foreach (int ta in liveSubset) {
+                Index3i ia = mesh.GetTriangle(ta);
+                Triangle3d A = new Triangle3d(mesh.GetVertex(ia.a), mesh.GetVertex(ia.b), mesh.GetVertex(ia.c));
+                if (ExactTriangleIntersection.IsDegenerate(ref A))
+                    continue;
+                AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
+                tids.Add(ta); ids.Add(ia); tris.Add(A); boxes.Add(box);
+            }
+            if (tids.Count == 0)
+                return 0;
+            int pairs = 0;
+            if (tids.Count <= 32) {
+                foreach (int tb in mesh.TriangleIndices()) {
+                    Index3i ib = mesh.GetTriangle(tb);
+                    Triangle3d B = new Triangle3d(mesh.GetVertex(ib.a), mesh.GetVertex(ib.b), mesh.GetVertex(ib.c));
+                    if (ExactTriangleIntersection.IsDegenerate(ref B))
+                        continue;
+                    AxisAlignedBox3d boxB = new AxisAlignedBox3d(B.V0); boxB.Contain(B.V1); boxB.Contain(B.V2);
+                    for (int k = 0; k < tids.Count; ++k) {
+                        int ta = tids[k];
+                        if (tb == ta || (tb < ta && subsetSet.Contains(tb)))
+                            continue;
+                        AxisAlignedBox3d boxA = boxes[k];
+                        if (!boxes_overlap_closed(ref boxA, ref boxB))
+                            continue;
+                        Triangle3d A = tris[k];
+                        if (Remesher.pair_intersects(ids[k], ref A, ib, ref B)) {
+                            if (++pairs >= stopAt)
+                                return pairs;
+                        }
+                    }
+                }
+                return pairs;
+            }
+            var tree = new DMeshAABBTree3(mesh, true);
+            for (int k = 0; k < tids.Count && pairs < stopAt; ++k) {
+                int ta = tids[k];
+                Index3i ia = ids[k];
+                Triangle3d A = tris[k];
+                AxisAlignedBox3d boxA = boxes[k];
+                tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                    NextBoxDF = (b, depth) => pairs < stopAt && boxes_overlap_closed(ref b, ref boxA),
+                    NextTriangleF = (tb) => {
+                        if (pairs >= stopAt || tb == ta || (tb < ta && subsetSet.Contains(tb)))
+                            return;
+                        Index3i ib = mesh.GetTriangle(tb);
+                        Triangle3d B = new Triangle3d(mesh.GetVertex(ib.a), mesh.GetVertex(ib.b), mesh.GetVertex(ib.c));
+                        if (ExactTriangleIntersection.IsDegenerate(ref B) == false && Remesher.pair_intersects(ia, ref A, ib, ref B))
+                            pairs++;
+                    }
+                });
+            }
+            return pairs;
         }
 
 
