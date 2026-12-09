@@ -62,7 +62,8 @@ namespace g3
             int n = points.Count;
             int minPts = Math.Max(2, ParallelMinPoints);
             if (DivideAndConquer) {
-                int leafCount = LeafCountFor(n, minPts);
+                int dcMinPts = divideAndConquerOverride == true ? minPts : DefaultParallelMinPoints;
+                int leafCount = LeafCountFor(n, dcMinPts);
                 if (leafCount > 1) {
                     bool par = MaxThreads != 1 && (gParallel.SerialOnThisThread || Environment.ProcessorCount > 1 || MaxThreads > 1);
                     LastComputeUsedParallelPhasesOnThisThread = par;

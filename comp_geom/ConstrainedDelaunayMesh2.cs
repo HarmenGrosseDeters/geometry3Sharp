@@ -1086,9 +1086,7 @@ namespace g3
             // Exact IEEE-754 power-of-two scaling: multiplying any binary64 by a normal power of two 2^shift (-1022 <= shift <= 1023)
             // matches ExactPoint3.ScaleB(d, shift) bit-for-bit on all normals, subnormals, signed zeros, infinities, and NaNs.
             internal static double ScaleFactorForShift(int shift)
-                => (shift >= -1022 && shift <= 1023)
-                    ? BitConverter.Int64BitsToDouble((long)(shift + 1023) << 52)
-                    : 0.0;
+                => QualityMesh2.Refiner.Pow2OrZero(shift);
 
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             internal static double ScaleWithFactor(double d, int shift, double scaleFactor)

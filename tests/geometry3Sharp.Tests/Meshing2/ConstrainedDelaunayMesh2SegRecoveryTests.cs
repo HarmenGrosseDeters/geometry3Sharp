@@ -260,7 +260,9 @@ namespace geometry3Sharp.Tests
                 if (s.A == nearV2 || s.B == nearV2) found2 = true;
             }
             Assert.True(found1 && found2, "Near-tolerance vertices must split the vertical chord");
-            Assert.Equal(MemoryCompactionHash.Of(r1), MemoryCompactionHash.Of(r2));
+            const ulong MasterHash = 17658366907098692100UL;
+            Assert.Equal(MasterHash, MemoryCompactionHash.Of(r1));
+            Assert.Equal(MasterHash, MemoryCompactionHash.Of(r2));
         }
 
         [Fact]
@@ -311,6 +313,20 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(baseRes.Mesh.Vertices.Count, res.Mesh.Vertices.Count);
                     Assert.Equal(baseRes.Mesh.Triangles.Count, res.Mesh.Triangles.Count);
                     Assert.Equal(baseRes.Mesh.Subsegments.Count, res.Mesh.Subsegments.Count);
+                    Assert.Equal(baseRes.Mesh.InputToVertex, res.Mesh.InputToVertex);
+                    Assert.Equal(baseRes.Mesh.Triangles, res.Mesh.Triangles);
+                    for (int i = 0; i < baseRes.Mesh.Subsegments.Count; ++i) {
+                        var bs = baseRes.Mesh.Subsegments[i];
+                        var rs = res.Mesh.Subsegments[i];
+                        Assert.Equal(bs.A, rs.A);
+                        Assert.Equal(bs.B, rs.B);
+                        Assert.Equal(bs.Marker, rs.Marker);
+                    }
+                    for (int i = 0; i < baseRes.Mesh.Vertices.Count; ++i) {
+                        var expV = sim.Apply2d(baseRes.Mesh.Vertices[i]);
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(expV.x), BitConverter.DoubleToInt64Bits(res.Mesh.Vertices[i].x));
+                        Assert.Equal(BitConverter.DoubleToInt64Bits(expV.y), BitConverter.DoubleToInt64Bits(res.Mesh.Vertices[i].y));
+                    }
                 }
             }
 

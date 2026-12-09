@@ -274,6 +274,7 @@ namespace Meshing2Acceptance
             var sizes = (arg(args, "--sizes") ?? "1000,4096,65536,1000000").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
             var kinds = (arg(args, "--kinds") ?? "uniform,grid,utm,clustered").Split(',');
             int repeats = int.Parse(arg(args, "--repeats") ?? "5", CultureInfo.InvariantCulture);
+            int maxThreads = int.Parse(arg(args, "--threads") ?? "0", CultureInfo.InvariantCulture);
             Console.WriteLine("runtime " + System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription + ", " + Environment.ProcessorCount + " cores, " + (Environment.Is64BitProcess ? "x64" : "x86"));
             Console.WriteLine("producer,kind,n,triangles,median_ms,min_ms,allocated_mb,valid");
             foreach (var kind in kinds) {
@@ -287,7 +288,7 @@ namespace Meshing2Acceptance
                         GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
                         long before = TotalAllocatedBytes();
                         var sw = Stopwatch.StartNew();
-                        var result = new DelaunayMesh2().Compute(pts);
+                        var result = new DelaunayMesh2 { MaxThreads = maxThreads }.Compute(pts);
                         sw.Stop();
                         triangles = result.Mesh.TriangleCount;
                         if (r == 0) valid = result.Status == Triangulation2Status.Success && result.Mesh.IsValid(out _) ? "yes" : "NO";

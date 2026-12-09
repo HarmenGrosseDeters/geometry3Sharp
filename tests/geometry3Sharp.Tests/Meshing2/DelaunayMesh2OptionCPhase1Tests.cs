@@ -140,6 +140,38 @@ namespace geometry3Sharp.Tests
             Assert.Equal(16, DelaunayMesh2.LeafCountFor(1_000_000));
         }
 
+        [Fact]
+        public void DefaultPath_SwitchesAt16384_AndTryLocateAtSharedEdgeIsValid()
+        {
+            var belowPts = MakeAdversarial("uniform", 16383);
+            var belowDefault = new DelaunayMesh2 { MaxThreads = 2 }.Compute(belowPts);
+            Assert.False(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            var belowOld = new DelaunayMesh2 { MaxThreads = 2, DivideAndConquer = false }.Compute(belowPts);
+            AssertBitIdentical(belowOld, belowDefault, "below-16384-unchanged");
+
+            var atPts = MakeAdversarial("grid", 16384);
+            var atSer = new DelaunayMesh2 { MaxThreads = 1 }.Compute(atPts);
+            Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            var atPar = new DelaunayMesh2 { MaxThreads = 4 }.Compute(atPts);
+            Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            AssertBitIdentical(atSer, atPar, "at-16384-serial-eq-parallel");
+
+            var atOld = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(atPts);
+            AssertOracleContract(atOld, atSer, "at-16384-oracle");
+
+            // TryLocate on a shared interior grid edge (x = 64, y = 64.5) must return a valid incident triangle.
+            var query = new Vector2d(64.0, 64.5);
+            Assert.True(atSer.Mesh.TryLocate(query, out int tid));
+            Assert.InRange(tid, 0, atSer.Mesh.TriangleCount - 1);
+            var tri = atSer.Mesh.Triangles[tid];
+            var pa = atSer.Mesh.Vertices[tri.a];
+            var pb = atSer.Mesh.Vertices[tri.b];
+            var pc = atSer.Mesh.Vertices[tri.c];
+            Assert.True(ExactPredicates.Orient2d(pa, pb, query) >= 0);
+            Assert.True(ExactPredicates.Orient2d(pb, pc, query) >= 0);
+            Assert.True(ExactPredicates.Orient2d(pc, pa, query) >= 0);
+        }
+
         [Theory]
         [InlineData("uniform", 2048)]
         [InlineData("grid", 2025)]
