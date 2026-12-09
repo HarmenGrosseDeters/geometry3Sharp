@@ -61,11 +61,11 @@ namespace g3
             if (points == null) throw new ArgumentNullException(nameof(points));
             int n = points.Count;
             int minPts = Math.Max(2, ParallelMinPoints);
-            if (DivideAndConquer) {
+            bool par = MaxThreads != 1 && (gParallel.SerialOnThisThread || Environment.ProcessorCount > 1 || MaxThreads > 1);
+            if (DivideAndConquer && (par || divideAndConquerOverride == true)) {
                 int dcMinPts = divideAndConquerOverride == true ? minPts : DefaultParallelMinPoints;
                 int leafCount = LeafCountFor(n, dcMinPts);
                 if (leafCount > 1) {
-                    bool par = MaxThreads != 1 && (gParallel.SerialOnThisThread || Environment.ProcessorCount > 1 || MaxThreads > 1);
                     LastComputeUsedParallelPhasesOnThisThread = par;
                     if (par) {
                         using (var runner = new DelaunayKernel2.ParallelRunner(MaxThreads, ForceBlocksForTests))
@@ -74,7 +74,7 @@ namespace g3
                     return ComputeDivideAndConquer(points, leafCount, null, cancellationToken);
                 }
             }
-            bool useParallel = n >= minPts && MaxThreads != 1 && (gParallel.SerialOnThisThread || Environment.ProcessorCount > 1 || MaxThreads > 1);
+            bool useParallel = n >= minPts && par;
             LastComputeUsedParallelPhasesOnThisThread = useParallel;
             if (!useParallel) return ComputeSerial(points, cancellationToken);
 

@@ -49,14 +49,14 @@ namespace g3
 
         /// <summary>
         /// Deterministic per-merge seam work budget for a subtree of <paramref name="m"/> points.
-        /// Expected Dwyer seam work is O(sqrt(m)); if an adversarial strip forces Theta(m) work,
-        /// the merge aborts deterministically and rebuilds that subtree serially.
+        /// Sized at O(m) so any valid seam (including Theta(m) structured lines) finishes through the zipper;
+        /// <see cref="SeamWorkLimitOverrideForTests"/> allows tests to exercise the fallback path.
         /// </summary>
         internal static int SeamWorkLimit(int m)
         {
             int ov = SeamWorkLimitOverrideForTests;
             if (ov > 0) return ov;
-            return Math.Max(256, 16 * (int)Math.Ceiling(Math.Sqrt(Math.Max(1, m))));
+            return Math.Max(256, 8 * m);
         }
 
         /// <summary> One alternating x/y median-cut node in the binary partition tree (Dwyer 1987). </summary>
@@ -241,19 +241,59 @@ namespace g3
                     if (hi - lo > 1)
                         NthElement(vertices, perm, lo, hi - 1, mid, axisX);
                     int splitIdx = mid < hi ? perm[mid] : (lo < hi ? perm[lo] : 0);
-                    double splitCoord = n > 0 ? (axisX ? vertices[splitIdx].x : vertices[splitIdx].y) : 0.0;
 
                     // Under lexicographic (x, y, idx) / (y, x, idx), a duplicate straddles the cut iff
                     // some point in [lo, mid) has the exact same coordinates as perm[mid].
+                    // When that happens, shift mid deterministically past the duplicate class unless all points in [lo, hi) are identical.
                     bool hasCrossCutDup = false;
                     if (mid > lo && mid < hi) {
                         double px = vertices[splitIdx].x, py = vertices[splitIdx].y;
+                        int leftDup = 0;
                         for (int i = lo; i < mid; ++i) {
                             var pt = vertices[perm[i]];
-                            if (pt.x == px && pt.y == py) { hasCrossCutDup = true; break; }
+                            if (pt.x == px && pt.y == py) ++leftDup;
+                        }
+                        if (leftDup > 0) {
+                            int rightDup = 0;
+                            for (int i = mid; i < hi; ++i) {
+                                var pt = vertices[perm[i]];
+                                if (pt.x == px && pt.y == py) ++rightDup;
+                            }
+                            if (mid - leftDup > lo && (mid + rightDup >= hi || leftDup <= rightDup)) {
+                                int a = lo, b = mid - 1;
+                                while (a < b) {
+                                    while (a < b && !(vertices[perm[a]].x == px && vertices[perm[a]].y == py)) ++a;
+                                    while (a < b && (vertices[perm[b]].x == px && vertices[perm[b]].y == py)) --b;
+                                    if (a < b) { int t = perm[a]; perm[a] = perm[b]; perm[b] = t; ++a; --b; }
+                                }
+                                mid -= leftDup;
+                                int best = perm[mid];
+                                for (int i = mid + 1; i < hi; ++i) {
+                                    int c = perm[i];
+                                    if (vertices[c].x == px && vertices[c].y == py && c < best) best = c;
+                                }
+                                splitIdx = best;
+                            } else if (mid + rightDup < hi) {
+                                int a = mid, b = hi - 1;
+                                while (a < b) {
+                                    while (a < b && (vertices[perm[a]].x == px && vertices[perm[a]].y == py)) ++a;
+                                    while (a < b && !(vertices[perm[b]].x == px && vertices[perm[b]].y == py)) --b;
+                                    if (a < b) { int t = perm[a]; perm[a] = perm[b]; perm[b] = t; ++a; --b; }
+                                }
+                                mid += rightDup;
+                                int best = perm[mid];
+                                for (int i = mid + 1; i < hi; ++i) {
+                                    int c = perm[i];
+                                    if (LessCut(vertices, c, best, axisX)) best = c;
+                                }
+                                splitIdx = best;
+                            } else {
+                                hasCrossCutDup = true;
+                            }
                         }
                     }
 
+                    double splitCoord = n > 0 ? (axisX ? vertices[splitIdx].x : vertices[splitIdx].y) : 0.0;
                     levelCuts[cutBase + node] = new CutNode(axisX, lo, mid, hi, splitCoord, splitIdx, hasCrossCutDup);
                     nextLo[2 * node] = lo;
                     nextHi[2 * node] = mid;
@@ -404,6 +444,7 @@ namespace g3
 
             int totalSeamFallbacks = 0;
             int totalDegenerateFallbacks = 0;
+            int seamLimitOverride = SeamWorkLimitOverrideForTests;
 
             for (int level = depth - 1; level >= 0; --level) {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -419,7 +460,7 @@ namespace g3
                     cancellationToken.ThrowIfCancellationRequested();
                     var cut = assembly.Cuts[cutBase + p];
                     next[p] = MergePair(vertices, assembly.Perm, cut, prevLevel[2 * p], prevLevel[2 * p + 1],
-                        assembly.V, assembly.H, assembly.GlobalVertex, assembly.Infinite,
+                        assembly.V, assembly.H, assembly.GlobalVertex, assembly.Infinite, seamLimitOverride,
                         cancellationToken, out bool seamFb, out bool degenFb);
                     if (seamFb) pairSeamFb[p] = 1;
                     if (degenFb) pairDegenFb[p] = 1;
@@ -634,7 +675,7 @@ namespace g3
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
         static SubtreeNode MergePair(Vector2d[] pts, int[] perm, CutNode cut, SubtreeNode left, SubtreeNode right,
-            int[] flatV, int[] flatH, int[] globalVertex, int inf, CancellationToken cancellationToken,
+            int[] flatV, int[] flatH, int[] globalVertex, int inf, int seamLimitOverride, CancellationToken cancellationToken,
             out bool hitSeamFallback, out bool hitDegenerateFallback)
         {
             hitSeamFallback = false;
@@ -648,7 +689,7 @@ namespace g3
             Debug.Assert(left.SpareEnd - left.SpareCursor >= 2);
             Debug.Assert(right.SpareEnd - right.SpareCursor >= 2);
 
-            int seamLimit = SeamWorkLimit(cut.Hi - cut.Lo);
+            int seamLimit = seamLimitOverride > 0 ? seamLimitOverride : SeamWorkLimit(cut.Hi - cut.Lo);
             int work = 0;
 
             // 1. Mutually visible starting vertices on the two convex hulls.
@@ -663,7 +704,7 @@ namespace g3
                 return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
             }
 
-            // 2. Lower common tangent L_bot -> R_bot (all of A U B lies on or to the left; no collinear hull vertex strictly between).
+            // 2. Lower common tangent L_bot -> R_bot (all of A U B lies on or to the left).
             int gLBot = gLStart, gRBot = gRStart;
             GhostInfo(flatV, gLBot, inf, out int lBot, out int lBotCw, out _, out _, out _);
             GhostInfo(flatV, gRBot, inf, out int rBot, out _, out _, out _, out _);
@@ -675,14 +716,12 @@ namespace g3
                     hitSeamFallback = true;
                     return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
                 }
-                int oL = ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[lBotCw]);
-                if (oL < 0 || (oL == 0 && StrictlyBetween(pts, lBot, rBot, lBotCw))) {
+                if (ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[lBotCw]) < 0) {
                     gLBot = NextGhost(flatV, flatH, gLBot, inf);
                     GhostInfo(flatV, gLBot, inf, out lBot, out lBotCw, out _, out _, out _);
                     continue;
                 }
-                int oR = ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[rBotCcw]);
-                if (oR < 0 || (oR == 0 && StrictlyBetween(pts, lBot, rBot, rBotCcw))) {
+                if (ExactPredicates.Orient2d(pts[lBot], pts[rBot], pts[rBotCcw]) < 0) {
                     gRBot = gRBotPrev;
                     GhostInfo(flatV, gRBot, inf, out rBot, out _, out _, out _, out _);
                     gRBotPrev = PrevGhost(flatV, flatH, gRBot, inf);
@@ -704,16 +743,14 @@ namespace g3
                     hitSeamFallback = true;
                     return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
                 }
-                int oL = ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[lTopCcw]);
-                if (oL < 0 || (oL == 0 && StrictlyBetween(pts, rTop, lTop, lTopCcw))) {
+                if (ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[lTopCcw]) < 0) {
                     gLTop = gLTopPrev;
                     GhostInfo(flatV, gLTop, inf, out lTop, out _, out _, out _, out _);
                     gLTopPrev = PrevGhost(flatV, flatH, gLTop, inf);
                     GhostInfo(flatV, gLTopPrev, inf, out lTopCcw, out _, out _, out _, out _);
                     continue;
                 }
-                int oR = ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[rTopCw]);
-                if (oR < 0 || (oR == 0 && StrictlyBetween(pts, rTop, lTop, rTopCw))) {
+                if (ExactPredicates.Orient2d(pts[rTop], pts[lTop], pts[rTopCw]) < 0) {
                     gRTop = NextGhost(flatV, flatH, gRTop, inf);
                     GhostInfo(flatV, gRTop, inf, out rTop, out rTopCw, out _, out _, out _);
                     continue;
@@ -965,8 +1002,11 @@ namespace g3
                 }
             }
 
-            Debug.Assert(curL == lTop && curR == rTop);
-            Debug.Assert(freeSlots.Count == 1);
+            if (curL != lTop || curR != rTop || freeSlots.Count != 1) {
+                Debug.Assert(false, "Dwyer zipper ended with mismatched tangent endpoints or spare slot count.");
+                hitSeamFallback = true;
+                return BuildSubtreeSerial(pts, perm, cut.Lo, cut.Hi, flatV, flatH, globalVertex, inf, cancellationToken);
+            }
 
             // 7. Close upper hull ghost gHigh = (inf, lTop, rTop).
             int gHigh = Pop(freeSlots);

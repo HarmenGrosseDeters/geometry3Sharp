@@ -36,6 +36,31 @@ namespace Meshing2Acceptance
                         else { double cx = (i / 100 % 17) / 17.0, cy = (i / 100 % 13) / 13.0; p[i] = new Vector2d(cx + Next() * 1e-6, cy + Next() * 1e-6); }
                     }
                     break;
+                case "lineGrid": // 8 parallel horizontal lines
+                    for (int i = 0; i < n; ++i) p[i] = new Vector2d(Next() * 1000.0, i % 8);
+                    break;
+                case "twoHLines": // 2 parallel horizontal lines
+                    for (int i = 0; i < n; ++i) p[i] = new Vector2d(Next() * 1000.0, (i & 1) == 0 ? 0.0 : 1.0);
+                    break;
+                case "onCutX": // heavy concentration on x = 0.5 cut line plus uniform background
+                    for (int i = 0; i < n; ++i) p[i] = (i % 3 == 0) ? new Vector2d(0.5, Next()) : new Vector2d(Next(), Next());
+                    break;
+                case "hugeRange": { // log-scale coordinates spanning 2^-500 to 2^200
+                    for (int i = 0; i < n; ++i) {
+                        int exp = -500 + (int)(Next() * 700);
+                        double s2 = Math.Pow(2.0, exp);
+                        p[i] = new Vector2d((1.0 + Next()) * s2, (1.0 + Next()) * s2);
+                    }
+                    break;
+                }
+                case "circleNear": { // points on/near unit circle
+                    for (int i = 0; i < n; ++i) {
+                        double a = 2.0 * Math.PI * i / n;
+                        double r = 1.0 + (Next() - 0.5) * 1e-6;
+                        p[i] = new Vector2d(r * Math.Cos(a), r * Math.Sin(a));
+                    }
+                    break;
+                }
                 default: throw new FormatException("unknown kind " + kind);
             }
             return p;

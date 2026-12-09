@@ -78,18 +78,18 @@ Every geometric decision in `MergePair` uses **only** `ExactPredicates.Orient2d`
    - `MergePair` detects `!left.HasArea || !right.HasArea` and rebuilds `[cut.Lo, cut.Hi)` serially via `BuildSubtreeSerial` directly into `[2 * cut.Lo, 2 * cut.Hi)`. If the combined subtree still has no area, `HasArea = false` propagates upward; if the root has `HasArea == false`, `Publish` returns `Triangulation2Status.Empty` with exact first-index `InputToVertex`.
 4. **Duplicates across the cut:**
    - Within a single leaf, `DelaunayKernel2` already maps every duplicate to its minimum global input index (`lk.Representative`).
-   - Across a cut, `CutNode.HasCrossCutDuplicate` is exact (Lemma 1) and routes that merge node to `BuildSubtreeSerial`, which unifies the duplicate group to `min(inputIndex)` and updates `GlobalVertex` for `[cut.Lo, cut.Hi)`.
+   - Across a cut, when `perm[mid]` has duplicates in `[lo, mid)`, `PartitionAlternatingCuts` shifts `mid` deterministically past the duplicate class `(px, py)` so all copies stay on one side of the cut (`HasCrossCutDuplicate == false`). Only when every point in `[lo, hi)` is identical (`HasCrossCutDuplicate == true`) does `MergePair` route to `BuildSubtreeSerial`.
 
 ---
 
 ## 5. Worst-Case Seam Guard
 
-On an adversarial strip aligned with a cut line (e.g., two parallel columns separated by a vertical cut), a single seam can have $\Theta(m)$ triangles. Each merge node counts its total seam work (extreme-ghost hill-climb, tangent walks, deleted ghosts, deleted real triangles, and emitted seam triangles) against the deterministic budget:
+On an adversarial strip aligned with a cut line (e.g., two parallel columns separated by a vertical cut), a single seam can have $\Theta(m)$ triangles, which the Dwyer zipper still merges in $O(m)$ time (faster than an $O(m \log m)$ serial rebuild). `SeamWorkLimit(m)` is therefore sized at $O(m)$:
 
-$$\text{SeamWorkLimit}(m) = \max\left(256,\; 16 \lceil \sqrt{m} \rceil\right)$$
+$$\text{SeamWorkLimit}(m) = \max(256,\; 8 m)$$
 
-- For uniform, clustered, and grid inputs, expected seam work is $O(\sqrt{m})$ (at $m = 10^6$, well below $16{,}000$), so `SeamFallbackCount == 0`.
-- If `work > SeamWorkLimit(m)`, `MergePair` aborts the zipper and rebuilds `[cut.Lo, cut.Hi)` via `BuildSubtreeSerial` into `[2 * cut.Lo, 2 * cut.Hi)`, overwriting any partial edits in that disjoint slice. Because `work` depends only on the deterministic inputs of that merge node, the fallback decision is 100% deterministic.
+- Any valid seam of up to $2m$ triangles completes directly through the zipper (`SeamFallbackCount == 0`), while `SeamWorkLimitOverrideForTests` lets tests exercise the deterministic `BuildSubtreeSerial` fallback path.
+- If `work > SeamWorkLimit(m)` (or if the end-of-zipper endpoint/slot-count invariants fail), `MergePair` aborts the zipper and rebuilds `[cut.Lo, cut.Hi)` via `BuildSubtreeSerial` into `[2 * cut.Lo, 2 * cut.Hi)`, overwriting any partial edits in that disjoint slice. Because `work` depends only on the deterministic inputs of that merge node, the fallback decision is 100% deterministic.
 
 ---
 

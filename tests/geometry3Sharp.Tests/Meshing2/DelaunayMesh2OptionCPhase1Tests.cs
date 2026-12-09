@@ -150,26 +150,71 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(belowOld, belowDefault, "below-16384-unchanged");
 
             var atPts = MakeAdversarial("grid", 16384);
+            // F2: single-threaded (MaxThreads == 1) uses master's serial kernel.
             var atSer = new DelaunayMesh2 { MaxThreads = 1 }.Compute(atPts);
-            Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            Assert.False(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            var atOld = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(atPts);
+            AssertBitIdentical(atOld, atSer, "at-16384-1T-is-master");
+
             var atPar = new DelaunayMesh2 { MaxThreads = 4 }.Compute(atPts);
             Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
-            AssertBitIdentical(atSer, atPar, "at-16384-serial-eq-parallel");
-
-            var atOld = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(atPts);
-            AssertOracleContract(atOld, atSer, "at-16384-oracle");
+            var atDcSer = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = true }.Compute(atPts);
+            AssertBitIdentical(atDcSer, atPar, "at-16384-dc-serial-eq-parallel");
+            AssertOracleContract(atOld, atPar, "at-16384-oracle");
 
             // TryLocate on a shared interior grid edge (x = 64, y = 64.5) must return a valid incident triangle.
             var query = new Vector2d(64.0, 64.5);
-            Assert.True(atSer.Mesh.TryLocate(query, out int tid));
-            Assert.InRange(tid, 0, atSer.Mesh.TriangleCount - 1);
-            var tri = atSer.Mesh.Triangles[tid];
-            var pa = atSer.Mesh.Vertices[tri.a];
-            var pb = atSer.Mesh.Vertices[tri.b];
-            var pc = atSer.Mesh.Vertices[tri.c];
+            Assert.True(atPar.Mesh.TryLocate(query, out int tid));
+            Assert.InRange(tid, 0, atPar.Mesh.TriangleCount - 1);
+            var tri = atPar.Mesh.Triangles[tid];
+            var pa = atPar.Mesh.Vertices[tri.a];
+            var pb = atPar.Mesh.Vertices[tri.b];
+            var pc = atPar.Mesh.Vertices[tri.c];
             Assert.True(ExactPredicates.Orient2d(pa, pb, query) >= 0);
             Assert.True(ExactPredicates.Orient2d(pb, pc, query) >= 0);
             Assert.True(ExactPredicates.Orient2d(pc, pa, query) >= 0);
+        }
+
+        static (ulong triSetHash, ulong inputToVertexHash) SortedTriSetAndInputHash(TriangulationMesh2 m)
+        {
+            const ulong Offset = 14695981039346656037UL;
+            const ulong Prime = 1099511628211UL;
+            var sorted = new Index3i[m.TriangleCount];
+            for (int i = 0; i < m.TriangleCount; ++i) sorted[i] = m.Triangles[i];
+            Array.Sort(sorted, (x, y) => {
+                int c = x.a.CompareTo(y.a); if (c != 0) return c;
+                c = x.b.CompareTo(y.b); if (c != 0) return c;
+                return x.c.CompareTo(y.c);
+            });
+            ulong th = Offset;
+            foreach (var t in sorted) {
+                th ^= (ulong)(uint)t.a; th *= Prime;
+                th ^= (ulong)(uint)t.b; th *= Prime;
+                th ^= (ulong)(uint)t.c; th *= Prime;
+            }
+            ulong ih = Offset;
+            for (int i = 0; i < m.InputToVertex.Count; ++i) {
+                ih ^= (ulong)(uint)m.InputToVertex[i];
+                ih *= Prime;
+            }
+            return (th, ih);
+        }
+
+        [Theory]
+        [InlineData("uniform", 16384, 11811938709878973503UL, 13849189828036846373UL)]
+        [InlineData("grid", 16384, 7214845502354500482UL, 13849189828036846373UL)]
+        [InlineData("duplicates", 16384, 3276255299246402374UL, 2023348398689727602UL)]
+        [InlineData("along_cuts", 16384, 6402923043016632254UL, 17514679815179948005UL)]
+        public void MasterPinned_SortedTriangleSet_AndInputToVertex_MatchAt16384(string kind, int n, ulong expectedTriHash, ulong expectedInputHash)
+        {
+            var pts = MakeAdversarial(kind, n);
+            var res = new DelaunayMesh2 { MaxThreads = 4 }.Compute(pts);
+            Assert.True(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            Assert.Equal(Triangulation2Status.Success, res.Status);
+            Assert.True(res.Mesh.IsValid(out string why), why);
+            var (th, ih) = SortedTriSetAndInputHash(res.Mesh);
+            Assert.Equal(expectedTriHash, th);
+            Assert.Equal(expectedInputHash, ih);
         }
 
         [Theory]
@@ -442,7 +487,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Degenerate_DuplicatesAcrossCut_MapsToFirstInputIndex()
         {
-            // Place 10 identical copies of (5, 5) right at the median x-cut so they straddle left and right leaves.
+            // Place 10 identical copies of (5, 5) right at the median x-cut; PartitionAlternatingCuts shifts
+            // mid deterministically past the duplicate class so the zipper merges cleanly without fallback.
             var pts = new List<Vector2d>();
             for (int i = 0; i < 20; ++i) pts.Add(new Vector2d(i % 4, (i / 4) * 2.0 + 0.1 * (i % 3)));
             for (int i = 0; i < 10; ++i) pts.Add(new Vector2d(5.0, 5.0)); // indices 20..29 -> must all map to 20
@@ -452,7 +498,7 @@ namespace geometry3Sharp.Tests
             var oracle = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(arr);
             var dcSer = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = 16, DivideAndConquer = true }.Compute(arr);
             var dcPar = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 16, DivideAndConquer = true }.Compute(arr);
-            Assert.True(DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread > 0);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
             AssertOracleContract(oracle, dcSer, "dup-across-cut");
             AssertBitIdentical(dcSer, dcPar, "dup-across-cut-par");
             for (int i = 20; i < 30; ++i) Assert.Equal(20, dcSer.Mesh.InputToVertex[i]);
@@ -461,9 +507,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WorstCaseGuard_AdversarialSeamStrip_TriggersDeterministicFallback()
         {
-            // Two tall parallel columns at x = 0 and x = 1 with slightly jittered y so the vertical median cut
-            // separates the entire left column from the entire right column, forcing a Theta(N) seam of ~2048 steps
-            // which exceeds SeamWorkLimit(2048) = 368 and triggers the deterministic worst-case fallback.
+            // Two tall parallel columns at x = 0 and x = 1: under the O(m) budget, the zipper completes
+            // without falling back; with SeamWorkLimitOverrideForTests = 8, the guard fires deterministically.
             int half = 1024;
             var pts = new Vector2d[2 * half];
             for (int i = 0; i < half; ++i) {
@@ -472,15 +517,121 @@ namespace geometry3Sharp.Tests
             }
 
             var oracle = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(pts);
-            var dcSer = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = 512, DivideAndConquer = true }.Compute(pts);
-            int fbSer = DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
-            var dcPar = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 512, DivideAndConquer = true }.Compute(pts);
-            int fbPar = DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
+            var dcFull = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 512, DivideAndConquer = true }.Compute(pts);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+            AssertOracleContract(oracle, dcFull, "vertical-seam-strip-no-fallback");
 
-            Assert.True(fbSer > 0, $"Expected worst-case seam guard to fire on Theta(N) vertical strip, got {fbSer}.");
-            Assert.Equal(fbSer, fbPar);
-            AssertOracleContract(oracle, dcSer, "vertical-seam-strip");
-            AssertBitIdentical(dcSer, dcPar, "vertical-seam-strip-par");
+            int prev = DelaunayMesh2.SeamWorkLimitOverrideForTests;
+            try {
+                DelaunayMesh2.SeamWorkLimitOverrideForTests = 8;
+                var dcSer = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = 512, DivideAndConquer = true }.Compute(pts);
+                int fbSer = DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
+                var dcPar = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 512, DivideAndConquer = true }.Compute(pts);
+                int fbPar = DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
+
+                Assert.True(fbSer > 0, $"Expected SeamWorkLimitOverrideForTests to trigger fallback, got {fbSer}.");
+                Assert.Equal(fbSer, fbPar);
+                AssertOracleContract(oracle, dcSer, "vertical-seam-strip-override");
+                AssertBitIdentical(dcSer, dcPar, "vertical-seam-strip-override-par");
+            } finally {
+                DelaunayMesh2.SeamWorkLimitOverrideForTests = prev;
+            }
+        }
+
+        [Fact]
+        public void RightPrune_CocircularStep_PreservesExistingRightTriangle()
+        {
+            // Circle centered at (5, 5) with radius 5: (1, 2) [1], (9, 2) [3], (9, 8) [4], (1, 8) [2], (10, 5) [5].
+            // Left leaf: (-10, 5) [0], (1, 2) [1], (1, 8) [2].
+            // Right leaf: (9, 2) [3], (9, 8) [4], (10, 5) [5].
+            // Lower tangent is (1, 2) -> (9, 2). Right-leaf triangle is ((9, 8), (9, 2), (10, 5)) [4, 3, 5].
+            // Since InCircle((1,2), (9,2), (9,8), (10,5)) == 0, strict InCircle > 0 must NOT prune (4, 3, 5).
+            var pts = new[] {
+                new Vector2d(-10.0, 5.0), // 0
+                new Vector2d(1.0, 2.0),   // 1
+                new Vector2d(1.0, 8.0),   // 2
+                new Vector2d(9.0, 2.0),   // 3
+                new Vector2d(9.0, 8.0),   // 4
+                new Vector2d(10.0, 5.0),  // 5
+            };
+            var verts = DelaunayMesh2.CopyAndValidateSerial(pts);
+            var perm = DelaunayMesh2.PartitionAlternatingCuts(verts, 2, null, out var cuts, out var lo, out var hi);
+            var leaves = DelaunayMesh2.BuildLeaves(verts, perm, lo, hi, null, default);
+            var asm = DelaunayMesh2.AssembleFlatLeaves(verts.Length, perm, cuts, leaves, null);
+            var kernel = DelaunayMesh2.MergeTree(verts, asm, null, default, out bool hasArea);
+            Assert.True(hasArea);
+            Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+
+            // Pre-canonicalization raw mesh must preserve right-leaf triangle (3, 4, 5).
+            bool hasRightTri = false;
+            for (int t = 0; t < kernel.TriangleSlots; ++t) {
+                int a = kernel.V[3 * t], b = kernel.V[3 * t + 1], c = kernel.V[3 * t + 2];
+                if (a == kernel.Infinite || b == kernel.Infinite || c == kernel.Infinite) continue;
+                var s = new[] { a, b, c };
+                Array.Sort(s);
+                if (s[0] == 3 && s[1] == 4 && s[2] == 5) { hasRightTri = true; break; }
+            }
+            Assert.True(hasRightTri, "Strict InCircle > 0 pruning must preserve cocircular right triangle (3, 4, 5).");
+
+            var pub = DelaunayMesh2.Publish(kernel, verts, hasArea, null, null);
+            var oracle = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(pts);
+            AssertOracleContract(oracle, pub, "right-prune-cocircular");
+        }
+
+        [Fact]
+        public void CutBoundaryAdversary_UlpAndDuplicatePointsOnRealCuts_NoVertexLost()
+        {
+            // Geogram PR #404 class: take actual PartitionAlternatingCuts coordinates from a 20k uniform set,
+            // inject points at -1, 0, +1 ulp from each cut coordinate plus duplicate split points at start and end.
+            var basePts = MakeAdversarial("uniform", 20000);
+            var baseVerts = DelaunayMesh2.CopyAndValidateSerial(basePts);
+            _ = DelaunayMesh2.PartitionAlternatingCuts(baseVerts, DelaunayMesh2.LeafCountFor(basePts.Length), null, out var cuts, out _, out _);
+
+            var list = new List<Vector2d>(basePts.Length + cuts.Length * 8 + 16);
+            foreach (var c in cuts) list.Add(baseVerts[c.SplitInputIndex]);
+            list.AddRange(basePts);
+            ulong s = 0x9E3779B97F4A7C15UL;
+            double Next() { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return (s >> 11) * (1.0 / (1UL << 53)); }
+            foreach (var c in cuts) {
+                double sc = c.SplitCoord;
+                double up = sc + (Math.Abs(sc) > 0 ? Math.Abs(sc) * 2.220446049250313e-16 : 1e-300);
+                double dn = sc - (Math.Abs(sc) > 0 ? Math.Abs(sc) * 2.220446049250313e-16 : 1e-300);
+                foreach (double v in new[] { dn, sc, up }) {
+                    for (int r = 0; r < 20; ++r) {
+                        double other = Math.Floor(Next() * 50.0) / 50.0; // triggers duplicates along cuts
+                        list.Add(c.AxisX ? new Vector2d(v, other) : new Vector2d(other, v));
+                    }
+                }
+            }
+            foreach (var c in cuts) list.Add(baseVerts[c.SplitInputIndex]);
+            var pts = list.ToArray();
+
+            var oracle = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(pts);
+            var dcSer = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = true }.Compute(pts);
+            AssertOracleContract(oracle, dcSer, "cut-boundary-adversary");
+
+            // InputToVertex completeness: every mapped target is used by >= 1 triangle, distinct targets == distinct points.
+            var used = new bool[dcSer.Mesh.Vertices.Count];
+            for (int t = 0; t < dcSer.Mesh.TriangleCount; ++t) {
+                var tri = dcSer.Mesh.Triangles[t];
+                used[tri.a] = true; used[tri.b] = true; used[tri.c] = true;
+            }
+            var distinctPts = new HashSet<Vector2d>();
+            var distinctTargets = new HashSet<int>();
+            for (int i = 0; i < pts.Length; ++i) {
+                var pNorm = new Vector2d(pts[i].x == 0 ? 0.0 : pts[i].x, pts[i].y == 0 ? 0.0 : pts[i].y);
+                distinctPts.Add(pNorm);
+                int v = dcSer.Mesh.InputToVertex[i];
+                Assert.True(used[v], $"Input {i} mapped to unused vertex {v}");
+                Assert.Equal(pNorm, dcSer.Mesh.Vertices[v]);
+                distinctTargets.Add(v);
+            }
+            Assert.Equal(distinctPts.Count, distinctTargets.Count);
+
+            foreach (int threads in new[] { 2, 4, 8 }) {
+                var dcPar = new DelaunayMesh2 { MaxThreads = threads }.Compute(pts);
+                AssertBitIdentical(dcSer, dcPar, $"cut-boundary-t{threads}");
+            }
         }
 
         [Fact]

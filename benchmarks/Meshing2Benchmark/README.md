@@ -111,30 +111,40 @@ exact predicates for every decision. Afterwards one linear pass verifies orienta
 re-triangulates each cocircular Delaunay cell as a fan from its smallest input index (decision D18): the output does not depend on the insertion order.
 That pass costs about 20 % of the time.
 
-### M1 Option C: parallel divide-and-conquer (`N >= 16,384`), 2026-12-09
+### M1 Option C: parallel divide-and-conquer (`N >= 16,384` on multi-core runs), 2026-12-09
 
-From `16,384` points up, `DelaunayMesh2` partitions by deterministic alternating x/y median cuts into a fixed leaf count `K(N)` (`4`/`8`/`16` leaves, independent of thread count), builds leaves in parallel, merges via a bottom-up parallel Dwyer (1987) / Guibas & Stolfi (1985) seam zipper with exact predicates (`SeamWorkLimit(m) = max(256, 16 * ceil(sqrt(m)))` deterministic serial subtree fallback), and finishes with `CanonicalizeTies` (`N < 16,384`, `M2`, and `M3` are unchanged).
+From `16,384` points up on multi-core runs (`MaxThreads != 1` and `ProcessorCount > 1`), `DelaunayMesh2` partitions by deterministic alternating x/y median cuts into a fixed leaf count `K(N)` (`4`/`8`/`16` leaves, independent of thread count), builds leaves in parallel, merges via a bottom-up parallel Dwyer (1987) / Guibas & Stolfi (1985) seam zipper with exact predicates (`SeamWorkLimit(m) = max(256, 8 * m)`), and finishes with `CanonicalizeTies`. Single-threaded runs (`MaxThreads == 1` or `ProcessorCount == 1`), `N < 16,384`, `M2`, and `M3` use master's serial kernel unchanged.
 
-Interleaved before (`origin/master` `278465de`, 2T default) vs. after (`Option C`, 1T and 2T default) on a 2-core `.NET 10.0.15` x64 Linux container (`perf --sizes 16384,65536,262144,1000000 --kinds uniform,grid,utm,clustered --repeats 3`, median of 3 runs after warm-up):
+Interleaved before (`origin/master` `278465de`, 2T default) vs. `Master 1T` (same serial kernel) vs. `Option C 2T` on a 2-core `.NET 10.0.15` x64 Linux container (`perf --sizes 16384,65536,262144,1000000 --kinds uniform,grid,utm,clustered --repeats 3`, median of 3 runs after warm-up):
 
-| Kind | N | Master 2T (ms) | Option C 1T (ms) | Option C 2T (ms) | Speedup vs Master 2T | 1T → 2T |
-|---|---:|---:|---:|---:|---:|---:|
-| uniform | 16,384 | 18.9 | 20.0 | 18.7 | 1.01× | 1.07× |
-| uniform | 65,536 | 71.3 | 89.2 | 48.8 | 1.46× | 1.83× |
-| uniform | 262,144 | 290.6 | 392.4 | 228.0 | 1.27× | 1.72× |
-| uniform | 1,000,000 | 1150.3 / 1161.9 | 1701.4 | 907.3 | 1.27× | 1.88× |
-| grid | 16,384 | 31.9 | 36.6 | 24.0 | 1.33× | 1.53× |
-| grid | 65,536 | 124.9 | 149.9 | 85.6 | 1.46× | 1.75× |
-| grid | 262,144 | 524.0 | 616.8 | 337.2 | 1.55× | 1.83× |
-| grid | 1,000,000 | 2090.3 / 2037.5 | 2459.2 | 1397.1 | 1.48× | 1.76× |
-| utm | 16,384 | 17.1 | 19.6 | 22.6 | 0.76× | 0.87× |
-| utm | 65,536 | 65.0 | 85.6 | 47.9 | 1.36× | 1.79× |
-| utm | 262,144 | 289.6 | 393.3 | 208.5 | 1.39× | 1.89× |
-| utm | 1,000,000 | 1148.2 / 1106.4 | 1696.6 | 913.7 | 1.23× | 1.86× |
-| clustered | 16,384 | 16.5 | 19.9 | 11.1 | 1.49× | 1.79× |
-| clustered | 65,536 | 68.8 | 89.1 | 45.8 | 1.50× | 1.95× |
-| clustered | 262,144 | 292.9 | 386.1 | 200.8 | 1.46× | 1.92× |
-| clustered | 1,000,000 | 1155.3 / 1157.6 | 1593.0 | 868.0 | 1.33× | 1.84× |
+| Kind | N | Master 1T (ms) | Master 2T (ms) | Option C 2T (ms) | Speedup vs Master 2T |
+|---|---:|---:|---:|---:|---:|
+| uniform | 16,384 | 24.6 | 18.9 | 18.7 | 1.01× |
+| uniform | 65,536 | 79.1 | 71.3 | 48.8 | 1.46× |
+| uniform | 262,144 | 408.3 | 290.6 | 228.0 | 1.27× |
+| uniform | 1,000,000 | 1941.3 | 1150.3 / 1161.9 | 907.3 | 1.27× |
+| grid | 16,384 | 36.7 | 31.9 | 24.0 | 1.33× |
+| grid | 65,536 | 150.2 | 124.9 | 85.6 | 1.46× |
+| grid | 262,144 | 648.5 | 524.0 | 337.2 | 1.55× |
+| grid | 1,000,000 | 2862.1 | 2090.3 / 2037.5 | 1397.1 | 1.48× |
+| utm | 16,384 | 33.2 | 17.1 | 22.6 | 0.76× |
+| utm | 65,536 | 79.2 | 65.0 | 47.9 | 1.36× |
+| utm | 262,144 | 350.9 | 289.6 | 208.5 | 1.39× |
+| utm | 1,000,000 | 1443.1 | 1148.2 / 1106.4 | 913.7 | 1.23× |
+| clustered | 16,384 | 18.7 | 16.5 | 11.1 | 1.49× |
+| clustered | 65,536 | 81.2 | 68.8 | 45.8 | 1.50× |
+| clustered | 262,144 | 359.2 | 292.9 | 200.8 | 1.46× |
+| clustered | 1,000,000 | 1468.4 | 1155.3 / 1157.6 | 868.0 | 1.33× |
+
+Structured inputs at 20,000 points (`perf --sizes 20000 --kinds lineGrid,twoHLines,onCutX,hugeRange,circleNear --repeats 5`, median ms, 0 fallbacks):
+
+| Kind | Master 1T (ms) | Option C 2T (ms) | Speedup vs Master 1T |
+|---|---:|---:|---:|
+| lineGrid | 29.0 | 21.0 | 1.38× |
+| twoHLines | 35.8 | 31.6 | 1.13× |
+| onCutX | 24.5 | 26.4 (min 23.3) | 0.93× |
+| hugeRange | 193.9 | 103.8 | 1.87× |
+| circleNear | 21.4 | 13.8 | 1.55× |
 
 Phase breakdown at 1,000,000 points (`--dc-phases --sizes 1000000 --kinds uniform,clustered,grid --threads 1,2 --repeats 3`, `seam_fb = 0` on all rows):
 
