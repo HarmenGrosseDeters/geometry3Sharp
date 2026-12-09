@@ -100,7 +100,7 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
 | #2424 | G4 | approved (delta at daa085a0), `full-ci` running | the merge script was running in the old session; if it is not merged, re-run the merge script on head daa085a0f3c284c77ae79affea7764371eaff2d6 |
 | #2502 | coordinator | AGENT_WORKFLOW tiers, docs, owner-approved | merges when the docs check is green |
 | #2500 | G8 | lever 1A for #2478; exact review CHANGES: mutants H and B, and the guide sentence (comment 7558389500) | G8 fix push, then a Sonnet delta check, `full-ci`, merge |
-| #2497 | G4 | vertex-pool design note; cross-check no-go as designed; spike and sketch pushed (cfff8b17) | GX brainstorm (Opus, brief given to the owner); then decide what to build |
+| #2497 | G4 | vertex-pool design note; GX brainstorm done (C1 Voronoi-cone corner; comment on #2497) | G4 measurement spike (owner OK 2026-12-09): P_v classification, C1 prototype at mixed vertices with exact symmetric-difference check, lost miter fill at saddles; then owner decides C1 at mixed vertices and the saddle contract |
 | #2489 | G6 | draft, refinement-switch prototype | G6 merges master, measures on the 11 #2429 models, marks ready |
 
 ## Lanes and next tasks
