@@ -231,7 +231,7 @@ namespace g3
         internal static Triangulation2Result Publish(DelaunayKernel2 kernel, Vector2d[] vertices, bool area, string failure)
             => Publish(kernel, vertices, area, failure, null);
 
-        static Triangulation2Result Publish(DelaunayKernel2 kernel, Vector2d[] vertices, bool area, string failure, DelaunayKernel2.ParallelRunner runner)
+        internal static Triangulation2Result Publish(DelaunayKernel2 kernel, Vector2d[] vertices, bool area, string failure, DelaunayKernel2.ParallelRunner runner)
         {
             int n = vertices.Length;
             var order = kernel.Input;

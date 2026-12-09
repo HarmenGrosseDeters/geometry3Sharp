@@ -186,7 +186,7 @@ namespace Meshing2Acceptance
             var threadsList = (arg(args, "--threads") ?? "1,2").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
             int repeats = Math.Max(1, int.Parse(arg(args, "--repeats") ?? "3", CultureInfo.InvariantCulture));
             Console.WriteLine("runtime " + System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription + ", " + Environment.ProcessorCount + " cores");
-            Console.WriteLine("kind,n,threads,leaves,copy_val_ms,partition_ms,leaf_build_ms,flat_assemble_ms,merge_stub_ms,total_ms,allocated_mb,valid");
+            Console.WriteLine("kind,n,threads,leaves,copy_val_ms,partition_ms,leaf_build_ms,flat_assemble_ms,merge_tree_ms,publish_ms,total_ms,allocated_mb,seam_fb,valid");
 
             foreach (var kind in kinds) {
                 foreach (int n in sizes) {
@@ -197,9 +197,11 @@ namespace Meshing2Acceptance
                         var tPart = new List<double>();
                         var tLeaf = new List<double>();
                         var tFlat = new List<double>();
-                        var tStub = new List<double>();
+                        var tMerge = new List<double>();
+                        var tPub = new List<double>();
                         var tTot = new List<double>();
                         long allocated = 0;
+                        int seamFb = 0;
                         string valid = "-";
 
                         for (int r = 0; r < repeats + 1; ++r) {
@@ -226,14 +228,22 @@ namespace Meshing2Acceptance
                                 double msFlat = sw.Elapsed.TotalMilliseconds;
 
                                 sw.Restart();
-                                var result = DelaunayMesh2.MergeStubAndPublish(vertices, assembly, runner, default);
-                                double msStub = sw.Elapsed.TotalMilliseconds;
+                                var kernel = DelaunayMesh2.MergeTree(vertices, assembly, runner, default, out bool hasArea);
+                                double msMerge = sw.Elapsed.TotalMilliseconds;
+
+                                sw.Restart();
+                                var result = DelaunayMesh2.Publish(kernel, vertices, hasArea, null, runner);
+                                double msPub = sw.Elapsed.TotalMilliseconds;
                                 swAll.Stop();
 
-                                if (r == 0) valid = result.Status == Triangulation2Status.Success && result.Mesh.IsValid(out _) ? "yes" : "NO";
+                                if (r == 0) {
+                                    valid = result.Status == Triangulation2Status.Success && result.Mesh.IsValid(out _) ? "yes" : "NO";
+                                    seamFb = DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
+                                }
                                 long aAlloc = TotalAllocatedBytes();
                                 if (r == 0) continue;
-                                tCopy.Add(msCopy); tPart.Add(msPart); tLeaf.Add(msLeaf); tFlat.Add(msFlat); tStub.Add(msStub);
+                                tCopy.Add(msCopy); tPart.Add(msPart); tLeaf.Add(msLeaf); tFlat.Add(msFlat);
+                                tMerge.Add(msMerge); tPub.Add(msPub);
                                 tTot.Add(swAll.Elapsed.TotalMilliseconds);
                                 allocated = aAlloc - bAlloc;
                             }
@@ -245,9 +255,11 @@ namespace Meshing2Acceptance
                             Med(tPart).ToString("F1", CultureInfo.InvariantCulture),
                             Med(tLeaf).ToString("F1", CultureInfo.InvariantCulture),
                             Med(tFlat).ToString("F1", CultureInfo.InvariantCulture),
-                            Med(tStub).ToString("F1", CultureInfo.InvariantCulture),
+                            Med(tMerge).ToString("F1", CultureInfo.InvariantCulture),
+                            Med(tPub).ToString("F1", CultureInfo.InvariantCulture),
                             Med(tTot).ToString("F1", CultureInfo.InvariantCulture),
-                            (allocated / 1048576.0).ToString("F1", CultureInfo.InvariantCulture), valid));
+                            (allocated / 1048576.0).ToString("F1", CultureInfo.InvariantCulture),
+                            seamFb.ToString(CultureInfo.InvariantCulture), valid));
                     }
                 }
             }
