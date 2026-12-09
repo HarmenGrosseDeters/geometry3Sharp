@@ -2082,7 +2082,9 @@ namespace gs
         /// (#2226 / #2429 / #2452) When true on the current thread (default), SimplifyWithin uses Reducer's localized
         /// replay (Pass 1 with KeepClearOf active and no si_grid, localized SI replay only around SI ancestors,
         /// plus localized deviation replay via LocalizedDeviationVertices on certification failure — zero seams).
-        /// Set false on the current thread to restore the per-collapse si_grid path.
+        /// Set false on the current thread (tests and benchmarks only) to restore the per-collapse si_grid path;
+        /// this opt-out is per thread and is not passed on to worker threads (no worker thread reads it —
+        /// PartitionedReduction copies the value on the calling thread into an instance field).
         /// </summary>
         internal static bool UseLocalizedReplay {
             get { return !disableLocalizedReplay; }

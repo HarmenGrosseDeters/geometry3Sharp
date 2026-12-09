@@ -95,7 +95,7 @@ namespace MeshRepairBenchmark
             bool prev = WindingContouring.UseLocalizedReplay;
             DMesh3 baseRes = null, replayRes = null;
             try {
-                // Baseline (today's default: UseLocalizedReplay = false)
+                // Baseline (legacy path: UseLocalizedReplay = false)
                 WindingContouring.UseLocalizedReplay = false;
                 var sw = Stopwatch.StartNew();
                 var repBase = new MeshRobustRepair(new DMesh3(input)) { SafeRounding = safeRounding };
@@ -114,7 +114,7 @@ namespace MeshRepairBenchmark
                 r["base_tris"] = baseRes?.TriangleCount ?? 0;
                 r["base_not_clean"] = baseRes != null ? MeshRobustRepair.NotCleanReason(baseRes, true) : "null";
 
-                // Localized replay (opt-in: UseLocalizedReplay = true)
+                // Localized replay (default: UseLocalizedReplay = true)
                 WindingContouring.UseLocalizedReplay = true;
                 WindingContouring.LastReplayStats = null;
                 sw.Restart();
@@ -185,7 +185,7 @@ namespace MeshRepairBenchmark
             bool prev = MeshRobustRepair.UseLocalizedReplay;
             DMesh3 baseRes = null, replayRes = null;
             try {
-                // Baseline SimplifyWithin (UseLocalizedReplay = false)
+                // Baseline SimplifyWithin (legacy path: UseLocalizedReplay = false)
                 MeshRobustRepair.UseLocalizedReplay = false;
                 var bp = new Dictionary<string, long>();
                 sw.Restart();
@@ -203,7 +203,7 @@ namespace MeshRepairBenchmark
                 r["base_tris"] = baseRes.TriangleCount;
                 r["base_not_clean"] = MeshRobustRepair.NotCleanReason(baseRes, true);
 
-                // Localized replay SimplifyWithin (UseLocalizedReplay = true)
+                // Localized replay SimplifyWithin (default: UseLocalizedReplay = true)
                 MeshRobustRepair.UseLocalizedReplay = true;
                 MeshRobustRepair.LastWrapReplayStats = null;
                 var rp = new Dictionary<string, long>();

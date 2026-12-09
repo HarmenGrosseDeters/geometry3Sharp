@@ -1287,7 +1287,9 @@ namespace gs
         /// (#2429, #2452) When true on the current thread (default), PostProcess uses Reducer's localized self-intersection
         /// replay (mark ancestor vertices of Pass-1 SI pairs + margin rings, replay from contour with PreventSelfIntersections
         /// active only for collapses touching the marked region) instead of re-reducing the entire mesh with
-        /// PreventSelfIntersections. Set false on the current thread to restore the full-mesh Pass-2 checked path.
+        /// PreventSelfIntersections. Set false on the current thread (tests and benchmarks only) to restore the
+        /// full-mesh Pass-2 checked path; this opt-out is per thread and is not passed on to worker threads (no worker
+        /// thread reads it).
         /// </summary>
         internal static bool UseLocalizedReplay {
             get { return !disableLocalizedReplay; }
