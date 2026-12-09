@@ -3273,8 +3273,9 @@ namespace gs
             }
 
             /// <summary>
-            /// Builds an indexed closed convex prism directly in work coordinates along (pa -> pb), orienting
-            /// side-quad starting vertices so fan triangulation from face[0] matches append_canonical_quad.
+            /// Builds an indexed closed convex prism directly in work coordinates along (pa -> pb), starting end caps
+            /// at vertex 0 / k (matching unclipped emit_edge_wedge) and orienting side-quad starting vertices so fan
+            /// triangulation from face[0] matches append_canonical_quad.
             /// </summary>
             public static ConvexPolyhedron CreateExtrudedPrism(Vector3d pa, Vector3d pb, List<Vector3d> profile,
                 int idA, int idB, bool isNegSide)
@@ -3285,9 +3286,12 @@ namespace gs
                 for (int i = 0; i < k; ++i) v.Add(pb + profile[i]);
 
                 var f = new List<List<int>>(k + 2);
-                // Start cap at pa (clockwise around +edgeDir => outward -edgeDir)
+                // Start cap at pa (clockwise around +edgeDir => outward -edgeDir), starting at vertex 0 so
+                // EmitScaled's fan from face[0] uses the exact same (0, i+1, i) diagonals as unclipped
+                // emit_edge_wedge and capB (#2363 Cause 1: avoids crossing diagonals on ~0.5-ulp non-coplanar caps).
                 var capA = new List<int>(k);
-                for (int i = k - 1; i >= 0; --i) capA.Add(i);
+                capA.Add(0);
+                for (int i = k - 1; i >= 1; --i) capA.Add(i);
                 f.Add(capA);
                 // End cap at pb (CCW around +edgeDir => outward +edgeDir)
                 var capB = new List<int>(k);
