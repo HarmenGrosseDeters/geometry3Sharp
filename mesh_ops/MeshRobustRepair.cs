@@ -631,21 +631,24 @@ namespace gs
         [ThreadStatic] internal static bool DisableApplyCacheOnThisThread;
 
         /// <summary>
-        /// Per-Apply reuse cache (never shared across Apply() calls or clusters), keyed on (DMesh3 reference, ShapeTimestamp).
-        /// Reuses FindInvertedComponents results (and their component submesh / AABB / FWN trees), WindingContouring.OrientedCopy
-        /// results across callers, and unoriented SolidReference trees across volume_check / lost_part / final checks.
+        /// Per-Apply reuse cache (never shared across Apply() calls or clusters), keyed weakly on (DMesh3 reference, ShapeTimestamp).
+        /// Reuses FindInvertedComponents results, WindingContouring.OrientedCopy results across callers, and the most recent
+        /// unoriented SolidReference tree across volume_check / lost_part / final checks.
         /// </summary>
-        sealed class RepairApplyCache
+        internal sealed class RepairApplyCache
         {
-            sealed class RefComparer : IEqualityComparer<DMesh3>
+            sealed class OrientedEntry
             {
-                public static readonly RefComparer Instance = new RefComparer();
-                public bool Equals(DMesh3 x, DMesh3 y) { return ReferenceEquals(x, y); }
-                public int GetHashCode(DMesh3 obj) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj); }
+                public int SourceStamp;
+                // null when IsSelf is true so the value never holds a strong reference back to its own key
+                public DMesh3 Oriented;
+                public int OrientedStamp;
+                public bool IsSelf;
             }
 
             public readonly MeshPostRepairCleanup.InvertedComponentsCache Inverted = new MeshPostRepairCleanup.InvertedComponentsCache();
-            readonly Dictionary<DMesh3, (int stamp, DMesh3 oriented)> orientedCopies = new Dictionary<DMesh3, (int, DMesh3)>(RefComparer.Instance);
+            System.Runtime.CompilerServices.ConditionalWeakTable<DMesh3, OrientedEntry> orientedCopies
+                = new System.Runtime.CompilerServices.ConditionalWeakTable<DMesh3, OrientedEntry>();
             // Single-slot cache for the most recent unoriented SolidReference (volume_check -> lost_part -> final_volume_iou / nesting):
             // avoids retaining large AABB+FWN trees of earlier rejected attempts in Gen2 memory.
             DMesh3 lastUnorientedMesh;
@@ -654,30 +657,61 @@ namespace gs
             public int OrientedCopyHits, OrientedCopyMisses;
             public int UnorientedSolidHits, UnorientedSolidMisses;
 
+            /// <summary>
+            /// Returns a shared read-only oriented copy of m; callers must copy before mutating.
+            /// </summary>
             public DMesh3 GetOrientedCopy(DMesh3 m)
             {
                 if (m == null)
                     return null;
-                if (orientedCopies.TryGetValue(m, out var hit) && hit.stamp == m.ShapeTimestamp) {
-                    OrientedCopyHits++;
-                    return hit.oriented;
+                if (orientedCopies.TryGetValue(m, out OrientedEntry hit)) {
+                    if (hit.SourceStamp == m.ShapeTimestamp) {
+                        DMesh3 cached = hit.IsSelf ? m : hit.Oriented;
+                        if (cached.ShapeTimestamp == hit.OrientedStamp) {
+                            OrientedCopyHits++;
+                            return cached;
+                        }
+                        if (MeshRoundingRepair.CheckOnThisThread)
+                            throw new InvalidOperationException("RepairApplyCache: cached oriented copy was mutated after caching");
+                    }
+                    orientedCopies.Remove(m);
                 }
                 OrientedCopyMisses++;
                 DMesh3 copy = WindingContouring.OrientedCopy(m, Inverted, out bool unchanged);
-                orientedCopies[m] = (m.ShapeTimestamp, copy);
+                orientedCopies.Remove(m);
+                orientedCopies.Add(m, new OrientedEntry {
+                    SourceStamp = m.ShapeTimestamp,
+                    Oriented = copy,
+                    OrientedStamp = copy.ShapeTimestamp,
+                    IsSelf = false
+                });
                 // If neither FindInvertedComponents nor InsideOutAsAWhole reversed any triangle on the compacted copy,
                 // then copy itself already satisfies FindInvertedComponents(copy) == empty and OrientedCopy(copy) == copy.
                 if (unchanged) {
                     Inverted.SeedEmpty(copy);
-                    orientedCopies[copy] = (copy.ShapeTimestamp, copy);
+                    orientedCopies.Remove(copy);
+                    orientedCopies.Add(copy, new OrientedEntry {
+                        SourceStamp = copy.ShapeTimestamp,
+                        Oriented = null,
+                        OrientedStamp = copy.ShapeTimestamp,
+                        IsSelf = true
+                    });
                 }
                 return copy;
             }
 
             public void StoreOrientedCopy(DMesh3 source, DMesh3 oriented)
             {
-                if (source != null && oriented != null)
-                    orientedCopies[source] = (source.ShapeTimestamp, oriented);
+                if (source == null || oriented == null)
+                    return;
+                bool isSelf = ReferenceEquals(source, oriented);
+                orientedCopies.Remove(source);
+                orientedCopies.Add(source, new OrientedEntry {
+                    SourceStamp = source.ShapeTimestamp,
+                    Oriented = isSelf ? null : oriented,
+                    OrientedStamp = oriented.ShapeTimestamp,
+                    IsSelf = isSelf
+                });
             }
 
             public MeshRepairMetrics.SolidReference GetUnorientedSolid(DMesh3 m)
@@ -698,19 +732,38 @@ namespace gs
 
             public void CopyMeshEntries(DMesh3 source, DMesh3 exactCopy)
             {
-                if (source == null || exactCopy == null)
+                if (source == null || exactCopy == null || ReferenceEquals(source, exactCopy))
                     return;
                 Inverted.CopyEntry(source, exactCopy);
-                if (orientedCopies.TryGetValue(source, out var oc) && oc.stamp == source.ShapeTimestamp) {
-                    DMesh3 mapped = ReferenceEquals(oc.oriented, source) ? exactCopy : oc.oriented;
-                    orientedCopies[exactCopy] = (exactCopy.ShapeTimestamp, mapped);
+                if (orientedCopies.TryGetValue(source, out OrientedEntry oc)) {
+                    if (oc.SourceStamp == source.ShapeTimestamp) {
+                        if (oc.IsSelf) {
+                            orientedCopies.Remove(exactCopy);
+                            orientedCopies.Add(exactCopy, new OrientedEntry {
+                                SourceStamp = exactCopy.ShapeTimestamp,
+                                Oriented = null,
+                                OrientedStamp = exactCopy.ShapeTimestamp,
+                                IsSelf = true
+                            });
+                        } else if (oc.Oriented.ShapeTimestamp == oc.OrientedStamp) {
+                            orientedCopies.Remove(exactCopy);
+                            orientedCopies.Add(exactCopy, new OrientedEntry {
+                                SourceStamp = exactCopy.ShapeTimestamp,
+                                Oriented = oc.Oriented,
+                                OrientedStamp = oc.OrientedStamp,
+                                IsSelf = false
+                            });
+                        }
+                    } else {
+                        orientedCopies.Remove(source);
+                    }
                 }
             }
 
             public void Clear()
             {
                 Inverted.Clear();
-                orientedCopies.Clear();
+                orientedCopies = new System.Runtime.CompilerServices.ConditionalWeakTable<DMesh3, OrientedEntry>();
                 lastUnorientedMesh = null;
                 lastUnorientedSolid = null;
             }
@@ -723,12 +776,15 @@ namespace gs
         internal int ApplyCacheUnorientedSolidHits { get; private set; }
         internal int ApplyCacheSkippedSecondLostPart { get; private set; }
         internal int ApplyCacheSeparatedLocalScans { get; private set; }
-        // the input reference and result mesh for which apply_core already verified lost_part(ref, res) == false in this Apply()
-        DMesh3 lostPartReference;
+        internal int LostPartCallsRun { get; private set; }
+        /// <summary> (tests) called with Mesh right after apply_core() succeeds, before the lostPartInput check in apply_checked_whole_once() </summary>
+        internal Action<DMesh3> AfterApplyCoreTestHook;
+        // the input and result mesh for which apply_core already verified lost_part(input, res) == false in this Apply()
         DMesh3 lostPartCheckedInput;
         DMesh3 lostPartCheckedMesh;
         int lostPartCheckedStamp;
 
+        // Returns a shared read-only oriented copy when applyCache is active; callers must copy before mutating.
         DMesh3 oriented_copy(DMesh3 m)
         {
             return applyCache != null ? applyCache.GetOrientedCopy(m) : WindingContouring.OrientedCopy(m);
@@ -749,7 +805,6 @@ namespace gs
         {
             CurvedSheetsCapped = CurvedSheetCapsRefused = 0;
             lostPartInput = null;
-            lostPartReference = null;
             lostPartCheckedInput = null;
             lostPartCheckedMesh = null;
             lostPartCheckedStamp = 0;
@@ -758,6 +813,7 @@ namespace gs
             ApplyCacheUnorientedSolidHits = 0;
             ApplyCacheSkippedSecondLostPart = 0;
             ApplyCacheSeparatedLocalScans = 0;
+            LostPartCallsRun = 0;
             wrapGuardInput = null;
             farParts = false;
             lostFarRejected = false;
@@ -1374,29 +1430,27 @@ namespace gs
         bool apply_checked_whole_once()
         {
             bool ok;
-            lostPartReference = null;
             lostPartCheckedInput = null;
             lostPartCheckedMesh = null;
             lostPartCheckedStamp = 0;
             try {
                 ok = apply_core();
+                if (ok && AfterApplyCoreTestHook != null)
+                    AfterApplyCoreTestHook(Mesh);
                 // components far apart compared to their size: a closed part of the input that is not in the result is not repaired
                 // (never a silent loss with true: the owner's rule for far parts, #425). The result stays in Mesh.
-                // Uses lostPartReference (the same oriented reference checked inside apply_core / resolve_exactly, #1548) and skips
-                // repeating the check when apply_core already verified it on this exact (reference, Mesh, ShapeTimestamp).
-                DMesh3 checkInput = lostPartReference ?? lostPartInput;
-                if (ok && checkInput != null) {
-                    if (applyCache != null && ReferenceEquals(lostPartCheckedInput, checkInput)
+                // Skips repeating the check when apply_core already verified lost_part on this exact (lostPartInput, Mesh, ShapeTimestamp).
+                if (ok && lostPartInput != null) {
+                    if (applyCache != null && ReferenceEquals(lostPartCheckedInput, lostPartInput)
                         && ReferenceEquals(lostPartCheckedMesh, Mesh) && lostPartCheckedStamp == Mesh.ShapeTimestamp) {
                         ApplyCacheSkippedSecondLostPart++;
-                    } else if (lost_part(checkInput, Mesh)) {
+                    } else if (lost_part(lostPartInput, Mesh)) {
                         ResultReason = LostFarPart;
                         ok = false;
                     }
                 }
             } finally {
                 lostPartInput = null;
-                lostPartReference = null;
                 lostPartCheckedInput = null;
                 lostPartCheckedMesh = null;
                 lostPartCheckedStamp = 0;
@@ -1509,10 +1563,8 @@ namespace gs
             // far parts for the repair stage and the first resolve: few closed components (a cracked or unwelded surface, a soup, has many
             // open pieces that are no separate parts: its tolerances stay relative to the whole)
             farParts = disparity && BypassEarlyLostPartChecks == false && input.IsClosed() && few_parts(input);
-            if (MinVolumeIoU > 0 && disparity) {
+            if (MinVolumeIoU > 0 && disparity)
                 lostPartInput = input;
-                lostPartReference = reference;
-            }
             if (MinVolumeIoU > 0)
                 wrapGuardInput = reference;
             DMesh3 result;
@@ -2155,6 +2207,7 @@ namespace gs
         // largest connected component, not to all triangles (CheckLostComponents does that, and skips a small part next to a far one)
         bool lost_part(DMesh3 input, DMesh3 res)
         {
+            LostPartCallsRun++;
             input_solid(input);
             var resultSolid = unoriented_solid(res);
             return MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) > 0;

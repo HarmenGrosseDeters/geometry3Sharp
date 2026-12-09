@@ -179,6 +179,13 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(uncached.repair.RepairVolumeIoU, cached.repair.RepairVolumeIoU);
         }
 
+        // Pinned SHA-256 output hashes measured on clean unmodified origin/master (08a965e2f).
+        const string MasterHash_NestedOverlapping = "AC14DEB3DD09C1517F4EA60740634F796AEFCDA4C5609AF5EF54FD86BB621BA4";
+        const string MasterHash_HollowIndented = "2DB3B63E3AAD80BA532CE921E4523CDC0248EC47620D6E46FD47782B09083507";
+        const string MasterHash_OpenDisparity = "21E6609C73DB604DA7392750D123878CF5D6C994559D727E96FF7D192239EA9B";
+        const string MasterHash_UnweldedDisparity = "C32A4583346BBEB59BA185D7B3B9BF107156DAA59F49566BC99693BDC1655063";
+        const string MasterHash_TouchingContact = "00EFF2A7FE767216583609EA574F5BCF8D41A442AC0000EBFD792C363A7A61C3";
+
         [Fact]
         public void NestedOverlapping_BitIdentical_AndReusesInvertedCache()
         {
@@ -188,6 +195,7 @@ namespace geometry3Sharp.Tests
 
             Assert.True(cached.ok, cached.repair.ResultReason);
             AssertCleanFinite(cached.repair.Mesh);
+            Assert.Equal(MasterHash_NestedOverlapping, cached.hash);
             AssertBitIdentical(uncached, cached);
             Assert.True(cached.repair.ApplyCacheInvertedHits >= 1,
                 $"Expected FindInvertedComponents cache hit, got {cached.repair.ApplyCacheInvertedHits}");
@@ -204,6 +212,7 @@ namespace geometry3Sharp.Tests
 
             Assert.True(cached.ok, cached.repair.ResultReason);
             AssertCleanFinite(cached.repair.Mesh);
+            Assert.Equal(MasterHash_HollowIndented, cached.hash);
             AssertBitIdentical(uncached, cached);
             Assert.True(cached.repair.ExactResolveRoundsUsed >= 2,
                 $"Expected 2 exact-resolve rounds on 215386 stand-in, got {cached.repair.ExactResolveRoundsUsed}");
@@ -216,7 +225,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void OpenDisparity_BitIdentical_SkipsSecondLostPart_AndReusesUnorientedSolid()
         {
-            // Two components far apart with a tiny sliver on the main open body so global_scale_share > 0 triggers lostPartInput.
+            // Two components with a tiny sliver on the main open body so global_scale_share > 0 triggers lostPartInput.
             DMesh3 input = MakeOpenDisparityStandIn();
             var uncached = RunRepair(input, disableCache: true);
             var cached = RunRepair(input, disableCache: false);
@@ -225,31 +234,38 @@ namespace geometry3Sharp.Tests
                 $"hits inv={cached.repair.ApplyCacheInvertedHits} oc={cached.repair.ApplyCacheOrientedCopyHits} " +
                 $"sol={cached.repair.ApplyCacheUnorientedSolidHits} skipLP={cached.repair.ApplyCacheSkippedSecondLostPart}");
 
+            Assert.Equal(MasterHash_OpenDisparity, cached.hash);
             AssertBitIdentical(uncached, cached);
             Assert.True(cached.ok, cached.repair.ResultReason);
             AssertCleanFinite(cached.repair.Mesh);
             Assert.Equal(1, cached.repair.ApplyCacheSkippedSecondLostPart);
+            Assert.Equal(1, cached.repair.LostPartCallsRun);
+            Assert.Equal(2, uncached.repair.LostPartCallsRun);
             Assert.True(cached.repair.ApplyCacheUnorientedSolidHits >= 1,
                 $"Expected UnorientedSolid reuse between volume_check and lost_part, got {cached.repair.ApplyCacheUnorientedSolidHits}");
         }
 
         [Fact]
-        public void UnweldedDisparity_90151StandIn_BitIdentical_SkipsSecondLostPart_AndReusesOrientedCopy()
+        public void UnweldedDisparity_90151StandIn_BitIdenticalToMaster_AndReusesCaches()
         {
+            // Unwelded face-soup disparity input: WeldedOriented != null so lostPartInput != reference;
+            // keeps master's lost_part(lostPartInput, Mesh) check intact while reusing OrientedCopy and UnorientedSolid.
             DMesh3 input = MakeUnweldedDisparityStandIn();
             Assert.NotNull(MeshRobustRepair.OrientedReference(input));
 
             var uncached = RunRepair(input, disableCache: true);
             var cached = RunRepair(input, disableCache: false);
 
+            Assert.Equal(MasterHash_UnweldedDisparity, cached.hash);
             AssertBitIdentical(uncached, cached);
             Assert.True(cached.ok, cached.repair.ResultReason);
             AssertCleanFinite(cached.repair.Mesh);
-            Assert.Equal(1, cached.repair.ApplyCacheSkippedSecondLostPart);
+            Assert.Equal(0, cached.repair.ApplyCacheSkippedSecondLostPart);
+            Assert.Equal(2, cached.repair.LostPartCallsRun);
             Assert.True(cached.repair.ApplyCacheOrientedCopyHits >= 1,
                 $"Expected OrientedCopy reuse on unwelded reference, got {cached.repair.ApplyCacheOrientedCopyHits}");
-            Assert.True(cached.repair.ApplyCacheUnorientedSolidHits >= 1,
-                $"Expected UnorientedSolid reuse between volume_check and lost_part, got {cached.repair.ApplyCacheUnorientedSolidHits}");
+            Assert.True(cached.repair.ApplyCacheUnorientedSolidHits >= 2,
+                $"Expected UnorientedSolid reuse across volume_check and both lost_part calls, got {cached.repair.ApplyCacheUnorientedSolidHits}");
         }
 
         [Fact]
@@ -262,6 +278,7 @@ namespace geometry3Sharp.Tests
 
             Assert.True(cached.ok, cached.repair.ResultReason);
             AssertCleanFinite(cached.repair.Mesh);
+            Assert.Equal(MasterHash_TouchingContact, cached.hash);
             AssertBitIdentical(uncached, cached);
             Assert.True(cached.repair.ApplyCacheSeparatedLocalScans >= 1,
                 $"Expected SeparatedRounding to use local non-exact scan, got {cached.repair.ApplyCacheSeparatedLocalScans}");
@@ -431,6 +448,211 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MeshRoundingRepair_LocalNonExactScan_LastMovedClusterFarApart_DetectedUnderCheck()
+        {
+            // Kills M3b (union box omitting the last moved triangle):
+            // Cluster 1 near (0,0,0) has a non-intersecting moved vertex (low triangle IDs);
+            // Cluster 2 far away at (100,0,0) has a stationary box crossed ONLY by the very last moved triangle (highest tid).
+            DMesh3 mesh = MakeGridBox(Vector3d.Zero, 1.0, 5); // 192 tris
+            int v1 = mesh.VertexIndices().First();
+            mesh.SetVertex(v1, mesh.GetVertex(v1) + new Vector3d(1e-4, 0, 0));
+
+            DMesh3 farBox = MakeGridBox(new Vector3d(100.0, 0.0, 0.0), 1.0, 3); // 48 tris
+            MeshEditor.Append(mesh, farBox);
+
+            // Append a single isolated triangle as the highest triangle ID, crossing through farBox.
+            int va = mesh.AppendVertex(new Vector3d(98.5, 0.0, 0.0));
+            int vb = mesh.AppendVertex(new Vector3d(101.5, 0.5, 0.0));
+            int vc = mesh.AppendVertex(new Vector3d(101.5, -0.5, 0.0));
+            mesh.AppendTriangle(va, vb, vc);
+
+            DMesh3 mFull = new DMesh3(mesh);
+            DMesh3 mLocal = new DMesh3(mesh);
+
+            bool prevCheck = MeshRoundingRepair.CheckOnThisThread;
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                var rFull = new MeshRoundingRepair(mFull);
+                bool okFull = rFull.Apply();
+
+                var rLocal = new MeshRoundingRepair(mLocal) {
+                    CleanUntouchedVertexF = v => v != v1 && v != va
+                };
+                bool okLocal = rLocal.Apply();
+
+                Assert.True(rLocal.UsedLocalNonExactScan);
+                Assert.True(rLocal.InitialIntersections > 0);
+                Assert.Equal(okFull, okLocal);
+                Assert.Equal(rFull.InitialIntersections, rLocal.InitialIntersections);
+                Assert.Equal(rFull.RemainingIntersections, rLocal.RemainingIntersections);
+                Assert.Equal(MeshHash(mFull), MeshHash(mLocal));
+            } finally {
+                MeshRoundingRepair.CheckOnThisThread = prevCheck;
+            }
+        }
+
+        [Fact]
+        public void RepairApplyCache_GetOrientedCopy_And_GetUnorientedSolid_InvalidateOnShapeTimestampChange()
+        {
+            // Kills M2 (GetOrientedCopy ignoring ShapeTimestamp) and M7 (GetUnorientedSolid ignoring ShapeTimestamp).
+            var cache = new MeshRobustRepair.RepairApplyCache();
+
+            // 1. GetOrientedCopy: hit on unchanged stamp, miss + fresh result after SetVertex and after ReverseOrientation.
+            DMesh3 box = MakeGridBox(Vector3d.Zero, 1.0, 3);
+            DMesh3 oc1 = cache.GetOrientedCopy(box);
+            Assert.Equal(1, cache.OrientedCopyMisses);
+            Assert.Equal(0, cache.OrientedCopyHits);
+
+            DMesh3 oc2 = cache.GetOrientedCopy(box);
+            Assert.Equal(1, cache.OrientedCopyHits);
+            Assert.True(ReferenceEquals(oc1, oc2));
+
+            // Mutate vertex positions in place (shifts box to x in [9, 11], bumping ShapeTimestamp).
+            foreach (int vid in box.VertexIndices())
+                box.SetVertex(vid, box.GetVertex(vid) + new Vector3d(10.0, 0.0, 0.0));
+            DMesh3 oc3 = cache.GetOrientedCopy(box);
+            Assert.Equal(2, cache.OrientedCopyMisses);
+            Assert.Equal(1, cache.OrientedCopyHits);
+            Assert.False(ReferenceEquals(oc1, oc3));
+            Assert.True(oc3.GetBounds().Center.x > 9.5);
+
+            // Reverse orientation of box in place (bumps ShapeTimestamp): cache must miss and recompute outward copy.
+            box.ReverseOrientation(false);
+            DMesh3 oc4 = cache.GetOrientedCopy(box);
+            Assert.Equal(3, cache.OrientedCopyMisses);
+            Assert.Equal(1, cache.OrientedCopyHits);
+            Assert.False(ReferenceEquals(oc3, oc4));
+            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(oc4));
+
+            // Aliasing contract check: mutating a cached oriented copy must trigger CheckOnThisThread (and never return stale under normal mode).
+            bool prevCheck = MeshRoundingRepair.CheckOnThisThread;
+            MeshRoundingRepair.CheckOnThisThread = true;
+            try {
+                DMesh3 clean = MakeGridBox(Vector3d.Zero, 1.0, 2);
+                DMesh3 shared = cache.GetOrientedCopy(clean);
+                shared.ReverseOrientation(false);
+                Assert.Throws<InvalidOperationException>(() => cache.GetOrientedCopy(clean));
+            } finally {
+                MeshRoundingRepair.CheckOnThisThread = prevCheck;
+            }
+
+            // 2. GetUnorientedSolid: hit on unchanged stamp, miss + fresh Inside() after translating mesh in place.
+            DMesh3 solidMesh = MakeGridBox(Vector3d.Zero, 1.0, 3);
+            var s1 = cache.GetUnorientedSolid(solidMesh);
+            Assert.Equal(1, cache.UnorientedSolidMisses);
+            Assert.Equal(0, cache.UnorientedSolidHits);
+            Assert.True(s1.Inside(Vector3d.Zero));
+            Assert.False(s1.Inside(new Vector3d(5.0, 0.0, 0.0)));
+
+            var s2 = cache.GetUnorientedSolid(solidMesh);
+            Assert.Equal(1, cache.UnorientedSolidHits);
+            Assert.True(ReferenceEquals(s1, s2));
+
+            foreach (int vid in solidMesh.VertexIndices())
+                solidMesh.SetVertex(vid, solidMesh.GetVertex(vid) + new Vector3d(5.0, 0.0, 0.0));
+            var s3 = cache.GetUnorientedSolid(solidMesh);
+            Assert.Equal(2, cache.UnorientedSolidMisses);
+            Assert.Equal(1, cache.UnorientedSolidHits);
+            Assert.False(ReferenceEquals(s1, s3));
+            Assert.False(s3.Inside(Vector3d.Zero));
+            Assert.True(s3.Inside(new Vector3d(5.0, 0.0, 0.0)));
+        }
+
+        [Fact]
+        public void LostPartSkip_InvalidatesWhenMeshMutatedAfterApplyCore()
+        {
+            // Kills M5 (lost_part skip ignoring ShapeTimestamp).
+            DMesh3 input = MakeOpenDisparityStandIn();
+            bool prevDisable = MeshRobustRepair.DisableApplyCacheOnThisThread;
+            MeshRobustRepair.DisableApplyCacheOnThisThread = false;
+            try {
+                var r = new MeshRobustRepair(new DMesh3(input)) {
+                    AfterApplyCoreTestHook = (m) => {
+                        // Translate the repaired mesh completely off the input so lost_part MUST re-run and reject it.
+                        foreach (int vid in m.VertexIndices())
+                            m.SetVertex(vid, m.GetVertex(vid) + new Vector3d(100.0, 0.0, 0.0));
+                    }
+                };
+                bool ok = r.Apply();
+                Assert.False(ok);
+                Assert.Equal(MeshRobustRepair.LostFarPart, r.ResultReason);
+                Assert.Equal(0, r.ApplyCacheSkippedSecondLostPart);
+                Assert.Equal(2, r.LostPartCallsRun);
+            } finally {
+                MeshRobustRepair.DisableApplyCacheOnThisThread = prevDisable;
+            }
+        }
+
+        [Fact]
+        public void NonCompactMesh_And_UnchangedSeeding_MatchUncached()
+        {
+            // Kills M6 (IsCompact guard on FindInvertedComponents cache in WindingContouring.OrientedCopy and cleanup seeds)
+            // and M9 (seeding only when unchanged == true).
+            var cache = new MeshRobustRepair.RepairApplyCache();
+
+            // 1. Non-compact mesh with 12 unused leading triangle IDs before a big outward box (ids 12..23) and a small
+            //    inverted box (ids 24..35). InsideOutAsAWhole is false (net volume > 0), and all inverted IDs 24..35 are
+            //    >= copy.MaxTriangleID (24), so dropping m.IsCompact leaves the small box unflipped!
+            DMesh3 nonCompact = MakeGridBox(new Vector3d(50.0, 0.0, 0.0), 1.0, 2); // 12 tris: ids 0..11 (removed)
+            DMesh3 bigOutward = MakeGridBox(new Vector3d(-30.0, 0.0, 0.0), 10.0, 2); // 12 tris: ids 12..23
+            DMesh3 invertedBox = MakeGridBox(Vector3d.Zero, 1.0, 2);                 // 12 tris: ids 24..35
+            invertedBox.ReverseOrientation(false);
+            MeshEditor.Append(nonCompact, bigOutward);
+            MeshEditor.Append(nonCompact, invertedBox);
+            for (int t = 0; t < 12; ++t)
+                nonCompact.RemoveTriangle(t, true, false);
+            Assert.False(nonCompact.IsCompact);
+            Assert.True(nonCompact.MaxTriangleID == 36 && nonCompact.TriangleCount == 24);
+
+            // Warm cache with uncompacted triangle IDs (24..35) on nonCompact.
+            var invCached = MeshPostRepairCleanup.FindInvertedComponents(nonCompact, cache.Inverted);
+            Assert.Single(invCached);
+            Assert.All(invCached[0], tid => Assert.True(tid >= 24));
+
+            DMesh3 expected = WindingContouring.OrientedCopy(nonCompact);
+            DMesh3 actual = WindingContouring.OrientedCopy(nonCompact, cache.Inverted, out bool unchanged);
+            Assert.False(unchanged);
+            Assert.Equal(MeshHash(expected), MeshHash(actual));
+            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(actual));
+
+            // Non-compact mesh through MeshAutoRepair with InvertedCache must also stay clean and match uncached.
+            DMesh3 autoUncached = new DMesh3(nonCompact);
+            new MeshAutoRepair(autoUncached) { PostRepairCleanup = true }.Apply();
+            DMesh3 autoCached = new DMesh3(nonCompact);
+            new MeshAutoRepair(autoCached) { PostRepairCleanup = true, InvertedCache = cache.Inverted }.Apply();
+            Assert.Equal(MeshHash(autoUncached), MeshHash(autoCached));
+            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(autoCached, cache.Inverted));
+
+            // 2. M9 direction A: when unchanged == true, copy is seeded in both Inverted and orientedCopies.
+            DMesh3 outward = MakeGridBox(Vector3d.Zero, 1.0, 3);
+            var cacheA = new MeshRobustRepair.RepairApplyCache();
+            DMesh3 copyA = cacheA.GetOrientedCopy(outward);
+            int hitsBefore = cacheA.Inverted.Hits;
+            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(copyA, cacheA.Inverted));
+            Assert.Equal(hitsBefore + 1, cacheA.Inverted.Hits);
+            DMesh3 copyA2 = cacheA.GetOrientedCopy(copyA);
+            Assert.Equal(1, cacheA.OrientedCopyHits);
+            Assert.True(ReferenceEquals(copyA, copyA2));
+
+            // 3. M9 direction B: when unchanged == false (InsideOutAsAWhole flips the whole mesh, leaving a small
+            //    closed component inverted), copy MUST NOT be seeded as clean/self-oriented!
+            DMesh3 inwardOpen = MakeGridBox(Vector3d.Zero, 10.0, 3);
+            inwardOpen.RemoveTriangle(inwardOpen.TriangleIndices().First(), false, false);
+            inwardOpen.ReverseOrientation(false);
+            DMesh3 smallOutward = MakeGridBox(new Vector3d(30.0, 0.0, 0.0), 1.0, 2);
+            MeshEditor.Append(inwardOpen, smallOutward);
+
+            var cacheB = new MeshRobustRepair.RepairApplyCache();
+            DMesh3 copyB = cacheB.GetOrientedCopy(inwardOpen);
+            // InsideOutAsAWhole flipped everything, so smallOutward is now inverted in copyB.
+            var invOnCopyB = MeshPostRepairCleanup.FindInvertedComponents(copyB, cacheB.Inverted);
+            Assert.Single(invOnCopyB);
+            DMesh3 reorientedB = cacheB.GetOrientedCopy(copyB);
+            Assert.Equal(MeshHash(WindingContouring.OrientedCopy(copyB)), MeshHash(reorientedB));
+            Assert.Empty(MeshPostRepairCleanup.FindInvertedComponents(reorientedB));
+        }
+
+        [Fact]
         public void InvertedComponentsCache_InvalidatesOnShapeTimestampChange()
         {
             DMesh3 box = MakeGridBox(Vector3d.Zero, 1.0, 3);
@@ -536,6 +758,33 @@ namespace geometry3Sharp.Tests
             Assert.True(cached.ok, $"{name}: {cached.repair.ResultReason}");
             AssertCleanFinite(cached.repair.Mesh);
             AssertBitIdentical(uncached, cached);
+        }
+
+        [Fact]
+        public void Invariance_Pow2Scales_BitIdenticalToIdentity()
+        {
+            // CLAUDE.md 2^k bit-identity rule: Pow2Small and Pow2Large mapped back must match Identity bit for bit.
+            foreach (var (label, input, expectLocalScan) in new[] {
+                ("TouchingContact", MakeTouchingContactStandIn(), true),
+                ("NestedOverlapping", MakeNestedOverlappingStandIn(), false)
+            }) {
+                var r0 = RunRepair(input, disableCache: false);
+                Assert.True(r0.ok, $"{label} Identity: {r0.repair.ResultReason}");
+                AssertCleanFinite(r0.repair.Mesh);
+                if (expectLocalScan)
+                    Assert.True(r0.repair.ApplyCacheSeparatedLocalScans >= 1);
+
+                foreach (Similarity s in new[] { Similarity.Pow2Small, Similarity.Pow2Large }) {
+                    var rs = RunRepair(Invariance.Transformed(input, s), disableCache: false);
+                    Assert.True(rs.ok, $"{label} {s.Name}: {rs.repair.ResultReason}");
+                    AssertCleanFinite(rs.repair.Mesh);
+                    if (expectLocalScan)
+                        Assert.True(rs.repair.ApplyCacheSeparatedLocalScans >= 1, $"{label} {s.Name}: expected local scan");
+                    DMesh3 back = Invariance.MappedBack(rs.repair.Mesh, s);
+                    Assert.Equal("", Invariance.Difference(r0.repair.Mesh, back));
+                    Assert.Equal(r0.hash, MeshHash(back));
+                }
+            }
         }
 
         [Fact]

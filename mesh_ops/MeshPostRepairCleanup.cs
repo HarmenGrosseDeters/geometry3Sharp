@@ -499,35 +499,32 @@ namespace gs
 
 
         /// <summary>
-        /// Per-Apply reuse cache for FindInvertedComponents: keyed on (mesh reference, ShapeTimestamp),
+        /// Per-Apply reuse cache for FindInvertedComponents: keyed weakly on (mesh reference, ShapeTimestamp),
         /// storing only the resulting inverted-components list so repeated checks skip rebuilding component
-        /// submeshes, AABB trees and FastWindingNumber caches without retaining those large structures in memory.
+        /// submeshes, AABB trees and FastWindingNumber caches while keeping dead intermediate meshes GC-eligible.
         /// Never shared across Apply() calls.
         /// </summary>
         internal sealed class InvertedComponentsCache
         {
-            sealed class RefComparer : IEqualityComparer<DMesh3>
-            {
-                public static readonly RefComparer Instance = new RefComparer();
-                public bool Equals(DMesh3 x, DMesh3 y) { return ReferenceEquals(x, y); }
-                public int GetHashCode(DMesh3 obj) { return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(obj); }
-            }
-
             internal sealed class Entry
             {
                 public int ShapeTimestamp;
                 public List<int[]> Inverted;
             }
 
-            readonly Dictionary<DMesh3, Entry> entries = new Dictionary<DMesh3, Entry>(RefComparer.Instance);
+            System.Runtime.CompilerServices.ConditionalWeakTable<DMesh3, Entry> entries
+                = new System.Runtime.CompilerServices.ConditionalWeakTable<DMesh3, Entry>();
             internal int Hits;
             internal int Misses;
 
             internal bool TryGet(DMesh3 mesh, out Entry entry)
             {
-                if (mesh != null && entries.TryGetValue(mesh, out entry) && entry.ShapeTimestamp == mesh.ShapeTimestamp) {
-                    Hits++;
-                    return true;
+                if (mesh != null && entries.TryGetValue(mesh, out entry)) {
+                    if (entry.ShapeTimestamp == mesh.ShapeTimestamp) {
+                        Hits++;
+                        return true;
+                    }
+                    entries.Remove(mesh);
                 }
                 entry = null;
                 return false;
@@ -537,39 +534,46 @@ namespace gs
             {
                 if (mesh == null)
                     return;
-                entries[mesh] = new Entry {
+                entries.Remove(mesh);
+                entries.Add(mesh, new Entry {
                     ShapeTimestamp = mesh.ShapeTimestamp,
                     Inverted = inverted
-                };
+                });
             }
 
             internal void SeedEmpty(DMesh3 mesh)
             {
                 if (mesh == null)
                     return;
-                entries[mesh] = new Entry {
+                entries.Remove(mesh);
+                entries.Add(mesh, new Entry {
                     ShapeTimestamp = mesh.ShapeTimestamp,
                     Inverted = new List<int[]>(0)
-                };
+                });
             }
 
             // Alias an exact copy (e.g. new DMesh3(source), same vertex/triangle IDs and coordinates) so it
             // inherits cached FindInvertedComponents results without recomputing them.
             internal void CopyEntry(DMesh3 source, DMesh3 exactCopy)
             {
-                if (source == null || exactCopy == null)
+                if (source == null || exactCopy == null || ReferenceEquals(source, exactCopy))
                     return;
-                if (entries.TryGetValue(source, out Entry src) && src.ShapeTimestamp == source.ShapeTimestamp) {
-                    entries[exactCopy] = new Entry {
-                        ShapeTimestamp = exactCopy.ShapeTimestamp,
-                        Inverted = new List<int[]>(src.Inverted)
-                    };
+                if (entries.TryGetValue(source, out Entry src)) {
+                    if (src.ShapeTimestamp == source.ShapeTimestamp) {
+                        entries.Remove(exactCopy);
+                        entries.Add(exactCopy, new Entry {
+                            ShapeTimestamp = exactCopy.ShapeTimestamp,
+                            Inverted = new List<int[]>(src.Inverted)
+                        });
+                    } else {
+                        entries.Remove(source);
+                    }
                 }
             }
 
             internal void Clear()
             {
-                entries.Clear();
+                entries = new System.Runtime.CompilerServices.ConditionalWeakTable<DMesh3, Entry>();
             }
         }
 
