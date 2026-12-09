@@ -99,14 +99,14 @@ handover. Read first: `CLAUDE.md`, `docs/AGENT_WORKFLOW.md` (section 8: model ti
 |---|---|---|---|
 | #2424 | G4 | approved (delta at daa085a0), `full-ci` running | the merge script was running in the old session; if it is not merged, re-run the merge script on head daa085a0f3c284c77ae79affea7764371eaff2d6 |
 | #2502 | coordinator | AGENT_WORKFLOW tiers, docs, owner-approved | merges when the docs check is green |
-| #2500 | G8 | lever 1A for #2478; exact review CHANGES: mutants H and B, and the guide sentence (comment 7558389500) | G8 fix push, then a Sonnet delta check, `full-ci`, merge |
+| #2500 | G8 | lever 1A for #2478; fix round 66e85877: H killed, guide OK; delta CHANGES (small, comment 7561375794): the `resT < MinNormal` branch needs a probe test or a reworded comment (mutant B'), and the PR body is stale | G8 push, then a quick check, `full-ci`, merge |
 | #2497 | G4 | vertex-pool design note; GX brainstorm done (C1 Voronoi-cone corner; comment on #2497) | G4 measurement spike (owner OK 2026-12-09): P_v classification, C1 prototype at mixed vertices with exact symmetric-difference check, lost miter fill at saddles; then owner decides C1 at mixed vertices and the saddle contract |
 | #2489 | G6 | draft, refinement-switch prototype | G6 merges master, measures on the 11 #2429 models, marks ready |
 
 ## Lanes and next tasks
 
 - **G1** (repair): paused this week. #2454 (shell flip) stays open for later.
-- **G2** (2D meshing): paused; option C next week. The optional items from the #2486 review go into the option C PR.
+- **G2** (2D meshing): **option C pulled forward by the owner on 2026-12-09.** Three phases on branch `perf/2220-option-c`, each with a handover in the #2220 body: (1) partition, leaves, stub merge and test harness; (2) the Dwyer merge, which the owner runs on a different model; (3) integration, measurement and PR. The 4/6-core timings run on a GitHub runner and on the owner's machine. The review runs on Opus. The optional items from the #2486 review go into the option C PR.
 - **G3** (upstream sweep): paused.
 - **G4** (MeshMiteredOffset): #2424 merging; waits for the GX brainstorm on #2497 (mixed and saddle corners).
 - **G5** (repair time): builds the `UseLocalizedReplay` default PR (owner decision 2026-12-09), then S3.
