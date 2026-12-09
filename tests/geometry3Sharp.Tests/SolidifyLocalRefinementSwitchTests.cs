@@ -113,7 +113,35 @@ namespace geometry3Sharp.Tests
             DMesh3 meshB = wcB.ContourRefined(ref cellB, maxLevels: 2, minEdges: 1);
 
             Assert.Equal(cellA, cellB);
+            Assert.Equal(0x23F0924FB7EFC6DEUL, MeshHash(meshA));
             Assert.Equal(MeshHash(meshA), MeshHash(meshB));
+
+            // Reviewer master-pinned probe cases (plate 1.0/0.4/0.16, cell 0.25, maxLevels 2; pedestal 0.7/0.4/0.16):
+            DMesh3 plate = MakeThinGapPlate(halfXY: 1.0, thickness: 0.4, gapSize: 0.16, withBulkyPedestal: false);
+            double cLoc = 0.25;
+            var wcLoc = new WindingContouring(new[] { plate }, null, 2.0) { MaxLocalFraction = 0.5 };
+            DMesh3 mLoc = wcLoc.ContourRefined(ref cLoc, maxLevels: 2, minEdges: 1);
+            AssertCleanSolid(mLoc);
+            Assert.Equal(3357198880133760804UL, MeshHash(mLoc));
+
+            double cFb = 0.25;
+            var wcFb = new WindingContouring(new[] { plate }, null, 2.0) { MaxLocalFraction = 0.0 };
+            DMesh3 mFb = wcFb.ContourRefined(ref cFb, maxLevels: 2, minEdges: 1);
+            AssertCleanSolid(mFb);
+            Assert.Equal(5382007939886208510UL, MeshHash(mFb));
+
+            double cNoLoc = 0.25;
+            var wcNoLoc = new WindingContouring(new[] { plate }, null, 2.0) { LocalRefinement = false };
+            DMesh3 mNoLoc = wcNoLoc.ContourRefined(ref cNoLoc, maxLevels: 2, minEdges: 1);
+            AssertCleanSolid(mNoLoc);
+            Assert.Equal(5382007939886208510UL, MeshHash(mNoLoc));
+
+            DMesh3 ped = MakeThinGapPlate(halfXY: 0.7, thickness: 0.4, gapSize: 0.16, withBulkyPedestal: true);
+            double cPed = 0.25;
+            var wcPed = new WindingContouring(new[] { ped }, null, 2.0) { MaxLocalFraction = 0.25 };
+            DMesh3 mPed = wcPed.ContourRefined(ref cPed, maxLevels: 2, minEdges: 1);
+            AssertCleanSolid(mPed);
+            Assert.Equal(1551889066853698920UL, MeshHash(mPed));
         }
 
         [Fact]
@@ -464,8 +492,8 @@ namespace geometry3Sharp.Tests
         [InlineData(true)]  // KeepLocalAboveMaxFraction + StepOneLevelAtATime
         public void OptInFlags_SimilarityAll_CleanAndExactPow2BitIdentical(bool stepOne)
         {
-            DMesh3 baseInput = MakeThinGapPlate(halfXY: 0.6, thickness: 0.36, gapSize: 0.18, withBulkyPedestal: false);
-            const double coarse = 0.30;
+            DMesh3 baseInput = MakeThinGapPlate(halfXY: 0.50, thickness: 0.36, gapSize: 0.18, withBulkyPedestal: false);
+            const double coarse = 0.36;
             bool prevKeep = WindingContouring.DefaultKeepLocalAboveMaxFraction;
             bool prevStep = WindingContouring.DefaultStepOneLevelAtATime;
             try {
@@ -481,7 +509,10 @@ namespace geometry3Sharp.Tests
                 Assert.True(baseSol.Compute());
                 DMesh3 baseOut = baseSol.Result;
                 AssertCleanSolid(baseOut);
-                Assert.False(WindingContouring.LastRefinementStats.UsedGlobalFallback);
+                var baseStats = WindingContouring.LastRefinementStats;
+                Assert.False(baseStats.UsedGlobalFallback);
+                Assert.True(baseStats.InitialLocalFraction > 0.5,
+                    $"Expected InitialLocalFraction > 0.5 so KeepLocalAboveMaxFraction is exercised, got {baseStats.InitialLocalFraction}");
                 Vector2d baseVolArea = MeshMeasurements.VolumeArea(baseOut, baseOut.TriangleIndices(), baseOut.GetVertex);
 
                 foreach (Similarity sim in Similarity.All()) {
