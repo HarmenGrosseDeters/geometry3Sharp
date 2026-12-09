@@ -68,8 +68,8 @@ namespace g3
                 var vertices = CopyAndValidateParallel(points, runner);
                 cancellationToken.ThrowIfCancellationRequested();
                 var order = DelaunayKernel2.InsertionOrderParallel(vertices, runner);
-                PermuteParallel(vertices, order, runner, out var xs, out var ys, out var vertexInit, out var repInit);
-                var kernel = new DelaunayKernel2(xs, ys, order, vertexInit, repInit);
+                PermuteParallel(vertices, order, runner, out var pts, out var vertexInit, out var repInit);
+                var kernel = new DelaunayKernel2(pts, order, vertexInit, repInit);
                 bool area;
                 try {
                     area = kernel.Build(cancellationToken);
@@ -87,10 +87,9 @@ namespace g3
             var vertices = CopyAndValidateSerial(points);
             cancellationToken.ThrowIfCancellationRequested();
             var order = DelaunayKernel2.InsertionOrder(vertices);
-            var xs = new double[n];
-            var ys = new double[n];
-            for (int r = 0; r < n; ++r) { var q = vertices[order[r]]; xs[r] = q.x; ys[r] = q.y; }
-            var kernel = new DelaunayKernel2(xs, ys, order);
+            var pts = new Vector2d[n];
+            for (int r = 0; r < n; ++r) pts[r] = vertices[order[r]];
+            var kernel = new DelaunayKernel2(pts, order);
             bool area;
             try {
                 area = kernel.Build(cancellationToken);
@@ -193,11 +192,10 @@ namespace g3
 
         [MethodImpl(JitHints.Optimize)]
         internal static void PermuteParallel(Vector2d[] vertices, int[] order, DelaunayKernel2.ParallelRunner runner,
-            out double[] xs, out double[] ys, out int[] vertexInit, out int[] repInit)
+            out Vector2d[] pts, out int[] vertexInit, out int[] repInit)
         {
             int n = vertices.Length;
-            var xOut = new double[n];
-            var yOut = new double[n];
+            var pOut = new Vector2d[n];
             var vOut = new int[n];
             var rOut = new int[n];
             int blocks = runner.Blocks(n, 4096);
@@ -205,14 +203,12 @@ namespace g3
                 DelaunayKernel2.ParallelRunner.BlockRange(b, blocks, n, out int lo, out int hi);
                 for (int r = lo; r < hi; ++r) {
                     int idx = order[r];
-                    var q = vertices[idx];
-                    xOut[r] = q.x;
-                    yOut[r] = q.y;
+                    pOut[r] = vertices[idx];
                     vOut[r] = -1;
                     rOut[r] = idx;
                 }
             });
-            xs = xOut; ys = yOut; vertexInit = vOut; repInit = rOut;
+            pts = pOut; vertexInit = vOut; repInit = rOut;
         }
 
         /// <summary>

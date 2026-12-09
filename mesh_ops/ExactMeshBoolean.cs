@@ -1039,6 +1039,8 @@ namespace g3
             currentPrepared = null;
             // (the meshes or the operation may have changed since the last call)
             IntersectingPairs = SelfIntersectingPairs = NonManifoldEdges = NonManifoldTriangles = DroppedTriangles = SplitNonManifoldEdges = ConflictEdges = Patches = RemovedVertices = 0;
+            SimplifyParallelComponents = 0;
+            SimplifyKernelFallbacks = SimplifyRemoveDegreeSum = SimplifyDelaunayScans = 0;
             ArrangementPreDecidedPairs = ArrangementUsedPrecomputedSelfPairs = 0;
             UsedCellGraph = false;
             CellGraphPatches = CellGraphCells = CellGraphAnchorRays = CellGraphChainReused = CellGraphFastCase1 = CellGraphFastCase2 = CellGraphRadialFallbacks = 0;
@@ -7324,6 +7326,8 @@ namespace g3
             List<int> triGroups = null;
             SimplifyParallelComponents = 0;
             SimplifyKernelFallbacks = 0;
+            SimplifyRemoveDegreeSum = 0;
+            SimplifyDelaunayScans = 0;
             if (SimplifyFlatRegions) {
                 // new points inside flat regions and on straight edges between them are not needed
                 var clock = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
@@ -7331,11 +7335,14 @@ namespace g3
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
                     simplify.EnablePreserveSources();
                     simplify.KernelEars = SimplifyKernelEars;
+                    simplify.MinDegreeOrder = SimplifyMinDegreeOrder;
                     simplify.Run(inputPoints);
                     tris = simplify.Result(out source, out flipped);
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
                     SimplifyKernelFallbacks = simplify.KernelFallbacks;
+                    SimplifyRemoveDegreeSum = simplify.RemoveDegreeSum;
+                    SimplifyDelaunayScans = simplify.DelaunayScans;
                 } else if (PreserveTriangleGroups) {
                     var triGroupKeys = new int[arr.Triangles.Count];
                     for (int ti = 0; ti < arr.Triangles.Count; ++ti) {
@@ -7345,19 +7352,25 @@ namespace g3
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
                     simplify.SetGroupKeys(triGroupKeys);
                     simplify.KernelEars = SimplifyKernelEars;
+                    simplify.MinDegreeOrder = SimplifyMinDegreeOrder;
                     simplify.Run(inputPoints);
                     tris = simplify.Result(out triGroups);
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
                     SimplifyKernelFallbacks = simplify.KernelFallbacks;
+                    SimplifyRemoveDegreeSum = simplify.RemoveDegreeSum;
+                    SimplifyDelaunayScans = simplify.DelaunayScans;
                 } else {
                     var simplify = new ExactPlanarSimplify(arr, tris, source, flipped);
                     simplify.KernelEars = SimplifyKernelEars;
+                    simplify.MinDegreeOrder = SimplifyMinDegreeOrder;
                     simplify.Run(inputPoints);
                     tris = simplify.Result();
                     RemovedVertices = simplify.Removed;
                     SimplifyParallelComponents = simplify.ParallelComponents;
                     SimplifyKernelFallbacks = simplify.KernelFallbacks;
+                    SimplifyRemoveDegreeSum = simplify.RemoveDegreeSum;
+                    SimplifyDelaunayScans = simplify.DelaunayScans;
                 }
                 clock.Lap("simplify");
                 steps.LapMicroseconds("assembly.simplify");
@@ -9411,7 +9424,13 @@ namespace g3
         /// <summary> internal diagnostic: holes of ExactPlanarSimplify that kernel_ears left to ear_clip in the last Compute (0 for a
         /// valid arrangement, docs/design/PLANAR_SIMPLIFY_REGIONS.md section 9) </summary>
         internal long SimplifyKernelFallbacks;
+        /// <summary> internal diagnostic: sum of removed-vertex degrees in ExactPlanarSimplify in the last Compute </summary>
+        internal long SimplifyRemoveDegreeSum;
+        /// <summary> internal diagnostic: edge-lookup scans in ExactPlanarSimplify.delaunay / local_delaunay in the last Compute </summary>
+        internal long SimplifyDelaunayScans;
         /// <summary> tests and benchmarks: false runs ExactPlanarSimplify as before V2 (ear_clip) </summary>
         internal bool SimplifyKernelEars = true;
+        /// <summary> tests and benchmarks: false runs ExactPlanarSimplify in ComparePoints order (Step A) instead of dynamic min-degree order (Step B) </summary>
+        internal bool SimplifyMinDegreeOrder = true;
     }
 }

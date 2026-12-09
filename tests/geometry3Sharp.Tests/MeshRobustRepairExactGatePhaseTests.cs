@@ -137,28 +137,33 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ExactGatePhase_SubPhasesSumWithinExactTotal_AndKillsZeroGateMutant()
         {
-            // Pass path: all exact.* sub-phases sum to at most the enclosing "exact" phase (+ small ms rounding margin).
+            // Pass path: gate ran (ExactResolvePrecomputedSelfPairsUsed == 1), all exact.* sub-phases are present
+            // and non-negative, and their sum is <= the enclosing "exact" phase (monotonic Stopwatch truncation).
             var pass = new MeshRobustRepair(MakeIntersectingBoxes()) {
                 SkipSolidifyForTests = true,
                 AlphaWrapFallback = false,
             };
             Assert.True(pass.Apply());
             Assert.True(pass.UsedExactResolve);
-            Assert.True(pass.PhaseMilliseconds.ContainsKey("exact"));
-            long passExact = pass.PhaseMilliseconds["exact"];
-            long passSubSum = phase(pass.PhaseMilliseconds, "exact.orient")
-                + phase(pass.PhaseMilliseconds, "exact.closed")
-                + phase(pass.PhaseMilliseconds, "exact.gate")
-                + phase(pass.PhaseMilliseconds, "exact.resolve")
-                + phase(pass.PhaseMilliseconds, "exact.check")
-                + phase(pass.PhaseMilliseconds, "exact.volume");
-            Assert.True(passSubSum <= passExact + 5,
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(pass.Mesh, true));
+            Assert.Equal(1, pass.ExactResolveRoundsUsed);
+            Assert.Equal(1, pass.ExactResolvePrecomputedSelfPairsUsed);
+            long passExact = require_phase(pass.PhaseMilliseconds, "exact");
+            long passSubSum = require_phase(pass.PhaseMilliseconds, "exact.orient")
+                + require_phase(pass.PhaseMilliseconds, "exact.closed")
+                + require_phase(pass.PhaseMilliseconds, "exact.gate")
+                + require_phase(pass.PhaseMilliseconds, "exact.resolve")
+                + require_phase(pass.PhaseMilliseconds, "exact.check")
+                + require_phase(pass.PhaseMilliseconds, "exact.volume");
+            Assert.True(passSubSum <= passExact,
                 $"exact.* sub-phases ({passSubSum} ms) exceeded exact total ({passExact} ms)");
 
-            // Reject path with a subdivided pair of intersecting boxes run serially with ExactResolveMaxPairs just below
-            // the mesh's actual pair count so exact.gate traverses nearly the whole tree (> 5 ms deterministically).
-            // exact.orient + exact.closed + exact.gate must account for the bulk of "exact", killing the zero-accounting
-            // mutant add_phase("exact.gate", 0) (M3 from #2376) without flaking on fast multi-core runners.
+            // Reject path: dense intersecting boxes run serially with ExactResolveMaxPairs just below the mesh's
+            // actual pair count so exact.gate traverses nearly the whole tree. Structural checks verify the gate
+            // ran and rejected before resolve, every pre-resolve sub-phase is present and non-negative, resolve
+            // sub-phases are absent, exact.gate > 0 (kills add_phase("exact.gate", 0), M3 from #2376; shared-runner
+            // load can only increase elapsed time, never make it 0), and the sub-phase sum is <= the "exact" total
+            // without any flaky wall-clock gap upper bound (#2462).
             DMesh3 dense = MakeDenseIntersectingBoxes(edgeVertices: 20);
             int totalPairs = MeshRepairMetrics.SelfIntersections(dense);
             Assert.True(totalPairs > 10);
@@ -179,26 +184,28 @@ namespace geometry3Sharp.Tests
             Assert.False(rejOk);
             Assert.False(reject.UsedExactResolve);
             Assert.Equal("too many self-intersections", reject.ExactResolveReason);
-            Assert.True(reject.PhaseMilliseconds.ContainsKey("exact"));
-            Assert.True(reject.PhaseMilliseconds.ContainsKey("exact.gate"));
-            Assert.False(reject.PhaseMilliseconds.ContainsKey("exact.resolve"));
+            Assert.Equal(0, reject.ExactResolveRoundsUsed);
+            Assert.Equal(0, reject.ExactResolvePrecomputedSelfPairsUsed);
 
-            long rejExact = reject.PhaseMilliseconds["exact"];
-            long rejGate = reject.PhaseMilliseconds["exact.gate"];
-            long rejSubSum = phase(reject.PhaseMilliseconds, "exact.orient")
-                + phase(reject.PhaseMilliseconds, "exact.closed")
-                + rejGate;
-            Assert.True(rejGate >= 5, $"Expected exact.gate >= 5 ms on serial dense reject mesh, got {rejGate} ms (exact={rejExact} ms)");
-            Assert.True(rejSubSum <= rejExact + 5,
+            long rejExact = require_phase(reject.PhaseMilliseconds, "exact");
+            long rejOrient = require_phase(reject.PhaseMilliseconds, "exact.orient");
+            long rejClosed = require_phase(reject.PhaseMilliseconds, "exact.closed");
+            long rejGate = require_phase(reject.PhaseMilliseconds, "exact.gate");
+            Assert.False(reject.PhaseMilliseconds.ContainsKey("exact.resolve"));
+            Assert.False(reject.PhaseMilliseconds.ContainsKey("exact.check"));
+            Assert.False(reject.PhaseMilliseconds.ContainsKey("exact.volume"));
+
+            Assert.True(rejGate > 0, $"Expected exact.gate > 0 ms on serial dense reject mesh, got {rejGate} ms (exact={rejExact} ms)");
+            long rejSubSum = rejOrient + rejClosed + rejGate;
+            Assert.True(rejSubSum <= rejExact,
                 $"reject exact.* sub-phases ({rejSubSum} ms) exceeded exact total ({rejExact} ms)");
-            long gap = rejExact - rejSubSum;
-            Assert.True(gap <= Math.Max(15L, rejExact / 3),
-                $"Unaccounted gap in exact reject path: exact={rejExact} ms, orient+closed+gate={rejSubSum} ms (gate={rejGate} ms)");
         }
 
-        static long phase(Dictionary<string, long> phases, string key)
+        static long require_phase(Dictionary<string, long> phases, string key)
         {
-            return phases.TryGetValue(key, out long ms) ? ms : 0;
+            Assert.True(phases.TryGetValue(key, out long ms), $"Missing expected phase '{key}'");
+            Assert.True(ms >= 0, $"Phase '{key}' must be non-negative, got {ms} ms");
+            return ms;
         }
 
         static DMesh3 MakeDenseIntersectingBoxes(int edgeVertices)

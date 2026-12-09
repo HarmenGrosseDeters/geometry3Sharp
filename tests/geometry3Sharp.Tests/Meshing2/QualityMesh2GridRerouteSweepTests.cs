@@ -115,7 +115,7 @@ namespace geometry3Sharp.Tests
             var k = new DelaunayKernel2(all.Select(p => p.x).ToArray(), all.Select(p => p.y).ToArray(), Enumerable.Range(0, all.Count).ToArray());
             Assert.True(k.Build(System.Threading.CancellationToken.None));
             k.BeginConstraints();
-            int Id(Vector2d p) => Enumerable.Range(0, all.Count).Single(v => k.X[v] == p.x && k.Y[v] == p.y);
+            int Id(Vector2d p) => Enumerable.Range(0, all.Count).Single(v => k.Pts[v].x == p.x && k.Pts[v].y == p.y);
             var chain = chainPts.Select(Id).ToList();
             var sources = new List<int> { 7 };
             for (int i = 0; i + 1 < chain.Count; ++i) {

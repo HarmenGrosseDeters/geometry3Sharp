@@ -30,12 +30,17 @@ static class RoundingThingi
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length != 2 || (args[1] != "off" && args[1] != "on")) {
-            Console.Error.WriteLine("usage: rounding-thingi <mesh> off|on");
+        if (args.Length < 2 || args.Length > 3 || (args[1] != "off" && args[1] != "on")
+            || (args.Length == 3 && args[2] != "localized-replay")) {
+            Console.Error.WriteLine("usage: rounding-thingi <mesh> off|on [localized-replay]");
             return 1;
         }
         bool on = args[1] == "on";
+        bool localizedReplay = args.Length == 3 && args[2] == "localized-replay";
+        WindingContouring.UseLocalizedReplay = localizedReplay;
+        MeshRobustRepair.UseLocalizedReplay = localizedReplay;
         var row = new Dictionary<string, object> { ["kind"] = "rounding", ["id"] = Path.GetFileNameWithoutExtension(args[0]), ["mode"] = args[1] };
+        if (localizedReplay) row["localized_replay"] = true;
         DMesh3 mesh = Program.Load(args[0]);
         if (mesh == null) { row["verdict"] = "error"; row["message"] = "load failed"; Emit(row); return 0; }
         row["tris_in"] = mesh.TriangleCount;

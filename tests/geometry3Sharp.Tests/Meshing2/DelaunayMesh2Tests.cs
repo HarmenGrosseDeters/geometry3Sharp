@@ -463,7 +463,7 @@ namespace geometry3Sharp.Tests
                 int f = k.H[e];
                 if (k.IsGhost(e / 3) || k.IsGhost(f / 3)) continue;
                 int a = k.V[e], b = k.V[Next(e)], c = k.V[Next(Next(e))], d = k.V[Next(Next(f))];
-                var P = new Func<int, Vector2d>(v => new Vector2d(k.X[v], k.Y[v]));
+                var P = new Func<int, Vector2d>(v => k.Pts[v]);
                 if (ExactPredicates.Orient2d(P(c), P(d), P(a)) >= 0 || ExactPredicates.Orient2d(P(c), P(d), P(b)) <= 0) continue;
                 int t = e / 3, t2 = f / 3;
                 int hbc = k.H[Next(e)], hca = k.H[Next(Next(e))], had = k.H[Next(f)], hdb = k.H[Next(Next(f))];
