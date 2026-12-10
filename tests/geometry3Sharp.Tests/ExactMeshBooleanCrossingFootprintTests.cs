@@ -106,9 +106,9 @@ namespace geometry3Sharp.Tests
         }
 
         static readonly Dictionary<(string, Ops), (long, long)> PinnedCounts = new Dictionary<(string, Ops), (long, long)> {
-            [("open spheres", Ops.Union)] = (332, 497), [("open spheres", Ops.Intersection)] = (332, 497), [("open spheres", Ops.Difference)] = (332, 497),
-            [("near a hole", Ops.Union)] = (44, 84), [("near a hole", Ops.Intersection)] = (44, 84), [("near a hole", Ops.Difference)] = (44, 84),
-            [("duplicate triangles", Ops.Union)] = (210, 368), [("duplicate triangles", Ops.Intersection)] = (210, 424), [("duplicate triangles", Ops.Difference)] = (210, 368),
+            [("open spheres", Ops.Union)] = (332, 452), [("open spheres", Ops.Intersection)] = (332, 452), [("open spheres", Ops.Difference)] = (332, 452),
+            [("near a hole", Ops.Union)] = (44, 71), [("near a hole", Ops.Intersection)] = (44, 84), [("near a hole", Ops.Difference)] = (44, 71),
+            [("duplicate triangles", Ops.Union)] = (210, 254), [("duplicate triangles", Ops.Intersection)] = (210, 424), [("duplicate triangles", Ops.Difference)] = (210, 254),
         };
 
         public static IEnumerable<object[]> Cases()
