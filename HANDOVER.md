@@ -127,6 +127,7 @@ The owner moves the coordinator into a claude.ai project with threads. The proje
 | session_01AaGT5DMZaiTDrZY1Him7aR | Sonnet | review of #2505 at b325a3eb | then full-ci + merge (tests only) |
 | session_01AaGT59umi4LPJ9PiQExkzC | Opus | cross-check of the #2506 route-A design note | verdict to G2 via owner; merge the note if SOUND (docs) |
 | session_01AaGT5BEPfvKPAgqYAc51Lx | Sonnet | audit of all work budgets (implementation-coupled charges) | report to owner; checklist-class proposal (owner-only file) |
+| session_01AaGT5A1BtfX3n4QguqELuB | Sonnet | docs freshness 2026-12-10 (scheduled) | review its docs PR, merge if clean |
 
 ## Open PRs (2026-12-09 ~23:20)
 
