@@ -199,13 +199,16 @@ static class DefectClusters
     internal static void Census(MeshRoundingRepair r, Dictionary<string, object> row)
     {
         DMesh3 m = r.Mesh;
-        List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairs(m);
-        double diag = MeshRepairMetrics.TriangleBounds(m).DiagonalLength;
-        double minArea = r.DegenerateArea * diag * diag;
+        // (the rounding's own lists at its stop: vertices at one position count as shared there, so a touch at a shared position is no pair;
+        // MeshRepairMetrics.SelfIntersectionPairs counts those touches)
+        List<Index2i> pairs = (r.ProbeRemainingPairs ?? new List<Index2i>()).Where(p => m.IsTriangle(p.a) && m.IsTriangle(p.b)).ToList();
         var defect = new HashSet<int>();
         foreach (var p in pairs) { defect.Add(p.a); defect.Add(p.b); }
-        foreach (int t in m.TriangleIndices())
-            if (m.GetTriArea(t) < minArea) defect.Add(t);
+        foreach (int t in r.ProbeRemainingBad ?? new List<int>())
+            if (m.IsTriangle(t)) defect.Add(t);
+        // (a vertex by its position: canonical ids as in the rounding)
+        var canon = new Dictionary<Vector3d, int>();
+        int Canon(int v) { Vector3d q = m.GetVertex(v); if (!canon.TryGetValue(q, out int c)) canon[q] = c = v; return c; }
         int boundaryEdges = m.BoundaryEdgeIndices().Count();
         bool closed = boundaryEdges == 0;
         int T = m.TriangleCount;
@@ -217,7 +220,7 @@ static class DefectClusters
         var byVertex = new Dictionary<int, int>();
         foreach (int t in defect.OrderBy(t => t)) {
             Index3i tri = m.GetTriangle(t);
-            foreach (int v in new[] { tri.a, tri.b, tri.c }) {
+            foreach (int v in new[] { Canon(tri.a), Canon(tri.b), Canon(tri.c) }) {
                 int other;
                 if (byVertex.TryGetValue(v, out other)) Union(t, other); else byVertex[v] = t;
             }
@@ -232,7 +235,7 @@ static class DefectClusters
         var tree = new DMeshAABBTree3(m, true);
         double cos15 = Math.Cos(15 * Math.PI / 180);
         var stats = new List<Dictionary<string, object>>();
-        int qualifying = 0, withPairs = 0;
+        int qualifying = 0, qualifyingStrict = 0, withPairs = 0;
         long defectInGiant = 0;
         foreach (var cl in members) {
             int root = Find(cl[0]);
@@ -276,12 +279,25 @@ static class DefectClusters
                 head.Add((l - bt) / l);
             }
             head.Sort();
+            // (the headroom over the defect triangles alone: the patch's p10 is mostly untouched triangles)
+            var headD = new List<double>();
+            foreach (int t in cl) {
+                double bt = r.ProbeTriangleBound(t);
+                if (double.IsNaN(bt)) continue;
+                double l = r.ProbeMaxLengthOf(m.GetTriangle(t).a);
+                if (double.IsNaN(l)) l = r.MaxLength;
+                headD.Add((l - bt) / l);
+            }
+            headD.Sort();
+            double dP10 = headD.Count > 0 ? headD[(int)(0.1 * (headD.Count - 1))] : double.NaN, dMed = headD.Count > 0 ? headD[headD.Count / 2] : double.NaN;
             double hMin = head.Count > 0 ? head[0] : double.NaN, hP10 = head.Count > 0 ? head[(int)(0.1 * (head.Count - 1))] : double.NaN;
             // opposite sheets: vertex-disjoint intersecting pairs with near-parallel normals
             int disjointParallel = 0;
             if (cp != null)
                 foreach (var p in cp) {
-                    Index3i ta = m.GetTriangle(p.a), tb = m.GetTriangle(p.b);
+                    Index3i ta0 = m.GetTriangle(p.a), tb0 = m.GetTriangle(p.b);
+                    var ta = new Index3i(Canon(ta0.a), Canon(ta0.b), Canon(ta0.c));
+                    var tb = new Index3i(Canon(tb0.a), Canon(tb0.b), Canon(tb0.c));
                     bool shares = ta.a == tb.a || ta.a == tb.b || ta.a == tb.c || ta.b == tb.a || ta.b == tb.b || ta.b == tb.c || ta.c == tb.a || ta.c == tb.b || ta.c == tb.c;
                     if (shares) continue;
                     Vector3d na = m.GetTriNormal(p.a), nb = m.GetTriNormal(p.b);
@@ -291,13 +307,15 @@ static class DefectClusters
             bool giant = patch.Count > GiantPatchTriangles || share > GiantPatchShare;
             if (giant) defectInGiant += cl.Count;
             bool q = closed && np > 0 && patch.Count <= MaxPatchTriangles && share <= MaxPatchShare && hP10 >= MinHeadroom;
+            bool qStrict = q && dP10 >= MinHeadroom;
             if (np > 0) withPairs++;
             if (q) qualifying++;
+            if (qStrict) qualifyingStrict++;
             if (stats.Count < 25 || np > 0 && stats.Count < 60)
                 stats.Add(new Dictionary<string, object> {
                     ["defect_tris"] = cl.Count, ["pairs"] = np, ["patch_tris"] = patch.Count, ["share"] = share,
                     ["headroom_min"] = hMin, ["headroom_p10"] = hP10, ["opposite_share"] = np > 0 ? disjointParallel / (double)np : 0.0,
-                    ["giant"] = giant, ["qualifies"] = q,
+                    ["headroom_defect_p10"] = dP10, ["headroom_defect_median"] = dMed, ["giant"] = giant, ["qualifies"] = q, ["qualifies_defect_headroom"] = qStrict,
                 });
         }
         row["census_closed"] = closed;
@@ -307,6 +325,8 @@ static class DefectClusters
         row["census_clusters"] = members.Count;
         row["census_clusters_with_pairs"] = withPairs;
         row["census_qualifying_clusters"] = qualifying;
+        row["census_qualifying_clusters_defect_headroom"] = qualifyingStrict;
+        row["census_pair_cluster_sizes"] = members.Where(c => pairsOf.ContainsKey(Find(c[0]))).Select(c => c.Count).ToArray();
         row["census_giant_defect_share"] = defect.Count > 0 ? defectInGiant / (double)defect.Count : 0.0;
         row["census_cluster_list"] = stats;
     }

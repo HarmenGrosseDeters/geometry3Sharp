@@ -370,6 +370,9 @@ namespace g3
             Index3i tv = Mesh.GetTriangle(t);
             return triangle_bound(t, Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c));
         }
+        /// <summary> (probe only, not for merge) the intersecting pairs and the degenerate triangles left at the stop (the lists the counts come from) </summary>
+        internal List<Index2i> ProbeRemainingPairs;
+        internal List<int> ProbeRemainingBad;
         /// <summary> (probe only, not for merge) the drift limit of the component of vertex v (maxLength_of), NaN if unknown </summary>
         internal double ProbeMaxLengthOf(int v)
         {
@@ -1249,6 +1252,8 @@ namespace g3
             drop_snapshot();
             RemainingIntersections = pairs.Count;
             RemainingDegenerate = bad.Count;
+            ProbeRemainingPairs = pairs;
+            ProbeRemainingBad = bad;
             List<List<int>> contactsLeft = PointIdF != null && atPosition != null ? false_contacts() : null;
             RemainingFalseContacts = contactsLeft != null ? contactsLeft.Count : 0;
             int at = FirstDefectTriangle(bad, pairs);

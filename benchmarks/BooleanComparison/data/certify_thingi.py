@@ -279,7 +279,7 @@ def summary_census(rs):
     rs = list({r["case"]: r for r in rs}.values())
     print("**Census at the resolve rounding's stop** (qualifying: closed, an intersecting pair, patch <= 16384 triangles and <= 0.35 of the mesh, "
           "p10 headroom >= 0.25 of the limit)\n")
-    print("| case | verdict | round | stopped | intersections / degenerate left | closed | clusters (with pairs) | qualifying | giant share |")
+    print("| case | verdict | round | stopped | intersections / degenerate left | closed | clusters (with pairs) | qualifying (defect headroom) | giant share |")
     print("|---|---|---:|---|---|---|---|---:|---:|")
     for r in sorted(rs, key=lambda r: r["case"]):
         if r.get("verdict") != "measured":
@@ -287,7 +287,7 @@ def summary_census(rs):
             continue
         for i, q in enumerate(r.get("resolve_rounds", [])):
             print(f"| {r['case']} | measured | {i} | {q.get('stopped')} | {q.get('remaining_intersections'):,} / {q.get('remaining_degenerate'):,} | "
-                  f"{q.get('census_closed')} | {q.get('census_clusters'):,} ({q.get('census_clusters_with_pairs'):,}) | {q.get('census_qualifying_clusters')} | "
+                  f"{q.get('census_closed')} | {q.get('census_clusters'):,} ({q.get('census_clusters_with_pairs'):,}) | {q.get('census_qualifying_clusters')} ({q.get('census_qualifying_clusters_defect_headroom')}) | "
                   f"{q.get('census_giant_defect_share', 0):.2f} |")
     print()
 
