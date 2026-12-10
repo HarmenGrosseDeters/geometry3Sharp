@@ -1317,7 +1317,7 @@ namespace gs
         /// above this the attempt stops after that cluster (WorkCap; the overshoot is at most that one cluster's repair, the cost of repairing the
         /// part alone). Measured 2.1 to 10.1 microseconds per unit across open boxes, spheres, thin plates and mixes (PR #2007), so about 1.3 to 6 s
         /// plus that one cluster. The wrap of a cluster does not run to the end above it: it stops at the Steiner points that its result needs to
-        /// be above what is left (about 2 result triangles per point, 10 units each), so the overshoot of a wrap is small and its simplification is
+        /// be above what is left (at least 1.8 result triangles per point, 10 units each: 18 per point), so the overshoot of a wrap is small and its simplification is
         /// not run; a raw wrap above the bound that the simplification would have brought under it is stopped too (WrapWorkCap)
         /// </summary>
         internal const long MaxClusterCountedWork = 600000;
@@ -1332,18 +1332,23 @@ namespace gs
         bool wrapWorkStopped;
         /// <summary> (tests) the wrap of the last attempt stopped on the cluster's counted work budget (see MaxClusterCountedWork) </summary>
         internal bool WrapWorkStopped { get { return wrapWorkStopped; } }
+        /// <summary> (tests) a limit on the wrap's Steiner points as MeshAlphaWrap.MaxSteinerPoints (not a work stop) </summary>
+        internal int MaxWrapSteinerPointsForTests = int.MaxValue;
         /// <summary> ResultReason and WrapReason of a cluster whose wrap stopped because its result would be above the counted work bound </summary>
         internal const string WrapWorkCap = "wrap stopped: its result is above the counted work bound of the per-cluster repair";
         // Result triangles of a wrap are about 2 per Steiner point (the points are its vertices: 1.95 to 2.0 measured on spheres, open spheres and
         // plates at several alphas), counted at 10 each (counted_work). The cap on Steiner points that keeps a wrap within the budget left after
-        // the solidify's nodes; the wrap that needs more is stopped at it (MaxSteinerPoints, status PointLimitReached) instead of run to the end,
-        // simplified and then discarded by the bound. int.MaxValue: no cap
+        // the solidify's nodes, at 18 units per point (a ratio of 1.8 triangles per point, below every measured one) so that a wrap whose raw
+        // result fits the budget is never stopped; the wrap that needs more is stopped at it (MaxSteinerPoints, status PointLimitReached)
+        // instead of run to the end, simplified and then discarded by the bound (a raw result above the budget that the simplification would
+        // bring under it is stopped too). int.MaxValue: no cap
+        const long UnitsPerCappedPoint = 18;
         int wrap_point_cap()
         {
             if (wrapWorkBudget == long.MaxValue)
                 return int.MaxValue;
             long left = wrapWorkBudget - ClusterCountedWork - (Solidify != null ? Solidify.WindingNodes : 0);
-            return (int)Math.Max(0, Math.Min(int.MaxValue, left / 20));
+            return (int)Math.Max(0, Math.Min(int.MaxValue, left / UnitsPerCappedPoint));
         }
 
         // the work this instance counted in its last Apply() (see MaxClusterCountedWork): its solidify's winding octree nodes, per triangle of its
@@ -1827,6 +1832,7 @@ namespace gs
                 AlphaWrap = new MeshAlphaWrap(wrapFrom) { RelativeAlpha = WrapRelativeAlpha, RelativeOffset = WrapRelativeOffset, Alpha = smallAlpha, Offset = smallOffset, CancelF = CancelF,
                     MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, MaxThreads = WrapMaxThreads };
                 int pointCap = wrap_point_cap();
+                AlphaWrap.MaxSteinerPoints = Math.Min(AlphaWrap.MaxSteinerPoints, MaxWrapSteinerPointsForTests);
                 bool capped = pointCap < AlphaWrap.MaxSteinerPoints;
                 if (capped)
                     AlphaWrap.MaxSteinerPoints = pointCap;

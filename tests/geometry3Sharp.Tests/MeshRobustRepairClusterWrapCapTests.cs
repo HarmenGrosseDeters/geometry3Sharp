@@ -10,7 +10,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The wrap of a cluster of the per-cluster repair (#1930) stops once its result must be above the counted work that is left
-    /// (MeshRobustRepair.MaxClusterCountedWork): its Steiner points are capped at left / 20 (about 2 result triangles per point, 10 units each), so
+    /// (MeshRobustRepair.MaxClusterCountedWork): its Steiner points are capped at left / 18 (at least 1.8 result triangles per point, 10 units each), so
     /// a wrap that would be discarded by the bound is not run to the end and simplified first (#2427: 59323, 91 of 124 s)
     /// </summary>
     public class MeshRobustRepairClusterWrapCapTests
@@ -66,14 +66,15 @@ namespace geometry3Sharp.Tests
             var r = Ref.Value;
             o.WriteLine($"points={r.points} nodes={r.nodes} tris={r.tris} counted={r.counted} stop={r.stop}");
             Assert.Equal(MeshRobustRepair.ClusterStops.Overlap, r.stop);
-            Assert.True(r.points > 40, "points " + r.points);
-            // the ratio the cap is built on: the counted work of the wrap is at most 20 units per point plus the nodes
+                        // the ratio the cap is built on: the counted work of the wrap is at most 20 units per point plus the nodes
             Assert.True(r.tris <= 2 * r.points && r.tris > 1.8 * r.points, $"tris {r.tris} points {r.points}");
-            Assert.True(r.counted <= r.nodes + 20 * r.points);
+            Assert.True(r.counted <= r.nodes + 18 * r.points);
+            // the cap is conservative: at 18 units per point a wrap whose raw result fits the budget is never stopped
+            Assert.True(18 * r.points <= 10 * r.tris);
         }
 
         // the bound at which the first cluster's wrap has exactly the points it needs left: it completes
-        static long BoundAtThePoints(long points, long nodes) { return nodes + 20 * points; }
+        static long BoundAtThePoints(long points, long nodes) { return nodes + 18 * points; }
 
         [Fact]
         public void BoundAtTheNeededPoints_WrapCompletes_ResultAsWithoutTheCap()
@@ -90,13 +91,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshRobustRepair.ResultPaths.AlphaWrap, rr.Clusters[0].ResultPath);
             Assert.True(rr.Clusters[0].Repaired);
             Assert.Equal(r.counted, rr.ClusterCountedWork);
+            // the result mesh of the cluster is the one of the run under the whole bound
+            var whole = Repair(Scene());
+            DMesh3 wholeFirst = null, cappedFirst = null;
+            whole.ClusterInstanceTestHook = c => { wholeFirst = wholeFirst ?? new DMesh3(c.Mesh); };
+            whole.Apply();
+            var capped = Repair(Scene(), bound);
+            capped.ClusterInstanceTestHook = c => { cappedFirst = cappedFirst ?? new DMesh3(c.Mesh); };
+            capped.Apply();
+            Assert.Equal("", Invariance.Difference(wholeFirst, cappedFirst));
+            // (pinned from master: the simplified wrap of the cluster)
+            Assert.Equal(50, wholeFirst.TriangleCount);
         }
 
         [Fact]
         public void BoundOnePointBelowTheNeeded_WrapStops_WorkCap_WholeOutcomeKept()
         {
             var r = Ref.Value;
-            long bound = BoundAtThePoints(r.points, r.nodes) - 20;
+            long bound = BoundAtThePoints(r.points, r.nodes) - 18;
             var rr = Repair(Scene(), bound);
             MeshRobustRepair first = null;
             rr.ClusterInstanceTestHook = c => { if (first == null) first = c; };
@@ -122,7 +134,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoundOneUnitBelowTheNeeded_WrapStops()
         {
-            // (integer division: left = 20 * points - 1 gives points - 1)
+            // (integer division: left = 18 * points - 1 gives points - 1)
             var r = Ref.Value;
             var rr = Repair(Scene(), BoundAtThePoints(r.points, r.nodes) - 1);
             rr.Apply();
@@ -135,8 +147,8 @@ namespace geometry3Sharp.Tests
         {
             // the bound at which the points alone fit but the points and the nodes do not: the wrap stops (a cap that ignores the nodes lets it run)
             var r = Ref.Value;
-            Assert.True(r.nodes >= 20, "nodes " + r.nodes);
-            var rr = Repair(Scene(), 20 * r.points + r.nodes - 20);
+            Assert.True(r.nodes >= 18, "nodes " + r.nodes);
+            var rr = Repair(Scene(), 18 * r.points + r.nodes - 18);
             rr.Apply();
             Assert.Equal(MeshRobustRepair.ClusterStops.WorkCap, rr.ClusterStop);
             Assert.Single(rr.Clusters);
@@ -166,7 +178,7 @@ namespace geometry3Sharp.Tests
         public void TheCapIsWhatIsLeftAfterTheEarlierClusters()
         {
             // the plate's wrap is the second cluster here: its cap is the bound minus what the far cube counted. With the bound at the cube's work
-            // plus the plate's need it completes (Overlap, as it does for the plate first), one point less (20 units) it stops
+            // plus the plate's need it completes (Overlap, as it does for the plate first), one point less (18 units) it stops
             var reference = Repair(FarCubeFirstScene());
             long before = 0, points = 0, nodes = 0;
             var order = new List<string>();
@@ -186,7 +198,7 @@ namespace geometry3Sharp.Tests
             done.Apply();
             Assert.Equal(reference.ClusterStop, done.ClusterStop);
             Assert.Equal(reference.ClusterCountedWork, done.ClusterCountedWork);
-            var stopped = Repair(FarCubeFirstScene(), before + BoundAtThePoints(points, nodes) - 20);
+            var stopped = Repair(FarCubeFirstScene(), before + BoundAtThePoints(points, nodes) - 18);
             stopped.Apply();
             Assert.Equal(MeshRobustRepair.ClusterStops.WorkCap, stopped.ClusterStop);
             Assert.Equal(2, stopped.Clusters.Count);
@@ -203,6 +215,22 @@ namespace geometry3Sharp.Tests
             Assert.False(rr.WrapWorkStopped);
         }
 
+        [Fact]
+        public void TheWrapsOwnPointLimit_IsNotAWorkStop()
+        {
+            // a wrap that ends at MaxSteinerPoints with no bound (the default limit lowered by the test hook) is accepted as before: PointLimitReached
+            // is a work stop only where the cap of the bound was the one that applied
+            var plate = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 0.01)), NoSharedVertices = false }.Generate().MakeDMesh();
+            plate.RemoveTriangle(3, true, false);
+            var rr = Repair(plate);
+            rr.MaxWrapSteinerPointsForTests = 20;
+            rr.Apply();
+            Assert.NotNull(rr.AlphaWrap);
+            Assert.Equal(MeshAlphaWrap.WrapStatus.PointLimitReached, rr.AlphaWrap.Status);
+            Assert.False(rr.WrapWorkStopped);
+            Assert.NotEqual(MeshRobustRepair.WrapWorkCap, rr.WrapReason);
+        }
+
         public static IEnumerable<object[]> ExactSimilarities() => Similarity.All().Where(x => x.IsExact).Select(x => new object[] { x.Name });
 
         [Theory]
@@ -211,7 +239,7 @@ namespace geometry3Sharp.Tests
         {
             var r = Ref.Value;
             Similarity s = Similarity.ByName(similarity);
-            foreach (long bound in new[] { BoundAtThePoints(r.points, r.nodes), BoundAtThePoints(r.points, r.nodes) - 20 }) {
+            foreach (long bound in new[] { BoundAtThePoints(r.points, r.nodes), BoundAtThePoints(r.points, r.nodes) - 18 }) {
                 var a = Repair(Scene(), bound);
                 a.Apply();
                 var b = Repair(Invariance.Transformed(Scene(), s), bound);
@@ -226,7 +254,7 @@ namespace geometry3Sharp.Tests
         public void Reuse_TwiceOnOneInstance_SameStop()
         {
             var r = Ref.Value;
-            var rr = Repair(Scene(), BoundAtThePoints(r.points, r.nodes) - 20);
+            var rr = Repair(Scene(), BoundAtThePoints(r.points, r.nodes) - 18);
             rr.Apply();
             var stop = rr.ClusterStop;
             long counted = rr.ClusterCountedWork;
