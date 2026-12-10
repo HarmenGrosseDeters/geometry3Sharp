@@ -120,7 +120,29 @@ class AxisTests(unittest.TestCase):
         s = S.strata(r, {("abc-chained", "ucd_p0000_a+b+c"): BASE})
         self.assertEqual(s["density"], "moderate")
 
+    def test_the_procedural_chains_take_their_operation_stratum_from_the_class_depth(self):
+        for depth, want in ((5, "short-chain"), (25, "deep-chain"), (100, "deep-chain")):
+            r = {"class": f"strata-proc-chain-{depth}", "file": f"chain_d{depth}", "method": "ours", "input": {}}
+            self.assertEqual(S.strata(r)["operation"], want, depth)
+        self.assertEqual(S.strata({"class": "strata-proc-hub", "file": "x", "method": "ours", "input": {}})["operation"], "binary")
+
 class TierAndStatisticsTests(unittest.TestCase):
+    def test_a_sequence_row_is_judged_on_its_final_result(self):
+        ok = {"final_status": "ok", "final_wclosed": True, "final_manifold_closed": True, "final_selfint": 0, "final_degenerate": 0,
+              "final_zero_area": 0, "final_pinch_edges": 0, "final_pinch_vertices": 0, "final_unpaired_edges": 0, "expected_error": 1e-15}
+        self.assertEqual(S.tier(ok, "final"), "clean")
+        self.assertEqual(S.tier(dict(ok, final_selfint=2), "final"), "broken")
+        self.assertEqual(S.tier(dict(ok, final_manifold_closed=False), "final"), "broken")
+        self.assertEqual(S.tier(dict(ok, expected_error=1e-3), "final"), "broken")
+        self.assertEqual(S.tier(dict(ok, final_status="timeout"), "final"), "failed")
+
+    def test_the_report_counts_the_chain_rows_in_their_operation_stratum(self):
+        row = {"class": "strata-proc-chain-25", "file": "chain_d25", "method": "ours", "final_status": "ok", "final_wclosed": True,
+               "final_manifold_closed": True, "final_selfint": 0, "final_degenerate": 0, "final_zero_area": 0, "final_pinch_edges": 0,
+               "final_pinch_vertices": 0, "final_unpaired_edges": 0, "final_ms": 5, "expected_error": 0, "input": {}}
+        out = io.StringIO()
+        S.report([row], out=out)
+        self.assertRegex(out.getvalue(), r"\| operation \| deep-chain \| ours \| 1 \| 1 \| 0 \| 0 \| 1 \|")
     def test_tiers(self):
         self.assertEqual(S.tier(row(), "union"), "clean")
         self.assertEqual(S.tier(row(union_status="rejected"), "union"), "rejected")
