@@ -363,3 +363,33 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 
 ## 2026-12-10 20:55 Berlin - rounding fast-fail gate parked
 - Owner decision: parked. Corpus result on #2427 (comment 7597852961): InitDeg has false positives, the best signal catches 17 of 30, saving 1.5-1.9 % of corpus repair time. Recorded on #2427. #2519 merged earlier (threshold confirmed).
+
+## 2026-12-10 21:15 Berlin - open-issue triage (thread "Triage and reduce open issues")
+37 open issues checked; 36 after this triage. No true duplicates among the "unowned" ones (see below); the children of #2427 are already linked in its body, so closing them would only lose tracking.
+
+**Closed:** #2232 (comment 7598922726). The test was rewritten to count work (#2316), the BFS gate is merged (#2395), and nightly 48599500656 passes it (24.6 s on a loaded runner, `Nightly` tier with its reason; no single operation above 20 s).
+
+**Checked, left open:**
+- #1630: the cubic cliff is gone (55 s to about 2 s at 1920 slices), but `rounding` is still O(n^2) (74 % at n = 1920, 2.7x per doubling). The coordinator's 2026-12-07 note says it stays until rounding is linear (B3 / #2478 track). Suggest retitling to the rounding remainder.
+- #2142: lever 2a merged (#2425, 2-9x on the volume check, verdicts unchanged); lever 2b (parallel `apply_clusters`, 82-85 % of the remaining time is serial `solidify`) was approved as a separate PR and has none. Full Apply is now 1.4-3.0 s on PlateScene(17..32). Close it when 2b is dropped (owner call), else keep.
+- #1806: option A merged, option C not built (owner 2026-12-08); G4 owns the cubic Inward diagnosis (#2521, #2363). Open by design.
+- #2442: #2419 only made the Slot test id-order independent (`CanonicalOrder`); the library defect (`TetFeatureSurface.Recover` fails on an equal-quality diagonal) is still there. Keep.
+- #2291: PR #2292 exposed the top 4 options; the "found, not exposed" table is the backlog. Keep, low priority.
+
+**Proposed owners for Monday's week plan (not applied; the plan file is untouched):**
+| Issue | Proposal | Reason |
+|---|---|---|
+| #2430 (wrap + wrap.simplify 9-29 s in repair) | G5 | wrap.simplify is the Reducer; G5's S3 was dropped, so the lane has room. First step: the measure-only record from the issue (output triangles before/after, alpha, offset) |
+| #2432 | PR #2527 (cloud session) | `WithoutFlatSheets` lever, 622327 63 s to 12 s; the other three models (105693, 59323, 37653) still need the same look |
+| #2431 | G1 (as in the plan) | reuse levers merged; remaining check cost with SafeRounding off |
+| #2442 | G6 (as in the plan) | id-order dependence of `Recover` |
+| #2451 | N1 (as in the plan) | diagnosis exists (comment 2026-12-08); needs the insertion-order proposal |
+| #2464 | G4 (as in the plan) | owner decision 2026-12-09, option C staged |
+| #2454 | G1, low | wrong orientation of a cavity on 215386; the retry fired on 0 of 32 meshes, so correctness only. Cheap: a 384-triangle reproducer exists |
+| #2404 | G3 | Remesher is an upstream class; the issue is a test that depends on the pass count; decide "fix the trajectory or pin the pass count" |
+| #2311 | G8 after the post-lever-4 measurement | measure-only probe; the old 10 % gate was dropped, so state the bound and let the owner decide |
+| #2191 | none this week; GX brainstorm first | needs a design (adaptive refinement at acute edges); prior art: adaptive octree / dual contouring with feature handling |
+| #2266 | owner decision | HP 11 brief: PR 1 (probes) and PR 2 (.NET 11 CI leg) wait for a go; a CI leg is owner-only |
+| #2291 | none | backlog |
+
+**Parked / waiting assessment:** see the thread report. Look at now: #2442 (cheap, a real defect), #2266 (only an owner decision is missing), #2454 (small reproducer). Nothing to do: #2062, #2208, #2244 (documented gaps, owner-decided), the rounding gate and CDT route A (parked by the owner, no new data).
