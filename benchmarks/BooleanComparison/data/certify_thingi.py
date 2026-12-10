@@ -102,10 +102,10 @@ def census_case(name):
     """the case of a name census-<id> (defect-clusters repair:<mesh>: the census of Brief 5 at each resolve rounding's stop, #2427), None for any other name"""
     if not name.startswith("census-"):
         return None
-    k = name[len("census-"):]
-    if not k.isdigit():
-        raise ValueError(f"plan: {name} is not census-<id>")
-    return {"case": name, "args": ["census", k], "ids": [k]}
+    parts = name[len("census-"):].split("-")
+    if len(parts) not in (1, 2) or not all(x.isdigit() for x in parts):
+        raise ValueError(f"plan: {name} is not census-<id>[-<budget factor>]")
+    return {"case": name, "args": ["census"] + parts, "ids": [parts[0]]}
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))     # the repository root
 
@@ -162,7 +162,7 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
             elif args[0] == "clusters":      # (defect-clusters rotated:<mesh> <op> [budget]: one row, no extra arguments)
                 cmd = ["dotnet", tool, "defect-clusters", "rotated:" + args[1]] + args[2:]
             elif args[0] == "census":        # (defect-clusters repair:<mesh>: one row with a census per resolve round)
-                cmd = ["dotnet", tool, "defect-clusters", "repair:" + args[1]]
+                cmd = ["dotnet", tool, "defect-clusters", "repair:" + args[1]] + args[2:]
             else:
                 cmd = ["dotnet", tool] + (["region-compare", "thingi"] if command == "region-compare" else ["certify", "thingi"]) + args + list(extra)
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)

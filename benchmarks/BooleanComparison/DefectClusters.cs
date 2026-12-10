@@ -8,7 +8,7 @@
 //   defect-clusters fans:<slices> union [budget]           the capped cylinder and its 2-ulp x shift (#1630)
 //   defect-clusters rotated:<mesh> union|difference [budget]  the mesh and its rotated, shifted copy (as export; #1047, 42327)
 //   defect-clusters hub:<v>:box|sphere union|intersection|difference [budget]  the strata family hub (StrataFamilies.Hub; phase 2: v 16384 box)
-//   defect-clusters repair:<mesh>                          MeshRobustRepair (SafeRounding on) on one model: the census of the stop state of
+//   defect-clusters repair:<mesh> [k]                      MeshRobustRepair (RoundingMaxPairTests k times the default) (SafeRounding on) on one model: the census of the stop state of
 //                                                          each exact resolve's rounding (probe hook, branch claude/project-thread-89lj1d)
 // The census (Brief 5, #2427): per cluster the patch P_3 (the defect triangles grown by 3 vertex rings plus every triangle whose box meets
 // the defect box inflated by the drift limit), its share of the mesh, the headroom (limit - B(t)) over P_3, and the share of the
@@ -49,7 +49,7 @@ static class DefectClusters
     public static int Run(string[] args)
     {
         if (args.Length >= 1 && args[0].StartsWith("repair:"))
-            return RunRepair(args[0].Substring(7));
+            return RunRepair(args[0].Substring(7), args.Length > 1 ? int.Parse(args[1]) : 1);
         if (args.Length < 2) {
             Console.Error.WriteLine("usage: defect-clusters fans:<slices>|rotated:<mesh>|hub:<v>:box|sphere union|intersection|difference [budget] | repair:<mesh>");
             return 1;
@@ -158,7 +158,7 @@ static class DefectClusters
 
     // MeshRobustRepair on one model, SafeRounding on (the full-corpus run's setting); the census of every exact resolve's rounding at its stop,
     // taken by the probe hook before MeshRobustRepair's cleanups edit the mesh
-    static int RunRepair(string path)
+    static int RunRepair(string path, int budgetFactor)
     {
         DMesh3 mesh = Program.Load(path);
         string id = System.IO.Path.GetFileNameWithoutExtension(path);
@@ -180,13 +180,16 @@ static class DefectClusters
             rounds.Add(rr);
         };
         var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = true };
+        repair.RoundingMaxPairTests *= budgetFactor;
         var tsw = System.Diagnostics.Stopwatch.StartNew();
         bool ok = repair.Apply();
         MeshRobustRepair.ResolveRoundingProbe = null;
         var row = new Dictionary<string, object> {
             ["kind"] = "clusters", ["verdict"] = "measured", ["input"] = "repair:" + id, ["op"] = "repair", ["tris_in"] = mesh.TriangleCount,
             ["apply"] = ok, ["path"] = repair.ResultPath.ToString(), ["exact_reason"] = repair.ExactResolveReason, ["total_ms"] = tsw.ElapsedMilliseconds,
-            ["resolve_rounds"] = rounds,
+            ["resolve_rounds"] = rounds, ["budget_factor"] = budgetFactor, ["max_pair_tests"] = repair.RoundingMaxPairTests,
+            ["ms_exact_resolve"] = repair.PhaseMilliseconds.TryGetValue("exact.resolve", out long er) ? er : -1,
+            ["not_clean"] = MeshRobustRepair.NotCleanReason(repair.Mesh, true),
         };
         Console.WriteLine(JsonSerializer.Serialize(row));
         return 0;
