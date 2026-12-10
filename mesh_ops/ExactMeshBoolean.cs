@@ -364,7 +364,7 @@ namespace g3
         /// </summary>
         public Func<int[], bool> WindingPredicate;
 
-        /// <summary> seed of the random ray directions (the result does not depend on it) </summary>
+        /// <summary> seed of the far points of the rays (FarRng, SplitMix64): the result does not depend on it for closed inputs; for open inputs a value near a tie can, as a function of Seed alone </summary>
         public int Seed = 31337;
 
         /// <summary> the result of Compute(): a new mesh (closed and manifold for closed inputs), or null if Compute() failed or SkipMeshOutput is true </summary>
