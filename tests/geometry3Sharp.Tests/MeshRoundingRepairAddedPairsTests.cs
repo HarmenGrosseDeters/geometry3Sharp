@@ -111,15 +111,15 @@ namespace geometry3Sharp.Tests
         // (at n = 240 a budget of 30,000 stops both runs at evaluation 480, 14 defects left; 36,000 stops the run without the filter
         // at its last evaluation with 2 left, and the run with it finishes clean)
         [Theory]
-        [InlineData(30000)]
-        [InlineData(36000)]
+        [InlineData(20000)]   // (#2478 lever 2: was 30000 and 36000, the filtered run stopping below 33000; it counts about 28k
+        [InlineData(30000)]   // now, the reference about 42k)
         public void ShiftedCylinderUnion_TheEffortLimitStopsNoEarlier(long budget)
         {
             DMesh3[] m = MeshRoundingRepairPartnerListsTests.ShiftedCylinder(240);
             Run reference = Union(m[0], m[1], filter: false, maxPairTests: budget);
             Run filtered = Union(m[0], m[1], filter: true, maxPairTests: budget);
             Assert.True(reference.LimitReached);
-            Assert.Equal(budget < 33000, filtered.LimitReached);
+            Assert.Equal(budget < 25000, filtered.LimitReached);
             if (filtered.LimitReached == false)
                 Assert.True(filtered.Clean);
             // (a stop at the same evaluation: the same edits before it, so the same mesh)

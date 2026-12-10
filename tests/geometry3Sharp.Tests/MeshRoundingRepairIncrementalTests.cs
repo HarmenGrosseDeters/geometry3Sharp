@@ -333,13 +333,14 @@ namespace geometry3Sharp.Tests
         public void PastTheLimit_ReusedInstance_EqualsFreshInstance()
         {
             // a reused instance that reached the limit before starts again: the same result as a fresh one
-            var reused = new MeshRoundingRepair(Input("utm Cluster 0 4 0")) { SharedPositionsTouch = true, MaxPairTests = 5000 };
+            // (#2478 lever 2: MaxPairTests was 5000; the first input counts 4902 now, 5328 before)
+            var reused = new MeshRoundingRepair(Input("utm Cluster 0 4 0")) { SharedPositionsTouch = true, MaxPairTests = 4000 };
             reused.Apply();
             Assert.True(reused.EvaluationLimitReached);
             DMesh3 m = Input("utm Cluster 0 9 1"), copy = new DMesh3(m);
             reused.Mesh = m;
             reused.Apply();
-            var fresh = new MeshRoundingRepair(copy) { SharedPositionsTouch = true, MaxPairTests = 5000 };
+            var fresh = new MeshRoundingRepair(copy) { SharedPositionsTouch = true, MaxPairTests = 4000 };
             fresh.Apply();
             Assert.True(fresh.EvaluationLimitReached);
             // (no edit was rejected by the bound before the limit here: infinity for both, see AtTheLimit_Stops_SameMeshAsProposingOn)
