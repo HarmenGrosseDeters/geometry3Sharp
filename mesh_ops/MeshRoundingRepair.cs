@@ -7639,6 +7639,7 @@ namespace g3
         // volume_below for triangleCount triangles given as arrays (xyz: the positions, each once, in the order of their first corner;
         // corners: three indices into them per triangle, the first triangle's first corner the reference point), built only where the
         // floating-point filter does not decide
+        internal static long DbgExact, DbgExactTicks;
         static bool volume_below(int triangleCount, Func<(double[] xyz, int[] corners)> arrays, double volume, double tripleNorms, double t)
         {
             if (!(t >= ExactPredicates.MinNormal) || double.IsInfinity(t) || double.IsNaN(volume))
@@ -7646,8 +7647,11 @@ namespace g3
             double margin = (triangleCount + 16) * 1.1102230246251565e-16 * tripleNorms;
             if (2 * (Math.Abs(volume) - 8 * margin) >= t)
                 return false;
+            long dt0 = System.Diagnostics.Stopwatch.GetTimestamp(); ++DbgExact;
             var (xyz, corners) = arrays();
-            return ExactPredicates.TryCompareAbsVolume6(xyz, corners, t, out int sign) && sign < 0;
+            bool dbgR = ExactPredicates.TryCompareAbsVolume6(xyz, corners, t, out int sign) && sign < 0;
+            DbgExactTicks += System.Diagnostics.Stopwatch.GetTimestamp() - dt0;
+            return dbgR;
         }
 
         /// <summary>
