@@ -364,3 +364,15 @@ golden rows, the rules.
 - **Compare against master, not only against the switch-off path:** a test of "switch on == switch off" cannot see a change that both paths share. In #2475 and #2481 such a shared change of behaviour sat behind an "identical" claim. Require values pinned from master (hashes, counts), recorded on master before the change, or a comparison against a master build in the review.
 - **The switch-off path must be master's code path:** check that the switch gates only the new branches, and that code moved or refactored for the change runs on both paths; otherwise the off path is not master.
 - **Name what is not identical:** counters, diagnostics and reported fields that change while the output stays the same are listed in the PR body and pinned at their new values, so that a later change is a deliberate one.
+
+## 16. Budget charge coupled to the implementation (budget audit 2026-12-09, #2478, #2509, owner 2026-12-10)
+
+**Trigger:** a counter compared with a cap or budget (`++x > max`, `work +=`, `ExactPairTests`, `workCount`, `*Budget`, `*Limit`) outside the tests, or a change to the loop, filter, container, spatial index or candidate order that feeds such a counter, or to a budget default.
+<!-- trigger: ladd=[Bb]udget|\b\w+Limit\b|\bExactPairTests\b|\bworkCount\b|\w*[Ww]ork\w*\s*(\+\+|\+=)|\+\+\s*\w*[Ww]ork|\+\+\s*\w+\s*>\s*\w*(Max|Limit) -->
+
+- **Name the unit of charge and its class.** A: defined by the input or mesh (triangles, box-overlap pairs, a vertex star). B: a defined operation count of a fixed algorithm step. C: coupled to the implementation (container or index scans, slots including free-list slots, grid or tree cells, tie-ordered queue pops, tests that survive a filter). A class C charge needs a justification in the PR or a mesh-defined replacement (the audit found 7 in the library; prior art: Z3's `rlimit` charges solver-defined units).
+- **A pure speed change keeps the total.** A new filter, index, reorder or renumbering leaves the total charge on a fixed input unchanged; otherwise the PR re-pins the total and says that the stop point moved (and on which inputs the result changes).
+- **Pin the total.** An equality test (`==`, not `<=` or only the flag) pins the total charge on a procedural input, plus a renumbering and `Similarity.All()` invariance test of it.
+- **Order- and thread-independent.** The charge does not depend on vertex-id order, thread count or timing; an early exit tests candidates in a canonical order.
+- **Exhaustion is reported.** Hitting the budget sets a status or field; never a silent truncation, never the "none found" answer, never `Success` (see class 1).
+- **A changed default names its inputs.** A PR that changes a budget default names the inputs whose result changes.
