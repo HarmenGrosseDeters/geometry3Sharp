@@ -51,5 +51,40 @@ class Summary(unittest.TestCase):
         self.assertIn("missing", ab.report(rows))
 
 
+    def test_a_side_with_fewer_runs_is_incomplete_and_fails(self):
+        rows = ab.summarize(runs([100, 100, 100]), runs([100, 100]))
+        self.assertTrue(rows[0]["incomplete"])
+        self.assertEqual(ab.exit_code(rows), 1)
+        self.assertIn("INCOMPLETE", ab.report(rows))
+
+
+class Switch(unittest.TestCase):
+    def test_in_process_rows_become_runs_per_side(self):
+        def sd(side, ms, h):
+            return json.dumps({"case": "c", "op": "union", "ms": ms, "hash": h, "ok": True, "side": side})
+        out = sd("A", [100, 101, 99], "h") + "\n" + sd("B", [90, 91, 89], "h") + "\n"
+        ra, rb = ab.switch_runs(out)
+        self.assertEqual((len(ra), len(rb)), (3, 3))
+        rows = ab.summarize(ra, rb)
+        self.assertEqual(rows[0]["n_a"], 3)
+        self.assertEqual(ab.exit_code(rows), 0)
+
+    def test_plain_parse_ignores_sided_rows(self):
+        self.assertEqual(ab.parse_rows(json.dumps({"case": "c", "op": "u", "ms": [1], "side": "A"})), {})
+
+
+class Bounds(unittest.TestCase):
+    def test_ids_are_ascii_digits_only(self):
+        self.assertTrue(ab.valid_id("55928"))
+        for bad in ["\u00b2", "12a", "", "../1", "1 2", "\u0663"]:
+            self.assertFalse(ab.valid_id(bad), bad)
+
+    def test_pairs_and_timeout_bounds(self):
+        ab.check_bounds(5, 1800)
+        for pairs, timeout in [(0, 10), (-1, 10), (3, 0), (50, 1800)]:
+            with self.assertRaises(SystemExit):
+                ab.check_bounds(pairs, timeout)
+
+
 if __name__ == "__main__":
     unittest.main()

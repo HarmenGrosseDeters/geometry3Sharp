@@ -422,5 +422,5 @@ Add a case: an entry in `cases.json` (`area` boolean or alphawrap, `kind` proced
 rule, case-list parsing, runner on stub commands) run in the PR tier without network or dotnet.
 
 Lever A/B (manual): `.github/workflows/benchmark-ab.yml` (`workflow_dispatch` only, no data pushed) builds `BooleanComparison` at two refs and runs
-`profile` on listed Thingi ids alternately (AB, BA, AB, ...) in one job on one runner, so runner speed cancels. It prints medians, the B/A ratio and
+`profile` on listed Thingi ids alternately (AB, BA, AB, ...) in one job on one runner, so runner speed cancels; with `switch` (`profile --ab <name>`) both sides run interleaved in one process. It prints medians, the B/A ratio and
 the result hashes; a case counts as a regression only if the ratio is above 1.02 and the ranges do not overlap, and a hash difference fails the run.
