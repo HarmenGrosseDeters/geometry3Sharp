@@ -123,8 +123,8 @@ namespace geometry3Sharp.Tests
             // that is consistent only with one copy flipped, refused by default; the stack filters are tested as before)
             var s = new ExactMeshBoolean(a, b, op) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, RecordOpenWinding = true,
                 CoplanarBoxFilter = filters, MemoTracedSides = filters, DisableFilters = exactOnly, RecordStacks = true,
-                // (#2409 B1: the footprint filter also removes sides, in both runs; this test measures the stack filter and the memo alone)
-                CrossingFootprint = false };
+                // (#2409 B1: the footprint filter also removes sides; the exact-only runs measure the memo's ratio of l2_exact_sides alone)
+                CrossingFootprint = !exactOnly };
             Assert.True(s.Compute(), s.Error);
             return s;
         }

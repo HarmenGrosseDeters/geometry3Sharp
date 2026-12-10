@@ -471,6 +471,116 @@ namespace geometry3Sharp.Tests
             Assert.True(cases > 3, $"{cases} cases");
         }
 
+        // (from the exact review of #2525)
+        [Fact]
+        public void Footprint_FinOnATetrahedronFace_CornersExactlyInPlaneWithNonzeroRoundedDistance_HaveNoFootprint()
+        {
+            var r = new Random(2525);
+            int onPlane = 0, nonzeroG = 0, footprints = 0, missed = 0;
+            System.Reflection.MethodInfo pd = typeof(ExactMeshBoolean.CrossingGrid).GetMethod("plane_dist", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            for (int it = 0; it < 40; ++it) {
+                Func<Vector3d> rnd = () => new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble());
+                Vector3d A = rnd(), B = rnd(), C = rnd();
+                Vector3d n = (B - A).Cross(C - A);
+                Vector3d E = (A + B + C) / 3 - n.Normalized * 0.5;      // tetra apex below
+                Vector3d D = (A + B) / 2 + n.Normalized * 0.4 + (C - (A + B) / 2) * 0.3;  // fin apex above, over the face
+                var a = new DMesh3();
+                int ia = a.AppendVertex(A), ib = a.AppendVertex(B), ic = a.AppendVertex(C), ie = a.AppendVertex(E);
+                // (outward: E is below the face (n side up), so the face A B C has normal n outward)
+                a.AppendTriangle(ia, ib, ic); a.AppendTriangle(ia, ie, ib); a.AppendTriangle(ib, ie, ic); a.AppendTriangle(ic, ie, ia);
+                var b = new DMesh3();
+                b.AppendTriangle(b.AppendVertex(A), b.AppendVertex(B), b.AppendVertex(D));
+                var op = new ExactMeshBoolean(a, b, Ops.Union) { AllowOpenMeshes = true };
+                if (!op.Compute()) continue;
+                var arr = (ExactMeshArrangement)ExactBooleanBoundValueTests.Field(typeof(ExactMeshBoolean), "arr").GetValue(op);
+                for (int ti = 0; ti < arr.Triangles.Count; ++ti) {
+                    var t = arr.Triangles[ti];
+                    if (t.Degenerate || t.Partners.Count == 0) continue;
+                    for (int m = 0; m < 2; ++m) {
+                        var grid = new ExactMeshBoolean.CrossingGrid(op, t, m);
+                        int[] tri = F<int[]>(grid, "tri");
+                        double[] fp = F<double[]>(grid, "fp");
+                        for (int k = 0; k < tri.Length; ++k) {
+                            var U = arr.Triangles[tri[k]];
+                            var pl = t.P;
+                            bool on = false;
+                            foreach (int c in new[] { U.Corners[0], U.Corners[1], U.Corners[2] }) {
+                                var x = arr.Exact(c);
+                                if ((pl.A * x.X + pl.B * x.Y + pl.C * x.Z - pl.D * x.W).IsZero) {
+                                    on = true;
+                                    var args = new object[] { t.PlaneApprox, arr.Approx(c), arr.ApproxError(c), 0.0 };
+                                    double g = (double)pd.Invoke(null, args);
+                                    if (g != 0) ++nonzeroG;
+                                }
+                            }
+                            if (on) {
+                                ++onPlane;
+                                if (!double.IsNaN(fp[6 * k])) {
+                                    ++footprints;
+                                    int gi = F<int>(grid, "i"), gj = F<int>(grid, "j");
+                                    double c1x = fp[6 * k], c1y = fp[6 * k + 1], c2x = fp[6 * k + 2], c2y = fp[6 * k + 3], rx = fp[6 * k + 4], ry = fp[6 * k + 5];
+                                    foreach (int c in new[] { U.Corners[0], U.Corners[1], U.Corners[2] }) {
+                                        var x = arr.Exact(c);
+                                        if (!(pl.A * x.X + pl.B * x.Y + pl.C * x.Z - pl.D * x.W).IsZero) continue;
+                                        Vector3d q = arr.Approx(c);
+                                        double dx = c2x - c1x, dy = c2y - c1y, len2 = dx * dx + dy * dy;
+                                        double lam = len2 > 0 ? Math.Max(0, Math.Min(1, ((q[gi] - c1x) * dx + (q[gj] - c1y) * dy) / len2)) : 0;
+                                        if (!(Math.Abs(q[gi] - (c1x + lam * dx)) <= rx && Math.Abs(q[gj] - (c1y + lam * dy)) <= ry)) ++missed;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Assert.True(onPlane > 0 && nonzeroG > 0, $"onPlane {onPlane}, nonzero g {nonzeroG}");
+            Assert.True(footprints == 0, $"{missed} in-plane corners outside; {footprints} footprints of {onPlane} candidates with a corner in the plane ({nonzeroG} nonzero g)");
+        }
+    
+        // a centroid 1e-7 off U's plane with an error bound of 1e-6, 1e-4 beyond the footprint's end on the line of U and t: the
+        // guard must keep U (the centroid may lie in U's plane); the box of the step misses the footprint
+        [Fact]
+        public void Footprint_Guard_UsesTheCentroidErrors()
+        {
+            var f = Generic.Value;
+            var arr = f.Arr;
+            int cases = 0;
+            for (int ti = 0; ti < arr.Triangles.Count; ++ti) {
+                var t = arr.Triangles[ti];
+                if (t.Degenerate || t.Partners.Count == 0) continue;
+                double[] pt = t.PlaneApprox;
+                for (int m = 0; m < 2; ++m) {
+                    var grid = new ExactMeshBoolean.CrossingGrid(f.Op, t, m);
+                    int[] tri = F<int[]>(grid, "tri");
+                    double[] box = F<double[]>(grid, "box"), fp = F<double[]>(grid, "fp");
+                    int gi = F<int>(grid, "i"), gj = F<int>(grid, "j");
+                    for (int k = 0; k < tri.Length; ++k) {
+                        if (double.IsNaN(fp[6 * k])) continue;
+                        double c1x = fp[6 * k], c1y = fp[6 * k + 1], c2x = fp[6 * k + 2], c2y = fp[6 * k + 3];
+                        double len = Math.Sqrt((c2x - c1x) * (c2x - c1x) + (c2y - c1y) * (c2y - c1y));
+                        if (!(len > 0)) continue;
+                        double A = 0.01 * len, C = 1e-4 * len, E = 1e-3 * len;
+                        double ux = (c2x - c1x) / len, uy = (c2y - c1y) / len;
+                        foreach (int end in new[] { 0, 1 }) {
+                            double ex = end == 0 ? c1x : c2x, ey = end == 0 ? c1y : c2y, sg = end == 0 ? -1 : 1;
+                            double x = ex + sg * ux * A - uy * C, y = ey + sg * uy * A + ux * C;
+                            if (x - E < box[4 * k] || x + E > box[4 * k + 2] || y - E < box[4 * k + 1] || y + E > box[4 * k + 3]) continue;
+                            var v = new Vector3d();
+                            v[gi] = x; v[gj] = y;
+                            v[t.Axis] = (pt[3] - pt[gi] * x - pt[gj] * y) / pt[t.Axis];
+                            Assert.True(grid.footprint_misses(k, x - E, y - E, x + E, y + E));
+                            var vis = new ListVisitor { Seen = new List<int>() };
+                            grid.ArmFootprint(E, E);
+                            grid.Query(v, v, E, ref vis);
+                            Assert.Contains(tri[k], vis.Seen);
+                            ++cases;
+                        }
+                    }
+                }
+            }
+            Assert.True(cases > 5, $"{cases} cases");
+        }
+
         static Vector3d Approx(ExactMeshArrangement arr, int id, ExactPoint3 x)
         {
             return arr.Approx(id);

@@ -54,7 +54,7 @@ static class Profile
             else if (args[i] == "--safe-rounding") safe = true;
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
-            else if (args[i] == "--footprint") footprint = args[++i] != "off";
+            else if (args[i] == "--footprint") { string v = args[++i]; if (v != "on" && v != "off") throw new ArgumentException("--footprint on|off"); footprint = v == "on"; }
             else if (args[i] == "--footprint-counts") footprintCounts = true;
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);

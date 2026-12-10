@@ -5427,7 +5427,8 @@ namespace g3
             {
                 double a = pa[0] * c.x, b = pa[1] * c.y, cc = pa[2] * c.z, d = pa[3];
                 double mag = Math.Abs(a) + Math.Abs(b) + Math.Abs(cc) + Math.Abs(d);
-                eps = 1e-14 * mag + (Math.Abs(pa[0]) + Math.Abs(pa[1]) + Math.Abs(pa[2])) * e * (1 + 1e-12);
+                // (as plane_side_abs: below this magnitude 1e-14 mag does not bound the roundings; no footprint)
+                eps = (mag < 1e-290) ? double.PositiveInfinity : 1e-14 * mag + (Math.Abs(pa[0]) + Math.Abs(pa[1]) + Math.Abs(pa[2])) * e * (1 + 1e-12);
                 return a + b + cc - d;
             }
 
