@@ -182,9 +182,10 @@ def tier(row, op):
     reason = row.get(f"{op}_clean_reason")
     if op == "final" and reason is None:
         # (a sequence is evaluated without NotCleanReason: its last result is clean when it is closed, manifold, free of self-intersections,
-        # degenerate and pinched parts, and has the analytic volume)
+        # degenerate and zero-area triangles and unpaired edges, and has the analytic volume; a pinch (touching itself at an edge or a vertex)
+        # is correct and stays clean, as in the binary rows, owner 2026-11-17)
         bad = (not row.get("final_wclosed") or not row.get("final_manifold_closed") or row.get("final_selfint") or row.get("final_degenerate")
-               or row.get("final_zero_area") or row.get("final_pinch_edges") or row.get("final_pinch_vertices") or row.get("final_unpaired_edges"))
+               or row.get("final_zero_area") or row.get("final_unpaired_edges"))
         return "broken" if bad or (row.get("expected_error") or 0) > TOL else "clean"
     consistent = all((row.get(k) or 0) <= TOL for k in ("ie_error", "diff_error"))
     if reason == "":
