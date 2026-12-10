@@ -450,10 +450,18 @@ namespace geometry3Sharp.Tests
 
             double cellSize = 0.5;
             double reduceTol = 0.6;
-            DMesh3 rFull = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
-            int modeFull = WindingContouring.LastPostProcessContourSICheck;
-            DMesh3 rFast = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
-            int modeFast = WindingContouring.LastPostProcessContourSICheck;
+            DMesh3 rFull, rFast;
+            int modeFull, modeFast;
+            bool prevReplay = WindingContouring.UseLocalizedReplay;
+            WindingContouring.UseLocalizedReplay = false;
+            try {
+                rFull = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
+                modeFull = WindingContouring.LastPostProcessContourSICheck;
+                rFast = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
+                modeFast = WindingContouring.LastPostProcessContourSICheck;
+            } finally {
+                WindingContouring.UseLocalizedReplay = prevReplay;
+            }
 
             Assert.Equal(3, modeFull);  // confirms Pass 1 actually created an SI and ran the contour SI check
             Assert.Equal(1, modeFast);  // confirms known-free path skipped the global contour SI count
@@ -475,10 +483,18 @@ namespace geometry3Sharp.Tests
 
             double cellSize = 0.5;
             double reduceTol = 0.6;
-            DMesh3 rFull = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
-            int modeFull = WindingContouring.LastPostProcessContourSICheck;
-            DMesh3 rFast = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
-            int modeFast = WindingContouring.LastPostProcessContourSICheck;
+            DMesh3 rFull, rFast;
+            int modeFull, modeFast;
+            bool prevReplay = WindingContouring.UseLocalizedReplay;
+            WindingContouring.UseLocalizedReplay = false;
+            try {
+                rFull = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
+                modeFull = WindingContouring.LastPostProcessContourSICheck;
+                rFast = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
+                modeFast = WindingContouring.LastPostProcessContourSICheck;
+            } finally {
+                WindingContouring.UseLocalizedReplay = prevReplay;
+            }
 
             Assert.Equal(3, modeFull);
             Assert.Equal(2, modeFast);  // confirms cleanup recorded modified triangles and PostProcess checked only that subset
@@ -506,10 +522,18 @@ namespace geometry3Sharp.Tests
 
             double cellSize = 0.5;
             double reduceTol = 0.6;
-            DMesh3 rFull = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
-            int modeFull = WindingContouring.LastPostProcessContourSICheck;
-            DMesh3 rFast = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
-            int modeFast = WindingContouring.LastPostProcessContourSICheck;
+            DMesh3 rFull, rFast;
+            int modeFull, modeFast;
+            bool prevReplay = WindingContouring.UseLocalizedReplay;
+            WindingContouring.UseLocalizedReplay = false;
+            try {
+                rFull = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
+                modeFull = WindingContouring.LastPostProcessContourSICheck;
+                rFast = WindingContouring.PostProcess(new DMesh3(baseMesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
+                modeFast = WindingContouring.LastPostProcessContourSICheck;
+            } finally {
+                WindingContouring.UseLocalizedReplay = prevReplay;
+            }
 
             Assert.Equal(3, modeFull);
             Assert.Equal(2, modeFast);
@@ -788,10 +812,18 @@ namespace geometry3Sharp.Tests
 
             double cellSize = 0.5;
             double reduceTol = 0.6;
-            DMesh3 rFull = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
-            int modeFull = WindingContouring.LastPostProcessContourSICheck;
-            DMesh3 rFast = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
-            int modeFast = WindingContouring.LastPostProcessContourSICheck;
+            DMesh3 rFull, rFast;
+            int modeFull, modeFast;
+            bool prevReplay = WindingContouring.UseLocalizedReplay;
+            WindingContouring.UseLocalizedReplay = false;
+            try {
+                rFull = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
+                modeFull = WindingContouring.LastPostProcessContourSICheck;
+                rFast = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
+                modeFast = WindingContouring.LastPostProcessContourSICheck;
+            } finally {
+                WindingContouring.UseLocalizedReplay = prevReplay;
+            }
 
             Assert.Equal(3, modeFull);
             Assert.Equal(2, modeFast);
@@ -1009,10 +1041,18 @@ namespace geometry3Sharp.Tests
             Assert.True(MeshRepairMetrics.SelfIntersections(probe.Mesh) > 0, "flipped edge must pierce the target tetrahedron");
 
             double cellSize = 0.25, reduceTol = 0.2;
-            DMesh3 rFull = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
-            int modeFull = WindingContouring.LastPostProcessContourSICheck;
-            DMesh3 rFast = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
-            int modeFast = WindingContouring.LastPostProcessContourSICheck;
+            DMesh3 rFull, rFast;
+            int modeFull, modeFast;
+            bool prevReplay = WindingContouring.UseLocalizedReplay;
+            WindingContouring.UseLocalizedReplay = false;
+            try {
+                rFull = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
+                modeFull = WindingContouring.LastPostProcessContourSICheck;
+                rFast = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
+                modeFast = WindingContouring.LastPostProcessContourSICheck;
+            } finally {
+                WindingContouring.UseLocalizedReplay = prevReplay;
+            }
 
             Assert.Equal(3, modeFull);
             Assert.Equal(2, modeFast);
@@ -1080,10 +1120,19 @@ namespace geometry3Sharp.Tests
             Assert.True(afterPass1 > beforeSI && afterPass1 < 2 * beforeSI,
                 $"need beforeSI ({beforeSI}) < afterPass1 ({afterPass1}) < 2*beforeSI ({2 * beforeSI}) to kill dedup mutants M11/M12");
 
-            DMesh3 rFull = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
-            DMesh3 rFast = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
+            DMesh3 rFull, rFast;
+            int modeFast;
+            bool prevReplay = WindingContouring.UseLocalizedReplay;
+            WindingContouring.UseLocalizedReplay = false;
+            try {
+                rFull = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: false);
+                rFast = WindingContouring.PostProcess(new DMesh3(mesh), true, reduceTol, cellSize, () => false, _ => { }, contourSelfIntersectionFree: true);
+                modeFast = WindingContouring.LastPostProcessContourSICheck;
+            } finally {
+                WindingContouring.UseLocalizedReplay = prevReplay;
+            }
 
-            Assert.Equal(2, WindingContouring.LastPostProcessContourSICheck);
+            Assert.Equal(2, modeFast);
             Assert.Equal(beforeSI, MeshRepairMetrics.SelfIntersections(rFast));
             Assert.Equal(MeshHash(rFull), MeshHash(rFast));
             Assert.Equal("", Invariance.Difference(rFull, rFast));
@@ -1198,13 +1247,19 @@ namespace geometry3Sharp.Tests
             DMesh3 baseMesh = new Sphere3Generator_NormalizedCube() { Radius = 1.0, EdgeVertices = 6 }.Generate().MakeDMesh();
             AppendBowtieTetraPair(baseMesh, new Vector3d(5, 0, 0), 0.3);
 
-            foreach (Similarity sim in Similarity.All()) {
-                DMesh3 xformed = Invariance.Transformed(baseMesh, sim);
-                double cs = 0.25 * sim.Scale;
-                DMesh3 rFull = WindingContouring.PostProcess(new DMesh3(xformed), true, 0.2, cs, () => false, _ => { }, contourSelfIntersectionFree: false);
-                DMesh3 rFast = WindingContouring.PostProcess(new DMesh3(xformed), true, 0.2, cs, () => false, _ => { }, contourSelfIntersectionFree: true);
-                Assert.Equal(2, WindingContouring.LastPostProcessContourSICheck);
-                Assert.Equal(MeshHash(rFull), MeshHash(rFast));
+            bool prevReplay = WindingContouring.UseLocalizedReplay;
+            WindingContouring.UseLocalizedReplay = false;
+            try {
+                foreach (Similarity sim in Similarity.All()) {
+                    DMesh3 xformed = Invariance.Transformed(baseMesh, sim);
+                    double cs = 0.25 * sim.Scale;
+                    DMesh3 rFull = WindingContouring.PostProcess(new DMesh3(xformed), true, 0.2, cs, () => false, _ => { }, contourSelfIntersectionFree: false);
+                    DMesh3 rFast = WindingContouring.PostProcess(new DMesh3(xformed), true, 0.2, cs, () => false, _ => { }, contourSelfIntersectionFree: true);
+                    Assert.Equal(2, WindingContouring.LastPostProcessContourSICheck);
+                    Assert.Equal(MeshHash(rFull), MeshHash(rFast));
+                }
+            } finally {
+                WindingContouring.UseLocalizedReplay = prevReplay;
             }
         }
     }
