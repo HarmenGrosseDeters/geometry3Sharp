@@ -58,6 +58,8 @@ namespace g3
         {
             LastComputeUsedParallelPhasesOnThisThread = false;
             LastComputeUsedDivideAndConquerOnThisThread = false;
+            LastDivideAndConquerSeamFallbackCountOnThisThread = 0;
+            LastDivideAndConquerDegenerateFallbackCountOnThisThread = 0;
             if (points == null) throw new ArgumentNullException(nameof(points));
             int n = points.Count;
             int minPts = Math.Max(2, ParallelMinPoints);

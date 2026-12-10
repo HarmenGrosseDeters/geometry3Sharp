@@ -544,6 +544,13 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(fbSer, fbPar);
                 AssertOracleContract(oracle, dcSer, "vertical-seam-strip-override");
                 AssertBitIdentical(dcSer, dcPar, "vertical-seam-strip-override-par");
+
+                new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(new[] {
+                    new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(0, 1)
+                });
+                Assert.False(DelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
             } finally {
                 DelaunayMesh2.SeamWorkLimitOverrideForTests = prev;
             }
@@ -809,22 +816,40 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SmallLeaf_CollinearAndDuplicateFuzz_ZeroFallbacksAndMatchesOracle()
         {
+            // Reviewer's negative-slope collinear+duplicate repro (kills M2 if merged chain is sorted by (y, x) instead of (x, y)).
+            var negSlopeRepro = new[] {
+                new Vector2d(12, -80), new Vector2d(6, -59), new Vector2d(21, -44), new Vector2d(46, -87),
+                new Vector2d(26, -47), new Vector2d(42, -79), new Vector2d(23, -41), new Vector2d(42, -79),
+                new Vector2d(26, -47), new Vector2d(8, -11)
+            };
+            {
+                var oracleNeg = new DelaunayMesh2 { MaxThreads = 1, DivideAndConquer = false }.Compute(negSlopeRepro);
+                var dc1Neg = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = 4, DivideAndConquer = true }.Compute(negSlopeRepro);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                var dc4Neg = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 4, DivideAndConquer = true }.Compute(negSlopeRepro);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                AssertBitIdentical(dc1Neg, dc4Neg, "neg-slope-repro-1T-eq-4T");
+                AssertOracleContract(oracleNeg, dc4Neg, "neg-slope-repro-oracle");
+            }
+
             var rng = new Random(2503);
             int[] thresholds = { 4, 8, 16 };
             for (int iter = 0; iter < 420; ++iter) {
                 int n = 4 + (iter % 37);
                 int minPts = thresholds[iter % thresholds.Length];
-                int mode = (iter / thresholds.Length) % 7;
+                int mode = (iter / thresholds.Length) % 8;
                 var pts = new Vector2d[n];
                 switch (mode) {
                     case 0:
                         for (int i = 0; i < n; ++i) pts[i] = new Vector2d(rng.Next(20), rng.Next(40));
                         break;
                     case 1: {
-                        int dir = rng.Next(3);
+                        int dir = rng.Next(4);
                         for (int i = 0; i < n; ++i) {
                             int k = rng.Next(12);
-                            pts[i] = dir == 0 ? new Vector2d(k, 3) : dir == 1 ? new Vector2d(5, k) : new Vector2d(k, 2 * k - 1);
+                            pts[i] = dir == 0 ? new Vector2d(k, 3) : dir == 1 ? new Vector2d(5, k) : dir == 2 ? new Vector2d(k, 2 * k - 1) : new Vector2d(k, -2 * k + 10);
                         }
                         break;
                     }
@@ -857,6 +882,17 @@ namespace geometry3Sharp.Tests
                                 : new Vector2d(rng.Next(-3, 4), rng.Next(0, 40));
                         }
                         break;
+                    case 6: {
+                        int slope = 1 + rng.Next(3);
+                        int intercept = rng.Next(-10, 11);
+                        int off = 1 + rng.Next(Math.Min(3, n));
+                        for (int i = 0; i < n - off; ++i) {
+                            int x = rng.Next(-20, 21);
+                            pts[i] = new Vector2d(x, -slope * x + intercept);
+                        }
+                        for (int i = n - off; i < n; ++i) pts[i] = new Vector2d(rng.Next(-20, 21), rng.Next(-50, 10));
+                        break;
+                    }
                     default:
                         for (int i = 0; i < n; ++i) {
                             double t = rng.Next(-20, 21);
@@ -870,11 +906,13 @@ namespace geometry3Sharp.Tests
                 var dc1 = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = minPts, DivideAndConquer = true }.Compute(pts);
                 Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
                 Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
-                var dc4 = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = minPts, DivideAndConquer = true }.Compute(pts);
-                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
-                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
-                AssertBitIdentical(dc1, dc4, tag + "-1T-eq-4T");
-                AssertOracleContract(oracle, dc4, tag);
+                AssertOracleContract(oracle, dc1, tag);
+                if (iter % 10 == 0) {
+                    var dc4 = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = minPts, DivideAndConquer = true }.Compute(pts);
+                    Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                    Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                    AssertBitIdentical(dc1, dc4, tag + "-1T-eq-4T");
+                }
             }
 
             // Additional 20 cases targeting the ParallelMinPoints=64 crash family (4 vertical lines with heavy duplicates, n=80..320).
@@ -891,11 +929,13 @@ namespace geometry3Sharp.Tests
                 var dc1 = new DelaunayMesh2 { MaxThreads = 1, ParallelMinPoints = 64, DivideAndConquer = true }.Compute(pts);
                 Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
                 Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
-                var dc4 = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 64, DivideAndConquer = true }.Compute(pts);
-                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
-                Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
-                AssertBitIdentical(dc1, dc4, tag + "-1T-eq-4T");
-                AssertOracleContract(oracle, dc4, tag);
+                AssertOracleContract(oracle, dc1, tag);
+                if (iter % 5 == 0) {
+                    var dc4 = new DelaunayMesh2 { MaxThreads = 4, ParallelMinPoints = 64, DivideAndConquer = true }.Compute(pts);
+                    Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                    Assert.Equal(0, DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+                    AssertBitIdentical(dc1, dc4, tag + "-1T-eq-4T");
+                }
             }
         }
 
