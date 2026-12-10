@@ -411,7 +411,9 @@ class DefectClustersTests(unittest.TestCase):
         # (the four cap fans, two per cylinder, each one cluster of about 55 vertices, and one small cluster: the rounding is deterministic)
         self.assertEqual(r["clusters"], 5)
         self.assertEqual([(b["max_vertices"], b["clusters"]) for b in r["bins"] if b["clusters"]], [(10, 1), (100, 4)])
-        self.assertEqual(r["cluster_vertices_max"], 56)
+        # (56 before #2509 (#2478 lever 2, the canonical budget charge): the same 2000 pair tests now buy 20 evaluations, not 17, so
+        # the run stops later, with 214 degenerate triangles left, not 220, and the largest cap fan cluster has 54 vertices)
+        self.assertEqual(r["cluster_vertices_max"], 54)
         # (the counters of the evaluations rejected on the count: none on the fans, whose rejections are the degenerate and
         # orientation checks; six bins)
         self.assertEqual((r["count_rejections"], r["count_rejection_tests"], r["count_rejection_fewest"]), (0, 0, 0))
