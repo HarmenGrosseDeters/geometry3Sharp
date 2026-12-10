@@ -377,7 +377,7 @@ class RoundingComparison(unittest.TestCase):
 
     def test_run_forwards_refine_proto_flags_to_rounding_thingi(self):
         row = {"kind": "rounding", "verdict": "clean"}
-        for flag in ("refine-proto", "keep-local", "keep-local-k1", "k1"):
+        for flag in ("refine-proto", "keep-local", "keep-local-k1", "k1", "keep-local-after-grow", "keep-local-after-grow-proto"):
             code, seen, rows, log, d = self.run_rounding(
                 lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr=""),
                 extra=("ops=union", flag))

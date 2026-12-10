@@ -103,7 +103,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))     # the reposit
 def outside_repository(d):
     """the download directory must not be inside the repository: models are not committed (CLAUDE.md, no mesh files)"""
     d, r = os.path.realpath(d), os.path.realpath(ROOT)
-    return os.path.commonpath([d, r]) != r
+    try:
+        return os.path.commonpath([d, r]) != r
+    except ValueError:
+        return True
 
 def fetch(d, cases):
     if outside_repository(d) == False:
@@ -149,7 +152,7 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
         t0 = time.time()
         try:
             if args[0] == "rounding":        # (rounding-thingi <mesh> off|on [extra]: ignore certify-only extras)
-                cmd = ["dotnet", tool, "rounding-thingi"] + args[1:] + [x for x in extra if x in ("localized-replay", "refine-proto", "keep-local", "keep-local-k1", "k1")]
+                cmd = ["dotnet", tool, "rounding-thingi"] + args[1:] + [x for x in extra if x in ("localized-replay", "refine-proto", "keep-local", "keep-local-k1", "k1", "keep-local-after-grow", "keep-local-after-grow-proto")]
             elif args[0] == "clusters":      # (defect-clusters rotated:<mesh> <op> [budget]: one row, no extra arguments)
                 cmd = ["dotnet", tool, "defect-clusters", "rotated:" + args[1]] + args[2:]
             else:

@@ -34,12 +34,14 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using g3;
+using gs;
 
 static class Profile
 {
     // the switches that --ab can flip: name -> how to set it on an instance (true = side B). A lever that wants an A/B adds a line.
     static readonly Dictionary<string, Action<ExactMeshBoolean, bool>> AbSwitches = new Dictionary<string, Action<ExactMeshBoolean, bool>> {
         ["safe-rounding"] = (b, on) => b.SafeRounding = on,
+        ["keep-local-after-grow"] = (b, on) => WindingContouring.DefaultKeepLocalAfterGrow = on,
     };
 
     public static int Run(string[] args)
@@ -71,6 +73,8 @@ static class Profile
 
         if (treeParallelFrom >= 0)
             TriangleBoxTree.ParallelBuildFrom = treeParallelFrom;
+        bool prevKeepLocalAfterGrow = WindingContouring.DefaultKeepLocalAfterGrow;
+        try {
         // warm-up (JIT), as in `run`
         DMesh3 w1 = new Sphere3Generator_NormalizedCube() { EdgeVertices = 6 }.Generate().MakeDMesh();
         DMesh3 w2 = new DMesh3(w1);
@@ -216,6 +220,9 @@ static class Profile
             }
         }
         return 0;
+        } finally {
+            WindingContouring.DefaultKeepLocalAfterGrow = prevKeepLocalAfterGrow;
+        }
     }
 
     // vertex coordinates (bits) and triangles, in the order of the mesh
