@@ -51,8 +51,11 @@ namespace gs
     /// non-manifold edges, and exact touching-contact vertices/edges locked and rolling back to the unsimplified mesh if any post-check fails.
     /// Usage: set the fields, call <see cref="Compute"/>, and read <see cref="Result"/> and <see cref="Status"/>.
     /// <see cref="Compute"/> can be called repeatedly on the same instance after changing parameters.
+    /// In <see cref="OffsetModes.DoubleSided"/> mode on closed meshes where smooth interior regions qualify,
+    /// shared-wall bisector-cap cells (#2299, #2464) with bit-exact wall cancellation replace overlapping prisms,
+    /// wedges, and corners before the boolean; open sheets and low-yield meshes stay on the standard path.
     /// </summary>
-    public class MeshMiteredOffset
+    public partial class MeshMiteredOffset
     {
         /// <summary> Offset direction / shell mode. </summary>
         public enum OffsetModes
@@ -329,6 +332,8 @@ namespace gs
             SimplifyVerticesRemoved = 0;
             SimplifyReverted = false;
             SimplifySelfIntersectionRetries = 0;
+            BisectorCapVertexCount = 0;
+            BisectorNonPositiveCells = 0;
 
             if (is_cancelled()) {
                 fail(OffsetStatus.Cancelled, "cancelled");
@@ -687,8 +692,11 @@ namespace gs
             var boundaryEdgeSegs = Mode == OffsetModes.DoubleSided ? new List<(Vector3d a, Vector3d b)>() : null;
             var nonManifoldSectors = new List<NonManifoldSector>();
 
+            bool hasOpenOrOddEdge = false;
             foreach (long key in edgeKeys) {
                 var inc = edgeInc[key];
+                if ((inc.Count & 1) != 0)
+                    hasOpenOrOddEdge = true;
                 if (inc.Count == 1 && vertBoundaryEdges != null) {
                     var e = inc[0];
                     add_boundary_edge(vertBoundaryEdges, e.u, e.tri, e.v, e.opp);
@@ -722,6 +730,20 @@ namespace gs
                 }
             }
 
+            // Optional shared-wall bisector-cap cells with bit-exact wall cancellation (#2299, #2464) for closed
+            // DoubleSided solids: replaces overlapping face prisms + edge wedges + vertex corners inside qualifying
+            // smooth regions whose internal walls cancel bit-for-bit in CancelExactOppositeTriangles.
+            // Open meshes (e.g. WaveSheet) and low-yield sharp/saddle meshes are excluded so this path never regresses.
+            BisectorCapData bisectorCaps = null;
+            if (BisectorCapsEnabled && Mode == OffsetModes.DoubleSided && !hasOpenOrOddEdge) {
+                bisectorCaps = build_bisector_caps(workVerts, tris, faceValid, faceNormal, patchId, edgeInc,
+                    vertTris, vertUmbrellas, vertTriToUmb, vertBoundaryEdges, dWork, MiterLimit, doPos, doNeg);
+                if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
+                if (bisectorCaps != null && bisectorCaps.InteriorCoreVertCount == 0)
+                    bisectorCaps = null;
+                BisectorCapVertexCount = bisectorCaps != null ? bisectorCaps.InteriorCoreVertCount : 0;
+            }
+
             var combined = new DMesh3();
             int polyCount = 0;
             bool nonPositivePolyhedron = false;
@@ -730,11 +752,32 @@ namespace gs
             List<int> cornerTriCounts = trackProv ? new List<int>(nv) : null;
             int prismPolyCount = 0, wedgePolyCount = 0, cornerPolyCount = 0;
 
-            // 1. Per-triangle offset prisms with canonical per-edge diagonals so shared walls cancel exactly.
+            // 1. Per-triangle offset prisms (or shared-wall bisector-cap cells for core faces)
+            //    with canonical per-edge diagonals so shared walls cancel bit-for-bit.
             for (int t = 0; t < nt; ++t) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (!faceValid[t]) continue;
                 Index3i f = tris[t];
+                if (bisectorCaps != null && bisectorCaps.IsCoreFace[t]) {
+                    if (doPos) {
+                        if (!emit_core_bisector_face_cell(combined, t, f, workVerts, faceNormal[t],
+                            bisectorCaps.PosCaps, dWork, isPos: true, ref nonPositivePolyhedron)) {
+                            fail(OffsetStatus.Failed, "failed to emit outward bisector offset cell for a valid face");
+                            return false;
+                        }
+                        polyCount++;
+                    }
+                    if (doNeg) {
+                        if (!emit_core_bisector_face_cell(combined, t, f, workVerts, faceNormal[t],
+                            bisectorCaps.NegCaps, dWork, isPos: false, ref nonPositivePolyhedron)) {
+                            fail(OffsetStatus.Failed, "failed to emit inward bisector offset cell for a valid face");
+                            return false;
+                        }
+                        polyCount++;
+                    }
+                    continue;
+                }
+
                 Vector3d a = workVerts[f.a], b = workVerts[f.b], c = workVerts[f.c];
                 Vector3d off = dWork * faceNormal[t];
                 if (doPos) {
@@ -771,6 +814,9 @@ namespace gs
                 if (!(e0.u == e1.v && e0.v == e1.u))
                     continue;
                 if (patchId[e0.tri] == patchId[e1.tri])
+                    continue;
+
+                if (bisectorCaps != null && bisectorCaps.IsCoreFace[e0.tri] && bisectorCaps.IsCoreFace[e1.tri])
                     continue;
 
                 Vector3d pa = workVerts[e0.u], pb = workVerts[e0.v], pc0 = workVerts[e0.opp], pc1 = workVerts[e1.opp];
@@ -854,6 +900,8 @@ namespace gs
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra via exact indexed half-space clipping.
             for (int v = 0; v < nv; ++v) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
+                if (bisectorCaps != null && bisectorCaps.IsInteriorCoreVert[v])
+                    continue;
                 var umbrellas = vertUmbrellas[v];
                 if (umbrellas == null)
                     continue;

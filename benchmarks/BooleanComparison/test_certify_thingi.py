@@ -375,6 +375,19 @@ class RoundingComparison(unittest.TestCase):
             ["dotnet", "tool.dll", "rounding-thingi", mesh, "on", "localized-replay"],
         ])
 
+    def test_run_forwards_refine_proto_flags_to_rounding_thingi(self):
+        row = {"kind": "rounding", "verdict": "clean"}
+        for flag in ("refine-proto", "keep-local", "keep-local-k1", "k1"):
+            code, seen, rows, log, d = self.run_rounding(
+                lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr=""),
+                extra=("ops=union", flag))
+            self.assertEqual(code, 0)
+            mesh = os.path.join(d, "meshes", "34783.stl")
+            self.assertEqual(seen, [
+                ["dotnet", "tool.dll", "rounding-thingi", mesh, "off", flag],
+                ["dotnet", "tool.dll", "rounding-thingi", mesh, "on", flag],
+            ])
+
     def test_an_exception_row_keeps_the_tail_and_is_printed(self):
         row = {"kind": "rounding", "verdict": "exception", "message": "InvalidOperationException: x"}
         code, seen, rows, log, d = self.run_rounding(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(row) + "\n", stderr="trace\n"))

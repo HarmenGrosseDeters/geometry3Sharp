@@ -3,7 +3,7 @@
 // (thingi-pairs/selfint_models.csv, the metadata's 4524), with SafeRounding off or on. One case per process (the driver
 // data/certify_thingi.py runs each with a timeout); the output is one JSON row on stdout. No mesh and no derived mesh is written.
 //
-//   rounding-thingi <mesh> off|on
+//   rounding-thingi <mesh> off|on [localized-replay|refine-proto|keep-local|keep-local-k1|k1]
 //
 // The row: the input's triangles and diagonal; Apply()'s value, the stage that made the result (ResultPath) and its reason;
 // MeshRobustRepair.NotCleanReason of the result with the self-intersection check, computed here apart from the repair (the verdict:
@@ -30,59 +30,178 @@ static class RoundingThingi
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length < 2 || args.Length > 3 || (args[1] != "off" && args[1] != "on")
-            || (args.Length == 3 && args[2] != "localized-replay")) {
-            Console.Error.WriteLine("usage: rounding-thingi <mesh> off|on [localized-replay]");
+        string extra = args.Length == 3 ? args[2] : "";
+        bool validExtra = extra == "" || extra == "localized-replay"
+            || extra == "refine-proto" || extra == "keep-local" || extra == "keep-local-k1" || extra == "k1";
+        if (args.Length < 2 || args.Length > 3 || (args[1] != "off" && args[1] != "on") || !validExtra) {
+            Console.Error.WriteLine("usage: rounding-thingi <mesh> off|on [localized-replay|refine-proto|keep-local|keep-local-k1|k1]");
             return 1;
         }
         bool on = args[1] == "on";
-        bool localizedReplay = args.Length == 3 && args[2] == "localized-replay";
-        WindingContouring.UseLocalizedReplay = localizedReplay;
-        MeshRobustRepair.UseLocalizedReplay = localizedReplay;
-        var row = new Dictionary<string, object> { ["kind"] = "rounding", ["id"] = Path.GetFileNameWithoutExtension(args[0]), ["mode"] = args[1] };
-        if (localizedReplay) row["localized_replay"] = true;
+        bool localizedReplay = extra == "localized-replay";
+        if (localizedReplay) {
+            WindingContouring.UseLocalizedReplay = true;
+            MeshRobustRepair.UseLocalizedReplay = true;
+        }
         DMesh3 mesh = Program.Load(args[0]);
-        if (mesh == null) { row["verdict"] = "error"; row["message"] = "load failed"; Emit(row); return 0; }
-        row["tris_in"] = mesh.TriangleCount;
-        // (the diagonal of the triangles: Apply() drops unused vertices first)
-        double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
-        row["diag"] = diag;
-        var repair = new MeshRobustRepair(mesh) { SafeRounding = on };
-        var sw = Stopwatch.StartNew();
-        bool ok;
-        try {
-            ok = repair.Apply();
-        } catch (Exception e) {
-            row["verdict"] = "exception";
-            row["message"] = e.GetType().Name + ": " + e.Message;
-            row["total_ms"] = sw.ElapsedMilliseconds;
-            Emit(row);
+        if (mesh == null) {
+            var err = new Dictionary<string, object> { ["kind"] = "rounding", ["id"] = Path.GetFileNameWithoutExtension(args[0]), ["mode"] = args[1], ["verdict"] = "error", ["message"] = "load failed" };
+            if (localizedReplay) err["localized_replay"] = true;
+            Emit(err);
             return 0;
         }
-        row["total_ms"] = sw.ElapsedMilliseconds;
-        row["apply"] = ok;
-        row["path"] = repair.ResultPath.ToString();
-        row["reason"] = repair.ResultReason;
-        row["exact_reason"] = repair.ExactResolveReason;
-        row["exact_rounds"] = repair.ExactResolveRoundsUsed;
-        // (every phase, the sub-phases too: solidify.check, solidify.finish and the wrap's are top-level phases with a dotted name,
-        // the driver's summary tells them apart)
-        foreach (var kv in repair.PhaseMilliseconds)
-            row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
-        // (the rounding repairs' lengths stay in the repair's working frame, scaled by a power of two to an extent in [1, 2): back to the
-        // caller's units by the frame scale, exactly)
-        double frame = repair.LastFrameScale;
-        row["frame_scale"] = frame;
-        Rounding(row, "resolve", repair.ExactResolveRounding, diag, frame);
-        Rounding(row, "separated", repair.SeparatedRounding, diag, frame);
-        DMesh3 result = repair.Mesh;
-        row["tris_out"] = result?.TriangleCount ?? 0;
-        // (the verdict is computed here, with the self-intersection check, not taken from the repair's own reason)
-        string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
-        row["not_clean"] = notClean;
-        row["verdict"] = !ok ? "failed" : notClean == "" ? "clean" : "not clean";
-        Emit(row);
+        double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
+        if (extra == "refine-proto") {
+            WarmupJit();
+            DMesh3 baselineResult = RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "default", keepLocal: false, stepOne: false, baselineMesh: null);
+            GC.Collect(); GC.WaitForPendingFinalizers();
+            RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "keep-local", keepLocal: true, stepOne: false, baselineMesh: baselineResult);
+            GC.Collect(); GC.WaitForPendingFinalizers();
+            RunOne(args[0], args[1], on, localizedReplay, mesh, diag, "keep-local-k1", keepLocal: true, stepOne: true, baselineMesh: baselineResult);
+            return 0;
+        }
+        bool keepLocal = extra == "keep-local" || extra == "keep-local-k1";
+        bool stepOne = extra == "keep-local-k1" || extra == "k1";
+        string protoLabel = (keepLocal || stepOne) ? extra : null;
+        RunOne(args[0], args[1], on, localizedReplay, mesh, diag, protoLabel, keepLocal, stepOne, baselineMesh: null);
         return 0;
+    }
+
+    static void WarmupJit()
+    {
+        // Warm up the full solidify / dual-contouring / cleanup / reduce / Hausdorff paths (a clean box exits via PassThrough)
+        var g1 = new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, Vector3d.One), NoSharedVertices = false };
+        g1.Generate();
+        var g2 = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), Vector3d.One), NoSharedVertices = false };
+        g2.Generate();
+        DMesh3 m = g1.MakeDMesh();
+        MeshEditor.Append(m, g2.MakeDMesh());
+        var r = new MeshRobustRepair(m) { ExactResolve = false, SolidifyResolution = 12 };
+        r.Apply();
+        if (r.Mesh != null && r.Mesh.TriangleCount > 0)
+            MeshRobustRepair.NotCleanReason(r.Mesh, true);
+    }
+
+    static bool MeshesBitIdentical(DMesh3 a, DMesh3 b)
+    {
+        if (a.VertexCount != b.VertexCount || a.TriangleCount != b.TriangleCount)
+            return false;
+        if (a.MaxVertexID != b.MaxVertexID || a.MaxTriangleID != b.MaxTriangleID)
+            return false;
+        for (int vid = 0; vid < a.MaxVertexID; ++vid) {
+            if (a.IsVertex(vid) != b.IsVertex(vid)) return false;
+            if (!a.IsVertex(vid)) continue;
+            Vector3d pa = a.GetVertex(vid), pb = b.GetVertex(vid);
+            if (BitConverter.DoubleToInt64Bits(pa.x) != BitConverter.DoubleToInt64Bits(pb.x)
+                || BitConverter.DoubleToInt64Bits(pa.y) != BitConverter.DoubleToInt64Bits(pb.y)
+                || BitConverter.DoubleToInt64Bits(pa.z) != BitConverter.DoubleToInt64Bits(pb.z))
+                return false;
+        }
+        for (int tid = 0; tid < a.MaxTriangleID; ++tid) {
+            if (a.IsTriangle(tid) != b.IsTriangle(tid)) return false;
+            if (!a.IsTriangle(tid)) continue;
+            Index3i ta = a.GetTriangle(tid), tb = b.GetTriangle(tid);
+            if (ta.a != tb.a || ta.b != tb.b || ta.c != tb.c) return false;
+        }
+        return true;
+    }
+
+    static DMesh3 RunOne(string meshPath, string mode, bool on, bool localizedReplay, DMesh3 mesh, double diag,
+        string protoLabel, bool keepLocal, bool stepOne, DMesh3 baselineMesh)
+    {
+        var row = new Dictionary<string, object> { ["kind"] = "rounding", ["id"] = Path.GetFileNameWithoutExtension(meshPath), ["mode"] = mode };
+        if (localizedReplay) row["localized_replay"] = true;
+        if (protoLabel != null) row["proto"] = protoLabel;
+        row["tris_in"] = mesh.TriangleCount;
+        row["diag"] = diag;
+        bool prevKeep = WindingContouring.DefaultKeepLocalAboveMaxFraction;
+        bool prevStep = WindingContouring.DefaultStepOneLevelAtATime;
+        WindingContouring.DefaultKeepLocalAboveMaxFraction = keepLocal;
+        WindingContouring.DefaultStepOneLevelAtATime = stepOne;
+        WindingContouring.LastRefinementStats = null;
+        DMesh3 result = null;
+        try {
+            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = on };
+            var sw = Stopwatch.StartNew();
+            bool ok;
+            try {
+                ok = repair.Apply();
+            } catch (Exception e) {
+                row["verdict"] = "exception";
+                row["message"] = e.GetType().Name + ": " + e.Message;
+                row["total_ms"] = sw.ElapsedMilliseconds;
+                Emit(row);
+                return null;
+            }
+            row["total_ms"] = sw.ElapsedMilliseconds;
+            row["apply"] = ok;
+            row["path"] = repair.ResultPath.ToString();
+            row["reason"] = repair.ResultReason;
+            row["exact_reason"] = repair.ExactResolveReason;
+            row["exact_rounds"] = repair.ExactResolveRoundsUsed;
+            foreach (var kv in repair.PhaseMilliseconds)
+                row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
+            double frame = repair.LastFrameScale;
+            row["frame_scale"] = frame;
+            Rounding(row, "resolve", repair.ExactResolveRounding, diag, frame);
+            Rounding(row, "separated", repair.SeparatedRounding, diag, frame);
+            if (protoLabel != null) {
+                if (!double.IsNaN(repair.RepairVolumeIoU))
+                    row["repair_iou"] = repair.RepairVolumeIoU;
+                var stats = WindingContouring.LastRefinementStats;
+                if (stats != null) {
+                    row["used_global"] = stats.UsedGlobalFallback;
+                    row["coarse_cells"] = stats.CoarseSurfaceCells;
+                    row["init_local_frac"] = stats.InitialLocalFraction;
+                    row["final_local_frac"] = stats.FinalLocalFraction;
+                    row["refine_factor"] = stats.RefineFactor;
+                    row["coarse_depth"] = stats.CoarseDepth;
+                    row["final_depth"] = stats.FinalDepth;
+                    row["refine_steps"] = stats.RefineSteps;
+                    row["grow_rounds"] = stats.GrowRounds;
+                    row["raw_tris"] = stats.RawContourTriangles;
+                    row["transition_errors"] = stats.TransitionErrors;
+                    row["dc_non_manifold"] = stats.NonManifoldTriangles;
+                    foreach (var kv in stats.PhaseMilliseconds)
+                        row["dc_" + kv.Key.Replace('.', '_') + "_ms"] = kv.Value;
+                }
+            }
+            result = repair.Mesh;
+            row["tris_out"] = result?.TriangleCount ?? 0;
+            string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
+            row["not_clean"] = notClean;
+            row["verdict"] = !ok ? "failed" : notClean == "" ? "clean" : "not clean";
+            if (baselineMesh != null && baselineMesh.TriangleCount > 0 && result != null && result.TriangleCount > 0) {
+                if (MeshesBitIdentical(baselineMesh, result)) {
+                    row["hausdorff_ms"] = 0L;
+                    row["hausdorff_ok"] = true;
+                    row["hausdorff_converged"] = true;
+                    row["hausdorff_lo"] = 0.0;
+                    row["hausdorff_hi"] = 0.0;
+                    row["hausdorff_rel"] = 0.0;
+                } else {
+                    var hd = new MeshHausdorffDistance(baselineMesh, result) {
+                        Symmetric = true,
+                        RelativeTolerance = 1e-4,
+                        PatchBound = true,
+                        MaxSubdivisions = 5000000
+                    };
+                    var swH = Stopwatch.StartNew();
+                    bool hdOk = hd.Compute();
+                    row["hausdorff_ms"] = swH.ElapsedMilliseconds;
+                    row["hausdorff_ok"] = hdOk;
+                    row["hausdorff_converged"] = hd.Converged;
+                    row["hausdorff_lo"] = hd.LowerBound;
+                    row["hausdorff_hi"] = hd.UpperBound;
+                    row["hausdorff_rel"] = (diag > 0 && !double.IsInfinity(diag)) ? hd.UpperBound / diag : double.NaN;
+                }
+            }
+            Emit(row);
+            return result;
+        } finally {
+            WindingContouring.DefaultKeepLocalAboveMaxFraction = prevKeep;
+            WindingContouring.DefaultStepOneLevelAtATime = prevStep;
+        }
     }
 
     static void Rounding(Dictionary<string, object> row, string name, MeshRoundingRepair r, double diag, double frame)
