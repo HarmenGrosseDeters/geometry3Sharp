@@ -263,6 +263,20 @@ namespace gs
         const double MaxMiterLimit = 1e4;
         internal const double CoplanarDotThreshold = 1.0 - 1e-10;
 
+        /// <summary>
+        /// Single plane-distinctness predicate shared across Stage 2a/2b (edge wedges), endpoint clipping,
+        /// Stage 3 (legacy and C1 corners), and BisectorCaps. After <see cref="canonicalize_coplanar_normals"/>
+        /// partitions coplanar faces into patches with canonical normals, two offset faces share a plane iff
+        /// they belong to the same valid patch (<paramref name="patchA"/> == <paramref name="patchB"/> &gt;= 0)
+        /// or carry identical normals (handling disconnected coplanar faces or unit tests without patch IDs).
+        /// </summary>
+        internal static bool is_same_offset_plane(int patchA, Vector3d nA, int patchB, Vector3d nB)
+        {
+            if (patchA >= 0 && patchA == patchB)
+                return true;
+            return nA.x == nB.x && nA.y == nB.y && nA.z == nB.z;
+        }
+
         bool is_cancelled()
         {
             return Cancellation.IsCancellationRequested;
@@ -827,7 +841,7 @@ namespace gs
                 var e1 = inc[1];
                 if (!(e0.u == e1.v && e0.v == e1.u))
                     continue;
-                if (patchId[e0.tri] == patchId[e1.tri]) {
+                if (is_same_offset_plane(patchId[e0.tri], faceNormal[e0.tri], patchId[e1.tri], faceNormal[e1.tri])) {
                     int flatOrient = ExactPredicates.Orient3d(
                         workVerts[e0.u], workVerts[e0.v], workVerts[e0.opp], workVerts[e1.opp]);
                     if (flatOrient > 0 && doPos) {
@@ -855,12 +869,12 @@ namespace gs
                         }
                         if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
                             dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                            out var bevelPos, out var profPos, out bool clippedPos, ref nonPositivePolyhedron)) {
+                            out var bevelPos, out var profPos, out bool clippedPos, ref nonPositivePolyhedron, patchId)) {
                             polyCount++;
                             record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPos, partnerNormal: null, profPos, clippedPos);
                         } else if (!doPos && doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
                             dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                            out var bevelNeg, out var profNeg, out bool clippedNeg, ref nonPositivePolyhedron)) {
+                            out var bevelNeg, out var profNeg, out bool clippedNeg, ref nonPositivePolyhedron, patchId)) {
                             polyCount++;
                             record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelNeg, partnerNormal: null, profNeg, clippedNeg);
                         }
@@ -875,7 +889,7 @@ namespace gs
                     if (doNeg) { vertNegHasReflex[e0.u] = true; vertNegHasReflex[e0.v] = true; }
                     if (doPos && emit_edge_wedge(combined, pa, pb, e0.u, e0.v, pc0, faceNormal[e0.tri], faceNormal[e1.tri],
                         dWork, MiterLimit, isNegSide: false, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                        out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron)) {
+                        out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId)) {
                         polyCount++;
                         record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped);
                     }
@@ -883,7 +897,7 @@ namespace gs
                     if (doPos) { vertPosHasReflex[e0.u] = true; vertPosHasReflex[e0.v] = true; }
                     if (doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
                         dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
-                        out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron)) {
+                        out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId)) {
                         polyCount++;
                         record_vertex_convex_edge(vertNegConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPlane, partnerNormal: null, profileWorkOffsets, wasEndpointClipped);
                     }
@@ -895,7 +909,7 @@ namespace gs
             for (int si = 0; si < nonManifoldSectors.Count; ++si) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 var s = nonManifoldSectors[si];
-                if (patchId[s.triA] == patchId[s.triB])
+                if (is_same_offset_plane(patchId[s.triA], faceNormal[s.triA], patchId[s.triB], faceNormal[s.triB]))
                     continue;
                 if (s.ownConvex) {
                     // Outward: the offset of the input is the union of the offsets of its solids (also where solids touch along an edge): each
@@ -903,7 +917,7 @@ namespace gs
                     if (Mode == OffsetModes.Outward && doPos
                         && emit_edge_wedge(combined, workVerts[s.uRef], workVerts[s.vRef], s.uRef, s.vRef, workVerts[s.oppA],
                             faceNormal[s.triA], faceNormal[s.triB], dWork, MiterLimit, isNegSide: false, s.triA, s.triB,
-                            vertUmbrellas, vertTriToUmb, faceNormal, out var ownBevel, ref nonPositivePolyhedron)) {
+                            vertUmbrellas, vertTriToUmb, faceNormal, out var ownBevel, ref nonPositivePolyhedron, patchId)) {
                         polyCount++;
                         record_vertex_convex_edge(vertPosConvexEdges, s.uRef, s.vRef, s.triA, s.triB, ownBevel, partnerNormal: null);
                     }
@@ -913,7 +927,7 @@ namespace gs
                 if (s.isExterior && doPos && Mode != OffsetModes.Outward) {
                     if (emit_edge_wedge(combined, workVerts[s.uRef], workVerts[s.vRef], s.uRef, s.vRef, workVerts[s.oppA],
                         faceNormal[s.triA], faceNormal[s.triB], dWork, MiterLimit, isNegSide: false, s.triA, s.triB,
-                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
+                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron, patchId)) {
                         polyCount++;
                         // Record partner face normals so neither touching shell's corner overshoots the cross-shell wedge.
                         record_vertex_convex_edge(vertPosConvexEdges, s.uRef, s.vRef, s.triA, s.triB, bevelPlane,
@@ -922,7 +936,7 @@ namespace gs
                 } else if (!s.isExterior && doNeg) {
                     if (emit_edge_wedge(combined, workVerts[s.vRef], workVerts[s.uRef], s.vRef, s.uRef, workVerts[s.oppA],
                         -faceNormal[s.triA], -faceNormal[s.triB], dWork, MiterLimit, isNegSide: true, s.triA, s.triB,
-                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron)) {
+                        vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron, patchId)) {
                         polyCount++;
                         record_vertex_convex_edge(vertNegConvexEdges, s.uRef, s.vRef, s.triA, s.triB, bevelPlane,
                             partnerNormal: (-faceNormal[s.triA], -faceNormal[s.triB]));
@@ -969,7 +983,7 @@ namespace gs
                             ConvexC1CornerCount++;
                             polyCount++;
                             if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
-                        } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, +1.0,
+                        } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds)) {
                             if (c1VertEligible && !vertPosHasReflex[v])
                                 ConvexC1FallbackCount++;
@@ -987,7 +1001,7 @@ namespace gs
                             ConvexC1CornerCount++;
                             polyCount++;
                             if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
-                        } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, -1.0,
+                        } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds)) {
                             if (c1VertEligible && !vertNegHasReflex[v])
                                 ConvexC1FallbackCount++;
@@ -1804,7 +1818,7 @@ namespace gs
 
         // ---- Geometry & topology helpers ----
 
-        struct HalfEdgeInc
+        internal struct HalfEdgeInc
         {
             public int tri, u, v, opp;
         }
@@ -2905,18 +2919,18 @@ namespace gs
         internal static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
             Vector3d n1, Vector3d n2, double d, double miterLimit, bool isNegSide, int refTriA, int refTriB,
             List<List<int>>[] vertUmbrellas, Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
-            out (Vector3d n, double rhs)? bevelPlane, ref bool nonPositivePolyhedron)
+            out (Vector3d n, double rhs)? bevelPlane, ref bool nonPositivePolyhedron, int[] patchId = null)
         {
             return emit_edge_wedge(dst, pa, pb, idA, idB, pc0, n1, n2, d, miterLimit, isNegSide,
                 refTriA, refTriB, vertUmbrellas, vertTriToUmb, faceNormals,
-                out bevelPlane, out _, out _, ref nonPositivePolyhedron);
+                out bevelPlane, out _, out _, ref nonPositivePolyhedron, patchId);
         }
 
         internal static bool emit_edge_wedge(DMesh3 dst, Vector3d pa, Vector3d pb, int idA, int idB, Vector3d pc0,
             Vector3d n1, Vector3d n2, double d, double miterLimit, bool isNegSide, int refTriA, int refTriB,
             List<List<int>>[] vertUmbrellas, Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
             out (Vector3d n, double rhs)? bevelPlane, out Vector3d[] wedgeProfile, out bool wasEndpointClipped,
-            ref bool nonPositivePolyhedron)
+            ref bool nonPositivePolyhedron, int[] patchId = null)
         {
             bevelPlane = null;
             wedgeProfile = null;
@@ -3013,9 +3027,9 @@ namespace gs
             // Check whether any convex capping face plane (distinct from n1, n2, with n . (other - vPos) < 0)
             // in idA's or idB's umbrella(s) is violated by the unclipped wedge miter.
             double sideSign = isNegSide ? -1.0 : +1.0;
-            List<(Vector3d n, Vector3d origin, double offset)> clipPlanes = null;
-            collect_violated_endpoint_planes(idA, refTriA, refTriB, pa, pb, profile, n1, n2, d, sideSign, vertUmbrellas, vertTriToUmb, faceNormals, ref clipPlanes);
-            collect_violated_endpoint_planes(idB, refTriA, refTriB, pb, pa, profile, n1, n2, d, sideSign, vertUmbrellas, vertTriToUmb, faceNormals, ref clipPlanes);
+            List<(Vector3d n, Vector3d origin, double offset, int patch)> clipPlanes = null;
+            collect_violated_endpoint_planes(idA, refTriA, refTriB, pa, pb, profile, n1, n2, d, sideSign, vertUmbrellas, vertTriToUmb, faceNormals, patchId, ref clipPlanes);
+            collect_violated_endpoint_planes(idB, refTriA, refTriB, pb, pa, profile, n1, n2, d, sideSign, vertUmbrellas, vertTriToUmb, faceNormals, patchId, ref clipPlanes);
 
             if (clipPlanes != null) {
                 wasEndpointClipped = true;
@@ -3073,32 +3087,36 @@ namespace gs
 
         static void collect_violated_endpoint_planes(int vId, int refTriA, int refTriB, Vector3d vPos, Vector3d otherPos,
             List<Vector3d> profile, Vector3d n1, Vector3d n2, double d, double sideSign, List<List<int>>[] vertUmbrellas,
-            Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals,
-            ref List<(Vector3d n, Vector3d origin, double offset)> clipPlanes)
+            Dictionary<long, int> vertTriToUmb, Vector3d[] faceNormals, int[] patchId,
+            ref List<(Vector3d n, Vector3d origin, double offset, int patch)> clipPlanes)
         {
             if (vertUmbrellas[vId] == null)
                 return;
             if (!safe_normalize(otherPos - vPos, out Vector3d edgeUnit, out _))
                 return;
 
+            int patchA = (patchId != null && refTriA >= 0 && refTriA < patchId.Length) ? patchId[refTriA] : -1;
+            int patchB = (patchId != null && refTriB >= 0 && refTriB < patchId.Length) ? patchId[refTriB] : -1;
             int uiA = vertTriToUmb.TryGetValue(vt_key(vId, refTriA), out int aIdx) ? aIdx : -1;
             int uiB = (refTriB != refTriA && vertTriToUmb.TryGetValue(vt_key(vId, refTriB), out int bIdx)) ? bIdx : -1;
             if (uiA >= 0)
-                collect_violated_umbrella_planes(vertUmbrellas[vId][uiA], vPos, edgeUnit, profile, n1, n2, d, sideSign, faceNormals, ref clipPlanes);
+                collect_violated_umbrella_planes(vertUmbrellas[vId][uiA], vPos, edgeUnit, profile, n1, n2, patchA, patchB, d, sideSign, faceNormals, patchId, ref clipPlanes);
             if (uiB >= 0 && uiB != uiA)
-                collect_violated_umbrella_planes(vertUmbrellas[vId][uiB], vPos, edgeUnit, profile, n1, n2, d, sideSign, faceNormals, ref clipPlanes);
+                collect_violated_umbrella_planes(vertUmbrellas[vId][uiB], vPos, edgeUnit, profile, n1, n2, patchA, patchB, d, sideSign, faceNormals, patchId, ref clipPlanes);
         }
 
         static void collect_violated_umbrella_planes(List<int> umb, Vector3d vPos, Vector3d edgeUnit,
-            List<Vector3d> profile, Vector3d n1, Vector3d n2, double d, double sideSign, Vector3d[] faceNormals,
-            ref List<(Vector3d n, Vector3d origin, double offset)> clipPlanes)
+            List<Vector3d> profile, Vector3d n1, Vector3d n2, int patchA, int patchB, double d, double sideSign,
+            Vector3d[] faceNormals, int[] patchId, ref List<(Vector3d n, Vector3d origin, double offset, int patch)> clipPlanes)
         {
             // Trigger clipping only for convex endpoint capping planes (n . edgeUnit < 0) that the unclipped
             // miter genuinely protrudes past (> 0.1% of d). Never clip against concave walls rising along the edge.
             double tol = d * (1.0 + 1e-3);
             for (int i = 0; i < umb.Count; ++i) {
-                Vector3d n = sideSign * faceNormals[umb[i]];
-                if (n.Dot(n1) > CoplanarDotThreshold || n.Dot(n2) > CoplanarDotThreshold)
+                int tid = umb[i];
+                int pid = (patchId != null && tid >= 0 && tid < patchId.Length) ? patchId[tid] : -1;
+                Vector3d n = sideSign * faceNormals[tid];
+                if (is_same_offset_plane(pid, n, patchA, n1) || is_same_offset_plane(pid, n, patchB, n2))
                     continue;
                 if (n.Dot(edgeUnit) >= -1e-6)
                     continue;
@@ -3111,17 +3129,17 @@ namespace gs
                     }
                 }
                 if (violated) {
-                    if (clipPlanes == null) clipPlanes = new List<(Vector3d, Vector3d, double)>(2);
+                    if (clipPlanes == null) clipPlanes = new List<(Vector3d, Vector3d, double, int)>(2);
                     bool dup = false;
                     for (int c = 0; c < clipPlanes.Count; ++c) {
-                        if (clipPlanes[c].n.Dot(n) > CoplanarDotThreshold
+                        if (is_same_offset_plane(clipPlanes[c].patch, clipPlanes[c].n, pid, n)
                             && Math.Abs(n.Dot(vPos - clipPlanes[c].origin) + (d - clipPlanes[c].offset)) <= 1e-9 * d) {
                             dup = true;
                             // Stryker disable once Statement: dup is already true; the remaining planes cannot unset it
                             break;
                         }
                     }
-                    if (!dup) clipPlanes.Add((n, vPos, d));
+                    if (!dup) clipPlanes.Add((n, vPos, d, pid));
                 }
             }
         }
@@ -3132,12 +3150,13 @@ namespace gs
         /// bevel-clamped acute apices, asymmetric convex corners (hip roofs), gently curved surfaces, and open rims.
         /// </summary>
         static bool emit_vertex_corner_clipped(DMesh3 dst, int v, List<int> umbrella, HashSet<int> umbSet,
-            Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, double side,
+            Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds = null)
         {
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
             var normals = new List<Vector3d>(umbrella.Count);
+            var normalPatches = new List<int>(umbrella.Count);
             // Stryker disable once Arithmetic: initial capacity only
             var planes = new List<(Vector3d n, double rhs)>(umbrella.Count * 2 + 4);
             Vector3d vPos = workVerts[v];
@@ -3146,12 +3165,14 @@ namespace gs
             for (int i = 0; i < umbrella.Count; ++i) {
                 int tid = umbrella[i];
                 Vector3d n = side * faceNormals[tid];
+                int pid = (patchId != null && tid >= 0 && tid < patchId.Length) ? patchId[tid] : -1;
                 bool dup = false;
                 for (int j = 0; j < normals.Count; ++j) {
-                    if (normals[j].Dot(n) > CoplanarDotThreshold) { dup = true; break; }
+                    if (is_same_offset_plane(normalPatches[j], normals[j], pid, n)) { dup = true; break; }
                 }
                 if (!dup) {
                     normals.Add(n);
+                    normalPatches.Add(pid);
                     planes.Add((n, 1.0));
                     normalSum += n;
                 }

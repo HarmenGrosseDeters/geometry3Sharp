@@ -325,6 +325,7 @@ namespace gs
 
                 // Verify every incident edge is strictly manifold, non-bevel-clamped, and not endpoint-clipped.
                 var uniqueNormals = new List<Vector3d>(k);
+                var uniquePatches = new List<int>(k);
                 bool edgesOk = true;
                 for (int i = 0; i < k; ++i) {
                     int w = cycW[i];
@@ -337,14 +338,17 @@ namespace gs
                     int fPrev = cycF[(i - 1 + k) % k];
                     int fCurr = cycF[i];
                     Vector3d nCurr = faceNormal[fCurr];
+                    int pCurr = patchId[fCurr];
                     bool dupN = false;
                     for (int j = 0; j < uniqueNormals.Count; ++j) {
-                        if (uniqueNormals[j].Dot(nCurr) > CoplanarDotThreshold) { dupN = true; break; }
+                        if (is_same_offset_plane(uniquePatches[j], uniqueNormals[j], pCurr, nCurr)) { dupN = true; break; }
                     }
-                    if (!dupN)
+                    if (!dupN) {
                         uniqueNormals.Add(nCurr);
+                        uniquePatches.Add(pCurr);
+                    }
 
-                    if (patchId[fPrev] != patchId[fCurr]) {
+                    if (!is_same_offset_plane(patchId[fPrev], faceNormal[fPrev], patchId[fCurr], faceNormal[fCurr])) {
                         Vector3d nPrev = faceNormal[fPrev];
                         if (!try_compute_symmetric_edge_miter(nPrev, nCurr, dWork, miterLimit, out Vector3d miterVec)) {
                             edgesOk = false;
@@ -353,15 +357,15 @@ namespace gs
                         int orient = ExactPredicates.Orient3d(vPos, workVerts[w], workVerts[cycW[(i + 1) % k]], workVerts[cycW[(i - 1 + k) % k]]);
                         if (orient < 0 && doPos) {
                             var prof = new List<Vector3d>(4) { Vector3d.Zero, dWork * nCurr, miterVec, dWork * nPrev };
-                            List<(Vector3d n, Vector3d origin, double offset)> cp = null;
-                            collect_violated_endpoint_planes(v, fCurr, fPrev, vPos, workVerts[w], prof, nCurr, nPrev, dWork, +1.0, vertUmbrellas, vertTriToUmb, faceNormal, ref cp);
-                            collect_violated_endpoint_planes(w, fCurr, fPrev, workVerts[w], vPos, prof, nCurr, nPrev, dWork, +1.0, vertUmbrellas, vertTriToUmb, faceNormal, ref cp);
+                            List<(Vector3d n, Vector3d origin, double offset, int patch)> cp = null;
+                            collect_violated_endpoint_planes(v, fCurr, fPrev, vPos, workVerts[w], prof, nCurr, nPrev, dWork, +1.0, vertUmbrellas, vertTriToUmb, faceNormal, patchId, ref cp);
+                            collect_violated_endpoint_planes(w, fCurr, fPrev, workVerts[w], vPos, prof, nCurr, nPrev, dWork, +1.0, vertUmbrellas, vertTriToUmb, faceNormal, patchId, ref cp);
                             if (cp != null) { edgesOk = false; break; }
                         } else if (orient > 0 && doNeg) {
                             var prof = new List<Vector3d>(4) { Vector3d.Zero, -dWork * nCurr, -miterVec, -dWork * nPrev };
-                            List<(Vector3d n, Vector3d origin, double offset)> cp = null;
-                            collect_violated_endpoint_planes(v, fCurr, fPrev, vPos, workVerts[w], prof, -nCurr, -nPrev, dWork, -1.0, vertUmbrellas, vertTriToUmb, faceNormal, ref cp);
-                            collect_violated_endpoint_planes(w, fCurr, fPrev, workVerts[w], vPos, prof, -nCurr, -nPrev, dWork, -1.0, vertUmbrellas, vertTriToUmb, faceNormal, ref cp);
+                            List<(Vector3d n, Vector3d origin, double offset, int patch)> cp = null;
+                            collect_violated_endpoint_planes(v, fCurr, fPrev, vPos, workVerts[w], prof, -nCurr, -nPrev, dWork, -1.0, vertUmbrellas, vertTriToUmb, faceNormal, patchId, ref cp);
+                            collect_violated_endpoint_planes(w, fCurr, fPrev, workVerts[w], vPos, prof, -nCurr, -nPrev, dWork, -1.0, vertUmbrellas, vertTriToUmb, faceNormal, patchId, ref cp);
                             if (cp != null) { edgesOk = false; break; }
                         }
                     }
@@ -439,8 +443,7 @@ namespace gs
                 if (inc.Count != 2) continue;
                 int t0 = inc[0].tri, t1 = inc[1].tri;
                 if (!(data.IsCoreFace[t0] || data.IsCoreFace[t1])) continue;
-                bool isFlat = patchId[t0] == patchId[t1]
-                    || faceNormal[t0].Dot(faceNormal[t1]) > CoplanarDotThreshold
+                bool isFlat = is_same_offset_plane(patchId[t0], faceNormal[t0], patchId[t1], faceNormal[t1])
                     || (inc[0].u == inc[1].v && inc[0].v == inc[1].u
                         && ExactPredicates.Orient3d(workVerts[inc[0].u], workVerts[inc[0].v], workVerts[inc[0].opp], workVerts[inc[1].opp]) == 0);
                 if (!isFlat) continue;
@@ -532,7 +535,7 @@ namespace gs
             for (int i = 0; i < k; ++i) {
                 int fPrev = cycF[(i - 1 + k) % k];
                 int fCurr = cycF[i];
-                if (patchId[fPrev] == patchId[fCurr] || fn[fPrev].Dot(fn[fCurr]) > CoplanarDotThreshold) {
+                if (is_same_offset_plane(patchId[fPrev], fn[fPrev], patchId[fCurr], fn[fCurr])) {
                     edgeType[i] = 0;
                     continue;
                 }
