@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LISTS = os.path.join(os.path.dirname(HERE), "thingi-pairs")
 SEED = 20261125
 SEED_ROUNDING = 20261208          # (the day of the owner's approval of the comparison)
-ROUNDING_MODES = ("off", "on")
+ROUNDING_MODES = ("on",)   # (#2427 probe branch: SafeRounding on only)
 OPS = ["union", "intersection", "difference"]
 
 def rows(name):

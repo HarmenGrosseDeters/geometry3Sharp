@@ -294,6 +294,28 @@ namespace g3
         /// <summary> the most the budget grows with the defects, as a factor of MaxPairTests (PairTestsDefectScale); 4: 20M </summary>
         public double PairTestsMaxGrowth = 4;
         // the effective budget of the last Apply
+        // ---- read-only signal probe (#2427; measurement only, never merged): null sink = off, no effect on any result ----
+        internal sealed class RoundingProbe
+        {
+            public int Tris, InitDeg, InitSI; public long PairBudget;
+            public long Step500Pt = -1; public double Step500Proj = double.NaN;
+            public long Pt500kProcessed = -1; public int Pt500kTotal; public double Pt500kProj = double.NaN;
+            public long Pt1MProcessed = -1; public int Pt1MTotal; public double Pt1MProj = double.NaN;
+            public int Pass0Total = -1; public int Pass0Visited; public int Pass0EndBad = -1; public long Pass0EndPt = -1;
+            public long FinalPt, Evaluations; public bool EvalLim; public int RemDeg, RemSI;
+        }
+        internal static System.Collections.Concurrent.ConcurrentQueue<RoundingProbe> ProbeSink;
+        RoundingProbe probe;
+        internal RoundingProbe LastProbe;
+        bool probePass0Done;
+        void probe_step(int visited, int total)
+        {
+            long pt = pairTests;
+            if (visited == 500) { probe.Step500Pt = pt; probe.Step500Proj = (double)pt * total / 500.0; }
+            if (probe.Pt500kProcessed < 0 && pt >= 500000) { probe.Pt500kProcessed = visited; probe.Pt500kTotal = total; probe.Pt500kProj = (double)pt * total / Math.Max(1, visited); }
+            if (probe.Pt1MProcessed < 0 && pt >= 1000000) { probe.Pt1MProcessed = visited; probe.Pt1MTotal = total; probe.Pt1MProj = (double)pt * total / Math.Max(1, visited); }
+        }
+
         long pairBudget;
         internal long PairBudget { get { return pairBudget; } }
         /// <summary> the repair stopped at MaxEvaluationsPerDefect or MaxPairTests: from there on no edit is proposed (see SmallestRejectedDrift) </summary>
@@ -1020,6 +1042,7 @@ namespace g3
             EvaluationLimitReached = false;
             StoppedByPairTests = false;
             pairBudget = MaxPairTests;      // (until the defects are counted; also where Apply returns before)
+            probe = null; LastProbe = null; probePass0Done = false;
             evaluations = maxEvaluations = 0;      // (maxEvaluations too: an early return below leaves no limit of an earlier Apply, #1489)
             reset_effort();
             // (the partner lists hold for no mesh yet: the caller may have changed it since the last Apply)
@@ -1161,6 +1184,7 @@ namespace g3
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
             pairBudget = pair_budget(MaxPairTests, PairTestsDefectScale, PairTestsMaxGrowth, pairs.Count + bad.Count + InitialFalseContacts);
+            if (ProbeSink != null) probe = new RoundingProbe { Tris = Mesh.TriangleCount, InitDeg = bad.Count, InitSI = pairs.Count, PairBudget = pairBudget };
             // (#1216) the closed components that may be removed as tiny or thin, measured before the first edit; only where an
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
@@ -1236,6 +1260,13 @@ namespace g3
             RemainingDegenerate = bad.Count;
             List<List<int>> contactsLeft = PointIdF != null && atPosition != null ? false_contacts() : null;
             RemainingFalseContacts = contactsLeft != null ? contactsLeft.Count : 0;
+            if (probe != null) {
+                probe.FinalPt = pairTests; probe.Evaluations = evaluations; probe.EvalLim = EvaluationLimitReached;
+                probe.RemDeg = RemainingDegenerate; probe.RemSI = RemainingIntersections;
+                LastProbe = probe;
+                ProbeSink?.Enqueue(probe);
+                probe = null;
+            }
             int at = FirstDefectTriangle(bad, pairs);
             if (at >= 0) {
                 RemainingDefectAt = Mesh.GetTriCentroid(at);
@@ -1284,7 +1315,11 @@ namespace g3
                 changed = new HashSet<int>();
                 // smallest first: their contraction often fixes the larger neighbours too
                 bad.Sort((x, y) => area(x).CompareTo(area(y)));
+                bool p0 = probe != null && probePass0Done == false && pass == 0;
+                int p0Visited = 0;
+                if (p0) probe.Pass0Total = bad.Count;
                 foreach (int t in bad) {
+                    if (p0) probe_step(++p0Visited, bad.Count);
                     if (Mesh.IsTriangle(t) == false || is_bad(t) == false)
                         continue;
                     Index3i tv = Mesh.GetTriangle(t);
@@ -1307,6 +1342,7 @@ namespace g3
                     pairs = intersecting_pairs();
                 }
                 bad = degenerate_triangles();
+                if (p0) { probe.Pass0EndBad = bad.Count; probe.Pass0Visited = p0Visited; probe.Pass0EndPt = pairTests; probePass0Done = true; }
                 if (Collapses + Flips + Moves + Zips == edits || EvaluationLimitReached)
                     break;
             }

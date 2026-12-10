@@ -120,6 +120,8 @@ static class RoundingThingi
         WindingContouring.DefaultStepOneLevelAtATime = stepOne;
         WindingContouring.LastRefinementStats = null;
         DMesh3 result = null;
+        var probes = new System.Collections.Concurrent.ConcurrentQueue<MeshRoundingRepair.RoundingProbe>();
+        MeshRoundingRepair.ProbeSink = probes;
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = on };
             var sw = Stopwatch.StartNew();
@@ -145,6 +147,7 @@ static class RoundingThingi
             row["frame_scale"] = frame;
             Rounding(row, "resolve", repair.ExactResolveRounding, diag, frame);
             Rounding(row, "separated", repair.SeparatedRounding, diag, frame);
+            row["probes"] = ProbeRows(probes.ToArray(), repair.ExactResolveRounding?.LastProbe, repair.SeparatedRounding?.LastProbe);
             if (protoLabel != null) {
                 if (!double.IsNaN(repair.RepairVolumeIoU))
                     row["repair_iou"] = repair.RepairVolumeIoU;
@@ -199,9 +202,32 @@ static class RoundingThingi
             Emit(row);
             return result;
         } finally {
+            MeshRoundingRepair.ProbeSink = null;
             WindingContouring.DefaultKeepLocalAboveMaxFraction = prevKeep;
             WindingContouring.DefaultStepOneLevelAtATime = prevStep;
         }
+    }
+
+    // #2427 (measurement only): every rounding Apply of the run in order; "role": resolve / separated for the instances the repair kept
+    // (the last round of each), else "other" (earlier rounds, the retry); the row is compact, ratios are of the pair budget
+    static List<object> ProbeRows(MeshRoundingRepair.RoundingProbe[] ps, MeshRoundingRepair.RoundingProbe resolve, MeshRoundingRepair.RoundingProbe separated)
+    {
+        var o = new List<object>();
+        for (int i = 0; i < ps.Length; ++i) {
+            var p = ps[i];
+            double b = Math.Max(1, p.PairBudget);
+            var d = new Dictionary<string, object> {
+                ["i"] = i, ["role"] = ReferenceEquals(p, resolve) ? "resolve" : ReferenceEquals(p, separated) ? "separated" : "other",
+                ["tris"] = p.Tris, ["init_deg"] = p.InitDeg, ["init_si"] = p.InitSI, ["budget"] = p.PairBudget,
+                ["p0_total"] = p.Pass0Total, ["p0_visited"] = p.Pass0Visited, ["p0_end_bad"] = p.Pass0EndBad, ["p0_end_pt"] = p.Pass0EndPt,
+                ["s500_pt"] = p.Step500Pt, ["s500_proj"] = p.Step500Pt < 0 ? -1.0 : p.Step500Proj / b,
+                ["pt500k_visited"] = p.Pt500kProcessed, ["pt500k_total"] = p.Pt500kTotal, ["pt500k_proj"] = p.Pt500kProcessed < 0 ? -1.0 : p.Pt500kProj / b,
+                ["pt1m_visited"] = p.Pt1MProcessed, ["pt1m_total"] = p.Pt1MTotal, ["pt1m_proj"] = p.Pt1MProcessed < 0 ? -1.0 : p.Pt1MProj / b,
+                ["final_pt"] = p.FinalPt, ["evals"] = p.Evaluations, ["eval_lim"] = p.EvalLim, ["rem_deg"] = p.RemDeg, ["rem_si"] = p.RemSI,
+            };
+            o.Add(d);
+        }
+        return o;
     }
 
     static void Rounding(Dictionary<string, object> row, string name, MeshRoundingRepair r, double diag, double frame)
