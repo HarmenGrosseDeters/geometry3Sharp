@@ -220,10 +220,10 @@ namespace g3
         }
 
         // min-heap of (cost, triangle, chart) in the order of Tuple.Create(cost, triangle, chart) (double.CompareTo, then ints)
-        sealed class GrowHeap
+        internal sealed class GrowHeap
         {
             double[] c; int[] t, k; int count;
-            public GrowHeap(int capacity) { c = new double[capacity]; t = new int[capacity]; k = new int[capacity]; }
+            internal GrowHeap(int capacity) { c = new double[capacity]; t = new int[capacity]; k = new int[capacity]; }
             static bool less(double c1, int t1, int k1, double c2, int t2, int k2)
             {
                 int r = c1.CompareTo(c2);
@@ -231,7 +231,7 @@ namespace g3
                 if (t1 != t2) return t1 < t2;
                 return k1 < k2;
             }
-            public void Push(double cost, int tri, int chart)
+            internal void Push(double cost, int tri, int chart)
             {
                 if (count == c.Length) { Array.Resize(ref c, count * 2); Array.Resize(ref t, count * 2); Array.Resize(ref k, count * 2); }
                 int i = count++;
@@ -243,7 +243,7 @@ namespace g3
                 }
                 c[i] = cost; t[i] = tri; k[i] = chart;
             }
-            public bool Pop(out double cost, out int tri, out int chart)
+            internal bool Pop(out double cost, out int tri, out int chart)
             {
                 if (count == 0) { cost = 0; tri = chart = -1; return false; }
                 cost = c[0]; tri = t[0]; chart = k[0];
