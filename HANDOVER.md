@@ -360,3 +360,6 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 - Harmen ("ja zu allem"): the size-exception threshold (above 5M arrangement pieces, at most about 25 us per piece) is confirmed. #2519 head 03b063b1 drops the "proposal" wording; merges when the docs full-ci is green.
 - #2506 (CDT route A design note) closed unmerged on the owner's yes; comment 7597851386 points to the stop comment 7577233237 and G2's m = 1.00 result.
 - #2528 benchmark-ab (owner-approved workflow_dispatch workflow): Sonnet review CHANGES (alternation was per process); head 3866ebfb adds `profile --ab <switch>` (in-process, one row per side) plus hardening. After it merges: dispatch for #2525 with switch footprint (needs #2525 to be merged with master so its Profile.cs has --ab; add `["footprint"]` to Profile.AbSwitches there).
+
+## 2026-12-10 20:55 Berlin - rounding fast-fail gate parked
+- Owner decision: parked. Corpus result on #2427 (comment 7597852961): InitDeg has false positives, the best signal catches 17 of 30, saving 1.5-1.9 % of corpus repair time. Recorded on #2427. #2519 merged earlier (threshold confirmed).
