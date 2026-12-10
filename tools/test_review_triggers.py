@@ -126,6 +126,7 @@ class RealSamples(unittest.TestCase):
         "5": "int i = (int)x;", "6": "int cells = nx * ny;", "7": "public bool Compute() {", "8": "var d = double.Parse(s);",
         "9": "Parallel.For(0, n, i => {});", "10": "var g = new SpatialHash();" , "10a": "var oracle = new Oracle();",
         "11": "public class Foo {", "12": "var g = new Generator();", "14": "while (worklist.Count > 0) {}",
+        "16": "if (++pairTests > MaxPairTestsLimit) break;",
     }
 
     def test_every_class_has_a_matching_sample(self):
@@ -186,6 +187,14 @@ class RealChecklist(unittest.TestCase):
     def test_rational_operands_match_global_work_budget_class(self):
         self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "var n = new BigInteger(x);")))
         self.assertIn("14", self.hits(diff("mesh_ops/A.cs", "var p = RationalPlane.FromDouble(a, b);")))
+
+    def test_budget_charge_class_16(self):
+        self.assertIn("16", self.hits(diff("mesh_ops/A.cs", "if (++exactTests > limit) break;".replace("limit", "MaxLimit"))))
+        self.assertIn("16", self.hits(diff("mesh_ops/A.cs", "res.ExactPairTests++;")))
+        self.assertIn("16", self.hits(diff("mesh_ops/A.cs", "clusterWork += 10;")))
+        self.assertIn("16", self.hits(diff("comp_geom/A.cs", "long cap = SeamWorkLimit;")))
+        self.assertNotIn("16", self.hits(diff("mesh_ops/A.cs", "int x = a + b;")))
+        self.assertNotIn("16", self.hits(diff("tests/geometry3Sharp.Tests/FooTests.cs", "Assert.True(r.ExactPairTests <= budget);")))
 
     def test_cap_test_hook_matches_limits_class(self):
         self.assertIn("6", self.hits(diff("mesh_ops/A.cs", "internal static int MaxVisitsForTest;")))
