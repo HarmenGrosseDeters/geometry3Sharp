@@ -16,6 +16,11 @@
 //     --rounding-max-pair-tests <n>          RoundingMaxPairTests (the rounding's pair-test budget; default 5M)
 //     --tree-parallel-from <n>               TriangleBoxTree.ParallelBuildFrom = n (default 8192: trees of fewer boxes are built
 //                                            serially; the tree, and so every result, is the same, see docs/perf/BOOLEAN_THREAD_SCALING.md)
+//     --footprint on|off                     ExactMeshBoolean.CrossingFootprint (#2409 B1, default on): off is the box test of the
+//                                            crossing grid alone; the output hash is the same; the "footprint" object
+//                                            reports the candidates of carried_crossings dropped and passed
+//     --footprint-counts                     count the candidates the footprint dropped and passed (a shared counter on each step, so
+//                                            timings with it are not those of the default)
 //     --antipodal-unlimited                  AntipodalMaxBoundarySegments and AntipodalMaxTriangles unlimited (the
 //                                            open-operand classification on the Antipodal path everywhere; T5 option A)
 // Filter failures are counted only by a library built with -p:G3PredicateStats=true (PredicateStats); in a normal
@@ -39,6 +44,7 @@ static class Profile
         int repeat = 3;
         bool exact = false, safe = false, antipodalUnlimited = false, median = false;
         long maxPairTests = -1;
+        bool footprint = true, footprintCounts = false;
         int treeParallelFrom = -1;
         var cases = new List<string>();
         for (int i = 0; i < args.Length; ++i) {
@@ -48,6 +54,8 @@ static class Profile
             else if (args[i] == "--safe-rounding") safe = true;
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
+            else if (args[i] == "--footprint") footprint = args[++i] != "off";
+            else if (args[i] == "--footprint-counts") footprintCounts = true;
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
             else if (File.Exists(args[i]) && Directory.Exists(args[i]) == false)
@@ -118,6 +126,8 @@ static class Profile
                     var boolean = run.Value();
                     boolean.ComputeExactVertices = exact;
                     boolean.SafeRounding = safe;
+                    boolean.CrossingFootprint = footprint;
+                    boolean.CountFootprint = footprintCounts;
                     if (maxPairTests >= 0)
                         boolean.RoundingMaxPairTests = maxPairTests;
                     if (antipodalUnlimited) {
@@ -157,6 +167,7 @@ static class Profile
                         ["gc"] = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen1"] = GC.CollectionCount(1) - gc1,
                             ["gen2"] = GC.CollectionCount(2) - gc2, ["pause_ms"] = (long)(NetCompat.GcPause() - pause0).TotalMilliseconds },
                         ["counts"] = boolean.Counts,
+                        ["footprint"] = new Dictionary<string, object> { ["on"] = footprint, ["dropped"] = boolean.FootprintDropped, ["passed"] = boolean.FootprintPassed },
                         ["triangles"] = ok ? boolean.Result.TriangleCount : -1,
                     };
                     if (boolean.Rounding != null) {
