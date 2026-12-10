@@ -398,3 +398,5 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 - #2142 closed on the owner's decision (parallel cluster repair not needed; #2425 numbers: full repair 1.4-3.0 s).
 - #2266 brief is partly outdated: .NET 11 PR 1 (#2333, library-owned BigInteger->double) and PR 2 (#2351, .NET 11 CI leg) were merged 2026-12-07; what remains of the brief is options A-E (O-RANDOM fix B, rounding stage C, ids D, libm E).
 - benchmark-ab: #2528 merged, first dispatch (run 48634084374) failed on argparse `--common "--safe-rounding"`; fix PR #2531; then re-dispatch for #2525 (head 593c7722, switch footprint, ids 55928 1087141 42327).
+
+Correction (2026-12-10 21:35 Berlin): the commit 1f94297 above carries a wrong `Claude-Session` trailer. The triage was done in the thread "Triage and reduce open issues", session https://claude.ai/code/session_01AaGT5DQuzbrGb72YuRrf9u. No force push (owner decision).
