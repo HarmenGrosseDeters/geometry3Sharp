@@ -174,7 +174,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FacesOfASoupSolid_AreNotQueriedForTheirWindingNumber()
         {
-            // the solid is a soup (open tetrahedra) and next to it copies of all its faces, each a flat component and a face of the solid: none
+            // the solid is open (open tetrahedra) and next to it copies of all its faces, each a flat component and a face of the solid: none
             // needs a winding number (before, one per distinct position of each: 0.6 ms per query on a 167,000-triangle soup solid)
             DMesh3 m = OpenTetrahedra(1, 150);
             int solid = m.TriangleCount;
@@ -191,9 +191,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void EachPositionIsQueriedOnce_ForTheSoupTrianglesThatShareIt()
         {
-            // 7 triangles far from a soup solid that meet at one point (a third of their boundary vertices on another component: not faces of
+            // 7 triangles far from an open solid that meet at one point (a third of their boundary vertices on another component: not faces of
             // a solid): a flat component each, a winding number per distinct position, 1 + 14, not 7 * 3
-            DMesh3 m = OpenTetrahedra(1, 150);
+            DMesh3 m = OpenTetrahedra(1, 2);
             var apex = new Vector3d(3, 0, 0);
             for (int i = 0; i < 7; ++i) {
                 double a = i * 0.8;

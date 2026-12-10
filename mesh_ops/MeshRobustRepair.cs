@@ -3458,18 +3458,20 @@ namespace gs
                 foreach (int t in comps.Components[k].Indices)
                     componentOf[t] = k;
             // (the two conditions are pure functions of the component, so their order does not change the set left out, and the order is a
-            // question of cost. Where the solid is a soup itself (as many boundary edges as triangles: the winding number of such a mesh is a
-            // sum over all its triangles per query, 0.6 ms at 167,000 triangles), the face-of-a-solid test goes first, a nearest-triangle query
-            // per boundary vertex: the unwelded soup of a solid has thousands of flat components, each a face of the solid, which it spares
-            // the winding numbers; and the winding numbers of a position are kept, a soup repeats every position at each triangle that has
-            // it. Otherwise a winding number is cheap, and the tree over the input is built only for a component that crosses, as before)
-            bool soupSolid = solid.TriangleCount > 64 && solid.BoundaryEdgeIndices().Count() >= solid.TriangleCount;
+            // question of cost. The winding number of a solid that is open is a sum over its boundary or, on a soup, over all its triangles per
+            // query (0.6 ms at 167,000 triangles), that of a closed one a single ray. With many flat components (one query per vertex of each)
+            // against an open solid, the face-of-a-solid test goes first, a nearest-triangle query per boundary vertex: the unwelded soup of
+            // a solid has thousands of flat components, each a face of the solid, which it spares the winding numbers; and the winding
+            // numbers of a position are kept, a soup repeats every position at each triangle that has it. The tree over the input costs about
+            // 0.25 microseconds a triangle, a flat component or more per 24 triangles of the input pay for it.
+            // Otherwise the order and the lazy tree are as before)
+            bool faceFirst = flat.Count * 24L >= input.TriangleCount && solid.BoundaryEdgeIndices().Any();
             DMeshAABBTree3 tree = null;
-            var windingAt = soupSolid ? new Dictionary<(long, long, long), double>() : null;
+            var windingAt = faceFirst ? new Dictionary<(long, long, long), double>() : null;
             List<int> leaveOut = null;
             foreach (int c in flat) {
                 int[] tris = comps.Components[c].Indices;
-                if (soupSolid) {
+                if (faceFirst) {
                     tree = tree ?? new DMeshAABBTree3(input, true);
                     if (bounds_other_components(input, tris, c, componentOf, tree))
                         continue;
