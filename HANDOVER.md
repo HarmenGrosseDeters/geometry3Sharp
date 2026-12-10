@@ -400,3 +400,7 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 - benchmark-ab: #2528 merged, first dispatch (run 48634084374) failed on argparse `--common "--safe-rounding"`; fix PR #2531; then re-dispatch for #2525 (head 593c7722, switch footprint, ids 55928 1087141 42327).
 
 Correction (2026-12-10 21:35 Berlin): the commit 1f94297 above carries a wrong `Claude-Session` trailer. The triage was done in the thread "Triage and reduce open issues", session https://claude.ai/code/session_01AaGT5DQuzbrGb72YuRrf9u. No force push (owner decision).
+
+## 2026-12-10 22:35 Berlin - decisions and merges
+- Owner OK (Harmen, "okay, so machen wie vorgeschlagen"): determinism ledger (gate file) edit in #2534 (tightens the gate); also the wrap cap for 59323 (stop a cluster wrap past the work cap, about 75 % of that model's time, a few outputs may change) and #2521 output change on 9 cases once G4's fixes and review are done. #2534 merged at 106b4197 (exact review green, full-ci green).
+- Merged this evening: #2519, #2528, #2531, #2530 (G5 GateQueue, 13 hand mutants), #2533 (tet crease order). #2527 is ready with full-ci set, merge when green. #2525 waits for the benchmark-ab run 48641740506 (footprint, in-process).
