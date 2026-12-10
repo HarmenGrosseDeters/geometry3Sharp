@@ -113,7 +113,7 @@ namespace g3
             V = v;
             H = h;
             TriangleSlots = triangleSlots;
-            mark = new int[Math.Max(4, triangleSlots)];
+            mark = new int[Math.Max(4, v.Length / 3)];
             startAt = new int[N + 1];
         }
 

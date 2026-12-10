@@ -78,13 +78,56 @@ namespace g3
         /// </summary>
         public int? OutputDecimalPlaces;
 
+        bool? divideAndConquerOverride;
+
+        /// <summary>
+        /// Switch for Option C divide-and-conquer point triangulation (#2220):
+        /// default <c>true</c> from <see cref="DelaunayMesh2.DefaultParallelMinPoints"/> (16,384) points up.
+        /// </summary>
+        internal bool DivideAndConquer {
+            get => divideAndConquerOverride ?? true;
+            set => divideAndConquerOverride = value;
+        }
+
+        /// <summary> Internal thread control for tests and benchmarks: 0 = default, 1 = serial, &gt; 1 = fixed worker count. </summary>
+        internal int MaxThreads;
+
+        /// <summary> Internal threshold override for tests (used when <see cref="DivideAndConquer"/> is explicitly set). </summary>
+        internal int ParallelMinPoints = DelaunayMesh2.DefaultParallelMinPoints;
+
+        /// <summary> Internal block count override for tests (0 = automatic). </summary>
+        internal int ForceBlocksForTests;
+
+        /// <summary> Diagnostic for tests: whether the last <see cref="Compute"/> call used Option C D&amp;C for its initial point triangulation. </summary>
+        [ThreadStatic] internal static bool LastComputeUsedDivideAndConquerOnThisThread;
+
+        /// <summary> Diagnostic for tests: number of Option C merge nodes that hit the seam-work fallback. </summary>
+        [ThreadStatic] internal static int LastDivideAndConquerSeamFallbackCountOnThisThread;
+
+        /// <summary> Diagnostic for tests: number of Option C merge nodes that took the degenerate serial fallback. </summary>
+        [ThreadStatic] internal static int LastDivideAndConquerDegenerateFallbackCountOnThisThread;
+
         /// <exception cref="ArgumentException">The input is invalid, or SnapTolerance / WedgeTolerance / OutputDecimalPlaces is invalid or conflicting.</exception>
         /// <exception cref="ArgumentOutOfRangeException"><see cref="OutputDecimalPlaces"/> is outside <c>[0, 15]</c>.</exception>
         public ConstrainedTriangulation2Result Compute(ConstrainedMesh2Input input, CancellationToken cancellationToken = default(CancellationToken))
         {
+            LastComputeUsedDivideAndConquerOnThisThread = false;
+            LastDivideAndConquerSeamFallbackCountOnThisThread = 0;
+            LastDivideAndConquerDegenerateFallbackCountOnThisThread = 0;
             if (input == null) throw new ArgumentNullException(nameof(input));
             ResolveSnapGrid(SnapTolerance, OutputDecimalPlaces, out double tolerance, out int decimalPlaces);
-            return Preprocess(input, tolerance, WedgeTolerance, cancellationToken, (snapped, snap) => new Builder(snapped, ResolveCrossings, cancellationToken) { OuterRingsCollapsed = snap?.OuterRingsCollapsed ?? false, SnapRounded = snap != null }.Run(), decimalPlaces);
+            bool useDc = DivideAndConquer;
+            int dcMinPts = divideAndConquerOverride == true ? Math.Max(2, ParallelMinPoints) : DelaunayMesh2.DefaultParallelMinPoints;
+            int maxThreads = MaxThreads;
+            int forceBlocks = ForceBlocksForTests;
+            return Preprocess(input, tolerance, WedgeTolerance, cancellationToken, (snapped, snap) => new Builder(snapped, ResolveCrossings, cancellationToken) {
+                OuterRingsCollapsed = snap?.OuterRingsCollapsed ?? false,
+                SnapRounded = snap != null,
+                UseDivideAndConquer = useDc,
+                DivideAndConquerMinPoints = dcMinPts,
+                MaxThreads = maxThreads,
+                ForceBlocksForTests = forceBlocks
+            }.Run(), decimalPlaces);
         }
 
         internal static ConstrainedTriangulation2Result Preprocess(ConstrainedMesh2Input input, double snapTolerance, double wedgeTolerance, CancellationToken cancel,
@@ -430,6 +473,10 @@ namespace g3
             /// <summary> Optional domain and region tag classifier (triangle vertices -> tag: -1 outside, 0 domain with no region, > 0 for 1 + region index).
             /// When set, classifies constraint-bounded cells in <see cref="Output"/> instead of ring-parity and seed flooding. </summary>
             internal Func<Vector2d, Vector2d, Vector2d, int> ClassifyTriangle;
+            internal bool UseDivideAndConquer;
+            internal int DivideAndConquerMinPoints = DelaunayMesh2.DefaultParallelMinPoints;
+            internal int MaxThreads;
+            internal int ForceBlocksForTests;
 
             internal Builder(ConstrainedMesh2Input input, bool resolve, CancellationToken cancel)
             {
@@ -486,6 +533,9 @@ namespace g3
 
             internal ConstrainedTriangulation2Result Run()
             {
+                LastComputeUsedDivideAndConquerOnThisThread = false;
+                LastDivideAndConquerSeamFallbackCountOnThisThread = 0;
+                LastDivideAndConquerDegenerateFallbackCountOnThisThread = 0;
                 if (hasRun) ResetRunState();
                 hasRun = true;
                 Validate();
@@ -512,19 +562,43 @@ namespace g3
                     scaledTolerance = ExactPoint3.ScaleB(magnitude, shift) * AutoToleranceFactor;
                 }
                 cancel.ThrowIfCancellationRequested();
-                MergeNearPoints(x, y);
-                // (the ranks of the prefilter serve the insertion order when no point moved)
-                order = ranked != null ? ranked.InsertionOrder() : DelaunayKernel2.InsertionOrder(x, y);
-                ranked = null;
-                rank = new int[n];
-                var pts = new Vector2d[n];
-                for (int r = 0; r < n; ++r) { int idx = order[r]; pts[r] = new Vector2d(x[idx], y[idx]); rank[idx] = r; }
-                k = new DelaunayKernel2(pts, order);
+                bool mergedAny = MergeNearPoints(x, y);
+                int leafCount = UseDivideAndConquer ? DelaunayMesh2.LeafCountFor(n, DivideAndConquerMinPoints) : 1;
                 bool area;
-                try {
-                    area = k.Build(cancel);
-                } catch (InvalidOperationException e) {
-                    return Fail(Triangulation2FailureKind.InvalidTopology, null, e.Message);
+                if (leafCount > 1) {
+                    ranked = null;
+                    Vector2d[] buildPts;
+                    if (!mergedAny) {
+                        buildPts = vertices;
+                    } else {
+                        // Decision D17: keep unmerged input coordinates on output vertices; triangulate merged coordinates.
+                        buildPts = new Vector2d[n];
+                        for (int i = 0; i < n; ++i) buildPts[i] = new Vector2d(x[i], y[i]);
+                    }
+                    bool par = MaxThreads != 1 && (gParallel.SerialOnThisThread || Environment.ProcessorCount > 1 || MaxThreads > 1);
+                    try {
+                        k = BuildPointDtDivideAndConquer(buildPts, leafCount, par, out area);
+                    } catch (InvalidOperationException e) {
+                        return Fail(Triangulation2FailureKind.InvalidTopology, null, e.Message);
+                    }
+                    order = k.Input;
+                    rank = k.Input;
+                    LastComputeUsedDivideAndConquerOnThisThread = true;
+                    LastDivideAndConquerSeamFallbackCountOnThisThread = DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
+                    LastDivideAndConquerDegenerateFallbackCountOnThisThread = DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread;
+                } else {
+                    // (the ranks of the prefilter serve the insertion order when no point moved)
+                    order = ranked != null ? ranked.InsertionOrder() : DelaunayKernel2.InsertionOrder(x, y);
+                    ranked = null;
+                    rank = new int[n];
+                    var pts = new Vector2d[n];
+                    for (int r = 0; r < n; ++r) { int idx = order[r]; pts[r] = new Vector2d(x[idx], y[idx]); rank[idx] = r; }
+                    k = new DelaunayKernel2(pts, order);
+                    try {
+                        area = k.Build(cancel);
+                    } catch (InvalidOperationException e) {
+                        return Fail(Triangulation2FailureKind.InvalidTopology, null, e.Message);
+                    }
                 }
                 var mapping = new int[n];
                 if (!area) {
@@ -559,6 +633,25 @@ namespace g3
                 return Output(vertices, mapping);
             }
 
+            DelaunayKernel2 BuildPointDtDivideAndConquer(Vector2d[] buildPts, int leafCount, bool par, out bool area)
+            {
+                if (par) {
+                    using (var runner = new DelaunayKernel2.ParallelRunner(MaxThreads, ForceBlocksForTests))
+                        return BuildPointDtDivideAndConquerWithRunner(buildPts, leafCount, runner, out area);
+                }
+                return BuildPointDtDivideAndConquerWithRunner(buildPts, leafCount, null, out area);
+            }
+
+            DelaunayKernel2 BuildPointDtDivideAndConquerWithRunner(Vector2d[] buildPts, int leafCount,
+                DelaunayKernel2.ParallelRunner runner, out bool area)
+            {
+                int[] perm = DelaunayMesh2.PartitionAlternatingCuts(buildPts, leafCount, runner, out var cuts, out var leafLo, out var leafHi);
+                cancel.ThrowIfCancellationRequested();
+                var leafResults = DelaunayMesh2.BuildLeaves(buildPts, perm, leafLo, leafHi, runner, cancel);
+                var assembly = DelaunayMesh2.AssembleFlatLeaves(buildPts.Length, perm, cuts, leafResults, runner);
+                return DelaunayMesh2.MergeTree(buildPts, assembly, runner, cancel, out area);
+            }
+
             /// <summary>
             /// Points within the automatic tolerance of an earlier point are merged into it (spec O11, Q14): they get its coordinates
             /// for the triangulation, so the kernel maps them to it as exact duplicates; their slots keep their own coordinates
@@ -568,10 +661,10 @@ namespace g3
             /// within the tolerance, and the two inputs mapped differently; #863). The diagnostic counts the points merged into another
             /// point; exact duplicates, also of a merged point, are not counted
             /// </summary>
-            void MergeNearPoints(double[] x, double[] y)
+            bool MergeNearPoints(double[] x, double[] y)
             {
-                if (!(scaledTolerance > 0) || n < 2) return;
-                if (!NoMergePrefilter && DelaunayKernel2.UsesRadixOrder(n) && NoPointsWithinTolerance(x, y)) return;
+                if (!(scaledTolerance > 0) || n < 2) return false;
+                if (!NoMergePrefilter && DelaunayKernel2.UsesRadixOrder(n) && NoPointsWithinTolerance(x, y)) return false;
                 double cell = 2 * scaledTolerance, tol2 = scaledTolerance * scaledTolerance;
                 double ox = x[0], oy = y[0];
                 // intrusive singly-linked lists per cell (head in high 32 bits, tail in low 32 bits): preserves exact ascending
@@ -612,6 +705,7 @@ namespace g3
                     }
                 }
                 if (merged > 0) diagnostics.Add(merged + " points within the automatic tolerance of another point were merged into it");
+                return merged > 0;
             }
 
             /// <summary> ranks of the points, kept from <see cref="NoPointsWithinTolerance"/> for the insertion order while no point has moved </summary>

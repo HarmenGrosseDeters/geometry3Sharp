@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 
 namespace g3
 {
@@ -56,7 +57,10 @@ namespace g3
                 if (count <= 0) return;
                 if (count == 1) { body(0); return; }
                 if (team != null) team.For(count, body);
-                else gParallel.ForRange(count, body);
+                else {
+                    try { gParallel.ForRange(count, body); }
+                    catch (AggregateException e) { RethrowUnwrapped(e); }
+                }
             }
 
             internal void For<TLocal>(int count, Func<TLocal> localInit, Action<int, TLocal> body)
@@ -68,8 +72,34 @@ namespace g3
                     for (int w = 0; w < locals.Length; ++w) locals[w] = localInit();
                     team.For(count, (i, w) => body(i, locals[w]));
                 } else {
-                    gParallel.ForRange(count, localInit, body);
+                    try { gParallel.ForRange(count, localInit, body); }
+                    catch (AggregateException e) { RethrowUnwrapped(e); }
                 }
+            }
+
+            static void RethrowUnwrapped(AggregateException e)
+            {
+                var flat = e.Flatten().InnerExceptions;
+                if (flat.Count == 1)
+                    ExceptionDispatchInfo.Capture(flat[0]).Throw();
+                bool allCancel = true;
+                InvalidOperationException firstInvalidOp = null;
+                bool allInvalidOpOrCancel = true;
+                for (int i = 0; i < flat.Count; ++i) {
+                    var ex = flat[i];
+                    if (ex is OperationCanceledException) continue;
+                    allCancel = false;
+                    if (ex is InvalidOperationException ioe) {
+                        if (firstInvalidOp == null) firstInvalidOp = ioe;
+                    } else {
+                        allInvalidOpOrCancel = false;
+                    }
+                }
+                if (allCancel && flat.Count > 0)
+                    ExceptionDispatchInfo.Capture(flat[0]).Throw();
+                if (allInvalidOpOrCancel && firstInvalidOp != null)
+                    ExceptionDispatchInfo.Capture(firstInvalidOp).Throw();
+                ExceptionDispatchInfo.Capture(e).Throw();
             }
 
             public void Dispose() { team?.Dispose(); }
