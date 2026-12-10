@@ -254,3 +254,13 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 1. C1 only at strictly convex (Tier-1) vertices with the exact cap-match guard (unsnapSlab == 0); mixed vertices move to the exact shared point pool step together with the reflex miter pockets. Gain: -37..38 % pieces, ~2x wall time on CubeSphere16_Out / N2114 (oracle PASS).
 2. C1 is output-changing (rounding film only: SymDiff 1-2e-10, relV 1e-11; owner's earlier "empty SymDiff" gate missed by that). Accepted with a test contract: exact SymDiff vs master below a stated k*ulp*area bound, oracle PASS, Similarity.All bit-identical, non-C1 paths bit-identical to master; hashes re-pinned with that justification; guide + UPSTREAM_CHANGES entry.
 3. Contract A goes into #2497 now (strategy note + offsets guide incl. where today's output deviates), then the C1 PR separately.
+
+## 2026-12-10 morning (project coordinator thread session_01AaGT5CsJUFkdTpK6wXm2tA)
+
+- Owner OK 2026-12-10 06:01: REVIEW_CHECKLIST class "budget charge coupled to the implementation" (from the budget audit); PR to follow, plus one issue per silent class-C budget.
+- Owner OK 06:04: running sessions report to the new coordinator; move the scheduled tasks and archive the old coordinator. B3 and the budget-audit session were told the new id.
+- #2505 merged 06:49 (a649e111). #2504 master merge af3d73f5 delta-checked OK (comment), but full-ci red (SolidifyLever2Tests on the legacy Pass-2 path): G5 instruction relayed by the project chat.
+- Reviews posted (one each, do not repeat): #2503 e9e381c6 CHANGES minor (mutant M2 test, UPSTREAM_CHANGES 1T line, counter reset); #2510 7909097f CHANGES blocking (F1 dented-patch edge counts as Tier-1, 107 ulp·area vs bound 8; k=8 fitted; 6 survivors); #2497 349595ce CHANGES (33.5 s test; benchmark-only harness code). G4 and G2 instruction blocks given to the owner.
+- Lesson: the project thread has no create_session/archive_session on other sessions. Reviews ran as in-thread sub-agents (about 45 min of silence for the owner). Next time: short status line before any long step; reviews go to sessions started by a session that has create_session.
+- Lesson: background merge scripts die when the thread's container restarts or the turn ends; merge117 exited on the #2504 red full-ci, #2505 was merged by hand.
+- Scheduled tasks: proposal to the owner to bind them to the project coordinator session (which can create sessions), not to a thread; not executed yet. Old coordinator not archived yet.
