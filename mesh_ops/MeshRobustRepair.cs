@@ -2262,16 +2262,13 @@ namespace gs
                 return PartsLost;
             return "";
         }
-        int dbgCalls;
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
         // the input's solid of the volume checks, once per Apply(): its flat open components left out (WithoutFlatSheets, #2010)
         MeshRepairMetrics.SolidReference input_solid(DMesh3 input)
         {
             if (inputSolid == null || inputSolidOf != input) {
-                lock (DbgFlat) DbgFlat.Clear(); MeshRoundingRepair.DbgExact = 0; MeshRoundingRepair.DbgExactTicks = 0;
                 DMesh3 withoutFlat = WithoutFlatSheets(input);
-                lock (DbgFlat) foreach (var kv in DbgFlat) PhaseMilliseconds["dbg." + kv.Key + "_" + (++dbgCalls)] = kv.Value;
                 inputSolid = applyCache != null
                     ? new MeshRepairMetrics.SolidReference(withoutFlat, applyCache.GetOrientedCopy)
                     : new MeshRepairMetrics.SolidReference(withoutFlat);
@@ -3427,14 +3424,8 @@ namespace gs
         /// resolve's input, the repair stage's caps, and keeps any with a vertex at an exclusive position of a qualifying input component;
         /// a face of a soup is open, and a soup solid that the repair stage closes has a real volume)
         /// </summary>
-        // TEMPORARY PROBE (never merged)
-        public static readonly Dictionary<string, long> DbgFlat = new Dictionary<string, long>();
-        static long dbg_t() { return System.Diagnostics.Stopwatch.GetTimestamp(); }
-        static void dbg_add(string k, long t0) { lock (DbgFlat) { DbgFlat.TryGetValue(k, out long c); DbgFlat[k] = c + (dbg_t() - t0) * 1000 / System.Diagnostics.Stopwatch.Frequency; } }
-        static void dbg_set(string k, long v) { lock (DbgFlat) { DbgFlat[k] = v; } }
         internal static DMesh3 WithoutFlatSheets(DMesh3 input)
         {
-            long dT = dbg_t();
             bool open = false;
             foreach (int eid in input.BoundaryEdgeIndices()) {
                 open = true;
@@ -3442,32 +3433,18 @@ namespace gs
             }
             if (open == false)
                 return input;
-            dbg_add("fs_open", dT); dT = dbg_t();
             var comps = new MeshConnectedComponents(input);
             comps.FindConnectedT();
-            dbg_add("fs_components", dT); dT = dbg_t();
             var cap = new CapBuffers();
             List<int> flat = null;
             int flatTriangles = 0;
-            long single = 0, singleFlat = 0, maxLen = 0, exactBefore = MeshRoundingRepair.DbgExact;
-            long tCap = 0, tCapMulti = 0;
             for (int c = 0; c < comps.Count; ++c) {
                 int[] tris = comps.Components[c].Indices;
-                long tc = dbg_t();
-                bool isFlat = CappedZeroVolume(input, tris, cap);
-                long el = dbg_t() - tc;
-                if (tris.Length == 1) { ++single; if (isFlat) ++singleFlat; } else tCapMulti += el;
-                maxLen = Math.Max(maxLen, tris.Length);
-                if (isFlat) {
+                if (CappedZeroVolume(input, tris, cap)) {
                     (flat = flat ?? new List<int>()).Add(c);
                     flatTriangles += tris.Length;
                 }
             }
-            dbg_add("fs_cap_loop", dT); dT = dbg_t();
-            dbg_set("fs_comps", comps.Count); dbg_set("fs_single", single); dbg_set("fs_single_flat", singleFlat); dbg_set("fs_maxcomp", maxLen);
-            dbg_set("fs_flat", flat == null ? 0 : flat.Count); dbg_set("fs_flat_tris", flatTriangles); dbg_set("fs_tris", input.TriangleCount);
-            dbg_set("fs_exact_calls", MeshRoundingRepair.DbgExact - exactBefore); dbg_set("fs_cap_multi_ms", tCapMulti * 1000 / System.Diagnostics.Stopwatch.Frequency);
-            dbg_set("fs_exact_ms", MeshRoundingRepair.DbgExactTicks * 1000 / System.Diagnostics.Stopwatch.Frequency);
             if (flat == null || flatTriangles == input.TriangleCount)
                 return input;
             // the other components and their winding number
@@ -3475,34 +3452,22 @@ namespace gs
             foreach (int c in flat)
                 foreach (int t in comps.Components[c].Indices)
                     solid.RemoveTriangle(t, false);
-            dbg_add("fs_copy", dT); dT = dbg_t();
             var solidTree = new DMeshAABBTree3(solid, true);
-            dbg_add("fs_solidtree", dT); dT = dbg_t();
-            dbg_set("fs_solid_tris", solid.TriangleCount);
             int[] componentOf = new int[input.MaxTriangleID];
             for (int k = 0; k < comps.Count; ++k)
                 foreach (int t in comps.Components[k].Indices)
                     componentOf[t] = k;
             DMeshAABBTree3 tree = null;
             List<int> leaveOut = null;
-            long tCross = 0, tBound = 0, nCross = 0;
             foreach (int c in flat) {
                 int[] tris = comps.Components[c].Indices;
-                long tx = dbg_t();
-                bool cs = crosses_solid(input, tris, solidTree);
-                tCross += dbg_t() - tx;
-                if (cs == false)
+                if (crosses_solid(input, tris, solidTree) == false)
                     continue;
-                ++nCross;
-                tx = dbg_t();
                 tree = tree ?? new DMeshAABBTree3(input, true);
-                bool bo = bounds_other_components(input, tris, c, componentOf, tree);
-                tBound += dbg_t() - tx;
-                if (bo)
+                if (bounds_other_components(input, tris, c, componentOf, tree))
                     continue;
                 (leaveOut = leaveOut ?? new List<int>()).AddRange(tris);
             }
-            dbg_set("fs_cross_ms", tCross * 1000 / System.Diagnostics.Stopwatch.Frequency); dbg_set("fs_bound_ms", tBound * 1000 / System.Diagnostics.Stopwatch.Frequency); dbg_set("fs_ncross", nCross);
             if (leaveOut == null)
                 return input;
             var m = new DMesh3(input);
