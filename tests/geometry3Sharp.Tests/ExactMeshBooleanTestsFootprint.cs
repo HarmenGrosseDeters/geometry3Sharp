@@ -28,7 +28,7 @@ namespace geometry3Sharp.Tests
 
         static ExactMeshBoolean Run(DMesh3 a, DMesh3 b, Ops op, bool footprint, bool surfaceCarry)
         {
-            var s = new ExactMeshBoolean(a, b, op) { AllowOpenMeshes = true, CrossingFootprint = footprint, CountFootprint = true, TracedSurfaceCarry = surfaceCarry, RecordOpenWinding = true };
+            var s = new ExactMeshBoolean(a, b, op) { AllowOpenMeshes = true, CrossingFootprint = footprint, CountFootprint = true, VerifyCrossingFootprint = true, TracedSurfaceCarry = surfaceCarry, RecordOpenWinding = true };
             Assert.True(s.Compute(), s.Error);
             return s;
         }

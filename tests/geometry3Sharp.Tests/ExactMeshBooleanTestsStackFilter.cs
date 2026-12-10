@@ -122,9 +122,7 @@ namespace geometry3Sharp.Tests
             // (AreaMajority: the layer fixtures hold two coincident copies of an open disc, which glue into a closed flat component
             // that is consistent only with one copy flipped, refused by default; the stack filters are tested as before)
             var s = new ExactMeshBoolean(a, b, op) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, RecordOpenWinding = true,
-                CoplanarBoxFilter = filters, MemoTracedSides = filters, DisableFilters = exactOnly, RecordStacks = true,
-                // (#2409 B1: the footprint filter also removes sides; the exact-only runs measure the memo's ratio of l2_exact_sides alone)
-                CrossingFootprint = !exactOnly };
+                CoplanarBoxFilter = filters, MemoTracedSides = filters, DisableFilters = exactOnly, RecordStacks = true };
             Assert.True(s.Compute(), s.Error);
             return s;
         }
@@ -274,7 +272,7 @@ namespace geometry3Sharp.Tests
             } finally {
                 gParallel.SerialOnThisThread = false;
             }
-            var reused = new ExactMeshBoolean(a, b, Ops.Difference) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, RecordOpenWinding = true, DisableFilters = true, RecordStacks = true, CrossingFootprint = false };
+            var reused = new ExactMeshBoolean(a, b, Ops.Difference) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AllowOpenMeshes = true, RecordOpenWinding = true, DisableFilters = true, RecordStacks = true };
             for (int run = 0; run < 2; ++run) {
                 Assert.True(reused.Compute(), reused.Error);
                 AssertSameDecisions(serial, reused);

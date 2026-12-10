@@ -732,11 +732,13 @@ namespace g3
         /// <summary>
         /// #2409 B1: carried_crossings' CrossingGrid keeps a candidate only where the 2D segment U ∩ plane(t) (padded by the
         /// error bounds of its ends) can meet the step's box, not where U's clipped box does (bit-identical output; off: the
-        /// box test alone, for A/B tests)
+        /// box test alone, for A/B tests; also off with DisableFilters)
         /// </summary>
         internal bool CrossingFootprint = true;
         /// <summary> #2409 B1: count the candidates the footprint dropped and passed (FootprintDropped, FootprintPassed; for tests and benchmarks, off: no shared counter in the hot path) </summary>
         internal bool CountFootprint;
+        /// <summary> #2409 B1 (tests): every step of carried_crossings also runs on all box candidates of the grid, and throws where the filtered step's crossings or degenerate flag differ </summary>
+        internal bool VerifyCrossingFootprint;
         /// <summary>
         /// #2409 lever 1: surface carry is disabled for an open mesh whose boundary segment count exceeds this cap
         /// (defaults to 20000, matching AntipodalMaxBoundarySegments, so raising AntipodalMaxBoundarySegments cannot
@@ -5376,7 +5378,7 @@ namespace g3
                 tri = ids.ToArray();
                 box = boxes.ToArray();
                 stamp = new int[tri.Length];
-                if (b.CrossingFootprint) {
+                if (b.CrossingFootprint && b.DisableFilters == false) {
                     fp = new double[6 * tri.Length];
                     pl = new double[4 * tri.Length];
                     for (int k = 0; k < tri.Length; ++k)
@@ -5796,11 +5798,19 @@ namespace g3
                 CacheP = cacheP, CacheQ = cacheQ, MemoPool = memoPool
             };
             if (grid != null) {
+                CrossVisit all = default(CrossVisit);
+                if (VerifyCrossingFootprint)
+                    all = v;
                 grid.ArmFootprint(ap, aq);
                 grid.Query(xp, xq, MathUtil.MaxExact(ap, aq), ref v);
                 if (CountFootprint) {
                     System.Threading.Interlocked.Add(ref footprintDropped, grid.LastDropped);
                     System.Threading.Interlocked.Add(ref footprintPassed, grid.LastPassed);
+                }
+                if (VerifyCrossingFootprint) {
+                    grid.Query(xp, xq, MathUtil.MaxExact(ap, aq), ref all);
+                    if (all.Degenerate != v.Degenerate || (v.Degenerate == false && all.Crossings != v.Crossings))
+                        throw new InvalidOperationException("CrossingFootprint: a filtered step differs from the step on all candidates");
                 }
             } else {
                 // (T5, a step between two input triangles: every triangle of M that meets the segment, from M's box tree in
