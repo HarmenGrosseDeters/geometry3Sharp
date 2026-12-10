@@ -115,6 +115,27 @@ The owner moves the coordinator into a claude.ai project with threads. The proje
   `list_sessions children` of the old coordinator session_01AaGT5CgcY2eosHL77pKaet to find the running sessions below
   (message them by id); (4) continue the table below; (5) archive the old coordinator session only after the owner OKs.
 
+
+## Switch procedure (2026-12-10)
+
+1. Owner: set the project instructions (text above), do not start the suggested #2506 thread.
+2. Owner: start the coordinator thread in the project with the opening message: "You take over as coordinator of
+   geometry3Sharp from session_01AaGT5CgcY2eosHL77pKaet. Read the project instructions and runs/coordinator/HANDOVER.md,
+   then run the first steps listed there and report the state to me."
+3. New coordinator: tell every running session in the table (send_message by id) to report to the new coordinator's
+   session id from now on (they otherwise answer to "@parent", the old session).
+4. Scheduled tasks (owner-only; all are bound to the OLD session and some prompts name it or its scratchpad):
+   - trig_01FKGjdQrz6YGPusTng6BLj7 hourly PR sweep 08-20 Berlin (prompt uses the old scratchpad path: use scripts/pr_sweep.sh from this branch)
+   - trig_013dwxTMGCJbGfgDjmGnkzFX nightly CI dispatch 02:27 UTC
+   - trig_01HhVVDBcUwiwGziiCRDpVk5 weekly coverage dispatch Mon 03:45 UTC
+   - trig_01BjSJ33T4m5mohTCF9iCkSz daily docs freshness 04:13 Berlin (worker reports to session_01AaGT5CgcY2eosHL77pKaet: change to the new id)
+   - trig_01GVmj4GLxHw98UjqbHf9uXJ: stale (an 8-Dec-only sweep that would fire again on 2027-12-08): delete.
+   With the owner's OK the new coordinator re-creates the four live ones bound to itself (same prompts, new session id and
+   paths) and deletes the old ones. Until then they keep firing into the old session, which stays alive and handles them.
+5. The G lanes: the owner relays to the new coordinator; nothing changes for the lanes.
+6. The old coordinator stops acting once the new one confirms the takeover, writes a last HANDOVER update, and is
+   archived after the owner's OK (an archived session cannot receive the scheduled tasks, so step 4 comes first).
+
 ## Running sessions at handover (children of the old coordinator; reach them by id)
 
 | Session | Model | Task | Next |
