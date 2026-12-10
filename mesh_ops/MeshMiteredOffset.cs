@@ -269,6 +269,10 @@ namespace gs
         /// partitions coplanar faces into patches with canonical normals, two offset faces share a plane iff
         /// they belong to the same valid patch (<paramref name="patchA"/> == <paramref name="patchB"/> &gt;= 0)
         /// or carry identical normals (handling disconnected coplanar faces or unit tests without patch IDs).
+        /// Because <see cref="canonicalize_coplanar_normals"/> assigns every face of a multi-triangle patch the same
+        /// canonical normal bit-for-bit, this predicate normally reduces to exact normal equality (<c>==</c>); the
+        /// <c>patchA &gt;= 0 &amp;&amp; patchA == patchB</c> clause covers the canonicalization fallback where a zero-length or
+        /// non-finite area-weighted normal leaves differing per-triangle normals in one patch.
         /// </summary>
         internal static bool is_same_offset_plane(int patchA, Vector3d nA, int patchB, Vector3d nB)
         {

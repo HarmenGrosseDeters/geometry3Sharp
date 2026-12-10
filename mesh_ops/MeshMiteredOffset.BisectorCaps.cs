@@ -209,7 +209,7 @@ namespace gs
             }
         }
 
-        sealed class BisectorCapData
+        internal sealed class BisectorCapData
         {
             public readonly bool[] IsCapVert;           // vertex has valid pos/neg cap chains
             public readonly bool[] IsCoreFace;          // all 3 vertices of face are IsCapVert, cell validated, and coupled to an interior core vertex
@@ -261,7 +261,7 @@ namespace gs
         /// prisms); any edge shared by two core faces cancels bit-for-bit and skips its edge wedge; any vertex
         /// surrounded purely by core faces skips its corner polyhedron. Non-core faces stay on the standard path.
         /// </summary>
-        BisectorCapData build_bisector_caps(
+        internal BisectorCapData build_bisector_caps(
             Vector3d[] workVerts, List<Index3i> tris, bool[] faceValid, Vector3d[] faceNormal, int[] patchId,
             Dictionary<long, List<HalfEdgeInc>> edgeInc, List<int>[] vertTris, List<List<int>>[] vertUmbrellas,
             Dictionary<long, int> vertTriToUmb, List<(int tri, int otherVert, int oppVert)>[] vertBoundaryEdges,

@@ -481,5 +481,33 @@ namespace geometry3Sharp.Tests
                 ridgeBox, ridgeOp.Result, MeshMiteredOffset.OffsetModes.Outward, 0.05, 4.0, isConvexInput: false, volumeSamples: 400);
             Assert.True(ridgeOracle.Passed, $"PinchedRidgeBox oracle: {ridgeOracle.FailureSummary}");
         }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void SeededSolid24_Scale1e3Utm_Outward_FixesMasterZeroDAndPassesOracle(bool rotated)
+        {
+            DMesh3 solid = MiteredOffsetProvenance.BuildSeededSolid(24, out double dBase);
+            Similarity frame = rotated
+                ? Similarity.RotatedUtmMillimetre
+                : new Similarity("scale 1e-3, utm", 1e-3, Matrix3d.Identity, Similarity.Utm.Translation);
+
+            DMesh3 moved = Invariance.Transformed(solid, frame);
+            double d = frame.ApplyLength(dBase);
+            var op = new MeshMiteredOffset {
+                Mesh = moved,
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = d,
+                MiterLimit = 4.0
+            };
+            Assert.True(op.Compute(), $"SeededSolid(24) {frame.Name}: {op.Status} {op.Error}");
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+            Assert.True(op.RoundingClean, $"SeededSolid(24) {frame.Name}: expected RoundingClean");
+            AssertCleanClosedFinite(op.Result, $"SeededSolid(24) {frame.Name}");
+
+            var oracle = MiteredOffsetOracle.CheckSampledContainment(
+                moved, op.Result, MeshMiteredOffset.OffsetModes.Outward, d, 4.0, isConvexInput: false, volumeSamples: 150);
+            Assert.True(oracle.Passed, $"SeededSolid(24) {frame.Name} oracle: {oracle.FailureSummary}");
+        }
     }
 }
