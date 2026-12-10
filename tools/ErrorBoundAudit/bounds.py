@@ -859,9 +859,10 @@ def boundary_lengths(c, r):
        ['double q = 4 * Math.PI * d * d;', 'double r = MathUtil.MinExact(length / q, count / (2 * Math.PI * d));',
         'return r < 2.2250738585072014E-308 && length > 0 && count > 0 ? r + 2 * double.Epsilon : r;',
         'return length > 0 || count > 0 ? r * Factor(6) + 4 * double.Epsilon : r;', 'return sum_bound(g, b);',
-        'cost = sum_bound(g, b) * diam;'],
-       'the computed term against min(length / (4 pi d^2), count / (2 pi d)) (MathUtil.MinExact since the determinism proof stage 2: it equals Math.Min where both operands are non-negative and finite, as here, so the model is unchanged)',
-       'one term; the sums of terms are RC-4',
+        '~cost = gradient_bound(box, 0, b) * diam;', '~g += far_term(nLen[k], nCount[k], dk);',
+        '~g += far_term(segLengths[t], 1, dt);', '~nLen[k] = nLen[left] + nLen[right];'],
+       'the computed term against min(length / (4 pi d^2), count / (2 pi d)) (MathUtil.MinExact since the determinism proof stage 2: it equals Math.Min where both operands are non-negative and finite, as here, so the model is unchanged); piece_cost routes through gradient_bound, whose BVH internal-node NodeLen sums partition the ns segments into m <= ns subsets of sizes c_j >= 1 (sum c_j = ns)',
+       'one term; BVH node-and-leaf partitions of ns <= 2^26 segments (c_j + m - 1 <= ns); flat sums are RC-4',
        'the sums\' SumFactor; 2 * 2^-1074 on a subnormal result; (1 + 6 u) + 4 * 2^-1074 on the overflow path')
 def far_term(c, r):
     assert PI_LO < Fraction(math.pi) * (1 + U) and Fraction(math.pi) < PI_LO     # Math.PI is below pi: q is too small, the term too large
@@ -871,6 +872,27 @@ def far_term(c, r):
     need = 1 / min(rho1, rho2)
     have = (1 + 6 * U) * (1 - UR)                                       # SumFactor of one term (k = 6), its product rounds once
     r.add('one term, rounded up by the sum factor', Verdict(have >= need, have / need, 'loses at most %.2f u, the factor adds 6 u' % float((need - 1) / U)))
+    # BVH partition sum (#2409 lever 1): node j covering c_j >= 1 segments accumulates NodeLen in tree depth <= c_j - 1
+    # additions ((1 - u)^(c_j - 1)), calls far_term (rho_term), and enters an m-term running sum ((1 - u)^(m - 1)), then
+    # multiplies by SumTermsFactor(ns) = 1 + k u with k = ns + 4 + (ns mod 2). Since c_1 + ... + c_m = ns and c_i >= 1,
+    # (c_j - 1) + (m - 1) = c_j + m - 2 <= ns - 1, so total rounding chain (including the far_term product and final
+    # product) is at most ns + 2 roundings, strictly covered by k >= ns + 4 (check all extremal partitions).
+    rho_term = (PI_LO / Fraction(math.pi)) * (1 - UR) / (1 + UR) ** 2
+    getcontext().prec = 80
+    d_u = Decimal(1) / Decimal(2 ** 53)
+    worst_bvh = None
+    for ns in (1, 2, 3, 4, 5, 100, 1000, 10 ** 6, 2 ** 20, 2 ** 26 - 1, 2 ** 26):
+        k = ns + 4 + (ns % 2)
+        parts = [(1, ns), (ns, 1)]
+        if ns >= 2:
+            parts.extend([(ns - 1, 2), (ns // 2, ns - ns // 2 + 1)])
+        for cj, m in parts:
+            assert cj >= 1 and m >= 1 and (cj - 1) + (m - 1) <= ns - 1
+            p = Fraction((1 + k * d_u) * (1 - d_u) ** (cj + m - 1)) * rho_term
+            worst_bvh = p if worst_bvh is None or p < worst_bvh else worst_bvh
+    r.add('BVH partition sum of ns <= 2^26 segments', Verdict(
+        worst_bvh >= 1, worst_bvh,
+        'c_j - 1 + m - 1 <= ns - 1 node/sum additions plus far_term + SumFactor product: has %.2f u spare' % float((worst_bvh - 1) / U)))
     # a subnormal result: absolute errors. The division rounds by at most half the spacing (ETA), the two roundings of q (relative u')
     # move the quotient by 2 u' of the result (below 2^-1022), and Math.PI below pi gives the computed term back (PI_LO / pi^ - 1)
     # of it: at most ETA + 2 u' 2^-1022 - gain, against the 2 * 2^-1074 added
