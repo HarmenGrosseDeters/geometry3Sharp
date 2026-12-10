@@ -59,3 +59,21 @@ Read-only measurement spike (zero library code changes in `mesh_ops/`, documente
 - `--spike-aw-mixed [--case <name>] [--max-verts N] [--verbose]`: exact mixed-vertex pattern census, stratified `BigRat` audit (`Old` vs `Σ⁻` / `Σ⁺`), and full-mesh `ExactMeshBoolean` symmetric-difference check on `CubeSphere16_Out`, `N2114_1030101_Out`, and `N2114_1030113_Out` (§8.8.6)
 - `--spike-aw-2424 [--case <name>]`: `#2424` `build_vertex_distributive_cap` saddle firing counts and exact rational audit of `Weld(weldTolSq = 1e-12)` across all 9 spike inputs (§8.8.7)
 - `--spike-aw`: runs `--spike-aw-fills`, `--spike-aw-mixed`, and `--spike-aw-2424` sequentially
+
+## C1 Strictly-Convex Corners (Interleaved vs `origin/master`)
+
+Command run 3x interleaved (`master`, `head` per case, `Release`, `net10.0`):
+
+```bash
+dotnet run --project benchmarks/MeshMiteredOffsetProvenance/MeshMiteredOffsetProvenance.csproj -c Release --no-build -- --case <NAME>
+```
+
+| Case | Master ms (med) | C1 ms (med) | Speedup | Master pieces | C1 pieces | Patches (before -> after) | Slab tris (before -> after) |
+|---|---:|---:|---:|---:|---:|---|---|
+| `CubeSphere8_Out` | 6648.1 | 4651.0 | 1.43x | 94012 | 59392 (-36.8%) | 2161 -> 1153 | 6452 -> 3512 |
+| `CubeSphere12_Out` | 12041.8 | 8220.2 | 1.46x | 239468 | 156348 (-34.7%) | 5144 -> 3355 | 15956 -> 8916 |
+| `CubeSphere16_Out` | 22686.3 | 12842.9 | 1.77x | 461044 | 290140 (-37.1%) | 9733 -> 6455 | 29708 -> 15952 |
+| `N2114_1030101_Out` | 17643.6 | 11175.5 | 1.58x | 463896 | 320772 (-30.9%) | 11022 -> 7861 | 27207 -> 16116 |
+| `N2114_1030113_Out` | 18031.4 | 12507.3 | 1.44x | 463048 | 344010 (-25.7%) | 10375 -> 8375 | 27207 -> 18042 |
+| `WaveSheet24x24_DS` | 22777.2 | 20179.9 | 1.13x | 794744 | 744020 (-6.4%) | 68713 -> 61539 | 19680 -> 17876 |
+| `CubeSphere12_DS` | 2352.7 | 2378.6 | 0.99x | 12568 | 12568 (0.0%) | 2 -> 2 | 0 -> 0 |
