@@ -1,0 +1,85 @@
+# Tunnel digger game: design note and dig-latency spike
+
+Status: spike measured 2026-12-10 (this note); the game itself is not started. Idea: [ROADMAP.md](../ROADMAP.md) (game example, owner 2026-12-09). Findings it builds on:
+[DOGFOODING_DEMOS_2026-11.md](../research/DOGFOODING_DEMOS_2026-11.md) (WebAssembly speed and bits).
+
+## 1. Idea and purpose
+
+A small first-person or fly-through digger in the browser demo stack (`demos/G3Demos`, Blazor WebAssembly plus three.js). The player digs into a solid block;
+each dig is an exact Boolean difference. The purpose is dogfooding, not a product: an interactive loop of repeated exact Booleans on a growing mesh shows
+accumulated robustness and speed problems that single-shot corpus tests do not, and it measures what the library can do in WebAssembly.
+
+Prior art: games that deform terrain use voxels (Minecraft style, Teardown) or a signed distance field with marching cubes or dual contouring, because a
+dig is a cheap local density edit. Mesh CSG digging is rare. The library has both routes (`MarchingCubes`, `AdaptiveDualContouring`, exact Booleans). This game
+uses the Boolean route on purpose: exact, watertight at every step, no voxel staircase, and the same bits as the desktop.
+
+## 2. Library search (AGENT_WORKFLOW section 3.1)
+
+| Need | Building block | Status |
+|---|---|---|
+| Dig | `ExactMeshBoolean` (Difference), `SolidBooleanPipeline` | covered, measured in section 4 |
+| Lining of a tunnel | `MeshMiteredOffset`, `MeshOffset` | covered, not measured here |
+| Walkable floor (navigation mesh) | `ConstrainedDelaunayMesh2`, `QualityMesh2` on the floor polygon, `Clipper2Polygons` for 2D offsets | covered; the extraction of the floor polygon from the dug mesh is game code |
+| Runtime LOD | `Reducer` (with `MaxDeviation`) | covered, not measured here |
+| Picking a dig point | `DMeshAABBTree3` ray queries (or three.js raycast on the render mesh) | covered |
+| Browser shell | `demos/G3Demos` (viewer.js, OrbitControls, Probe case runner, e2e check) | covered; first-person camera and game loop are missing |
+| Chunked world, tunnel graph, dig tool, walker | none | game code |
+
+## 3. Spike
+
+`demos/G3Demos/Demos/DigSpike.cs`: a block of 13 by 4 by 4 units (12 triangles), then `Digs` Boolean differences with one cutter each, timed per dig, with the
+result of every dig fed into the next. Cutters use exact rational circles (`Shapes.Circle`), so native and browser get the same input bits. Two scenes:
+
+- **tunnel:** 48 overlapping pipe segments (12-gon, radius 0.5, length 0.5, step 0.25) along a path that wiggles by dyadic steps; the tunnel ends inside the block.
+- **blobs:** 48 spheres (10 sides per edge) at pseudo-random positions in the block; they overlap, so the surface grows with every dig.
+
+A native host (`demos/DigSpikeNative`, the same source file against the library's netstandard2.0 build) and `demos/G3Demos/e2e/dig-spike.mjs` (headless Chromium
+on a published build) run the same scenes. Both Blazor builds were published with the .NET 10.0.115 SDK, wasm-tools 10.0.16, on 4 cores.
+
+## 4. Results
+
+| Scene (triangles at the end) | Runtime | Median / p95 / max ms per dig | Total ms |
+|---|---|---|---|
+| tunnel (2,322) | native netstandard2.0 on net10.0 | 24 / 79 / 494 (first dig is JIT) | 2,063 |
+| tunnel | browser AOT | 24 / 47 / 48 | 1,263 |
+| tunnel | browser interpreted | 110 / 184 / 223 | 5,516 |
+| blobs (24,438) | native | 79 / 186 / 369 | 4,698 |
+| blobs | browser AOT | 168 / 277 / 293 | 8,087 |
+| blobs | browser interpreted | 656 / 937 / 1,084 | 28,060 |
+
+- **Bits:** the hash chain over the vertex bits of every intermediate result and the final hash are identical in all three runtimes, for both scenes
+  (tunnel `c0a67210f479b818`, blobs `97cc969f1bfeb74c`). All 96 digs succeed; every final mesh is closed, winding-closed and manifold (blobs end with 2 components: a sphere cut off the block).
+- **Latency grows with the whole mesh:** a dig is a Boolean of the entire world against a small cutter, so the cost rises with the world's triangle count
+  (blobs AOT: 11 ms at 12 triangles, about 290 ms at 24k). With the world as one mesh the interactive budget (about 100 to 200 ms per dig) holds up to roughly 2 to 8k triangles in AOT and 1 to 2k interpreted.
+- **AOT is needed:** interpreted is 4 to 5 times slower than AOT here, at 12 MB against 48 MB of download.
+
+## 5. Design (if the game is built)
+
+- **Chunks:** the world is a grid of closed blocks (for example 4 by 4 by 4 units), each its own mesh, so a dig touches only the chunks its cutter overlaps and costs the
+  per-chunk price (the tunnel scene at 1 to 2k triangles: 6 to 48 ms in AOT). Open question for the first game PR: chunk faces. A closed block per chunk keeps every Boolean
+  valid; the visible chunk seams are coplanar internal faces that must be hidden (render only faces not shared with a neighbour) or merged by a union before LOD.
+- **Dig tool:** a fixed set of procedural brushes (sphere, 12-gon pipe segment), dyadic positions, a dig rate limit, and a preview (ghost brush) while the Boolean runs. The
+  Boolean runs in the Blazor thread (single threaded): the UI freezes for the dig time, so digs are queued and one per frame at most.
+- **Lining and LOD:** the lining is `MeshMiteredOffset` of the tunnel wall inward, built after the dig stops; LOD is `Reducer` with `MaxDeviation` on far chunks.
+- **Navigation mesh:** the floor polygon of the tunnel (cut by a plane at walking height) goes to `ConstrainedDelaunayMesh2`; a walker follows a path on it.
+- **Checks shown:** every dig shows status, ms, triangles, `NotCleanReasons` and the hash chain, as the other demos do.
+
+## 6. Risks
+
+| Risk | Note |
+|---|---|
+| Dig latency in the browser | Section 4: whole-world Booleans do not scale; chunking is a must, a coarse preview is likely. A first PR measures chunked digs before any game code. |
+| Bits across platforms | The spike matches native bit for bit in both browser builds. Findings 6 and 16 of the dogfooding study (`Solidify`, `Math.Sin`) show where it can break: game code must not use `Math.Sin` or `Math.Cos` for geometry. |
+| Mesh growth | Repeated digs on one spot add triangles; `Reducer` or a union of chunk pieces must keep a bound. Not measured. |
+| Coplanar chunk seams | Cutters aligned with a chunk face are the hardest Boolean case (exact, but slow); the brush set uses dyadic offsets that avoid it, and a test must dig exactly on a seam. |
+| Scope creep | One procedural level, no assets, no sound; the game is a harness. |
+
+## 7. Plan
+
+1. This note, the spike, the browser check script (this PR).
+2. Chunked digging: a chunk grid, per-dig timing for chunk sizes, seams; extend `DigSpike` and the browser check. Gate: median dig at most 100 ms in AOT at 50k world triangles, or the idea is shelved.
+3. Playable core in `G3Demos` (a new tab): camera, picking, dig, status panel, scripted e2e dig sequence with a hash check against the native run.
+4. Lining, navigation mesh and LOD.
+5. A guide and a compiled example in `docs/examples/` (the dig sequence without the browser).
+
+Size estimate: 6 to 10 sessions and 3 to 5 PRs for a playable prototype. A Unity example (`G3_USING_UNITY`) is a separate follow-up.
