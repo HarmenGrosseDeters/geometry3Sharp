@@ -420,7 +420,8 @@ namespace gs
             // (#2338 option A: only here, where the extraction, its repairs and the refined retry failed, the holes of the result are closed by
             // QuadHoleFill; a result that closed before is never touched)
             if (FallbackApplies(open, HoleFallback, PureQuadStatus)) {
-                DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added);
+                DPolyMesh filled = QuadHoleFill.TryClose(Result, caller, MaxFaceSides, out int added, out DiagFillWhy);
+                DiagFillTried = true;
                 if (filled != null) { Result = filled; FallbackFaces = added; open = null; }
             }
             if (open != null)
@@ -1596,6 +1597,7 @@ namespace gs
         public int CollapsedEdges, RemovedValence2;
         /// <summary> faces of the traced graph that are not in the result (the outer loops of an open mesh, folded faces, faces above MaxFaceSides) </summary>
         public int DroppedFaces;
+        public string DiagFillWhy; public bool DiagFillTried;   // measurement branch only
 
         // The paper's cleanup: collapse of near-coincident points (edges shorter than CollapseLength s, shortest first; a corner
         // of the boundary keeps its position), removal of valence 2 vertices that are not on the boundary (the two edges become

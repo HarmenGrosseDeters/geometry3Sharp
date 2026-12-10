@@ -174,6 +174,12 @@ class Program
                         r["holes"] = lens.Count; r["hole_lens"] = string.Join(",", lens.Take(40));
                         r["hole_edges"] = lens.Sum();
                         r["capped_euler"] = usedV - edges.Count + qr.Result.FaceCount + lens.Count;
+                        var uf = new System.Collections.Generic.Dictionary<int, int>();
+                        Func<int, int> fnd = null; fnd = x => { if (!uf.TryGetValue(x, out int px)) { uf[x] = x; return x; } if (px == x) return x; int rt = fnd(px); uf[x] = rt; return rt; };
+                        for (int f = 0; f < qr.Result.FaceCount; ++f) { int[] fv = qr.Result.GetFace(f); for (int k = 1; k < fv.Length; ++k) { int ra = fnd(fv[0]), rb = fnd(fv[k]); if (ra != rb) uf[ra] = rb; } }
+                        var roots = new System.Collections.Generic.HashSet<int>(); foreach (int k in uf.Keys.ToArray()) roots.Add(fnd(k));
+                        r["comps"] = roots.Count;
+                        r["fill_tried"] = qr.DiagFillTried; r["fill_why"] = qr.DiagFillWhy ?? "";
                     }
                     double[] cd = (double[])pm.CornerDeviations.Clone(), asp = (double[])pm.Aspects.Clone();
                     Array.Sort(cd); Array.Sort(asp);
