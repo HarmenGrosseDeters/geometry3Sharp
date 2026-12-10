@@ -364,7 +364,7 @@ namespace g3
         /// </summary>
         public Func<int[], bool> WindingPredicate;
 
-        /// <summary> seed of the random ray directions (the result does not depend on it) </summary>
+        /// <summary> seed of the far points of the rays (FarRng, SplitMix64): the result does not depend on it for closed inputs; for open inputs a value near a tie can, as a function of Seed alone </summary>
         public int Seed = 31337;
 
         /// <summary> the result of Compute(): a new mesh (closed and manifold for closed inputs), or null if Compute() failed or SkipMeshOutput is true </summary>
@@ -730,6 +730,16 @@ namespace g3
         /// </summary>
         internal bool TracedSurfaceCarry = true;
         /// <summary>
+        /// #2409 B1: carried_crossings' CrossingGrid keeps a candidate only where the 2D segment U ∩ plane(t) (padded by the
+        /// error bounds of its ends) can meet the step's box, not where U's clipped box does (bit-identical output; off: the
+        /// box test alone, for A/B tests; also off with DisableFilters)
+        /// </summary>
+        internal bool CrossingFootprint = true;
+        /// <summary> #2409 B1: count the candidates the footprint dropped and passed (FootprintDropped, FootprintPassed; for tests and benchmarks, off: no shared counter in the hot path) </summary>
+        internal bool CountFootprint;
+        /// <summary> #2409 B1 (tests): every step of carried_crossings also runs on all box candidates of the grid, and throws where the filtered step's crossings or degenerate flag differ </summary>
+        internal bool VerifyCrossingFootprint;
+        /// <summary>
         /// #2409 lever 1: surface carry is disabled for an open mesh whose boundary segment count exceeds this cap
         /// (defaults to 20000, matching AntipodalMaxBoundarySegments, so raising AntipodalMaxBoundarySegments cannot
         /// push surface carry past the ns &lt;= 20000 regime where the non-hypot summation bound stays well below 1e-6)
@@ -1086,6 +1096,7 @@ namespace g3
             PerPatchMismatches = 0;
             tracedCount = tracedDirect = tracedCarried = tracedExactCentroids = tracedCrossSteps = tracedCrossFallbacks = tracedCrossCandidates = tracedClusters = 0;
             TracedStatus1RaySkipped = 0;
+            footprintDropped = footprintPassed = 0;
             TracedSurfaceCarried = TracedSurfaceReplayed = 0;
             TracedSurfaceCarriedPerMesh = null;
             safeSurfaceEdges = null;
@@ -1868,7 +1879,7 @@ namespace g3
             ExactPoint3 p = centroid_point(ot, true);
             var center = new Center(p);
             center.Input = arr.ToInputVector(p);
-            var rng = new Random(unchecked(Seed + 1000003 * u.Tid + 7919 * m + 1));
+            var rng = new FarRng(unchecked(Seed + 1000003 * u.Tid + 7919 * m + 1));
             int far;
             return front_crossings(-1, m, arr.Trees[m], rng, null, center, true, null, out far, 0, ti);
         }
@@ -3093,7 +3104,7 @@ namespace g3
             candidates.AddRange(openMeshes);
             candidates.Sort();
             // (a generator per patch: the patches are evaluated in parallel)
-            var rng = new Random(unchecked(Seed + 1000003 * i));
+            var rng = new FarRng(unchecked(Seed + 1000003 * i));
             var sparse = new List<int>();
             foreach (int m in candidates) {
                 int wm;
@@ -3179,13 +3190,25 @@ namespace g3
             return b.SumFactor >= 1 && b.SumFactor <= double.MaxValue ? g * b.SumFactor : double.PositiveInfinity;
         }
 
-        // L1: the boundary of an Antipodal mesh for the bound (grid coordinates): segment boxes and lengths, their box,
-        // the total length and the coordinates' size; SumFactor: the factor of the sums over its segments (SumTermsFactor)
+        // L1/L2: the boundary of an Antipodal mesh for the Biot-Savart gradient bound (grid coordinates): segment boxes
+        // and lengths, their union box, the total length and the coordinates' size; SumFactor: the factor of the sums
+        // over its segments (SumTermsFactor). For ns > BoundaryBvhLeafSegments, also a binary BVH over Order[0 .. ns - 1]
+        // (NodeBoxes, NodeLen, NodeDiag, NodeLeft, NodeRight, NodeLo, NodeCount) so gradient_bound refines nodes that are
+        // not well-separated from the query box (e.g. pieces inside a hollow planar boundary ring, #2409).
         internal sealed class BoundaryBound
         {
             public double[] Boxes, Lengths, All;
             public double Total, Size, SumFactor;
+            public int[] Order, NodeLeft, NodeRight, NodeLo, NodeCount;
+            public double[] NodeBoxes, NodeLen, NodeDiag;
         }
+
+        internal const int BoundaryBvhLeafSegments = 4;
+        // (exact power of two 2^-1: zero mantissa rounding, exact 2^e scale-equivariance; accepted nodes have diag <= 2 d_k)
+        internal const double BoundaryBvhAlpha = 0.5;
+        // (after depth 24 spatial splits fall back to exact halving: total depth <= 24 + ceil(log2(2^31 / 4)) = 53 < 64)
+        const int BoundaryBvhMaxSpatialDepth = 24;
+        [ThreadStatic] static int[] gradBvhStack;
 
         /// <summary>
         /// L1 (docs/design/EXACT_BOOLEAN_TAIL_55928.md, section 2). For a patch (pieces of one mesh joined across edges
@@ -3349,23 +3372,7 @@ namespace g3
                 box[q + 3] = MathUtil.MaxExact(pa[q], MathUtil.MaxExact(pb[q], pc[q])) + err;
             }
             diam = piece_diameter(pa, pb, pc, err);
-            double s = b.Size;
-            for (int q = 0; q < 6; ++q)
-                s = MathUtil.MaxExact(s, 3 * Math.Abs(box[q]));
-            double near = 1e-3 * s, slack = 1e-12 * s;
-            double d = box_distance(box, 0, b.All, 0) - slack;
-            double g;
-            if (d >= near) {
-                int ns = b.Lengths.Length;
-                g = far_term(b.Total, ns, d);
-            } else {
-                g = 0;
-                for (int t = 0; t < b.Lengths.Length && double.IsInfinity(g) == false; ++t) {
-                    double dt = box_distance(box, 0, b.Boxes, 6 * t) - slack;
-                    g = dt >= near ? g + far_term(b.Lengths[t], 1, dt) : double.PositiveInfinity;
-                }
-            }
-            cost = sum_bound(g, b) * diam;
+            cost = gradient_bound(box, 0, b) * diam;
             cache[p] = cost;
             return cost;
         }
@@ -3419,7 +3426,137 @@ namespace g3
                 b.Size = MathUtil.MaxExact(b.Size, MathUtil.MaxExact(Math.Abs(x.x) + Math.Abs(x.y) + Math.Abs(x.z), Math.Abs(y.x) + Math.Abs(y.y) + Math.Abs(y.z)));
             }
             b.SumFactor = SumTermsFactor(ns);
+            if (ns > BoundaryBvhLeafSegments)
+                build_bb_bvh(b);
             return b;
+        }
+
+        // #2409: binary BVH over b's ns > BoundaryBvhLeafSegments boundary segments for gradient_bound.
+        // Deterministic (in-place 2-pointer midpoint partition along the longest centroid-box axis, ties X < Y < Z,
+        // falling back to exact halving when a side is empty or depth >= BoundaryBvhMaxSpatialDepth) and exact bit-for-bit
+        // scale-equivariant under every power-of-2 similarity (only 0.5 * a +/- 0.5 * b, MinExact/MaxExact, and scaled_norm).
+        static void build_bb_bvh(BoundaryBound b)
+        {
+            int ns = b.Lengths.Length;
+            var order = new int[ns];
+            var midX = new double[ns];
+            var midY = new double[ns];
+            var midZ = new double[ns];
+            for (int t = 0; t < ns; ++t) {
+                order[t] = t;
+                midX[t] = 0.5 * b.Boxes[6 * t] + 0.5 * b.Boxes[6 * t + 3];
+                midY[t] = 0.5 * b.Boxes[6 * t + 1] + 0.5 * b.Boxes[6 * t + 4];
+                midZ[t] = 0.5 * b.Boxes[6 * t + 2] + 0.5 * b.Boxes[6 * t + 5];
+            }
+            int initCap = Math.Max(8, (ns / 2) + 8);
+            var nLeft = new List<int>(initCap);
+            var nRight = new List<int>(initCap);
+            var nLo = new List<int>(initCap);
+            var nCount = new List<int>(initCap);
+            var nBoxes = new List<double>(6 * initCap);
+            var nLen = new List<double>(initCap);
+            var nDiag = new List<double>(initCap);
+            build_bb_node(b, order, midX, midY, midZ, 0, ns, 0, nLeft, nRight, nLo, nCount, nBoxes, nLen, nDiag);
+            b.Order = order;
+            b.NodeLeft = nLeft.ToArray();
+            b.NodeRight = nRight.ToArray();
+            b.NodeLo = nLo.ToArray();
+            b.NodeCount = nCount.ToArray();
+            b.NodeBoxes = nBoxes.ToArray();
+            b.NodeLen = nLen.ToArray();
+            b.NodeDiag = nDiag.ToArray();
+        }
+
+        static int build_bb_node(BoundaryBound b, int[] order, double[] midX, double[] midY, double[] midZ,
+            int lo, int hi, int depth, List<int> nLeft, List<int> nRight, List<int> nLo, List<int> nCount,
+            List<double> nBoxes, List<double> nLen, List<double> nDiag)
+        {
+            int k = nLeft.Count;
+            nLeft.Add(-1);
+            nRight.Add(-1);
+            nLo.Add(lo);
+            nCount.Add(hi - lo);
+            int bo = nBoxes.Count;
+            for (int q = 0; q < 6; ++q)
+                nBoxes.Add(0);
+            nLen.Add(0);
+            nDiag.Add(0);
+
+            if (hi - lo <= BoundaryBvhLeafSegments) {
+                double bx0 = double.PositiveInfinity, by0 = double.PositiveInfinity, bz0 = double.PositiveInfinity;
+                double bx1 = double.NegativeInfinity, by1 = double.NegativeInfinity, bz1 = double.NegativeInfinity;
+                double len = 0;
+                for (int i = lo; i < hi; ++i) {
+                    int t = order[i];
+                    int o = 6 * t;
+                    bx0 = MathUtil.MinExact(bx0, b.Boxes[o]);
+                    by0 = MathUtil.MinExact(by0, b.Boxes[o + 1]);
+                    bz0 = MathUtil.MinExact(bz0, b.Boxes[o + 2]);
+                    bx1 = MathUtil.MaxExact(bx1, b.Boxes[o + 3]);
+                    by1 = MathUtil.MaxExact(by1, b.Boxes[o + 4]);
+                    bz1 = MathUtil.MaxExact(bz1, b.Boxes[o + 5]);
+                    len += b.Lengths[t];
+                }
+                nBoxes[bo] = bx0; nBoxes[bo + 1] = by0; nBoxes[bo + 2] = bz0;
+                nBoxes[bo + 3] = bx1; nBoxes[bo + 4] = by1; nBoxes[bo + 5] = bz1;
+                nLen[k] = len;
+                nDiag[k] = scaled_norm(bx1 - bx0, by1 - by0, bz1 - bz0);
+                return k;
+            }
+
+            int mid;
+            if (depth < BoundaryBvhMaxSpatialDepth) {
+                double cx0 = double.PositiveInfinity, cy0 = double.PositiveInfinity, cz0 = double.PositiveInfinity;
+                double cx1 = double.NegativeInfinity, cy1 = double.NegativeInfinity, cz1 = double.NegativeInfinity;
+                for (int i = lo; i < hi; ++i) {
+                    int t = order[i];
+                    cx0 = MathUtil.MinExact(cx0, midX[t]); cx1 = MathUtil.MaxExact(cx1, midX[t]);
+                    cy0 = MathUtil.MinExact(cy0, midY[t]); cy1 = MathUtil.MaxExact(cy1, midY[t]);
+                    cz0 = MathUtil.MinExact(cz0, midZ[t]); cz1 = MathUtil.MaxExact(cz1, midZ[t]);
+                }
+                double sx = 0.5 * cx1 - 0.5 * cx0;
+                double sy = 0.5 * cy1 - 0.5 * cy0;
+                double sz = 0.5 * cz1 - 0.5 * cz0;
+                int ax = 0;
+                double best = sx;
+                if (sy > best) { ax = 1; best = sy; }
+                if (sz > best) { ax = 2; best = sz; }
+                if (best > 0 && best <= double.MaxValue) {
+                    double[] coords = ax == 0 ? midX : (ax == 1 ? midY : midZ);
+                    double pivot = ax == 0 ? (0.5 * cx0 + 0.5 * cx1) : (ax == 1 ? (0.5 * cy0 + 0.5 * cy1) : (0.5 * cz0 + 0.5 * cz1));
+                    int i = lo, j = hi - 1;
+                    while (i <= j) {
+                        while (i <= j && coords[order[i]] < pivot) ++i;
+                        while (i <= j && !(coords[order[j]] < pivot)) --j;
+                        if (i < j) {
+                            int tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+                            ++i; --j;
+                        }
+                    }
+                    mid = (i > lo && i < hi) ? i : (lo + (hi - lo) / 2);
+                } else {
+                    mid = lo + (hi - lo) / 2;
+                }
+            } else {
+                mid = lo + (hi - lo) / 2;
+            }
+
+            int left = build_bb_node(b, order, midX, midY, midZ, lo, mid, depth + 1, nLeft, nRight, nLo, nCount, nBoxes, nLen, nDiag);
+            int right = build_bb_node(b, order, midX, midY, midZ, mid, hi, depth + 1, nLeft, nRight, nLo, nCount, nBoxes, nLen, nDiag);
+            nLeft[k] = left;
+            nRight[k] = right;
+            int loB = 6 * left, roB = 6 * right;
+            double x0 = MathUtil.MinExact(nBoxes[loB], nBoxes[roB]);
+            double y0 = MathUtil.MinExact(nBoxes[loB + 1], nBoxes[roB + 1]);
+            double z0 = MathUtil.MinExact(nBoxes[loB + 2], nBoxes[roB + 2]);
+            double x1 = MathUtil.MaxExact(nBoxes[loB + 3], nBoxes[roB + 3]);
+            double y1 = MathUtil.MaxExact(nBoxes[loB + 4], nBoxes[roB + 4]);
+            double z1 = MathUtil.MaxExact(nBoxes[loB + 5], nBoxes[roB + 5]);
+            nBoxes[bo] = x0; nBoxes[bo + 1] = y0; nBoxes[bo + 2] = z0;
+            nBoxes[bo + 3] = x1; nBoxes[bo + 4] = y1; nBoxes[bo + 5] = z1;
+            nLen[k] = nLen[left] + nLen[right];
+            nDiag[k] = scaled_norm(x1 - x0, y1 - y0, z1 - z0);
+            return k;
         }
 
         // a binary min-heap of (key, piece), ties by piece
@@ -4221,6 +4358,8 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         ClusterBound ensure_cluster_bound(ref ClusterBound cbj, int[] pcs, double[] boxes, double[] edgeDists, bool[] hasBox, int[] loc, BoundaryBound b)
         {
+            if (b.NodeCount != null)
+                return null;
             if (cbj == null && TracedAcrossEdges) {
                 var cbox = new[] { double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity,
                     double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity };
@@ -4387,8 +4526,41 @@ namespace g3
             edgeDists[3 * li + 2] = midpoint_to_centroid_bound(pc, pa, pb, err);
         }
 
-        // G for a box (L1): the Biot-Savart bound of |grad w| on it; +infinity where it comes within 1e-3 of the
-        // coordinates' size of a boundary segment
+        /// <summary>
+        /// G for a box (L1/L2): a conservative upper bound of the Biot-Savart gradient magnitude |grad w| on the box;
+        /// +infinity where the box comes within 1e-3 of the coordinates' size of a boundary segment.
+        ///
+        /// Conservative bound proof for the BoundaryBound BVH path (c == null &amp;&amp; b.NodeCount != null, #2409):
+        /// Let S = {0 .. ns - 1} be the boundary segments with exact lengths |X_t - Y_t| &lt;= L_t = b.Lengths[t] (#1350).
+        /// 1. Partition: the DFS starts at root 0 (covering S) and only pops a node k to either accept k as one term
+        ///    (when d_k &gt;= near and 0.5 * diag_k &lt;= d_k), descend into its two disjoint children, or (at a leaf) sum its
+        ///    individual segments. If any leaf segment has !(d_t &gt;= near) the bound is +infinity (sound). Otherwise, the
+        ///    accepted items form a partition T_1, ..., T_m of S into m &gt;= 1 disjoint non-empty subsets of sizes c_j &gt;= 1
+        ///    with sum_j c_j = ns.
+        /// 2. Box containment and distance monotonicity: NodeBoxes[k] is built bottom-up with MathUtil.MinExact / MaxExact
+        ///    over b.Boxes[t] for t in S_k (exact, zero rounding). Because IEEE-754 subtraction, MaxExact, squaring,
+        ///    addition, Sqrt and scaled_norm are monotone non-decreasing on [0, +inf), box_distance(Q, NodeBoxes[k]) &lt;=
+        ///    box_distance(Q, Boxes[t]) bit-for-bit, so d_k = fl(box_distance(Q, NodeBoxes[k]) - slack) &lt;= d_t for every
+        ///    t in S_k. Thus d_k &gt;= near implies d_t &gt;= near &gt; 0 and d_k &lt;= d_true(x, s_t) for every x in Q and t in S_k.
+        /// 3. Per-subset Biot-Savart bound: for every t in T_j, |grad w_t(x)| &lt;= min(L_t / (4 pi d_j^2), 1 / (2 pi d_j)).
+        ///    Summing over t in T_j and using superadditivity of min gives
+        ///    sum_{t in T_j} |grad w_t(x)| &lt;= min((sum_{t in T_j} L_t) / (4 pi d_j^2), c_j / (2 pi d_j)).
+        /// 4. IEEE-754 summation rounding depth: by induction on the binary tree, a leaf sums c_k &lt;= 4 non-negative
+        ///    Lengths[t] with &lt;= c_k - 1 additions; an interior node adds NodeLen[L] + NodeLen[R] at depth
+        ///    1 + max(c_L - 1, c_R - 1) &lt;= c_L + c_R - 1 = c_k - 1. Because non-negative IEEE-754 addition never underflows
+        ///    (subnormal + subnormal is exact; normal sums lose &lt;= u), sum_{t in T_j} L_t &lt;= NodeLen[k_j] / (1 - u)^(c_j - 1)
+        ///    (if NodeLen overflows to +inf, far_term returns the count bound c_j / (2 pi d_j), still sound).
+        ///    Each far_term loses at most 3 roundings (subnormal quotients add 2 eps &gt;= 1.33 eps + 0.5 eps margin; overflow
+        ///    uses far_term_overflow with Factor(6) + 4 eps), and the final m-term sum g loses at most m - 1 roundings
+        ///    (subnormal partial sums are exact). For every j in {1 .. m}, since c_1 + ... + c_m = ns and c_i &gt;= 1:
+        ///      (c_j - 1) + 3 + (m - 1) = (c_j + m - 1) + 2 &lt;= ns + 2 &lt; ns + 3.
+        ///    Thus every segment's true contribution has total rounding depth at most ns + 2, strictly covered by
+        ///    b.SumFactor = SumTermsFactor(ns) (which proves ns + 3 roundings plus the final product for ns &lt;= 2^26 and
+        ///    returns +infinity above 2^26).
+        /// 5. Stack bound &amp; NaN/Inf safety: spatial splits stop at depth 24 and halve thereafter, so max tree depth is
+        ///    &lt;= 24 + ceil(log2(ns / 4)) &lt;= 53 and DFS stack height &lt;= 54 &lt; 64. If diag or dk is NaN or +inf (diag &gt; MaxValue),
+        ///    the acceptance check fails and descends to leaves where !(dt &gt;= near) returns +infinity.
+        /// </summary>
         [MethodImpl(JitHints.Optimize)]
         internal static double gradient_bound(double[] box, BoundaryBound b, ClusterBound c = null)
         {
@@ -4402,8 +4574,43 @@ namespace g3
             for (int q = 0; q < 6; ++q)
                 s = MathUtil.MaxExact(s, 3 * Math.Abs(box[offset + q]));
             double near = 1e-3 * s, slack = 1e-12 * s;
-            double d = box_distance(box, offset, b.All, 0) - slack;
             double g;
+            if (c == null && b.NodeCount != null) {
+                int[] stk = gradBvhStack ?? (gradBvhStack = new int[64]);
+                int sp = 0;
+                stk[sp++] = 0;
+                g = 0;
+                double[] nBoxes = b.NodeBoxes, nLen = b.NodeLen, nDiag = b.NodeDiag;
+                int[] nLeft = b.NodeLeft, nRight = b.NodeRight, nLo = b.NodeLo, nCount = b.NodeCount, order = b.Order;
+                double[] segBoxes = b.Boxes, segLengths = b.Lengths;
+                while (sp > 0) {
+                    int k = stk[--sp];
+                    double dk = box_distance(box, offset, nBoxes, 6 * k) - slack;
+                    double diag = nDiag[k];
+                    if (dk >= near && dk <= double.MaxValue && diag <= double.MaxValue && BoundaryBvhAlpha * diag <= dk) {
+                        g += far_term(nLen[k], nCount[k], dk);
+                    } else if (nLeft[k] >= 0) {
+                        stk[sp++] = nRight[k];
+                        stk[sp++] = nLeft[k];
+                    } else {
+                        int start = nLo[k], end = start + nCount[k];
+                        for (int ii = start; ii < end; ++ii) {
+                            int t = order[ii];
+                            double dt = box_distance(box, offset, segBoxes, 6 * t) - slack;
+                            if (!(dt >= near && dt <= double.MaxValue)) {
+                                g = double.PositiveInfinity;
+                                sp = 0;
+                                break;
+                            }
+                            g += far_term(segLengths[t], 1, dt);
+                        }
+                    }
+                    if (double.IsInfinity(g))
+                        break;
+                }
+                return sum_bound(g, b);
+            }
+            double d = box_distance(box, offset, b.All, 0) - slack;
             if (d >= near) {
                 int ns = b.Lengths.Length;
                 g = far_term(b.Total, ns, d);
@@ -5134,6 +5341,15 @@ namespace g3
             readonly double[] box;      // per candidate: min i, min j, max i, max j
             readonly int[] stamp;
             int query;
+            // #2409 B1: per candidate k, fp[6k..6k+5] = (x, y of the two footprint centres, half-extents rx, ry): the 2D segment
+            // U ∩ plane(t) lies within the segment of the centres padded by (rx, ry); fp[6k] is NaN where there is no footprint
+            // (corners on or near the plane, near-parallel or coplanar U: the clipped box alone decides); pl[4k..4k+3] = U.PlaneApprox
+            // (the plane guard of footprint_dropped). Null with CrossingFootprint off
+            readonly double[] fp, pl;
+            // (scratch of build_footprint, one candidate at a time)
+            readonly Vector3d[] scratchC = new Vector3d[3];
+            readonly double[] scratchCe = new double[3], scratchG = new double[3], scratchGe = new double[3];
+            readonly int[] scratchSg = new int[3];
 
             public CrossingGrid(ExactMeshBoolean b, ExactMeshArrangement.InputTriangle t, int m)
             {
@@ -5162,6 +5378,12 @@ namespace g3
                 tri = ids.ToArray();
                 box = boxes.ToArray();
                 stamp = new int[tri.Length];
+                if (b.CrossingFootprint && b.DisableFilters == false) {
+                    fp = new double[6 * tri.Length];
+                    pl = new double[4 * tri.Length];
+                    for (int k = 0; k < tri.Length; ++k)
+                        build_footprint(arr, t, arr.Triangles[tri[k]], fp, 6 * k, pl, 4 * k);
+                }
                 int n = tri.Length;
                 int side = Math.Max(1, (int)Math.Sqrt(n));
                 nx = ny = side;
@@ -5201,13 +5423,116 @@ namespace g3
                 return !(c >= 0) ? 0 : c >= count ? count - 1 : (int)c;      // (NaN: 0 on every runtime, #804)
             }
 
-            // f(triangle) for each candidate of the segment p-q (grid coordinates, each within error of the exact point)
+            // the exact-bound distance of corner c of U to plane(t) (sign of A x + B y + C z - D, as plane_side_abs): the computed
+            // value g, and eps with |exact - g| <= eps for the exact corner within e of c per coordinate
+            static double plane_dist(double[] pa, Vector3d c, double e, out double eps)
+            {
+                double a = pa[0] * c.x, b = pa[1] * c.y, cc = pa[2] * c.z, d = pa[3];
+                double mag = Math.Abs(a) + Math.Abs(b) + Math.Abs(cc) + Math.Abs(d);
+                // (as plane_side_abs: below this magnitude 1e-14 mag does not bound the roundings; no footprint)
+                eps = (mag < 1e-290) ? double.PositiveInfinity : 1e-14 * mag + (Math.Abs(pa[0]) + Math.Abs(pa[1]) + Math.Abs(pa[2])) * e * (1 + 1e-12);
+                return a + b + cc - d;
+            }
+
+            // one end of the footprint: on the edge a-b (a the corner alone on its side of plane(t), |g| the distances), where the
+            // parameter s = |ga| / (|ga| + |gb|) of the exact point lies in [lo, hi] from the distances' error bounds; the centre and
+            // half-extents in the projection (i, j) of a box that holds every point (1 - s) a + s b with the exact corners within
+            // ea, eb of the approximations
+            internal void foot_end(Vector3d ca, Vector3d cb, double ga, double gb, double ea, double eb, double ua, double ub, out double cx, out double cy, out double rx, out double ry)
+            {
+                double alo = ga - ea, ahi = ga + ea, blo = gb - eb, bhi = gb + eb;
+                double lo = alo / (alo + bhi), hi = ahi / (ahi + blo);
+                lo = MathUtil.MaxExact(0.0, lo * (1 - 1e-12)); hi = MathUtil.MinExact(1.0, hi * (1 + 1e-12));
+                double e = MathUtil.MaxExact(ua, ub);
+                double x0 = ca[i] + lo * (cb[i] - ca[i]), x1 = ca[i] + hi * (cb[i] - ca[i]);
+                double y0 = ca[j] + lo * (cb[j] - ca[j]), y1 = ca[j] + hi * (cb[j] - ca[j]);
+                double mx = 1e-14 * (Math.Abs(ca[i]) + Math.Abs(cb[i])), my = 1e-14 * (Math.Abs(ca[j]) + Math.Abs(cb[j]));
+                cx = (x0 + x1) / 2; cy = (y0 + y1) / 2;
+                rx = Math.Abs(x1 - x0) / 2 + e + mx; ry = Math.Abs(y1 - y0) / 2 + e + my;
+            }
+
+            // #2409 B1: the footprint of U in plane(t), where the signs of its corners' distances to plane(t) are certain (more than
+            // twice their error bound) and not all alike: the segment between the points of the two edges at the corner alone on
+            // its side. Otherwise fp[o] = NaN: no footprint
+            void build_footprint(ExactMeshArrangement arr, ExactMeshArrangement.InputTriangle t, ExactMeshArrangement.InputTriangle U, double[] f, int o, double[] pls, int po)
+            {
+                f[o] = double.NaN;
+                double[] ua = U.PlaneApprox;
+                for (int q = 0; q < 4; ++q)
+                    pls[po + q] = ua[q];
+                double[] pt = t.PlaneApprox;
+                Vector3d[] c = scratchC;
+                double[] ce = scratchCe, g = scratchG, ge = scratchGe;
+                int[] sg = scratchSg;
+                for (int k = 0; k < 3; ++k) {
+                    c[k] = arr.Approx(U.Corners[k]);
+                    ce[k] = arr.ApproxError(U.Corners[k]) * (1 + 1e-15);
+                    g[k] = plane_dist(pt, c[k], ce[k], out ge[k]);
+                    if (!(Math.Abs(g[k]) > 2 * ge[k]) || !(Math.Abs(g[k]) < double.MaxValue) || !(ge[k] < double.MaxValue))
+                        return;
+                    sg[k] = g[k] > 0 ? 1 : -1;
+                }
+                int a;
+                if (sg[0] == sg[1] && sg[1] == sg[2])
+                    return;
+                a = sg[1] == sg[2] ? 0 : sg[0] == sg[2] ? 1 : 2;
+                int b1 = (a + 1) % 3, b2 = (a + 2) % 3;
+                double ax1, ay1, rx1, ry1, ax2, ay2, rx2, ry2;
+                foot_end(c[a], c[b1], Math.Abs(g[a]), Math.Abs(g[b1]), ge[a], ge[b1], ce[a], ce[b1], out ax1, out ay1, out rx1, out ry1);
+                foot_end(c[a], c[b2], Math.Abs(g[a]), Math.Abs(g[b2]), ge[a], ge[b2], ce[a], ce[b2], out ax2, out ay2, out rx2, out ry2);
+                double rx = MathUtil.MaxExact(rx1, rx2), ry = MathUtil.MaxExact(ry1, ry2);
+                if (!(Math.Abs(ax1) < double.MaxValue && Math.Abs(ay1) < double.MaxValue && Math.Abs(ax2) < double.MaxValue && Math.Abs(ay2) < double.MaxValue
+                    && rx < double.MaxValue && ry < double.MaxValue))
+                    return;
+                f[o] = ax1; f[o + 1] = ay1; f[o + 2] = ax2; f[o + 3] = ay2; f[o + 4] = rx; f[o + 5] = ry;
+            }
+
+            // true where the footprint of candidate k provably misses the query box [ax, bx] x [ay, by]: the segment of the centres,
+            // padded by (rx, ry), against the box (the separating axes of the box and of the segment's line, with a margin for
+            // the roundings); false (keep) where the footprint is missing or a value is not finite
+            internal bool footprint_misses(int k, double ax, double ay, double bx, double by)
+            {
+                int o = 6 * k;
+                double c1x = fp[o], c1y = fp[o + 1], c2x = fp[o + 2], c2y = fp[o + 3], rx = fp[o + 4], ry = fp[o + 5];
+                if (c1x != c1x)
+                    return false;
+                if (MathUtil.MinExact(c1x, c2x) - rx > bx || MathUtil.MaxExact(c1x, c2x) + rx < ax
+                    || MathUtil.MinExact(c1y, c2y) - ry > by || MathUtil.MaxExact(c1y, c2y) + ry < ay)
+                    return true;
+                double dx = c2x - c1x, dy = c2y - c1y;
+                double mx = (ax + bx) / 2, my = (ay + by) / 2, hx = (bx - ax) / 2, hy = (by - ay) / 2;
+                double cr = dx * (my - c1y) - dy * (mx - c1x);
+                double reach = (hx + rx) * Math.Abs(dy) + (hy + ry) * Math.Abs(dx);
+                double s = Math.Abs(mx) + Math.Abs(my) + Math.Abs(c1x) + Math.Abs(c1y) + Math.Abs(c2x) + Math.Abs(c2y) + hx + hy + rx + ry;
+                double tol = 1e-12 * (Math.Abs(dx) + Math.Abs(dy)) * s;
+                return Math.Abs(cr) > reach + tol;
+            }
+
+            // #2409 B1: arms the footprint filter for the next Query (p and q within ep and eq of the exact centroids per
+            // coordinate, for the plane guard): the grid belongs to one thread's cluster, and Query disarms it
+            public void ArmFootprint(double ep, double eq)
+            {
+                armed = fp != null;
+                armedEp = ep; armedEq = eq;
+            }
+            bool armed;
+            double armedEp, armedEq;
+            // the candidates of the last armed Query that the footprint dropped and that it passed (the box test passed both)
+            public int LastDropped, LastPassed;
+
+            // f(triangle) for each candidate of the segment p-q (grid coordinates, each within error of the exact point); armed
+            // (ArmFootprint): without the candidates whose footprint U ∩ plane(t) misses the query box, unless a centroid may lie
+            // in U's plane (where visit counts a degenerate step without a crossing: the plane guard)
             public void Query<TV>(Vector3d p, Vector3d q, double error, ref TV f) where TV : struct, TriangleBoxTree.IIndexVisitor
             {
+                bool useFp = armed;
+                armed = false;
+                LastDropped = LastPassed = 0;
                 if (tri.Length == 0)
                     return;
                 double pad = error * (1 + 1e-12) + 1e-15 * (Math.Abs(p[i]) + Math.Abs(p[j]) + Math.Abs(q[i]) + Math.Abs(q[j])) + 1e-300;
                 double ax = MathUtil.MinExact(p[i], q[i]) - pad, ay = MathUtil.MinExact(p[j], q[j]) - pad, bx = MathUtil.MaxExact(p[i], q[i]) + pad, by = MathUtil.MaxExact(p[j], q[j]) + pad;
+                useFp = useFp && Math.Abs(ax) < double.MaxValue && Math.Abs(ay) < double.MaxValue && Math.Abs(bx) < double.MaxValue && Math.Abs(by) < double.MaxValue;
                 ++query;
                 for (int cx = cell(ax, x0, cw, nx); cx <= cell(bx, x0, cw, nx); ++cx)
                     for (int cy = cell(ay, y0, ch, ny); cy <= cell(by, y0, ch, ny); ++cy) {
@@ -5218,6 +5543,12 @@ namespace g3
                             if (stamp[k] == query || box[4 * k] > bx || box[4 * k + 2] < ax || box[4 * k + 1] > by || box[4 * k + 3] < ay)
                                 continue;
                             stamp[k] = query;
+                            if (useFp && footprint_misses(k, ax, ay, bx, by)
+                                && plane_side_abs(pl, 4 * k, p, armedEp) != 2 && plane_side_abs(pl, 4 * k, q, armedEq) != 2) {
+                                ++LastDropped;
+                                continue;
+                            }
+                            ++LastPassed;
                             f.Visit(tri[k]);
                         }
                     }
@@ -5466,9 +5797,24 @@ namespace g3
                 Xp = xp, Xq = xq, Ap = ap, Aq = aq, Gp = gp, Gq = gq, Lp = lp, Lq = lq, Frame = frame, Cp = cp, Cq = cq,
                 CacheP = cacheP, CacheQ = cacheQ, MemoPool = memoPool
             };
-            if (grid != null)
+            if (grid != null) {
+                CrossVisit all = default(CrossVisit);
+                if (VerifyCrossingFootprint)
+                    all = v;
+                grid.ArmFootprint(ap, aq);
                 grid.Query(xp, xq, MathUtil.MaxExact(ap, aq), ref v);
-            else {
+                if (CountFootprint) {
+                    System.Threading.Interlocked.Add(ref footprintDropped, grid.LastDropped);
+                    System.Threading.Interlocked.Add(ref footprintPassed, grid.LastPassed);
+                }
+                if (VerifyCrossingFootprint) {
+                    grid.Query(xp, xq, MathUtil.MaxExact(ap, aq), ref all);
+                    if (grid.LastDropped != 0)
+                        throw new InvalidOperationException("CrossingFootprint: the verifying query was filtered");
+                    if (all.Degenerate != v.Degenerate || (v.Degenerate == false && all.Crossings != v.Crossings))
+                        throw new InvalidOperationException("CrossingFootprint: a filtered step differs from the step on all candidates");
+                }
+            } else {
                 // (T5, a step between two input triangles: every triangle of M that meets the segment, from M's box tree in
                 // input coordinates; design note 4.1)
                 Vector3d ip, iq;
@@ -5686,7 +6032,7 @@ namespace g3
         /// through an edge or vertex.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        int front_winding(int i, int mesh, TriangleBoxTree tree, Random rng, List<int> stack, Center center)
+        int front_winding(int i, int mesh, TriangleBoxTree tree, FarRng rng, List<int> stack, Center center)
         {
             int farIndex;
             return front_crossings(i, mesh, tree, rng, stack, center, true, null, out farIndex);
@@ -5698,7 +6044,7 @@ namespace g3
         /// winding number 0 (true for a closed mesh; an open mesh's crossings are counted wherever the point is)
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        int front_crossings(int i, int mesh, TriangleBoxTree tree, Random rng, List<int> stack, Center center, bool outsideBoxIsZero,
+        int front_crossings(int i, int mesh, TriangleBoxTree tree, FarRng rng, List<int> stack, Center center, bool outsideBoxIsZero,
             FarPoints far, out int farIndex, int firstAttempt = 0, int sourceTriangle = -1)
         {
             farIndex = -1;
@@ -5964,9 +6310,30 @@ namespace g3
             }
         }
 
+        // the generator of the far points (#2266): SplitMix64, owned by the library, so that the far points, and with them the
+        // winding numbers' evaluation order for open inputs, do not depend on the runtime's System.Random sequence
+        internal sealed class FarRng
+        {
+            ulong state;
+            public FarRng(int seed) { state = unchecked((ulong)(long)seed); }
+            ulong next64()
+            {
+                unchecked {
+                    ulong z = (state += 0x9E3779B97F4A7C15UL);
+                    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+                    z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+                    return z ^ (z >> 31);
+                }
+            }
+            /// <summary> 0 .. n - 1 </summary>
+            internal int Next(int n) { return (int)(next64() % (ulong)n); }
+            /// <summary> lo .. hi - 1 </summary>
+            public int Next(int lo, int hi) { return lo + Next(hi - lo); }
+        }
+
         // a far point for the ray of front_crossings: centre of the mesh's box plus a random direction (one axis at full length
         // 1000, the others in -1000..1000) times 4 times the box's extent, so the segment leaves the box
-        static ExactPoint3 far_point(BigInteger[] min, BigInteger[] max, BigInteger ext, Random rng)
+        internal static ExactPoint3 far_point(BigInteger[] min, BigInteger[] max, BigInteger ext, FarRng rng)
         {
             int axis = rng.Next(3);
             long[] dir = new long[3];
@@ -6009,7 +6376,7 @@ namespace g3
                 for (int k = 0; k < 3; ++k)
                     ext = BigInteger.Max(ext, BigInteger.Max(mmax[k], max[k]) - BigInteger.Min(mmin[k], min[k]) + 1);
             }
-            var rng = new Random(unchecked(Seed + 7919 * (mesh + 1)));
+            var rng = new FarRng(unchecked(Seed + 7919 * (mesh + 1)));
             var f = new FarPoints() { R = new ExactPoint3[count], Grid = new Vector3d[count], Input = new Vector3d[count] };
             for (int j = 0; j < count; ++j) {
                 f.R[j] = far_point(min, max, ext, rng);
@@ -6094,11 +6461,18 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         internal static int plane_side_abs(double[] pa, Vector3d x, double e)
         {
-            double a = pa[0] * x.x, b = pa[1] * x.y, c = pa[2] * x.z, d = pa[3];
+            return plane_side_abs(pa, 0, x, e);
+        }
+
+        // plane_side_abs of the plane pa[o..o+3]
+        [MethodImpl(JitHints.Optimize)]
+        internal static int plane_side_abs(double[] pa, int o, Vector3d x, double e)
+        {
+            double a = pa[o] * x.x, b = pa[o + 1] * x.y, c = pa[o + 2] * x.z, d = pa[o + 3];
             double mag = Math.Abs(a) + Math.Abs(b) + Math.Abs(c) + Math.Abs(d);
             if (!(mag < double.MaxValue) || mag < 1e-290)
                 return 2;
-            double bound = 1e-14 * mag + (Math.Abs(pa[0]) + Math.Abs(pa[1]) + Math.Abs(pa[2])) * e * (1 + 1e-15);
+            double bound = 1e-14 * mag + (Math.Abs(pa[o]) + Math.Abs(pa[o + 1]) + Math.Abs(pa[o + 2])) * e * (1 + 1e-15);
             double v = a + b + c - d;
             if (v > bound) return 1;
             if (v < -bound) return -1;
@@ -6625,7 +6999,7 @@ namespace g3
         {
             var center = new Center(arr.Exact(arr.Triangles[ti].Corners[0]));
             center.Input = arr.ToInputVector(center.P);
-            var rng = new Random(unchecked(Seed + 1000003 * ti + 7919 * m + 7));
+            var rng = new FarRng(unchecked(Seed + 1000003 * ti + 7919 * m + 7));
             int farIndex;
             return front_crossings(-1, m, arr.Trees[m], rng, null, center, true, null, out farIndex) <= 0;
         }
@@ -6647,6 +7021,10 @@ namespace g3
         // #2409 lever 2 (test-only counter): antipodal_front_winding calls that exited the 20-ray retry loop early via antipodal_min_bound
         internal long AntipodalEarlyExits;
         long coplanarTests, tracedExactSides;
+        // #2409 B1: the candidates of carried_crossings' grid that the footprint dropped, and the others it passed (for tests and benchmarks)
+        long footprintDropped, footprintPassed;
+        internal long FootprintDropped { get { return footprintDropped; } set { footprintDropped = value; } }
+        internal long FootprintPassed { get { return footprintPassed; } set { footprintPassed = value; } }
         // L2: the boundary segments of the Antipodal meshes as exact grid points (antipodalSegments as doubles)
         readonly Dictionary<int, ExactPoint3[]> antipodalExact = new Dictionary<int, ExactPoint3[]>();
         // values the Antipodal Method snapped to a half-integer (snap_half)

@@ -16,8 +16,14 @@
 //     --rounding-max-pair-tests <n>          RoundingMaxPairTests (the rounding's pair-test budget; default 5M)
 //     --tree-parallel-from <n>               TriangleBoxTree.ParallelBuildFrom = n (default 8192: trees of fewer boxes are built
 //                                            serially; the tree, and so every result, is the same, see docs/perf/BOOLEAN_THREAD_SCALING.md)
+//     --footprint-counts                     count the candidates the footprint dropped and passed (a shared counter on each step, so
+//                                            timings with it are not those of the default)
 //     --antipodal-unlimited                  AntipodalMaxBoundarySegments and AntipodalMaxTriangles unlimited (the
 //                                            open-operand classification on the Antipodal path everywhere; T5 option A)
+//     --ab <switch>                          in-process A/B of one switch: every repeat runs the case twice, side A (switch off) and side B
+//                                            (switch on), in alternating order (AB, BA, ...), in this one process after one warm-up; one
+//                                            row per side with "side":"A"|"B" and its own times and hash (workflow benchmark-ab.yml).
+//                                            Switches: see AbSwitches (a new lever adds one entry there).
 // Filter failures are counted only by a library built with -p:G3PredicateStats=true (PredicateStats); in a normal
 // build they are absent. The process uses all cores; run it under `taskset -c 0` (and DOTNET_PROCESSOR_COUNT=1)
 // for one core.
@@ -33,12 +39,20 @@ using g3;
 
 static class Profile
 {
+    // the switches that --ab can flip: name -> how to set it on an instance (true = side B). A lever that wants an A/B adds a line.
+    static readonly Dictionary<string, Action<ExactMeshBoolean, bool>> AbSwitches = new Dictionary<string, Action<ExactMeshBoolean, bool>> {
+        ["safe-rounding"] = (b, on) => b.SafeRounding = on,
+        ["footprint"] = (b, on) => b.CrossingFootprint = on,
+    };
+
     public static int Run(string[] args)
     {
         var ops = new List<string> { "union", "intersection", "difference" };
         int repeat = 3;
         bool exact = false, safe = false, antipodalUnlimited = false, median = false;
         long maxPairTests = -1;
+        bool footprintCounts = false;
+        string ab = null;
         int treeParallelFrom = -1;
         var cases = new List<string>();
         for (int i = 0; i < args.Length; ++i) {
@@ -48,6 +62,8 @@ static class Profile
             else if (args[i] == "--safe-rounding") safe = true;
             else if (args[i] == "--antipodal-unlimited") antipodalUnlimited = true;
             else if (args[i] == "--median") median = true;
+            else if (args[i] == "--footprint-counts") footprintCounts = true;
+            else if (args[i] == "--ab") { ab = args[++i]; if (AbSwitches.ContainsKey(ab) == false) throw new ArgumentException("--ab " + string.Join("|", AbSwitches.Keys)); }
             else if (args[i] == "--rounding-max-pair-tests") maxPairTests = long.Parse(args[++i]);
             else if (args[i] == "--tree-parallel-from") treeParallelFrom = int.Parse(args[++i]);
             else if (File.Exists(args[i]) && Directory.Exists(args[i]) == false)
@@ -66,7 +82,12 @@ static class Profile
         MeshTransforms.Translate(w2, new Vector3d(0.3, 0.2, 0.1));
         for (int k = 0; k < 3; ++k)
             foreach (var o in opOf.Values)
-                new ExactMeshBoolean(w1, w2, o) { AllowOpenMeshes = true, ComputeExactVertices = exact, SafeRounding = safe }.Compute();
+                foreach (bool side in ab == null ? new[] { false } : new[] { false, true }) {
+                    var wb = new ExactMeshBoolean(w1, w2, o) { AllowOpenMeshes = true, ComputeExactVertices = exact, SafeRounding = safe };
+                    if (ab != null)
+                        AbSwitches[ab](wb, side);
+                    wb.Compute();
+                }
 
         foreach (string c in cases) {
             List<KeyValuePair<string, Func<ExactMeshBoolean>>> runs = new List<KeyValuePair<string, Func<ExactMeshBoolean>>>();
@@ -102,12 +123,21 @@ static class Profile
                 }
             }
             foreach (var run in runs) {
-                var times = new List<long>();
-                Dictionary<string, object> best = null;
-                long bestMs = long.MaxValue;
-                var hashes = new HashSet<string>();
-                var everyRun = new List<KeyValuePair<long, Dictionary<string, object>>>();
-                for (int r = 0; r < repeat; ++r) {
+                int sides = ab == null ? 1 : 2;
+                var timesS = new List<long>[sides];
+                var bestS = new Dictionary<string, object>[sides];
+                var bestMsS = new long[sides];
+                var hashesS = new HashSet<string>[sides];
+                var everyRunS = new List<KeyValuePair<long, Dictionary<string, object>>>[sides];
+                for (int sd = 0; sd < sides; ++sd) {
+                    timesS[sd] = new List<long>(); bestMsS[sd] = long.MaxValue; hashesS[sd] = new HashSet<string>();
+                    everyRunS[sd] = new List<KeyValuePair<long, Dictionary<string, object>>>();
+                }
+                for (int r = 0; r < repeat; ++r)
+                for (int sk = 0; sk < sides; ++sk) {
+                    int sd = (r % 2 == 0) ? sk : sides - 1 - sk;   // alternating order: AB, BA, AB, ...
+                    var times = timesS[sd]; var hashes = hashesS[sd]; var everyRun = everyRunS[sd];
+                    long bestMs = bestMsS[sd];
                     GC.Collect();
                     GC.WaitForPendingFinalizers();
                     GC.Collect();
@@ -118,6 +148,9 @@ static class Profile
                     var boolean = run.Value();
                     boolean.ComputeExactVertices = exact;
                     boolean.SafeRounding = safe;
+                    boolean.CountFootprint = footprintCounts;
+                    if (ab != null)
+                        AbSwitches[ab](boolean, sd == 1);
                     if (maxPairTests >= 0)
                         boolean.RoundingMaxPairTests = maxPairTests;
                     if (antipodalUnlimited) {
@@ -140,15 +173,16 @@ static class Profile
                     if (ok && exact)
                         hash += "/" + HashExact(boolean.ResultExactVertices);
                     hashes.Add(hash);
-                    if (median == false && ms >= bestMs)
+                    if (median == false && ms >= bestMsS[sd])
                         continue;
                     bestMs = Math.Min(bestMs, ms);
+                    bestMsS[sd] = bestMs;
                     var stats = new Dictionary<string, object>();
                     if (PredicateStats.Enabled)
                         for (int k = 0; k < (int)PredicateStats.Kind.Count; ++k)
                             if (PredicateStats.Calls(k) > 0 || PredicateStats.ExactStages(k) > 0)
                                 stats[PredicateStats.Names[k]] = new[] { PredicateStats.Calls(k), PredicateStats.ExactStages(k) };
-                    best = new Dictionary<string, object> {
+                    var best = new Dictionary<string, object> {
                         ["case"] = c, ["op"] = run.Key, ["ok"] = ok, ["status"] = boolean.Status.ToString(),
                         ["cores"] = Environment.ProcessorCount,
                         ["phases_ms"] = boolean.PhaseMilliseconds,
@@ -157,6 +191,7 @@ static class Profile
                         ["gc"] = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen1"] = GC.CollectionCount(1) - gc1,
                             ["gen2"] = GC.CollectionCount(2) - gc2, ["pause_ms"] = (long)(NetCompat.GcPause() - pause0).TotalMilliseconds },
                         ["counts"] = boolean.Counts,
+                        ["footprint"] = new Dictionary<string, object> { ["on"] = boolean.CrossingFootprint, ["dropped"] = boolean.FootprintDropped, ["passed"] = boolean.FootprintPassed },
                         ["triangles"] = ok ? boolean.Result.TriangleCount : -1,
                     };
                     if (boolean.Rounding != null) {
@@ -168,13 +203,23 @@ static class Profile
                     if (error != null)
                         best["error"] = error;
                     everyRun.Add(new KeyValuePair<long, Dictionary<string, object>>(ms, best));
+                    bestS[sd] = best;
                 }
-                if (median)
-                    best = everyRun.OrderBy(kv => kv.Key).ElementAt(everyRun.Count / 2).Value;
-                best["ms"] = times;
-                best["hash"] = string.Join(" ", hashes);
-                best["deterministic"] = hashes.Count == 1;
-                Console.WriteLine(JsonSerializer.Serialize(best));
+                for (int sd = 0; sd < sides; ++sd) {
+                    var best = bestS[sd];
+                    if (best == null)
+                        continue;
+                    if (median)
+                        best = everyRunS[sd].OrderBy(kv => kv.Key).ElementAt(everyRunS[sd].Count / 2).Value;
+                    best["ms"] = timesS[sd];
+                    best["hash"] = string.Join(" ", hashesS[sd]);
+                    best["deterministic"] = hashesS[sd].Count == 1;
+                    if (ab != null) {
+                        best["ab"] = ab;
+                        best["side"] = sd == 0 ? "A" : "B";
+                    }
+                    Console.WriteLine(JsonSerializer.Serialize(best));
+                }
             }
         }
         return 0;

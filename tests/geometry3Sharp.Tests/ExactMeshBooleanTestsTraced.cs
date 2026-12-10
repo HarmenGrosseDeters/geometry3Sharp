@@ -144,10 +144,13 @@ namespace geometry3Sharp.Tests
             // Since #2409 lever 1 (TracedSurfaceCarry), safe interior edges carry via the midpoint-to-centroid surface bound
             // before carried_crossings (before: 14616 traced, 55504 carried, 1246 cross_steps; the sum 70120, l2_direct,
             // l2_cross_fallbacks, l2_exact_centroids, and the result mesh are unchanged)
-            Assert.Equal(14531, serial.Counts["l2_traced"]);
-            Assert.Equal(55589, serial.Counts["l2_carried"]);
+            // Since #2409 open-classification lever 1 (BoundaryBound BVH), tighter gradient bounds carry more safe steps
+            // on this knot (before: 14531 traced, 55589 carried, 953 cross_steps; sum 70120, l2_direct, l2_cross_fallbacks,
+            // l2_exact_centroids, and the result mesh are unchanged).
+            Assert.Equal(9550, serial.Counts["l2_traced"]);
+            Assert.Equal(60570, serial.Counts["l2_carried"]);
             Assert.Equal(4916, serial.Counts["l2_direct"]);
-            Assert.Equal(953, serial.Counts["l2_cross_steps"]);
+            Assert.Equal(949, serial.Counts["l2_cross_steps"]);
             Assert.Equal(0, serial.Counts["l2_cross_fallbacks"]);
             Assert.Equal(2458, serial.Counts["l2_exact_centroids"]);
         }

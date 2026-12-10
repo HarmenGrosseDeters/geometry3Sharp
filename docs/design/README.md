@@ -42,6 +42,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_BOOLEAN_T1B_PROFILE.md](EXACT_BOOLEAN_T1B_PROFILE.md) | Profiling study of parallel SafeRounding edits (closed) |
 | [EXACT_BOOLEAN_T5_CROSS_CARRY.md](EXACT_BOOLEAN_T5_CROSS_CARRY.md) | Carrying open winding numbers across input-triangle edges |
 | [EXACT_BOOLEAN_TAIL_55928.md](EXACT_BOOLEAN_TAIL_55928.md) | Optimization design for extreme tail boolean case 55928 |
+| [EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md](EXACT_BOOLEAN_OWN_MESH_CERTIFICATE.md) | Own-mesh open classification: footprint filter (B1) versus per-triangle certificate (B2), ranked |
 | [EXACT_IMPRINT.md](EXACT_IMPRINT.md) | Exact surface imprinting (`ExactMeshImprint`) without classification |
 | [EXACT_MESH_PARTITION.md](EXACT_MESH_PARTITION.md) | Patch cell-graph DFS (`4A-1`) & multi-material cellular complexes (`2B` `ExactMeshPartition`, Policy R2 coupled rounding) |
 | [EXACT_PARTITION_COUPLED_ROUNDING.md](EXACT_PARTITION_COUPLED_ROUNDING.md) | Complex-aware coupled rounding escalation in `ExactMeshPartition` (on by default, public `EnableCoupledEscalation` opt-out): ablation (`B0`–`B3`, no LP, no cap flips), blind verification, and Tier-L non-inversion, drift, anti-tunneling & termination proofs |
@@ -56,6 +57,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md) | `SafeRounding` reference-triangle drift bound (D1) |
 | [ROUNDING_DRIFT_APEX.md](ROUNDING_DRIFT_APEX.md) | Drift charged to the apex of an edit (Z3 pilot lemma) |
 | [ROUNDING_EXACT_PAIRS.md](ROUNDING_EXACT_PAIRS.md) | Skipping pairs already decided by the exact arrangement |
+| [ROUNDING_EFFORT_CHARGE.md](ROUNDING_EFFORT_CHARGE.md) | The effort charge of `MeshRoundingRepair`: what each term counts, the scan charge, the pinned ledger |
 | [SNAP_ROUNDING_3D.md](SNAP_ROUNDING_3D.md) | Practical 3D snap-rounding leads, falsification runs, and recommendation |
 | [BOOLEAN_PROPERTY_TESTS.md](BOOLEAN_PROPERTY_TESTS.md) | Metamorphic and property-based tests (CsCheck) for booleans |
 | [PIPELINE_GRID_STEP.md](PIPELINE_GRID_STEP.md) | The opt-in Grid step of `SolidBooleanPipeline`: the snapping cell derived from the data (2^12 ulp of the largest coordinate), its limits and prior art |

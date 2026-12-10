@@ -30,6 +30,32 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
+        static DMesh3 MakeStarPrism()
+        {
+            const int points = 5;
+            const int n = 2 * points;
+            const double rOut = 1.2, rIn = 0.4, h = 1.0;
+            var m = new DMesh3();
+            var bot = new int[n];
+            var top = new int[n];
+            for (int i = 0; i < n; ++i) {
+                double a = 2.0 * Math.PI * i / n;
+                double r = (i % 2 == 0) ? rOut : rIn;
+                bot[i] = m.AppendVertex(new Vector3d(r * PortableMath.Cos(a), r * PortableMath.Sin(a), 0));
+                top[i] = m.AppendVertex(new Vector3d(r * PortableMath.Cos(a), r * PortableMath.Sin(a), h));
+            }
+            int bc = m.AppendVertex(new Vector3d(0, 0, 0));
+            int tc = m.AppendVertex(new Vector3d(0, 0, h));
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(bc, bot[j], bot[i]);
+                m.AppendTriangle(tc, top[i], top[j]);
+                m.AppendTriangle(bot[i], bot[j], top[j]);
+                m.AppendTriangle(bot[i], top[j], top[i]);
+            }
+            return m;
+        }
+
         static DMesh3 Box() => DegenerateFamilies.Box(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1));
 
         static MeshMiteredOffset Run(DMesh3 m, MeshMiteredOffset.OffsetModes mode, double d, int minMeshes = 2, int minPatches = 64)
@@ -48,15 +74,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(a.Result, checkSelfIntersections: true));
         }
 
-        // above the patch gate (the L-prism has thousands of patches): on by default, the same result as off (Inward, Outward; DoubleSided is in the box test); the second run is the repeat (determinism)
+        // above the patch gate (the star prism has >= 64 patches in both Inward and Outward even with C1): on by default, the same result as off; the second run is the repeat (determinism)
         [Theory]
         [InlineData(MeshMiteredOffset.OffsetModes.Inward)]
         [InlineData(MeshMiteredOffset.OffsetModes.Outward)]
         public void AboveTheGate_CellGraphIsUsedByDefault_AndTheResultIsTheSameAsWithoutIt(MeshMiteredOffset.OffsetModes mode)
         {
-            DMesh3 solid = SmallSolid();
+            DMesh3 solid = MakeStarPrism();
             var on = Run(solid, mode, 0.1);
-            Assert.True(on.UsedCellGraph);
+            Assert.True(on.UsedCellGraph, $"{mode}: patches {on.BooleanPatches}");
             Assert.True(on.BooleanPatches >= 64);
             var off = Run(solid, mode, 0.1, minMeshes: int.MaxValue);
             Assert.False(off.UsedCellGraph);
@@ -65,8 +91,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(on.Result, again.Result));
         }
 
-        // even a box has hundreds of patches in the offset's arrangement (the prisms and wedges overlap), so the gate of 64 is passed by every solid: the cell graph is on by default,
-        // and the same result as off in every mode; with a mesh minimum above the offset's two meshes it stays off
+        // Box Inward and DoubleSided pass the 64-patch gate by default; Box Outward with C1 convex corners cancels to a single patch
+        // (verified explicitly below at both default minPatches=64 and forced minPatches=1).
         [Theory]
         [InlineData(MeshMiteredOffset.OffsetModes.Inward)]
         [InlineData(MeshMiteredOffset.OffsetModes.Outward)]
@@ -75,10 +101,18 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 box = Box();
             var byDefault = Run(box, mode, 0.1);
-            Assert.True(byDefault.UsedCellGraph, "patches " + byDefault.BooleanPatches);
             var off = Run(box, mode, 0.1, minMeshes: int.MaxValue);
             Assert.False(off.UsedCellGraph);
-            AssertSame(byDefault, off, mode.ToString());
+            if (mode == MeshMiteredOffset.OffsetModes.Outward) {
+                Assert.Equal(1, byDefault.BooleanPatches);
+                Assert.False(byDefault.UsedCellGraph);
+                var forced = Run(box, mode, 0.1, minPatches: 1);
+                Assert.True(forced.UsedCellGraph);
+                AssertSame(forced, off, mode.ToString());
+            } else {
+                Assert.True(byDefault.UsedCellGraph, "patches " + byDefault.BooleanPatches);
+                AssertSame(byDefault, off, mode.ToString());
+            }
             Assert.False(Run(box, mode, 0.1, minMeshes: 3).UsedCellGraph);
         }
 

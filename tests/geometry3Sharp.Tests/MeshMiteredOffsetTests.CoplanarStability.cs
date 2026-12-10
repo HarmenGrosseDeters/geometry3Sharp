@@ -18,6 +18,8 @@ namespace geometry3Sharp.Tests
             typeof(MeshMiteredOffset).GetField("SimplifySelfIntersectionRetries", BindingFlags.Instance | BindingFlags.NonPublic);
         static readonly FieldInfo AttemptHookField =
             typeof(MeshMiteredOffset).GetField("SimplifyAttemptHook", BindingFlags.Instance | BindingFlags.NonPublic);
+        static readonly FieldInfo ConvexC1CornersField =
+            typeof(MeshMiteredOffset).GetField("ConvexC1CornersEnabled", BindingFlags.Instance | BindingFlags.NonPublic);
 
         // Read/write new internal test fields via FieldInfo so this file compiles cleanly against base master
         // in new_tests_on_base.py (returning 0 when the field does not exist on base, and the exact value on head).
@@ -27,6 +29,12 @@ namespace geometry3Sharp.Tests
         {
             Assert.NotNull(AttemptHookField);
             AttemptHookField.SetValue(op, hook);
+        }
+
+        static void SetC1Enabled(MeshMiteredOffset op, bool enabled)
+        {
+            if (ConvexC1CornersField != null)
+                ConvexC1CornersField.SetValue(op, enabled);
         }
 
         /// <summary>
@@ -181,9 +189,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RotatedSphere10x6_TargetedLockAndRetry_SimplifiesCleanlyInsteadOfReverting()
         {
-            // Fast (~0.4 s) PortableMath reproducer (after #2373): fails on master where attempt 0 hits a
-            // localized self-intersection and rolls back all-or-nothing (~3,100+ triangles, SimplifyReverted == true).
-            // With targeted lock-and-retry, 1 retry locks only the offending 1-ring and removes > 1,300 vertices cleanly.
+            // Fast (~0.4 s) PortableMath reproducer (after #2373): C1 strictly-convex corners drop raw bloat so attempt 0
+            // succeeds cleanly (RetryCount == 0); disabling C1 reproduces the #2345 attempt-0 self-intersection where
+            // targeted lock-and-retry recovers in 1 retry removing > 1,200 redundant vertices cleanly.
             DMesh3 sph = PortableRotatedSphere10x6();
             var op = new MeshMiteredOffset {
                 Mesh = new DMesh3(sph),
@@ -194,13 +202,29 @@ namespace geometry3Sharp.Tests
                 SimplifyFlatRegions = true
             };
             Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
-            AssertCleanClosedSolid(op.Result, "rotSphere10x6");
-            Assert.False(op.SimplifyReverted, "rotSphere10x6 should recover via targeted lock-and-retry");
-            Assert.Equal(1, RetryCount(op));
-            Assert.True(op.SimplifyVerticesRemoved > 1200,
-                $"expected > 1200 redundant vertices removed, got {op.SimplifyVerticesRemoved}");
+            AssertCleanClosedSolid(op.Result, "rotSphere10x6 C1");
+            Assert.False(op.SimplifyReverted, "rotSphere10x6 C1 should simplify cleanly");
+            Assert.Equal(0, RetryCount(op));
             Assert.True(op.Result.TriangleCount <= 500,
                 $"expected simplified sphere <= 500 tris, got {op.Result.TriangleCount}");
+
+            var opLegacy = new MeshMiteredOffset {
+                Mesh = new DMesh3(sph),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.04,
+                MiterLimit = 3.0,
+                SafeRounding = true,
+                SimplifyFlatRegions = true
+            };
+            SetC1Enabled(opLegacy, false);
+            Assert.True(opLegacy.Compute() && opLegacy.Status == MeshMiteredOffset.OffsetStatus.Success, opLegacy.Error);
+            AssertCleanClosedSolid(opLegacy.Result, "rotSphere10x6 legacy");
+            Assert.False(opLegacy.SimplifyReverted, "rotSphere10x6 should recover via targeted lock-and-retry");
+            Assert.Equal(1, RetryCount(opLegacy));
+            Assert.True(opLegacy.SimplifyVerticesRemoved > 1200,
+                $"expected > 1200 redundant vertices removed, got {opLegacy.SimplifyVerticesRemoved}");
+            Assert.True(opLegacy.Result.TriangleCount <= 500,
+                $"expected simplified sphere <= 500 tris, got {opLegacy.Result.TriangleCount}");
         }
 
         [Fact]
@@ -642,13 +666,31 @@ namespace geometry3Sharp.Tests
                 };
                 Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success,
                     $"ulp={ulp}: {op.Status} {op.Error}");
-                AssertCleanClosedSolid(op.Result, $"rotSphere10x6 ulp={ulp}");
+                AssertCleanClosedSolid(op.Result, $"rotSphere10x6 C1 ulp={ulp}");
                 Assert.False(op.SimplifyReverted, $"ulp={ulp}: unexpected full rollback");
-                Assert.True(op.SimplifyVerticesRemoved > 1200,
-                    $"ulp={ulp}: expected > 1200 vertices removed, got {op.SimplifyVerticesRemoved}");
+                Assert.True(op.SimplifyVerticesRemoved > 300,
+                    $"ulp={ulp}: expected > 300 vertices removed, got {op.SimplifyVerticesRemoved}");
                 Assert.True(op.Result.TriangleCount <= 550,
                     $"ulp={ulp}: expected <= 550 tris, got {op.Result.TriangleCount}");
             }
+
+            var opLeg = new MeshMiteredOffset {
+                Mesh = ShiftByUlps(sph, 0),
+                Mode = MeshMiteredOffset.OffsetModes.Outward,
+                Distance = 0.04,
+                MiterLimit = 3.0,
+                SafeRounding = true,
+                SimplifyFlatRegions = true
+            };
+            SetC1Enabled(opLeg, false);
+            Assert.True(opLeg.Compute() && opLeg.Status == MeshMiteredOffset.OffsetStatus.Success,
+                $"legacy ulp=0: {opLeg.Status} {opLeg.Error}");
+            AssertCleanClosedSolid(opLeg.Result, "rotSphere10x6 legacy ulp=0");
+            Assert.False(opLeg.SimplifyReverted, "legacy ulp=0: unexpected full rollback");
+            Assert.True(opLeg.SimplifyVerticesRemoved > 1200,
+                $"legacy ulp=0: expected > 1200 vertices removed, got {opLeg.SimplifyVerticesRemoved}");
+            Assert.True(opLeg.Result.TriangleCount <= 550,
+                $"legacy ulp=0: expected <= 550 tris, got {opLeg.Result.TriangleCount}");
         }
 
         static readonly Lazy<(DMesh3 mesh, double vol)> RotSphere10x6Ref = new Lazy<(DMesh3, double)>(() => {
@@ -709,13 +751,14 @@ namespace geometry3Sharp.Tests
             DMesh3 sph = PortableRotatedSphere10x6();
             DMesh3 box = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 2);
 
-            // Parallel reference
+            // Parallel reference (legacy corners on sph exercise #2345 targeted lock-and-retry)
             var opPar = new MeshMiteredOffset {
                 Mesh = new DMesh3(sph),
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
                 Distance = 0.04,
                 MiterLimit = 3.0
             };
+            SetC1Enabled(opPar, false);
             Assert.True(opPar.Compute() && opPar.Status == MeshMiteredOffset.OffsetStatus.Success, opPar.Error);
             AssertCleanClosedSolid(opPar.Result, "parallel");
             Assert.True(RetryCount(opPar) >= 1);
@@ -728,6 +771,7 @@ namespace geometry3Sharp.Tests
                 Distance = 0.04,
                 MiterLimit = 3.0
             };
+            SetC1Enabled(opSer, false);
             try {
                 Assert.True(opSer.Compute() && opSer.Status == MeshMiteredOffset.OffsetStatus.Success, opSer.Error);
             } finally {
@@ -736,18 +780,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(opPar.Result, opSer.Result));
             Assert.Equal(RetryCount(opPar), RetryCount(opSer));
 
-            // Reuse same instance across sph -> box (retries reset to 0) -> sph (bit-identical)
+            // Reuse same instance across sph (C1=false) -> box (C1=true, retries reset to 0) -> sph (C1=false, bit-identical)
             var reusable = new MeshMiteredOffset {
                 Mesh = new DMesh3(sph),
                 Mode = MeshMiteredOffset.OffsetModes.Outward,
                 Distance = 0.04,
                 MiterLimit = 3.0
             };
+            SetC1Enabled(reusable, false);
             Assert.True(reusable.Compute() && reusable.Status == MeshMiteredOffset.OffsetStatus.Success, reusable.Error);
             Assert.Equal("", Invariance.Difference(opPar.Result, reusable.Result));
 
             reusable.Mesh = new DMesh3(box);
             reusable.Distance = 0.1;
+            SetC1Enabled(reusable, true);
             Assert.True(reusable.Compute() && reusable.Status == MeshMiteredOffset.OffsetStatus.Success, reusable.Error);
             AssertCleanClosedSolid(reusable.Result, "reused box");
             Assert.Equal(0, RetryCount(reusable));
@@ -755,6 +801,7 @@ namespace geometry3Sharp.Tests
 
             reusable.Mesh = new DMesh3(sph);
             reusable.Distance = 0.04;
+            SetC1Enabled(reusable, false);
             Assert.True(reusable.Compute() && reusable.Status == MeshMiteredOffset.OffsetStatus.Success, reusable.Error);
             Assert.Equal("", Invariance.Difference(opPar.Result, reusable.Result));
 
@@ -766,6 +813,7 @@ namespace geometry3Sharp.Tests
                 MiterLimit = 3.0,
                 SimplifyWorkBudget = 16
             };
+            SetC1Enabled(tinyBudget, false);
             Assert.True(tinyBudget.Compute() && tinyBudget.Status == MeshMiteredOffset.OffsetStatus.Success, tinyBudget.Error);
             AssertCleanClosedSolid(tinyBudget.Result, "tiny budget");
             Assert.True(tinyBudget.SimplifyWorkCount <= 16);
@@ -782,6 +830,7 @@ namespace geometry3Sharp.Tests
                 MiterLimit = 3.0,
                 SimplifyResultHook = c => c
             };
+            SetC1Enabled(attempt0Probe, false);
             Assert.True(attempt0Probe.Compute() && attempt0Probe.Status == MeshMiteredOffset.OffsetStatus.Success, attempt0Probe.Error);
             long attempt0Work = attempt0Probe.SimplifyWorkCount;
             Assert.True(attempt0Work > 0 && attempt0Work < opPar.SimplifyWorkCount,
@@ -795,6 +844,7 @@ namespace geometry3Sharp.Tests
                 MiterLimit = 3.0,
                 SimplifyWorkBudget = attempt0Work
             };
+            SetC1Enabled(exactAttempt0Budget, false);
             Assert.True(exactAttempt0Budget.Compute() && exactAttempt0Budget.Status == MeshMiteredOffset.OffsetStatus.Success, exactAttempt0Budget.Error);
             AssertCleanClosedSolid(exactAttempt0Budget.Result, "exact attempt0 budget");
             Assert.True(exactAttempt0Budget.SimplifyWorkCount <= attempt0Work);
@@ -812,6 +862,7 @@ namespace geometry3Sharp.Tests
                 MiterLimit = 3.0,
                 SimplifyWorkBudget = midRetryCap
             };
+            SetC1Enabled(midRetryBudget, false);
             Assert.True(midRetryBudget.Compute() && midRetryBudget.Status == MeshMiteredOffset.OffsetStatus.Success, midRetryBudget.Error);
             AssertCleanClosedSolid(midRetryBudget.Result, "mid-retry budget");
             Assert.True(midRetryBudget.SimplifyWorkCount > attempt0Work && midRetryBudget.SimplifyWorkCount <= midRetryCap,

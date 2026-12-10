@@ -318,19 +318,16 @@ namespace Meshing2Acceptance
                                 double msCopy = sw.Elapsed.TotalMilliseconds;
 
                                 sw.Restart();
-                                int[] perm = DelaunayMesh2.PartitionAlternatingCuts(vertices, k, runner, out var cuts, out var leafLo, out var leafHi);
+                                var items = DelaunayMesh2.PartitionAlternatingCutsPacked(vertices, k, runner, out var cuts, out var leafLo, out var leafHi);
                                 double msPart = sw.Elapsed.TotalMilliseconds;
 
                                 sw.Restart();
-                                var leafResults = DelaunayMesh2.BuildLeaves(vertices, perm, leafLo, leafHi, runner, default);
+                                var assembly = DelaunayMesh2.BuildAndAssembleFlatLeaves(items, cuts, leafLo, leafHi, runner, default);
                                 double msLeaf = sw.Elapsed.TotalMilliseconds;
+                                double msFlat = 0.0;
 
                                 sw.Restart();
-                                var assembly = DelaunayMesh2.AssembleFlatLeaves(vertices.Length, perm, cuts, leafResults, runner);
-                                double msFlat = sw.Elapsed.TotalMilliseconds;
-
-                                sw.Restart();
-                                var kernel = DelaunayMesh2.MergeTree(vertices, assembly, runner, default, out bool hasArea);
+                                var kernel = DelaunayMesh2.MergeTree(assembly, runner, default, out bool hasArea);
                                 double msMerge = sw.Elapsed.TotalMilliseconds;
 
                                 sw.Restart();
@@ -368,9 +365,72 @@ namespace Meshing2Acceptance
             return 0;
         }
 
+        static int RunOptionCAb(string[] args, Func<string[], string, string> arg)
+        {
+            var sizes = (arg(args, "--sizes") ?? "1000000").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
+            var kinds = (arg(args, "--kinds") ?? "uniform,grid,utm,clustered").Split(',');
+            var threadsList = (arg(args, "--threads") ?? "1,2,4").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
+            int repeats = Math.Max(1, int.Parse(arg(args, "--repeats") ?? "5", CultureInfo.InvariantCulture));
+            Console.WriteLine("runtime " + System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription + ", " + Environment.ProcessorCount + " cores, " + (Environment.Is64BitProcess ? "x64" : "x86"));
+            Console.WriteLine("kind,n,threads,single_tree_ms,option_c_ms,speedup,single_tree_mb,option_c_mb,seam_fb,valid");
+            foreach (var kind in kinds) {
+                foreach (int n in sizes) {
+                    var pts = Points(kind, n);
+                    foreach (int threads in threadsList) {
+                        var tA = new List<double>(repeats);
+                        var tB = new List<double>(repeats);
+                        long allocA = 0, allocB = 0;
+                        int seamFb = 0;
+                        string valid = "-";
+
+                        (double ms, long alloc, Triangulation2Result res, int fb) RunOne(bool useDc)
+                        {
+                            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                            long b0 = TotalAllocatedBytes();
+                            var sw = Stopwatch.StartNew();
+                            var res = new DelaunayMesh2 { DivideAndConquer = useDc, MaxThreads = threads }.Compute(pts);
+                            sw.Stop();
+                            long a0 = TotalAllocatedBytes();
+                            int fb = useDc ? DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread : 0;
+                            return (sw.Elapsed.TotalMilliseconds, a0 - b0, res, fb);
+                        }
+
+                        var wA = RunOne(false);
+                        var wB = RunOne(true);
+                        valid = wA.res.Status == Triangulation2Status.Success && wA.res.Mesh != null
+                            && wB.res.Status == Triangulation2Status.Success && wB.res.Mesh != null
+                            && wB.res.Mesh.IsValid(out _) && wA.res.Mesh.TriangleCount == wB.res.Mesh.TriangleCount ? "yes" : "NO";
+                        seamFb = wB.fb;
+
+                        for (int r = 0; r < repeats; ++r) {
+                            if ((r & 1) == 0) {
+                                var a = RunOne(false);
+                                var b = RunOne(true);
+                                tA.Add(a.ms); tB.Add(b.ms); allocA = a.alloc; allocB = b.alloc;
+                            } else {
+                                var b = RunOne(true);
+                                var a = RunOne(false);
+                                tA.Add(a.ms); tB.Add(b.ms); allocA = a.alloc; allocB = b.alloc;
+                            }
+                        }
+                        tA.Sort(); tB.Sort();
+                        double medA = tA[tA.Count / 2], medB = tB[tB.Count / 2];
+                        Console.WriteLine(string.Join(",", kind, n.ToString(CultureInfo.InvariantCulture), threads.ToString(CultureInfo.InvariantCulture),
+                            medA.ToString("F1", CultureInfo.InvariantCulture), medB.ToString("F1", CultureInfo.InvariantCulture),
+                            (medA / medB).ToString("F2", CultureInfo.InvariantCulture) + "x",
+                            (allocA / 1048576.0).ToString("F1", CultureInfo.InvariantCulture),
+                            (allocB / 1048576.0).ToString("F1", CultureInfo.InvariantCulture),
+                            seamFb.ToString(CultureInfo.InvariantCulture), valid));
+                    }
+                }
+            }
+            return 0;
+        }
+
         internal static int Run(string[] args, Func<string[], string, string> arg)
         {
             if (args.Contains("--dc-phases")) return RunOptionCPhases(args, arg);
+            if (args.Contains("--ab")) return RunOptionCAb(args, arg);
             if (args.Contains("--quality")) return RunQuality(args, arg);
             if (args.Contains("--m2")) return RunConstrained(args, arg);
             var sizes = (arg(args, "--sizes") ?? "1000,4096,65536,1000000").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
