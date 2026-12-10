@@ -5809,6 +5809,8 @@ namespace g3
                 }
                 if (VerifyCrossingFootprint) {
                     grid.Query(xp, xq, MathUtil.MaxExact(ap, aq), ref all);
+                    if (grid.LastDropped != 0)
+                        throw new InvalidOperationException("CrossingFootprint: the verifying query was filtered");
                     if (all.Degenerate != v.Degenerate || (v.Degenerate == false && all.Crossings != v.Crossings))
                         throw new InvalidOperationException("CrossingFootprint: a filtered step differs from the step on all candidates");
                 }
