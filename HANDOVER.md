@@ -289,3 +289,7 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 ## 2026-12-10 15:40 Berlin (thread session)
 - #2427 goal 1 (G1, measured on master 7569496d3, median of 5 A/B, 30 normal meshes plus 40118 and 860049; #2427 comment 7589490524): both stopped under 10 % of wall time. VolumeSampleCells 5.9 % (normal) / 5.2 % (all 32); extending it to open meshes 4.3 % / 6.5 % (860049 alone 24.6 % of 0.56 s). OrientedCopy: the #2454 attempt-2 retry fired on 0 of 32 meshes; all OrientedCopy calls together at most 6.6 %. No PR for either.
 - #2516 and #2519: see above; #2519 (55928 size exception docs) waits for Harmen's threshold OK (5M pieces, 25 us per piece), delta check OK at c4eb68cb. Correction: 55928 runs in the weekly runtime watch (not in PR or master CI).
+
+## 2026-12-10 15:50 Berlin (thread session)
+- Owner decision (Harmen, 15:44) on #2518: the AlphaWrap mutant "insert does not mark N" is an accepted equivalent mutant (0 differences over 2.67M gates on 150 inputs; the mark is defensive; the Z3 drift test checks it textually). The exact review of #2518 counts it as accepted, not a survivor. Noted on #2518.
+- #2520 (week plan: G1 measure-only items stopped) merged. #2510 delta check OK at 93691d0a (merge of master), waits for full-ci.
