@@ -21,11 +21,11 @@ namespace gs
             for (int i = 0; i < nv; ++i) verts[i] = i;
             Array.Sort(verts, (u, v) => {
                 Vector3d a = compact.GetVertex(u), b = compact.GetVertex(v);
-                int c = (a.x + 0.0).CompareTo(b.x + 0.0);           // + 0.0: -0 and +0 are one coordinate
+                int c = a.x.CompareTo(b.x);                         // double.CompareTo: -0 and +0 are equal
                 if (c != 0) return c;
-                c = (a.y + 0.0).CompareTo(b.y + 0.0);
+                c = a.y.CompareTo(b.y);
                 if (c != 0) return c;
-                c = (a.z + 0.0).CompareTo(b.z + 0.0);
+                c = a.z.CompareTo(b.z);
                 return c != 0 ? c : u.CompareTo(v);
             });
             var remap = new int[nv];

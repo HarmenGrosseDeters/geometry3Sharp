@@ -404,6 +404,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void CanonicalOrder_NegativeZeroIsZero_AndCoincidentVerticesKeepTheirIdOrder()
+        {
+            // -0.0 and +0.0 are one coordinate: the same mesh with one sign flipped gives the same numbering
+            DMesh3 a = Box(0, 0, 0, 1, 1, 1), b = new DMesh3(a, true);
+            foreach (int v in b.VertexIndices()) { Vector3d p = b.GetVertex(v); if (p.x == 0) b.SetVertex(v, new Vector3d(-0.0, p.y, p.z)); }
+            DMesh3 ca = MeshCanonicalOrder.Copy(a), cb = MeshCanonicalOrder.Copy(b);
+            for (int t = 0; t < ca.TriangleCount; ++t) Assert.Equal(ca.GetTriangle(t), cb.GetTriangle(t));
+            // 200 coincident vertices: the old id decides, so triangle j (v_j, a_j, b_j) comes j-th (a_j sits at y = j)
+            var m = new DMesh3();
+            const int n = 200;
+            for (int j = 0; j < n; ++j) {
+                int v = m.AppendVertex(new Vector3d(0, 0, 1)), p = m.AppendVertex(new Vector3d(1, j, 0)), q = m.AppendVertex(new Vector3d(2, j, 0));
+                m.AppendTriangle(v, p, q);
+            }
+            DMesh3 c = MeshCanonicalOrder.Copy(m);
+            Assert.Equal(n, c.TriangleCount);
+            for (int k = 0; k < n; ++k) {
+                Index3i tri = c.GetTriangle(k);
+                Assert.Equal(k, tri.a);
+                Assert.Equal((double)k, c.GetVertex(tri.b).y);
+            }
+        }
+
+        [Fact]
         public void CanonicalOrder_NormalizesSlotUnion_ForBothMasterAndMinDegreeOrder()
         {
             DMesh3 masterRaw = BuildSlotUnion(minDegreeOrder: false);
