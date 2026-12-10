@@ -19,8 +19,9 @@ def features(case_dir):
 
 def check_case(case, feats=None):
     """(ok, strata found) of one manifest line: every target axis must have its target stratum"""
-    f = feats if feats is not None else features(case["case"])
-    st = S.strata({"class": case["class"], "file": case["name"], "method": "ours", "input": {"features": f}})
+    # (a sequence has no pair: its stratum is the class's, the other axes stay unknown and are not targets)
+    f = feats if feats is not None else {} if "sequence" in case else features(case["case"])
+    st = S.strata({"class": case["class"], "file": case["name"], "method": "ours", "input": {"features": f} if f else {}})
     return all(st.get(a) == v for a, v in case["target"].items()), st
 
 def check(root, out=sys.stdout):
