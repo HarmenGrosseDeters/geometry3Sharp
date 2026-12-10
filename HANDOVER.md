@@ -355,3 +355,8 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 - #2518 (AlphaWrap C3) merged at b2578094 after G5's coverage re-anchor; #2522 (B1/B2 note) merged; #2510 merged; #2516 merged.
 - Metric semantics change (#2523, MeshRobustRepair.PhaseMilliseconds, #2427): new keys pre_input, pre_cap_sheets, pre_parts, pre_reference, pre_nesting_refs, pre_pass_through, pre_core and attempt1_* (the first attempt's phases after a pass-through fallback); no key renamed, but the "repair" values get smaller because the pre-steps moved out. Compare "repair" across versions only with pre_* added back. Reviewed at Sonnet tier, OK; merge when full-ci green.
 - #2521 (seed 1017208): Opus exact review CHANGES (comment 7593602481), G4 has the block.
+
+## 2026-12-10 20:35 Berlin - owner yes: #2519 threshold, #2506 closed, benchmark-ab
+- Harmen ("ja zu allem"): the size-exception threshold (above 5M arrangement pieces, at most about 25 us per piece) is confirmed. #2519 head 03b063b1 drops the "proposal" wording; merges when the docs full-ci is green.
+- #2506 (CDT route A design note) closed unmerged on the owner's yes; comment 7597851386 points to the stop comment 7577233237 and G2's m = 1.00 result.
+- #2528 benchmark-ab (owner-approved workflow_dispatch workflow): Sonnet review CHANGES (alternation was per process); head 3866ebfb adds `profile --ab <switch>` (in-process, one row per side) plus hardening. After it merges: dispatch for #2525 with switch footprint (needs #2525 to be merged with master so its Profile.cs has --ab; add `["footprint"]` to Profile.AbSwitches there).
