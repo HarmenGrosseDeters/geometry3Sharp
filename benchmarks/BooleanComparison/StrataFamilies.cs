@@ -111,7 +111,7 @@ static class StrataFamilies
         return m;
     }
 
-    static Point Hub(int v, string around)
+    internal static Point Hub(int v, string around)
     {
         DMesh3 b = around == "box" ? Box(-0.1, -0.1, 0.9, 0.1, 0.1, 1.1)
             : new Sphere3Generator_NormalizedCube() { Radius = 0.1, EdgeVertices = 4 }.Generate().MakeDMesh();

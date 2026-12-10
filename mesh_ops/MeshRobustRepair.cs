@@ -186,6 +186,8 @@ namespace gs
         /// its rounds keeps those of an earlier one
         /// </summary>
         public MeshRoundingRepair ExactResolveRounding, SeparatedRounding;
+        /// <summary> (probe only, not for merge) called with each resolve's rounding right after the resolve, before any cleanup edits its mesh </summary>
+        internal static Action<MeshRoundingRepair> ResolveRoundingProbe;
         /// <summary> rounding the new vertices to double can create tiny self-intersections: resolve again, up to this often </summary>
         public int ExactResolveRounds = 4;
         /// <summary>
@@ -3125,6 +3127,9 @@ namespace gs
                 DMesh3 res = resolve.Compute() ? resolve.Result : null;
                 ExactResolveRounding = resolve.Rounding;
                 SeparatedRounding = null;
+                // (probe only, branch claude/project-thread-89lj1d, not for merge: the rounding's stop state before the cleanups below edit its mesh)
+                if (ResolveRoundingProbe != null && resolve.Rounding != null)
+                    ResolveRoundingProbe(resolve.Rounding);
                 add_phase("exact.resolve", timer.ElapsedMilliseconds); timer.Restart();
                 ExactResolveRoundsUsed++;
                 ExactResolvePrecomputedSelfPairsUsed += resolve.ArrangementUsedPrecomputedSelfPairs;

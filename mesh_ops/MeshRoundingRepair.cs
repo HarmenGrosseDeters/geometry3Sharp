@@ -362,6 +362,21 @@ namespace g3
         /// bounds; this is the largest over the components
         /// </summary>
         public double MaxLength { get { return maxLength; } }
+        /// <summary> (probe only, not for merge) the drift bound B(t) of triangle t at its current corners, NaN without a reference </summary>
+        internal double ProbeTriangleBound(int t)
+        {
+            if (refCarry == null || t < 0 || t >= refCarry.Length || Mesh.IsTriangle(t) == false)
+                return double.NaN;
+            Index3i tv = Mesh.GetTriangle(t);
+            return triangle_bound(t, Mesh.GetVertex(tv.a), Mesh.GetVertex(tv.b), Mesh.GetVertex(tv.c));
+        }
+        /// <summary> (probe only, not for merge) the drift limit of the component of vertex v (maxLength_of), NaN if unknown </summary>
+        internal double ProbeMaxLengthOf(int v)
+        {
+            if (componentOf == null || maxLengthC == null || v < 0 || v >= componentOf.Length || componentOf[v] < 0 || componentOf[v] >= maxLengthC.Length)
+                return double.NaN;
+            return maxLength_of(v);
+        }
         /// <summary>
         /// the smallest drift that a proposed edit rejected by the bound would have needed (infinity if none was
         /// rejected): how large the bound would have to be for that edit (StrictRounding of ExactMeshBoolean reports it).

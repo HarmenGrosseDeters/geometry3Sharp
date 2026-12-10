@@ -75,7 +75,7 @@ def plan(out, n_self, n_pairs, n_contact, max_tris, variants=None, only=None, n_
     # no count of their own, only by name in --only-case, clusters-<id>-<op> or clusters-<id>-<op>-<budget> (the model and its rotated,
     # shifted copy, as export; the operation union, intersection or difference; the pair-test budget, default the boolean's)
     for n in only or ():
-        c = clusters_case(n)
+        c = clusters_case(n) or census_case(n)
         if c:
             cases.append(c)
     if only:                                 # (--only-case: just these cases, eg contact-0001-mirror; a name that matches none is an error, not an empty plan)
@@ -97,6 +97,15 @@ def clusters_case(name):
     if len(parts) not in (2, 3) or not parts[0].isdigit() or parts[1] not in CLUSTER_OPS or (len(parts) == 3 and not parts[2].isdigit()):
         raise ValueError(f"plan: {name} is not clusters-<id>-<union|intersection|difference>[-<budget>]")
     return {"case": name, "args": ["clusters"] + parts, "ids": [parts[0]]}
+
+def census_case(name):
+    """the case of a name census-<id> (defect-clusters repair:<mesh>: the census of Brief 5 at each resolve rounding's stop, #2427), None for any other name"""
+    if not name.startswith("census-"):
+        return None
+    k = name[len("census-"):]
+    if not k.isdigit():
+        raise ValueError(f"plan: {name} is not census-<id>")
+    return {"case": name, "args": ["census", k], "ids": [k]}
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))     # the repository root
 
@@ -143,7 +152,7 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
         if c["case"] in done:
             continue
         args = list(c["args"])
-        n_ids = 1 if args[0] in ("self", "rounding", "clusters") else 2
+        n_ids = 1 if args[0] in ("self", "rounding", "clusters", "census") else 2
         for i in range(1, 1 + n_ids):
             args[i] = mesh_path(d, args[i])
         t0 = time.time()
@@ -152,6 +161,8 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
                 cmd = ["dotnet", tool, "rounding-thingi"] + args[1:] + [x for x in extra if x in ("localized-replay", "refine-proto", "keep-local", "keep-local-k1", "k1")]
             elif args[0] == "clusters":      # (defect-clusters rotated:<mesh> <op> [budget]: one row, no extra arguments)
                 cmd = ["dotnet", tool, "defect-clusters", "rotated:" + args[1]] + args[2:]
+            elif args[0] == "census":        # (defect-clusters repair:<mesh>: one row with a census per resolve round)
+                cmd = ["dotnet", tool, "defect-clusters", "repair:" + args[1]]
             else:
                 cmd = ["dotnet", tool] + (["region-compare", "thingi"] if command == "region-compare" else ["certify", "thingi"]) + args + list(extra)
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -172,7 +183,7 @@ def run(cases, d, out, timeout, tool, command="certify", extra=()):
                     r["stderr_tail"] = tail          # (the last lines of the process's stderr, for a failing row)
                 f.write(json.dumps(r) + "\n")
         print(c["case"], " ".join(f"{r.get('op', '-')}:{r['verdict']}" for r in got), flush=True)
-        if args[0] in ("rounding", "clusters"):     # (the whole row in the log, one line: the artifact is not readable everywhere; summary reads these lines back)
+        if args[0] in ("rounding", "clusters", "census"):     # (the whole row in the log, one line: the artifact is not readable everywhere; summary reads these lines back)
             for r in got:
                 print(ROW_PREFIX + json.dumps(r, separators=(",", ":")), flush=True)
         for r in got:
@@ -208,6 +219,11 @@ def load_rows(paths):
 
 def summary(paths):
     rs = load_rows(paths)
+    is_census = lambda r: r.get("case", "").startswith("census-")
+    census = [r for r in rs if is_census(r)]
+    if census:
+        summary_census(census)
+        rs = [r for r in rs if not is_census(r)]
     is_clusters = lambda r: r.get("case", "").startswith("clusters-")
     clusters = [r for r in rs if is_clusters(r)]
     if clusters:
@@ -257,6 +273,23 @@ def pct(x, q):
     if not x:
         return float("nan")
     return st.median(x) if q == 0.5 else x[min(len(x) - 1, int(q * len(x)))]
+
+def summary_census(rs):
+    """the census of Brief 5 (#2427): per model and resolve round the stop, the defects, the clusters with intersections, the qualifying ones and the giant share"""
+    rs = list({r["case"]: r for r in rs}.values())
+    print("**Census at the resolve rounding's stop** (qualifying: closed, an intersecting pair, patch <= 16384 triangles and <= 0.35 of the mesh, "
+          "p10 headroom >= 0.25 of the limit)\n")
+    print("| case | verdict | round | stopped | intersections / degenerate left | closed | clusters (with pairs) | qualifying | giant share |")
+    print("|---|---|---:|---|---|---|---|---:|---:|")
+    for r in sorted(rs, key=lambda r: r["case"]):
+        if r.get("verdict") != "measured":
+            print(f"| {r['case']} | {r.get('verdict')}: {r.get('message', '')[:100]} | | | | | | | |")
+            continue
+        for i, q in enumerate(r.get("resolve_rounds", [])):
+            print(f"| {r['case']} | measured | {i} | {q.get('stopped')} | {q.get('remaining_intersections'):,} / {q.get('remaining_degenerate'):,} | "
+                  f"{q.get('census_closed')} | {q.get('census_clusters'):,} ({q.get('census_clusters_with_pairs'):,}) | {q.get('census_qualifying_clusters')} | "
+                  f"{q.get('census_giant_defect_share', 0):.2f} |")
+    print()
 
 def summary_clusters(rs):
     """the defect clusters at the rounding's stop: per case the stop, the defects left and the histogram of the clusters' vertex counts"""
