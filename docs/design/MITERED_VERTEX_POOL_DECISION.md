@@ -36,14 +36,20 @@ Both defects sit at a mixed or saddle input vertex (`1017179`: `v=156`, 3 convex
 
 - `#2510` (C1, strictly convex corners, merged) fixed 0 of the 3 seeds: both pool seeds fail identically on its head. Only mixed and saddle vertices are involved.
 - In the staging of §8.7, PR 3a (pool and wedge emitter) keeps `emit_vertex_corner_clipped` unchanged. The gap is between `Wedge` and `CornerOuter`, so PR 3a alone cannot close it. The seeds are fixed only when the corner side of mixed vertices also reads the pool (§8.8.9 Step 2: pool and mixed vertices together).
-- Not measured: that sharing the vertices is enough. The G4 diagnosis shows the gap is the cause; it does not show that a pool removes it. Section 7 asks for a spike (a scratch, throwaway evaluation of the failing vertices) before the PR is built.
+- Measured in two scratch spikes (2026-12-10, nothing committed; hooks just before the exact boolean, run on `master` `5b23bc6`, patches in the project files): sharing vertices is not enough. Welding all near-equal vertices of the combined primitives (tolerance 1e-14 to 1e-9 of the diagonal) leaves both seeds failing: only 14 of 11,620 (`1017179`) and 14 of 17,028 (`1017371`) vertices differ at all, so coincident points are already shared.
+
+- The gap is between faces on one shifted plane that carry different vertices. Snapping every vertex to a power-of-two grid closes both seeds from about 1e-16 of the diagonal up to 1e-9; `1e-17` still fails `1017371`. Random 1 to 64 ulp jitter does not close them: the boolean takes about 100 s and the run is refused (20 s budget), so the effect is not noise luck.
+
+- Neither crude rule is usable as it stands. The grid snap at 1e-16 fails 34 of 503 `MeshMiteredOffset` tests (baseline 503 of 503, 56 s): pinned hashes and counters change, and about a dozen real failures appear (vertex distance below `0.9*d`, `FoldedPolytope_Outward`, small-`d`). A plane-fit projection (cluster near-equal triangle planes, project vertices onto one canonical plane each) closes both seeds at clustering tolerances 1e-9 to 1e-7, but fails 369 tests and runs 8 min; it ignores singleton planes and clipped faces.
+
+- Reading: the cause is coplanar outer faces with different vertex sets. A vertex pool removes it only where the pool also fixes the triangulation of those faces (one vertex set and triangulation per shifted plane). A pool of points alone does not. Rounding an exactly evaluated vertex to `double` (option 2) does not restore exact coplanarity either.
 
 ## 4. Options
 
 | # | Option | Long-term benefit | Cost and risk | Fixes the seeds |
 |---|---|---|---|---|
-| 1 | Shared pool in `double`, keyed by `(inputVertex, sortedPlaneIds)`; wedges and corners (mixed vertices included) read it; slab faces may stay as they are | Removes the cause of the R2 class (5 issues, 7 bugs in the review), merges the clipped and unclipped wedge builders (path sprawl F), no exact code | M to L (400 to 650 lines), plane-ID canonicalisation, `2^k` bit identity must be kept; the gap can only be shown closed by test | Expected yes, after the spike |
-| 2 | The same pool, each vertex evaluated in exact arithmetic and rounded once (the `MITERED_SHELL_CELLS.md` §4 rule) | Correct rounding is scale-equivariant, so `2^k` invariance is automatic; symmetric under any plane order; degenerate concurrency resolves to one vertex | L: tier L exact code, `ExactCodeAllowList`, bound review, hand mutants; slower per vertex | Expected yes (the same reason as 1) |
+| 1 | Shared pool in `double`, keyed by `(inputVertex, sortedPlaneIds)`; wedges and corners (mixed vertices included) read it; slab faces may stay as they are | Removes the cause of the R2 class (5 issues, 7 bugs in the review), merges the clipped and unclipped wedge builders (path sprawl F), no exact code | M to L (400 to 650 lines), plane-ID canonicalisation, `2^k` bit identity must be kept; the gap can only be shown closed by test | Only as a per-plane face rule, to be shown by the next spike |
+| 2 | The same pool, each vertex evaluated in exact arithmetic and rounded once (the `MITERED_SHELL_CELLS.md` §4 rule) | Correct rounding is scale-equivariant, so `2^k` invariance is automatic; symmetric under any plane order; degenerate concurrency resolves to one vertex | L: tier L exact code, `ExactCodeAllowList`, bound review, hand mutants; slower per vertex | No evidence (rounding loses coplanarity) |
 | 3 | No pool: open `#2424` (bisector caps) to mixed vertices of closed `Outward` and to open sheets | `#2424` already seals 704 of 716 and 633 of 642 mixed corners on `CubeSphere16_Out` and `N2114` | S to M, but reflex-crease fill changes by `3.4e-7` to `1.1e-6` work units (§8.8.8); the seed vertices are open or saddle, not shown to be covered; leaves R2 elsewhere | Unknown, not measured |
 | 4 | Treat the symptom: let the rounding repair not charge area-zero membrane slivers to `refCarry`, or raise `MaxDisplacement` | Short-term argument only: green nightly in days. G4 measured: 5 % more `MaxDisplacement` makes both seeds clean | S, but it loosens a bound (owner-only), hides the sliver source, and the next seed with 2 % less headroom fails again | Yes, as a symptom fix |
 | 0 | Leave both seeds red until the pool | None | Nightly red, so a new regression in the same class is not visible; the known-failure list grows | No |
@@ -66,9 +72,9 @@ Long-term ranking: 1 and 2 remove the cause, 3 removes it only on the covered co
 
 ## 7. Recommendation
 
-Option 1 (double pool), delivered as the Step 2 of §8.8.9 (pool and mixed vertices together), with option 2 as the escape if the double pool leaves a residual gap. Reasons, long-term first: the pool removes the cause of 5 issues, not two seeds; the exact variant adds a tier L review burden that the first measurement should justify. Option 4 is a short-term argument and loosens a bound. Option 3 has no evidence that it reaches these vertices.
+Option 1, but as a rule about faces, not only points: for each shifted offset plane, the wedge and corner outer faces get one canonical vertex set and one triangulation (shared walls by vertex id, as §8.4 already says for caps and walls), delivered as Step 2 of §8.8.9. A pool of points alone is shown not to close the seeds. Long-term reasons: it removes the cause for the whole R2 class and merges the builders. Option 2 is not preferred: exact evaluation does not give exact coplanarity after rounding. Option 4 is a short-term argument and loosens a bound; option 3 has no evidence that it reaches these vertices.
 
-Before the PR (about one day, zero library change, a scratch test): at the two failing vertices, recompute the `Wedge` and `CornerOuter` vertices of the shared faces from one evaluation and run the two seeds. If both go clean, build option 1 with that rule. If only an exactly rounded evaluation closes the gap, take option 2. If neither, the diagnosis is incomplete and the pool does not fix the seeds.
+Next spike (scratch, no PR, about one day): re-emit the outer faces of one input face plane from one vertex set and one triangulation at the two failing vertices only, and run both seeds plus the 503 `MeshMiteredOffset` tests. If both seeds close with no other change, build option 1 on that rule. If they do not, the diagnosis is incomplete.
 
 The nightly stays red on `1017179` and `1017371` until then (no gate or allow-list change, as decided on 2026-12-10).
 
@@ -76,4 +82,4 @@ The nightly stays red on `1017179` and `1017371` until then (no gate or allow-li
 
 - Measured today: both seeds fail on `master` `5b23bc6` with the times and messages of section 2.
 - Taken from the G4 diagnosis, not re-measured: the plane gaps, the sliver counts, the `refCarry` shares and the 5 % budget experiment.
-- Not measured: whether any pool variant closes the seeds (section 3), and whether `#2424` covers the two seed vertices (option 3).
+- Not measured: whether a canonical per-plane triangulation closes the seeds (the next spike), and whether `#2424` covers the two seed vertices (option 3).
