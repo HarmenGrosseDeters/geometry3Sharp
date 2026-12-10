@@ -555,6 +555,14 @@ namespace gs
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
 
         Stopwatch phase_timer = new Stopwatch();
+        // TEMPORARY MEASUREMENT (#2432, never merged): wall ms of sub-steps, flushed into PhaseMilliseconds as "dbg.*"
+        readonly Dictionary<string, long> dbgMs = new Dictionary<string, long>();
+        long dbgT0() { return Stopwatch.GetTimestamp(); }
+        void dbgAdd(string k, long t0)
+        {
+            long ms = (Stopwatch.GetTimestamp() - t0) * 1000 / Stopwatch.Frequency; long cur; dbgMs.TryGetValue(k, out cur); dbgMs[k] = cur + ms;
+        }
+        void dbgFlush() { foreach (var kv in dbgMs) PhaseMilliseconds["dbg." + kv.Key] = kv.Value; dbgMs.Clear(); }
         void end_phase(string name)
         {
             add_phase(name, phase_timer.ElapsedMilliseconds);
@@ -975,6 +983,7 @@ namespace gs
             bool ok = apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
             end_phase("rest");
+            dbgMs["apply_checked_returned"] = 1;
             if (ok == false && parts != null)
                 skipped = "not reached";
             LostPartCheckSkipped = skipped;
@@ -1024,6 +1033,7 @@ namespace gs
                     ok = false;
                 end_phase("lost_area");
             }
+            dbgFlush();
             return ok;
         }
 
@@ -1147,7 +1157,10 @@ namespace gs
                 Mesh = rest;
                 bool done = false;
                 try {
+                    long dt = dbgT0();
+                    dbgMs["pt_rest_tris"] = rest.TriangleCount; dbgMs["pt_passed_tris"] = passedTriangles;
                     ok = apply_checked_whole();
+                    dbgAdd("pt_whole", dt);
                     done = true;
                 } finally {
                     if (done == false)
@@ -1155,7 +1168,11 @@ namespace gs
                 }
                 if (ok && PassThroughTestHook != null)
                     PassThroughTestHook(Mesh);
-                if (MeshRobustRepairPassThrough.MeetsAny(Mesh, passedBoxes) && ok) {
+                long dtm = dbgT0();
+                bool meets = MeshRobustRepairPassThrough.MeetsAny(Mesh, passedBoxes);
+                dbgAdd("pt_meetsany", dtm);
+                if (meets && ok) {
+                    dbgMs["pt_fellback"] = 1;
                     // the result of the others grew into a passed part (the solidify and the wrap change the geometry by about a cell): as a whole
                     Mesh = original;
                     reset_outputs();
@@ -1167,9 +1184,11 @@ namespace gs
                     Mesh = original;        // (not repaired: Mesh is not replaced)
                 else {
                     // (a new mesh: the result of the others may be the Result of the solidify or the wrap, which stay as they were)
+                    long dtu = dbgT0();
                     var union = new DMesh3(Mesh);
                     MeshEditor.Append(union, passed);
                     Mesh = union;
+                    dbgAdd("pt_union", dtu);
                 }
             }
             if (rest.TriangleCount == 0 || Mesh != original) {
@@ -1178,7 +1197,11 @@ namespace gs
                     // the union is judged as a whole: the degenerate area of NotCleanReason is relative to all triangles, which a part far
                     // away from the rest can make too large (the parts are unchanged, but the union is not clean by that criterion). Then the
                     // input is repaired as a whole as before; only if that fails too, the union is returned, reported as ScaleDisparity
-                    if (ResultReason == "" && NotCleanReason(Mesh, CheckSelfIntersections) != "") {
+                    long dtn = dbgT0();
+                    bool unionDirty = ResultReason == "" && NotCleanReason(Mesh, CheckSelfIntersections) != "";
+                    dbgAdd("pt_notclean", dtn);
+                    if (unionDirty) {
+                        dbgMs["pt_union_dirty"] = 1;
                         DMesh3 union = Mesh;
                         Mesh = original;
                         reset_outputs();
@@ -1444,9 +1467,14 @@ namespace gs
                     if (applyCache != null && ReferenceEquals(lostPartCheckedInput, lostPartInput)
                         && ReferenceEquals(lostPartCheckedMesh, Mesh) && lostPartCheckedStamp == Mesh.ShapeTimestamp) {
                         ApplyCacheSkippedSecondLostPart++;
-                    } else if (lost_part(lostPartInput, Mesh)) {
-                        ResultReason = LostFarPart;
-                        ok = false;
+                    } else {
+                        long dtl = dbgT0();
+                        bool lp = lost_part(lostPartInput, Mesh);
+                        dbgAdd("lost_part_final", dtl);
+                        if (lp) {
+                            ResultReason = LostFarPart;
+                            ok = false;
+                        }
                     }
                 }
             } finally {
