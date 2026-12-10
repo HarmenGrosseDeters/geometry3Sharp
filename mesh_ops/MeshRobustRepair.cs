@@ -2237,9 +2237,21 @@ namespace gs
         bool lost_part(DMesh3 input, DMesh3 res)
         {
             LostPartCallsRun++;
+            string n = "lp" + LostPartCallsRun + "_";
+            long t1 = dbgT0();
+            bool rebuilt = inputSolid == null || inputSolidOf != input;
             input_solid(input);
+            dbgAdd(n + "input_solid", t1);
+            dbgMs[n + "input_solid_rebuilt"] = rebuilt ? 1 : 0;
+            dbgMs[n + "applycache"] = applyCache != null ? 1 : 0;
+            dbgMs[n + "input_tris"] = input.TriangleCount; dbgMs[n + "res_tris"] = res.TriangleCount;
+            long t2 = dbgT0();
             var resultSolid = unoriented_solid(res);
-            return MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) > 0;
+            dbgAdd(n + "unoriented_solid", t2);
+            long t3 = dbgT0();
+            bool r = MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) > 0;
+            dbgAdd(n + "lostcomponents", t3);
+            return r;
         }
 
         // "" if the solid of res agrees with the input's (IoU at least MinVolumeIoU, no component lost), otherwise why not
