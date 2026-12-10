@@ -156,6 +156,25 @@ class Program
                     r["faces"] = pm.Faces; r["quads"] = pm.Quads; r["tri"] = pm.Triangles; r["pent"] = pm.Pentagons; r["hex"] = pm.Hexagons; r["larger"] = pm.LargerFaces;
                     r["verts"] = pm.Vertices; r["irregular"] = pm.IrregularVertices; r["euler"] = pm.EulerCharacteristic; r["boundary_v"] = pm.BoundaryVertices;
                     r["manifold"] = pm.IsManifold;
+                    // holes of the result: boundary loops (a directed edge without its reverse), their lengths, and the Euler characteristic of the surface with every hole capped by a disk
+                    {
+                        var dir = new System.Collections.Generic.HashSet<long>(); long nvv = qr.Result.VertexCount + 1;
+                        var edges = new System.Collections.Generic.HashSet<long>();
+                        for (int f = 0; f < qr.Result.FaceCount; ++f) { int[] fv = qr.Result.GetFace(f); for (int k = 0; k < fv.Length; ++k) { int u = fv[k], w = fv[(k + 1) % fv.Length]; dir.Add(u * nvv + w); edges.Add(Math.Min(u, w) * nvv + Math.Max(u, w)); } }
+                        var next = new System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<int>>();
+                        foreach (long d in dir) { int u = (int)(d / nvv), w = (int)(d % nvv); if (!dir.Contains(w * nvv + u)) { if (!next.ContainsKey(u)) next[u] = new System.Collections.Generic.List<int>(); next[u].Add(w); } }
+                        var lens = new System.Collections.Generic.List<int>();
+                        while (next.Count > 0) {
+                            int start = next.Keys.First(), cur = start, n = 0;
+                            while (next.TryGetValue(cur, out var lst) && lst.Count > 0) { int w = lst[lst.Count - 1]; lst.RemoveAt(lst.Count - 1); if (lst.Count == 0) next.Remove(cur); n++; cur = w; if (cur == start && (!next.ContainsKey(cur))) break; if (n > 100000) break; }
+                            lens.Add(n);
+                        }
+                        lens.Sort();
+                        int usedV = 0; { var seen = new System.Collections.Generic.HashSet<int>(); for (int f = 0; f < qr.Result.FaceCount; ++f) foreach (int v in qr.Result.GetFace(f)) seen.Add(v); usedV = seen.Count; }
+                        r["holes"] = lens.Count; r["hole_lens"] = string.Join(",", lens.Take(40));
+                        r["hole_edges"] = lens.Sum();
+                        r["capped_euler"] = usedV - edges.Count + qr.Result.FaceCount + lens.Count;
+                    }
                     double[] cd = (double[])pm.CornerDeviations.Clone(), asp = (double[])pm.Aspects.Clone();
                     Array.Sort(cd); Array.Sort(asp);
                     r["corner_p50"] = PolyMeshMetrics.Percentile(cd, 0.5); r["corner_p95"] = PolyMeshMetrics.Percentile(cd, 0.95); r["aspect_p95"] = PolyMeshMetrics.Percentile(asp, 0.95);
