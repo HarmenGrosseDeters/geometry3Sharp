@@ -260,33 +260,28 @@ edge in the way is a crossing, computed exactly and rounded to the nearest doubl
 the piece an edge and Lawson's flips restore the constrained Delaunay property. The domain and the region labels follow from one breadth-first pass from
 the outside that tracks, per triangle, the set of rings it lies inside of (even-odd); hole and region seeds fill the cells of the constraints.
 
-### M2 Option C: parallel divide-and-conquer point DT (`N >= 16,384`)
+### M2 Option C: parallel divide-and-conquer point DT (`N >= 16,384`), 2026-12-10
 
-From `16,384` points up across all thread counts (`1T == 2T == 4T == 8T`, no fallback to single-tree Bowyer–Watson), `ConstrainedDelaunayMesh2` runs `DelaunayMesh2` Option C for its initial point triangulation (`N < 16,384` and `QualityMesh2` unchanged). Measured on Linux 2 cores, `.NET 10.0.15`, median of 5 interleaved rounds against `origin/master` (`8e2a738d`), `0` seam / `0` degenerate fallbacks in `--ab` checks:
+From `16,384` points up across all thread counts (`1T == 2T == 4T == 8T`, without falling back to single-tree Bowyer–Watson by thread count), `ConstrainedDelaunayMesh2` runs `DelaunayMesh2` Option C (`PartitionAlternatingCutsPacked` + `BuildAndAssembleFlatLeaves` + `MergeTree` from `#2536`) for its initial point triangulation (`N < 16,384` and `QualityMesh2` unchanged). Measured on the VM (2 cores, `.NET 10.0.15`, x64 Linux), median of 5 alternating A/B rounds (`DivideAndConquer = false` vs `true`, `GC.GetTotalAllocatedBytes(true)`, `seam_fb = 0`, `degen_fb = 0`, `Status = Success` on all rows):
 
-| Kind | Points (`n`) | Vertices | Triangles | Master | Option C 1T | Option C 2T | Speedup vs Master (2T) |
+Command (`400k` and `1M`):
+```
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- perf --m2 --ab --kinds coastline,parcels,terrain,column --sizes 400000 --threads 1,2,4 --repeats 5
+dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 --no-build -- perf --m2 --ab --kinds coastline,parcels,terrain,column --sizes 1000000 --threads 1,2,4 --repeats 5
+```
+
+| Kind | Points (`n`) | Triangles | 1T Serial → Opt C | 1T Alloc | 2T Serial → Opt C | 2T Alloc | 4T Serial → Opt C |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| coastline | 16,384 | 16,384 | 16,382 | 36.5 ms (5.5 MB) | 42.9 ms (7.4 MB) | 33.9 ms (7.4 MB) | 1.08× |
-| coastline | 100,000 | 100,000 | 99,998 | 289.6 ms (33.8 MB) | 301.7 ms (45.4 MB) | 259.0 ms (45.5 MB) | 1.12× |
-| coastline | 400,000 | 400,000 | 399,998 | 1452.9 ms (135.3 MB) | 1455.0 ms (181.4 MB) | 1277.6 ms (181.5 MB) | 1.14× |
-| parcels | 16,381 | 16,381 | 32,400 | 106.0 ms (10.0 MB) | 101.2 ms (10.0 MB) | 102.6 ms (10.0 MB) | 1.03× |
-| parcels | 99,905 | 99,905 | 198,916 | 439.2 ms (62.5 MB) | 404.0 ms (74.3 MB) | 355.7 ms (74.3 MB) | 1.23× |
-| parcels | 400,513 | 400,513 | 799,236 | 1888.2 ms (250.8 MB) | 1773.0 ms (297.5 MB) | 1630.7 ms (297.5 MB) | 1.16× |
-| terrain | 16,384 | 16,399 | 32,768 | 22.3 ms (9.0 MB) | 25.2 ms (11.0 MB) | 20.3 ms (11.0 MB) | 1.10× |
-| terrain | 99,856 | 100,015 | 199,997 | 165.4 ms (54.7 MB) | 179.9 ms (66.5 MB) | 142.5 ms (66.5 MB) | 1.16× |
-| terrain | 399,424 | 400,124 | 800,214 | 732.1 ms (219.0 MB) | 798.8 ms (265.6 MB) | 606.9 ms (265.6 MB) | 1.21× |
-| column | 16,388 | 16,388 | 32,770 | 78.9 ms (6.3 MB) | 63.5 ms (9.3 MB) | 51.4 ms (9.3 MB) | 1.54× |
-| column | 100,004 | 100,004 | 200,002 | 662.5 ms (36.2 MB) | 452.7 ms (58.3 MB) | 319.2 ms (58.3 MB) | 2.08× |
-| column | 400,004 | 400,004 | 800,002 | 4308.6 ms (144.6 MB) | 2283.4 ms (232.9 MB) | 1613.8 ms (232.9 MB) | 2.67× |
-| crossings (`< 16,384`) | 4,000 | 490,339 | 980,650 | 3020.5 ms (273.1 MB) | 3058.4 ms (273.1 MB) | 3065.9 ms (273.1 MB) | 0.99× |
+| `coastline` | 400,000 | 399,998 | `1388.6` → `1414.1 ms` (`0.98×`) | `135.3` → `142.5 MB` | `1363.2` → `1199.7 ms` (`1.14×`) | `135.3` → `143.5 MB` | `1398.9` → `1294.9 ms` (`1.08×`) |
+| `parcels` | 400,513 | 799,236 | `1810.0` → `1686.1 ms` (`1.07×`) | `250.8` → `259.1 MB` | `1818.7` → `1571.0 ms` (`1.16×`) | `250.8` → `260.1 MB` | `1845.0` → `1537.3 ms` (`1.20×`) |
+| `terrain` | 399,424 | 800,214 | `702.2` → `734.1 ms` (`0.96×`) | `219.0` → `220.6 MB` | `678.2` → `552.7 ms` (`1.23×`) | `219.0` → `221.5 MB` | `700.3` → `590.2 ms` (`1.19×`) |
+| `column` | 400,004 | 800,002 | `4234.3` → `2291.5 ms` (`1.85×`) | `144.6` → `194.0 MB` | `4256.3` → `1610.0 ms` (`2.64×`) | `144.6` → `195.1 MB` | `4361.4` → `1732.5 ms` (`2.52×`) |
+| `coastline` | 1,000,000 | 999,998 | `4143.3` → `4216.6 ms` (`0.98×`) | `335.7` → `353.5 MB` | `4040.4` → `3697.0 ms` (`1.09×`) | `335.7` → `355.9 MB` | `4070.6` → `3746.1 ms` (`1.09×`) |
+| `parcels` | 1,001,113 | 1,999,396 | `6327.3` → `5219.2 ms` (`1.21×`) | `614.0` → `634.6 MB` | `4943.2` → `4454.3 ms` (`1.11×`) | `614.0` → `637.0 MB` | `4982.6` → `4506.9 ms` (`1.11×`) |
+| `terrain` | 1,000,000 | 2,003,659 | `1918.0` → `1945.7 ms` (`0.99×`) | `548.7` → `551.7 MB` | `1898.0` → `1501.2 ms` (`1.26×`) | `548.7` → `554.1 MB` | `1908.7` → `1543.0 ms` (`1.24×`) |
+| `column` | 1,000,004 | 2,000,002 | `15694.3` → `7511.8 ms` (`2.09×`) | `358.2` → `455.6 MB` | `15534.4` → `5028.4 ms` (`3.09×`) | `358.2` → `460.0 MB` | `15545.6` → `5102.4 ms` (`3.05×`) |
 
-On `perf --m2 --ab --kinds coastline,parcels,terrain,column --sizes 16384,100000,400000 --threads 2 --repeats 5`, Option C at 400k improves over serial Bowyer–Watson on the same binary by `1.13×` (`1413.3 -> 1250.1 ms` coastline), `1.20×` (`1850.7 -> 1544.8 ms` parcels), `1.22×` (`723.9 -> 593.0 ms` terrain), and `2.69×` (`4354.6 -> 1617.0 ms` column), with `0` seam/degenerate fallbacks on all 12 rows.
-
-This container has 2 cores; 4+ core timings are measured separately on a 4+ core runner/machine via:
-
-```
-dotnet run --project benchmarks/Meshing2Benchmark -c Release -f net10.0 -- perf --m2 --ab --kinds coastline,parcels,terrain,column --sizes 16384,100000,400000 --threads 4 --repeats 5
-```
+This VM has 2 cores; 4+ core timings are measured separately on a 4+ core machine with the same `--ab --threads 4` command.
 
 ## M3: quality refinement (`g3.QualityMesh2`), 2026-11-01
 

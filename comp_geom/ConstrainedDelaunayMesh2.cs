@@ -582,7 +582,8 @@ namespace g3
                         return Fail(Triangulation2FailureKind.InvalidTopology, null, e.Message);
                     }
                     order = k.Input;
-                    rank = k.Input;
+                    rank = new int[n];
+                    for (int r = 0; r < n; ++r) rank[order[r]] = r;
                     LastComputeUsedDivideAndConquerOnThisThread = true;
                     LastDivideAndConquerSeamFallbackCountOnThisThread = DelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
                     LastDivideAndConquerDegenerateFallbackCountOnThisThread = DelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread;
@@ -645,11 +646,10 @@ namespace g3
             DelaunayKernel2 BuildPointDtDivideAndConquerWithRunner(Vector2d[] buildPts, int leafCount,
                 DelaunayKernel2.ParallelRunner runner, out bool area)
             {
-                int[] perm = DelaunayMesh2.PartitionAlternatingCuts(buildPts, leafCount, runner, out var cuts, out var leafLo, out var leafHi);
+                var items = DelaunayMesh2.PartitionAlternatingCutsPacked(buildPts, leafCount, runner, out var cuts, out var leafLo, out var leafHi);
                 cancel.ThrowIfCancellationRequested();
-                var leafResults = DelaunayMesh2.BuildLeaves(buildPts, perm, leafLo, leafHi, runner, cancel);
-                var assembly = DelaunayMesh2.AssembleFlatLeaves(buildPts.Length, perm, cuts, leafResults, runner);
-                return DelaunayMesh2.MergeTree(buildPts, assembly, runner, cancel, out area);
+                var assembly = DelaunayMesh2.BuildAndAssembleFlatLeaves(items, cuts, leafLo, leafHi, runner, cancel);
+                return DelaunayMesh2.MergeTree(assembly, runner, cancel, out area);
             }
 
             /// <summary>

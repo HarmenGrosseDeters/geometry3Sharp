@@ -133,8 +133,9 @@ namespace Meshing2Acceptance
         {
             var sizes = (arg(args, "--sizes") ?? "1000,10000,100000,400000").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
             var kinds = (arg(args, "--kinds") ?? "coastline,parcels,crossings").Split(',');
-            int repeats = int.Parse(arg(args, "--repeats") ?? "3", CultureInfo.InvariantCulture);
-            int maxThreads = int.Parse(arg(args, "--threads") ?? "0", CultureInfo.InvariantCulture);
+            int repeats = Math.Max(1, int.Parse(arg(args, "--repeats") ?? "3", CultureInfo.InvariantCulture));
+            var threadList = (arg(args, "--threads") ?? "0").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
+            int maxThreads = threadList[0];
             bool ab = args.Contains("--ab");
             Console.WriteLine("runtime " + System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription + ", " + Environment.ProcessorCount + " cores");
             if (ab) {
@@ -143,54 +144,62 @@ namespace Meshing2Acceptance
                     foreach (int n in sizes) {
                         if (kind == "crossings" && n > 4000) continue;
                         var input = Constrained(kind, n);
-                        var tA = new List<double>();
-                        var tB = new List<double>();
-                        var allocA = new List<long>();
-                        var allocB = new List<long>();
-                        ConstrainedTriangulation2Result resA = null, resB = null;
-                        int seamFb = 0, degenFb = 0;
-                        for (int r = 0; r < repeats + 1; ++r) {
-                            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-                            long ba = TotalAllocatedBytes();
-                            var swA = Stopwatch.StartNew();
-                            resA = new ConstrainedDelaunayMesh2 { DivideAndConquer = false, MaxThreads = maxThreads }.Compute(input);
-                            swA.Stop();
-                            long aa = TotalAllocatedBytes();
-
-                            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
-                            long bb = TotalAllocatedBytes();
-                            var swB = Stopwatch.StartNew();
-                            resB = new ConstrainedDelaunayMesh2 { DivideAndConquer = true, MaxThreads = maxThreads }.Compute(input);
-                            swB.Stop();
-                            long abBytes = TotalAllocatedBytes();
-
-                            if (r == 0) {
-                                seamFb = ConstrainedDelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
-                                degenFb = ConstrainedDelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread;
-                                if (resA.Status != resB.Status
-                                    || (resA.Mesh?.Vertices.Count ?? 0) != (resB.Mesh?.Vertices.Count ?? 0)
-                                    || (resA.Mesh?.TriangleCount ?? 0) != (resB.Mesh?.TriangleCount ?? 0)
-                                    || (resA.Mesh?.Subsegments.Count ?? 0) != (resB.Mesh?.Subsegments.Count ?? 0)) {
-                                    throw new InvalidOperationException("A/B mismatch on " + kind + " n=" + n);
-                                }
-                                continue;
+                        foreach (int threads in threadList) {
+                            (ConstrainedTriangulation2Result res, double ms, long bytes, int sFb, int dFb) MeasureOne(bool useDc)
+                            {
+                                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                                long before = TotalAllocatedBytes();
+                                var sw = Stopwatch.StartNew();
+                                var r = new ConstrainedDelaunayMesh2 { DivideAndConquer = useDc, MaxThreads = threads }.Compute(input);
+                                sw.Stop();
+                                long after = TotalAllocatedBytes();
+                                return (r, sw.Elapsed.TotalMilliseconds, after - before,
+                                    ConstrainedDelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread,
+                                    ConstrainedDelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
                             }
-                            tA.Add(swA.Elapsed.TotalMilliseconds);
-                            allocA.Add(aa - ba);
-                            tB.Add(swB.Elapsed.TotalMilliseconds);
-                            allocB.Add(abBytes - bb);
+
+                            var wA = MeasureOne(false);
+                            var wB = MeasureOne(true);
+                            int seamFb = wB.sFb, degenFb = wB.dFb;
+                            if (wA.res.Status != wB.res.Status
+                                || (wA.res.Mesh?.Vertices.Count ?? 0) != (wB.res.Mesh?.Vertices.Count ?? 0)
+                                || (wA.res.Mesh?.TriangleCount ?? 0) != (wB.res.Mesh?.TriangleCount ?? 0)
+                                || (wA.res.Mesh?.Subsegments.Count ?? 0) != (wB.res.Mesh?.Subsegments.Count ?? 0)) {
+                                throw new InvalidOperationException("A/B mismatch on " + kind + " n=" + n);
+                            }
+
+                            var tA = new List<double>(repeats);
+                            var tB = new List<double>(repeats);
+                            var allocA = new List<long>(repeats);
+                            var allocB = new List<long>(repeats);
+                            ConstrainedTriangulation2Result lastB = wB.res;
+                            for (int r = 0; r < repeats; ++r) {
+                                if ((r & 1) == 0) {
+                                    var mA = MeasureOne(false);
+                                    var mB = MeasureOne(true);
+                                    tA.Add(mA.ms); allocA.Add(mA.bytes);
+                                    tB.Add(mB.ms); allocB.Add(mB.bytes);
+                                    lastB = mB.res;
+                                } else {
+                                    var mB = MeasureOne(true);
+                                    var mA = MeasureOne(false);
+                                    tB.Add(mB.ms); allocB.Add(mB.bytes);
+                                    tA.Add(mA.ms); allocA.Add(mA.bytes);
+                                    lastB = mB.res;
+                                }
+                            }
+                            tA.Sort(); tB.Sort(); allocA.Sort(); allocB.Sort();
+                            double medA = tA[tA.Count / 2], medB = tB[tB.Count / 2];
+                            var m = lastB.Mesh;
+                            Console.WriteLine(string.Join(",", kind, input.Points.Count.ToString(CultureInfo.InvariantCulture), threads.ToString(CultureInfo.InvariantCulture),
+                                (m?.Vertices.Count ?? 0).ToString(CultureInfo.InvariantCulture), (m?.TriangleCount ?? 0).ToString(CultureInfo.InvariantCulture),
+                                (m?.Subsegments.Count ?? 0).ToString(CultureInfo.InvariantCulture),
+                                medA.ToString("F1", CultureInfo.InvariantCulture), medB.ToString("F1", CultureInfo.InvariantCulture),
+                                (medA / medB).ToString("F2", CultureInfo.InvariantCulture),
+                                (allocA[allocA.Count / 2] / 1048576.0).ToString("F1", CultureInfo.InvariantCulture),
+                                (allocB[allocB.Count / 2] / 1048576.0).ToString("F1", CultureInfo.InvariantCulture),
+                                seamFb.ToString(CultureInfo.InvariantCulture), degenFb.ToString(CultureInfo.InvariantCulture), lastB.Status));
                         }
-                        tA.Sort(); tB.Sort(); allocA.Sort(); allocB.Sort();
-                        double medA = tA[tA.Count / 2], medB = tB[tB.Count / 2];
-                        var m = resB.Mesh;
-                        Console.WriteLine(string.Join(",", kind, input.Points.Count.ToString(CultureInfo.InvariantCulture), maxThreads.ToString(CultureInfo.InvariantCulture),
-                            (m?.Vertices.Count ?? 0).ToString(CultureInfo.InvariantCulture), (m?.TriangleCount ?? 0).ToString(CultureInfo.InvariantCulture),
-                            (m?.Subsegments.Count ?? 0).ToString(CultureInfo.InvariantCulture),
-                            medA.ToString("F1", CultureInfo.InvariantCulture), medB.ToString("F1", CultureInfo.InvariantCulture),
-                            (medA / medB).ToString("F2", CultureInfo.InvariantCulture),
-                            (allocA[allocA.Count / 2] / 1048576.0).ToString("F1", CultureInfo.InvariantCulture),
-                            (allocB[allocB.Count / 2] / 1048576.0).ToString("F1", CultureInfo.InvariantCulture),
-                            seamFb.ToString(CultureInfo.InvariantCulture), degenFb.ToString(CultureInfo.InvariantCulture), resB.Status));
                     }
                 return 0;
             }
@@ -430,9 +439,9 @@ namespace Meshing2Acceptance
         internal static int Run(string[] args, Func<string[], string, string> arg)
         {
             if (args.Contains("--dc-phases")) return RunOptionCPhases(args, arg);
-            if (args.Contains("--ab")) return RunOptionCAb(args, arg);
             if (args.Contains("--quality")) return RunQuality(args, arg);
             if (args.Contains("--m2")) return RunConstrained(args, arg);
+            if (args.Contains("--ab")) return RunOptionCAb(args, arg);
             var sizes = (arg(args, "--sizes") ?? "1000,4096,65536,1000000").Split(',').Select(t => int.Parse(t, CultureInfo.InvariantCulture)).ToArray();
             var kinds = (arg(args, "--kinds") ?? "uniform,grid,utm,clustered").Split(',');
             int repeats = int.Parse(arg(args, "--repeats") ?? "5", CultureInfo.InvariantCulture);

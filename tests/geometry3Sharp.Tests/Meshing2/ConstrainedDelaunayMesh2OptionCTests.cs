@@ -712,7 +712,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Cancellation_AndConcurrentRunnerExceptions_UnwrapCleanly_AndResetState()
         {
-            // Direct concurrent ParallelRunner check (kills M6 on multi-core hosts without deadlock on 1 core).
+            // Direct concurrent ParallelRunner check covering both For and For<TLocal> (kills M3/M6 without deadlock on 1 core).
             using (var runner = new DelaunayKernel2.ParallelRunner(0)) {
                 Assert.Throws<OperationCanceledException>(() => runner.For(16, i => {
                     Thread.SpinWait(200000);
@@ -722,6 +722,26 @@ namespace geometry3Sharp.Tests
                     Thread.SpinWait(200000);
                     throw new InvalidOperationException("leaf-boom");
                 }));
+                Assert.Throws<OperationCanceledException>(() => runner.For(16, () => 0, (i, _) => {
+                    Thread.SpinWait(200000);
+                    throw new OperationCanceledException();
+                }));
+                Assert.Throws<InvalidOperationException>(() => runner.For(16, () => 0, (i, _) => {
+                    Thread.SpinWait(200000);
+                    throw new InvalidOperationException("leaf-local-boom");
+                }));
+                var mixedEx = Assert.ThrowsAny<Exception>(() => runner.For(16, () => 0, (i, _) => {
+                    Thread.SpinWait(200000);
+                    if ((i & 1) == 0) throw new ArgumentException("mixed-arg");
+                    throw new InvalidOperationException("mixed-ioe");
+                }));
+                if (mixedEx is AggregateException agg) {
+                    var flat = agg.Flatten().InnerExceptions;
+                    Assert.Contains(flat, e => e is ArgumentException);
+                } else {
+                    Assert.True(mixedEx is ArgumentException || mixedEx is InvalidOperationException,
+                        $"Unexpected unwrapped mixed exception type: {mixedEx.GetType()}");
+                }
             }
 
             var coast = MakeDyadicCoastline(16384);
@@ -745,7 +765,7 @@ namespace geometry3Sharp.Tests
             }
 
             // Mid-run cancellation under default MaxThreads = 0 never leaks AggregateException and resets cleanly for reuse.
-            var largeCoast = MakeDyadicCoastline(32768);
+            var largeCoast = MakeDyadicCoastline(65536);
             var small = MakeTerrain(12, withHeights: false);
             var freshSmall = MemoryCompactionHash.Of(new ConstrainedDelaunayMesh2 { MaxThreads = 0 }.Compute(small));
             var midInst = new ConstrainedDelaunayMesh2 { MaxThreads = 0 };
@@ -763,6 +783,7 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.False(sawAggregate);
+            Assert.True(canceled, "Expected mid-run cancellation to fire on 65,536-point coastline.");
 
             var smallAfter = midInst.Compute(small);
             Assert.False(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
@@ -885,6 +906,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Triangulation2Status.Success, baseDc.Status);
             AssertValidConstrainedInvariants(baseDc.Mesh);
 
+            static double MeshAreaByLabel(ConstrainedMesh2 mesh, int? labelFilter)
+            {
+                double area2 = 0.0;
+                for (int t = 0; t < mesh.Triangles.Count; ++t) {
+                    if (labelFilter.HasValue && mesh.TriangleLabels[t] != labelFilter.Value) continue;
+                    var tri = mesh.Triangles[t];
+                    var a = mesh.Vertices[tri.a];
+                    var b = mesh.Vertices[tri.b];
+                    var c = mesh.Vertices[tri.c];
+                    area2 += (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+                }
+                return 0.5 * area2;
+            }
+            double baseTotalArea = MeshAreaByLabel(baseDc.Mesh, null);
+            double baseReg5Area = MeshAreaByLabel(baseDc.Mesh, 5);
+            Assert.True(baseTotalArea > 0 && baseReg5Area > 0);
+
             foreach (var sim in Similarity.All2D()) {
                 var tx = new ConstrainedMesh2Input();
                 for (int i = 0; i < baseIn.Points.Count; ++i) {
@@ -904,6 +942,14 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Triangulation2Status.Success, r4.Status);
                 Assert.Equal(MemoryCompactionHash.Of(r1), MemoryCompactionHash.Of(r4));
                 AssertValidConstrainedInvariants(r4.Mesh);
+
+                double areaScale = sim.Scale * sim.Scale;
+                double expTotal = baseTotalArea * areaScale;
+                double expReg5 = baseReg5Area * areaScale;
+                Assert.True(Math.Abs(MeshAreaByLabel(r4.Mesh, null) - expTotal) <= 1e-6 * expTotal,
+                    $"Total area mismatch under {sim.Name}");
+                Assert.True(Math.Abs(MeshAreaByLabel(r4.Mesh, 5) - expReg5) <= 1e-6 * expReg5,
+                    $"Region-5 area mismatch under {sim.Name}");
 
                 if (sim.IsExact) {
                     Assert.Equal(baseDc.Mesh.Vertices.Count, r4.Mesh.Vertices.Count);
@@ -955,6 +1001,92 @@ namespace geometry3Sharp.Tests
             var dH = CoordinateLevelHashes(dc.Mesh);
             Assert.Equal(sH, dH);
             Assert.Equal((expectedTriHash, expectedSubHash, expectedInputHash), sH);
+        }
+
+        [Fact]
+        public void MasterPinned_BelowThreshold_AndQualityMesh2_ExactSlotOrderHashes_MatchBitIdentically()
+        {
+            var below = MakeDyadicCoastline(16383);
+            var r1 = new ConstrainedDelaunayMesh2 { MaxThreads = 1 }.Compute(below);
+            Assert.False(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            var r4 = new ConstrainedDelaunayMesh2 { MaxThreads = 4 }.Compute(below);
+            Assert.False(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            ulong hBelow = MemoryCompactionHash.Of(r1);
+            Assert.Equal(hBelow, MemoryCompactionHash.Of(r4));
+
+            var qInput = MakeDyadicParcels(91); // 16,745 points >= 16,384; QualityMesh2 stays on serial kernel
+            var qm = new QualityMesh2 { MinAngle = 20, SteinerLimit = 2000 }.Compute(qInput);
+            Assert.False(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            Assert.Equal(Triangulation2Status.Success, qm.Status);
+            ulong hQm = MemoryCompactionHash.Of(qm);
+
+            Assert.Equal(9209053650872733238UL, hBelow);
+            Assert.Equal(7305626868625863120UL, hQm);
+        }
+
+        [Theory]
+        [InlineData("coastline", 17896239954350150485UL, 1608746829187562416UL)]
+        [InlineData("parcels", 17375620902683756844UL, 6333177291436885125UL)]
+        [InlineData("terrain", 5856324575506277469UL, 7773346370977368730UL)]
+        [InlineData("near_merge", 2349173684036328328UL, 4308495134756145838UL)]
+        [InlineData("column", 12854701179129453145UL, 15344582689945911330UL)]
+        public void OptionC_ExactSlotOrderHashes_NormalAndForcedFallback_MatchAcrossThreads(
+            string kind, ulong expectedNormalHash, ulong expectedFallbackHash)
+        {
+            ConstrainedMesh2Input input = kind switch {
+                "coastline" => MakeDyadicCoastline(16384),
+                "parcels" => MakeDyadicParcels(91),
+                "terrain" => MakeTerrain(128, withHeights: false),
+                "near_merge" => MakeNearMergeCase16384(),
+                "column" => MakeColumn(16384),
+                _ => throw new ArgumentException(kind)
+            };
+
+            var ser = new ConstrainedDelaunayMesh2 { DivideAndConquer = false, MaxThreads = 1 }.Compute(input);
+            Assert.Equal(Triangulation2Status.Success, ser.Status);
+            var serCoord = CoordinateLevelHashes(ser.Mesh);
+
+            // 1. Normal Option C (0 fallbacks), 1T and 4T bit-identical.
+            var n1 = new ConstrainedDelaunayMesh2 { MaxThreads = 1 }.Compute(input);
+            Assert.True(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            Assert.Equal(0, ConstrainedDelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+            Assert.Equal(0, ConstrainedDelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+            Assert.Equal(Triangulation2Status.Success, n1.Status);
+            AssertValidConstrainedInvariants(n1.Mesh);
+            Assert.Equal(serCoord, CoordinateLevelHashes(n1.Mesh));
+
+            var n4 = new ConstrainedDelaunayMesh2 { MaxThreads = 4 }.Compute(input);
+            Assert.True(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+            Assert.Equal(0, ConstrainedDelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+            Assert.Equal(0, ConstrainedDelaunayMesh2.LastDivideAndConquerDegenerateFallbackCountOnThisThread);
+            ulong hNorm1 = MemoryCompactionHash.Of(n1);
+            Assert.Equal(hNorm1, MemoryCompactionHash.Of(n4));
+
+            // 2. Forced seam fallback (SeamWorkLimitOverrideForTests = 8), 1T and 4T bit-identical
+            //    and matching master's coordinate-level geometry/subsegments/InputToVertex.
+            int prev = DelaunayMesh2.SeamWorkLimitOverrideForTests;
+            ulong hFb1;
+            try {
+                DelaunayMesh2.SeamWorkLimitOverrideForTests = 8;
+
+                var f1 = new ConstrainedDelaunayMesh2 { MaxThreads = 1 }.Compute(input);
+                Assert.True(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+                int fb1 = ConstrainedDelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread;
+                Assert.True(fb1 > 0, $"Expected SeamWorkLimitOverrideForTests=8 to trigger fallback on {kind}, got {fb1}.");
+                Assert.Equal(Triangulation2Status.Success, f1.Status);
+                AssertValidConstrainedInvariants(f1.Mesh);
+                Assert.Equal(serCoord, CoordinateLevelHashes(f1.Mesh));
+
+                var f4 = new ConstrainedDelaunayMesh2 { MaxThreads = 4 }.Compute(input);
+                Assert.True(ConstrainedDelaunayMesh2.LastComputeUsedDivideAndConquerOnThisThread);
+                Assert.Equal(fb1, ConstrainedDelaunayMesh2.LastDivideAndConquerSeamFallbackCountOnThisThread);
+                hFb1 = MemoryCompactionHash.Of(f1);
+                Assert.Equal(hFb1, MemoryCompactionHash.Of(f4));
+            } finally {
+                DelaunayMesh2.SeamWorkLimitOverrideForTests = prev;
+            }
+
+            Assert.Equal((expectedNormalHash, expectedFallbackHash), (hNorm1, hFb1));
         }
     }
 }
