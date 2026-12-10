@@ -775,7 +775,7 @@ namespace g3
         internal List<int>[] StacksPerPiece;
         /// <summary> tests: evaluate the traced pieces directly as well and count the different thresholds (TracedMismatches) </summary>
         internal bool VerifyTracedOpenWinding = false;
-        /// <summary> #2409 B1: carried_crossings drops the candidates of the crossing grid whose footprint in the triangle's plane the step cannot meet (off: all of them, for A/B tests) </summary>
+        /// <summary> #2409 B1: carried_crossings drops the candidates of the crossing grid whose footprint in the triangle's plane the step cannot meet (off: all of them, for A/B tests; also off with DisableFilters) </summary>
         internal bool CrossingFootprint = true;
         /// <summary> tests: the candidates of the crossing grids passed to the visitor of carried_crossings, and those the footprint filter dropped (the last Compute) </summary>
         internal long TracedGridVisited, TracedGridSkipped;
@@ -5653,8 +5653,9 @@ namespace g3
             };
             if (grid != null) {
                 double gerr = MathUtil.MaxExact(ap, aq);
-                grid.Footprint = CrossingFootprint;
-                if (VerifyCrossingFootprint && CrossingFootprint) {
+                bool footprint = CrossingFootprint && DisableFilters == false;
+                grid.Footprint = footprint;
+                if (VerifyCrossingFootprint && footprint) {
                     // (tests: the same step on every candidate; the result is the filtered one)
                     CrossVisit all = v;
                     all.MemoPool = null;
