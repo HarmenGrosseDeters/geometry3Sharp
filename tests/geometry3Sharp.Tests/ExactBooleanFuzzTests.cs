@@ -108,7 +108,12 @@ namespace geometry3Sharp.Tests
             DMesh3 a = BooleanFuzzShapes.Tet(new Vector3d(3, 4, 0), new Vector3d(4, 4, 0), new Vector3d(0, 4, 4), new Vector3d(3, 3, 3));
             double e = 3 * MathUtil.Epsilon;
             DMesh3 b = BooleanFuzzShapes.Tet(new Vector3d(3.5, 4, e), new Vector3d(3, 1, BooleanFuzzShapes.Ulps(2, 3)), new Vector3d(3, 1, BooleanFuzzShapes.Ulps(4, 3)), new Vector3d(3, 2, BooleanFuzzShapes.Ulps(3, 3)));
-            BooleanCertificate c = BooleanCertificate.Run(a, b, Ops.Intersection, out ExactMeshBoolean boolean, x => x.CullOutsideA = false);
+            // SafeRounding = false (#2500, option A on #2478): the exact intersection of a and b rounds to a single
+            // closed 4-triangle zero-volume sliver (maxDim ~ 6.66e-16 < 1e-12) with an initial degenerate face. Under
+            // option A, SafeRounding removes such all-doomed sub-resolution slivers cleanly instead of inflating them
+            // into a non-clean ScaleDisparity solid; disabling SafeRounding here keeps the unrounded sliver so
+            // BooleanCertificate.Cover still exercises the sub-Delta grid-sizing defect.
+            BooleanCertificate c = BooleanCertificate.Run(a, b, Ops.Intersection, out ExactMeshBoolean boolean, x => { x.CullOutsideA = false; x.SafeRounding = false; });
             Assert.True(boolean.Result.TriangleCount > 0 && boolean.Result.CachedBounds.MaxDim < 1e-12, "the intersection is a sliver: " + boolean.Result.CachedBounds.MaxDim);
             Assert.True(Timed.Finishes(() => Assert.Equal("", c.Check()), TimeSpan.FromSeconds(4)), "the certificate's check did not finish in 4 s of CPU time");
         }

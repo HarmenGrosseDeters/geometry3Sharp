@@ -355,3 +355,12 @@ golden rows, the rules.
   or weight the budget by it, and test with a few huge operands, not only with many small ones (#2139: 36 planes of about
   1,000 bits took 62 s within the count cap).
 - **Size-series work-count test:** Add a deterministic test over a growing size series (3 sizes where practical) that asserts on a **work counter** (probes, evaluations, edge visits, or visited elements — not wall-clock time) showing growth is not super-linear, and verifies the global cap is enforced.
+
+## 15. Identity claims checked only against the PR's own switch-off path (#2475, #2481, owner 2026-12-09)
+
+**Trigger:** a new switch that turns a change off for tests or comparisons (`...OnThisThread`, `...ForTests`, `Disable...`, `No...`, `Legacy...`), or a PR that claims its output is bit-identical to master.
+<!-- trigger: ladd=\b\w+OnThisThread\b|\b\w+ForTests\b|\bDisable[A-Z]\w*|\bLegacy[A-Z]\w*Effort|\bNo[A-Z]\w*OnThisThread -->
+
+- **Compare against master, not only against the switch-off path:** a test of "switch on == switch off" cannot see a change that both paths share. In #2475 and #2481 such a shared change of behaviour sat behind an "identical" claim. Require values pinned from master (hashes, counts), recorded on master before the change, or a comparison against a master build in the review.
+- **The switch-off path must be master's code path:** check that the switch gates only the new branches, and that code moved or refactored for the change runs on both paths; otherwise the off path is not master.
+- **Name what is not identical:** counters, diagnostics and reported fields that change while the output stays the same are listed in the PR body and pinned at their new values, so that a later change is a deliberate one.

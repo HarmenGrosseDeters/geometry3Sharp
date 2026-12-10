@@ -267,6 +267,20 @@ from secret tests, which a public repository cannot keep.
   - Standing cost rules (owner 2026-11-08, for all future work):
     - Model by task: long runs on a Haiku runner, bounded medium tasks on Sonnet, design, exact code and their
       reviews on the large model.
+    - Model tiers, the default (owner 2026-12-09, after the retro of that day: the rule above had slipped, and most cost came
+      from long sessions on the large model re-reading 700k+ tokens for small steps). Every session brief names its model:
+
+      | Work | Model |
+      |---|---|
+      | The hardest design and proof questions (a construction with coverage obligations, the conservativeness of a new error bound, a cross-model brainstorm), one to three a week | the largest model (Fable) or the large model with high effort |
+      | Exact reviews with a new bound or a semantic risk; cross-checks of design notes | the large model (Opus) |
+      | Implementation sessions, non-exact full reviews, delta checks | Sonnet |
+      | Mechanical steps: verify a master merge, docs-only PRs, read CI logs and test times, run a full suite or a mutant loop, write a PR body | Haiku sub-session, or the coordinator itself without a session |
+
+    - One session per PR (owner 2026-12-09): a session is archived when its PR is merged, and its next PR starts in a fresh
+      session. A PR is cut so that its work fits one session's context (aim: under about 300k tokens); a larger topic is split
+      into PRs, each handed over in the issue body (branch, head, state, what is left, risks). A session that nears the limit
+      before its PR is done pushes, writes the hand-over and is replaced.
     - Reviews: the first review is a fresh agent on the full diff; re-reviews of fixes resume that reviewer with the
       delta only.
     - Waiting is free, polling is not: sessions with nothing on the critical path pause until messaged; check-ins

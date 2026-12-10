@@ -735,6 +735,13 @@ namespace g3
         // or snapped); a vertex the repair moves (set_vertex, the one place that writes positions) takes its triangles
         // out of the set
         internal Func<int, bool> ExactVertexF = null;
+        // vertices whose incident triangles are certified non-intersecting with each other (including no shared-position
+        // coincidences) by a preceding clean rounding pass, e.g. SeparatedRounding after SeparateTouchingVertices where
+        // every vertex at a shared position was placed in the moved set. Works with SharedPositionsTouch == false and
+        // enables a local initial scan when the moved triangle set is small. Read once and cleared by Apply().
+        internal Func<int, bool> CleanUntouchedVertexF = null;
+        // for tests: true iff the last Apply() ran the local non-exact initial scan instead of building a full-mesh BVH
+        internal bool UsedLocalNonExactScan { get; private set; }
         // per triangle id: its vertices at the start if it is such a triangle (else -1), cleared by mark_dirty
         Index3i[] exactAtStart;
         // for tests: the triangles whose queries the last full searches skipped
@@ -958,6 +965,7 @@ namespace g3
         bool apply()
         {
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
+            EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;
@@ -1043,9 +1051,13 @@ namespace g3
             // another Apply, which then searches every pair); only with SharedPositionsTouch (without it the full search
             // reports vertices of one exact point at one position, duplicated where the solid touches itself, as
             // intersecting, which the lemma does not cover)
-            Func<int, bool> exactF = SharedPositionsTouch ? ExactVertexF : null;
+            Func<int, bool> cleanUntouchedF = CleanUntouchedVertexF;
+            CleanUntouchedVertexF = null;
+            Func<int, bool> exactF = cleanUntouchedF ?? (SharedPositionsTouch ? ExactVertexF : null);
             ExactVertexF = null;
             exactAtStart = null;
+            UsedLocalNonExactScan = false;
+            tree = null;
             if (Mesh.TriangleCount == 0) {
                 InitialIntersections = InitialDegenerate = RemainingIntersections = RemainingDegenerate = 0;
                 return true;
@@ -1081,14 +1093,30 @@ namespace g3
             }
             SkippedExactQueries = 0;
             ClearlyKeptSkipped = ClearlyKeptTested = 0;
+            List<int> localNonExactTids = null;
             if (exactF != null) {
                 exactAtStart = new Index3i[Mesh.MaxTriangleID];
+                bool collectLocal = cleanUntouchedF != null && Script == null;
+                int localCap = collectLocal ? Math.Min(LocalScanMaxTriangles, (Mesh.TriangleCount - 1) / LocalScanMinRatio) : 0;
+                if (localCap > 0)
+                    localNonExactTids = new List<int>();
                 foreach (int tid in Mesh.TriangleIndices()) {
                     Index3i tv = Mesh.GetTriangle(tid);
-                    exactAtStart[tid] = (exactF(tv.a) && exactF(tv.b) && exactF(tv.c)) ? tv : new Index3i(-1, -1, -1);
+                    if (exactF(tv.a) && exactF(tv.b) && exactF(tv.c)) {
+                        exactAtStart[tid] = tv;
+                    } else {
+                        exactAtStart[tid] = new Index3i(-1, -1, -1);
+                        if (localNonExactTids != null) {
+                            if (localNonExactTids.Count >= localCap)
+                                localNonExactTids = null;
+                            else
+                                localNonExactTids.Add(tid);
+                        }
+                    }
                 }
             }
-            rebuild_tree();
+            if (localNonExactTids == null)
+                rebuild_tree();
             lastPairs = null;
             check = CheckOnThisThread;
             useAxes = NoSeparatingAxesOnThisThread == false;
@@ -1108,7 +1136,7 @@ namespace g3
                 return false;
             }
 
-            List<Index2i> pairs = intersecting_pairs();
+            List<Index2i> pairs = localNonExactTids != null ? intersecting_pairs_local(localNonExactTids) : intersecting_pairs();
             List<int> bad = degenerate_triangles();
             InitialIntersections = pairs.Count;
             InitialDegenerate = bad.Count;
@@ -1116,6 +1144,8 @@ namespace g3
             reset_effort();
             if (PointIdF != null && atPosition != null)
                 InitialFalseContacts = false_contacts().Count;
+            if (tree == null && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
+                rebuild_tree();
             // (the contacts the rounding made are defects of their own: they count into the budget)
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
@@ -1124,47 +1154,54 @@ namespace g3
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
                 measure_due();
-            repair_passes(ref pairs, ref bad);
-            // contacts the rounding made: separated where a tiny move of one of their vertices adds no defect (and the
-            // passes again where the moves changed the mesh)
-            if (InitialFalseContacts > 0 && EvaluationLimitReached == false && separate_false_contacts() > 0) {
-                bad = degenerate_triangles();
-                pairs = intersecting_pairs();
+            // (#2478, lever 1 variant 1A): if every component is already a closed sub-resolution shell that remove_tiny_components
+            // is guaranteed to remove with Resolvable == false regardless of any edits, go straight to the removal without burning
+            // repair_passes / position_search effort on doomed components (skip when MaxPasses == 0: no passes run anyway)
+            if (NoEarlyDoomedExitOnThisThread == false && SearchWithoutPasses == false && MaxPasses > 0 && all_components_doomed(bad, pairs)) {
+                EarlyRemovedAllDoomed = true;
+            } else {
                 repair_passes(ref pairs, ref bad);
-            }
-            // vertices that the rounding put onto the position of another (they touch: SharedPositionsTouch takes them as
-            // shared, MeshRobustRepair.NotCleanReason as intersecting): a vertex of valence 3 there is removed, if the
-            // result improves. Only where the coordinates are coarse (the ulp term of the bound is active): elsewhere
-            // such contacts are where solids touch (ExactMeshBoolean)
-            if (anyCoarse && atPosition != null && EvaluationLimitReached == false && remove_contact_vertices() > 0) {
-                // (and the passes again where the removals changed the mesh)
-                bad = degenerate_triangles();
-                pairs = intersecting_pairs();
-                repair_passes(ref pairs, ref bad);
-            }
-            // what the passes leave: for each defect, a corner moved to one of a fixed set of positions within the drift
-            // that is left at it (position_search), and the passes again where the moves changed the mesh; until a
-            // search accepts nothing. It ends: every accepted move lowers the number of defects (improves), and no edit
-            // of the passes raises it
-            // (not with MaxPasses 0, which repairs nothing)
-            for (int round = 0; round < MaxSearchRounds && MaxPasses > 0 && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
-                bad = degenerate_triangles();
-                pairs = intersecting_pairs();
-                repair_passes(ref pairs, ref bad);
-            }
-            // RuleLocksFollow: what is left, once more with the rule locks following the contractions (only here, so that a
-            // result that is clean without it is the same as without it)
-            if (RuleLocksFollow && RuleLockedEdges != null && MaxPasses > 0 && (bad.Count > 0 || pairs.Count > 0) && stopped == false) {
-                FollowStageRan = followRuleLocks = true;
-                if (StageMaxEvaluationsPerDefect > MaxEvaluationsPerDefect)
-                    maxEvaluations = 10000 + (long)StageMaxEvaluationsPerDefect * initialDefects;
-                repair_passes(ref pairs, ref bad);
-                for (int round = 0; round < MaxSearchRounds && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
+                // contacts the rounding made: separated where a tiny move of one of their vertices adds no defect (and the
+                // passes again where the moves changed the mesh)
+                if (InitialFalseContacts > 0 && EvaluationLimitReached == false && separate_false_contacts() > 0) {
                     bad = degenerate_triangles();
                     pairs = intersecting_pairs();
                     repair_passes(ref pairs, ref bad);
                 }
-                followRuleLocks = false;
+                // vertices that the rounding put onto the position of another (they touch: SharedPositionsTouch takes them as
+                // shared, MeshRobustRepair.NotCleanReason as intersecting): a vertex of valence 3 there is removed, if the
+                // result improves. Only where the coordinates are coarse (the ulp term of the bound is active): elsewhere
+                // such contacts are where solids touch (ExactMeshBoolean)
+                if (anyCoarse && atPosition != null && EvaluationLimitReached == false && remove_contact_vertices() > 0) {
+                    // (and the passes again where the removals changed the mesh)
+                    bad = degenerate_triangles();
+                    pairs = intersecting_pairs();
+                    repair_passes(ref pairs, ref bad);
+                }
+                // what the passes leave: for each defect, a corner moved to one of a fixed set of positions within the drift
+                // that is left at it (position_search), and the passes again where the moves changed the mesh; until a
+                // search accepts nothing. It ends: every accepted move lowers the number of defects (improves), and no edit
+                // of the passes raises it
+                // (not with MaxPasses 0, which repairs nothing)
+                for (int round = 0; round < MaxSearchRounds && MaxPasses > 0 && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
+                    bad = degenerate_triangles();
+                    pairs = intersecting_pairs();
+                    repair_passes(ref pairs, ref bad);
+                }
+                // RuleLocksFollow: what is left, once more with the rule locks following the contractions (only here, so that a
+                // result that is clean without it is the same as without it)
+                if (RuleLocksFollow && RuleLockedEdges != null && MaxPasses > 0 && (bad.Count > 0 || pairs.Count > 0) && stopped == false) {
+                    FollowStageRan = followRuleLocks = true;
+                    if (StageMaxEvaluationsPerDefect > MaxEvaluationsPerDefect)
+                        maxEvaluations = 10000 + (long)StageMaxEvaluationsPerDefect * initialDefects;
+                    repair_passes(ref pairs, ref bad);
+                    for (int round = 0; round < MaxSearchRounds && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++round) {
+                        bad = degenerate_triangles();
+                        pairs = intersecting_pairs();
+                        repair_passes(ref pairs, ref bad);
+                    }
+                    followRuleLocks = false;
+                }
             }
             if (check)
                 check_all_bounds();
@@ -1479,7 +1516,9 @@ namespace g3
                     System.Threading.Interlocked.Increment(ref FilterDecisions);
                 }
                 System.Threading.Interlocked.Increment(ref PairTestsChecked);
-                checkedThreads.TryAdd(Environment.CurrentManagedThreadId, true);
+                int thread = Environment.CurrentManagedThreadId;
+                if (checkedThreads.ContainsKey(thread) == false)   // (lock free; TryAdd takes a lock on every call, #2488)
+                    checkedThreads.TryAdd(thread, true);
                 return exact;
             }
             return TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, cu, ref U);
@@ -1682,7 +1721,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         List<Index2i> intersecting_pairs()
         {
-            if (dirty.Count > 0)
+            if (tree == null || dirty.Count > 0)
                 rebuild_tree();
             List<Index2i> pairs;
             if (lastPairs != null && pairsStale.Count == 0) {
@@ -1703,6 +1742,107 @@ namespace g3
                     same = full[i] == pairs[i];
                 if (same == false)
                     throw new InvalidOperationException("MeshRoundingRepair: incremental or skipping intersecting pairs differ from a full search");
+            }
+            pairsStale.Clear();
+            lastPairs = new List<Index2i>(pairs);
+            set_partners(pairs);
+            return pairs;
+        }
+
+        const int LocalScanMaxTriangles = 4096;
+        const int LocalScanMinRatio = 16;
+
+        // (#2431) Local initial pair search when CleanUntouchedVertexF certifies that every pair of two untouched
+        // triangles is intersection-free and the non-exact (moved) triangle set is small relative to the mesh.
+        // Builds a tiny TriangleBoxTree over nonExactTids only and performs one parallel block scan over Mesh
+        // guarded by the moved triangles' union AABB, avoiding a full-mesh BVH build when no defects remain.
+        [MethodImpl(JitHints.Optimize)]
+        List<Index2i> intersecting_pairs_local(List<int> nonExactTids)
+        {
+            UsedLocalNonExactScan = true;
+            FullPairSearches++;
+            SkippedExactQueries += Mesh.TriangleCount - nonExactTids.Count;
+            List<Index2i> pairs;
+            if (nonExactTids.Count == 0) {
+                pairs = new List<Index2i>();
+            } else {
+                int m = nonExactTids.Count;
+                var movedBoxes = new List<AxisAlignedBox3d>(m);
+                var movedIdx = new Index3i[m];
+                var movedTris = new Triangle3d[m];
+                var movedDegen = new bool[m];
+                var movedUnion = AxisAlignedBox3d.Empty;
+                for (int i = 0; i < m; ++i) {
+                    Index3i ia = Mesh.GetTriangle(nonExactTids[i]);
+                    movedIdx[i] = ia;
+                    Triangle3d A = triangle(ia);
+                    movedTris[i] = A;
+                    movedDegen[i] = ExactTriangleIntersection.IsDegenerate(ref A);
+                    AxisAlignedBox3d b = box(ia);
+                    movedBoxes.Add(b);
+                    if (movedDegen[i] == false)
+                        movedUnion.Contain(b);
+                }
+                if (movedUnion.Min.x > movedUnion.Max.x) {
+                    pairs = new List<Index2i>();
+                } else {
+                    var movedTree = new TriangleBoxTree(movedBoxes);
+                    int blocks = triangle_blocks(Mesh);
+                    var found = new List<Index2i>[blocks];
+                    Action<int> scanBlock = (b) => {
+                        int end = Math.Min(Mesh.MaxTriangleID, (b + 1) * TriangleBlock);
+                        List<Index2i> local = null;
+                        for (int tid = b * TriangleBlock; tid < end; ++tid) {
+                            if (Mesh.IsTriangle(tid) == false)
+                                continue;
+                            Index3i ib = Mesh.GetTriangle(tid);
+                            AxisAlignedBox3d bb = box(ib);
+                            if (bb.Max.x < movedUnion.Min.x || bb.Min.x > movedUnion.Max.x
+                                || bb.Max.y < movedUnion.Min.y || bb.Min.y > movedUnion.Max.y
+                                || bb.Max.z < movedUnion.Min.z || bb.Min.z > movedUnion.Max.z)
+                                continue;
+                            Triangle3d B = triangle(ib);
+                            if (ExactTriangleIntersection.IsDegenerate(ref B))
+                                continue;
+                            bool bExact = exact_triangle(tid);
+                            movedTree.Query(bb, (i) => {
+                                if (movedDegen[i])
+                                    return;
+                                int ta = nonExactTids[i];
+                                if (ta == tid || (bExact == false && ta > tid))
+                                    return;
+                                bool hit = ta < tid
+                                    ? intersects(movedIdx[i], ref movedTris[i], ib, ref B)
+                                    : intersects(ib, ref B, movedIdx[i], ref movedTris[i]);
+                                if (hit) {
+                                    if (local == null) local = new List<Index2i>();
+                                    local.Add(new Index2i(Math.Min(ta, tid), Math.Max(ta, tid)));
+                                }
+                            });
+                        }
+                        found[b] = local;
+                    };
+                    if (blocks <= 1) {
+                        if (blocks == 1)
+                            scanBlock(0);
+                    } else {
+                        gParallel.ForRange(blocks, scanBlock);
+                    }
+                    pairs = new List<Index2i>();
+                    for (int b = 0; b < blocks; ++b)
+                        if (found[b] != null)
+                            pairs.AddRange(found[b]);
+                    pairs.Sort((x, y) => x.a != y.a ? x.a.CompareTo(y.a) : x.b.CompareTo(y.b));
+                }
+            }
+            if (check) {
+                rebuild_tree();
+                List<Index2i> full = intersecting_pairs_all(skipExact: false);
+                bool same = full.Count == pairs.Count;
+                for (int i = 0; same && i < full.Count; ++i)
+                    same = full[i] == pairs[i];
+                if (same == false)
+                    throw new InvalidOperationException("MeshRoundingRepair: local non-exact intersecting pairs differ from a full search");
             }
             pairsStale.Clear();
             lastPairs = new List<Index2i>(pairs);
@@ -3330,6 +3470,7 @@ namespace g3
         readonly List<int> witnesses = new List<int>();
         readonly HashSet<int> witnessSet = new HashSet<int>();
         readonly List<int> witnessNear = new List<int>();
+        readonly HashSet<int> witnessNearSet = new HashSet<int>();
         readonly HashSet<long> witnessTested = new HashSet<long>(g3.EdgeKeyComparer.Instance);
 
         static long witness_key(int i, int x) => ((long)i << 32) | (uint)x;
@@ -3370,6 +3511,7 @@ namespace g3
                 Index3i t = added[i];
                 AxisAlignedBox3d bt = box(t);
                 tHub = -1;
+                bool witnessNearOf = false;
                 foreach (int x in witnesses) {
                     Index3i u = Mesh.GetTriangle(x);
                     // (the pairs the loop after the pass tests: x is a box neighbour of t (near: the closed boxes overlap), the star
@@ -3382,10 +3524,16 @@ namespace g3
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
                         continue;
                     if (check) {
-                        // (the box of the added triangle taken anew, not the pass's own)
-                        witnessNear.Clear();
-                        near(box(added[i]), witnessNear);
-                        if (witnessNear.Contains(x) == false)
+                        // (the box of the added triangle taken anew, not the pass's own; once per added triangle, not per pair: near
+                        // with check_near scans every triangle, which per pair made the checked runs of a fan 18 s, #2488)
+                        if (witnessNearOf == false) {
+                            witnessNear.Clear();
+                            near(box(added[i]), witnessNear);
+                            witnessNearSet.Clear();
+                            witnessNearSet.UnionWith(witnessNear);
+                            witnessNearOf = true;
+                        }
+                        if (witnessNearSet.Contains(x) == false)
                             throw new InvalidOperationException($"MeshRoundingRepair: the old partner {x} of the pass is no box neighbour of the added triangle {i}");
                     }
                     ExactPairTests++;
@@ -6389,6 +6537,130 @@ namespace g3
                 }
             }
             return found >= 0 ? befores[found] : null;
+        }
+
+        /// <summary> true when apply() skipped repair_passes because every component was already unconditionally doomed (#2478, lever 1 variant 1A) </summary>
+        internal bool EarlyRemovedAllDoomed;
+        // for tests: disable the all-doomed early exit on this thread (the reference path before #2478)
+        [ThreadStatic] internal static bool NoEarlyDoomedExitOnThisThread;
+
+        // (#2478, lever 1 variant 1A): true when every component of the unedited mesh is a closed sub-resolution shell
+        // that remove_tiny_components() removes with Resolvable == false (decided on the exact result before repair edits,
+        // so sub-resolution slivers are not inflated by fix_degenerate / position_search when every component is doomed):
+        // - has an initial degenerate triangle, is tiny/thin/zero-volume, passes the ScaleDisparity guard, and is
+        //   BelowResolution (< 4 ulps, measured before the edits), OR
+        // - has no initial degenerate triangle, is ZeroVolume (< 1 ulp), and cannot be touched by any edit (no initial
+        //   intersecting pair, no vertex at a shared position in atPosition, and no vertex shared with another component;
+        //   otherwise an edit could mark it touched and change its RemovalReason from ZeroVolume to BelowResolution).
+        // Requires RemoveTinyComponents, !FixedHard, !KeepWhenEmptied, and bad.Count > 0 (guaranteeing remove_tiny_components
+        // runs on master). Pure read-only check: returns false on the first non-doomed component without touching ClearlyKept*
+        // counters or triggering lazy measurement (measure_now / MeasuredBefore / checkBefores stay untouched).
+        [MethodImpl(JitHints.Optimize)]
+        bool all_components_doomed(List<int> bad, List<Index2i> pairs)
+        {
+            if (RemoveTinyComponents == false || FixedHard || KeepWhenEmptied || bad.Count == 0)
+                return false;
+            component_labels(Mesh, out int[] compStart, out int[] compTris);
+            int numComps = compStart.Length - 1;
+            if (numComps <= 0)
+                return false;
+            for (int c = 0; c < numComps; ++c) {
+                int first = compStart[c], compCount = compStart[c + 1] - first;
+                if (compCount >= ClearlyKeptFrom && clearly_kept(compTris, first, compCount))
+                    return false;
+            }
+            int[] vtxComp = null;
+            if (numComps > 1) {
+                vtxComp = new int[Mesh.MaxVertexID];
+                for (int c = 0; c < numComps; ++c) {
+                    int tag = c + 1;
+                    for (int i = compStart[c]; i < compStart[c + 1]; ++i) {
+                        Index3i tv = Mesh.GetTriangle(compTris[i]);
+                        for (int k = 0; k < 3; ++k) {
+                            int v = tv[k];
+                            int prev = vtxComp[v];
+                            if (prev == 0) vtxComp[v] = tag;
+                            else if (prev != tag) vtxComp[v] = -1;
+                        }
+                    }
+                }
+            }
+            var isBad = new bool[Mesh.MaxTriangleID];
+            foreach (int t in bad)
+                isBad[t] = true;
+            bool[] inPair = null;
+            if (pairs.Count > 0) {
+                inPair = new bool[Mesh.MaxTriangleID];
+                foreach (Index2i pr in pairs) {
+                    if (pr.a >= 0 && pr.a < inPair.Length) inPair[pr.a] = true;
+                    if (pr.b >= 0 && pr.b < inPair.Length) inPair[pr.b] = true;
+                }
+            }
+            bool[] inSharedPos = null;
+            if (atPosition != null) {
+                foreach (List<int> list in atPosition.Values) {
+                    if (list.Count > 1) {
+                        if (inSharedPos == null)
+                            inSharedPos = new bool[Mesh.MaxVertexID];
+                        foreach (int v in list)
+                            inSharedPos[v] = true;
+                    }
+                }
+            }
+            var state = new byte[Mesh.MaxTriangleID];
+            var stack = new List<int>();
+            var walk = new List<int>();
+            for (int c = 0; c < numComps; ++c) {
+                walk_component(Mesh, compTris[compStart[c]], state, stack, walk);
+                bool closed = true, hasBad = false, mayEdit = false, hasUniqueVtx = vtxComp == null;
+                double sum = 0, volume = 0, largest = 0, tripleNorms = 0;
+                Vector3d o = pos(Mesh.GetTriangle(walk[0]).a);
+                foreach (int t in walk) {
+                    Index3i tv = Mesh.GetTriangle(t), te = Mesh.GetTriEdges(t);
+                    closed &= Mesh.IsBoundaryEdge(te.a) == false && Mesh.IsBoundaryEdge(te.b) == false && Mesh.IsBoundaryEdge(te.c) == false;
+                    if (closed == false)
+                        return false;
+                    hasBad |= isBad[t];
+                    if (vtxComp != null) {
+                        if (vtxComp[tv.a] > 0 || vtxComp[tv.b] > 0 || vtxComp[tv.c] > 0) hasUniqueVtx = true;
+                        if (hasBad == false && (vtxComp[tv.a] < 0 || vtxComp[tv.b] < 0 || vtxComp[tv.c] < 0)) mayEdit = true;
+                    }
+                    if (hasBad == false) {
+                        if (inPair != null && inPair[t]) mayEdit = true;
+                        if (inSharedPos != null && (inSharedPos[tv.a] || inSharedPos[tv.b] || inSharedPos[tv.c])) mayEdit = true;
+                    }
+                    sum += area(t);
+                    Vector3d pa = pos(tv.a), pb = pos(tv.b), pc = pos(tv.c);
+                    volume += (pa - o).Dot((pb - o).Cross(pc - o)) / 6;
+                    tripleNorms += (pa - o).Length * (pb - o).Length * (pc - o).Length;
+                    largest = Math.Max(largest, Math.Max(pa.MaxAbs, Math.Max(pb.MaxAbs, pc.MaxAbs)));
+                }
+                int v0 = Mesh.GetTriangle(walk[0]).a;
+                bool tiny = sum < 1e4 * sizeArea_of(v0), thin = 2 * Math.Abs(volume) < maxLength_of(v0) * sum;
+                // (when hasBad && (tiny || thin), zeroVolume is not needed here; avoids a redundant exact volume check)
+                bool zeroVolume = (hasBad && (tiny || thin)) ? false : numerically_zero_volume(Mesh, walk, volume, sum, largest, tripleNorms);
+                if (tiny == false && thin == false && zeroVolume == false)
+                    return false;
+                if (hasBad == false) {
+                    if (zeroVolume == false || mayEdit)
+                        return false;
+                    continue;
+                }
+                if (tiny == false && Math.Abs(volume) >= 1e-3 * sum * Math.Sqrt(sum))
+                    return false;
+                // Defensive guard mirroring before_of(): if every vertex of a closed component were shared with another
+                // component (bowtie), measure_components_before marks all of them -2 so before_of returns null (NotMeasured).
+                if (hasUniqueVtx == false)
+                    return false;
+                if (!(sum < MeasureWindow * 1e4 * sizeArea_of(v0) || 2 * Math.Abs(volume) < MeasureWindow * maxLength_of(v0) * sum))
+                    return false;
+                // Reachable (sum == 0 on all-zero-area components, or subnormal scale); conservatively falls back to
+                // the normal repair passes (numerically_zero_volume -> volume_below also returns false when resT < MinNormal).
+                double resT = ResolutionUlps * ulp(largest) * sum;
+                if (!(resT >= ExactPredicates.MinNormal) || numerically_zero_volume(Mesh, walk, volume, sum, largest, tripleNorms, ResolutionUlps) == false)
+                    return false;
+            }
+            return true;
         }
 
         // Closed components that the repair edited (or that keep a degenerate triangle) and that are tiny or thin by the bound

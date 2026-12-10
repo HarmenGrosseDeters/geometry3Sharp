@@ -1141,6 +1141,7 @@ M:gs.MeshStarIntersections.add(System.Collections.Generic.List{System.Double},Sy
 M:gs.MeshStarIntersections.LoComparer.#ctor(System.Double[]) ; [body:0b00748ac91ca8bb] stores lo array reference for strict total-order sort
 F:gs.MeshStarIntersections.LoComparer.lo ; [body:efd7a9d2d15cb8ea] readonly lo array field of LoComparer
 site M:System.ThreadStaticAttribute.#ctor @ F:g3.ExactMeshArrangement.DisableHubJoinOnThisThread ; thread-local test hook (false in production; R14)
+site M:System.ThreadStaticAttribute.#ctor @ F:g3.ExactMeshArrangement.NoProxyContactBoxOnThisThread ; thread-local test hook (false in production; R14)
 site M:System.ThreadStaticAttribute.#ctor @ F:g3.ExactMeshArrangement.HubDegreeOverrideOnThisThread ; thread-local test hook (0 in production -> DefaultHubDegree 64; R14)
 site M:System.Array.Sort``1(``0[]) @ M:g3.ExactMeshArrangement.find_hubs_in_mesh(System.Collections.Generic.List{System.Int32},System.Int32[],System.Int32,System.Int32,System.Int32[]@,System.Int32[]@,System.Int32@) ; P3 [ExactBooleanHubStarPairSearchTests.HubStar_SparsePointIds_AndMultiHub_AndFallbackAllPairs] sorts corner point IDs (int) to count runs >= hubDegree; equal ints are indistinguishable
 site M:System.Array.BinarySearch``1(``0[],``0) @ M:g3.ExactMeshArrangement.hub_of(System.Int32,System.Int32[],System.Int32[],System.Int32) ; P4 [ExactBooleanHubStarPairSearchTests.HubStar_SparsePointIds_AndMultiHub_AndFallbackAllPairs] hubPoints is strictly ascending with no duplicates (unique point IDs), so hit index is unique

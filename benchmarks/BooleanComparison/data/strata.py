@@ -2,8 +2,8 @@
 #
 #   python3 data/strata.py tag <results.jsonl>... [--features <pair_features.jsonl>] > tagged.jsonl
 #       one line per (case, method) row: class, file, method and the stratum of each of the eight axes
-#   python3 data/strata.py report <results.jsonl>... [--features <pair_features.jsonl>] [--timeout S] [--min-n N] [--ref METHOD]
-#                             [--methods m1,m2]
+#   python3 data/strata.py report <results.jsonl>... [--features <pair_features.jsonl>] [--models <model_features.csv>,...] [--timeout S]
+#                             [--min-n N] [--ref METHOD] [--methods m1,m2]
 #       the coverage header, then per axis, stratum and method the outcome tiers and the timing on the shared subset
 #   python3 data/strata.py features <cases.jsonl> <out.jsonl>
 #       the pair features of compare.py cases without a boolean: each case is placed as compare.py places it and measured
@@ -13,7 +13,7 @@
 # a line of --features with the row's class and file (the hosted feature job for rows of earlier runs), or what the row itself says
 # (sizes, input cleanliness, the class and its placement). An axis that none of them decides is "unknown" and is listed in the
 # coverage header, never guessed.
-import json, math, os, shutil, sys, tempfile
+import csv, json, math, os, shutil, sys, tempfile
 import statistics as st
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -31,11 +31,15 @@ AXES = {
     "coordinates": ["unit-origin", "far-from-origin", "scale-mismatch", "full-mantissa"],
     "operation": ["binary", "short-chain", "deep-chain", "n-ary"],
 }
-# the thresholds of the plan (owner-approved 2026-12-08); the design note gives the reasons
+# the thresholds of the plan (owner-approved 2026-12-08), with the owner decisions of 2026-12-09: slivers inside the overlap box only,
+# full mantissa of the models before the placement, face amplification on the p99 of the candidates per triangle, the planar patch
+# relative to the overlap's triangles (PLANAR_SHARE of them, and more than PLANAR_PATCH); the design note gives the reasons
 SMALL, MEDIUM, ASYMMETRIC = 10_000, 100_000, 50
-SPARSE_FRACTION, SPARSE_MEAN, DENSE_MEAN, DENSE_MAX, AMPLIFIED_MAX = 0.01, 2, 8, 50, 100
-HUB, PLANAR_PATCH = 256, 100
-SLIVER_ASPECT, SLIVER_ANGLE, CLUSTER_CELL = 1e3, 0.1, 16
+# (face-amplified on the p99 > 1000, coordinator 2026-12-09: 31 of the 1219 measured pairs, about the 30 per stratum of the plan; at 100 it held 42 %)
+SPARSE_FRACTION, SPARSE_MEAN, DENSE_MEAN, DENSE_MAX, AMPLIFIED_MAX = 0.01, 2, 8, 50, 1000
+HUB, PLANAR_PATCH, PLANAR_SHARE = 256, 100, 0.2
+# (sliver-rich on the p99 aspect inside the overlap alone, coordinator 2026-12-09: the smallest angle, one triangle, put 72 % of the pairs there)
+SLIVER_ASPECT, CLUSTER_CELL = 1e3, 16
 FAR, SCALE_MISMATCH, FULL_MANTISSA = 1e3, 1e3, 0.5
 # the placements of thingi-contact / abc-pairs-contact and what they make
 PLACEMENT_CONTACT = {"face-contact": "exact-coplanar", "partial-overlap": "exact-coplanar", "mirror": "exact-coplanar",
@@ -53,14 +57,30 @@ def placement(row):
     return None
 
 def features_of(row, table):
+    """the row's own features, with the keys it lacks taken from the feature table (a row measured before a feature was added gets
+    it from a later table run); the table alone where the row has none"""
+    t = table.get((row.get("class"), row.get("file")))
     f = (row.get("input") or {}).get("features")
     if isinstance(f, dict) and "error" not in f:
+        if isinstance(t, dict) and "error" not in t:
+            merged = dict(t)
+            merged.update(f)
+            return merged
         return f
-    return table.get((row.get("class"), row.get("file")))
+    return t
 
-def strata(row, table=None):
-    """the stratum of each axis of a row ("unknown" where neither features nor the row decide it)"""
+def model_ids(row):
+    """the ids of the two models of a row (input.a / input.b, else the "<a>+<b>" end of its file name)"""
+    inp = row.get("input") or {}
+    if inp.get("a") and inp.get("b"):
+        return inp["a"], inp["b"]
+    tail = row.get("file", "").split("_")[-1]
+    return tuple(tail.split("+", 1)) if "+" in tail else (None, None)
+
+def strata(row, table=None, models=None):
+    """the stratum of each axis of a row ("unknown" where neither features nor the row decide it); models: model id -> model features"""
     table = table or {}
+    models = models or {}
     f = features_of(row, table) or {}
     inp = row.get("input") or {}
     s = {}
@@ -104,17 +124,37 @@ def strata(row, table=None):
     # 4 intersection density
     if f:
         mean, mx, frac = f.get("candidates_per_tri_mean", 0), f.get("candidates_per_tri_max", 0), f.get("overlap_fraction", 0)
-        s["density"] = ("face-amplified" if mx > AMPLIFIED_MAX else "dense-local" if mean > DENSE_MEAN or mx > DENSE_MAX
-                        else "sparse" if frac < SPARSE_FRACTION and mean < SPARSE_MEAN else "moderate")
-        # 5 combinatorial extremes
+        p99 = f.get("candidates_per_tri_p99")
+        if p99 is None:
+            s["density"] = "unknown"          # (face amplification is decided on the p99, which rows measured before 2026-12-09 lack)
+        else:
+            s["density"] = ("face-amplified" if p99 > AMPLIFIED_MAX else "dense-local" if mean > DENSE_MEAN or mx > DENSE_MAX
+                            else "sparse" if frac < SPARSE_FRACTION and mean < SPARSE_MEAN else "moderate")
+        # 5 combinatorial extremes: the largest coplanar patch relative to the triangles in the overlap
+        overlap_tris = f.get("overlap_tris")
+        if overlap_tris is None:                # (rows measured before 2026-12-09: the share of the overlap times the sizes)
+            overlap_tris = frac * (f.get("tris_a", 0) + f.get("tris_b", 0))
+        patch = f.get("largest_coplanar_patch_overlap", 0)
         s["combinatorial"] = ("high-valence-hub" if f.get("max_valence_overlap", 0) >= HUB
-                              else "large-planar-patch" if f.get("largest_coplanar_patch_overlap", 0) > PLANAR_PATCH else "normal")
-        # 6 rounding / cluster stress
-        s["rounding"] = ("micro-cluster-prone" if f.get("max_cluster_cell_overlap", 0) >= CLUSTER_CELL
-                         else "sliver-rich" if f.get("aspect_p99", 0) > SLIVER_ASPECT or f.get("min_angle_deg", 180) < SLIVER_ANGLE else "well-shaped")
-        # 7 coordinates
-        s["coordinates"] = ("far-from-origin" if f.get("center_over_diag", 0) > FAR else "scale-mismatch" if f.get("diag_ratio", 1) >= SCALE_MISMATCH
-                            else "full-mantissa" if f.get("full_mantissa", 0) > FULL_MANTISSA else "unit-origin")
+                              else "large-planar-patch" if patch > PLANAR_PATCH and patch >= PLANAR_SHARE * overlap_tris else "normal")
+        # 6 rounding / cluster stress: the slivers inside the overlap box
+        if f.get("max_cluster_cell_overlap", 0) >= CLUSTER_CELL:
+            s["rounding"] = "micro-cluster-prone"
+        elif f.get("aspect_p99_overlap") is None:
+            s["rounding"] = "unknown"
+        else:
+            s["rounding"] = "sliver-rich" if f["aspect_p99_overlap"] > SLIVER_ASPECT else "well-shaped"
+        # 7 coordinates: the placement (far, scale mismatch), then the precision of the models before it
+        if f.get("center_over_diag", 0) > FAR:
+            s["coordinates"] = "far-from-origin"
+        elif f.get("diag_ratio", 1) >= SCALE_MISMATCH:
+            s["coordinates"] = "scale-mismatch"
+        else:
+            ma, mb = (models.get(i) for i in model_ids(row))
+            if ma is None or mb is None:
+                s["coordinates"] = "unknown"
+            else:
+                s["coordinates"] = "full-mantissa" if max(ma.get("full_mantissa", 0), mb.get("full_mantissa", 0)) > FULL_MANTISSA else "unit-origin"
     else:
         for a in ("density", "combinatorial", "rounding", "coordinates"):
             s[a] = "unknown"
@@ -129,7 +169,8 @@ def tier(row, op):
     """the outcome of one operation: rejected (the method refused the input), failed (failed / crash / timeout), clean (including an
     empty result that is volume-consistent, and a pinched one: correct, touching itself only at an edge or a vertex, which the eval
     splits; analyze.py, owner 2026-11-17; the report counts them), degenerate-only (closed, no self-intersection, identities hold, only degenerate triangles:
-    a report column, NotCleanReason is unchanged), broken (anything else)"""
+    a report column, NotCleanReason is unchanged), emptied (empty because the rounding removed components: the thin-solid rule,
+    owner 2026-11-19; its own tier, owner 2026-12-09), broken (anything else)"""
     s = row.get(f"{op}_status")
     if s == "rejected":
         return "rejected"
@@ -141,6 +182,9 @@ def tier(row, op):
         return "clean"
     if reason == "empty" and consistent and not row.get(f"{op}_removed_components"):
         return "clean"
+    if reason == "empty" and row.get(f"{op}_removed_components"):
+        # (owner 2026-12-09: a result the thin-solid rule emptied is its own tier, neither clean nor broken)
+        return "emptied"
     if reason == "pinches" and consistent:
         return "clean"
     if reason == "degenerate triangles" and consistent and not row.get(f"{op}_selfint") and row.get(f"{op}_manifold_closed", True):
@@ -198,7 +242,17 @@ def load_table(path):
 
 # --- report
 
-def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout):
+def load_models(paths):
+    """model id -> its row of a model_features.csv (several files, comma-separated; the first row of an id wins)"""
+    models = {}
+    for path in [x for x in (paths or "").split(",") if x]:
+        with open(path) as f:
+            for r in csv.DictReader(f):
+                if r.get("id") and r["id"] not in models:
+                    models[r["id"]] = {k: (float(v) if k not in ("id", "reason") and v not in ("", None) else v) for k, v in r.items()}
+    return models
+
+def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout, models=None):
     table = table or {}
     p = lambda s="": print(s, file=out)
     # a case is (class, file, step); its strata come from any of its rows (the features do not depend on the method)
@@ -206,7 +260,7 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
     for r in rows:
         k = (r.get("class"), r["file"], r.get("step"))
         if k not in tags or "unknown" in tags[k].values():
-            tags[k] = strata(r, table)
+            tags[k] = strata(r, table, models)
     cases = list(tags)
     methods = sorted({r["method"] for r in rows})
     by = {}
@@ -255,7 +309,7 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
         for n in names:
             ks = [k for k in cases if tags[k][a] == n and ref in by[k]]
             ops = [tier(by[k][ref], op) for k in ks for op in OPS if f"{op}_status" in by[k][ref]]
-            acc = [t for t in ops if t != "rejected"]
+            acc = [t for t in ops if t not in ("rejected", "emptied")]      # (emptied by rule: neither clean nor broken)
             if len(acc) < 3:
                 continue
             clean = sum(1 for t in acc if t == "clean") / len(acc)
@@ -268,7 +322,7 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
     # (B) outcomes per axis, stratum and method
     p("### Outcomes per stratum")
     p()
-    p("| axis | stratum | method | cases | operations | rejected | failed | clean | degenerate-only | broken | clean (95 % Wilson) | max identity error | removed components | effort-limit hits | clean of which pinched | broken of which emptied by rounding |")
+    p("| axis | stratum | method | cases | operations | rejected | failed | clean | degenerate-only | emptied by rule | broken | clean (95 % Wilson, without the emptied) | max identity error | removed components | effort-limit hits | clean of which pinched |")
     p("|" + "---|" * 16)
     for a, names in AXES.items():
         for n in names + ["unknown"]:
@@ -282,18 +336,16 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
                 t = [tier(r, op) for r in rs for op in OPS if f"{op}_status" in r]
                 if not t:
                     continue
-                c = {x: t.count(x) for x in ("rejected", "failed", "clean", "degenerate-only", "broken")}
-                acc = len(t) - c["rejected"]
+                c = {x: t.count(x) for x in ("rejected", "failed", "clean", "degenerate-only", "emptied", "broken")}
+                acc = len(t) - c["rejected"] - c["emptied"]
                 lo, hi = wilson(c["clean"], acc)
                 err = max((r.get(e) or 0 for r in rs for e in ("ie_error", "diff_error")), default=0)
                 removed = sum((r.get(f"{op}_removed_components") or 0) for r in rs for op in OPS) if m == "ours" else "–"
                 effort = sum(1 for r in rs for op in OPS if ((r.get(f"{op}_rounding") or {}).get("evaluation_limit_reached")
                                                             or (r.get(f"{op}_rounding") or {}).get("stopped_by_pair_tests"))) if m == "ours" else "–"
                 pinched = sum(1 for r in rs for op in OPS if f"{op}_status" in r and r.get(f"{op}_clean_reason") == "pinches" and tier(r, op) == "clean")
-                emptied = sum(1 for r in rs for op in OPS if f"{op}_status" in r and r.get(f"{op}_clean_reason") == "empty"
-                              and r.get(f"{op}_removed_components") and tier(r, op) == "broken")
-                p(f"| {a} | {n} | {m} | {len(rs)} | {len(t)} | {c['rejected']} | {c['failed']} | {c['clean']} | {c['degenerate-only']} | {c['broken']} | "
-                  f"{100 * lo:.0f}-{100 * hi:.0f} % | {err:.1e} | {removed} | {effort} | {pinched} | {emptied} |")
+                p(f"| {a} | {n} | {m} | {len(rs)} | {len(t)} | {c['rejected']} | {c['failed']} | {c['clean']} | {c['degenerate-only']} | {c['emptied']} | {c['broken']} | "
+                  f"{100 * lo:.0f}-{100 * hi:.0f} % | {err:.1e} | {removed} | {effort} | {pinched} |")
     p()
     # (C) timing on the shared subset: the operations every method solved without "broken" (clean or degenerate-only)
     p("### Timing on the shared subset")
@@ -313,7 +365,7 @@ def report(rows, table=None, timeout=300.0, min_n=30, ref="ours", out=sys.stdout
             for m in methods:
                 ms = [by[k][m].get(f"{op}_ms") or 0 for k, op in shared]
                 ratios = [(by[k][m].get(f"{op}_ms") or 0.0) / max(1e-3, by[k][ref].get(f"{op}_ms") or 0.0) for k, op in shared] if ref in methods else []
-                par2 = sum(((by[k][m].get(f"{op}_ms") or 0) / 1000 if tier(by[k][m], op) in ("clean", "degenerate-only") else 2 * timeout)
+                par2 = sum(((by[k][m].get(f"{op}_ms") or 0) / 1000 if tier(by[k][m], op) in ("clean", "degenerate-only", "emptied") else 2 * timeout)
                            for k, op in ops) / max(1, len(ops))
                 p(f"| {a} | {n} | {m} | {len(shared)} / {len(ops)} | {st.median(ms) if ms else float('nan'):.0f} | {pct(ms, 0.9):.0f} | "
                   f"{max(ms, default=float('nan')):.0f} | {sum(1 for x in ms if x > 5000)} | {sum(1 for x in ms if x > 20000)} | {shifted_geomean(ms):.0f} | "
@@ -365,15 +417,16 @@ def main(a):
         cmd_features(files[0], files[1])
         return
     table = load_table(opt("--features", None))
+    models = load_models(opt("--models", ""))
     rows = load(files)
     wanted = [m for m in opt("--methods", "").split(",") if m]
     if wanted:
         rows = [r for r in rows if r["method"] in wanted]
     if a[:1] == ["tag"]:
         for r in rows:
-            print(json.dumps({"class": r.get("class"), "file": r["file"], "method": r["method"], "step": r.get("step"), **strata(r, table)}))
+            print(json.dumps({"class": r.get("class"), "file": r["file"], "method": r["method"], "step": r.get("step"), **strata(r, table, models)}))
     elif a[:1] == ["report"]:
-        report(rows, table, opt("--timeout", 300.0, float), opt("--min-n", 30, int), opt("--ref", "ours"))
+        report(rows, table, opt("--timeout", 300.0, float), opt("--min-n", 30, int), opt("--ref", "ours"), models=models)
     else:
         sys.exit("usage: see the header of data/strata.py")
 

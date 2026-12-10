@@ -1540,6 +1540,8 @@ namespace g3
             UsedPrecomputedSelfPairs = 0;
             SelfJoinHubs = 0;
             SelfJoinStarsAllPairs = 0;
+            ProxySelfJoinHubMeshes = 0;
+            ProxyNeededHits = 0;
             reset_stage5_diagnostics();
             touchedPoints = null;
             planeRep = null;
@@ -1552,7 +1554,7 @@ namespace g3
             SelfIntersectingPairs = 0;
             PrefilterRejected = 0; PrefilterChecked = 0; PreDecidedPairs = 0;
             CulledCount = 0; CullTests = 0; TriangulatedTriangles = 0;
-            CandidatePairs = 0; CandidatePairList = null;
+            CandidatePairs = 0; CandidatePairList = null; NeededList = null; NeededExtraList = null;
             Trees = null;
             CandidateTests = 0; LocalFilterDecided = 0; LocalFilterPoints = 0; ConstructionZeros = 0;
             RefreshCounts = null;
@@ -2661,6 +2663,8 @@ namespace g3
         [ThreadStatic] internal static int HubDegreeOverrideOnThisThread;
         /// <summary> diagnostic for tests: hub vertices and fallback all-pair stars handled by self_pairs_hubs in the last Compute() </summary>
         internal int SelfJoinHubs, SelfJoinStarsAllPairs;
+        /// <summary> diagnostic for tests: meshes whose same-mesh pairs of the linear coplanar path came from the hub-star join (#2492) in the last Compute() </summary>
+        internal int ProxySelfJoinHubMeshes;
         /// <summary> per mesh: box tree of its triangles (in the order of MeshTriangles), after Compute() (ExactMeshBoolean releases them after its classification) </summary>
         public TriangleBoxTree[] Trees;
 
@@ -2681,6 +2685,8 @@ namespace g3
             UsedPrecomputedSelfPairs = 0;
             SelfJoinHubs = 0;
             SelfJoinStarsAllPairs = 0;
+            ProxySelfJoinHubMeshes = 0;
+            ProxyNeededHits = 0;
             activeCoplanar = null;
             reset_stage5_diagnostics();
             // boxes of the exact input coordinates
@@ -2787,6 +2793,13 @@ namespace g3
             if (Cancellation.IsCancellationRequested)
                 return;
             // planes of the triangles involved (computed once, before the parallel use)
+            if (KeepCandidatePairs) {
+                NeededExtraList = new List<int>();
+                if (extraNeeded != null)
+                    for (int i = 0; i < extraNeeded.Length; ++i)
+                        if (extraNeeded[i])
+                            NeededExtraList.Add(i);
+            }
             var needed = extraNeeded ?? new bool[Triangles.Count];
             foreach (long pr in pairs) {
                 needed[(int)(pr >> 32)] = true;
@@ -2848,8 +2861,13 @@ namespace g3
             }
             clock.Lap("intersections.intersect");
             CandidatePairs = pairs.Count;
-            if (KeepCandidatePairs)
+            if (KeepCandidatePairs) {
                 CandidatePairList = new List<long>(pairs);
+                NeededList = new List<int>();
+                for (int i = 0; i < needed.Length; ++i)
+                    if (needed[i])
+                        NeededList.Add(i);
+            }
         }
         public int CandidatePairs;
 
@@ -3539,7 +3557,6 @@ namespace g3
             }
 
             var found = new List<long>[items.Count];
-            bool useTighterBv = OutlierBoxPartition.DisableOnThisThread == false;
             gParallel.ForRange(items.Count, (k) => {
                 if (Cancellation.IsCancellationRequested)
                     return;
@@ -3611,9 +3628,9 @@ namespace g3
                     case 1:
                     case 2: {
                         var hits = new List<int>();
-                        double[] qAxes = null;
                         List<int> mine = members[it.A];
                         if (it.Kind == 1 && partN != null) {
+                            double[] qAxes = null;
                             var rawOut = new List<int>();
                             var outHits = new List<int>();
                             int[] seenStamp = partN.OutBoxOwner != null ? new int[partN.OutlierIndices.Length] : null;
@@ -3661,20 +3678,11 @@ namespace g3
                             if (Cancellation.IsCancellationRequested) break;
                             int li0 = mine[pos];
                             int ti0 = tris[map == null ? li0 : map[li0]];
-                            AxisAlignedBox3d qBox = joinBoxes[li0];
                             hits.Clear();
-                            if (useTighterBv) {
-                                InputTriangle T0 = Triangles[ti0];
-                                if (OutlierBoxPartition.IsSlantedThin(ref qBox, T0.V0, T0.V1, T0.V2)) {
-                                    if (qAxes == null) qAxes = new double[TriangleSeparatingAxes.Stride];
-                                    TriangleSeparatingAxes.Compute(T0.V0, T0.V1, T0.V2, qAxes, 0);
-                                    targetTree.QueryAgainstAxes(qBox, qAxes, 0, hits);
-                                } else {
-                                    targetTree.Query(qBox, hits);
-                                }
-                            } else {
-                                targetTree.Query(qBox, hits);
-                            }
+                            // (#2230) when OutlierBoxPartition is null (or for hub-to-hub Kind 2), skip QueryAgainstAxes
+                            // (matching MeshRoundingRepair): world-axis AABB internal nodes rarely prune dense rotated
+                            // strips, so per-node BoxApart is a net wall-time loss despite slightly fewer leaf hits.
+                            targetTree.Query(joinBoxes[li0], hits);
                             for (int h = 0; h < hits.Count; ++h) {
                                 int lj0 = it.Kind == 1 ? withoutHub[hits[h]] : members[it.B][hits[h]];
                                 int ui0 = tris[map == null ? lj0 : map[lj0]];
@@ -3794,6 +3802,10 @@ namespace g3
         /// <summary> for tests: keep a copy of the candidate pairs (CandidatePairList) </summary>
         internal bool KeepCandidatePairs = false;
         internal List<long> CandidatePairList;
+        /// <summary> for tests (with KeepCandidatePairs): the triangles whose planes the intersections needed, ascending </summary>
+        internal List<int> NeededList;
+        /// <summary> for tests (with KeepCandidatePairs): the triangles the linear coplanar path marked needed by itself (its proxy queries), ascending; empty on the legacy path </summary>
+        internal List<int> NeededExtraList;
         /// <summary> for tests: the number of work items the self-join is split into (at least) </summary>
         internal int SelfJoinTasks = 256;
 
