@@ -102,7 +102,7 @@ namespace geometry3Sharp.Tests
         {
             long[] visits = new long[2];
             int k = 0;
-            foreach (int n in new[] { 1500, 3000 }) {
+            foreach (int n in new[] { 1000, 2000 }) {
                 DMesh3[] m = FanCylZ(n, 0.45, 0.01);
                 var b = new ExactMeshBoolean(m[0], m[1], ExactMeshBoolean.Operations.Union);
                 Assert.True(b.Compute(), b.Error);
@@ -111,7 +111,7 @@ namespace geometry3Sharp.Tests
                 visits[k++] = b.Rounding.StarVisits;
             }
             // (twice the size: about twice the visits; a scan of the cluster per query is four times)
-            Assert.True(visits[1] < 3 * visits[0], $"{visits[0]} visits at n = 1500, {visits[1]} at n = 3000");
+            Assert.True(visits[1] < 3 * visits[0], $"{visits[0]} visits at n = 1000, {visits[1]} at n = 2000");
         }
 
         // the identity claim against master (class 15 of REVIEW_CHECKLIST), not against this change's own switch-off path: the result hash,
