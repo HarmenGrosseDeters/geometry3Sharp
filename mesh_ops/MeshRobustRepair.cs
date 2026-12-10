@@ -3458,14 +3458,18 @@ namespace gs
                 foreach (int t in comps.Components[k].Indices)
                     componentOf[t] = k;
             // (the two conditions are pure functions of the component, so their order does not change the set left out, and the order is a
-            // question of cost. The winding number of a solid that is open is a sum over its boundary or, on a soup, over all its triangles per
-            // query (0.6 ms at 167,000 triangles), that of a closed one a single ray. With many flat components (one query per vertex of each)
-            // against an open solid, the face-of-a-solid test goes first, a nearest-triangle query per boundary vertex: the unwelded soup of
-            // a solid has thousands of flat components, each a face of the solid, which it spares the winding numbers; and the winding
-            // numbers of a position are kept, a soup repeats every position at each triangle that has it. The tree over the input costs about
-            // 0.25 microseconds a triangle, a flat component or more per 24 triangles of the input pay for it.
-            // Otherwise the order and the lazy tree are as before)
-            bool faceFirst = flat.Count * 24L >= input.TriangleCount && solid.BoundaryEdgeIndices().Any();
+            // question of cost. A winding number of the solid is a sum over all its triangles on a soup (direct sum) and over its boundary
+            // edges on an open mesh, 0.6 ms at 167,000 triangles; a closed solid costs a single ray, one with a few holes a few edges. With
+            // many flat components (one query per vertex of each) against such a solid, the face-of-a-solid test goes first, a
+            // nearest-triangle query per boundary vertex: the unwelded soup of a solid has thousands of flat components, each a face of the
+            // solid, which it spares the winding numbers; and the winding numbers of a position are kept, a soup repeats every position
+            // at each triangle that has it. It costs the tree over the input, about 0.25 microseconds a triangle, and a winding number
+            // about 15 nanoseconds a unit of its size w (the triangles, or the boundary edges of the winding cache), so it is chosen where
+            // flat components * w >= 16 * input triangles; the cache is built by the first query anyway. Otherwise the order and the
+            // lazy tree are as before)
+            ExactWindingCache winding = solidTree.GetExactWindingCache();
+            long windingSize = winding.UseDirectSum ? winding.TriangleCount : winding.BoundaryCount;
+            bool faceFirst = flat.Count * windingSize >= 16L * input.TriangleCount;
             DMeshAABBTree3 tree = null;
             var windingAt = faceFirst ? new Dictionary<(long, long, long), double>() : null;
             List<int> leaveOut = null;
