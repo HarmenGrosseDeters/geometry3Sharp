@@ -1040,6 +1040,17 @@ namespace g3
             StarSkippedAddedPairs = 0;
             useHubBatch = NoHubBatchOnThisThread == false;
             HubBatchEvaluations = HubBatchQueries = HubBatchSkippedStar = HubBatchTwoHubQueries = 0;
+            legacyEffort = LegacyEffortOnThisThread;
+            useHubIndex = NoHubIndexOnThisThread == false && legacyEffort == false;
+            testLog = TestLogOnThisThread;
+            effortLog = EffortLogOnThisThread;
+            dirtyTreeLog = DirtyTreeLogOnThisThread;
+            HubIndexQueries = HubIndexFallbacks = HubIndexSorts = HubIndexRestBuilds = 0;
+            Array.Clear(HubIndexFallbackReasons, 0, HubIndexFallbackReasons.Length);
+            StarTakenNeighbours = 0;
+            restIndex = null;
+            starIndex.Clear();
+            hubIndexBuilt = false;
             // (the hubs of this Apply, for the order of the new side's tests: the mesh as the caller handed it over)
             hubAtStart = hub_vertices();
             useCanonicalOrder = NoCanonicalOrderOnThisThread == false;
@@ -1561,6 +1572,7 @@ namespace g3
         {
             meshEdits++;
             drop_range(tid);
+            index_changed(tid);
             if (exactAtStart != null && tid >= 0 && tid < exactAtStart.Length)
                 exactAtStart[tid] = new Index3i(-1, -1, -1);
             dirty.Add(tid);
@@ -1585,10 +1597,42 @@ namespace g3
         }
 
         // the number of triangles near(query) finds, without the list: the same tree queries, rebuilds and scans, so the same
-        // count and the same state afterwards (improves adds it to enumeratedNeighbours where the old side comes from the partner lists)
+        // count and the same state afterwards (improves no longer adds it to enumeratedNeighbours: the old side counts no neighbours, #2478)
         int near_count(AxisAlignedBox3d query)
         {
             return near_core(query, null);
+        }
+
+        // the tree of the dirty triangles, built anew (called by near_core with no proposed position: movedV -1)
+        void rebuild_dirty_tree()
+        {
+            dirtyTids = new List<int>();
+            var boxes = new List<AxisAlignedBox3d>();
+            foreach (int t in dirty) {
+                if (Mesh.IsTriangle(t) == false)
+                    continue;
+                dirtyTids.Add(t);
+                boxes.Add(box(Mesh.GetTriangle(t)));
+            }
+            dirtyTree = new TriangleBoxTree(boxes);
+            DirtyTreeBuilds++;
+            dirtyTreeLog?.Add(((long)evaluations << 32) | (uint)dirtyTids.Count);
+            pending.Clear();
+            pendingSet.Clear();
+        }
+
+        // (#2478 lever 2) what a query of near does to its structures, without the query: the dirty tree is rebuilt where near
+        // would rebuild it. Where a query is no longer made (the old side from the partner lists, a hub query answered by the hub
+        // index), this keeps the structures, and so the order of every later query, as they were
+        void sync_near()
+        {
+            if (dirty.Count == 0 || (dirtyTree != null && pending.Count <= 256))
+                return;
+            int save = movedV, save2 = movedV2;
+            movedV = movedV2 = -1;
+            rebuild_dirty_tree();
+            movedV = save;
+            movedV2 = save2;
         }
 
         [MethodImpl(JitHints.Optimize)]
@@ -1608,20 +1652,8 @@ namespace g3
                 return count;
             int save = movedV, save2 = movedV2;
             movedV = movedV2 = -1;
-            if (dirtyTree == null || pending.Count > 256) {
-                dirtyTids = new List<int>();
-                var boxes = new List<AxisAlignedBox3d>();
-                foreach (int t in dirty) {
-                    if (Mesh.IsTriangle(t) == false)
-                        continue;
-                    dirtyTids.Add(t);
-                    boxes.Add(box(Mesh.GetTriangle(t)));
-                }
-                dirtyTree = new TriangleBoxTree(boxes);
-                DirtyTreeBuilds++;
-                pending.Clear();
-                pendingSet.Clear();
-            }
+            if (dirtyTree == null || pending.Count > 256)
+                rebuild_dirty_tree();
             // (a triangle in the tree that changed since is in pending, with its current box; one removed since is skipped)
             hits.Clear();
             dirtyTree.Query(query, hits);
@@ -1709,6 +1741,7 @@ namespace g3
         {
             meshEdits++;
             drop_range(tid);
+            index_changed(tid);
             snapshot_before_edit();
             pairsStale.Add(tid);
             Mesh.RemoveTriangle(tid, removeIsolatedVertices, false);
@@ -2970,7 +3003,7 @@ namespace g3
         // and kept through every accepted edit from improves' new loop, which on an accept has tested every added
         // triangle against all its box neighbours and the other added triangles (commit_partners). Any other change of
         // the mesh raises meshEdits without it: the lists are then unknown until the next pair search, and improves runs
-        // the old loop. The box neighbours are counted as the old loop counts them (near_count, enumeratedNeighbours); the
+        // the old loop. The box neighbours are counted as #2478 defines (enumeratedNeighbours: not removed, not star-taken); the
         // exact tests made are fewer, and since #2380 (b2) they are part of the effort (pairTests), so on an input that
         // reaches the budget the stop can come later (SAFE_ROUNDING.md section 5)
         readonly Dictionary<int, List<int>> partners = new Dictionary<int, List<int>>();
@@ -3094,7 +3127,8 @@ namespace g3
         }
 
         long evaluations, maxEvaluations;
-        // the box neighbours the evaluations enumerated (each evaluated triangle's near query, counted as before #2380)
+        // the box neighbours the evaluations are charged for (#2478 lever 2): per query of an added triangle, those the edit does not
+        // remove and the star filter does not take (the box-tree path also counts the taken ones); the old side counts none
         long enumeratedNeighbours;
         // the effort counted against the budget (#2380, owner 2026-12-07: option (b2) of docs/design/ROUNDING_HUB_STARS.md): the
         // exact pair tests the evaluations made (ExactPairTests, without the tests of CheckOnThisThread) plus the box neighbours
@@ -3331,6 +3365,7 @@ namespace g3
         bool count_added_test()
         {
             ExactPairTests++; ExactPairTestsAdded++;
+            log_test(int.MinValue);
             return true;
         }
 
@@ -3537,6 +3572,7 @@ namespace g3
                             throw new InvalidOperationException($"MeshRoundingRepair: the old partner {x} of the pass is no box neighbour of the added triangle {i}");
                     }
                     ExactPairTests++;
+                    log_test(x);
                     WitnessTests++;
                     witnessTested.Add(witness_key(i, x));
                     if (intersects(t, ref tris[i], u, ref U)) {
@@ -3629,6 +3665,527 @@ namespace g3
             if (current_range(x, u, h) == false)
                 return false;
             return gs.MeshStarIntersections.IntervalsOverlap(tLo, tHi, rangeLo[x], rangeHi[x]) == false;
+        }
+
+        // ---- #2478 lever 2 (O3b step 2): the hub queries of the small evaluations by a persistent index ----
+        //
+        // An added triangle t with a corner at a hub h of this Apply queried near, which returns the whole star of h (every
+        // triangle at h has h's position in its box, as t has): deg(h) neighbours per query, of which the star filter takes
+        // all but a few, in every evaluation that adds a triangle at h (a collapse at the rim of a fan cap adds two). Here the
+        // query lists, from structures that persist through the Apply (built at its first hub query):
+        // - the rest index: the current triangles with no corner at a hub of this Apply, in a box tree built once, a tree of the
+        //   changed ones and the few changed since (as near's structures; built anew when the changed pass max(1024, n / 16));
+        // - the stars of the other hubs whose box (the union of their triangles' boxes, grown with every change) overlaps t's:
+        //   their triangles with a box overlapping t's, all of them (the star filter takes none: it decides only pairs at h);
+        // - the star of h: the triangles at h whose azimuth range comes within t's (the ranges of O3a, sorted by their start at
+        //   the first query at h, when h's axis is fixed as by the star filter, a window as in batch_neighbours), the wide ones,
+        //   those changed since the sort (placed by their current range; sorted anew when they pass max(64, deg / 16)) and those
+        //   sharing a second corner with t, each with a box that overlaps t's (closed, as near).
+        // What it leaves out of near's answer is exactly what star_apart takes; the tests are made in ascending id (the hub
+        // queries are ordered, #2407), so the same tests in the same order: the same mesh. The effort counts the neighbours the
+        // loop keeps (not removed, not taken by the star filter), as for the batch and for near; a query of near counts those the
+        // filter takes too, as near lists them all and the count must bound that work. near's structures are synced as the query
+        // would have left them (sync_near), so every other query keeps its order. The effort never exceeds the one of the code
+        // before, and a run that reached neither the budget nor, in the joint stage, 15/16 of it makes the same edits and tests. A
+        // query the index cannot answer (t at two hubs, h moved by the edit or with fewer than HubDegree edges, t wide around h)
+        // queries near as before
+        [ThreadStatic] internal static bool NoHubIndexOnThisThread;
+        bool useHubIndex = true;
+        // for tests: the effort of the code before lever 2 (no hub index; every box neighbour counted, the old side's too), the
+        // reference of the identity; and the logs of the exact tests ((evaluation, partner): the triangle id, or int.MinValue for
+        // a pair of added triangles) and of the effort counted at the start of each evaluation
+        [ThreadStatic] internal static bool LegacyEffortOnThisThread;
+        bool legacyEffort;
+        [ThreadStatic] internal static List<long> TestLogOnThisThread;
+        [ThreadStatic] internal static List<long> EffortLogOnThisThread;
+        // for tests: the builds of near's dirty tree ((evaluation, triangles in it)): the moments sync_near keeps
+        [ThreadStatic] internal static List<long> DirtyTreeLogOnThisThread;
+        List<long> testLog, effortLog, dirtyTreeLog;
+
+        void log_test(int partner)
+        {
+            testLog?.Add(((long)evaluations << 32) | (uint)partner);
+        }
+        // for tests: the hub queries the index answered, those it left to near, the sorts of a star and the builds of the rest index
+        internal long HubIndexQueries, HubIndexFallbacks, HubIndexSorts, HubIndexRestBuilds;
+        // for tests: the triangles of a star the index visited (listed or not): the work of the star's listing, not charged
+        internal long StarVisits;
+        // for tests (CheckOnThisThread): the box neighbours of the new side's queries answered by the index or the batch, not
+        // removed, that the star filter takes, listed or not: the effort with the filter is the one without it less these
+        internal long StarTakenNeighbours;
+        // for tests: the queries left to near, by reason (HubIndexReason)
+        internal readonly long[] HubIndexFallbackReasons = new long[8];
+        internal enum HubIndexReason { Answered, TwoHubs, MovedHub, FewEdges, Wide, TooManyHubs, OtherStar, NoStar }
+        HubIndexReason lastHubIndexReason;
+        bool hubIndexBuilt;
+
+        // the triangles of a star whose azimuth range is at most W wide, sorted by the start of the range (Lo, Ids: from the sort; CLo,
+        // CId: those changed since, placed by their current range): a window [lo - W, hi] over the starts holds every one whose
+        // range can overlap [lo, hi]
+        sealed class WidthClass
+        {
+            public double W;
+            public double[] Lo = new double[0];
+            public int[] Ids = new int[0];
+            public int Count;
+            public readonly List<double> CLo = new List<double>();
+            public readonly List<int> CId = new List<int>();
+        }
+
+        sealed class StarIndex
+        {
+            public int Hub;
+            // class k holds the ranges with width in (W0 * 2^(k-1), W0 * 2^k] (class 0: up to W0 = the narrowest width): the wedges of
+            // a class are within a factor of two in width, so few of them lie within their width of a range, whatever the distribution
+            // of the widths (#2478: a star with a tight cluster of wedges and a long tail of wider ones, the cluster above or below
+            // the median)
+            public readonly List<WidthClass> Classes = new List<WidthClass>();
+            public double Width;
+            // the wide ones (rangeOk false, or wider than the last class): listed with every query
+            public readonly List<int> Wide = new List<int>();
+            // the triangles changed since the sort: Raw (to be placed), then by their current range in its class or in CWide;
+            // COf: where each placed one is (Cls -1: in CWide)
+            public readonly HashSet<int> ChangedSet = new HashSet<int>();
+            public readonly List<int> Raw = new List<int>();
+            public readonly HashSet<int> CWide = new HashSet<int>();
+            public readonly Dictionary<int, Place> COf = new Dictionary<int, Place>();
+            public AxisAlignedBox3d Box;
+            public int Degree;
+            // sorted (at the first query at the hub, when its axis is fixed, as the star filter fixes it); grown: Box grew since the
+            // tree of the stars' boxes was built
+            public bool Sorted, Grown;
+        }
+
+        struct Place
+        {
+            public int Cls;
+            public double Lo;
+        }
+
+        // the class of a range of width w in si (created as needed), or -1: wide (not finite, or beyond the last class)
+        static int width_class(StarIndex si, double w)
+        {
+            if (double.IsNaN(w) || double.IsInfinity(w))
+                return -1;
+            double wk = si.Width;
+            int k = 0;
+            if (!(w <= wk)) {
+                if (!(wk > 0))
+                    return -1;
+                while (!(w <= wk)) {
+                    wk *= 2;
+                    if (++k > 62)
+                        return -1;
+                }
+            }
+            while (si.Classes.Count <= k)
+                si.Classes.Add(new WidthClass { W = si.Classes.Count == 0 ? si.Width : si.Classes[si.Classes.Count - 1].W * 2 });
+            return k;
+        }
+
+        // (as near's structures: a tree built once, a tree of the triangles changed since, and the few changed since that, scanned)
+        sealed class RestIndex
+        {
+            public TriangleBoxTree Tree;
+            public List<int> Tids;
+            public readonly HashSet<int> Changed = new HashSet<int>();
+            public TriangleBoxTree ChangedTree;
+            public List<int> ChangedTids;
+            public readonly List<int> Pending = new List<int>();
+            public readonly HashSet<int> PendingSet = new HashSet<int>();
+        }
+
+        RestIndex restIndex;
+        readonly Dictionary<int, StarIndex> starIndex = new Dictionary<int, StarIndex>();
+        // the boxes of the stars in a tree (hubTreeIds: the hub of each), and the stars whose box grew since (scanned)
+        TriangleBoxTree hubTree;
+        readonly List<int> hubTreeIds = new List<int>();
+        readonly List<StarIndex> grownStars = new List<StarIndex>();
+        readonly List<int> hubHits = new List<int>();
+        readonly List<int> indexHits = new List<int>();
+        int[] indexStamp = new int[0];
+        int indexStampGen;
+
+        // the box of t at the current positions (not the proposed ones)
+        AxisAlignedBox3d box_now(Index3i t)
+        {
+            var b = new AxisAlignedBox3d(Mesh.GetVertex(t.a));
+            b.Contain(Mesh.GetVertex(t.b)); b.Contain(Mesh.GetVertex(t.c));
+            return b;
+        }
+
+        // triangle tid changed (or is removed next): into the changed sets of the indexes
+        void index_changed(int tid)
+        {
+            if (hubIndexBuilt == false)
+                return;
+            restIndex.Changed.Add(tid);
+            if (restIndex.ChangedTree != null && restIndex.PendingSet.Add(tid))
+                restIndex.Pending.Add(tid);
+            if (Mesh.IsTriangle(tid) == false)
+                return;
+            Index3i t = Mesh.GetTriangle(tid);
+            for (int c = 0; c < 3; ++c) {
+                StarIndex si;
+                if (starIndex.TryGetValue(t[c], out si)) {
+                    if (si.Sorted) {
+                        si.ChangedSet.Add(tid);
+                        si.Raw.Add(tid);
+                    }
+                    si.Box.Contain(box_now(t));
+                    if (si.Grown == false) {
+                        si.Grown = true;
+                        grownStars.Add(si);
+                    }
+                }
+            }
+        }
+
+        // the indexes, at the first hub query of the Apply: the rest, and the box of every hub's star (a star is sorted by azimuth
+        // at its first query only: the sort reads the hub's axis, which is fixed at its first use, as by the star filter)
+        void build_hub_index()
+        {
+            if (hubIndexBuilt)
+                return;
+            for (int v = 0; v < hubAtStart.Length; ++v) {
+                if (hubAtStart[v] == false || Mesh.IsVertex(v) == false)
+                    continue;
+                var si = new StarIndex { Hub = v, Box = AxisAlignedBox3d.Empty };
+                foreach (int x in Mesh.VtxTrianglesItr(v))
+                    si.Box.Contain(box_now(Mesh.GetTriangle(x)));
+                starIndex[v] = si;
+            }
+            build_hub_tree();
+            restIndex = new RestIndex();
+            build_rest(restIndex);
+            hubIndexBuilt = true;
+        }
+
+        void build_hub_tree()
+        {
+            hubTreeIds.Clear();
+            var boxes = new List<AxisAlignedBox3d>();
+            foreach (KeyValuePair<int, StarIndex> e in starIndex) {
+                hubTreeIds.Add(e.Key);
+                boxes.Add(e.Value.Box);
+                e.Value.Grown = false;
+            }
+            hubTree = new TriangleBoxTree(boxes);
+            grownStars.Clear();
+        }
+
+        void build_rest(RestIndex r)
+        {
+            r.Tids = new List<int>();
+            var boxes = new List<AxisAlignedBox3d>();
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i t = Mesh.GetTriangle(tid);
+                if (has_hub_corner(t))
+                    continue;
+                r.Tids.Add(tid);
+                boxes.Add(box_now(t));
+            }
+            r.Tree = new TriangleBoxTree(boxes);
+            r.Changed.Clear();
+            r.ChangedTree = null;
+            r.Pending.Clear();
+            r.PendingSet.Clear();
+            HubIndexRestBuilds++;
+        }
+
+        // the star of si.Hub in width classes (W0 = the narrowest width, so that no class holds a cluster of wedges much narrower than its
+        // bound; wider by factors of two, at most 62 of them), each sorted by the start of
+        // the ranges; those with no range (wide) or wider than the last class apart
+        void sort_star(StarIndex si)
+        {
+            int h = si.Hub;
+            var ids = new List<int>();
+            if (Mesh.IsVertex(h))
+                foreach (int x in Mesh.VtxTrianglesItr(h))
+                    ids.Add(x);
+            ids.Sort();
+            si.Degree = ids.Count;
+            si.Box = AxisAlignedBox3d.Empty;
+            var widths = new List<double>();
+            foreach (int x in ids) {
+                Index3i u = Mesh.GetTriangle(x);
+                si.Box.Contain(box_now(u));
+                if (current_range(x, u, h))
+                    widths.Add(rangeHi[x] - rangeLo[x]);
+            }
+            widths.Sort();
+            si.Width = widths.Count > 0 ? widths[0] : 0;
+            si.Classes.Clear();
+            si.Wide.Clear();
+            var cls = new int[ids.Count];
+            for (int n = 0; n < ids.Count; ++n) {
+                int x = ids[n];
+                cls[n] = rangeOk[x] == false ? -1 : width_class(si, rangeHi[x] - rangeLo[x]);
+                if (cls[n] >= 0)
+                    ++si.Classes[cls[n]].Count;
+                else
+                    si.Wide.Add(x);
+            }
+            foreach (WidthClass c in si.Classes) {
+                c.Lo = new double[c.Count];
+                c.Ids = new int[c.Count];
+                c.Count = 0;
+            }
+            for (int n = 0; n < ids.Count; ++n)
+                if (cls[n] >= 0) {
+                    WidthClass c = si.Classes[cls[n]];
+                    c.Lo[c.Count] = rangeLo[ids[n]];
+                    c.Ids[c.Count++] = ids[n];
+                }
+            foreach (WidthClass c in si.Classes)
+                Array.Sort(c.Lo, c.Ids, 0, c.Count);
+            si.ChangedSet.Clear();
+            si.Raw.Clear();
+            si.CWide.Clear(); si.COf.Clear();
+            si.Sorted = true;
+            HubIndexSorts++;
+        }
+
+        // the neighbours of the added triangle t (corners T) at its hub h into list, or false (the caller queries near)
+        bool hub_index_neighbours(Index3i t, ref Triangle3d T, List<int> list)
+        {
+            if (useHubIndex == false || useStarFilter == false || useCanonicalOrder == false || hubAtStart == null)
+                return false;
+            int h = -1;
+            for (int c = 0; c < 3; ++c)
+                if (t[c] < hubAtStart.Length && hubAtStart[t[c]]) {
+                    if (h >= 0)
+                        return fallback(HubIndexReason.TwoHubs);
+                    h = t[c];
+                }
+            if (h < 0)
+                return false;
+            if ((h == movedV && movedPos != Mesh.GetVertex(h)) || (h == movedV2 && movedPos2 != Mesh.GetVertex(h)))
+                return fallback(HubIndexReason.MovedHub);
+            if (Mesh.GetVtxEdgeCount(h) < gs.MeshRepairMetrics.HubDegree)
+                return fallback(HubIndexReason.FewEdges);
+            double lo, hi;
+            if (added_range(t, ref T, h, out lo, out hi) == false)
+                return fallback(HubIndexReason.Wide);
+            build_hub_index();
+            AxisAlignedBox3d q = box(t);
+            StarIndex si;
+            if (starIndex.TryGetValue(h, out si) == false)
+                return fallback(HubIndexReason.NoStar);
+            lastHubIndexReason = HubIndexReason.Answered;
+            // (near's structures as the query of near would leave them)
+            sync_near();
+            HubIndexQueries++;
+            list.Clear();
+            if (indexStamp.Length < Mesh.MaxTriangleID)
+                indexStamp = new int[Math.Max(Mesh.MaxTriangleID, 2 * indexStamp.Length)];
+            if (++indexStampGen == int.MaxValue) {
+                Array.Clear(indexStamp, 0, indexStamp.Length);
+                indexStampGen = 1;
+            }
+            // the rest
+            RestIndex r = restIndex;
+            if (r.Changed.Count > Math.Max(1024, r.Tids.Count / 16))
+                build_rest(r);
+            indexHits.Clear();
+            r.Tree.Query(q, indexHits);
+            foreach (int k in indexHits) {
+                int x = r.Tids[k];
+                if (r.Changed.Contains(x) == false && Mesh.IsTriangle(x))
+                    list.Add(x);
+            }
+            if (r.Changed.Count > 0) {
+                if (r.ChangedTree == null || r.Pending.Count > 256) {
+                    r.ChangedTids = new List<int>();
+                    var boxes = new List<AxisAlignedBox3d>();
+                    foreach (int x in r.Changed) {
+                        if (Mesh.IsTriangle(x) == false)
+                            continue;
+                        r.ChangedTids.Add(x);
+                        boxes.Add(box_now(Mesh.GetTriangle(x)));
+                    }
+                    r.ChangedTree = new TriangleBoxTree(boxes);
+                    r.Pending.Clear();
+                    r.PendingSet.Clear();
+                }
+                indexHits.Clear();
+                r.ChangedTree.Query(q, indexHits);
+                foreach (int k in indexHits) {
+                    int x = r.ChangedTids[k];
+                    if (r.PendingSet.Contains(x) == false && Mesh.IsTriangle(x) && has_hub_corner(Mesh.GetTriangle(x)) == false)
+                        list.Add(x);
+                }
+                foreach (int x in r.Pending)
+                    if (Mesh.IsTriangle(x)) {
+                        Index3i u = Mesh.GetTriangle(x);
+                        if (has_hub_corner(u) == false && closed_overlap(box_now(u), q))
+                            list.Add(x);
+                    }
+            }
+            // the stars of the other hubs whose box overlaps t's: their triangles with a box overlapping it (not at h: the star filter
+            // takes none of them, they are counted, as near's would be)
+            if (grownStars.Count > 64)
+                build_hub_tree();
+            hubHits.Clear();
+            hubTree.Query(q, hubHits);
+            foreach (int k in hubHits)
+                other_star(starIndex[hubTreeIds[k]], h, q, list);
+            foreach (StarIndex g in grownStars)
+                other_star(g, h, q, list);
+            // the star of h
+            if (si.Sorted == false || si.ChangedSet.Count > Math.Max(64, si.Degree / 16))
+                sort_star(si);
+            foreach (int x in si.Wide)
+                star_add(x, h, q, list);
+            // (a slack far above the rounding of IntervalsOverlap's shifted ends; the decision is star_apart's)
+            const double slack = 1e-9;
+            // (the changed ones placed by their current range; then the wide ones and those within the window of t's range)
+            place_changed(si);
+            foreach (int x in si.CWide)
+                star_add(x, h, q, list);
+            // (per class, the starts within its width of t's range, at the three shifts)
+            foreach (WidthClass c in si.Classes)
+                for (int k = -1; k <= 1; ++k) {
+                    double shift = k * 2 * Math.PI;
+                    double from = lo - shift - c.W - slack, to = hi - shift + slack;
+                    if (c.CLo.Count > 0) {
+                        int a = lower_bound(c.CLo, from);
+                        for (int j = a; j < c.CLo.Count && c.CLo[j] <= to; ++j)
+                            star_add(c.CId[j], h, q, list);
+                    }
+                    if (c.Count > 0) {
+                        int a = lower_bound(c.Lo, c.Count, from);
+                        for (int j = a; j < c.Count && c.Lo[j] <= to; ++j)
+                            star_add(c.Ids[j], h, q, list);
+                    }
+                }
+            // (sharing a second corner with t: star_apart decides nothing for them)
+            for (int c = 0; c < 3; ++c) {
+                int w = t[c];
+                if (w == h || Mesh.IsVertex(w) == false)
+                    continue;
+                foreach (int x in Mesh.VtxTrianglesItr(w))
+                    star_add(x, h, q, list);
+            }
+            return true;
+        }
+
+        // the changed triangles of si not placed yet: out of their old place, into the new one by their current range (none if no
+        // longer at the hub)
+        void place_changed(StarIndex si)
+        {
+            int h = si.Hub;
+            foreach (int x in si.Raw) {
+                Place old;
+                if (si.COf.TryGetValue(x, out old)) {
+                    if (old.Cls < 0)
+                        si.CWide.Remove(x);
+                    else {
+                        WidthClass oc = si.Classes[old.Cls];
+                        int j = lower_bound(oc.CLo, old.Lo);
+                        while (oc.CId[j] != x)
+                            ++j;
+                        oc.CLo.RemoveAt(j);
+                        oc.CId.RemoveAt(j);
+                    }
+                    si.COf.Remove(x);
+                }
+                if (Mesh.IsTriangle(x) == false)
+                    continue;
+                Index3i u = Mesh.GetTriangle(x);
+                if (u.a != h && u.b != h && u.c != h)
+                    continue;
+                int k = current_range(x, u, h) == false ? -1 : width_class(si, rangeHi[x] - rangeLo[x]);
+                if (k < 0) {
+                    si.CWide.Add(x);
+                    si.COf[x] = new Place { Cls = -1 };
+                } else {
+                    WidthClass c = si.Classes[k];
+                    double v = rangeLo[x];
+                    int j = lower_bound(c.CLo, v);
+                    while (j < c.CLo.Count && c.CLo[j] == v && c.CId[j] < x)
+                        ++j;
+                    c.CLo.Insert(j, v);
+                    c.CId.Insert(j, x);
+                    si.COf[x] = new Place { Cls = k, Lo = v };
+                }
+            }
+            si.Raw.Clear();
+        }
+
+        static int lower_bound(List<double> a, double v)
+        {
+            int lo = 0, hi = a.Count;
+            while (lo < hi) {
+                int mid = (lo + hi) >> 1;
+                if (a[mid] < v) lo = mid + 1; else hi = mid;
+            }
+            return lo;
+        }
+
+        // the triangles of the star of another hub than h with a box overlapping q, once per query
+        void other_star(StarIndex o, int h, AxisAlignedBox3d q, List<int> list)
+        {
+            if (o.Hub == h || closed_overlap(o.Box, q) == false || Mesh.IsVertex(o.Hub) == false)
+                return;
+            foreach (int x in Mesh.VtxTrianglesItr(o.Hub)) {
+                if (indexStamp[x] == indexStampGen)
+                    continue;
+                Index3i u = Mesh.GetTriangle(x);
+                if (u.a == h || u.b == h || u.c == h)
+                    continue;    // (in h's star: listed from there)
+                indexStamp[x] = indexStampGen;
+                if (closed_overlap(box_now(u), q))
+                    list.Add(x);
+            }
+        }
+
+        // for tests: triangle tid of the mesh changed after the Apply (as an edit would mark it)
+        internal void MarkChangedForTests(int tid)
+        {
+            mark_dirty(tid);
+        }
+
+        bool fallback(HubIndexReason why)
+        {
+            HubIndexFallbacks++;
+            HubIndexFallbackReasons[(int)why]++;
+            lastHubIndexReason = why;
+            return false;
+        }
+
+        // for tests: the query of the added triangle t (corners T) against the current mesh, with the vertex moved (or -1) at
+        // movedTo: whether the index answers it, and with what (list) or why not; the hubs of the last Apply
+        internal HubIndexReason HubIndexQueryForTests(Index3i t, Triangle3d T, List<int> list, int moved = -1, Vector3d movedTo = default(Vector3d),
+            int moved2 = -1, Vector3d movedTo2 = default(Vector3d))
+        {
+            if (dirty == null || tree == null)
+                rebuild_tree();
+            int saveV = movedV, saveV2 = movedV2;
+            Vector3d savePos = movedPos, savePos2 = movedPos2;
+            movedV = moved; movedPos = movedTo; movedV2 = moved2; movedPos2 = movedTo2;
+            try {
+                lastHubIndexReason = HubIndexReason.NoStar;
+                if (hub_index_neighbours(t, ref T, list) == false && lastHubIndexReason == HubIndexReason.Answered)
+                    lastHubIndexReason = HubIndexReason.NoStar;
+                return lastHubIndexReason;
+            } finally {
+                movedV = saveV; movedPos = savePos; movedV2 = saveV2; movedPos2 = savePos2;
+            }
+        }
+
+        // x into list if it is a current triangle at h with a box overlapping q, once per query
+        void star_add(int x, int h, AxisAlignedBox3d q, List<int> list)
+        {
+            StarVisits++;
+            if (x < 0 || x >= indexStamp.Length || indexStamp[x] == indexStampGen || Mesh.IsTriangle(x) == false)
+                return;
+            Index3i u = Mesh.GetTriangle(x);
+            if (u.a != h && u.b != h && u.c != h)
+                return;
+            indexStamp[x] = indexStampGen;
+            if (closed_overlap(box_now(u), q))
+                list.Add(x);
         }
 
         // ---- O3b step 1: the hub's star in one query per evaluation (#1630, owner 2026-12-08, option (A) of #2378 section 7) ----
@@ -3884,9 +4441,43 @@ namespace g3
         // (CheckOnThisThread) the batch gives near's count, and every neighbour it leaves out is removed or taken by star_apart
         void check_batch(Index3i t, ref Triangle3d T, int count, List<int> list, HashSet<int> removedSet)
         {
+            check_listed(t, ref T, count, list, removedSet);
+        }
+
+        // for tests (CheckOnThisThread): the queries whose charge was checked against near's neighbours
+        internal long ChargeChecks;
+
+        // (CheckOnThisThread) the effort the query of the added triangle t (the i-th) was charged is exactly the number of near's
+        // neighbours of t that are not removed, not tested by the pass of the old partners and not taken by star_apart (#2478)
+        void check_charge(int i, Index3i t, ref Triangle3d T, long charged, HashSet<int> removedSet)
+        {
             var plain = new List<int>();
             near(box(t), plain);
-            if (plain.Count != count)
+            int saveHub = tHub;
+            tHub = -1;
+            long expected = 0;
+            foreach (int x in plain) {
+                if (removedSet.Contains(x))
+                    continue;
+                if (witnessTested.Count > 0 && witnessTested.Contains(witness_key(i, x)))
+                    continue;
+                if (useStarFilter && star_apart(t, ref T, x, Mesh.GetTriangle(x)))
+                    continue;
+                ++expected;
+            }
+            tHub = saveHub;
+            if (charged != expected)
+                throw new InvalidOperationException($"MeshRoundingRepair: the query of added triangle {i} was charged {charged} neighbours, near's neighbours it keeps are {expected}");
+            ChargeChecks++;
+        }
+
+        // (CheckOnThisThread) list holds near's neighbours of t except those removed or taken by star_apart, and only those; and
+        // near counts count of them (count -1: not checked)
+        void check_listed(Index3i t, ref Triangle3d T, int count, List<int> list, HashSet<int> removedSet)
+        {
+            var plain = new List<int>();
+            near(box(t), plain);
+            if (count >= 0 && plain.Count != count)
                 throw new InvalidOperationException($"MeshRoundingRepair: the hub batch counts {count} neighbours, near {plain.Count}");
             var listed = new HashSet<int>(list);
             int saveHub = tHub;
@@ -3894,6 +4485,7 @@ namespace g3
             foreach (int x in plain) {
                 if (listed.Contains(x) || removedSet.Contains(x))
                     continue;
+                StarTakenNeighbours++;
                 if (star_apart(t, ref T, x, Mesh.GetTriangle(x)) == false)
                     throw new InvalidOperationException($"MeshRoundingRepair: the hub batch left out triangle {x}, which the star filter does not take");
             }
@@ -3978,7 +4570,7 @@ namespace g3
                     Triangle3d U = triangle(u);
                     if (ExactTriangleIntersection.IsDegenerate(ref U))
                         continue;
-                    if (charge) { ExactPairTests++; ExactPairTestsOld++; }
+                    if (charge) { ExactPairTests++; ExactPairTestsOld++; log_test(x); }
                     if (intersects(t, ref T, u, ref U))
                         oldI++;
                 }
@@ -4022,6 +4614,7 @@ namespace g3
             // (for tests: a proposal within the bound that arrives after the limit; none with the stop)
             if (EvaluationLimitReached)
                 ProposalsPastTheLimit++;
+            effortLog?.Add(pairTests);
             if (++evaluations > maxEvaluations || pairTests > pairBudget) {
                 if (EvaluationLimitReached == false)
                     StoppedByPairTests = pairTests > pairBudget;
@@ -4101,7 +4694,12 @@ namespace g3
                     Triangle3d T = triangle(t);
                     if (ExactTriangleIntersection.IsDegenerate(ref T))
                         continue;
-                    tests += near_count(box(t));
+                    // (#2478 lever 2: no count of the box neighbours, which the lists make unneeded; near's structures as the count
+                    // would leave them)
+                    if (legacyEffort)
+                        tests += near_count(box(t));
+                    else
+                        sync_near();
                     List<int> list;
                     if (partners.TryGetValue(r, out list))
                         foreach (int x in list)
@@ -4111,15 +4709,18 @@ namespace g3
                 if (check) {
                     long loopTests;
                     int loopI = old_side_loop(removedSet, out loopTests, charge: false);
-                    if (loopI != oldI || loopTests != tests)
+                    if (loopI != oldI || (legacyEffort && loopTests != tests))
                         throw new InvalidOperationException($"MeshRoundingRepair: the partner lists give {oldI} intersections and {tests} pair tests, the old loop {loopI} and {loopTests}");
                 }
-                enumeratedNeighbours += tests;
+                if (legacyEffort)
+                    enumeratedNeighbours += tests;
                 PartnerOldSides++;
             } else if (cached == false) {
+                // (#2478 lever 2: the old side's box neighbours are not counted, as from the partner lists; its exact tests are)
                 long tests;
                 oldI = old_side_loop(removedSet, out tests);
-                enumeratedNeighbours += tests;
+                if (legacyEffort)
+                    enumeratedNeighbours += tests;
                 LoopOldSides++;
             }
             cacheVersion = version; cacheOldI = oldI;
@@ -4156,11 +4757,23 @@ namespace g3
                 if (degen[i])
                     continue;
                 Index3i t = added[i];
-                if (batchHub >= 0 && batch_query(t))
-                    enumeratedNeighbours += batch_neighbours(t, ref tris[i], tris, degen, removedSet, scratch);
-                else {
+                // (#2478 lever 2: the effort counts the neighbours the loop below keeps, those not removed and not taken by the
+                // star filter: every way of listing them lists those, so the count does not depend on it. A query of near also
+                // counts those the filter takes: near lists every one of them, the hub's whole star, and the count must bound
+                // that work)
+                bool nearListed = false;
+                if (batchHub >= 0 && batch_query(t)) {
+                    int count = batch_neighbours(t, ref tris[i], tris, degen, removedSet, scratch);
+                    if (legacyEffort)
+                        enumeratedNeighbours += count;
+                } else if (hub_index_neighbours(t, ref tris[i], scratch)) {
+                    if (check)
+                        check_listed(t, ref tris[i], -1, scratch, removedSet);
+                } else {
                     near(box(t), scratch);
-                    enumeratedNeighbours += scratch.Count;
+                    nearListed = true;
+                    if (legacyEffort)
+                        enumeratedNeighbours += scratch.Count;
                 }
                 bool hubQuery = has_hub_corner(t);
                 if (ReverseHubQueriesOnThisThread && hubQuery)
@@ -4172,23 +4785,32 @@ namespace g3
                     CanonicalOrderQueries++;
                     OrderedQueriesOnThisThread?.Add(t);
                 }
-                List<Index2i> testLog = hubQuery ? HubQueryTestsOnThisThread : null;
+                List<Index2i> hubTestLog = hubQuery ? HubQueryTestsOnThisThread : null;
                 tHub = -1;
                 // (ordered: the neighbours that pass the filters below are collected first and tested in ascending id; the
                 // filters decide each neighbour alone, so the tests made are the same set, and the sort is over the few that
                 // are tested, not the whole star)
                 toTest.Clear();
+                long chargedBefore = enumeratedNeighbours;
                 foreach (int x in scratch) {
                     if (removedSet.Contains(x))
                         continue;
-                    // (tested by the pass of the old partners: counted there, once)
+                    // (tested by the pass of the old partners: counted there, once, as an exact test; not as a neighbour, so that the
+                    // charge does not depend on whether the listing holds it)
                     if (witnessTested.Count > 0 && witnessTested.Contains(witness_key(i, x)))
                         continue;
+                    if (legacyEffort == false)
+                        enumeratedNeighbours++;
                     Index3i u = Mesh.GetTriangle(x);
                     // (a wedge of a hub's star that t shares only the hub with, apart from t in azimuth: not intersecting, the
                     // answer of the test below, degenerate or not; with CheckOnThisThread the test confirms it)
                     if (useStarFilter && star_apart(t, ref tris[i], x, u)) {
                         StarSkippedPairs++;
+                        if (legacyEffort == false && nearListed == false) {
+                            enumeratedNeighbours--;
+                            if (check)
+                                StarTakenNeighbours++;
+                        }
                         if (check) {
                             Triangle3d C = triangle(u);
                             if (ExactTriangleIntersection.IsDegenerate(ref C) == false && intersects(t, ref tris[i], u, ref C))
@@ -4205,19 +4827,23 @@ namespace g3
                         continue;
                     }
                     ExactPairTests++;
-                    testLog?.Add(new Index2i((int)hubQueries, x));
+                    log_test(x);
+                    hubTestLog?.Add(new Index2i((int)hubQueries, x));
                     if (intersects(t, ref tris[i], u, ref U)) {
                         if (++newI > limit) return count_exit(oldI, newI, tieExit);
                         if (usePartners) recordPairs.Add(new Index2i(i, x));
                     }
                 }
+                if (check && legacyEffort == false && nearListed == false)
+                    check_charge(i, t, ref tris[i], enumeratedNeighbours - chargedBefore, removedSet);
                 if (ordered) {
                     toTest.Sort();
                     foreach (int x in toTest) {
                         Index3i u = Mesh.GetTriangle(x);
                         Triangle3d U = triangle(u);
                         ExactPairTests++;
-                        testLog?.Add(new Index2i((int)hubQueries, x));
+                        log_test(x);
+                        hubTestLog?.Add(new Index2i((int)hubQueries, x));
                         if (intersects(t, ref tris[i], u, ref U)) {
                             if (++newI > limit) return count_exit(oldI, newI, tieExit);
                             if (usePartners) recordPairs.Add(new Index2i(i, x));
