@@ -1,7 +1,7 @@
 # Takeover briefing for the project coordinator (2026-12-10, 06:45 Berlin)
 
 Written by the previous coordinator (session_01AaGT5CgcY2eosHL77pKaet) because the first takeover missed context.
-Read this first, then HANDOVER.md. This file is the operational "how", HANDOVER.md the full history and decisions.
+Read this first, then HANDOVER.md and the week plan `docs/plans/week-2026-12-08.md` on master (section 0: week focus and budget rules; lane table; deferred items). This file is the operational "how", HANDOVER.md the full history and decisions.
 
 ## A. How to work with the owner (the gaps of the first takeover)
 
