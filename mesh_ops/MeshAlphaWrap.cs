@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using g3;
 
 namespace gs
@@ -854,10 +855,10 @@ namespace gs
             return WrapStatus.Success;
         }
 
-        // per cell (valid while the cell's stamp matches): circumcenter, and whether it touches the input
+        // per cell (valid while the cell's stamp matches): circumcenter, and packed whether-it-touches-input
+        // (touchStamp[c] stores 0 if empty, else (stamp << 1) | (touches ? 1 : 0))
         Vector3d[] centerCache = new Vector3d[0];
         int[] centerStamp = new int[0];
-        sbyte[] touchCache = new sbyte[0];
         int[] touchStamp = new int[0];
 
         void ensure_labels()
@@ -866,18 +867,22 @@ namespace gs
                 int n = Math.Max(dt.MaxCellID, 2 * label.Length);
                 Array.Resize(ref label, n);
                 Array.Resize(ref centerCache, n); Array.Resize(ref centerStamp, n);
-                Array.Resize(ref touchCache, n); Array.Resize(ref touchStamp, n);
+                Array.Resize(ref touchStamp, n);
             }
         }
 
-        Vector3d circumcenter(int c, RoundGate g = null)
+        Vector3d circumcenter(int c)
         {
             int st = dt.CellStamp(c);
-            if (g != null) {
-                // (a parallel phase: read the cache, never write it; the value is written back in a serial pass)
-                if (centerStamp[c] == st) return centerCache[c];
+            if (inParallelRound) {
+                // negative centerStamp[c] claims the slot exclusively while publishing centerCache[c]
+                int cur = Volatile.Read(ref centerStamp[c]);
+                if (cur == st) return centerCache[c];
                 Vector3d x = dt.Circumcenter(c);
-                g.Centers.Add((c, st, x));
+                if (st > 0 && cur >= 0 && Interlocked.CompareExchange(ref centerStamp[c], -st, cur) == cur) {
+                    centerCache[c] = x;
+                    Volatile.Write(ref centerStamp[c], st);
+                }
                 return x;
             }
             if (centerStamp[c] != st) {
@@ -947,13 +952,14 @@ namespace gs
                 // (traversable: only such gates are queued. Phi(f) also depends on the outside cell's circumcenter, and that
                 // cell can have been replaced since the push while c was not: compute it again; a gate that is no longer
                 // traversable is dropped, one whose radius changed goes back into the queue under its new key)
+                Vector3d from, to;
                 if (TraverseByEmptyBall) {
-                    double r = facet_empty_ball(c, i);
+                    double r = facet_empty_ball(c, i, out from, out to);
                     if (!(r > alpha_at(c, i))) { staleGates++; continue; }
                     if (r != key) { requeuedGates++; gates.Push(r, c, i, stampC); continue; }
+                } else {
+                    dual_edge(c, i, out from, out to);
                 }
-                Vector3d from, to;
-                dual_edge(c, i, out from, out to);
 
                 Vector3d steinerPoint;
                 bool insert = false;
@@ -1053,9 +1059,7 @@ namespace gs
             public bool Fallback;
             public long TicksIntersection, TicksTouch, TicksEval;
             public readonly Delaunay3.InsertPlan Plan = new Delaunay3.InsertPlan();
-            // cache values computed in a parallel phase, written back serially
-            public readonly List<(int cell, int stamp, Vector3d center)> Centers = new List<(int, int, Vector3d)>();
-            public readonly List<(int cell, int stamp, bool touches)> Touches = new List<(int, int, bool)>();
+            // uncached initial-vertex distances computed in a parallel phase, written back serially
             public readonly List<(int vertex, double distance)> Distances = new List<(int, double)>();
             // the new gates after the round
             public readonly List<(double key, int c, int i)> Pushes = new List<(double, int, int)>();
@@ -1064,22 +1068,37 @@ namespace gs
                 Key = key; C = c; I = i; Stamp = stamp; N = n;
                 Kind = GateDrop; Which = 0; NewKey = 0; P = Vector3d.Zero; Fallback = false;
                 TicksIntersection = TicksTouch = TicksEval = 0;
-                Centers.Clear(); Touches.Clear(); Distances.Clear(); Pushes.Clear();
+                Distances.Clear(); Pushes.Clear();
             }
         }
 
         readonly List<RoundGate> roundPool = new List<RoundGate>();
         readonly List<RoundGate> roundGates = new List<RoundGate>(), roundKept = new List<RoundGate>(), roundDeferred = new List<RoundGate>();
-        // per cell: written by a kept gate of this round (roundMark), the outside cell of a kept carving (roundOutside), the
-        // inside cell of a gate of this round (roundInner)
-        int[] roundMark = new int[0], roundOutside = new int[0], roundInner = new int[0];
-        int roundMarkValue = 0;
+        // per cell: written by a kept gate of this round (roundMarkBits), the outside cell of a kept carving (roundOutsideBits),
+        // the inside cell of a gate of this round (roundInnerBits), cleared by dirty word list per round
+        ulong[] roundMarkBits = new ulong[0], roundOutsideBits = new ulong[0], roundInnerBits = new ulong[0];
+        readonly List<int> dirtyMarkWords = new List<int>(), dirtyOutsideWords = new List<int>(), dirtyInnerWords = new List<int>();
+        bool inParallelRound;
         WorkerTeam team;
         Action<int> evaluateBody, applyBody, pushBody;
         double roundMinSeparation;
 
-        bool round_marked(int c) { return c >= 0 && roundMark[c] == roundMarkValue; }
-        void round_mark(int c) { if (c >= 0) roundMark[c] = roundMarkValue; }
+        static bool bit_is_set(ulong[] bits, int c) { return (bits[c >> 6] & (1UL << (c & 63))) != 0; }
+        static void bit_set(ulong[] bits, List<int> dirty, int c)
+        {
+            int w = c >> 6;
+            ulong prev = bits[w];
+            ulong mask = 1UL << (c & 63);
+            if ((prev & mask) == 0) {
+                if (prev == 0) dirty.Add(w);
+                bits[w] = prev | mask;
+            }
+        }
+        static void clear_bits(ulong[] bits, List<int> dirty)
+        {
+            for (int i = 0; i < dirty.Count; ++i) bits[dirty[i]] = 0;
+            dirty.Clear();
+        }
 
         // body(k) for k in [0, count): on the team unless one thread or a small round (the result is the same)
         void round_for(int count, Action<int> body)
@@ -1088,7 +1107,12 @@ namespace gs
                 for (int k = 0; k < count; ++k) body(k);
                 return;
             }
-            team.For(count, body);
+            inParallelRound = true;
+            try {
+                team.For(count, body);
+            } finally {
+                inParallelRound = false;
+            }
         }
 
         WrapStatus carve_rounds()
@@ -1110,17 +1134,16 @@ namespace gs
             WrapStatus status = WrapStatus.Success;
             roundMinSeparation = 1e-9 * alpha;
             long rounds = 0, largeRounds = 0, kept = 0, deferred = 0, sharedOutside = 0, limitMidRound = 0;
+            try {
             while (gates.Count > 0 && status == WrapStatus.Success) {
                 if (cancelled())
                     return WrapStatus.Cancelled;
-                if (roundMark.Length < dt.MaxCellID) {
-                    int len = Math.Max(dt.MaxCellID, 2 * roundMark.Length);
-                    Array.Resize(ref roundMark, len); Array.Resize(ref roundOutside, len); Array.Resize(ref roundInner, len);
-                }
-                if (++roundMarkValue == int.MaxValue) {
-                    Array.Clear(roundMark, 0, roundMark.Length); Array.Clear(roundOutside, 0, roundOutside.Length);
-                    Array.Clear(roundInner, 0, roundInner.Length);
-                    roundMarkValue = 1;
+                int words = (dt.MaxCellID + 63) >> 6;
+                if (roundMarkBits.Length < words) {
+                    int len = Math.Max(words, 2 * roundMarkBits.Length);
+                    Array.Resize(ref roundMarkBits, len);
+                    Array.Resize(ref roundOutsideBits, len);
+                    Array.Resize(ref roundInnerBits, len);
                 }
                 roundKept.Clear(); roundDeferred.Clear();
                 // 1. pop (the stale test of the serial loop, against the state at the start of the round). A gate whose inside
@@ -1128,6 +1151,7 @@ namespace gs
                 // replaced in almost every case, and the deferred gate is then dropped as stale when it is popped again
                 roundGates.Clear();
                 int window = Math.Max(1, Math.Min(RoundWindow, gates.Count / Math.Max(1, RoundQueueDivisor)));
+                ulong[] innerBits = roundInnerBits;
                 for (int k = 0; k < window && gates.Count > 0; ++k) {
                     gates.Pop(out double key, out int c, out int i, out int stampC);
                     ++popped;
@@ -1139,13 +1163,15 @@ namespace gs
                     if (roundPool.Count <= roundGates.Count + roundDeferred.Count) roundPool.Add(new RoundGate());
                     RoundGate g = roundPool[roundGates.Count + roundDeferred.Count];
                     g.Reset(key, c, i, stampC, n);
-                    if (roundInner[c] == roundMarkValue) {
+                    if (bit_is_set(innerBits, c)) {
                         roundDeferred.Add(g);
                         continue;
                     }
-                    roundInner[c] = roundMarkValue;
+                    bit_set(innerBits, dirtyInnerWords, c);
                     roundGates.Add(g);
                 }
+                if (dirtyInnerWords.Count > 0)
+                    clear_bits(innerBits, dirtyInnerWords);
                 if (roundGates.Count == 0) {
                     // (only stale gates and none deferred: the first gate of a cell is never deferred at the pop)
                     continue;
@@ -1160,15 +1186,29 @@ namespace gs
                 int keptInsertions = 0;
                 bool rejectedInRound = false;
                 long cpuEval = 0, cpuIntersection = 0, cpuTouch = 0;
+                ulong[] markBits = roundMarkBits;
+                ulong[] outBits = roundOutsideBits;
+                bool anyMarked = false;
                 for (int k = 0; k < roundGates.Count; ++k) {
                     RoundGate g = roundGates[k];
                     cpuEval += g.TicksEval; cpuIntersection += g.TicksIntersection; cpuTouch += g.TicksTouch;
-                    bool clash = round_marked(g.C) || round_marked(g.N);
-                    if (!clash && g.Kind == GateInsert)
-                        foreach (int q in g.Plan.Reads)
-                            if (round_marked(q)) { clash = true; break; }
+                    bool clash = anyMarked && (bit_is_set(markBits, g.C) || (g.N >= 0 && bit_is_set(markBits, g.N)));
+                    if (!clash && anyMarked && g.Kind == GateInsert) {
+                        List<int> reads = g.Plan.Reads;
+                        for (int r = 0, rn = reads.Count; r < rn; ++r) {
+                            int q = reads[r];
+                            Debug.Assert(q >= 0);
+                            if ((markBits[q >> 6] & (1UL << (q & 63))) != 0) { clash = true; break; }
+                        }
+                    }
                     if (clash) { roundDeferred.Add(g); continue; }
-                    write_back_caches(g);
+                    if (g.Distances.Count > 0) {
+                        for (int di = 0; di < g.Distances.Count; ++di) {
+                            var vd = g.Distances[di];
+                            vertexDistance[vd.vertex] = vd.distance;
+                        }
+                        g.Distances.Clear();
+                    }
                     if (g.Fallback) projectionFallbacks++;
                     if (g.Kind == GateDrop) { staleGates++; continue; }
                     if (g.Kind == GateRequeue) { requeuedGates++; roundKept.Add(g); continue; }
@@ -1190,19 +1230,32 @@ namespace gs
                             continue;
                         }
                         keptInsertions++;
-                        round_mark(g.C); round_mark(g.N);
-                        foreach (int q in g.Plan.Reads) round_mark(q);
+                        bit_set(markBits, dirtyMarkWords, g.C);
+                        if (g.N >= 0) bit_set(markBits, dirtyMarkWords, g.N);
+                        List<int> reads = g.Plan.Reads;
+                        for (int r = 0, rn = reads.Count; r < rn; ++r)
+                            bit_set(markBits, dirtyMarkWords, reads[r]);
+                        anyMarked = true;
                         roundKept.Add(g);
                         continue;
                     }
                     // carve: writes label[c] only (n is read: it can be the outside cell of other gates of the round)
-                    round_mark(g.C);
+                    bit_set(markBits, dirtyMarkWords, g.C);
+                    anyMarked = true;
                     if (g.N >= 0) {
-                        if (roundOutside[g.N] == roundMarkValue) sharedOutside++;
-                        roundOutside[g.N] = roundMarkValue;
+                        int nw = g.N >> 6;
+                        ulong nprev = outBits[nw];
+                        ulong nmask = 1UL << (g.N & 63);
+                        if ((nprev & nmask) != 0) sharedOutside++;
+                        else {
+                            if (nprev == 0) dirtyOutsideWords.Add(nw);
+                            outBits[nw] = nprev | nmask;
+                        }
                     }
                     roundKept.Add(g);
                 }
+                if (dirtyMarkWords.Count > 0) clear_bits(markBits, dirtyMarkWords);
+                if (dirtyOutsideWords.Count > 0) clear_bits(outBits, dirtyOutsideWords);
                 // (the evaluation's wall time, split by its CPU time, so that the parts add up to the phase as in the serial loop)
                 if (cpuEval > 0) {
                     ticksIntersection += MathUtil.ToLongSaturating((double)te * cpuIntersection / cpuEval);
@@ -1221,7 +1274,7 @@ namespace gs
                         round_for(roundKept.Count, applyBody);
                     }
                 }
-                if (anyWrite) {
+                if (anyWrite && (changedSinceTrial != null || touched != null)) {
                     foreach (RoundGate g in roundKept) {
                         if (g.Kind == GateInsert) {
                             changedSinceTrial?.AddRange(g.Plan.NewIds);
@@ -1236,7 +1289,6 @@ namespace gs
                 // 5. the new gates (computed in parallel from the state after the round, pushed in heap order), then the deferred
                 round_for(roundKept.Count, pushBody);
                 foreach (RoundGate g in roundKept) {
-                    write_back_caches(g);
                     if (g.Kind == GateRequeue) {
                         gates.Push(g.NewKey, g.C, g.I, g.Stamp);
                         continue;
@@ -1248,6 +1300,11 @@ namespace gs
                     gates.Push(g.Key, g.C, g.I, g.Stamp);
                 kept += roundKept.Count;
                 deferred += roundDeferred.Count;
+            }
+            } finally {
+                clear_bits(roundMarkBits, dirtyMarkWords);
+                clear_bits(roundOutsideBits, dirtyOutsideWords);
+                clear_bits(roundInnerBits, dirtyInnerWords);
             }
             // (diagnostics: rounds, kept and deferred gates, kept carvings sharing their outside cell with an earlier one of
             // their round, point limits reached in the middle of a round after a rejected insertion of that round)
@@ -1353,12 +1410,14 @@ namespace gs
         void evaluate(RoundGate g, uint walkSeed)
         {
             int c = g.C, i = g.I;
+            Vector3d from, to;
             if (TraverseByEmptyBall) {
-                double r = facet_empty_ball(c, i, g);
+                double r = facet_empty_ball(c, i, out from, out to);
                 if (!(r > alpha_at(c, i))) { g.Kind = GateDrop; return; }
                 if (r != g.Key) { g.Kind = GateRequeue; g.NewKey = r; return; }
+            } else {
+                dual_edge(c, i, out from, out to);
             }
-            dual_edge(c, i, out Vector3d from, out Vector3d to, g);
             long t0 = Stopwatch.GetTimestamp();
             bool crossing = rule_intersection(from, to, out Vector3d p);
             long t1 = Stopwatch.GetTimestamp();
@@ -1408,20 +1467,9 @@ namespace gs
 
         void add_push(RoundGate g, int c, int i)
         {
-            double r = TraverseByEmptyBall ? facet_empty_ball(c, i, g) : facet_radius(c, i);
+            double r = TraverseByEmptyBall ? facet_empty_ball(c, i) : facet_radius(c, i);
             if (r > alpha_at(c, i))
                 g.Pushes.Add((r, c, i));
-        }
-
-        // the cache values a parallel phase computed (the values a serial fill writes), each with the stamp of the cell it was
-        // computed for (an entry whose cell has changed since is not used, as any other)
-        void write_back_caches(RoundGate g)
-        {
-            foreach (var (c, st, x) in g.Centers) { centerCache[c] = x; centerStamp[c] = st; }
-            foreach (var (c, st, x) in g.Touches) { touchCache[c] = (sbyte)(x ? 1 : 0); touchStamp[c] = st; }
-            foreach (var (v, d) in g.Distances)
-                vertexDistance[v] = d;
-            g.Centers.Clear(); g.Touches.Clear(); g.Distances.Clear();
         }
 
         // inserts a Steiner point on the offset surface (from cell hint); its new cells are inside, and their facets
@@ -1456,20 +1504,6 @@ namespace gs
             double r = TraverseByEmptyBall ? facet_empty_ball(c, i) : facet_radius(c, i);
             if (r > alpha_at(c, i))
                 gates.Push(r, c, i, dt.CellStamp(c));
-        }
-
-        /// <summary>
-        /// The paper's Phi(f) (Definition 2, Fig. 23): the radius of the smallest empty ball through the vertices of facet i
-        /// of cell c. The balls through the vertices have their centers on the facet's normal line through its
-        /// circumcenter; the empty ones are those with the center on the dual Voronoi edge. So Phi(f) is the facet's
-        /// circumradius if the edge passes through the facet's plane, otherwise the radius at the edge's end nearer to
-        /// it. An alpha ball can pass through the facet if Phi(f) is larger than alpha. At least the circumradius.
-        /// </summary>
-        double facet_empty_ball(int c, int i, RoundGate g = null)
-        {
-            Index3i f = dt.FacetVertices(c, i);
-            dual_edge(c, i, out Vector3d from, out Vector3d to, g);
-            return EmptyBallRadius(dt.GetVertex(f.a), dt.GetVertex(f.b), dt.GetVertex(f.c), from, to);
         }
 
         const double MinNormal = 2.2250738585072014e-308; // 2^-1022
@@ -1622,6 +1656,38 @@ namespace gs
         }
 
         /// <summary>
+        /// The paper's Phi(f) (Definition 2, Fig. 23): the radius of the smallest empty ball through the vertices of facet i
+        /// of cell c. The balls through the vertices have their centers on the facet's normal line through its
+        /// circumcenter; the empty ones are those with the center on the dual Voronoi edge. So Phi(f) is the facet's
+        /// circumradius if the edge passes through the facet's plane, otherwise the radius at the edge's end nearer to
+        /// it. An alpha ball can pass through the facet if Phi(f) is larger than alpha. At least the circumradius.
+        /// </summary>
+        double facet_empty_ball(int c, int i)
+        {
+            return facet_empty_ball(c, i, out _, out _);
+        }
+
+        double facet_empty_ball(int c, int i, out Vector3d from, out Vector3d to)
+        {
+            Index3i f = dt.FacetVertices(c, i);
+            Vector3d a = dt.GetVertex(f.a), b = dt.GetVertex(f.b), d = dt.GetVertex(f.c);
+            bool ok = FacetCircumcenter(a, b, d, out Vector3d x, out Vector3d nrm);
+            Vector3d fc = a + x;
+            dual_edge_endpoints(c, i, fc, nrm, out from, out to);
+            if (!ok)
+                return double.NaN;
+            double R = SafeLength(x);
+            if (double.IsInfinity(R) || double.IsNaN(R))
+                return R;
+            double t0 = SafePlaneSignedOffset(from, a, x, fc, nrm);
+            double t1 = SafePlaneSignedOffset(to, a, x, fc, nrm);
+            if (!(Math.Min(t0, t1) > 0) && !(Math.Max(t0, t1) < 0))
+                return R;
+            double t = Math.Min(Math.Abs(t0), Math.Abs(t1));
+            return SafeHypot(R, t);
+        }
+
+        /// <summary>
         /// Circumradius of facet i of cell c
         /// </summary>
         double facet_radius(int c, int i)
@@ -1637,18 +1703,22 @@ namespace gs
         /// The Voronoi edge dual to facet i of the inside cell c, from the circumcenter of the outside cell to
         /// that of c (centers of the empty balls through the facet; a ray for a facet on the box)
         /// </summary>
-        void dual_edge(int c, int i, out Vector3d from, out Vector3d to, RoundGate g = null)
+        void dual_edge(int c, int i, out Vector3d from, out Vector3d to)
         {
             Index3i f = dt.FacetVertices(c, i);
             Vector3d a = dt.GetVertex(f.a), b = dt.GetVertex(f.b), d = dt.GetVertex(f.c);
             FacetCircumcenter(a, b, d, out Vector3d x, out Vector3d nrm); // nrm outwards of c
-            Vector3d fc = a + x;
-            to = clamp_center(circumcenter(c, g), fc, nrm, -1);
+            dual_edge_endpoints(c, i, a + x, nrm, out from, out to);
+        }
+
+        void dual_edge_endpoints(int c, int i, Vector3d fc, Vector3d nrm, out Vector3d from, out Vector3d to)
+        {
+            to = clamp_center(circumcenter(c), fc, nrm, -1);
             int n = dt.Neighbour(c, i);
             if (n < 0)
                 from = fc + (Math.Max((to - fc).Dot(nrm), 0) + 4 * dt.Box.DiagonalLength) * nrm;
             else
-                from = clamp_center(circumcenter(n, g), fc, nrm, 1);
+                from = clamp_center(circumcenter(n), fc, nrm, 1);
         }
 
         // circumcenters of flat cells can be far away or not finite: keep them on the facet's normal line,
@@ -1706,31 +1776,31 @@ namespace gs
         bool cell_touches_input(int c, RoundGate g = null)
         {
             int st = dt.CellStamp(c);
-            if (g != null) {
-                if (touchStamp[c] == st) return touchCache[c] == 1;
-                bool x = touches_input(c, g);
-                g.Touches.Add((c, st, x));
-                return x;
+            int entry = inParallelRound ? Volatile.Read(ref touchStamp[c]) : touchStamp[c];
+            if ((entry >> 1) == st) return (entry & 1) != 0;
+            bool x = touches_input(c, g);
+            if (st > 0 && st <= (int.MaxValue >> 1)) {
+                int packed = (st << 1) | (x ? 1 : 0);
+                if (inParallelRound) Volatile.Write(ref touchStamp[c], packed);
+                else touchStamp[c] = packed;
             }
-            if (touchStamp[c] != st) {
-                touchCache[c] = (sbyte)(touches_input(c) ? 1 : 0);
-                touchStamp[c] = st;
-            }
-            return touchCache[c] == 1;
+            return x;
         }
 
         bool touches_input(int c, RoundGate g = null)
         {
             Index4i t = dt.GetCell(c);
-            for (int j = 0; j < 4; ++j)
-                if (vertex_distance(t[j], g) < contact) return true;
+            double da = vertex_distance(t.a, g); if (da < contact) return true;
+            double db = vertex_distance(t.b, g); if (db < contact) return true;
+            double dd = vertex_distance(t.c, g); if (dd < contact) return true;
+            double de = vertex_distance(t.d, g); if (de < contact) return true;
             Vector3d a = dt.GetVertex(t.a), b = dt.GetVertex(t.b), d = dt.GetVertex(t.c), e = dt.GetVertex(t.d);
             // the cell is within (longest edge at v) of each vertex v: far enough from the input if a vertex is
             // farther from it than that (distance is 1-Lipschitz). (A closest point query at the centroid rejects
             // almost nothing either: near the result the cells are larger than their distance to the input.)
-            double ab = a.Distance(b), ad = a.Distance(d), ae = a.Distance(e), bd = b.Distance(d), be = b.Distance(e), de = d.Distance(e);
-            if (vertex_distance(t.a, g) - Math.Max(ab, Math.Max(ad, ae)) > contact || vertex_distance(t.b, g) - Math.Max(ab, Math.Max(bd, be)) > contact
-                || vertex_distance(t.c, g) - Math.Max(ad, Math.Max(bd, de)) > contact || vertex_distance(t.d, g) - Math.Max(ae, Math.Max(be, de)) > contact)
+            double ab = a.Distance(b), ad = a.Distance(d), ae = a.Distance(e), bd = b.Distance(d), be = b.Distance(e), deLen = d.Distance(e);
+            if (da - Math.Max(ab, Math.Max(ad, ae)) > contact || db - Math.Max(ab, Math.Max(bd, be)) > contact
+                || dd - Math.Max(ad, Math.Max(bd, deLen)) > contact || de - Math.Max(ae, Math.Max(be, deLen)) > contact)
                 return false;
             return oracle.TetrahedronTouches(a, b, d, e, contact);
         }
@@ -1748,7 +1818,7 @@ namespace gs
         // a rounded circumcenter the separation holds up to that rounding.
         bool rule_projection(int c, int i, Vector3d to, out Vector3d p, RoundGate g = null)
         {
-            Vector3d cc = circumcenter(c, g);
+            Vector3d cc = circumcenter(c);
             if (ForceProjectionFallback == false && MathUtil.IsFinite(cc.x) && MathUtil.IsFinite(cc.y) && MathUtil.IsFinite(cc.z)
                 && project_to_offset(c, i, cc, out p) && dt.InCircumsphere(c, p) > 0)
                 return true;
@@ -3284,53 +3354,65 @@ namespace gs
         }
 
         /// <summary> max-heap of gates (facet i of inside cell c, with the cell's stamp), by facet radius </summary>
-        class GateQueue
+        internal sealed class GateQueue
         {
-            double[] key = new double[256];
-            int[] cell = new int[256], facet = new int[256], stamp = new int[256];
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+            internal struct GateEntry
+            {
+                public double Key;
+                public uint CellFacet;
+                public int Stamp;
+                public GateEntry(double key, uint cellFacet, int stamp) { Key = key; CellFacet = cellFacet; Stamp = stamp; }
+            }
+
+            GateEntry[] heap = new GateEntry[256];
             int count = 0;
             public int Count { get { return count; } }
             public void Clear() { count = 0; }
 
             public void Push(double k, int c, int f, int s)
             {
-                if (count == key.Length) {
-                    int n = 2 * count;
-                    Array.Resize(ref key, n); Array.Resize(ref cell, n); Array.Resize(ref facet, n); Array.Resize(ref stamp, n);
+                if ((uint)c >= (1u << 30)) throw new ArgumentOutOfRangeException(nameof(c));
+                if ((uint)f >= 4u) throw new ArgumentOutOfRangeException(nameof(f));
+                GateEntry[] h = heap;
+                if (count == h.Length) {
+                    Array.Resize(ref heap, 2 * count);
+                    h = heap;
                 }
                 int i = count++;
                 while (i > 0) {
-                    int p = (i - 1) / 2;
-                    if (key[p] >= k) break;
-                    move(p, i);
+                    int p = (i - 1) >> 1;
+                    if (h[p].Key >= k) break;
+                    h[i] = h[p];
                     i = p;
                 }
-                key[i] = k; cell[i] = c; facet[i] = f; stamp[i] = s;
+                h[i] = new GateEntry(k, ((uint)c << 2) | (uint)f, s);
             }
 
             public void Pop(out double k0, out int c, out int f, out int s)
             {
-                k0 = key[0]; c = cell[0]; f = facet[0]; s = stamp[0];
-                count--;
-                if (count == 0) return;
-                double k = key[count];
-                int lc = cell[count], lf = facet[count], ls = stamp[count];
+                GateEntry[] h = heap;
+                GateEntry top = h[0];
+                k0 = top.Key;
+                uint cf = top.CellFacet;
+                c = (int)(cf >> 2);
+                f = (int)(cf & 3u);
+                s = top.Stamp;
+                int n = --count;
+                if (n == 0) return;
+                GateEntry last = h[n];
+                double k = last.Key;
                 int i = 0;
                 while (true) {
-                    int l = 2 * i + 1;
-                    if (l >= count) break;
+                    int l = (i << 1) + 1;
+                    if (l >= n) break;
                     int r = l + 1;
-                    int m = (r < count && key[r] > key[l]) ? r : l;
-                    if (key[m] <= k) break;
-                    move(m, i);
+                    int m = (r < n && h[r].Key > h[l].Key) ? r : l;
+                    if (h[m].Key <= k) break;
+                    h[i] = h[m];
                     i = m;
                 }
-                key[i] = k; cell[i] = lc; facet[i] = lf; stamp[i] = ls;
-            }
-
-            void move(int from, int to)
-            {
-                key[to] = key[from]; cell[to] = cell[from]; facet[to] = facet[from]; stamp[to] = stamp[from];
+                h[i] = last;
             }
         }
     }
