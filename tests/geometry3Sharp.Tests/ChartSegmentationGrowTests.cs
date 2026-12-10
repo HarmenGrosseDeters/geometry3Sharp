@@ -71,6 +71,25 @@ namespace geometry3Sharp.Tests
             return h;
         }
 
+        // torus on a grid, built with PortableMath so that the inputs (and the pinned hashes) are the same bits on every runtime
+        static DMesh3 PortableTorus(double R, double r, int nu, int nv)
+        {
+            var mesh = new DMesh3();
+            for (int i = 0; i < nu; ++i)
+                for (int j = 0; j < nv; ++j) {
+                    double u = 2 * Math.PI * ((double)i / nu), v = 2 * Math.PI * ((double)j / nv);
+                    mesh.AppendVertex(new Vector3d((R + r * PortableMath.Cos(v)) * PortableMath.Cos(u), (R + r * PortableMath.Cos(v)) * PortableMath.Sin(u), r * PortableMath.Sin(v)));
+                }
+            for (int i = 0; i < nu; ++i)
+                for (int j = 0; j < nv; ++j) {
+                    int i1 = (i + 1) % nu, j1 = (j + 1) % nv;
+                    int a = i * nv + j, b = i1 * nv + j, c = i1 * nv + j1, d = i * nv + j1;
+                    mesh.AppendTriangle(a, b, c);
+                    mesh.AppendTriangle(a, c, d);
+                }
+            return mesh;
+        }
+
         static ulong SegmentHash(DMesh3 mesh, double angle, int maxCharts)
         {
             var tris = new List<int>(mesh.TriangleIndices());
@@ -83,9 +102,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Segment_Labels_UnchangedFromSortedSetImplementation()
         {
-            Assert.Equal(4034224067151293091UL, SegmentHash(UVAtlasTests.Torus(2, 0.7, 28, 12), 50, 128));
+            Assert.Equal(4034224067151293091UL, SegmentHash(PortableTorus(2, 0.7, 28, 12), 50, 128));
             Assert.Equal(11390356011738669426UL, SegmentHash(UVAtlasTests.Sphere(14), 40, 64));
-            Assert.Equal(14137722753230901237UL, SegmentHash(UVAtlasTests.Torus(2, 0.7, 60, 24), 30, 40));
+            Assert.Equal(14137722753230901237UL, SegmentHash(PortableTorus(2, 0.7, 60, 24), 30, 40));
         }
     }
 }
