@@ -29,9 +29,9 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG_ENV = {"A": {}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_WRAP_BUDGET": "300000"},
+CONFIG_ENV = {"A": {"BENCH_QUAD_EDGE": "0.08"}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_QUAD_EDGE": "0.04"},
               # the budget with a limit on the coarsening (MeshAlphaWrap.MaxAlphaCoarsening, #846 follow-up, owner 2026-11-17)
-              "D": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.5"},
+              "D": {"BENCH_QUAD_EDGE": "0.02"},
               "E": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.2"},
               # the quality-aware manifold step (MeshAlphaWrap.PullPinchPoints, docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
               "F": {"BENCH_WRAP_PULL": "1"},

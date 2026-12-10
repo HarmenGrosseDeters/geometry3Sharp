@@ -130,11 +130,40 @@ class Program
             r["load_ms"] = sw.ElapsedMilliseconds;
             var swStats = Stopwatch.StartNew();
             bool volumeProbeOnly = Environment.GetEnvironmentVariable("BENCH_VOLUME_PROBE_ONLY") == "1";
-            if (volumeProbeOnly)
+            if (volumeProbeOnly || Environment.GetEnvironmentVariable("BENCH_QUAD_EDGE") != null)
                 r["before_tris"] = mesh.TriangleCount;
             else
                 Stats(mesh, r, "before");
             r["stats_before_ms"] = swStats.ElapsedMilliseconds;
+            if (Environment.GetEnvironmentVariable("BENCH_REPAIR") == "robust" && Environment.GetEnvironmentVariable("BENCH_QUAD_EDGE") != null) {
+                // measurement branch only (QuadRemesher on Thingi10K): QuadRemesher with its default options at a target edge of BENCH_QUAD_EDGE times the bounding box diagonal
+                stage = "quad";
+                double rel = double.Parse(Environment.GetEnvironmentVariable("BENCH_QUAD_EDGE"), System.Globalization.CultureInfo.InvariantCulture);
+                r["repair_mode"] = "quad"; r["quad_edge_rel"] = rel;
+                r["in_tris"] = mesh.TriangleCount; r["in_verts"] = mesh.VertexCount;
+                r["in_euler"] = mesh.VertexCount - mesh.TriangleCount / 2;
+                r["in_closed"] = mesh.IsClosed();
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = rel * mesh.GetBounds().DiagonalLength };
+                var qsw = Stopwatch.StartNew();
+                try { qr.Compute(); } catch (Exception ex) { r["exception"] = ex.GetType().Name; }
+                r["t_total_ms"] = qsw.ElapsedMilliseconds;
+                r["q_status"] = qr.Status.ToString(); r["q_field_status"] = qr.FieldStatus.ToString();
+                r["q_error"] = qr.Error == null ? "" : (qr.Error.Length > 160 ? qr.Error.Substring(0, 160) : qr.Error);
+                r["q_dropped"] = qr.DroppedFaces; r["q_collapsed"] = qr.CollapsedEdges; r["q_val2"] = qr.RemovedValence2;
+                r["t_field_ms"] = (long)(qr.FieldSeconds * 1000); r["t_pos_ms"] = (long)(qr.PositionSeconds * 1000); r["t_ext_ms"] = (long)(qr.ExtractSeconds * 1000);
+                if (qr.Result != null && qr.Result.FaceCount > 0) {
+                    var pm = PolyMeshMetrics.Compute(qr.Result);
+                    r["faces"] = pm.Faces; r["quads"] = pm.Quads; r["tri"] = pm.Triangles; r["pent"] = pm.Pentagons; r["hex"] = pm.Hexagons; r["larger"] = pm.LargerFaces;
+                    r["verts"] = pm.Vertices; r["irregular"] = pm.IrregularVertices; r["euler"] = pm.EulerCharacteristic; r["boundary_v"] = pm.BoundaryVertices;
+                    r["manifold"] = pm.IsManifold;
+                    double[] cd = (double[])pm.CornerDeviations.Clone(), asp = (double[])pm.Aspects.Clone();
+                    Array.Sort(cd); Array.Sort(asp);
+                    r["corner_p50"] = PolyMeshMetrics.Percentile(cd, 0.5); r["corner_p95"] = PolyMeshMetrics.Percentile(cd, 0.95); r["aspect_p95"] = PolyMeshMetrics.Percentile(asp, 0.95);
+                }
+                r["status"] = "ok";
+                Emit(r);
+                return 0;
+            }
             if (Environment.GetEnvironmentVariable("BENCH_REPAIR") == "analysis") {
                 // analysis building blocks on the input instead of a repair (AnalysisBench.cs)
                 stage = "analysis";
