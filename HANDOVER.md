@@ -449,3 +449,8 @@ Correction (2026-12-10 21:35 Berlin): the commit 1f94297 above carries a wrong `
 - Owner OK ("ja, natürlich"): the determinism-ledger (gate file) edit of #2551 (ExactTriangulation2 BRIO insertion order, #2451; output change on faces over 64 points already approved). Merge only after the Opus exact review is OK and full-ci is green on the final head.
 - Owner: Open Boolean Benchmark runner use is fine; contributing upstream deferred until the benchmark has shown its use (recorded in docs/sources, #2542 merged). Workflow tweak in strata-families.yml (#2544) approved. Step 3 (n-ary strata) may start now. AOT chosen for the tunnel digger (#2545 merged).
 - Merged since 22:00: #2525 (B1; in-process A/B: 55928 0.65-0.69x, hashes equal), #2530, #2533, #2534, #2536, #2539, #2540, #2542, #2545. Pending: #2527, #2537 (wait for the corpus comment ~03:30), #2544, #2551.
+
+## 2026-12-11 01:00 Berlin - night merges (autonomous, owner mandate)
+- Merged on review OK + green full-ci + clean merge-tree: #2544 (stratified families, 032eba4d), #2527 (e9463452), #2551 (BRIO order #2451, ab842648; I applied the reviewer's two commits to the branch at the coordinator's request), #2549 (UV atlas heap, 4465f6b1), #2553 (chunked dig engine, 290813ff; owner OK for the test csproj and pages.yml gate step), #2541 (week plan 12-15 draft), #2542, #2545, #2536, #2540, #2539.
+- Open: #2537 (waits for corpus comment ~03:30), #2554 (Opus exact review pending), #2550/#2546/#2538/#2555/#2532/#2556/#2552/#2524 (reviews pending or CHANGES), #2521 (output change = owner decision), #2548 (draft).
+- Lesson: a Windows-only red from libm or absolute tolerances on huge sums is common for new pinned-hash tests (#2549, #2551): build inputs with PortableMath, compare relative.
