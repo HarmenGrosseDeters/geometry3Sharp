@@ -1,0 +1,127 @@
+@using G3Demos.Demos
+@using g3
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="game" id="mine-game">
+    <aside class="params">
+        <h2>Lignite mine</h2>
+        <p class="muted">An overburden layer (brown strata) over a coal seam (black). A bucket-wheel cut is one exact solid: an annular sector of the picked bench height, optionally sheared into an <b>overhang</b>, subtracted from every layer it reaches. Removed volumes are exact (the change of the chunk meshes, checked against the cutter's Intersection). Overburden goes to the haul; <b>Dump</b> places a spoil heap and uses haul by its bank volume (swell 1.25). 1 unit = 10 m. Camera as in the tunnel tab.</p>
+        <label>Click does
+            <select id="mine-mode" @bind="mode">
+                <option value="cut">cut (bucket wheel)</option>
+                <option value="dump">dump (spreader heap)</option>
+            </select></label>
+        <label>Outer radius: @cp.Outer.ToString("F1")
+            <input id="mine-outer" type="range" min="3" max="8" step="0.5" @bind="cp.Outer" @bind:event="onchange" /></label>
+        <label>Sweep (half angle, 1/64 turns): @cp.HalfWidth
+            <input type="range" min="2" max="10" step="1" @bind="cp.HalfWidth" @bind:event="onchange" /></label>
+        <label>Bench height: @cp.Height.ToString("F1")
+            <input type="range" min="1" max="4" step="0.5" @bind="cp.Height" @bind:event="onchange" /></label>
+        <label>Overhang (shear): @cp.Shear.ToString("F2")
+            <input id="mine-shear" type="range" min="0" max="1" step="0.25" @bind="cp.Shear" @bind:event="onchange" /></label>
+        <label class="check"><input type="checkbox" id="mine-verify" @bind="verify" /> verify each cut (Intersection volume)</label>
+        <button id="mine-reset" @onclick="Reset">New mine</button>
+    </aside>
+    <main>
+        <canvas id="dig-view" @ref="canvas"></canvas>
+        <div id="dig-headline" class="headline @(world.Failed == 0 && lastSound ? "good" : "bad")" data-digs="@(world.Cuts + world.Dumps)" data-failed="@world.Failed" data-cuts="@world.Cuts" data-dumps="@world.Dumps" data-state="@(ready ? "done" : "busy")">
+            @(ready ? message : "Starting ...")
+        </div>
+    </main>
+    <aside class="status" id="dig-status">
+        <section>
+            <h3>Mass balance (1 unit = 10 m)</h3>
+            <table>
+                <tr><td>cuts / dumps / failed</td><td>@world.Cuts / @world.Dumps / @world.Failed</td></tr>
+                <tr><td>overburden removed</td><td>@M3(world.OverburdenRemoved) m3, @T(world.OverburdenRemoved, 0) t</td></tr>
+                <tr><td>coal mined</td><td>@M3(world.CoalRemoved) m3, @T(world.CoalRemoved, 1) t</td></tr>
+                <tr><td>stripping ratio</td><td>@(world.CoalRemoved > 0 ? (world.OverburdenRemoved / world.CoalRemoved).ToString("F2") + " : 1" : "-")</td></tr>
+                <tr><td>haul (not yet dumped)</td><td>@M3(world.Pending) m3 bank</td></tr>
+                <tr><td>spoil (loose)</td><td>@M3(SpoilVolume) m3</td></tr>
+                <tr class="@(Math.Abs(world.OverburdenResidual()) < 1e-9 ? "good" : "bad")"><td>overburden balance residual</td><td>@world.OverburdenResidual().ToString("E1") units3</td></tr>
+                <tr class="@(lastVerify < 0 ? "" : lastVerify < 1e-9 ? "good" : "bad")"><td>last cut: volume check residual</td><td>@(lastVerify < 0 ? "not verified" : lastVerify.ToString("E1") + " units3")</td></tr>
+                <tr><td>last cut</td><td>@lastMs ms (+ @lastVerifyMs ms check), @lastTouched chunks</td></tr>
+                <tr class="@(lastSound ? "good" : "bad")"><td>touched chunks closed, manifold</td><td>@lastSound</td></tr>
+                <tr><td>hash chain</td><td>@world.Chain.ToString("x16")</td></tr>
+            </table>
+        </section>
+    </aside>
+</div>
+
+@code {
+    MineWorld world = new MineWorld();
+    CutParams cp = new CutParams();
+    string mode = "cut", message = "";
+    bool verify = true, ready, lastSound = true;
+    double lastVerify = -1;
+    long lastMs, lastVerifyMs;
+    int lastTouched;
+    ElementReference canvas;
+    IJSObjectReference mod;
+    DotNetObjectReference<MineGame> self;
+
+    static string M3(double u3) => (u3 * MineWorld.M3PerUnit3).ToString("N0");
+    string T(double u3, int layer) => (u3 * MineWorld.M3PerUnit3 * world.Layers[layer].Density).ToString("N0");
+    double SpoilVolume => world.Spoil == null ? 0 : Shapes.Volume(world.Spoil);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        self = DotNetObjectReference.Create(this);
+        mod = await JS.InvokeAsync<IJSObjectReference>("import", "./js/dig.js");
+        await mod.InvokeAsync<bool>("init", canvas, self, new[] { world.SizeX, world.SizeY, world.TopZ }, true);
+        await mod.InvokeVoidAsync("setCamera", -9.0, -9.0, 19.0, 0.785, -0.45);
+        await mod.InvokeVoidAsync("setBrush", 0.4);
+        await SendAll();
+        message = "Click the ground or a wall to cut a bench; switch to Dump to place spoil.";
+        ready = true;
+        StateHasChanged();
+    }
+
+    async Task SendAll()
+    {
+        await mod.InvokeVoidAsync("clear");
+        for (int li = 0; li < world.Layers.Count; ++li)
+            for (int i = 0; i < world.Layers[li].World.Chunks.Length; ++i) await Send(li, i);
+        await SendSpoil();
+    }
+
+    async Task Send(int layer, int idx)
+    {
+        RenderMesh r = world.Render(layer, idx);
+        await mod.InvokeVoidAsync("setChunk", layer * 1000 + idx, r.indices.Length == 0 ? null : r);
+    }
+
+    async Task SendSpoil() => await mod.InvokeVoidAsync("setChunk", 9000, world.RenderSpoil());
+
+    async Task Reset()
+    {
+        world = new MineWorld(); lastVerify = -1; lastSound = true; lastMs = lastVerifyMs = 0; lastTouched = 0;
+        message = "New mine.";
+        await SendAll();
+    }
+
+    [JSInvokable]
+    public async Task OnDig(double x, double y, double z, double dx, double dy, double dz)
+    {
+        // the dig layer of dig.js hands over the point half a ghost radius inside the surface
+        if (mode == "cut") {
+            MineOutcome o = world.Cut(new Vector3d(x, y, z), new Vector3d(dx, dy, dz), cp, verify);
+            lastMs = o.Ms; lastVerifyMs = o.VerifyMs; lastVerify = o.VerifyResidual; lastTouched = o.Touched.Count; lastSound = o.Ok && o.Sound;
+            foreach (var (l, c) in o.Touched.Distinct()) await Send(l, c);
+            message = $"cut: {o.Status}; overburden {M3(o.Removed["overburden"])} m3, coal {M3(o.Removed["coal"])} m3 in {o.Ms} ms";
+        } else {
+            var d = world.Dump(new Vector3d(x, y, z), 2, 1, 1.5);
+            if (d.ok) await SendSpoil();
+            message = d.ok ? $"dump: heap of {d.looseVolume * MineWorld.M3PerUnit3:N0} m3 loose" : "dump refused: " + d.status;
+        }
+        StateHasChanged();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try { if (mod != null) await mod.InvokeVoidAsync("stop"); } catch (Exception) { }
+        self?.Dispose();
+    }
+}

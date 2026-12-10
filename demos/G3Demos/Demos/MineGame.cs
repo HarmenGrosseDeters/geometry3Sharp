@@ -1,0 +1,264 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using g3;
+using gs;
+
+namespace G3Demos.Demos
+{
+    /// <summary> One material of the mine: its own chunked world in its own frame (z measured from <see cref="Z0"/>) </summary>
+    public sealed class MineLayer
+    {
+        public string Name;
+        public ChunkedWorld World;
+        public double Z0;
+        public double Density;          // t per cubic metre
+        public double InitialVolume;
+        public Func<double, (float r, float g, float b)> Color;
+    }
+
+    public sealed class CutParams
+    {
+        public double Inner = 2, Outer = 6;      // radii of the bucket wheel's sweep around the pivot
+        public int HalfWidth = 5;                // half the sweep in 1/64 turns (5 = 28 degrees each side)
+        public double Height = 2;                // bench height
+        public double Shear = 0;                 // horizontal shift per unit height along the heading: > 0 undercuts (an overhang above the cut)
+    }
+
+    public sealed class MineOutcome
+    {
+        public bool Ok = true;
+        public string Status = "ok";
+        public long Ms, VerifyMs;
+        public Dictionary<string, double> Removed = new Dictionary<string, double>();   // volume per layer, units^3
+        public double VerifyResidual;                                                    // max |removed - volume(cutter inside the layer)| over the touched chunks; -1 when not verified
+        public List<(int layer, int chunk)> Touched = new List<(int, int)>();
+        public bool Sound = true;
+    }
+
+    /// <summary>
+    /// Lignite mine on the dig engine (docs/design/TUNNEL_DIGGER_GAME.md, mining follow-up): an overburden layer above a coal seam, each its own
+    /// <see cref="ChunkedWorld"/>; a bucket-wheel cut is one exact solid (an annular sector, extruded and optionally sheared into an overhang) subtracted
+    /// from every layer it reaches; the removed volume of every dig is the exact volume change of the touched chunks, checked against the volume of the
+    /// cutter inside the chunk (Intersection). Removed overburden goes to the haul; a dump unions a heap into one spoil mesh and consumes haul by its
+    /// bank volume (loose volume / swell). 1 unit = 10 m.
+    /// </summary>
+    public sealed class MineWorld
+    {
+        public const double UnitMetres = 10, Swell = 1.25, M3PerUnit3 = UnitMetres * UnitMetres * UnitMetres;
+        public readonly List<MineLayer> Layers = new List<MineLayer>();
+        public DMesh3 Spoil;
+        public double SizeX, SizeY, TopZ;
+        public double Pending;                 // overburden removed and not yet dumped, bank volume (units^3)
+        public double DumpedBank;              // bank volume of the overburden that went into the spoil
+        public double CoalRemoved, OverburdenRemoved;
+        public int Cuts, Dumps, Failed;
+        public ulong Chain = 14695981039346656037UL;
+
+        public MineWorld(double sx = 24, double sy = 24, double seamHeight = 2, double coverHeight = 8, double chunk = 4)
+        {
+            SizeX = sx; SizeY = sy; TopZ = seamHeight + coverHeight;
+            Layers.Add(new MineLayer {
+                Name = "overburden", World = new ChunkedWorld(sx, sy, coverHeight, chunk), Z0 = seamHeight, Density = 1.8,
+                Color = z => GameWorld.Stratum(z)
+            });
+            Layers.Add(new MineLayer {
+                Name = "coal", World = new ChunkedWorld(sx, sy, seamHeight, chunk), Z0 = 0, Density = 1.3,
+                Color = z => (0.10f, 0.10f, 0.11f)
+            });
+            foreach (MineLayer l in Layers) l.InitialVolume = l.World.Chunks.Sum(c => Shapes.Volume(c));
+        }
+
+        public static int HeadingIndex(Vector3d dir)
+        {
+            int best = 0; double bd = double.MinValue;
+            for (int k = 0; k < 64; ++k) {
+                Vector2d c = Shapes.Circle(k / 64.0);
+                double d = c.x * dir.x + c.y * dir.y;
+                if (d > bd) { bd = d; best = k; }
+            }
+            return best;
+        }
+
+        /// <summary> The bucket-wheel cutter: the annular sector around a pivot placed so that the middle of the sweep is at <paramref name="target"/> </summary>
+        public static DMesh3 MakeCutter(Vector3d target, int heading, CutParams p, double zTop)
+        {
+            Vector2d h = Shapes.Circle(heading / 64.0);
+            double rMid = (p.Inner + p.Outer) / 2;
+            double px = GameWorld.Snap(target.x) - rMid * h.x, py = GameWorld.Snap(target.y) - rMid * h.y;
+            int segs = Math.Max(2, p.HalfWidth);                       // one segment per 1/64 turn of the half sweep
+            var poly = new List<Vector2d>();
+            for (int i = -segs; i <= segs; ++i) {
+                double u = (heading + (double)i * p.HalfWidth / segs) / 64.0;
+                Vector2d c = Shapes.Circle(u);
+                poly.Add(new Vector2d(px + p.Outer * c.x, py + p.Outer * c.y));
+            }
+            for (int i = segs; i >= -segs; --i) {
+                double u = (heading + (double)i * p.HalfWidth / segs) / 64.0;
+                Vector2d c = Shapes.Circle(u);
+                poly.Add(new Vector2d(px + p.Inner * c.x, py + p.Inner * c.y));
+            }
+            double z0 = zTop - p.Height;
+            DMesh3 m = ComplexShapes.ExtrudePolygonZ(poly, z0, zTop);
+            if (p.Shear != 0)
+                Shapes.Transform(m, v => new Vector3d(v.x + p.Shear * (v.z - z0) * h.x, v.y + p.Shear * (v.z - z0) * h.y, v.z));
+            return m;
+        }
+
+        public MineOutcome Cut(Vector3d target, Vector3d dir, CutParams p, bool verify)
+        {
+            int heading = HeadingIndex(dir);
+            double zTop = Math.Round(target.z * 2) / 2 + 0.5;           // half a unit above the picked point: the cutter never has a face in a layer plane by accident
+            DMesh3 cutter = MakeCutter(target, heading, p, zTop);
+            var o = new MineOutcome { VerifyResidual = verify ? 0 : -1 };
+            var sw = Stopwatch.StartNew();
+            double ob = 0, coal = 0;
+            for (int li = 0; li < Layers.Count; ++li) {
+                MineLayer l = Layers[li];
+                DMesh3 local = new DMesh3(cutter);
+                double z0 = l.Z0;
+                Shapes.Transform(local, v => new Vector3d(v.x, v.y, v.z - z0));
+                var failures = new List<string>();
+                AxisAlignedBox3d cb = local.GetBounds();
+                List<int> touched = l.World.Overlapping(cb);
+                double removed = 0;
+                foreach (int idx in touched) {
+                    DMesh3 before = l.World.Chunks[idx];
+                    double vb = Shapes.Volume(before);
+                    var eb = new ExactMeshBoolean(before, local, ExactMeshBoolean.Operations.Difference);
+                    if (!eb.Compute()) { failures.Add($"{l.Name} chunk {idx}: {eb.Status} {eb.Error}"); continue; }
+                    l.World.Chunks[idx] = eb.Result;
+                    double va = Shapes.Volume(eb.Result);
+                    removed += vb - va;
+                    o.Touched.Add((li, idx));
+                    MeshCheck chk = MeshCheck.Of(eb.Result, false);
+                    if (!(chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite)) o.Sound = false;
+                    foreach (int vid in eb.Result.VertexIndices()) {
+                        Vector3d v = eb.Result.GetVertex(vid);
+                        for (int a = 0; a < 3; ++a) { Chain ^= (ulong)BitConverter.DoubleToInt64Bits(v[a]); Chain *= 1099511628211UL; }
+                    }
+                    if (verify) {
+                        var sv = Stopwatch.StartNew();
+                        var ib = new ExactMeshBoolean(before, local, ExactMeshBoolean.Operations.Intersection);
+                        double vi = ib.Compute() ? Shapes.Volume(ib.Result) : double.NaN;
+                        o.VerifyResidual = Math.Max(o.VerifyResidual, double.IsNaN(vi) ? double.PositiveInfinity : Math.Abs((vb - va) - vi));
+                        o.VerifyMs += sv.ElapsedMilliseconds;
+                    }
+                }
+                o.Removed[l.Name] = removed;
+                if (l.Name == "coal") coal = removed; else ob = removed;
+                if (failures.Count > 0) { o.Ok = false; o.Status = failures[0]; ++Failed; }
+            }
+            o.Ms = sw.ElapsedMilliseconds - o.VerifyMs;
+            ++Cuts;
+            CoalRemoved += coal; OverburdenRemoved += ob; Pending += ob;
+            if (o.Ok && !o.Sound) o.Status = "chunk not closed or not manifold";
+            return o;
+        }
+
+        /// <summary> A heap (frustum of a 12-gon cone) on the picked surface: unioned into the spoil; refused when the haul is smaller than its bank volume </summary>
+        public (bool ok, string status, double looseVolume) Dump(Vector3d at, double baseRadius, double topRadius, double height)
+        {
+            DMesh3 heap = Frustum(GameWorld.Snap(at.x), GameWorld.Snap(at.y), Math.Round(at.z * 16) / 16, baseRadius, topRadius, height, 12);
+            DMesh3 next;
+            if (Spoil == null) next = heap;
+            else {
+                var eb = new ExactMeshBoolean(Spoil, heap, ExactMeshBoolean.Operations.Union);
+                if (!eb.Compute()) { ++Failed; return (false, $"{eb.Status} {eb.Error}", 0); }
+                next = eb.Result;
+            }
+            double loose = Shapes.Volume(next) - (Spoil == null ? 0 : Shapes.Volume(Spoil));
+            double bank = loose / Swell;
+            if (bank > Pending + 1e-12) return (false, $"not enough hauled material: heap needs {bank * M3PerUnit3:N0} m3 bank, haul has {Pending * M3PerUnit3:N0} m3", loose);
+            Spoil = next;
+            Pending -= bank; DumpedBank += bank; ++Dumps;
+            return (true, "ok", loose);
+        }
+
+        public static DMesh3 Frustum(double cx, double cy, double z0, double rb, double rt, double h, int n)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < n; ++i) {
+                Vector2d c = Shapes.Circle((double)i / n);
+                m.AppendVertex(new Vector3d(cx + rb * c.x, cy + rb * c.y, z0));
+                m.AppendVertex(new Vector3d(cx + rt * c.x, cy + rt * c.y, z0 + h));
+            }
+            int cb = m.AppendVertex(new Vector3d(cx, cy, z0)), ct = m.AppendVertex(new Vector3d(cx, cy, z0 + h));
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(2 * i, 2 * j, 2 * j + 1);
+                m.AppendTriangle(2 * i, 2 * j + 1, 2 * i + 1);
+                m.AppendTriangle(cb, 2 * j, 2 * i);
+                m.AppendTriangle(ct, 2 * i + 1, 2 * j + 1);
+            }
+            if (Shapes.Volume(m) < 0) m.ReverseOrientation();
+            return m;
+        }
+
+        public double VolumeNow(MineLayer l) => l.World.Chunks.Sum(c => Shapes.Volume(c));
+
+        /// <summary> the mass balance of the overburden: removed - (haul + dumped bank), and the same from the meshes: initial - now - (haul + spoil / swell) </summary>
+        public double OverburdenResidual()
+        {
+            MineLayer ob = Layers[0];
+            double spoil = Spoil == null ? 0 : Shapes.Volume(Spoil);
+            return (ob.InitialVolume - VolumeNow(ob)) - (Pending + spoil / Swell);
+        }
+
+        public RenderMesh Render(int layer, int idx)
+        {
+            MineLayer l = Layers[layer];
+            DMesh3 m = l.World.Chunks[idx];
+            List<int> tris = l.World.VisibleTriangles(idx);
+            var map = new Dictionary<int, int>();
+            var pos = new List<float>(); var col = new List<float>(); var ind = new List<int>(tris.Count * 3);
+            int Vtx(int vid)
+            {
+                if (map.TryGetValue(vid, out int k)) return k;
+                Vector3d v = m.GetVertex(vid);
+                k = map.Count; map[vid] = k;
+                pos.Add((float)v.x); pos.Add((float)v.y); pos.Add((float)(v.z + l.Z0));
+                var (r, g, b) = l.Color(v.z + l.Z0);
+                col.Add(r); col.Add(g); col.Add(b);
+                return k;
+            }
+            foreach (int tid in tris) { Index3i t = m.GetTriangle(tid); ind.Add(Vtx(t.a)); ind.Add(Vtx(t.b)); ind.Add(Vtx(t.c)); }
+            return new RenderMesh { positions = pos.ToArray(), indices = ind.ToArray(), colors = col.ToArray() };
+        }
+
+        public RenderMesh RenderSpoil() => Spoil == null ? null : RenderMesh.OfVertexColored(Spoil, v => (0.78f, 0.70f, 0.52f));
+
+        public string Hash() => Shapes.Hash(Layers.SelectMany(l => l.World.Chunks).Concat(Spoil == null ? new DMesh3[0] : new[] { Spoil }).ToArray());
+    }
+
+    /// <summary> a scripted mining sequence: benches cut into the overburden from the top, then into the seam, with overhang cuts and dumps; for the native host and the browser check </summary>
+    public static class MineScript
+    {
+        public sealed class Params { public int Cuts = 8; public bool Verify = true; }
+
+        public static string Run(string json)
+        {
+            var p = System.Text.Json.JsonSerializer.Deserialize<Params>(json, new System.Text.Json.JsonSerializerOptions { IncludeFields = true, PropertyNameCaseInsensitive = true }) ?? new Params();
+            var w = new MineWorld();
+            var ms = new List<long>();
+            double maxRes = 0; int unsound = 0, refused = 0;
+            for (int i = 0; i < p.Cuts; ++i) {
+                // a bench stepping down: cut i at the next lower level, sweeping across the pit, every third cut with an overhang
+                double z = w.TopZ - 0.5 - 1.5 * (i % 6);
+                double x = 8 + 2.0 * (i % 4), y = 6 + 3.0 * (i / 2 % 5);
+                var cp = new CutParams { Shear = i % 3 == 2 ? 0.5 : 0, Height = 2 };
+                MineOutcome o = w.Cut(new Vector3d(x, y, z), new Vector3d(1, 0.25, 0), cp, p.Verify);
+                ms.Add(o.Ms);
+                if (!o.Ok || !o.Sound) ++unsound;
+                maxRes = Math.Max(maxRes, o.VerifyResidual);
+                if (i % 2 == 1) { var d = w.Dump(new Vector3d(x + 14, y, w.TopZ), 2, 1, 1.5); if (!d.ok) ++refused; }
+            }
+            var sorted = ms.OrderBy(v => v).ToList();
+            double ob = w.OverburdenRemoved, coal = w.CoalRemoved;
+            return $"mine cuts={w.Cuts} dumps={w.Dumps} refused={refused} failed={w.Failed} unsound={unsound} median={sorted[sorted.Count / 2]} max={sorted[sorted.Count - 1]}"
+                + $" | overburden={ob * MineWorld.M3PerUnit3:F1} m3 coal={coal * MineWorld.M3PerUnit3:F1} m3 haul={w.Pending * MineWorld.M3PerUnit3:F1} m3 spoil={(w.Spoil == null ? 0 : Shapes.Volume(w.Spoil)) * MineWorld.M3PerUnit3:F1} m3"
+                + $" | verifyResidual={maxRes:E2} balanceResidual={w.OverburdenResidual():E2} | chain={w.Chain:x16} out={w.Hash()}";
+        }
+    }
+}

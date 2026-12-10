@@ -18,7 +18,10 @@
     @if (tab == "dig-game") {
         <G3Demos.Pages.DigGame />
     }
-    <div class="body" style="@(tab == "dig-game" ? "display:none" : null)">
+    @if (tab == "mine-game") {
+        <G3Demos.Pages.MineGame />
+    }
+    <div class="body" style="@(tab is "dig-game" or "mine-game" ? "display:none" : null)">
         <aside class="params">
             @* Shared client-side upload card (files stay purely in browser memory — zero server/repo storage) *@
             @if (tab is not ("mesh2d" or "terrain")) {
@@ -752,7 +755,8 @@
         ("tolerance-band", "Tolerance bands"),
         ("terrain-offset", "Terrain offset"),
         ("certified-remesh", "Certified remesh"),
-        ("dig-game", "Tunnel digger")
+        ("dig-game", "Tunnel digger"),
+        ("mine-game", "Lignite mine")
     };
     string tab = "boolean";
     BooleanParams bp = new BooleanParams();
@@ -893,7 +897,7 @@
     {
         tab = key;
         exportMessage = "";
-        if (key == "dig-game") return;     // the game page has its own canvas and state (Pages/DigGame.razor)
+        if (key is "dig-game" or "mine-game") return;     // the game page has its own canvas and state (Pages/DigGame.razor)
         if (results.TryGetValue(key, out var r)) {
             result = r; error = null;
             await Show();

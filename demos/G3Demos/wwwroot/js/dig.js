@@ -19,8 +19,21 @@ function applyCamera() {
     camera.lookAt(pos.clone().add(lookDir()));
 }
 
-export function init(canvas, ref, size) {
+window.addEventListener('keydown', e => { if (running) keys.add(e.code); });
+window.addEventListener('keyup', e => keys.delete(e.code));
+let frontSide = false;
+
+// a tab (Tunnel digger, Lignite mine) calls init with its own canvas; a canvas of an earlier tab is released first
+export function init(canvas, ref, size, front = false) {
     dotnet = ref;
+    frontSide = front;
+    if (renderer && canvasEl !== canvas) {
+        running = false;
+        for (const m of chunks.values()) { m.geometry.dispose(); m.material.dispose(); }
+        chunks.clear();
+        renderer.dispose();
+        renderer = null;
+    }
     canvasEl = canvas;
     if (!renderer) {
         renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
@@ -47,8 +60,6 @@ export function init(canvas, ref, size) {
         };
         new ResizeObserver(() => requestAnimationFrame(resize)).observe(canvas);
         resize();
-        window.addEventListener('keydown', e => { if (running) keys.add(e.code); });
-        window.addEventListener('keyup', e => keys.delete(e.code));
         let down = null;
         canvas.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); });
         canvas.addEventListener('pointermove', e => {
@@ -99,12 +110,13 @@ export function setChunk(idx, mesh) {
     g.setAttribute('color', new THREE.Float32BufferAttribute(mesh.colors, 3));
     g.setIndex(mesh.indices);
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, metalness: 0, side: frontSide ? THREE.FrontSide : THREE.DoubleSide }));
     scene.add(m);
     chunks.set(idx, m);
 }
 
 export function setBrush(radius) { brushRadius = radius; }
+export function clear() { for (const m of chunks.values()) { scene.remove(m); m.geometry.dispose(); m.material.dispose(); } chunks.clear(); }
 
 function pick(cx, cy) {
     const r = canvasEl.getBoundingClientRect();
