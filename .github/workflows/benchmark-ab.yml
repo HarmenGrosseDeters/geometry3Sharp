@@ -1,0 +1,98 @@
+name: Benchmark A/B
+
+# Alternating A/B measurement of the BooleanComparison `profile` command on Thingi10K models (owner decision 2026-12-10, for
+# #2525 and the levers after it): A and B are two library refs and/or two option strings of `profile` (a switch such as
+# `--footprint off` / `--footprint on`). The runs alternate A, B, B, A, A, B, ... as separate processes of ONE job on ONE
+# machine, so a slow or noisy runner moves both sides alike (separate runs on different runners swung by more than 15 %, #2409).
+# Per model and operation: median time of each side, the ratio, whether the ranges overlap, whether the result hashes are equal;
+# the job fails on a hash difference, a failed run or a regression (B more than 2 % slower with non-overlapping ranges).
+# Manual only (workflow_dispatch). The Thingi10K meshes are fetched at run time on the GitHub-hosted runner and never committed,
+# uploaded or pushed: only model ids, times and hashes appear in the job log and the job summary. No data branch is written.
+# Report and logic: tools/benchmark_ab.py (tests: tools/test_benchmark_ab.py). Pair cases (T6, thingi-pairs) are not part of it yet:
+# the models here are paired with their rotated copy by `export`, as in the runtime watch.
+on:
+  workflow_dispatch:
+    inputs:
+      ref_a:
+        description: 'Library and benchmark tool ref of side A (a branch, a tag or a SHA)'
+        default: 'master'
+      ref_b:
+        description: 'Library and benchmark tool ref of side B (the same as A for a switch comparison)'
+        default: 'master'
+      args_a:
+        description: 'Options of `profile` for side A (e.g. --footprint off)'
+        default: ''
+      args_b:
+        description: 'Options of `profile` for side B (e.g. --footprint on)'
+        default: ''
+      common:
+        description: 'Options of `profile` for both sides'
+        default: '--safe-rounding'
+      ids:
+        description: 'Space-separated Thingi10K ids (numeric)'
+        default: '55928 1087141'
+      ops:
+        description: 'Operations, comma separated'
+        default: 'union,difference'
+      pairs:
+        description: 'Alternating pairs of runs (median of this many per side)'
+        default: '5'
+      timeout_s:
+        description: 'Timeout of one profile process in seconds'
+        default: '1800'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-ab
+  cancel-in-progress: false
+
+jobs:
+  ab:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref_a }}
+          path: lib_a
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref_b }}
+          path: lib_b
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build both sides
+        run: |
+          dotnet build lib_a/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release -o out_a
+          dotnet build lib_b/benchmarks/BooleanComparison/BooleanComparison.csproj -c Release -o out_b
+      - name: Tests of the report logic
+        run: python3 -m unittest discover -s scripts/tools -p 'test_benchmark_ab.py' -v
+      - name: Fetch and export the models
+        id: fetch
+        env:
+          IDS: ${{ inputs.ids }}
+        run: |
+          set -euo pipefail
+          # (ids are checked as numbers by the script; the export of A's tool pairs each model with its rotated, shifted copy)
+          dirs=$(python3 scripts/tools/benchmark_ab.py fetch $IDS --cache "$RUNNER_TEMP/thingi" --work "$RUNNER_TEMP/cases" --export-dll "$PWD/out_a/BooleanComparison.dll" | tail -n 1)
+          echo "dirs=$dirs" >> "$GITHUB_OUTPUT"
+      - name: Measure
+        env:
+          DIRS: ${{ steps.fetch.outputs.dirs }}
+          ARGS_A: ${{ inputs.args_a }}
+          ARGS_B: ${{ inputs.args_b }}
+          COMMON: ${{ inputs.common }}
+          OPS: ${{ inputs.ops }}
+          PAIRS: ${{ inputs.pairs }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          python3 scripts/tools/benchmark_ab.py run --dll-a "$PWD/out_a/BooleanComparison.dll" --dll-b "$PWD/out_b/BooleanComparison.dll" \
+            --args-a "$ARGS_A" --args-b "$ARGS_B" --common "$COMMON" --cases "$DIRS" --ops "$OPS" --pairs "$PAIRS" --timeout "$TIMEOUT_S" \
+            --label-a "A" --label-b "B"

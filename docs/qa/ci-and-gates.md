@@ -420,3 +420,7 @@ Add a case: an entry in `cases.json` (`area` boolean or alphawrap, `kind` proced
 `{work}`, `{dll:Project}` and `{thingi:ID}`, `time_field` the JSON field of the run's last output line, or `wall`), then
 `python3 tools/runtime_watch.py validate tools/runtime-watch/cases.json`. The tooling's tests (`tools/test_runtime_watch.py`:
 rule, case-list parsing, runner on stub commands) run in the PR tier without network or dotnet.
+
+Lever A/B (manual): `.github/workflows/benchmark-ab.yml` (`workflow_dispatch` only, no data pushed) builds `BooleanComparison` at two refs and runs
+`profile` on listed Thingi ids alternately (AB, BA, AB, ...) in one job on one runner, so runner speed cancels. It prints medians, the B/A ratio and
+the result hashes; a case counts as a regression only if the ratio is above 1.02 and the ranges do not overlap, and a hash difference fails the run.
