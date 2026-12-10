@@ -101,6 +101,21 @@ done since and what is open.
   (`--defect-above`, default 20) with the time alone next to the full-run time; a flagged test without a passed re-run result
   is listed too and stays judged on its full-run time.
   Fix a slow test, then delete its line. The reason on a `Slow` tag is a review item, not machine-checked.
+- **Size exceptions to the 20 s rule (owner 2026-12-10).** A library operation on one input above 20 s is a potential defect
+  (above) unless the input is on the list below. An exception is granted per model, by the owner, after the output-identical
+  levers are exhausted; it is not a pieces budget (no refusal or approximation at a size). A listed model is an optimization
+  benchmark, not a CI test: no PR or master CI job runs it (the tests use procedural stand-ins). It runs only in the weekly
+  [runtime watch](ci-and-gates.md#33-runtime-watch-extreme-cases-nightly) (Mondays, `runtime-watch.yml`), which has no absolute limit and
+  judges a case on regression only, and in manual runs. Owner 2026-12-10: an exception applies only above 5M arrangement pieces (`ExactMeshBoolean` phase
+  `pieces`), and the scaling target is linear in pieces, at most about 25 us per piece on 4 cores (about 125 s at 5M); a
+  slower or superlinear run is a defect even on a listed model. Below 5M pieces the 20 s rule holds (1087141, 1.6M pieces,
+  is 16.6 s on master `50d04c0e`, so it is not exempt).
+
+  | Model | Operation | Master time (4 cores) | Pieces | Why exempt | Benchmarked in |
+  |---|---|---|---|---|---|
+  | Thingi10K 55928 with its rotated, shifted copy | `ExactMeshBoolean` union and difference | 312 s (`50d04c0e`, 20.7 us per piece) | 15.1M | an open, self-intersecting model; about 67 s of the time is a floor that output-identical levers cannot remove ([EXACT_BOOLEAN_TAIL_55928.md](../design/EXACT_BOOLEAN_TAIL_55928.md), [#2409](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2409)) | `tools/runtime-watch/cases.json` (`boolean-thingi-55928-union`, `-difference`), `benchmarks/ExtremeBooleans`, `benchmarks/SolidBooleanAudit/ENDPOINT_BUDGET.md` |
+
+  A new entry is an owner decision with the measurement (time, pieces, floor) and the levers tried.
 - A PR that changes only `tools/`, `benchmarks/` or `docs/` files that the library build and the test projects do not read
   (`tools/ci_scope.py`, which lists the ones they read; `test_ci_scope.py` checks that against the `.csproj` includes)
   skips the library suites (net10.0, net48, Clipper2). The library build, the API validation (pack), the smoke tests,

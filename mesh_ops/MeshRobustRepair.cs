@@ -550,7 +550,13 @@ namespace gs
         /// working frame). One timer runs through them all: every name without a dot, and "solidify.check", "solidify.finish" and the
         /// "wrap." names, follow each other, so with the time from Apply()'s start to its first phase counted in that phase they add up to
         /// the whole Apply(), up to a millisecond per phase (the "exact." and the solidify's own phases are parts of "exact" and "solidify";
-        /// a fallback that starts the stages again, eg after the pass-through of clean parts, clears the phases of the first attempt)
+        /// a fallback that starts the stages again, eg after the pass-through of clean parts, keeps the phases of the first attempt under the same
+        /// names with the prefix "attempt1_", eg "attempt1_repair", "attempt1_exact.resolve", plus "attempt1_fallback_check" for the check that
+        /// decided the fallback; the rule above holds for them without the prefix, and the unprefixed names are those of the second attempt).
+        /// Before the stages (#2427): "pre_input" (unused vertices, the diagonal, the working frame), "pre_cap_sheets" (CapCurvedSheets, #2011),
+        /// "pre_parts" (the parts for the lost-part check), "pre_reference" (the welded, oriented copies of the input), "pre_nesting_refs" (the
+        /// readings of nested shells, #1566), "pre_pass_through" (the clean check and the split of clean parts, PassThroughCleanParts) and
+        /// "pre_core" (the input's copy and reference of the repair stage, once per attempt); they were part of "repair" before. The "pre_" names but "pre_core" are not prefixed
         /// </summary>
         public Dictionary<string, long> PhaseMilliseconds = new Dictionary<string, long>();
 
@@ -944,12 +950,14 @@ namespace gs
 
         bool apply_reported_inner()
         {
+            end_phase("pre_input");
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
             DMesh3 lostAreaInput = MeasureLostArea ? new DMesh3(Mesh) : null;
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
             int refusedCaps = 0;
             CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps) : 0;
             CurvedSheetCapsRefused = refusedCaps;
+            end_phase("pre_cap_sheets");
             string skipped;
             List<MeshRobustRepairLostParts.Part> parts = null;
             if (NoLostPartCheck)
@@ -959,6 +967,7 @@ namespace gs
             else
                 parts = MeshRobustRepairLostParts.Parts(Mesh, out skipped);
             bool far = parts != null && global_scale_share(Mesh) > 0;
+            end_phase("pre_parts");
             // (the capped input: the volume checks and ResultVolumeIoU read the solid the repair works on, its caps included)
             DMesh3 givenInput = MeasureResultVolumeIoU ? new DMesh3(Mesh) : null;
             // (the solid the volume checks used, for ResultVolumeIoU: see OrientedReference)
@@ -967,11 +976,13 @@ namespace gs
             givenFor = Mesh;
             givenStamp = Mesh.ShapeTimestamp;
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
+            end_phase("pre_reference");
             DMesh3 nestedReading, nestedUnion;
             int nested;
             nesting_references_cached(Mesh, givenWelded, out nestedReading, out nestedUnion, out nested, applyCache?.Inverted);
             if (nested > 0 && nestedReading != null)
                 applyCache?.StoreOrientedCopy(givenWelded ?? Mesh, nestedReading);
+            end_phase("pre_nesting_refs");
             bool ok = apply_checked();
             // (#2432) the time after the stages' last phase, then the final checks, each a phase of its own when it runs
             end_phase("rest");
@@ -1113,8 +1124,8 @@ namespace gs
                 PassThroughFellBack = false;
             PassedThroughTriangles = 0;
             wholePassedThrough = false;
-            DMesh3 passed, rest;
-            List<AxisAlignedBox3d> passedBoxes;
+            DMesh3 passed = null, rest = null;
+            List<AxisAlignedBox3d> passedBoxes = null;
             // a clean input is returned as it is, whatever its parts (their boxes may meet: a cavity), unless ConfigureRepair asks for a change of a clean
             // mesh (eg MinEdgeLengthTol) or RepairF is set: #1337
             if (PassThroughCleanParts && passThroughOff == false && RepairF == null && ConfigureRepair == null && Mesh.TriangleCount > 0
@@ -1123,10 +1134,13 @@ namespace gs
                 wholePassedThrough = true;
                 Mesh = new DMesh3(Mesh);
                 ResultReason = "";
+                end_phase("pre_pass_through");
                 return true;
             }
-            if (PassThroughCleanParts && passThroughOff == false && RepairF == null && Mesh.TriangleCount > 0
-                && MeshRobustRepairPassThrough.Split(Mesh, MaxFarParts, CheckSelfIntersections, out passed, out rest, out passedBoxes))
+            bool split = PassThroughCleanParts && passThroughOff == false && RepairF == null && Mesh.TriangleCount > 0
+                && MeshRobustRepairPassThrough.Split(Mesh, MaxFarParts, CheckSelfIntersections, out passed, out rest, out passedBoxes);
+            end_phase("pre_pass_through");
+            if (split)
                 return apply_passing_through(passed, rest, passedBoxes);
             return apply_checked_whole();
         }
@@ -1158,7 +1172,7 @@ namespace gs
                 if (MeshRobustRepairPassThrough.MeetsAny(Mesh, passedBoxes) && ok) {
                     // the result of the others grew into a passed part (the solidify and the wrap change the geometry by about a cell): as a whole
                     Mesh = original;
-                    reset_outputs();
+                    reset_outputs_keeping_attempt();
                     passThroughOff = true;
                     PassThroughFellBack = true;
                     try { return apply_checked_whole(); } finally { passThroughOff = false; }
@@ -1181,7 +1195,7 @@ namespace gs
                     if (ResultReason == "" && NotCleanReason(Mesh, CheckSelfIntersections) != "") {
                         DMesh3 union = Mesh;
                         Mesh = original;
-                        reset_outputs();
+                        reset_outputs_keeping_attempt();
                         passThroughOff = true;
                         PassThroughFellBack = true;
                         bool wholeOk;
@@ -1459,6 +1473,21 @@ namespace gs
             return ok;
         }
 
+        // the outputs for the stages to run again on the whole input: the phases of the attempt before are kept as "attempt1_" + name (#2427), the
+        // time since their last phase (the check that decided the fallback) as "attempt1_fallback_check"; the pre_ steps before the split stay
+        void reset_outputs_keeping_attempt()
+        {
+            end_phase("fallback_check");
+            var before = new Dictionary<string, long>(PhaseMilliseconds);
+            reset_outputs();
+            foreach (var kv in before) {
+                // (the steps before the pass-through run once: they keep their names)
+                bool once = kv.Key == "pre_input" || kv.Key == "pre_cap_sheets" || kv.Key == "pre_parts" || kv.Key == "pre_reference"
+                    || kv.Key == "pre_nesting_refs" || kv.Key == "pre_pass_through";
+                add_phase(once ? kv.Key : "attempt1_" + kv.Key, kv.Value);
+            }
+        }
+
         void reset_outputs()
         {
             UsedSolidify = false;
@@ -1567,6 +1596,7 @@ namespace gs
                 lostPartInput = input;
             if (MinVolumeIoU > 0)
                 wrapGuardInput = reference;
+            end_phase("pre_core");
             DMesh3 result;
             if (RepairF != null) {
                 result = RepairF(Mesh);
