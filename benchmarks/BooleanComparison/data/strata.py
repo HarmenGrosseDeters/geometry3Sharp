@@ -163,7 +163,7 @@ def strata(row, table=None, models=None):
             s[a] = "unknown"
     # 8 operation structure: the class
     cls = row.get("class", "")
-    s["operation"] = CHAIN_CLASSES.get(cls, "n-ary" if cls.startswith("nary") else "binary")
+    s["operation"] = CHAIN_CLASSES.get(cls, "n-ary" if cls.startswith(("nary", "strata-proc-nary-")) else "binary")
     return s
 
 # --- outcomes
