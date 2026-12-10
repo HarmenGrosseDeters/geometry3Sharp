@@ -80,6 +80,16 @@ A new tab "Tunnel digger" in `demos/G3Demos` (`Pages/DigGame.razor`, `wwwroot/js
 - **Browser check:** `e2e/dig-game.mjs` replays a scripted 24-dig sequence (Probe case `game`; native: `DigSpikeNative game '{"Digs":24}'`) and requires the same bits as native (`chain=94ee8c614753e39e out=28d1cae91ef01686`), then clicks the canvas, requires that each click digs, no dig fails and the touched chunks stay sound. In AOT a click dig takes about 66 ms (median of 4, mostly the first digs with the large cutters at 12k triangles).
 - **Not done:** lining, navigation mesh and LOD (step 4); sky, collision of the camera with the world, saving.
 
+## 4c. Lignite mine demo (mining follow-up)
+
+A second tab "Lignite mine" (`Pages/MineGame.razor`, `Demos/MineGame.cs`) on the same engine and the same `dig.js`. The pit is 24 by 24 units (1 unit = 10 m): an overburden layer of 8 units over a coal seam of 2 units, each its own `ChunkedWorld` in its own frame (z measured from the layer's base, so a layer's chunk planes stay dyadic); the layer interface is two coincident faces of different meshes, drawn front side only.
+
+- **Cut:** a bucket-wheel cut is one exact solid, an annular sector around a pivot (the exact rational circle, so the same bits everywhere), extruded to the bench height and optionally sheared along the heading by a dyadic factor: the top is shifted over the foot, so the cut leaves a real 3D overhang that no height field can hold. The heading is the nearest 64th turn by dot products (no `Math.Atan2`). The cut is subtracted from every layer it reaches, one Boolean per touched chunk.
+- **Exact volumes:** the removed volume of a layer is the volume change of its touched chunks. With "verify", each chunk's change is compared with the volume of its Intersection with the cutter: the residual is about 1e-13 units^3 in the scripted run. Coal and overburden are accounted per layer (m^3 with 1 unit = 10 m; t with 1.3 and 1.8 t per m^3), with the stripping ratio.
+- **Haul and spoil:** removed overburden goes to the haul as bank volume. A dump unions a frustum heap into one spoil mesh and consumes haul by its loose volume divided by the swell (1.25); with too little haul the dump is refused and nothing changes. The overburden balance, initial volume minus the volume now minus (haul plus spoil / swell), is 4e-13 units^3 in the scripted run; the page shows it with a red mark above 1e-9.
+- **Browser check:** `e2e/mine-game.mjs` replays 8 scripted cuts and 4 dumps (Probe case `mine`, native `DigSpikeNative mine '{"Cuts":8}'`) and requires the same bits as native (`chain=8e30cd085f0641a8 out=e2022ee4316ac626`), then cuts and dumps by pointer clicks and requires sound chunks, a refused empty dump, and residuals below 1e-9.
+- **Not done:** conveyor and haul trucks (the haul is a volume), slope stability, a real lignite seam (one flat seam here), a free-form excavator pose (the sector is the wheel's swept volume only).
+
 ## 5. Decision: AOT (owner 2026-12-10)
 
 The game and the demos ship the AOT build (`RunAOTCompilation=true`), accepting the 48 MB download against 12 MB for the interpreted build. `.github/workflows/pages.yml` already publishes the demos AOT-compiled, so no workflow change is needed. The interpreted build stays a measurement baseline only.
