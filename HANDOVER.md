@@ -280,3 +280,8 @@ Recommendations weigh the LONG-TERM benefit first (robust, principled solutions 
 - #2510 delta check OK (test-only, M3 at 1e6 and 1e8 ulp killed), full-ci set; merge when green. #2513 delta check OK at e9e51804, merge when green.
 - #2516 (lever B) corpus runs dispatched on master: abc-pairs 48545764804 / 48545761600 and thingi-pairs 48545773520 / 48545769015 (labels leverB-2516 and base-2516). Report the count of runs whose stop changes vs master.
 - Week plan B2 row replaced (#2515 merged); goals 2 and 3 delivered.
+
+## 2026-12-10 15:30 Berlin (thread session)
+- Owner decision on #2409 (Harmen, 15:18): 55928 is a size exception (312 s on master, 67 s floor), not a pieces budget. Long-running models stay as optimization benchmarks, run outside the CI build where possible. Checked: 55928 runs in no CI job (no workflow references it; only manual scripts in benchmarks/ExtremeBooleans and SolidBooleanAudit, plus the procedural knot stand-in in tests). No workflow change proposed. Comment on #2409 posted.
+- #2516 (lever B) corpus: no changed stops vs master (600 abc-pairs, 1100 thingi-pairs rows; only pair_tests differs by 1-4 in 18 op rows). Review lesson: a test tolerance replacing an exact pin is a loosened check; pin on a PortableMath-built input instead (done at 5c135763).
+- #2517 (cluster_vertices_max 54) and #2513 merged. #2510 waits for G4's master merge.
